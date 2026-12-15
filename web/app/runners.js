@@ -39,13 +39,13 @@ let runnerRuntimeMenu=null,runnerRuntimeTrigger=null;
 async function refreshRunners(silent){
   const request=++runnerRefreshRequest;
   const projectId=currentProject()?.id||'';
-  const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
+  const query=projectId?new URLSearchParams({projectId}).toString():'';
   if(state.runnerProjectId!==projectId)renderRunnersView();
   void ensureRunnerBindCode(silent);
   try{
     const [runners,def]=await Promise.all([
-      api('/api/runners'+(query||'?mine=1'),{silent:true}),
-      api('/api/runners/default'+query,{silent:true})
+      api('/api/runners?'+(query||'mine=1'),{silent:true}),
+      api('/api/runners/default?'+query,{silent:true})
     ]);
     if(request!==runnerRefreshRequest||projectId!==(currentProject()?.id||''))return;
     state.runners=runners||[];
@@ -92,7 +92,7 @@ async function saveRunnerRunLimit(runnerId,raw,platform=false){
   try{
     const target=platform?'platform':encodeURIComponent(runnerId);
     const projectId=platform?currentProject()?.id||'':'';
-    const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
+    const query=projectId?`?${new URLSearchParams({projectId})}`:'';
     const runner=await api(`/api/runners/${target}/run-limit${query}`,{method:'PUT',body:JSON.stringify({runLimit:value})});
     if(platform){
       if(state.runnerProjectId===projectId)state.platformRunner=runner;
@@ -511,8 +511,8 @@ async function setDefaultRunner(runnerId,projectId='',mode=''){
   if(runnerPreferenceSaving)return;
   runnerPreferenceSaving=true;
   try{
-    const query=projectId?`?projectId=${encodeURIComponent(projectId)}`:'';
-    const out=await api('/api/runners/default'+query,{method:'PUT',body:JSON.stringify(mode?{mode}:{runnerId,mode})});
+    const query=projectId?new URLSearchParams({projectId}).toString():'';
+    const out=await api('/api/runners/default?'+query,{method:'PUT',body:JSON.stringify(mode?{mode}:{runnerId,mode})});
     toast(out?.message||'已更新','ok');await refreshRunners(true);
   }catch(err){toast(err.message)}
   finally{runnerPreferenceSaving=false}
@@ -709,12 +709,10 @@ function showRunnerModels(runner,runtime){
     }};
   });
 }
-function runnerMaintenancePath(id,provider,status=false){
-  const params=new URLSearchParams();
-  if(provider)params.set('provider',provider);
-  if(status)params.set('status','1');
-  return `/api/runners/${encodeURIComponent(id)}/maintenance${params.size?'?'+params.toString():''}`;
-}
+const runnerMaintenancePath=(id,provider,status=false)=>
+  `/api/runners/${encodeURIComponent(id)}/maintenance?${new URLSearchParams([
+    ...(provider?[['provider',provider]]:[]),...(status?[['status','1']]:[]),
+  ])}`;
 async function checkRunnerUpdate(id){
   if(runnerMaintenancePending.has(id))return;
   runnerMaintenancePending.add(id);

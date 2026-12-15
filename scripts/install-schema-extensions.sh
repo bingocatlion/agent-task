@@ -10,6 +10,22 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/docker-access.sh
 
+if [[ "${1:-}" == --before-start ]]; then
+  image="$(docker_access compose --profile platform config --format json platform |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["platform"]["image"])')"
+  mode="$(docker_access image inspect --format '{{index .Config.Labels "io.mantis.execution-mysql"}}' "$image")"
+  if [[ "$mode" == release-v1 ]]; then
+    docker_access compose up -d --no-build --no-recreate --wait --wait-timeout 180 --pull never mysql
+    audit="$(docker_access compose --profile platform run --rm --no-deps platform -db-driver mysql -db-action status)"
+    pending="$(python3 -c 'import json, sys; print(len(json.load(sys.stdin)["pending"]))' <<< "$audit")"
+    if [[ "$pending" != 0 ]]; then
+      docker_access compose --profile platform stop platform
+      docker_access compose --profile platform run --rm --no-deps platform -db-driver mysql -db-action init
+    fi
+  fi
+  exit 0
+fi
+
 if ! bash scripts/install-observability-schema.sh; then
   printf '\n✗ Could not add the generated columns run details need.\n' >&2
   printf '  Run migrations/001_run_obs_generated_columns.sql against the Mantis database, then retry.\n' >&2

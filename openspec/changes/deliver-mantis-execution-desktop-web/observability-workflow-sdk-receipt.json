@@ -1,0 +1,40 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "operations": {
+    "sourceId": "src-61Xl2201T3dazQLS",
+    "maintainerManagedSource": true,
+    "tokenOneTime": true,
+    "replayStatus": 200,
+    "changedReplayStatus": 409,
+    "revokedIngressStatus": 401,
+    "historicalTokens": 15,
+    "viewerManagementStatus": 403,
+    "workflowMetricsProject": "portal-first",
+    "templateId": "generic-backend-delivery",
+    "templateRoleId": "sdk-template-code",
+    "templateWritesAdminOnly": true,
+    "executorRequirementsNoStore": true,
+    "wrongProjectStatus": 403
+  },
+  "approvalRegressionRun": "run-1797138784846172000",
+  "quickAccessFallbackPublishedNodes": 7,
+  "inventory": {
+    "callForms": 476,
+    "openApiOperations": 342,
+    "rustRoutes": 342,
+    "unmatchedApiCallForms": 15
+  },
+  "checks": {
+    "rustUnitTests": 92,
+    "ignoredRustLiveTests": 4,
+    "goTargetedTests": true,
+    "goVet": true,
+    "wasmBuild": true,
+    "tauriCargoCheck": true,
+    "legacyBrowser": true,
+    "frontendGuardMutationsRejected": 3,
+    "strictOpenSpecValidation": true
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "runLifecycle": {
+    "run": "run-1797136150113815000",
+    "runner": "runner-yjdznlycIBKesBNC",
+    "pausedStatus": "waiting",
+    "zeroWaitOnRunningTimedOut": true,
+    "malformedActivationWithoutBodyStatus": 400,
+    "viewerControlsStatus": 403,
+    "synchronousStaleRetryStatus": 409,
+    "asyncResume": true,
+    "asyncRetry": true,
+    "finalStatus": "succeeded",
+    "evidenceSha256": "53675552ea8996874dc52521d83142bd260ad63f790456c0847155aa27637453"
+  },
+  "inventory": {
+    "callForms": 476,
+    "openApiOperations": 319,
+    "rustRoutes": 319,
+    "unmatchedApiCallForms": 39
+  },
+  "checks": {
+    "rustUnitTests": 87,
+    "ignoredRustLiveTests": 4,
+    "goTargetedTests": true,
+    "goVet": true,
+    "pausedRunnerAcknowledgementTest": true,
+    "wasmBuild": true,
+    "tauriCargoCheck": true,
+    "legacyBrowser": true
+  }
+}

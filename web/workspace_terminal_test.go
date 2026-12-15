@@ -19,8 +19,10 @@ async function harness(respond){
  let callback,pty;const writes=[],exits=[],errors=[],calls=[],timers=[];
  class EventEmitter { constructor(){this.event=()=>{}} fire(value){(typeof value==='number'?exits:writes).push(value)} dispose(){} }
  const vscode={EventEmitter,commands:{registerCommand:(name,cb)=>{callback=cb;return{}}},window:{createTerminal:opts=>{pty=opts.pty;return{show(){},dispose(){}}},showErrorMessage:message=>errors.push(message)}};
- const origin=()=> 'http://test';
- const fetch=async(url,opts)=>{const req=JSON.parse(opts.body);calls.push(req);return respond(req)};
+ const workspaceResponse=async(path,method,body)=>{
+  assert.equal(method,'POST');assert.equal(path,'/api/runs/run/workspace/terminal');
+  const req=JSON.parse(body);calls.push(req);const res=await respond(req);return {...res,body:await res.json()};
+ };
  const setTimeout=(cb,delay)=>{if(delay===150)timers.push(cb);else queueMicrotask(cb);return 1},clearTimeout=()=>{};
  eval(fn);registerWorkspaceTerminal({subscriptions:[]},'run');callback();
  return {pty,writes,exits,errors,calls,timers};

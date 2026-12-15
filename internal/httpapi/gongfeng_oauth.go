@@ -145,7 +145,12 @@ func gongfengOAuthReturnURL(cfg gongfeng.Config) string {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return suffix
 	}
-	return u.Scheme + "://" + u.Host + suffix
+	const callback = "/api/auth/gongfeng/callback"
+	prefix, qualified := strings.CutSuffix(u.Path, callback)
+	if !qualified {
+		prefix = ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: prefix + suffix}).String()
 }
 
 // The state is signed with the platform session secret. There is no built-in

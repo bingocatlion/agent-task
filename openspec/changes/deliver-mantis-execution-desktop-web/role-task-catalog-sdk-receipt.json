@@ -1,0 +1,60 @@
+{
+  "environment": {
+    "browser": "Chromium",
+    "executionDatabase": "SQLite",
+    "transport": "Rust WASM"
+  },
+  "runner": {
+    "id": "runner-9TzpIVzE0xCQRRL7",
+    "run": "run-1797124942591405000",
+    "approval": true
+  },
+  "roleTaskCatalog": {
+    "role": "legacy-sdk-private-role",
+    "revision": "agent-legacy-sdk-private-role-1-0-1797124949393021000",
+    "copiedRole": "legacy-sdk-copy",
+    "privateRoleStatus": 403,
+    "privateTaskStatus": 403,
+    "cloneDeniedStatus": 403,
+    "roleUsableWhenShared": true,
+    "catalogModes": [
+      "builtin",
+      "project"
+    ],
+    "task": "task-primary-c354cb2ac81eebbf4ae0eb83",
+    "taskRun": "run-1797124949584177000",
+    "taskStatus": "completed"
+  },
+  "apiInventory": {
+    "callPatterns": 455,
+    "openapiContracts": 248,
+    "generatedRustOperations": 230
+  },
+  "tests": {
+    "rustUnit": 68,
+    "chat": 584,
+    "targetedLegacyWeb": 18,
+    "goTargetedPackages": [
+      "docs/api",
+      "internal/httpapi",
+      "web"
+    ],
+    "guardRejectsRawTaskRead": true,
+    "guardRejectsRawRoleClone": true,
+    "guardRejectsRawChatRoleRead": true,
+    "goFullPackageSeconds": {
+      "agentflow/docs/api": 0.303,
+      "agentflow/web": 10.357,
+      "agentflow/internal/httpapi": 223.668
+    }
+  },
+  "teamWeb": {
+    "runner": "runner-TsRLX3NC0nUONkOJ",
+    "asset": "asset-19946685c4e2924b0b27681b",
+    "restoredRevision": "agent-asset-19946685c4e2924b0b27681b-1-0-1797125131566089000",
+    "deniedViewerWrites": [
+      403,
+      403
+    ]
+  }
+}

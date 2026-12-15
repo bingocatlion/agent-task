@@ -1,0 +1,22 @@
+{
+  "kind": "mantis-project-archive-dispatch-sql-repository-boundary-verification",
+  "passed": true,
+  "goRaceTestsSeconds": {
+    "TestSQLProjectArchiveSerializesRunAndIssueReservation": 4.61,
+    "TestSQLArchiveWorkFenceKeepsExistingRunLifecycle": 1.2,
+    "TestSQLProjectArchiveUsesDurableWorkBlockers": 1.56,
+    "TestSQLProjectArchiveSerializesScheduleEnable": 1.52
+  },
+  "goExit": 0,
+  "combinedAffectedSourceManifestSHA256": "b449cf15ae749c4434a6c4b78b39bf3db61c622ca18a810a3991a0fd0e0d598d",
+  "packageRegression": {
+    "passCount": 4,
+    "exit": 0
+  },
+  "scope": "Four repository regressions and a separate package allowlist test. No HTTP or previous defect reproduction tests.",
+  "minimumPhysicalAvailableBytes": 7069233152,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned RAM ejected; no fixture containers started.",
+  "rawEvidenceFiles": 25,
+  "rawEvidenceManifestSHA256": "998305ba6b5a6d126d13281373b1940d559cdb08a376166fdd3f5e82c648b896"
+}

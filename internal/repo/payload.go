@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 // payloadRow is the generic projection used to read JSON-payload tables.
@@ -63,27 +65,54 @@ func upsert(db *gorm.DB, table string, values map[string]any) error {
 		cols = append(cols, name)
 	}
 	sort.Strings(cols)
-	cl := clause.OnConflict{DoUpdates: clause.AssignmentColumns(cols)}
+	return upsertColumns(db, table, values, cols)
+}
+
+// upsertColumns inserts a row and updates only the given columns on conflict.
+func upsertColumns(db *gorm.DB, table string, values map[string]any, updateCols []string) error {
+	cl := clause.OnConflict{DoUpdates: clause.AssignmentColumns(updateCols)}
+	if db.Dialector.Name() == "postgres" {
+		keys, err := relationalPrimaryKeys()
+		if err != nil {
+			return err
+		}
+		cl.Columns = keys[table]
+		if len(cl.Columns) == 0 {
+			return fmt.Errorf("%s write requires a declared primary key", table)
+		}
+	}
 	if err := db.Table(table).Clauses(cl).Create(values).Error; err != nil {
 		return fmt.Errorf("%s write: %w", table, err)
 	}
 	return nil
 }
 
-// upsertColumns inserts a row and updates only the given columns on conflict.
-func upsertColumns(db *gorm.DB, table string, values map[string]any, updateCols []string) error {
-	cl := clause.OnConflict{DoUpdates: clause.AssignmentColumns(updateCols)}
-	if err := db.Table(table).Clauses(cl).Create(values).Error; err != nil {
-		return fmt.Errorf("%s write: %w", table, err)
+// Map writes have no GORM model attached. PostgreSQL needs the explicit
+// conflict target for DO UPDATE, so reuse the primary keys from the models.
+var relationalPrimaryKeys = sync.OnceValues(func() (map[string][]clause.Column, error) {
+	cache := &sync.Map{}
+	keys := make(map[string][]clause.Column)
+	for _, model := range allModels() {
+		s, err := schema.Parse(model, cache, schema.NamingStrategy{})
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range s.PrimaryFieldDBNames {
+			keys[s.Table] = append(keys[s.Table], clause.Column{Name: key})
+		}
 	}
-	return nil
-}
+	return keys, nil
+})
 
 // insertIgnore inserts a row, keeping the existing row on conflict. gorm's
 // OnConflict{DoNothing} renders an empty ON DUPLICATE KEY UPDATE clause on
 // MySQL, so the dialect-specific statement is built here. Table and column
 // names are compile-time literals; values are always bound as parameters.
 func insertIgnore(db *gorm.DB, table string, values map[string]any) (bool, error) {
+	if db.Dialector.Name() == "postgres" {
+		res := db.Table(table).Clauses(clause.OnConflict{DoNothing: true}).Create(values)
+		return res.RowsAffected > 0, res.Error
+	}
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)

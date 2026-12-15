@@ -7,29 +7,63 @@ import (
 	"net/http"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
 
 type mcpHandlers struct {
 	*deps
+	assetStore assetstore.MCP
+}
+
+func registerMCPConfigurationRoutes(g gin.IRoutes, h *mcpHandlers) {
+	g.GET("/api/mcp-servers", h.mcpServers)
+	g.PUT("/api/mcp-servers", h.mcpServers)
+	g.DELETE("/api/mcp-servers", h.mcpServers)
+	g.POST("/api/mcp-servers/import", h.mcpImport)
+	g.POST("/api/mcp-servers/:id/files", h.mcpFiles)
+	g.GET("/api/mcp-servers/:id/files/*path", h.mcpFile)
+	g.DELETE("/api/mcp-servers/:id/files/*path", h.mcpFile)
+}
+
+func (h *mcpHandlers) configurationList(c *gin.Context) []domain.MCPServerDefinition {
+	userID := int64(0)
+	if current, ok := h.requestUser(c.Request, true); ok {
+		userID = current.ID
+	}
+	items := visibleMCPServersForUser(h.assetStore.MCPServers(), userID)
+	if !h.fixedExecution {
+		return items
+	}
+	allowed, restricted := h.visibleProjectIDSet(c.Request)
+	visible := make([]domain.MCPServerDefinition, 0, len(items))
+	for _, server := range items {
+		projectID := strings.TrimSpace(server.ProjectID)
+		if projectID == "" && server.Scope == "project" {
+			continue
+		}
+		if projectID == "" || !restricted || allowed[projectID] {
+			visible = append(visible, server)
+		}
+	}
+	return visible
+}
+
+func (h *mcpHandlers) refreshSyncAfterMCPWrite() {
+	if !h.fixedExecution && h.repo != nil && h.sync != nil {
+		h.configureSync(h.repo.SyncConfig())
+	}
 }
 
 func (h *mcpHandlers) mcpServers(c *gin.Context) {
 	switch c.Request.Method {
 	case http.MethodGet:
-		items := h.repo.MCPServers()
-		if current, ok := h.requestUser(c.Request, true); ok {
-			items = visibleMCPServersForUser(items, current.ID)
-		} else {
-			items = visibleMCPServersForUser(items, 0)
-		}
-		c.JSON(200, domain.PublicMCPServers(items))
+		c.JSON(http.StatusOK, domain.PublicMCPServers(h.configurationList(c)))
 	case http.MethodDelete:
 		id := strings.TrimSpace(c.Query("id"))
-		server, ok := h.repo.MCPServer(id)
+		server, ok := h.assetStore.MCPServer(id)
 		if !ok {
 			c.JSON(http.StatusNotFound, map[string]string{"error": "MCP 不存在"})
 			return
@@ -37,13 +71,25 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 		if !h.allowMCPServerWrite(c, server) {
 			return
 		}
-		respond(c, h.repo.DeleteMCPServer(id))
+		if scoped, ok := h.assetStore.(assetstore.ScopedMCP); ok {
+			if err := scoped.DeleteMCPServerForSnapshot(server); err != nil {
+				respondMCPWriteError(c, err)
+				return
+			}
+			respond(c, nil)
+			return
+		}
+		if h.fixedExecution {
+			fixedExecutionUnavailable(c)
+			return
+		}
+		respond(c, h.assetStore.DeleteMCPServer(id))
 	case http.MethodPut:
 		var v domain.MCPServerDefinition
 		if !decode(c, &v) {
 			return
 		}
-		existing, found := h.repo.MCPServer(v.ID)
+		existing, found := h.assetStore.MCPServer(v.ID)
 		if found {
 			if !h.allowMCPServerWrite(c, existing) {
 				return
@@ -57,12 +103,12 @@ func (h *mcpHandlers) mcpServers(c *gin.Context) {
 		} else if !h.authorizeMCPDestination(c, &v) {
 			return
 		}
-		saved, err := h.repo.SaveMCPServers(repo.MCPServerChange{Definition: v, Previous: existing})
+		saved, err := h.assetStore.SaveMCPServers(assetstore.MCPServerChange{Definition: v, Previous: existing})
 		if err != nil {
 			respondMCPWriteError(c, err)
 			return
 		}
-		h.configureSync(h.repo.SyncConfig())
+		h.refreshSyncAfterMCPWrite()
 		c.JSON(http.StatusOK, domain.PublicMCPServer(saved[0]))
 	}
 }
@@ -85,6 +131,13 @@ func (d deps) allowMCPServerWrite(c *gin.Context, server domain.MCPServerDefinit
 
 func (h *mcpHandlers) authorizeMCPDestination(c *gin.Context, server *domain.MCPServerDefinition) bool {
 	server.Scope = strings.TrimSpace(server.Scope)
+	if h.fixedExecution {
+		if strings.TrimSpace(server.MarketID) != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "此执行后端不支持保存市场 MCP 配置"})
+			return false
+		}
+		server.ProjectID = strings.TrimSpace(server.ProjectID)
+	}
 	if server.Scope != "personal" {
 		return h.allowMCPServerWrite(c, *server)
 	}
@@ -123,12 +176,16 @@ func (h *mcpHandlers) mcpImport(c *gin.Context) {
 		}
 		seen[key] = i
 	}
-	changes := make([]repo.MCPServerChange, 0, len(imported))
+	changes := make([]assetstore.MCPServerChange, 0, len(imported))
 	for i, item := range imported {
 		item.Scope = strings.TrimSpace(item.Scope)
-		existing, found := h.repo.MCPServer(item.ID)
+		existing, found := h.assetStore.MCPServer(item.ID)
 		if found {
 			if !h.allowMCPServerWrite(c, existing) {
+				return
+			}
+			if h.fixedExecution && existing.MarketID != "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "市场 MCP 不能直接修改，请移除后重新添加"})
 				return
 			}
 			if (existing.Scope == "personal") != (item.Scope == "personal") {
@@ -143,23 +200,23 @@ func (h *mcpHandlers) mcpImport(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": fmt.Sprintf("第 %d 项无效: %v", i+1, err)})
 			return
 		}
-		changes = append(changes, repo.MCPServerChange{Definition: item, Previous: existing})
+		changes = append(changes, assetstore.MCPServerChange{Definition: item, Previous: existing})
 	}
-	saved, err := h.repo.SaveMCPServers(changes...)
+	saved, err := h.assetStore.SaveMCPServers(changes...)
 	if err != nil {
 		respondMCPWriteError(c, err)
 		return
 	}
-	h.configureSync(h.repo.SyncConfig())
-	c.JSON(200, map[string]any{"imported": len(saved), "servers": domain.PublicMCPServers(saved)})
+	h.refreshSyncAfterMCPWrite()
+	c.JSON(http.StatusOK, map[string]any{"imported": len(saved), "servers": domain.PublicMCPServers(saved)})
 }
 
 func respondMCPWriteError(c *gin.Context, err error) {
-	if errors.Is(err, repo.ErrMCPImportDuplicateID) {
+	if errors.Is(err, assetstore.ErrMCPImportDuplicateID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if errors.Is(err, repo.ErrMCPServerChanged) {
+	if errors.Is(err, assetstore.ErrMCPServerChanged) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}

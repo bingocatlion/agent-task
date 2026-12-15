@@ -1,0 +1,459 @@
+{
+  "date": "2026-12-13",
+  "change": "deliver-mantis-execution-desktop-web",
+  "tasks": [
+    "5.3",
+    "5.5"
+  ],
+  "status": "verified subset",
+  "browser": {
+    "chromium": "158.0.8127.108",
+    "storage": "isolated SQLite",
+    "checks": [
+      {
+        "method": "GET",
+        "path": "/api/platform/public-url",
+        "status": 200
+      },
+      {
+        "method": "PUT",
+        "path": "/api/platform/public-url",
+        "status": 200
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/public-url",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/git-http-hosts",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-http-hosts",
+        "status": 201
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-http-hosts/192.0.2.56%3A8080",
+        "status": 412,
+        "code": "http_host_trust_changed"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-http-hosts/192.0.2.56%3A8080",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/git-https-hosts",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-https-hosts/preview",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-https-hosts",
+        "status": 201
+      },
+      {
+        "method": "PUT",
+        "path": "/api/platform/git-https-hosts/git-ci.example.org%3A8443",
+        "status": 200
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-https-hosts/git-ci.example.org%3A8443",
+        "status": 412,
+        "code": "https_host_trust_changed"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-https-hosts/git-ci.example.org%3A8443",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/git-ssh-hosts",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-ssh-hosts/preview",
+        "status": 200
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-ssh-hosts",
+        "status": 201
+      },
+      {
+        "method": "PUT",
+        "path": "/api/platform/git-ssh-hosts/git-ssh.example.org%3A2222",
+        "status": 200
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-ssh-hosts/git-ssh.example.org%3A2222",
+        "status": 412,
+        "code": "ssh_host_trust_changed"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-ssh-hosts/git-ssh.example.org%3A2222",
+        "status": 204
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/platform/git-ssh-hosts/git-ssh.example.org%3A2222",
+        "status": 0
+      },
+      {
+        "method": "POST",
+        "path": "/api/projects/rust-sdk-project/credentials",
+        "status": 201
+      },
+      {
+        "method": "PUT",
+        "path": "/api/projects/rust-sdk-project/credentials/yQwD_uEo1dZCDCM1",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/projects/rust-sdk-project/credentials",
+        "status": 200
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/projects/rust-sdk-project/credentials/yQwD_uEo1dZCDCM1",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/projects/rust-sdk-project/credentials",
+        "status": 200
+      },
+      {
+        "method": "GET",
+        "path": "/api/schedule-job-executions/dashboard?projectId=rust-sdk-project&status=failed&since=2026-01-01T00%3A00%3A00Z&q=name+%26+job&offset=0&limit=5",
+        "status": 200
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/issues/issue-1797141834670297000?force=true",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/api/issues/issue-1797141834670297000",
+        "status": 404,
+        "code": ""
+      },
+      {
+        "method": "GET",
+        "path": "/api/platform/public-url",
+        "status": 403,
+        "code": ""
+      },
+      {
+        "method": "POST",
+        "path": "/api/platform/git-https-hosts",
+        "status": 403,
+        "code": ""
+      },
+      {
+        "method": "POST",
+        "path": "/api/projects/rust-sdk-project/credentials",
+        "status": 403,
+        "code": ""
+      }
+    ]
+  },
+  "browserRoute": "/?mantisLegacy=1",
+  "revisionHeader": "If-Match",
+  "rustUnitTestsPassed": 96,
+  "tauriUnitTestsPassed": 13,
+  "tauriOptInTestsIgnored": 1,
+  "legacyWebTestsPassed": 26,
+  "goTestsPassed": [
+    "TestGitHTTPCredentialsSettings",
+    "TestGitHTTPHostAuthorizationUsesTheInstanceAddress",
+    "TestPlatformGitHTTPSHostAuthorization",
+    "TestPlatformGitHTTPSIPv6Authorization",
+    "TestDeleteIssueSeesRunThatWasJustCancelled",
+    "TestDeleteIssueEndpoint",
+    "TestDeleteIssueExecutionHistory",
+    "TestPublicURLRequiresPlatformAdmin",
+    "TestPublicURLPageSettingOverridesEnvironment",
+    "TestPublicURLEmptyValueClears",
+    "TestPublicURLRejectsUnusableAddresses",
+    "TestPublicURLWarnsAboutLoopback",
+    "TestProjectCredentialsHTTPAndSessionBinding",
+    "TestProjectCredentialsRunnerClaimScope",
+    "TestPlatformSSHRevocationPreservesRunnerLocalPin",
+    "TestScheduleJobExecutionsFollowJobAccess",
+    "TestScheduleJobExecutionsMarkCleanedUpConversations",
+    "TestPlatformGitSSHHostTrustAPI",
+    "TestPlatformGitSSHHostProbe",
+    "TestPlatformGitSSHHostProbeWithRunner"
+  ],
+  "auditRejected": [
+    "Git HTTPS unregistered operation",
+    "Git SSH raw fetch alias",
+    "project credentials direct fetch",
+    "schedule execution dashboard direct fetch"
+  ],
+  "inventory": {
+    "callPatterns": 479,
+    "openApiOperations": 363,
+    "generatedRustOperations": 363,
+    "dynamicFormsWithoutResolvedOperation": 30,
+    "dynamicForms": [
+      {
+        "file": "chatbot/src/GenerationDiagnostics.jsx",
+        "sink": "api",
+        "method": "GET",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/RichContent.jsx",
+        "sink": "fetch",
+        "method": "GET",
+        "expression": "artifact.url",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "api",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "chatPath(path)",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/assistant-sdk.js",
+        "sink": "EventSource",
+        "method": "GET",
+        "expression": "href",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/useChat.js",
+        "sink": "api",
+        "method": "GET",
+        "expression": "projectChatPath(path)",
+        "operations": [],
+        "occurrences": 2
+      },
+      {
+        "file": "mantis/web/src/AgentPanel.tsx",
+        "sink": "request",
+        "method": "GET",
+        "expression": "requestId",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "mantis/web/src/execution/desktop-chat.ts",
+        "sink": "executionFetch",
+        "method": "?",
+        "expression": "target.href",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "mantis/web/src/mcpConnection.ts",
+        "sink": "fetch",
+        "method": "POST",
+        "expression": "endpoint",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app.js",
+        "sink": "executionResponse",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assets.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assets.js",
+        "sink": "skillFileResponse",
+        "method": "GET",
+        "expression": "url",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assistant-models.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assistant-models.js",
+        "sink": "fetchCatalog",
+        "method": "GET",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-http-credentials.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "DELETE",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-http-credentials.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "PUT",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-ssh-keys.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "DELETE",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-ssh-keys.js",
+        "sink": "request",
+        "method": "GET",
+        "expression": "PUT",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/knowledge.js",
+        "sink": "executionResponse",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/runs.js",
+        "sink": "fetch",
+        "method": "GET",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/runs.js",
+        "sink": "fetch",
+        "method": "GET",
+        "expression": "url",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/runs.js",
+        "sink": "fetch",
+        "method": "HEAD",
+        "expression": "httpsCandidate",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/bot-approve.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/bot-bind.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/extensions/agentflow-workspace/extension.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "new URL(path.slice(1), apiBase || origin())",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/extensions/agentflow-workspace/extension.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "operation",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/login.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/vscode.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "new URL(path.slice(1), pageBase)",
+        "operations": [],
+        "occurrences": 1
+      }
+    ]
+  }
+}

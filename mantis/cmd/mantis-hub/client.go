@@ -568,17 +568,9 @@ func synchronize(ctx context.Context, c apiClient, project, change, file string,
 		}
 		changed := 0
 		if len(pending) > 0 {
-			origin, err := checkPendingSource(ctx, file, pending)
+			result, origin, err := applyChecklistFile(ctx, file, pending)
 			if err != nil {
-				return err
-			}
-			plan, err := openspecfile.PreviewWriteback(file, pending)
-			if err == nil {
-				changed, err = plan.Apply()
-			}
-			if err != nil {
-				var conflict *openspecfile.Conflict
-				if errors.As(err, &conflict) {
+				if conflict := result.Conflict; conflict != nil {
 					return errors.Join(err, reportWriteback(ctx, c, "/openspec/conflict", bindSyncReport(hub.SyncInput{
 						Project: project, Change: change, FileSHA256: conflict.Fingerprint,
 						Tasks: conflict.Tasks, Mismatches: conflict.Mismatches,
@@ -586,8 +578,9 @@ func synchronize(ctx context.Context, c apiClient, project, change, file string,
 				}
 				return err
 			}
+			changed = result.Written
 			if err := reportWriteback(ctx, c, "/openspec/ack", bindSyncReport(hub.SyncInput{
-				Project: project, Change: change, FileSHA256: plan.AfterSHA256, Tasks: pending,
+				Project: project, Change: change, FileSHA256: result.SHA256, Tasks: pending,
 			}, origin)); err != nil {
 				return err
 			}

@@ -4,22 +4,22 @@
   "version": "0.1.0",
   "identifier": "com.mantis.taskhub",
   "build": {
-    "beforeBuildCommand": "node scripts/sidecar.mjs && npm run build",
-    "beforeDevCommand": "node scripts/sidecar.mjs && npm run dev",
+    "beforeBuildCommand": "npm run build:execution && npm run build && node scripts/sidecar.mjs",
+    "beforeDevCommand": "npm run build:execution && node scripts/stage-desktop-chat.mjs && node scripts/sidecar.mjs && npm --ignore-scripts run dev",
     "devUrl": "http://127.0.0.1:5173",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [{"label": "main", "title": "Mantis", "width": 1200, "height": 800}],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self' data:"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["binaries/mantis-hub"],
+    "externalBin": ["binaries/mantis-hub", "binaries/mantis-execution", "binaries/mantis-runner", "binaries/mantis-gate-mcp"],
     "resources": {
       "../dist/": "web/",
       "../../README.md": "README.md",

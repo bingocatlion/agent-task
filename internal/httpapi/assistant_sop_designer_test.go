@@ -211,9 +211,16 @@ func TestSOPDesignerDraftNormalization(t *testing.T) {
 	if err := json.Unmarshal(drafts[0].Body, &body); err != nil || body["id"] != "sop-a" || body["name"] != "交付" {
 		t.Fatalf("draft body = %s %v", drafts[0].Body, err)
 	}
-	fresh := sopDesignerDrafts(assistantRequest{Surface: assistantSurfaceSOPDesigner, WorkflowID: "sop-new"}, []assistantDraft{{Tool: "workflows_save", Body: json.RawMessage(`{"name":"新流程"}`)}})
+	fresh := sopDesignerDrafts(assistantRequest{Surface: assistantSurfaceSOPDesigner, WorkflowID: "sop-new"}, []assistantDraft{{Tool: "workflows_save", Body: json.RawMessage(`{"name":"新流程","edges":[{"source":"a","target":"b"},{"id":"edge-a-b","source":"a","target":"c"}]}`)}})
 	if strings.Contains(string(fresh[0].Body), "sop-new") {
 		t.Fatal("an empty canvas pinned the draft to a LOOP id")
+	}
+	var normalized struct {
+		Edges []domain.WorkflowEdge `json:"edges"`
+	}
+	if err := json.Unmarshal(fresh[0].Body, &normalized); err != nil ||
+		len(normalized.Edges) != 2 || normalized.Edges[0].ID != "edge-a-b-2" || normalized.Edges[1].ID != "edge-a-b" {
+		t.Fatalf("missing or changed edge identities: %s (%v)", fresh[0].Body, err)
 	}
 }
 

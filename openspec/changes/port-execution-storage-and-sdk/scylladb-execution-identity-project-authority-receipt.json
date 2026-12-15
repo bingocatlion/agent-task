@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 2,
+    "manifest": "002_execution_identity_project_authority.cql",
+    "sha256": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+    "preservedV1SHA256": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+    "fixture": "ScyllaDB 2025.1.17, native linux/arm64, isolated local vnode single member and datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "d1aaf3631cc7dd2f7b95f4d61c4b867d44c59aeadc2b1cfc6faf82807dd2d24b",
+    "finalReadonlyStatusExecutionSHA256": "4ab6f665f1276e6f4f80186b9f98bbce6595b34d670665075c39a43488084c19",
+    "priorFixture": "Provisioned the exact compiled v1 CQL and a known v1 ledger and run anchor. Separately the storage test installs only v1 and creates the run and lease using the v1 command adapter.",
+    "statusVersions": [1, 2],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "oldLedgerAndRunPreserved": true,
+    "oldPayloadWriteTimePreserved": true,
+    "listenerObserved": false
+  },
+  "authority": {
+    "test": "TestScyllaExecutionHTTPIdentityTokensAndProjectAuthority",
+    "scope": "Existing execution auth and token HTTP handlers, and the existing project authorization guards mounted on test probes with separate ScyllaDB implementations, no SQL data source.",
+    "verified": [
+      "local setup, case-insensitive login, failed password denial and HttpOnly session across two connections",
+      "both an existing signed session and its personal bearer lose administrator elevation after demotion, and a cookie with mismatched login and account ID is rejected",
+      "exclusive first local administrator, collision-probed account IDs, and interrupted bootstrap recovery in the direct storage tests",
+      "read-only project access and denial of read-only writes, plus a member's granted write access",
+      "existing token loses access to the original project immediately after roster revocation, including in the project listing despite an old candidate row",
+      "unique token ID and hash, no exposure on listing, owner-only single revocation and denial of subsequent bearer access"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv2.sarFtq",
+    "nativeCLIMigrationLog": "scylla-v2-cli-migration.log",
+    "v1RunBeforeLog": "cli-v1-run-before.log",
+    "v1RunAfterLog": "cli-v1-run-after.log",
+    "initialStoreCoverageLog": "scylla-v2-direct-first.log",
+    "initialStorePackageSeconds": 4.434,
+    "initialHTTPLog": "scylla-v2-http-first.log",
+    "initialHTTPPackageSeconds": 3.051,
+    "initialHTTPCaseSeconds": 0.94,
+    "fullStoreRaceLog": "scylla-v2-direct-full-race.log",
+    "fullStoreRacePackageSeconds": 41.07,
+    "fullStoreRaceCasesPerRepetition": 18,
+    "fullStoreRaceRepetitions": 3,
+    "httpRaceLog": "scylla-v2-http-race.log",
+    "httpRacePackageSeconds": 15.433,
+    "httpRaceRepetitions": 3,
+    "corruptRosterRaceLog": "scylla-v2-project-corrupt-roster-race.log",
+    "corruptRosterRacePackageSeconds": 3.125,
+    "corruptRosterRaceRepetitions": 3,
+    "relatedGoRegressionLog": "scylla-v2-related-regression.log",
+    "relatedCLIAndRepoPackageSeconds": [5.274, 9.221]
+  },
+  "remaining": [
+    "Complete project join, business-domain and repository binding, workflow and Runner stores, and native execution API and Worker assembly",
+    "Multi-node failover, production database capacity, data import and rollback"
+  ]
+}

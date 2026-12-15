@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 )
 
@@ -16,7 +17,7 @@ func TestAssistantSessionReadsFollowTheLatestReply(t *testing.T) {
 	if err := s.PutAssistantSession(11, domain.AssistantSession{ID: "chat", Title: "chat"}); err != nil {
 		t.Fatal(err)
 	}
-	state := func(reader int64) AssistantGenerationState {
+	state := func(reader int64) assistantstore.GenerationState {
 		t.Helper()
 		return s.AssistantGenerationStatuses(reader, []string{"chat"})["chat"]
 	}

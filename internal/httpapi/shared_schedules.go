@@ -6,9 +6,8 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/schedulestore"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 // scheduleProjectAllowed guards every schedule job: AI jobs run with full
@@ -20,7 +19,7 @@ func (h *scheduleHandlers) scheduleProjectAllowed(r *http.Request, id string, wr
 	if !authenticated || user == nil {
 		return !authRequired()
 	}
-	project, ok := h.repo.Project(id)
+	project, ok := h.executionProject(id)
 	if !ok {
 		// A job can outlive its project (or use the default "platform" id);
 		// only platform admins manage those.
@@ -50,7 +49,7 @@ func (h *scheduleHandlers) scheduleJobAllowed(r *http.Request, job domain.Schedu
 	if h.scheduleProjectAllowed(r, job.ProjectID, write) {
 		return true
 	}
-	if _, exists := h.repo.Project(job.ProjectID); exists || job.OwnerUserID == 0 {
+	if _, exists := h.executionProject(job.ProjectID); exists || job.OwnerUserID == 0 {
 		return false
 	}
 	user, ok := h.requestUser(r, true)
@@ -69,7 +68,7 @@ func (h *scheduleHandlers) visibleScheduleJobs(r *http.Request, jobs []domain.Sc
 	for _, job := range jobs {
 		if h.scheduleJobAllowed(r, job, false) {
 			if job.SharedTaskID != "" {
-				if version, err := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion); err == nil {
+				if version, err := h.scheduleStorage().SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion); err == nil {
 					job.References = domain.CloneAssistantReferences(version.References)
 				}
 			} else if h.assistant != nil && len(job.References) > 0 {
@@ -103,7 +102,7 @@ func (h *scheduleHandlers) sharedScheduleTasks(c *gin.Context) {
 			return
 		}
 	}
-	items, err := h.repo.SharedScheduleTasks()
+	items, err := h.scheduleStorage().SharedScheduleTasks()
 	if err != nil {
 		respond(c, err)
 		return
@@ -117,7 +116,7 @@ func (h *scheduleHandlers) sharedScheduleVersions(c *gin.Context) {
 			return
 		}
 	}
-	items, err := h.repo.SharedScheduleVersions(c.Param("id"))
+	items, err := h.scheduleStorage().SharedScheduleVersions(c.Param("id"))
 	if err != nil {
 		respond(c, err)
 		return
@@ -129,12 +128,12 @@ func (h *scheduleHandlers) sharedScheduleVersions(c *gin.Context) {
 	c.JSON(200, items)
 }
 func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
-	job, ok := h.repo.ScheduleJob(c.Param("id"))
+	job, ok := h.scheduleStorage().ScheduleJob(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "定时任务不存在"})
 		return
 	}
-	if _, exists := h.repo.Project(job.ProjectID); !exists {
+	if _, exists := h.executionProject(job.ProjectID); !exists {
 		c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的定时任务访问权限"})
 		return
 	}
@@ -163,7 +162,7 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 	if input.Parameters == nil {
 		input.Parameters = []domain.ScheduleParameter{}
 	}
-	project, _ := h.repo.Project(job.ProjectID)
+	project, _ := h.executionProject(job.ProjectID)
 	v := domain.SharedScheduleVersion{Name: strings.TrimSpace(input.Name), Description: strings.TrimSpace(input.Description), Prompt: strings.TrimSpace(input.Prompt), Parameters: input.Parameters, ChangeNote: strings.TrimSpace(input.ChangeNote), Model: job.AssistantModel, Cron: job.Cron, IntervalSec: job.IntervalSec, SourceProjectName: project.Name}
 	if v.Name == "" {
 		v.Name = job.Name
@@ -171,12 +170,12 @@ func (h *scheduleHandlers) publishSharedSchedule(c *gin.Context) {
 	if v.Prompt == "" {
 		v.Prompt = job.AssistantPrompt
 	}
-	published, err := h.repo.PublishSharedSchedule(job.ID, job.ProjectID, v, *input.BaseVersion)
-	if errors.Is(err, repo.ErrSharedScheduleReferences) {
+	published, err := h.scheduleStorage().PublishSharedSchedule(job.ID, job.ProjectID, v, *input.BaseVersion)
+	if errors.Is(err, schedulestore.ErrSharedReferences) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	if errors.Is(err, repo.ErrSharedScheduleVersionConflict) {
+	if errors.Is(err, schedulestore.ErrSharedVersionConflict) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
@@ -197,7 +196,7 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 		job.ProjectID = "platform"
 	}
 	// A subscription runs as the target project's Owner, so the project must exist.
-	if _, exists := h.repo.Project(job.ProjectID); !exists {
+	if _, exists := h.executionProject(job.ProjectID); !exists {
 		c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的定时任务访问权限"})
 		return false
 	}
@@ -211,8 +210,8 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 		c.JSON(400, gin.H{"error": "订阅需要明确的共享任务和版本，且必须是 AI 定时任务"})
 		return false
 	}
-	v, err := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	v, err := h.scheduleStorage().SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)
+	if errors.Is(err, schedulestore.ErrSharedVersionNotFound) {
 		c.JSON(404, gin.H{"error": "共享任务版本不存在"})
 		return false
 	}
@@ -225,7 +224,7 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 		respond(c, err)
 		return false
 	}
-	if err := h.repo.ValidateSharedScheduleAssets(v); err != nil {
+	if err := h.scheduleStorage().ValidateSharedScheduleAssets(v); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return false
 	}
@@ -233,7 +232,7 @@ func (h *scheduleHandlers) bindSharedSchedule(c *gin.Context, job *domain.Schedu
 		c.JSON(400, gin.H{"error": "订阅任务的引用由共享版本维护，不能替换"})
 		return false
 	}
-	project, _ := h.repo.Project(job.ProjectID)
+	project, _ := h.executionProject(job.ProjectID)
 	job.OwnerUserID = project.OwnerID
 	job.ParameterValues = values
 	job.AssistantPrompt = ""

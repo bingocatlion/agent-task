@@ -32,27 +32,40 @@ type Host interface {
 }
 
 type Service struct {
-	repo      Repository
-	store     Store
-	cfg       Config
-	host      Host
-	now       Clock
-	archiveMu sync.Mutex
-	archiving map[string]struct{}
-	routedMu  sync.Mutex
-	routed    map[string]bool
+	repo          Repository
+	store         Store
+	databaseBlobs bool
+	cfg           Config
+	host          Host
+	now           Clock
+	archiveMu     sync.Mutex
+	archiving     map[string]struct{}
+	routedMu      sync.Mutex
+	routed        map[string]bool
 }
 
 func NewService(st Repository, store Store, cfg Config) *Service {
-	if store == nil {
+	databaseBlobs := store == nil
+	if databaseBlobs {
 		store = NewDBStore(st)
 	}
-	return &Service{repo: st, store: store, cfg: cfg, now: utcNow}
+	return &Service{repo: st, store: store, databaseBlobs: databaseBlobs, cfg: cfg, now: utcNow}
 }
 
 func (s *Service) SetHost(h Host) { s.host = h }
 
 func (s *Service) Enabled() bool { return s != nil }
+
+func (s *Service) PreviewByRun(runID string) (domain.RunPreview, bool) {
+	return s.repo.PreviewByRun(runID)
+}
+
+func (s *Service) RunsAwaitingBuiltPreview() ([]string, error) {
+	if !s.Enabled() {
+		return nil, nil
+	}
+	return s.repo.RunsAwaitingBuiltPreview()
+}
 
 func (s *Service) Config() Config {
 	if s == nil {
@@ -127,7 +140,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 			}
 		}
 		if existing.Status == domain.PreviewReady {
-			replacedKey = existing.StorageKey
+			replacedKey = bundleKey(existing)
 		}
 		preview = existing
 		preview.Status = domain.PreviewPending
@@ -161,13 +174,7 @@ func (s *Service) beginFinalization(run domain.Run, fromBuild bool) bool {
 		log.Printf("preview create %s: %v", run.ID, err)
 		return false
 	}
-	if replacedKey != "" && s.store != nil {
-		if n, err := s.repo.CountReadyStorageKey(replacedKey); err == nil && n == 0 {
-			if err := s.store.Delete(context.Background(), replacedKey); err != nil {
-				log.Printf("preview replace blob %s: %v", run.ID, err)
-			}
-		}
-	}
+	s.reclaimBundle(replacedKey)
 	until := now.Add(s.cfg.FinalizationTimeout)
 	if err := s.repo.SetRunWorkspaceCleanupHold(run.ID, until); err != nil {
 		log.Printf("preview hold %s: %v", run.ID, err)
@@ -241,13 +248,15 @@ func (s *Service) finalizeLocal(run domain.Run, preview domain.RunPreview) {
 		workspace = s.host.RunWorkspace(run.ID)
 	}
 	if err := s.ArchiveLocal(ctx, run, preview, workspace); err != nil && !errors.Is(err, ErrPreviewBusy) && !errors.Is(err, ErrPreviewGone) {
-		s.Fail(preview, err)
+		log.Printf("preview archive %s: %v", preview.ID, err)
 	}
 }
 
-func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview domain.RunPreview, workspace string) error {
+func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview domain.RunPreview, workspace string) (archiveErr error) {
 	if strings.TrimSpace(workspace) == "" {
-		return errors.New("run workspace is not available for preview archive")
+		err := errors.New("run workspace is not available for preview archive")
+		s.Fail(preview, err)
+		return err
 	}
 	if !s.tryLocalArchive(preview.ID) {
 		return ErrPreviewBusy
@@ -257,7 +266,8 @@ func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview doma
 	if lease <= 0 {
 		lease = DefaultFinalizeAfter
 	}
-	live, claimed, err := s.repo.ClaimPreviewArchive(preview.ID, s.clock(), s.clock().Add(lease))
+	now := s.clock()
+	live, claimed, err := s.repo.ClaimPreviewArchive(preview.ID, now, now.Add(lease))
 	if err != nil {
 		return err
 	}
@@ -265,6 +275,7 @@ func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview doma
 		return ErrPreviewBusy
 	}
 	preview = live
+	defer func() { s.Fail(preview, archiveErr) }()
 	s.event(run.ID, "preview.archive.started", "archiving "+preview.SourcePath)
 	tmp, err := os.CreateTemp("", "preview-*.tar.zst")
 	if err != nil {
@@ -277,7 +288,7 @@ func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview doma
 	}()
 	result, err := ArchiveDir(workspace, preview.SourcePath, preview.EntryFile, s.limits(), tmp)
 	if err != nil {
-		if s.skipIfNonFrontend(run, workspace, err) {
+		if s.skipIfNonFrontend(preview, workspace, err) {
 			return nil
 		}
 		return err
@@ -285,10 +296,7 @@ func (s *Service) ArchiveLocal(ctx context.Context, run domain.Run, preview doma
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err := s.store.Put(ctx, result.StorageKey, tmp, result.CompressedSize, result.SHA256); err != nil {
-		return err
-	}
-	return s.markReady(preview, result, run)
+	return s.publishArchive(ctx, preview, result, run, tmp)
 }
 
 func (s *Service) AcceptUpload(ctx context.Context, previewID, runnerID, token string, body io.Reader) error {
@@ -303,7 +311,7 @@ func (s *Service) AcceptUpload(ctx context.Context, previewID, runnerID, token s
 		return errors.New("preview upload token mismatch")
 	}
 	now := s.clock()
-	if !preview.UploadExpiresAt.IsZero() && now.After(preview.UploadExpiresAt) {
+	if !preview.UploadExpiresAt.IsZero() && !now.Before(preview.UploadExpiresAt) {
 		return errors.New("preview upload token expired")
 	}
 	if preview.Status != domain.PreviewPending && preview.Status != domain.PreviewArchiving {
@@ -336,15 +344,11 @@ func (s *Service) AcceptUpload(ctx context.Context, previewID, runnerID, token s
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err := s.store.Put(ctx, result.StorageKey, tmp, result.CompressedSize, result.SHA256); err != nil {
-		return err
-	}
 	run, _ := s.repo.Run(preview.RunID)
-	return s.markReady(preview, result, run)
+	return s.publishArchive(ctx, preview, result, run, tmp)
 }
 
-func (s *Service) markReady(preview domain.RunPreview, result Result, run domain.Run) error {
-	now := s.clock()
+func (s *Service) publishArchive(ctx context.Context, preview domain.RunPreview, result Result, run domain.Run, source io.Reader) error {
 	retention := s.cfg.DefaultRetention
 	if run.WorkflowSnapshot.Preview != nil {
 		if custom := run.WorkflowSnapshot.Preview.Retention(); custom > 0 {
@@ -354,19 +358,30 @@ func (s *Service) markReady(preview domain.RunPreview, result Result, run domain
 	if retention <= 0 || retention > MaxRetention {
 		retention = DefaultRetention
 	}
-	preview.Status = domain.PreviewReady
 	preview.StorageKey = result.StorageKey
 	preview.ContentSHA256 = result.SHA256
 	preview.CompressedSize = result.CompressedSize
 	preview.ExpandedSize = result.ExpandedSize
 	preview.FileCount = result.FileCount
 	preview.EntryFile = result.EntryFile
-	preview.ErrorText = ""
-	preview.UploadTokenHash = ""
-	preview.ArchiveLeaseUntil = time.Time{}
-	preview.ExpiresAt = now.Add(retention)
-	preview.UpdatedAt = now
-	ok, err := s.repo.MarkPreviewReadyIfArchiving(preview)
+	var ok bool
+	var err error
+	if s.databaseBlobs {
+		content, _, readErr := readPreviewBlob(ctx, source, result.CompressedSize, result.SHA256)
+		if readErr != nil {
+			return readErr
+		}
+		now := s.clock()
+		preview.ExpiresAt = now.Add(retention)
+		ok, err = s.repo.PublishPreviewArchiveWithBlob(ctx, preview, content, now)
+	} else {
+		if err := s.store.Put(ctx, result.StorageKey, source, result.CompressedSize, result.SHA256); err != nil {
+			return err
+		}
+		now := s.clock()
+		preview.ExpiresAt = now.Add(retention)
+		ok, err = s.repo.PublishPreviewArchive(preview, now)
+	}
 	if err != nil {
 		return err
 	}
@@ -391,16 +406,24 @@ func (s *Service) shouldSkipNonFrontend(run domain.Run, workspace string) bool {
 	return !previewEntryExists(workspace, run.WorkflowSnapshot.Preview)
 }
 
-func (s *Service) skipIfNonFrontend(run domain.Run, workspace string, err error) bool {
+func (s *Service) skipIfNonFrontend(preview domain.RunPreview, workspace string, err error) bool {
 	if err == nil || !errors.Is(err, ErrMissingIndex) {
 		return false
 	}
 	if found, _ := domain.DetectFrontendProject(workspace); found {
 		return false
 	}
-	s.Skip(run, "工作区没有前端工程，已跳过预览")
+	const reason = "工作区没有前端工程，已跳过预览"
+	closed, err := s.repo.ClosePreviewArchive(preview, domain.PreviewSkipped, reason, s.clock())
+	if err != nil {
+		log.Printf("preview skip %s: %v", preview.ID, err)
+	}
+	if !closed {
+		return false
+	}
+	s.onPreviewSkipped(preview.RunID, reason)
 	if s.host != nil {
-		s.host.ReleaseWorkspace(run.ID)
+		s.host.ReleaseWorkspace(preview.RunID)
 	}
 	return true
 }
@@ -451,22 +474,26 @@ func (s *Service) Skip(run domain.Run, reason string) {
 		case domain.PreviewReady, domain.PreviewSkipped, domain.PreviewDeleted, domain.PreviewDeleting, domain.PreviewExpired:
 			return
 		}
-		preview = existing
-		preview.Status = domain.PreviewSkipped
-		preview.ErrorText = reason
-		preview.UploadTokenHash = ""
-		preview.ArchiveLeaseUntil = time.Time{}
-		preview.UpdatedAt = now
-	}
-	if err := s.repo.PutPreview(preview); err != nil {
+		changed, err := s.repo.ClosePreviewArchive(existing, domain.PreviewSkipped, reason, now)
+		if err != nil {
+			log.Printf("preview skip %s: %v", run.ID, err)
+		}
+		if !changed {
+			return
+		}
+	} else if err := s.repo.PutPreview(preview); err != nil {
 		log.Printf("preview skip %s: %v", run.ID, err)
 		return
 	}
-	_ = s.repo.ClearRunWorkspaceCleanupHold(preview.RunID)
+	s.onPreviewSkipped(preview.RunID, reason)
+}
+
+func (s *Service) onPreviewSkipped(runID, reason string) {
+	_ = s.repo.ClearRunWorkspaceCleanupHold(runID)
 	if s.host != nil {
-		s.host.CancelPreviewArchive(preview.RunID)
+		s.host.CancelPreviewArchive(runID)
 	}
-	s.event(preview.RunID, "preview.skipped", reason)
+	s.event(runID, "preview.skipped", reason)
 }
 
 func (s *Service) Fail(preview domain.RunPreview, err error) {
@@ -474,7 +501,7 @@ func (s *Service) Fail(preview domain.RunPreview, err error) {
 		return
 	}
 	msg := clipPreviewError(err.Error())
-	ok, putErr := s.repo.FailPreviewIfOpen(preview.ID, msg, s.clock())
+	ok, putErr := s.repo.ClosePreviewArchive(preview, domain.PreviewFailed, msg, s.clock())
 	if putErr != nil {
 		log.Printf("preview fail persist %s: %v", preview.ID, putErr)
 		return
@@ -515,7 +542,9 @@ func (s *Service) OnArchiveTaskCompleted(task domain.RunnerTask) {
 		}
 		return
 	}
-	if task.Status == domain.RunnerTaskSuccess {
+	spec := task.PreviewArchive
+	if task.Status == domain.RunnerTaskSuccess || spec == nil || spec.PreviewID != preview.ID ||
+		preview.UploadTokenHash == "" || !tokenHashEqual(spec.UploadToken, preview.UploadTokenHash) {
 		return
 	}
 	s.Fail(preview, errors.New(strings.TrimSpace(task.Error)))
@@ -563,23 +592,21 @@ func (s *Service) reconcileOne(preview domain.RunPreview, now time.Time) {
 		if errors.Is(err, ErrPreviewBusy) || errors.Is(err, ErrPreviewGone) {
 			return
 		}
-		s.Fail(preview, err)
+		log.Printf("preview reconcile archive %s: %v", preview.ID, err)
 	}
 }
 
 func (s *Service) expire(preview domain.RunPreview) {
-	preview.Status = domain.PreviewDeleting
-	preview.UpdatedAt = s.clock()
-	_ = s.repo.PutPreview(preview)
-	if preview.StorageKey != "" {
-		if n, err := s.repo.CountReadyStorageKey(preview.StorageKey); err == nil && n == 0 {
-			_ = s.store.Delete(context.Background(), preview.StorageKey)
-		}
+	detached, err := s.repo.ExpirePreview(preview.ID, s.clock())
+	if err != nil {
+		log.Printf("expire preview %s: %v", preview.ID, err)
+		return
 	}
-	preview.Status = domain.PreviewExpired
-	preview.StorageKey = ""
-	_ = s.repo.PutPreview(preview)
-	s.event(preview.RunID, "preview.expired", "preview bundle expired")
+	if detached.ID == "" {
+		return
+	}
+	s.reclaimBundle(bundleKey(detached))
+	s.event(detached.RunID, "preview.expired", "preview bundle expired")
 }
 
 func (s *Service) sweepOrphans(now time.Time) {
@@ -662,21 +689,39 @@ func (s *Service) RevokeSession(id string) error {
 	return s.repo.RevokePreviewSession(id, s.clock())
 }
 
+func (s *Service) RevokeSessionForPreview(previewID, id string) error {
+	return s.repo.RevokePreviewSessionForPreview(previewID, id, s.clock())
+}
+
 func (s *Service) DeletePreview(preview domain.RunPreview) error {
-	preview.Status = domain.PreviewDeleting
-	if err := s.repo.PutPreview(preview); err != nil {
+	detached, err := s.repo.DeletePreview(preview.ID)
+	if err != nil {
 		return err
 	}
-	if preview.StorageKey != "" {
-		if n, err := s.repo.CountReadyStorageKey(preview.StorageKey); err == nil && n == 0 {
-			_ = s.store.Delete(context.Background(), preview.StorageKey)
+	if detached.ID != "" {
+		s.reclaimBundle(bundleKey(detached))
+		s.event(detached.RunID, "preview.deleted", "preview deleted")
+	}
+	return nil
+}
+
+func (s *Service) reclaimBundle(key string) {
+	if key == "" {
+		return
+	}
+	var err error
+	if s.databaseBlobs {
+		err = s.repo.DeletePreviewBlob(key)
+	} else {
+		var refs int64
+		refs, err = s.repo.CountReadyStorageKey(key)
+		if err == nil && refs == 0 {
+			err = s.store.Delete(context.Background(), key)
 		}
 	}
-	if err := s.repo.DeletePreview(preview.ID); err != nil {
-		return err
+	if err != nil {
+		log.Printf("reclaim preview bundle %s: %v", key, err)
 	}
-	s.event(preview.RunID, "preview.deleted", "preview deleted")
-	return nil
 }
 
 func (s *Service) DeleteForRun(runID string) error {

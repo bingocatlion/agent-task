@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/preview"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -40,41 +41,60 @@ func (h *previewsHandlers) previewHost() gin.HandlerFunc {
 	}
 }
 
-func (h *previewsHandlers) runPreview(c *gin.Context) {
-	svc := h.engine.Preview()
-	if svc == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
-		return
-	}
-	runID := c.Param("id")
-	if _, ok := h.repo.Run(runID); !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
-		return
-	}
-	p, ok := h.repo.PreviewByRun(runID)
-	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview not found"})
-		return
-	}
-	c.JSON(http.StatusOK, publicPreview(p))
-}
-
-func (h *previewsHandlers) downloadRunPreview(c *gin.Context) {
+// previewRun uses the same selected Run authority as the route guard. If the
+// guard missed the Run, authorize it again before consulting the Preview store.
+func (h *previewsHandlers) previewRun(c *gin.Context) (*preview.Service, string, bool) {
 	svc := h.engine.Preview()
 	if svc == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "preview is not enabled"})
-		return
+		return nil, "", false
 	}
-	runID := c.Param("id")
-	if _, ok := h.repo.Run(runID); !ok {
+	if cached, exists := c.Get(runAccessContextKey); exists {
+		if access, valid := cached.(runstore.Access); valid {
+			return svc, access.ID, true
+		}
+	}
+	access, found, err := h.runAccessStore().RunAccess(c.Param("id"))
+	if err != nil {
+		respond(c, err)
+		return nil, "", false
+	}
+	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
-		return
+		return nil, "", false
 	}
-	p, ok := h.repo.PreviewByRun(runID)
-	if !ok {
+	path := c.FullPath()
+	write := c.Request.Method != http.MethodGet && guardedRunWrites[path]
+	previewRead := !write && (path == "/api/runs/:id/preview" || path == "/api/runs/:id/preview/download")
+	return svc, access.ID, h.authorizeStoredRun(c, access, write, previewRead)
+}
+
+func (h *previewsHandlers) findRunPreview(c *gin.Context) (*preview.Service, domain.RunPreview, bool) {
+	svc, runID, allowed := h.previewRun(c)
+	if !allowed {
+		return nil, domain.RunPreview{}, false
+	}
+	record, found := svc.PreviewByRun(runID)
+	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "preview not found"})
+		return nil, domain.RunPreview{}, false
+	}
+	return svc, record, true
+}
+
+func (h *previewsHandlers) runPreview(c *gin.Context) {
+	_, p, ok := h.findRunPreview(c)
+	if ok {
+		c.JSON(http.StatusOK, publicPreview(p))
+	}
+}
+
+func (h *previewsHandlers) downloadRunPreview(c *gin.Context) {
+	svc, p, ok := h.findRunPreview(c)
+	if !ok {
 		return
 	}
+	runID := p.RunID
 	file, err := svc.OpenDownload(c.Request.Context(), p)
 	if err != nil {
 		switch {
@@ -100,19 +120,8 @@ func (h *previewsHandlers) downloadRunPreview(c *gin.Context) {
 }
 
 func (h *previewsHandlers) runPreviewSession(c *gin.Context) {
-	svc := h.engine.Preview()
-	if svc == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
-		return
-	}
-	runID := c.Param("id")
-	if _, ok := h.repo.Run(runID); !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
-		return
-	}
-	p, ok := h.repo.PreviewByRun(runID)
+	svc, p, ok := h.findRunPreview(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview not found"})
 		return
 	}
 	var body struct {
@@ -146,19 +155,8 @@ func (h *previewsHandlers) runPreviewSession(c *gin.Context) {
 }
 
 func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
-	svc := h.engine.Preview()
-	if svc == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
-		return
-	}
-	runID := c.Param("id")
-	if _, ok := h.repo.Run(runID); !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
-		return
-	}
-	p, ok := h.repo.PreviewByRun(runID)
+	svc, p, ok := h.findRunPreview(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview not found"})
 		return
 	}
 	var body struct {
@@ -195,30 +193,23 @@ func (h *previewsHandlers) updatePreviewBackend(c *gin.Context) {
 }
 
 func (h *previewsHandlers) deletePreviewSession(c *gin.Context) {
-	svc := h.engine.Preview()
-	if svc == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
+	svc, runID, allowed := h.previewRun(c)
+	if !allowed {
 		return
 	}
-	if err := svc.RevokeSession(c.Param("sid")); err != nil {
-		respond(c, err)
+	record, ok := svc.PreviewByRun(runID)
+	if !ok {
+		respond(c, nil)
 		return
 	}
-	respond(c, nil)
+	respond(c, svc.RevokeSessionForPreview(record.ID, c.Param("sid")))
 }
 
 func (h *previewsHandlers) deletePreview(c *gin.Context) {
-	svc := h.engine.Preview()
-	if svc == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview is not enabled"})
-		return
+	svc, p, ok := h.findRunPreview(c)
+	if ok {
+		respond(c, svc.DeletePreview(p))
 	}
-	p, ok := h.repo.PreviewByRun(c.Param("id"))
-	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "preview not found"})
-		return
-	}
-	respond(c, svc.DeletePreview(p))
 }
 
 func publicPreview(p domain.RunPreview) map[string]any {

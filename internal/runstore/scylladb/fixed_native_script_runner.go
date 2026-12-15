@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+)
+
+var errNativeTaskNotEligible = fmt.Errorf("%w: Runner task has no current matching dispatch", ErrFixedNativeScriptConflict)
+
+// AuthorizeFixedNativeScriptTask validates a queue request for a marked run
+// against the exact stored bytes. The reserved task ID requires an intent.
+func (r *RunsRepo) AuthorizeFixedNativeScriptTask(ctx context.Context, task domain.RunnerTask) (bool, error) {
+	payload, err := encodeTaskInput(task)
+	if err != nil {
+		return false, err
+	}
+	return r.authorizeFixedNativeScriptInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, task.MaxAttempts, payload)
+}
+
+func (r *RunsRepo) checkedNativeTaskCommand(ctx context.Context, runID, taskID string) (runCommand, bool, error) {
+	reserved := strings.HasPrefix(taskID, fixedNativeScriptTaskPrefix)
+	if !r.nativeScripts {
+		if reserved {
+			return runCommand{}, true, ErrFixedNativeScriptUnsupported
+		}
+		return runCommand{}, false, nil
+	}
+	command, err := r.readFixedNativeScriptCommand(ctx, runID)
+	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.fixedAdmission == nil {
+		if reserved {
+			return runCommand{}, true, errNativeTaskNotEligible
+		}
+		return runCommand{}, false, nil
+	}
+	return command, true, err
+}
+
+func (r *RunsRepo) authorizeFixedNativeScriptInput(ctx context.Context, runID, taskID, runnerID, nodeID string,
+	maxAttempts int, payload []byte,
+) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	command, managed, err := r.checkedNativeTaskCommand(ctx, runID, taskID)
+	if err != nil || !managed {
+		return managed, err
+	}
+	if !matchesFixedNativeTaskInput(command, taskID, runnerID, nodeID, maxAttempts, payload) {
+		return true, errNativeTaskNotEligible
+	}
+	return true, nil
+}
+
+func matchesFixedNativeTaskInput(command runCommand, taskID, runnerID, nodeID string, maxAttempts int, payload []byte) bool {
+	intent := command.nativeScript
+	return intent != nil && command.state == commandActive && command.run.Status == "running" &&
+		!command.run.CancelRequested && !command.run.PauseRequested && command.fixedAdmission.Settled == nil &&
+		intent.Result == nil && intent.TaskID == taskID && intent.RunnerID == runnerID && intent.NodeID == nodeID &&
+		maxAttempts == fixedNativeScriptAttempt && bytes.Equal(intent.Input, payload)
+}
+
+// startFixedNativeScriptTask records the exact live Runner lease observed by
+// the task repository. Its own Start CAS must still succeed before spawn.
+func (r *RunsRepo) startFixedNativeScriptTask(ctx context.Context, row scyllaTaskRow) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	for range fixedNativeScriptCASAttempts {
+		command, managed, err := r.checkedNativeTaskCommand(ctx, row.run, row.id)
+		if err != nil || !managed {
+			return managed, err
+		}
+		if !matchesFixedNativeTaskInput(command, row.id, row.runner, row.node, row.maxAttempts, row.input) ||
+			row.attempt != fixedNativeScriptAttempt || row.desired != "" || !row.hasLease(row.runner, row.attempt) {
+			return true, runstore.ErrRunLeaseLost
+		}
+		intent := *command.nativeScript
+		if intent.StartedAttempt == row.attempt {
+			return true, nil
+		}
+		intent.StartedAttempt = row.attempt
+		if applied, err := r.writeFixedNativeScript(ctx, command, intent, nil, nil, noLeaseCondition); err != nil || applied {
+			return true, err
+		}
+	}
+	return true, ErrFixedNativeScriptConflict
+}

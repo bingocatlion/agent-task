@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-13",
+  "openSpecChanges": {
+    "port-execution-storage-and-sdk": [
+      "1.2",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5"
+    ]
+  },
+  "scope": "Legacy asset files and knowledge transport without raw HTTP fallback when the Rust SDK is bundled",
+  "executionBinarySHA256": "73f16caddf361218a213bc41cde84c8121f29748fba07a73bdb2bd4176d46385",
+  "legacyWebTests": 485,
+  "browser": {
+    "engine": "Chromium",
+    "transport": "Rust WASM",
+    "database": "SQLite",
+    "run": "run-1797152431677715000",
+    "manualApproval": true,
+    "markets": {
+      "catalog": "isolated loopback fixture",
+      "routes": 18,
+      "skillVersion": "2.0.0",
+      "encodedPreview": "ref/版本 +100%.md",
+      "generatedFileTreeDownload": true,
+      "rejectedUnboundDownload": true,
+      "failedUpdatePreservedFiles": true,
+      "viewerWritesStatus": 403,
+      "publicationVersions": [
+        2,
+        1
+      ],
+      "pinnedSubscriptionVersion": 1,
+      "stalePublicationStatus": 409
+    },
+    "personalKnowledge": {
+      "connectorId": "obsidian-M_B0F6gUQE8lLUMZ",
+      "draftProbe": true,
+      "savedProbe": true,
+      "unsavedCredentialOverride": true,
+      "source": "notes",
+      "credentialRedacted": true,
+      "peerReadWriteAndSourcesStatus": 404,
+      "disabledHidden": true,
+      "partialUpdatePreservedConfig": true,
+      "usageFilterAndReset": true,
+      "deleted": true
+    },
+    "legacyKnowledge": {
+      "configured": true,
+      "credentialMasked": true,
+      "roleChecks": true,
+      "isolatedProjectReads": true,
+      "encodedDocumentPath": "guides/验收 +100% #1.md",
+      "line": 2,
+      "run": "run-1797152431677715000",
+      "artifact": "artifact-1797152431993929000-2",
+      "submission": "kbs-oIQ3ZVyJ3_8YV5F6",
+      "writeback": "fixture-reviewed-revision",
+      "publishedConflict": 409,
+      "rejectionAndDelete": true,
+      "cleared": true
+    }
+  },
+  "routeChecks": {
+    "unsupportedQueriesRejectedWithoutRawRequests": [
+      "skill file",
+      "knowledge connector types"
+    ],
+    "ciRejectsRawCallsInAssetAndKnowledgeViews": true
+  },
+  "inventory": {
+    "callPatterns": 477,
+    "generatedRustOperations": 365,
+    "unresolvedExpressions": 11
+  }
+}

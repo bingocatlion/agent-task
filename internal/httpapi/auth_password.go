@@ -98,9 +98,14 @@ func (h *authHandlers) authPassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid login request"})
 		return
 	}
-	u, found := h.repo.UserByLoginName(input.Login)
-	valid := h.repo.CheckLocalPassword(u.ID, input.Password)
-	if !found || !valid {
+	accounts := h.accountStorage()
+	if accounts == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号存储不可用"})
+		return
+	}
+	u, found, err := accounts.IdentityByLogin(input.Login)
+	valid := accounts.CheckLocalPassword(u.ID, input.Password)
+	if err != nil || !found || !valid {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password"})
 		return
 	}

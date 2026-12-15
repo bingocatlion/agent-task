@@ -132,56 +132,56 @@ func TestRunnerTaskLeaseEventsExpiryCancellationAndDeregister(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	if available, err := s.RunnerTaskAvailable("", []string{"codex"}); err != nil || available {
+	if available, err := s.RunnerTaskAvailable("", []string{"codex"}, true); err != nil || available {
 		t.Fatalf("empty availability=%v err=%v", available, err)
 	}
-	if available, err := s.RunnerTaskAvailable(runner.ID, []string{" "}); err != nil || available {
+	if available, err := s.RunnerTaskAvailable(runner.ID, []string{" "}, true); err != nil || available {
 		t.Fatalf("blank availability=%v err=%v", available, err)
 	}
-	if available, err := s.RunnerTaskAvailable(runner.ID, []string{"codex"}); err != nil || !available {
+	if available, err := s.RunnerTaskAvailable(runner.ID, []string{"codex"}, true); err != nil || !available {
 		t.Fatalf("availability=%v err=%v", available, err)
 	}
-	if _, ok, err := s.ClaimRunnerTask("", []string{"codex"}, now, time.Minute); err == nil || ok {
+	if _, ok, err := s.ClaimRunnerTask("", []string{"codex"}, now, time.Minute, true); err == nil || ok {
 		t.Fatalf("empty claim ok=%v err=%v", ok, err)
 	}
-	if _, ok, err := s.ClaimRunnerTask(runner.ID, nil, now, time.Minute); err != nil || ok {
+	if _, ok, err := s.ClaimRunnerTask(runner.ID, nil, now, time.Minute, true); err != nil || ok {
 		t.Fatalf("providerless claim ok=%v err=%v", ok, err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now, -time.Second)
+	claimed, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now, time.Minute, true)
 	if err != nil || !ok || claimed.Status != domain.RunnerTaskLeased || claimed.Attempt != 1 {
 		t.Fatalf("claimed=%+v ok=%v err=%v", claimed, ok, err)
 	}
-	if err := s.StartRunnerTask(task.ID, "wrong", now); !errors.Is(err, ErrRunnerTaskLeaseLost) {
+	if err := s.StartRunnerTask(task.ID, "wrong", claimed.Attempt, now); !errors.Is(err, ErrRunnerTaskLeaseLost) {
 		t.Fatalf("wrong start err=%v", err)
 	}
-	if err := s.StartRunnerTask(task.ID, runner.ID, now); err != nil {
+	if err := s.StartRunnerTask(task.ID, runner.ID, claimed.Attempt, now); err != nil {
 		t.Fatal(err)
 	}
-	if desired, err := s.RenewRunnerTaskLease(task.ID, "wrong", time.Minute, now); !errors.Is(err, ErrRunnerTaskLeaseLost) || desired != "" {
+	if desired, err := s.RenewRunnerTaskLease(task.ID, "wrong", claimed.Attempt, time.Minute, now); !errors.Is(err, ErrRunnerTaskLeaseLost) || desired != "" {
 		t.Fatalf("wrong renew desired=%q err=%v", desired, err)
 	}
 	if err := s.CancelRunnerTask(task.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	if desired, err := s.RenewRunnerTaskLease(task.ID, runner.ID, time.Minute, now); err != nil || desired != domain.RunnerTaskDesiredCancel {
+	if desired, err := s.RenewRunnerTaskLease(task.ID, runner.ID, claimed.Attempt, time.Minute, now); err != nil || desired != domain.RunnerTaskDesiredCancel {
 		t.Fatalf("cancel desired=%q err=%v", desired, err)
 	}
 	if control, ok := s.RunnerTaskControl(task.ID); !ok || control.DesiredState != domain.RunnerTaskDesiredCancel {
 		t.Fatalf("control=%+v ok=%v", control, ok)
 	}
-	if err := s.CompleteRunnerTask(task.ID, runner.ID, "invalid", nil, "", "", nil, nil, now); err == nil {
+	if err := s.CompleteRunnerTask(task.ID, runner.ID, claimed.Attempt, "invalid", nil, "", "", nil, nil, now); err == nil {
 		t.Fatal("invalid completion accepted")
 	}
 	exit := 0
 	outputs := &domain.RunnerTaskOutputs{Files: map[string]string{"result.md": "ok"}}
-	if err := s.CompleteRunnerTask(task.ID, runner.ID, domain.RunnerTaskSuccess, &exit, "done", "", map[string]string{"result": "body"}, outputs, now); err != nil {
+	if err := s.CompleteRunnerTask(task.ID, runner.ID, claimed.Attempt, domain.RunnerTaskSuccess, &exit, "done", "", map[string]string{"result": "body"}, outputs, now); err != nil {
 		t.Fatal(err)
 	}
 	completed, ok := s.RunnerTask(task.ID)
 	if !ok || completed.Status != domain.RunnerTaskSuccess || completed.Invocation.CodexAPIKey != "" || completed.Invocation.Repository.GitToken != "" || completed.Invocation.Repositories[0].GitToken != "" {
 		t.Fatalf("completed=%+v ok=%v", completed, ok)
 	}
-	if err := s.CompleteRunnerTask(task.ID, runner.ID, domain.RunnerTaskSuccess, nil, "", "", nil, nil, now); !errors.Is(err, ErrRunnerTaskLeaseLost) {
+	if err := s.CompleteRunnerTask(task.ID, runner.ID, claimed.Attempt, domain.RunnerTaskSuccess, nil, "", "", nil, nil, now); !errors.Is(err, ErrRunnerTaskLeaseLost) {
 		t.Fatalf("double completion err=%v", err)
 	}
 
@@ -209,13 +209,13 @@ func TestRunnerTaskLeaseEventsExpiryCancellationAndDeregister(t *testing.T) {
 	if err := s.PutRunnerTask(expiring); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now.Add(time.Second), -time.Second); err != nil || !ok {
+	if _, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now.Add(time.Second), -time.Second, true); err != nil || !ok {
 		t.Fatalf("first expiry claim ok=%v err=%v", ok, err)
 	}
 	if recovered, err := s.ExpireRunnerTasks(now.Add(2 * time.Second)); err != nil || len(recovered) != 1 || recovered[0].Status != domain.RunnerTaskQueued {
 		t.Fatalf("first recovery=%+v err=%v", recovered, err)
 	}
-	if _, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now.Add(3*time.Second), -time.Second); err != nil || !ok {
+	if _, ok, err := s.ClaimRunnerTask(runner.ID, []string{"codex"}, now.Add(3*time.Second), -time.Second, true); err != nil || !ok {
 		t.Fatalf("second expiry claim ok=%v err=%v", ok, err)
 	}
 	if recovered, err := s.ExpireRunnerTasks(now.Add(4 * time.Second)); err != nil || len(recovered) != 1 || recovered[0].Status != domain.RunnerTaskFailed {

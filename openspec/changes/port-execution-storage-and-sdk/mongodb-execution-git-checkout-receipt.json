@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 13,
+    "manifest": "013_git_https_credentials.json",
+    "sha256": "7917ad35d3337515f586ad19906da70f1f3683b82028bd2cc811a846e7c4d778",
+    "fixture": "MongoDB 7.0.34, single-member replica set on the local host",
+    "verified": [
+      "explicit upgrade from v12, startup audit and checksum refusal",
+      "per-account and per-authority encrypted personal token storage",
+      "version-gated admin host policy writes and refusal of a stale revision"
+    ]
+  },
+  "binaries": {
+    "executionSHA256": "bdd7dfe1969d9a5628b32e845088788f90b202fdb59020ce9805a937a452bb25",
+    "runnerSHA256": "e544e3dd0285e6ad311d64042995a4af914688d6eed46be5db3996bd212f88d5",
+    "hubSHA256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242"
+  },
+  "checkout": {
+    "test": "TestMongoExecutionBinaryChecksOutPrivateGitThenApprovesHub",
+    "repository": "private local smart HTTPS Git fixture, with Basic authentication, hostname-verified TLS and an admin-approved address",
+    "fixtureBaseBranch": "review-base",
+    "fixtureCommit": "a6945eb83c34984f817658b2bdf42275a607eb9b",
+    "runnerBranch": "feature/mantis-0101c796b68b5b1d6fe276acf36439ac",
+    "authorizedUploadRequests": 2,
+    "run": "run-1797187384618633000",
+    "hubTask": "t_f0d0723dbe07a6bbd6936d506f56d1c58d6bbb5e57ce998d1fc1dc2796e30885",
+    "verified": [
+      "the owner configured the repository and token; a different project member could not manage either",
+      "the Runner checked out the configured base instead of the bare repository's default HEAD",
+      "the proof artifact downloaded through the read-only member's session contained the checked-out commit, branch and committed marker",
+      "the durable Runner attempt, the workflow process environment and the Runner logs omitted the checkout token",
+      "packaged Chromium used MUI and the Rust SDK to approve the original execution; the viewer could not approve",
+      "the independent Hub moved the same task into review, then reviewed and wrote back only that tasks.md entry"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mcheckout.fJIoVk",
+    "gitBrowserReceipt": "git-checkout-binary-canonical-first.log",
+    "gitBrowserSeconds": 5.70,
+    "serialBinaryRetestLog": "git-checkout-binary-four-repeat.log",
+    "serialBinaryRetestSeconds": 46.629,
+    "serialBinaryPasses": 8,
+    "serialPrivateCheckoutPasses": 4,
+    "serialPrivateCheckoutModes": ["all", "api+worker"],
+    "serialChromeApprovals": 4,
+    "serialHubChecklistWritebacks": 8,
+    "initialBatchNote": "A split-process run reached Hub writeback but timed out while dropping its fixture database after the assertions. The four-case serial retest passed twice after the concurrent suites finished.",
+    "vaultAndUpgradeRaceRuns": 3,
+    "vaultAndUpgradeRaceLog": "git-checkout-vault-catalog-http-retry-race.log",
+    "permissionAndDispatchRaceRuns": 3,
+    "permissionAndDispatchRaceLog": "git-checkout-vault-catalog-http-race.log",
+    "gitTransportRegression": "git-checkout-git-packages-final.log",
+    "sqlHTTPRegression": "git-checkout-sql-http-regression.log",
+    "webBuildLog": "git-checkout-web-build.log"
+  },
+  "remaining": [
+    "Git push, merge requests, SSH and OAuth",
+    "remaining MongoDB execution operations, remote and multi-node capacity, ScyllaDB execution, MySQL cutover, and release packaging"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "version": 19,
+  "collections": ["execution_issue_deletions", "execution_issue_deletion_runs"],
+  "indexes": [
+    {
+      "collection": "execution_issue_deletion_runs",
+      "name": "issue_deletion_next_run",
+      "fields": ["_id.issue_id", "removed", "depth", "_id.run_id"]
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "issue_deletion_workspace_cleanup",
+      "fields": ["parent_run_id", "status", "_id"],
+      "partialNonEmptyString": "issue_deletion_id"
+    }
+  ]
+}

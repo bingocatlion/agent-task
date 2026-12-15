@@ -1,0 +1,35 @@
+{
+  "version": 18,
+  "collections": ["execution_issue_dispatches"],
+  "indexes": [
+    {
+      "collection": "execution_issue_dispatches",
+      "name": "issue_dispatch_first_workflow_lane",
+      "fields": ["_id.issue_id", "workflow_id"],
+      "unique": true,
+      "partialStringEquals": {"field": "lane", "value": "first"}
+    },
+    {
+      "collection": "execution_issue_dispatches",
+      "name": "issue_dispatch_history",
+      "fields": ["_id.issue_id", "workflow_id", "applied_at", "_id.key"]
+    },
+    {
+      "collection": "execution_issue_dispatches",
+      "name": "issue_dispatch_unique_run",
+      "fields": ["run_id"],
+      "unique": true
+    },
+    {
+      "collection": "execution_issue_dispatches",
+      "name": "issue_dispatch_unique_task",
+      "fields": ["task_id"],
+      "unique": true
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "issue_root_run_history",
+      "fields": ["access.issue_id", "parent_run_id", "_id"]
+    }
+  ]
+}

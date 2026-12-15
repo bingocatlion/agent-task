@@ -332,14 +332,14 @@ func TestAssistantSessionListMembershipFailureIsClosed(t *testing.T) {
 	putSessionListProject(t, h, domain.Project{ID: prefix, OwnerID: owner.ID})
 	putSessionListRun(t, h, domain.Run{ID: prefix, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: prefix}})
 	putSessionListConversation(t, h, owner.ID, domain.AssistantSession{ID: repo.RunAssistantSessionID(prefix), RunID: prefix, ProjectID: prefix, Shared: true})
-	if err := h.repo.DB.Callback().Query().Before("gorm:query").Register(prefix, func(tx *gorm.DB) {
-		if tx.Statement.Table == "project_members" {
+	if err := h.repo.DB.Callback().Row().Before("gorm:row").Register(prefix, func(tx *gorm.DB) {
+		if tx.Statement.TableExpr != nil && tx.Statement.TableExpr.SQL == "projects AS p" {
 			tx.AddError(errors.New("membership read failed"))
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { h.repo.DB.Callback().Query().Remove(prefix) })
+	t.Cleanup(func() { h.repo.DB.Callback().Row().Remove(prefix) })
 	c, rec := workbenchContext(viewer, "GET", "/api/assistant/sessions", bytes.NewBuffer(nil))
 	h.listSessions(c)
 	if rec.Code != 500 {

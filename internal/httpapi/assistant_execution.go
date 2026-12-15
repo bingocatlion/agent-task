@@ -39,8 +39,9 @@ func (h *assistantHandlers) newExecutionTarget(userID int64, projectID string, r
 			}
 		}
 	case domain.ExecutionModeRunner:
-		runner, ok := h.repo.Runner(target.RunnerID)
-		if !ok || !h.repo.CanUseConversationRunner(runner, projectID, userID) {
+		team := h.runnerTeamAccess()
+		runner, ok := team.Runner(target.RunnerID)
+		if !ok || !team.CanUseConversationRunner(runner, projectID, userID) {
 			return nil, fmt.Errorf("无权使用此执行机器")
 		}
 		if !runner.SupportsConversationCLI() {
@@ -80,7 +81,7 @@ func (h *assistantHandlers) canUseBoundExecutionTarget(target domain.AssistantEx
 	if target.Pool != domain.ExecutionModeRunner {
 		return true
 	}
-	runner, ok := h.repo.Runner(target.RunnerID)
+	runner, ok := h.runnerTeamAccess().Runner(target.RunnerID)
 	return ok && h.canUseBoundRunner(runner, projectID, userID, requireShare)
 }
 
@@ -90,9 +91,9 @@ func (h *assistantHandlers) canUseBoundRunner(runner domain.Runner, projectID st
 		return true
 	}
 	if requireShare {
-		return h.repo.CanUseRunner(runner, projectID, userID)
+		return h.runnerTeamAccess().CanUseRunner(runner, projectID, userID)
 	}
-	return h.repo.CanUseConversationRunner(runner, projectID, userID)
+	return h.runnerTeamAccess().CanUseConversationRunner(runner, projectID, userID)
 }
 
 // Use a machine's login only for its owner on a personal execution target.
@@ -104,7 +105,7 @@ func (h *assistantHandlers) assistantLoginRunner(userID int64, target *domain.As
 	if target == nil || target.Pool != domain.ExecutionModeRunner {
 		return domain.Runner{}
 	}
-	runner, ok := h.repo.Runner(target.RunnerID)
+	runner, ok := h.runnerTeamAccess().Runner(target.RunnerID)
 	if ok && runner.OwnerUserID == userID && runnerUsesLocalLogin(runner, engine) {
 		return runner
 	}

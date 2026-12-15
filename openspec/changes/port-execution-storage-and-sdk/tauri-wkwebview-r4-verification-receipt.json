@@ -1,0 +1,17 @@
+{
+  "kind": "mantis-v21-native-team-wkwebview-project-schedules-live-verification",
+  "passed": false,
+  "nativeIPCSeparatePassed": true,
+  "instrumentedAppBuildAndCodesignPassed": true,
+  "realWKWebViewRaceExit": 1,
+  "driverPatchSHA256": "b75d4a274e25ed441a81f4b4a62a5e09c25ee9e6c1881d860e4b03cb2ec10653",
+  "appSHA256": "79e2691b982c152cd36c9a3f51156b44bf8139df0ed98f2e513e4c6860e59c68",
+  "exactCompilerInputsSHA256": "45edef9d6b0ceccc8fe06520d77cd9618cfb982328a19ece9b1e0b6816446f9f",
+  "lastVerifiedStage": "Owner signed in, team-loaded expected WASM/bootstrap, opened actual project schedule editor.",
+  "blocker": "Owner WebView waited for schedule selectors under visible dialog; no menu or options opened and no save receipt was emitted.",
+  "minimumPhysicalAvailableBytes": 6368194560,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Original signed DMG read-only mount, fresh loopback Mongo fixture, and separate app-build and race RAM volumes removed.",
+  "rawEvidenceFiles": 68,
+  "rawEvidenceManifestSHA256": "4da4ee69d2c2cce281f165cd87fa173f839d32d08f7a8c450782931d68298a9b"
+}

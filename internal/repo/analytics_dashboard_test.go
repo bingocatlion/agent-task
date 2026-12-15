@@ -13,6 +13,11 @@ func TestAnalyticsDashboardCohorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	testAnalyticsDashboardCohorts(t, s)
+}
+
+func testAnalyticsDashboardCohorts(t *testing.T, s *Store) {
+	t.Helper()
 	at := time.Date(2026, 11, 22, 16, 30, 0, 0, time.UTC)
 	old := at.AddDate(0, 0, -5)
 	for _, id := range []string{"sop", "vibe", "mixed", "repeat", "baseline", "unattributed", "other"} {

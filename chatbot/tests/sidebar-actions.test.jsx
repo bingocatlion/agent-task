@@ -45,6 +45,12 @@ const chat = {
   refresh: vi.fn(async () => {}),
 };
 
+const { scheduleOperation } = vi.hoisted(() => ({ scheduleOperation: vi.fn() }));
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: scheduleOperation,
+}));
+
 vi.mock("../src/useChat.js", () => ({ useChat: () => chat }));
 vi.mock("../src/useLocalConversations.js", () => ({
   useLocalConversations: (value) => value,
@@ -124,25 +130,19 @@ describe("App 2-tab sidebar actions (personal / scheduled & scheduled rerun)", (
     chat.activeId = "sched-s1";
     chat.session = schedSession;
 
-    const calls = [];
-    globalThis.fetch = vi.fn(async (url, init = {}) => {
-      calls.push({ url: String(url), method: init.method || "GET" });
-      if (String(url) === "/api/schedule-jobs") {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => [{ id: "job-1", name: "每日站会摘要", projectId: "p1", skipDispatch: true, enabled: true, cron: "0 9 * * 1-5" }],
-        };
+    const job = { id: "job-1", name: "每日站会摘要", projectId: "p1", skipDispatch: true, enabled: true, cron: "0 9 * * 1-5" };
+    scheduleOperation.mockImplementation(async (_base, body) => {
+      const request = JSON.parse(body);
+      if (request.operation === "operations" && request.call.action === "listSchedules") {
+        return Response.json([job]);
       }
-      if (String(url) === "/api/schedule-jobs/job-1/run") {
-        return {
-          ok: true,
-          status: 202,
-          json: async () => ({ id: "job-1", name: "每日站会摘要", lastStatus: "running", lastSessionId: "sched-s2" }),
-        };
+      if (request.operation === "operations" && request.call.action === "runSchedule") {
+        return Response.json({ ...job, lastStatus: "running", lastSessionId: "sched-s2" }, { status: 202 });
       }
-      return { ok: true, status: 200, json: async () => [] };
+      return Response.json([]);
     });
+    const bypass = vi.fn(async () => Response.json([]));
+    globalThis.fetch = bypass;
 
     render(<App />);
 
@@ -150,9 +150,12 @@ describe("App 2-tab sidebar actions (personal / scheduled & scheduled rerun)", (
     fireEvent.click(rerunBtn);
 
     await waitFor(() => {
-      expect(calls).toContainEqual({ url: "/api/schedule-jobs/job-1/run", method: "POST" });
+      expect(scheduleOperation).toHaveBeenCalledWith(expect.any(String), JSON.stringify({
+        operation: "operations", call: { action: "runSchedule", jobId: "job-1" },
+      }), expect.anything());
       expect(chat.open).toHaveBeenCalledWith("sched-s2");
     });
+    expect(bypass).not.toHaveBeenCalledWith("/api/schedule-jobs/job-1/run", expect.anything());
     expect(chat.setError).not.toHaveBeenCalled();
   });
 });

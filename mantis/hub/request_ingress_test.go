@@ -9,10 +9,62 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mantis.local/mantis/hub/storage"
 )
+
+type delayedCapacityBody struct{ *strings.Reader }
+
+func (r delayedCapacityBody) Read(p []byte) (int, error) {
+	if r.Len() != 0 {
+		time.Sleep(135 * time.Millisecond)
+	}
+	return r.Reader.Read(p)
+}
+
+type measuredCapacityJSON struct{}
+
+func (measuredCapacityJSON) MarshalJSON() ([]byte, error) {
+	time.Sleep(7 * time.Millisecond)
+	return []byte(`{"message":"<ok>"}`), nil
+}
+
+type delayedCapacityResponse struct{ *httptest.ResponseRecorder }
+
+func (w delayedCapacityResponse) Write(p []byte) (int, error) {
+	time.Sleep(40 * time.Millisecond)
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestLeaseWriteTimingSeparatesBodyTransferAndIncludesJSONEncoding(t *testing.T) {
+	t.Setenv("MANTIS_HUB_LEASE_WRITE_TIMING", "1")
+	synctest.Test(t, func(t *testing.T) {
+		handler := withHubActor(accessREST, action(func(_ context.Context, _ Actor, _ empty) (measuredCapacityJSON, error) {
+			time.Sleep(9 * time.Millisecond)
+			return measuredCapacityJSON{}, nil
+		}), func(_ context.Context, _ string) (Actor, error) {
+			time.Sleep(4 * time.Millisecond)
+			return Actor{ID: "worker"}, nil
+		})
+		req := httptest.NewRequest(http.MethodPost, APIPrefix+"/tasks/handoff", delayedCapacityBody{strings.NewReader("{}")})
+		req.Header.Set("Authorization", "Bearer timing-fixture")
+		result := httptest.NewRecorder()
+		start := time.Now()
+		handler.ServeHTTP(delayedCapacityResponse{result}, req)
+		if got := time.Since(start); got != 195*time.Millisecond {
+			t.Fatalf("total request time = %s, want 195ms", got)
+		}
+		if result.Code != http.StatusOK || result.Body.String() != "{\"message\":\"\\u003cok\\u003e\"}\n" {
+			t.Fatalf("unexpected HTTP response: %d %q", result.Code, result.Body.String())
+		}
+		want := "hub_system;dur=20.000,hub_auth;dur=4.000,hub_request_body_read;dur=135.000,hub_response_encode;dur=7.000"
+		if got := strings.Join(result.Result().Header.Values("Server-Timing"), ","); got != want {
+			t.Fatalf("Server-Timing = %q, want %q", got, want)
+		}
+	})
+}
 
 func TestPostgresPoolTimingCoversAuthenticationAndSelectedWrites(t *testing.T) {
 	t.Setenv("MANTIS_HUB_LEASE_WRITE_TIMING", "1")

@@ -8741,11 +8741,16 @@ export interface operations {
                 "application/json": {
                     /** @default false */
                     rerun?: boolean;
+                    workflowId?: string;
+                    /** @description Explicit Runner for fixed execution. */
+                    runnerId?: string;
+                    /** @description Stable caller-generated key for this dispatch intent. */
+                    dispatchKey?: string;
                 };
             };
         };
         responses: {
-            /** @description Task created */
+            /** @description Original task receipt for a committed or replayed dispatch */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8756,8 +8761,23 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            /** @description The original execution was retired. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The dispatch association could not be verified. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     chatClarifyDraft: {

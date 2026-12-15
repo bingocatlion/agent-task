@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-15",
+  "task": "4.2",
+  "status": "verified subset",
+  "scope": "v20 native Issue calendar, two APIs, two initial Workers, replacement Worker and original Runner",
+  "fixture": {
+    "scylla": "2025.1.17 RF1, one shard, local loopback",
+    "binaries": "Darwin arm64"
+  },
+  "sourceManifest": "scylladb-v20-native-source-r1.sha256",
+  "sourceManifestSHA256": "77e5246d42e12d7970ec2f4c91c1c40d52bf444e7e101f83bbc6fcf4941c7d65",
+  "packagedTestSourceManifest": "scylladb-v20-native-package-source-r2.sha256",
+  "packagedTestSourceManifestSHA256": "7e203b7b0b11b7e93c0dcb146ff423e3a1f85ecf7d899a8426db36425a296f1a",
+  "nativeBinaries": {
+    "agentflow": "89aabc6da3ba9f56702d76ac0fdf84c913eee6f444fc8999a80e2b03d57e9218",
+    "agentflow-runner": "a0c7fd5b60c32c7e529209b291bdfdce304e3513f4a8b2f741cf79ee5d5d68a3"
+  },
+  "packagedRaceTestExecutableSHA256": "50398319307b5684f6067ea8be05778d0d7a0c769beed0045a67c3ada38b1119",
+  "calendar": {
+    "scheduleId": "scylla-native-issue-calendar",
+    "utcDueAt": "2026-12-14T19:19:00Z",
+    "firstGeneration": 1,
+    "recoveredGeneration": 2,
+    "issueId": "issue-1797276097385509000",
+    "taskId": "task-issue-5c1a3516bd9207c1df4faef8b068d8288a2b17b723d608be5d463fce38469f62",
+    "runId": "run-sc-jvopn6zlyjk6blnmebougnva6m4k75uuoftvodoyseim6aczxdfq",
+    "runnerId": "runner-5LHDN15Fru7O3xTt",
+    "approvedAndCleaned": true
+  },
+  "tests": {
+    "store": {
+      "log": "scylladb-v20-native-live-store-race-r1.log",
+      "passed": [
+        "TestScyllaIssueCalendarRefusesLiveOlderWorkerBeforeCatalogWrites (2.06s)",
+        "TestScyllaIssueCalendarReplaysPublishedIssueAcrossLeaseTakeover (4.84s)",
+        "TestScyllaIssueCalendarCanceledReservationCannotAllocateRun (5.01s)",
+        "TestScyllaIssueCalendarClaimsRecoverOriginalDueAndFreezeConfiguration (4.96s)",
+        "TestScyllaIssueCalendarRepairsAbandonedHintsAndContinuesBoundedDueScan (4.61s)",
+        "TestScyllaIssueCalendarSaveChecksProjectAndRunnerScope (5.03s)",
+        "TestScyllaExecutionIssueClosureUpgradesOriginalRunHistory (4.14s)"
+      ]
+    },
+    "packaged": "scylladb-v20-native-packaged-race-r2.log",
+    "cleanup": "scylladb-v20-native-rf1-cleanup.log"
+  },
+  "verified": [
+    "Older live Worker blocks migration before catalog writes",
+    "Canceled reservation cannot allocate a Run",
+    "Exact published Issue receipt survives occurrence lease takeover",
+    "Two real API processes and two initial Workers preserve one prepared occurrence",
+    "Replacement Worker resumes the original occurrence and Runner",
+    "One scheduled Task and Run retained through approval and workspace cleanup"
+  ],
+  "preservedFailures": [
+    {
+      "log": "scylladb-v20-native-live-store-race.log",
+      "cause": "Unused import in new storage test fixture."
+    },
+    {
+      "log": "scylladb-v20-native-packaged-race-r1.log",
+      "cause": "Runner reconnect test fixture omitted the original configured bootstrap value."
+    }
+  ],
+  "remaining": [
+    "General workflow scheduling beyond this native Issue calendar, deployment topology and release acceptance."
+  ],
+  "rawLogs": {
+    "scylladb-v20-native-binaries.log": "e2326e55a553c0469949e58c04008ea96c8f046a92cc0bc4984fd095545b0203",
+    "scylladb-v20-native-build-execution.log": "a18ab3297fc42d92ec2223cab0a586e4967ee2851feb894c7d036ae9865b6864",
+    "scylladb-v20-native-build-runner.log": "10da3f87f58dd40a455abd7cbec5843da1c72271cc5582e55a08c0ca8645f336",
+    "scylladb-v20-native-capture-http-race.log": "35ce4ab5010bbc03ef14b07fc20ff7d0b31cc157e1fa4c4ec60368463f89b62f",
+    "scylladb-v20-native-live-store-race-r1.log": "d7caf134256813d5a7e5a1bcf5f35caa40a97308c34f3269f11e53c690d31fe7",
+    "scylladb-v20-native-live-store-race.log": "1848c04fbbc99804a30c9783024cf4e8b94c0f5ab32f8b5439c7b574804ddca6",
+    "scylladb-v20-native-package-capture-r2.log": "c1bb5795f73162cef4e80f73acc3505ecac761305b89bca35534af4b3053ba2e",
+    "scylladb-v20-native-package-source-r2.sha256": "7e203b7b0b11b7e93c0dcb146ff423e3a1f85ecf7d899a8426db36425a296f1a",
+    "scylladb-v20-native-package-source.sha256": "5d2f3e56c152a3f35ed10e88c21f3e0956c36c6323c0d2ec0adbc1439ddfac40",
+    "scylladb-v20-native-packaged-r1-process-summary.log": "1287028cce91bfd8ddc48d257779ba1b724fa3633bbfce0b4eaa23cb3ee6c447",
+    "scylladb-v20-native-packaged-race-r1.log": "23cfa30f1802d9ebb3889417724091192293ab74731abb3c63b69b9a26560196",
+    "scylladb-v20-native-packaged-race-r2.log": "0f329a3b509ec9af9458127fffbf12f61c50b10140e772be0616c1176fc3dfb3",
+    "scylladb-v20-native-rf1-cleanup.log": "b7baa0bafe38a091240d9ad9e7a61b31fb46385f079e79587a220acdb468c97f",
+    "scylladb-v20-native-rf1-preflight.log": "576d59eebec33f3f8bedda5f6a5670427e7459f26bb3c6ffb129550fa6699d6d",
+    "scylladb-v20-native-source-check-r1.log": "3a56dbad4261d3beb27c4062426d7fc7ca81765d7ad5dbf759ccd27fdce64b4e",
+    "scylladb-v20-native-source-check.log": "ceda77a0e2b602b7195f444f7b77ff2dfa5caa39bc0aecf3c0fbad7fea189abb",
+    "scylladb-v20-native-source-r1.sha256": "77e5246d42e12d7970ec2f4c91c1c40d52bf444e7e101f83bbc6fcf4941c7d65",
+    "scylladb-v20-native-source.sha256": "4cb491078784b8823099ba53c30a388d32cf839ab655b4eaa56bc3d6fa7745e2"
+  }
+}

@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
+)
+
+// The loopback fixture controller owns the disposable Scylla host maintenance
+// transitions. It provisions roles after the old 056 auditor-only state has
+// been independently proved, with the external listener disabled during the
+// local maintenance step. No production command launches this controller.
+const scyllaProjectRestoreControlEnv = scyllaMigrationFixturePrefix + "RESTORE_CONTROL"
+
+func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candidate reverseCandidateFixture, plan scylladb.ScyllaMySQLReversePlan,
+	intent executionstorage.ScyllaMySQLReturnIntent, decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte,
+	operatorDSN, auditorPassword string,
+) {
+	t.Helper()
+	controlPath := os.Getenv(scyllaProjectRestoreControlEnv)
+	if !filepath.IsAbs(controlPath) || !decision.RuntimeWriterAuthorized || os.Getenv(scyllaPostWriteAuditFixtureEnv) != "1" ||
+		!strings.HasPrefix(candidate.binding.Database, "mantis_test_reverse_e2e_") ||
+		!strings.HasPrefix(f.candidate.Administrator.Keyspace, "mantis_test_") {
+		t.Fatal("project restore requires the disposable three-store authorize audit and an absolute fixture controller path")
+	}
+	ctx := t.Context()
+	const restorer = "fixture_scylla_post_write_restorer"
+	restorerPassword := rand.Text()
+	t.Setenv(scyllaRestorePasswordEnv, restorerPassword)
+	control := func(step string) {
+		t.Helper()
+		bounded, stop := context.WithTimeout(ctx, time.Minute)
+		defer stop()
+		cmd := exec.CommandContext(bounded, controlPath, step)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), scyllaRestorePasswordEnv + "=" + restorerPassword,
+			"MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_AUDITOR=" + intent.ScyllaAuditor,
+			"MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_RESTORER=" + restorer}
+		for _, name := range []string{"KEYSPACE", "ADMIN_USERNAME", "ADMIN_PASSWORD"} {
+			key := scyllaMigrationFixturePrefix + name
+			cmd.Env = append(cmd.Env, key+"="+os.Getenv(key))
+		}
+		for _, setting := range os.Environ() {
+			if strings.HasPrefix(setting, "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_") {
+				cmd.Env = append(cmd.Env, setting)
+			}
+		}
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("disposable Scylla maintenance transition %s failed (%T)", step, err)
+		}
+	}
+	authorization := scyllaReverseReceiptDigest(terminal)
+	args := []string{"-" + scyllaReturnVerifiedAuthorizationFlag + "=" + authorization}
+	invoke := func(action string, args ...string) ([]byte, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, candidate.admin)
+		return f.scyllaReturnFixtureCommand(ctx, candidate, plan, intent, operatorDSN, auditorPassword, action, true, args...)
+	}
+	auditBody, err := invoke(migrationScyllaReturnPostWriteAudit, args...)
+	var audit executionstorage.ScyllaMySQLPostWriteAudit
+	if err != nil || json.Unmarshal(auditBody, &audit) != nil || audit.CandidateProjectName == nil || !audit.ProjectNameChanged {
+		t.Fatalf("could not reproduce the legitimate post-write state before restore: %v", err)
+	}
+	args = append(args, "-"+scyllaRestoreAuditFlag+"="+audit.AuditSHA256, "-"+scyllaRestoreRoleFlag+"="+restorer)
+	control("catalog")
+	catalogBody, err := invoke(migrationScyllaRestoreCatalog, args...)
+	var catalog scylladb.MySQLScyllaProjectRestoreCatalogReceipt
+	if err != nil || json.Unmarshal(catalogBody, &catalog) != nil || catalog.Version != 26 || catalog.AuditSHA256 != audit.AuditSHA256 {
+		t.Fatalf("exact isolated v26 project restore catalog did not complete: %v", err)
+	}
+	if replay, err := invoke(migrationScyllaRestoreCatalog, args...); err != nil || !bytes.Equal(replay, catalogBody) {
+		t.Fatalf("the same catalog action changed its bound receipt: %v", err)
+	}
+	control("apply")
+	if raw, err := invoke(migrationScyllaRestoreApply, append(append([]string{}, args...),
+		"-"+scyllaRestoreAuditFlag+"="+strings.Repeat("a", 64))...); err == nil || len(raw) != 0 {
+		t.Fatal("a different audited candidate change restored the project")
+	}
+	cfg := f.candidate.Administrator
+	cfg.Username, cfg.Password = restorer, restorerPassword
+	restorerSession, err := scylladb.OpenConnection(ctx, cfg)
+	if err != nil {
+		t.Fatal("the exact restore fixture login could not authenticate")
+	}
+	// The nonexistent sentinel requires the same table-wide MODIFY grant.
+	// The fixture never attempts to remove the genuine v25 fence.
+	err = restorerSession.QueryWithContext(ctx, "DELETE FROM "+f.table("mysql_handoff")+" WHERE scope=?",
+		"fixture-restore-forbidden-sentinel").Consistency(gocql.LocalQuorum).Exec()
+	restorerSession.Close()
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "permission") {
+		t.Fatal("the dedicated restore login did not prove its inability to change the immutable v25 fence")
+	}
+	out, err := invoke(migrationScyllaRestoreApply, args...)
+	var applied scylladb.MySQLScyllaProjectRestoreReceipt
+	if err != nil || json.Unmarshal(out, &applied) != nil || applied.AuditSHA256 != audit.AuditSHA256 ||
+		applied.RestoreJournalID != catalog.RestoreJournalID || applied.RestoreReleaseSHA256 != catalog.ReleaseSHA256 ||
+		applied.RestoredName != *audit.CandidateProjectName || applied.RestoredProjectVersion != applied.PreviousProjectVersion+1 {
+		t.Fatalf("actual isolated Scylla restore did not bind the committed name and native authority: %v", err)
+	}
+	if replay, err := invoke(migrationScyllaRestoreApply, args...); err != nil || !bytes.Equal(replay, out) {
+		t.Fatalf("the same project restore did not replay its exact record: %v", err)
+	}
+
+	control("verify")
+	if verified, err := invoke(migrationScyllaRestoreVerify, args...); err != nil || !bytes.Equal(verified, out) {
+		t.Fatalf("independent read-only verification did not reproduce the project restore: %v", err)
+	}
+	if retired, err := scylladb.OpenConnection(ctx, cfg); err == nil {
+		retired.Close()
+		t.Fatal("the restore login still connects after the isolated fixture retires it")
+	}
+	cfg.Username, cfg.Password = intent.ScyllaAuditor, auditorPassword
+	auditor, err := scylladb.OpenConnection(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auditor.Close()
+	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(ctx, auditor, cfg.Keyspace); err == nil {
+		t.Fatal("the previous ordinary Scylla Worker path reopened after restoring the project")
+	}
+	var stillFrozen bool
+	if err := candidate.admin.QueryRowContext(ctx, "SELECT @@GLOBAL.super_read_only").Scan(&stillFrozen); err != nil || !stillFrozen {
+		t.Fatalf("the MySQL candidate no longer has its global write fence: %v", err)
+	}
+	f.assertSourceFrozen(t)
+}

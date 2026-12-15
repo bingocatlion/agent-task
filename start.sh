@@ -124,6 +124,7 @@ PY
       compose pull --ignore-buildable --policy always
     fi
     upgrade_sandbox_catalog
+    bash scripts/install-schema-extensions.sh --before-start
     # Use the images just pulled and inspected, including for mutable tags.
     compose up -d --no-build --wait --wait-timeout 180 --pull never
     # A newer image may read generated columns the old volume never got.

@@ -1,0 +1,69 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "combined_candidate_scylladb_v25_authorize_and_cli_regressions_verified",
+  "scope": "Current combined working tree including protected Git on ScyllaDB v25 and the MongoDB reverse fence. Fresh MySQL 8.4.13 and authenticated ScyllaDB 2025.1.17 RF1 over CA and hostname verified TLS.",
+  "sourceManifestSHA256": "90bb65d18129d9f9c9149cb7922212c4c065ce2e5545171ca4c4454ec077529b",
+  "previousEvidence": [
+    {
+      "file": "scylladb-v25-protected-git-https-receipt.json",
+      "sha256": "020e673040c8fd1a012333308e7522ee05a46eb94cda99f989045f9df97ab4c7"
+    },
+    {
+      "file": "mongodb-mysql-reverse-source-fence-receipt.json",
+      "sha256": "1b87e058ef2942a7a996b59cb792346e2798cb16264d92de0651dc9715c6bfbb"
+    }
+  ],
+  "liveTest": {
+    "name": "TestMySQLScyllaProjectMigrationHandoff",
+    "scenario": "authorize",
+    "race": true,
+    "elapsedSeconds": 10.5,
+    "exit": 0
+  },
+  "offlineTests": [
+    "TestMySQLScyllaMigrationCLIRequiresExactScope",
+    "TestMySQLMongoMigrationCLIRequiresExactScope",
+    "TestMigrationReverseCandidateCLIRequiresExactScope",
+    "TestExecutionScyllaConfigSeparatesHubKeyspaceAndDatabaseRoles",
+    "TestExecutionMongoAdministrationConfiguration"
+  ],
+  "binariesSHA256": {
+    "product": "e2b083a6403d3a8fc867f312cfb1f67a29857085a17a15fc04cf0555fd859ccc",
+    "race": "f3cd9db7ccdc0c7595c7b0d305e3dcfcced8e6e3406176f9e97cc21508510071"
+  },
+  "catalog": {
+    "version": 25,
+    "migration": "025_execution_git_https.cql",
+    "sha256": "1af0a418c75d480b42eeba2e6a5507326a7bb4d6efe13327cee173f93c06636e"
+  },
+  "fixtureRecovery": "The first fixture stopped before Go test invocation because host LibreSSL lacked the hostname precheck flag. A fresh isolated fixture with OpenSSL 3 used the previously built binaries and passed.",
+  "rawEvidenceSHA256": {
+    "combined-compact-build.log": "4b274fb5242430ad0b1c95058bedc77a5503963b1fb0a02459d0f6a07ea9f2fb",
+    "combined-five-offline-race.log": "9ed83ba0c2a50a570df059f41d3f190c1218cda9fc19860c1ebb24e7d89e71c0",
+    "combined-ram-cleanup.log": "33eeb9d83cb0243cff0ef4903fefbdc92ce7e42e9e2bf7007e36cc78eedecdf4",
+    "combined-receipt-source-matches.log": "6c19a314480003e8d87e7533bfaa1f6f7206c76ddf77f9d78757a84247cf11e9",
+    "combined-source-after.log": "90bb65d18129d9f9c9149cb7922212c4c065ce2e5545171ca4c4454ec077529b",
+    "combined-source-before.log": "90bb65d18129d9f9c9149cb7922212c4c065ce2e5545171ca4c4454ec077529b",
+    "combined-source-comparison.log": "e02960187c900a38822e18e58c3b05716d1a501f7faa56d01274c25f3438579b",
+    "fixture-script-NkzZSk.sha256": "c766010e6a48749f95c861accf237cfa9bd1b61f2b08c6eaf51c470bb3f6ef8f",
+    "fixture-script-mOHlak.sha256": "4886e87d6a12e1084c6f59b0bace93ae2ad02d48ca5cd3e2d2a780c4426c4b93",
+    "fixture-wrapper-NkzZSk.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "fixture-wrapper-NkzZSk.status": "0156efd5b55b07f21ecc71c5f9f5ab01339517e0f3c07f2bef6b19cd22be8e12",
+    "fixture-wrapper-mOHlak.log": "49bf1dff8f3ae67ac820e729b1a25bf5a32f7be0b318d300d1b10463ed61269b",
+    "fixture-wrapper-mOHlak.status": "58282c2262285006ed24f5b5dd25589029d209f18366abd7d6bb34bde5e28f8d",
+    "scylladb-v25-authorize-NkzZSk-cleanup.log": "fbc88e14243fcaf45a2cd20dc7475c69bb98179d43a938d7869f29692c71e5b0",
+    "scylladb-v25-authorize-NkzZSk-mysql-fixture.log": "d463b7a17e366263773d91cadc89c0333d4e51d4dfc0227cae3cd664dbf84332",
+    "scylladb-v25-authorize-NkzZSk-scylla-fixture.log": "bfc9450291fa6346183c137f7bfbc9d44b5485773eaf4fd0bbf65289bcece5c1",
+    "scylladb-v25-authorize-mOHlak-cleanup.log": "35a43739208f892cfd4c8c66f45bfd9d9a1c85ed72b4c248c487e8cd92607563",
+    "scylladb-v25-authorize-mOHlak-live-race.log": "7c4d91333bd2a96fef5566d076db805098ede1f28ff5dbebf6c53e0d2a4f23ea",
+    "scylladb-v25-authorize-mOHlak-mysql-fixture.log": "d4b209e99519ff319eaa982f9d828de544a68ad8f0bb916a4f3b8c6d1f7cd073",
+    "scylladb-v25-authorize-mOHlak-schema-25.log": "e03b866828f816be8930bdf967978aff0e06f21142ec9547e1aebd1f3d4b9a96",
+    "scylladb-v25-authorize-mOHlak-scylla-fixture.log": "84e7e5369e74aa30ddbbb860ab60f602cb2da8d50890a0bf168b72986a348804"
+  },
+  "remaining": [
+    "Complete reverse imports and post-write reconciliation",
+    "Physical release capacity and final installation archives"
+  ]
+}

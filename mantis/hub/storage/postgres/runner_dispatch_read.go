@@ -64,6 +64,22 @@ func (s *Schema) ReadRunnerTaskDispatch(ctx context.Context, in storage.TaskAcce
 	return out, err
 }
 
+func (s *Schema) ReadRunnerDispatchLink(ctx context.Context, ref storage.RunnerDispatchRef, credential string) (storage.Dispatch, error) {
+	var out storage.Dispatch
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, _, err := runtimeProjectReader(ctx, tx, ref.ProjectKey, credential); err != nil {
+			return err
+		}
+		d, err := loadRunnerDispatch(ctx, tx, ref)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return claimFault("NOT_FOUND", "Dispatch not found.")
+		}
+		out = d.Dispatch
+		return err
+	})
+	return out, err
+}
+
 func (s *Schema) ListRuntimeDispatches(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.RuntimeProjectDispatch, error) {
 	var out []storage.RuntimeProjectDispatch
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
@@ -88,6 +104,19 @@ func (s *Schema) ListRuntimeDispatches(ctx context.Context, key storage.ProjectK
 		return err
 	})
 	return out, err
+}
+
+func (s *Schema) ListRuntimeRunnerTargets(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.DispatchBinding, error) {
+	var targets []storage.DispatchBinding
+	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
+		if _, err := readProjectSnapshotCursor(ctx, tx, key, credential); err != nil {
+			return err
+		}
+		var err error
+		targets, err = listRuntimeRunnerTargets(ctx, tx, key)
+		return err
+	})
+	return targets, err
 }
 
 func listRuntimeRunnerTargets(ctx context.Context, tx pgx.Tx, key storage.ProjectKey) ([]storage.DispatchBinding, error) {

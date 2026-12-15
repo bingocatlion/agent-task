@@ -31,7 +31,7 @@ func (h *assistantHandlers) nativeApprovals(c *gin.Context) {
 	}
 	if c.Request.Method == "GET" {
 		stored, _ := h.repo.User(user.ID)
-		items := h.repo.PendingNativeApprovals(owner, c.Param("id"))
+		items := h.generationStorage().PendingNativeApprovals(owner, c.Param("id"))
 		items = slices.DeleteFunc(items, func(item domain.AssistantNativeApproval) bool { return item.ActorID != user.ID })
 		for i := range items {
 			items[i].Input = redactNativeApprovalInput(items[i].Input, stored)
@@ -45,7 +45,7 @@ func (h *assistantHandlers) nativeApprovals(c *gin.Context) {
 	if !decode(c, &body) {
 		return
 	}
-	item, ok := h.repo.NativeApproval(owner, c.Param("id"), c.Param("approvalId"))
+	item, ok := h.generationStorage().NativeApproval(owner, c.Param("id"), c.Param("approvalId"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "审批不存在"})
 		return
@@ -57,7 +57,7 @@ func (h *assistantHandlers) nativeApprovals(c *gin.Context) {
 			return
 		}
 	}
-	if err = h.repo.DecideNativeApproval(owner, user.ID, c.Param("id"), item.ID, body.Decision); err != nil {
+	if err = h.generationStorage().DecideNativeApproval(owner, user.ID, c.Param("id"), item.ID, body.Decision); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
@@ -224,7 +224,7 @@ func (h *agentToolGateway) approveNativeTool(ctx context.Context, s *AgentToolSe
 	// Resolve an existing exact invocation before considering the policy again.
 	// A declined request must not turn into a new permit on the next poll.
 	if h.repo != nil && action.ID != "" {
-		if old, ok := h.repo.NativeApproval(s.ChatOwnerID, s.ChatSessionID, id); ok {
+		if old, ok := h.generationStorage().NativeApproval(s.ChatOwnerID, s.ChatSessionID, id); ok {
 			if old.GenerationID != generation || old.ActorID != s.UserID || old.Tool != action.Name || old.InputDigest != nativeApprovalPhase(string(action.Input)) {
 				return deny("审批调用标识已被其他操作使用")
 			}
@@ -235,7 +235,7 @@ func (h *agentToolGateway) approveNativeTool(ctx context.Context, s *AgentToolSe
 				return deny("用户拒绝了本次外部写入，不要换一种方式重试；先问用户怎么处理")
 			}
 			if time.Since(old.CreatedAt) > nativeApprovalWait {
-				_ = h.repo.DecideNativeApproval(s.ChatOwnerID, old.ActorID, s.ChatSessionID, old.ID, "deny")
+				_ = h.generationStorage().DecideNativeApproval(s.ChatOwnerID, old.ActorID, s.ChatSessionID, old.ID, "deny")
 				return deny("等待用户批准超时，操作未执行；告诉用户需要批准什么，等用户回复后再试")
 			}
 			return nativeToolApprovalResult{Pending: true}
@@ -274,11 +274,11 @@ func (h *agentToolGateway) approveNativeTool(ctx context.Context, s *AgentToolSe
 		return deny("缺少审批上下文或调用标识")
 	}
 	item := domain.AssistantNativeApproval{ID: id, GenerationID: generation, ActorID: s.UserID, Tool: action.Name, Summary: label, Input: action.Input}
-	if err := h.repo.CreateNativeApproval(s.ChatOwnerID, s.ChatSessionID, phase, item); err != nil {
+	if err := h.generationStorage().CreateNativeApproval(s.ChatOwnerID, s.ChatSessionID, phase, item); err != nil {
 		return deny("无法保存审批请求")
 	}
 	if !h.nativeToolTurnActive(ctx, s) {
-		_ = h.repo.ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
+		_ = h.generationStorage().ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
 		return deny("本阶段已结束，审批已失效")
 	}
 	if s.Notify != nil {
@@ -336,11 +336,11 @@ func (h *agentToolGateway) approveKnowledgeWrite(ctx context.Context, s *AgentTo
 		Summary:      "知识库写入操作：" + toolName,
 		Input:        input,
 	}
-	if err := h.repo.CreateNativeApproval(s.ChatOwnerID, s.ChatSessionID, phase, item); err != nil {
+	if err := h.generationStorage().CreateNativeApproval(s.ChatOwnerID, s.ChatSessionID, phase, item); err != nil {
 		return "无法创建知识库写入审批请求，操作未执行", false
 	}
 	if !h.nativeToolTurnActive(ctx, s) {
-		_ = h.repo.ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
+		_ = h.generationStorage().ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
 		return "本轮已结束，知识库写入审批已失效", false
 	}
 	if s.Notify != nil {
@@ -354,17 +354,17 @@ func (h *agentToolGateway) approveKnowledgeWrite(ctx context.Context, s *AgentTo
 	for {
 		select {
 		case <-ctx.Done():
-			_ = h.repo.DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
+			_ = h.generationStorage().DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
 			return "会话已取消，知识库写入操作未执行", false
 		case <-deadline.C:
-			_ = h.repo.DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
+			_ = h.generationStorage().DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
 			return "等待用户批准知识库写入超时，操作未执行；请告知用户需要确认的内容", false
 		case <-ticker.C:
 			if !h.nativeToolTurnActive(ctx, s) {
-				_ = h.repo.DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
+				_ = h.generationStorage().DecideNativeApproval(s.ChatOwnerID, s.UserID, s.ChatSessionID, item.ID, "deny")
 				return "本轮已结束，知识库写入操作未执行", false
 			}
-			cur, ok := h.repo.NativeApproval(s.ChatOwnerID, s.ChatSessionID, item.ID)
+			cur, ok := h.generationStorage().NativeApproval(s.ChatOwnerID, s.ChatSessionID, item.ID)
 			if !ok {
 				return "审批记录已失效，知识库写入操作未执行", false
 			}
@@ -469,6 +469,6 @@ func (h *agentToolGateway) nativeToolTurnActive(ctx context.Context, s *AgentToo
 	if h.repo == nil {
 		return false
 	}
-	current, ok := readAssistantGeneration(h.repo, s.ChatOwnerID, s.ChatSessionID)
+	current, ok := h.readGeneration(s.ChatOwnerID, s.ChatSessionID)
 	return ok && current.ID == generation && current.Status == "running" && !current.CancelRequested
 }

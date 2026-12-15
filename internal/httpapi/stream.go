@@ -20,6 +20,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/managedcli"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +30,7 @@ import (
 // 每仓库串行锁）。issues 领域经注入的指针发起 clarify。
 type streamHandlers struct {
 	*deps
+	nativeTimeline  runstore.Timeline
 	clarifyMu       stdsync.Mutex
 	clarifyCancels  map[string]context.CancelFunc
 	clarifyRepoMu   stdsync.Mutex
@@ -43,7 +45,14 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 	runID := c.Param("id")
 	w := c.Writer
 	r := c.Request
-	updates, cancel, err := h.engine.Subscribe(runID)
+	var updates <-chan domain.Run
+	var cancel func()
+	var err error
+	if h.nativeTimeline != nil {
+		updates, cancel, err = subscribeNativeRun(r.Context(), h.nativeTimeline, runID)
+	} else {
+		updates, cancel, err = h.engine.Subscribe(runID)
+	}
 	if err != nil {
 		c.JSON(404, map[string]string{"error": err.Error()})
 		return
@@ -55,14 +64,21 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
+	allowed := h.runTransferAccess(r, runID)
+	access := time.NewTicker(runTransferAccessInterval)
+	defer access.Stop()
 	after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
 	logsAfter, _ := strconv.ParseInt(c.Query("logsAfter"), 10, 64)
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-access.C:
+			if !allowed() {
+				return
+			}
 		case run, open := <-updates:
-			if !open {
+			if !open || !allowed() {
 				return
 			}
 			delta := make([]domain.TelemetryEvent, 0)
@@ -72,13 +88,13 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 					delta = append(delta, slimTelemetryEvent(event))
 				}
 			}
-			after = run.TelemetrySequence
+			after = max(after, run.TelemetrySequence)
 			for _, record := range run.Logs {
 				if record.Sequence > logsAfter {
 					logDelta = append(logDelta, slimLogRecord(record))
 				}
 			}
-			logsAfter = run.LogSequence
+			logsAfter = max(logsAfter, run.LogSequence)
 			if len(delta) > 80 {
 				delta = delta[len(delta)-80:]
 			}
@@ -90,6 +106,9 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 			_, _ = fmt.Fprintf(w, "id: %d\nevent: run\ndata: %s\n\n", run.Revision, raw)
 			c.Writer.Flush()
 		case <-ping.C:
+			if !allowed() {
+				return
+			}
 			_, _ = fmt.Fprint(w, ": heartbeat\n\n")
 			c.Writer.Flush()
 		}

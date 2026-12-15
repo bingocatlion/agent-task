@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
 )
 
@@ -63,6 +64,7 @@ func controlledBaseEnvironment(base []string) []string {
 		"CODEBUDDY_INTERNET_ENVIRONMENT=",
 		"AGENTFLOW_GIT_TOKEN=",
 		"AGENTFLOW_PROJECT_CREDENTIAL_KEY=",
+		credcrypt.EnvKeys + "=",
 		"GH_TOKEN=",
 		"GITHUB_TOKEN=",
 		"AGENTFLOW_MCP_CONFIG=",
@@ -466,6 +468,18 @@ func seatbeltProfileCommand(workspace string, requirements SandboxRequirements) 
 		}
 	}
 	b.WriteString("(allow file-write* (literal \"/dev/null\"))\n")
+	if requirements.ProtectRunnerWorkspaceIdentity {
+		runRoot := filepath.Dir(root)
+		for _, variant := range seatbeltPathVariants(filepath.Dir(runRoot)) {
+			fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", strconv.Quote(variant))
+		}
+		for _, variant := range seatbeltPathVariants(root) {
+			fmt.Fprintf(&b, "(allow file-write* (subpath %s))\n", strconv.Quote(variant))
+		}
+		for _, variant := range seatbeltPathVariants(filepath.Join(runRoot, domain.RunnerWorkspaceIdentityMarker)) {
+			fmt.Fprintf(&b, "(deny file-read* file-write* (literal %s))\n", strconv.Quote(variant))
+		}
+	}
 	if conversation != "" {
 		// Seatbelt evaluates rules last-match-wins: place guard file and parent
 		// denials after all subpath allowances (including conversation home and
@@ -588,11 +602,18 @@ func bwrapArgsCommand(workspace string, requirements SandboxRequirements) ([]str
 		// The private /tmp comes before the workspace bind, or it would hide a
 		// workspace under the host /tmp.
 		"--tmpfs", "/tmp",
+	}
+	if requirements.ProtectRunnerWorkspaceIdentity {
+		// Leave only the child workspace visible after the final bind. The
+		// mount hides the identity even for a Runner rooted outside /tmp.
+		args = append(args, "--tmpfs", filepath.Dir(root))
+	}
+	args = append(args,
 		"--bind", root, root,
 		"--chdir", root,
 		"--proc", "/proc",
 		"--dev-bind", "/dev", "/dev",
-	}
+	)
 	if conversation := requirements.ConversationRoot; conversation != "" {
 		// Same layout as the Docker workspace: the native CLI keeps its HOME
 		// and cwd (<root>/ws, here the run workspace) across both modes.

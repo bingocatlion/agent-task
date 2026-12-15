@@ -57,8 +57,8 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	create.AddCookie(session)
 	createRec := httptest.NewRecorder()
 	h.ServeHTTP(createRec, create)
-	if createRec.Code != http.StatusCreated {
-		t.Fatalf("create status=%d body=%s", createRec.Code, createRec.Body.String())
+	if createRec.Code != http.StatusCreated || createRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("token creation status=%d cache policy=%q", createRec.Code, createRec.Header().Get("Cache-Control"))
 	}
 	var created struct {
 		Token    string          `json:"token"`
@@ -68,7 +68,7 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(created.Token, "afp_") || created.Metadata.ID == "" || created.Metadata.UserID != stored.ID {
-		t.Fatalf("created token = %+v", created)
+		t.Fatal("token creation returned invalid owner or metadata")
 	}
 	if strings.Contains(createRec.Body.String(), "tokenHash") {
 		t.Fatal("token hash must never be serialized")
@@ -98,8 +98,9 @@ func TestPersonalTokenAuthenticatesRESTAndMCPAndCanBeRevoked(t *testing.T) {
 	list.AddCookie(session)
 	listRec := httptest.NewRecorder()
 	h.ServeHTTP(listRec, list)
-	if listRec.Code != http.StatusOK || strings.Contains(listRec.Body.String(), created.Token) || !strings.Contains(listRec.Body.String(), created.Metadata.Prefix) {
-		t.Fatalf("list status=%d body=%s", listRec.Code, listRec.Body.String())
+	if listRec.Code != http.StatusOK || listRec.Header().Get("Cache-Control") != "no-store" ||
+		strings.Contains(listRec.Body.String(), created.Token) || !strings.Contains(listRec.Body.String(), created.Metadata.Prefix) {
+		t.Fatalf("invalid token list response with status=%d", listRec.Code)
 	}
 
 	// A valid API token is a full API credential but must not manage tokens:

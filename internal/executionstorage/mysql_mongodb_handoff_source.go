@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+const mysqlMongoHandoffSourceTable = "execution_mongodb_handoff_source_v1"
+
+// MySQLMongoHandoffSource binds a whole frozen MySQL instance to a single
+// candidate. The DBA installs one binding before applying the durable freeze.
+// A second MongoDB candidate cannot use the same frozen source for a decision.
+type MySQLMongoHandoffSource struct {
+	ProjectID       string
+	BatchID         string
+	IdentitySHA256  string
+	ExportSHA256    string
+	CandidateSHA256 string
+}
+
+// WithMySQLMongoHandoffSource holds the global MySQL read lock until the
+// consumer returns from candidate commit. An abort still verifies the pinned
+// source and its binding, even if data outside the supported scope exists.
+func WithMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
+	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withMySQLMongoHandoffSource(ctx, source, intent, authorize,
+		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			return consume(snapshot, checkFence)
+		})
+}
+
+// WithMySQLMongoReverseBaseline reads exact original SQL cells while retaining
+// the single bound source and its global read lock throughout the consumer.
+func WithMySQLMongoReverseBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	consume func(MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	return WithMySQLMongoReverseBaselineIdentity(ctx, source, intent,
+		func(_ string, snapshot MySQLMongoProjectSnapshot, rows []MySQLReverseStageRow, checkFence func(context.Context) error) error {
+			return consume(snapshot, rows, checkFence)
+		})
+}
+
+// WithMySQLMongoReverseBaselineIdentity binds the original server UUID read on
+// the same pinned session as the frozen MySQL release rows.
+func WithMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	return withMySQLMongoHandoffSource(ctx, source, intent, true,
+		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			var uuid string
+			if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || !mysqlReverseServerUUID.MatchString(uuid) {
+				return errors.New("could not verify the pinned original MySQL server UUID")
+			}
+			rows, err := readMySQLReverseBaseline(ctx, conn)
+			if err != nil {
+				return err
+			}
+			return consume(uuid, snapshot, rows, checkFence)
+		})
+}
+
+func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
+	consume func(*sql.Conn, MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	conn, checkFence, err := pinMySQLMongoSource(ctx, source, intent.IdentitySHA256)
+	if err != nil {
+		return err
+	}
+	defer unlockMySQLMigrationSource(conn)
+	if err := checkMySQLMongoSourceAccount(ctx, conn); err != nil {
+		return err
+	}
+	if err := checkMySQLMongoHandoffBinding(ctx, conn, intent); err != nil {
+		return err
+	}
+	var snapshot MySQLMongoProjectSnapshot
+	if authorize {
+		snapshot, err = readMySQLMongoProjectSnapshot(ctx, conn, intent.ProjectID)
+		if err != nil {
+			return err
+		}
+		if snapshot.Plan.SourceSHA256 != intent.ExportSHA256 {
+			return errors.New("MySQL export source digest changed since the offline project plan")
+		}
+		if err := checkMySQLMongoHandoffScope(ctx, conn, snapshot); err != nil {
+			return err
+		}
+	}
+	return consume(conn, snapshot, checkFence)
+}
+
+func checkMySQLMongoSourceAccount(ctx context.Context, conn *sql.Conn) error {
+	var database, role, mandatoryRoles string
+	if err := conn.QueryRowContext(ctx, `SELECT DATABASE(), CURRENT_ROLE(), @@GLOBAL.mandatory_roles`).Scan(&database, &role, &mandatoryRoles); err != nil ||
+		database == "" || role != "NONE" || mandatoryRoles != "" {
+		return errors.New("MongoDB handoff requires a dedicated MySQL source reader without role inheritance")
+	}
+	rows, err := conn.QueryContext(ctx, "SHOW GRANTS")
+	if err != nil {
+		return errors.New("could not verify the MongoDB handoff source account grants")
+	}
+	defer rows.Close()
+	var readDatabase, showDatabases bool
+	for rows.Next() {
+		var grant string
+		if err := rows.Scan(&grant); err != nil {
+			return errors.New("could not read MongoDB handoff source account grants")
+		}
+		privileges, object, valid := mysqlReverseGrantParts(grant)
+		if !valid {
+			return errors.New("MongoDB handoff source account has privileges outside its read-only scope")
+		}
+		switch object {
+		case "*.*":
+			for _, privilege := range strings.Split(privileges, ", ") {
+				switch privilege {
+				case "USAGE", "FLUSH_TABLES":
+				case "SHOW DATABASES":
+					showDatabases = true
+				default:
+					return errors.New("MongoDB handoff source account has privileges outside its read-only scope")
+				}
+			}
+		case quoteMySQLReverseName(database) + ".*":
+			readDatabase = privileges == "SELECT"
+			if !readDatabase {
+				return errors.New("MongoDB handoff source account has privileges outside its read-only scope")
+			}
+		case "`performance_schema`.`persisted_variables`", "`performance_schema`.`replication_applier_status`",
+			"`performance_schema`.`replication_connection_configuration`":
+			if privileges != "SELECT" {
+				return errors.New("MongoDB handoff source account has privileges outside its read-only scope")
+			}
+		default:
+			return errors.New("MongoDB handoff source account has privileges outside its read-only scope")
+		}
+	}
+	if rows.Err() != nil || !readDatabase || !showDatabases {
+		return errors.New("MongoDB handoff source account requires complete read-only database and database inventory visibility")
+	}
+	var isolated bool
+	if err := conn.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM information_schema.SCHEMATA
+		WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys') AND SCHEMA_NAME <> DATABASE())`).Scan(&isolated); err != nil || !isolated {
+		return errors.New("MongoDB handoff requires a dedicated MySQL source instance")
+	}
+	return nil
+}
+
+func checkMySQLMongoHandoffBinding(ctx context.Context, conn *sql.Conn, intent MySQLMongoHandoffSource) error {
+	var table bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+		AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE' AND ENGINE = 'InnoDB')`, mysqlMongoHandoffSourceTable).Scan(&table); err != nil || !table {
+		return errors.New("MongoDB handoff requires the preinstalled MySQL source binding table")
+	}
+	var stored MySQLMongoHandoffSource
+	var slot uint8
+	var count int
+	err := conn.QueryRowContext(ctx, `SELECT slot, project_id, batch_id, source_identity_sha256, export_sha256, candidate_sha256,
+		(SELECT COUNT(*) FROM execution_mongodb_handoff_source_v1) FROM execution_mongodb_handoff_source_v1 WHERE slot = 1`).Scan(
+		&slot, &stored.ProjectID, &stored.BatchID, &stored.IdentitySHA256, &stored.ExportSHA256, &stored.CandidateSHA256, &count)
+	if err != nil || slot != 1 || count != 1 || stored != intent {
+		return errors.New("MySQL source binding differs from the exact MongoDB handoff intent")
+	}
+	return nil
+}
+
+func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot) error {
+	counts := snapshot.Plan.Counts
+	covered := map[string]int{
+		"projects": 1, "project_members": counts.ProjectMembers,
+		"users": 0, "workflows": counts.WorkflowIDs, "definition_revisions": counts.WorkflowRevisions, "issues": 0,
+		"runs": 1, "run_dispatch_keys": len(snapshot.Dispatches), "run_nodes": counts.Nodes, "run_events": counts.Events,
+		"run_logs": counts.Logs, "run_telemetry": counts.Telemetry, "run_artifacts": counts.Artifacts,
+		"run_artifact_blobs": 0, "run_artifact_blob_chunks": 0,
+	}
+	for _, account := range snapshot.Accounts {
+		if account.Exists {
+			covered["users"]++
+		}
+	}
+	if snapshot.IssueID != "" {
+		covered["issues"] = 1
+	}
+	blobIDs := make(map[string]bool)
+	for _, artifact := range snapshot.Artifacts {
+		id := artifact.Header.BlobID.String
+		if id != "" && !blobIDs[id] {
+			blobIDs[id] = true
+			covered["run_artifact_blobs"]++
+			covered["run_artifact_blob_chunks"] += len(artifact.Chunks)
+		}
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT TABLE_NAME, TABLE_TYPE, COALESCE(ENGINE, '') FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME`)
+	if err != nil {
+		return errors.New("could not inspect the bounded MongoDB handoff source scope")
+	}
+	var relations []string
+	for rows.Next() {
+		var name, kind, engine string
+		if err := rows.Scan(&name, &kind, &engine); err != nil || kind != "BASE TABLE" || engine != "InnoDB" {
+			rows.Close()
+			return errors.New("MongoDB handoff source contains a view or unsupported table engine")
+		}
+		relations = append(relations, name)
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return errors.New("could not read the bounded MongoDB handoff source scope")
+	}
+	for name := range covered {
+		if !slices.Contains(relations, name) {
+			return errors.New("MongoDB handoff source is missing a covered relation")
+		}
+	}
+	for _, name := range relations {
+		if name == "mantis_execution_schema_history" || name == mysqlMongoHandoffSourceTable {
+			continue
+		}
+		want := covered[name]
+		var count int
+		query := fmt.Sprintf("SELECT COUNT(*) FROM (SELECT 1 FROM %s LIMIT %d) AS bounded_scope", quoteMySQLReverseName(name), want+1)
+		if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil {
+			return errors.New("could not count the bounded MongoDB handoff source scope")
+		}
+		if count != want {
+			return fmt.Errorf("MySQL source relation %s contains data outside the one-project MongoDB handoff", name)
+		}
+	}
+	var unsupported bool
+	if err := conn.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM projects WHERE COALESCE(business_domain_id, '') <> '' OR COALESCE(project_key, '') <> ''
+			OR COALESCE(name, '') <> '' OR COALESCE(JSON_LENGTH(JSON_REMOVE(payload, '$.id', '$.workflowId', '$.archivedAt',
+			'$.sopBindings', '$.sopPlaybooks')), -1) <> 0)
+		OR EXISTS (SELECT 1 FROM users WHERE COALESCE(staff_id, 0) <> 0 OR COALESCE(dept_id, 0) <> 0
+			OR COALESCE(chinese_name, '') <> '' OR COALESCE(dept_name, '') <> '')
+		OR EXISTS (SELECT 1 FROM issues WHERE COALESCE(title, '') <> '' OR COALESCE(status, '') <> ''
+			OR COALESCE(kind, '') <> '' OR COALESCE(source, '') <> '' OR COALESCE(workflow_id, '') <> ''
+			OR COALESCE(assignee_user_id, 0) <> 0 OR COALESCE(external_id, '') <> '' OR COALESCE(number, 0) <> 0
+			OR COALESCE(JSON_LENGTH(JSON_REMOVE(payload, '$.id', '$.projectId')), -1) <> 0)`).Scan(&unsupported); err != nil || unsupported {
+		return errors.New("MongoDB handoff source contains unsupported project, account or Issue business data")
+	}
+	return nil
+}

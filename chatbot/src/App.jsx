@@ -11,6 +11,7 @@ import React, {
   useState,
 } from "react";
 import { useChat } from "./useChat";
+import { fixedProject } from "./chat-location.js";
 import mantisMark from "../../web/favicon.svg";
 import NativeApprovalPanel from "./NativeApprovalPanel";
 import { useNativeApprovals } from "./useNativeApprovals";
@@ -49,6 +50,7 @@ import {
   CopyButton,
   Attachment,
   ArtifactPreview,
+  AttachmentImage,
   ImageLightbox,
 } from "./RichContent";
 import KnowledgeSources from "./KnowledgeSources";
@@ -101,6 +103,7 @@ import { EXECUTORS, conversationEngine, engineBrand } from "./engines.js";
 import { effortOptions } from "./effort.js";
 import QuickAccessWizard from "./QuickAccessWizard";
 import HarnessSelect from "./HarnessSelect";
+import { fetchKnowledgeResponse } from "./assistant-sdk.js";
 import "../../web/app/knowledge-refs.js";
 import "../../web/app/knowledge-refs.css";
 import SandboxPicker from "./SandboxPicker";
@@ -1671,7 +1674,12 @@ export default function App() {
           {chat.session ? (
             <>
               {conversationStarted ? <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} /> : null}
-              {projectName ? (
+              {fixedProject ? (
+                <span className="conversation-project">
+                  <HarnessIcon name="folder" size={12} interactive={false} />
+                  <span>{projectName}</span>
+                </span>
+              ) : projectName ? (
                 <div className="menu-anchor conversation-project-anchor">
                   {/* The conversation's project; picking another one opens a
                       new chat there (a personal chat is bound in place). */}
@@ -1709,7 +1717,7 @@ export default function App() {
                   />
                 </div>
               ) : null}
-              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs,fetchKnowledgeResponse)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
               <Participants session={chat.session} users={chat.users} />
             </>
@@ -2577,7 +2585,12 @@ export default function App() {
                 <div className="composer-context">
                   <ExecutionMachinePicker chat={chat} onManage={() => navigate("runners")} />
                   <ChevronRightSmall />
-                  <div className="menu-anchor">
+                  {fixedProject ? (
+                    <span className="context-pill">
+                      <HarnessIcon name="folder" size={14} interactive={false} />
+                      <span>{projectName}</span>
+                    </span>
+                  ) : <div className="menu-anchor">
                     <WorkbenchButton
                       ref={projectPicker}
                       className={`context-pill project-picker${chat.projectId ? "" : " is-unset"}`}
@@ -2613,9 +2626,9 @@ export default function App() {
                       emptyText="没有匹配的项目"
                       actions={projectActions}
                     />
-                  </div>
+                  </div>}
                   {showEnvironmentPicker && chat.projectId ? <ChevronRightSmall /> : null}
-                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
+                  {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <WorkbenchButton className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs,fetchKnowledgeResponse)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></WorkbenchButton> : null}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
                 </div>
                 ) : null}
@@ -2659,7 +2672,7 @@ export default function App() {
                                 setImagePreview({ src: url, name: a.name })
                               }
                             >
-                              <img src={attachmentThumbnailURL(url, a.mimeType)} alt={a.name} />
+                              <AttachmentImage src={attachmentThumbnailURL(url, a.mimeType)} alt={a.name} />
                             </WorkbenchButton>
                             <WorkbenchButton
                               type="button"

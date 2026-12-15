@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scyllaworker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"sync"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
+)
+
+const (
+	ServiceHeartbeatTTL = 20 * time.Second
+	firstClaimWindow    = 6 * time.Second
+	heldPollPage        = 32
+)
+
+// Service discovers admitted native script runs, drives leased execution and
+// reconciles terminal workspace cleanup. Runners execute and upload through
+// the execution API; this Worker uses the shared ScyllaDB catalog.
+type Service struct {
+	NativeScript
+	Admission   *scylladb.FixedAdmissionCoordinator
+	Claims      *scylladb.FixedWorkerClaims
+	Runners     *scylladb.RunnersRepo
+	Instances   *scylladb.EngineInstancesRepo
+	Issues      *scylladb.IssueDispatches
+	RunCalendar func(context.Context)
+	Instance    runstore.Instance
+	LeaseTTL    time.Duration
+	Poll        time.Duration
+	Concurrency int
+	// FixedRunnerOnly limits a guarded migration Worker to fixed Runner work.
+	FixedRunnerOnly bool
+}
+
+func (w Service) Run(ctx context.Context) error {
+	if w.Runs == nil || w.Tasks == nil || w.Artifacts == nil || w.Admission == nil || w.Claims == nil ||
+		w.Runners == nil || w.Instances == nil || w.Instance.InstanceID == "" ||
+		w.LeaseTTL < time.Second || w.Poll <= 0 || w.Concurrency < 1 {
+		return errors.New("invalid ScyllaDB execution Worker configuration")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var processes sync.WaitGroup
+	defer func() {
+		cancel()
+		processes.Wait()
+	}()
+	processes.Go(func() {
+		w.runPeriodic(ctx, ServiceHeartbeatTTL/3, "heartbeat", func(ctx context.Context) error {
+			return w.Instances.HeartbeatInstance(ctx, w.Instance, ServiceHeartbeatTTL)
+		})
+	})
+	if w.Issues != nil {
+		processes.Go(func() {
+			var cursor scylladb.IssueDispatchRecoveryCursor
+			w.runPeriodic(ctx, time.Second, "reconcile Issue dispatches", func(ctx context.Context) error {
+				return w.Issues.ReconcileIssueDispatches(ctx, &cursor)
+			})
+		})
+	}
+	if w.RunCalendar != nil {
+		processes.Go(func() { w.RunCalendar(ctx) })
+	}
+	if !w.FixedRunnerOnly && w.Admission.ProjectAutoAvailable() {
+		processes.Go(func() {
+			var cursor scylladb.ProjectAutoCursor
+			w.runPeriodic(ctx, w.Poll, "reconcile project automatic placements", func(ctx context.Context) error {
+				return w.Admission.ReconcileProjectAuto(ctx, &cursor)
+			})
+		})
+	}
+	processes.Go(func() {
+		w.runPeriodic(ctx, time.Second, "reap Runner tasks", func(ctx context.Context) error {
+			_, err := w.Tasks.ExpireRunnerTasksContext(ctx)
+			return err
+		})
+	})
+	loop := workerScan{
+		held:    make(map[string]int64),
+		active:  make(map[string]bool),
+		done:    make(chan string, w.Concurrency),
+		running: &processes,
+	}
+	ticks := time.NewTicker(w.Poll)
+	defer ticks.Stop()
+	w.schedule(ctx, &loop)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case id := <-loop.done:
+			delete(loop.active, id)
+		case <-ticks.C:
+			w.schedule(ctx, &loop)
+		}
+	}
+}
+
+type workerScan struct {
+	runners scylladb.RunnerSchedulingCursor
+	held    map[string]int64
+	active  map[string]bool
+	done    chan string
+	running *sync.WaitGroup
+}
+
+func (w Service) schedule(ctx context.Context, scan *workerScan) {
+	runnerIDs, next, err := w.Runners.ReadSchedulingRunnerIDs(ctx, scan.runners)
+	if err != nil {
+		logWorkerFailure("list Runner candidates", err)
+		return
+	}
+	// Complete this runner page even when all local execution seats are
+	// occupied. Queue receipts may need to be reconciled independently.
+	scan.runners = next
+	for _, runnerID := range runnerIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := w.Admission.PromoteNativeRunner(ctx, runnerID); err != nil {
+			logWorkerFailure("reconcile Runner queue "+runnerID, err)
+			continue
+		}
+		if len(scan.active) >= w.Concurrency {
+			continue
+		}
+		w.scheduleHeld(ctx, scan, runnerID)
+	}
+}
+
+func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID string) {
+	cursor := scan.held[runnerID]
+	tickets, following, err := w.Claims.ListHeld(ctx, runnerID, cursor, heldPollPage)
+	if err != nil {
+		logWorkerFailure("list held Runner tickets "+runnerID, err)
+		return
+	}
+	if following == cursor {
+		delete(scan.held, runnerID)
+	}
+	for _, ticket := range tickets {
+		if len(scan.active) >= w.Concurrency {
+			return
+		}
+		scan.held[runnerID] = ticket.Sequence
+		if scan.active[ticket.RunID] {
+			continue
+		}
+		scan.active[ticket.RunID] = true
+		scan.running.Go(func() {
+			logWorkerFailure("reconcile execution run "+ticket.RunID, w.reconcile(ctx, ticket))
+			select {
+			case scan.done <- ticket.RunID:
+			case <-ctx.Done():
+			}
+		})
+	}
+	if following != cursor {
+		scan.held[runnerID] = following
+	}
+}
+
+func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTicket) error {
+	current, found, err := w.Runs.ReadFixedRunAdmission(ctx, ticket.RunID)
+	if err != nil || !found || current.State != scylladb.FixedAdmissionHeld || current.Ticket != ticket {
+		return err
+	}
+	if w.FixedRunnerOnly && len(current.Run.RepositoryContexts()) != 0 {
+		return scylladb.ErrFixedNativeScriptUnsupported
+	}
+	if domain.TerminalRunStatus(current.Run.Status) {
+		return w.reconcileCleanup(ctx, current.Run.ID)
+	}
+	if current.Run.Status != "running" || current.Run.CancelRequested || current.Run.PauseRequested {
+		return nil
+	}
+	if _, err := scylladb.BuildFixedNativeScriptTask(current.Run); err != nil {
+		return err
+	}
+	lease, acquired, err := w.acquire(ctx, ticket)
+	if err != nil || !acquired {
+		return err
+	}
+	run, err := w.Execute(ctx, lease, w.LeaseTTL)
+	if err != nil {
+		if ctx.Err() != nil {
+			w.surrender(lease.Fence)
+		}
+		return err
+	}
+	if domain.TerminalRunStatus(run.Status) {
+		return w.reconcileCleanup(ctx, run.ID)
+	}
+	return nil
+}
+
+func (w Service) acquire(ctx context.Context, ticket scylladb.FixedAdmissionTicket) (scylladb.FixedWorkerLease, bool, error) {
+	claim, found, err := w.Runs.ReadCurrentFixedWorkerClaim(ctx, ticket.RunID)
+	if err != nil {
+		return scylladb.FixedWorkerLease{}, false, err
+	}
+	if !found {
+		return w.firstClaim(ctx, ticket, 1)
+	}
+	priorPlacement := claim.State == scylladb.FixedWorkerClaimAborted && claim.Ticket.Epoch < ticket.Epoch
+	if claim.Ticket != ticket && !priorPlacement {
+		return scylladb.FixedWorkerLease{}, false, scylladb.ErrFixedWorkerClaimConflict
+	}
+	switch claim.State {
+	case scylladb.FixedWorkerClaimPrepared:
+		_, err := w.Claims.Recover(ctx, ticket)
+		return scylladb.FixedWorkerLease{}, false, err
+	case scylladb.FixedWorkerClaimAborted:
+		if claim.Guard.Epoch == math.MaxInt64 {
+			return scylladb.FixedWorkerLease{}, false, errors.New("ScyllaDB first Worker claim epoch exhausted")
+		}
+		if !priorPlacement {
+			if _, err := w.Claims.Recover(ctx, ticket); err != nil {
+				return scylladb.FixedWorkerLease{}, false, err
+			}
+		}
+		return w.firstClaim(ctx, ticket, claim.Guard.Epoch+1)
+	case scylladb.FixedWorkerClaimGranted:
+		lease, found, err := w.Runs.ReadFixedWorkerLease(ctx, claim.Guard)
+		if err != nil || !found {
+			return scylladb.FixedWorkerLease{}, false, err
+		}
+		if lease.Live {
+			return lease, lease.Fence.WorkerID == w.Instance.InstanceID, nil
+		}
+		if _, err := w.Claims.Recover(ctx, ticket); err != nil {
+			return scylladb.FixedWorkerLease{}, false, err
+		}
+		op, err := gocql.RandomUUID()
+		if err != nil {
+			return scylladb.FixedWorkerLease{}, false, err
+		}
+		taken, err := w.Runs.TakeoverFixedWorkerLease(ctx, claim.Guard, lease.Fence.Generation, w.Instance.InstanceID, w.LeaseTTL, op)
+		return taken, err == nil, err
+	default:
+		return scylladb.FixedWorkerLease{}, false, fmt.Errorf("unexpected ScyllaDB Worker claim state %q", claim.State)
+	}
+}
+
+func (w Service) firstClaim(ctx context.Context, ticket scylladb.FixedAdmissionTicket, epoch int64) (scylladb.FixedWorkerLease, bool, error) {
+	op, err := gocql.RandomUUID()
+	if err != nil {
+		return scylladb.FixedWorkerLease{}, false, err
+	}
+	guard := scylladb.WorkerClaimGuard{RunID: ticket.RunID, OperationID: op, Epoch: epoch}
+	claim, err := w.Claims.Claim(ctx, ticket, w.Instance.InstanceID, guard, firstClaimWindow, w.LeaseTTL)
+	if err != nil {
+		return scylladb.FixedWorkerLease{}, false, err
+	}
+	fence := scylladb.FixedWorkerLeaseFence{FirstClaim: claim.Guard, WorkerID: claim.WorkerID, Generation: claim.Generation}
+	lease, err := w.Runs.ValidateCurrentFixedWorkerLease(ctx, fence)
+	return lease, err == nil, err
+}
+
+func (w Service) reconcileCleanup(ctx context.Context, runID string) error {
+	if _, err := w.Admission.PrepareNativeWorkspaceCleanup(ctx, runID, w.Tasks); err != nil {
+		return err
+	}
+	if _, err := w.Admission.ConfirmNativeWorkspaceCleanup(ctx, runID, w.Tasks); err != nil {
+		return err
+	}
+	_, err := w.Admission.ReleaseNativeWorkspaceReservation(ctx, runID)
+	return err
+}
+
+func (w Service) surrender(fence scylladb.FixedWorkerLeaseFence) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	op, err := gocql.RandomUUID()
+	if err == nil {
+		_, err = w.Runs.SurrenderFixedWorkerLease(ctx, fence, op)
+	}
+	logWorkerFailure("surrender Worker lease for "+fence.FirstClaim.RunID, err)
+}
+
+func (w Service) runPeriodic(ctx context.Context, interval time.Duration, label string, run func(context.Context) error) {
+	ticks := time.NewTicker(interval)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
+			logWorkerFailure(label, run(ctx))
+		}
+	}
+}
+
+func logWorkerFailure(label string, err error) {
+	switch {
+	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, runstore.ErrRunLeaseLost),
+		errors.Is(err, runstore.ErrRunLeaseHeld), errors.Is(err, runstore.ErrRunTargetUnavailable),
+		errors.Is(err, scylladb.ErrFixedAdmissionConflict), errors.Is(err, scylladb.ErrFixedRunAdmissionConflict),
+		errors.Is(err, scylladb.ErrFixedWorkerClaimConflict), errors.Is(err, scylladb.ErrFixedWorkerClaimExpired),
+		errors.Is(err, scylladb.ErrFixedWorkerLeaseChanged), errors.Is(err, scylladb.ErrFixedNativeCleanupPending),
+		errors.Is(err, scylladb.ErrFixedAdmissionCleanupRequired), errors.Is(err, scylladb.ErrFixedNativeScriptUnsupported):
+		return
+	}
+	log.Printf("ScyllaDB execution Worker %s: %v", label, err)
+}

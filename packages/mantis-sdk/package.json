@@ -16,11 +16,14 @@
   "files": ["dist", "README.md", "LOOPFORGE-LICENSE.txt"],
   "scripts": {
     "generate": "node scripts/generate.mjs",
+    "generate:execution": "node scripts/generate-execution.mjs",
+    "check:execution": "node scripts/generate-execution.mjs --check && node scripts/check-execution-frontend.mjs",
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
+    "js-yaml": "4.3.2",
     "openapi-typescript": "7.13.0",
     "typescript": "5.9.3"
   }

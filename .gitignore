@@ -26,3 +26,7 @@ test-results/
 # Code-OSS has vendored runtime dependencies embedded by Go.
 !web/vscode-web/**/node_modules/
 !web/vscode-web/**
+/mantis/web/dist-portal/
+
+# Include the Portal command entry point in source snapshots.
+!/cmd/mantis-portal/main.go

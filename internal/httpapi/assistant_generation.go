@@ -76,7 +76,7 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
+	old, _ := h.historyStorage().AssistantSession(ownerID, req.SessionID)
 	if !restoreAssistantActivities(req.Messages, old.Messages) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
@@ -210,10 +210,10 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 		}
 		req.workspaceToken = token
 	}
-	beginErr := h.repo.BeginAssistantGeneration(g, pending)
+	beginErr := h.generationStorage().BeginAssistantGeneration(g, pending)
 	if err := beginErr; err != nil {
 		if req.workspaceToken != "" {
-			_ = h.repo.FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
+			_ = h.workspaceStorage().FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
 		}
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
@@ -255,7 +255,7 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 	}
 	saved := c.Query("savedReply")
 	if c.Request.Method == "GET" && c.Query("stream") != "1" && saved != "" {
-		if status, updatedAt, found := h.repo.CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
+		if status, updatedAt, found := h.generationStorage().CompletedAssistantGeneration(ownerID, c.Param("id"), saved); found {
 			c.Header("Cache-Control", "no-store")
 			c.JSON(200, struct {
 				domain.AssistantGeneration
@@ -270,7 +270,7 @@ func (h *assistantHandlers) generation(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == "POST" {
-		if err := h.repo.CancelAssistantGeneration(ownerID, g.SessionID, c.Query("generationId")); err != nil {
+		if err := h.generationStorage().CancelAssistantGeneration(ownerID, g.SessionID, c.Query("generationId")); err != nil {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
 		}
@@ -367,7 +367,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 			case <-stopped:
 				return
 			case <-ticker.C:
-				old, ok := h.repo.PeekAssistantGeneration(g.UserID, g.SessionID)
+				old, ok := h.generationStorage().PeekAssistantGeneration(g.UserID, g.SessionID)
 				if ok && old.ID == g.ID && old.Steer != nil {
 					rec.mu.Lock()
 					rec.g.Steer = old.Steer
@@ -470,7 +470,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 	if g.Status == "failed" && g.Failure == nil {
 		g.Failure = rec.diagnostics.failureForMessage(g.Error)
 	}
-	steer, finishErr := h.repo.CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
+	steer, finishErr := h.generationStorage().CloseAssistantGenerationSteering(g.UserID, g.SessionID, g.ID)
 	if finishErr != nil {
 		fmt.Printf("assistant generation steering close failed: %T\n", finishErr)
 	} else {
@@ -484,7 +484,7 @@ func (h *assistantHandlers) executeGeneration(parent context.Context, req assist
 				steer = nil
 			}
 		}
-		finishErr = h.repo.CheckpointAssistantGeneration(g, rec.diagnostics.snapshot(g))
+		finishErr = h.generationStorage().CheckpointAssistantGeneration(g, rec.diagnostics.snapshot(g))
 		if finishErr != nil {
 			fmt.Printf("assistant generation checkpoint failed: %T\n", finishErr)
 		}
@@ -543,7 +543,7 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "这一轮已经结束，请重新发送"})
 		return
 	}
-	session, ok := h.repo.AssistantSession(ownerID, g.SessionID)
+	session, ok := h.historyStorage().AssistantSession(ownerID, g.SessionID)
 	if !ok {
 		c.JSON(404, gin.H{"error": "会话不存在"})
 		return
@@ -626,7 +626,7 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 		ActorName:         user.LoginName,
 		TriggerID:         rand.Text(),
 	}
-	if err := h.repo.SteerAssistantGeneration(ownerID, g.SessionID, g.ID, steer); err != nil {
+	if err := h.generationStorage().SteerAssistantGeneration(ownerID, g.SessionID, g.ID, steer); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
@@ -634,7 +634,7 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 }
 
 func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, steer *domain.AssistantSteer, stopped bool) error {
-	session, ok := h.repo.AssistantSession(g.UserID, g.SessionID)
+	session, ok := h.historyStorage().AssistantSession(g.UserID, g.SessionID)
 	if !ok {
 		return fmt.Errorf("会话不存在")
 	}
@@ -676,14 +676,14 @@ func (h *assistantHandlers) commitTurnTranscript(g domain.AssistantGeneration, s
 		return nil
 	}
 	if session.Shared {
-		return h.repo.CommitAssistantTranscript(g.UserID, g.ID, session)
+		return h.generationStorage().CommitAssistantTranscript(g.UserID, g.ID, session)
 	}
 	session.TitleEdited = false
-	return saveAssistantConversation(h.repo, g.UserID, session)
+	return saveAssistantConversation(h.historyStorage(), g.UserID, session)
 }
 
 func (h *assistantHandlers) followSteer(parent context.Context, prev domain.AssistantGeneration, steer *domain.AssistantSteer, actor *auth.User) {
-	session, ok := h.repo.AssistantSession(prev.UserID, prev.SessionID)
+	session, ok := h.historyStorage().AssistantSession(prev.UserID, prev.SessionID)
 	if !ok || len(session.Messages) == 0 {
 		return
 	}
@@ -721,9 +721,9 @@ func (h *assistantHandlers) followSteer(parent context.Context, prev domain.Assi
 		req.workspaceToken = token
 	}
 	next := domain.AssistantGeneration{StartedAt: time.Now().UTC(), ActorID: steer.ActorID, ActorName: steer.ActorName, ID: newAssistantSessionID(), SessionID: req.SessionID, UserID: prev.UserID, ProjectID: req.ProjectID, Status: "running", Events: []domain.AssistantGenerationEvent{}, MessageCount: len(req.Messages)}
-	if err := h.repo.BeginAssistantGeneration(next, session); err != nil {
+	if err := h.generationStorage().BeginAssistantGeneration(next, session); err != nil {
 		if req.workspaceToken != "" && h.engine != nil {
-			_ = h.repo.FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
+			_ = h.workspaceStorage().FinishWorkspaceUse(req.RunID, req.workspaceToken, time.Now().UTC(), nil, "")
 		}
 		return
 	}

@@ -1,0 +1,50 @@
+{
+  "task": "4.4",
+  "status": "mysql_to_postgres_single_settled_root_stage_verified",
+  "sourceSHA256": "76b161945191490eaeefa17f2422382d4841a18d73eb8740c2285a6c93e749bf",
+  "topology": "official MySQL 8.4.13 and PostgreSQL 16.15 verify-full loopback TLS, separate migrator/runtime roles, fresh disposable schemas",
+  "test": "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage",
+  "verified": [
+    "preseeded identities, project role, issue and workflow/revision anchors",
+    "one SERIALIZABLE target transaction commits only after successful read-only source snapshot",
+    "target late chunk failure and source audit failure after target writes each roll back",
+    "normal lookup and exact fingerprint replay, changed fingerprint rejected",
+    "original legacy and structured approvals, event and telemetry identity/cursor",
+    "byte digest and cross-chunk artifact range"
+  ],
+  "firstFixtureFailure": "RunState intentionally omits telemetry; exact telemetry verification now uses the normal paginated API.",
+  "remaining": [
+    "Stage log rows and the independent log cursor.",
+    "Complete real whole-project migration, activation and rollback."
+  ],
+  "change": "port-execution-storage-and-sdk",
+  "date": "2026-12-14",
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mysql-postgres-stage-retry-cli-race.log",
+      "sha256": "a74a5e431ffcd36ef249a01a0e135e59c2af5b2e9a0d24e6f8a4709e61544d4d"
+    },
+    {
+      "file": "mysql-postgres-stage-retry-fixture.log",
+      "sha256": "d48b55f9d4a15b6f323055233f7fadfc906c42e6dd81b4c124e79a8cead2a502"
+    },
+    {
+      "file": "mysql-postgres-stage-retry-fixture-cleanup.log",
+      "sha256": "567e61f4daead379d233a043e0019cdd87b9bdd7075111d3cd037949d63c6d10"
+    },
+    {
+      "file": "mysql-postgres-stage-retry-postgres-fixture.log",
+      "sha256": "9fd0e34702a8a4d01e5cd33ed599e8c498264f31d6856e39cb2d50ff94c42617"
+    },
+    {
+      "file": "mysql-postgres-stage-retry-postgres-cleanup.log",
+      "sha256": "e30aea4c37388f6cefb84f181d567b917f5d4d9409b7b10202be7ca93ae40cdc"
+    },
+    {
+      "file": "mysql-postgres-stage-dual-cli-race.log",
+      "sha256": "c5a294b2c089c0c4eafe680ea20590db51a82e5b70e17092fb77960658339ce8"
+    }
+  ]
+}

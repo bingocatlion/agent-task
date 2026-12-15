@@ -51,7 +51,7 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
     preview: { status: 'ready', entryFile: 'index.html', fileCount: 4 },
     session: { url: 'https://preview.example/new', backendUrl: 'https://new-api.example' }
   });
-  app.router.route('HEAD', '/probe', '', 200);
+  app.router.route('HEAD', '/preview/fixture/', '', 200);
   const result = structuredClone(app.evaluate(`(() => {
     const run={id:'run-x',status:'failed',createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:05:00Z',
       workflowId:'flow-1',workflowSnapshot:{id:'flow-1',name:'Flow',preview:{enabled:true,sourcePath:'dist'},
@@ -238,6 +238,16 @@ test('run helpers merge streams and format timing, output, logs, telemetry, prev
   await app.evaluate(`editPreviewBackend(state.activeRun)`);
   assert.equal(app.evaluate(`state.runPreview.backendUrl`), 'https://new-api.example');
   assert.equal(await app.evaluate(`resolvePreviewSessionURL('https://preview.example/probe')`), 'https://preview.example/probe');
+  const beforeProbe = app.router.calls.length;
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://127.0.0.1/api/runs/run-x')`),
+    'http://127.0.0.1/api/runs/run-x');
+  assert.equal(app.router.calls.length, beforeProbe);
+  assert.equal(await app.evaluate(`resolvePreviewSessionURL('http://preview.example/preview/fixture/')`),
+    'https://preview.example/preview/fixture/');
+  const probe = app.router.calls.at(-1);
+  assert.equal(probe.method, 'HEAD');
+  assert.equal(probe.options.credentials, 'omit');
+  assert.equal(probe.options.redirect, 'error');
 
   app.router.get('/api/runs/run-x', { ...app.evaluate('structuredClone(state.activeRun)'), status: 'cancelled' });
   app.router.post('/api/runs/run-x/cancel', { ok: true });

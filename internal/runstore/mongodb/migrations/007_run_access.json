@@ -1,0 +1,41 @@
+{
+  "version": 7,
+  "backfillRunAccess": true,
+  "collections": [
+    "execution_issues",
+    "execution_issue_counters",
+    "execution_runner_preferences"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_run_snapshots",
+      "name": "execution_run_access",
+      "fields": ["_id", "project_id", "access.kind", "access.issue_id", "access.responsible_user_id", "access.version"]
+    },
+    {
+      "collection": "execution_issues",
+      "name": "execution_issue_project_scope",
+      "fields": ["_id", "project_id"]
+    },
+    {
+      "collection": "execution_issues",
+      "name": "execution_issue_project_number",
+      "fields": ["project_id", "number", "_id"]
+    },
+    {
+      "collection": "execution_runner_preferences",
+      "name": "runner_preference_runner_project",
+      "fields": ["runner_id", "_id.project_id"]
+    },
+    {
+      "collection": "execution_runners",
+      "name": "runner_owner",
+      "fields": ["owner_user_id", "_id"]
+    },
+    {
+      "collection": "execution_runners",
+      "name": "runner_shared_project",
+      "fields": ["shared_project_ids", "_id"]
+    }
+  ]
+}

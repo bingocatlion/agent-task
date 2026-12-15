@@ -1,0 +1,44 @@
+{
+  "environment": {
+    "browser": "Chromium",
+    "executionDatabase": "SQLite",
+    "transport": "Rust WASM",
+    "trackerUpstream": "isolated loopback MCP fixtures"
+  },
+  "runnerRegression": {
+    "id": "runner-gk9UEjzo7zE-csXe",
+    "run": "run-1797127247761429000",
+    "approval": true
+  },
+  "trackers": {
+    "issue": "tapd-1010000000100000955",
+    "tapd": "tapd-1010000000888899555",
+    "gongfeng": "gf-tapd-acceptance-api-42",
+    "retainedBranches": true,
+    "writeBack": "one fixture comment",
+    "viewerWriteStatus": 403,
+    "wrongProjectStatus": 409,
+    "permissionsScopedLogs": true,
+    "platformSyncStatus": "success"
+  },
+  "apiInventory": {
+    "callPatterns": 457,
+    "openapiContracts": 252,
+    "generatedRustOperations": 241
+  },
+  "tests": {
+    "rustUnit": 70,
+    "targetedLegacyWeb": 32,
+    "goTargetedPackages": [
+      "docs/api",
+      "internal/httpapi",
+      "internal/tracker",
+      "internal/repo",
+      "web"
+    ],
+    "guardRejectsRawImport": true,
+    "guardRejectsRawResync": true,
+    "guardRejectsRawCreate": true,
+    "guardRejectsRawSyncStatus": true
+  }
+}

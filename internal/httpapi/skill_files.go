@@ -10,8 +10,8 @@ import (
 	"path"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,12 +28,12 @@ const skillUploadBodyLimit = domain.SkillTotalMaxBytes + 1<<20
 // directory (folder pick or zipped folder) is stripped.
 func (h *catalogHandlers) skillFiles(c *gin.Context) {
 	skillID := strings.TrimSpace(c.Param("id"))
-	skill, ok := h.repo.Skill(skillID)
+	skill, ok := h.assetStore.Skill(skillID)
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
 	}
-	if rejectSourcedSkillWrite(c, skill) {
+	if !h.allowSkillFileWrite(c, skill) || rejectSourcedSkillWrite(c, skill) {
 		return
 	}
 
@@ -54,13 +54,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 		return
 	}
 
-	// Existing state for collision checks only (replace semantics wipe
-	// existing binary rows server-side, so no overwrite accounting is
-	// needed here).
-	refs := h.repo.SkillFileRefs(skillID)
-	_ = refs
-
-	var inputs []repo.SkillFileInput
+	var inputs []assetstore.FileInput
 	seen := map[string]bool{}
 	reject := func(err error) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -130,7 +124,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 			reject(err)
 			return
 		}
-		inputs = append(inputs, repo.SkillFileInput{Path: part.path, Content: content})
+		inputs = append(inputs, assetstore.FileInput{Path: part.path, Content: content})
 	}
 
 	// Replace semantics: the uploaded batch is the new complete file list.
@@ -149,12 +143,17 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 		return
 	}
 
-	if err := h.repo.PutSkillFiles(skillID, inputs); err != nil {
-		respond(c, err)
+	put := h.assetStore.PutSkillFiles
+	if scoped, ok := h.assetStore.(assetstore.SkillFileSnapshots); ok {
+		put = func(_ string, files []assetstore.FileInput) error {
+			return scoped.PutSkillFilesForSnapshot(skill, files)
+		}
+	}
+	if err := put(skillID, inputs); err != nil {
+		respondCatalogAssetWrite(c, err)
 		return
 	}
-	saved, _ := h.repo.Skill(skillID)
-	c.JSON(http.StatusOK, saved)
+	h.respondSkillFiles(c, skill)
 }
 
 // skillFile handles GET/DELETE /api/skills/:id/files/*path — download or
@@ -162,7 +161,7 @@ func (h *catalogHandlers) skillFiles(c *gin.Context) {
 func (h *catalogHandlers) skillFile(c *gin.Context) {
 	skillID := strings.TrimSpace(c.Param("id"))
 	filePath := strings.TrimPrefix(c.Param("path"), "/")
-	skill, ok := h.repo.Skill(skillID)
+	skill, ok := h.assetStore.Skill(skillID)
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
@@ -173,7 +172,14 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		content, ok := h.repo.SkillFileContent(skillID, filePath)
+		get := h.assetStore.SkillFileContent
+		if scoped, ok := h.assetStore.(assetstore.SkillFileSnapshots); ok {
+			if !h.requireProjectReader(c, skill.ProjectID) {
+				return
+			}
+			get = func(_, path string) ([]byte, bool) { return scoped.SkillFileContentForSnapshot(skill, path) }
+		}
+		content, ok := get(skillID, filePath)
 		if !ok {
 			c.JSON(http.StatusNotFound, map[string]string{"error": "file not found"})
 			return
@@ -181,18 +187,37 @@ func (h *catalogHandlers) skillFile(c *gin.Context) {
 		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", pathEscapeRFC5987(path.Base(filePath))))
 		c.Data(http.StatusOK, "application/octet-stream", content)
 	case http.MethodDelete:
-		if rejectSourcedSkillWrite(c, skill) {
+		if !h.allowSkillFileWrite(c, skill) || rejectSourcedSkillWrite(c, skill) {
 			return
 		}
-		if err := h.repo.DeleteSkillFile(skillID, filePath); err != nil {
-			respond(c, err)
+		remove := h.assetStore.DeleteSkillFile
+		if scoped, ok := h.assetStore.(assetstore.SkillFileSnapshots); ok {
+			remove = func(_, path string) error { return scoped.DeleteSkillFileForSnapshot(skill, path) }
+		}
+		if err := remove(skillID, filePath); err != nil {
+			respondCatalogAssetWrite(c, err)
 			return
 		}
-		saved, _ := h.repo.Skill(skillID)
-		c.JSON(http.StatusOK, saved)
+		h.respondSkillFiles(c, skill)
 	default:
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
+}
+
+func (h *catalogHandlers) allowSkillFileWrite(c *gin.Context, skill domain.SkillDefinition) bool {
+	if skill.ProjectID == "" {
+		return h.requirePlatformAdmin(c)
+	}
+	return h.requireProjectWriter(c, skill.ProjectID)
+}
+
+func (h *catalogHandlers) respondSkillFiles(c *gin.Context, previous domain.SkillDefinition) {
+	saved, found := h.assetStore.Skill(previous.ID)
+	if _, scoped := h.assetStore.(assetstore.SkillFileSnapshots); scoped && (!found || saved.ProjectID != previous.ProjectID) {
+		respondCatalogAssetWrite(c, assetstore.ErrChanged)
+		return
+	}
+	c.JSON(http.StatusOK, saved)
 }
 
 // rejectSourcedSkillWrite answers 409 when the skill files are a market
@@ -234,7 +259,7 @@ func readBoundedPart(header *multipart.FileHeader, maxFileBytes int64) ([]byte, 
 }
 
 // readSkillZip unpacks one uploaded .zip part into skill file inputs.
-func readSkillZip(header *multipart.FileHeader, seen map[string]bool, maxFileBytes int64) ([]repo.SkillFileInput, error) {
+func readSkillZip(header *multipart.FileHeader, seen map[string]bool, maxFileBytes int64) ([]assetstore.FileInput, error) {
 	file, err := header.Open()
 	if err != nil {
 		return nil, fmt.Errorf("无法读取 zip %s", header.Filename)
@@ -251,7 +276,7 @@ func readSkillZip(header *multipart.FileHeader, seen map[string]bool, maxFileByt
 // path traversal and non-regular entries (symlinks), strips a shared
 // top-level directory and macOS metadata noise, and enforces the size caps
 // while decompressing. label names the archive in error messages.
-func readSkillZipBytes(raw []byte, label string, seen map[string]bool, maxFileBytes int64) ([]repo.SkillFileInput, error) {
+func readSkillZipBytes(raw []byte, label string, seen map[string]bool, maxFileBytes int64) ([]assetstore.FileInput, error) {
 	if seen == nil {
 		seen = map[string]bool{}
 	}
@@ -265,7 +290,7 @@ func readSkillZipBytes(raw []byte, label string, seen map[string]bool, maxFileBy
 		return nil, err
 	}
 
-	var out []repo.SkillFileInput
+	var out []assetstore.FileInput
 	var total int64
 	for _, name := range names {
 		if seen[name] {
@@ -288,7 +313,7 @@ func readSkillZipBytes(raw []byte, label string, seen map[string]bool, maxFileBy
 			return nil, fmt.Errorf("解压后总量超过 64MB 限制")
 		}
 		seen[name] = true
-		out = append(out, repo.SkillFileInput{Path: name, Content: content, Mode: uint32(files[name].Mode().Perm())})
+		out = append(out, assetstore.FileInput{Path: name, Content: content, Mode: uint32(files[name].Mode().Perm())})
 	}
 	return out, nil
 }

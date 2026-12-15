@@ -1,0 +1,67 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "status": "verified subset",
+  "interfaces": [
+    "runstore.DispatchRegistry",
+    "runstore.Lifecycle"
+  ],
+  "retainedSchema": "run_dispatch_keys, including the existing primary key and index",
+  "backends": {
+    "sqlite": "execution release SQL in a disposable file",
+    "postgres": "PostgreSQL 16.15, loopback TLS verify-full, empty fixture per suite",
+    "mysql": "MySQL 8.4.13, loopback, utf8mb4_unicode_ci, empty fixture per suite"
+  },
+  "sharedSubtests": [
+    "atomic_dispatch",
+    "sealed_dispatch",
+    "seal_races_with_creation",
+    "lease_handover",
+    "approval_revision"
+  ],
+  "relationalTestsPassed": [
+    "TestMySQLMantisDispatchMigrationPreservesExistingRun",
+    "TestSQLiteRunStoreContract",
+    "TestPostgresRunStoreContract",
+    "TestMySQLRunStoreContract",
+    "TestDispatchLookup_ScopesTheRun_ToAuthorizedProjectReaders",
+    "TestDispatchRun_OneRun_WhenTwoPlatformInstancesSubmitSameKey",
+    "TestPostgresConcurrentPlatformDispatch",
+    "TestWorkbenchDecisionRejectsStaleAttempt",
+    "TestPostgresWorkbenchDecisionRejectsStaleAttempt",
+    "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites"
+  ],
+  "engineTestsPassed": [
+    "TestAutomaticGatesAndArtifactsCompleteBeforeManualApproval",
+    "TestEvolutionReplayRunnerDispatchHasNoExternalBindings",
+    "TestMarkKnowledgeReadsCited",
+    "TestMarkKnowledgeReadsCitedEvidenceGranularity",
+    "TestMarkNodeKnowledgeReadsOnFailurePreservesFrozenArtifactCitations",
+    "TestRecordKnowledgeReadRequiresRunningNodeAndCurrentAttempt",
+    "TestRefreshRunSOPTakesOverExpiredLease",
+    "TestRenewRunLeaseStopsOnLost",
+    "TestResumeInterruptedRunsSkipsUnexpiredLease",
+    "TestResumeInterruptedRunsTakesExpiredLeaseAndBumpsGeneration",
+    "TestRunnerDispatchEarlyAndCanceledPaths",
+    "TestSOPDefaultSnapshotFollowsRunnerAuthMode",
+    "TestStaleOwnerCannotFailAfterGenerationTakeover",
+    "TestStartInsertsLeasedRunAndBlocksOtherResume",
+    "TestUpdateRunHelpersRespectForeignLease"
+  ],
+  "updatedProductionEntryPointCompiles": "cmd/agentflow",
+  "remaining": [
+    "catalog and project stores",
+    "cross-domain SQL and queries",
+    "runner task storage interface",
+    "MongoDB and ScyllaDB adapters"
+  ],
+  "workspaceRecoveryHttpTest": "passed individually",
+  "fullTestPackages": {
+    "internal/repo": 8.645,
+    "internal/httpapi": 243.274,
+    "cmd/agentflow": 5.132
+  },
+  "serviceTestEnvironment": "TMPDIR=/private/tmp keeps the macOS unixgram fixture address within its length limit"
+}

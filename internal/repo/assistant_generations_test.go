@@ -8,27 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 )
 
 func TestAssistantGenerationCoordinatesSteering(t *testing.T) {
-	for _, backend := range []string{"sqlite", "mysql"} {
+	for _, backend := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			var st *Store
-			var err error
-			if backend == "mysql" {
-				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
-				if dsn == "" {
-					t.Skip("isolated local Docker MySQL required")
-				}
-				st, err = Open(dsn)
-			} else {
-				st, err = OpenTest()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(st.Close)
+			st := assistantGenerationTestStore(t, backend, "MANTIS_EXECUTION_TEST_POSTGRES_GENERATION_STEER_DSN")
 			sessionID := fmt.Sprintf("steer-conflict-%d", time.Now().UnixNano())
 			g := domain.AssistantGeneration{
 				ID: sessionID + "-first", SessionID: sessionID,
@@ -110,6 +97,33 @@ func TestAssistantGenerationCoordinatesSteering(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assistantGenerationTestStore(t *testing.T, backend, postgresEnv string) *Store {
+	t.Helper()
+	var store *Store
+	var err error
+	switch backend {
+	case "mysql":
+		dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
+		if dsn == "" {
+			t.Skip("isolated MySQL execution fixture required")
+		}
+		store, err = Open(dsn)
+	case "postgres":
+		dsn := os.Getenv(postgresEnv)
+		if dsn == "" {
+			t.Skipf("set %s to a fresh PostgreSQL execution fixture", postgresEnv)
+		}
+		store, err = OpenPostgresTest(dsn)
+	default:
+		store, err = OpenTest()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	return store
 }
 
 func TestAssistantGenerationClaimCheckpointAndPrivacy(t *testing.T) {
@@ -225,7 +239,7 @@ func TestReapAssistantGenerationReturnsRecordedLeaseOnce(t *testing.T) {
 		t.Fatalf("late heartbeat not projected as stale: %+v", states["dead-chat"])
 	}
 	reaped, lease, ok := s.ReapAssistantGeneration(11, "dead-chat")
-	if !ok || reaped.Status != "interrupted" || lease != (AssistantGenerationLease{RunID: "run-1", Token: "token-1"}) {
+	if !ok || reaped.Status != "interrupted" || lease != (assistantstore.GenerationLease{RunID: "run-1", Token: "token-1"}) {
 		t.Fatalf("reap = %+v %+v %v", reaped, lease, ok)
 	}
 	if states := s.AssistantGenerationStatuses(11, []string{"dead-chat"}); states["dead-chat"].Stale {
@@ -247,5 +261,45 @@ func TestReapAssistantGenerationReturnsRecordedLeaseOnce(t *testing.T) {
 	}
 	if _, lease, _ = s.ReapAssistantGeneration(11, "dead-chat"); lease.Token != "" {
 		t.Fatalf("the next turn inherited a lease: %+v", lease)
+	}
+}
+
+func TestReapAssistantGenerationRetainsLeaseWhenCommitFails(t *testing.T) {
+	store, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	gen := domain.AssistantGeneration{ID: "failed-reap", SessionID: "chat-commit-failure", UserID: 11, Status: "running"}
+	if err := store.BeginAssistantGeneration(gen); err != nil {
+		t.Fatal(err)
+	}
+	wantLease := assistantstore.GenerationLease{RunID: "run-1", Token: "token-1"}
+	if err := store.RecordAssistantGenerationWorkspaceLease(gen.UserID, gen.SessionID, gen.ID, wantLease.RunID, wantLease.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Model(&assistantGenerationRow{}).Where("session_id = ?", gen.SessionID).
+		UpdateColumn("updated_at", time.Now().Add(-time.Minute).UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := &commitReplyFaultPool{DB: db, inject: true, matches: func(query string) bool {
+		return strings.HasPrefix(query, "UPDATE") && strings.Contains(query, "assistant_generations")
+	}}
+	oldStatementPool, oldConfigPool := store.DB.Statement.ConnPool, store.DB.Config.ConnPool
+	store.DB.Statement.ConnPool, store.DB.Config.ConnPool = pool, pool
+	defer func() {
+		store.DB.Statement.ConnPool, store.DB.Config.ConnPool = oldStatementPool, oldConfigPool
+	}()
+	reaped, lease, ok := store.ReapAssistantGeneration(gen.UserID, gen.SessionID)
+	if pool.inject || !ok || reaped.Status != "running" || lease != (assistantstore.GenerationLease{}) {
+		t.Fatalf("rolled-back reap released a lease or changed the turn: status=%q lease=%+v found=%t", reaped.Status, lease, ok)
+	}
+	reaped, lease, ok = store.ReapAssistantGeneration(gen.UserID, gen.SessionID)
+	if !ok || reaped.Status != "interrupted" || lease != wantLease {
+		t.Fatalf("retry did not acquire the stored workspace lease: status=%q lease=%+v found=%t", reaped.Status, lease, ok)
 	}
 }

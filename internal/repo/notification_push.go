@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/notificationstore"
 	"context"
 	"errors"
 	"strings"
@@ -19,7 +20,7 @@ import (
 
 // ErrNotificationTargetUnverified: the sender is not bound to this
 // configuration or no trial send has succeeded.
-var ErrNotificationTargetUnverified = errors.New("接收成员未绑定或未完成试发验证")
+var ErrNotificationTargetUnverified = notificationstore.ErrTargetUnverified
 
 // BotPushTargets lists the bound senders of a Feishu/DingTalk configuration
 // as notification targets. Name shows the platform account plus the sender:

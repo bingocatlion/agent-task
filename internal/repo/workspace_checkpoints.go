@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -45,6 +46,8 @@ type WorkspaceCheckpoint struct {
 	ReleasedAt *time.Time `json:"-"`
 }
 
+var _ runstore.Workspaces = (*RunsRepo)(nil)
+
 func (WorkspaceCheckpoint) TableName() string { return "run_workspace_checkpoints" }
 
 // Released reports whether the workspace was released after its last use.
@@ -52,18 +55,27 @@ func (c WorkspaceCheckpoint) Released() bool {
 	return c.ReleasedAt != nil && !c.LastUsedAt.After(*c.ReleasedAt)
 }
 
-var ErrWorkspaceInUse = errors.New("工作区正在使用或保存，请稍后重试")
-var ErrWorkspaceCheckpointBackoff = errors.New("workspace checkpoint save is backing off")
+var ErrWorkspaceInUse = runstore.ErrWorkspaceInUse
+var ErrWorkspaceCheckpointBackoff = runstore.ErrWorkspaceCheckpointBackoff
 
 const workspaceBackgroundSavePrefix = "save:"
 
 // workspaceUseTerm is how long a workspace lease lasts from its last renewal.
 const workspaceUseTerm = 15 * time.Minute
 
-func (r *RunsRepo) WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool) {
+func (r *RunsRepo) WorkspaceCheckpoint(runID string) (runstore.WorkspaceCheckpoint, bool) {
 	var item WorkspaceCheckpoint
-	err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error
-	return item, err == nil
+	if err := r.DB.Omit("archive").Where("run_id = ?", runID).Take(&item).Error; err != nil {
+		return runstore.WorkspaceCheckpoint{}, false
+	}
+	return runstore.WorkspaceCheckpoint{
+		ArchiveID: item.ArchiveID, ArchiveBytes: item.ArchiveBytes, ArchiveChunks: item.ArchiveChunks,
+		SaveFailures: item.SaveFailures, SaveRetryAt: item.SaveRetryAt, RunID: item.RunID, SHA256: item.SHA256,
+		LastUsedAt: item.LastUsedAt, SavedAt: item.SavedAt, FollowUp: item.FollowUp, Error: item.Error,
+		LeaseHandoffID: item.LeaseHandoffID, LeaseToken: item.LeaseToken, LeaseUntil: item.LeaseUntil,
+		LeaseRenewedAt: item.LeaseRenewedAt, RestoreStatus: item.RestoreStatus, RestoreStarted: item.RestoreStarted,
+		RestoreError: item.RestoreError, ReleasedAt: item.ReleasedAt,
+	}, true
 }
 func (r *RunsRepo) WorkspaceCheckpointArchive(runID string) ([]byte, error) {
 	source, err := r.OpenWorkspaceCheckpointArchive(runID)

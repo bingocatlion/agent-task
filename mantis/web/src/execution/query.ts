@@ -8,17 +8,17 @@ export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, poll = 0)
   useEffect(() => {
     const controller = new AbortController();
     let timer: number | undefined;
-    const fetch = async () => {
+    const execute = async () => {
       try {
         const value = await load(controller.signal);
         if (!controller.signal.aborted) setCurrent({ load, value });
       } catch (error) {
         if (!controller.signal.aborted) setCurrent({ load, error });
       } finally {
-        if (poll && !controller.signal.aborted) timer = window.setTimeout(fetch, poll);
+        if (poll && !controller.signal.aborted) timer = window.setTimeout(execute, poll);
       }
     };
-    void fetch();
+    void execute();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [load, refresh, poll]);
   const result = current?.load === load ? current : undefined;

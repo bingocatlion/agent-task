@@ -26,9 +26,13 @@ async function openIssueDetail(id,tab){
   try{
     const detail=await api(`/api/issues/${encodeURIComponent(issueId)}`);const issue=detail.issue;const comments=detail.comments||[];
     const localIssue=(state.data.issues||[]).find(i=>i.id===issueId);
-    // Keep local view state, but deletion feedback must come from this fresh detail response.
-    const permissions={deletionAllowed:issue.deletionAllowed,deletionRequiresForce:issue.deletionRequiresForce,deletionBlock:issue.deletionBlock,closureAllowed:issue.closureAllowed};
-    if(localIssue){Object.assign(issue,localIssue,permissions);Object.assign(localIssue,permissions)}
+    // Refresh permissions and the persisted clarification before deciding whether to reattach.
+    const current = {
+      deletionAllowed: issue.deletionAllowed, deletionRequiresForce: issue.deletionRequiresForce,
+      deletionBlock: issue.deletionBlock, closureAllowed: issue.closureAllowed,
+      clarification: issueClarifyJobs.has(issueId) ? localIssue?.clarification || issue.clarification : issue.clarification,
+    };
+    if(localIssue){Object.assign(issue,localIssue,current);Object.assign(localIssue,current)}
     const task=latestIssueTask(issue);
     const runId=task?.runId||latestIssueRun(issue, task)?.id;
     let requirement=null;
@@ -334,7 +338,7 @@ async function attachIssueClarifyStream(issueId){
   issueClarifyJobs.set(issueId,{...job});
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream'},signal:abort.signal});
+    const resp=await executionResponse(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{headers:{Accept:'text/event-stream'},signal:abort.signal});
     if(resp.status===404){
       issueClarifyJobs.delete(issueId);
       return;
@@ -430,7 +434,7 @@ async function sendIssueClarification(initialMessage=''){
   renderIssueDetailTab();
   renderIssues();
   try{
-    const resp=await fetch(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
+    const resp=await executionResponse(`/api/issues/${encodeURIComponent(issueId)}/chat-clarify`,{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({message:msg,history,model}),signal:abort.signal});
     if(!resp.ok){let em=`HTTP ${resp.status}`;try{const d=await resp.json();em=d.error||em}catch{}throw new Error(em)}
     const data=(resp.headers.get('Content-Type')||'').includes('text/event-stream')?await consumeIssueClarifyStream(resp,issueId):await resp.json();
     await applyIssueClarifyDone(issueId,data);

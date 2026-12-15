@@ -1,11 +1,13 @@
 package engine
 
 import (
-	"agentflow/internal/domain"
 	"context"
 	"fmt"
 	"log"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 )
 
 func (e *Engine) updateRun(id string, mutate func(*domain.Run)) {
@@ -34,7 +36,7 @@ func (e *Engine) updateRunAt(id string, allowExpiredLease bool, mutate func(*dom
 func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*domain.Run)) (bool, error) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	r, ok := e.repo.RunProgress(id)
+	r, ok := e.runLifecycle.RunProgress(id)
 	if !ok {
 		_ = e.takePendingObservations(id)
 		return false, nil
@@ -54,7 +56,7 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 	if mutate != nil {
 		mutate(&r)
 	}
-	if err := e.repo.PutRun(r); err != nil {
+	if err := e.runLifecycle.PutRun(r); err != nil {
 		code := runWriteLockErrorCode(err)
 		if len(pending) > 0 && (code == mysqlLockWaitTimeout || code == mysqlDeadlock) {
 			// Restore the rolled-back observations ahead of newer observations.
@@ -65,7 +67,7 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 		log.Printf("put run %s: %v", id, err)
 		return false, err
 	}
-	if current, ok := e.repo.RunStreamView(id); ok {
+	if current, ok := e.timeline().RunStreamView(id); ok {
 		e.publishRun(current)
 	}
 	if !wasSucceeded && r.Status == "succeeded" && r.ExecutionContext.ParentRunID == "" && !r.IsWorkspace() {
@@ -77,26 +79,23 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 // Subscribe provides provider-neutral live run snapshots. Slow clients receive
 // the newest state rather than blocking execution workers.
 func (e *Engine) Subscribe(runID string) (<-chan domain.Run, func(), error) {
-	current, ok := e.repo.RunStreamView(runID)
+	timeline := e.timeline()
+	current, ok := timeline.RunStreamView(runID)
 	if !ok {
 		return nil, nil, fmt.Errorf("run not found")
 	}
 	ch := make(chan domain.Run, 1)
+	ch <- current
 	e.subMu.Lock()
 	if e.subs[runID] == nil {
 		e.subs[runID] = map[chan domain.Run]struct{}{}
 	}
 	e.subs[runID][ch] = struct{}{}
 	e.subMu.Unlock()
-	ch <- current
-	stop := make(chan struct{})
-	go e.pollRun(runID, stop, current.Revision)
+	ctx, stop := context.WithCancel(context.Background())
+	go e.pollRun(ctx, runID, current)
 	cancel := func() {
-		select {
-		case <-stop:
-		default:
-			close(stop)
-		}
+		stop()
 		e.subMu.Lock()
 		if _, exists := e.subs[runID][ch]; exists {
 			delete(e.subs[runID], ch)
@@ -110,32 +109,59 @@ func (e *Engine) Subscribe(runID string) (<-chan domain.Run, func(), error) {
 	return ch, cancel, nil
 }
 
-func (e *Engine) pollRun(runID string, stop <-chan struct{}, revision int) {
+func runStreamPosition(run domain.Run, independentObservations bool) runstore.StreamPosition {
+	position := runstore.StreamPosition{Revision: run.Revision}
+	if independentObservations {
+		position.LogSequence = run.LogSequence
+		position.TelemetrySequence = run.TelemetrySequence
+	}
+	return position
+}
+
+func (e *Engine) pollRun(ctx context.Context, runID string, initial domain.Run) {
+	timeline := e.timeline()
+	positions, _ := timeline.(runstore.StreamPositionReader)
+	previous := runStreamPosition(initial, positions != nil)
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-stop:
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			latestRevision, ok := e.repo.RunRevision(runID)
-			if !ok {
-				return
-			}
-			if latestRevision == revision {
+			latest, found, err := readRunStreamPosition(ctx, timeline, positions, runID)
+			if err != nil {
 				continue
 			}
-			current, ok := e.repo.RunStreamView(runID)
-			if !ok {
+			if !found {
 				return
 			}
-			if current.Revision == revision {
+			if latest == previous {
 				continue
 			}
-			revision = current.Revision
+			current, ok := timeline.RunStreamView(runID)
+			if !ok {
+				if positions == nil {
+					return
+				}
+				continue
+			}
+			snapshot := runStreamPosition(current, positions != nil)
+			if snapshot == previous {
+				continue
+			}
+			previous = snapshot
 			e.publishRun(current)
 		}
 	}
+}
+
+func readRunStreamPosition(ctx context.Context, timeline runstore.Timeline, positions runstore.StreamPositionReader, runID string) (runstore.StreamPosition, bool, error) {
+	if positions != nil {
+		return positions.ReadRunStreamPosition(ctx, runID)
+	}
+	revision, ok := timeline.RunRevision(runID)
+	return runstore.StreamPosition{Revision: revision}, ok, nil
 }
 
 func (e *Engine) StartClaimLoop(ctx context.Context) {
@@ -145,7 +171,7 @@ func (e *Engine) StartClaimLoop(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
-		e.ResumeInterruptedRuns()
+		e.resumeInterruptedRuns(ctx)
 		for {
 			select {
 			case <-ctx.Done():
@@ -156,7 +182,7 @@ func (e *Engine) StartClaimLoop(ctx context.Context) {
 			if !e.executes() {
 				return
 			}
-			if resumed := e.ResumeInterruptedRuns(); len(resumed) > 0 {
+			if resumed := e.resumeInterruptedRuns(ctx); len(resumed) > 0 {
 				log.Printf("claimed %d run(s): %v", len(resumed), resumed)
 			}
 		}
@@ -171,7 +197,7 @@ func (e *Engine) wakeRunClaimLoop() {
 }
 
 func (e *Engine) publish(runID string) {
-	current, ok := e.repo.RunState(runID)
+	current, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return
 	}

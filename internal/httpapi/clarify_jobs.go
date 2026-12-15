@@ -360,7 +360,7 @@ func (h *streamHandlers) handleComposerClarify(c *gin.Context, issue domain.Issu
 	}
 	streaming := strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/event-stream")
 	if streaming {
-		h.subscribeClarifySSE(c, job)
+		h.subscribeClarifySSE(c, job, "")
 		return
 	}
 	select {
@@ -400,7 +400,7 @@ func (h *streamHandlers) attachChatClarify(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "没有正在进行的分析"})
 		return
 	}
-	h.subscribeClarifySSE(c, job)
+	h.subscribeClarifySSE(c, job, "")
 }
 
 func (h *streamHandlers) markIssueAnalyzing(issueID, message string, request chatClarifyRequest) error {
@@ -925,11 +925,14 @@ func (h *streamHandlers) handleIssueClarify(c *gin.Context, issue domain.Issue, 
 	}
 	streaming := strings.Contains(strings.ToLower(c.GetHeader("Accept")), "text/event-stream")
 	if streaming {
-		h.subscribeClarifySSE(c, job)
+		h.subscribeClarifySSE(c, job, issue.ProjectID)
 		return
 	}
 	select {
 	case <-job.done:
+		if !h.requireProjectReader(c, issue.ProjectID) {
+			return
+		}
 		job.mu.Lock()
 		errMsg, result := job.err, job.result
 		job.mu.Unlock()
@@ -953,7 +956,7 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 	h.jobs.mu.Unlock()
 	if job == nil || job.finished() {
 		if issue.Clarification.Status == domain.ClarificationAnalyzing && h.predecessorActive() {
-			h.followPredecessorClarify(c, issue.ID)
+			h.followPredecessorClarify(c, issue)
 			return
 		}
 		if issue.Clarification.Status == domain.ClarificationAnalyzing {
@@ -969,7 +972,7 @@ func (h *streamHandlers) attachIssueClarify(c *gin.Context, issue domain.Issue) 
 			return
 		}
 	}
-	h.subscribeClarifySSE(c, job)
+	h.subscribeClarifySSE(c, job, issue.ProjectID)
 }
 
 // predecessorActive reports whether the process this one took the listener
@@ -989,7 +992,12 @@ func (h *streamHandlers) predecessorActive() bool {
 // followPredecessorClarify streams a clarification that the draining
 // predecessor is still executing, from the persisted issue state, instead of
 // starting a duplicate model turn here.
-func (h *streamHandlers) followPredecessorClarify(c *gin.Context, issueID string) {
+func (h *streamHandlers) followPredecessorClarify(c *gin.Context, initial domain.Issue) {
+	issueID := initial.ID
+	allowed := h.clarificationStreamAccess(c.Request, initial.ProjectID)
+	if !allowed() {
+		return
+	}
 	writeClarifySSEHeaders(c)
 	send := func(event string, payload any) {
 		data, _ := json.Marshal(payload)
@@ -1006,10 +1014,16 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, issueID string
 		case <-c.Request.Context().Done():
 			return
 		case <-ping.C:
+			if !allowed() {
+				return
+			}
 			_, _ = fmt.Fprint(c.Writer, ": heartbeat\n\n")
 			c.Writer.Flush()
 			continue
 		case <-poll.C:
+		}
+		if !allowed() {
+			return
 		}
 		issue, ok := h.repo.Issue(issueID)
 		if !ok {
@@ -1025,7 +1039,7 @@ func (h *streamHandlers) followPredecessorClarify(c *gin.Context, issueID string
 		h.jobs.mu.Unlock()
 		if job != nil {
 			// The predecessor exited and startup recovery resumed it here.
-			h.streamClarifyJob(c, job)
+			h.streamClarifyJob(c, job, allowed)
 			return
 		}
 	}
@@ -1039,12 +1053,27 @@ func writeClarifySSEHeaders(c *gin.Context) {
 	c.Status(http.StatusOK)
 }
 
-func (h *streamHandlers) subscribeClarifySSE(c *gin.Context, job *clarifyJob) {
-	writeClarifySSEHeaders(c)
-	h.streamClarifyJob(c, job)
+func (h *streamHandlers) clarificationStreamAccess(request *http.Request, projectID string) func() bool {
+	return func() bool {
+		if projectID == "" || !authRequired() {
+			return true
+		}
+		project, ok := h.repo.Project(projectID)
+		return ok && h.projectReadAllowed(request, project)
+	}
 }
 
-func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob) {
+func (h *streamHandlers) subscribeClarifySSE(c *gin.Context, job *clarifyJob, projectID string) {
+	allowed := h.clarificationStreamAccess(c.Request, projectID)
+	if !allowed() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的澄清访问权限"})
+		return
+	}
+	writeClarifySSEHeaders(c)
+	h.streamClarifyJob(c, job, allowed)
+}
+
+func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob, allowed func() bool) {
 	w := c.Writer
 	after, _ := strconv.Atoi(c.Query("after"))
 	ch, replay, result, errMsg, done := job.subscribe()
@@ -1066,9 +1095,15 @@ func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob) {
 		if item.Seq <= after {
 			continue
 		}
+		if !allowed() {
+			return
+		}
 		send(item.Type, item.Payload)
 	}
 	if done {
+		if !allowed() {
+			return
+		}
 		if errMsg != "" {
 			send("error", map[string]string{"error": errMsg})
 			return
@@ -1085,6 +1120,9 @@ func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob) {
 		case <-c.Request.Context().Done():
 			return
 		case <-job.done:
+			if !allowed() {
+				return
+			}
 			job.mu.Lock()
 			errMsg, result = job.err, job.result
 			job.mu.Unlock()
@@ -1100,11 +1138,17 @@ func (h *streamHandlers) streamClarifyJob(c *gin.Context, job *clarifyJob) {
 			if item.Seq <= after {
 				continue
 			}
+			if !allowed() {
+				return
+			}
 			send(item.Type, item.Payload)
 			if item.Type == "done" || item.Type == "error" {
 				return
 			}
 		case <-ping.C:
+			if !allowed() {
+				return
+			}
 			_, _ = fmt.Fprint(w, ": heartbeat\n\n")
 			c.Writer.Flush()
 		}

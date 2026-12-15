@@ -1,0 +1,67 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "offline_scylladb_reverse_operator_guide_and_six_live_receipts_archive_contract_verified",
+  "scope": "Bounded archive fixture uses the actual checked-in guide and six live receipts with isolated fixture executables and static assets.",
+  "packageSourceSHA256": {
+    "docs/mantis/team-deployment.md": "51741777a0bcaa73a20db94cbb18b6b32593c155b137d1a770fd67c26ac53171",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md": "431e58766837819428377e4803c602a984a36338a0558ea9e6649ed5ae2a49a8",
+    "scripts/package-mantis-team.mjs": "bd55e52ca49e9307559a19658e0962b9b63d9de8c5bb333e5c96264ac1194053",
+    "scripts/package-mantis-team.test.mjs": "bd150621e032d76b28b4c3f22b756a250d20369a616c573c4b49c1f7b5344568"
+  },
+  "packagedLiveReceiptsSHA256": {
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reconciliation-preflight-verification-receipt.json": "67c9d00a83cd5e6c91efb5f68e50d88460c646a59b685cefc5a1bd06f72a1e6c",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate-verification-receipt.json": "30058afaa6b12137d3fd26fc01339dcbffcde75483e017af04a49d8059d770a5",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-source-fence-receipt.json": "b7b88af5bd4ef0a76ed4320300e35b5963f3f7b4eab6621aeff4251e1aa686e5",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-typed-rows-verification-receipt.json": "e2f69bc1b97312f674a69a41a5913deef63e4dea35f13741ee9527a15019ed90",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-runner-history-055-verification-receipt.json": "5139b3914a20355eed367adb5b23c1967970a3de812302349349158604162d8c",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-runner-history-catalog-054-verification-receipt.json": "c4366045c8de010e8ecff12939468372df966ac98dc620521c762e7d5d6dcc6a"
+  },
+  "verification": {
+    "testRuns": [
+      {
+        "node": "26.7.0",
+        "command": "node --test scripts/package-mantis-team.test.mjs",
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0
+      },
+      {
+        "node": "22.23.5",
+        "command": "node --test scripts/package-mantis-team.test.mjs",
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "exit": 0,
+        "nodeArchiveSHA256": "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d"
+      }
+    ],
+    "staticChecks": {
+      "whitespace.log": "git diff --check",
+      "openspec-desktop.log": "openspec validate deliver-mantis-execution-desktop-web --strict",
+      "openspec-storage.log": "openspec validate port-execution-storage-and-sdk --strict"
+    },
+    "archiveEvidenceBytesMatch": true,
+    "archiveFullSHA256SUMSVerified": true,
+    "archiveInternalLinksVerified": true,
+    "packagerRejectsUnverifiedReceiptsAndRawFixtures": true,
+    "nameAndPathOfExistingArchivePreservedOnFailure": true
+  },
+  "rawEvidenceSHA256": {
+    "scylla-release-guides.eVyF8Agd/openspec-desktop.log": "7110dfca0dabf77c54945fb00092ef1c6b626f55b94caacdd8a401f1c722dea8",
+    "scylla-release-guides.eVyF8Agd/openspec-storage.log": "2cebde54f64cd6b5c1b60b09777a256efe34b761f65c93a7bdfeff261f13a843",
+    "scylla-release-guides.eVyF8Agd/package-test-node22.log": "9e9f8e3ee96522452d0c2a32cb95e1107ebfa2bef047464c078b1438627ff98e",
+    "scylla-release-guides.eVyF8Agd/package-test.log": "dd5b7974bc029dd54943270c57da81be5c3d098d3f86b6d8902fe8bd2722b01b",
+    "scylla-release-guides.eVyF8Agd/whitespace.log": "57207fdab81c57c51df4604090f3dcfecdcb94b0a291f08216b27e23d47d8bd0",
+    "scylla-reverse-guide-patch/after.sha256": "1b59eabcc072a7a02f056a63babf85365e2d726f830e43fdd6ff73dbeeb2b4a9",
+    "scylla-reverse-guide-patch/before.sha256": "80fc1b13f13ad03342606412aef68858ee797db55db6dbb48db0fdb4bec031e8",
+    "scylla-reverse-guide-patch/evidence.sha256": "01772175429c2522274d99dc9cb21e9d784ed416d520e7a52d0c6c174ceda5fe",
+    "scylla-reverse-guide-patch/mantis-team-scylla-guides.patch": "235ca2c2f4c72b189284dd0edb3650bafb597fbfb03447e0ad181a21c4b65fcb"
+  },
+  "remainingAcceptance": [
+    "Rebuild and install the full team candidate from the selected release commit.",
+    "Pass remote PostgreSQL-backed team Hub capacity and finish the two release paths."
+  ]
+}

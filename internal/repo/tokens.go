@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/tokenstore"
 )
+
+var _ tokenstore.Store = (*TokensRepo)(nil)
 
 // APITokens returns every token owned by a user, including revoked tokens so
 // the owner can audit old credentials.

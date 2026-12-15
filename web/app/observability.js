@@ -371,7 +371,7 @@ async function obsLoadAnalytics(){
   state.obsAnalyticsLoading=true;state.obsAnalyticsError='';
   renderObservability();
   try{
-    const snapshot=await api('/api/analytics'+query,{silent:true});
+    const snapshot=await fetchObsSnapshot(query);
     if(request!==obsAnalyticsRequest||context!==obsAnalyticsContext(analyticsQuery()))return;
     if(snapshot.dataErrors?.length)throw new Error(lfT('统计数据加载失败','Unable to load analytics'));
     state.analytics=snapshot;state.obsAnalyticsFull=!overview;state.obsAnalyticsDataContext=context;
@@ -408,11 +408,12 @@ function analyticsQuery(opts){
   if(tz)parts.push('tz='+encodeURIComponent(tz));
   return parts.length?'?'+parts.join('&'):'';
 }
+function fetchObsSnapshot(query){return api('/api/analytics?'+query.slice(1),{silent:true})}
 async function refreshObsCrossProject(){
   if(obsScope()!=='user'||!state.obsUserFilter){state.obsCrossProject=null;return}
   const query=analyticsQuery({overview:true,crossProject:true});
   try{
-    const snapshot=await api('/api/analytics'+query,{silent:true});
+    const snapshot=await fetchObsSnapshot(query);
     if(obsScope()==='user'&&query===analyticsQuery({overview:true,crossProject:true}))state.obsCrossProject=snapshot;
   }catch(e){if(query===analyticsQuery({overview:true,crossProject:true}))state.obsCrossProject=null}
 }
@@ -1594,7 +1595,7 @@ async function exportObsReport(){
   toast('正在生成报告…');
   try{
     if(!state.obsAnalyticsFull){
-      const snapshot=await api('/api/analytics'+analyticsQuery({overview:false}),{silent:true});
+      const snapshot=await fetchObsSnapshot(analyticsQuery({overview:false}));
       if(context!==obsAnalyticsContext(analyticsQuery())||period!==obsPeriodKey()){toast(lfT('统计范围已切换，请重新导出','The analytics scope changed. Export again.'));return}
       state.analytics=snapshot;state.obsAnalyticsDataContext=context;
       state.obsAnalyticsFull=true;
@@ -1686,13 +1687,16 @@ function obsCanManageSources(){
 }
 async function openObsSources(){
   const project=currentProject();if(!project)return toast('请先选择项目');
+  const sdkBase=document.querySelector('meta[name="mantis-legacy-sdk"]')?.dataset.base;
+  const ingestURL=new URL('api/insights/v1/ingest',sdkBase?new URL(sdkBase,location.href):location.origin).href;
   const dialog=document.createElement('dialog');dialog.className='obs-source-dialog';
   const memberIds=new Set([project.ownerId,...(project.members||[]).map(m=>m.userId)].map(Number));
   const users=(state.data.users||[]).filter(u=>memberIds.has(Number(u.id)));
   const options=users.map(u=>`<option value="${Number(u.id)}">${escapeHTML(userDisplay(u))}</option>`).join('');
   dialog.setAttribute('aria-label',`${project.name} · 外部数据源`);
-  dialog.innerHTML=`<header class="obs-source-head">${obsIcon('integration',16)}<h3>${escapeHTML(project.name)} · 外部数据源</h3><button class="obs-icon-btn" data-close type="button" title="关闭" aria-label="关闭">${obsIcon('close')}</button></header><div class="obs-source-body"><p>为外部工作流创建专用上报凭据。Token 仅在创建时显示，可随时撤销。</p><div data-sources>正在加载…</div><form data-create><label class="field">数据源名称<input name="name" required maxlength="100" placeholder="例如：团队代码评审流水线"></label><label class="field">有效期（天）<input name="days" type="number" min="1" max="365" value="90" required></label><p>责任人映射（可选）：外部账号对应本项目成员；不填责任人的记录归入“未分配”。</p><div data-mappings></div><div class="obs-source-actions"><button type="button" class="button ghost" data-add>${obsIcon('plus')}添加责任人映射</button><button class="button primary" type="submit">${obsIcon('plus')}创建数据源</button></div></form><div data-created hidden><p>请保存 Token，关闭后无法再次查看。</p><textarea data-token readonly aria-label="上报 Token"></textarea><button type="button" class="button ghost" data-copy>${obsIcon('copy')}复制 Token</button><p>上报地址</p><code>${escapeHTML(location.origin+'/api/insights/v1/ingest')}</code><p>完成或失败时上报一次执行汇总；相同 ID 重试不会重复计量。协议及脚本见仓库 docs/external-workflow-usage.md。</p></div></div>`;
-  const selects=new Set();
+  dialog.innerHTML=`<header class="obs-source-head">${obsIcon('integration',16)}<h3>${escapeHTML(project.name)} · 外部数据源</h3><button class="obs-icon-btn" data-close type="button" title="关闭" aria-label="关闭">${obsIcon('close')}</button></header><div class="obs-source-body"><p>为外部工作流创建专用上报凭据。Token 仅在创建时显示，可随时撤销。</p><div data-sources>正在加载…</div><form data-create><label class="field">数据源名称<input name="name" required maxlength="100" placeholder="例如：团队代码评审流水线"></label><label class="field">有效期（天）<input name="days" type="number" min="1" max="365" value="90" required></label><p>责任人映射（可选）：外部账号对应本项目成员；不填责任人的记录归入“未分配”。</p><div data-mappings></div><div class="obs-source-actions"><button type="button" class="button ghost" data-add>${obsIcon('plus')}添加责任人映射</button><button class="button primary" type="submit">${obsIcon('plus')}创建数据源</button></div></form><div data-created hidden><p>请保存 Token，关闭后无法再次查看。</p><textarea data-token readonly aria-label="上报 Token"></textarea><button type="button" class="button ghost" data-copy>${obsIcon('copy')}复制 Token</button><p>上报地址</p><code>${escapeHTML(ingestURL)}</code><p>完成或失败时上报一次执行汇总；相同 ID 重试不会重复计量。协议及脚本见仓库 docs/external-workflow-usage.md。</p></div></div>`;
+  const selects=new Set(),issued=dialog.querySelector('[data-created]'),tokenField=dialog.querySelector('[data-token]');
+  let issuedSourceId='';
   document.body.appendChild(dialog);
   dialog.onclose=()=>{selects.forEach(picker=>picker.dispose());selects.clear();dialog.remove()};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -1704,7 +1708,15 @@ async function openObsSources(){
       if(!dialog.isConnected)return;
       dialog.querySelector('[data-sources]').innerHTML=items.length?items.map(s=>`<div class="obs-source-row obs-source-item">${obsIcon('key')}<span><b>${escapeHTML(s.name)}</b><code>${escapeHTML(s.tokenPrefix)}</code><em>${s.revokedAt?'已撤销':new Date(s.expiresAt)<=new Date()?'已过期':'有效至 '+new Date(s.expiresAt).toLocaleDateString()}</em></span>${s.revokedAt?'':`<button type="button" class="obs-icon-btn" data-revoke="${escapeHTML(s.id)}" title="撤销" aria-label="撤销 ${escapeHTML(s.name)}">${obsIcon('trash')}</button>`}</div>`).join(''):'<p class="muted">尚无外部数据源</p>';
       obsHydrateIcons(dialog.querySelector('[data-sources]'));
-      dialog.querySelectorAll('[data-revoke]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api('/api/insights/v1/sources/'+encodeURIComponent(b.dataset.revoke),{method:'DELETE'});await refresh()}catch(e){toast(e.message);b.disabled=false}});
+      dialog.querySelectorAll('[data-revoke]').forEach(button=>button.onclick=async()=>{
+        button.disabled=true;
+        try{
+          const id=button.dataset.revoke;
+          await api('/api/insights/v1/sources/'+encodeURIComponent(id),{method:'DELETE'});
+          if(issuedSourceId===id){issuedSourceId='';tokenField.value='';issued.hidden=true}
+          await refresh();
+        }catch(err){toast(err.message);button.disabled=false}
+      });
     }catch(e){dialog.querySelector('[data-sources]').textContent=e.message}
   }
   dialog.querySelector('[data-add]').onclick=()=>{
@@ -1722,14 +1734,14 @@ async function openObsSources(){
     row.querySelector('.obs-icon-btn').onclick=()=>{if(picker){picker.dispose();selects.delete(picker)}row.remove()};
     obsHydrateIcons(row);
   };
-  dialog.querySelector('[data-copy]').onclick=async()=>{try{await navigator.clipboard.writeText(dialog.querySelector('[data-token]').value);toast('Token 已复制')}catch(e){toast('请手动复制 Token')}};
+  dialog.querySelector('[data-copy]').onclick=async()=>{try{await navigator.clipboard.writeText(tokenField.value);toast('Token 已复制')}catch(e){toast('请手动复制 Token')}};
   dialog.querySelector('[data-create]').onsubmit=async e=>{
     e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]'),userMappings=Object.create(null);
     for(const row of form.querySelectorAll('[data-mapping]')){const key=row.querySelector('input').value.trim();if(!key||Object.hasOwn(userMappings,key))return toast('外部账号不能为空或重复');userMappings[key]=Number(row.querySelector('select').value)}
     button.disabled=true;
     try{
       const result=await api('/api/insights/v1/sources',{method:'POST',body:JSON.stringify({projectId:project.id,name:form.elements.name.value,expiresInDays:Number(form.elements.days.value),userMappings})});
-      dialog.querySelector('[data-created]').hidden=false;dialog.querySelector('[data-token]').value=result.token;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
+      issuedSourceId=result.source.id;tokenField.value=result.token;issued.hidden=false;form.reset();selects.forEach(picker=>picker.refresh());await refresh();
     }catch(e){toast(e.message)}finally{button.disabled=false}
   };
   await refresh();

@@ -190,7 +190,7 @@ func TestCatalogDirectSharingAndCloneHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 
 	for _, rule := range []domain.RuleDefinition{
 		{ID: "cvb-share-rule", Name: "Share", ProjectID: "cvb-direct-a"},
@@ -276,7 +276,7 @@ func TestCatalogDirectEnvironmentBranches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	if err := h.validateEnvironmentAsset("", "name", "cvb-env-a", "asset"); err == nil {
 		t.Fatal("missing id accepted")
 	}
@@ -435,7 +435,7 @@ func TestCatalogSmallDirectHelpers(t *testing.T) {
 	if err := f.s.PutProject(domain.Project{ID: "cvb-helper", Key: "CVH", Name: "Helpers"}); err != nil {
 		t.Fatal(err)
 	}
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	if err := normalizeGlobalRule(f.s, nil); err != nil {
 		t.Fatal(err)
 	}

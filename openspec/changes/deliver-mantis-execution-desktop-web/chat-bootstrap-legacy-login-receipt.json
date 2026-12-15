@@ -1,0 +1,171 @@
+{
+  "date": "2026-12-13",
+  "legacyChromium": {
+    "project": "portal-first",
+    "run": "run-1797120786089200000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "noRetryOnNetworkError": true,
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "expiredRedirect": "/login.html",
+    "legacyBookmark": true,
+    "flagRollback": true,
+    "stream": {
+      "after": 8,
+      "logsAfter": 8,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797120786098373000",
+      "resumedPersistedResult": true
+    },
+    "requirementLifecycle": true,
+    "legacySignIn": {
+      "signupCheck": true,
+      "incorrectPassword": 401,
+      "authenticatedHttpOnly": true,
+      "registration": true
+    },
+    "administration": {
+      "runner": "runner-F9dUiBh0h-NkPu5q",
+      "mine": true,
+      "runLimit": 0,
+      "defaultMode": "auto",
+      "viewerStatus": 403,
+      "modelProbeStatus": 409,
+      "artifacts": [
+        {
+          "resource": "skills",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403,
+          "replacementCancelled": true
+        },
+        {
+          "resource": "mcp-servers",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403
+        }
+      ]
+    },
+    "context": {
+      "references": "issue-1797120788124251000",
+      "referencePagination": true,
+      "mismatchedRunStatus": 403,
+      "expandedTelemetry": true,
+      "file": "context +100%.txt"
+    }
+  },
+  "teamAndStandaloneChromium": {
+    "mount": "/team/mantis/",
+    "runner": "runner-djX_SpObmJq4i28e",
+    "generation": "afdnj67jslubzs",
+    "session": "chat-84e21123168056cbd0e39df21dce90a4",
+    "projects": [
+      "portal-first",
+      "portal-second"
+    ],
+    "reload": true,
+    "scopedHistory": true,
+    "logout": true,
+    "attachment": "2fc6d3e7275a1a52eaf064ef31eaf27c",
+    "downloadedSHA256": "46639dacc20ddc558c93a80b4374fb7ed1c4017b1bcdb39b28970841c4bf1ef4",
+    "thumbnail": "1cb9e98669e25d97f94138de3d76bcdb",
+    "outsiderUploadStatus": 403,
+    "outsiderDraftStatus": 404,
+    "readOnlyTranscriptLink": true,
+    "references": {
+      "issue": "issue-1797120949649757000",
+      "project": "portal-first",
+      "rust": true,
+      "standalone": true
+    },
+    "bootstrap": {
+      "endpoints": [
+        "auth/current",
+        "projects",
+        "users",
+        "sandboxes",
+        "assistant/preferences",
+        "runners",
+        "runners/default"
+      ],
+      "conversationDefaults": true,
+      "projectSwitch": true,
+      "reload": true,
+      "standalone": true
+    }
+  },
+  "localMacOSAdHocWKWebView": {
+    "session": "chat-13bb5caf3a5ec6d335c8b2b8368605fe",
+    "src": "/chatbot/index.html?embedded=1&projectId=desktop-chat-proof&platform=desktop",
+    "sameWindow": true,
+    "references": {
+      "issue": "issue-1797120809963208000",
+      "project": "desktop-chat-proof",
+      "native": true
+    },
+    "bootstrap": {
+      "operations": 7,
+      "conversationDefault": true
+    },
+    "status": "completed",
+    "generation": "afdnj65reqxjnc",
+    "runner": "runner-YOK-AwI4HdTp3qV-",
+    "project": "desktop-chat-proof"
+  },
+  "ciBootstrapCommand": {
+    "mount": "/team/mantis/",
+    "runner": "runner-b_IwwSX5AQqMuaJQ",
+    "bootstrap": {
+      "endpoints": [
+        "auth/current",
+        "projects",
+        "users",
+        "sandboxes",
+        "assistant/preferences",
+        "runners",
+        "runners/default"
+      ],
+      "conversationDefaults": true,
+      "projectSwitch": true,
+      "reload": true,
+      "standalone": true
+    },
+    "reference": "issue-1797120949422381000"
+  },
+  "apiInventoryGuard": {
+    "baseline": "Execution frontend inventory: 409 call patterns, 164 generated Rust operations",
+    "mutations": [
+      {
+        "mutation": "new password bypass",
+        "rejected": true
+      },
+      {
+        "mutation": "duplicate compatibility fetch",
+        "rejected": true
+      },
+      {
+        "mutation": "new transport alias",
+        "rejected": true
+      }
+    ],
+    "loginOperations": [
+      "getExecutionSignupStatus",
+      "registerExecutionAccount",
+      "signInExecutionWithPassword"
+    ]
+  },
+  "testCounts": {
+    "rustSDK": 63,
+    "chatbot": 583,
+    "legacyLogin": 3
+  }
+}

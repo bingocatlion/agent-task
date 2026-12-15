@@ -2,10 +2,13 @@ package repo
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
 func newTestRunner(t *testing.T) *Store {
@@ -84,7 +87,7 @@ func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 	putQueuedTask(t, s, "rt-1", "codex", "", 0)
 
 	now := time.Now().UTC()
-	first, claimed, err := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, 2*time.Minute)
+	first, claimed, err := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, 2*time.Minute, true)
 	if err != nil || !claimed {
 		t.Fatalf("first claim failed: claimed=%v err=%v", claimed, err)
 	}
@@ -95,7 +98,7 @@ func TestRunnerTaskClaimIsExclusive(t *testing.T) {
 		t.Fatalf("attempt = %d, want 1", first.Attempt)
 	}
 
-	_, claimed, err = s.ClaimRunnerTask("runner-b", []string{"codex"}, now, 2*time.Minute)
+	_, claimed, err = s.ClaimRunnerTask("runner-b", []string{"codex"}, now, 2*time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +184,7 @@ func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
 
 	now := time.Now().UTC()
 	// runner-a supports claude only: it must not see the codex tasks.
-	task, claimed, err := s.ClaimRunnerTask("runner-a", []string{"claude-code"}, now, time.Minute)
+	task, claimed, err := s.ClaimRunnerTask("runner-a", []string{"claude-code"}, now, time.Minute, true)
 	if err != nil || !claimed {
 		t.Fatalf("claude claim failed: claimed=%v err=%v", claimed, err)
 	}
@@ -190,7 +193,7 @@ func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
 	}
 
 	// runner-b may take the untargeted codex task.
-	task, claimed, err = s.ClaimRunnerTask("runner-b", []string{"codex"}, now, time.Minute)
+	task, claimed, err = s.ClaimRunnerTask("runner-b", []string{"codex"}, now, time.Minute, true)
 	if err != nil || !claimed {
 		t.Fatalf("untargeted codex claim failed: claimed=%v err=%v", claimed, err)
 	}
@@ -200,14 +203,14 @@ func TestRunnerTaskClaimRespectsProviderAndTargeting(t *testing.T) {
 
 	// runner-c is the only one allowed to take the pinned codex task; another
 	// codex runner must not steal it.
-	_, claimed, err = s.ClaimRunnerTask("runner-d", []string{"codex"}, now, time.Minute)
+	_, claimed, err = s.ClaimRunnerTask("runner-d", []string{"codex"}, now, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if claimed {
 		t.Fatal("runner-d stole a task pinned to runner-c")
 	}
-	task, claimed, err = s.ClaimRunnerTask("runner-c", []string{"codex"}, now, time.Minute)
+	task, claimed, err = s.ClaimRunnerTask("runner-c", []string{"codex"}, now, time.Minute, true)
 	if err != nil || !claimed {
 		t.Fatalf("targeted claim failed: claimed=%v err=%v", claimed, err)
 	}
@@ -230,26 +233,26 @@ func TestRunnerTaskLeaseLifecycle(t *testing.T) {
 	}
 	now := time.Now().UTC()
 
-	task, claimed, _ := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Minute)
+	task, claimed, _ := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Minute, true)
 	if !claimed {
 		t.Fatal("claim failed")
 	}
 
 	// Renewal from a different runner must be rejected.
-	if _, err := s.RenewRunnerTaskLease(task.ID, "runner-b", time.Minute, now); err != ErrRunnerTaskLeaseLost {
+	if _, err := s.RenewRunnerTaskLease(task.ID, "runner-b", task.Attempt, time.Minute, now); err != ErrRunnerTaskLeaseLost {
 		t.Fatalf("renew by non-owner err = %v, want ErrRunnerTaskLeaseLost", err)
 	}
 	// Cancellation travels on the renewal response.
 	if err := s.CancelRunnerTask(task.ID, now); err != nil {
 		t.Fatal(err)
 	}
-	desired, err := s.RenewRunnerTaskLease(task.ID, "runner-a", time.Minute, now)
+	desired, err := s.RenewRunnerTaskLease(task.ID, "runner-a", task.Attempt, time.Minute, now)
 	if err != nil || desired != domain.RunnerTaskDesiredCancel {
 		t.Fatalf("renew desired=%q err=%v", desired, err)
 	}
 
 	exit := 0
-	if err := s.CompleteRunnerTask(task.ID, "runner-a", domain.RunnerTaskSuccess, &exit, "done", "", map[string]string{"plan": "# plan"}, nil, now); err != nil {
+	if err := s.CompleteRunnerTask(task.ID, "runner-a", task.Attempt, domain.RunnerTaskSuccess, &exit, "done", "", map[string]string{"plan": "# plan"}, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	final, ok := s.RunnerTask(task.ID)
@@ -263,7 +266,7 @@ func TestRunnerTaskLeaseLifecycle(t *testing.T) {
 		t.Fatalf("task credentials survived completion: %+v", final.Invocation)
 	}
 	// Completing twice is rejected.
-	if err := s.CompleteRunnerTask(task.ID, "runner-a", domain.RunnerTaskFailed, nil, "", "", nil, nil, now); err != ErrRunnerTaskLeaseLost {
+	if err := s.CompleteRunnerTask(task.ID, "runner-a", task.Attempt, domain.RunnerTaskFailed, nil, "", "", nil, nil, now); err != ErrRunnerTaskLeaseLost {
 		t.Fatalf("double complete err = %v", err)
 	}
 }
@@ -288,6 +291,36 @@ func TestCanceledQueuedRunnerTaskScrubsCredentials(t *testing.T) {
 	}
 }
 
+func TestQueuedRunnerCancellationRollsBackIfPayloadCannotBeRead(t *testing.T) {
+	s := newTestRunner(t)
+	task := putQueuedTask(t, s, "rt-rollback-cancel", "codex", "", 0)
+	task.Invocation = &domain.RunnerInvocation{CodexAPIKey: "test-only-cancellation-key"}
+	if err := s.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	const callback = "test:fail_cancel_payload_read"
+	readError := errors.New("simulated task payload read failure")
+	if err := s.DB.Callback().Query().Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "runner_tasks" {
+			_ = tx.AddError(readError)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cancelErr := s.CancelRunnerTask(task.ID, time.Now().UTC())
+	if err := s.DB.Callback().Query().Remove(callback); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(cancelErr, readError) {
+		t.Fatalf("cancel accepted a failed payload read: %v", cancelErr)
+	}
+	stored, ok := s.RunnerTask(task.ID)
+	if !ok || stored.Status != domain.RunnerTaskQueued || stored.Invocation == nil ||
+		stored.Invocation.CodexAPIKey != task.Invocation.CodexAPIKey {
+		t.Fatal("failed cancellation partially changed a queued task")
+	}
+}
+
 func TestRunnerTaskExpireRequeuesOrFails(t *testing.T) {
 	s := newTestRunner(t)
 	retryable := putQueuedTask(t, s, "rt-retry", "codex", "", 0)
@@ -298,11 +331,11 @@ func TestRunnerTaskExpireRequeuesOrFails(t *testing.T) {
 	putQueuedTask(t, s, "rt-final", "codex", "", 0)
 
 	now := time.Now().UTC()
-	if _, claimed, _ := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Second); !claimed {
+	if _, claimed, _ := s.ClaimRunnerTask("runner-a", []string{"codex"}, now, time.Second, true); !claimed {
 		t.Fatal("claim rt-retry failed")
 	}
 	// rt-final has max_attempts=1 and is already attempted once.
-	if _, claimed, _ := s.ClaimRunnerTask("runner-b", []string{"codex"}, now, time.Second); !claimed {
+	if _, claimed, _ := s.ClaimRunnerTask("runner-b", []string{"codex"}, now, time.Second, true); !claimed {
 		t.Fatal("claim rt-final failed")
 	}
 

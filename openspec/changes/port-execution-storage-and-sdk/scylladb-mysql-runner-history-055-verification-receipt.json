@@ -1,0 +1,169 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "scylladb_mysql_optional_055_offline_runner_history_materialization_verified",
+  "scope": "Isolated live original MySQL 8.4.13, authenticated TLS ScyllaDB 2025.1.17 v25, and a separate MySQL 8.4.13 reverse candidate.",
+  "previousEvidence": {
+    "file": "scylladb-mysql-runner-history-catalog-054-verification-receipt.json",
+    "sha256": "c4366045c8de010e8ecff12939468372df966ac98dc620521c762e7d5d6dcc6a"
+  },
+  "verification": {
+    "exactBuildScopeManifestSHA256": "9b9b0f928bb9fa8db780deaa14afbcd0948badc13dac95c5a238cc7427c96f36",
+    "patchAfterManifestSHA256": "594c360531582a59064b0c9ddac3f33824388325942e0a78bfe71faee7d06a63",
+    "nativeCLIBuildExit": 0,
+    "raceBinaryBuildExit": 0,
+    "refusesUnrepresentableRunTimeRaceExit": 0,
+    "liveSettledTestExit": 0,
+    "liveSettledWrapperExit": 0,
+    "liveSeconds": 30.7,
+    "catalog055Receipt": {
+      "kind": "scylladb-mysql-reconciliation-catalog",
+      "version": 55,
+      "verifiedStageSha256": "7c20fad4cb7f33a9fa34c9a840a555320040a82214fccc131cee786a8279fd69",
+      "releaseSha256": "28be9ff33b7353334a2b658d053829694e50c83e30e70d6c1215c3557e3b8f5c"
+    },
+    "materializationReceipt": {
+      "kind": "scylladb-mysql-offline-reconciliation",
+      "version": 1,
+      "source": {
+        "projectId": "mysql-scylla-original-project",
+        "forwardBatchId": "scylla-handoff-fixture",
+        "keyspace": "mantis_test_mysql_scylla_stage",
+        "originalMySqlIdentitySha256": "d797f01fe503ff19351820cf2a7f312f8f286ec98c681a855a61a1c225e712df",
+        "originalMySqlSha256": "dbeddc3b4d887798ce41631bcfcb0d8417bc5928e9289d5c059fe4983fd32534",
+        "scyllaCandidateSha256": "d80a4d073974c57e9e03961c84fba959e34994d9f83f3174ecb3da1d0992bcaa",
+        "authorizationSha256": "4555e6e2fcc3a61f4f124e96f4a68647279b2755ac5e627e34942042afe5e8e8",
+        "fenceSha256": "e66be948342b04cc5d3e8bfb1a752db2d7d6fa09fb673a594a23b2a14bc3850c",
+        "sourceSha256": "44610255bb8597de29ee335db0e6625b675235d6e0ad9722bf3178d7293c2867",
+        "nativeEvidenceSha256": "f18f8ec67cf28df155595846f2ec3514891db301f4c9ab2e65be33c0978a16f8"
+      },
+      "candidateIdentitySha256": "4352f01d7f40c84c12b7b913471a04273b63411d8cd5d6ad4a2a12fd4afe4cc6",
+      "verifiedStageSha256": "7c20fad4cb7f33a9fa34c9a840a555320040a82214fccc131cee786a8279fd69",
+      "nativeSnapshotSha256": "82c3528748b6e783ae4427ae72edae7aae260d30e446ed729b1b69f8c10ab89c",
+      "historyCatalogSha256": "7607bc720d2b29e4bd9c5163eb3fc08ff4a4c24a13bb5d3ff573c530df197863",
+      "releaseSha256": "28be9ff33b7353334a2b658d053829694e50c83e30e70d6c1215c3557e3b8f5c",
+      "planSha256": "0434ef0b7ed6cae5b5dd026034059d12c942430cf73ae4c12b9251df1f70fbc1",
+      "runnerHistorySha256": "58c3df034665ba7ccef73493eb4dd96df1bbcf72e96eaa60ec681761c7ced0e7",
+      "rows": {
+        "runner_task_events": 2,
+        "runner_tasks": 2,
+        "runners": 1
+      },
+      "retiredRunnerSessions": 1,
+      "completedAt": "2026-12-14T23:32:25.184542Z"
+    },
+    "materializationReceiptSHA256": "6ce63e30f9821cd098d3084e50752a7890221c3a1295ddf19675c1d06f27fdae",
+    "replayAndIndependentReadbackSourceFree": true,
+    "materializationReplayAndVerifyByteIdentical": true,
+    "lateSourceRejectionRolledBack": true,
+    "receiptInsertRejectionRolledBack": true,
+    "durableHistoryDriftRejected": true,
+    "restoredDataMatchedExactReceipt": true,
+    "candidateRuntimeStartupStayedFenced": true,
+    "originalMySQLRemainedFrozen": true,
+    "ordinaryRepoReadback": {
+      "runnerDormantSessionRetired": true,
+      "activeTasks": 0,
+      "terminalTasks": 2,
+      "cleanupWorkspaceAndWitnessPreserved": true,
+      "eventCursors": [
+        3,
+        9
+      ],
+      "eventUTC": [
+        "2026-12-15T01:02:03.456789123Z",
+        "2026-12-15T01:02:03.456789124Z"
+      ]
+    },
+    "postflightSQL": {
+      "runs": 2,
+      "runnerRows": 1,
+      "runnerTaskRows": 2,
+      "runnerEventRows": 2,
+      "nativeArchiveRows": 102,
+      "originalStageReceipts": 1,
+      "reconciliationReceipts": 1
+    },
+    "accountLocks": {
+      "migration-scylladb-reconcile-verify": [
+        {
+          "reverse_e2e_reader": "N",
+          "reverse_e2e_runtime": "Y",
+          "reverse_e2e_writer": "Y"
+        },
+        {
+          "reverse_e2e_reader": "N",
+          "reverse_e2e_runtime": "Y",
+          "reverse_e2e_writer": "Y"
+        }
+      ],
+      "migration-scylladb-reconcile-init": [
+        {
+          "reverse_e2e_reader": "Y",
+          "reverse_e2e_runtime": "Y",
+          "reverse_e2e_writer": "Y"
+        }
+      ]
+    },
+    "ownedDatabaseFixturesRemaining": 0,
+    "ownedRAMDetached": true,
+    "sampledPhysicalDisk": {
+      "floorBytes": 5368709120,
+      "minimumAvailableBytes": 6887587840
+    }
+  },
+  "rawEvidenceSHA256": {
+    "materialization055.BrXLYQ/after.sha256": "594c360531582a59064b0c9ddac3f33824388325942e0a78bfe71faee7d06a63",
+    "materialization055.BrXLYQ/before.sha256": "7c8ccd87ba0828815198bf208327d8b62b25d3667df463ff4204ea86e5ef2586",
+    "materialization055.BrXLYQ/build-disk-floor.log": "ca428eae6e2134a79d2211ea6f31007f3af57b7f82a0ceb1059804f3ccb54a98",
+    "materialization055.BrXLYQ/build-exit.log": "1137d42bb2b4feb3783e9f2b97baf4c676b7720614067373fb7555387dc55816",
+    "materialization055.BrXLYQ/build-run.log": "af23d5fffdbd311e5451010a7e581d5c7a17d29c844fa106e457ed1a92c8cf3b",
+    "materialization055.BrXLYQ/build.log": "e2d10040b32acbb89a6d44ad00d7f716c341b7c700ff64de33fc97d76f5e0d38",
+    "materialization055.BrXLYQ/build.zsh": "90c3536274d35aa0b8ec04de64a7e1379a879650c6b7c49edf16f7e36ac0bf7f",
+    "materialization055.BrXLYQ/candidate-cli-invocations.json": "2d2c8ae164e05190a18723b71e4c5eaacb532715591fc54bfb64fddfe0b072d9",
+    "materialization055.BrXLYQ/candidate-live-sql-readback.log": "81b34a507cbbc593697c6582aa923d3e6cae3fed7494c8bcdeda626ae3157bbf",
+    "materialization055.BrXLYQ/candidate-source-free-replay.json": "7c20fad4cb7f33a9fa34c9a840a555320040a82214fccc131cee786a8279fd69",
+    "materialization055.BrXLYQ/candidate-source-free-verify.json": "7c20fad4cb7f33a9fa34c9a840a555320040a82214fccc131cee786a8279fd69",
+    "materialization055.BrXLYQ/candidate-stage.json": "7c20fad4cb7f33a9fa34c9a840a555320040a82214fccc131cee786a8279fd69",
+    "materialization055.BrXLYQ/cleanup-ram.zsh": "1dbfc5980032840843e328b235a4f1269958d79a2cd1ef9321bd70d687147831",
+    "materialization055.BrXLYQ/evidence.sha256": "c6dd5bd9c551417a9299c40494dd2cc2bdfa3d646ae7263a062156398c903a5b",
+    "materialization055.BrXLYQ/exact-build-scope.sha256": "9b9b0f928bb9fa8db780deaa14afbcd0948badc13dac95c5a238cc7427c96f36",
+    "materialization055.BrXLYQ/fixture.zsh": "493b8d7402fdf680cd9d5bd002f4f298ef3be6f9b439223474ca13a1e04a6419",
+    "materialization055.BrXLYQ/fixtures-exit.log": "02372c3154add5f2e89262d0782e33ad433b18c982ef739eebb1fdf8da4b73fc",
+    "materialization055.BrXLYQ/fixtures.log": "a815c3bf62de669f2631bc2ce27d8f97d3221bdaf7c6be4158134802ae98f668",
+    "materialization055.BrXLYQ/guard.py": "4dc7b7670e17cab0f65085a7c81bea394ffca3cbf3f4a3a76ac86f20f473085b",
+    "materialization055.BrXLYQ/owned-ram-device": "0b341961fcee52077b5dea4298d9e57e43d6c47117fde935172f4d497a9e8d62",
+    "materialization055.BrXLYQ/race-runner-history-materialization.log": "0ed8a5203028e6b0ec0272789e1c3e15f1a9ed3d4163c5d53d3a40f44d4802c3",
+    "materialization055.BrXLYQ/ram-cleanup.log": "c3f0952824cd83976341909d991880e11e607157500a4c3174336ab9450b8896",
+    "materialization055.BrXLYQ/reconciliation-preflight.json": "e2a35d2ea3aa21c45d0117c011cfe4ad405f2b774e93388fc7cd3e96687448de",
+    "materialization055.BrXLYQ/reconciliation-wrong-receipt-stderr.log": "991088f2f063bab73a47075b9e10567aa66298dc64c4e62287ddb0f51f20e317",
+    "materialization055.BrXLYQ/record-plan": "a7ab6d904d25e98ec85a1467b5b6ee803d834a1cb685ab16ac4ec65a5cca07c7",
+    "materialization055.BrXLYQ/run-fixtures.zsh": "d6b5df1a8a59b323a95a61c54c291a230d1a2a10b1518c7d65b3892226764afc",
+    "materialization055.BrXLYQ/runner-history-055-account-locks.json": "126326317f3ef8f630e05735562e31a51d5294b880054a26b4b613a52e65d332",
+    "materialization055.BrXLYQ/runner-history-055-catalog.json": "1db71c19f9cc8856e90d9ea0919e35940975b89751833c01d619c52777eae55b",
+    "materialization055.BrXLYQ/runner-history-055-replay.json": "6ce63e30f9821cd098d3084e50752a7890221c3a1295ddf19675c1d06f27fdae",
+    "materialization055.BrXLYQ/runner-history-055-stage.json": "6ce63e30f9821cd098d3084e50752a7890221c3a1295ddf19675c1d06f27fdae",
+    "materialization055.BrXLYQ/runner-history-055-verify.json": "6ce63e30f9821cd098d3084e50752a7890221c3a1295ddf19675c1d06f27fdae",
+    "materialization055.BrXLYQ/runner-history-catalog-054-replay.json": "7607bc720d2b29e4bd9c5163eb3fc08ff4a4c24a13bb5d3ff573c530df197863",
+    "materialization055.BrXLYQ/runner-history-catalog-054.json": "7607bc720d2b29e4bd9c5163eb3fc08ff4a4c24a13bb5d3ff573c530df197863",
+    "materialization055.BrXLYQ/scylla-runner-history-materialization.patch": "8b39adf29906f505ff719ba8c51f1a38d80ea3d7c30699e4644cd3de403f01fb",
+    "materialization055.BrXLYQ/scylladb-rows-settled-cleanup.log": "51f231c1076f1b5807085f29b3745e2b30e8262a8c58f773f95bdc300a10b2a1",
+    "materialization055.BrXLYQ/scylladb-rows-settled-disk-floor.log": "d9b821ceb4c6077cfdb7b8556e7067315ee6407d9e505e02c21861384f822902",
+    "materialization055.BrXLYQ/scylladb-rows-settled-live-race.log": "e43d4618117816aac52ed06e92552371006b80b2c556ab053b2dbfa602cc5223",
+    "materialization055.BrXLYQ/scylladb-rows-settled-mysql-fixture.log": "a2f27ee2a850741641915ce3ada01306649e0225d99158a7c05b8d2315003214",
+    "materialization055.BrXLYQ/scylladb-rows-settled-resource-check.log": "e4510fd54dbc2433dcae651ff3bf1dc544d408e21c3b959b3ae7f210306a474f",
+    "materialization055.BrXLYQ/scylladb-rows-settled-run.log": "d8ed3d2594129838036905caf31045c90db775f53d5ee4d6c049b3cfb040895d",
+    "materialization055.BrXLYQ/scylladb-rows-settled-scylla-fixture.log": "b0a7a673e61e942152f81fd149172a75e1fd271d25d9e5342bb5f87cd44989c0",
+    "materialization055.BrXLYQ/scylladb-rows-settled-target-fixture.log": "0381c195a2dd7871ef2526abd2a6bd64a6a95cf2c40cc464efddeb5313cf9629",
+    "materialization055.BrXLYQ/settled-reverse-plan-1.json": "059a22911a981da352bffafec3704f37bbfe6a1e6087acdfb7dd6a3f5718e910",
+    "materialization055.BrXLYQ/settled-reverse-plan-2.json": "059a22911a981da352bffafec3704f37bbfe6a1e6087acdfb7dd6a3f5718e910",
+    "materialization055.BrXLYQ/source-after.log": "e3f19d627e1864a948f2413c70b7a4d09c2402384d4f1efdc955d5da7dbc1159",
+    "materialization055.BrXLYQ/source-before.log": "3b1f5f0e20e091a2d0f4826b673786c51a034938a20e712cf96fe7ac9ffb3c00",
+    "materialization055.BrXLYQ/verification.json": "8f8ec25d711084005dcae161aaa28f281b6e45af79295135691399e2a464c041"
+  },
+  "remainingAcceptance": [
+    "Guarded candidate write authorization and original-source fencing during activation.",
+    "Operational cutover and post-activation rollback and recovery."
+  ]
+}

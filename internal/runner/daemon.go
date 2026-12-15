@@ -555,14 +555,19 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	ctx = runtime.WithProjectCredentialEnv(ctx, task.ProjectCredentialEnv)
 	ctx = d.withDockerRunnerHelperWait(ctx)
 	ctx = gitwork.WithSSHKnownHosts(ctx, task.GitSSHKnownHosts)
-	// The read fence ends before the completion report: once the control plane
+	// The workspace fence ends before the completion report: once the control plane
 	// sees this task terminal (and lets a paused run continue), a follow-up
 	// preparation or snapshot must not still find the gate held.
 	releaseGate := func() {}
 	if task.RunID != "" {
 		gate := d.workspaceGate(d.taskGateKey(task))
-		gate.RLock()
-		releaseGate = onceRelease(gate.RUnlock)
+		if task.Action == domain.RunnerTaskActionCleanupRun || task.Action == domain.RunnerTaskActionReworkScript {
+			gate.Lock()
+			releaseGate = onceRelease(gate.Unlock)
+		} else {
+			gate.RLock()
+			releaseGate = onceRelease(gate.RUnlock)
+		}
 	}
 	defer releaseGate()
 	d.registerTaskControl(task.ID)
@@ -573,6 +578,12 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	var artifacts map[string]string
 	managed := d.managedTaskState(task.ID)
 	switch {
+	case (task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) &&
+		task.Action != domain.RunnerTaskActionCleanupRun && task.Action != domain.RunnerTaskActionReworkScript:
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
+	case task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity &&
+		(task.Action != "" && task.Action != domain.RunnerTaskActionReworkScript || task.Command == ""):
+		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
 	case managed != nil && managed.err != nil:
@@ -587,7 +598,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		result = d.executeIntegrate(ctx, task)
 	case task.Action == domain.RunnerTaskActionAlignBaseline:
 		result = d.executeAlignBaseline(ctx, task)
-	case task.Action != "":
+	case task.Action != "" && task.Action != domain.RunnerTaskActionReworkScript:
 		// Never fall through to the shell/Agent paths for an action this
 		// build does not know.
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("unsupported runner action %q; update the runner", task.Action)}
@@ -619,8 +630,14 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 
 	d.uploadTaskOutputs(ctx, task, result.outputs)
+	if result.workspaceIdentity != "" {
+		if result.outputs == nil {
+			result.outputs = &domain.RunnerTaskOutputs{}
+		}
+		result.outputs.WorkspaceIdentity = result.workspaceIdentity
+	}
 	releaseGate()
-	completeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	completeCtx, cancel := context.WithTimeout(withRunnerTaskAttempt(context.Background(), task.Attempt), 30*time.Second)
 	defer cancel()
 	req := CompleteRequest{Status: result.status, Result: result.result, Error: result.errMsg, Artifacts: artifacts, Outputs: result.outputs}
 	if result.status == domain.RunnerTaskFailed || result.status == domain.RunnerTaskSuccess {
@@ -629,10 +646,16 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	}
 	if err := d.reportTaskCompletion(completeCtx, task.ID, req); err != nil {
 		log.Printf("task %s complete report: %v", task.ID, err)
-		if !errors.Is(err, ErrTaskLeaseLost) && !errors.Is(err, ErrUnauthorized) {
-			reportCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		// An unacknowledged recoverable cleanup success retains its witness.
+		// Let its original lease expire instead of publishing a failed result.
+		cleanupCanReplay := result.outputs != nil && result.outputs.WorkspaceCleanupWitness != "" && result.status == domain.RunnerTaskSuccess
+		if !cleanupCanReplay && !errors.Is(err, ErrTaskLeaseLost) && !errors.Is(err, ErrUnauthorized) {
+			reportCtx, stop := context.WithTimeout(withRunnerTaskAttempt(context.Background(), task.Attempt), 10*time.Second)
 			defer stop()
 			report := CompleteRequest{Status: domain.RunnerTaskFailed, Error: fmt.Sprintf("%s：%.512s", domain.RunnerResultReportError, err.Error())}
+			if result.workspaceIdentity != "" {
+				report.Outputs = &domain.RunnerTaskOutputs{WorkspaceIdentity: result.workspaceIdentity}
+			}
 			if reportErr := retryTaskTransfer(reportCtx, func() error { return d.client.Complete(reportCtx, task.ID, report) }); reportErr != nil && !errors.Is(reportErr, ErrTaskLeaseLost) {
 				log.Printf("task %s report completion failure: %v", task.ID, reportErr)
 			}
@@ -658,6 +681,9 @@ func (d *Daemon) reportTaskCompletion(ctx context.Context, taskID string, req Co
 }
 
 func (d *Daemon) executeRunCleanup(ctx context.Context, task domain.RunnerTask) execResult {
+	if task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0 {
+		return d.executeBoundRunCleanup(ctx, task)
+	}
 	if err := d.client.StartTask(ctx, task.ID); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start cleanup: %v", err)}
 	}
@@ -776,9 +802,41 @@ func (d *Daemon) taskWorkspace(task domain.RunnerTask) string {
 // executeTerminal runs a command task (`sh -lc <command>`) in the task
 // workspace. This is the remote-terminal capability used by workflow scripts
 // and verification gates.
-func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) execResult {
+func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (result execResult) {
 	workspace := d.taskWorkspace(task)
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
+	boundWorkspace := task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity
+	rework := task.Action == domain.RunnerTaskActionReworkScript
+	if rework && (!boundWorkspace || !domain.ValidRunnerWorkspaceIdentity(task.ExpectedWorkspaceIdentity) ||
+		task.WorkspaceCleanupGeneration != 0 || task.Command == "" || len(task.Invocation.Repositories) != 0) {
+		return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
+	}
+	if boundWorkspace {
+		if !validBoundRunID(task.RunID) || task.Workspace != "runs/"+task.RunID+"/"+boundWorkspaceChild ||
+			task.Invocation.RunID != task.RunID || task.Invocation.NodeID != task.NodeID || task.Provider != "terminal" ||
+			task.Sandbox == nil || !runtime.NativeSandboxDriver(task.Sandbox.Profile.Driver) {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
+		}
+		identity := task.ExpectedWorkspaceIdentity
+		var err error
+		if rework {
+			err = verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity)
+		} else {
+			identity, err = bindRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID)
+		}
+		if err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("bind Runner workspace: %v", err)}
+		}
+		defer func() {
+			if ctx.Err() != nil || result.status != domain.RunnerTaskSuccess && result.status != domain.RunnerTaskFailed {
+				return
+			}
+			if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity); err != nil {
+				result = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
+				return
+			}
+			result.workspaceIdentity = identity
+		}()
+	} else if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", workspace, err)}
 	}
 	sandbox, release, err := d.acquireExecutionTaskSandbox(ctx, task)
@@ -791,20 +849,26 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		if err := checkoutInvocationRepositories(checkoutCtx, workspace, task.Invocation); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", err)}
 		}
-		if err := writeRunnerHumanContext(workspace, task.Invocation.HumanContext); err != nil {
+		var err error
+		if rework {
+			err = writeBoundRunnerReworkContext(d.cfg.DefaultWorkspaceRoot, task)
+		} else {
+			err = writeRunnerHumanContext(workspace, task.Invocation.HumanContext)
+		}
+		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("write human context: %v", err)}
 		}
 		if err := d.prepareTaskInvocation(ctx, workspace, task); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 		}
 	}
-	command := runtime.CommandSpec{Argv: []string{"sh", "-lc", task.Command}, Provider: "script"}
+	command := runtime.CommandSpec{Argv: []string{"sh", "-lc", task.Command}, Provider: "script", OwnProcessGroup: boundWorkspace}
 	if task.Invocation != nil {
 		servers := task.Invocation.MCPCallServers
 		if len(servers) == 0 {
 			servers = task.Invocation.Assets.MCPServers
 		}
-		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.mcpTarget(false, task.Invocation.GitHTTPCredentials))
+		bound, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers, MCPFiles: task.Invocation.Assets.MCPFiles}, d.mcpTarget(false, invocationProcessGitCredentials(task.Invocation)))
 		if err := runtime.ProvisionMCPAssets(ctx, sandbox, workspace, bound, nil); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("provision MCP: %v", err)}
 		}
@@ -826,7 +890,6 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) ex
 		defer cleanup()
 		command = runtime.WithCommandEnvironment(command, gitEnv)
 	}
-	var result execResult
 	if sandbox != nil {
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
@@ -866,7 +929,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	defer release()
 	checkoutCtx := taskRepositoryContext(ctx, task, sandbox, inv)
 	checkoutErr := checkoutInvocationRepositories(checkoutCtx, workspace, inv)
-	repositoryFallback := checkoutErr != nil && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && inv.RepositoryPreparationFallback && ctx.Err() == nil
+	repositoryFallback := checkoutErr != nil && !inv.VerifiedGitHTTPS && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && inv.RepositoryPreparationFallback && ctx.Err() == nil
 	if checkoutErr != nil {
 		if !repositoryFallback {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("repository checkout: %v", checkoutErr)}, nil
@@ -883,7 +946,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 	if task.Sandbox != nil {
 		driver = task.Sandbox.Profile.Driver
 	}
-	target := d.mcpTarget(true, inv.GitHTTPCredentials)
+	target := d.mcpTarget(true, invocationProcessGitCredentials(inv))
 	sshRepoCount := len(inv.GitSSHRemotes())
 	target.SSHRepositoriesOnly = sshRepoCount > 0 && sshRepoCount == max(len(inv.Repositories), 1)
 	boundAssets, _, err := runtime.PrepareMCPServers(inv.Assets, target)
@@ -1007,7 +1070,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		if len(servers) == 0 {
 			servers = boundAssets.MCPServers
 		} else {
-			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.mcpTarget(false, inv.GitHTTPCredentials))
+			gateAssets, _, _ := runtime.PrepareMCPServers(domain.AgentAssetBundle{MCPServers: servers}, d.mcpTarget(false, invocationProcessGitCredentials(inv)))
 			servers = gateAssets.MCPServers
 		}
 		mcpEnv, mcpErr := runtime.ScriptMCPEnvironment(ctx, sandbox, workspace, servers)
@@ -1199,6 +1262,9 @@ func bindInvocationCredentials(inv *domain.RunnerInvocation, bindings []runtime.
 func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *domain.RunnerInvocation, refreshClean ...bool) error {
 	if inv == nil {
 		return nil
+	}
+	if inv.VerifiedGitHTTPS {
+		return checkoutVerifiedInvocationRepositories(ctx, workspace, inv)
 	}
 	ctx = gitwork.WithSSHKeys(ctx, inv.GitSSHKeys)
 	ctx = invocationGitHTTPContext(ctx, inv)
@@ -1476,7 +1542,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionPrivilegedSandbox
+var runnerVersion = domain.RunnerVersionBoundScriptRework
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

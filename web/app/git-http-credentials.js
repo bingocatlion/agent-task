@@ -11,7 +11,6 @@ function openGitHTTPCredentials(options = {}) {
   const previous = $('#gitHTTPCredentialDialog');
   if (previous?.open) return;
   const opener = document.activeElement;
-  const endpoint = `/api/users/${encodeURIComponent(user.id)}/git-http-credentials`;
   let creds = [];
   let instances = [];
   let editing = null;
@@ -164,15 +163,15 @@ function openGitHTTPCredentials(options = {}) {
     updateInstanceFields();
   }
 
-  async function request(method, body, id) {
+  async function updateCredential(method, body, id) {
     if (busy) return;
     closeRepoCheck(false);
     setBusy(true);
     setStatus(method === 'PUT' ? '正在保存…' : '正在删除…');
     try {
-      creds = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
-        method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
-      });
+      creds = method === 'PUT'
+        ? await api(`/api/users/${encodeURIComponent(user.id)}/git-http-credentials`, {method:'PUT', silent:true, body:JSON.stringify(body)})
+        : await api(`/api/users/${encodeURIComponent(user.id)}/git-http-credentials/${encodeURIComponent(id)}`, {method:'DELETE', silent:true});
       storeCredentialUser({...credentialUser(), id:user.id, gitHttpCredentialsConfigured:creds.length > 0, gitHubCredentialConfigured:creds.some(credential=>credential.host==='github.com')});
       renderCredentialGitGroup();
       notifyCredentialsChanged();
@@ -216,7 +215,7 @@ function openGitHTTPCredentials(options = {}) {
     setBusy(true);
     setStatus('正在校验…');
     try {
-      const result = await api(`${endpoint}/${encodeURIComponent(cred.id)}/verify`, {method:'POST', silent:true, ...(body ? {body} : {})});
+      const result = await api(`/api/users/${encodeURIComponent(user.id)}/git-http-credentials/${encodeURIComponent(cred.id)}/verify`, {method:'POST', silent:true, ...(body ? {body} : {})});
       if (result?.repositoryReadable) setStatus(lfT('仓库可读', 'Repository is readable'));
       else if (result?.valid) setStatus(result.login ? `令牌有效，账号 ${result.login}` : '令牌有效');
       else setStatus(result?.error || '令牌校验未通过', true);
@@ -242,7 +241,7 @@ function openGitHTTPCredentials(options = {}) {
       if (cred) return verify(cred);
     }
     if (action.httpCredEdit) return openForm(creds.find(cred => cred.id === action.httpCredEdit));
-    if (action.httpCredRemove) return request('DELETE', null, action.httpCredRemove);
+    if (action.httpCredRemove) return updateCredential('DELETE', null, action.httpCredRemove);
     if (action.httpCredDelete || 'httpCredKeep' in action) {
       closeRepoCheck(false);
       deleting = action.httpCredDelete || '';
@@ -273,7 +272,7 @@ function openGitHTTPCredentials(options = {}) {
       token:token.value,
     };
     if (editing) body.id = editing.id;
-    return request('PUT', body);
+    return updateCredential('PUT', body);
   };
   dialog.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.metaKey || event.ctrlKey) event.stopPropagation();
@@ -291,7 +290,7 @@ function openGitHTTPCredentials(options = {}) {
   dialog.showModal();
   hydrateCredentialIcons(dialog);
   Promise.all([
-    api(endpoint, {silent:true}),
+    api(`/api/users/${encodeURIComponent(user.id)}/git-http-credentials`, {silent:true}),
     api('/api/git-https-hosts', {silent:true}).catch(() => []),
     api('/api/git-http-hosts', {silent:true}).catch(() => []),
   ]).then(([items, secureChoices, plainChoices]) => {

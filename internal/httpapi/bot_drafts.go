@@ -572,6 +572,7 @@ func (h *assistantHandlers) botDraftView(d domain.BotPendingDraft) botDraftView 
 // botDraft serves GET /api/bot-drafts/:id and the confirm/cancel actions.
 // Drafts of other users answer 404, like unknown IDs.
 func (h *assistantHandlers) botDraft(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	user, ok := h.botDraftUser(c)
 	if !ok {
 		return

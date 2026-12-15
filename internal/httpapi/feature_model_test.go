@@ -172,7 +172,12 @@ func TestFeatureModelsWithoutCodeBuddy(t *testing.T) {
 			defer stop()
 			switch name {
 			case "eval":
-				result, err := (&runsHandlers{deps: d}).executeRunEval(ctx, domain.RunEvalRecord{ID: "eval-fixture", Model: selected}, run, user, func(string, any) {})
+				evalRun := run
+				evalRun.Status = "succeeded"
+				must(store.PutRun(evalRun))
+				record := domain.RunEvalRecord{ID: "eval-fixture", RunID: evalRun.ID, Status: domain.RunEvalRunning, Model: selected}
+				must(store.PutRunEval(record))
+				result, err := (&runsHandlers{deps: d}).executeRunEval(ctx, record, evalRun, user, func(string, any) {})
 				if err != nil || result.Summary != "evaluated" {
 					t.Fatalf("eval result=%+v err=%v", result, err)
 				}

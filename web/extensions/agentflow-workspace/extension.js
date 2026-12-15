@@ -9,9 +9,55 @@ function origin() {
   try { return self.location.origin; } catch (e) { return ''; }
 }
 
+let workspaceBridge;
+
+function connectWorkspaceBridge(name, context) {
+  const channel = new BroadcastChannel('mantis-workspace-' + name);
+  const pending = new Map();
+  let nextId = 0;
+  let timer;
+  const connected = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('无法连接工作区 SDK')), 8000);
+    channel.onmessage = ({ origin: from, data }) => {
+      if (from !== origin()) return;
+      if (data?.kind === 'connected' && data.id === 0) {
+        clearTimeout(timer);
+        resolve();
+      } else if (data?.kind === 'response' && pending.has(data.id)) {
+        const { resolve } = pending.get(data.id);
+        pending.delete(data.id);
+        resolve({ ok: data.status >= 200 && data.status < 300, status: data.status, body: data.body });
+      }
+    };
+    channel.postMessage({ kind: 'connect', id: 0 });
+  });
+  // VS Code can finish activating without visiting any files or opening a
+  // terminal. Report an unsuccessful connection when an operation needs it.
+  connected.catch(() => {});
+  context.subscriptions.push(new vscode.Disposable(() => {
+    clearTimeout(timer);
+    channel.close();
+    for (const request of pending.values()) request.reject(new Error('工作区已关闭'));
+    pending.clear();
+  }));
+  return async (path, method, body) => {
+    await connected;
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      pending.set(id, { resolve, reject });
+      channel.postMessage({ kind: 'request', id, path, method, body });
+    });
+  };
+}
+
+async function workspaceResponse(path, method = 'GET', body) {
+  if (!workspaceBridge) throw vscode.FileSystemError.Unavailable('无法连接工作区 SDK，请重新打开工作区');
+  return workspaceBridge(path, method, body);
+}
+
 async function fetchJSON(path) {
-  const res = await fetch(`${origin()}${path}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-  const body = await res.json().catch(() => ({}));
+  const res = await workspaceResponse(path);
+  const { body } = res;
   if (res.status === 401) throw vscode.FileSystemError.Unavailable('请先登录平台后再打开工作区');
   if (res.status === 404) throw vscode.FileSystemError.FileNotFound();
   if (!res.ok) throw vscode.FileSystemError.Unavailable(body.error || `HTTP ${res.status}`);
@@ -215,8 +261,9 @@ class AgentFlowFS {
     if(uriQuery(uri).get('ref'))throw vscode.FileSystemError.NoPermissions();
     const path=uriPath(uri),expected=this._versions.get(path);
     if(!expected&&!options?.create)throw vscode.FileSystemError.Unavailable('请先读取文件后保存');
-    const res=await fetch(`${origin()}/api/runs/${encodeURIComponent(this.runId)}/workspace/file`,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,content:new TextDecoder().decode(content),expectedSha256:expected||"missing"})});
-    const body=await res.json().catch(()=>({}));
+    const res=await workspaceResponse(`/api/runs/${encodeURIComponent(this.runId)}/workspace/file`, 'PUT',
+      JSON.stringify({path,content:new TextDecoder().decode(content),expectedSha256:expected||"missing"}));
+    const { body } = res;
     if(!res.ok)throw vscode.FileSystemError.Unavailable(body.error||'保存失败');
     this._versions.set(path,body.sha256);this.invalidate();
     this._emitter.fire([{type:vscode.FileChangeType.Changed,uri}]);
@@ -381,9 +428,9 @@ class AgentFlowHistoryProvider {
 
   async load() {
     if (this._log) return this._log;
-    const q = this.repoName && this.repoName !== 'workspace' ? `?repository=${encodeURIComponent(this.repoName)}` : '';
+    const q = this.repoName && this.repoName !== 'workspace' ? new URLSearchParams({ repository: this.repoName }) : '';
     try {
-      this._log = await fetchJSON(`/api/runs/${encodeURIComponent(this.runId)}/workspace/log${q}`);
+      this._log = await fetchJSON(`/api/runs/${encodeURIComponent(this.runId)}/workspace/log?${q}`);
     } catch (err) {
       console.error('[agentflow] failed to load git log', this.repoName, err);
       this._log = { branch: this.repoName, commits: [] };
@@ -601,11 +648,11 @@ function registerWorkspaceTerminal(context,runId){
   context.subscriptions.push(vscode.commands.registerCommand('agentflow.newTerminal',()=>{
     let id='',closed=false,timer,inputChain=Promise.resolve(),queue=Promise.resolve(),closeRequested=false;
     const write=new vscode.EventEmitter(),exit=new vscode.EventEmitter(),decoder=new TextDecoder();
-    async function request(operation,extra){
+    async function requestTerminal(operation,extra){
       for(let attempt=0;;attempt++){
         if(closed&&operation!=='close')throw new Error('终端已关闭');
-        const res=await fetch(`${origin()}/api/runs/${encodeURIComponent(runId)}/workspace/terminal`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,id,...extra})});
-        const body=await res.json().catch(()=>({}));
+        const res=await workspaceResponse(`/api/runs/${encodeURIComponent(runId)}/workspace/terminal`,'POST',JSON.stringify({operation,id,...extra}));
+        const { body } = res;
         if(res.ok)return body;
         // Only a refused lease is safe to replay, including input/open.
         // Network failures and all other errors may already have taken effect.
@@ -619,7 +666,7 @@ function registerWorkspaceTerminal(context,runId){
     function rpc(operation,extra={}){
       // Poll, resize, input and close all share one queue; window resizing
       // must not compete with the first read for the workspace-use lease.
-      const pending=queue.then(()=>request(operation,extra));queue=pending.catch(()=>{});return pending;
+      const pending=queue.then(()=>requestTerminal(operation,extra));queue=pending.catch(()=>{});return pending;
     }
     function closeRemote(){if(id&&!closeRequested){closeRequested=true;rpc('close').catch(()=>{})}}
     function fail(err){
@@ -656,6 +703,13 @@ function activate(context) {
     vscode.window.showErrorMessage('缺少 Run ID，无法打开 LOOP 工作区');
     return;
   }
+  const settings = uriQuery(folder.uri);
+  const bridgeName = settings.get('sdkBridge') || '';
+  if (!/^[a-f0-9]{32}$/.test(bridgeName)) {
+    vscode.window.showErrorMessage('缺少工作区连接，请从 Mantis 重新打开工作区');
+    return;
+  }
+  workspaceBridge = connectWorkspaceBridge(bridgeName, context);
   registerWorkspaceTerminal(context,runId);
   const names = repositoryNames(context);
   const initialChanges = configuredChanges();

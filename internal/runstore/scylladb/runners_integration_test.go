@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runnerstore"
+
+	"github.com/gocql/gocql"
+)
+
+func testExecutionRunners(t *testing.T) (context.Context, *gocql.Session, string, *RunnersRepo, *RunnersRepo) {
+	t.Helper()
+	ctx, session, keyspace := testScyllaCatalog(t)
+	if _, err := ApplyCatalog(ctx, session, keyspace, true); err != nil {
+		t.Fatal(err)
+	}
+	second, err := OpenConnection(ctx, testScyllaConnection(t, keyspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	return ctx, session, keyspace, openTestRunners(t, ctx, session, keyspace), openTestRunners(t, ctx, second, keyspace)
+}
+
+func openTestRunners(t *testing.T, ctx context.Context, session *gocql.Session, keyspace string) *RunnersRepo {
+	t.Helper()
+	accounts, err := OpenAccountsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := OpenProjectsRepo(ctx, session, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners, err := OpenRunnersRepo(ctx, session, keyspace, accounts, projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runners
+}
+
+func runnerAccount(t *testing.T, store *RunnersRepo, login string) int64 {
+	t.Helper()
+	user, err := store.accounts.RefreshIdentity(domain.User{LoginName: login})
+	if err != nil || user.ID <= 0 {
+		t.Fatalf("create isolated Runner identity %q: %v", login, err)
+	}
+	return user.ID
+}
+
+func TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence(t *testing.T) {
+	ctx, session, keyspace, first, second := testExecutionRunners(t)
+	owner, intruder := runnerAccount(t, first, "runner-owner"), runnerAccount(t, first, "runner-intruder")
+	const id = "runner-v3-session"
+	hashA, hashB, hashC := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	until := now.Add(10 * time.Minute)
+	proposed := domain.Runner{ID: id, Name: "Original", OwnerUserID: owner, SessionTokenHash: hashA, SessionExpiresAt: &until,
+		LastSeenAt: &now, Status: domain.RunnerStatusOnline, Runtimes: []domain.RunnerRuntime{{Provider: "codex"}}}
+	if err := first.RegisterRunner(proposed, false); err != nil {
+		t.Fatal(err)
+	}
+	original, ok := second.RunnerSessionByHash(hashA)
+	if !ok || original.OwnerUserID != owner || original.RunLimit != domain.DefaultRunnerRunLimit || original.MaxConcurrency != 1 || original.SessionTokenHash != hashA {
+		t.Fatal("registered Runner session lost scope or defaults")
+	}
+	if body, err := json.Marshal(original); err != nil || strings.Contains(string(body), hashA) {
+		t.Fatal("Runner session digest escaped JSON")
+	}
+	stolen := proposed
+	stolen.OwnerUserID, stolen.SessionTokenHash = intruder, hashB
+	if err := second.RegisterRunner(stolen, true); !errors.Is(err, runnerstore.ErrNotFound) {
+		t.Fatalf("cross-owner renewal attempted to take over the id: %v", err)
+	}
+	stolen.OwnerUserID = 0
+	if err := second.RegisterRunner(stolen, true); !errors.Is(err, runnerstore.ErrNotFound) {
+		t.Fatalf("platform renewal downgraded a private Runner: %v", err)
+	}
+	duplicate := proposed
+	duplicate.ID = "runner-conflicting-digest"
+	if err := second.RegisterRunner(duplicate, false); !errors.Is(err, runnerstore.ErrRegistrationConflict) {
+		t.Fatalf("same session digest was registered by two Runners: %v", err)
+	}
+	if ok, err := first.RunnerQueueState(ctx, duplicate.ID); ok || err != nil {
+		t.Fatalf("duplicate digest created a published Runner: %t %v", ok, err)
+	}
+	if err := first.addRunnerScope(ctx, runnerInventoryScope, 0, "unpublished-candidate"); err != nil {
+		t.Fatal(err)
+	}
+	q := "INSERT INTO " + qualifiedTable(keyspace, runnerSessionTable) + " (session_hash,runner_id,session_generation) VALUES (?, ?, ?) IF NOT EXISTS"
+	if applied, err := (catalogDB{session: session}).catalogLWT(ctx, q, hashC, id, int64(2)); err != nil || !applied {
+		t.Fatalf("stage isolated unfinished candidate: %t %v", applied, err)
+	}
+	if _, ok := second.RunnerSessionByHash(hashC); ok {
+		t.Fatal("unpublished session candidate authenticated")
+	}
+	active, err := first.readRunner(ctx, id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured := active
+	configured.profile.Runtimes = []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}}
+	if err := advanceRunnerRow(&configured, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := first.writeRunner(ctx, active, configured, "", []string{"profile"}); err != nil || !ok {
+		t.Fatalf("fixture could not store server-managed runtime options: %t %v", ok, err)
+	}
+	proposed.Name, proposed.SessionTokenHash = "Rotated", hashB
+	if err := first.RegisterRunner(proposed, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := second.RunnerSessionByHash(hashA); ok {
+		t.Fatal("retired digest still authenticates through its durable candidate")
+	}
+	if _, ok := second.RunnerSessionByHash(hashC); ok {
+		t.Fatal("candidate for another session on the same generation authenticated")
+	}
+	for _, err := range []error{
+		second.RunnerHeartbeatForSession(id, original.SessionTokenHash, nil, "stale-version", false, now.Add(time.Second), until),
+		second.MarkRunnerOfflineForSession(id, original.SessionTokenHash, now.Add(time.Second)),
+		second.DeregisterRunnerForSession(id, original.SessionTokenHash, now.Add(time.Second)),
+	} {
+		if !errors.Is(err, runnerstore.ErrNotFound) {
+			t.Fatalf("a delayed old token changed the replacement registration: %v", err)
+		}
+	}
+	stale := proposed
+	stale.SessionTokenHash = hashA
+	if err := second.RegisterRunner(stale, true); !errors.Is(err, runnerstore.ErrRegistrationConflict) {
+		t.Fatalf("retired digest was activated by a later renewal: %v", err)
+	}
+	if err := second.MarkRunnerOfflineForSession(id, hashB, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if offline, ok := first.RunnerSessionByHash(hashB); !ok || offline.Status != domain.RunnerStatusOffline {
+		t.Fatal("disconnect revoked registration or did not update status")
+	}
+	version := "1.3.0"
+	laterExpiry := until.Add(time.Minute)
+	if err := second.RunnerHeartbeatForSession(id, hashB, []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}, version, true, now.Add(3*time.Second), laterExpiry); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := first.RunnerSessionByHash(hashB)
+	if !ok || current.Name != "Rotated" || current.Status != domain.RunnerStatusOnline || current.RunnerVersion != version ||
+		current.Runtimes[0].Status != domain.RuntimeStatusDisabled || current.Runtimes[0].AuthMode != domain.RuntimeAuthPersonal ||
+		current.SessionExpiresAt == nil || !current.SessionExpiresAt.Equal(laterExpiry) {
+		t.Fatal("auth heartbeat lost server preferences or current expiry")
+	}
+	first.MarkOfflineRunners(time.Minute, now.Add(5*time.Minute))
+	if offline, ok := second.RunnerSessionByHash(hashB); !ok || offline.Status != domain.RunnerStatusOffline {
+		t.Fatal("stale-current heartbeat sweep did not retain the session while taking Runner offline")
+	}
+	if enabled, err := first.RunnerQueueState(ctx, id); err != nil || !enabled {
+		t.Fatalf("offline registration lost its work queue: %t %v", enabled, err)
+	}
+	expired := proposed
+	expired.ID, expired.SessionTokenHash = "runner-expired-session", strings.Repeat("d", 64)
+	past := now.Add(-time.Second)
+	expired.SessionExpiresAt = &past
+	if err := first.RegisterRunner(expired, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := second.RunnerSessionByHash(expired.SessionTokenHash); ok {
+		t.Fatal("database-expired session authenticated")
+	}
+	if err := second.RunnerHeartbeatForSession(expired.ID, expired.SessionTokenHash, nil, "expired", false, now, laterExpiry); !errors.Is(err, runnerstore.ErrNotFound) {
+		t.Fatalf("expired session was revived by heartbeat: %v", err)
+	}
+}
+
+func TestScyllaExecutionRunnerProjectShareRequiresCurrentLiveAuthority(t *testing.T) {
+	ctx, _, _, first, second := testExecutionRunners(t)
+	owner := runnerAccount(t, first, "shared-runner-owner")
+	member := runnerAccount(t, first, "shared-runner-member")
+	viewer := runnerAccount(t, first, "shared-runner-viewer")
+	other := runnerAccount(t, first, "shared-runner-stranger")
+	const runnerID, projectID, foreignID = "runner-project-v3", "runner-project-alpha", "runner-project-other"
+	const missingUser = int64(47)
+	project := domain.Project{ID: projectID, OwnerID: other, Members: []domain.ProjectMember{
+		{UserID: owner, Role: domain.ProjectRoleMaintainer}, {UserID: member, Role: domain.ProjectRoleMember}, {UserID: viewer, Role: domain.ProjectRoleViewer},
+		{UserID: missingUser, Role: domain.ProjectRoleMember},
+	}}
+	if err := first.projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.projects.PutProject(domain.Project{ID: foreignID, OwnerID: other}); err != nil {
+		t.Fatal(err)
+	}
+	original := domain.Runner{ID: runnerID, OwnerUserID: owner, SessionTokenHash: strings.Repeat("e", 64)}
+	if err := first.RegisterRunner(original, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.addRunnerScope(ctx, runnerProjectScope(projectID), 0, runnerID); err != nil {
+		t.Fatal(err)
+	}
+	if second.CanUseRunner(original, projectID, member) || len(second.RunnersForUser(member, projectID)) != 0 {
+		t.Fatal("candidate without an authoritative grant gave a project member use")
+	}
+	if err := second.SetRunnerSharedProjects(runnerID, member, []string{projectID}); !errors.Is(err, runnerstore.ErrShareForbidden) {
+		t.Fatalf("non-owner changed Runner sharing: %v", err)
+	}
+	if err := second.SetRunnerSharedProjects(runnerID, owner, []string{foreignID, projectID}); !errors.Is(err, runnerstore.ErrProjectDenied) {
+		t.Fatalf("Runner owner shared across unauthorized project: %v", err)
+	}
+	if err := first.SetRunnerSharedProjects(runnerID, owner, []string{projectID, " " + projectID + " "}); err != nil {
+		t.Fatal(err)
+	}
+	views := second.RunnersForUser(member, projectID)
+	if !second.CanUseRunner(original, projectID, member) || !second.CanUseRunner(original, projectID, other) ||
+		second.CanUseRunner(original, projectID, viewer) || second.CanUseRunner(original, foreignID, member) || second.CanUseRunner(original, projectID, missingUser) ||
+		len(views) != 1 || views[0].ID != runnerID || !views[0].CanUseInProject || views[0].SessionTokenHash != "" || len(views[0].SharedProjectIDs) != 0 {
+		t.Fatal("project view allowed an unauthorized role or exposed another user's opaque registry fields")
+	}
+	if err := second.SetRunnerSharedProjects(runnerID, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if candidates, err := first.runnerScopeIDs(ctx, runnerProjectScope(projectID), 0); err != nil || !slices.Contains(candidates, runnerID) {
+		t.Fatalf("revoked grant did not retain the exact stale candidate used by this test: %v", err)
+	}
+	if first.CanUseRunner(original, projectID, member) || len(first.RunnersForUser(member, projectID)) != 0 {
+		t.Fatal("revoked grant came back through its stale index")
+	}
+	if err := second.SetRunnerSharedProjects(runnerID, owner, []string{projectID}); err != nil {
+		t.Fatal(err)
+	}
+	project, _ = second.projects.Project(projectID)
+	for i := range project.Members {
+		if project.Members[i].UserID == owner {
+			project.Members[i].Role = domain.ProjectRoleViewer
+		}
+	}
+	if err := second.projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	if first.CanUseRunner(original, projectID, member) || len(first.RunnersForUser(member, projectID)) != 0 || !first.CanUseRunner(original, "", owner) {
+		t.Fatal("demoted Runner owner could still share, or lost its personal machine")
+	}
+}
+
+func TestScyllaExecutionRunnerDeregistrationIsDurableAcrossCleanupFailure(t *testing.T) {
+	ctx, _, _, first, second := testExecutionRunners(t)
+	owner := runnerAccount(t, first, "deregister-runner-owner")
+	const id = "runner-revoked-v3"
+	digest := strings.Repeat("f", 64)
+	now := time.Now().UTC()
+	until := now.Add(time.Minute)
+	input := domain.Runner{ID: id, OwnerUserID: owner, SessionTokenHash: digest, SessionExpiresAt: &until}
+	if err := first.RegisterRunner(input, false); err != nil {
+		t.Fatal(err)
+	}
+	queueFailure := errors.New("isolated queue cleanup interruption")
+	first.SetRunnerQueueRevoker(revokeRunnerFixture(func(_ context.Context, id string) error {
+		return queueFailure
+	}))
+	if err := first.DeregisterRunnerForSession(id, digest, now); !errors.Is(err, queueFailure) {
+		t.Fatalf("deregistration hid the staged queue cleanup failure: %v", err)
+	}
+	retired, err := second.readRunner(ctx, id, false)
+	if err != nil || retired.state != runnerRegistryRevoked || retired.hash != "" || !retired.cleanupPending {
+		t.Fatalf("queue failure rolled back the primary Runner tombstone: %v", err)
+	}
+	if enabled, err := second.RunnerQueueState(ctx, id); err != nil || enabled {
+		t.Fatalf("revoked Runner still eligible for queued work: %t %v", enabled, err)
+	}
+	if _, ok := second.RunnerSessionByHash(digest); ok {
+		t.Fatal("registry-revoked Runner authenticated via old lookup candidate")
+	}
+	input.SessionTokenHash = strings.Repeat("9", 64)
+	if err := second.RegisterRunner(input, false); !errors.Is(err, runnerstore.ErrRegistrationConflict) {
+		t.Fatalf("retired Runner ID could be recycled: %v", err)
+	}
+	called := 0
+	second.SetRunnerQueueRevoker(revokeRunnerFixture(func(_ context.Context, obtained string) error {
+		if obtained == id {
+			called++
+		}
+		return nil
+	}))
+	second.MarkOfflineRunners(time.Minute, now.Add(time.Minute))
+	second.MarkOfflineRunners(time.Minute, now.Add(2*time.Minute))
+	recovered, err := first.readRunner(ctx, id, false)
+	if err != nil || called != 1 || recovered.cleanupPending || recovered.state != runnerRegistryRevoked {
+		t.Fatalf("new process did not resume the pending revocation exactly once: calls=%d error=%v", called, err)
+	}
+}
+
+type revokeRunnerFixture func(context.Context, string) error
+
+func (fixture revokeRunnerFixture) ReconcileRevokedRunner(ctx context.Context, id string) error {
+	return fixture(ctx, id)
+}
+
+func TestScyllaExecutionRunnerConcurrentRegistrationHoldsOneSession(t *testing.T) {
+	_, _, _, first, second := testExecutionRunners(t)
+	owner := runnerAccount(t, first, "concurrent-runner-owner")
+	const id = "runner-concurrent-v3"
+	start := make(chan struct{})
+	result := make(chan error, 2)
+	var operations sync.WaitGroup
+	inputs := []domain.Runner{
+		{ID: id, Name: "first", OwnerUserID: owner, SessionTokenHash: strings.Repeat("1", 64)},
+		{ID: id, Name: "second", OwnerUserID: owner, SessionTokenHash: strings.Repeat("2", 64)},
+	}
+	for i, registry := range []*RunnersRepo{first, second} {
+		operations.Go(func() {
+			<-start
+			result <- registry.RegisterRunner(inputs[i], false)
+		})
+	}
+	close(start)
+	operations.Wait()
+	close(result)
+	winners := 0
+	for err := range result {
+		if err == nil {
+			winners++
+		} else if !errors.Is(err, runnerstore.ErrRegistrationConflict) {
+			t.Fatal(err)
+		}
+	}
+	authenticated := 0
+	for _, input := range inputs {
+		if runner, ok := second.RunnerSessionByHash(input.SessionTokenHash); ok && runner.ID == id {
+			authenticated++
+		}
+	}
+	if winners != 1 || authenticated != 1 {
+		t.Fatalf("concurrent ID registration established multiple authorities: created=%d authenticated=%d", winners, authenticated)
+	}
+}

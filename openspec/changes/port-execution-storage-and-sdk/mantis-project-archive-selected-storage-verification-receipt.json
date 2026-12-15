@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "privateFullSourceManifestSHA256": "21db65a250c81a92294afa8e2484895206b22b6d1a83b6f65c9f834c5dd22916",
+  "minimumPhysicalAvailableBytes": 6516039680,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned Scylla container/network and private scratch removed. Initial RAM eject hit the issuing shell still in the volume; follow-up verified ejection.",
+  "rawEvidenceFiles": 23,
+  "rawEvidenceManifestSHA256": "e2e021b9a7d69a9283f9272c8c52a743a349f47c846681e488f665bc516db5d3",
+  "kind": "mantis-project-archive-selected-execution-storage-live-verification",
+  "raceTestsSeconds": {
+    "TestProjectArchiveUsesSelectedRunAndIssueScopes": 0.89,
+    "TestProjectDeleteArchivesAndRestores": 0.45
+  },
+  "legacySQLMCPRegressionSeconds": {
+    "TestMCPImportRejectsRepeatedIDs": 0.38,
+    "TestMCPImportFilesAndServerBranches": 0.38,
+    "TestMCPFileUploadDownloadDelete": 0.45,
+    "TestMCPImportRollbackAndUnsharedRoleCloneHTTP": 0.39,
+    "TestMCPServerCredentialsAreMaskedAndSurviveEdits": 0.42,
+    "TestPersonalMCPDefinitionAndImportUseSignedInOwner": 0.38
+  },
+  "legacyMCPRaceExecutableSHA256": "158f4a18707c6af0b54ae14ae13d9ab95b1524076acd7d11e56e0c2428be3c67",
+  "projectArchivePatchSHA256": "5f733aca37d887a6a804abf7ae9aaa6abd171070e41b8a503e29a7fd84838ae5"
+}

@@ -1,0 +1,237 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 15,
+    "manifest": "015_execution_native_approval.cql",
+    "sha256": "830d1d8f8350cb5310d63943c5e27122528a6ad8b86c60f79ac13b82a7e6cfa2",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+      "10": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d",
+      "11": "331fd1b10bc91c6c9e2cfce03ca2c7d7a3354cc1613563e2a0f8768042a10c6a",
+      "12": "651424877cc1e7ebef631683449bd403ecdf3ad345e108e82aa00a8e04ef1221",
+      "13": "d6f0d47862f2090d75a17241e27d9f0750c4473db1cd64c4b8e694b07d9ab003",
+      "14": "a57286f232076d412910c2d724d3ebc99fd577edaa9a2e5ff7a0b43ab1ade6ad"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, one node and shard, datacenter1 RF1, execution services and Runner on host loopback"
+  },
+  "migration": {
+    "statusVersions": [
+      14,
+      15
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 14,
+    "oldAnchorRowsUnchanged": 62,
+    "priorNativeCleanupBytesPreserved": true,
+    "nativeApprovalRemainsUnsetOnOldRuns": true,
+    "canonicalAnchorSHA256": "309d8df1c6703e95134041bc34af2ffb1bd5e77c1bbdea64afcf38985fd65f0a",
+    "listenerObserved": false,
+    "preUpgradeWorkerReadinessRejected": true,
+    "v15SHA256": "830d1d8f8350cb5310d63943c5e27122528a6ad8b86c60f79ac13b82a7e6cfa2",
+    "log": "canonical/scylla-v15-cli-migration.log",
+    "executionSHA256": "59f9b4a94a0e0a1720f5f7ddabef7bf171cb46259c72aac36c95f36553a9404f",
+    "fixtureAnchors": {
+      "priorV14Samples": 60,
+      "newV14AssetCatalogHeadAndRule": 2
+    }
+  },
+  "deployedNativeApproval": {
+    "scope": "Two independently launched execution API processes, one independent execution Worker process, actual native Runner, actual Hub using isolated SQLite, and a dedicated real ScyllaDB keyspace.",
+    "executionSHA256": "59f9b4a94a0e0a1720f5f7ddabef7bf171cb46259c72aac36c95f36553a9404f",
+    "runnerSHA256": "8acd7f10c95f9fba7f7cd6da64d5e52e01336e36d955b454dfafb3755e9e7406",
+    "hubSHA256": "bb9b08c8d7a454889288bceaaf0206fe5c6a2eb32667f0aba7efced782c2ab8e",
+    "runID": "run-sc-adx7vtwctp2dbihb2xsjxbm7ybj6rz57dpwstud6onil237cmoxq",
+    "hubTaskID": "t_2e698e67a32409b8727616d29dde3472cdf00276eb126b363010dae0195445aa",
+    "dispatchKey": "d1_353139361554f70bd73e3a2593c1a615377d93123aa062bc0084559b04fcc9e1",
+    "verified": [
+      "The authenticated Hub dispatch key selects the exact original Scylla run, assigned native Runner and published workflow.",
+      "The original script artifact is readable while the run waits for the terminal approval and the dispatch is not settled.",
+      "The viewer can read but cannot approve, the outside account cannot read and a repeat from a second API process returns conflict.",
+      "The winning approval records the authenticated reviewer and its full note in the decision artifact.",
+      "The original workspace is cleaned, the reservation released and the original shell artifact remains downloadable.",
+      "Hub resolves the same now-settled run, puts its task through review and updates the original tasks.md, preserving the independent item."
+    ],
+    "race": {
+      "log": "scylla-v15-native-final-retry.log",
+      "passed": 3,
+      "skipped": 0,
+      "seconds": 46.664,
+      "cases": [
+        {
+          "test": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+          "seconds": 10.56
+        },
+        {
+          "test": "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+          "seconds": 20.91
+        },
+        {
+          "test": "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask",
+          "seconds": 11.32
+        }
+      ]
+    },
+    "finalRepeatedRace": {
+      "log": "scylla-v15-directed-http-race.log",
+      "passed": 6,
+      "skipped": 0,
+      "seconds": 67.858,
+      "tests": [
+        "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+        "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask"
+      ],
+      "dispatches": [
+        {
+          "runID": "run-sc-o4h3oqszodyev6sbovj7bg5hfgs5t4a7wvlhnun3mhsvoj2j5vyq",
+          "hubTaskID": "t_fdc79fba7cf8fc2eb8894c23505ad2eaefaa0c09c8d136fee6fe6fba1837eb23",
+          "dispatchKey": "d1_a2e0e3d1e87595b9e4296af0ac3437ae97cfd9b3f1531b9fc43de962110e03e2"
+        },
+        {
+          "runID": "run-sc-o7j3c4w6jujvzjtq6i6w47xa6ebhma27lnzz6bg2hjgnwk4sjvqq",
+          "hubTaskID": "t_6fa18b0d2275219142abaad5a84c1d9d2dfce69451b6647d406bf6feec73749e",
+          "dispatchKey": "d1_1f024d9140a026b4719c74907e39e1dfc267d8d9b63a9f2d4a88129c14c3dfb2"
+        },
+        {
+          "runID": "run-sc-75gvt5onaiuymo2wq5daacdrzbmb2yrc32rvffsdtvlosxglfsaq",
+          "hubTaskID": "t_fe9e131fa61ad1d3d2c721e92d50e0f948fc766f16db1583afaae3bc75b57dea",
+          "dispatchKey": "d1_309c64724c17e845fb8a910e75151ae5cf784c9f514a6d2e27186877685c0430"
+        }
+      ]
+    },
+    "workerRestartWhileWaiting": {
+      "log": "scylla-v15-hub-pending-worker-restart.log",
+      "passed": 1,
+      "seconds": 11.63,
+      "runID": "run-sc-htrcp5thgkew4zx2cr74xhl6trydmvdg3oqxqbv5ljik7ozbfyrq",
+      "hubTaskID": "t_b8bf253f77c3fa6319132c1e8ffafff39c1dc33aac935845851d5b545d5b5914",
+      "dispatchKey": "d1_6148405405537478e20aa8525bd40f97af0d0301e652aa670729af7791d73809",
+      "verified": [
+        "The first Worker stopped gracefully at the durable gate.",
+        "The replacement Worker left the exact waiting revision unchanged.",
+        "The Runner attempt and start timestamp were unchanged after approval and confirmed cleanup.",
+        "The original Hub task completed review and wrote back only its checklist item."
+      ]
+    }
+  },
+  "storageContract": {
+    "race": {
+      "log": "scylla-v15-store-first.log",
+      "passed": 4,
+      "skipped": 0,
+      "seconds": 29.452,
+      "cases": [
+        {
+          "test": "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup",
+          "seconds": 6.28
+        },
+        {
+          "test": "TestScyllaExecutionFixedNativeApprovalReadsV14ScriptWithoutEvidence",
+          "seconds": 7.68
+        },
+        {
+          "test": "TestScyllaExecutionFixedNativeScriptRecoversAuthoritativeReceipt",
+          "seconds": 7.05
+        },
+        {
+          "test": "TestScyllaExecutionFixedNativeScriptDeniesStartAfterTaskCancellation",
+          "seconds": 6.39
+        }
+      ]
+    },
+    "verified": [
+      "Two independent sessions contend for one waiting gate. Stale attempt, wrong project and insufficient project authority are denied.",
+      "Shell evidence, approval, quota reservation and artifact reads stay bound to the original native attempt.",
+      "The approval transition is separate from a confirmed Runner workspace cleanup and exact ticket release.",
+      "Latest reads preserve old script-only rows that have no native approval evidence."
+    ],
+    "finalDirectedRace": {
+      "log": "scylla-v15-directed-store-race.log",
+      "passed": 9,
+      "skipped": 0,
+      "seconds": 42.153,
+      "tests": [
+        "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup",
+        "TestScyllaExecutionFixedNativeApprovalReadsV14ScriptWithoutEvidence",
+        "TestScyllaExecutionFixedNativeApprovalPreflightRejectsOversizedScript"
+      ]
+    }
+  },
+  "recoveredFindings": [
+    {
+      "log": "scylla-v15-execution-build.log",
+      "resolution": "The shared HTTP router uses actual Scylla project Runner access without requiring desktop grants and preferences."
+    },
+    {
+      "log": "scylla-v15-native-first.log",
+      "resolution": "The route fixture sets the actual signup origin and new native runs enter the queue with an explicit initial queued state."
+    },
+    {
+      "log": "scylla-v15-native-retry.log",
+      "resolution": "Both tests decode the top-level settlement field explicitly. Embedding domain.Run's JSON decoder had dropped that field in the tests."
+    }
+  ],
+  "remaining": [
+    "General agent or multi-node workflow execution, Git, notifications, checkpoints and all-in-one startup remain outside this native API acceptance.",
+    "Project actor scope is read before the approval CAS in a separate partition; cross-partition revocation races are not claimed as an atomic fence.",
+    "ScyllaDB multi-node failure recovery, server-side capacity at 100 ms and migration from a real MySQL source remain open."
+  ],
+  "verificationLogDirectory": "/tmp/mscv15.JisRAH",
+  "regression": {
+    "preFixMigration": {
+      "log": "scylla-v15-cli-migration.log",
+      "binarySHA256": "734c834e6e58a85c2963663580c8764f41e7c2bca5812e2d965a55077f9cbdf1"
+    },
+    "sqliteSSE": {
+      "log": "scylla-v15-sqlite-sse.log",
+      "passed": 1,
+      "skipped": 0,
+      "seconds": 4.934,
+      "tests": [
+        "TestRunStreamDeliversLiveSnapshots"
+      ]
+    },
+    "fullStoreRace": {
+      "log": "scylla-v15-full-store-race.log",
+      "passed": 97,
+      "skipped": 0,
+      "seconds": 482.071
+    }
+  },
+  "documentVerification": {
+    "openSpecStrictPassed": [
+      "port-execution-storage-and-sdk",
+      "deliver-mantis-execution-desktop-web"
+    ],
+    "chromium": {
+      "log": "scylla-v15-doc-browser-final.log",
+      "renderedRow": "ScyllaDB 原生审批与 Hub 回写 · 4.2",
+      "resolvedReceiptAndKnownRun": true,
+      "visibleDesktopWebProgress": "39/41",
+      "verifiedFinalEvidence": [
+        "97 storage regression cases",
+        "Worker restart while original approval is pending",
+        "original run and task in resolvable receipt"
+      ]
+    }
+  },
+  "fixtureCleanup": {
+    "log": "fixture-cleanup.log",
+    "diskWatchLog": "disk-watch.log",
+    "minimumAvailableKiB": 9074264,
+    "diskFloorGiB": 5,
+    "isolatedScyllaAndRelayRemoved": true,
+    "logsRetained": true
+  }
+}

@@ -11,6 +11,15 @@ import { afterEach, expect, test, vi } from "vitest";
 import ReferenceInput from "../src/ReferenceInput";
 import { mountPromptEditor } from "../src/prompt-editor-entry";
 
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: async (_base, encoded, signal) => {
+    const { operation, call: { action, ...query } } = JSON.parse(encoded);
+    expect([operation, action]).toEqual(["assistant", "references"]);
+    return fetch(`/api/assistant/references?${new URLSearchParams(query)}`, { signal });
+  },
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 const skill = {
   type: "skill",

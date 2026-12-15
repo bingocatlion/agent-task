@@ -1,0 +1,129 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v18_issue_close_and_reopen_packaged_chromium_native_runner_verified",
+  "sourceAggregateSHA256": "23553e75db9cf1822ab3a3f21d45091ca5915668b47a52dce56d002f22e40e9a",
+  "topology": "fresh isolated MongoDB 7.0.34 RF1 v18 process fixtures, separate SQLite HTTP regression fixtures",
+  "storeTests": [
+    "TestMongoIssueClosureSerializesWithFreshDispatch",
+    "TestMongoIssueClosureFencesRestartOfLegacyRun",
+    "TestMongoIssueClosureRefusesIncompleteHistoryAndExternalReopen"
+  ],
+  "httpTests": [
+    "TestCloseAndFilterIssues",
+    "TestCloseIssueRejectsActiveWork",
+    "TestCloseIssueSeesRunThatJustSucceeded",
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing"
+  ],
+  "race": true,
+  "storePackageSeconds": 4.571,
+  "httpPackageSeconds": 8.876,
+  "muiTypecheckExit": 0,
+  "verified": [
+    "Fresh dispatch and close serialize under the original Issue write guard",
+    "Pending Task, active Run, in-progress clarification and incomplete or still-active nested history fence closure",
+    "Late legacy Run restart or reintroduction of active nodes is blocked after close",
+    "Close stores one manual audit, repeated close keeps the same original Task and history",
+    "Exact same-key replay through closure preserves original immutable Task/Run while new dispatch returns conflict",
+    "Authorized reopen restores todo and automation eligibility; externally closed tracker Issue stays closed",
+    "HTTP rejects viewer and outsider writes; previous SQLite behaviors still pass",
+    "MUI typecheck verifies use of existing strongly-typed SDK actions and capability availability"
+  ],
+  "logs": [
+    {
+      "file": "mongodb-v18-issue-lifecycle-cleanup.log",
+      "sha256": "5becad92357eeabe9bbb3980afdd539803d073313fc130a2dc829622a34efe4b"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-http-real-store-race.log",
+      "sha256": "f946683407cdce99620fc52de279d1c8c9929982b425b22e4fabfb748ebc7d90"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-http-rf1-fixture.log",
+      "sha256": "3d318cbc9532e31becca63bd9ed5df395b53dd4618d748ec8b98a54aa83e2a1d"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-mui-typecheck.log",
+      "sha256": "484d24b69dcf48374922a0249e3c070f821a3408b9aba499c5bc926c1546b97f"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-source-sha.log",
+      "sha256": "23553e75db9cf1822ab3a3f21d45091ca5915668b47a52dce56d002f22e40e9a"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-store-real-store-race.log",
+      "sha256": "8b8ea4d1a256b34a3f9ca08f6f2fd4a5baa8373b9a08c798b96995f371933bc2"
+    },
+    {
+      "file": "mongodb-v18-issue-lifecycle-store-rf1-fixture.log",
+      "sha256": "fee8475ef34fa61f132ee97856e35b61893ad63919eda78b70f1ee9e23c56da4"
+    }
+  ],
+  "remaining": [
+    "Issue deletion and scheduled triggers.",
+    "Production rollout and physical-node capacity are separate acceptance items."
+  ],
+  "browser": {
+    "test": "TestMongoExecutionBinaryBrowserClosesAndReopensIssue",
+    "fixture": "isolated MongoDB RF1 v18, actual packaged MUI, Rust WASM, stable Chrome, native Runner and production execution binary on macOS arm64",
+    "fixtureSourceAggregateSHA256": "d36d0898d1fb792447a3aa3c37157ed3ea1b85b62116d6a084518eba245d61e8",
+    "buildSHA256": {
+      "agentflow-issue-lifecycle-v18": "3776dc1780bc9d76a9475a52126eab63dcd82195f4669ae96f6e7f53e1719951",
+      "agentflow-runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05"
+    },
+    "testSeconds": 12.62,
+    "packageSeconds": 16.763,
+    "race": true,
+    "exit": 0,
+    "issueId": "issue-1797238526399716000",
+    "taskId": "task-issue-94f99953bffe67e7676ef2f5def3320f3f6d0983bcfb18baf024d618a1a850e0",
+    "runId": "run-1797238528756777000",
+    "runnerId": "runner-nkb-l6n5WQ521RO5",
+    "responseStatuses": {
+      "dispatch": 201,
+      "dispatchReplay": 201,
+      "approval": 200,
+      "close": 200,
+      "reopen": 200,
+      "viewerClose": 403
+    },
+    "verified": {
+      "usedRustSDK": true,
+      "viewerActionsHidden": true,
+      "originalRunPreserved": true,
+      "originalDispatchAcknowledgement": true,
+      "oneDurableAuditPerActionWithOriginalWriter": true
+    },
+    "logs": [
+      {
+        "file": "mongodb-v18-issue-lifecycle-browser-cleanup.log",
+        "sha256": "9ede1800fcf0ff3e3d45be91adc0d6290e80e68b9298f4ffb6187bed878ac926"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-browser-fixture-source-sha.log",
+        "sha256": "d36d0898d1fb792447a3aa3c37157ed3ea1b85b62116d6a084518eba245d61e8"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-browser-native-build.log",
+        "sha256": "849f55e4e071b9ceed47ca62904598ae16ccaca5a8459bfdb72896e58daf9385"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-browser-real-store-race.log",
+        "sha256": "78e0b3c655bc14b4d9fa764d4a010381718688818afc5282e2f8a4a668cd2cfa"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-browser-rf1-fixture.log",
+        "sha256": "3e77f25744172eb4053e040f5232b03629698660eb4037c1a32e82f34ed5fcc6"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-packaged-mui-assets-sha.log",
+        "sha256": "d7a71155cb9c7290991772753c786f80bad221ef09c018782b62a845f7843469"
+      },
+      {
+        "file": "mongodb-v18-issue-lifecycle-packaged-mui-build.log",
+        "sha256": "9883a4128bb7f8a48aa89529b45e8db2045fab884522fbe5f47bc092cba27a31"
+      }
+    ]
+  }
+}

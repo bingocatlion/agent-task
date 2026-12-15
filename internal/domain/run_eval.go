@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -16,6 +18,13 @@ const (
 
 	RunEvalPolicyVersion = 1
 )
+
+const SOPDetectionEvalIDPrefix = "sop-check-"
+
+func SOPDetectionEvalID(runID string) string {
+	hash := sha256.Sum256([]byte(runID))
+	return SOPDetectionEvalIDPrefix + hex.EncodeToString(hash[:16])
+}
 
 type RunEvalDimension struct {
 	ID       string `json:"id"`

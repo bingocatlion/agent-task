@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import type { components } from "@mantis/sdk";
-import { client } from "./api";
+import type { CallOptions, components } from "@mantis/sdk";
+import { executionJson } from "./sdk";
 
 export type Workflow = components["schemas"]["WorkflowDefinition"] & {
   projectId?: string;
@@ -10,8 +10,17 @@ export type Node = components["schemas"]["WorkflowNode"];
 export type Edge = components["schemas"]["WorkflowEdge"];
 export type Revision = components["schemas"]["DefinitionRevision"];
 export type CatalogItem = { id: string; name: string; projectId?: string; shared?: boolean };
-const path = (id: string) => `/api/workflows/${encodeURIComponent(id)}`;
-const revisions = (id: string) => path(id) + "/revisions";
+
+export type WorkflowCall =
+  | { action: "list" | "listAgents" | "listSandboxes"; projectId?: string }
+  | { action: "get" | "publish" | "listRevisions" | "listTemplateAgents"; workflowId: string }
+  | { action: "save"; input: Workflow }
+  | { action: "clone"; workflowId: string; input: { id: string; name: string; projectId: string } }
+  | { action: "getRevision" | "restoreRevision"; workflowId: string; revisionId: string };
+
+function execute<T>(call: WorkflowCall, options?: CallOptions) {
+  return executionJson<T>({ operation: "workflow", call }, options);
+}
 
 export function workflowId(prefix = "loop") {
   // The execution platform also runs on private HTTP addresses.
@@ -19,22 +28,22 @@ export function workflowId(prefix = "loop") {
 }
 
 export const workflows = {
-  list: (projectId: string, signal: AbortSignal) => client.http.json<Workflow[]>("/api/workflows", {
-    query: { projectId: projectId || undefined }, signal,
-  }),
-  get: (id: string, signal?: AbortSignal) => client.http.json<Workflow>(path(id), { signal }),
+  list: (projectId: string, options?: CallOptions) =>
+    execute<Workflow[]>({ action: "list", projectId }, options),
+  get: (workflowId: string, signal?: AbortSignal) => execute<Workflow>({ action: "get", workflowId }, { signal }),
   resources: (name: "agents" | "sandboxes", projectId: string | undefined, signal: AbortSignal) =>
-    client.http.json<CatalogItem[]>("/api/" + name, { query: { projectId }, signal }),
-  save: (flow: Workflow) => client.http.json<Workflow>("/api/workflows", { method: "PUT", json: flow }),
-  clone: (source: string, projectId: string, name: string) => client.http.json<Workflow>(path(source) + "/clone", {
-    method: "POST", json: { id: workflowId(), projectId, name },
-  }),
-  publish: (id: string) => client.http.json<Workflow>(path(id) + "/publish", { method: "POST", json: {} }),
-  revisions: (id: string, signal: AbortSignal) => client.http.json<Revision[]>(revisions(id), { signal }),
-  revision: (id: string, revisionId: string, signal: AbortSignal) =>
-    client.http.json<Revision>(revisions(id) + "/" + encodeURIComponent(revisionId), { signal }),
-  restore: (id: string, revisionId: string) =>
-    client.http.json<Workflow>(revisions(id) + "/" + encodeURIComponent(revisionId) + "/restore", { method: "POST", json: {} }),
+    execute<CatalogItem[]>({ action: name === "agents" ? "listAgents" : "listSandboxes", projectId }, { signal }),
+  templateAgents: (workflowId: string, signal: AbortSignal) =>
+    execute<CatalogItem[]>({ action: "listTemplateAgents", workflowId }, { signal }),
+  save: (input: Workflow) => execute<Workflow>({ action: "save", input }),
+  clone: (source: string, projectId: string, name: string) =>
+    execute<Workflow>({ action: "clone", workflowId: source, input: { id: workflowId(), projectId, name } }),
+  publish: (workflowId: string) => execute<Workflow>({ action: "publish", workflowId }),
+  revisions: (workflowId: string, signal: AbortSignal) =>
+    execute<Revision[]>({ action: "listRevisions", workflowId }, { signal }),
+  revision: (workflowId: string, revisionId: string, signal: AbortSignal) =>
+    execute<Revision>({ action: "getRevision", workflowId, revisionId }, { signal }),
+  restore: (workflowId: string, revisionId: string) => execute<Workflow>({ action: "restoreRevision", workflowId, revisionId }),
 };
 
 // The server still validates runtime and permissions. These checks surface

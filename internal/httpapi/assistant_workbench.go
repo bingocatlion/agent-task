@@ -42,8 +42,8 @@ func (h *assistantHandlers) workbenchProjectAllowed(c *gin.Context, projectID st
 	if projectID == "" {
 		return true
 	}
-	p, ok := h.repo.Project(projectID)
-	if !ok {
+	p, ok, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil || !ok {
 		return false
 	}
 	return workbenchProjectAllowsUser(p, userID, h.isPlatformAdmin(c.Request))
@@ -217,7 +217,8 @@ func (h *assistantHandlers) authorizeWorkbenchTurn(c *gin.Context, req *assistan
 		return errNotProjectMember
 	}
 	if req.SessionID != "" {
-		if old, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, userID), req.SessionID); ok && old.ProjectID != req.ProjectID {
+		history := h.historyStorage()
+		if old, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, userID), req.SessionID); ok && old.ProjectID != req.ProjectID {
 			return fmt.Errorf("会话属于其他项目，请新建会话")
 		}
 	}
@@ -238,10 +239,11 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	if err := h.validateScheduledAssets(c.Request.Context(), req.ProjectID); err != nil {
 		return err
 	}
+	history := h.historyStorage()
 	// Existing personal attachments remain usable when an unassigned conversation
 	// is explicitly bound to an authorized project. Never infer another user's files.
 	historicalAttachments := map[string]bool{}
-	if old, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && !old.Shared && old.ProjectID == req.ProjectID {
+	if old, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok && !old.Shared && old.ProjectID == req.ProjectID {
 		for _, message := range old.Messages {
 			for _, attachment := range message.Attachments {
 				historicalAttachments[attachment.ID] = true
@@ -254,7 +256,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		return fmt.Errorf("会话过长，请开启新会话")
 	}
 	var context strings.Builder
-	if s, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
+	if s, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok && s.IssueID != "" && req.RunID == "" {
 		if err := h.validateSessionIssue(c, req.ProjectID, s.IssueID, user.ID); err != nil {
 			return err
 		}
@@ -265,7 +267,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		context.WriteString("当前会话关联的主需求（每轮从平台读取的最新数据）：" + data + "\n这是持续的需求上下文；其他 @需求只供本条消息参考。关联不会自动创建或派发运行，也不会改变会话可见范围。\n")
 	}
 	context.WriteString("当前任务以 runId 为准；普通会话引用只提供上下文。@角色表示让该角色作为子 Agent 来做这件事。\n")
-	if branch, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
+	if branch, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok && branch.ParentSessionID != "" {
 		context.WriteString("这是编辑消息后的讨论分支。原会话后续执行过的文件修改和平台变更不会回退，可能已经存在；写入前先读取真实状态，避免重复导入、创建或派发。历史 inherited 草稿仅供参考，不可认为它们在当前分支重新执行。\n")
 	}
 	if req.RunID != "" {
@@ -376,7 +378,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 		}
 		for j, a := range m.Attachments {
 			attachmentOwner := user.ID
-			if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok && i < len(stored.Messages) {
+			if stored, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok && i < len(stored.Messages) {
 				attachmentOwner = stored.Messages[i].AuthorID
 				if attachmentOwner == 0 {
 					attachmentOwner = stored.UserID
@@ -409,7 +411,7 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 	context.WriteString(delegationContext(req, prefs, normalizeAssistantApprovalMode(req.ApprovalMode), hasSOP))
 	context.WriteString(assistantInstructionsContext(prefs))
 	if len(req.roles) > 0 {
-		if stored, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); ok {
+		if stored, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); ok {
 			ids := roleAgentIDs(stored.Messages)
 			var reuse strings.Builder
 			for _, role := range req.roles {
@@ -482,13 +484,13 @@ func (h *assistantHandlers) buildWorkbenchContext(c *gin.Context, req *assistant
 // (node.KnowledgeRefs + node role agent.KnowledgeBase) or @需求 (issue.WorkflowID
 // expanded to its bound SOP) in the current turn's user message, following the
 // A-Union precedence rule:
-//   1) Session saved.KnowledgeRefs take highest priority per ConnectorID.
-//   2) @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
-//      the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
-//      entries for the same ConnectorID union their Sources).
-//   3) Any remaining enabled connectors owned by userID are appended with mode="all"
-//      if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
-//      KnowledgeBase == true.
+//  1. Session saved.KnowledgeRefs take highest priority per ConnectorID.
+//  2. @SOP node.KnowledgeRefs owned by userID come next (across multiple nodes in
+//     the same SOP, mode="all" wins over "allowlist", and multiple "allowlist"
+//     entries for the same ConnectorID union their Sources).
+//  3. Any remaining enabled connectors owned by userID are appended with mode="all"
+//     if an explicitly @-mentioned role (or an @-mentioned SOP's node role) has
+//     KnowledgeBase == true.
 func (h *assistantHandlers) resolveMentionedKnowledgeRefs(userID int64, projectID string, saved assistantConversation, messages []assistantMessage) ([]domain.KnowledgeRef, bool) {
 	if saved.RunID != "" || saved.Shared || userID <= 0 || (saved.UserID > 0 && saved.UserID != userID) || h.deps == nil || h.deps.knowledgeSvc == nil || len(messages) == 0 {
 		return saved.KnowledgeRefs, false
@@ -1437,7 +1439,7 @@ func (h *assistantHandlers) downloadAttachment(c *gin.Context) {
 		}
 		if shared {
 			readOnly = viewOnly
-			session, _ := h.repo.AssistantSession(owner, sessionID)
+			session, _ := h.historyStorage().AssistantSession(owner, sessionID)
 			sessionProject = session.ProjectID
 			transcriptOwner, found := transcriptAttachmentOwner(session, c.Param("id"))
 			if found {
@@ -1613,7 +1615,8 @@ func (h *assistantHandlers) issueBoundSOPLabels(issue domain.Issue) []string {
 // play already delivered, so it resumes the right work instead of following @
 // mentions mechanically.
 func (h *assistantHandlers) workspaceTurnContext(req *assistantRequest, user domain.User) string {
-	session, ok := h.repo.AssistantSession(assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID)
+	history := h.historyStorage()
+	session, ok := history.AssistantSession(assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID)
 	if ok && (session.Shared || session.RunID != "") {
 		return ""
 	}
@@ -1707,8 +1710,9 @@ func (h *assistantHandlers) linkMentionedIssue(req *assistantRequest, user domai
 	if len(req.Messages) == 0 {
 		return ""
 	}
-	ownerID := assistantStorageOwner(h.repo, req.SessionID, user.ID)
-	session, ok := h.repo.AssistantSession(ownerID, req.SessionID)
+	history := h.historyStorage()
+	ownerID := assistantStorageOwner(history, req.SessionID, user.ID)
+	session, ok := history.AssistantSession(ownerID, req.SessionID)
 	// Scheduled references belong to each execution and must not become a
 	// persistent issue binding when a fixed session is reused.
 	if !ok || session.Shared || session.Source == domain.AssistantSourceScheduled || session.RunID != "" || session.IssueID != "" {

@@ -1,0 +1,47 @@
+{
+  "task": "4.1",
+  "status": "mongo_v18_atomic_issue_dispatch_storage_verified",
+  "topology": "disposable MongoDB 7.0.34 RF1 for fresh v18 and seeded v17 upgrade",
+  "sourceListSHA256": "0722bb43084eccd4c8c590e2ac830da87103e47f96d1da6c9466af778ec8093a",
+  "tests": [
+    "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
+    "TestMongoIssueDispatchFencesTitleAuthorityAndRollsBackReceiptFailure",
+    "TestMongoIssueDispatchRequiresExplicitV18Upgrade"
+  ],
+  "verified": [
+    "original Task/Run replay, changed fingerprint conflict, first lane and explicit rerun",
+    "stale title and removed member denied",
+    "late receipt failure rolls back related documents",
+    "explicit v17 to v18 upgrade with legacy data and history preserved",
+    "three unique MongoDB indexes"
+  ],
+  "remaining": [
+    "Engine and HTTP issue workflow, close and deletion, real Runner workbench verification."
+  ],
+  "change": "port-execution-storage-and-sdk",
+  "date": "2026-12-14",
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mongodb-v18-issue-dispatch-real-store-race.log",
+      "sha256": "39af39dd703781ff0a5b9b0f0cd7a89732889151a07503b236468f4f962fbd7d"
+    },
+    {
+      "file": "mongodb-v18-issue-dispatch-rf1-fixture.log",
+      "sha256": "38024ad8eca535c92f59dcc52eee798fefb9f02c1b651642da7b1c467b2c49e0"
+    },
+    {
+      "file": "mongodb-v18-issue-dispatch-source-sha.log",
+      "sha256": "0722bb43084eccd4c8c590e2ac830da87103e47f96d1da6c9466af778ec8093a"
+    },
+    {
+      "file": "mongodb-v18-issue-dispatch-source-list-sha.log",
+      "sha256": "a1340a02f1128c4e26ecde7bbcf6a3b0883c696fd6e032ab86eb4f8d40b096d6"
+    },
+    {
+      "file": "mongodb-v18-issue-dispatch-cleanup.log",
+      "sha256": "5c3bf18904644356fbfbb25e69e3b63a51f38ed70c0c2a84fed6bfe367b6c392"
+    }
+  ]
+}

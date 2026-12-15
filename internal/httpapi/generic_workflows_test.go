@@ -675,6 +675,7 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 	}
 	detail := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodGet,
 		"/api/workflows/"+repo.GenericBackendDeliveryWorkflowID, nil, http.StatusOK)
+	originalDescription := detail.Description
 	detail.Description = "admin patched the platform template"
 	saved := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPut, "/api/workflows", detail, http.StatusOK)
 	if saved.Description != "admin patched the platform template" || !saved.Generic {
@@ -698,6 +699,19 @@ func TestPlatformAdminCanEditGenericTemplate(t *testing.T) {
 		"/api/workflows/"+repo.GenericBackendDeliveryWorkflowID+"/publish", map[string]any{}, http.StatusOK)
 	if published.Version < 2 {
 		t.Fatalf("admin publish version = %d", published.Version)
+	}
+	basePath := "/api/workflows/" + repo.GenericBackendDeliveryWorkflowID
+	revisions := requestJSONAuthed[[]domain.DefinitionRevision](t, h, admin, http.MethodGet,
+		basePath+"/revisions", nil, http.StatusOK)
+	if len(revisions) != 1 {
+		t.Fatalf("expected the prior template definition, got %d revisions", len(revisions))
+	}
+	restorePath := basePath + "/revisions/" + revisions[0].ID + "/restore"
+	requestJSONAuthed[map[string]string](t, h, alice, http.MethodPost, restorePath, nil, http.StatusConflict)
+	restored := requestJSONAuthed[domain.WorkflowDefinition](t, h, admin, http.MethodPost, restorePath, nil, http.StatusOK)
+	if !restored.Generic || restored.Description != originalDescription ||
+		restored.Revision <= published.Revision || workflowRowExists(t, s, repo.GenericBackendDeliveryWorkflowID) {
+		t.Fatalf("restore did not update the stored generic template: %+v", restored)
 	}
 }
 

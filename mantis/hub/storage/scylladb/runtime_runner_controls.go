@@ -153,6 +153,19 @@ func (tx *runtimeMutation) retrySettledRunnerTask(project *runtimeProject, task 
 	return tx.publishTaskEdit(&heldTask{project: *project, row: task, actor: storage.RuntimeActor{ID: runtimeOwner}, at: tx.snapshot.observedTime()}, "dispatch_retry_enabled")
 }
 
+func (s *TenantStore) ReadRunnerDispatchLink(ctx context.Context, ref storage.RunnerDispatchRef, credential string) (_ storage.Dispatch, resultErr error) {
+	if !validRunnerRef(ref) {
+		return storage.Dispatch{}, runtimeFault("VALIDATION", "Supply a valid Runner dispatch.")
+	}
+	view, _, err := s.projectRead(ctx, ref.ProjectKey, credential)
+	if err != nil {
+		return storage.Dispatch{}, err
+	}
+	defer view.finishSnapshotRead(ctx, &resultErr)
+	row, err := requireRunnerDispatch(ctx, view, ref)
+	return row.Value, err
+}
+
 func (s *TenantStore) ResumeRunnerDispatch(ctx context.Context, ref storage.RunnerDispatchRef, credential string) (_ storage.Dispatch, resultErr error) {
 	var empty storage.Dispatch
 	if !validRunnerRef(ref) {
@@ -267,6 +280,16 @@ func listRunnerBindings(ctx context.Context, view Snapshot, project string) ([]s
 		}
 	}
 	return out, nil
+}
+
+func (s *TenantStore) ListRuntimeRunnerTargets(ctx context.Context, key storage.ProjectKey, credential string) (_ []storage.DispatchBinding, resultErr error) {
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	view, _, err := s.projectRead(ctx, key, credential)
+	if err != nil {
+		return nil, err
+	}
+	defer view.finishSnapshotRead(ctx, &resultErr)
+	return listRunnerBindings(ctx, view, key.Project)
 }
 
 func (s *TenantStore) ListRuntimeDispatches(ctx context.Context, key storage.ProjectKey, credential string) (_ []storage.RuntimeProjectDispatch, resultErr error) {

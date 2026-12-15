@@ -1,0 +1,67 @@
+{
+  "scope": "local functional contract; no capacity verdict",
+  "postgres_version": "16.15 (Homebrew)",
+  "postgres_tls": "TLSv1.3",
+  "synchronous_commit": "on",
+  "schema": 59,
+  "hub_build_sha256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242",
+  "measured_writes": {
+    "claim": {
+      "server_timing_ms": {
+        "pg_pool_acquire": 0.001,
+        "pg_claim_auth": 0.168,
+        "pg_claim_transaction": 2.237,
+        "pg_claim_detail": 1.032,
+        "pg_claim_mutation": 1.546,
+        "pg_claim_receipt_commit": 0.17,
+        "pg_claim_project_lock": 0.002,
+        "hub_system": 3.523,
+        "hub_auth": 0.168,
+        "hub_request_body_read": 0.003,
+        "hub_response_encode": 0.043
+      },
+      "client_round_trip_ms": 3.983
+    },
+    "heartbeat": {
+      "server_timing_ms": {
+        "pg_pool_acquire": 0.001,
+        "pg_heartbeat_auth": 0.168,
+        "pg_heartbeat_lease": 1.233,
+        "pg_heartbeat_rules": 1.764,
+        "pg_heartbeat_lease_lock": 0.001,
+        "pg_heartbeat_rules_lock": 0.0,
+        "hub_system": 3.221,
+        "hub_auth": 0.168,
+        "hub_request_body_read": 0.002,
+        "hub_response_encode": 0.028
+      },
+      "client_round_trip_ms": 3.626
+    },
+    "snapshot": {
+      "server_timing_ms": {
+        "pg_pool_acquire": 0.001,
+        "hub_system": 1.521,
+        "hub_auth": 0.086,
+        "hub_request_body_read": 0.002,
+        "hub_response_encode": 0.021
+      },
+      "client_round_trip_ms": 1.972
+    },
+    "handoff": {
+      "server_timing_ms": {
+        "pg_pool_acquire": 0.001,
+        "hub_system": 4.031,
+        "hub_auth": 0.095,
+        "hub_request_body_read": 0.002,
+        "hub_response_encode": 0.008
+      },
+      "client_round_trip_ms": 4.461
+    }
+  },
+  "second_hub_exact_receipt": true,
+  "committed_events": [
+    "task_claimed",
+    "snapshot_saved",
+    "task_handoff"
+  ]
+}

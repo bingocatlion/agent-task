@@ -6,6 +6,16 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import AgentBrowser from "../src/AgentBrowser.jsx";
 import { componentOf, describeElement, elementLabel, elementSelector, elementTitle } from "../src/element-context.js";
 
+vi.mock("../src/assistant-sdk.js", async importOriginal => {
+  const sdk = await importOriginal();
+  return {
+    ...sdk,
+    openRunBrowserStream: async id => new WebSocket(`ws://${location.host}/api/runs/${id}/browser/stream`),
+    fetchAssistantOperation: (path, options, transport) => path.endsWith("/browser")
+      ? fetch(path, options) : sdk.fetchAssistantOperation(path, options, transport),
+  };
+});
+
 function page(html) {
   document.body.innerHTML = html;
   return document;
@@ -163,6 +173,7 @@ describe("element picking on the Agent browser screencast", () => {
     vi.stubGlobal("fetch", fetchMock);
     const add = vi.fn();
     const { container } = render(<AgentBrowser runId="run-9" onAddElement={add} />);
+    await waitFor(() => expect(PickSocket.last?.onopen).toEqual(expect.any(Function)));
     const socket = PickSocket.last;
     act(() => {
       socket.open();

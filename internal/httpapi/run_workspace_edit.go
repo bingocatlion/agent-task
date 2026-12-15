@@ -4,7 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 	"context"
 	"encoding/json"
@@ -17,7 +17,7 @@ import (
 )
 
 func (h *runsHandlers) workspaceEditActor(c *gin.Context) (domain.Run, int64, bool) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.workspaceRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return run, 0, false
@@ -68,7 +68,7 @@ func (h *runsHandlers) workspaceTakeover(c *gin.Context) {
 		return
 	}
 	// Kept for older clients. People edit at any time, so this pauses nothing.
-	if err := h.repo.AcquireWorkspaceEditor(run.ID, user); err != nil {
+	if err := h.workspaceStorage().AcquireWorkspaceEditor(run.ID, user); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
@@ -79,7 +79,7 @@ func (h *runsHandlers) workspaceRelease(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.ReleaseWorkspaceEditor(run.ID, user, func(locked domain.Run) error { return h.closeWorkspaceTerminals(c.Request.Context(), locked, user) }); err != nil {
+	if err := h.workspaceStorage().ReleaseWorkspaceEditor(run.ID, user, func(locked domain.Run) error { return h.closeWorkspaceTerminals(c.Request.Context(), locked, user) }); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
@@ -143,8 +143,8 @@ func (h *runsHandlers) workspaceWrite(c *gin.Context) {
 }
 
 // workspaceEditAllowed reports whether userID may edit run's task workspace
-// from the task panel: platform admins, the project owner, anyone on an
-// unowned project without members, and non-viewer project members.
+// from the task panel: platform admins, the project owner and non-viewer
+// project members. The legacy server also allows unowned, open projects.
 func (h *runsHandlers) workspaceEditAllowed(r *http.Request, run domain.Run, userID int64) bool {
 	if run.IsPersonalWorkspace() {
 		return userID > 0 && userID == run.ExecutionContext.ResponsibleUserID
@@ -152,11 +152,14 @@ func (h *runsHandlers) workspaceEditAllowed(r *http.Request, run domain.Run, use
 	if h.isPlatformAdmin(r) {
 		return true
 	}
-	project, ok := h.repo.Project(run.ExecutionContext.ProjectID)
-	if !ok {
+	project, found, err := h.projectAccessStore().ProjectMembership(run.ExecutionContext.ProjectID)
+	if err != nil || !found {
 		return false
 	}
-	if project.OwnerID == userID || project.OwnerID == 0 && len(project.Members) == 0 {
+	if h.fixedExecution {
+		return project.HasWritableMember(userID)
+	}
+	if project.OwnerID == userID || projectOpen(project) {
 		return true
 	}
 	for _, member := range project.Members {
@@ -168,6 +171,9 @@ func (h *runsHandlers) workspaceEditAllowed(r *http.Request, run domain.Run, use
 }
 
 func (h *runsHandlers) workspaceWritable(c *gin.Context, run domain.Run) bool {
+	if h.fixedExecution {
+		return false
+	}
 	// Read-only probe: never write HTTP errors here (browse handlers still return the payload).
 	if _, status, _ := h.workspaceEditAccess(c.Request, run); status != 0 {
 		return false
@@ -236,7 +242,7 @@ func (h *runsHandlers) workspaceTerminal(c *gin.Context) {
 					// The runner refuses a busy open before creating a PTY, so a
 					// caller may retry it like any other workspace_busy answer.
 					if req.Operation == "open" && response.Code == domain.WorkspaceErrorBusy {
-						return fmt.Errorf("%w（%s）", repo.ErrWorkspaceInUse, response.Error)
+						return fmt.Errorf("%w（%s）", runstore.ErrWorkspaceInUse, response.Error)
 					}
 					return fmt.Errorf("%s", response.Error)
 				}
@@ -267,7 +273,7 @@ func (h *runsHandlers) workspaceTerminal(c *gin.Context) {
 	}
 	if err != nil {
 		body := gin.H{"error": err.Error()}
-		if errors.Is(err, repo.ErrWorkspaceInUse) {
+		if errors.Is(err, runstore.ErrWorkspaceInUse) {
 			// The lease was refused before touching the PTY. Retrying this
 			// specific response cannot duplicate input or create a second shell.
 			body["code"] = "workspace_busy"
@@ -321,9 +327,9 @@ func (h *runsHandlers) withWorkspaceWriter(c *gin.Context, runID string, user in
 		}
 	}
 	if mainBotWorkspaceRun(ctx) == runID {
-		return h.repo.WithMainBotWorkspace(runID, user, fn)
+		return h.workspaceStorage().WithMainBotWorkspace(runID, user, fn)
 	}
-	return h.repo.WithWorkspaceEditor(runID, user, fn)
+	return h.workspaceStorage().WithWorkspaceEditor(runID, user, fn)
 }
 
 // humanWorkspaceEdit marks IDE requests on runs that may still have agents

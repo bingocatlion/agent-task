@@ -1,0 +1,343 @@
+{
+  "date": "2026-12-13",
+  "change": "deliver-mantis-execution-desktop-web",
+  "tasks": [
+    "5.3",
+    "5.5"
+  ],
+  "status": "verified subset",
+  "browser": {
+    "chromium": "158.0.8127.108",
+    "database": "isolated SQLite",
+    "results": {
+      "direct": {
+        "reportSha256": "5dd3336e82e63e9957d12b04a1fa21e0474c1a022e08ce6d968dcb645b3885a1",
+        "artifactSha256": "faf4c23ef9ce0ce6ac0a0fd80d53e8eb667946ca68fc6e6a02ee83dc8d98282c",
+        "wire": [
+          {
+            "path": "/api/assistant/sessions/file-chat/generations/file-turn/diagnostics",
+            "rust": true,
+            "cache": "no-store",
+            "headers": [
+              "accept"
+            ]
+          },
+          {
+            "path": "/api/assistant/sessions/file-chat/generations/file-turn/diagnostics?download=1",
+            "rust": true,
+            "cache": "no-store",
+            "headers": [
+              "accept"
+            ]
+          },
+          {
+            "path": "/api/runs/run-file-fixture/artifacts/text-file",
+            "rust": true,
+            "cache": "default",
+            "headers": [
+              "accept"
+            ]
+          }
+        ]
+      },
+      "legacy": [
+        {
+          "path": "/api/runs/run-file-fixture/artifacts/text-file",
+          "rust": true,
+          "cache": "default",
+          "headers": [
+            "accept"
+          ]
+        },
+        {
+          "path": "/api/runs/run-file-fixture/logs.txt",
+          "rust": true,
+          "cache": "default",
+          "headers": [
+            "accept"
+          ]
+        }
+      ],
+      "projectAccess": {
+        "outsiderDenied": true,
+        "outsiderDiagnosticButtonHidden": true,
+        "viewerArtifactReadable": true
+      },
+      "team": {
+        "reportSha256": "5dd3336e82e63e9957d12b04a1fa21e0474c1a022e08ce6d968dcb645b3885a1",
+        "artifactSha256": "faf4c23ef9ce0ce6ac0a0fd80d53e8eb667946ca68fc6e6a02ee83dc8d98282c",
+        "wire": [
+          {
+            "path": "/team/mantis/api/assistant/sessions/file-chat/generations/file-turn/diagnostics",
+            "rust": true,
+            "cache": "no-store"
+          },
+          {
+            "path": "/team/mantis/api/assistant/sessions/file-chat/generations/file-turn/diagnostics?download=1",
+            "rust": true,
+            "cache": "no-store"
+          },
+          {
+            "path": "/team/mantis/api/runs/run-file-fixture/artifacts/text-file",
+            "rust": true,
+            "cache": "default"
+          }
+        ]
+      }
+    }
+  },
+  "diagnosticsDownloadBytesMatchServer": true,
+  "largeArtifactBytes": 5243010,
+  "rustUnitTestsPassed": 96,
+  "tauriUnitTestsPassed": 13,
+  "tauriOptInTestsIgnored": 1,
+  "chatTestsPassed": 585,
+  "goTestsPassed": [
+    "TestAssistantDiagnosticAgentCLIEndpointKeepsOnlySchemeAndHost",
+    "TestAssistantDiagnosticsCaptureNativeFailureAndExit",
+    "TestAssistantDiagnosticsReceiveVersionFromConversationProcess",
+    "TestAssistantDiagnosticsReadZCodeVersionFromNativeStream",
+    "TestAssistantDiagnosticSanitizationAndBounds",
+    "TestAssistantDiagnosticDownloadChecksSessionAndOwner",
+    "TestAssistantDiagnosticClassifiesProviderMetadataBeforeTranslation",
+    "TestAssistantDiagnosticFirstErrorIgnoresBenignNoiseAndUpgradesPlaceholder",
+    "TestAssistantDiagnosticCapturesGatewayToolLifecycleAndRedactsSuccess",
+    "TestAssistantDiagnosticRecordsUserCancellationTermination",
+    "TestAssistantDiagnosticPrefersNewestStructuredErrorOverStderrText",
+    "TestAssistantDiagnosticEndpointKeepsOnlySchemeAndHost",
+    "TestAssistantDiagnosticCheckpointSkipsUnchangedEvidence",
+    "TestRunArtifactByteRangeCrossesStoredChunks",
+    "TestRunTransfersStopAfterRevocation"
+  ],
+  "inventory": {
+    "callPatterns": 481,
+    "openApiOperations": 364,
+    "generatedRustOperations": 364,
+    "remainingDynamicFormsWithoutResolvedOperation": 27,
+    "remainingDynamicForms": [
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "api",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "chatPath(path)",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/api.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/assistant-sdk.js",
+        "sink": "EventSource",
+        "method": "GET",
+        "expression": "href",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/attachment-files.js",
+        "sink": "fetch",
+        "method": "GET",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "chatbot/src/useChat.js",
+        "sink": "api",
+        "method": "GET",
+        "expression": "projectChatPath(path)",
+        "operations": [],
+        "occurrences": 2
+      },
+      {
+        "file": "mantis/web/src/AgentPanel.tsx",
+        "sink": "request",
+        "method": "GET",
+        "expression": "requestId",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "mantis/web/src/execution/desktop-chat.ts",
+        "sink": "executionFetch",
+        "method": "?",
+        "expression": "target.href",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "mantis/web/src/mcpConnection.ts",
+        "sink": "fetch",
+        "method": "POST",
+        "expression": "endpoint",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app.js",
+        "sink": "executionResponse",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assets.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assets.js",
+        "sink": "skillFileResponse",
+        "method": "GET",
+        "expression": "url",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assistant-models.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/assistant-models.js",
+        "sink": "fetchCatalog",
+        "method": "GET",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-http-credentials.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "DELETE",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-http-credentials.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "PUT",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-ssh-keys.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "DELETE",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/git-ssh-keys.js",
+        "sink": "request",
+        "method": "GET",
+        "expression": "PUT",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/knowledge.js",
+        "sink": "executionResponse",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/app/runs.js",
+        "sink": "fetch",
+        "method": "HEAD",
+        "expression": "httpsCandidate",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/bot-approve.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/bot-bind.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/extensions/agentflow-workspace/extension.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "new URL(path.slice(1), apiBase || origin())",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/extensions/agentflow-workspace/extension.js",
+        "sink": "request",
+        "method": "?",
+        "expression": "operation",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/login.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "path",
+        "operations": [],
+        "occurrences": 1
+      },
+      {
+        "file": "web/vscode.js",
+        "sink": "fetch",
+        "method": "?",
+        "expression": "new URL(path.slice(1), pageBase)",
+        "operations": [],
+        "occurrences": 1
+      }
+    ]
+  },
+  "auditRejected": [
+    "diagnostics bare fetch",
+    "run artifact bare fetch",
+    "file transport alias",
+    "unregistered legacy run operation"
+  ],
+  "nativeDownloadVerification": "compiled and covered by native unit suite; installed WKWebView run not performed this batch"
+}

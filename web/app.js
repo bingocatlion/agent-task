@@ -81,6 +81,10 @@ function bindPager(root){
 }
 
 let apiInflight=0, toastTimer=null;
+function executionResponse(path, request={}) {
+  return window.mantisEntryResponse(path, request);
+}
+
 async function api(path, options={}) {
   const {silent, ...fetchOpts}=options;
   const bar=$('#globalProgress');
@@ -91,10 +95,10 @@ async function api(path, options={}) {
   try{
     const request={...fetchOpts};
     if(!request.headers&&!(request.body instanceof FormData))request.headers={'Content-Type':'application/json'};
-    const res = await fetch(path, request);
+    const res = await executionResponse(path, request);
     const body = await res.json().catch(()=>({}));
     if (!res.ok) {
-      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';
+      const err=new Error(body.error || `HTTP ${res.status}`);err.code=body.code||'';err.status=res.status;
       if(body.code==='repository_required'&&body.error)toastActions.set(body.error,{label:lfT('绑定仓库','Add repository'),run:()=>typeof openRepositoryModal==='function'&&openRepositoryModal()});
       throw err;
     }
@@ -912,7 +916,7 @@ async function boot(){
   const authCode = urlParams.get('code');
   if (authCode) {
     try {
-      const authRes = await api('/api/auth/exchange?code=' + encodeURIComponent(authCode), {silent: true});
+      const authRes = await api('/api/auth/exchange', {method:'POST', body:JSON.stringify({code:authCode}), silent:true});
       state.currentUser = authRes.user || null;
       state.authRequired = !!authRes.authRequired;
       state.appDomain = authRes.appDomain || (typeof window !== 'undefined' ? window.__AGENTFLOW_APP_DOMAIN__ : '') || '';
@@ -2193,6 +2197,7 @@ function switchView(name){
   const target=assetViews.includes(name)?'assets':name;
   const staying=activeViewName()===name;
   const prevView=state.currentView;
+  if(previous!==name){stopLiveRun();stopRunEvalStream()}
   if(previous==='observability'&&name!=='observability'&&typeof obsDisposeCharts==='function'){obsCollapse?.({silent:true});obsDisposeCharts();obsDisposeSelects?.()}
   if(previous==='evolution'&&name!=='evolution'&&typeof evoDispose==='function')evoDispose();
   state.currentView=name;

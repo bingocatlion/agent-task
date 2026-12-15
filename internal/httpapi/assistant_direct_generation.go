@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 // The caller must defer the returned finish right after a successful claim (as
 // chat does): it is the only place the turn leaves assistantDirectGenerations,
 // and a deferred call also runs when the handler panics.
-func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req assistantRequest, ownerID int64, actor domain.User, cancel context.CancelFunc) (domain.AssistantGeneration, *assistantDiagnosticsCollector, func(bool), error) {
+func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req assistantRequest, ownerID int64, actor domain.User, savedIssueID string, cancel context.CancelFunc) (domain.AssistantGeneration, *assistantDiagnosticsCollector, func(bool), error) {
 	g := domain.AssistantGeneration{ID: newAssistantSessionID(), SessionID: req.SessionID, UserID: ownerID, ActorID: actor.ID, ActorName: actor.LoginName, ProjectID: req.ProjectID, Status: "running", StartedAt: time.Now().UTC()}
-	pending := assistantConversation{ID: req.SessionID, Shared: true, ProjectID: req.ProjectID, Model: req.Model, Effort: req.Effort, RunID: req.RunID, Messages: req.Messages}
-	if err := h.repo.BeginAssistantGeneration(g, pending); err != nil {
+	// Carry the issue from the authorized session snapshot, including a new
+	// link made by this turn. BeginAssistantGeneration checks it under lock.
+	pending := assistantConversation{ID: req.SessionID, Shared: true, ProjectID: req.ProjectID, IssueID: cmp.Or(savedIssueID, req.linkedIssueID), Model: req.Model, Effort: req.Effort, RunID: req.RunID, Messages: req.Messages}
+	if err := h.generationStorage().BeginAssistantGeneration(g, pending); err != nil {
 		return g, nil, nil, err
 	}
 	diagnostics := newAssistantDiagnosticsCollector(g)
@@ -35,7 +38,7 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				current, ok := h.repo.PeekAssistantGeneration(ownerID, req.SessionID)
+				current, ok := h.generationStorage().PeekAssistantGeneration(ownerID, req.SessionID)
 				if !ok || current.ID != g.ID {
 					diagnostics.terminate("GENERATION_SUPERSEDED", "当前生成记录已被替换或移除", actor)
 					cancel()
@@ -68,7 +71,7 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 		if completed {
 			g.Status = "completed"
 		} else {
-			current, ok := h.repo.PeekAssistantGeneration(ownerID, req.SessionID)
+			current, ok := h.generationStorage().PeekAssistantGeneration(ownerID, req.SessionID)
 			if ctx.Err() != nil || ok && current.ID == g.ID && current.CancelRequested {
 				g.Status = "cancelled"
 			}
@@ -79,6 +82,6 @@ func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req
 				g.Error = g.Failure.Message
 			}
 		}
-		_ = h.repo.CheckpointAssistantGeneration(g, diagnostics.snapshot(g))
+		_ = h.generationStorage().CheckpointAssistantGeneration(g, diagnostics.snapshot(g))
 	}, nil
 }

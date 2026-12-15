@@ -1,0 +1,38 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "run": "run-1797134106496530000",
+  "manualApproval": true,
+  "personalKnowledge": {
+    "connectorId": "obsidian-u4QZrmERwbmyWVaO",
+    "draftProbe": true,
+    "savedProbe": true,
+    "unsavedCredentialOverride": true,
+    "source": "notes",
+    "credentialRedacted": true,
+    "peerReadWriteAndSourcesStatus": 404,
+    "disabledHidden": true,
+    "partialUpdatePreservedConfig": true,
+    "usageFilterAndReset": true,
+    "deleted": true
+  },
+  "chatKnowledgePickerTransport": true,
+  "inventory": {
+    "callForms": 475,
+    "openApiOperations": 303,
+    "rustRoutes": 303,
+    "unmatchedApiCallForms": 51
+  },
+  "checks": {
+    "rustUnitTests": 79,
+    "ignoredRustLiveTests": 4,
+    "chatTests": 584,
+    "goTargetedTests": true,
+    "wasmBuild": true,
+    "legacyBrowser": true,
+    "fixture": "real HTTP requests to an isolated loopback Obsidian REST fixture",
+    "tauriCargoCheck": true,
+    "rejectedUnboundFrontendMutations": 3
+  }
+}

@@ -102,7 +102,7 @@ func TestMCPMarketFileAndBotIdentityErrors(t *testing.T) {
 	if err := st.PutMCPServer(domain.MCPServerDefinition{ID: "custom", Name: "custom", Scope: "project", ProjectID: "mcp-p", Transport: "http", URL: "https://example.test/custom"}); err != nil {
 		t.Fatal(err)
 	}
-	mcp := &mcpHandlers{deps: &deps{repo: st}}
+	mcp := &mcpHandlers{deps: &deps{repo: st}, assetStore: st.CatalogRepo}
 	for _, tc := range []struct {
 		id, path, method string
 		code             int

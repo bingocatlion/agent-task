@@ -1,0 +1,52 @@
+{
+  "version": 4,
+  "collections": [
+    "execution_runner_tasks",
+    "execution_runner_task_payloads",
+    "execution_runner_task_payload_manifests",
+    "execution_runner_task_events"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_dispatch",
+      "fields": ["status", "runner_id", "provider", "created_at_ns", "_id"]
+    },
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_first_attempt",
+      "fields": ["status", "runner_id", "provider", "attempt", "created_at_ns", "_id"]
+    },
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_created",
+      "fields": ["created_at_ns", "_id"]
+    },
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_run_status",
+      "fields": ["run_id", "status", "lease_expired"]
+    },
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_lease_deadline",
+      "fields": ["status", "lease_until_ns", "_id"]
+    },
+    {
+      "collection": "execution_runner_task_payloads",
+      "name": "runner_task_payload_parts",
+      "fields": ["_id.payload_id", "_id.part"]
+    },
+    {
+      "collection": "execution_runner_task_payload_manifests",
+      "name": "runner_task_payload_cleanup",
+      "fields": ["state", "cleanup_at", "_id"]
+    },
+    {
+      "collection": "execution_runner_task_events",
+      "name": "runner_task_event_cursor",
+      "fields": ["_id.task_id", "seq"],
+      "unique": true
+    }
+  ]
+}

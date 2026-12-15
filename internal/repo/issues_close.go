@@ -1,12 +1,13 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
-	"errors"
 	"strings"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 )
 
-var ErrIssueCloseBusy = errors.New("需求正在澄清或执行 LOOP，请先停止后再关闭")
+var ErrIssueCloseBusy = issuestore.ErrIssueCloseBusy
 
 // CloseIssue belongs to the issue domain and must not close active work.
 func (r *IssuesRepo) CloseIssue(issueID string) (domain.Issue, error) {

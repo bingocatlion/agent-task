@@ -14,9 +14,12 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"agentflow/internal/domain"
 )
 
 // AllowCIDRsEnv lists comma-separated networks the control plane may reach
@@ -85,6 +88,54 @@ func Client(lookup HTTPSHostLookup) *http.Client {
 // DialContext applies the Git egress policy to the address selected by DNS.
 func DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	return newDialer(nil).DialContext(ctx, network, address)
+}
+
+// ResolveCheckoutHTTPS applies the existing egress policy on the checkout
+// machine. Pass these exact results to Git's DNS override so it cannot resolve
+// the host again after validation. TLS still authenticates the original name.
+func ResolveCheckoutHTTPS(ctx context.Context, endpoint domain.GitHTTPEndpoint, authorization []string) ([]netip.Addr, error) {
+	if endpoint.Scheme != "https" || endpoint.Hostname() == "" {
+		return nil, errors.New("checkout requires a valid HTTPS origin")
+	}
+	port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+	if err != nil || port == 0 {
+		return nil, errors.New("checkout requires a valid HTTPS port")
+	}
+	var approved []netip.Addr
+	for _, raw := range authorization {
+		ip, err := netip.ParseAddr(raw)
+		if err != nil || ip.Zone() != "" {
+			return nil, errors.New("checkout origin authorization contains an invalid address")
+		}
+		approved = append(approved, ip.Unmap())
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", endpoint.Hostname())
+	if err != nil {
+		return nil, fmt.Errorf("resolve checkout origin %s: %w", endpoint.Authority, err)
+	}
+	var valid []netip.Addr
+	allowed := allowedPrefixes()
+	var denied error
+	for _, ip := range addresses {
+		ip = ip.Unmap()
+		err = checkAddress(netip.AddrPortFrom(ip, uint16(port)).String(), allowed, approved)
+		if err != nil {
+			denied = err
+			continue
+		}
+		if !slices.Contains(valid, ip) {
+			valid = append(valid, ip)
+		}
+	}
+	if len(valid) == 0 {
+		if denied != nil {
+			return nil, denied
+		}
+		return nil, errors.New("checkout origin has no usable address")
+	}
+	return valid, nil
 }
 
 func newDialer(approved []netip.Addr) *net.Dialer {

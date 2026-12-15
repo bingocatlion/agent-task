@@ -19,7 +19,16 @@
 | --- | --- | --- |
 | GET | `/api/evolution/overview?projectId=…&days=14` | 概览、预算用量、资产健康度、SOP 列表与进行中的修改 |
 | PUT | `/api/evolution/budget?projectId=…` | 配置项目每日/每月 RSI Token 预算 `{dailyTokenLimit, monthlyTokenLimit}` |
+| PUT | `/api/evolution/sop-detection?projectId=…` | 配置项目自动轨迹检测，正文 `{enabled, model?}` |
+| GET | `/api/evolution/sops?projectId=…` | 列出项目 LOOP 的进化与监测状态，可传 `days` |
+| GET | `/api/evolution/sops/{workflowId}?projectId=…` | 读取 LOOP 策略、样本、版本和灰度信息，可传 `days` |
+| PUT | `/api/evolution/sops/{workflowId}/policy` | 更新 LOOP 策略，可传 `{enabled, wake, preferences, batchSize, model}` |
+| POST | `/api/evolution/sops/{workflowId}/assertions/generate` | 从验收描述 `{prompt}` 生成待确认规则 |
+| POST | `/api/evolution/sops/{workflowId}/assertions/suggest` | 从历史产物提取建议规则 |
+| PUT | `/api/evolution/sops/{workflowId}/assertions` | 替换 LOOP 的验收规则 `{assertions}` |
+| POST | `/api/evolution/sops/{workflowId}/baseline/reset` | 用历史成功运行重建过程分基线 |
 | POST | `/api/evolution/sops/{workflowId}/wake` | 手动唤醒休眠中的 SOP 并重置连续无收益退避计数 |
+| POST | `/api/evolution/sops/{workflowId}/optimize` | 提交 LOOP 优化，可指定 `model` |
 | POST | `/api/evolution/diagnose` | 检查最近运行，正文 `{projectId, days}` |
 | GET | `/api/evolution/findings?projectId=…` | 问题记录 |
 | GET | `/api/evolution/findings/{id}/runs?cluster=…` | 问题分组的原始运行证据 |
@@ -42,6 +51,8 @@
 | POST | `/api/runs/{id}/feedback` | `{detail,nodeId?}` 提交人工反馈 |
 | POST / DELETE | `/api/runs/{id}/pin-sample` | `{note?}` 钉选／移除回归样本 |
 | GET | `/api/runs/{id}/asset-pins` | 运行启动时的资产 Hash 与版本记录 |
+
+LOOP 写入从正文读取 `projectId`，正文未提供时使用查询参数。项目预算优先使用查询参数。
 
 `assetKind`／`kind` 仅支持 `agent`、`rule`。生成接口新提案返回 `202`；同一问题已有当前提案时返回 `200`；资产被其他改进占用时返回 `202` 的 `{status:"queued",queueId,queue}`。同一资产的生成、验证、灰度和发布后观察串行，下一项不会自动启动。
 

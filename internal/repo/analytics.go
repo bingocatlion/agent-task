@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"gorm.io/gorm"
 )
 
 type analyticsAccumulator struct {
@@ -547,12 +546,10 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		}
 		return out.RunTraces[i].CreatedAt.After(out.RunTraces[j].CreatedAt)
 	})
-	// Coverage counts adapter/level distributions over the included runs. On
-	// MySQL the generated columns make this an indexed GROUP BY; other
-	// dialects (tests) compute the same numbers from the payloads.
+	// Team databases aggregate coverage without transferring telemetry payloads.
 	if !overview && len(includedRunIDs) > 0 {
-		if r.isMySQL() {
-			if adapters, levels, err := queryAnalyticsCoverage(r.DB, includedRunIDs); err == nil {
+		if r.isMySQL() || r.isPostgres() {
+			if adapters, levels, err := r.queryAnalyticsCoverage(includedRunIDs); err == nil {
 				out.Coverage.AdapterEvents = adapters
 				out.Coverage.LogLevels = levels
 			}
@@ -744,6 +741,11 @@ func (r *AnalyticsRepo) accumulateToolSignals(out map[string]analyticsRunSignals
 		successExpr = "CASE WHEN JSON_EXTRACT(payload, '$.tool.success') IS NOT NULL THEN JSON_EXTRACT(payload, '$.tool.success') ELSE (LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.level')), '')) <> 'error') END"
 		filter = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.category')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.name')) = ? AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.phase')) = ?"
 	}
+	if r.isPostgres() {
+		successExpr = "CASE " + r.sqlPayloadJSONText("tool.success") + " WHEN 'true' THEN 1 WHEN 'false' THEN 0 ELSE " +
+			"CASE WHEN lower(coalesce(" + r.sqlPayloadJSONText("level") + ", '')) = 'error' THEN 0 ELSE 1 END END"
+		filter = r.sqlPayloadJSONText("category") + " = ? AND " + r.sqlPayloadJSONText("name") + " = ? AND " + r.sqlPayloadJSONText("phase") + " = ?"
+	}
 	var rows []toolRow
 	if err := r.DB.Table("run_telemetry").
 		Select("run_id, SUM("+successExpr+") AS succeeded, SUM(1-("+successExpr+")) AS failed").
@@ -804,37 +806,37 @@ func (r *AnalyticsRepo) computeAnalyticsCoverage(runIDs []string, coverage *doma
 	}
 }
 
-// queryAnalyticsCoverage groups telemetry adapters and log levels using the
-// MySQL generated columns.
-func queryAnalyticsCoverage(db *gorm.DB, runIDs []string) (map[string]int, map[string]int, error) {
+// queryAnalyticsCoverage groups telemetry adapters and log levels in SQL.
+func (r *AnalyticsRepo) queryAnalyticsCoverage(runIDs []string) (map[string]int, map[string]int, error) {
 	adapters := map[string]int{}
 	levels := map[string]int{}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(runIDs)), ",")
-	args := make([]any, len(runIDs))
-	for i, id := range runIDs {
-		args[i] = id
+	adapter, level := "adapter", "level"
+	if r.isPostgres() {
+		adapter = "COALESCE(NULLIF(" + r.sqlPayloadJSONText("source.adapter") + ", ''), 'unknown')"
+		level = "COALESCE(NULLIF(" + r.sqlPayloadJSONText("level") + ", ''), 'info')"
 	}
-	coverageArgs := append(append(make([]any, 0, len(args)*2), args...), args...)
 	type coverageRow struct {
 		Kind  string `gorm:"column:kind"`
 		Value string `gorm:"column:value"`
 		Count int    `gorm:"column:count"`
 	}
-	var rows []coverageRow
-	err := db.Raw(`
-		SELECT 'adapter' AS kind, adapter AS value, COUNT(*) AS count
-		FROM run_telemetry WHERE run_id IN (`+placeholders+`) GROUP BY value
-		UNION ALL
-		SELECT 'level' AS kind, level AS value, COUNT(*) AS count
-		FROM run_logs WHERE run_id IN (`+placeholders+`) GROUP BY value`, coverageArgs...).Scan(&rows).Error
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, row := range rows {
-		if row.Kind == "adapter" {
-			adapters[row.Value] = row.Count
-		} else {
-			levels[row.Value] = row.Count
+	for start := 0; start < len(runIDs); start += 1000 {
+		batch := runIDs[start:min(start+1000, len(runIDs))]
+		var rows []coverageRow
+		err := r.DB.Raw(`SELECT 'adapter' AS kind, `+adapter+` AS value, COUNT(*) AS count
+			FROM run_telemetry WHERE run_id IN ? GROUP BY value
+			UNION ALL
+			SELECT 'level' AS kind, `+level+` AS value, COUNT(*) AS count
+			FROM run_logs WHERE run_id IN ? GROUP BY value`, batch, batch).Scan(&rows).Error
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			if row.Kind == "adapter" {
+				adapters[row.Value] += row.Count
+			} else {
+				levels[row.Value] += row.Count
+			}
 		}
 	}
 	return adapters, levels, nil

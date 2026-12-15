@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, sessionPath } from "./api.js";
+import { fetchDiagnosticDownload } from "./assistant-sdk.js";
+import { download } from "./RichContent.jsx";
 import HarnessIcon from "./HarnessIcon";
 import { CredentialAction } from "./ui";
 import { CLIInstallAction } from "./cli-install.jsx";
@@ -66,7 +68,9 @@ export default function GenerationDiagnostics({
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const identity = `${sessionId}/${generationId}`;
+  const [downloading, setDownloading] = useState(false);
+  const transfer = useRef(null);
+  const identity = JSON.stringify([sessionId, generationId]);
   const current = useRef(identity);
   current.current = identity;
   useEffect(() => {
@@ -75,6 +79,11 @@ export default function GenerationDiagnostics({
     setNotice("");
     setError("");
     setLoading(false);
+    setDownloading(false);
+    return () => {
+      transfer.current?.abort();
+      transfer.current = null;
+    };
   }, [identity]);
   // Read-only viewers (shared conversation links) cannot read the report, so
   // they only see the fixed failure summary without detail actions.
@@ -111,6 +120,31 @@ export default function GenerationDiagnostics({
     } catch {
       if (current.current === identity)
         setError("复制失败，请下载诊断文件或手动复制详情");
+    }
+  }
+  async function saveDiagnostic() {
+    if (transfer.current) return;
+    const controller = new AbortController();
+    transfer.current = controller;
+    setDownloading(true);
+    setError("");
+    try {
+      const response = await fetchDiagnosticDownload(`${path}?download=1`, controller.signal);
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error || `下载诊断失败（${response.status}）`);
+      }
+      const file = await response.blob();
+      if (!controller.signal.aborted && current.current === identity) {
+        download(`mantis-diagnostics-${encodeURIComponent(generationId)}.json`, file);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted && current.current === identity) setError(err.message);
+    } finally {
+      if (transfer.current === controller) {
+        transfer.current = null;
+        setDownloading(false);
+      }
     }
   }
   const shown = failure || report?.failure;
@@ -154,10 +188,10 @@ export default function GenerationDiagnostics({
                 <HarnessIcon name="copy" size={14} aria-hidden="true" />
                 复制诊断
               </button>
-              <a href={`${path}?download=1`} download>
+              <button type="button" onClick={saveDiagnostic} disabled={downloading}>
                 <HarnessIcon name="download" size={14} aria-hidden="true" />
                 下载诊断
-              </a>
+              </button>
             </>
           ) : null}
           {loading ? (

@@ -34,15 +34,36 @@ func runnerWorkspaceRunID(run domain.Run) string {
 	return run.ID
 }
 
+func (h *runsHandlers) workspaceRunState(id string) (domain.Run, bool) {
+	if h.runStateReader != nil {
+		run, found := h.runStateReader.RunState(id)
+		return run, found && run.ID == id
+	}
+	if h.runHTTP != nil {
+		run, err := h.runHTTP.RunWithNodes(id)
+		return run, err == nil && run.ID == id
+	}
+	return h.repo.RunState(id)
+}
+
 // workspaceOwner resolves the checkout lifecycle separately from the run whose
 // history is being viewed. A legacy per-node Runner checkout belongs to its own run.
 func (h *runsHandlers) workspaceOwner(run domain.Run) (domain.Run, bool) {
-	id := engine.WorkspaceRunID(run)
-	if id == run.ID || (runnerWorkspaceRunID(run) == run.ID && h.engine.RunExecutionRunner(run) != "") {
+	if engine.WorkspaceRunID(run) == run.ID || runnerWorkspaceRunID(run) == run.ID && h.engine.RunExecutionRunner(run) != "" {
 		return run, true
 	}
-	owner, err := h.repo.RunHeader(id)
-	if err != nil || owner.ID == "" || owner.IsPersonalWorkspace() ||
+	return h.workspaceCheckpointOwner(run)
+}
+
+// workspaceCheckpointOwner follows the persisted shared-workspace reference.
+// Even a legacy Runner with a separate checkout uses this reference for restore.
+func (h *runsHandlers) workspaceCheckpointOwner(run domain.Run) (domain.Run, bool) {
+	id := engine.WorkspaceRunID(run)
+	if id == run.ID {
+		return run, true
+	}
+	owner, err := h.runDetailsReader().RunHeader(id)
+	if err != nil || owner.ID != id || owner.IsPersonalWorkspace() ||
 		owner.ExecutionContext.ProjectID != run.ExecutionContext.ProjectID || engine.WorkspaceRunID(owner) != owner.ID {
 		return domain.Run{}, false
 	}
@@ -148,7 +169,7 @@ type workspaceCommitFile struct {
 const workspaceLogLimit = 80
 
 func (h *runsHandlers) runWorkspace(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.workspaceRunState(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
 		return
@@ -297,7 +318,7 @@ func (h *runsHandlers) respondWorkspaceUnavailable(c *gin.Context, run, owner do
 }
 
 func (h *runsHandlers) requestRunnerWorkspace(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, int, string) {
-	if _, exists := h.repo.Runner(runnerID); !exists {
+	if _, exists := h.runnerRegistry().Runner(runnerID); !exists {
 		return domain.RunnerWorkspaceResponse{}, http.StatusGone, "执行机器 Daemon 已卸载，工作区已随之删除；重新连接执行机器也无法恢复此工作区"
 	}
 	if h.runnerControls == nil {

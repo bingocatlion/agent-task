@@ -44,7 +44,7 @@ func (h *assistantHandlers) validateScheduledAssets(ctx context.Context, project
 	if scope.ProjectID != projectID {
 		return fmt.Errorf("共享任务引用授权不属于当前项目")
 	}
-	return h.repo.ValidateSharedScheduleAssets(scope.Version)
+	return h.scheduleStorage().ValidateSharedScheduleAssets(scope.Version)
 }
 
 func scheduledAssetRead(ctx context.Context, projectID, operation, id string) bool {

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 
+	"agentflow/internal/gitcredentialstore"
+
 	"gorm.io/gorm"
 )
 
@@ -13,7 +15,7 @@ type GitHTTPHostTrustRepo struct {
 	*deps
 }
 
-var ErrGitHTTPHostChanged = errors.New("platform Git HTTP host authorization changed")
+var ErrGitHTTPHostChanged = gitcredentialstore.ErrHTTPHostChanged
 
 type PlatformGitHTTPHost struct {
 	Host     string `json:"host" gorm:"type:varchar(260);primaryKey"`
@@ -34,7 +36,7 @@ func (r *GitHTTPHostTrustRepo) CreatePlatformGitHTTPHost(ctx context.Context, en
 }
 
 func (r *GitHTTPHostTrustRepo) DeletePlatformGitHTTPHost(ctx context.Context, host, expected string) error {
-	result := r.DB.WithContext(ctx).Where(platformGitHostRevisionWhere, host, host, expected).Delete(&PlatformGitHTTPHost{})
+	result := r.DB.WithContext(ctx).Where(platformGitHostRevisionWhere(r.DB), host, host, expected).Delete(&PlatformGitHTTPHost{})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -52,4 +54,34 @@ func (r *GitHTTPHostTrustRepo) PlatformGitHTTPHostAuthorized(ctx context.Context
 		return false, nil
 	}
 	return err == nil && entry.Host == authority, err
+}
+
+// HTTPHostStorage exposes explicit plaintext approval without a SQL row type.
+func (r *GitHTTPHostTrustRepo) HTTPHostStorage() gitcredentialstore.HTTPHosts {
+	return sqlHTTPHostStorage{r}
+}
+
+type sqlHTTPHostStorage struct{ *GitHTTPHostTrustRepo }
+
+var _ gitcredentialstore.HTTPHosts = sqlHTTPHostStorage{}
+
+func (r sqlHTTPHostStorage) ListPlatformGitHTTPHosts(ctx context.Context) ([]gitcredentialstore.HTTPHost, error) {
+	rows, err := r.GitHTTPHostTrustRepo.ListPlatformGitHTTPHosts(ctx)
+	entries := make([]gitcredentialstore.HTTPHost, len(rows))
+	for i, row := range rows {
+		entries[i] = gitcredentialstore.HTTPHost(row)
+	}
+	return entries, err
+}
+
+func (r sqlHTTPHostStorage) CreatePlatformGitHTTPHost(ctx context.Context, entry *gitcredentialstore.HTTPHost) error {
+	row := PlatformGitHTTPHost(*entry)
+	err := r.GitHTTPHostTrustRepo.CreatePlatformGitHTTPHost(ctx, &row)
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return gitcredentialstore.ErrHTTPHostExists
+	}
+	if err == nil {
+		entry.Revision = row.Revision
+	}
+	return err
 }

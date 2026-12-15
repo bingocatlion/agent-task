@@ -1,0 +1,109 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v18_issue_historical_reconciliation_worker_restart_verified",
+  "sourceAggregateSHA256": "ea5983c6da2631764cc89e04a0d776bbf9b397ee0c717262e2235e2c063e4074",
+  "fixture": "fresh MongoDB 7.0.34 RF1 loopback v18",
+  "configuration": {
+    "indexedPageSize": 32,
+    "pageDeadlineSeconds": 2,
+    "mode": "Mongo Worker/background, independent of API readiness"
+  },
+  "verified": [
+    "missing and stale running progress repaired with concurrent workers",
+    "original dispatch Task acknowledgement preserved",
+    "older Task or moved Issue cannot alter current project progress",
+    "active node checks preserved and missing original runs are skipped",
+    "indexed pagination and cancellation",
+    "four existing projection regressions"
+  ],
+  "tests": [
+    "TestMongoIssueTaskProgressFencesOlderRunAfterRerun",
+    "TestMongoIssueTaskProgressRejectsQueuedTargetAndPreservesMovedIssue",
+    "TestMongoIssueTaskProgressRollsBackWithRun",
+    "TestMongoIssueTaskProgressWaitsForActiveNodesAfterFailure",
+    "TestMongoIssueTaskReconciliationRepairsMissingAndStaleProgressAcrossWorkers",
+    "TestMongoIssueTaskReconciliationPreservesActiveNodesAndMovedIssue",
+    "TestMongoIssueTaskReconciliationPagesAndSkipsMissingRuns"
+  ],
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mongodb-v18-issue-history-real-store-race.log",
+      "sha256": "913c19b1fa10f4047f368d91f8decff10d176df148405c1e8e2674a57b1724e9"
+    },
+    {
+      "file": "mongodb-v18-issue-history-rf1-fixture.log",
+      "sha256": "ca2697765ac932c8654cd71d86369af21f6bbcb436bd806e5aca1f36076bd567"
+    },
+    {
+      "file": "mongodb-v18-issue-history-source-sha.log",
+      "sha256": "ea5983c6da2631764cc89e04a0d776bbf9b397ee0c717262e2235e2c063e4074"
+    },
+    {
+      "file": "mongodb-v18-issue-history-cleanup.log",
+      "sha256": "82e4b0c09c253a7113359071d8a651dabac40e0ccbdd1c332e75b184a3f51678"
+    }
+  ],
+  "remaining": [
+    "Issue close, delete and scheduled triggers.",
+    "Production rollout and physical-node capacity are separate acceptance items."
+  ],
+  "productionWorkerRestart": {
+    "fixture": "fresh MongoDB 7.0.34 RF1 v18, separate native API/Worker processes, embedded MUI and Rust WASM in Chrome, native Runner",
+    "fixtureSourceAggregateSHA256": "d32c9392f79ac84f5645d2b63775e4113a17b52b3a055712f8a93af179440a66",
+    "buildSHA256": {
+      "agentflow-issue-history-v18": "92db58653441862450a1d2a7ba74e0a1cbf43bb7b6083c2fd00a3b6bd581bf24",
+      "agentflow-runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+      "execution.html": "b47a359d96222aa6ee62779d60462e72f7c54d8b91866504db3729394d4699b5",
+      "execution-DVFmxUGj.js": "22544552771cd023a36abc60789f608d3c11c79af40398d96012e88d97c27333",
+      "mantis_execution-C7G6tyeO.js": "28fdca456a16d7764f4855cbc8501c85c98865decacd78fcb6bcbbbff57556ff",
+      "mantis_execution_bg-7vfxGzYO.wasm": "cf870088ab76fedd4a4e8d1d4fee94ec18986a72b630165edad1594b2d7149ea"
+    },
+    "test": "TestMongoExecutionBinaryWorkerReconcilesHistoricalIssueTask",
+    "race": true,
+    "exit": 0,
+    "testSeconds": 13.08,
+    "packageSeconds": 17.212,
+    "runId": "run-1797237496644498000",
+    "issueId": "issue-1797237494226374000",
+    "taskId": "task-issue-33e95a3352a226f4c95b0132b6018e5d3ed264af7fc2dcaad46d96e9e1a8f222",
+    "originalRunRevision": 14,
+    "responseStatuses": {
+      "issueDispatch": 201,
+      "issueDispatchReplay": 201,
+      "browserApproval": 200
+    },
+    "verified": [
+      "Original API and real Runner completed a browser-dispatched task and browser approval",
+      "Stopped original Worker after native workspace cleanup and seeded stale historical progress only",
+      "New API-only process kept stale progress throughout the startup page budget",
+      "Fresh Worker reconciled the same Issue and Task; an independent API read in_review",
+      "Original Run revision, approval and immutable dispatch acknowledgement preserved"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-v18-issue-history-browser-cleanup.log",
+        "sha256": "af179dfeecf9cbb4d1b49ba2aaf9a9f24da63a90fb9b41c964a7ced031911b5b"
+      },
+      {
+        "file": "mongodb-v18-issue-history-browser-fixture-source-sha.log",
+        "sha256": "d32c9392f79ac84f5645d2b63775e4113a17b52b3a055712f8a93af179440a66"
+      },
+      {
+        "file": "mongodb-v18-issue-history-browser-native-build.log",
+        "sha256": "09bf0398ed14f3002947333bcd499785d89abe9bfe556b1e3553a8efc82405bb"
+      },
+      {
+        "file": "mongodb-v18-issue-history-browser-real-store-race.log",
+        "sha256": "decc672e4d8633f1215adcbc16503a4b747be830b69d6e44c17fbe1c40d08bb3"
+      },
+      {
+        "file": "mongodb-v18-issue-history-browser-rf1-fixture.log",
+        "sha256": "d92eeef226454d9b8fb5d006c5cfd690f5a81e411d845f13822752e5889fe6e7"
+      }
+    ]
+  }
+}

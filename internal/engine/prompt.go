@@ -3,26 +3,29 @@ package engine
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"fmt"
 	"strings"
 )
 
 func renderPromptSpec(wf domain.WorkflowDefinition, node domain.WorkflowNode, rolePrompt string, run domain.Run) string {
-	return applyPromptPlaceholders(nil, wf, node, &domain.AgentDefinition{Prompt: rolePrompt}, run)
+	return applyPromptPlaceholders(nil, nil, wf, node, &domain.AgentDefinition{Prompt: rolePrompt}, run)
 }
 
-func renderPromptWithStore(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run) string {
+func renderPromptWithStore(st *repo.Store, artifacts runstore.ArtifactReader, wf domain.WorkflowDefinition, node domain.WorkflowNode, run domain.Run) string {
 	var role *domain.AgentDefinition
+	var issueByID func(string) (domain.Issue, bool)
 	if st != nil {
+		issueByID = st.Issue
 		if agent, ok := workflowAgent(st, wf, node.AgentID); ok {
 			agent = applyReplayAgent(st, agent, run)
 			role = &agent
 		}
 	}
-	return applyPromptPlaceholders(st, wf, node, role, run)
+	return applyPromptPlaceholders(issueByID, artifacts, wf, node, role, run)
 }
 
-func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role *domain.AgentDefinition, run domain.Run) string {
+func applyPromptPlaceholders(issueByID func(string) (domain.Issue, bool), artifacts runstore.ArtifactReader, wf domain.WorkflowDefinition, node domain.WorkflowNode, role *domain.AgentDefinition, run domain.Run) string {
 	prompt := ""
 	if role != nil && strings.TrimSpace(role.Prompt) != "" {
 		prompt = compileTaskPrompt(node, role.Name, role.Prompt, role.Verification)
@@ -62,7 +65,7 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 			prompt += "\n\n## Git 仓库交付\n\n" + hint
 		}
 	}
-	prompt = strings.ReplaceAll(prompt, "{{existingMR}}", existingMRBlurb(st, run))
+	prompt = strings.ReplaceAll(prompt, "{{existingMR}}", existingMRBlurb(artifacts, run))
 	rejectTo := node.RejectTo
 	if rejectTo == "" {
 		rejectTo = "上游实现节点"
@@ -86,9 +89,9 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 	if humanNote != "" {
 		prompt += "\n\n## 人工补充上下文\n\n操作员在审核或重试时补充了以下信息，请优先采信并据此行动：\n\n" + humanNote + "\n"
 	}
-	if st != nil {
+	if issueByID != nil {
 		if issueID := strings.TrimSpace(run.ExecutionContext.IssueID); issueID != "" {
-			if issue, ok := st.Issue(issueID); ok {
+			if issue, ok := issueByID(issueID); ok {
 				if block := issue.IdentityBlock(); block != "" && !issue.HasIdentityBlock(prompt) {
 					prompt += "\n\n## 需求身份\n\n" + block + "\n"
 				}
@@ -109,8 +112,8 @@ func applyPromptPlaceholders(st *repo.Store, wf domain.WorkflowDefinition, node 
 			continue
 		}
 		// Execution state carries artifact metadata only; load referenced bodies.
-		if artifact.Content == "" && st != nil {
-			if stored, ok := st.Artifact(run.ID, artifact.ID); ok {
+		if artifact.Content == "" && artifacts != nil {
+			if stored, ok := artifacts.Artifact(run.ID, artifact.ID); ok {
 				artifact = stored
 			}
 		}
@@ -169,23 +172,23 @@ func sshDeliveryHint(run domain.Run) string {
 	return "Git 仓库（" + strings.Join(sshRepos, "、") + "）：只推本轮工作分支，并报告分支名和提交 SHA。SSH 密钥用于 Git 传输，HTTPS 凭据通过标准 credential helper 获取。需要 PR/MR 时，由负责交付的 Agent 自行查询托管平台官方 API，使用该主机访问令牌在内存中调用，不打印或保存令牌；也可使用已配置的托管平台 MCP。"
 }
 
-func existingMRBlurb(st *repo.Store, run domain.Run) string {
+func existingMRBlurb(artifacts runstore.ArtifactReader, run domain.Run) string {
 	hint := sshDeliveryHint(run)
 	if hint == "" {
-		return hostedMRBlurb(st, run)
+		return hostedMRBlurb(artifacts, run)
 	}
 	for _, repository := range run.RepositoryContexts() {
 		if !domain.GitOnlyRepositoryProvider(repository.Provider) {
-			return hint + "\n其它仓库：" + hostedMRBlurb(st, run)
+			return hint + "\n其它仓库：" + hostedMRBlurb(artifacts, run)
 		}
 	}
 	return hint
 }
 
-func hostedMRBlurb(st *repo.Store, run domain.Run) string {
+func hostedMRBlurb(artifacts runstore.ArtifactReader, run domain.Run) string {
 	art, hasMR := latestNamedArtifact(run, "mr", "mr-body")
-	if hasMR && art.Content == "" && st != nil {
-		art, hasMR = st.Artifact(run.ID, art.ID)
+	if hasMR && art.Content == "" && artifacts != nil {
+		art, hasMR = artifacts.Artifact(run.ID, art.ID)
 	}
 	var continued []string
 	for _, repository := range run.RepositoryContexts() {

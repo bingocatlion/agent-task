@@ -49,6 +49,23 @@ func canDispatchRunner(actor storage.RuntimeActor) bool {
 	return !actor.Owner && !actor.Reviewer && (actor.Scope == "write" || actor.Scope == "admin")
 }
 
+func (s *Store) ReadRunnerDispatchLink(ctx context.Context, ref storage.RunnerDispatchRef, credential string) (storage.Dispatch, error) {
+	if !validRunnerRef(ref) {
+		return storage.Dispatch{}, fault("VALIDATION", "Supply a valid Runner dispatch.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) (storage.Dispatch, error) {
+		if _, _, err := s.readAuthorizedProject(ctx, ref.ProjectKey, credential); err != nil {
+			return storage.Dispatch{}, err
+		}
+		row, err := s.readRunnerDispatch(ctx, runnerRefID(ref))
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return storage.Dispatch{}, fault("NOT_FOUND", "Dispatch not found.")
+		}
+		return row.Value, err
+	})
+}
+
 // ReadRunnerTaskDispatch returns the latest execution for the authorized task.
 func (s *Store) ReadRunnerTaskDispatch(ctx context.Context, in storage.TaskAccess) (storage.RunnerTaskDispatch, error) {
 	var empty storage.RunnerTaskDispatch
@@ -119,6 +136,20 @@ func (s *Store) readLatestTaskExecution(ctx context.Context, actor storage.Runti
 		err = nil
 	}
 	return out, err
+}
+
+func (s *Store) ListRuntimeRunnerTargets(ctx context.Context, key storage.ProjectKey, credential string) ([]storage.DispatchBinding, error) {
+	if !validProjectKey(key) {
+		return nil, fault("VALIDATION", "Supply a valid project.")
+	}
+	ctx = storage.WithCredentialOperation(ctx, storage.CredentialOperation{})
+	return runTransaction(ctx, s.db.Client(), "", func(ctx context.Context) ([]storage.DispatchBinding, error) {
+		_, project, err := s.readAuthorizedProject(ctx, key, credential)
+		if err != nil {
+			return nil, err
+		}
+		return s.listRunnerTargets(ctx, project.ID)
+	})
 }
 
 // ListRuntimeDispatches returns the latest execution summary per authorized task.

@@ -53,7 +53,6 @@ function openGitSSHKeys(remote = '', options = {}) {
   if (previous?.open) return;
   const opener = document.activeElement;
   const repository = globalThis.LoopForgeGitSSH?.(remote);
-  const endpoint = `/api/users/${encodeURIComponent(user.id)}/git-ssh-keys`;
   let keys = [];
   let editing = null;
   let deleting = '';
@@ -136,7 +135,7 @@ function openGitSSHKeys(remote = '', options = {}) {
     add.focus();
   }
 
-  async function request(method, body, id) {
+  async function updateKey(method, body, id) {
     if (busy) return;
     busy = true;
     dialog.setAttribute('aria-busy', 'true');
@@ -144,9 +143,9 @@ function openGitSSHKeys(remote = '', options = {}) {
     save.disabled = true;
     setStatus(method === 'PUT' ? '正在保存…' : '正在删除…');
     try {
-      keys = await api(id ? `${endpoint}/${encodeURIComponent(id)}` : endpoint, {
-        method, silent:true, ...(body ? {body:JSON.stringify(body)} : {}),
-      });
+      keys = method === 'PUT'
+        ? await api(`/api/users/${encodeURIComponent(user.id)}/git-ssh-keys`, {method:'PUT', silent:true, body:JSON.stringify(body)})
+        : await api(`/api/users/${encodeURIComponent(user.id)}/git-ssh-keys/${encodeURIComponent(id)}`, {method:'DELETE', silent:true});
       gitSSHKeyCache = {userId:user.id, keys, pending:null};
       storeCredentialUser({...credentialUser(), id:user.id, gitSshKeyConfigured:keys.length > 0});
       renderCredentialGitGroup();
@@ -173,7 +172,7 @@ function openGitSSHKeys(remote = '', options = {}) {
     if ('sshKeyCancel' in action) return closeForm();
     if ('sshKeyAdd' in action) return openForm(null, null);
     if (action.sshKeyEdit) return openForm(keys.find(key => key.id === action.sshKeyEdit), null);
-    if (action.sshKeyRemove) return request('DELETE', null, action.sshKeyRemove);
+    if (action.sshKeyRemove) return updateKey('DELETE', null, action.sshKeyRemove);
     if (action.sshKeyDelete || 'sshKeyKeep' in action) {
       deleting = action.sshKeyDelete || '';
       renderList();
@@ -183,7 +182,7 @@ function openGitSSHKeys(remote = '', options = {}) {
   };
   form.onsubmit = event => {
     event.preventDefault();
-    return request('PUT', {id:editing?.id, name:name.value, host:host.value, privateKey:privateKey.value});
+    return updateKey('PUT', {id:editing?.id, name:name.value, host:host.value, privateKey:privateKey.value});
   };
   dialog.addEventListener('keydown', event => {
     if (event.key === 'Escape' || event.metaKey || event.ctrlKey) event.stopPropagation();

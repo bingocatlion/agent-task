@@ -3,9 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { CLIInstallAction, cliInstallHint } from "../src/cli-install.jsx";
 
+const sdkOperation = vi.hoisted(() => vi.fn());
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: sdkOperation,
+}));
+
+function isStart(encoded) {
+  return JSON.parse(encoded).call.action === "startCliInstall";
+}
+
 afterEach(() => {
   sessionStorage.clear();
-  vi.unstubAllGlobals();
+  sdkOperation.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -26,14 +36,13 @@ test("acknowledges the click, follows the install and asks to send again", async
   let acknowledge;
   const submission = new Promise((resolve) => { acknowledge = resolve; });
   let started = false;
-  const fetchMock = vi.fn(async (_url, options) => {
-    if (options?.method === "POST") {
+  sdkOperation.mockImplementation(async (_base, encoded) => {
+    if (isStart(encoded)) {
       started = true;
       return submission;
     }
     return jsonResponse({ engine: "opencode", status: started ? "installed" : "missing" });
   });
-  vi.stubGlobal("fetch", fetchMock);
   const done = vi.fn();
   render(
     <CLIInstallAction
@@ -44,17 +53,11 @@ test("acknowledges the click, follows the install and asks to send again", async
   const install = await screen.findByRole("button", { name: "安装 OpenCode" });
   await userEvent.click(install);
   expect(screen.getByText("正在提交安装…")).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledWith(
-    "/api/assistant/cli-install",
-    expect.objectContaining({
-      method: "POST",
-      credentials: "same-origin",
-      headers: expect.objectContaining({ Prefer: "respond-async" }),
-    }),
-  );
-  expect(JSON.parse(fetchMock.mock.calls.find((call) => call[1]?.method === "POST")[1].body)).toEqual({
-    engine: "opencode",
+  const start = sdkOperation.mock.calls.find(([, encoded]) => isStart(encoded));
+  expect(JSON.parse(start[1])).toEqual({
+    operation: "assistant", call: { action: "startCliInstall", engine: "opencode", preferAsync: true },
   });
+  expect(start[2]).toBeInstanceOf(AbortSignal);
   acknowledge(jsonResponse({
     engine: "opencode", status: "installing", phase: "installing",
     startedAt: new Date(Date.now() - 8000).toISOString(),
@@ -66,15 +69,14 @@ test("acknowledges the click, follows the install and asks to send again", async
   expect(screen.getByText("安装在服务器上继续，关闭页面也不会中断。")).toBeInTheDocument();
   await waitFor(() => expect(done).toHaveBeenCalledWith("OpenCode 已安装，请重新发送。", "opencode"),
     { timeout: 2500 });
-  expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
+  expect(sdkOperation.mock.calls.filter(([, encoded]) => isStart(encoded))).toHaveLength(1);
 });
 
 test("restores a measured download from the server and follows the change to verification", async () => {
   let checks = 0;
-  const fetchMock = vi.fn(async () => jsonResponse(++checks === 1
+  sdkOperation.mockImplementation(async () => jsonResponse(++checks === 1
     ? { engine: "cursor", status: "installing", phase: "downloading", downloadedBytes: 512, totalBytes: 1024 }
     : { engine: "cursor", status: "installing", phase: "verifying" }));
-  vi.stubGlobal("fetch", fetchMock);
   render(<CLIInstallAction executor={{ engine: "cursor", label: "Cursor CLI" }} />);
 
   const bar = await screen.findByRole("progressbar", { name: "安装脚本下载进度" });
@@ -84,14 +86,11 @@ test("restores a measured download from the server and follows the change to ver
   expect(screen.queryByRole("button")).toBeNull();
   await screen.findByText("正在验证 Cursor CLI…", {}, { timeout: 2500 });
   expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
-  expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  expect(sdkOperation.mock.calls.every(([, encoded]) => !isStart(encoded))).toBe(true);
 });
 
 test("shows that the server is being checked before offering an install", () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => new Promise(() => {})),
-  );
+  sdkOperation.mockImplementation(() => new Promise(() => {}));
   render(
     <CLIInstallAction text="Pi（pi）没有安装在当前服务器上。安装后即可在对话里使用。" />,
   );
@@ -102,13 +101,13 @@ test("shows that the server is being checked before offering an install", () => 
 test("recovers the server result when the install request times out", async () => {
   let started = false;
   const done = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (_url, options) => {
-    if (options?.method === "POST") {
+  sdkOperation.mockImplementation(async (_base, encoded) => {
+    if (isStart(encoded)) {
       started = true;
       return jsonResponse(null, 504);
     }
     return jsonResponse({ engine: "cursor", status: started ? "installed" : "missing" });
-  }));
+  });
   render(
     <CLIInstallAction
       text="Cursor CLI（cursor）没有安装在当前服务器上。安装后即可在对话里使用。"
@@ -124,7 +123,7 @@ test("recovers the server result when the install request times out", async () =
 
 test("a reload confirms a remembered install with the server", () => {
   sessionStorage.setItem("loopforge.cli-install.opencode", "installing");
-  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  sdkOperation.mockImplementation(() => new Promise(() => {}));
   render(
     <CLIInstallAction text="OpenCode（opencode）没有安装在当前服务器上。安装后即可在对话里使用。" />,
   );
@@ -134,10 +133,7 @@ test("a reload confirms a remembered install with the server", () => {
 
 test("a finished install replaces the generation failure", async () => {
   const done = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => jsonResponse({ engine: "opencode", status: "installed" })),
-  );
+  sdkOperation.mockResolvedValue(jsonResponse({ engine: "opencode", status: "installed" }));
   render(
     <CLIInstallAction
       text="OpenCode（opencode）没有安装在当前服务器上。安装后即可在对话里使用。"
@@ -151,20 +147,17 @@ test("shows the failed stage and lets the user retry", async () => {
   let attempts = 0;
   const error = "安装失败：registry unreachable";
   const done = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url, options) => {
-      if (options?.method === "POST") {
-        attempts += 1;
-        return attempts === 1
-          ? jsonResponse({ engine: "pi", status: "installing", phase: "installing" }, 202)
-          : jsonResponse({ engine: "pi", status: "installed" });
-      }
-      return jsonResponse(attempts
-        ? { engine: "pi", status: "failed", phase: "installing", error }
-        : { engine: "pi", status: "missing" });
-    }),
-  );
+  sdkOperation.mockImplementation(async (_base, encoded) => {
+    if (isStart(encoded)) {
+      attempts += 1;
+      return attempts === 1
+        ? jsonResponse({ engine: "pi", status: "installing", phase: "installing" }, 202)
+        : jsonResponse({ engine: "pi", status: "installed" });
+    }
+    return jsonResponse(attempts
+      ? { engine: "pi", status: "failed", phase: "installing", error }
+      : { engine: "pi", status: "missing" });
+  });
   render(
     <CLIInstallAction text="Pi（pi）没有安装在当前服务器上。安装后即可在对话里使用。" onResult={done} />,
   );
@@ -179,12 +172,10 @@ test("shows the failed stage and lets the user retry", async () => {
 });
 
 test("a failed status request offers another check before it offers installation", async () => {
-  const fetchMock = vi.fn()
-    .mockRejectedValueOnce(new Error("offline"))
+  sdkOperation.mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue(jsonResponse({ engine: "pi", status: "missing" }));
-  vi.stubGlobal("fetch", fetchMock);
   render(<CLIInstallAction executor={{ engine: "pi", label: "Pi" }} />);
   await userEvent.click(await screen.findByRole("button", { name: "重新检查" }));
   expect(await screen.findByRole("button", { name: "安装 Pi" })).toBeEnabled();
-  expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  expect(sdkOperation.mock.calls.every(([, encoded]) => !isStart(encoded))).toBe(true);
 });

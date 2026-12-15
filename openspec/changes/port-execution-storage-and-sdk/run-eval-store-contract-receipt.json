@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-13",
+  "scope": "port-execution-storage-and-sdk 2.1 manual run evaluation persistence",
+  "contracts": {
+    "engines": {
+      "SQLite": "audited execution file",
+      "MySQL": "8.4.13",
+      "PostgreSQL": {
+        "version": "16.15 (Homebrew)",
+        "tls": "TLSv1.3",
+        "mode": "verify-full",
+        "runtimeRole": true
+      }
+    },
+    "independentConnectionsPerEngine": 2,
+    "concurrentStartsPerEngine": 8,
+    "acceptedStartsPerEngine": 1,
+    "additionalMySQLRaceRounds": 10,
+    "lateFactsAndTerminalWritesRejected": true,
+    "recommendationReceiptsMerged": true,
+    "deletedEvaluationsCannotReappear": true
+  },
+  "browser": {
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "run": "run-1797156106540608000",
+    "manualApproval": true,
+    "evaluation": {
+      "run": "run-1797156106550348000",
+      "resumedPersistedResult": true
+    }
+  },
+  "codexEvaluation": {
+    "realCLI": true,
+    "modelEndpoint": "isolated loopback fixture",
+    "scoringAndParsing": "pass"
+  },
+  "executionSha256": "8a4d4c3c8b973b56b276689a878c461fa23bc8d88901e1344671c0beb26db991",
+  "goRegression": {
+    "result": "pass",
+    "packages": [
+      "agentflow/internal/repo",
+      "agentflow/internal/httpapi"
+    ]
+  }
+}

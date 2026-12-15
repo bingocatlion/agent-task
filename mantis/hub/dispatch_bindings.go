@@ -11,6 +11,8 @@ import (
 
 type DispatchBinding = storage.DispatchBinding
 
+const ProjectAutoRunnerTarget = storage.ProjectAutoRunnerTarget
+
 // PutDispatchBinding grants or disables dispatch to an exact platform target.
 func (s *Store) PutDispatchBinding(ctx context.Context, actor Actor, in DispatchBinding) (DispatchBinding, error) {
 	if err := ownerOnly(actor); err != nil {

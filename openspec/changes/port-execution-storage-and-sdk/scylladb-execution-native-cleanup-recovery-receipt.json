@@ -1,0 +1,39 @@
+{
+  "task": "4.2",
+  "date": "2026-12-15",
+  "status": "verified subset",
+  "catalogVersion": 16,
+  "scylla": "2025.1.17 RF1",
+  "runner": "darwin/arm64",
+  "case": "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease",
+  "seconds": 15.56,
+  "logs": {
+    "scylladb-native-cleanup-crash-final-production-source-sha.log": "37c954a9abc4f1e03746e44d1868f0fa9920060c32c2cee67359667bd624a2ea",
+    "scylladb-native-cleanup-crash-final-binary-race.log": "85e5c6f3db1d9117d6a4a3e4ee9c869418a0184b183e120323dcfa9e8f593b1a",
+    "scylladb-native-cleanup-crash-final-full-source-sha.log": "99833849e8299571301ee66fc03e4425bfed2e815a9c93e0dd8b5a5aaf17f478",
+    "scylladb-native-cleanup-crash-final-runner-race.log": "c215518b0b31c1f448ea3858bdd3c6f560ac0a832efd2406b08dfe43d22a0e4c",
+    "scylladb-native-cleanup-crash-final-teardown.log": "fe604082aa3b43a0eb20ceffb254f8c1a20a8b715fd4f5324c5f834714fe9efd",
+    "scylladb-native-cleanup-crash-final-packaged-native-build.log": "ff4230e1d7661c3d5774fdf4b9f934fb87a453e30a9a09874981a4417203dbe0",
+    "scylladb-native-cleanup-crash-final-fixture-recovery.log": "0d42218f98f2a1577cfcd2bc2b8813bb2d81e8af3454cbfbeef3e0b2a0a73089",
+    "scylladb-native-cleanup-crash-final-race-test-capture.log": "971cc80e2c9ddfe6b96ba6323ef9e2e425bb1c58efb7aba8823fab766aad7e8a",
+    "scylladb-native-cleanup-crash-final-live-store-race.log": "d45a81d40401a95ee745a7e04012fb00a23d130182908a5527ee15334fda62a5"
+  },
+  "tests": {
+    "runner-race": [
+      "TestRecoverableBoundCleanupHandlesBothDetachmentBoundaries (0.11s)",
+      "TestRecoverableBoundCleanupReplaysOnlyDurableOriginalWitness (0.13s)",
+      "TestBoundRunnerWorkspaceCleanupUsesOriginalIdentity (0.01s)",
+      "TestBoundRunnerWorkspaceRejectsMovedSymlinkAndReplacedChild (0.01s)",
+      "TestBoundRunnerWorkspaceRestoresReplacementRacingDetach (0.01s)"
+    ],
+    "live-store-race": [
+      "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup (3.69s)",
+      "TestScyllaExecutionNativeCleanupPreservesV11UnboundIntent (3.65s)",
+      "TestScyllaExecutionNativeCleanupRejectsPreCapabilityRunner (3.46s)",
+      "TestScyllaExecutionNativeCleanupRecoversExactAttemptBeforeReleasing (7.63s)"
+    ],
+    "binary-race": [
+      "TestScyllaExecutionBinaryRunnerRecoversCleanupBeforeRelease (15.56s)"
+    ]
+  }
+}

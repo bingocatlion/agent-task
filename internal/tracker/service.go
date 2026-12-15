@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 )
 
@@ -978,6 +979,10 @@ func (s *Service) ImportTAPDStory(store IssueStoreAdapter, projectID, rawURL str
 	if err != nil {
 		return domain.Issue{}, err
 	}
+	if existing, found := findTAPDRecord(store, ref.StoryID, ref.Kind, ref.WorkspaceID); found &&
+		existing.ProjectID != "" && existing.ProjectID != projectID {
+		return domain.Issue{}, apperr.New(apperr.Conflict, "该 TAPD 工作项已绑定其他项目")
+	}
 	client, _, err := s.trackerClientForProject("tapd", projectID)
 	if err != nil {
 		s.addLog(domain.SyncLog{ID: fmt.Sprintf("sync-%d", started.UnixNano()), Direction: "pull", Source: "tapd", Action: "import_story", Status: "failed", Message: actionableAuthError("TAPD", err), ProjectID: projectID, StartedAt: started, FinishedAt: time.Now().UTC()})
@@ -1166,6 +1171,9 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		priority = tapdTaskPriority(st.PriorityLabel)
 	}
 	existing, found := findTAPDRecord(store, st.ID, externalType, workspaceID)
+	if gateClarification && found && existing.ProjectID != "" && existing.ProjectID != projectID {
+		return domain.Issue{}, apperr.New(apperr.Conflict, "该 TAPD 工作项已绑定其他项目")
+	}
 	issueID := fmt.Sprintf("tapd-%s", st.ID)
 	if externalType == "task" {
 		issueID = "tapd-task-" + st.ID

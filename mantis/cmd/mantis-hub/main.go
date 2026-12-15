@@ -76,6 +76,8 @@ func run(ctx context.Context, args []string) error {
 		return databaseCutover(ctx, args[1:])
 	case "serve":
 		return serve(ctx, args[1:])
+	case "apply-checklist-file":
+		return applyChecklistFileCommand(ctx, args[1:], os.Stdin, os.Stdout)
 	case "dispatch":
 		return dispatchCommand(ctx, args[1:])
 	case "dispatch-bind":

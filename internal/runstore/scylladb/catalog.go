@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package scylladb owns execution storage in a dedicated ScyllaDB keyspace.
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
+)
+
+var errCatalogChanging = errors.New("ScyllaDB execution catalog changed during inspection")
+
+type catalogInspection struct {
+	audit      executionstorage.Audit
+	hasHistory bool
+}
+
+// AuditCatalog inspects an explicitly provisioned keyspace without creating
+// a table or mutating any audit row. An empty catalog reports pending versions.
+func AuditCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
+	if err != nil {
+		return audit, err
+	}
+	state, err := db.inspect(ctx, plan)
+	return state.audit, err
+}
+
+// ApplyCatalog explicitly installs or advances the schema. Initialize permits
+// creating the marked ledger in an empty keyspace. Every other DDL statement
+// requires a durable prepared receipt for the embedded CQL that owns it.
+func ApplyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool) (executionstorage.Audit, error) {
+	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
+	if err != nil {
+		return audit, err
+	}
+	state, err := db.inspect(ctx, plan)
+	if err != nil {
+		return state.audit, err
+	}
+	if state.audit.Version >= catalogWorkerRuntimeVersion && state.audit.Version < catalogIssueCalendarVersion {
+		// Check before preparing any release on the path to the calendar.
+		if err := db.requireExecutionOffline(ctx, "Issue calendar"); err != nil {
+			return state.audit, err
+		}
+	}
+	if !state.hasHistory {
+		if !initialize {
+			return state.audit, errors.New("ScyllaDB execution catalog is uninitialized; run database initialization first")
+		}
+		if err := db.ensureTable(ctx, plan[0].tables[0], plan[0].statements[0]); err != nil {
+			return state.audit, err
+		}
+		state, err = db.inspect(ctx, plan)
+		if err != nil {
+			return state.audit, err
+		}
+	}
+	for state.audit.Version < len(plan) {
+		step := plan[state.audit.Version]
+		var exclusiveUpgrade string
+		switch step.Version {
+		case catalogIssueCalendarVersion:
+			exclusiveUpgrade = "Issue calendar"
+		case catalogProjectAutoVersion:
+			exclusiveUpgrade = "project automatic assignment"
+		case catalogMySQLRunHistoryVersion, catalogMySQLProjectStageVersion, catalogMySQLHandoffVersion:
+			exclusiveUpgrade = "historical MySQL dispatch identities"
+		}
+		if exclusiveUpgrade != "" {
+			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+				return state.audit, err
+			}
+		}
+		row, err := db.prepare(ctx, step)
+		if err != nil {
+			return state.audit, err
+		}
+		state, err = db.inspect(ctx, plan)
+		if err != nil {
+			return state.audit, err
+		}
+		if state.audit.Version >= step.Version {
+			continue // another operator confirmed the same immutable migration
+		}
+		if len(state.audit.Attempts) != 1 || state.audit.Attempts[0].BatchID != row.batch || row.filename != step.Filename ||
+			row.digest != step.SHA256 || row.state != catalogPrepared {
+			return state.audit, fmt.Errorf("ScyllaDB execution migration %d lacks its prepared audit receipt", step.Version)
+		}
+		if exclusiveUpgrade != "" {
+			// A retiring Worker could have registered between preflight and the
+			// prepared receipt. Refuse physical migration while it is still live.
+			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+				return state.audit, err
+			}
+		}
+		if err := db.ensureMigrationSchema(ctx, plan, step); err != nil {
+			// Another installer may already have applied this step and a
+			// later audited addition to the same table.
+			if current, inspectErr := db.inspect(ctx, plan); inspectErr == nil && current.audit.Version >= step.Version {
+				state = current
+				continue
+			}
+			return state.audit, err
+		}
+		state, err = db.inspect(ctx, plan)
+		if err != nil {
+			return state.audit, err
+		}
+		if state.audit.Version < step.Version {
+			if step.Version == catalogRunIndexVersion {
+				if err := db.populateRunIndex(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not backfill existing runs: %w", step.Version, err)
+				}
+			}
+			if step.Version == catalogWorkerClaimVersion {
+				if err := db.populateWorkerClaimIndex(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not backfill held tickets: %w", step.Version, err)
+				}
+			}
+			if step.Version == catalogIssueExecutionVersion {
+				if err := db.populateIssueExecutionHistory(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify Issue history: %w", step.Version, err)
+				}
+			}
+			if step.Version == catalogIssueDispatchVersion {
+				if err := db.populateIssueDispatchLanes(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify Issue dispatch lanes: %w", step.Version, err)
+				}
+			}
+			if err := db.seal(ctx, row); err != nil {
+				return state.audit, err
+			}
+		}
+		state, err = db.inspect(ctx, plan)
+		if err != nil {
+			return state.audit, err
+		}
+		if state.audit.Version < step.Version {
+			return state.audit, fmt.Errorf("ScyllaDB execution migration %d did not become auditable", step.Version)
+		}
+	}
+	return state.audit, nil
+}
+
+func (db catalogDB) ensureMigrationSchema(ctx context.Context, plan []catalogMigration, step catalogMigration) error {
+	for i, table := range step.tables {
+		if err := db.ensureTable(ctx, table, step.statements[i]); err != nil {
+			return err
+		}
+	}
+	for _, addition := range step.additions {
+		if err := db.ensureColumnAddition(ctx, plan, step.Version, addition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace string) (catalogDB, []catalogMigration, executionstorage.Audit, error) {
+	plan, err := readCatalogPlan()
+	audit := newCatalogAudit(plan)
+	db := catalogDB{session: session, keyspace: keyspace}
+	if err != nil {
+		return db, nil, audit, err
+	}
+	if err := validateKeyspace(keyspace); err != nil {
+		return db, plan, audit, err
+	}
+	if session == nil {
+		return db, plan, audit, errors.New("ScyllaDB execution catalog requires a connected session")
+	}
+	return db, plan, audit, db.checkKeyspace(ctx)
+}
+
+func (db catalogDB) inspect(ctx context.Context, plan []catalogMigration) (catalogInspection, error) {
+	if err := db.agree(ctx); err != nil {
+		return catalogInspection{audit: newCatalogAudit(plan)}, err
+	}
+	var state catalogInspection
+	var err error
+	for range 3 {
+		state, err = db.inspectOnce(ctx, plan)
+		if !errors.Is(err, errCatalogChanging) {
+			return state, err
+		}
+	}
+	return state, err
+}
+
+func (db catalogDB) inspectOnce(ctx context.Context, plan []catalogMigration) (catalogInspection, error) {
+	state := catalogInspection{audit: newCatalogAudit(plan)}
+	ledger := plan[0].tables[0]
+	var err error
+	state.hasHistory, err = db.checkTable(ctx, ledger)
+	if err != nil {
+		return state, err
+	}
+	var records []catalogRecord
+	if state.hasHistory {
+		records, err = db.records(ctx, len(plan)+1)
+		if err != nil {
+			return state, err
+		}
+		state.audit, err = inspectCatalogRecords(records, plan)
+		if err != nil {
+			return state, err
+		}
+	}
+	tables, err := db.listTables(ctx)
+	if err != nil {
+		return state, err
+	}
+	if tables[ledger.name] != state.hasHistory {
+		return state, errCatalogChanging
+	}
+	if err := db.rejectUnmanagedObjects(ctx); err != nil {
+		return state, err
+	}
+	for _, step := range plan {
+		for _, table := range step.tables {
+			if table.name == ledger.name {
+				delete(tables, table.name)
+				continue
+			}
+			found := tables[table.name]
+			if found && step.Version > len(records) {
+				// Check the serial receipt once before declaring an external
+				// DDL collision. A concurrent installer may just have published it.
+				if state.hasHistory {
+					if _, err := db.serialRecord(ctx, step.Version); err == nil {
+						return state, errCatalogChanging
+					}
+				}
+				return state, fmt.Errorf("ScyllaDB execution table %q has no prepared migration receipt", table.name)
+			}
+			if !found && step.Version <= state.audit.Version {
+				return state, fmt.Errorf("ScyllaDB execution migration %d is missing table %q", step.Version, table.name)
+			}
+			if found {
+				observed, present, err := db.readTable(ctx, table.name)
+				if err != nil {
+					return state, err
+				}
+				if !present {
+					return state, errCatalogChanging
+				}
+				if err := db.checkCatalogTableShape(ctx, plan, state, observed, table); err != nil {
+					return state, err
+				}
+				delete(tables, table.name)
+			}
+		}
+	}
+	if len(tables) != 0 {
+		return state, errors.New("ScyllaDB execution keyspace contains tables outside its catalog; use a dedicated keyspace")
+	}
+	return state, nil
+}
+
+func (db catalogDB) checkCatalogTableShape(ctx context.Context, plan []catalogMigration, state catalogInspection, observed, initial catalogTable) error {
+	applied := state.audit.Version
+	prepared := len(state.audit.Attempts) != 0
+	shapes := catalogTableShapes(initial, plan, applied, prepared)
+	for _, shape := range shapes {
+		if compareCatalogTable(observed, shape) == nil {
+			return nil
+		}
+	}
+	if state.hasHistory {
+		// The ledger projection can predate another installer advancing one
+		// or more steps. Reinspect only for an exact shape with its receipt.
+		for _, step := range plan[applied:] {
+			for _, shape := range catalogTableShapes(initial, plan, step.Version-1, true)[1:] {
+				if compareCatalogTable(observed, shape) == nil {
+					if row, err := db.serialRecord(ctx, step.Version); err == nil && row.filename == step.Filename && row.digest == step.SHA256 {
+						return errCatalogChanging
+					}
+				}
+			}
+		}
+	}
+	return compareCatalogTable(observed, shapes[len(shapes)-1])
+}
+
+func (db catalogDB) ensureColumnAddition(ctx context.Context, plan []catalogMigration, version int, addition catalogColumnAddition) error {
+	var initial catalogTable
+	for _, step := range plan[:version] {
+		for _, table := range step.tables {
+			if table.name == addition.table {
+				initial = table
+			}
+		}
+	}
+	shapes := catalogTableShapes(initial, plan, version-1, true)
+	var ddlErr error
+	for attempt := range 4 {
+		observed, found, err := db.readTable(ctx, addition.table)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("ScyllaDB execution column addition is missing table %q", addition.table)
+		}
+		if !slices.ContainsFunc(shapes, func(shape catalogTable) bool { return compareCatalogTable(observed, shape) == nil }) {
+			return compareCatalogTable(observed, shapes[len(shapes)-1])
+		}
+		if _, present := observed.columns[addition.name]; present {
+			return nil
+		}
+		if attempt == 3 {
+			break
+		}
+		ddlErr = db.executeSchema(ctx, addition.statement())
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if ddlErr != nil {
+			// A concurrent ALTER may have committed while the response was
+			// in flight. Refresh the physical schema before rechecking.
+			if err := db.agree(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	if ddlErr != nil {
+		return ddlErr
+	}
+	return fmt.Errorf("ScyllaDB execution column %q is missing after DDL", addition.name)
+}
+
+func (db catalogDB) ensureTable(ctx context.Context, expected catalogTable, statement string) error {
+	var ddlErr error
+	for attempt := range 3 {
+		if present, err := db.checkTable(ctx, expected); present || err != nil {
+			return err
+		}
+		ddlErr = db.executeSchema(ctx, statement)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if ddlErr == nil {
+			break
+		}
+		if attempt < 2 {
+			// Concurrent exact CREATE statements may advance schema while the
+			// other caller is processing a conflicting DDL response.
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	if present, err := db.checkTable(ctx, expected); present || err != nil {
+		return err
+	}
+	if ddlErr != nil {
+		return ddlErr
+	}
+	return fmt.Errorf("ScyllaDB execution table %q is still missing after DDL", expected.name)
+}

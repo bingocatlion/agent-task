@@ -1,0 +1,113 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "date": "2026-12-15",
+  "status": "scylladb_v21_native_project_auto_store_and_packaged_browser_hub_verified",
+  "catalog": {
+    "previous": 20,
+    "applied": 21,
+    "replicaMembers": 1,
+    "engineVersion": "2025.1.17"
+  },
+  "source": {
+    "trackedEvidencePaths": 28,
+    "fixtureOnlyRerunPath": "internal/httpapi/scylladb_project_auto_binary_test.go",
+    "r1ManifestSHA256": "2343574b4a543039f3b112c1c0b1553a96dbd9b9f7c4e2605a1c43f6bbb78b07"
+  },
+  "binaries": {
+    "agentflow": "e735fb81730a860efbd1a2664bd8d4845ebea8f865900c1380e4f780d59d9383",
+    "agentflow-runner": "a0c7fd5b60c32c7e529209b291bdfdce304e3513f4a8b2f741cf79ee5d5d68a3",
+    "mantis-hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff",
+    "httpapi.test": "71e50158c9d0126f86cdf1c507c996a02570d8fe7197eeddcb16958a7cc26622",
+    "httpapi.test-auth-fixture-r1": "5de758ec382472e2c0320dc3d4f462a19c44102172b6ba46503e659a783dcbaf"
+  },
+  "tests": {
+    "autoStoreParentCases": 15,
+    "calendarAdmissionWorkerParentCases": 25,
+    "processPeerHelperSkippedDirectInvocation": 1,
+    "crossProcessParentPassed": true,
+    "otherLiveBinaryPasses": 3,
+    "liveProjectAutoAfterFixtureCorrection": 1,
+    "liveProjectAutoDurationSeconds": 21.74,
+    "cleanupExit": 0
+  },
+  "manualBrowserDispatch": {
+    "run": "run-sc-v4aecec7etkdes2g4ix6ijef56uyejusctwswxo53ryw3iaa3trq",
+    "dispatchKey": "web_fba6c3a799a775500683fab533bc667f",
+    "sdkRequest": true
+  },
+  "hubDispatch": {
+    "task": "t_8509a39a09ff8057d67e08061e045bcc89e578c80986a90166c6f6ca1b68f173",
+    "run": "run-sc-ybohi2z2esg2pwjpzd2hzzyawnzvb3m5nbqoe3fedukg4oj5ilba",
+    "dispatchKey": "d1_2bea3c5310d1cae7095f30032ba477596da84552ec1912e127b007633d1e2ac0",
+    "tasksMDWriteback": true
+  },
+  "frontend": "Retained embedded MUI bundle, hash captured, exercised with fresh native products and Chrome; no new full team archive built.",
+  "firstFailure": "The fixture sent a request without a login cookie to an authenticated capabilities route; its HTTP 401 was expected after correcting the fixture. Products have identical digests across both runs.",
+  "remaining": [
+    "Broader ScyllaDB workflow and cancellation coverage remains under 4.2.",
+    "Target multi-host capacity and final distribution remain open."
+  ],
+  "rawEvidence": [
+    {
+      "name": "scylladb-v21-source.sha256",
+      "sha256": "4870ff5cf571f2ef9b971245a33722099a86808e56bd0151e1bb79c5cf0548e2"
+    },
+    {
+      "name": "scylladb-v21-source-r1.sha256",
+      "sha256": "2343574b4a543039f3b112c1c0b1553a96dbd9b9f7c4e2605a1c43f6bbb78b07"
+    },
+    {
+      "name": "scylladb-v21-rf1-preflight.log",
+      "sha256": "8f3cfa27499b0f9ddb15f01e9109ec13714422aab2cbb1fc0651735b8be4208f"
+    },
+    {
+      "name": "scylladb-v21-project-auto-store-race.log",
+      "sha256": "0290a1abf8279d5f813d513cf77fed6c78a6c97d2e29d977be857f1f70b8fca0"
+    },
+    {
+      "name": "scylladb-v21-calendar-admission-worker-regression-race.log",
+      "sha256": "6803f425a0fad73ec79ae009d48109df999485fd2f4705ac95540036866265ac"
+    },
+    {
+      "name": "scylladb-v21-build-execution.log",
+      "sha256": "fe499c7c7a9b34786496a6104ab19d50aeb2d3562a326d72ae97ae64d241f6f0"
+    },
+    {
+      "name": "scylladb-v21-build-runner.log",
+      "sha256": "c4d43c422365e11ffa51c2a3255fc0b4d55863655f9cb11f13261efbd69204e7"
+    },
+    {
+      "name": "scylladb-v21-build-hub.log",
+      "sha256": "a6e690852b3c65faa9258a4ebf5e9d2227f763181d7653c76281f06ff7ce2679"
+    },
+    {
+      "name": "scylladb-v21-native-binaries.log",
+      "sha256": "bf77f2a9cd43895ee05e80b2382c4086a4a74f9329358cb77f5537181e62a729"
+    },
+    {
+      "name": "scylladb-v21-packaged-inputs.log",
+      "sha256": "2a7c3a1e79c089767e634a9d8f5523980e741a74cb37ad14043e01187e6a680a"
+    },
+    {
+      "name": "scylladb-v21-packaged-panel-race.log",
+      "sha256": "f06ed624d0b8fbe95d75c2e73c6a7d7db38837bf97b1856042e472d407803f03"
+    },
+    {
+      "name": "scylladb-v21-package-capture-r1.log",
+      "sha256": "2de62f03d66d8a1f70aff0f537f30fe83c84f1ca3e0d8fa02836d9afb82ec492"
+    },
+    {
+      "name": "scylladb-v21-packaged-auto-r1-capabilities.log",
+      "sha256": "ebd4709a377fb924f96b8e58c05c7af52e3336ab26d139b6104c88b1f28c4806"
+    },
+    {
+      "name": "scylladb-v21-packaged-auto-race-r1.log",
+      "sha256": "a4141daa51f7b260f1ad7acf3c608b3bdffb9caa8a9b09b7c8f2ced2db9acde4"
+    },
+    {
+      "name": "scylladb-v21-rf1-cleanup.log",
+      "sha256": "17489390c52a389c5fe59e2f8103ec51eb5f867bdb6725807fe1cff94a5a631f"
+    }
+  ]
+}

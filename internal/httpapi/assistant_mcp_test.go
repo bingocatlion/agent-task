@@ -288,9 +288,14 @@ func TestAssistantPlatformReadsSessionByLink(t *testing.T) {
 	if err != nil || !strings.Contains(got, "帮我看看构建失败的原因") {
 		t.Fatalf("assistant_sessions_get: %s %v", got, err)
 	}
-	listed, err := h.callAssistantPlatform(context.Background(), user, "platform", assistantMCPCall{Server: "agentflow", Tool: "assistant_sessions_list"})
+	list := assistantMCPCall{Server: "agentflow", Tool: "assistant_sessions_list"}
+	listed, err := h.callAssistantPlatform(context.Background(), user, "platform", list)
+	if err != nil || strings.Contains(listed, "跨项目对话") {
+		t.Fatalf("assistant_sessions_list must stay within the current project: %s %v", listed, err)
+	}
+	listed, err = h.callAssistantPlatform(context.Background(), user, "other", list)
 	if err != nil || !strings.Contains(listed, "跨项目对话") {
-		t.Fatalf("assistant_sessions_list: %s %v", listed, err)
+		t.Fatalf("assistant_sessions_list in the conversation project: %s %v", listed, err)
 	}
 
 	// The tools read as the conversation's user, so a personal conversation

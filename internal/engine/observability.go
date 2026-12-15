@@ -177,31 +177,38 @@ type loopRetroSignals struct {
 func collectLoopRetroSignals(run domain.Run, nodeID string) loopRetroSignals {
 	var s loopRetroSignals
 	for _, event := range run.Telemetry {
-		if event.NodeID != nodeID {
-			continue
-		}
-		switch {
-		case event.Name == "agent.completed":
-			s.completed++
-		case event.Category == "process" && event.Name == "process.finished" && event.Source.Layer == "executor" && !strings.Contains(event.Message, "失败"):
-			if s.completed == 0 {
-				s.missingResult++
-			}
-		case event.Category == "verification" && event.Name == "process.finished" && event.Level != "error":
-			s.gatePass++
-		case event.Category == "verification" && event.Name == "process.finished" && event.Level == "error":
-			s.gateFail++
-		case event.Name == "agent.loop":
-			s.loopStarts++
-			s.loopIssues = append(s.loopIssues, "- Loop："+event.Message)
-		case event.Category == "tool" && event.Name == "tool.call" && event.Phase == "finish":
-			s.toolFinishes++
+		if event.NodeID == nodeID {
+			s.add(event)
 		}
 	}
 	return s
 }
 
+func (s *loopRetroSignals) add(event domain.TelemetryEvent) {
+	switch {
+	case event.Name == "agent.completed":
+		s.completed++
+	case event.Category == "process" && event.Name == "process.finished" && event.Source.Layer == "executor" && !strings.Contains(event.Message, "失败"):
+		if s.completed == 0 {
+			s.missingResult++
+		}
+	case event.Category == "verification" && event.Name == "process.finished" && event.Level != "error":
+		s.gatePass++
+	case event.Category == "verification" && event.Name == "process.finished" && event.Level == "error":
+		s.gateFail++
+	case event.Name == "agent.loop":
+		s.loopStarts++
+		s.loopIssues = append(s.loopIssues, "- Loop："+event.Message)
+	case event.Category == "tool" && event.Name == "tool.call" && event.Phase == "finish":
+		s.toolFinishes++
+	}
+}
+
 func buildLoopRetro(run domain.Run, nodeID string, iterations int, lastErr error, onFailure string) string {
+	return formatLoopRetro(collectLoopRetroSignals(run, nodeID), nodeID, iterations, lastErr, onFailure)
+}
+
+func formatLoopRetro(signals loopRetroSignals, nodeID string, iterations int, lastErr error, onFailure string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Loop 复盘 — `%s`\n\n", nodeID)
 	fmt.Fprintf(&b, "- 自修正轮次：%d\n", iterations)
@@ -210,7 +217,6 @@ func buildLoopRetro(run domain.Run, nodeID string, iterations int, lastErr error
 	} else {
 		b.WriteString("- 最终结果：通过\n\n")
 	}
-	signals := collectLoopRetroSignals(run, nodeID)
 	issues := signals.loopIssues
 	if signals.missingResult > 0 {
 		if lastErr != nil && strings.Contains(lastErr.Error(), "without a terminal result") {
@@ -260,7 +266,7 @@ func (e *Engine) attachLoopRetro(runID, nodeID, workspace string, iterations int
 	if lastErr == nil && iterations <= 1 {
 		return
 	}
-	live, ok := e.repo.Run(runID)
+	live, signals, ok := e.loopRetroRun(runID, nodeID)
 	if !ok {
 		return
 	}
@@ -268,7 +274,7 @@ func (e *Engine) attachLoopRetro(runID, nodeID, workspace string, iterations int
 	if nr := live.Nodes[nodeID]; nr != nil {
 		attempt = nr.Attempt
 	}
-	body := []byte(buildLoopRetro(live, nodeID, iterations, lastErr, onFailure))
+	body := []byte(formatLoopRetro(signals, nodeID, iterations, lastErr, onFailure))
 	rel := filepath.ToSlash(filepath.Join(".agentflow", "loop-retro-"+nodeID+".md"))
 	if workspace != "" {
 		_ = os.MkdirAll(filepath.Join(workspace, ".agentflow"), 0o755)
@@ -280,4 +286,35 @@ func (e *Engine) attachLoopRetro(runID, nodeID, workspace string, iterations int
 		return
 	}
 	e.observe(runID, nodeID, domain.TelemetryEvent{Category: "artifact", Name: "artifact.published", Phase: "finish", Message: "loop-retro", Attributes: map[string]any{"path": rel, "size": len(body)}})
+}
+
+func (e *Engine) loopRetroRun(runID, nodeID string) (domain.Run, loopRetroSignals, bool) {
+	if e.repo != nil {
+		run, ok := e.repo.Run(runID)
+		return run, collectLoopRetroSignals(run, nodeID), ok
+	}
+	run, ok := e.runLifecycle.RunProgress(runID)
+	var signals loopRetroSignals
+	if !ok {
+		return run, signals, false
+	}
+	// Read immutable observations up to the sampled run's high-water mark.
+	// Indexed node pages avoid loading other nodes' telemetry or artifact bodies.
+	for after := int64(0); after < run.TelemetrySequence; {
+		page, err := e.timeline().QueryRunTelemetry(runID, nodeID, "all", after, 0, true, false, 200)
+		if err != nil {
+			return run, signals, false
+		}
+		for _, event := range page.Events {
+			if event.Sequence > run.TelemetrySequence {
+				break
+			}
+			signals.add(event)
+		}
+		if !page.HasMore || page.NextAfter <= after {
+			break
+		}
+		after = page.NextAfter
+	}
+	return run, signals, true
 }

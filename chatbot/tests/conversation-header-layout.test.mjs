@@ -55,7 +55,7 @@ test("the project name renders as a theme-aware capsule", () => {
 });
 
 test("an empty project name does not render an empty capsule", () => {
-  assert.match(app, /\{projectName \? \(\s*<div className="menu-anchor conversation-project-anchor">/);
+  assert.match(app, /: projectName \? \(\s*<div className="menu-anchor conversation-project-anchor">/);
 });
 
 test("the project capsule is a button that opens the project switcher", () => {

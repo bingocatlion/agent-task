@@ -87,6 +87,9 @@ func (t executionTarget) label() string {
 // Branches are the ones frozen into the run, so a gate can check what was
 // actually pushed instead of trusting whatever the checkout is on.
 func bindExecutionTarget(command string, target executionTarget) string {
+	if target.Scope == domain.ExecutionScopeRun && target.Repository == nil && len(target.Repositories) == 0 {
+		return domain.BindRepositoryFreeRunScript(command)
+	}
 	var b strings.Builder
 	b.WriteString(`export AGENTFLOW_WORKSPACE="$PWD"`)
 	b.WriteString("\nexport AGENTFLOW_EXECUTION_SCOPE=" + shellSingleQuote(target.Scope))

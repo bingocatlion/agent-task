@@ -1,0 +1,116 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "scylladb_mysql_optional_054_runner_history_catalog_and_codec_verified",
+  "scope": "Three-store live offline candidate and normal SQL Runner read codec in legacy and exact-clock fixtures.",
+  "previousEvidence": {
+    "file": "scylladb-mysql-reconciliation-preflight-verification-receipt.json",
+    "sha256": "67c9d00a83cd5e6c91efb5f68e50d88460c646a59b685cefc5a1bd06f72a1e6c"
+  },
+  "verification": {
+    "exactBuildScopeManifestSHA256": "51673694449515d31faf046f92d577340a647fa2400ca757bfe035212367c980",
+    "exactPatchManifestSHA256": "00b31dcaa6ff98c11f843c33f973c59cab31c44ebd53cd2ecacf17e6b8128afa",
+    "nativeCLIBuildExit": 0,
+    "raceBinaryBuildExit": 0,
+    "repoRaceTests": {
+      "TestSQLRunnerTaskCleanupPayloadRoundTrip": 0,
+      "TestSQLRunnerEventsPreferExactRestoredTime": 0
+    },
+    "liveSettled": {
+      "testExit": 0,
+      "seconds": 23.36,
+      "wrapperExit": 1,
+      "wrapperExitReason": "Initial target cleanup saw transient Docker daemon unavailability. The label-scoped fallback cleanup removed the remaining target and network, verified zero, and removed private scratch."
+    },
+    "catalogReceiptSHA256": "11b79f0632fe0149e413d48d7dc37b94849251a83e7e3666f510b7d879c695d8",
+    "catalogReceipt": {
+      "kind": "scylladb-mysql-runner-history-catalog",
+      "version": 54,
+      "candidateIdentitySha256": "f39bea283d6df7afd1ab88df68e4f5869b6a349619c083788948b489ae150d48",
+      "verifiedStageSha256": "4b86e5813882e030bc4af0c64316a6db0b9a294de142d764e289ae59b375efc6",
+      "releaseSha256": "3cf1b0a2a6aee7209b510ce423b6a9388dff79eb0f528def61e9b7411d005865",
+      "appliedAt": "2026-12-14T23:21:45.846373Z"
+    },
+    "catalogInstallAndReplayByteIdentical": true,
+    "originalStageAndIndependentVerifyByteIdentical": true,
+    "catalogInterruptedDDLResumed": true,
+    "catalogAndVerifyRefusals": [
+      "ordinary accounts unlocked",
+      "unrelated stage receipt",
+      "partial release without completed ledger",
+      "tampered exact timestamp width"
+    ],
+    "postflightSQL": {
+      "runs": 2,
+      "nativeArchiveRows": 102,
+      "stageReceipts": 1,
+      "runnerRows": 0,
+      "runnerTaskRows": 0,
+      "runnerEventRows": 0,
+      "runnerTaskIdWidth": 191,
+      "runnerTaskEventIdWidth": 191,
+      "runnerEventTimestampScale": 6,
+      "exactUtcTimestampWidth": 30,
+      "exactUtcTimestampCollation": "ascii_bin"
+    },
+    "ownedFixturesRemaining": 0,
+    "ownedRAMDetached": true,
+    "sampledPhysicalDisk": {
+      "floorBytes": 5368709120,
+      "minimumAvailableBytes": 7269466112
+    }
+  },
+  "rawEvidenceSHA256": {
+    "catalog054.nrrOJQ/after.sha256": "00b31dcaa6ff98c11f843c33f973c59cab31c44ebd53cd2ecacf17e6b8128afa",
+    "catalog054.nrrOJQ/before.sha256": "f861989340b388f93d041cb53a9adbe97df71be3dad247d245cc4e695eb7f2fa",
+    "catalog054.nrrOJQ/build-disk-floor.log": "d43094029fcb52c79c8f245ee0ef26f7f9f78e7c73b65b735d83571661dbf2f0",
+    "catalog054.nrrOJQ/build-exit.log": "3352910ea296fc634f7c5d2d69117fcd636bc5dbad162d278948478eb435ba6d",
+    "catalog054.nrrOJQ/build-run.log": "da3e21292c9c73ea7fdf809db9908c49216fd7c97c5bf0f39fcedadd0a0527bb",
+    "catalog054.nrrOJQ/build.log": "abcc68cc7425746102a68ce21a99ce2d963ebc3f2b18d2e675bab32d00e7b3b1",
+    "catalog054.nrrOJQ/build.zsh": "11a57d121db2dc8cba3f84e7e5539473c644404ce917c0a0329629bdbf5f8fdf",
+    "catalog054.nrrOJQ/candidate-cli-invocations.json": "f38cc3723c745793866cb62c907a94514909cdc93809618d42048681a1967490",
+    "catalog054.nrrOJQ/candidate-live-sql-readback.log": "23a0d1b232a6ecfb4ae96d8d9c822221ee2f82e95bbe3bfb24f78a445b1ba8cd",
+    "catalog054.nrrOJQ/candidate-source-free-replay.json": "4b86e5813882e030bc4af0c64316a6db0b9a294de142d764e289ae59b375efc6",
+    "catalog054.nrrOJQ/candidate-source-free-verify.json": "4b86e5813882e030bc4af0c64316a6db0b9a294de142d764e289ae59b375efc6",
+    "catalog054.nrrOJQ/candidate-stage.json": "4b86e5813882e030bc4af0c64316a6db0b9a294de142d764e289ae59b375efc6",
+    "catalog054.nrrOJQ/cleanup-ram.zsh": "860306450e821c445c1e77e7ee24d318cba3455cae349e9fcf7505933ad4a57e",
+    "catalog054.nrrOJQ/evidence.sha256": "5fd000bbfd1a6affc88d9eea7f25a1a9f9a03a8869e3d36aa9881d18da8f1f11",
+    "catalog054.nrrOJQ/exact-build-scope.sha256": "51673694449515d31faf046f92d577340a647fa2400ca757bfe035212367c980",
+    "catalog054.nrrOJQ/fixture.zsh": "e1e69a6fa4eeaeef3fdb13d242b8f82ec5b9f6222d940db39e2c4855b857a073",
+    "catalog054.nrrOJQ/fixtures-exit.log": "7ec760e48200ef0a9b0ddf24466a9c148ef7d44138cc78f820589d42e8702ec3",
+    "catalog054.nrrOJQ/fixtures.log": "c7866627d7b16f993e40024d7237218862292fa8057fb5358e451d00185973d8",
+    "catalog054.nrrOJQ/frozen-before-absent.txt": "eaff33fe0a13336fdf656d7ca80fea8b16bb5886ce77867aa35eb117044e84c7",
+    "catalog054.nrrOJQ/frozen-existing-before.sha256": "ccf1afb9abdc0d313028fb603fd12bcd6793ce33c3d69d8149389d39857853c8",
+    "catalog054.nrrOJQ/guard.py": "4dc7b7670e17cab0f65085a7c81bea394ffca3cbf3f4a3a76ac86f20f473085b",
+    "catalog054.nrrOJQ/owned-ram-device": "0b341961fcee52077b5dea4298d9e57e43d6c47117fde935172f4d497a9e8d62",
+    "catalog054.nrrOJQ/prior-unaffected-scope.sha256": "3ee4bdc8b35b0ae08400b4e6c2e23f9ef8c7f617b9e09f1ead9a41aca28297c7",
+    "catalog054.nrrOJQ/race-runner-history-repo.log": "553ac971081cf83a3f42a909e2ce270daba4c5defda329f753ebd470fe1e02a6",
+    "catalog054.nrrOJQ/ram-cleanup.log": "85b4270ba119e2b2d9533511ab187b71ec8a50000db911f32883e4b129201a90",
+    "catalog054.nrrOJQ/reconciliation-preflight.json": "023f2a83012d852e692b77a5df543e851e70e855faa582379a1aa223897b57e6",
+    "catalog054.nrrOJQ/reconciliation-wrong-receipt-stderr.log": "9d89f642c7fcaa84bcb49261d5111c374bdace92a64d3604bb68761b21a0d42f",
+    "catalog054.nrrOJQ/record-plan": "d6e55617da010958825bc2405fc3a43156126f2793d075cdb73471907a5e1eda",
+    "catalog054.nrrOJQ/run-fixtures.zsh": "d6b5df1a8a59b323a95a61c54c291a230d1a2a10b1518c7d65b3892226764afc",
+    "catalog054.nrrOJQ/runner-history-catalog-054-replay.json": "11b79f0632fe0149e413d48d7dc37b94849251a83e7e3666f510b7d879c695d8",
+    "catalog054.nrrOJQ/runner-history-catalog-054.json": "11b79f0632fe0149e413d48d7dc37b94849251a83e7e3666f510b7d879c695d8",
+    "catalog054.nrrOJQ/scylla-runner-history-catalog.patch": "260d184f83dc22655a030ba862154aa2bd15a588d98725e2f8fab81eca663647",
+    "catalog054.nrrOJQ/scylladb-rows-settled-cleanup.log": "a2712658581294ef65ac9dc8f74364d8836c956a928ba71b237977f7cfe5d29b",
+    "catalog054.nrrOJQ/scylladb-rows-settled-disk-floor.log": "22b72d9343ff3aa337c660e1d3328c9b70bcc328d28c097a699095918ead89aa",
+    "catalog054.nrrOJQ/scylladb-rows-settled-live-race.log": "5d4b8d89d977dbbfda4f45440743e46cd71e3a2a7be565203131ff448d349f1c",
+    "catalog054.nrrOJQ/scylladb-rows-settled-mysql-fixture.log": "4252ef669b6b0abc7873857d3ebbca78f53f18d4d2b5eb23f4ac7a146a02dfb8",
+    "catalog054.nrrOJQ/scylladb-rows-settled-resource-check.log": "b9eac4f63df252772b7a69cd61ecce64cd5cc23822c41e63781a45eaf26cc60b",
+    "catalog054.nrrOJQ/scylladb-rows-settled-run.log": "4fa58a4800d0684b9a3d6298d307f667644e219d00174fb55208f3c70b5eb094",
+    "catalog054.nrrOJQ/scylladb-rows-settled-scylla-fixture.log": "f4d2a087cc836fbc4325e77e8ac908a84848acdfcf999f6b8d84e30af000fb22",
+    "catalog054.nrrOJQ/scylladb-rows-settled-target-fixture.log": "bf948358de179a36345145c078e0084498415bb2732571fc5e0984f62a7e4db2",
+    "catalog054.nrrOJQ/settled-reverse-plan-1.json": "0b1723bf71327d5c4d1b98d0afb836d4258f2ff31f1f25329526a40254c97908",
+    "catalog054.nrrOJQ/settled-reverse-plan-2.json": "0b1723bf71327d5c4d1b98d0afb836d4258f2ff31f1f25329526a40254c97908",
+    "catalog054.nrrOJQ/source-admitted.log": "01fe2dd1f2fe49cf1b263d7efe3ea8999d4e0fb7a28d1ae8e7904798685f6f43",
+    "catalog054.nrrOJQ/source-after.log": "aecc63c6e231fc725a72b07dd1ec272f4ddda063ad729688a0edfc3e3594f95c",
+    "catalog054.nrrOJQ/source-prep.log": "13544b12f67a1b7099e5391c4c65ee550f9c9f0c634d79b6f6f987b5cab8c2ca",
+    "catalog054.nrrOJQ/verification.json": "af8df3929d1f31b1674cf795a80baf3e20a43c333145d48919b6e9ca9cce8cf3"
+  },
+  "remaining": [
+    "Transactional native history materialization, Runner session retirement and verified reconciliation receipt",
+    "Separate runtime authorization and production recovery"
+  ]
+}

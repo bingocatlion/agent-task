@@ -101,7 +101,7 @@ describe("SopDesigner", () => {
     read.mockReset();
     send.mockReset();
     read.mockImplementation(async (path) => {
-      if (path === "/api/assistant/models") return { default: "cb-model", models: [{ id: "cb-model", name: "CB model" }, { id: "codex:gpt", name: "GPT", engine: "codex" }], engines: [{ id: "codebuddy", name: "CodeBuddy", configured: true }, { id: "codex", name: "Codex", configured: true }] };
+      if (path.startsWith("/api/assistant/models")) return { default: "cb-model", models: [{ id: "cb-model", name: "CB model" }, { id: "codex:gpt", name: "GPT", engine: "codex" }], engines: [{ id: "codebuddy", name: "CodeBuddy", configured: true }, { id: "codex", name: "Codex", configured: true }] };
       if (path.startsWith("/api/assistant/sessions?")) return stored ? [{ id: stored.id, projectId: stored.projectId, workflowId: stored.workflowId, updatedAt: "2026-11-17T08:00:00Z" }] : [];
       if (path.includes("/generation")) {
         if (!generation) throw Object.assign(new Error("not found"), { status: 404 });
@@ -295,7 +295,7 @@ describe("SopDesigner", () => {
     const original = read.getMockImplementation();
     read.mockImplementation(async (path) => {
       const data = await original(path);
-      if (path !== "/api/assistant/models") return data;
+      if (!path.startsWith("/api/assistant/models")) return data;
       return { ...data, engines: data.engines.map((item) => item.id === "codex" ? { ...item, configured: false } : item) };
     });
     reply({ type: "agentflow-credentials-changed" });

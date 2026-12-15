@@ -3,29 +3,35 @@ package repo
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/workflowstore"
 
 	"gorm.io/gorm"
 )
 
 func (r *CatalogRepo) loadGenericTemplate(id string) (GenericTemplate, bool) {
+	template, found, _ := readGenericTemplate(r.DB, id)
+	return template, found
+}
+
+func readGenericTemplate(db *gorm.DB, id string) (GenericTemplate, bool, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return GenericTemplate{}, false
+		return GenericTemplate{}, false, nil
 	}
 	var row genericTemplateRow
-	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil || len(row.Payload) == 0 {
-		return GenericTemplate{}, false
+	err := db.Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return GenericTemplate{}, false, nil
+	}
+	if err != nil {
+		return GenericTemplate{}, false, err
 	}
 	template, err := decodeGenericTemplate(row.Payload)
-	if err != nil {
-		return GenericTemplate{}, false
-	}
-	return template, true
+	return template, err == nil, err
 }
 
 func decodeGenericTemplate(raw []byte) (GenericTemplate, error) {
@@ -36,9 +42,7 @@ func decodeGenericTemplate(raw []byte) (GenericTemplate, error) {
 	if strings.TrimSpace(template.Workflow.ID) == "" {
 		return GenericTemplate{}, errors.New("generic template missing workflow id")
 	}
-	template.Workflow.Generic = true
-	template.Workflow.ProjectID = ""
-	template.Workflow.Shared = false
+	template.Workflow = workflowstore.NormalizeGeneric(template.Workflow)
 	return template, nil
 }
 
@@ -48,9 +52,7 @@ func (r *CatalogRepo) putGenericTemplate(template GenericTemplate) error {
 		return errors.New("generic template workflow id is required")
 	}
 	template.Workflow.ID = id
-	template.Workflow.Generic = true
-	template.Workflow.ProjectID = ""
-	template.Workflow.Shared = false
+	template.Workflow = workflowstore.NormalizeGeneric(template.Workflow)
 	if err := r.validateWorkflowNotifications(template.Workflow); err != nil {
 		return err
 	}
@@ -76,31 +78,56 @@ func (r *CatalogRepo) PutGenericTemplate(template GenericTemplate) error {
 	return r.putGenericTemplate(template)
 }
 
+func (r *CatalogRepo) lockGenericTemplate(id string) (GenericTemplate, error) {
+	var row genericTemplateRow
+	err := r.locking(r.DB).Where("id = ?", strings.TrimSpace(id)).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return GenericTemplate{}, errors.New("generic template not found")
+	}
+	if err != nil {
+		return GenericTemplate{}, err
+	}
+	return decodeGenericTemplate(row.Payload)
+}
+
 // UpdateGenericWorkflow writes the workflow half of a stored template and
 // leaves the bundled roles, rules and skills untouched.
 func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
-	if err := domain.ValidateWorkflowPreparation(workflow); err != nil {
+	return r.saveGenericWorkflow(workflow, false)
+}
+
+func (r *CatalogRepo) restoreGenericWorkflow(workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	return r.saveGenericWorkflow(workflow, true)
+}
+
+func (r *CatalogRepo) saveGenericWorkflow(workflow domain.WorkflowDefinition, restoring bool) (domain.WorkflowDefinition, error) {
+	var saved domain.WorkflowDefinition
+	err := r.catalogWrite(func(tx *CatalogRepo) error {
+		template, err := tx.lockGenericTemplate(workflow.ID)
+		if err != nil {
+			return err
+		}
+		if restoring {
+			workflow.Revision = template.Workflow.Revision
+			workflow.Version = max(workflow.Version, template.Workflow.Version)
+		}
+		saved, err = tx.writeGenericWorkflow(template, workflow)
+		return err
+	})
+	return saved, err
+}
+
+func (r *CatalogRepo) writeGenericWorkflow(template GenericTemplate, workflow domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
+	if err := workflowstore.ValidateDefinition(workflow); err != nil {
 		return domain.WorkflowDefinition{}, err
-	}
-	if err := domain.ValidateWorkflowKnowledge(workflow); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	if err := domain.ValidateWorkflowMetricStages(workflow); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	template, ok := r.GenericTemplateByWorkflow(workflow.ID)
-	if !ok {
-		return domain.WorkflowDefinition{}, errors.New("generic template not found")
 	}
 	old := template.Workflow
 	if workflow.Revision != old.Revision {
-		return domain.WorkflowDefinition{}, fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
+		return domain.WorkflowDefinition{}, workflowstore.RevisionConflict(old.Revision)
 	}
 	workflow.Revision = old.Revision + 1
 	now := time.Now().UTC()
-	workflow.Generic = true
-	workflow.ProjectID = ""
-	workflow.Shared = false
+	workflow = workflowstore.NormalizeGeneric(workflow)
 	if workflow.Version == 0 {
 		workflow.Version = template.Workflow.Version
 	}
@@ -122,10 +149,10 @@ func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) 
 		workflow.SandboxProfileID = template.Workflow.SandboxProfileID
 	}
 	workflow.UpdatedAt = now
-	if workflowContent(workflow) == workflowContent(old) {
+	if workflowstore.SameContent(workflow, old) {
 		return old, nil
 	}
-	workflow.PublishedRevision = workflowPublishedRevision(old)
+	workflow.PublishedRevision = workflowstore.PublishedRevision(old)
 	template.Workflow = workflow
 	if err := r.snapshotRevision("workflow", old.ID, old.Name, old.Version, old.Revision, old); err != nil {
 		return domain.WorkflowDefinition{}, err
@@ -140,36 +167,23 @@ func (r *CatalogRepo) UpdateGenericWorkflow(workflow domain.WorkflowDefinition) 
 // workflow graph, rules and skills stay untouched, and nothing is written
 // into the project agents table.
 func (r *CatalogRepo) UpdateGenericAgent(workflowID string, agent domain.AgentDefinition) (domain.AgentDefinition, error) {
-	template, ok := r.GenericTemplateByWorkflow(workflowID)
-	if !ok {
-		return domain.AgentDefinition{}, errors.New("generic template not found")
-	}
-	id := strings.TrimSpace(agent.ID)
-	if id == "" {
-		return domain.AgentDefinition{}, errors.New("agent id is required")
-	}
-	index := -1
-	for i, existing := range template.Agents {
-		if existing.ID == id {
-			index = i
-			break
+	var saved domain.AgentDefinition
+	err := r.catalogWrite(func(tx *CatalogRepo) error {
+		template, err := tx.lockGenericTemplate(workflowID)
+		if err != nil {
+			return err
 		}
+		saved, err = tx.writeGenericAgent(template, agent)
+		return err
+	})
+	return saved, err
+}
+
+func (r *CatalogRepo) writeGenericAgent(template GenericTemplate, agent domain.AgentDefinition) (domain.AgentDefinition, error) {
+	template, agent, err := workflowstore.EditGenericAgent(template, agent, time.Now())
+	if err != nil {
+		return domain.AgentDefinition{}, err
 	}
-	if index < 0 {
-		return domain.AgentDefinition{}, fmt.Errorf("角色 %q 不属于该通用模板", id)
-	}
-	existing := template.Agents[index]
-	agent.ID = id
-	agent.ProjectID = ""
-	agent.Shared = false
-	if agent.Version != 0 && agent.Version != existing.Version {
-		return domain.AgentDefinition{}, fmt.Errorf("角色 %q 版本冲突：当前版本已是 %d，请刷新后重改", id, existing.Version)
-	}
-	agent.Version = existing.Version + 1
-	if agent.UpdatedAt.IsZero() {
-		agent.UpdatedAt = time.Now().UTC()
-	}
-	template.Agents[index] = agent
 	if err := r.putGenericTemplate(template); err != nil {
 		return domain.AgentDefinition{}, err
 	}
@@ -179,37 +193,25 @@ func (r *CatalogRepo) UpdateGenericAgent(workflowID string, agent domain.AgentDe
 // PublishGenericWorkflow publishes only when the stored template has changed.
 func (r *CatalogRepo) PublishGenericWorkflow(id string) (domain.WorkflowDefinition, error) {
 	var published domain.WorkflowDefinition
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var row struct{ ID string }
-		if err := r.locking(tx.Table("generic_templates")).Select("id").Where("id = ?", id).Take(&row).Error; err != nil {
+	err := r.catalogWrite(func(tx *CatalogRepo) error {
+		template, err := tx.lockGenericTemplate(id)
+		if err != nil {
 			return err
 		}
-		catalog := *r
-		catalog.deps = &deps{DB: tx}
-		var err error
-		published, err = catalog.publishGenericWorkflow(id)
-		return err
+		if workflowNeedsPublish(template.Workflow) {
+			template.Workflow.Version = workflowstore.NextVersion(template.Workflow)
+			template.Workflow.Status = "published"
+			template.Workflow.Revision++
+			template.Workflow.PublishedRevision = template.Workflow.Revision
+			template.Workflow.UpdatedAt = time.Now().UTC()
+			if err := tx.putGenericTemplate(template); err != nil {
+				return err
+			}
+		}
+		published = template.Workflow
+		return nil
 	})
 	return published, err
-}
-
-func (r *CatalogRepo) publishGenericWorkflow(id string) (domain.WorkflowDefinition, error) {
-	template, ok := r.GenericTemplateByWorkflow(id)
-	if !ok {
-		return domain.WorkflowDefinition{}, errors.New("generic template not found")
-	}
-	if !workflowNeedsPublish(template.Workflow) {
-		return template.Workflow, nil
-	}
-	template.Workflow.Version = nextWorkflowVersion(template.Workflow)
-	template.Workflow.Status = "published"
-	template.Workflow.Revision++
-	template.Workflow.PublishedRevision = template.Workflow.Revision
-	template.Workflow.UpdatedAt = time.Now().UTC()
-	if err := r.putGenericTemplate(template); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	return template.Workflow, nil
 }
 
 // GenericTemplates returns every stored generic LOOP.

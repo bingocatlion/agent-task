@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 7,
+    "manifest": "007_run_access.json",
+    "sha256": "3bcd8626c9928de5aa0d031a5eae752f47dce9b94705679008a0605c5a05f3f2",
+    "verified": [
+      "v6 histories retained after v7 install",
+      "interrupted backfill stays unaudited until corrected and resumed",
+      "repeat install preserves v7 audit record"
+    ]
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "focusedRaceRuns": 3,
+    "focusedPackageSeconds": 15.923,
+    "packageCorpusRaceRuns": 3,
+    "packageCorpusSeconds": 117.576,
+    "packageCorpusScope": "single-member replica set; opt-in multi-member failover and large payload scenarios omitted",
+    "verified": [
+      "indexed access header omits run payload, workflow nodes, credentials and artifacts",
+      "legacy run reads its issue's project in the same snapshot and follows later issue moves",
+      "personal workspaces ignore issue fallback and incomplete scope projections fail closed",
+      "parallel issue creation keeps project-local allocation and core scope writes consistent",
+      "shared Runner requires both actor and machine owner to retain write access",
+      "project and personal defaults remain distinct across revocation, archive and deregistration",
+      "unshare and concurrent selection cannot leave a usable revoked preference",
+      "desktop grant writes service membership and the machine share in one transaction"
+    ]
+  },
+  "http": {
+    "tests": [
+      "TestMongoProjectRunHTTPAuthorizationTracksRoster",
+      "TestMongoRunnerTeamHTTPShareAndSelection"
+    ],
+    "raceRuns": 3,
+    "packageSeconds": 9.45,
+    "scope": "production run and team MongoDB stores injected into production HTTP middleware and project/Runner handlers; isolated SQLite fixture for accounts, tokens and platform load; workflow approval mutation and deployment startup excluded"
+  },
+  "verification": {
+    "sqlHttpRunnerAndProjectCases": 11,
+    "sqlHttpCommonGuardCases": 6,
+    "sqlRepoRunnerCases": 3,
+    "sqlRepoIssueLifecycleCases": 16,
+    "html": "team Runner and run access row visible in Chromium with zero page errors",
+    "localLogDirectory": "/tmp/maccess.DJ4dYT"
+  },
+  "remaining": [
+    "production MongoDB execution startup composition, account and credential integration",
+    "transactional shared Runner eligibility at dispatch and promotion, including queue handling after revocation",
+    "remaining issue operations and other execution storage domains",
+    "real workflow approval and Hub writeback on MongoDB",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and source cutover"
+  ]
+}

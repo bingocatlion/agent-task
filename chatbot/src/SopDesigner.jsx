@@ -3,6 +3,7 @@ import { useOptionalShell } from "../../mantis/web/src/Shell";
 import { WorkbenchButton } from "./WorkbenchControls";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, write, sessionPath, newId, mergeEvents, restoreStream, parseReply } from "./api.js";
+import { watchAssistantGeneration } from "./assistant-sdk.js";
 import { RichContent } from "./RichContent";
 import { ReplyTimeline } from "./ActivityTrace";
 import ModelPicker from "./ModelPicker";
@@ -130,7 +131,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
     let revision = 0;
     const load = () => {
       const requested = ++revision;
-      api("/api/assistant/models")
+      const scope = context.projectId ? new URLSearchParams({ surface: SURFACE, projectId: context.projectId }) : "";
+      api("/api/assistant/models?" + scope)
         .then((data) => current && requested === revision && setCatalog(data || {}))
         .catch((e) => current && requested === revision && setError(e.message));
     };
@@ -141,13 +143,14 @@ export default function SopDesigner({ search = location.search, canvas = window.
       setMenu(null);
       load();
     };
+    setCatalog({});
     load();
     window.addEventListener("message", onCredentialsChanged);
     return () => {
       current = false;
       window.removeEventListener("message", onCredentialsChanged);
     };
-  }, [canvas]);
+  }, [canvas, context.projectId]);
 
   const engine = engineOfModel(model, catalog.models);
   const engineList = useMemo(() => (catalog.engines || []).filter((item) =>
@@ -174,8 +177,8 @@ export default function SopDesigner({ search = location.search, canvas = window.
     setError("");
     owned.current.clear();
     if (!context.projectId || !context.workflowId) return;
-    const query = `?surface=${SURFACE}&workflowId=${encodeURIComponent(context.workflowId)}&projectId=${encodeURIComponent(context.projectId)}`;
-    api(`/api/assistant/sessions${query}`)
+    const query = new URLSearchParams({ surface: SURFACE, workflowId: context.workflowId, projectId: context.projectId });
+    api(`/api/assistant/sessions?${query}`)
       .then((rows) => {
         const latest = current && latestSession(rows, context.projectId, context.workflowId);
         if (latest) setSessionId(latest.id);
@@ -253,7 +256,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
     };
     const connect = () => {
       if (source || cancelled || typeof EventSource === "undefined") return false;
-      source = new EventSource(`${sessionPath(sessionId)}/generation?stream=1`);
+      source = watchAssistantGeneration(sessionId);
       source.addEventListener("generation", (e) => {
         void consume(JSON.parse(e.data)).catch((err) => !cancelled && setError(err.message));
       });
@@ -348,6 +351,7 @@ export default function SopDesigner({ search = location.search, canvas = window.
         approvalMode: "confirm",
         requireExactModel: !!model,
         workflowId: begun.workflowId ?? context.workflowId,
+        executionTarget: base ? base.executionTarget : catalog.executionTarget,
         canvas: begun.canvas ?? null,
         messages: [message],
       });

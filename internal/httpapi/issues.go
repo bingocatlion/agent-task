@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
 	"agentflow/internal/tracker"
 
@@ -40,6 +42,10 @@ type issuesHandlers struct {
 }
 
 func (h issuesHandlers) importTAPD(c *gin.Context) {
+	if _, supported := h.issueLifecycleStorage(); !supported {
+		respond(c, issueLifecycleUnavailable())
+		return
+	}
 	var req struct {
 		ProjectID          string            `json:"projectId"`
 		URL                string            `json:"url"`
@@ -52,7 +58,8 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	if strings.TrimSpace(req.ProjectID) == "" || strings.TrimSpace(req.URL) == "" {
+	req.ProjectID = strings.TrimSpace(req.ProjectID)
+	if req.ProjectID == "" || strings.TrimSpace(req.URL) == "" {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "projectId and url are required"})
 		return
 	}
@@ -62,6 +69,9 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	}
 	if _, ok := h.repo.Project(req.ProjectID); !ok {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "project not found"})
+		return
+	}
+	if !h.requireProjectWriter(c, req.ProjectID) {
 		return
 	}
 	ids := tapdImportRepositoryIDs(req.RepositoryID, req.RepositoryIDs)
@@ -75,6 +85,15 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 	}
 	if err := h.bindIssueRepositories(&probe); err != nil {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := h.assignIssueWorkflow(&probe, req.WorkflowID); err != nil {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if flow, ok := h.repo.Workflow(probe.WorkflowID); ok && !flow.Generic && !flow.Shared &&
+		flow.ProjectID != "" && flow.ProjectID != req.ProjectID {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "所选 LOOP 不属于导入项目"})
 		return
 	}
 	if h.sync == nil {
@@ -92,9 +111,8 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		return
 	}
 	previous := issue
-	if err := h.assignIssueWorkflow(&issue, req.WorkflowID); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+	if probe.WorkflowID != "" {
+		issue.WorkflowID = probe.WorkflowID
 	}
 	h.bindRequirementPlaybook(&issue)
 	h.applyTAPDImportRepositories(&issue, previous, probe, req.BaseBranch != nil || req.RepositoryBranches != nil)
@@ -103,11 +121,11 @@ func (h issuesHandlers) importTAPD(c *gin.Context) {
 		return
 	}
 	h.invalidateIssueClarifySessionOnRepositoryChange(&issue, previous)
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		respond(c, err)
 		return
 	}
-	stored, _ := h.repo.Issue(issue.ID)
+	stored, _ := h.issueStorage().Issue(issue.ID)
 	c.JSON(http.StatusOK, stored)
 }
 
@@ -151,15 +169,24 @@ func (h issuesHandlers) applyTAPDImportRepositories(issue *domain.Issue, previou
 func (h issuesHandlers) issues(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		h.tasks.syncTasks()
-		items := filterIssues(h.repo.Issues(), issueListQuery{
+		if h.tasks != nil {
+			h.tasks.syncTasks()
+		}
+		query := issueListQuery{
 			ProjectID: strings.TrimSpace(c.Query("projectId")),
 			Status:    strings.TrimSpace(c.Query("status")),
 			Source:    strings.TrimSpace(c.Query("source")),
 			Q:         strings.TrimSpace(c.Query("q")),
 			Assignee:  strings.TrimSpace(c.Query("assignee")),
-		})
-		if allowedProjects, restricted := h.visibleProjectIDSet(r); restricted {
+		}
+		allowedProjects, restricted := h.visibleProjectIDSet(r)
+		source, err := h.listIssues(r, query.ProjectID, allowedProjects, restricted)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		items := filterIssues(source, query)
+		if restricted {
 			visible := make([]domain.Issue, 0, len(items))
 			for _, item := range items {
 				if item.ProjectID == "" || allowedProjects[item.ProjectID] {
@@ -227,7 +254,22 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		}
 		v := req.Issue
 		branchesProvided := v.RepositoryBranches != nil
-		existing, found := h.repo.Issue(v.ID)
+		storage := h.issueStorage()
+		editor, versioned := storage.(issuestore.VersionedEditor)
+		var existing domain.Issue
+		var version string
+		var found bool
+		if versioned && v.ID != "" {
+			var err error
+			existing, version, err = editor.IssueForEdit(r.Context(), v.ID)
+			if err != nil && !errors.Is(err, issuestore.ErrIssueNotFound) {
+				respondIssueContent(c, err)
+				return
+			}
+			found = err == nil
+		} else {
+			existing, found = storage.Issue(v.ID)
+		}
 		// Only a conversation workspace records which conversation created a
 		// requirement, and deleting that conversation may delete the
 		// requirement with it, so a client cannot set or move it.
@@ -251,6 +293,22 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			v = mergeIssueEdit(v, existing)
 		} else if !h.requireProjectWriter(c, v.ProjectID) {
 			return
+		}
+		if _, supported := h.issueLifecycleStorage(); !supported {
+			if v.Status == "" && found {
+				v.Status = existing.Status
+			}
+			currentStatus := strings.ToLower(strings.TrimSpace(existing.Status))
+			requestedStatus := strings.ToLower(strings.TrimSpace(v.Status))
+			if requestedStatus != currentStatus && (requestedStatus == "closed" || currentStatus == "closed") {
+				respond(c, issueLifecycleUnavailable())
+				return
+			}
+			v.Status, v.LatestTaskID = requestedStatus, existing.LatestTaskID
+			if versioned && existing.LatestTaskID != "" {
+				// Record audit only for the fields the scoped editor can change.
+				v.Status, v.CloseSource = existing.Status, existing.CloseSource
+			}
 		}
 		if len(files) > 0 && (v.ID != "" || (req.SyncTarget != "" && !strings.EqualFold(req.SyncTarget, "local"))) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "图片只能随新需求一起保存到平台"})
@@ -291,13 +349,19 @@ func (h issuesHandlers) issues(c *gin.Context) {
 		if v.Priority == "" {
 			v.Priority = "medium"
 		}
-		if _, ok := h.repo.Project(v.ProjectID); !ok {
+		if _, ok, err := h.projectAccessStore().ProjectMembership(v.ProjectID); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目权限暂不可用"})
+			return
+		} else if !ok {
 			c.JSON(400, map[string]string{"error": "project not found"})
 			return
 		}
 		h.bindRequirementPlaybook(&v)
 		if v.AssigneeUserID > 0 {
-			if _, ok := h.repo.User(v.AssigneeUserID); !ok {
+			if _, ok, err := h.accountStorage().Identity(v.AssigneeUserID); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "需求责任人暂不可用"})
+				return
+			} else if !ok {
 				c.JSON(400, map[string]string{"error": "assignee must reference an existing user"})
 				return
 			}
@@ -329,19 +393,23 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			target := strings.ToLower(strings.TrimSpace(req.SyncTarget))
 			switch target {
 			case "gongfeng", "tapd":
+				if _, supported := h.issueLifecycleStorage(); !supported {
+					respond(c, issueLifecycleUnavailable())
+					return
+				}
 				created, err := h.createIssueOnTracker(v, target)
 				if err != nil {
 					respond(c, err)
 					return
 				}
-				stored, _ := h.repo.Issue(created.ID)
+				stored, _ := h.issueStorage().Issue(created.ID)
 				if stored.ID != "" {
 					h.recordIssueOperation(c, &stored, "create", "创建需求")
-					if err := h.repo.PutIssue(stored); err != nil {
+					if err := h.issueStorage().PutIssue(stored); err != nil {
 						respond(c, err)
 						return
 					}
-					stored, _ = h.repo.Issue(stored.ID)
+					stored, _ = h.issueStorage().Issue(stored.ID)
 				}
 				h.writeIssueView(c, 200, stored)
 				return
@@ -370,18 +438,54 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			if !ok {
 				return
 			}
-			err = h.repo.CreateIssueWithImages(v, images)
+			err = storage.CreateIssueWithImages(v, images)
+		} else if versioned && found {
+			var writerID int64
+			if h.authRequired() && !h.isPlatformAdmin(r) {
+				user, _ := h.requestUser(r, true)
+				if user == nil || user.ID <= 0 {
+					respondIssueContent(c, issuestore.ErrIssueEditForbidden)
+					return
+				}
+				writerID = user.ID
+			}
+			err = editor.PutIssueAtVersion(r.Context(), v, existing.ProjectID, version, writerID)
+		} else if scoped, ok := storage.(issuestore.ScopedContentStore); ok {
+			err = scoped.PutIssueForScope(c.Request.Context(), v, existing.ProjectID, found)
 		} else {
-			err = h.repo.PutIssue(v)
+			err = storage.PutIssue(v)
 		}
 		if err != nil {
-			respond(c, err)
+			respondIssueContent(c, err)
 			return
 		}
-		stored, _ := h.repo.Issue(v.ID)
+		stored, _ := storage.Issue(v.ID)
 		h.writeIssueView(c, 200, stored)
 		return
 	}
+}
+
+func (h issuesHandlers) listIssues(r *http.Request, project string, allowed map[string]bool, restricted bool) ([]domain.Issue, error) {
+	store := h.issueStorage()
+	lister, scoped := store.(issuestore.ProjectScopedLister)
+	if !scoped {
+		return store.Issues(), nil
+	}
+	var projects []string
+	if project != "" {
+		if restricted && !allowed[project] {
+			return []domain.Issue{}, nil
+		}
+		projects = []string{project}
+	} else if restricted {
+		projects = []string{""}
+		for id, visible := range allowed {
+			if visible && id != "" {
+				projects = append(projects, id)
+			}
+		}
+	}
+	return lister.ListIssuesForProjects(r.Context(), projects)
 }
 
 // mergeIssueEdit fills fields the editor left empty from the stored issue.
@@ -465,6 +569,21 @@ type issueRoute struct {
 	methods []string
 }
 
+func issueLifecycleUnavailable() HTTPError {
+	return HTTPError{http.StatusNotImplemented, "当前需求存储尚未接入需求执行和生命周期操作"}
+}
+
+func contentIssueRoute(path, method string) bool {
+	switch path {
+	case "/api/issues/:id":
+		return method == http.MethodGet
+	case "/api/issues/:id/images/:imageId", "/api/issues/:id/comments":
+		return true
+	default:
+		return false
+	}
+}
+
 var issueRoutes = map[string]issueRoute{
 	"/api/issues/:id":                     {handle: issuesHandlers.issueDetail, methods: []string{http.MethodGet, http.MethodDelete}},
 	"/api/issues/:id/images/:imageId":     {handle: issuesHandlers.issueImage, methods: []string{http.MethodGet}},
@@ -483,7 +602,7 @@ var issueRoutes = map[string]issueRoute{
 }
 
 func (h issuesHandlers) issue(c *gin.Context) {
-	issue, ok := h.repo.Issue(c.Param("id"))
+	issue, ok := h.issueStorage().Issue(c.Param("id"))
 	if !ok {
 		c.JSON(404, map[string]string{"error": "issue not found"})
 		return
@@ -500,6 +619,10 @@ func (h issuesHandlers) issue(c *gin.Context) {
 	} else if !h.requireProjectWriter(c, issue.ProjectID) {
 		return
 	}
+	if _, supported := h.issueLifecycleStorage(); !supported && !contentIssueRoute(c.FullPath(), c.Request.Method) {
+		respond(c, issueLifecycleUnavailable())
+		return
+	}
 	if c.FullPath() == "/api/issues/:id" && c.Request.Method == http.MethodDelete {
 		h.deleteIssue(c, issue)
 		return
@@ -513,7 +636,7 @@ func (h issuesHandlers) clarifyModels(c *gin.Context, issue domain.Issue) {
 	if !h.requireProjectWriter(c, issue.ProjectID) {
 		return
 	}
-	user, err := h.repo.ResponsibleUser(issue)
+	user, err := h.issueStorage().ResponsibleUser(issue)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -563,15 +686,15 @@ func (h issuesHandlers) recordIssueOperation(c *gin.Context, issue *domain.Issue
 }
 
 func (h issuesHandlers) appendStoredOperation(c *gin.Context, issueID, action, detail string) (domain.Issue, error) {
-	stored, ok := h.repo.Issue(issueID)
+	stored, ok := h.issueStorage().Issue(issueID)
 	if !ok {
 		return domain.Issue{}, fmt.Errorf("issue not found")
 	}
 	h.recordIssueOperation(c, &stored, action, detail)
-	if err := h.repo.PutIssue(stored); err != nil {
+	if err := h.issueStorage().PutIssue(stored); err != nil {
 		return domain.Issue{}, err
 	}
-	saved, _ := h.repo.Issue(issueID)
+	saved, _ := h.issueStorage().Issue(issueID)
 	return saved, nil
 }
 
@@ -689,13 +812,13 @@ func clarificationComment(issue domain.Issue, summary string) string {
 func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
 	ids := v.EffectiveRepositoryIDs()
 	if len(ids) == 0 {
-		if project, ok := h.repo.Project(v.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+		if project, ok := h.executionProject(v.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
 			ids = []string{project.DefaultRepositoryID}
 		}
 	}
 	repositories := make([]domain.Repository, 0, len(ids))
 	for _, id := range ids {
-		repository, ok := h.repo.Repository(id)
+		repository, ok := h.repositoryStorage().Repository(id)
 		if !ok || repository.ProjectID != v.ProjectID {
 			return fmt.Errorf("repository must belong to issue project")
 		}
@@ -858,7 +981,7 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	if issue == nil || !domain.IsRequirementWorkItem(*issue) || issue.WithoutSOP() {
 		return
 	}
-	project, ok := h.repo.Project(issue.ProjectID)
+	project, ok := h.executionProject(issue.ProjectID)
 	if !ok {
 		return
 	}

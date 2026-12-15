@@ -855,10 +855,21 @@ small {
   color: var(--muted);
   margin: 15px 0;
 }
-.markdown a {
+.markdown a,
+.markdown .markdown-file-link {
   color: #2958a4;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.markdown .markdown-file-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.markdown .markdown-file-link:disabled {
+  cursor: wait;
 }
 .markdown .definition-code-link {
   text-decoration: none;

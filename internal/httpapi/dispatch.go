@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 )
 
 type dispatchRequest struct {
@@ -38,26 +40,30 @@ func botStartOriginFrom(ctx context.Context) (domain.BotChatOrigin, bool) {
 }
 
 func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
-	issue, ok := d.repo.Issue(req.IssueID)
+	lifecycle, supported := d.issueLifecycleStorage()
+	if !supported {
+		return domain.Task{}, issueLifecycleUnavailable()
+	}
+	issue, ok := d.issueStorage().Issue(req.IssueID)
 	if !ok {
 		return domain.Task{}, HTTPError{http.StatusNotFound, "issue not found"}
 	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" {
 		return domain.Task{}, HTTPError{http.StatusConflict, reason}
 	}
-	responsible, err := d.repo.ResponsibleUser(issue)
+	responsible, err := d.issueStorage().ResponsibleUser(issue)
 	if err != nil {
 		return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
 	}
 	if issue.AssigneeUserID == 0 {
-		issue, err = d.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		issue, err = d.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
 			if current.AssigneeUserID == 0 {
 				current.AssigneeUserID = responsible.ID
 			}
 			return nil
 		})
 		if err != nil {
-			if errors.Is(err, repo.ErrIssueNotFound) {
+			if errors.Is(err, issuestore.ErrIssueNotFound) {
 				return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
 			}
 			return domain.Task{}, err
@@ -78,27 +84,8 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			return domain.Task{}, HTTPError{http.StatusBadRequest, "该需求不使用 LOOP，请先选择要运行的 LOOP"}
 		}
 	}
-	project, _ := d.repo.Project(issue.ProjectID)
-	workflowID := strings.TrimSpace(req.WorkflowID)
-	if workflowID == "" {
-		workflowID = issue.WorkflowID
-	}
-	if workflowID == "" {
-		if playbook := domain.ResolveSOPBindings(issue, project); len(playbook) > 0 {
-			workflowID = playbook[0].WorkflowID
-		}
-	}
-	if workflowID == "" {
-		if wf, ok := d.repo.Workflow(repo.ProjectIssueWorkflowID(issue.ProjectID)); ok && wf.ID != "" {
-			workflowID = wf.ID
-		}
-	}
-	if workflowID == "" {
-		workflowID = repo.DefaultWorkflowID(issue.Source, issue.Kind)
-	}
-	if workflowID == "" {
-		workflowID = project.WorkflowID
-	}
+	project, _ := d.executionProject(issue.ProjectID)
+	workflowID := d.issueDispatchWorkflow(issue, project, req.WorkflowID)
 	if workflowID == "" {
 		return domain.Task{}, HTTPError{http.StatusBadRequest, "issue requires a workflow (bind to LOOP first)"}
 	}
@@ -109,9 +96,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			}
 		}
 	}
-	hasSameSOP := d.repo.IssueHasTaskForWorkflow(issue.ID, workflowID)
+	hasSameSOP := lifecycle.IssueHasTaskForWorkflow(issue.ID, workflowID)
 	// A schedule only picks up untouched issues; another LOOP lane is a human decision.
-	if scheduled && d.repo.IssueHasTask(issue.ID) {
+	if scheduled && lifecycle.IssueHasTask(issue.ID) {
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求已经跑过 LOOP"}
 	}
 	if !scheduled && !req.Rerun && hasSameSOP {
@@ -120,19 +107,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	if req.Rerun && !hasSameSOP {
 		return domain.Task{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
-	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 {
-		if p, ok := d.repo.Project(issue.ProjectID); ok && strings.TrimSpace(p.DefaultRepositoryID) != "" {
-			repositoryIDs = []string{p.DefaultRepositoryID}
-		}
-	}
-	var boundRepositories []domain.Repository
-	for _, id := range repositoryIDs {
-		repository, found := d.repo.Repository(id)
-		if !found || repository.ProjectID != issue.ProjectID {
-			return domain.Task{}, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
-		}
-		boundRepositories = append(boundRepositories, repository)
+	boundRepositories, err := d.dispatchRepositories(context.Background(), issue, project)
+	if err != nil {
+		return domain.Task{}, err
 	}
 	branchSelection := issue
 	if len(boundRepositories) > 0 && legacyIssueDefaultBranch(branchSelection.BaseBranch, boundRepositories[0]) {
@@ -156,17 +133,9 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		repositories = append(repositories, rc)
 	}
-	input := issue.Title + "\n\n" + issue.Description
-	if block := issue.IdentityBlock(); block != "" {
-		input += "\n\n" + block
-	}
-	// Assign workspace directories before building the prompt so the Agent
-	// sees the real per-repository directories. The engine re-assigns the
-	// same values.
+	input := issueDispatchInput(issue)
+	// Match the checkout layout used in the prompt and the engine.
 	domain.AssignRepositoryDirs(repositories)
-	if summary := strings.TrimSpace(issue.Clarification.Summary); summary != "" {
-		input += "\n\nClarification summary:\n" + summary
-	}
 	if len(repositories) > 0 && req.WorkspaceRunID == "" {
 		if len(repositories) == 1 {
 			input += "\n\nRepository context (frozen): the repository is checked out in a first-level subdirectory; LOOP deliverables stay at the workspace root"
@@ -208,10 +177,30 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		displayRepository = repositories[0]
 	}
 	task := domain.Task{ID: taskID, IssueID: issue.ID, AgentID: issue.AssigneeID, WorkflowID: workflowID, Status: "queued", Repository: displayRepository, DispatchMode: dispatchMode, ScheduleJobID: strings.TrimSpace(req.ScheduleJobID), TriggerOrigin: triggerOrigin}
-	stored, created, err := d.repo.ReserveIssueDispatch(task)
+	reserve := lifecycle.ReserveIssueDispatch
+	if scoped, ok := lifecycle.(issuestore.ProjectDispatchReserver); ok {
+		reserve = func(task domain.Task) (domain.Task, bool, error) {
+			return scoped.ReserveIssueDispatchForProject(task, issue.ProjectID)
+		}
+	}
+	ctx := context.Background()
+	managed := d.issueDispatchRecovery != nil && strings.TrimSpace(issue.ProjectID) != ""
+	if managed {
+		attempts, supported := lifecycle.(issuestore.DispatchAttemptReserver)
+		if !supported {
+			return domain.Task{}, issueLifecycleUnavailable()
+		}
+		reserve = func(task domain.Task) (domain.Task, bool, error) {
+			return attempts.ReserveIssueDispatchAttempt(ctx, task, issue.ProjectID)
+		}
+	}
+	stored, created, err := reserve(task)
 	if err != nil {
-		if errors.Is(err, repo.ErrIssueNotFound) {
+		if errors.Is(err, issuestore.ErrIssueNotFound) {
 			return domain.Task{}, HTTPError{http.StatusNotFound, err.Error()}
+		}
+		if errors.Is(err, issuestore.ErrIssueScopeChanged) {
+			return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
 		}
 		return domain.Task{}, err
 	}
@@ -221,10 +210,10 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		}
 		return domain.Task{}, HTTPError{http.StatusConflict, "该需求的这条 LOOP 正在创建或已经完成首次执行，请选择重新运行"}
 	}
-	issue.LatestTaskID = stored.ID
-	issue.Status = "in_progress"
-	if req.WorkspaceRunID == "" {
-		if err := d.repo.PutIssue(issue); err != nil {
+	if !managed && req.WorkspaceRunID == "" {
+		issue.LatestTaskID = stored.ID
+		issue.Status = "in_progress"
+		if err := d.issueStorage().PutIssue(issue); err != nil {
 			task.Status = "failed"
 			_ = d.repo.PutTask(task)
 			return domain.Task{}, err
@@ -244,13 +233,30 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			exec.BotOriginID = repo.BotIssueOriginID(origin.ConversationID, issue.ID)
 		}
 	}
-	run, err := d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
+	var run domain.Run
+	if managed {
+		run, err = d.engine.StartReservedIssueRun(ctx, workflowID, input, repositories, exec, stored.DispatchGeneration)
+	} else {
+		run, err = d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
+	}
 	if err != nil {
+		if managed {
+			if failures, ok := lifecycle.(issuestore.DispatchAttemptFailureRecorder); ok {
+				failureErr := failures.RecordIssueDispatchFailure(ctx, stored, issue.ProjectID, req.WorkspaceRunID != "")
+				if failureErr != nil {
+					return domain.Task{}, errors.Join(err, failureErr)
+				}
+			}
+			if errors.Is(err, runstore.ErrWorkspaceInUse) {
+				return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
+			}
+			return domain.Task{}, err
+		}
 		if req.WorkspaceRunID != "" {
 			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {
 				return domain.Task{}, errors.Join(err, releaseErr)
 			}
-			if errors.Is(err, repo.ErrWorkspaceInUse) {
+			if errors.Is(err, runstore.ErrWorkspaceInUse) {
 				return domain.Task{}, HTTPError{http.StatusConflict, err.Error()}
 			}
 			return domain.Task{}, err
@@ -258,7 +264,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		task.Status = "failed"
 		_ = d.repo.PutTask(task)
 		issue.Status = "blocked"
-		_ = d.repo.PutIssue(issue)
+		_ = d.issueStorage().PutIssue(issue)
 		return domain.Task{}, err
 	}
 	if exec.BotOriginID != "" {
@@ -267,13 +273,23 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			log.Printf("bot chat origin of run %s not recorded: %v", run.ID, err)
 		}
 	}
+	if managed {
+		d.engine.SupersedeIssueRuns(issue.ID, run.ID)
+		bound, ok := d.repo.Task(stored.ID)
+		if !ok || bound.RunID != run.ID {
+			return domain.Task{}, HTTPError{http.StatusConflict, "无法确认需求派发的原始任务"}
+		}
+		return bound, nil
+	}
+	issue.LatestTaskID = stored.ID
+	issue.Status = "in_progress"
 	// Bind only after the run actually starts. A second lane keeps the LOOP
 	// that already ran; a stored list of several LOOPs is left unchanged.
 	// A failed start returns above and does not reach this write.
 	if issue.WithoutSOP() {
 		issue.SOPMode, issue.AutomationState = domain.IssueSOPUse, "eligible"
 	}
-	alreadyStarted := strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != workflowID && d.repo.IssueHasTaskForWorkflow(issue.ID, issue.WorkflowID)
+	alreadyStarted := strings.TrimSpace(issue.WorkflowID) != "" && issue.WorkflowID != workflowID && lifecycle.IssueHasTaskForWorkflow(issue.ID, issue.WorkflowID)
 	if len(issue.SOPBindings) > 1 {
 		if strings.TrimSpace(issue.WorkflowID) == "" {
 			issue.WorkflowID = workflowID
@@ -284,18 +300,56 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			issue.SOPBindings[0].WorkflowID = workflowID
 		}
 	}
-	if err := d.repo.PutIssue(issue); err != nil {
+	if err := d.issueStorage().PutIssue(issue); err != nil {
 		return domain.Task{}, err
 	}
 	// Starting the issue over is not a retry of the previous run, so the
 	// container that run was holding for a retry has no reader left.
 	d.engine.SupersedeIssueRuns(issue.ID, run.ID)
 	task.RunID, task.Status, task.Repository = run.ID, taskStatusFromRun(run.Status), run.Repository
+	if linker, ok := d.issueDispatchRecovery.(issuestore.DispatchReservationLinker); ok {
+		return linker.LinkIssueDispatchReservation(ctx, task, issue.ProjectID)
+	}
 	if err := d.repo.PutTask(task); err != nil {
 		return domain.Task{}, err
 	}
 	stored, _ = d.repo.Task(task.ID)
 	return stored, nil
+}
+
+func (d deps) issueDispatchWorkflow(issue domain.Issue, project domain.Project, workflowID string) string {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		workflowID = issue.WorkflowID
+	}
+	if workflowID == "" {
+		if playbook := domain.ResolveSOPBindings(issue, project); len(playbook) > 0 {
+			workflowID = playbook[0].WorkflowID
+		}
+	}
+	if workflowID == "" {
+		if wf, ok := d.workflowCatalog().Workflow(repo.ProjectIssueWorkflowID(issue.ProjectID)); ok && wf.ID != "" {
+			workflowID = wf.ID
+		}
+	}
+	if workflowID == "" {
+		workflowID = repo.DefaultWorkflowID(issue.Source, issue.Kind)
+	}
+	if workflowID == "" {
+		workflowID = project.WorkflowID
+	}
+	return workflowID
+}
+
+func issueDispatchInput(issue domain.Issue) string {
+	input := issue.Title + "\n\n" + issue.Description
+	if block := issue.IdentityBlock(); block != "" {
+		input += "\n\n" + block
+	}
+	if summary := strings.TrimSpace(issue.Clarification.Summary); summary != "" {
+		input += "\n\nClarification summary:\n" + summary
+	}
+	return input
 }
 
 func primaryTaskID(issueID, workflowID string) string {
@@ -343,4 +397,27 @@ func appendSOPHandoff(issue domain.Issue, project domain.Project, workflowID, in
 	}
 	input += "\nContinue from those deliverables; do not redo the previous LOOP."
 	return input
+}
+
+func (d deps) dispatchRepositories(ctx context.Context, issue domain.Issue, project domain.Project) ([]domain.Repository, error) {
+	ids := issue.EffectiveRepositoryIDs()
+	if len(ids) == 0 && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+		repository, found, err := d.repositoryStorage().DefaultRepository(ctx, project.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+		}
+		return []domain.Repository{repository}, nil
+	}
+	var out []domain.Repository
+	for _, id := range ids {
+		repository, found := d.repositoryStorage().Repository(id)
+		if !found || repository.ProjectID != issue.ProjectID {
+			return nil, HTTPError{http.StatusBadRequest, "bound repository is invalid"}
+		}
+		out = append(out, repository)
+	}
+	return out, nil
 }

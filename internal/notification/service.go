@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/schedulestore"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 
 type Service struct {
 	Store          *repo.Store
+	ScheduleJobs   schedulestore.Reader
 	Provider       Provider
 	GenerateReport ReportGenerator
 	Interactions   *botinteraction.Service
@@ -293,7 +295,11 @@ func (s *Service) ProcessOne(ctx context.Context) (bool, error) {
 		return stop("cancelled", "通知项目不匹配")
 	}
 	if item.SourceType == "schedule_job" {
-		job, ok := s.Store.ScheduleJob(item.SourceID)
+		jobs := s.ScheduleJobs
+		if jobs == nil {
+			jobs = s.Store.CatalogRepo
+		}
+		job, ok := jobs.ScheduleJob(item.SourceID)
 		if !ok || job.ProjectID != item.ProjectID {
 			return stop("cancelled", "定时任务已删除或项目已变更")
 		}

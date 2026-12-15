@@ -1,0 +1,25 @@
+{
+  "kind": "scylladb-v26-tls-isolated-component-r5",
+  "passed": true,
+  "goExit": 0,
+  "goRaceTestSeconds": 11.85,
+  "fixtureVersion": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "controllerSHA256": "bd8153a34c8cfbc6e029b1c8cc4790c44eb39e1d07ab1fbeef0f5a5ccce90233",
+  "testManifestSHA256": "11a3bfa1bf2a1acbbc1f80b939cbd9f5c70fc072ce556673675c8b27494f0706",
+  "phaseReceiptSHA256": {
+    "preflight": "59f70577fcbcf2f0d7649262d23f07e414d080f796f5e5fd0be4aa2003d00605",
+    "catalog": "671f3073de71e696631360f07e3f37634fc9b2af7ec3dd2e78553b99297cfbba",
+    "apply": "eb4c4ce49c158955367831196fe5f6fc93586f1a25994ae5a4dc639818b7aeb8",
+    "verify": "266aa8a98ff34d396f4b931963b1163f03d345438e883f51d9b33921e15d5451"
+  },
+  "exactGrantReceiptSHA256": {
+    "apply": "3fa6251a6b29ffa6b86d124b8a1bc45aca0b3a4aaf87e3cb86d55f5b74edf010",
+    "verify": "3fa6251a6b29ffa6b86d124b8a1bc45aca0b3a4aaf87e3cb86d55f5b74edf010"
+  },
+  "minimumPhysicalAvailableBytes": 6980255744,
+  "physicalFloorBytes": 5368709120,
+  "scope": "Local authenticated TLS component only. No three-store cutback or production use exercised.",
+  "cleanup": "Owned container, volume, network, scratch and RAM removed and absence checked.",
+  "rawEvidenceFiles": 43,
+  "rawEvidenceManifestSHA256": "3053f6ba578ded13cf8f2fab6ce7d86885187a7d687211a4f983729fff7365c5"
+}

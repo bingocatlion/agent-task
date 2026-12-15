@@ -186,7 +186,7 @@ func (h *spacesHandlers) laneWorkspace(run domain.Run) spaceLaneWorkspace {
 	case !run.WorkspaceCleanedAt.IsZero():
 		ws.State = "cleaned"
 	}
-	if cp, ok := h.repo.WorkspaceCheckpoint(run.ID); ok {
+	if cp, ok := h.workspaceStorage().WorkspaceCheckpoint(run.ID); ok {
 		ws.SavedAt, ws.Error = cp.SavedAt, roomTrim(cp.Error, 300)
 		if ws.State != "running" && cp.SavedAt != nil {
 			ws.State = "sleeping"

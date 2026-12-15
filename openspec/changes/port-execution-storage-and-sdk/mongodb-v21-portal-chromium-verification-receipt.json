@@ -1,0 +1,38 @@
+{
+  "kind": "mongodb-v21-portal-live-verification",
+  "passed": true,
+  "candidateSealedPathManifestSHA256": "410e83c96b30b8e861ef1b0321de54bc0b6248735280826cdaea1af767d1b409",
+  "desktopEmbeddedBinariesSHA256": {
+    "mantis-execution": "7415653ee9737e825ab5fad61b09c9412e841ec550c8a67d64bb9f6a8a2d09b4",
+    "mantis-runner": "6d695db7fc3abe5f011cb4258a471154bfe7ac796b10c68bb9d29644e5c9d1c3"
+  },
+  "portalAssetArchiveSHA256": "05a5c18afd26b1602870c5e6c9f6b1f2b6babea1fea8be823b3aa55525158ce9",
+  "portalBuiltAssetManifestSHA256": "32b09d6db02ed5ecb4c5485436076387f77b76ae08a0bd28cefffaba307e250d",
+  "fixtures": {
+    "node": "22.23.5",
+    "chromiumSource": "Google Chrome locally installed; version in portal-toolchain.log",
+    "playwright": "1.64.1",
+    "mongo": "7.0.34 local single-member replica set"
+  },
+  "browserAndIndependentPeer": {
+    "projectId": "startup-project",
+    "scheduleId": "asset-0b4ec983f5838fad4cbde41a",
+    "version": 1,
+    "scopedHistory": true,
+    "skipped": true,
+    "viewerStatus": 403,
+    "wasmSha256": "09f9f52c98c2744cca21f8d99c8a4b2b532fb81d525b4e4876ff2b57f850a141"
+  },
+  "asserted": [
+    "Portal bootstrap features projectSchedulesEnabled=true and issueCalendarEnabled=true, schedulerEnabled=false",
+    "loaded WASM bytes hash exactly matched current verified bundle",
+    "browser writer sends disabled native schedule and receives saved revision 1",
+    "viewer sees project-scoped skipped history and cannot write; independent API peer reads the schedule",
+    "no legacy /api/schedule-jobs requests"
+  ],
+  "minimumPhysicalAvailableBytes": 6739419136,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Fresh Mongo fixture container and network zero; verified DMG and owned RAM detached.",
+  "rawEvidenceFiles": 45,
+  "rawEvidenceManifestSHA256": "e075b462bfd49615f047ccd6944e3f791b7d8dbf893b314aec1ff3b57de8378e"
+}

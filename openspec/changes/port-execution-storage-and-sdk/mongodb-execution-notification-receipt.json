@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 14,
+    "manifest": "014_execution_notification_outbox.json",
+    "sha256": "87ef11cbff1224e11c049d87d74b9401c11b65de95b1b41e2a38d577116957b5",
+    "fixture": "MongoDB 7.0.34, single-member local replica set",
+    "upgradeVerified": "Explicit v13 to v14 upgrade preserves earlier checksums and does not replay prior approval events. Startup refuses an incomplete catalog and an audited index that has been dropped."
+  },
+  "binaries": {
+    "executionSHA256": "1903caa062c799bd8dc414d56db62f798122d4b5a8d98a785fb6e10e71a74b48",
+    "runnerSHA256": "e544e3dd0285e6ad311d64042995a4af914688d6eed46be5db3996bd212f88d5",
+    "hubSHA256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242"
+  },
+  "workflow": {
+    "test": "TestMongoFixedExecutionDeliversWorkflowNotificationsAndWritesBackHub",
+    "run": "run-1797188513688035000",
+    "hubTask": "t_a2f204947539a0b4464590dafe8b8bb2b0194294f826d342c9d81353986a34d2",
+    "completionDelivery": "cabe693f0fc35a216fcfe0113f5f21b616c63dea7b8f06a919119314525c3fbc",
+    "provider": "production DingTalk outbound adapter with a local HTTP transport fixture for access-token and batch-send requests",
+    "runtime": "audited MongoDB fixed API and engine in the Go integration process with independent native Runner and Hub processes",
+    "verified": [
+      "project operator selected a recipient after a trusted binding and a successful trial receipt",
+      "two send workers shared the same MongoDB queue; the waiting gate produced one provider receipt",
+      "the completed run's ambiguous provider response produced send_unknown; explicit retry was rejected",
+      "the viewer could inspect receipts but could not approve the run or confirm a receipt; an outsider could not list receipts",
+      "the authorized confirmation changed the original generation to sent and repeating the same keyed request succeeded",
+      "packaged MUI and Rust SDK approved the run, displayed both notifications and showed the selected workflow bot",
+      "the Hub reviewed the original task and updated only its tasks.md checklist entry"
+    ]
+  },
+  "verification": {
+    "localLogDirectory": "/tmp/mnotify.T5NdQy",
+    "firstBrowserLog": "notification-binary-chrome-initial.log",
+    "firstBrowserPackageSeconds": 15.491,
+    "browserRepeatLog": "notification-binary-chrome-repeat.log",
+    "browserRepeatPackageSeconds": 24.36,
+    "browserTotalPasses": 3,
+    "priorBinaryRegressionLog": "notification-binary-prior-regression.log",
+    "priorBinaryRegressionPasses": 4,
+    "priorBinaryRegressionPackageSeconds": 27.997,
+    "outboxRaceRepetitions": 3,
+    "outboxRaceLog": "notification-outbox-focus-retry-race.log",
+    "outboxRaceSeconds": 5.888,
+    "upgradeAndCLIRepetitions": 3,
+    "upgradeAndCLILog": "notification-outbox-upgrade-cli-final-race.log",
+    "upgradeAndCLIPackageSeconds": 20.052,
+    "providerFixtureRaceRepetitions": 3,
+    "providerFixtureRaceLog": "notification-worker-transport-race.log",
+    "providerFixtureRaceSeconds": 2.248,
+    "originalProviderPackageRegression": "notification-provider-package-regression.log",
+    "originalSQLNotificationAndAuthorizationRegression": "notification-sql-http-engine-regression.log",
+    "mongoCorpusLog": "notification-mongo-corpus.log",
+    "mongoCorpusSeconds": 73.192,
+    "mongoCorpusPassingCases": 87,
+    "mongoCorpusSkippedOptIns": 5,
+    "mongoCorpusScope": "Includes the native catalog CLI and lost-commit fault injection. Three multi-member failover and two expanded Skill budget suites remain optional.",
+    "packagedWebBuild": "notification-web-build-retry.log"
+  },
+  "remaining": [
+    "external production DingTalk and Feishu receipt verification",
+    "live trusted recipient binding and in-product trial onboarding, inbound conversations, WeCom, and model-generated reports",
+    "remaining 4.1 features, production multi-node capacity, ScyllaDB execution, MySQL cutover and release acceptance"
+  ]
+}

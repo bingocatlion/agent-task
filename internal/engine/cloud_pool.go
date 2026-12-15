@@ -70,7 +70,7 @@ func (e *Engine) ConversationCloudRunner(projectID string) (string, error) {
 	if !pool.serves(projectID) {
 		return "", nil
 	}
-	for _, runner := range e.repo.Runners() {
+	for _, runner := range e.executionRunnerDirectory().Runners() {
 		if poolRunnerEligible(runner, pool.Label) && runner.SupportsConversationCLI() {
 			return runner.ID, nil
 		}
@@ -100,7 +100,7 @@ func (e *Engine) pickPoolRunner(label string, allowed ...func(domain.Runner) boo
 // for label right now.
 func (e *Engine) eligiblePoolRunners(label string) []domain.Runner {
 	var out []domain.Runner
-	for _, runner := range e.repo.Runners() {
+	for _, runner := range e.executionRunnerDirectory().Runners() {
 		if poolRunnerEligible(runner, label) {
 			out = append(out, runner)
 		}
@@ -164,7 +164,7 @@ func (e *Engine) localPlatformOnline() bool {
 	if draining {
 		return false
 	}
-	return fallback != "" || e.repo.HasLiveWorker()
+	return fallback != "" || e.instances().HasLiveWorker()
 }
 
 func (e *Engine) PlatformRunnerOnline(projectID string) bool {
@@ -205,7 +205,7 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 	}
 	if run.ExecutionContext.ExecutionPinned {
 		if id := run.ExecutionContext.ExecutionRunnerID; id != "" {
-			if r, ok := e.repo.Runner(id); !ok || r.Status != domain.RunnerStatusOnline {
+			if r, ok := e.executionRunnerDirectory().Runner(id); !ok || r.Status != domain.RunnerStatusOnline {
 				return run, fmt.Errorf("会话绑定的执行机器暂不可用，请等待原机器恢复")
 			}
 		}
@@ -215,7 +215,7 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 	// others re-read the run and follow it.
 	release := e.lockPoolBinding(run.ID)
 	defer release()
-	if fresh, ok := e.repo.RunProgress(run.ID); ok {
+	if fresh, ok := e.runLifecycle.RunProgress(run.ID); ok {
 		run = fresh
 	}
 	ec := run.ExecutionContext
@@ -229,7 +229,7 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 	}
 	previous := strings.TrimSpace(ec.ExecutionRunnerID)
 	if previous != "" && !convert {
-		runner, ok := e.repo.Runner(previous)
+		runner, ok := e.executionRunnerDirectory().Runner(previous)
 		if ok && runner.Status == domain.RunnerStatusOnline {
 			return run, nil
 		}
@@ -286,14 +286,14 @@ func (e *Engine) bindPoolRunner(ctx context.Context, run domain.Run, nodeID stri
 		msg := fmt.Sprintf("已分配云端执行机器 %s", runner.Name)
 		if previous != "" {
 			name := previous
-			if old, ok := e.repo.Runner(previous); ok && strings.TrimSpace(old.Name) != "" {
+			if old, ok := e.executionRunnerDirectory().Runner(previous); ok && strings.TrimSpace(old.Name) != "" {
 				name = old.Name
 			}
 			msg = fmt.Sprintf("执行机器 %s 不可用，已切换到云端执行机器 %s 重新拉取代码", name, runner.Name)
 		}
 		e.event(c, nodeID, "execution.bound", msg)
 	})
-	bound, ok := e.repo.RunProgress(run.ID)
+	bound, ok := e.runLifecycle.RunProgress(run.ID)
 	if !ok {
 		return run, errors.New("run not found")
 	}
@@ -322,11 +322,11 @@ func (e *Engine) waitForBoundPoolRunner(ctx context.Context, run domain.Run, nod
 			}
 			return run, fmt.Errorf("执行机器 %s 在 %d 分钟内未恢复在线，工作区和之前节点的代码改动仍保留在原机器上；请等该机器恢复后重试，或从头重跑", name, int(poolBindWait/time.Minute))
 		}
-		if runner, ok := e.repo.Runner(run.ExecutionContext.ExecutionRunnerID); ok && runner.Status == domain.RunnerStatusOnline {
+		if runner, ok := e.executionRunnerDirectory().Runner(run.ExecutionContext.ExecutionRunnerID); ok && runner.Status == domain.RunnerStatusOnline {
 			e.updateRun(run.ID, func(c *domain.Run) {
 				e.event(c, nodeID, "execution.resumed", fmt.Sprintf("执行机器 %s 已恢复在线，继续使用原工作区", name))
 			})
-			current, ok := e.repo.RunProgress(run.ID)
+			current, ok := e.runLifecycle.RunProgress(run.ID)
 			if !ok {
 				return run, errors.New("run not found")
 			}

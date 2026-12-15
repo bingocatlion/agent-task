@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-13",
+  "openSpecChange": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "scope": "execution workflow definitions, generic templates, publishing and revision history",
+  "relational": [
+    {
+      "backend": "SQLite release migrations in an isolated execution file",
+      "test": "TestSQLiteWorkflowStoreContract",
+      "concurrentCallsPerRace": 8
+    },
+    {
+      "backend": "MySQL 8.4.13 InnoDB with a fresh execution schema",
+      "test": "TestMySQLWorkflowStoreContract",
+      "concurrentCallsPerRace": 8
+    },
+    {
+      "backend": "PostgreSQL 16.15 TLS verify-full and release migrations",
+      "test": "TestPostgresWorkflowStoreContract",
+      "concurrentCallsPerRace": 8
+    }
+  ],
+  "outcomes": {
+    "ordinaryCreateAndEdit": "one commit per race with conflicts for the remaining requests",
+    "genericEdit": "one commit per race with conflicts for the remaining requests",
+    "publish": "all requests return one identical release and revision per workflow",
+    "restore": "returns the committed definition and preserves concurrently saved template roles",
+    "authority": "colliding legacy project snapshots stay out of generic workflow history",
+    "rollback": "an injected definition write failure rolls back its history",
+    "notifications": "a project notification binding survives save and publish",
+    "deletedWorkflow": "a stale editor cannot recreate the deleted definition"
+  },
+  "servingBinarySHA256": "b9d2d90917cc74621b3e6b1e322ec23cfdcccb63746c04f5bc9f65a1a0eb56c0",
+  "chromium": {
+    "mount": "/team/mantis/",
+    "loopDesigner": {
+      "workflow": "portal-first-dispatch",
+      "version": 2,
+      "revision": 6,
+      "restoredFrom": 2,
+      "clone": "loop-fe85255ffa387285d074038a",
+      "staleSave": 409,
+      "executedRun": "run-1797147079552832000",
+      "approval": "succeeded"
+    },
+    "browserDispatch": {
+      "task": "t_56e22a1e0acd36a9edeb8445a7d7da838cd12b211555f5d2e32f20e369b45e5e",
+      "run": "run-1797147079552832000",
+      "request": "runner-dispatch-81b39eaebf4695ea616191c43e59c701",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+    },
+    "viewerWrite": 403,
+    "crossProjectWrite": 403
+  }
+}

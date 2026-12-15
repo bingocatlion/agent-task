@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 15,
+    "manifest": "015_execution_notification_bindings.json",
+    "sha256": "7ed410768f90a460f605700abeb7724fad264544a5a57643e5e34acbcabb4b33",
+    "fixture": "MongoDB 7.0.34, single-member local replica set",
+    "upgradeVerified": "Explicit v14 to v15 upgrade preserves the previous audit history. Uninstalled or broken binding collection/index metadata blocks startup."
+  },
+  "unreleasedManifestCorrection": {
+    "sha256": "9626e0d6dec4c09c29ff87f7d4cebf5d31be584563ecea513c29e24c5f2207ae",
+    "reason": "The sender public ID index now restricts uniqueness to nonempty strings, and the challenge purge index declares TTL expiration. Strict manifest parsing catches unrecognized index options.",
+    "verificationLog": "/tmp/mauto.fRNcyf/auto-mongo-engine-focus-final.log",
+    "repetitions": 3,
+    "scope": "Fresh local fixture and explicit upgrade on the corrected audit history. Historical checksum above belongs to the original test binary."
+  },
+  "binaries": {
+    "executionSHA256": "b738fffce075a95fc35add5ee3af3943baf202cb283c6edbc3b5c5559825c650",
+    "initialExecutionSHA256": "a11560e667a9680795d68d9c9dfbcc93433ab52dc5999ae26238152ffda59e95",
+    "runnerSHA256": "e544e3dd0285e6ad311d64042995a4af914688d6eed46be5db3996bd212f88d5",
+    "hubSHA256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242"
+  },
+  "binding": {
+    "test": "TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow",
+    "provider": "DingTalk Stream adapter with local TLS WebSocket, registration, token and batch-send endpoints",
+    "runtime": "MongoDB execution HTTP and receiver in the test process, with independent native Runner and Hub processes",
+    "run": "run-1797189546602726000",
+    "hubTask": "t_76b4e2d8b2c3e9995ebb8cef00233613e11f380ff35dbe40f5236978088a5763",
+    "verified": [
+      "two receiving workers compete for the app and open one Stream socket",
+      "an authenticated private Stream message generates a scoped expiring link; a group message does not",
+      "a browser starting signed out completes password sign-in and returns to the current binding page",
+      "an outside project account cannot claim the link and the other private sender cannot confirm the signed-in user's proof",
+      "the original private sender links the account and replaying its provider message does not create another binding or reply",
+      "a viewer cannot start a trial; a manager uses MUI and the Rust SDK to send a trial and the same request recovers the provider receipt",
+      "the verified recipient can then be selected for workflow notices, with actual Runner approval and the original Hub task and tasks.md entry updated",
+      "the binding can be revoked by its user and another user cannot revoke it; removal makes the configured target ineligible"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mbind.QtXHh0",
+    "firstFullBindingLog": "binding-dingtalk-binary-chrome-initial.log",
+    "firstFullBindingPackageSeconds": 22.602,
+    "fullBindingRepeatLog": "binding-dingtalk-binary-chrome-repeat.log",
+    "fullBindingRepeatPackageSeconds": 38.243,
+    "canonicalFullBindingLog": "binding-dingtalk-binary-chrome-canonical.log",
+    "canonicalFullBindingPackageSeconds": 20.856,
+    "fullBindingTotalPasses": 4,
+    "priorBinaryRegressionLog": "binding-prior-binary-regressions.log",
+    "priorBinaryRegressionPasses": 5,
+    "priorBinaryRegressionPackageSeconds": 38.394,
+    "receiverWorkerTrialRaceLog": "binding-provider-focus-race.log",
+    "receiverWorkerTrialRaceRepetitions": 3,
+    "receiverWorkerTrialRaceSeconds": 5.172,
+    "bindingUpgradeAndCLILog": "binding-direct-upgrade-cli-race.log",
+    "bindingUpgradeAndCLIRepetitions": 3,
+    "bindingUpgradeAndCLIPackageSeconds": 20.434,
+    "adapterRegressionLog": "binding-botinteraction-regression.log",
+    "originalSQLIdentityAndNotificationRegressionLog": "binding-sql-http-engine-regression.log",
+    "mongoCorpusLog": "binding-mongo-corpus.log",
+    "mongoCorpusSeconds": 76.595,
+    "mongoCorpusPassingCases": 89,
+    "mongoCorpusSkippedOptIns": 5,
+    "mongoCorpusScope": "Includes the native audit CLI and lost-commit fault injection. Three multi-member failover and two expanded Skill budget cases were not enabled.",
+    "packagedWebBuildLog": "binding-web-build.log"
+  },
+  "remaining": [
+    "delivery and binding with a real enterprise provider/account; Feishu full workflow end-to-end",
+    "interactive chat execution, WeCom delivery, model-generated reports and the remainder of OpenSpec 4.1",
+    "production multi-node capacity, ScyllaDB execution, MySQL cutover, and release acceptance"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "run": "run-1797132260516332000",
+  "runner": "runner-es5B6l-Lt9h_jnoq",
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM over the VS Code extension bridge",
+  "local": {
+    "prefix": "/",
+    "readWrite": true,
+    "viewerWriteStatus": 403,
+    "viewerTerminalStatus": 403,
+    "staleSaveStatus": 409,
+    "gitCommit": "55f3a4581e15ccbf1a11eb66272f9d36f00c5405",
+    "terminalResponded": true,
+    "terminalClosed": true,
+    "crossRunStatus": 403,
+    "releasedOnClose": true,
+    "digest": "84d2b809f088865634aef458889d0e0566eee37dfb0ec3de7ba200059f395e78"
+  },
+  "team": {
+    "prefix": "/team/mantis",
+    "readWrite": true,
+    "viewerWriteStatus": 403,
+    "viewerTerminalStatus": 403,
+    "staleSaveStatus": 409,
+    "gitCommit": "55f3a4581e15ccbf1a11eb66272f9d36f00c5405",
+    "terminalResponded": true,
+    "terminalClosed": true,
+    "crossRunStatus": 403,
+    "releasedOnClose": true,
+    "digest": "1aa5310ce40e01a37093b3ca92f6de937b2c0bb3ca2a9a1d627c47803eecaf21"
+  },
+  "inventory": {
+    "calls": 475,
+    "contracts": 283,
+    "generatedRustOperations": 283
+  }
+}

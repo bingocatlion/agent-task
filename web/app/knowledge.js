@@ -312,7 +312,7 @@
   }
 
   async function kbAPI(path, opts) {
-    const res = await fetch(path, opts);
+    const res = await window.mantisEntryResponse(path, opts);
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch {}
@@ -777,10 +777,9 @@
         if (feedbackEl) feedbackEl.innerHTML = '<div class="kb-muted">正在探测连接器…</div>';
         try {
           const payload = collectDrawerPayload(drawer, activeEditingConn, vendorMeta?.key || '');
-          const path = activeEditingConn
+          const res = await kbAPI(activeEditingConn
             ? `/api/knowledge/connectors/${encodeURIComponent(activeEditingConn.id)}/check`
-            : '/api/knowledge/connectors/check';
-          const res = await kbAPI(path, {
+            : '/api/knowledge/connectors/check', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -809,15 +808,15 @@
         }
         saveBtn.disabled = true;
         try {
-          const path = activeEditingConn
-            ? `/api/knowledge/connectors/${encodeURIComponent(activeEditingConn.id)}`
-            : '/api/knowledge/connectors';
-          const method = activeEditingConn ? 'PUT' : 'POST';
-          await kbAPI(path, {
-            method,
+          const request = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-          });
+          };
+          if (activeEditingConn) {
+            await kbAPI(`/api/knowledge/connectors/${encodeURIComponent(activeEditingConn.id)}`, { ...request, method: 'PUT' });
+          } else {
+            await kbAPI('/api/knowledge/connectors', { ...request, method: 'POST' });
+          }
           if (isStaleDrawer()) return;
           closeKBDrawer();
           kbToast(activeEditingConn ? '连接器已更新' : '连接器已添加');

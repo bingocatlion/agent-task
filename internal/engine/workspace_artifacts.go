@@ -103,7 +103,7 @@ func (e *Engine) restoreLocalArchivedOutputs(ctx context.Context, workspace stri
 	for _, path := range archivedWorkspacePaths(artifacts) {
 		artifact := artifacts[path]
 		_, err := runtime.RestoreMissingWorkspaceArtifact(workspace, path, artifact.SHA256, func() (io.ReadCloser, error) {
-			_, body, err := e.repo.OpenArtifactContent(ctx, run.ID, artifact.ID)
+			_, body, err := e.artifacts().OpenArtifactContent(ctx, run.ID, artifact.ID)
 			return body, err
 		})
 		if err != nil {
@@ -165,7 +165,7 @@ func (e *Engine) legacyArchivedWorkspaceFiles(run domain.Run, nodeID string) []d
 }
 
 func (e *Engine) hasSavedWorkspace(run domain.Run) bool {
-	meta, ok := e.repo.WorkspaceCheckpoint(workspaceRunID(run))
+	meta, ok := e.workspaces().WorkspaceCheckpoint(workspaceRunID(run))
 	return ok && meta.SavedAt != nil
 }
 

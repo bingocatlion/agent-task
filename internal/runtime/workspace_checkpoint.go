@@ -490,6 +490,12 @@ func RestoreWorkspaceCheckpoint(root string, content []byte) error {
 }
 
 func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
+	return restoreWorkspaceCheckpointFrom(root, source, nil)
+}
+
+const nativeCheckpointReceipt = ".agentflow/native-checkpoint-receipt"
+
+func restoreWorkspaceCheckpointFrom(root string, source io.Reader, receipt []byte) error {
 	root = filepath.Clean(root)
 	if _, err := ensureReplaceableWorkspaceTarget(root); err != nil {
 		return err
@@ -510,6 +516,14 @@ func RestoreWorkspaceCheckpointFrom(root string, source io.Reader) error {
 	directories, err := unpackWorkspaceCheckpoint(base, source)
 	if err != nil {
 		return err
+	}
+	if len(receipt) != 0 {
+		if err := base.Mkdir(".agentflow", 0700); err != nil {
+			return err
+		}
+		if err := base.WriteFile(nativeCheckpointReceipt, receipt, 0600); err != nil {
+			return err
+		}
 	}
 	// Restore descendants before their parents can lose search permission.
 	slices.SortFunc(directories, func(a, b checkpointDirectory) int {

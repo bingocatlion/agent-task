@@ -1,29 +1,30 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"errors"
-	"gorm.io/gorm"
 	"strings"
 	"time"
+
+	"agentflow/internal/apperr"
+	"agentflow/internal/domain"
+	"gorm.io/gorm"
 )
-
-var ErrBusinessAssignmentForbidden = errors.New("项目 Owner 或归属已变化，当前用户不能设置首次归属")
-
-var ErrBusinessAssignmentConflict = errors.New("项目归属已变化，请刷新后重试")
 
 // SetProjectBusinessDomain atomically validates the active target and records a compare-and-swap assignment.
 func (r *ProjectsRepo) SetProjectBusinessDomain(projectID, expectedID, targetID string, actorID int64, reason string, ownerOnly bool) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var project projectRow
 		if err := r.locking(tx).Where("id = ?", projectID).Take(&project).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return apperr.New(apperr.NotFound, "项目或业务域不存在")
+			}
 			return err
 		}
 		if ownerOnly && (actorID <= 0 || project.OwnerUserID == nil || *project.OwnerUserID != actorID || project.BusinessDomainID != "") {
-			return ErrBusinessAssignmentForbidden
+			return apperr.New(apperr.Forbidden, "项目 Owner 或归属已变化，当前用户不能设置首次归属")
 		}
 		if project.BusinessDomainID != expectedID {
-			return ErrBusinessAssignmentConflict
+			return apperr.New(apperr.Conflict, "项目归属已变化，请刷新后重试")
 		}
 		if expectedID == targetID {
 			return nil
@@ -31,10 +32,13 @@ func (r *ProjectsRepo) SetProjectBusinessDomain(projectID, expectedID, targetID 
 		if targetID != "" {
 			var target businessDomainRow
 			if err := r.locking(tx).Where("id = ?", targetID).Take(&target).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return apperr.New(apperr.NotFound, "项目或业务域不存在")
+				}
 				return err
 			}
 			if !target.Active {
-				return errors.New("已停用的业务域不能接收项目")
+				return apperr.New(apperr.Invalid, "已停用的业务域不能接收项目")
 			}
 		}
 		now := time.Now().UTC()

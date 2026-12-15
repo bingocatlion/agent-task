@@ -210,7 +210,7 @@ func TestPlatformGitSSHHostProbeWithRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := quietRunnerHub()
-	handler := &sshHostTrustHandlers{deps: &deps{repo: admin.s}, hosts: admin.s.SSHHostTrustRepo, runnerControls: hub}
+	handler := &sshHostTrustHandlers{deps: &deps{repo: admin.s}, hosts: admin.s.SSHHostStorage(), runnerControls: hub}
 	router := gin.New()
 	router.POST("/preview", handler.preview)
 	admin.h = router

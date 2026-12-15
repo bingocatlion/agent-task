@@ -1,0 +1,188 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mysql_mongodb_guarded_worker_handoff_authorize_abort_race_passed",
+  "source": {
+    "engine": "mysql",
+    "version": "8.4.13",
+    "isolated": true
+  },
+  "target": {
+    "engine": "mongodb",
+    "version": "7.0.34",
+    "authenticated": true,
+    "replicaMembers": 1
+  },
+  "scope": {
+    "projects": 1,
+    "settledKeyedRootRuns": 1,
+    "runtimeRole": "worker",
+    "broaderOrganizationData": "refused"
+  },
+  "verified": [
+    "Preinstalled execution-namespace fence and exact source binding prevent ordinary startup or a competing source identity.",
+    "Dedicated operator rechecks staged native evidence and commits one immutable terminal authorization or abort.",
+    "A separately configured real Worker publishes its heartbeat and a separate scoped runtime login commits a candidate business write while the source remains read-only.",
+    "Before authorization, the independent abort receipt permits the original source writer to resume while the MongoDB candidate stays fenced.",
+    "Concurrent authorize and abort lead to a single terminal decision, and exact terminal replay works without source access."
+  ],
+  "tests": {
+    "mongoOfflineCases": 9,
+    "cliOfflineCases": 22,
+    "markerRegressionSeconds": 7.06,
+    "freshScenarioSeconds": {
+      "authorize": 4.1,
+      "abort": 2.93,
+      "race": 3.7
+    },
+    "finalSkipped": 0,
+    "cleanupExit": 0
+  },
+  "sourceFiles": 15,
+  "binaries": {
+    "mantis-execution": "6eca703d727aff1f3dc790896c57a0cb1de5bd32a4f3d0be985c8e9ceb3903ad",
+    "agentflow.test": "7758ce750b077e51cd1c26d4c74bc0a9d211d3a7733569409d23b05c3ffa6479",
+    "agentflow.test-r2": "e7997675f1918ad5d67c89120eb33bc70fd7b977b821ef6064bb287d3d7eaa00"
+  },
+  "firstFailure": {
+    "fixture": "cmd/agentflow/execution_migration_mongodb_handoff_test.go",
+    "cause": "Worker fixture omitted the control token; no interrupt URL was configured and the heartbeat was not registered.",
+    "correction": "Set a synthetic control token in the isolated fixture; native product bytes unchanged."
+  },
+  "remaining": [
+    "General organization and API cutover",
+    "Reconciled rollback after authorized candidate writes",
+    "Target topology and final release acceptance"
+  ],
+  "rawEvidence": [
+    {
+      "name": "mongodb-handoff-authorize-cleanup.log",
+      "sha256": "700af228557c3381388513e4f1a130dfa5ed41a5663c4ef4eb29932468cd292b"
+    },
+    {
+      "name": "mongodb-handoff-authorize-live-race.log",
+      "sha256": "e7fbcfb2a8ffa200abbab3b039b89d8eb1d2778bd001e03a8d9a1c0d153d9a7d"
+    },
+    {
+      "name": "mongodb-handoff-authorize-mongo-fixture.log",
+      "sha256": "915b0c6cbaffec43b0c7eb1d0b5c2f8e05f4d469209fdb47243f95b9ae1df234"
+    },
+    {
+      "name": "mongodb-handoff-authorize-mysql-fixture.log",
+      "sha256": "105f5cab6c348c10c80f3f747dfd910cbe12eeeddb97119bd307c6559cb74d11"
+    },
+    {
+      "name": "mongodb-handoff-base.sha256",
+      "sha256": "c363b3ac9749d0d68cd65a7e435a5b130fd14faddfebbc7572fe700aeb2b5b5f"
+    },
+    {
+      "name": "mongodb-handoff-binaries.log",
+      "sha256": "97908d64b74e68d93273d1801c166540d154684e14af94301c3e439aa447909e"
+    },
+    {
+      "name": "mongodb-handoff-build-product.log",
+      "sha256": "9af91f8b2fd3c77c96b3ee82dd50d6485690ffa024bfb1113de0e6720611162e"
+    },
+    {
+      "name": "mongodb-handoff-capture-race.log",
+      "sha256": "8453e54b49fb2927d466ac6ca9b9eff632e69fc551c7723130c6ecc4dd30223b"
+    },
+    {
+      "name": "mongodb-handoff-cli-offline-race.log",
+      "sha256": "b6adb81bdd9e250a57cfb2bb51eab1bb74d1afe13a0329ea831e53e8c86a1bd5"
+    },
+    {
+      "name": "mongodb-handoff-live-launch.log",
+      "sha256": "7edcf4a4e2b3fbcd3e43fe49b6ac4d77475066ee87075bd63997cdd89dfaa3ab"
+    },
+    {
+      "name": "mongodb-handoff-marker-cleanup.log",
+      "sha256": "4f8d39b67a12d13348258b2f1110508df5f95374b7e8b3ce7b21ac1a37da2aac"
+    },
+    {
+      "name": "mongodb-handoff-marker-live-race.log",
+      "sha256": "be156ff709d2e504f88b4f36cf124a27ed289fd1eaa5170f6ba4f463b75ff338"
+    },
+    {
+      "name": "mongodb-handoff-marker-mongo-fixture.log",
+      "sha256": "9ca0bd9dcae7be8315c2d5b9eda2eaec73467c5c6233581b7646ef2ea68318f3"
+    },
+    {
+      "name": "mongodb-handoff-marker-mysql-fixture.log",
+      "sha256": "4697807a837d3ccea1dacd2c7830b8c7646e6bfe4a8ba92c79cf4cf1df25c95a"
+    },
+    {
+      "name": "mongodb-handoff-mongo-offline-race.log",
+      "sha256": "9a4049730d40e95b5db433a09ceef144008f356eb2999a9f86555e1ba33cb1d1"
+    },
+    {
+      "name": "mongodb-handoff-r2-abort-cleanup.log",
+      "sha256": "43155e14fe22e00e3680c404bc115e3f48f0b58543b8d2d604e8e64735db0722"
+    },
+    {
+      "name": "mongodb-handoff-r2-abort-live-race.log",
+      "sha256": "946a2993683b3d7f178c0ce731ef806b1f79168b6d2d6f8b7bb0fd5cef14e258"
+    },
+    {
+      "name": "mongodb-handoff-r2-abort-mongo-fixture.log",
+      "sha256": "4730d94c06b86e464640d6845b4c8f8cbc1a60c204e48884a22ef809f89f7507"
+    },
+    {
+      "name": "mongodb-handoff-r2-abort-mysql-fixture.log",
+      "sha256": "0e3649516c5f2112cf3e03d0c7ac50101c6ce89e5660a3878b3ffc40ebfc4ff6"
+    },
+    {
+      "name": "mongodb-handoff-r2-authorize-cleanup.log",
+      "sha256": "3f7fc794791b19867562dc84941caa6a0332c90dabd8cb0db11de3f09cd4904a"
+    },
+    {
+      "name": "mongodb-handoff-r2-authorize-live-race.log",
+      "sha256": "730d8b8a57dbc538744092cbf3745251abae81c6ac349692024d6e9f4c20f834"
+    },
+    {
+      "name": "mongodb-handoff-r2-authorize-mongo-fixture.log",
+      "sha256": "b72fb62182a37d47e0589194a11f93fdf3760c96c2fdeda6d66c7e243102ac11"
+    },
+    {
+      "name": "mongodb-handoff-r2-authorize-mysql-fixture.log",
+      "sha256": "78978a2a5e73db6920528ea353e2e3c0e2f5b0cd93bbfa415e47fa8ba21983cd"
+    },
+    {
+      "name": "mongodb-handoff-r2-capture.log",
+      "sha256": "d6fa6a5b6122714077f539233056ee2f7a649cc1643c160ed535ab2df42457b7"
+    },
+    {
+      "name": "mongodb-handoff-r2-live-launch.log",
+      "sha256": "cbcf57916db53a1ea2164cc08b2c4ee6c7260fd5b3705e4a59fee88d0d08295b"
+    },
+    {
+      "name": "mongodb-handoff-r2-race-cleanup.log",
+      "sha256": "051ad2eaf82eaede333c270569dc39dbc5577f3ebbcd9a6485f082da9ed0cb3e"
+    },
+    {
+      "name": "mongodb-handoff-r2-race-live-race.log",
+      "sha256": "d17794e2d1d8873b951ee0e50b898f30bbadfe6e2d79c1a6137df13bce0e8773"
+    },
+    {
+      "name": "mongodb-handoff-r2-race-mongo-fixture.log",
+      "sha256": "ead101f5019c6434324b1d96d58210f9e1770ac3cc45b4e3c6a6c8df26dd580d"
+    },
+    {
+      "name": "mongodb-handoff-r2-race-mysql-fixture.log",
+      "sha256": "02bac4cbe8d5b857581b2b855751a8240df133f589b8507861e7820b823d9c47"
+    },
+    {
+      "name": "mongodb-handoff-source-check.log",
+      "sha256": "0d8b3665454ff77e5205b42927b79f219e280b724ed0f780069365e145081358"
+    },
+    {
+      "name": "mongodb-handoff-source-r2.sha256",
+      "sha256": "93d37782dce268277c90ed53b4b507246568879211d7670e678ef223a7cb95ee"
+    },
+    {
+      "name": "mongodb-handoff-source.sha256",
+      "sha256": "8b0a91572611dd99946988e39de84aa378adb3b1ed45ed5b1f5e62c0d414a015"
+    }
+  ]
+}

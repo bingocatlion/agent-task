@@ -311,14 +311,16 @@ test('boot exchanges an authentication callback, cleans the URL, and loads the s
   const app = await loadApp({ dispatchReady: false });
   t.after(app.close);
   app.window.history.replaceState({}, '', '/?code=oauth-code&projectId=project-1#/issues');
-  app.router.get('/api/auth/exchange?code=oauth-code', {
+  app.router.post('/api/auth/exchange', {
     user: { id: 9, loginName: 'oauth-user', isGuest: false, isPlatformAdmin: false },
     authRequired: true,
     appDomain: 'loopforge.example.com',
   });
   await app.evaluate(`boot()`);
   const exchange = app.router.calls.find(c => c.path === '/api/auth/exchange');
-  assert.equal(exchange.search, '?code=oauth-code');
+  assert.equal(exchange.method, 'POST');
+  assert.equal(exchange.search, '');
+  assert.deepEqual(exchange.body, { code: 'oauth-code' });
   assert.equal(app.evaluate(`state.currentUser.loginName`), 'oauth-user');
   assert.equal(app.evaluate(`state.authRequired`), true);
   assert.equal(app.evaluate(`state.projectFilter`), 'project-1');

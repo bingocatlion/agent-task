@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-13",
+  "openSpecChanges": {
+    "port-execution-storage-and-sdk": [
+      "1.2",
+      "1.3",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5"
+    ]
+  },
+  "scope": "Legacy session, notification entry and model catalog SDK routing",
+  "verification": "Chromium with a real Go execution service, SQLite and a local Runner",
+  "executionBinarySHA256": "ee3c780585cb7f5fd1cab5f56f441f53729084dea91e200cca14de83160273cc",
+  "notificationsProvider": "isolated fixture",
+  "browser": {
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "run": "run-1797149857297528000",
+    "legacySignIn": {
+      "signupCheck": true,
+      "refusedRawFallback": true,
+      "incorrectPassword": 401,
+      "authenticatedHttpOnly": true,
+      "registration": true,
+      "callbackPost": true,
+      "callbackCodeRemoved": true,
+      "unconfiguredProviderReturnedGuest": true
+    },
+    "notifications": {
+      "disabledBotCrud": true,
+      "noSecretInList": true,
+      "readOnlyPreview": true,
+      "memberAndViewerWriteDenied": true,
+      "delivery": {
+        "staleGenerationStatus": 409,
+        "generation": 0,
+        "idempotentReceipt": "manual"
+      },
+      "interaction": {
+        "idempotentReceipt": "manual",
+        "pendingCleared": true
+      },
+      "draft": {
+        "foreignStatus": 404,
+        "ownCancellation": true,
+        "disabledBotInvalidation": 409
+      },
+      "binding": {
+        "disabledLocalSignIn": 403,
+        "claimRequiresSenderConfirmation": true,
+        "fragmentCleared": true,
+        "ownRevocation": 204
+      },
+      "outboundProviderCalls": 0
+    },
+    "modelConfiguration": {
+      "model": "gpt-sdk-fixture",
+      "crossAccountStatus": 403,
+      "savedReviewOriginEnforced": true,
+      "blankReviewKeyPreserved": true,
+      "clearKeyRespected": true,
+      "credentialResponsesRedacted": true,
+      "cli": {
+        "engine": "pi",
+        "unsupportedInstallStatus": 400,
+        "startStatus": 202,
+        "sameAttemptAfterReopen": true,
+        "noStore": true,
+        "installed": true,
+        "blockingCompatibility": true
+      }
+    }
+  },
+  "inventory": {
+    "callPatterns": 479,
+    "rustOperations": 364,
+    "unmatchedExpressions": 17,
+    "negativeCases": [
+      "raw fetch in legacy login",
+      "raw EventSource in chat"
+    ]
+  }
+}

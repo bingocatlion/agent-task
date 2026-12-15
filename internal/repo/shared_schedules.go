@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/schedulestore"
 	"gorm.io/gorm"
 )
 
-var ErrSharedScheduleVersionConflict = errors.New("共享任务已有新版本，请刷新后再发布")
+var ErrSharedScheduleVersionConflict = schedulestore.ErrSharedVersionConflict
 
 func (r *CatalogRepo) SharedScheduleVersions(id string) ([]domain.SharedScheduleVersion, error) {
 	var rows []sharedScheduleVersionRow
@@ -32,6 +33,9 @@ func (r *CatalogRepo) SharedScheduleVersions(id string) ([]domain.SharedSchedule
 func (r *CatalogRepo) SharedScheduleVersion(id string, version int) (domain.SharedScheduleVersion, error) {
 	var row sharedScheduleVersionRow
 	if err := r.DB.Where("shared_task_id = ? AND version = ?", id, version).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.SharedScheduleVersion{}, schedulestore.ErrSharedVersionNotFound
+		}
 		return domain.SharedScheduleVersion{}, err
 	}
 	var v domain.SharedScheduleVersion

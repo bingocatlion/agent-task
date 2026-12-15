@@ -3,12 +3,17 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,11 +113,16 @@ func TestWriteRunnerHumanContext(t *testing.T) {
 // in-memory store, with runner registration enabled.
 func newDaemonTestServer(t *testing.T) (*httptest.Server, *repo.Store, *engine.Engine) {
 	t.Helper()
-	root := t.TempDir()
 	s, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newDaemonTestServerWithStore(t, s)
+}
+
+func newDaemonTestServerWithStore(t *testing.T, s *repo.Store) (*httptest.Server, *repo.Store, *engine.Engine) {
+	t.Helper()
+	root := t.TempDir()
 	t.Cleanup(func() { s.Close() })
 	e := engine.New(s, runtime.NewManager(filepath.Join(root, "workspaces")))
 	h := httpapi.New(s, e, tracker.NewService(), "", "")
@@ -663,7 +673,7 @@ func TestDaemonExecuteProcessRunsRealCommand(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"echo"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"echo"}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
@@ -686,7 +696,7 @@ func TestDaemonExecuteProcessRunsRealCommand(t *testing.T) {
 	if strings.Contains(result.result, "file already closed") {
 		t.Fatalf("stream error leaked into result %q", result.result)
 	}
-	if err := s.CompleteRunnerTask("rt-echo", daemon.runnerID(), domain.RunnerTaskSuccess, &result.exitCode, result.result, result.errMsg, nil, nil, time.Now().UTC()); err != nil {
+	if err := s.CompleteRunnerTask("rt-echo", daemon.runnerID(), 1, domain.RunnerTaskSuccess, &result.exitCode, result.result, result.errMsg, nil, nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	final, _ := s.RunnerTask("rt-echo")
@@ -723,7 +733,7 @@ func TestExecuteProcessCapturesFastCommandStdout(t *testing.T) {
 		if err := s.PutRunnerTask(task); err != nil {
 			t.Fatal(err)
 		}
-		claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"echo"}, time.Now().UTC(), time.Minute)
+		claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"echo"}, time.Now().UTC(), time.Minute, true)
 		if err != nil || !ok {
 			t.Fatalf("claim %s: ok=%v err=%v", id, ok, err)
 		}
@@ -737,7 +747,7 @@ func TestExecuteProcessCapturesFastCommandStdout(t *testing.T) {
 		if strings.Contains(result.result, "file already closed") {
 			t.Fatalf("iter %d leaked stream error into result: %q", i, result.result)
 		}
-		if err := s.CompleteRunnerTask(id, daemon.runnerID(), domain.RunnerTaskSuccess, &result.exitCode, result.result, result.errMsg, nil, nil, time.Now().UTC()); err != nil {
+		if err := s.CompleteRunnerTask(id, daemon.runnerID(), 1, domain.RunnerTaskSuccess, &result.exitCode, result.result, result.errMsg, nil, nil, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -764,7 +774,7 @@ func TestExecuteProcessStoresVisibleTextNotStreamJSON(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codebuddy"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codebuddy"}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
@@ -802,7 +812,7 @@ func TestDaemonStreamsAndNormalizesSparseProviderOutput(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codex"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(daemon.runnerID(), []string{"codex"}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
@@ -1030,6 +1040,104 @@ func TestRunnerPauseWaitsForRemoteStopAndRestartsScriptInSameWorkspace(t *testin
 	if final.HumanContext != "" || final.Nodes["work"].Status != "succeeded" || !strings.Contains(final.Nodes["work"].Output, "restarted") {
 		t.Fatalf("resumed remote run=%+v node=%+v", final, final.Nodes["work"])
 	}
+	resumed := final.Nodes["work"]
+	if err := e.Retry(run.ID, "work", "acceptance retry", "", engine.NodeExpectation{
+		NodeID: "work", Status: resumed.Status, Attempt: resumed.Attempt, ReworkCount: resumed.ReworkCount,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 15*time.Second, "same remote run retried by Runner", func() bool {
+		current, ok := s.Run(run.ID)
+		return ok && current.Status == "succeeded" && current.Nodes["work"].Attempt > resumed.Attempt &&
+			strings.Contains(current.Nodes["work"].Output, "restarted")
+	})
+	t.Logf("Runner %s paused, resumed and retried the original run %s", runner.ID, run.ID)
+}
+
+func TestRunnerReclaimsLeaseAfterConnectionLoss(t *testing.T) {
+	server, store, _ := newDaemonTestServer(t)
+	testRunnerReclaimsLeaseAfterConnectionLoss(t, server, store)
+}
+
+func TestPostgresRunnerReclaimsLeaseAfterConnectionLoss(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_RUNNER_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_RUNNER_DSN to a fresh PostgreSQL execution fixture")
+	}
+	store, err := repo.OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, store, _ := newDaemonTestServerWithStore(t, store)
+	testRunnerReclaimsLeaseAfterConnectionLoss(t, server, store)
+}
+
+func testRunnerReclaimsLeaseAfterConnectionLoss(t *testing.T, server *httptest.Server, store *repo.Store) {
+	t.Helper()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httputil.NewSingleHostReverseProxy(target)
+	var offline atomic.Bool
+	var disconnected atomic.Int32
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+				disconnected.Add(1)
+			}
+			return
+		}
+		upstream.ServeHTTP(w, r)
+	}))
+	t.Cleanup(relay.Close)
+	root := t.TempDir()
+	machine, _ := startPoolRunnerWithConfig(t, store, Config{
+		ServerURL: relay.URL, BootstrapToken: "boot-secret", Name: "reconnecting-terminal",
+		StatePath: filepath.Join(root, "runner.json"), DefaultWorkspaceRoot: filepath.Join(root, "work"),
+		MaxConcurrency: 1, HeartbeatInterval: time.Second, LongPollTimeout: 2 * time.Second,
+		DisableAutoUpdate: true,
+	})
+	task := domain.RunnerTask{
+		ID: "terminal-lease-fence", RunnerID: machine.ID, Provider: terminalProviderKind, Workspace: "lease-proof", MaxAttempts: 2,
+		Command: "if test -f lease-started; then printf recovered; else touch lease-started; echo first-claim; exec sleep 30; fi",
+	}
+	if err := store.PutRunnerTask(task); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "first terminal claim and persisted output", func() bool {
+		current, ok := store.RunnerTask(task.ID)
+		events := store.RunnerTaskEvents(task.ID)
+		return ok && current.Status == domain.RunnerTaskRunning && current.Attempt == 1 &&
+			slices.ContainsFunc(events, func(ev domain.RunnerTaskEvent) bool { return strings.Contains(ev.Data, "first-claim") })
+	})
+	offline.Store(true)
+	waitFor(t, 5*time.Second, "closed Runner HTTP connection", func() bool { return disconnected.Load() > 0 })
+	current, _ := store.RunnerTask(task.ID)
+	if current.LeaseUntil == nil {
+		t.Fatal("the interrupted Runner lost its stored lease deadline")
+	}
+	// Advance the sweep clock instead of waiting for the configured 120 s lease.
+	recovered, err := store.ExpireRunnerTasks(current.LeaseUntil.Add(time.Second))
+	if err != nil || len(recovered) != 1 || recovered[0].ID != task.ID || recovered[0].Status != domain.RunnerTaskQueued {
+		t.Fatalf("recover original Runner task: %+v, %v", recovered, err)
+	}
+	offline.Store(false)
+	waitFor(t, 15*time.Second, "terminal task recovered by a new lease", func() bool {
+		saved, ok := store.RunnerTask(task.ID)
+		return ok && saved.Status == domain.RunnerTaskSuccess && saved.Attempt == 2
+	})
+	final, _ := store.RunnerTask(task.ID)
+	if strings.TrimSpace(final.Result) != "recovered" {
+		t.Fatalf("Runner lost the original workspace: %q", final.Result)
+	}
+	events := store.RunnerTaskEventsAfter(task.ID, domain.RunnerEventSequenceLimit)
+	if !slices.ContainsFunc(events, func(ev domain.RunnerTaskEvent) bool { return strings.Contains(ev.Data, "recovered") }) {
+		t.Fatal("the reclaimed lease output could not be read from its event cursor")
+	}
+	t.Logf("Runner %s reclaimed task %s at attempt %d using its existing workspace", machine.ID, task.ID, final.Attempt)
 }
 
 // TestRunnerBoundRoleRunsGatesOnRunnerMachine verifies the terminal

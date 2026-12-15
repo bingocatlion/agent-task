@@ -1,12 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
+	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 )
 
@@ -125,11 +126,11 @@ func conversationRequirementIssue(s *AgentToolSession, run domain.Run, conv doma
 // recordConversationMRs registers the MRs a conversation workspace submitted
 // as the requirement's delivery MRs. MR polling then marks the requirement
 // delivered once they merge, and analytics counts them like LOOP deliveries.
-func (h *agentToolGateway) recordConversationMRs(issueID string, delivered []deliveredMR, repos []domain.Repository) error {
+func (h *agentToolGateway) recordConversationMRs(ctx context.Context, projectID, issueID string, delivered []deliveredMR, repos []domain.Repository) ([]domain.MRDeliveryKey, error) {
 	if strings.TrimSpace(issueID) == "" {
-		return nil
+		return nil, nil
 	}
-	mrs := []domain.DeliveryMR{}
+	mrs := make([]deliverystore.ConversationMR, 0, len(delivered))
 	for _, r := range delivered {
 		project, iid, url, ok := domain.ParseDeliveryMRURL(r.URL)
 		if !ok {
@@ -145,39 +146,12 @@ func (h *agentToolGateway) recordConversationMRs(issueID string, delivered []del
 		if mr.Repository == "" {
 			mr.Repository = project
 		}
-		if err := h.repo.EnsureMRDeliveryState(project, iid, url, issueID); err != nil {
-			return err
-		}
-		if err := h.repo.SetMRDeliveryRegisteredBy(project, iid, r.RegisteredBy); err != nil {
-			return err
-		}
-		mrs = append(mrs, mr)
+		mrs = append(mrs, deliverystore.ConversationMR{DeliveryMR: mr, RegisteredBy: r.RegisteredBy})
 	}
 	if len(mrs) == 0 {
-		return nil
+		return nil, nil
 	}
-	_, err := h.repo.PatchIssue(issueID, func(issue *domain.Issue) error {
-		list := issue.DeliveryMRList()
-		for _, mr := range mrs {
-			if !issue.HasDeliveryMR(mr.URL) {
-				list = append(list, mr)
-			}
-		}
-		issue.SetDeliveryMRs(list)
-		for _, mr := range mrs {
-			if mr.RepositoryID != "" && !slices.Contains(issue.RepositoryIDs, mr.RepositoryID) {
-				issue.RepositoryIDs = append(issue.RepositoryIDs, mr.RepositoryID)
-			}
-		}
-		if issue.RepositoryID == "" && len(issue.RepositoryIDs) > 0 {
-			issue.RepositoryID = issue.RepositoryIDs[0]
-		}
-		if !issue.Completed() && !strings.EqualFold(issue.Status, "in_review") {
-			issue.Status = "in_review"
-		}
-		return nil
-	})
-	return err
+	return h.conversationDeliveries.RegisterConversationMRs(ctx, projectID, issueID, mrs)
 }
 
 // repositoryForMRProject finds the registered repository a PR/MR project key

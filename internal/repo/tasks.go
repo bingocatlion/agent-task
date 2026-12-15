@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"gorm.io/gorm"
 )
 
@@ -25,29 +26,56 @@ func (r *TasksRepo) Task(id string) (domain.Task, bool) {
 
 // ReleaseTaskReservation removes an unstarted dispatch so it can be retried.
 func (r *TasksRepo) ReleaseTaskReservation(id string) error {
-	return r.DB.Where("id = ? AND status = ? AND COALESCE(run_id, '') = ''", id, "queued").Delete(&taskRow{}).Error
+	return r.DB.Where("id = ? AND status = ? AND COALESCE(run_id, '') = ''", id, "queued").
+		Where("NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE task_id = tasks.id)").Delete(&taskRow{}).Error
 }
 
 func (r *TasksRepo) PutTask(v domain.Task) error {
-	now := time.Now().UTC()
-	if old, ok := r.Task(v.ID); ok {
-		v.CreatedAt = old.CreatedAt
-	} else {
-		v.CreatedAt = now
-	}
-	v.UpdatedAt = now
-	return upsert(r.DB, "tasks", map[string]any{
-		"id": v.ID, "issue_id": v.IssueID, "run_id": v.RunID, "status": v.Status,
-		"payload": mustJSON(v), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
-	})
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var existing taskRow
+		err := r.locking(tx).Where("id = ?", v.ID).Take(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		found := err == nil
+		var old domain.Task
+		if found {
+			if err := jsonUnmarshal(existing.Payload, &old); err != nil {
+				return err
+			}
+		}
+		_, ledger, err := latestIssueDispatchAttempt(tx, v.ID)
+		if err != nil {
+			return err
+		}
+		if ledger || old.DispatchGeneration != 0 || v.DispatchGeneration != 0 {
+			if !found || v.DispatchGeneration != old.DispatchGeneration || v.IssueID != old.IssueID ||
+				v.RunID == "" || v.RunID != old.RunID || issuestore.IsAbandonedDispatch(old) {
+				return dispatchAttemptConflict()
+			}
+			v.DispatchReservedAt = old.DispatchReservedAt
+		}
+		now := time.Now().UTC()
+		v.CreatedAt, v.UpdatedAt = now, now
+		if found {
+			v.CreatedAt = old.CreatedAt
+		}
+		return upsert(tx, "tasks", map[string]any{
+			"id": v.ID, "issue_id": v.IssueID, "run_id": v.RunID, "status": v.Status,
+			"payload": mustJSON(v), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
+		})
+	}, r.admissionTxOptions()...)
 }
 
 // UpdateTaskStatus reconciles an existing task without re-creating it if its
 // issue and execution history were deleted in the meantime.
 func (r *TasksRepo) UpdateTaskStatus(v domain.Task, status string) error {
 	v.Status, v.UpdatedAt = status, time.Now().UTC()
-	return r.DB.Model(&taskRow{}).Where("id = ? AND issue_id = ? AND COALESCE(run_id, '') = ?", v.ID, v.IssueID, v.RunID).
-		Updates(map[string]any{"status": v.Status, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt)}).Error
+	query := r.DB.Model(&taskRow{}).Where("id = ? AND issue_id = ? AND COALESCE(run_id, '') = ?", v.ID, v.IssueID, v.RunID)
+	if v.RunID == "" {
+		query = query.Where("NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE task_id = tasks.id)")
+	}
+	return query.Updates(map[string]any{"status": v.Status, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt)}).Error
 }
 
 // createTask uses the task's primary key as the cross-instance idempotency key.
@@ -83,7 +111,8 @@ func (r *TasksRepo) deleteIssueTasks(tx *gorm.DB, issueID string) error {
 // dispatch reserves a Task first, and nothing else creates one.
 func (r *TasksRepo) IssueHasTasks(issueID string) (bool, error) {
 	var n int64
-	if err := r.DB.Model(&taskRow{}).Where("issue_id = ?", issueID).Limit(1).Count(&n).Error; err != nil {
+	if err := r.DB.Model(&taskRow{}).Where("issue_id = ? AND (COALESCE(status, '') <> ? OR COALESCE(run_id, '') <> '')", issueID,
+		issuestore.TaskStatusDispatchAbandoned).Limit(1).Count(&n).Error; err != nil {
 		return false, err
 	}
 	return n > 0, nil

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"agentflow/internal/executionstorage"
+)
+
+func (intent MySQLScyllaHandoffIntent) ReverseCandidateIntent(target executionstorage.MySQLReverseCandidate,
+	keyspace, authorization, fence, typed, native string,
+) (executionstorage.ScyllaMySQLReverseCandidateIntent, error) {
+	var zero executionstorage.ScyllaMySQLReverseCandidateIntent
+	if err := intent.Validate(); err != nil {
+		return zero, err
+	}
+	result := executionstorage.ScyllaMySQLReverseCandidateIntent{Candidate: target,
+		Source: intentCandidateSourceProof(intent, keyspace, authorization, fence, typed, native)}
+	return result, result.Validate()
+}
+
+func intentCandidateSourceProof(intent MySQLScyllaHandoffIntent, keyspace, authorization, fence, typed, native string,
+) executionstorage.ScyllaMySQLReverseSourceProof {
+	stage := intent.Stage
+	return executionstorage.ScyllaMySQLReverseSourceProof{ProjectID: stage.ProjectID, ForwardBatchID: stage.BatchID, Keyspace: keyspace,
+		OriginalMySQLIdentitySHA256: stage.SourceIdentitySHA256, OriginalMySQLSHA256: stage.SourceSHA256,
+		ScyllaCandidateSHA256: stage.TargetIdentitySHA256, AuthorizationSHA256: authorization, FenceSHA256: fence,
+		SourceSHA256: typed, NativeEvidenceSHA256: native}
+}
+
+func WithScyllaMySQLReverseCandidateSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	handoff MySQLScyllaHandoffIntent, proof executionstorage.ScyllaMySQLReverseSourceProof,
+	consume func(executionstorage.ScyllaMySQLReverseCandidateInput, func(context.Context) error) error,
+) error {
+	keyspace := candidate.Administrator.Keyspace
+	if proof != intentCandidateSourceProof(handoff, keyspace, proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256, proof.NativeEvidenceSHA256) {
+		return errors.New("ScyllaDB reverse stage request does not match the original authorized handoff and source keyspace")
+	}
+	return withScyllaMySQLReverseRows(ctx, candidate, readerPassword, mysql, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
+		func(originalUUID string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
+			if input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {
+				return errors.New("ScyllaDB reverse stage source differs from the exact typed history or native evidence SHA-256")
+			}
+			return consume(executionstorage.ScyllaMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: originalUUID,
+				NativeSnapshotSHA256: input.Plan.NativeSnapshotSHA256, Rows: input.MySQLRows, Native: scyllaReverseNativeInput(input.RequiredNative)}, recheck)
+		})
+}
+
+func scyllaReverseNativeInput(rows []ScyllaMySQLReverseNativeRow) []executionstorage.ScyllaMySQLNativeRow {
+	out := make([]executionstorage.ScyllaMySQLNativeRow, len(rows))
+	for i, row := range rows {
+		out[i] = executionstorage.ScyllaMySQLNativeRow(row)
+	}
+	return out
+}

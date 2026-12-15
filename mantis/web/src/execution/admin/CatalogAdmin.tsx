@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useState } from "react";
-import { Alert, Button, FormControlLabel, Link, Stack, Switch, TextField, Typography } from "@mui/material";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Button, FormControlLabel, Stack, Switch, TextField, Typography } from "@mui/material";
 import { useShell } from "../../Shell";
 import { canWrite } from "../api";
-import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SelectField, SettingsCard, useRows } from "./Controls";
+import { errorText, useQuery } from "../query";
+import { downloadExecutionAssetFile, executionJson, uploadExecutionAssetFiles } from "../sdk";
+import { adminJson } from "./sdk";
+import type { CatalogKind } from "./sdk";
+import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SelectField, SettingsCard } from "./Controls";
 import type { Label } from "./Controls";
-import { asRows, assetId, object, pathId, send, strings, text, upload } from "./types";
+import { asRows, assetId, object, strings, text } from "./types";
 import type { Row, Scope } from "./types";
 
 export const catalog = {
@@ -14,9 +18,12 @@ export const catalog = {
   rules: ["规则", "Rules"],
   skills: ["Skills", "Skills"],
   mcp: ["MCP 服务", "MCP servers"],
-} satisfies Record<string, Label>;
-export type Catalog = keyof typeof catalog;
-const endpoint = (kind: Catalog) => "/api/" + (kind === "mcp" ? "mcp-servers" : kind);
+} satisfies Record<CatalogKind, Label>;
+export type Catalog = CatalogKind;
+function useCatalogRows(kind: Catalog, projectId?: string) {
+  return useQuery(useCallback(async (signal: AbortSignal) =>
+    asRows(await adminJson({ action: "listCatalog", kind, projectId }, signal)), [kind, projectId]));
+}
 type Change = { kind: "edit" | "delete" | "files" | "revisions"; row: Row };
 
 function assetVisible(row: Row, scope: Scope) {
@@ -49,7 +56,7 @@ function initial(kind: Catalog, scope: Scope, projects: Scope["projects"]): Row 
 export function CatalogAdmin({ kind, scope }: { kind: Catalog; scope: Scope }) {
   const { t } = useShell();
   const projects = scope.projects.filter(project => (!scope.project || project.id === scope.project) && canWrite(scope.session, project));
-  const result = useRows(endpoint(kind), kind === "mcp" ? "" : scope.project);
+  const result = useCatalogRows(kind, kind === "mcp" ? undefined : scope.project);
   const rows = (result.value ?? []).filter(row => assetVisible(row, scope));
   const [change, setChange] = useState<Change>();
   const title = t(...catalog[kind]);
@@ -86,12 +93,10 @@ export function CatalogAdmin({ kind, scope }: { kind: Catalog; scope: Scope }) {
       scope={scope} projects={projects} done={refresh} close={close} />}
     {change?.kind === "delete" && <Confirm title={t("删除资产", "Delete asset")} message={text(change.row.name)} close={close}
       submit={async () => {
-        const id = text(change.row.id);
-        if (kind === "agents") await send(endpoint(kind) + "/" + pathId(id), "DELETE");
-        else await send(endpoint(kind), "DELETE", undefined, { id });
+        await adminJson({ action: "deleteCatalog", kind, assetId: text(change.row.id) });
         refresh();
       }} />}
-    {change?.kind === "files" && <AssetFiles kind={kind} row={change.row} close={close} done={refresh} writable={
+    {change?.kind === "files" && (kind === "skills" || kind === "mcp") && <AssetFiles kind={kind} row={change.row} close={close} done={refresh} writable={
       assetWritable(kind, change.row, scope) && !change.row.source && !change.row.marketId
     } />}
     {change?.kind === "revisions" && <AgentRevisions row={change.row} close={close} done={refresh} writable={assetWritable(kind, change.row, scope)} />}
@@ -175,7 +180,7 @@ function CatalogEdit({ kind, row, existing, scope, projects, done, close }: {
   </Stack>;
   if (readonly) return <SettingsCard title={title}>{fields}<Button onClick={close}>{t("关闭", "Close")}</Button></SettingsCard>;
   return <AdminDialog title={title} close={close} secret={kind === "mcp"} submit={async () => {
-    const payload = { ...draft };
+    const payload: Row & { id: string; name: string } = { ...draft, id: text(draft.id), name: text(draft.name) };
     if (payload.scope === "personal") payload.projectId = "";
     if (kind === "mcp") {
       if (payload.transport === "stdio") {
@@ -189,7 +194,7 @@ function CatalogEdit({ kind, row, existing, scope, projects, done, close }: {
         delete payload.environment;
       }
     }
-    await send(endpoint(kind), "PUT", payload);
+    await adminJson({ action: "saveCatalog", kind, input: payload });
     done();
   }}>{fields}</AdminDialog>;
 }
@@ -244,15 +249,19 @@ function AgentLoop({ value, readonly, update }: { value: Row; readonly: boolean;
   </>;
 }
 
+async function loadExecutors(signal: AbortSignal) {
+  return asRows(await adminJson({ action: "listExecutors" }, signal));
+}
+
 function AgentFields({ scope, draft, readonly, update, children }: {
   scope: Scope; draft: Row; readonly: boolean; update(key: string, value: unknown): void; children: React.ReactNode;
 }) {
   const { t } = useShell();
   const roles = { ...scope, project: text(draft.projectId) };
-  const executors = useRows("/api/executors");
-  const rules = useRows("/api/rules");
-  const skills = useRows("/api/skills");
-  const mcp = useRows("/api/mcp-servers");
+  const executors = useQuery(loadExecutors);
+  const rules = useCatalogRows("rules");
+  const skills = useCatalogRows("skills");
+  const mcp = useCatalogRows("mcp");
   const current = text(draft.executorId);
   const engines: [string, string][] = [["", t("继承默认", "Inherit default")], ...(executors.value ?? []).map(item => [text(item.id), text(item.name || item.id)] as [string, string])];
   if (current && !engines.some(engine => engine[0] === current)) engines.push([current, current]);
@@ -274,38 +283,85 @@ function AgentFields({ scope, draft, readonly, update, children }: {
 }
 
 function AssetFiles({ kind, row, close, done, writable }: {
-  kind: Catalog; row: Row; close(): void; done(): void; writable: boolean;
+  kind: "skills" | "mcp"; row: Row; close(): void; done(): void; writable: boolean;
 }) {
   const { t } = useShell();
   const [files, setFiles] = useState<File[]>([]);
   const [replace, setReplace] = useState(false);
   const [remove, setRemove] = useState("");
-  const path = endpoint(kind) + "/" + pathId(text(row.id)) + "/files";
-  const filePath = (name: string) => path + "/" + name.split("/").map(pathId).join("/");
+  const asset = kind === "skills" ? "skill" : "mcp";
+  const id = text(row.id);
+  const transfer = useRef<AbortController | undefined>(undefined);
+  const [downloading, setDownloading] = useState("");
+  const [downloadResult, setDownloadResult] = useState<{ filename?: string; error?: string }>();
+  useEffect(() => () => transfer.current?.abort(), [asset, id]);
+
+  async function download(path: string) {
+    if (transfer.current) return;
+    const request = new AbortController();
+    transfer.current = request;
+    setDownloading(path);
+    setDownloadResult(undefined);
+    try {
+      const result = await downloadExecutionAssetFile({ asset, assetId: id, path }, request.signal);
+      if (result.blob) {
+        const url = URL.createObjectURL(result.blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = result.filename;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        setDownloadResult({ filename: result.filename });
+      }
+    } catch (error) {
+      if (!request.signal.aborted) setDownloadResult({ error: errorText(error) });
+    } finally {
+      transfer.current = undefined;
+      setDownloading("");
+    }
+  }
+
   return <SettingsCard title={text(row.name) + " · " + t("文件", "Files")}>
+    {downloadResult?.filename && <Alert severity="success">
+      {t("已保存到下载目录", "Saved to Downloads")} · {downloadResult.filename}
+    </Alert>}
+    {downloadResult?.error && <Alert severity="error">{downloadResult.error}</Alert>}
     <RowTable title={t("文件", "Files")} rows={asRows(row.fileRefs).map(file => ({ ...file, id: file.path }))}
       columns={[["path", t("文件", "File")], ["size", t("字节", "Bytes")]]}
       actions={file => <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <Link href={filePath(text(file.path))} download>{t("下载", "Download")}</Link>
+        <Button size="small" disabled={!!downloading} onClick={() => void download(text(file.path))}>{t("下载", "Download")}</Button>
+        {downloading === text(file.path) && <Button size="small" onClick={() => transfer.current?.abort()}>
+          {t("取消下载", "Cancel download")}
+        </Button>}
         {writable && <Button size="small" color="error" onClick={() => setRemove(text(file.path))}>{t("删除", "Delete")}</Button>}
       </Stack>} />
     {writable && <Button onClick={() => setReplace(true)}>{t("替换文件", "Replace files")}</Button>}
-    {replace && <AdminDialog title={t("替换文件", "Replace files")} close={() => setReplace(false)} submit={async () => { await upload(path, files); done(); }}>
+    {replace && <AdminDialog title={t("替换文件", "Replace files")} close={() => setReplace(false)}
+      action={t("上传", "Upload")} cancelPending={t("取消上传", "Cancel upload")}
+      submit={async signal => {
+        await uploadExecutionAssetFiles(asset, id, files, { signal });
+        if (!signal.aborted) done();
+      }}>
       <Typography>{t("上传会替换保存的文件。", "Upload replaces the saved files.")}</Typography>
       <TextField required type="file" label={t("选择文件", "Choose files")}
         slotProps={{ htmlInput: { multiple: true }, inputLabel: { shrink: true } }}
         onChange={event => setFiles(Array.from((event.target as HTMLInputElement).files ?? []))} />
     </AdminDialog>}
     {remove && <Confirm title={t("删除文件", "Delete file")} message={remove} close={() => setRemove("")}
-      submit={async () => { await send(filePath(remove), "DELETE"); done(); }} />}
+      submit={async () => {
+        await executionJson({ operation: "deleteAssetFile", file: { asset, assetId: id, path: remove } });
+        done();
+      }} />}
     <Button onClick={close}>{t("关闭", "Close")}</Button>
   </SettingsCard>;
 }
 
 function AgentRevisions({ row, close, done, writable }: { row: Row; close(): void; done(): void; writable: boolean }) {
   const { t } = useShell();
-  const path = endpoint("agents") + "/" + pathId(text(row.id)) + "/revisions";
-  const revisions = useRows(path);
+  const agentId = text(row.id);
+  const revisions = useQuery(useCallback(async (signal: AbortSignal) =>
+    asRows(await adminJson({ action: "listAgentRevisions", agentId }, signal)), [agentId]));
   const [restore, setRestore] = useState("");
   return <SettingsCard title={t("角色版本", "Role revisions")}>
     <LoadRows result={revisions} />
@@ -313,7 +369,7 @@ function AgentRevisions({ row, close, done, writable }: { row: Row; close(): voi
       columns={[["revision", t("版本", "Revision")], ["createdAt", t("时间", "Created")]]} actions={revision => writable &&
         <Button onClick={() => setRestore(text(revision.id))}>{t("恢复", "Restore")}</Button>} />
     {restore && <Confirm title={t("恢复角色版本", "Restore role revision")} message={restore} close={() => setRestore("")}
-      submit={async () => { await send(path + "/" + pathId(restore) + "/restore", "POST", {}); done(); }} />}
+      submit={async () => { await adminJson({ action: "restoreAgentRevision", agentId, revisionId: restore }); done(); }} />}
     <Button onClick={close}>{t("关闭", "Close")}</Button>
   </SettingsCard>;
 }

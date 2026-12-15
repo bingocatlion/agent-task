@@ -1,0 +1,93 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "team_archive_runbook_node22_fixture_regression_verified",
+  "previousEvidence": {
+    "file": "team-package-runbook-regression-receipt.json",
+    "sha256": "cddf4488c7c3b5576956c5ae0a860e980369c0b1b3a8855a4e866a793e561df5"
+  },
+  "runtime": {
+    "version": "22.23.5",
+    "os": "darwin",
+    "architecture": "arm64",
+    "officialArchiveSHA256": "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d",
+    "checkedChildExecutions": 4
+  },
+  "tests": {
+    "plain": {
+      "passed": 3,
+      "exit": 0
+    },
+    "canonicalPathInstrumentation": {
+      "passed": 3,
+      "exit": 0
+    }
+  },
+  "scope": "Real package command with the current documentation/receipts and controlled executable/static inputs under the Node.js major used by release CI.",
+  "sourceSHA256": {
+    "docs/mantis/team-deployment.md": "cc50db1ff534f385bdc34b984142ba0b9d1753b333f1efb9f160db2d742ece9c",
+    "mantis/database-operations.md": "95076c812728da47b8141398b0c2e1e79dc84a7e202baaf25ca72e5fd6104842",
+    "scripts/package-mantis-team.mjs": "f0ee0ba868c3fc3b49d83df739ca99f9f1fa58735fa6d0c0539839d8408b2e36",
+    "scripts/package-mantis-team.test.mjs": "819da7d6fbd0aa0adac652a0a3f9ae4c01d03bbd992b4e2160ff9c3ec9c05203"
+  },
+  "sourceInputsSHA256": {
+    "mantis/README.md": "aafef0616f8118725c6046996a67e21adf9bdf9ac29d09bd1deb9745a131be2d",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-execution-rf3-controlled-abba-receipt.json": "6e885477ebb042335cd5a2c7133224178c6d010fae417a5f0d42e3d89586be34",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-fixed-gate-rejection-http-receipt.json": "f9eefdf3faf17a568f85bdf6e70caf01d56599599bc9950770d9b75580327902",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v18-issue-closure-receipt.json": "4a9a8d4ea060781bdefcd2128c12ccbad6ae6605dfde1f4a481f93b1e2d23271",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v18-issue-dispatch-storage-receipt.json": "c113ecbbb17cbd8c97b475313ee04c4061df7a076207a04b198f7e8d6bbc8bbd",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v18-issue-task-history-reconciliation-receipt.json": "31ff3c99c72fbfd78fa4d1fadefe08c81bcb96fa44488a2d065a816425989826",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v18-issue-task-progress-receipt.json": "418170d27b4e6bd008f638557edaf64075511f770d1fc3781c73408e9d4439f5",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v18-manual-issue-dispatch-receipt.json": "5d97bc63b7096a92fc85fa831dde8dd3ea8e05ddff729908d475615954203a64",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v19-issue-deletion-receipt.json": "15d5fb9d4d498a0208779024ea44b436c5551d6a8b243f8d2b33f6a3001e61f7",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-v20-project-issue-calendar-receipt.json": "536274c26a208b341516a330ac8af5632c209b8dd21879769f4f702aeafa6c10",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-mongodb-guarded-worker-handoff-receipt.json": "99056fbfc3c74d36a1346629ed5f649f4d807705127bb1b7a16b241f15071332",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-durable-migration-batch-receipt.json": "a2d3d4aeb7a5b2b57b185aa08f6422f50d7a58bf0b3a4671ddeaab0a5a573ca2",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-frozen-keyed-project-stage-receipt.json": "754a1e3850633d3c8b2601adc88562cbb2c8214339704db7cf2749e0ea56c11f",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-log-cursor-stage-receipt.json": "f1e1fac46af6dfe066d0647985471c23053ab6ebfc15390df09c018d38f85b8f",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-nested-run-families-stage-receipt.json": "ccdd33120ee39d2f4a5d25713e04a76227c44615076432725170741e7aa610ab",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-offline-stage-receipt.json": "65508763860b947929b6fc49d7de097a27ef127b81d2117197771fce896c0e8d",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-ownerless-project-stage-receipt.json": "0f09c864abc6435ba2c70d82ab16d1bb018f662f43e77e6316cbc0f5d2f308f8",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-readonly-migration-plan-receipt.json": "75c15c61fb6353c37c0a9ff0b973db6ca599801e7ec80fbe16debad27bcd7d91",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-unkeyed-project-stage-receipt.json": "e615592ce516fd9a4e1bac667767a89ff7df70fcd5c6aa318633fdd7a2c2796a",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-postgres-v5-execution-cutover-receipt.json": "936374f8b105f6ff49509ed18da948e01908592543a58e0a1a676571136e2eb5",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v23-offline-operator-cli-receipt.json": "f5fc6639952794e627aefa6b09ad40c047851a42f6cb205d6844a47b8fc998bf",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v23-offline-stage-receipt.json": "f8f60102ec0340abc013f0feefe7a27bfd3f0e9b43eb8437a4568435bb144092",
+    "openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v24-guarded-worker-handoff-receipt.json": "72bd21e39856cb91a93e9e6ac397b62ff077669205658387771ba11ce3faaee4",
+    "openspec/changes/port-execution-storage-and-sdk/postgres-mysql-readonly-reverse-plan-receipt.json": "990b696ad409d932cb81c754015748d55bb157daa53c48a1541af3a88289d197",
+    "openspec/changes/port-execution-storage-and-sdk/postgres-mysql-reverse-runtime-handoff-receipt.json": "64487eece338113c37a86e702fbd848718ba63bb0e7983a84347e13e57da633b",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-receipt.json": "a061c57b1059c8f06e06cf5ff8dd96e4f767522d9fee75989b007f973600f880",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-repeat-receipt.json": "907e183dc0e35bccafe87ecc53de2025f2ad50bf103861ebd1ce3a79445cff20",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-execution-native-cleanup-recovery-receipt.json": "ba9f45b357a9a56de5be604f74cc97831007b0b04b2668ef79db5e51da195fe2",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v17-issue-execution-closure-receipt.json": "8a7a7d49ac6b03ed6a2d7fdd1b7017aea6e9bf3db83b3c8e27c98ea3c766849b",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v18-issue-dispatch-receipt.json": "a18b40adb87fb5cb25a917d3508ab08c7b83f2bc0160f9f392053159941e79a7",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v19-issue-deletion-receipt.json": "3100ee82da9024689f3956c6a15a3fe5ce8ed32127e1fb18325eae1ad2d5c4e1",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v20-native-issue-calendar-receipt.json": "af78d8427d07c0c16009bc3e76dabe3f4e99d560adcd19ea6533ac3242ef0e7e",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v21-project-auto-runner-receipt.json": "6e3185b3307b53102643eba577418679fba657a9e1c4ec7696f424bab6693a75",
+    "openspec/changes/port-execution-storage-and-sdk/scylladb-v25-protected-git-https-receipt.json": "020e673040c8fd1a012333308e7522ee05a46eb94cda99f989045f9df97ab4c7"
+  },
+  "rawEvidenceSHA256": {
+    "team-package-node22.6b2lz1qr/after.log": "16e115a8e2463fc68e8816bd0d57e70638231d97603891ba292ee3ebebefed5d",
+    "team-package-node22.6b2lz1qr/before.log": "d128bfb240ea6d3089ef25841281ea51695c4cf0932679dda7379e9e139fd24b",
+    "team-package-node22.6b2lz1qr/disk-after.log": "6acd499141394b8c7469b2968304480c96a491ee051bee8b04ef8d2db46bef82",
+    "team-package-node22.6b2lz1qr/disk-before.log": "799afcd4497b98ff5ffb49ab0b0f6cd972603d246f36045707e79ce9b100b309",
+    "team-package-node22.6b2lz1qr/disk-during.log": "7ecdfb24187ed41f84056331ebce159650077eda48f72c6143625fc7cb88acd0",
+    "team-package-node22.6b2lz1qr/fetch.log": "b8c7387fed96832d5334c129839367af4bf166d01221e90bb22017e7e39e28df",
+    "team-package-node22.6b2lz1qr/node-test-runtime-check-retry.log": "020a99a850a2557e7c752cb920b66de9aabab9893dd59143c242434542cd620d",
+    "team-package-node22.6b2lz1qr/node-test-runtime-check.log": "18eb77012c034aa8c4d6375d749de303a1c4a3c4b76cfd08ffc2e4775c37c357",
+    "team-package-node22.6b2lz1qr/node-test.log": "6a85ce9ea7c6fa2fb811faac43f670ac0a912e2d99425a908e91abf510629e97",
+    "team-package-node22.6b2lz1qr/packager-child-runtime.ndjson": "8680e4da0495b5f5edd43bac3639809924b75b310d5521b7f7f72182783f84af",
+    "team-package-node22.6b2lz1qr/retry-before.log": "16e115a8e2463fc68e8816bd0d57e70638231d97603891ba292ee3ebebefed5d",
+    "team-package-node22.6b2lz1qr/retry-fetch.log": "42663ff49d047643d93447ddc184f214537e7b17132d1d928182d4c07ca376eb",
+    "team-package-node22.6b2lz1qr/retry-runtime-extract.log": "4a3418a8bc7c59d143a83c95a3860855e24a28da613c1b16e54ed5d89a81e8dc",
+    "team-package-node22.6b2lz1qr/runtime-check.log": "8ae0d3a222e8aff795fa054b04bc003c34b6562d08586fc837c8a482569eac17",
+    "team-package-node22.6b2lz1qr/runtime.log": "3b259cca86cf5d11143acfae9f6c43359359264a6143002e4c7d4efdbbb70ea6",
+    "team-package-node22.6b2lz1qr/runtime.sha256": "648e1a64067c733685432f31f64f413038bc3bf0e207f28573a16bbddbd67163",
+    "team-package-node22.6b2lz1qr/summary.txt": "a1ba76873263ff0f86ab879d203707bf2e35966b735accffe122e51ef8e612cb"
+  },
+  "remaining": [
+    "Build and smoke the actual product package",
+    "Clean Linux release, real installation, and remote release capacity"
+  ]
+}

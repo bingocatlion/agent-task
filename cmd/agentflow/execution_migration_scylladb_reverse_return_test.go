@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
+	"agentflow/internal/runstore/scylladb"
+
+	"github.com/go-sql-driver/mysql"
+)
+
+const scyllaReturnFixtureModeEnv = scyllaMigrationFixturePrefix + "REVERSE_RETURN"
+
+func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candidate reverseCandidateFixture,
+	stage executionstorage.ScyllaMySQLReverseCandidateIntent, plan scylladb.ScyllaMySQLReversePlan, staged []byte,
+	run domain.Run, reader, mode string,
+) {
+	t.Helper()
+	if mode != "authorize" && mode != "abort" {
+		t.Fatal("requires a fresh disposable loopback three-store fixture and return mode authorize or abort")
+	}
+	ctx := t.Context()
+	stageSHA := scyllaReverseReceiptDigest(staged)
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	history, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReconciliationVerify, true,
+		"-"+scyllaReconcileVerifiedCandidateFlag+"="+stageSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const operator = "'reverse_e2e_scylla_return'@'%'"
+	const runtime = "'reverse_e2e_runtime'@'%'"
+	const auditor = "fixture_scylla_return_auditor"
+	operatorDSN := prepareScyllaMySQLReturnFixtureAccounts(t, candidate, operator, runtime)
+	auditorPassword := rand.Text()
+	intent := executionstorage.ScyllaMySQLReturnIntent{Stage: stage,
+		VerifiedStageSHA256: stageSHA, VerifiedReconciliationSHA256: scyllaReverseReceiptDigest(history),
+		OperatorAccount: "reverse_e2e_scylla_return@%", RuntimeAccount: "reverse_e2e_runtime@%", ScyllaAuditor: auditor}
+	invoke := func(action string, sources bool, arg ...string) ([]byte, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, candidate.admin)
+		return f.scyllaReturnFixtureCommand(ctx, candidate, plan, intent, operatorDSN, auditorPassword, action, sources, arg...)
+	}
+	alterAccount := func(account, state string) {
+		t.Helper()
+		candidate.exec(t, "ALTER USER "+account+" ACCOUNT "+state)
+	}
+	alterAccount(reader, "LOCK")
+	if raw, err := invoke(migrationScyllaReturnInit, false); err != nil || !bytes.Contains(raw, []byte("scylladb-mysql-return-catalog")) {
+		t.Fatalf("could not audit the real reverse return decision release: %v", err)
+	}
+	db := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	candidate.exec(t, "GRANT INSERT ON "+db+".execution_scylladb_reverse_handoff TO "+operator)
+	grantScyllaReturnFixtureRuntime(t, candidate, runtime)
+	alterAccount(reader, "UNLOCK")
+	bound, err := invoke(migrationScyllaReturnBind, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := invoke(migrationScyllaReturnBind, true); err != nil || !bytes.Equal(replay, bound) {
+		t.Fatalf("idempotent ScyllaDB source binding changed the independently proved destination: %v", err)
+	}
+	if _, raw, err := f.reverseRowsPlan(ctx, plan.AuthorizationSHA256, plan.FenceSHA256); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "unexpected handoff scope") {
+		t.Fatalf("an earlier ScyllaDB reverse operation accepted unbound return metadata: %v", err)
+	}
+	const wrongRuntime = "reverse_e2e_wrong_runtime@%"
+	if raw, err := invoke(migrationScyllaReturnBind, true, "-"+scyllaReturnRuntimeFlag+"="+wrongRuntime); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "already bound") {
+		t.Fatalf("ScyllaDB source accepted a different authorization for the same sealed project: %v", err)
+	}
+	f.query(t, fmt.Sprintf("CREATE ROLE %q WITH LOGIN=true AND PASSWORD='%s'", auditor, auditorPassword))
+	f.query(t, fmt.Sprintf("GRANT SELECT ON KEYSPACE %q TO %q", f.candidate.Administrator.Keyspace, auditor))
+	f.query(t, fmt.Sprintf("GRANT DESCRIBE ON ALL ROLES TO %q", auditor))
+	for _, table := range []string{"config", "clients", "batchlog", "paxos"} {
+		f.query(t, fmt.Sprintf("GRANT SELECT ON system.%s TO %q", table, auditor))
+	}
+	f.query(t, fmt.Sprintf("ALTER ROLE %q WITH LOGIN=false", f.candidate.Reader))
+
+	alterAccount(reader, "LOCK")
+	alterAccount(operator, "UNLOCK")
+	action := migrationScyllaReturnAuthorize
+	if mode == "abort" {
+		action = migrationScyllaReturnAbort
+	}
+	if raw, err := invoke(action, true); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "all non-auditor logins disabled") {
+		t.Fatalf("return accepted an enabled ScyllaDB DBA login: %v", err)
+	}
+	f.query(t, fmt.Sprintf("ALTER ROLE %q WITH LOGIN=false", f.candidate.Administrator.Username))
+	// An existing authenticated superuser connection can still write even
+	// after LOGIN=false. This real connection must block the decision.
+	if raw, err := invoke(action, true); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "including the DBA, to drain") {
+		t.Fatalf("return accepted an undrained ScyllaDB DBA connection: %v", err)
+	}
+	f.admin.Close()
+
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	connection := openReverseCandidateFixture(t, operatorDSN)
+	sourceCheckUsed := false
+	_, err = executionstorage.DecideScyllaMySQLReturn(ctx, connection, intent, mode == "authorize",
+		func(ctx context.Context, consume func(executionstorage.ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error) error {
+			return scylladb.WithMySQLScyllaReturnSource(ctx, f.candidate, auditorPassword, f.sourceReader, f.intent, intent,
+				func(input executionstorage.ScyllaMySQLReverseCandidateInput, binding string, recheck func(context.Context) error) error {
+					return consume(input, binding, func(ctx context.Context) error {
+						if _, err := f.sourceAdmin.ExecContext(ctx, "SET PERSIST_ONLY super_read_only=OFF"); err != nil {
+							return err
+						}
+						sourceCheckUsed = true
+						return recheck(ctx)
+					})
+				})
+		})
+	connection.Close()
+	if sourceCheckUsed {
+		mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST_ONLY super_read_only=ON")
+	}
+	if !sourceCheckUsed || err == nil || !strings.Contains(err.Error(), "persisted MySQL super_read_only") {
+		t.Fatalf("return did not refuse the real loss of the original durable MySQL fence before commit: %v", err)
+	}
+	var count int
+	if err := candidate.admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM execution_scylladb_reverse_handoff").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("lost original source fence left a terminal decision: %d %v", count, err)
+	}
+	terminal, err := invoke(action, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decision executionstorage.ScyllaMySQLReturnReceipt
+	if err := json.Unmarshal(terminal, &decision); err != nil || decision.Binding != intent.Binding() ||
+		decision.SourceBindingSHA256 != scyllaReverseReceiptDigest(bound) || decision.RuntimeWriterAuthorized != (mode == "authorize") {
+		t.Fatalf("return did not commit the exact closed-source terminal decision: %+v %v", decision, err)
+	}
+	if replay, err := invoke(action, false); err != nil || !bytes.Equal(replay, terminal) {
+		t.Fatalf("return replay needed source access or changed its immutable decision: %v", err)
+	}
+	opposite := migrationScyllaReturnAbort
+	if mode == "abort" {
+		opposite = migrationScyllaReturnAuthorize
+	}
+	if raw, err := invoke(opposite, false); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "different immutable handoff decision") {
+		t.Fatalf("return accepted conflicting terminal authorization: %v", err)
+	}
+	alterAccount(operator, "LOCK")
+	alterAccount(reader, "UNLOCK")
+	if verified, err := invoke(migrationScyllaReturnVerify, false); err != nil || !bytes.Equal(verified, terminal) {
+		t.Fatalf("independent read-only verifier did not preserve the immutable decision: %v", err)
+	}
+	alterAccount(reader, "LOCK")
+	alterAccount(runtime, "UNLOCK")
+	t.Run("mysql_return_worker_process", func(t *testing.T) {
+		f.testScyllaReturnWorkerProcess(t, candidate, decision, terminal)
+	})
+	t.Run("mysql_return_repository", func(t *testing.T) {
+		f.testScyllaReturnFixtureRuntime(t, candidate, decision, terminal, run)
+	})
+	if os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" {
+		t.Run("mysql_return_post_write_audit", func(t *testing.T) {
+			f.testScyllaMySQLPostWriteAudit(t, candidate, decision, terminal, reader, runtime,
+				func(action string, sources bool, flags ...string) ([]byte, error) {
+					awaitReverseCandidateFixtureClients(t, candidate.admin)
+					return f.scyllaReturnFixtureCommand(t.Context(), candidate, plan, intent, operatorDSN, auditorPassword, action, sources, flags...)
+				})
+		})
+	}
+	if os.Getenv(scyllaProjectRestoreControlEnv) != "" {
+		t.Run("mysql_return_restore_project", func(t *testing.T) {
+			f.testScyllaProjectRestore(t, candidate, plan, intent, decision, terminal, operatorDSN, auditorPassword)
+		})
+	}
+	f.assertSourceFrozen(t)
+}
+
+func prepareScyllaMySQLReturnFixtureAccounts(t *testing.T, candidate reverseCandidateFixture, operator, runtime string) string {
+	t.Helper()
+	cfg, err := mysql.ParseDSN(candidate.runtimeDSN)
+	if err != nil {
+		t.Fatal("invalid isolated candidate runtime DSN")
+	}
+	cfg.User, cfg.Passwd = "reverse_e2e_scylla_return", rand.Text()
+	candidate.exec(t, "CREATE USER "+operator+" IDENTIFIED BY '"+cfg.Passwd+"' ACCOUNT LOCK")
+	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	candidate.exec(t, "GRANT SELECT ON "+database+".* TO "+operator)
+	for _, account := range []string{operator, runtime} {
+		candidate.exec(t, "GRANT SHOW DATABASES ON *.* TO "+account)
+		candidate.exec(t, "GRANT SELECT ON performance_schema.threads TO "+account)
+		candidate.exec(t, "GRANT SELECT ON performance_schema.replication_connection_configuration TO "+account)
+		candidate.exec(t, "GRANT SELECT (User, Host, account_locked, Super_priv, Create_user_priv, Grant_priv) ON mysql.user TO "+account)
+	}
+	return cfg.FormatDSN()
+}
+
+func grantScyllaReturnFixtureRuntime(t *testing.T, candidate reverseCandidateFixture, runtime string) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := candidate.admin.QueryContext(ctx, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME")
+	if err != nil {
+		t.Fatal("could not read isolated runtime tables")
+	}
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatal(err)
+	}
+	rows.Close()
+	db := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	for _, table := range tables {
+		if table != scyllaReverseFixtureArchive {
+			candidate.exec(t, "GRANT SELECT ON "+db+"."+quoteReverseCandidateFixtureName(table)+" TO "+runtime)
+		}
+	}
+	candidate.exec(t, "GRANT INSERT, UPDATE, DELETE ON "+db+".engine_instances TO "+runtime)
+	candidate.exec(t, "GRANT UPDATE (name) ON "+db+".projects TO "+runtime)
+}
+
+func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, candidate reverseCandidateFixture,
+	decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte, run domain.Run,
+) {
+	t.Helper()
+	ctx := t.Context()
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	if store, err := repo.OpenMySQLExecutionForStartup(ctx, candidate.runtimeDSN, nil); err == nil {
+		store.Close()
+		t.Fatal("ordinary MySQL startup opened the marked ScyllaDB return database")
+	}
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	intent := executionstorage.MySQLReverseRuntimeIntent{CandidateIdentitySHA256: decision.Binding.CandidateIdentitySHA256,
+		AuthorizationSHA256: scyllaReverseReceiptDigest(terminal), ProcessRole: "api"}
+	if store, err := repo.OpenMySQLExecutionForStartup(ctx, candidate.runtimeDSN, &intent); err == nil {
+		store.Close()
+		t.Fatal("a different process role reused the ScyllaDB Worker authorization")
+	}
+	intent.ProcessRole = "worker"
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	store, err := repo.OpenMySQLExecutionForStartup(ctx, candidate.runtimeDSN, &intent)
+	if !decision.RuntimeWriterAuthorized {
+		if err == nil {
+			store.Close()
+			t.Fatal("aborted ScyllaDB return opened a MySQL writer")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, ok := store.Run(run.ID)
+	task, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+	events := store.RunnerTaskEvents(task)
+	if !ok || restored.Status != "succeeded" || len(events) != 2 || events[0].Seq != 3 || events[1].Seq != 9 || events[0].Ts.Nanosecond() != 456789123 {
+		store.Close()
+		t.Fatal("authorized startup could not read restored terminal Run and exact Runner events")
+	}
+	if err := store.DB.Exec("UPDATE projects SET name=? WHERE id=?", "Returned fixture project", f.intent.Stage.ProjectID).Error; err != nil {
+		store.Close()
+		t.Fatal("authorized runtime could not perform its exact bounded project write")
+	}
+	if err := store.DB.Exec("SELECT payload FROM " + scyllaReverseFixtureArchive + " LIMIT 1").Error; err == nil {
+		store.Close()
+		t.Fatal("bounded runtime can read maintenance-only native authentication evidence")
+	}
+	store.Close()
+	var name string
+	if err := candidate.admin.QueryRowContext(ctx, "SELECT name FROM projects WHERE id=?", f.intent.Stage.ProjectID).Scan(&name); err != nil ||
+		name != "Returned fixture project" {
+		t.Fatalf("the newly authorized bounded write was not durable: %v", err)
+	}
+}
+
+func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Context, candidate reverseCandidateFixture,
+	plan scylladb.ScyllaMySQLReversePlan, intent executionstorage.ScyllaMySQLReturnIntent, operatorDSN, auditorPassword, action string,
+	sources bool, extra ...string,
+) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	stage := f.intent.Stage
+	args := []string{"-db-driver=mysql", "-db-action=" + action, "-db-project=" + stage.ProjectID, "-db-migration-batch=" + stage.BatchID,
+		"-db-migration-source-sha256=" + stage.SourceSHA256, "-" + scyllaSourceIdentityFlag + "=" + stage.SourceIdentitySHA256,
+		"-" + scyllaCandidateIdentityFlag + "=" + stage.TargetIdentitySHA256, "-" + scyllaRuntimeRoleFlag + "=" + f.intent.RuntimeRole,
+		"-" + scyllaVerifiedStageFlag + "=" + f.intent.VerifiedStageSHA256, "-" + scyllaAuthorizationFlag + "=" + plan.AuthorizationSHA256,
+		"-" + scyllaReverseFenceFlag + "=" + plan.FenceSHA256, "-" + scyllaReverseKeyspaceFlag + "=" + plan.Keyspace,
+		"-" + scyllaReverseTypedSHAFlag + "=" + plan.SourceSHA256, "-" + scyllaReverseArchiveSHAFlag + "=" + plan.NativeEvidenceSHA256,
+		"-" + scyllaReverseCandidateUUIDFlag + "=" + candidate.binding.ServerUUID, "-" + scyllaReverseCandidateDBFlag + "=" + candidate.binding.Database,
+		"-" + scyllaReverseCandidateWriterFlag + "=" + candidate.binding.WriterAccount, "-" + scyllaReverseCandidateReaderFlag + "=" + candidate.binding.ReaderAccount,
+		"-" + scyllaReconcileVerifiedCandidateFlag + "=" + intent.VerifiedStageSHA256,
+		"-" + scyllaReturnVerifiedHistoryFlag + "=" + intent.VerifiedReconciliationSHA256, "-" + scyllaReturnAuditorFlag + "=" + intent.ScyllaAuditor,
+		"-" + scyllaReturnOperatorFlag + "=" + intent.OperatorAccount, "-" + scyllaReturnRuntimeFlag + "=" + intent.RuntimeAccount}
+	cmd := exec.CommandContext(ctx, f.cli.binary, append(args, extra...)...)
+	cmd.Dir = f.cli.workdir
+	adminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
+	cmd.Env = []string{reverseMySQLHandoffEnv + "=" + operatorDSN, reverseMySQLReaderEnv + "=" + candidate.readerDSN,
+		scyllaReverseMySQLCandidateAdminEnv + "=" + adminDSN}
+	if action == migrationScyllaRestoreApply {
+		cmd.Env = append(cmd.Env, scyllaRestorePasswordEnv+"="+os.Getenv(scyllaRestorePasswordEnv))
+	}
+	if sources {
+		for _, setting := range f.environment(f.cli.source) {
+			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
+				continue
+			}
+			cmd.Env = append(cmd.Env, setting)
+		}
+		cmd.Env = append(cmd.Env, scyllaReturnAuditorPasswordEnv+"="+auditorPassword)
+	}
+	body, err := cmd.Output()
+	var exit *exec.ExitError
+	checked := string(body)
+	if errors.As(err, &exit) {
+		checked += string(exit.Stderr)
+	}
+	secrets := append(append([]string{}, f.cli.secrets...), candidate.readerDSN, operatorDSN, auditorPassword, adminDSN)
+	if action == migrationScyllaRestoreApply {
+		secrets = append(secrets, os.Getenv(scyllaRestorePasswordEnv))
+	}
+	if reverseHandoffFixtureRedactor(secrets).Replace(checked) != checked {
+		return nil, errors.New("ScyllaDB return exposed a fixture credential")
+	}
+	if err != nil {
+		return body, fmt.Errorf("ScyllaDB reverse return %s: %w: %s", action, err, checked)
+	}
+	return body, nil
+}

@@ -1,0 +1,116 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 8,
+    "manifest": "008_execution_run_index.cql",
+    "sha256": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "f9131e69e5d8556cb3c6a7d5d9503469d31c378a0d9a3a4302cbca4484ce7aa2",
+    "statusVersions": [
+      7,
+      8
+    ],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "rawAnchorsCompared": 14,
+    "rawAnchorLogSHA256": "4e8c0ec020069b5479600b8eae70a4a6d10682a9b00446d40c40e917efcd5ff7",
+    "rawAnchorBytesAndWriteTimesPreserved": true,
+    "existingActiveHeadersBackfilled": 2,
+    "verifiedProjectAndGlobalCandidates": 4,
+    "deletedAndSealedCommandsExcluded": true,
+    "listenerObservedBeforeOrAfterUpgrade": false,
+    "invalidFixtureAttempt": "A manually seeded predecessor fixture omitted the responsible actor and dates required by the pre-v8 constructor. Both upgrades stopped before sealing v8. Verified acceptance used a fresh independently seeded keyspace with valid historical rows."
+  },
+  "projections": {
+    "projectShards": 4,
+    "globalShards": 32,
+    "recoveryAuditShards": 32,
+    "responseLimit": 250,
+    "tests": [
+      "TestScyllaExecutionCatalogResumesRunIndexWithoutRewritingV7Commands",
+      "TestScyllaExecutionRunIndexHeadersAndProjectViews",
+      "TestScyllaExecutionRunIndexSkipsUncommittedAndStaleCandidates",
+      "TestScyllaExecutionRunIndexUpdatesOnlyWithGraphCAS"
+    ],
+    "verified": [
+      "Backfill after an interrupted prepared migration preserves the original graph bytes, command version, operation ID, old write time and previously materialized header.",
+      "The list applies current authority, project and responsible-user filters. It orders by actual creation time across months and resolves equal timestamps by the canonical ID.",
+      "Uncommitted, sealed, deleted, cross-project and mismatched-time candidates cannot be presented as current runs.",
+      "Graph and header change under the same CAS. Run lease updates leave the header write time intact.",
+      "Running or waiting records can appear in recovery audit, which is separate from Worker scheduling authority."
+    ]
+  },
+  "http": {
+    "tests": [
+      "TestScyllaExecutionRunHTTPReadScopeAndRevocation",
+      "TestScyllaExecutionRunHTTPMissingAccessCannotPermitConcurrentDispatch"
+    ],
+    "verified": [
+      "Real fixed execution list, detail and wait handlers use ScyllaDB accounts, API tokens, project membership and run state.",
+      "Authorized viewers read their project and stored run details. Unrelated users and revoked members are denied. Deleted run IDs return 404.",
+      "An authorization read that misses a run cannot authorize a write to that ID when another ScyllaDB session commits the run before the guard responds."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv8.zWye8l",
+    "invalidFixtureLog": "scylla-v8-cli-migration.log",
+    "nativeCLIMigrationLog": "canonical/scylla-v8-cli-migration.log",
+    "preUpgradeAnchorsLog": "canonical/cli-v7-anchors-before.log",
+    "postUpgradeAnchorsLog": "canonical/cli-v7-anchors-after.log",
+    "focusedStoreRaceLog": "scylla-v8-core-first.log",
+    "focusedStoreRacePackageSeconds": 8.785,
+    "focusedHTTPRaceLog": "scylla-v8-http-first.log",
+    "focusedHTTPRacePackageSeconds": 13.143,
+    "documentValidationLog": "scylla-v8-doc-browser-validation.log",
+    "fullStoreRaceLog": "scylla-v8-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 58,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 362.602,
+    "httpRaceLog": "scylla-v8-http-prior-race.log",
+    "httpRaceCasesPerRepetition": 10,
+    "httpRaceRepetitions": 3,
+    "httpRacePackageSeconds": 136.047,
+    "nativeRunnerSHA256FromRegression": "e4218d38503da814b37a79178fc8a3286e6952614ab5e73f7532725850346104",
+    "mongoBaselineLog": "mongo-run-views-shared-regression.log",
+    "mongoBaselineCases": [
+      2,
+      1
+    ],
+    "mongoBaselinePackageSeconds": [
+      3.637,
+      5.195
+    ],
+    "sqliteBaselineLog": "sqlite-run-views-shared-regression.log",
+    "sqliteBaselineCases": [
+      2,
+      6
+    ],
+    "sqliteBaselinePackageSeconds": [
+      0.696,
+      2.301
+    ],
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "minimumAvailableDiskKiB": 13632248,
+    "diskWatchFloorKiB": 5242880
+  },
+  "remaining": [
+    "ScyllaDB admission, Worker recovery, complete timeline and workspace storage, remaining domain adapters, and production API and Worker startup.",
+    "Target multi-node failure recovery, server-side capacity and cross-engine import and rollback."
+  ]
+}

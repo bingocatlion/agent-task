@@ -1,0 +1,14 @@
+{
+  "kind": "mantis-project-archive-concurrent-storage-consistency-finding",
+  "archivalConsistencyPassed": false,
+  "raceConfirmed": true,
+  "database": "one audited SQLite database with two execution API instances",
+  "conflictingCommits": [
+    "new dispatch and archive",
+    "enable schedule and archive",
+    "save enabled schedule and archive"
+  ],
+  "raceTestSeconds": 4.93,
+  "rawLogSHA256": "3cb949cb163f50a057bc872e6f220604dce2d1209a3183fd4f5d4e33fca7f11a",
+  "fixtureRemoved": true
+}

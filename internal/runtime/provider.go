@@ -17,6 +17,9 @@ type SandboxRequirements struct {
 	BunFS            bool
 	// RunnerLoginRelay allows Docker Codex account login to reach the host refresh listener.
 	RunnerLoginRelay bool `json:",omitempty"`
+	// ProtectRunnerWorkspaceIdentity confines a managed Runner task to the
+	// writable child, including when the Runner root is in a temporary directory.
+	ProtectRunnerWorkspaceIdentity bool `json:",omitempty"`
 }
 
 type CLIStateRequirement struct {

@@ -1,0 +1,48 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-14",
+  "status": "retained_desktop_and_team_artifacts_match_recorded_acceptance",
+  "relatedReleaseEvidence": "release-e2e-receipt.json",
+  "team": {
+    "artifact": "Mantis-0.1.0-team-darwin-arm64-20261213-candidate.tar.gz",
+    "sha256": "1dff213209339075ce48ac7ddc688c3d0b1e97be52652fa1d2ce1b660530b9df",
+    "manifest": {
+      "sourceRevision": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+      "sourceModified": true,
+      "os": "darwin",
+      "architecture": "arm64"
+    },
+    "verifiedFiles": 95,
+    "version": {
+      "portalProtocol": 1,
+      "executionOpenAPI": "1.0.0"
+    },
+    "hubBinarySHA256": "571776e888e0c8689a1c16cd99803975439450552eb983512c1b0fbf03ada6a8"
+  },
+  "desktop": {
+    "artifact": "Mantis-0.1.0-macos-arm64-20261213-adhoc.dmg",
+    "sha256": "154b9accc16cb3cd177884d30bfea8fc72d90d5ff2fa3957a1187279c12c3cd9",
+    "applicationVersion": "0.1.0",
+    "hubSqlVersion": 62,
+    "executionSqlVersion": 1
+  },
+  "verification": {
+    "teamSha256SumsStreamCompared": true,
+    "teamPayloadFilesVerified": 95,
+    "desktopHdiutilVerify": true,
+    "log": "Mantis 7.6 保留发布产物校验.log",
+    "logSHA256": "ea98649e5fcffad95a807a2e6b5df0306980b4ca4639f370ccd11b455850215a",
+    "desktopReadOnlyAppSignature": {
+      "classification": "ad hoc",
+      "strictRecursiveVerification": true,
+      "temporaryMountDetached": true,
+      "log": "Mantis 7.6 留存自签应用校验.log",
+      "logSHA256": "c7e7fae56d0191f56eb6cdeaea03b9206c08baa11ac14e4081f9ae8243e80946"
+    }
+  },
+  "remaining": [
+    "Remote 7.5 capacity with the corresponding Linux team release artifacts and production-format timing evidence.",
+    "Rebuild and check both publishing paths for the final candidate source, then finish the 7.6 release gate."
+  ]
+}

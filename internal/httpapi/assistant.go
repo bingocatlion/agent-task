@@ -178,7 +178,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	old, exists := h.repo.AssistantSession(ownerID, req.SessionID)
+	old, exists := h.historyStorage().AssistantSession(ownerID, req.SessionID)
 	if !restoreAssistantActivities(req.Messages, old.Messages) {
 		c.JSON(409, gin.H{"error": "会话执行记录已更新，请重新打开后发送"})
 		return
@@ -279,7 +279,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		if req.sopDesigner() {
 			savedConversation.Source, savedConversation.WorkflowID = domain.AssistantSourceSOPDesigner, req.WorkflowID
 		}
-		if err := h.repo.PutAssistantSession(ownerID, savedConversation); err != nil {
+		if err := h.historyStorage().PutAssistantSession(ownerID, savedConversation); err != nil {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
 		}
@@ -308,7 +308,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	if req.workspaceMode && req.RunID == "" && savedConversation.WorkspaceRunID != "" {
 		// A dispatched LOOP can be working in this checkout while the chat
 		// discusses its progress. Keep the conversation in platform mode then.
-		if running, err := h.repo.HasWorkspaceSOPRuns(savedConversation.WorkspaceRunID, "running"); err == nil && running {
+		if running, err := h.workspaceStorage().HasWorkspaceSOPRuns(savedConversation.WorkspaceRunID, "running"); err == nil && running {
 			req.workspaceMode = false
 		}
 	}
@@ -331,7 +331,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	defer cancelModel()
 	chatCompleted := false
 	if shared && sink == nil {
-		job, diagnostics, finish, err := h.claimDirectSharedGeneration(ctx, req, ownerID, user, cancelModel)
+		job, diagnostics, finish, err := h.claimDirectSharedGeneration(ctx, req, ownerID, user, savedConversation.IssueID, cancelModel)
 		if err != nil {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
@@ -392,11 +392,11 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		sess.mu.Lock()
 		sess.catalog = nil
 		sess.mu.Unlock()
-		if saved, ok := h.repo.AssistantSession(ownerID, req.SessionID); ok {
+		if saved, ok := h.historyStorage().AssistantSession(ownerID, req.SessionID); ok {
 			sess.SandboxProfileID = saved.SandboxProfileID
 			effectiveRefs, changed := h.resolveMentionedKnowledgeRefs(user.ID, req.ProjectID, saved, req.Messages)
 			if changed && ownerID == user.ID {
-				if err := h.repo.SetAssistantSessionKnowledge(ownerID, req.SessionID, effectiveRefs); err != nil {
+				if err := h.historyStorage().SetAssistantSessionKnowledge(ownerID, req.SessionID, effectiveRefs); err != nil {
 					effectiveRefs = saved.KnowledgeRefs
 				}
 			}
@@ -412,7 +412,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			}
 		}
 		if req.RunID == "" {
-			if conv, ok := h.repo.AssistantSession(ownerID, req.SessionID); ok {
+			if conv, ok := h.historyStorage().AssistantSession(ownerID, req.SessionID); ok {
 				loadTurnWorkspace(h.deps, sess, conv)
 			}
 		}
@@ -538,11 +538,12 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 		var initialCheckpoint assistantNativeCheckpoint
 		branch := false
 		rewritten := false
-		if saved, err := loadAssistantConversation(h.repo, assistantStorageOwner(h.repo, req.SessionID, user.ID), req.SessionID); err == nil {
+		history := h.historyStorage()
+		if saved, err := loadAssistantConversation(history, assistantStorageOwner(history, req.SessionID, user.ID), req.SessionID); err == nil {
 			branch = saved.ParentSessionID != ""
 			rewritten = saved.HistoryRevision > 0
 		}
-		if saved, err := loadAssistantConversation(h.repo, user.ID, req.SessionID); err == nil && saved.ParentSessionID == "" && len(req.Messages) > 1 && !shared && !rewritten {
+		if saved, err := loadAssistantConversation(history, user.ID, req.SessionID); err == nil && saved.ParentSessionID == "" && len(req.Messages) > 1 && !shared && !rewritten {
 			resume = true
 		}
 		cliSessionID := req.SessionID
@@ -551,7 +552,7 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			cliSessionID = newAssistantSessionID()
 		}
 		if shared {
-			saved, ok := h.repo.AssistantSession(ownerID, req.SessionID)
+			saved, ok := history.AssistantSession(ownerID, req.SessionID)
 			if !ok {
 				fail(409, "共享会话不可用，请重新打开")
 				return
@@ -979,9 +980,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			}
 			var saveErr error
 			if shared {
-				saveErr = h.repo.PutAssistantGenerationReply(ownerID, assistantControlScopeFrom(modelCtx).GenerationID, conversation)
+				saveErr = h.generationStorage().PutAssistantGenerationReply(ownerID, assistantControlScopeFrom(modelCtx).GenerationID, conversation)
 			} else {
-				saveErr = saveAssistantConversation(h.repo, ownerID, conversation)
+				saveErr = saveAssistantConversation(h.historyStorage(), ownerID, conversation)
 			}
 			if saveErr != nil {
 				log.Printf("assistant save session=%s: %v", req.SessionID, saveErr)

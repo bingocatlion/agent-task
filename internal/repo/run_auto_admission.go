@@ -9,23 +9,15 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
 )
 
-type AutoAssignPlan struct {
-	ExecutionContext domain.TelemetryContext
-	ExecutorDefaults map[string]domain.AssistantDefaults
-	EventMessage     string
-}
+type AutoAssignPlan = runstore.AutoAssignPlan
+type AutoAssignEvaluator = runstore.AutoAssignEvaluator
 
-// AutoAssignEvaluator checks execution compatibility without holding any
-// admission locks. A nil runner denotes the platform bucket.
-type AutoAssignEvaluator struct {
-	EvaluateAutoRun       func(run domain.Run, targetBucket string, runner *domain.Runner) (AutoAssignPlan, bool)
-	CheckAutoRunReachable func(run domain.Run, now time.Time) (failReason string)
-	OnAutoRunFailed       func(runID string)
-}
+var _ runstore.Admission = (*RunsRepo)(nil)
 
 func validProjectAutoRun(run domain.Run) bool {
 	ec := run.ExecutionContext
@@ -44,6 +36,14 @@ func (r *RunsRepo) TryAdmitRunOnCandidate(run domain.Run, key string) (bool, err
 	admitted := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockAdmissionGate(r.deps, tx, key); err != nil {
+			return err
+		}
+		// Runner sharing takes the project before the Runner row as well.
+		if err := r.lockProjectForWork(tx, run.ExecutionContext.ProjectID); err != nil {
+			return err
+		}
+		dispatchTask, err := r.lockInitialIssueDispatch(tx, run)
+		if err != nil {
 			return err
 		}
 		var runner *domain.Runner
@@ -73,7 +73,7 @@ func (r *RunsRepo) TryAdmitRunOnCandidate(run domain.Run, key string) (bool, err
 		run.Status, run.AdmissionState = "running", "held"
 		run.UpdatedAt = time.Now().UTC()
 		run.Revision++
-		if err := r.persistRun(tx, run, runRow{}); err != nil {
+		if err := r.persistRun(tx, run, runRow{}, dispatchTask); err != nil {
 			return err
 		}
 		if err := appendAdmissionRunEvent(tx, run.ID, "execution.bound", message, run.UpdatedAt); err != nil {
@@ -101,7 +101,11 @@ func (r *RunsRepo) EnqueueProjectAutoRun(run domain.Run) error {
 		run.CreatedAt = now
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := r.persistRun(tx, run, runRow{}); err != nil {
+		dispatchTask, err := r.lockInitialIssueDispatch(tx, run)
+		if err != nil {
+			return err
+		}
+		if err := r.persistRun(tx, run, runRow{}, dispatchTask); err != nil {
 			return err
 		}
 		return appendAdmissionRunEvent(tx, run.ID, "run.queued", queuedMessage(runAdmissionBucketKey(run)), now)

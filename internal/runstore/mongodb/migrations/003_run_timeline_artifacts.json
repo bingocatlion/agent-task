@@ -1,0 +1,53 @@
+{
+  "version": 3,
+  "backfillTimeline": true,
+  "collections": [
+    "execution_run_artifact_blobs",
+    "execution_run_artifact_chunks"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_dispatch_commands",
+      "name": "dispatch_unique_run_id",
+      "fields": ["run_id"],
+      "unique": true,
+      "partialNonEmptyString": "run_id"
+    },
+    {
+      "collection": "execution_run_artifact_blobs",
+      "name": "artifact_blobs_by_run",
+      "fields": ["_id.run_id"]
+    },
+    {
+      "collection": "execution_run_artifact_chunks",
+      "name": "artifact_chunks_by_run_upload",
+      "fields": ["run_id", "_id.upload_id"]
+    },
+    {
+      "collection": "execution_run_artifact_chunks",
+      "name": "expire_staged_artifact_chunks",
+      "fields": ["expires_at"],
+      "expireAfterSeconds": 0
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_timeline_by_node",
+      "fields": ["run_id", "kind", "timeline.node_id", "position"]
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_timeline_by_adapter",
+      "fields": ["run_id", "kind", "timeline.adapter", "position"]
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_timeline_by_category",
+      "fields": ["run_id", "kind", "timeline.category", "position"]
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_events_by_type",
+      "fields": ["run_id", "kind", "timeline.event_type", "position"]
+    }
+  ]
+}

@@ -18,17 +18,22 @@ case "${1:-}" in
   --postgres-three-hosts) postgres_three_hosts=true; shift ;;
 esac
 functional_only=false
-if [[ "${1:-}" == --functional-only ]]; then
-  functional_only=true
-  shift
-fi
+release_timing=false
+case "${1:-}" in
+  --functional-only) functional_only=true; shift ;;
+  --release-timing) release_timing=true; shift ;;
+esac
 if [[ "$#" != 1 || "$1" == --* ]]; then
-  printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --mongodb-auth-quorum-private-3-hosts | --postgres-local | --postgres-docker | --postgres-three-hosts] [--functional-only] REPORT.json\n' "$0" >&2
+  printf 'Usage: %s [--mongodb-local | --mongodb-auth-local | --mongodb-auth-quorum-ssh-2-hosts | --mongodb-auth-quorum-ssh-3-hosts | --mongodb-auth-quorum-private-3-hosts | --postgres-local | --postgres-docker | --postgres-three-hosts] [--functional-only | --release-timing] REPORT.json\n' "$0" >&2
   exit 2
 fi
 binary_sha="${MANTIS_EXPECTED_BINARY_SHA256:-}"
 if [[ -n "$binary_sha" && ! "$binary_sha" =~ ^[a-f0-9]{64}$ ]]; then
   printf 'Expected Hub binary digest must be a lowercase SHA-256\n' >&2
+  exit 2
+fi
+if [[ "$release_timing" == true && ( "$engine" != postgres || -z "$binary_sha" ) ]]; then
+  printf 'Release timing requires PostgreSQL and MANTIS_EXPECTED_BINARY_SHA256\n' >&2
   exit 2
 fi
 
@@ -51,7 +56,7 @@ if [[ -n "$mongo_auth_profile" ]]; then
   fi
 fi
 
-jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --arg binary_sha "$binary_sha" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" --argjson postgres_three_hosts "$postgres_three_hosts" '
+jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --arg binary_sha "$binary_sha" --argjson schema "${#migrations[@]}" --argjson functional_only "$functional_only" --argjson release_timing "$release_timing" --argjson postgres_local "$postgres_local" --argjson postgres_docker "$postgres_docker" --argjson postgres_three_hosts "$postgres_three_hosts" '
   def require($valid; $message): if $valid then empty else $message end;
   def sha256: type == "string" and test("^[a-f0-9]{64}$");
   def duration: type == "number" and isfinite and . > 0;
@@ -62,25 +67,35 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
     .attempted == $total and .passed == $total and
     ([.commands.claim, .commands.heartbeat, .commands.snapshot, .commands.handoff] |
       all(.[]; .attempted == ($total / 4) and .passed == ($total / 4)));
-  def sample_p95:
-    sort | .[((length * 0.95 | ceil) - 1)] | (. * 10 | round) / 10;
+  def sample_p95($precision):
+    sort | .[((length * 0.95 | ceil) - 1)] | (. * $precision | round) / $precision;
+  def write_summary_matches($samples; $summary; $field; $precision):
+    ([$samples[][$field]] | sample_p95($precision)) == $summary.p95_ms and
+    all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
+      ([$samples[] | select(.command == $cmd) | .[$field]] | sample_p95($precision)) == $summary.commands[$cmd].p95_ms) and
+    all(range(0; 2); . as $hub |
+      [$samples[] | select(.instance == $hub)] as $rows |
+      ($rows | length) == 640 and
+      ([$rows[][$field]] | sample_p95($precision)) == $summary.by_instance[$hub].p95_ms and
+      all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
+        [$rows[] | select(.command == $cmd) | .[$field]] as $durations |
+        ($durations | length) == 160 and
+        ($durations | sample_p95($precision)) == $summary.by_instance[$hub].commands[$cmd].p95_ms));
   def service_samples:
+    (if .write_timing_contract == "hub-processing-v1" then 1000 else 10 end) as $precision |
     .writes as $writes | $writes.service_samples as $samples |
     ($samples | type == "array" and length == 1280 and all(.[];
       (.instance == 0 or .instance == 1) and
       (.command == "claim" or .command == "heartbeat" or .command == "snapshot" or .command == "handoff") and
       (.duration_ms | duration))) and
-    ([$samples[].duration_ms] | sample_p95) == $writes.system.p95_ms and
-    all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
-      ([$samples[] | select(.command == $cmd) | .duration_ms] | sample_p95) == $writes.system.commands[$cmd].p95_ms) and
-    all(range(0; 2); . as $hub |
-      [$samples[] | select(.instance == $hub)] as $rows |
-      ($rows | length) == 640 and
-      ([$rows[].duration_ms] | sample_p95) == $writes.system.by_instance[$hub].p95_ms and
-      all("claim", "heartbeat", "snapshot", "handoff"; . as $cmd |
-        [$rows[] | select(.command == $cmd) | .duration_ms] as $durations |
-        ($durations | length) == 160 and
-        ($durations | sample_p95) == $writes.system.by_instance[$hub].commands[$cmd].p95_ms));
+    write_summary_matches($samples; $writes.system; "duration_ms"; $precision);
+  def paired_write_timings:
+    .writes as $writes | $writes.service_samples as $samples |
+    ($samples | type == "array" and all(.[]; (.round_trip_ms | duration) and
+      all(.auth_ms, .request_body_read_ms, .response_encode_ms; type == "number" and isfinite and . >= 0) and
+      .auth_ms + .response_encode_ms <= .duration_ms + 0.002 and
+      .duration_ms + .request_body_read_ms <= .round_trip_ms + 0.001)) and
+    write_summary_matches($samples; $writes; "round_trip_ms"; 10);
   def postgres_heartbeat_samples:
     [.writes.service_samples[] | select(has("postgres_heartbeat"))] as $samples |
     ($samples | length) == 320 and
@@ -213,6 +228,18 @@ jq -ers --arg engine "$engine" --arg mongo_auth_profile "$mongo_auth_profile" --
       "The report does not account for all successful writes on both Hubs"),
     require(.write_effects | .verified_tasks == 320 and .project_events == {task_claimed:320, snapshot_saved:320, task_handoff:320};
       "The report does not account for all committed task events"),
+    if .write_timing_contract == "hub-processing-v1" then
+      require(service_samples and paired_write_timings;
+        "Processing and round-trip durations must be paired for every request and match the reported p95 values"),
+      require(.write_effects.handoff_replays == {verified:320, by_origin_instance:[160,160]};
+        "Both Hub instances must replay the original handoff receipts")
+    elif $release_timing or has("write_timing_contract") then
+      "Expected the release Hub processing timing contract"
+    else empty end,
+    if $release_timing then
+      require(postgres_claim_samples and postgres_heartbeat_samples and postgres_pool_samples;
+        "Release timing needs authentication, pool acquisition, lease and receipt commit measurements")
+    else empty end,
     require((.board | board_evidence) and (.peer_board | board_evidence);
       "Both Hub boards must include measured first renders, pagination and full search"),
     require(.thresholds_ms == {writeP95:100, boardP95:500}; "The fixture latency thresholds were changed"),

@@ -1,14 +1,17 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/runtime"
-	"bytes"
-	"encoding/json"
+
 	"github.com/gin-gonic/gin"
-	"strings"
-	"testing"
 )
 
 func TestBrowserControlRequiresProjectMembership(t *testing.T) {
@@ -33,6 +36,14 @@ func TestBrowserControlRequiresProjectMembership(t *testing.T) {
 	code, state := call(out, `{"operation":"status"}`)
 	if code != 200 || state.Available || !strings.Contains(state.Reason, "尚未启动") {
 		t.Fatalf("read-only status: %d %+v", code, state)
+	}
+	start := domain.BrowserRequest{Operation: "status", Ensure: true}
+	body, err := json.Marshal(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := call(out, string(body)); code != http.StatusForbidden {
+		t.Fatalf("read-only account requested browser startup: %d", code)
 	}
 	if code, state := call(owner, `{"operation":"navigate","url":"example.com"}`); code != 200 || state.Available {
 		t.Fatalf("owner without a browser: %d %+v", code, state)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -27,7 +28,7 @@ func main() {
 	if runtime.RunGitHelperCLI(os.Args[1:]) {
 		return
 	}
-	server := flag.String("server", "", "LoopForge server URL, e.g. https://workflow.example.com (or AGENTFLOW_SERVER_URL)")
+	server := flag.String("server", "", "Mantis execution server URL (or AGENTFLOW_SERVER_URL)")
 	token := flag.String("token", "", "runner bootstrap token (or AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN)")
 	name := flag.String("name", "", "runner display name (default: hostname)")
 	statePath := flag.String("state", "", "state file path (default: ~/.agentflow-runner/state.json)")
@@ -38,8 +39,11 @@ func main() {
 	autoUpdate := flag.Bool("auto-update", true, "check for platform updates before claiming queued work")
 	labels := flag.String("labels", "", "comma-separated runner labels")
 	reuseSandbox := flag.Bool("reuse-run-sandbox", true, "run all nodes of a run in one sandbox per definition instead of one per task")
+	parentStdin := flag.Bool("parent-stdin", false, "stop when the desktop closes the parent pipe")
 	flag.Parse()
-	loadDotEnv()
+	if !*parentStdin {
+		loadDotEnv()
+	}
 
 	cfg := runner.Config{
 		ServerURL:              firstNonEmpty(*server, os.Getenv("AGENTFLOW_SERVER_URL")),
@@ -65,6 +69,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if *parentStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			stop()
+		}()
+	}
 	if err := daemon.Run(ctx); errors.Is(err, runner.ErrUpdateReady) {
 		binary, exeErr := os.Executable()
 		if exeErr != nil {

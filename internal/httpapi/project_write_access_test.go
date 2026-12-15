@@ -295,6 +295,15 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 	if err := s.PutTask(domain.Task{ID: "t-orphan", RunID: "r-orphan", Status: "completed"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.PutRun(domain.Run{ID: "r-legacy", Status: "succeeded", ExecutionContext: domain.TelemetryContext{IssueID: "i1", ResponsibleUserID: ownerUser.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTask(domain.Task{ID: "t-legacy", RunID: "r-legacy", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTask(domain.Task{ID: "t-conflicting", RunID: "r1", IssueID: "i2", Status: "completed"}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Default /api/projects and /api/bootstrap hide unjoined projects from non-members.
 	var otherProjects []domain.Project
@@ -356,6 +365,8 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		"/api/issues/i1",
 		"/api/runs/r1",
 		"/api/tasks/t1",
+		"/api/runs/r-legacy",
+		"/api/tasks/t-legacy",
 		"/api/workflows/wf-priv",
 		"/api/workflows/wf-priv/revisions",
 		"/api/workflow-metrics?projectId=p1",
@@ -387,6 +398,9 @@ func TestProjectContentReadsRequireMembership(t *testing.T) {
 		if w := request(owner, "GET", path); w.Code != 200 {
 			t.Fatalf("owner GET %s: want 200, got %d", path, w.Code)
 		}
+	}
+	if w := request(viewer, "GET", "/api/tasks/t-conflicting"); w.Code != http.StatusForbidden {
+		t.Fatalf("task with mismatched requirement and run projects returned %d", w.Code)
 	}
 	var otherWorkflows []domain.WorkflowDefinition
 	if w := request(other, "GET", "/api/workflows"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &otherWorkflows) != nil {

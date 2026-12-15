@@ -727,4 +727,22 @@ func TestPostgresRunnerOutbox_FencesLostWorkerAndStaleTaskAuthority(t *testing.T
 	t.Run("Runner commands survive commit reply loss", func(t *testing.T) {
 		verifyPostgresRunnerCommandReadback(t, a, b, key.Tenant, owner)
 	})
+	t.Run("dispatch links keep identically named tenant projects separate", func(t *testing.T) {
+		const otherOwner = "fixture-other-owner-for-runner-storage-12345"
+		other := ref
+		other.Tenant = "other-team"
+		check(a.BootstrapRuntimeOwner(ctx, other.Tenant, otherOwner))
+		_, err := a.CreateRuntimeProject(ctx, other.ProjectKey, otherOwner, "done")
+		check(err)
+		_, err = b.ReadRunnerDispatchLink(ctx, other, otherOwner)
+		want(err, "NOT_FOUND")
+		_, err = b.ReadRunnerDispatchLink(ctx, ref, otherOwner)
+		want(err, "UNAUTHORIZED")
+		link, err := b.ReadRunnerDispatchLink(ctx, ref, reviewer)
+		check(err)
+		if link.TaskID != first || link.RunID != "run-a" || link.Target == nil ||
+			link.Target.BaseURL != put.BaseURL || link.Target.PlatformProject != put.PlatformProject {
+			t.Fatalf("incorrect stored run link: %+v", link)
+		}
+	})
 }

@@ -36,6 +36,7 @@ const (
 type eventBatcher struct {
 	mu       sync.Mutex
 	taskID   string
+	attempt  int
 	client   *Client
 	seq      int64
 	size     int
@@ -56,6 +57,11 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	defer closeInput()
 	if err := d.client.StartTask(ctx, task.ID); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start: %v", err)}
+	}
+	if task.Action == domain.RunnerTaskActionReworkScript {
+		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity); err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
+		}
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -126,18 +132,18 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			renewCtx, renewCancel := context.WithTimeout(ctx, 20*time.Second)
 			resp, renewErr := d.client.RenewLease(renewCtx, task.ID)
 			renewCancel()
-			if renewErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
+			if reason := runnerTaskStopReason(resp, renewErr); reason != "" && !canceled {
 				canceled = true
-				batcher.addLine("system", "cancel requested by platform")
+				batcher.addLine("system", reason)
 				cancel()
 			}
 		case <-controlTicker.C:
 			controlCtx, controlCancel := context.WithTimeout(ctx, 5*time.Second)
 			resp, controlErr := d.client.TaskControl(controlCtx, task.ID)
 			controlCancel()
-			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
+			if reason := runnerTaskStopReason(resp, controlErr); reason != "" && !canceled {
 				canceled = true
-				batcher.addLine("system", "cancel requested by platform")
+				batcher.addLine("system", reason)
 				cancel()
 			}
 		case desiredState := <-controlCh:
@@ -157,8 +163,21 @@ func tailString(value string, limit int) string {
 	return value[len(value)-limit:]
 }
 
+func runnerTaskStopReason(response *RenewResponse, err error) string {
+	switch {
+	case errors.Is(err, ErrTaskLeaseLost):
+		return "task lease lost"
+	case errors.Is(err, ErrUnauthorized):
+		return "runner session rejected"
+	case err == nil && response != nil && strings.EqualFold(response.DesiredState, domain.RunnerTaskDesiredCancel):
+		return "cancel requested by platform"
+	default:
+		return ""
+	}
+}
+
 func newEventBatcher(task domain.RunnerTask, client *Client) *eventBatcher {
-	b := &eventBatcher{taskID: task.ID, client: client}
+	b := &eventBatcher{taskID: task.ID, attempt: task.Attempt, client: client}
 	if task.Invocation != nil {
 		b.observer = flowruntime.NewProtocolObserver(task.Invocation.Executor, b.addObservation)
 	}
@@ -231,7 +250,7 @@ func (b *eventBatcher) flush(ctx context.Context) {
 	if len(pending) == 0 {
 		return
 	}
-	if err := b.client.SendEvents(ctx, b.taskID, pending); err != nil {
+	if err := b.client.SendEvents(withRunnerTaskAttempt(ctx, b.attempt), b.taskID, pending); err != nil {
 		// Re-queue for the next batch; seq keys make the retry idempotent.
 		b.mu.Lock()
 		b.buf = append(pending, b.buf...)
@@ -275,11 +294,12 @@ func (b *eventBatcher) taskResult(rawFallback string) string {
 
 // execResult is the outcome reported to the control plane.
 type execResult struct {
-	status   string
-	exitCode int
-	result   string
-	errMsg   string
-	outputs  *domain.RunnerTaskOutputs
+	status            string
+	exitCode          int
+	result            string
+	errMsg            string
+	outputs           *domain.RunnerTaskOutputs
+	workspaceIdentity string
 }
 
 // executeProcess spawns the Agent CLI in its own process group so a cancel
@@ -306,7 +326,11 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	}
 
 	dir := d.taskWorkspace(task)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if task.Action == domain.RunnerTaskActionReworkScript {
+		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity); err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
+		}
+	} else if err := os.MkdirAll(dir, 0o755); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", dir, err)}
 	}
 
@@ -429,27 +453,24 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 			renewCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			resp, renewErr := d.client.RenewLease(renewCtx, task.ID)
 			cancel()
-			if renewErr != nil {
-				if renewErr == ErrUnauthorized {
-					return execResult{status: domain.RunnerTaskFailed, errMsg: "runner session rejected"}
-				}
-				continue
+			if !canceled && errors.Is(renewErr, ErrUnauthorized) {
+				return execResult{status: domain.RunnerTaskFailed, errMsg: "runner session rejected"}
 			}
-			if resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
+			if reason := runnerTaskStopReason(resp, renewErr); reason != "" && !canceled {
 				canceled = true
-				batcher.addLine("system", "cancel requested by platform")
+				batcher.addLine("system", reason)
 				terminateProcessGroup(cmd, processDone)
 			}
 		case <-controlTicker.C:
 			controlCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			resp, controlErr := d.client.TaskControl(controlCtx, task.ID)
 			cancel()
-			if controlErr == ErrUnauthorized {
+			if !canceled && errors.Is(controlErr, ErrUnauthorized) {
 				return execResult{status: domain.RunnerTaskFailed, errMsg: "runner session rejected"}
 			}
-			if controlErr == nil && resp != nil && strings.EqualFold(resp.DesiredState, domain.RunnerTaskDesiredCancel) && !canceled {
+			if reason := runnerTaskStopReason(resp, controlErr); reason != "" && !canceled {
 				canceled = true
-				batcher.addLine("system", "cancel requested by platform")
+				batcher.addLine("system", reason)
 				terminateProcessGroup(cmd, processDone)
 			}
 		case desiredState := <-controlCh:

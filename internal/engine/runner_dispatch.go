@@ -60,13 +60,13 @@ func (e *Engine) notifyRunnerControl(runnerID, taskID, desiredState string) {
 }
 
 func (e *Engine) cancelRunnerTasksForRun(runID string) error {
-	ids, err := e.repo.CancelRunnerTasksForRun(runID, time.Now().UTC())
+	ids, err := e.runnerTaskStore.CancelRunnerTasksForRun(runID, time.Now().UTC())
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		e.NotifyRunnerTaskChanged(id)
-		if task, ok := e.repo.RunnerTask(id); ok {
+		if task, ok := e.runnerTaskStore.RunnerTaskControl(id); ok {
 			e.notifyRunnerControl(task.LeaseOwner, id, task.DesiredState)
 		}
 	}
@@ -121,7 +121,7 @@ func (e *Engine) requireRunnerRepositoryCapabilities(runnerID string, repositori
 	if runnerID == "" || len(repositories) == 0 {
 		return nil
 	}
-	runner, _ := e.repo.Runner(runnerID)
+	runner, _ := e.executionRunnerDirectory().Runner(runnerID)
 	return runnerRepositoryCapabilityError(runner, repositories)
 }
 
@@ -153,7 +153,7 @@ func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.San
 	if runnerID == "" || !profile.Privileged && !profile.HasCPUMemoryLimits() {
 		return nil
 	}
-	runner, _ := e.repo.Runner(runnerID)
+	runner, _ := e.executionRunnerDirectory().Runner(runnerID)
 	if profile.HasCPUMemoryLimits() && !runner.SupportsDockerSandboxLimits() {
 		return errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
 	}
@@ -163,7 +163,7 @@ func (e *Engine) requireRunnerSandboxVersion(runnerID string, profile domain.San
 func (e *Engine) runnerSandboxSpec(run domain.Run) (*domain.RunnerSandboxSpec, error) {
 	runnerID := e.defaultExecutionRunner(run)
 	if runnerID != "" && run.UsesConversationWorkspace() && len(run.RepositoryContexts()) > 0 {
-		runner, ok := e.repo.Runner(runnerID)
+		runner, ok := e.executionRunnerDirectory().Runner(runnerID)
 		if !ok || !runner.SupportsConversationSOPWorkspace() {
 			return nil, fmt.Errorf("复用对话中的仓库检出需要执行机器升级至 %s", domain.RunnerVersionConversationSOPWorkspace)
 		}
@@ -181,10 +181,10 @@ func (e *Engine) runnerSandboxSpec(run domain.Run) (*domain.RunnerSandboxSpec, e
 	spec := resolvedSandboxSnapshot(profile, resources)
 	var codexLoginRelay bool
 	if profile.Driver == domain.SandboxDriverDocker && runnerID != "" {
-		runner, ok := e.repo.Runner(runnerID)
+		runner, ok := e.executionRunnerDirectory().Runner(runnerID)
 		codexLoginRelay = ok && sopRunnerAuthMode(run.ExecutionContext, runner, "codex") == domain.RuntimeAuthLocal
 	}
-	requirements, err := workspaceConversationRequirements(e.repo, run.WorkflowSnapshot, codexLoginRelay)
+	requirements, err := e.workspaceConversationRequirements(run.WorkflowSnapshot, run.ExecutionContext.ProjectID, codexLoginRelay)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +212,11 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	if err := e.requireRunnerProvider(runnerID, ex.Kind); err != nil {
 		return "", err
 	}
-	runner, _ := e.repo.Runner(runnerID)
+	runner, _ := e.executionRunnerDirectory().Runner(runnerID)
 	authMode := sopRunnerAuthMode(run.ExecutionContext, runner, ex.Kind)
+	if e.fixedRunnerRuntime && authMode != domain.RuntimeAuthLocal {
+		return "", fmt.Errorf("%w: Runner-local model login is required", ErrFixedRunnerFeatureUnavailable)
+	}
 	projectShare := runner.OwnerUserID > 0 && runner.OwnerUserID != run.ExecutionContext.ResponsibleUserID
 	if run.ExecutionContext.IsEvolutionReplay() && authMode != domain.RuntimeAuthPersonal {
 		return "", errors.New("进化回放只允许个人模型 Key，不能使用执行机器的本机登录凭据")
@@ -235,7 +238,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 		CredentialSource:              authMode,
 		GateResultPath:                options.GateResultPath,
 		DisableBrowser:                options.DisableBrowser || run.ExecutionContext.IsEvolutionReplay(),
-		RepositoryPreparationFallback: firstRepositoryAgent(run.WorkflowSnapshot, node),
+		RepositoryPreparationFallback: !e.fixedRunnerRuntime && firstRepositoryAgent(run.WorkflowSnapshot, node),
 	}
 	if strings.TrimSpace(options.GateResultPath) != "" {
 		invocation.Artifacts = append(invocation.Artifacts, gateResultContract(options.GateResultPath))
@@ -284,7 +287,7 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			}
 		}
 	}
-	bindRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
+	e.bindExecutionRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
 	reported := sb.reportedOutputs(node.ID)
 	e.setRunnerArtifactInputs(run, node.ID, invocation, reported)
 	if reported != nil {
@@ -318,7 +321,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	fenceFixedChildTask(ctx, &task)
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch(ex.Kind)
@@ -440,6 +444,16 @@ func bindRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run,
 	}
 }
 
+func (e *Engine) bindExecutionRunnerRepositories(invocation *domain.RunnerInvocation, run domain.Run, gitUserName, gitUserEmail string) {
+	bindRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
+	if e.fixedRunnerRuntime {
+		invocation.VerifiedGitHTTPS = len(invocation.Repositories) != 0
+		if !invocation.VerifiedGitHTTPS {
+			invocation.GitHTTPUserID = 0
+		}
+	}
+}
+
 func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
@@ -461,7 +475,7 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	}
 	invocation := &domain.RunnerInvocation{
 		RunID: run.ID, NodeID: nodeID, Artifacts: artifacts, ArtifactDirectory: artifactDirectory, Assets: assets, MCPCallServers: assets.MCPServers, HumanContext: run.HumanContext}
-	bindRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
+	e.bindExecutionRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
 	reported := sb.reportedOutputs(nodeID)
 	e.setRunnerArtifactInputs(run, nodeID, invocation, reported)
 	if reported != nil {
@@ -496,7 +510,8 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	if err := validateRunnerArtifactPayload(run, task); err != nil {
 		return "", err
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	fenceFixedChildTask(ctx, &task)
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch("terminal")
@@ -565,7 +580,7 @@ func (e *Engine) defaultExecutionRunner(run domain.Run) string {
 		return ""
 	}
 	// Legacy runs predate target snapshots; retain their historical behavior.
-	return e.repo.DefaultRunner(run.ExecutionContext.ResponsibleUserID)
+	return e.executionRunnerDirectory().DefaultRunner(run.ExecutionContext.ResponsibleUserID)
 }
 
 // validateExecutionReconnect fails a retry before mutating run state when the
@@ -582,7 +597,7 @@ func (e *Engine) validateExecutionReconnect(run domain.Run, nodeID string) error
 			return err
 		}
 	}
-	runner, ok := e.repo.Runner(runnerID)
+	runner, ok := e.executionRunnerDirectory().Runner(runnerID)
 	if !ok {
 		return fmt.Errorf("无法重连原执行环境：执行机器 %s 不存在", runnerID)
 	}
@@ -595,7 +610,7 @@ func (e *Engine) validateExecutionReconnect(run domain.Run, nodeID string) error
 		}
 		provider := "terminal"
 		if node.Type != "script" && node.Type != "command" && node.Type != "approval" {
-			agent, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
+			agent, found := e.runtimeWorkflowAgent(run.WorkflowSnapshot, node.AgentID, run.ExecutionContext.ProjectID)
 			if !found {
 				return fmt.Errorf("无法重连原执行环境：agent %s 不存在", node.AgentID)
 			}
@@ -626,13 +641,13 @@ func (e *Engine) queueRunnerRunCleanup(run domain.Run) error {
 		return nil
 	}
 	taskID := "rt-cleanup-" + safeRunnerPath(run.ID)
-	if existing, ok := e.repo.RunnerTask(taskID); ok {
+	if existing, ok := e.runnerTaskStore.RunnerTask(taskID); ok {
 		switch existing.Status {
 		case domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning:
 			return nil
 		}
 	}
-	if _, ok := e.repo.Runner(runnerID); !ok {
+	if _, ok := e.executionRunnerDirectory().Runner(runnerID); !ok {
 		// Explicit runner uninstall removes every runner workspace before it
 		// deregisters the machine. There is no endpoint left to claim a cleanup
 		// task afterwards, so consider that lifecycle already settled.
@@ -649,7 +664,7 @@ func (e *Engine) queueRunnerRunCleanup(run domain.Run) error {
 		RunID:       run.ID,
 		Sandbox:     run.WorkflowSnapshot.SandboxSnapshot,
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return err
 	}
 	e.notifyRunnerDispatch("terminal")
@@ -662,7 +677,7 @@ func (e *Engine) queueRunnerPreviewArchive(run domain.Run, spec domain.RunnerPre
 		return fmt.Errorf("preview archive requires the original runner")
 	}
 	taskID := "rt-preview-archive-" + safeRunnerPath(run.ID)
-	if existing, ok := e.repo.RunnerTask(taskID); ok {
+	if existing, ok := e.runnerTaskStore.RunnerTask(taskID); ok {
 		switch existing.Status {
 		case domain.RunnerTaskQueued, domain.RunnerTaskLeased, domain.RunnerTaskRunning:
 			return nil
@@ -670,7 +685,7 @@ func (e *Engine) queueRunnerPreviewArchive(run domain.Run, spec domain.RunnerPre
 		// A finished archive is replaced when the build node succeeds again.
 		// The new task carries a fresh upload token for the new bundle.
 	}
-	if _, ok := e.repo.Runner(runnerID); !ok {
+	if _, ok := e.executionRunnerDirectory().Runner(runnerID); !ok {
 		return fmt.Errorf("preview archive runner %s is unavailable", runnerID)
 	}
 	task := domain.RunnerTask{
@@ -684,7 +699,7 @@ func (e *Engine) queueRunnerPreviewArchive(run domain.Run, spec domain.RunnerPre
 		RunID:          run.ID,
 		PreviewArchive: &spec,
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return err
 	}
 	e.notifyRunnerDispatch("terminal")
@@ -707,7 +722,7 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 		RunID:       runID,
 		NodeID:      nodeID,
 	}
-	if run, ok := e.repo.RunState(runID); ok {
+	if run, ok := e.runLifecycle.RunState(runID); ok {
 		var err error
 		task.Sandbox, err = e.runnerSandboxSpec(run)
 		if err != nil {
@@ -716,7 +731,8 @@ func (e *Engine) dispatchRunnerCommand(ctx context.Context, runnerID, runID, nod
 		task.Invocation = e.gateCommandInvocation(run, nodeID)
 		task.ProjectCredentialIDs = run.WorkflowSnapshot.ProjectCredentialIDs
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	fenceFixedChildTask(ctx, &task)
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return "", err
 	}
 	e.notifyRunnerDispatch("terminal")
@@ -760,7 +776,7 @@ func (e *Engine) gateCommandInvocation(run domain.Run, nodeID string) *domain.Ru
 		creds = e.repo.GitHTTPCredentialSecrets(context.Background(), run.ExecutionContext.ResponsibleUserID)
 	}
 	identity := e.resolveGitIdentityForRun(run, creds)
-	bindRunnerRepositories(invocation, run, identity.name, identity.email)
+	e.bindExecutionRunnerRepositories(invocation, run, identity.name, identity.email)
 	return invocation
 }
 
@@ -825,11 +841,11 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		}
 	}
 	for {
-		current, ok := e.repo.RunnerTask(taskID)
+		current, ok := e.runnerTaskStore.RunnerTask(taskID)
 		if !ok {
 			return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
 		}
-		lastEventSeq = bridgeRunnerEventsToSink(current, e.repo.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
+		lastEventSeq = bridgeRunnerEventsToSink(current, e.runnerTaskStore.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
 		reportStatus(current)
 		switch current.Status {
 		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
@@ -838,12 +854,12 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		}
 		changed, unsubscribe := e.subscribeRunnerTask(taskID)
 		// Re-read after subscribing to close the check/subscribe race.
-		current, ok = e.repo.RunnerTask(taskID)
+		current, ok = e.runnerTaskStore.RunnerTask(taskID)
 		if !ok {
 			unsubscribe()
 			return domain.RunnerTask{}, fmt.Errorf("runner task %s disappeared", taskID)
 		}
-		lastEventSeq = bridgeRunnerEventsToSink(current, e.repo.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
+		lastEventSeq = bridgeRunnerEventsToSink(current, e.runnerTaskStore.RunnerTaskEventsAfter(taskID, lastEventSeq), lastEventSeq, sink)
 		reportStatus(current)
 		switch current.Status {
 		case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
@@ -860,7 +876,7 @@ func (e *Engine) awaitRunnerTask(ctx context.Context, taskID string, sink runtim
 		case <-ctx.Done():
 			fallback.Stop()
 			unsubscribe()
-			_ = e.repo.CancelRunnerTask(taskID, time.Now().UTC())
+			_ = e.runnerTaskStore.CancelRunnerTask(taskID, time.Now().UTC())
 			return domain.RunnerTask{}, ctx.Err()
 		case <-changed:
 		case <-fallback.C:
@@ -946,7 +962,7 @@ func bridgeRunnerEventsToSink(task domain.RunnerTask, events []domain.RunnerTask
 // executor's CLI enabled, so a misbound role fails fast with a clear message
 // instead of queueing a task nobody can claim.
 func (e *Engine) requireRunnerProvider(runnerID, provider string) error {
-	runner, ok := e.repo.Runner(strings.TrimSpace(runnerID))
+	runner, ok := e.executionRunnerDirectory().Runner(strings.TrimSpace(runnerID))
 	if !ok {
 		return fmt.Errorf("执行器 %s 不存在：请到「个人 → 执行器」页面重新绑定", runnerID)
 	}

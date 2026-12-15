@@ -1,0 +1,108 @@
+{
+  "chromium": {
+    "project": "portal-first",
+    "run": "run-1797122086173071000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "noRetryOnNetworkError": true,
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "expiredRedirect": "/login.html",
+    "legacyBookmark": true,
+    "flagRollback": true,
+    "stream": {
+      "after": 8,
+      "logsAfter": 8,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797122086180917000",
+      "resumedPersistedResult": true
+    },
+    "requirementLifecycle": true,
+    "legacySignIn": {
+      "signupCheck": true,
+      "incorrectPassword": 401,
+      "authenticatedHttpOnly": true,
+      "registration": true
+    },
+    "administration": {
+      "runner": "runner-hflIvYhUFlMyBrKa",
+      "mine": true,
+      "runLimit": 0,
+      "defaultMode": "auto",
+      "viewerStatus": 403,
+      "modelProbeStatus": 409,
+      "artifacts": [
+        {
+          "resource": "skills",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403,
+          "replacementCancelled": true
+        },
+        {
+          "resource": "mcp-servers",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403
+        }
+      ]
+    },
+    "projectCatalog": {
+      "project": "legacy-sdk-catalog",
+      "repository": "repo-1797122088572053000",
+      "branch": "release",
+      "viewerWriteStatus": 403,
+      "withdrawal": 1,
+      "rejection": 2,
+      "approval": 3,
+      "role": "viewer",
+      "duplicateApprovalStatus": 409,
+      "archived": true
+    },
+    "chatProjectSetup": {
+      "project": "legacy-sdk-wizard",
+      "repository": "repo-1797122090963831000",
+      "workflow": "generic-backend-delivery-legacy-sdk-wizard",
+      "publishedNodes": 7,
+      "sandboxDriver": "native"
+    },
+    "context": {
+      "references": "issue-1797122087741291000",
+      "referencePagination": true,
+      "mismatchedRunStatus": 403,
+      "expandedTelemetry": true,
+      "file": "context +100%.txt"
+    }
+  },
+  "directCallGuard": {
+    "cases": {
+      "chatbot/src/QuickAccessWizard.jsx": "rejected direct fetch and preserved inventory",
+      "web/app/projects.js": "rejected direct fetch and preserved inventory",
+      "web/app/project-wizard.js": "rejected direct fetch and preserved inventory",
+      "web/app/repo_drawer.js": "rejected direct fetch and preserved inventory"
+    },
+    "patterns": 454,
+    "contracts": 231,
+    "rustOperations": 177,
+    "inventorySHA256": "a8dddf2d4dcb835bdf05d665bc12d05ff8272a0fd07e7ee0aefc60b8bbdb975e"
+  },
+  "chatUnitTests": 583,
+  "rustUnitTests": 64,
+  "wkwebview": {
+    "operations": 8,
+    "project": "native-wizard",
+    "engine": "WKWebView",
+    "transport": "native Rust IPC",
+    "repository": "repo-1797122290307615000",
+    "workflow": "generic-backend-delivery-native-wizard",
+    "publishedNodes": 7,
+    "sandboxDriver": "native"
+  }
+}

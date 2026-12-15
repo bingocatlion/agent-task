@@ -2,7 +2,12 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-const { read } = vi.hoisted(() => ({ read: vi.fn() }));
+const { read, sendDownload, saveFile } = vi.hoisted(() => ({ read: vi.fn(), sendDownload: vi.fn(), saveFile: vi.fn() }));
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: sendDownload,
+}));
+vi.mock("../src/RichContent.jsx", () => ({ download: saveFile }));
 vi.mock("../src/api.js", async (original) => ({
   ...(await original()),
   api: read,
@@ -47,6 +52,8 @@ const report = {
 };
 beforeEach(() => {
   read.mockReset();
+  sendDownload.mockReset();
+  saveFile.mockReset();
   read.mockResolvedValue(report);
 });
 afterEach(() => {
@@ -69,10 +76,14 @@ describe("generation diagnostics", () => {
     expect(screen.getByText("trace-example")).toBeInTheDocument();
     expect(screen.getByText("退出码 7")).toBeInTheDocument();
     expect(screen.getByText("调用 1 · codebuddy v2.185.0")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "下载诊断" })).toHaveAttribute(
-      "href",
-      "/api/assistant/sessions/session-one/generations/turn-one/diagnostics?download=1",
-    );
+    const file = new Blob([JSON.stringify(report)], { type: "application/json" });
+    sendDownload.mockResolvedValueOnce({ ok: true, blob: async () => file });
+    fireEvent.click(screen.getByRole("button", { name: "下载诊断" }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledWith("mantis-diagnostics-turn-one.json", file));
+    expect(sendDownload).toHaveBeenCalledWith(location.origin, JSON.stringify({
+      operation: "assistant",
+      call: { action: "generationDiagnostics", sessionId: "session-one", generationId: "turn-one", download: true },
+    }), expect.any(AbortSignal));
     expect(screen.getByRole("button", { name: "查看详情" })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -148,10 +159,13 @@ describe("generation diagnostics", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "该轮次没有可用的诊断记录",
     );
-    expect(screen.getByRole("link", { name: "下载诊断" })).toHaveAttribute(
-      "href",
-      expect.stringContaining("session-two/generations/turn-two"),
-    );
+    sendDownload.mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: "无法读取这个会话" }) });
+    fireEvent.click(screen.getByRole("button", { name: "下载诊断" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法读取这个会话");
+    expect(JSON.parse(sendDownload.mock.calls[0][1]).call).toMatchObject({
+      sessionId: "session-two", generationId: "turn-two", download: true,
+    });
+    expect(saveFile).not.toHaveBeenCalled();
   });
   test("renders v2 assessment, environment, tool failures and timeline", async () => {
     read.mockResolvedValueOnce({
@@ -218,7 +232,7 @@ describe("generation diagnostics", () => {
     );
     expect(screen.getByText(failure.message)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "查看详情" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "下载诊断" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "下载诊断" })).toBeNull();
     rerender(
       <GenerationDiagnostics
         sessionId="session-one"

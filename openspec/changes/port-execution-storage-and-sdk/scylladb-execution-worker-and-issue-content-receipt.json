@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 13,
+    "manifest": "013_execution_worker_and_issue_content.cql",
+    "sha256": "d6f0d47862f2090d75a17241e27d9f0750c4473db1cd64c4b8e694b07d9ab003",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+      "10": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d",
+      "11": "331fd1b10bc91c6c9e2cfce03ca2c7d7a3354cc1613563e2a0f8768042a10c6a",
+      "12": "651424877cc1e7ebef631683449bd403ecdf3ad345e108e82aa00a8e04ef1221"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, one node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "statusVersions": [
+      12,
+      13
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 12,
+    "oldAnchorRowsUnchanged": 55,
+    "priorNativeCleanupBytesPreserved": true,
+    "newEmptyCatalogTables": [
+      "mantis_execution_issues",
+      "mantis_execution_issue_index",
+      "mantis_execution_issue_image_chunks",
+      "mantis_execution_issue_counters",
+      "mantis_execution_issue_comment_ids",
+      "mantis_execution_engine_instances"
+    ],
+    "canonicalAnchorSHA256": "bc9ff7ad94b680df85989cb6f05c33a513ff27681f21b5ceb0b1764f89aabe0a",
+    "listenerObserved": false,
+    "preUpgradeWorkerReadinessRejected": true,
+    "syntheticMigrationOnlyAnchors": 3,
+    "executionSHA256": "084ee54d5ad436602c418e00663f0b97997d1efdc6feffbf34c3a9776ab05990",
+    "priorFixtureAnchors": 52
+  },
+  "deployedWorker": {
+    "test": "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+    "scope": "Two independently deployed exec binaries in worker role, genuine native Runner executable and production Runner HTTP handlers mounted in a loopback HTTP fixture, genuine single-node ScyllaDB.",
+    "nativeRunnerSHA256": "8acd7f10c95f9fba7f7cd6da64d5e52e01336e36d955b454dfafb3755e9e7406",
+    "verified": [
+      "Process identity distinct for identical configured names; real TTL heartbeat visible by another session",
+      "First Worker dispatches from the original FIFO without test-side task promotion, then is SIGKILLed during actual shell work",
+      "Second Worker obtains generation two on the unchanged task and original attempt",
+      "Original workspace is cleaned, same artifact survives, original ticket releases and next FIFO task runs",
+      "Unsupported workflow stays queued; api and all roles remain behind their audited gate",
+      "Graceful SIGTERM stops the successor and deletes its exact heartbeat"
+    ],
+    "finalRace": {
+      "log": "scylla-v13-worker-binary-final-race.log",
+      "passed": 3,
+      "skipped": 0,
+      "packageSeconds": 53.498
+    }
+  },
+  "issueContent": {
+    "scope": "Project-scoped issue content, comment and image stores. The issue lifecycle is separate.",
+    "directTests": [
+      "TestScyllaExecutionIssueContentScopesCommentsAgainstConcurrentMove",
+      "TestScyllaExecutionIssueContentPublishesImageSetAtomically",
+      "TestScyllaExecutionIssueContentPatchRetriesExactRevision"
+    ],
+    "verified": [
+      "A concurrent requirement move invalidates the earlier scope before stale comments can commit",
+      "Old candidate IDs cannot expose a moved issue to the former project",
+      "Private staged 1MiB chunks publish their manifest atomically up to the existing 20MiB total limit",
+      "Patch retries use the latest exact issue revision"
+    ],
+    "httpRace": {
+      "test": "TestScyllaExecutionIssueContentHTTPScopesListAndMoves",
+      "log": "scylla-v13-issue-http-race.log",
+      "passed": 3,
+      "skipped": 0,
+      "packageSeconds": 14.824,
+      "verified": [
+        "Current authorized project listing and pagination through actual fixed issue handlers",
+        "Case of correct writer and viewer/foreign-project denial",
+        "Authorized project move removes old list/detail/image/write access",
+        "Original comments and PNG bytes are readable by the destination project"
+      ]
+    }
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv13.4AhgIk",
+    "migrationLog": "canonical/scylla-v13-cli-migration.log",
+    "legacyWorkerGateLog": "canonical/v13-cli-old-worker-boot.stderr",
+    "oldAnchorsBefore": "canonical/cli-v12-anchors-before.log",
+    "oldAnchorsAfter": "canonical/cli-v12-anchors-after.log",
+    "directedStoreRaceLog": "scylla-v13-issue-instance-race.log",
+    "initialWorkerAuditFixtureLog": "scylla-v13-worker-binary-first.log",
+    "initialWorkerTeardownFixtureLog": "scylla-v13-worker-binary-retry.log",
+    "diskWatchFloorKiB": 5242880,
+    "directedStoreRace": {
+      "log": "scylla-v13-issue-instance-race.log",
+      "passed": 12,
+      "skipped": 0,
+      "packageSeconds": 54.315,
+      "distinctCases": 4,
+      "repetitions": 3
+    },
+    "openSpecAndChromeLog": "scylla-v13-doc-browser-validation.log",
+    "fixtureTrialFixes": [
+      "The first fixture expected an incorrect CLI service label. It now checks the actual mantis-execution audit contract.",
+      "The successor Worker is stopped explicitly before cancellation of the test context, so its real SIGTERM path and heartbeat deletion are observed."
+    ],
+    "legacySQLiteIssueHTTP": {
+      "log": "sqlite-issue-content-baseline.log",
+      "passed": 2,
+      "skipped": 0,
+      "packageSeconds": 7.639
+    },
+    "fullStoreRace": {
+      "log": "scylla-v13-full-store-race.log",
+      "passed": 87,
+      "skipped": 0,
+      "packageSeconds": 288.416
+    },
+    "previousRunnerAndScopedHTTPRace": {
+      "log": "scylla-v13-http-prior-race.log",
+      "passed": 9,
+      "skipped": 0,
+      "packageSeconds": 87.254
+    },
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "minimumObservedDiskKiB": 11185120,
+    "finalAvailableDiskKiB": 12243732
+  },
+  "remaining": [
+    "Assemble production fixed execution API with scoped assets, workspace lifecycle and Runner backend queries, and verify approvals and issue execution lifecycle.",
+    "Verify live target-topology recovery, server-side capacity and cross-engine import and rollback.",
+    "Resolve and collect private image chunks left by an unknowable issue-create outcome, without risking a published snapshot."
+  ]
+}

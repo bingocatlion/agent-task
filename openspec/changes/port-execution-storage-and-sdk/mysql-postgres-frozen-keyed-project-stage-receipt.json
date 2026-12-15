@@ -1,0 +1,51 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_frozen_keyed_project_stage_verified",
+  "sourceSHA256": "fac013250e8cb761d580f65f225e7ade0f1264071211eb0a40362297ee545dda",
+  "priorEvidence": "mysql-postgres-log-cursor-stage-receipt.json",
+  "fixture": "official MySQL 8.4.13 and native PostgreSQL 16.15, verify-full loopback TLS, separate migration/runtime roles, clean disposable databases",
+  "case": "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 5.898,
+  "verified": {
+    "terminalRoots": 2,
+    "sealedReceipts": 1,
+    "deletedReceipts": 1,
+    "originalIDsFingerprintsAndTimestamps": true,
+    "directAndLinkedIssueProjectScopes": true,
+    "targetDidNotFabricateRunsForReceipts": true,
+    "normalReplayAndLegacyLogCursor": true,
+    "targetLateFailureAfterAtLeastThreeReceiptsRolledBack": true,
+    "sourceEndFailureAfterAllFourReceiptsRolledBack": true,
+    "unrelatedTargetHistoryPreserved": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-frozen-project-cli-race.log",
+      "sha256": "e9b6778006b7bbf8b0f61fd4ec75a7e6d96f1463d4888d61e344a32c45b2e29d"
+    },
+    {
+      "file": "mysql-postgres-frozen-project-fixture.log",
+      "sha256": "ba165d27ea1cba386744eaca0a568cebaff2228bc328a4233bbc193c00c5da3d"
+    },
+    {
+      "file": "mysql-postgres-frozen-project-fixture-cleanup.log",
+      "sha256": "9c54c013fd8e692e4c209f9ca9452d88e5723fbe4d4f0102cf46be3c6f8a082a"
+    },
+    {
+      "file": "mysql-postgres-frozen-project-postgres-fixture.log",
+      "sha256": "9c56edf3e22813d382985c93d70ef274b994f0fbcf79b82d4211570336a8ff3a"
+    },
+    {
+      "file": "mysql-postgres-frozen-project-postgres-cleanup.log",
+      "sha256": "5fbc95c92105eca19278c52870b002f027a6acf8f5c9de87d6120de9c57d052b"
+    }
+  ],
+  "remaining": [
+    "Unkeyed runs, child/workspace and ancillary history.",
+    "Real legacy dataset, operational cutover, after-write reconciliation and rollback."
+  ]
+}

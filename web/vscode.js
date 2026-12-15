@@ -2,6 +2,66 @@
   const params = new URLSearchParams(location.search);
   const runId = String(params.get('run') || '').trim();
   const embedded = params.get('embed') === '1';
+  const pageBase = new URL('./', location.href);
+  const workspacePrefix = `/api/runs/${encodeURIComponent(runId)}/workspace`;
+
+  function vscodeResponse(path, request = {}) {
+    return window.mantisEntryResponse(path, { ...request, credentials: 'same-origin' }, pageBase);
+  }
+
+  async function workspaceJSON(path, request) {
+    const res = await vscodeResponse(path, request);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(res.status === 401 ? '请先登录平台后再打开工作区' : data.error || '工作区操作失败');
+      err.code = data.code;
+      err.retryAfterMs = data.retryAfterMs;
+      throw err;
+    }
+    return data;
+  }
+
+  function openWorkspaceBridge() {
+    // The extension host is a worker on this origin. Give this workbench
+    // instance its own channel and limit it to the run that opened the page.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const name = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    const channel = new BroadcastChannel('mantis-workspace-' + name);
+    const lifetime = new AbortController();
+    channel.onmessage = async ({ origin, data }) => {
+      if (origin !== location.origin || !Number.isSafeInteger(data?.id)) return;
+      if (data.kind === 'connect') {
+        channel.postMessage({ kind: 'connected', id: data.id });
+        return;
+      }
+      if (data.kind !== 'request' || !['GET', 'POST', 'PUT'].includes(data.method) || typeof data.path !== 'string') return;
+      const url = new URL(data.path.startsWith('/api/') ? data.path : '/', location.origin);
+      if (url.origin !== location.origin || url.hash ||
+          (url.pathname !== workspacePrefix && !url.pathname.startsWith(workspacePrefix + '/'))) {
+        channel.postMessage({ kind: 'response', id: data.id, status: 403, body: { error: '工作区与当前运行不匹配' } });
+        return;
+      }
+      let status, body;
+      try {
+        const response = await vscodeResponse(url.pathname + url.search, {
+          method: data.method, body: data.body, signal: lifetime.signal,
+        });
+        status = response.status;
+        body = await response.json().catch(() => ({}));
+      } catch (error) {
+        status = 503;
+        body = { error: error.message || '工作区连接失败' };
+      }
+      if (!lifetime.signal.aborted) channel.postMessage({ kind: 'response', id: data.id, status, body });
+    };
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted) {
+        lifetime.abort();
+        channel.close();
+      }
+    });
+    return name;
+  }
   const host = document.getElementById('workbench') || document.body;
   if (embedded) document.body.classList.add('embed');
   const toolbar=document.createElement('header');toolbar.className='vscode-toolbar';
@@ -34,16 +94,17 @@
   }
   async function refreshEnvironment(){
     const epoch=environmentEpoch;
-    const res=await fetch('/api/runs/'+encodeURIComponent(runId)+'/workspace/preparation',{credentials:'same-origin',headers:{Accept:'application/json'}});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||'环境状态读取失败');if(epoch===environmentEpoch)paintEnvironment(data);return data;
+    const data = await workspaceJSON(`/api/runs/${encodeURIComponent(runId)}/workspace/preparation`);
+    if (epoch === environmentEpoch) paintEnvironment(data);
+    return data;
   }
   async function prepareEnvironment(){
     if(preparingEnvironment||!editing)return;
     clearTimeout(environmentRetry);environmentRetry=0;preparingEnvironment=true;environmentEpoch++;paintEnvironment({status:'preparing'});
     environmentPoll=setInterval(()=>refreshEnvironment().catch(()=>{}),1500);
-    try{const result=await action('preparation');environmentEpoch++;paintEnvironment(result)}catch(err){environmentEpoch++;if(err.code==='workspace_busy'){paintEnvironment({status:'busy'});environmentRetry=setTimeout(()=>prepareEnvironment(),Math.min(5000,Math.max(1000,Number(err.retryAfterMs)||2000)))}else{paintEnvironment({status:'failed',error:err.message})}}finally{preparingEnvironment=false;clearInterval(environmentPoll);if(environmentState)paintEnvironment(environmentState)}
+    try{const result=await workspaceJSON(`/api/runs/${encodeURIComponent(runId)}/workspace/preparation`, { method: 'POST' });environmentEpoch++;paintEnvironment(result)}catch(err){environmentEpoch++;if(err.code==='workspace_busy'){paintEnvironment({status:'busy'});environmentRetry=setTimeout(()=>prepareEnvironment(),Math.min(5000,Math.max(1000,Number(err.retryAfterMs)||2000)))}else{paintEnvironment({status:'failed',error:err.message})}}finally{preparingEnvironment=false;clearInterval(environmentPoll);if(environmentState)paintEnvironment(environmentState)}
   }
   let currentInfo=null,editing=false;
-  async function action(name,body={}){const res=await fetch('/api/runs/'+encodeURIComponent(runId)+'/workspace/'+name,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const data=await res.json().catch(()=>({}));if(!res.ok){const err=new Error(data.error||'操作失败');err.code=data.code;err.retryAfterMs=data.retryAfterMs;throw err}return data}
   function paintToolbar() {
     const busy = environmentState?.status === 'busy';
     const preparing = preparingEnvironment || environmentState?.status === 'preparing';
@@ -60,7 +121,7 @@
     if(!editing)return;
     const opts={method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'};
     if(keepalive)opts.keepalive=true;
-    try{await fetch('/api/runs/'+encodeURIComponent(runId)+'/workspace/release',opts)}catch(_){/* page is closing */}
+    try{await vscodeResponse(`/api/runs/${encodeURIComponent(runId)}/workspace/release`,opts)}catch(_){/* page is closing */}
     editing=false;
   }
   terminal.onclick=()=>window.agentflowIDEWorkbench?.commands.executeCommand('agentflow.newTerminal');
@@ -71,7 +132,7 @@
     const next = new URLSearchParams();
     if (id) next.set('run', id);
     if (options.embed) next.set('embed', '1');
-    return `/vscode.html?${next.toString()}`;
+    return pageBase.pathname + `vscode.html?${next.toString()}`;
   }
   function vscodeWindowName(id) {
     return 'agentflow-vscode-' + String(id || '').replace(/[^A-Za-z0-9_-]/g, '');
@@ -92,15 +153,8 @@
   function showError(title, message) {
     host.innerHTML = `<div class="vscode-error"><b>${escapeHTML(title)}</b><p>${escapeHTML(message)}</p></div>`;
   }
-  async function workspaceInfo() {
-    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/workspace`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' }
-    });
-    const body = await res.json().catch(() => ({}));
-    if (res.status === 401) throw new Error('请先登录平台后再打开工作区');
-    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-    return body;
+  function workspaceInfo() {
+    return workspaceJSON(`/api/runs/${encodeURIComponent(runId)}/workspace`);
   }
   function loadScript(src) {
     return new Promise((resolve, reject) => {
@@ -129,7 +183,7 @@
 
   host.innerHTML = `<div class="vscode-boot"><span class="vscode-spinner"></span><b>正在启动 VS Code…</b></div>`;
 
-  const baseUrl = `${location.origin}/vscode-web`;
+  const baseUrl = new URL("vscode-web", pageBase).href;
   loadStyle(`${baseUrl}/out/vs/workbench/workbench.web.main.css`);
 
   (async () => {
@@ -140,14 +194,14 @@
       let info = await workspaceInfo();
       if (!info.available && info.restorable) {
         status.textContent='正在恢复工作区…';
-        await action('restore');
+        await workspaceJSON(`/api/runs/${encodeURIComponent(runId)}/workspace/restore`, { method: 'POST' });
         info=await workspaceInfo();
       }
       if (!info.available) {
         showError('当前无法浏览工作区', info.reason || '工作区不可用');
         return;
       }
-      await action('use').catch(()=>{});
+      await workspaceJSON(`/api/runs/${encodeURIComponent(runId)}/workspace/use`, { method: 'POST' }).catch(()=>{});
       currentInfo = info;
       workspaceReadOnly = info.readOnly !== false;
       editing = !workspaceReadOnly;
@@ -197,6 +251,7 @@
     await loadScript(`${baseUrl}/out/vs/workbench/workbench.web.main.js?v=native-scm-47`);
     window.require(['vs/workbench/workbench.web.main', 'vs/base/common/uri'], (workbench, uriMod) => {
       const URI = uriMod.URI;
+      const bridge = openWorkspaceBridge();
       const folderUri = URI.from({
         scheme: 'agentflow',
         authority: runId,
@@ -204,13 +259,14 @@
         query: (() => {
           const params = new URLSearchParams();
           params.set('writable',workspaceReadOnly?'0':'1');
+          params.set('sdkBridge', bridge);
           if (repositories.length) params.set('repos', JSON.stringify(repositories));
           if (workspaceChanges.length) params.set('changes', JSON.stringify(workspaceChanges));
           const encoded = params.toString();
           return encoded || undefined;
         })()
       });
-      const extensionUri = URI.parse(`${location.origin}/extensions/agentflow-workspace`);
+      const extensionUri = URI.parse(new URL("extensions/agentflow-workspace", pageBase).href);
       host.replaceChildren();
       workbench.create(host, {
         additionalBuiltinExtensions: [extensionUri],

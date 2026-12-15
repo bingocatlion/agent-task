@@ -13,8 +13,8 @@ import (
 // handed in. Manual deletion, scheduled cleanup and replaced scheduled runs
 // all go through here so they settle a conversation the same way.
 func (h *assistantHandlers) deleteConversation(userID int64, id string) error {
-	conv, found := h.repo.AssistantSession(userID, id)
-	if err := deleteAssistantConversation(h.repo, userID, id); err != nil {
+	conv, found := h.historyStorage().AssistantSession(userID, id)
+	if err := deleteAssistantConversation(h.historyStorage(), userID, id); err != nil {
 		return err
 	}
 	if found {
@@ -137,7 +137,7 @@ func (h *assistantHandlers) endConversationWorkspace(runID string) bool {
 	if !ok || !run.IsWorkspace() || run.PauseRequested {
 		return false
 	}
-	if inUse, err := h.repo.HasWorkspaceSOPRuns(runID); err != nil || inUse {
+	if inUse, err := h.workspaceStorage().HasWorkspaceSOPRuns(runID); err != nil || inUse {
 		return false
 	}
 	if domain.TerminalRunStatus(run.Status) {

@@ -1,0 +1,46 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "approvalRegressionRun": "run-1797137188765508000",
+  "mcpMarket": {
+    "marketId": "github",
+    "projectId": "portal-first",
+    "duplicateStatus": 409,
+    "missingStatus": 404,
+    "viewerWriteStatus": 403,
+    "privateScopeIsolated": true,
+    "maskedAuthentication": true,
+    "customUpload": {
+      "invalidZipStatus": 400,
+      "sameAssetId": true,
+      "duplicateCount": 1,
+      "sha256": "423007f83e54b88682fc7bdbf97a2bb8180de7bf1ee3e83c115c931a896414b8"
+    }
+  },
+  "catalogScope": "bundled metadata and isolated ZIP fixture",
+  "thirdPartyMcpExecutionIncluded": false,
+  "inventory": {
+    "callForms": 476,
+    "openApiOperations": 322,
+    "rustRoutes": 322,
+    "unmatchedApiCallForms": 36
+  },
+  "checks": {
+    "rustUnitTests": 88,
+    "ignoredRustLiveTests": 4,
+    "goTargetedTests": true,
+    "wasmBuild": true,
+    "tauriCargoCheck": true,
+    "legacyBrowser": true,
+    "frontendGuardMutationsRejected": 3,
+    "strictOpenSpecValidation": true,
+    "goPackages": [
+      "docs/api",
+      "internal/httpapi",
+      "internal/repo",
+      "web"
+    ],
+    "goVet": true
+  }
+}

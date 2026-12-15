@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package repo
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"testing"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+)
+
+func TestSQLiteIssueStoreContract(t *testing.T) {
+	testIssueStoreContract(t, openSQLiteContractFixture(t))
+}
+
+func TestPostgresIssueStoreContract(t *testing.T) {
+	testIssueStoreContract(t, openPostgresContractFixture(t, "MANTIS_EXECUTION_TEST_POSTGRES_ISSUESTORE_DSN"))
+}
+
+func TestMySQLIssueStoreContract(t *testing.T) {
+	testIssueStoreContract(t, openMySQLContractFixture(t, "MANTIS_EXECUTION_TEST_MYSQL_ISSUESTORE_DSN"))
+}
+
+func testIssueStoreContract(t *testing.T, open func() (*Store, error)) {
+	t.Helper()
+	first, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(first.Close)
+	second, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	var writes issuestore.Store = first.IssuesRepo
+	var peer issuestore.Store = second.IssuesRepo
+	if len(writes.Issues()) != 0 {
+		t.Fatal("expected a fresh execution issue fixture")
+	}
+
+	t.Run("image order and rollback", func(t *testing.T) {
+		issue := domain.Issue{ID: "issue-store-images", Title: "Images"}
+		before := issuestore.Image{ID: "before", Name: "草稿 +100%.png", MediaType: "image/png", Data: []byte{0, 1, 2}}
+		after := issuestore.Image{ID: "after", Name: "result.png", MediaType: "image/png", Data: []byte{3, 4}}
+		if err := writes.CreateIssueWithImages(issue, []issuestore.Image{before, before}); err == nil {
+			t.Fatal("duplicate image allowed")
+		}
+		if _, found := peer.Issue(issue.ID); found {
+			t.Fatal("issue committed despite the duplicate image")
+		}
+		if _, err := peer.IssueImage(issue.ID, before.ID); !errors.Is(err, issuestore.ErrImageNotFound) {
+			t.Fatalf("rolled-back image: %v", err)
+		}
+		if err := writes.CreateIssueWithImages(issue, []issuestore.Image{before, after}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := peer.IssueImages(issue.ID)
+		if err != nil || len(list) != 2 || list[0].ID != before.ID || list[0].Name != before.Name ||
+			list[1].ID != after.ID || len(list[0].Data) != 0 || list[0].MediaType != "" {
+			t.Fatalf("unexpected image metadata or order: %+v, %v", list, err)
+		}
+		saved, err := peer.IssueImage(issue.ID, before.ID)
+		if err != nil || saved.MediaType != before.MediaType || !bytes.Equal(saved.Data, before.Data) {
+			t.Fatalf("incorrect image content: %+v, %v", saved, err)
+		}
+		if _, err := peer.IssueImage("different-issue", before.ID); !errors.Is(err, issuestore.ErrImageNotFound) {
+			t.Fatalf("image read escaped issue scope: %v", err)
+		}
+	})
+
+	t.Run("dispatch reservation and deletion policy", func(t *testing.T) {
+		const id = "issue-store-reservation"
+		if err := writes.PutIssue(domain.Issue{ID: id, Title: "Dispatch test"}); err != nil {
+			t.Fatal(err)
+		}
+		task := domain.Task{ID: id + "-task", IssueID: id, Status: "queued"}
+		if _, created, err := writes.ReserveIssueDispatch(task); err != nil || !created {
+			t.Fatalf("could not reserve dispatch: %t %v", created, err)
+		}
+		if original, created, err := peer.ReserveIssueDispatch(task); err != nil || created || original.ID != task.ID {
+			t.Fatalf("reservation did not replay: %+v %t %v", original, created, err)
+		}
+		if err := peer.DeleteIssueAfterRunCleanup(id, issuestore.DeleteForce); !errors.Is(err, issuestore.ErrIssueBusy) {
+			t.Fatalf("force deletion bypassed active task: %v", err)
+		}
+		if _, err := peer.CloseIssue(id); !errors.Is(err, issuestore.ErrIssueCloseBusy) {
+			t.Fatalf("close bypassed active task: %v", err)
+		}
+		task.Status = "completed"
+		if err := first.PutTask(task); err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.DeleteIssueAfterRunCleanup(id, issuestore.DeleteNormal); !errors.Is(err, issuestore.ErrIssueForceRequired) {
+			t.Fatalf("normal deletion bypassed execution history: %v", err)
+		}
+		if err := peer.DeleteIssueAfterRunCleanup(id, issuestore.DeleteForce); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := writes.ReserveIssueDispatch(task); !errors.Is(err, issuestore.ErrIssueNotFound) {
+			t.Fatalf("dispatch for deleted issue: %v", err)
+		}
+		if _, found := first.Task(task.ID); found {
+			t.Fatal("issue deletion retained a task")
+		}
+	})
+
+	t.Run("comment and delete across independent connections", func(t *testing.T) {
+		for round := range 12 {
+			id := fmt.Sprintf("issue-store-comment-%02d", round)
+			comment := domain.IssueComment{ID: id + "-comment", IssueID: id, Body: "review"}
+			if err := writes.PutIssue(domain.Issue{ID: id, Title: "Comment race"}); err != nil {
+				t.Fatal(err)
+			}
+			start := make(chan struct{})
+			saved := make(chan error, 1)
+			deleted := make(chan error, 1)
+			go func() {
+				<-start
+				saved <- writes.PutComment(comment)
+			}()
+			go func() {
+				<-start
+				deleted <- peer.DeleteIssueAfterRunCleanup(id, issuestore.DeleteNormal)
+			}()
+			close(start)
+			commentErr, deleteErr := <-saved, <-deleted
+			if deleteErr != nil || (commentErr != nil && !errors.Is(commentErr, issuestore.ErrIssueNotFound)) {
+				t.Fatalf("round %d comment/delete: %v / %v", round, commentErr, deleteErr)
+			}
+			if err := writes.PutComment(comment); !errors.Is(err, issuestore.ErrIssueNotFound) {
+				t.Fatalf("round %d post-delete comment accepted: %v", round, err)
+			}
+			if comments := peer.Comments(id); len(comments) != 0 {
+				t.Fatalf("round %d retained orphan comments: %+v", round, comments)
+			}
+		}
+	})
+}

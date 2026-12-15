@@ -1,0 +1,148 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "scylladb_to_mysql_read_only_native_history_reconciliation_preflight_verified",
+  "scope": "Three local real stores with distinct MySQL candidate and source-free, read-only candidate reconciliation planning.",
+  "previousEvidence": {
+    "file": "scylladb-mysql-reverse-candidate-verification-receipt.json",
+    "sha256": "30058afaa6b12137d3fd26fc01339dcbffcde75483e017af04a49d8059d770a5"
+  },
+  "verification": {
+    "exactBuildScopeManifestSHA256": "bfd59958135f72db5324077bf14f031a65ed22bb200f4cf5ddf6f65402f8f20f",
+    "exactCorrectionPatchSHA256": "ea7644340fe1aec5dd1433f4c3dd2fbc0cd5bc5b9259ffda3a11cdc1b4835d3a",
+    "nativeCLIBuildExit": 0,
+    "raceBinaryBuildExit": 0,
+    "nativeArchiveDigestRaceExit": 0,
+    "liveSettledTestExit": 0,
+    "liveSeconds": 21.5,
+    "cliPreflightFileSHA256": "24a0bf2b47ae957f944b6e7fbfd3de4ba8ba4ab11ead37069ae3f3764ab661cc",
+    "candidateStageAndIndependentVerifyByteEqual": true,
+    "archivedRunGenerationRestored": true,
+    "wrongReceiptCLIExit": 1,
+    "wrongReceiptCLIStdoutBytes": 0,
+    "preflightReadOnly": true,
+    "bothSourcesAbsentDuringPreflight": true,
+    "preflight": {
+      "kind": "scylladb-mysql-reconciliation-preflight",
+      "version": 1,
+      "verifiedStageSha256": "da9ddf9605a3cdf4873249fb1b200ce5ed3d53ee6f462f8f3b798c439d274946",
+      "candidateIdentitySha256": "3928f91700ba846ab14a5104f1a90733253071df7f55754e66e90342e2ae5f29",
+      "source": {
+        "projectId": "mysql-scylla-original-project",
+        "forwardBatchId": "scylla-handoff-fixture",
+        "keyspace": "mantis_test_mysql_scylla_stage",
+        "originalMySqlIdentitySha256": "2454e0e64a79fdcf18ed20d2cd869f0f70efcda7e89843f4ad8c8c7994a3b641",
+        "originalMySqlSha256": "dbeddc3b4d887798ce41631bcfcb0d8417bc5928e9289d5c059fe4983fd32534",
+        "scyllaCandidateSha256": "bfaeeb8eadf3089ac1d18f6f2a36fce57baaae2b92ff559df5a78ac44700bed5",
+        "authorizationSha256": "f5d98dd60b59426b5dbb6d722de5778de51942e3b41aa4a348ac08b24db23712",
+        "fenceSha256": "861c7de81625651203fe61f69845daf6b90b71c5ed3a87b807787fc0106c04eb",
+        "sourceSha256": "4712d2c12dc84ff169ad73fb8995a3ddbf77aa99e3eef83a19d5a378d988535a",
+        "nativeEvidenceSha256": "f09ac564e34c5c93fe5351fdb7339afeaf9119c31df251031d170216fffa0169"
+      },
+      "planSha256": "f1fc74d14e3b33c80c01ceda38f3c32a55712e91a3067a73f35817105301f8f9",
+      "terminalRunIds": [
+        "run-sc-w3xxt4el4lwlrhk2gw6zd57otwlpjqsa6ivqev5lqwfxp7oud3aa"
+      ],
+      "dormantRunners": 1,
+      "runnerSessionsToRetire": 1,
+      "terminalRunnerTasks": 2,
+      "runnerEvents": 2,
+      "observedRunTimelineEvents": 2,
+      "nodeApprovals": 1,
+      "nativeCleanupReceipts": 1,
+      "releasedQueueTickets": 1,
+      "requiredTextWidths": {
+        "runner_task_events.task_id": 70,
+        "runner_task_events.type": 11,
+        "runner_tasks.id": 71,
+        "runner_tasks.runner_id": 29,
+        "runners.id": 29
+      },
+      "narrowTargetColumns": {
+        "runner_task_events.task_id": 70,
+        "runner_tasks.id": 71
+      },
+      "runTimePrecisionGaps": {},
+      "runnerEventPrecisionGaps": 2,
+      "runnerEventDataOverflow": 0,
+      "blockedBy": [
+        "runner-cleanup-payload-readback",
+        "runner-event-timestamp-precision",
+        "runner-history-materialization",
+        "runner-identity-width",
+        "runner-session-retirement"
+      ]
+    },
+    "postflightSQL": {
+      "runs": 2,
+      "nativeArchiveRows": 102,
+      "receipts": 1,
+      "runners": 0,
+      "runnerTasks": 0,
+      "runnerTaskEvents": 0
+    },
+    "strictOpenSpecValidation": {
+      "port-execution-storage-and-sdk": 0,
+      "deliver-mantis-execution-desktop-web": 0
+    },
+    "sampledPhysicalDisk": {
+      "floorBytes": 5368709120,
+      "minimumAvailableBytes": 7267790848
+    },
+    "ownedDatabaseFixturesRemaining": 0,
+    "ownedRAMDetached": true
+  },
+  "firstRunFailure": {
+    "file": "preflight.DLGd0A/scylladb-rows-settled-live-race.log",
+    "sha256": "082b4107f5f1e52057c5de58190f9a0fc7179ca11e5f4deb3e1d2f66b2e273d4",
+    "cause": "Archived graph intentionally strips lease generation; plan must restore exact CQL scalar before comparing SQL."
+  },
+  "rawEvidenceSHA256": {
+    "preflight-r2.DJu3K7/build-disk-floor.log": "ef8c827e41c9dc2e7ffdd87a63baa31fd3d47c33f978ee5855f3c08940cccfcd",
+    "preflight-r2.DJu3K7/build-exit.log": "3f2729c861aadda728f9f3b4d9f5271ea4923e1e7e1314a61bfd8d726b8c3f8c",
+    "preflight-r2.DJu3K7/build-run.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "preflight-r2.DJu3K7/build.log": "81149dcfbb294d3ccdc489c204b93d871ff939d71bcfd834bce6f79a9a325ec2",
+    "preflight-r2.DJu3K7/build.zsh": "8357b65b528ddee25ac0868557481cdae213139c33ffc4561b20a295b87a1452",
+    "preflight-r2.DJu3K7/candidate-cli-invocations.json": "e165b2a0e7231b2ad45b296477b38415eb3514404b40aa84771cb2f6db1b0c64",
+    "preflight-r2.DJu3K7/candidate-live-sql-readback.log": "56cbf8cb9e6e3b9e10a0f28a8edfeada4ae0eba064b9d9a211577bfd089acd2d",
+    "preflight-r2.DJu3K7/candidate-source-free-replay.json": "da9ddf9605a3cdf4873249fb1b200ce5ed3d53ee6f462f8f3b798c439d274946",
+    "preflight-r2.DJu3K7/candidate-source-free-verify.json": "da9ddf9605a3cdf4873249fb1b200ce5ed3d53ee6f462f8f3b798c439d274946",
+    "preflight-r2.DJu3K7/candidate-stage.json": "da9ddf9605a3cdf4873249fb1b200ce5ed3d53ee6f462f8f3b798c439d274946",
+    "preflight-r2.DJu3K7/cleanup-ram.zsh": "7746117d3adab37834aee26c8507ea56598897fef81db9139025bbfda07bf2a2",
+    "preflight-r2.DJu3K7/evidence.sha256": "4608820e75e9b99caac714cf1c73db12d6e283d91223a84210fc737cfc8f09ff",
+    "preflight-r2.DJu3K7/exact-build-scope.sha256": "bfd59958135f72db5324077bf14f031a65ed22bb200f4cf5ddf6f65402f8f20f",
+    "preflight-r2.DJu3K7/fixture.zsh": "8e09750785774e537dff663dd8dc6eafa8d116219d3ea8a4b6d9b9d14d9efc71",
+    "preflight-r2.DJu3K7/fixtures-exit.log": "02372c3154add5f2e89262d0782e33ad433b18c982ef739eebb1fdf8da4b73fc",
+    "preflight-r2.DJu3K7/fixtures.log": "014a6b15284b4f1b0071acaef34cd6fc7466c5a0b7ad70e903bf39464989a780",
+    "preflight-r2.DJu3K7/generation-fix-after.sha256": "00df94c5de4f748fc42f2f906d807f47b2a724c1f8215a944a831e053a8aa804",
+    "preflight-r2.DJu3K7/generation-fix-before.sha256": "9eb4f69bf257a8d824c1c51a18661284751fa51c07b814000cf345ba48ec6ce7",
+    "preflight-r2.DJu3K7/guard.py": "4dc7b7670e17cab0f65085a7c81bea394ffca3cbf3f4a3a76ac86f20f473085b",
+    "preflight-r2.DJu3K7/owned-ram-device": "0b341961fcee52077b5dea4298d9e57e43d6c47117fde935172f4d497a9e8d62",
+    "preflight-r2.DJu3K7/race-native-archive.log": "78eb1790e603d07c4c71755060d4262ffee7f98e1d6c0d2297297d900f63202d",
+    "preflight-r2.DJu3K7/ram-cleanup.log": "03c953e37a1c51d72a559648c492436cdaf401cdb11765507d22332c72cde0cb",
+    "preflight-r2.DJu3K7/reconciliation-preflight.json": "24a0bf2b47ae957f944b6e7fbfd3de4ba8ba4ab11ead37069ae3f3764ab661cc",
+    "preflight-r2.DJu3K7/reconciliation-wrong-receipt-stderr.log": "003c4dbcd51b9f8e87bf88e064ce30acc7cb339143cc595f6d275206eed14726",
+    "preflight-r2.DJu3K7/record-plan": "546753ee2798fafa480d9f01a5f3709515f22829baacf60f67acf2eaec424a17",
+    "preflight-r2.DJu3K7/run-fixtures.zsh": "d6b5df1a8a59b323a95a61c54c291a230d1a2a10b1518c7d65b3892226764afc",
+    "preflight-r2.DJu3K7/scylla-reconciliation-generation.patch": "ea7644340fe1aec5dd1433f4c3dd2fbc0cd5bc5b9259ffda3a11cdc1b4835d3a",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-cleanup.log": "428fdcfed2d3035f3c9bee2497d06e639d9a4cce6624c16a1ac7765bb77947ab",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-disk-floor.log": "83179eaeb16af0422bd3a9d6c030aca9eb09d1017305f3f0cee82b21a1b23660",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-live-race.log": "188a065d2162cb9c1ed0d504205450b521ad0708371f5162fcd9c0d9568cc17e",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-mysql-fixture.log": "c47be5b8332daf69d80fcd41b7ad633184e2ce2b2501dd575c99376353e479db",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-resource-check.log": "e4510fd54dbc2433dcae651ff3bf1dc544d408e21c3b959b3ae7f210306a474f",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-run.log": "8af1b39b68acead83a07a8438e81b4ce32787eff25fc220248119f766ed5c648",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-scylla-fixture.log": "2923ec562568f903832fdc3544adefb3ab01600abc33623a280e14745d65a4a9",
+    "preflight-r2.DJu3K7/scylladb-rows-settled-target-fixture.log": "72e59e3c4bf0aec34397d567f3542548561b1f3c387f40cdc849e4df74f36fdb",
+    "preflight-r2.DJu3K7/settled-reverse-plan-1.json": "f53a2de1a14300e055e01041196adf2e0a0bfe2b54c86669948572a934bcd1ec",
+    "preflight-r2.DJu3K7/settled-reverse-plan-2.json": "f53a2de1a14300e055e01041196adf2e0a0bfe2b54c86669948572a934bcd1ec",
+    "preflight-r2.DJu3K7/source-after.log": "0ffde4a083c92b1b6d772ac16b9f030a901bd22687aef40dd6f4d76e05fbd9d0",
+    "preflight-r2.DJu3K7/source-before.log": "fa0aa8d8e3ad5a7fdd1281167be9bcb78101c1dac136655a5cf723e1bfdcc28d",
+    "preflight-r2.DJu3K7/verification.json": "518e1c3b7b17a7d74be114fd4dc5243453ae4f630568d124933e03ea9480c2b3"
+  },
+  "remaining": [
+    "Backward-compatible Runner history and exact event timestamp storage",
+    "Atomic dormant runner, terminal task and event materialization plus session retirement",
+    "Immutable reconciliation receipt and separately authorized activation"
+  ]
+}

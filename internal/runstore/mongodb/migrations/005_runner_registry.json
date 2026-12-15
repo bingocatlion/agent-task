@@ -1,0 +1,28 @@
+{
+  "version": 5,
+  "collections": ["execution_runners"],
+  "indexes": [
+    {
+      "collection": "execution_runners",
+      "name": "runner_session_hash",
+      "fields": ["session_token_hash"],
+      "unique": true,
+      "partialNonEmptyString": "session_token_hash"
+    },
+    {
+      "collection": "execution_runners",
+      "name": "runner_last_seen",
+      "fields": ["last_seen_at_ns", "status"]
+    },
+    {
+      "collection": "execution_runners",
+      "name": "runner_deregistration_cleanup",
+      "fields": ["cleanup_pending", "revoked_at_ns", "_id"]
+    },
+    {
+      "collection": "execution_runner_tasks",
+      "name": "runner_task_pinned_queue",
+      "fields": ["runner_id", "status", "created_at_ns", "_id"]
+    }
+  ]
+}

@@ -424,10 +424,10 @@ function CredentialInventory({ api, agent, tasks, channels, projectGrants, exact
     onChanged();
   }
 
-  async function updateProjectGrant(key: string, request: (requestId: string) => Promise<HubAgentProjectGrant>) {
+  async function updateProjectGrant(key: string, submitGrant: (requestId: string) => Promise<HubAgentProjectGrant>) {
     const requestId = pendingProjectGrants.current.get(key) ?? crypto.randomUUID();
     pendingProjectGrants.current.set(key, requestId);
-    await request(requestId);
+    await submitGrant(requestId);
     await refreshGrants();
     pendingProjectGrants.current.delete(key);
   }

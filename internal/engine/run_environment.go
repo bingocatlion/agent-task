@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -142,7 +142,7 @@ func sandboxResourcesFromSnapshot(snapshot *domain.RunnerSandboxSpec) runtime.Sa
 func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, profile domain.SandboxProfile, requirements runtime.SandboxRequirements, onWorkspaceBusy ...func()) (*runEnvironment, bool, error) {
 	needsRestore := !run.WorkspaceCleanedAt.IsZero()
 	if !needsRestore && !sharesWorkspace(run) && e.defaultExecutionRunner(run) == "" {
-		if _, saved := e.repo.WorkspaceCheckpoint(run.ID); saved {
+		if _, saved := e.workspaces().WorkspaceCheckpoint(run.ID); saved {
 			_, err := os.Stat(e.sandboxes.RunWorkspace(run.ID))
 			needsRestore = os.IsNotExist(err)
 		}
@@ -156,9 +156,9 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 			return nil, false, err
 		}
 	}
-	current, ok := e.repo.RunProgress(run.ID)
+	current, ok := e.runLifecycle.RunProgress(run.ID)
 	if !ok || current.Generation != run.Generation || !e.ownsRun(current) {
-		return nil, false, repo.ErrRunLeaseLost
+		return nil, false, runstore.ErrRunLeaseLost
 	}
 	if err := e.adoptForeignWorkspace(current); err != nil {
 		return nil, false, err
@@ -182,7 +182,7 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 		}
 		profile, resources = spec.Profile, sandboxResourcesFromSnapshot(spec)
 	}
-	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.repo.PlatformRunnerPrivilegedSandbox)
+	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.platformRunnerPrivilegedSandbox)
 	sandbox, err := e.sandboxes.AcquireRunIn(ctx, run.ID, workspaceRunID(current), profile, requirements, credentials, resources)
 	if err != nil {
 		return nil, false, err
@@ -192,17 +192,17 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 		credentials: credentials,
 	}
 	e.runEnvs[run.ID] = env
-	first, err := e.repo.BindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root())
-	if errors.Is(err, repo.ErrRunWorkspaceBound) && sharesWorkspace(current) {
+	first, err := e.workspaces().BindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root())
+	if errors.Is(err, runstore.ErrRunWorkspaceBound) && sharesWorkspace(current) {
 		// The owner may have restored its checkout on this worker. A child
 		// or borrowed LOOP follows the binding checked during startup.
-		err = e.repo.RebindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root())
+		err = e.workspaces().RebindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root())
 	}
 	if err == nil && !current.WorkspaceCleanedAt.IsZero() {
 		// Legacy runs without an archive are rebuilt by normal execution, not
 		// restored by the preflight. Once a real sandbox exists, clear the old
 		// cleanup marker so follow-up writes and checkpoint capture can use it.
-		err = e.repo.ResetRunWorkspaceCleanup(run.ID)
+		err = e.workspaces().ActivateRunWorkspace(run.ID, e.instanceID, run.Generation)
 	}
 	if err != nil {
 		delete(e.runEnvs, run.ID)
@@ -213,6 +213,9 @@ func (e *Engine) acquireRunEnvironment(ctx context.Context, run domain.Run, prof
 }
 
 func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
+	if e.fixedRunnerRuntime {
+		return runtime.RunCredentials{}
+	}
 	userID := run.ExecutionContext.ResponsibleUserID
 	credentials := runtime.RunCredentials{
 		CodeBuddy: resolveCodeBuddyCredential(e.repo, userID),
@@ -268,7 +271,7 @@ func (e *Engine) adoptForeignWorkspace(run domain.Run) error {
 		return nil
 	}
 	if e.workspaceBlocked(run) {
-		return repo.ErrRunWorkspaceBound
+		return runstore.ErrRunWorkspaceBound
 	}
 	lost := hasCodeWorkspace(run)
 	message := e.workspaceLostMessage(run)
@@ -293,7 +296,7 @@ func (e *Engine) rebindWorkspaceHere(run domain.Run, lost bool) error {
 	if err := e.releaseRunEnvironment(run.ID, true); err != nil {
 		return fmt.Errorf("discard stale local workspace: %w", err)
 	}
-	if err := e.repo.RebindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root()); err != nil {
+	if err := e.workspaces().RebindRunWorkspace(run.ID, e.instanceID, run.Generation, e.workspaceHost, e.sandboxes.Root()); err != nil {
 		return err
 	}
 	message := fmt.Sprintf("工作区原绑定 %s:%s 已离线，改由 %s 重新拉取代码", run.WorkspaceHost, run.WorkspaceRoot, e.workspaceHost)

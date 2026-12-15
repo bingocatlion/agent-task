@@ -1,0 +1,167 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v19_issue_deletion_packaged_browser_native_runner_and_live_cli_upgrade_verified",
+  "sourceAggregateSHA256": "346a2964df25cf9c85bd6728e8730626159d1698edfcfa3404b6cb36b66a6745",
+  "topology": "separate isolated MongoDB 7.0.34 RF1 fixtures, independent Mongo clients and HTTP handlers",
+  "storeTests": [
+    "TestMongoIssueDeletionNoHistoryKeepsScopedTombstone",
+    "TestMongoIssueDeletionResumesOnlyAfterExactRunnerCleanup",
+    "TestMongoIssueDeletionRefusesActiveAndMovedHistory",
+    "TestMongoIssueDeletionRequiresExplicitV19OfflineUpgrade",
+    "TestMongoIssueDispatchRequiresExplicitV18Upgrade"
+  ],
+  "httpTests": [
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing"
+  ],
+  "storePackageSeconds": 6.518,
+  "httpPackageSeconds": 5.17,
+  "race": true,
+  "exit": 0,
+  "verified": [
+    "v18 catalog and original Issue stay byte-for-byte unchanged after explicit v19 migration",
+    "v19 startup requires an explicit upgrade; a live old Worker registration fences the upgrade",
+    "active or moved history and foreign cleanup receipts are refused",
+    "existing historical executions require explicit force",
+    "accepted commands can resume through an independent API after a 202 response",
+    "pending deletion fences original Issue write commands and fresh dispatch",
+    "stable tombstone rejects original ID recreation and exact authorized retry is idempotent",
+    "canonical Run/Task dispatch state survives privately as original control evidence"
+  ],
+  "logs": [
+    {
+      "file": "mongodb-v19-issue-deletion-http-real-store-race.log",
+      "sha256": "99f41bd77b1f73b645675aa46e1ff250584dd4c58eb6090789251c9ef7f5a963"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-http-rf1-fixture.log",
+      "sha256": "d8c5ad237276907882e4de7b59836d31fe23a7da9fcac7771d681b7f0c9236f7"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-source-sha.log",
+      "sha256": "346a2964df25cf9c85bd6728e8730626159d1698edfcfa3404b6cb36b66a6745"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-store-real-store-race.log",
+      "sha256": "a894c06830e474b4424d8ab2dd6d7d88760b0e87127af2d1b1d5514417ff2cb7"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-store-rf1-fixture.log",
+      "sha256": "962d536735ac9ba721afda62d87f61ecb7ba7ce7c92942e0d6a7c61e197a4e45"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-cleanup.log",
+      "sha256": "2e0a580a5ba18a13f9009ae5c15860883faa036535a0c4e2cf5c09c056904835"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-openapi-sdk-mui.log",
+      "sha256": "1e69c0760a196fef1ff370233f97305fbc63b0d08d1e11c5cce9918fca575cce"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-openapi-sdk-mui-retry.log",
+      "sha256": "13f1a07ef3dea8fbccde472067b19a58bff3b60ad72f68160307614b3cfe75cc"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-packaged-mui-build.log",
+      "sha256": "7048141612c8f1398c34cb4123a01bc009277fa5dd1a1e1180b2ce0d92715da5"
+    },
+    {
+      "file": "mongodb-v19-issue-deletion-packaged-mui-assets-sha.log",
+      "sha256": "fe9c3e40660e4778fd0b6ecad221b3045187f5a8bc1598009218a4d2e148957f"
+    }
+  ],
+  "remaining": [
+    "Scheduled Issue trigger.",
+    "Historical runs without a verified original project, cross-project old runs and other unverified workspace layouts remain out of the verified delete scope."
+  ],
+  "sdkVerified": {
+    "finalSchemaSHA256": "a27c75065a8cf8ca3728344c59489029f65ab98cc4a224c817644961cacd6416",
+    "finalSharedIssueTypeSHA256": "f661a1f33399f01853746ca17b5bf8327d39b6fb76ac14b4226449f37c0ebf68",
+    "frontendInventorySHA256": "cd7e0f394a181575532c3cf0ea1334dbd245a8ba13d7e3b1b983eda94f920d84",
+    "checks": [
+      "OpenAPI operation contracts",
+      "route bindings and frontend inventory",
+      "shared SDK typecheck and build",
+      "MUI source typecheck",
+      "packaged MUI and Rust WASM build"
+    ]
+  },
+  "nativeCLI": {
+    "v18Initial": 18,
+    "v19RefusedWhileV18WorkerLive": true,
+    "workerInstance": "worker-LEOLION.local-58329",
+    "v19Final": 19,
+    "pending": 0,
+    "historyRowsPreserved": 18,
+    "issuePreserved": "issue-1797240674607723000",
+    "actualOldWorkerGracefullyStopped": true,
+    "loopbackOnly": true,
+    "v19BinarySHA256": "9bab43867e82c9bc21e3a5bc2540cc4f79e2c697ce249398c234f0e7d91a379c",
+    "v18BinarySHA256": "3776dc1780bc9d76a9475a52126eab63dcd82195f4669ae96f6e7f53e1719951",
+    "logs": [
+      {
+        "file": "mongodb-v19-cli-upgrade-production-origin-fixed-native-cli-race.log",
+        "sha256": "fa48233cadd22ceb11d0bc685c800d1640b06b0cc3b7e25294ac76a6fb65e980"
+      },
+      {
+        "file": "mongodb-v19-cli-upgrade-production-origin-fixed-rf1-fixture.log",
+        "sha256": "91c641fa0df4cab84f25aed6f8e8c334c1c67d5e8ca56f11e0fc7d179208ff14"
+      },
+      {
+        "file": "mongodb-v19-cli-upgrade-production-receipt.json",
+        "sha256": "3fd5a42af36d0e8093cbaf708ba2d00943e59d104ddb6d4e3ac44d56a495b6a5"
+      }
+    ]
+  },
+  "browser": {
+    "test": "TestMongoExecutionBinaryBrowserDeletesSettledIssue",
+    "runtime": "fresh MongoDB 7.0.34 RF1 v19, separate API and Worker, genuine Chrome and native Runner with packaged MUI and Rust WASM",
+    "fixtureSourceAggregateSHA256": "d6a4ff48ba7b59cf881f1e04c6117c146171cee9153e1d38e33920b866173e8d",
+    "binarySHA256": "9bab43867e82c9bc21e3a5bc2540cc4f79e2c697ce249398c234f0e7d91a379c",
+    "testSeconds": 11.3,
+    "packageSeconds": 15.402,
+    "race": true,
+    "exit": 0,
+    "issueId": "issue-1797240754541905000",
+    "taskId": "task-issue-0dfcc9a8094bba016253823b427e3735e51dce318c67660122507351b42607dc",
+    "runId": "run-1797240757681352000",
+    "httpStatuses": {
+      "active": 409,
+      "confirmation": 409,
+      "firstStatus": 202,
+      "deleted": 204,
+      "viewerDelete": 403
+    },
+    "verified": {
+      "originalNativeExecutionAndApproval": true,
+      "sdkDelete": true,
+      "peerRetryAfterPending": true,
+      "originalRunnerCleanupReceipt": true,
+      "originalDispatchAndTerminalTaskTombstones": true,
+      "noRemainingIssueOrRunReadAccess": true
+    },
+    "logs": [
+      {
+        "file": "mongodb-v19-issue-deletion-browser-cli-cleanup.log",
+        "sha256": "e7200e2730650e8827d7b7e6196b8c3d99dc69ecc029157faf225ff005f8854b"
+      },
+      {
+        "file": "mongodb-v19-issue-deletion-browser-fixture-source-sha.log",
+        "sha256": "d6a4ff48ba7b59cf881f1e04c6117c146171cee9153e1d38e33920b866173e8d"
+      },
+      {
+        "file": "mongodb-v19-issue-deletion-browser-native-build.log",
+        "sha256": "0a02ab655746ba6082b7ab353ea78508d2af9875bf92d26cb054606c4c475e12"
+      },
+      {
+        "file": "mongodb-v19-issue-deletion-browser-real-store-race.log",
+        "sha256": "2be9425c493ac60aeb7458d19d403c758ac9a360de384ee99ea51429ab46d9e4"
+      },
+      {
+        "file": "mongodb-v19-issue-deletion-browser-rf1-fixture.log",
+        "sha256": "54c0f9303d1770f2337d48a73fb2e5db9f0f1b657bbf79cf42970b08c91bce60"
+      }
+    ]
+  }
+}

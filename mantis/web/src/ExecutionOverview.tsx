@@ -1,6 +1,6 @@
 import { Box, Button, Card, CardContent, Chip, Link, Stack, Typography } from "@mui/material";
 import type { HubProjectDispatch } from "@mantis/sdk";
-import { dispatchStatusLabels } from "./TaskDispatchPanel";
+import { dispatchStatusLabels, dispatchTargetLabel } from "./TaskDispatchPanel";
 import { legacyRunHref, muiRunHref } from "./execution/navigation";
 
 export function ExecutionOverview({ runs, openTask }: {
@@ -18,7 +18,7 @@ export function ExecutionOverview({ runs, openTask }: {
               <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
                 <Typography variant="subtitle2">{run.title}</Typography>
                 {(run.workflow_id || run.runner_id) && (
-                  <Typography variant="body2" color="text.secondary">{[run.workflow_id, run.runner_id].filter(Boolean).join(" · ")}</Typography>
+                  <Typography variant="body2" color="text.secondary">{[run.workflow_id, dispatchTargetLabel(run.runner_id)].filter(Boolean).join(" · ")}</Typography>
                 )}
               </Box>
               <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>

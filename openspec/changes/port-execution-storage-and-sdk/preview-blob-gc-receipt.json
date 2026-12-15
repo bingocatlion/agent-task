@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-13",
+  "scope": "port-execution-storage-and-sdk 2.1 built-in database previews",
+  "engines": {
+    "SQLite": "audited execution file",
+    "MySQL": "8.4.13",
+    "PostgreSQL": {
+      "version": "16.15 (Homebrew)",
+      "tls": "TLSv1.3",
+      "tlsMode": "verify-full",
+      "runtimeRole": true
+    }
+  },
+  "contracts": {
+    "publishAndReclaimRacesPerEngine": 12,
+    "totalRaces": 36,
+    "independentConnectionsPerEngine": 2,
+    "readyReferenceAlwaysReadsArchive": true,
+    "sharedContentRetainedUntilLastDetach": true,
+    "oldDigestOnlyReferenceRetained": true,
+    "lateSessionCannotReappear": true,
+    "injectedBlobWriteFailureRolledBack": true,
+    "stalePublicationLeavesNoBlob": true
+  },
+  "nativePreviewGoRegression": "pass",
+  "browser": {
+    "run": "run-1797158710530722000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "sourceArchive": "persisted fixture",
+    "sessionSameOrigin": true,
+    "memberSettingsRequired": true,
+    "filename": "preview-run-1797158710530722000.zip",
+    "sha256": "14f59aaef045cd1f510d450eecd17b9fcd319c6be23ccdeb89ec6e8ab144c9d8"
+  },
+  "executionSha256": "e5078811e6baa464d69bb51001551d897f00b3877e2c1512af61b6809403128c",
+  "fullGoRegression": {
+    "result": "pass",
+    "packages": [
+      "agentflow/internal/repo",
+      "agentflow/internal/preview",
+      "agentflow/internal/httpapi"
+    ],
+    "environment": "native without Docker CLI"
+  }
+}

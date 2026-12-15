@@ -1,0 +1,122 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 16,
+    "manifest": "016_execution_native_checkpoint.cql",
+    "sha256": "a81018d0a4df6413250f94ec66d600f52e5b4dbe8fdf38cd9c5eb29140c99da3",
+    "fixture": "ScyllaDB 2025.1.17 native Linux arm64, one node, datacenter1 RF1"
+  },
+  "migration": {
+    "statusVersions": [
+      15,
+      16
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 15,
+    "oldAnchorRowsUnchanged": 64,
+    "priorNativeCleanupBytesPreserved": true,
+    "previousApprovalBytesPreserved": true,
+    "nativeCheckpointRemainsUnsetOnOldRuns": true,
+    "newCheckpointTableEmpty": true,
+    "canonicalAnchorSHA256": "79477e64fd2baa57ce1d19a43e0b4a60504564e3d42e1959c17bdd84e15d1f42",
+    "listenerObserved": false,
+    "preUpgradeWorkerReadinessRejected": true,
+    "v16SHA256": "a81018d0a4df6413250f94ec66d600f52e5b4dbe8fdf38cd9c5eb29140c99da3"
+  },
+  "deployedNativeCheckpoint": {
+    "test": "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+    "raceDetector": true,
+    "processes": "Two API processes, a separate Worker, the original native Runner and one real ScyllaDB fixture with an isolated keyspace per repeat.",
+    "executionSHA256": "98b4e83ed3681819ff2b3682996d0a47e050bd6af8de76872ce055d0d84c8f1b",
+    "runnerSHA256": "80e786e207768fe87f2373bd4fd787c89eacd33257713d17310c5f0de0e2c65d",
+    "seconds": 46.065,
+    "passes": [
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "archiveSHA256": "db7bf2a1688581ef318726423294711f7f162818a0a524745aab36d8a60a776c",
+        "archiveBytes": 10488227,
+        "originalAndRestoredFileSHA256": "328316a2751dc6db75dc85210273a394525d243156b63200d9cefe4fc32969f7",
+        "seconds": 16.03
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "archiveSHA256": "f1f2818576a15ce28eb749756ac1300df051a8c1fb4544d639fd8c440cb808c5",
+        "archiveBytes": 10488224,
+        "originalAndRestoredFileSHA256": "61be3b0c08f481fc6179c75efd1bf48698677083a59c032cff5447b44d96fe4f",
+        "seconds": 12.62
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "archiveSHA256": "241caf0d86bba1f3b27832124f8c85318e625dc1f0acd1fdfce56d1e66753885",
+        "archiveBytes": 10488229,
+        "originalAndRestoredFileSHA256": "dfed465ce2ca3699bc9eb49b0749b740cb3259c9fe096724998b019db845dd5e",
+        "seconds": 13.51
+      }
+    ],
+    "verified": [
+      "The original Shell checkout produces a 10 MiB incompressible file. Chunked capture binds the original physical workspace and publishes its checksum.",
+      "Original terminal approval remains associated with the same run. Cleanup physically removes the checkout and releases the original Runner ticket.",
+      "The owning API acknowledges asynchronous restore and the second API independently reads its durable ready state.",
+      "The physical SHA-256 matches before and after restoration. The saved archive pointer, original approval and released admission survive restore and duplicate requests.",
+      "The viewer can read and cannot write, the outsider is denied, and revoking the Runner share blocks file reads while preserving project-visible status."
+    ],
+    "log": "scylla-v16-native-final-race.log"
+  },
+  "sdk": {
+    "test": "binds_checkpoint_capture_and_status_without_body_or_async_preference",
+    "focusedRustPassed": 1,
+    "generatedRustOperations": 368,
+    "javascriptRoutePatterns": 487,
+    "typedWebCallPatterns": 117,
+    "resolvedSelectors": 134,
+    "logs": [
+      "scylla-v16-sdk-generation.log",
+      "scylla-v16-sdk-rust-checkpoint.log"
+    ]
+  },
+  "remaining": [
+    "Run workspace transfer through a peer API and restore across different Runner machines.",
+    "Retain and reclaim restored native workspaces automatically and collect completed orphaned archives under a safe retention contract.",
+    "Validate broader workflow families and the 100 ms service-side capacity gate on the target topology."
+  ],
+  "storageRace": {
+    "passed": 12,
+    "skipped": 0,
+    "seconds": 81.379,
+    "tests": [
+      "TestScyllaExecutionCheckpointArchiveStreamsAcrossBucketsAndChecksIdentity",
+      "TestScyllaExecutionCheckpointArchiveExactFailureReplayAndDiscard",
+      "TestScyllaExecutionNativeWorkspaceCheckpointFencesApprovalAndRestore",
+      "TestScyllaExecutionNativeWorkspaceCheckpointApprovalRetiresExpiredCapture"
+    ],
+    "log": "scylla-v16-directed-final-race.log"
+  },
+  "runnerAndRuntime": {
+    "tests": [
+      "TestBoundRunnerCheckpointExportRejectsReplacementWorkspace",
+      "TestNativeWorkspaceCheckpointReceiptSurvivesLostCommitReply"
+    ],
+    "log": "scylla-v16-runner-runtime-final.log",
+    "passed": 2
+  },
+  "fixtureNote": "An initial archive concurrency run was interrupted by the loopback fixture relay under backpressure. The fixture isolated and serialized writes to its relay; the final concurrent archive, state and binary tests passed.",
+  "documents": {
+    "strictOpenSpecPassed": [
+      "port-execution-storage-and-sdk",
+      "deliver-mantis-execution-desktop-web"
+    ],
+    "openAPITestsPassed": 2,
+    "visibleChromeEvidenceLink": true
+  },
+  "fullStorageRace": {
+    "passed": 101,
+    "failed": 0,
+    "skipped": 0,
+    "seconds": 531.188,
+    "log": "scylla-v16-full-store-race.log"
+  }
+}

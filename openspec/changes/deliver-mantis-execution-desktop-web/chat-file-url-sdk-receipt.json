@@ -1,0 +1,157 @@
+{
+  "date": "2026-12-13",
+  "status": "verified subset",
+  "changes": {
+    "port-execution-storage-and-sdk": [
+      "1.2",
+      "1.3",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5"
+    ]
+  },
+  "sourceBaseCommit": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+  "sourceIncludesWorktreeChanges": true,
+  "inputs": {
+    "inventorySha256": "1e9a0e8601c469190e312692110be8cb736451b2da505123feb95ce2fa5f1ddf",
+    "openApiSha256": "2d20fe97173ea23ee7eeb349a495b7e6b839876b5771e058ae4ddda27adf68ff",
+    "teamPortalWasmSha256": "9cccd1b5ed5134eb707ce765175088d4d02efee75609ba5eb66dfe1be3de4d84",
+    "desktopSha256": "920e3927f5bb15fd69296ed5737673f4932a3cb192863d95b3e63acb28edae5f",
+    "executionSha256": "dedebaf9f6050dc933ca671f62e44bdfeb6cf1fc1e79ce570bf53a43bd12f1bc"
+  },
+  "chromium": "158.0.8127.108",
+  "teamChat": {
+    "mount": "/team/mantis/",
+    "runner": "runner-yAI1hSeZZnj8r8vq",
+    "generation": "afdnjkmmwh0hv4",
+    "session": "chat-bb20b898ed6281d15f0f81aadf167e19",
+    "projects": [
+      "portal-first",
+      "portal-second"
+    ],
+    "reload": true,
+    "scopedHistory": true,
+    "logout": true,
+    "attachment": "8a8a85a7ca5d5c382408b4b44ef64a06",
+    "downloadedSHA256": "46639dacc20ddc558c93a80b4374fb7ed1c4017b1bcdb39b28970841c4bf1ef4",
+    "thumbnail": "b57becbfd77ff19df53b690b1216aa39",
+    "rustPreview": true,
+    "authorPhoto": {
+      "size": 100,
+      "prefix": true,
+      "decodedWidth": 1
+    },
+    "outsiderUploadStatus": 403,
+    "outsiderDraftStatus": 404,
+    "readOnlyTranscriptLink": true,
+    "references": {
+      "issue": "issue-1797161627252859000",
+      "project": "portal-first",
+      "rust": true,
+      "standalone": true
+    },
+    "markdownAttachmentDownload": true,
+    "unboundMarkdownLinkInert": true,
+    "bootstrap": {
+      "endpoints": [
+        "auth/current",
+        "projects",
+        "users",
+        "sandboxes",
+        "assistant/preferences",
+        "runners",
+        "runners/default"
+      ],
+      "conversationDefaults": true,
+      "projectSwitch": true,
+      "reload": true,
+      "standalone": true
+    },
+    "database": "isolated SQLite",
+    "markdownInput": "Browser fixture added known links to the authenticated transcript response."
+  },
+  "legacyExecution": {
+    "project": "portal-first",
+    "run": "run-1797161625384930000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "flagRollback": true,
+    "rejectedUnboundBootstrapQuery": true
+  },
+  "teamSSO": {
+    "mount": "/team/mantis/",
+    "provider": "isolated identity provider fixture",
+    "sdkHref": true,
+    "startStatus": 302,
+    "callbackStatus": 303,
+    "replayedCallbackStatus": 400,
+    "returnedToRun": "run-1797161443242396000",
+    "projectRevocation": 403,
+    "signedOutCookieCleared": true
+  },
+  "desktop": {
+    "fresh_schema": 62,
+    "upgraded_from": 9,
+    "upgraded_to": 62,
+    "old_migrations_preserved": 9,
+    "restart_ledger_unchanged": true,
+    "package_served_web_assets": true,
+    "unauthenticated_access_rejected": true,
+    "checksum_mismatch_rejected": true,
+    "keychain_upgrade": true,
+    "restart_data_preserved": true,
+    "installed_webview_selected_migrated_project": true,
+    "relocated_after_dmg_install": false,
+    "docker_available": false,
+    "runner": {
+      "task": "t_407394a63139abd842533358c62b82f2f716fcf57c43dd912808d05db30dec47",
+      "run": "run-1797161615503824000",
+      "runner": "runner-IeOtp8J9jcjiTGMg",
+      "checklist": "synced",
+      "executor": "terminal",
+      "crash_recovery_pids": {},
+      "restart": "same-runner-port-and-records",
+      "schema_versions": [
+        62,
+        1
+      ],
+      "migration_recovery": "uncommitted-ddl-rolled-back",
+      "startup_conflicts": [
+        "directory-lock",
+        "port",
+        "read-only"
+      ]
+    },
+    "architecture": "macOS arm64",
+    "signature": "ad hoc",
+    "nativeMarkdownInteraction": "open"
+  },
+  "inventory": {
+    "routeCallPatterns": 487,
+    "typedWebCallPatterns": 115,
+    "generatedRustRoutes": 366,
+    "contracts": 367,
+    "transportContracts": 44,
+    "explainedNonOperationCalls": 7,
+    "negativeChecks": [
+      "unbound chat endpoint",
+      "artifact Content-Range drift",
+      "replacement portal SDK selector",
+      "hard-coded portal SSO link"
+    ]
+  },
+  "testSummary": {
+    "chatbotPassed": 589,
+    "legacyWebPassed": 485,
+    "rustSDKPassed": 97,
+    "rustSDKIgnoredIntegration": 4,
+    "openApiAndGatewayGoTests": "passed",
+    "openSpecStrict": "passed"
+  }
+}

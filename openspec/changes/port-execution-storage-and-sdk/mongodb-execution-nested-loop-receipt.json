@@ -1,0 +1,96 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 17,
+    "manifest": "017_execution_child_runs.json",
+    "sha256": "79a8a264f943ced0a28696f40bbbf7993daf27decb368e6fcebdef71e288bc17",
+    "fixture": "MongoDB 7.0.34, single-member local replica set",
+    "upgradeVerified": "An explicit v16 to v17 upgrade preserves earlier audits and installs the child identity and workspace indexes."
+  },
+  "binaries": {
+    "initialExecutionSHA256": "36a8f4688441a2cf22e523d4de8f1ea5abd4207189095206fe8a5ff26c36e6cd",
+    "preApprovalReleaseFixExecutionSHA256": "28367fef00f24273bf4da06dd598ed58aadbe3df23acd3a9ffb984397e478836",
+    "executionSHA256": "278ab47e81362ba5dd391ade6e23a7000e5d8a7084ece5a3e0ac476ccaba6f86",
+    "runnerSHA256": "6e62e7ea185553bf9ed0e819adc189a3b8dc8f379869fa06617ed37680a709c7",
+    "hubSHA256": "05decde20a4e462c5a3e979f6420b1fca50168a0722c258abc8a17cd776f52aa"
+  },
+  "workflow": {
+    "test": "TestMongoExecutionBinaryNestedLOOPKeepsParentWorkspaceAndHubReceipt",
+    "runtime": "One host running a native execution API, replaceable Worker, native Runner limited to one slot, bundled MUI and Rust WASM in Chrome, and native Hub using SQLite",
+    "initialAutomatic": {
+      "parent": "run-1797191640480336000",
+      "child": "run-sop-3121c25a97ef06e5e891f06c755af8f241bb5cfa",
+      "hubTask": "t_f51b09b39a8b98af6e7e24ad8ef09cf401e15af5df68ef29cb23f3d972c9609d"
+    },
+    "initialFixed": {
+      "parent": "run-1797191651713336000",
+      "child": "run-sop-f54c3c531420c6074a1879d12ccdd8bc370db961",
+      "hubTask": "t_f420ebac4e0c3b548861fdf348d6c4e10351bc9400889d4763c79d202f26f7e7"
+    },
+    "finalAutomatic": {
+      "parent": "run-1797192257014613000",
+      "child": "run-sop-1d61dd57498c9b7c0912799f75fe9a6715d0afc5",
+      "hubTask": "t_141c09860fa791d0de84860fe641cbcf7da943ca1f128cbeca5377c8ced192d9"
+    },
+    "finalFixed": {
+      "parent": "run-1797192264193412000",
+      "child": "run-sop-0a21690d10ef3d4c89fe20c6ea2ad8c28ce0433e",
+      "hubTask": "t_78e89d05adf70f1e3e0d4b6c03dcbe2c6fba671e14a7afce26deace37303f120"
+    },
+    "verified": [
+      "the child runs on its parent's single occupied Runner slot and reads the original workspace marker",
+      "the child is visible to project readers; nonmembers cannot read and viewers cannot approve",
+      "the child remains attached to its parent while the Worker is replaced during a child approval gate",
+      "bundled MUI navigates from the parent node to the child and returns to the exact parent node; the authorized reviewer approves using the same-origin Rust WASM transport",
+      "the parent consumes both the child's original workspace file and the handed-off artifact, and the child proof task executes exactly once",
+      "Hub reviews the original parent dispatch and updates only its original tasks.md item"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mchild.Idcqn5",
+    "initialNativeChromeLog": "child-native-chrome-initial.log",
+    "initialNativeChromePackageSeconds": 28.129,
+    "initialNativeChromeCaseSeconds": 24.41,
+    "workerFenceNativeChromeLog": "child-native-and-auto-final.log",
+    "workerFenceNativePackageSeconds": 38.61,
+    "workerFenceNativeScope": "Both child dispatch modes and the previous two-Runner automatic dispatch regression.",
+    "engineMongoRaceLog": "child-engine-focus-final.log",
+    "engineMongoRacePackageSeconds": 19.483,
+    "engineMongoRaceRepetitions": 3,
+    "engineMongoRaceScope": "A shared child and generic grandchild retain the original result after the shared definition is deleted and the Worker is replaced. Also covers fixed and automatic top-level regression cases.",
+    "finalMongoAndEngineRaceLog": "child-mongo-detached-final-race.log",
+    "finalMongoRacePackageSeconds": 11.183,
+    "finalEngineRacePackageSeconds": 12.265,
+    "finalMongoAndEngineRaceRepetitions": 3,
+    "finalMongoRaceScope": "Explicit v16 to v17 upgrade, transactional rollback and concurrent exactly-once linking, stale Worker and node-attempt fences, grandchild root workspace, detached-waiting cancellation, and cleanup with an outstanding Runner task.",
+    "approvalReleaseConflictLog": "child-native-and-auto-detached-final.log",
+    "approvalReleaseConflictScope": "Before the fix, the two child modes passed, but the automatic top-level regression encountered a transient HTTP 409 when its Worker released a just-published waiting gate.",
+    "approvalReleaseStoreRaceLog": "child-mongo-release-final-race.log",
+    "approvalReleaseStoreRacePackageSeconds": 18.735,
+    "approvalReleaseStoreRaceRepetitions": 3,
+    "approvalReleaseEngineRaceLog": "child-engine-approval-release-race.log",
+    "approvalReleaseEngineRacePackageSeconds": 4.285,
+    "approvalReleaseEngineRaceRepetitions": 3,
+    "finalNativeChromeLog": "child-native-and-auto-release-final.log",
+    "finalNativeChromePackageSeconds": 40.962,
+    "finalNativeChildCaseSeconds": 19.3,
+    "finalPreviousProjectAutoCaseSeconds": 17.81,
+    "mongoCorpusLog": "child-mongo-release-corpus.log",
+    "mongoCorpusSeconds": 86.648,
+    "mongoCorpusPassingCases": 97,
+    "mongoCorpusSkippedOptIns": 5,
+    "mongoCorpusScope": "Native catalog CLI and lost-commit fault injection enabled. Three multi-member failover cases and two expanded Skill budget cases were not enabled.",
+    "legacySQLNestedLog": "child-sql-nested-regression.log",
+    "legacySQLNestedPackageSeconds": 0.953,
+    "sdkInventoryLog": "child-sdk-check.log",
+    "webBuildLog": "child-web-build.log"
+  },
+  "remaining": [
+    "MongoDB execution workflow coverage outside the verified nested path",
+    "production multi-host recovery, target topology and capacity 4.3",
+    "ScyllaDB execution 4.2, MySQL cutover 4.4, and release acceptance"
+  ]
+}

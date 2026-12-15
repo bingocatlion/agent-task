@@ -2,11 +2,13 @@ package repo
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/schedulestore"
 	"gorm.io/gorm"
 )
 
@@ -14,67 +16,63 @@ import (
 // oldest executions are pruned when a new one is recorded.
 const MaxScheduleJobExecutionsPerJob = 200
 
-// ScheduleJobExecutionQuery filters the execution history. A non-nil empty
-// JobIDs matches nothing (no visible jobs).
-type ScheduleJobExecutionQuery struct {
-	JobIDs    []string
-	ProjectID string
-	Status    string
-	TraceID   string
-	Limit     int
-}
+type ScheduleJobExecutionQuery = schedulestore.ExecutionQuery
 
 // PutScheduleJobExecution inserts or replaces one execution. The first time an
 // execution has an outcome it is also counted in the hourly statistics.
 func (r *CatalogRepo) PutScheduleJobExecution(e domain.ScheduleJobExecution) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		return writeScheduleJobExecution(tx, e)
+	})
+}
+
+func writeScheduleJobExecution(tx *gorm.DB, e domain.ScheduleJobExecution) error {
 	if strings.TrimSpace(e.ID) == "" {
 		e.ID = domain.ScheduleJobExecutionID(e.TraceID)
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		// One execution is written in order by the scheduler that runs it, so
-		// its previous status cannot change under us.
-		var prior []string
-		if err := tx.Model(&scheduleJobExecutionRow{}).Where("id = ?", e.ID).Pluck("status", &prior).Error; err != nil {
+	// One execution is written in order by the scheduler that runs it, so
+	// its previous status cannot change under us.
+	var prior []string
+	if err := tx.Model(&scheduleJobExecutionRow{}).Where("id = ?", e.ID).Pluck("status", &prior).Error; err != nil {
+		return err
+	}
+	existing := len(prior) > 0
+	if err := upsert(tx, "schedule_job_executions", map[string]any{
+		"id":         e.ID,
+		"job_id":     e.JobID,
+		"project_id": e.ProjectID,
+		"trace_id":   e.TraceID,
+		"status":     e.Status,
+		"payload":    mustJSON(e),
+		"started_at": timePtr(e.StartedAt),
+		"updated_at": timePtr(time.Now().UTC()),
+	}); err != nil {
+		return err
+	}
+	if e.Finished() && !(existing && (domain.ScheduleJobExecution{Status: prior[0]}).Finished()) {
+		if err := countScheduleJobExecution(tx, e); err != nil {
 			return err
 		}
-		existing := len(prior) > 0
-		if err := upsert(tx, "schedule_job_executions", map[string]any{
-			"id":         e.ID,
-			"job_id":     e.JobID,
-			"project_id": e.ProjectID,
-			"trace_id":   e.TraceID,
-			"status":     e.Status,
-			"payload":    mustJSON(e),
-			"started_at": timePtr(e.StartedAt),
-			"updated_at": timePtr(time.Now().UTC()),
-		}); err != nil {
-			return err
-		}
-		if e.Finished() && !(existing && (domain.ScheduleJobExecution{Status: prior[0]}).Finished()) {
-			if err := countScheduleJobExecution(tx, e); err != nil {
-				return err
-			}
-		}
-		if existing {
-			return nil
-		}
-		if err := tx.Where("job_id = ? AND bucket_hour < ?", e.JobID, time.Now().UTC().Add(-scheduleExecutionStatsRetention)).
-			Delete(&scheduleJobExecutionStatRow{}).Error; err != nil {
-			return err
-		}
-		// Pruning on every insert keeps a job at most one row over the cap, so
-		// listing its IDs is cheap. Skip in Go: MySQL rejects OFFSET without
-		// LIMIT, and gorm renders Offset alone as a bare OFFSET there.
-		var ids []string
-		if err := tx.Model(&scheduleJobExecutionRow{}).Where("job_id = ?", e.JobID).
-			Order("started_at DESC").Order("id DESC").Pluck("id", &ids).Error; err != nil {
-			return err
-		}
-		if len(ids) <= MaxScheduleJobExecutionsPerJob {
-			return nil
-		}
-		return tx.Where("id IN ?", ids[MaxScheduleJobExecutionsPerJob:]).Delete(&scheduleJobExecutionRow{}).Error
-	})
+	}
+	if existing {
+		return nil
+	}
+	if err := tx.Where("job_id = ? AND bucket_hour < ?", e.JobID, time.Now().UTC().Add(-scheduleExecutionStatsRetention)).
+		Delete(&scheduleJobExecutionStatRow{}).Error; err != nil {
+		return err
+	}
+	// Pruning on every insert keeps a job at most one row over the cap, so
+	// listing its IDs is cheap. Skip in Go: MySQL rejects OFFSET without
+	// LIMIT, and gorm renders Offset alone as a bare OFFSET there.
+	var ids []string
+	if err := tx.Model(&scheduleJobExecutionRow{}).Where("job_id = ?", e.JobID).
+		Order("started_at DESC").Order("id DESC").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) <= MaxScheduleJobExecutionsPerJob {
+		return nil
+	}
+	return tx.Where("id IN ?", ids[MaxScheduleJobExecutionsPerJob:]).Delete(&scheduleJobExecutionRow{}).Error
 }
 
 func (r *CatalogRepo) ScheduleJobExecution(id string) (domain.ScheduleJobExecution, bool) {
@@ -196,17 +194,7 @@ func (r *CatalogRepo) ScheduleJobExecutionOverview(jobIDs []string, now time.Tim
 	return
 }
 
-// ScheduleJobExecutionPageQuery selects one page of the execution dashboard.
-// Search is matched case-insensitively against the fields of
-// ScheduleJobExecution.MatchesSearch.
-type ScheduleJobExecutionPageQuery struct {
-	JobIDs []string
-	Status string
-	Since  time.Time
-	Search string
-	Offset int
-	Limit  int
-}
+type ScheduleJobExecutionPageQuery = schedulestore.ExecutionPageQuery
 
 // ScheduleJobExecutionPage returns one page of executions, newest first, and
 // how many executions match in total.
@@ -252,12 +240,15 @@ func (r *CatalogRepo) ScheduleJobExecutionPage(q ScheduleJobExecutionPageQuery) 
 	// The payload text narrows the candidates in SQL; the fields decide. A
 	// job keeps at most MaxScheduleJobExecutionsPerJob rows, so the candidates
 	// stay bounded.
-	cast := "LOWER(CAST(payload AS TEXT))"
+	cast, locate := "LOWER(CAST(payload AS TEXT))", "INSTR"
+	if r.isPostgres() {
+		locate = "STRPOS"
+	}
 	if r.DB.Dialector.Name() == "mysql" {
 		cast = "LOWER(CAST(payload AS CHAR))"
 	}
 	for _, part := range payloadVerbatimParts(search) {
-		db = db.Where("INSTR("+cast+", ?) > 0", part)
+		db = db.Where(locate+"("+cast+", ?) > 0", part)
 	}
 	var rows []scheduleJobExecutionRow
 	if err := db.Order("started_at DESC").Order("id DESC").Find(&rows).Error; err != nil {
@@ -342,26 +333,47 @@ func (r *CatalogRepo) ScheduleJobExecutions(q ScheduleJobExecutionQuery) []domai
 // stopped process as failed. Only executions started before cutoff change.
 func (r *CatalogRepo) FailRunningScheduleJobExecutions(cutoff time.Time, reason string) error {
 	var rows []scheduleJobExecutionRow
-	if err := r.DB.Where("status = ? AND started_at < ?", "running", cutoff.UTC()).Find(&rows).Error; err != nil {
+	if err := r.DB.Select("id").Where("status = ? AND started_at < ?", "running", cutoff.UTC()).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
-		var e domain.ScheduleJobExecution
-		if err := json.Unmarshal(row.Payload, &e); err != nil {
-			continue
-		}
-		finished := cutoff.UTC()
-		e.Status = "failed"
-		if e.Error == "" {
-			e.Error = reason
-		}
-		e.FinishedAt = &finished
-		if !e.StartedAt.IsZero() {
-			e.DurationMs = finished.Sub(e.StartedAt).Milliseconds()
-		}
-		if err := r.PutScheduleJobExecution(e); err != nil {
+		if err := r.DB.Transaction(func(tx *gorm.DB) error {
+			current, err := r.lockRunningScheduleExecution(tx, row.ID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !current.StartedAt.Before(cutoff) {
+				return nil
+			}
+			interruptScheduleExecution(&current, cutoff.UTC(), reason)
+			return writeScheduleJobExecution(tx, current)
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (r *CatalogRepo) lockRunningScheduleExecution(tx *gorm.DB, id string) (domain.ScheduleJobExecution, error) {
+	var row scheduleJobExecutionRow
+	var execution domain.ScheduleJobExecution
+	if err := r.locking(tx).Where("id = ? AND status = ?", id, "running").First(&row).Error; err != nil {
+		return execution, err
+	}
+	err := json.Unmarshal(row.Payload, &execution)
+	return execution, err
+}
+
+func interruptScheduleExecution(execution *domain.ScheduleJobExecution, finished time.Time, reason string) {
+	execution.Status = "failed"
+	if execution.Error == "" {
+		execution.Error = reason
+	}
+	execution.FinishedAt = &finished
+	if !execution.StartedAt.IsZero() {
+		execution.DurationMs = finished.Sub(execution.StartedAt).Milliseconds()
+	}
 }

@@ -16,6 +16,9 @@ import (
 
 // hubEvent queues a structured event or reads its receipt for a project bot manager.
 func (h *notificationHandlers) hubEvent(c *gin.Context) {
+	if !h.requireNotificationWorkers(c) {
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	_, bearer := bearerToken(c.Request)
 	user, authenticated := h.requestUser(c.Request, true)

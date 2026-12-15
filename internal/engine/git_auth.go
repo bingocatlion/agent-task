@@ -26,6 +26,9 @@ type gitIdentity struct {
 }
 
 func (e *Engine) withSSHKnownHosts(ctx context.Context) context.Context {
+	if e.repo == nil {
+		return ctx
+	}
 	return gitwork.WithSSHKnownHostsLookup(ctx, e.repo.PlatformSSHKnownHosts)
 }
 

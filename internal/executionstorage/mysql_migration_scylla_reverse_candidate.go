@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const ScyllaMySQLReverseDigestFormat = "scylladb-mysql-typed-settled-history-and-native-evidence-v1"
+const scyllaMySQLReverseStageKind = "scylladb-mysql-reverse-stage"
+
+var scyllaMySQLReverseKeyspacePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+
+type ScyllaMySQLReverseSourceProof struct {
+	ProjectID                   string `json:"projectId"`
+	ForwardBatchID              string `json:"forwardBatchId"`
+	Keyspace                    string `json:"keyspace"`
+	OriginalMySQLIdentitySHA256 string `json:"originalMySqlIdentitySha256"`
+	OriginalMySQLSHA256         string `json:"originalMySqlSha256"`
+	ScyllaCandidateSHA256       string `json:"scyllaCandidateSha256"`
+	AuthorizationSHA256         string `json:"authorizationSha256"`
+	FenceSHA256                 string `json:"fenceSha256"`
+	SourceSHA256                string `json:"sourceSha256"`
+	NativeEvidenceSHA256        string `json:"nativeEvidenceSha256"`
+}
+
+func (proof ScyllaMySQLReverseSourceProof) DigestBinding(snapshotSHA256 string) []string {
+	return []string{ScyllaMySQLReverseDigestFormat, proof.Keyspace, proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
+		proof.OriginalMySQLSHA256, proof.AuthorizationSHA256, proof.FenceSHA256, snapshotSHA256}
+}
+
+func (proof ScyllaMySQLReverseSourceProof) validate() error {
+	if proof.ProjectID == "" || proof.ForwardBatchID == "" || strings.TrimSpace(proof.ProjectID) != proof.ProjectID ||
+		strings.TrimSpace(proof.ForwardBatchID) != proof.ForwardBatchID || strings.ContainsAny(proof.ProjectID+proof.ForwardBatchID, "\x00\t\r\n") ||
+		!scyllaMySQLReverseKeyspacePattern.MatchString(proof.Keyspace) || strings.HasPrefix(proof.Keyspace, "system") {
+		return errors.New("ScyllaDB reverse stage requires the exact authorized project, forward batch and keyspace")
+	}
+	for _, digest := range []string{proof.OriginalMySQLIdentitySHA256, proof.OriginalMySQLSHA256, proof.ScyllaCandidateSHA256,
+		proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256, proof.NativeEvidenceSHA256} {
+		if !migrationDigestPattern.MatchString(digest) {
+			return errors.New("ScyllaDB reverse stage requires exact source, authorization, fence, typed history and native evidence SHA-256 values")
+		}
+	}
+	return nil
+}
+
+type ScyllaMySQLReverseCandidateIntent struct {
+	Candidate MySQLReverseCandidate
+	Source    ScyllaMySQLReverseSourceProof
+}
+
+func (intent ScyllaMySQLReverseCandidateIntent) Validate() error {
+	if err := intent.Source.validate(); err != nil {
+		return err
+	}
+	return intent.Candidate.validate()
+}
+
+type ScyllaMySQLReverseCandidateReceipt struct {
+	Kind                      string                        `json:"kind"`
+	Version                   int                           `json:"version"`
+	Source                    ScyllaMySQLReverseSourceProof `json:"source"`
+	OriginalMySQLServerSHA256 string                        `json:"originalMySqlServerSha256"`
+	CandidateIdentitySHA256   string                        `json:"candidateIdentitySha256"`
+	SQLReleaseSHA256          string                        `json:"sqlReleaseSha256"`
+	NativeSnapshotSHA256      string                        `json:"nativeSnapshotSha256"`
+	NativeRows                int                           `json:"nativeRows"`
+	MySQLRows                 map[string]int                `json:"mysqlRows"`
+	RequiresReconciliation    bool                          `json:"requiresReconciliation"`
+	CompletedAt               time.Time                     `json:"completedAt"`
+}
+
+type ScyllaMySQLReverseCandidateInput struct {
+	Proof                ScyllaMySQLReverseSourceProof
+	OriginalServerUUID   string
+	NativeSnapshotSHA256 string
+	Rows                 []MySQLReverseStageRow
+	Native               []ScyllaMySQLNativeRow
+}
+
+// The source invokes its consumer while the exact original MySQL lock is
+// held. recheck verifies both sources again at the target commit boundary.
+type ScyllaMySQLReverseCandidateSource func(context.Context,
+	func(ScyllaMySQLReverseCandidateInput, func(context.Context) error) error) error
+
+func StageScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent ScyllaMySQLReverseCandidateIntent,
+	source ScyllaMySQLReverseCandidateSource,
+) (ScyllaMySQLReverseCandidateReceipt, error) {
+	receipt, err := processScyllaMySQLReverseCandidate(ctx, db, intent, source, true, nil)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+func VerifyScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent ScyllaMySQLReverseCandidateIntent) (ScyllaMySQLReverseCandidateReceipt, error) {
+	receipt, err := processScyllaMySQLReverseCandidate(ctx, db, intent, nil, false, nil)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent ScyllaMySQLReverseCandidateIntent,
+	source ScyllaMySQLReverseCandidateSource, staging bool, inspect scyllaMySQLCandidateInspector,
+) (ScyllaMySQLReverseCandidateReceipt, error) {
+	var zero ScyllaMySQLReverseCandidateReceipt
+	if err := intent.Validate(); err != nil {
+		return zero, err
+	}
+	if db == nil {
+		return zero, errors.New("ScyllaDB reverse stage requires a dedicated MySQL candidate connection")
+	}
+	conn, release, err := lockMySQL(ctx, db, 0)
+	if err != nil {
+		return zero, err
+	}
+	defer release()
+	if err := checkScyllaMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false); err != nil {
+		return zero, err
+	}
+	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
+		return zero, err
+	}
+	isolation := sql.LevelRepeatableRead
+	if staging {
+		isolation = sql.LevelReadCommitted
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: isolation, ReadOnly: !staging})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
+		return zero, err
+	}
+	receipt, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
+	if err != nil {
+		return zero, err
+	}
+	if found {
+		if err := verifyScyllaMySQLCandidateContent(ctx, tx, intent, receipt); err != nil {
+			return zero, err
+		}
+		if _, err := readScyllaMySQLRunnerHistoryCatalog(ctx, tx, receipt, false); err != nil {
+			return zero, err
+		}
+		if inspect != nil {
+			if err := inspect(ctx, tx, receipt); err != nil {
+				return zero, err
+			}
+		}
+		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, staging, false); err != nil {
+			return zero, err
+		}
+		if err := tx.Commit(); err != nil {
+			return zero, err
+		}
+		return receipt, nil
+	}
+	if !staging {
+		return zero, errors.New("ScyllaDB reverse MySQL candidate has no committed staging receipt")
+	}
+	if source == nil {
+		return zero, errors.New("a new ScyllaDB reverse MySQL stage requires the exact sealed ScyllaDB and frozen original MySQL sources")
+	}
+	if _, err := readScyllaMySQLRunnerHistoryCatalog(ctx, tx, receipt, false); err != nil {
+		return zero, err
+	}
+	if err := checkScyllaMySQLCandidateClosure(ctx, tx, true); err != nil {
+		return zero, err
+	}
+	if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+		return zero, err
+	}
+	committed := false
+	err = source(ctx, func(input ScyllaMySQLReverseCandidateInput, recheck func(context.Context) error) error {
+		defer func() {
+			if !committed {
+				_ = tx.Rollback()
+			}
+		}()
+		if committed || recheck == nil {
+			return errors.New("ScyllaDB reverse source must provide one typed batch and a final full fence recheck")
+		}
+		var err error
+		receipt, err = writeScyllaMySQLCandidate(ctx, tx, intent, input)
+		if err != nil {
+			return err
+		}
+		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+			return err
+		}
+		if err := recheck(ctx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit ScyllaDB reverse MySQL candidate; retry the exact stage to reconcile: %v", sanitizeMySQLReverseCandidateError(err))
+		}
+		committed = true
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	if !committed {
+		return zero, errors.New("ScyllaDB reverse source did not supply a complete typed stage")
+	}
+	return receipt, nil
+}
+
+func writeScyllaMySQLCandidate(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
+	input ScyllaMySQLReverseCandidateInput,
+) (ScyllaMySQLReverseCandidateReceipt, error) {
+	var zero ScyllaMySQLReverseCandidateReceipt
+	if input.Proof != intent.Source || !mysqlReverseServerUUID.MatchString(input.OriginalServerUUID) ||
+		!migrationDigestPattern.MatchString(input.NativeSnapshotSHA256) {
+		return zero, errors.New("ScyllaDB reverse source differs from the exact stage intent")
+	}
+	if input.OriginalServerUUID == intent.Candidate.ServerUUID {
+		return zero, errors.New("ScyllaDB reverse MySQL candidate must be a separate server from the frozen original")
+	}
+	typed, counts, ordered, err := BindMySQLReverseStageRows(input.Proof.DigestBinding(input.NativeSnapshotSHA256), input.Rows)
+	if err != nil {
+		return zero, err
+	}
+	archive, err := HashScyllaMySQLNativeRows(input.Native)
+	if err != nil {
+		return zero, err
+	}
+	if typed != intent.Source.SourceSHA256 || archive != intent.Source.NativeEvidenceSHA256 {
+		return zero, errors.New("ScyllaDB reverse candidate received history or native evidence outside the exact source manifest")
+	}
+	if err := checkScyllaMySQLTextWidths(ctx, tx, ordered); err != nil {
+		return zero, err
+	}
+	relations := mysqlReverseRelations()
+	for _, row := range ordered {
+		if err := insertMySQLReverseRow(ctx, tx, relations, row); err != nil {
+			return zero, err
+		}
+	}
+	if err := insertScyllaMySQLArchive(ctx, tx, input.Native); err != nil {
+		return zero, err
+	}
+	receipt := ScyllaMySQLReverseCandidateReceipt{Kind: scyllaMySQLReverseStageKind, Version: 1, Source: input.Proof,
+		OriginalMySQLServerSHA256: mysqlReverseHash(input.OriginalServerUUID), CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate),
+		SQLReleaseSHA256: scyllaMySQLReverseReleaseSHA(), NativeSnapshotSHA256: input.NativeSnapshotSHA256, NativeRows: len(input.Native),
+		MySQLRows: counts, RequiresReconciliation: true, CompletedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	packed, err := json.Marshal(receipt)
+	if err != nil {
+		return zero, err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO "+scyllaMySQLReverseJournal+" (slot, receipt) VALUES (1, CAST(? AS JSON))", string(packed)); err != nil {
+		return zero, err
+	}
+	stored, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
+	if err != nil {
+		return zero, err
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil || !found || !bytes.Equal(encoded, packed) {
+		return zero, errors.New("ScyllaDB reverse MySQL candidate did not preserve the exact staging receipt")
+	}
+	if err := verifyScyllaMySQLCandidateContent(ctx, tx, intent, stored); err != nil {
+		return zero, err
+	}
+	return stored, nil
+}
+
+func readScyllaMySQLCandidateReceipt(ctx context.Context, q mysqlReverseQueries) (ScyllaMySQLReverseCandidateReceipt, bool, error) {
+	var receipt ScyllaMySQLReverseCandidateReceipt
+	var raw json.RawMessage
+	found, err := readMySQLReverseJournalReceipt(ctx, q, scyllaMySQLReverseJournal, &raw)
+	if err != nil || !found {
+		return receipt, found, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&receipt); err != nil {
+		return receipt, false, errors.New("ScyllaDB reverse MySQL candidate has an invalid journal receipt")
+	}
+	return receipt, true, nil
+}
+
+func verifyScyllaMySQLCandidateContent(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
+	receipt ScyllaMySQLReverseCandidateReceipt,
+) error {
+	return verifyScyllaMySQLCandidateContentWithReturn(ctx, tx, intent, receipt, false)
+}
+
+func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
+	receipt ScyllaMySQLReverseCandidateReceipt, allowReturn bool,
+) error {
+	if receipt.Kind != scyllaMySQLReverseStageKind || receipt.Version != 1 || receipt.Source != intent.Source ||
+		receipt.SQLReleaseSHA256 != scyllaMySQLReverseReleaseSHA() || receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
+		!receipt.RequiresReconciliation || receipt.CompletedAt.IsZero() || receipt.NativeRows <= 0 ||
+		!migrationDigestPattern.MatchString(receipt.NativeSnapshotSHA256) || !migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) ||
+		receipt.OriginalMySQLServerSHA256 == mysqlReverseHash(intent.Candidate.ServerUUID) {
+		return errors.New("ScyllaDB reverse candidate already has a different immutable stage intent or invalid receipt")
+	}
+	history, _, reconciled, err := readScyllaMySQLReconciliationReceipt(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := checkScyllaMySQLCandidateClosureWithRunnerHistory(ctx, tx, false, reconciled, allowReturn); err != nil {
+		return err
+	}
+	if reconciled {
+		if err := verifyScyllaMySQLReconciliationHistory(ctx, tx, receipt, history); err != nil {
+			return err
+		}
+	}
+	sum, counts, err := digestMySQLReverseBoundRows(ctx, tx, mysqlReverseRelations(), intent.Source.DigestBinding(receipt.NativeSnapshotSHA256))
+	if err != nil {
+		return err
+	}
+	archive, archived, err := digestScyllaMySQLArchive(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if sum != intent.Source.SourceSHA256 || !maps.Equal(counts, receipt.MySQLRows) || archive != intent.Source.NativeEvidenceSHA256 || archived != receipt.NativeRows {
+		return errors.New("ScyllaDB reverse MySQL candidate content differs from the exact typed history or native evidence")
+	}
+	return nil
+}

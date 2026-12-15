@@ -1,0 +1,80 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 admission and workspace placement",
+  "recordedAt": "2026-12-13T13:58:12+00:00",
+  "contract": {
+    "sqliteReleaseSchema": "passed",
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "result": "passed"
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "result": "passed",
+      "additionalCases": [
+        "elastic promotion across targets",
+        "workspace editor writer serialization"
+      ]
+    },
+    "checks": [
+      "two independent admission connections respect one-slot FIFO capacity",
+      "recovery returns only live headers without node or artifact payloads",
+      "expired lease cannot renew, change a binding or reopen a workspace",
+      "same owner must obtain a new generation before altering workspace placement"
+    ]
+  },
+  "goRegression": {
+    "workspaceAdmissionAndRecoveryTargeted": "passed",
+    "fullRepository": "passed",
+    "fullEngine": "passed"
+  },
+  "teamCandidate": {
+    "os": "darwin",
+    "architecture": "arm64",
+    "sourceModified": true,
+    "archiveSHA256": "11a5d4e227fc1028a7e0e4b656c5fe41b334e8aa36f6f5a3a9ad9c3ad84c248c",
+    "verifiedFiles": 95,
+    "browser": {
+      "run": "run-1797170213337892000",
+      "runner": "runner-jnCK6Zw_W4pHTeSR",
+      "file": "上下文 +100% #1.txt",
+      "engine": "Chromium",
+      "database": "SQLite",
+      "transport": "Rust WASM over the VS Code extension bridge",
+      "local": {
+        "prefix": "/",
+        "readWrite": true,
+        "viewerWriteStatus": 403,
+        "viewerTerminalStatus": 403,
+        "staleSaveStatus": 409,
+        "gitCommit": "99a92f1e5985354e29dfa5ab9d8959d4da438b19",
+        "terminalResponded": true,
+        "terminalClosed": true,
+        "crossRunStatus": 403,
+        "unregisteredQueryStatus": 503,
+        "releasedOnClose": true,
+        "digest": "84d2b809f088865634aef458889d0e0566eee37dfb0ec3de7ba200059f395e78"
+      },
+      "team": {
+        "prefix": "/team/mantis",
+        "readWrite": true,
+        "viewerWriteStatus": 403,
+        "viewerTerminalStatus": 403,
+        "staleSaveStatus": 409,
+        "gitCommit": "99a92f1e5985354e29dfa5ab9d8959d4da438b19",
+        "terminalResponded": true,
+        "terminalClosed": true,
+        "crossRunStatus": 403,
+        "unregisteredQueryStatus": 503,
+        "releasedOnClose": true,
+        "digest": "1aa5310ce40e01a37093b3ca92f6de937b2c0bb3ca2a9a1d627c47803eecaf21"
+      },
+      "unbundled": {
+        "prefix": "/team/mantis",
+        "workerBridge": true,
+        "rawRequestsFromParent": true,
+        "readOnly": true
+      }
+    }
+  }
+}

@@ -124,6 +124,7 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 	if absolute, err := filepath.Abs(dir); err == nil {
 		cmd.Env = WithEnvValue(cmd.Env, "GIT_CEILING_DIRECTORIES", filepath.Dir(absolute))
 	}
+	cmd.Env = verifiedCheckoutEnvironment(ctx, cmd.Env)
 	return cmd
 }
 

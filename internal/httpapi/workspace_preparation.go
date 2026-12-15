@@ -1,13 +1,14 @@
 package httpapi
 
 import (
-	"agentflow/internal/repo"
 	"context"
 	"errors"
 	"time"
 
 	"agentflow/internal/engine"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -43,13 +44,17 @@ func (h *runsHandlers) withPreparedWorkspace(c *gin.Context, runID string, fn fu
 }
 
 func (h *runsHandlers) workspacePreparation(c *gin.Context) {
-	run, exists := h.repo.RunState(c.Param("id"))
+	run, exists := h.workspaceRunState(c.Param("id"))
 	if !exists {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
 	}
 	if c.Request.Method == "GET" {
 		if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
+			return
+		}
+		if _, ok := h.workspaceCheckpointOwner(run); !ok {
+			c.JSON(410, gin.H{"error": "共享工作区所属运行已不可用"})
 			return
 		}
 		state, err := h.engine.WorkspacePreparationStatus(c.Request.Context(), run.ID)
@@ -60,21 +65,28 @@ func (h *runsHandlers) workspacePreparation(c *gin.Context) {
 		c.JSON(200, runtime.PublicWorkspacePreparationStatus(state))
 		return
 	}
-	if _, _, ok := h.workspaceEditActor(c); !ok {
+	editableRun, _, ok := h.workspaceEditActor(c)
+	if !ok {
+		return
+	}
+	if h.fixedExecution && len(editableRun.RepositoryContexts()) != 0 {
+		// Fixed Runner repository setup requires the verified checkout path.
+		// Legacy workspace preparation would fetch outside that path.
+		fixedExecutionUnavailable(c)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Minute)
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	var state runtime.WorkspacePreparationStatus
-	err := h.withPreparedWorkspace(c, run.ID, func(prepared runtime.WorkspacePreparationStatus) error { state = prepared; return nil })
+	err := h.withPreparedWorkspace(c, editableRun.ID, func(prepared runtime.WorkspacePreparationStatus) error { state = prepared; return nil })
 	if err != nil {
-		if errors.Is(err, repo.ErrWorkspaceInUse) {
+		if errors.Is(err, runstore.ErrWorkspaceInUse) {
 			c.Header("Retry-After", "2")
 			c.JSON(409, gin.H{"status": "busy", "code": "workspace_busy", "retryAfterMs": 2000, "error": "工作区正在使用或保存，稍后自动重试", "steps": []any{}})
 			return
 		}
-		state, _ = h.engine.WorkspacePreparationStatus(c.Request.Context(), run.ID)
+		state, _ = h.engine.WorkspacePreparationStatus(c.Request.Context(), editableRun.ID)
 		state.Status = "failed"
 		state.Error = err.Error()
 		c.JSON(409, runtime.PublicWorkspacePreparationStatus(state))

@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 16,
+    "manifest": "016_execution_project_auto_queue.json",
+    "sha256": "0224bb32b477673b935b049a8d7d0562b5b7210875c37934966fbbfbd91bdbea",
+    "fixture": "MongoDB 7.0.34, single-member local replica set",
+    "upgradeVerified": "Requires explicit v15 to v16 upgrade, preserves the previous audit history, and verifies the exact partial index in the physical catalog."
+  },
+  "binaries": {
+    "executionSHA256": "2298e2c643cbd1a541f6bd775b9ff1278c0e41f56197654045419729efdcfaff",
+    "runnerSHA256": "6e62e7ea185553bf9ed0e819adc189a3b8dc8f379869fa06617ed37680a709c7",
+    "hubSHA256": "05decde20a4e462c5a3e979f6420b1fca50168a0722c258abc8a17cd776f52aa"
+  },
+  "dispatch": {
+    "test": "TestMongoExecutionBinaryProjectAutoAssignsAndRecoversQueue",
+    "runtime": "One host with independent execution API, replacement Worker, two Runner processes, Chrome and a native Hub using SQLite",
+    "browserRun": "run-1797190734501219000",
+    "hubRun": "run-1797190737142509000",
+    "hubTask": "t_f4170249aef75d15f4985e8e7c41295ecc3027c59595d961e4713071e7ceb140",
+    "verified": [
+      "two distinct enrolled Runner IDs with one project slot each",
+      "project viewer cannot dispatch automatically or change the Runner run limit",
+      "packaged MUI uses the same-origin Rust SDK, omits Runner ID, and reuses the same key and run after the first committed response is lost",
+      "while both Runner slots are held the original Hub task keeps one unbound queued run with the same dispatch key",
+      "an isolated Worker replacement recovers both queues, honors the older fixed job, and assigns the automatic job when the second Runner becomes available",
+      "the automatic job runs exactly one proof task on the assigned Runner, accepts project approval, and updates only the original Hub tasks.md item after Hub review"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mauto.fRNcyf",
+    "firstNativeChromeLog": "auto-binary-chrome-retry.log",
+    "firstNativeChromeCaseSeconds": 21.19,
+    "firstNativeChromePackageSeconds": 25.031,
+    "repeatNativeChromeLog": "auto-binary-chrome-repeat.log",
+    "repeatNativeChromeCaseSeconds": 17.94,
+    "repeatNativeChromePackageSeconds": 21.525,
+    "priorNativeWorkflowRegressionLog": "auto-prior-native-regression.log",
+    "priorNativeWorkflowRegressionPasses": 5,
+    "priorNativeWorkflowRegressionPackageSeconds": 41.731,
+    "priorNativeWorkflowRegressionScope": "Startup audit, separate API and Worker, private Git HTTPS checkout in both process layouts, and DingTalk Stream binding against local provider endpoints.",
+    "migrationQueueAndEngineRaceLog": "auto-mongo-engine-focus-final.log",
+    "raceRepetitions": 3,
+    "mongoFocusPackageSeconds": 13.27,
+    "engineFocusPackageSeconds": 4.462,
+    "mongoCorpusLog": "auto-mongo-corpus.log",
+    "mongoCorpusPassingCases": 92,
+    "mongoCorpusSkippedOptIns": 5,
+    "mongoCorpusSeconds": 79.932,
+    "mongoCorpusScope": "Native catalog CLI and lost-commit fault injection enabled. Three multi-member failover cases and two expanded Skill budget cases were not enabled.",
+    "sdkInventoryLog": "auto-sdk-check-final.log",
+    "webBuildLog": "auto-web-build.log"
+  },
+  "remaining": [
+    "production multi-host automatic scheduling and workload latency acceptance",
+    "remainder of OpenSpec 4.1, ScyllaDB execution 4.2, production topology and capacity 4.3, and MySQL cutover 4.4"
+  ]
+}

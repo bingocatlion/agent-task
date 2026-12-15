@@ -1,0 +1,67 @@
+{
+  "date": "2026-12-13",
+  "openSpecChange": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "scope": "execution project management and membership storage",
+  "relational": [
+    {
+      "backend": "SQLite",
+      "fixture": "release migrations applied to a disposable file",
+      "rounds": 24
+    },
+    {
+      "backend": "MySQL 8.4.13",
+      "fixture": "fresh local InnoDB databases",
+      "rounds": 24
+    },
+    {
+      "backend": "PostgreSQL 16.15",
+      "fixture": "release migrations in fresh loopback databases with TLS verify-full",
+      "rounds": 24
+    }
+  ],
+  "contracts": {
+    "concurrentChange": "exactly one commit and one version conflict per round",
+    "settingsWithoutRoster": "preserves roster and version",
+    "joinApproval": "adds approved membership and rejects stale roster",
+    "archiveAndRestore": "preserves membership and version",
+    "authorizationProjection": "stable owner and member IDs without project settings"
+  },
+  "servingBinarySHA256": "35aae3abcb001fde5cd194e0709d2a4e75ea1f397eeff6726dbbdbcbe78dff1e",
+  "chromium": {
+    "mount": "/team/mantis/",
+    "projectSettings": {
+      "project": "portal-first",
+      "description": "saved",
+      "roster": "preserved",
+      "staleMembership": 409
+    },
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "browserDispatch": {
+      "task": "t_5036e5616471c9783af175dde2af7865bb9dc360780f593323d6b3244f52f531",
+      "run": "run-1797145730864689000",
+      "request": "runner-dispatch-2391eb6aee466cc8888062c835d042f4",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+      "binaryArtifact": {
+        "bytes": 8388608,
+        "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+        "contentRange": "bytes 4194300-4194307/8388608"
+      },
+      "revocation": {
+        "closed": true,
+        "reconnect": 403,
+        "range": 403,
+        "approval": {
+          "run": "run-1797145725836631000",
+          "viewer": 403,
+          "revoked": 403,
+          "refreshedDeepLinkDenied": true
+        }
+      }
+    }
+  }
+}

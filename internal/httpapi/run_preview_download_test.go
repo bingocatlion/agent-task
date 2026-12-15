@@ -25,13 +25,20 @@ import (
 
 func previewDownloadFixture(t *testing.T, store *repo.Store) (http.Handler, domain.RunPreview, map[string]string) {
 	t.Helper()
+	p, files := seedPreviewDownloadArchive(t, store, domain.TelemetryContext{})
 	eng := engine.New(store, runtime.NewManager(filepath.Join(t.TempDir(), "workspaces")))
+	eng.SetPreview(preview.NewService(store, preview.NewDBStore(store),
+		preview.Config{MaxFiles: 20, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20}))
+	return New(store, eng, tracker.NewService(), "", ""), p, files
+}
+
+func seedPreviewDownloadArchive(t *testing.T, store *repo.Store, scope domain.TelemetryContext) (domain.RunPreview, map[string]string) {
+	t.Helper()
 	blobs := preview.NewDBStore(store)
-	svc := preview.NewService(store, blobs, preview.Config{MaxFiles: 20, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20})
-	eng.SetPreview(svc)
 	run := domain.Run{
 		ID: "run-preview-download", Status: "succeeded", WorkspaceCleanedAt: time.Now().UTC(),
 		WorkflowID: "preview-download-sop", Nodes: map[string]*domain.NodeRun{},
+		ExecutionContext: scope,
 		WorkflowSnapshot: domain.WorkflowDefinition{
 			ID: "preview-download-sop", Name: "前端静态站点交付", Version: 1,
 			Preview: &domain.PreviewContract{Enabled: true, Kind: domain.PreviewKindStatic, SourcePath: "dist"},
@@ -77,7 +84,7 @@ func previewDownloadFixture(t *testing.T, store *repo.Store) (http.Handler, doma
 	if err := os.RemoveAll(build); err != nil {
 		t.Fatal(err)
 	}
-	return New(store, eng, tracker.NewService(), "", ""), p, files
+	return p, files
 }
 
 func assertPreviewDownload(t *testing.T, h http.Handler, p domain.RunPreview, files map[string]string) {

@@ -25,7 +25,7 @@ const (
 // hold the conversation workspace lease and supply the requesting user's Git
 // identity, so the push is attributed to whoever asked for it.
 func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, requesterID int64, gitUserName, gitUserEmail, message, sharedTarget string) ([]domain.RunnerWorkBranchHead, error) {
-	run, ok := e.repo.RunState(runID)
+	run, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return nil, fmt.Errorf("运行不存在")
 	}
@@ -116,7 +116,7 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 	if run.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 		return nil, fmt.Errorf("该任务的执行机器工作区不是共享布局，暂不支持直接提交 MR")
 	}
-	runner, ok := e.repo.Runner(runnerID)
+	runner, ok := e.executionRunnerDirectory().Runner(runnerID)
 	if !ok {
 		return nil, fmt.Errorf("执行机器 %s 不存在", runnerID)
 	}
@@ -161,7 +161,7 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 		NodeID:            conversationPushNode,
 		Invocation:        invocation,
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return nil, err
 	}
 	e.notifyRunnerDispatch("terminal")

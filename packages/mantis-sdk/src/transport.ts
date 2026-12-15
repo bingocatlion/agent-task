@@ -176,6 +176,58 @@ async function serverError(response: Response): Promise<MantisSdkError> {
   );
 }
 
+async function decodeJson<T>(response: Response): Promise<T> {
+  const raw = await response.text();
+  if (!raw && (response.status === 204 || response.status === 205)) return undefined as T;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new MantisSdkError("protocol", "The API response was not valid JSON.", {
+      status: response.status,
+      requestId: response.headers.get("x-request-id") ?? undefined,
+    });
+  }
+}
+
+/** Decode a request opened by a native or WASM binding under the same abort and error policy. */
+export function readBoundJson<T>(send: (signal: AbortSignal) => Promise<Response>, options: CallOptions = {}): Promise<T> {
+  return readBoundBody(send, options, decodeJson<T>);
+}
+
+export function readBoundBlob(send: (signal: AbortSignal) => Promise<Response>, options: CallOptions = {}): Promise<Blob> {
+  return readBoundBody(send, options, response => response.blob());
+}
+
+async function readBoundBody<T>(send: (signal: AbortSignal) => Promise<Response>, options: CallOptions, read: (response: Response) => Promise<T>) {
+  const opened = await openBoundResponse(send, options, false);
+  try {
+    const result = await read(opened.response);
+    options.signal?.throwIfAborted();
+    return result;
+  } catch (error) {
+    throw opened.failure(error);
+  } finally {
+    opened.close();
+  }
+}
+
+/** The open deadline bounds response headers. A stream remains live until it closes or is cancelled. */
+export async function openBoundResponse(send: (signal: AbortSignal) => Promise<Response>, options: CallOptions = {}, streaming = true): Promise<OpenResponse> {
+  const scope = requestScope(options.signal, validTimeout(options.timeoutMs ?? 30_000));
+  try {
+    scope.signal.throwIfAborted();
+    const response = await send(scope.signal);
+    scope.signal.throwIfAborted();
+    if (!response.ok) throw await serverError(response);
+    if (streaming) scope.clearDeadline();
+    return { response, close: scope.close, failure: scope.failure };
+  } catch (error) {
+    const failure = scope.failure(error);
+    scope.close();
+    throw failure;
+  }
+}
+
 /** The shared request layer. The selected credential and transport belong to one SDK instance. */
 export function createHttpClient(options: ClientOptions) {
   const base = normalizeBaseUrl(options.baseUrl);
@@ -250,18 +302,7 @@ export function createHttpClient(options: ClientOptions) {
     baseUrl: base.href,
     /** T describes the API contract for this endpoint. Runtime JSON is decoded, not schema-validated. */
     json<T = unknown>(path: string, request: RequestOptions = {}): Promise<T> {
-      return consume(path, request, async (response) => {
-        const raw = await response.text();
-        if (!raw && (response.status === 204 || response.status === 205)) return undefined as T;
-        try {
-          return JSON.parse(raw) as T;
-        } catch {
-          throw new MantisSdkError("protocol", "The API response was not valid JSON.", {
-            status: response.status,
-            requestId: response.headers.get("x-request-id") ?? undefined,
-          });
-        }
-      });
+      return consume(path, request, decodeJson<T>);
     },
     blob(path: string, request: RequestOptions = {}): Promise<Blob> {
       return consume(path, request, (response) => response.blob());

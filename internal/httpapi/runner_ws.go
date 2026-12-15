@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +62,7 @@ type runnerControlMessage struct {
 }
 
 type runnerWorkspaceForwarder func(context.Context, string, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
+type runnerWorkspaceAuthorization func(*runnerControlConn, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error)
 
 type runnerControlHub struct {
 	mu      sync.Mutex
@@ -75,6 +77,7 @@ type runnerControlHub struct {
 	// successor reaches runners through the process that took over the public
 	// listener; it is only used once handedOver is set.
 	successor  runnerWorkspaceForwarder
+	peer       runnerWorkspaceForwarder
 	handedOver atomic.Bool
 
 	reconnectWait  time.Duration
@@ -92,6 +95,7 @@ type runnerWorkspaceWaiter struct {
 
 type runnerControlConn struct {
 	runnerID                    string
+	sessionHash                 string
 	ownerUserID                 int64
 	supportsSSHHostKeyProbe     bool
 	supportsDockerSandboxLimits bool
@@ -117,6 +121,7 @@ func newRunnerControlHub() *runnerControlHub {
 }
 
 var errRunnerWorkspaceUnavailable = errors.New("runner workspace unavailable")
+var errRunnerWorkspacePeerScope = errors.New("runner workspace peer scope changed")
 
 // requestWorkspace performs a transient RPC over the runner's outbound
 // control socket. Neither the request nor file contents touch the durable task
@@ -126,30 +131,41 @@ var errRunnerWorkspaceUnavailable = errors.New("runner workspace unavailable")
 // request already handed to the socket is never replayed, so writes and
 // commands cannot run twice.
 func (h *runnerControlHub) requestWorkspace(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
-	return h.request(ctx, runnerID, request, true, false)
+	return h.request(ctx, runnerID, request, true, false, nil)
 }
 
 // requestRelayed serves a request a handed-over predecessor relayed here. It
 // never relays again (no loops) and always tolerates a reconnect gap, because
 // the predecessor has just dropped the runner's socket.
 func (h *runnerControlHub) requestRelayed(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
-	return h.request(ctx, runnerID, request, false, true)
+	return h.request(ctx, runnerID, request, false, true, nil)
 }
 
-func (h *runnerControlHub) request(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest, mayRelay, expectReconnect bool) (domain.RunnerWorkspaceResponse, error) {
+func (h *runnerControlHub) request(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest, mayRelay, expectReconnect bool, authorize runnerWorkspaceAuthorization) (domain.RunnerWorkspaceResponse, error) {
+	return h.requestWithFallback(ctx, runnerID, request, mayRelay, expectReconnect, authorize, nil)
+}
+
+func (h *runnerControlHub) requestWithFallback(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest, mayRelay, expectReconnect bool, authorize runnerWorkspaceAuthorization, fallback runnerWorkspaceForwarder) (domain.RunnerWorkspaceResponse, error) {
 	if runnerID == "" {
 		return domain.RunnerWorkspaceResponse{}, errRunnerWorkspaceUnavailable
 	}
 	var waitUntil time.Time
 	for attempt := 0; attempt < 4; attempt++ {
-		conn, relay, err := h.connFor(ctx, runnerID, mayRelay, expectReconnect, &waitUntil)
+		conn, relay, err := h.connFor(ctx, runnerID, mayRelay, expectReconnect, &waitUntil, fallback)
 		if relay != nil {
 			return relay(ctx, runnerID, request)
 		}
 		if err != nil {
 			return domain.RunnerWorkspaceResponse{}, err
 		}
-		response, sent, err := h.send(ctx, conn, request)
+		bound := request
+		if authorize != nil {
+			bound, err = authorize(conn, request)
+			if err != nil {
+				return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: %w", errRunnerWorkspacePeerScope, err)
+			}
+		}
+		response, sent, err := h.send(ctx, conn, bound)
 		if sent || !errors.Is(err, errRunnerWorkspaceUnavailable) {
 			return response, err
 		}
@@ -161,7 +177,7 @@ func (h *runnerControlHub) request(ctx context.Context, runnerID string, request
 
 // connFor returns a live socket for runnerID, a relay to the successor, or
 // errRunnerWorkspaceUnavailable once no reconnect is expected in time.
-func (h *runnerControlHub) connFor(ctx context.Context, runnerID string, mayRelay, expectReconnect bool, waitUntil *time.Time) (*runnerControlConn, runnerWorkspaceForwarder, error) {
+func (h *runnerControlHub) connFor(ctx context.Context, runnerID string, mayRelay, expectReconnect bool, waitUntil *time.Time, fallback runnerWorkspaceForwarder) (*runnerControlConn, runnerWorkspaceForwarder, error) {
 	for {
 		h.mu.Lock()
 		// After a handover new requests go to the successor even while the
@@ -174,6 +190,14 @@ func (h *runnerControlHub) connFor(ctx context.Context, runnerID string, mayRela
 		if conn != nil && !conn.closed() {
 			h.mu.Unlock()
 			return conn, nil, nil
+		}
+		if fallback != nil {
+			h.mu.Unlock()
+			return nil, fallback, nil
+		}
+		if mayRelay && h.peer != nil {
+			h.mu.Unlock()
+			return nil, h.peer, nil
 		}
 		now := time.Now()
 		if waitUntil.IsZero() {
@@ -265,6 +289,9 @@ func (h *runnerControlHub) send(ctx context.Context, conn *runnerControlConn, re
 	}
 	// Older runners ignore the optional workspace field when decoding JSON.
 	request.GitSSHKnownHosts = runnerWorkspaceSSHKnownHosts(gitwork.WithSSHKnownHostsLookup(ctx, h.sshHostLookup), request)
+	// Checkpoint leases are control-plane credentials; the Runner needs only
+	// the authorized operation and transfer ID.
+	request.CheckpointLease = ""
 	observeImageBuild := runtime.DockerBuildProgressObserver(ctx)
 	h.mu.Lock()
 	h.nextID++
@@ -342,7 +369,7 @@ func (h *runnerControlHub) resolveWorkspace(conn *runnerControlConn, requestID s
 
 func (h *runnerControlHub) register(runner domain.Runner, ws *websocket.Conn, supportsSSHHostKeyProbe, supportsDockerSandboxLimits, supportsPrivilegedSandbox bool) *runnerControlConn {
 	c := &runnerControlConn{
-		runnerID: runner.ID, ownerUserID: runner.OwnerUserID, ws: ws, supportsSSHHostKeyProbe: supportsSSHHostKeyProbe,
+		runnerID: runner.ID, sessionHash: runner.SessionTokenHash, ownerUserID: runner.OwnerUserID, ws: ws, supportsSSHHostKeyProbe: supportsSSHHostKeyProbe,
 		supportsDockerSandboxLimits: supportsDockerSandboxLimits,
 		supportsPrivilegedSandbox:   supportsPrivilegedSandbox,
 		send:                        make(chan runnerControlMessage, 64), done: make(chan struct{}),
@@ -418,6 +445,7 @@ const runnerWorkspaceRelayLimit = 24 << 20
 type runnerWorkspaceRelayRequest struct {
 	RunnerID string                        `json:"runnerId"`
 	Request  domain.RunnerWorkspaceRequest `json:"request"`
+	Peer     bool                          `json:"peer,omitempty"`
 }
 
 type runnerWorkspaceRelayUpdate struct {
@@ -441,15 +469,27 @@ func handleRunnerWorkspaceRelay(e *engine.Engine, hub *runnerControlHub) gin.Han
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 			return
 		}
+		request := func(ctx context.Context) (domain.RunnerWorkspaceResponse, error) {
+			if !input.Peer {
+				return hub.requestRelayed(ctx, input.RunnerID, input.Request)
+			}
+			return hub.request(ctx, input.RunnerID, input.Request, false, true,
+				func(conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error) {
+					return e.AuthorizeRunnerWorkspacePeer(conn.runnerID, conn.sessionHash, request)
+				})
+		}
 		if c.GetHeader("Accept") == runnerWorkspaceRelayStream {
-			streamRunnerWorkspaceRelay(c, hub, input)
+			streamRunnerWorkspaceRelay(c, request)
 			return
 		}
-		response, err := hub.requestRelayed(c.Request.Context(), input.RunnerID, input.Request)
+		response, err := request(c.Request.Context())
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 				status = http.StatusGatewayTimeout
+			}
+			if errors.Is(err, errRunnerWorkspacePeerScope) {
+				status = http.StatusConflict
 			}
 			c.JSON(status, gin.H{"error": err.Error()})
 			return
@@ -458,7 +498,7 @@ func handleRunnerWorkspaceRelay(e *engine.Engine, hub *runnerControlHub) gin.Han
 	}
 }
 
-func streamRunnerWorkspaceRelay(c *gin.Context, hub *runnerControlHub, input runnerWorkspaceRelayRequest) {
+func streamRunnerWorkspaceRelay(c *gin.Context, request func(context.Context) (domain.RunnerWorkspaceResponse, error)) {
 	ctx := c.Request.Context()
 	c.Header("Content-Type", runnerWorkspaceRelayStream)
 	c.Header("X-Accel-Buffering", "no")
@@ -478,7 +518,7 @@ func streamRunnerWorkspaceRelay(c *gin.Context, hub *runnerControlHub, input run
 			send(runnerWorkspaceRelayUpdate{Progress: &progress})
 		}
 	})
-	response, err := hub.requestRelayed(progressCtx, input.RunnerID, input.Request)
+	response, err := request(progressCtx)
 	mu.Lock()
 	defer mu.Unlock()
 	finished = true
@@ -498,49 +538,92 @@ func relayRunnerWorkspaceToSuccessor(e *engine.Engine) runnerWorkspaceForwarder 
 		if base == "" || token == "" {
 			return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: handed-over process needs AGENTFLOW_CONTROL_TOKEN and an internal API URL to reach runners", errRunnerWorkspaceUnavailable)
 		}
-		body, err := json.Marshal(runnerWorkspaceRelayRequest{RunnerID: runnerID, Request: request})
-		if err != nil {
-			return domain.RunnerWorkspaceResponse{}, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+runnerWorkspaceRelayPath, bytes.NewReader(body))
-		if err != nil {
-			return domain.RunnerWorkspaceResponse{}, err
-		}
-		req.Header.Set(engine.ControlTokenHeader, token)
-		req.Header.Set("Content-Type", "application/json")
-		observeImageBuild := runtime.DockerBuildProgressObserver(ctx)
-		if observeImageBuild != nil {
-			req.Header.Set("Accept", runnerWorkspaceRelayStream)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return domain.RunnerWorkspaceResponse{}, ctx.Err()
-			}
-			return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: relay to successor: %v", errRunnerWorkspaceUnavailable, err)
-		}
-		defer res.Body.Close()
-		reader := io.LimitReader(res.Body, runnerWorkspaceRelayLimit)
-		if res.StatusCode != http.StatusOK {
-			var failure struct {
-				Error string `json:"error"`
-			}
-			_ = json.NewDecoder(reader).Decode(&failure)
-			if res.StatusCode == http.StatusGatewayTimeout && ctx.Err() != nil {
-				return domain.RunnerWorkspaceResponse{}, ctx.Err()
-			}
-			return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: successor returned HTTP %d %s", errRunnerWorkspaceUnavailable, res.StatusCode, strings.TrimSpace(failure.Error))
-		}
-		decoder := json.NewDecoder(reader)
-		if observeImageBuild != nil && res.Header.Get("Content-Type") == runnerWorkspaceRelayStream {
-			return readRunnerWorkspaceRelayStream(decoder, observeImageBuild)
-		}
-		var response domain.RunnerWorkspaceResponse
-		if err := decoder.Decode(&response); err != nil {
-			return domain.RunnerWorkspaceResponse{}, fmt.Errorf("relay to successor: %w", err)
-		}
-		return response, nil
+		return forwardRunnerWorkspace(ctx, base, token, runnerWorkspaceRelayRequest{RunnerID: runnerID, Request: request})
 	}
+}
+
+var runnerWorkspaceRelayClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// newRunnerWorkspacePeer targets an explicitly configured API replica. It
+// cannot derive a destination from an incoming request or follow redirects.
+func newRunnerWorkspacePeer(rawURL string, e *engine.Engine) (runnerWorkspaceForwarder, error) {
+	base, err := runnerWorkspacePeerOrigin(rawURL)
+	if err != nil || base == "" {
+		return nil, err
+	}
+	if e == nil {
+		return nil, errors.New("Runner workspace peer requires an execution engine")
+	}
+	if _, token := e.InternalAPI(); token == "" {
+		return nil, errors.New("Runner workspace peer requires AGENTFLOW_CONTROL_TOKEN")
+	}
+	return func(ctx context.Context, runnerID string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		_, token := e.InternalAPI()
+		if token == "" {
+			return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: Runner workspace peer authentication is unavailable", errRunnerWorkspaceUnavailable)
+		}
+		return forwardRunnerWorkspace(ctx, base, token, runnerWorkspaceRelayRequest{RunnerID: runnerID, Request: request, Peer: true})
+	}, nil
+}
+
+func runnerWorkspacePeerOrigin(rawURL string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return "", nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u == nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.Opaque != "" || u.RawPath != "" || u.Path != "" && u.Path != "/" || u.ForceQuery || u.RawQuery != "" || strings.Contains(rawURL, "#") {
+		return "", errors.New("Runner workspace peer must be an absolute HTTP(S) API origin")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func forwardRunnerWorkspace(ctx context.Context, base, token string, input runnerWorkspaceRelayRequest) (domain.RunnerWorkspaceResponse, error) {
+	body, err := json.Marshal(input)
+	if err != nil {
+		return domain.RunnerWorkspaceResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+runnerWorkspaceRelayPath, bytes.NewReader(body))
+	if err != nil {
+		return domain.RunnerWorkspaceResponse{}, err
+	}
+	req.Header.Set(engine.ControlTokenHeader, token)
+	req.Header.Set("Content-Type", "application/json")
+	observeImageBuild := runtime.DockerBuildProgressObserver(ctx)
+	if observeImageBuild != nil {
+		req.Header.Set("Accept", runnerWorkspaceRelayStream)
+	}
+	res, err := runnerWorkspaceRelayClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return domain.RunnerWorkspaceResponse{}, ctx.Err()
+		}
+		return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: relay to workspace API: %v", errRunnerWorkspaceUnavailable, err)
+	}
+	defer res.Body.Close()
+	reader := io.LimitReader(res.Body, runnerWorkspaceRelayLimit)
+	if res.StatusCode != http.StatusOK {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(reader).Decode(&failure)
+		if res.StatusCode == http.StatusGatewayTimeout && ctx.Err() != nil {
+			return domain.RunnerWorkspaceResponse{}, ctx.Err()
+		}
+		return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w: workspace API returned HTTP %d %s", errRunnerWorkspaceUnavailable, res.StatusCode, strings.TrimSpace(failure.Error))
+	}
+	decoder := json.NewDecoder(reader)
+	if observeImageBuild != nil && res.Header.Get("Content-Type") == runnerWorkspaceRelayStream {
+		return readRunnerWorkspaceRelayStream(decoder, observeImageBuild)
+	}
+	var response domain.RunnerWorkspaceResponse
+	if err := decoder.Decode(&response); err != nil {
+		return domain.RunnerWorkspaceResponse{}, fmt.Errorf("relay to workspace API: %w", err)
+	}
+	return response, nil
 }
 
 func readRunnerWorkspaceRelayStream(decoder *json.Decoder, observe func(domain.WorkspaceImageBuildProgress)) (domain.RunnerWorkspaceResponse, error) {
@@ -726,7 +809,7 @@ func (h *runnersHandlers) runnerControlConnect(c *gin.Context) {
 		// Reconcile tasks already running when this socket connected. This
 		// closes the race between a durable cancellation and reconnect.
 		for _, taskID := range input.ActiveTaskIDs {
-			task, found := h.repo.RunnerTask(taskID)
+			task, found := h.taskStore.RunnerTaskControl(taskID)
 			if !found || task.LeaseOwner != runner.ID || task.DesiredState == "" {
 				continue
 			}

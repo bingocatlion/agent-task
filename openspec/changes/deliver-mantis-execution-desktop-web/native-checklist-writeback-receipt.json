@@ -1,0 +1,240 @@
+{
+  "date": "2026-12-13",
+  "database": {
+    "hub": "SQLite",
+    "execution": "SQLite"
+  },
+  "platform": "macOS arm64 ad-hoc WKWebView",
+  "native": {
+    "project": "wk-desktop-proof",
+    "task": "t_0652254e5c7ae42b69d7adf4c581c1b907855492b0f9f33a2d0911650ad24506",
+    "run": "run-1797118907898822000",
+    "runner": "runner-c1wr30EiZTUuMJZG",
+    "dispatch_request": "runner-dispatch-68c455baa73e58b5dc50c9c10796106c",
+    "task_status": "done",
+    "asset_uploads": [
+      {
+        "kind": "skill",
+        "bytes": 8388608,
+        "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3"
+      },
+      {
+        "kind": "mcp",
+        "bytes": 786432,
+        "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348"
+      }
+    ],
+    "local_workflow": {
+      "workflow": "local-codex-c6c27a71718fe1ca341884e7",
+      "sandbox": "local-codex-c6c27a71718fe1ca341884e7-native",
+      "role": "local-codex-c6c27a71718fe1ca341884e7-agent",
+      "revision": 2
+    },
+    "loop_designer": {
+      "workflow": "local-codex-c6c27a71718fe1ca341884e7",
+      "version": 3,
+      "revision": 6,
+      "clone": "loop-4cc091915ec872d999a2b783",
+      "restoredFrom": 1,
+      "run": "run-1797118907898822000"
+    },
+    "checklist_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162",
+    "writeback": {
+      "status": "synced",
+      "client": "tauri-native-rust",
+      "confirmation": "writeback-04fcb6cd21b4b54c90066dd40e5b91fb3a35d87ee9fd84a5054bfc16d37f827e",
+      "repository": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+      "source_path": "openspec/changes/wk-proof/tasks.md",
+      "wrong_repository_rejected": true,
+      "edited_conflict_recorded": true,
+      "other_entry_unchanged": true
+    },
+    "reopened": [
+      "project",
+      "settings",
+      "connection",
+      "binding",
+      "run",
+      "node_approval",
+      "hub_review",
+      "checklist"
+    ]
+  },
+  "lostResponseAcceptanceFixture": {
+    "project": "wk-desktop-proof",
+    "task": "t_445a657f6365c91bd39f7edafb3bd2af750f7bfc1a9c1220adb7e217f41a8ba9",
+    "run": "run-1797118958428294000",
+    "runner": "runner-ccccokJ9tuJqPE6w",
+    "dispatch_request": "runner-dispatch-ebe0bab0b3c141aab6a7042366a0e1fb",
+    "task_status": "done",
+    "asset_uploads": [
+      {
+        "kind": "skill",
+        "bytes": 8388608,
+        "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3"
+      },
+      {
+        "kind": "mcp",
+        "bytes": 786432,
+        "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348"
+      }
+    ],
+    "local_workflow": {
+      "workflow": "local-codex-cef4cfd098b183062763c2c4",
+      "sandbox": "local-codex-cef4cfd098b183062763c2c4-native",
+      "role": "local-codex-cef4cfd098b183062763c2c4-agent",
+      "revision": 2
+    },
+    "loop_designer": {
+      "workflow": "local-codex-cef4cfd098b183062763c2c4",
+      "version": 3,
+      "revision": 6,
+      "clone": "loop-aa9f63f83c702e9b8814c9a3",
+      "restoredFrom": 1,
+      "run": "run-1797118958428294000"
+    },
+    "checklist_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162",
+    "writeback": {
+      "status": "synced",
+      "client": "tauri-native-rust",
+      "confirmation": "writeback-ff6e9656fe1941b4d126b55c4c54f117fe2a76f157b62949138e5315e4c22cc2",
+      "repository": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+      "source_path": "openspec/changes/wk-proof/tasks.md",
+      "wrong_repository_rejected": true,
+      "edited_conflict_recorded": true,
+      "other_entry_unchanged": true
+    },
+    "reopened": [
+      "project",
+      "settings",
+      "connection",
+      "binding",
+      "run",
+      "node_approval",
+      "hub_review",
+      "checklist"
+    ]
+  },
+  "confirmationHTTP": [
+    {
+      "accepted_status": 200,
+      "attempt": 1,
+      "reply_dropped": true,
+      "request": {
+        "project": "wk-desktop-proof",
+        "change": "wk-proof",
+        "tasks": [
+          {
+            "task_id": "t_445a657f6365c91bd39f7edafb3bd2af750f7bfc1a9c1220adb7e217f41a8ba9",
+            "key": "1.1",
+            "fingerprint": "ec8daf75921fda50cac7f180766a5944973d57cd5352bf76eb17b8ef71e93c78",
+            "submission_revision": 1,
+            "source": {
+              "repository_id": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+              "remote": "fixture.invalid/mantis/desktop-checklist",
+              "path": "openspec/changes/wk-proof/tasks.md",
+              "source_sha256": "953b374081d8477d142ea4b1658f1efbe652771a3670635e819fa30cdf10322f"
+            }
+          }
+        ],
+        "confirmation_id": "writeback-ff6e9656fe1941b4d126b55c4c54f117fe2a76f157b62949138e5315e4c22cc2",
+        "file_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162",
+        "repository_id": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+        "source_path": "openspec/changes/wk-proof/tasks.md"
+      },
+      "response": {
+        "acknowledged": 1,
+        "confirmation_id": "writeback-ff6e9656fe1941b4d126b55c4c54f117fe2a76f157b62949138e5315e4c22cc2",
+        "file_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162"
+      }
+    },
+    {
+      "accepted_status": 200,
+      "attempt": 2,
+      "reply_dropped": false,
+      "request": {
+        "project": "wk-desktop-proof",
+        "change": "wk-proof",
+        "tasks": [
+          {
+            "task_id": "t_445a657f6365c91bd39f7edafb3bd2af750f7bfc1a9c1220adb7e217f41a8ba9",
+            "key": "1.1",
+            "fingerprint": "ec8daf75921fda50cac7f180766a5944973d57cd5352bf76eb17b8ef71e93c78",
+            "submission_revision": 1,
+            "source": {
+              "repository_id": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+              "remote": "fixture.invalid/mantis/desktop-checklist",
+              "path": "openspec/changes/wk-proof/tasks.md",
+              "source_sha256": "953b374081d8477d142ea4b1658f1efbe652771a3670635e819fa30cdf10322f"
+            }
+          }
+        ],
+        "confirmation_id": "writeback-ff6e9656fe1941b4d126b55c4c54f117fe2a76f157b62949138e5315e4c22cc2",
+        "file_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162",
+        "repository_id": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+        "source_path": "openspec/changes/wk-proof/tasks.md"
+      },
+      "response": {
+        "acknowledged": 1,
+        "confirmation_id": "writeback-ff6e9656fe1941b4d126b55c4c54f117fe2a76f157b62949138e5315e4c22cc2",
+        "file_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162"
+      }
+    }
+  ],
+  "teamWebRegression": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1797118921752079000",
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedPassword": 401,
+    "rustHubBoard": [
+      "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/board-bootstrap",
+      "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/projects/portal-first/tasks/t_a9aff33af248814442b50d29fb52eb1a5fc68c912172766c26bb6d264dde6dbe"
+    ],
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-Me0YQy_x.wasm"
+    ],
+    "projectSettings": {
+      "project": "portal-first",
+      "description": "saved",
+      "roster": "preserved",
+      "staleMembership": 409
+    },
+    "dispatchLinks": {
+      "task": "t_a9aff33af248814442b50d29fb52eb1a5fc68c912172766c26bb6d264dde6dbe",
+      "runner": "runner-RptI2pM8hzgjFGzY",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797118922981146000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797118923908298000",
+      "webTask": "t_bb5afbf4fc764281fed0920855b5cf8413836d22276a4f276b4b562987a9df92"
+    },
+    "browserDispatch": {
+      "task": "t_bb5afbf4fc764281fed0920855b5cf8413836d22276a4f276b4b562987a9df92",
+      "run": "run-1797118928439185000",
+      "request": "runner-dispatch-2010cca1ebd0f26ca719f825cf2e71e4",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+      "sdkTimeout": {
+        "displayed": true,
+        "recoveredOriginal": true,
+        "deadlineMs": 30000
+      }
+    }
+  }
+}

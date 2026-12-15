@@ -1,0 +1,99 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mongodb_to_mysql_reverse_transaction_stage_and_independent_readback_verified",
+  "previousEvidence": {
+    "file": "mongodb-mysql-reverse-stage-input-receipt.json",
+    "sha256": "a116f4073cb63893345fd39979cd47cc72ad3038b0f3506d58c658437b9c0a59"
+  },
+  "scope": "Two distinct isolated MySQL 8.4.13 instances and authenticated MongoDB 7.0.34 replica set, staged history of one authorized and subsequently fenced project.",
+  "operations": [
+    "migration-mongodb-reverse-stage",
+    "migration-mongodb-reverse-verify"
+  ],
+  "tests": {
+    "live": "TestMySQLMongoReverseCandidateCLI",
+    "race": true,
+    "elapsedSeconds": 10.01,
+    "exit": 0,
+    "postgresScope": "TestMigrationReverseCandidateCLIRequiresExactScope",
+    "postgresScopeCases": 11
+  },
+  "nativeReceipt": {
+    "file": "mongodb-mysql-reverse-stage-receipt.json",
+    "sha256": "6346dc19af61626c5823a5ac4b2c5fc2c08d2ecc71cbed6f232a865a1ad549cb",
+    "sourceSha256": "8707a8629a13d3510ef9d5aeeca3120eaec69985875261f93852464ae5e32c33",
+    "rowCounts": {
+      "definition_revisions": 1,
+      "generic_templates": 0,
+      "issues": 1,
+      "project_members": 1,
+      "projects": 1,
+      "run_artifact_blob_chunks": 3,
+      "run_artifact_blobs": 2,
+      "run_artifacts": 3,
+      "run_dispatch_keys": 4,
+      "run_events": 4,
+      "run_logs": 2,
+      "run_nodes": 2,
+      "run_telemetry": 2,
+      "runs": 2,
+      "tasks": 0,
+      "users": 1,
+      "workflows": 1
+    },
+    "byteIdenticalReceipts": 4
+  },
+  "verified": [
+    "A fixture-injected refusal after the real final source audit rolls back all candidate rows and the receipt. A real MySQL CHECK violation at the receipt write also rolls back the transaction.",
+    "Native SQL reads back sparse events, distinct SQL NULL and JSON null, exact cursors and binary artifact bytes.",
+    "Successful stage, source-free retry, independent verification, and verification after restoring a tampered row return the same original receipt bytes.",
+    "Independent verification rejects wrong source intent, foreign target rows, artifact changes and JSON null replacement. The original MySQL remains frozen and ordinary candidate runtime remains fenced."
+  ],
+  "sourceSHA256": {
+    "cmd/agentflow/execution_migration_mongodb.go": "aa78afb903fddc9d1ccb6f592213f874d12ba34833788c1eaa73db30c5e94abc",
+    "cmd/agentflow/execution_migration_mongodb_reverse_stage.go": "4337a4b3f38bb6a69da1bc6cf3db592289e31882194cfa6b6e85275f0ade2d2e",
+    "cmd/agentflow/execution_migration_mongodb_reverse_stage_test.go": "8e527bf8b2524d4ad9f71ecaa2775b6b8f3395d508fdf6d08d877e2a606045ea",
+    "internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go": "07d6935f10516101bfad790de98abf26b8de23807ec67c90381db724a815343c",
+    "internal/executionstorage/mysql_migration_reverse_candidate.go": "8ac13bfbeb402729bd9b65588edf3eb79bc8ff054c3f6714ff36fe9516026b87",
+    "internal/executionstorage/mysql_migration_reverse_fence.go": "a47ddc401176e20172b3f0eebffd27b1dc0f54f80d409025295463b3d0d03061",
+    "internal/executionstorage/mysql_migration_reverse_rows.go": "82158a10a8e9fd1cfd2bfbd6a5f686831251efbcdafdac0ef82ad4b40230c209",
+    "internal/executionstorage/mysql_migration_reverse_runtime.go": "f527674748db99399f3e1060021e44eed69b333548ddfa7147c0ce95db4ea107",
+    "internal/executionstorage/mysql_mongodb_handoff_source.go": "131bdf6b11229d3d6a5f458d2b6c53071f435fbb02e59a31d8a9e74f4db477f6",
+    "internal/runstore/mongodb/mysql_migration_reverse_export.go": "4d1a7b031d69401068e8a37c18d3551d7013197928a914ea3b0aef21846a5179",
+    "internal/runstore/mongodb/mysql_migration_reverse_fence.go": "5b4a16419b6d176ca1dfa48a78f97cbbe96604495fb6ed146d8f80ab65f1efb8",
+    "internal/runstore/mongodb/mysql_migration_reverse_stage.go": "d008615451d14010edf952b0ea3061c925fdb4957a2f2659bf2224fa2e4dcb28",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-mysql-reverse-candidate.md": "7b8aa54db212cf6047f4acdd7777491cab5d59fb09a6f6076d73bc00ee67040b"
+  },
+  "rawEvidenceSHA256": {
+    "base.absent": "e1d5d9aef3c30c326bf1d1dd73c0bf4d5ebfa2ee89bb5c144a25eb4aeb046e39",
+    "base.sha256": "b7eefbc3f406ff9b228141470f99ce99106b6099471ffaaa479ebce33d2cad60",
+    "result.sha256": "6107011c1215e5fb4186ac43e98298bf87cfd17184276e07575faca008655c5e",
+    "result-with-inventory.sha256": "14d9ac4fcf895461908c7b1b36739f2a500a883fb0ead8f354fd8064d2da6f7b",
+    "mongo-mysql-reverse-candidate-inventory.patch": "d673075f48be8d14020bcd2b064ea3d15fb3d8bdbd9703232d8b1330b90dc61d",
+    "mongo-mysql-reverse-candidate.patch": "377b9adda9658c060299ef4c190c2d5952ba06501c72bbdc5bc945a7bd66c901",
+    "mongodb-reverse-candidate-build.log": "0d9794e3a20e21505cd85ed5cfa76a0f6384332b22b0686d680788bbc84112c0",
+    "mongodb-reverse-candidate-fixture-config.log": "6722a4f1d6138d7c9bd92764fb06e75a2f4f524a09e6c73616248d55eec243f1",
+    "mongodb-reverse-candidate-offline-postgres-scope.log": "dd0bcac737259ea79532431e539a3960214fe76553e70e6da83af439e90a8a16",
+    "mongodb-reverse-candidate-ram-cleanup.log": "cf849cb2fddfba4af14c18f6df695a1b9eba33e75a288f625d1fe9263aff2bc4",
+    "mongodb-reverse-candidate-source-after.log": "4538e41cffdbc126d25fa5c739479d141936ab941d3c6033aee49af13a27b8bd",
+    "mongodb-reverse-candidate-source-before.log": "eca96055f3070d47b157a42069b4ef87e441624763548008ec7b836dddd491fd",
+    "mongodb-reverse-candidate-stage-cleanup.log": "066e55db3d1ce8c5cd3a76d025b47c4b0bdb612ff0c0c2d6de409a4587572e03",
+    "mongodb-reverse-candidate-stage-live.log": "57873bb5df944cb643d29ca41cc7ab0b65993552891941333f6106c33f4fb4a9",
+    "mongodb-reverse-candidate-stage-mongo-fixture.log": "80112991f7f0243d3470ecfe9295a89797e2b19b721c13a3168bdeb3f10b7e2b",
+    "mongodb-reverse-candidate-stage-mysql-fixture.log": "e5726bb2e5f9cb1a4353368dfe54d7b102030650e562f4fbaef434779718d472",
+    "mongodb-reverse-candidate-stage-target-fixture.log": "d5f91afce1a16d04053c88f50feae6649d54c00aaee85b3a8326e7254b8f9658",
+    "mongodb-reverse-candidate-provenance.txt": "8052312d387dfb0e3a55321d7a9cc59cf360f9e13f7d593aefaa807a3fa00f93",
+    "mongodb-reverse-candidate-stage-receipts.ndjson": "ee8bceda707b937ddf32d0bc5f573e31c0f9e85774c3dd6b22d3f5aff7fa33fa",
+    "mongodb-mysql-reverse-stage-receipt.json": "6346dc19af61626c5823a5ac4b2c5fc2c08d2ecc71cbed6f232a865a1ad549cb",
+    "fixture.zsh": "b2a9c6b849d30b6f920d2591cfbf10e16258d7cd93d6a846811c5e31b2e8b280",
+    "mongodb-reverse-candidate-harness.zsh": "cff7b7bf6e2118126454fbd8c4e299fa8f4eb846ea20a6629a4f1879527f7c04",
+    "record-receipt": "594eb2e9acbe21576c2efef8160820b6f9f8ba5bc14aa87170ba78a03c595a3e",
+    "evidence.sha256": "148dc9266fd65d3c64c7eab66adc8b131760f994abd8d5c9beef2b2afa7298da"
+  },
+  "remaining": [
+    "Guarded candidate writer authorization and preauthorization abort",
+    "Three-store runtime handoff and full operational rollback"
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "assistant_scheduled_task_port_true_sql_and_http_passed",
+  "sourceFiles": 9,
+  "storage": [
+    "SQLite",
+    "MySQL 8.4.13",
+    "PostgreSQL 16.15 verify-full/TLSv1.3"
+  ],
+  "leaseBehaviorMinutes": {
+    "preservedLegacyStaleness": 4,
+    "currentDurableClaim": 31,
+    "currentExecutionTimeout": 30
+  },
+  "verified": [
+    "Manual and periodic scheduling use the same selected task storage interface.",
+    "Concurrent claims observe the same durable ownership, and an outdated result cannot replace or delete newer execution state.",
+    "Terminal result and notification outbox persist atomically without duplicating the receipt.",
+    "Existing schedule-owned cleanup works without affecting unrelated task sessions."
+  ],
+  "tests": {
+    "sqlBackends": 3,
+    "httpRaceCases": 4,
+    "finalSkips": 0,
+    "cleanupExit": 0
+  },
+  "firstFailure": "Two existing callers used the old scheduled session cleanup method. The constrained legacy path was restored and real SQL/HTTP retests passed.",
+  "remaining": [
+    "Other domain interfaces and full SQL suite remain under task 2.1.",
+    "An already issued external operation can complete independently of storage-side lease fencing."
+  ],
+  "rawEvidence": [
+    {
+      "name": "assistant-scheduled-task-source.sha256",
+      "sha256": "caf2d6147849d903a87995d604fd52e6b0b018cc0f6bb38063a610c25ec24a75"
+    },
+    {
+      "name": "assistant-scheduled-task-source-r2.sha256",
+      "sha256": "859208b7feb272bf8174dd6c1975afa245e98dc9ee4af8976f0ce5b76cbe4695"
+    },
+    {
+      "name": "initial-http-scheduled-task.log",
+      "sha256": "a0c26136c3a887ff69255ea5392d77e669841751bc1c53b152b5c2dc8a514ec9"
+    },
+    {
+      "name": "initial-sqlite-smoke.log",
+      "sha256": "7509fd2a1bfb0d84091bad9653cb4c0a589a3f8011dc153e1ca97663e46931a3"
+    },
+    {
+      "name": "initial-fixture-cleanup.log",
+      "sha256": "e479cdf58ce5b5bbb3b7188ee4a46cec2f4da6648f8d33102f40c1884151c700"
+    },
+    {
+      "name": "r2-fixture-cleanup.log",
+      "sha256": "21b607c62ba41d2f13c3280f9ee759beda9edc56e7c5039dcdc93c7367fdddbf"
+    },
+    {
+      "name": "r2-fixture-setup.log",
+      "sha256": "8a5a30383dbfde0db66c3c7e14fdfb421e0d299228cf1726aaceddd4cd3dab66"
+    },
+    {
+      "name": "r2-freeze-after.log",
+      "sha256": "6889710006e200a134f56b2aae8c3bc30d04adf634d1011b9c85e5bf4a02f8c2"
+    },
+    {
+      "name": "r2-freeze-before.log",
+      "sha256": "6889710006e200a134f56b2aae8c3bc30d04adf634d1011b9c85e5bf4a02f8c2"
+    },
+    {
+      "name": "r2-http-scheduled-task.log",
+      "sha256": "0938104068dd251dcec29f7dc86f3c1cdb3e6dca307f41920f94c46828f0b52e"
+    },
+    {
+      "name": "r2-sql-contract.log",
+      "sha256": "decccf53fd681535b67a9397ce6e4e18bff020b804fcd0d5c099c6f01b384539"
+    }
+  ]
+}

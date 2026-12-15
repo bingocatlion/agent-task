@@ -39,7 +39,7 @@ func rootRunConversation(item domain.AssistantSession) bool {
 
 // decorateRunSessions decorates the whole history list from three batched
 // reads, so the endpoint's database work stays flat as the list grows.
-func decorateRunSessions(st *repo.Store, items []assistantConversation) []runSessionView {
+func (h *assistantHandlers) decorateRunSessions(items []assistantConversation) []runSessionView {
 	views := make([]runSessionView, 0, len(items))
 	runIDs, sessionIDs := []string{}, []string{}
 	for _, item := range items {
@@ -49,15 +49,15 @@ func decorateRunSessions(st *repo.Store, items []assistantConversation) []runSes
 		runIDs = append(runIDs, item.RunID)
 		sessionIDs = append(sessionIDs, item.ID)
 	}
-	metas := st.SidebarRunMetas(runIDs)
-	counts := st.AssistantSessionMessageCounts(sessionIDs)
+	metas := h.repo.SidebarRunMetas(runIDs)
+	counts := h.historyStorage().AssistantSessionMessageCounts(sessionIDs)
 	issueIDs := make([]string, 0, len(metas))
 	for _, meta := range metas {
 		if id := strings.TrimSpace(meta.IssueID); id != "" {
 			issueIDs = append(issueIDs, id)
 		}
 	}
-	issues := st.IssueSidebarIdentities(issueIDs)
+	issues := h.repo.IssueSidebarIdentities(issueIDs)
 	for _, item := range items {
 		view := runSessionView{assistantConversation: item}
 		if meta, ok := metas[item.RunID]; ok && rootRunConversation(item) {
@@ -116,20 +116,20 @@ func disambiguateRunTitles(views []runSessionView, metas map[string]repo.Sidebar
 
 // decorateRunSessionView decorates a single conversation opened by its URL, so
 // the header shows the same name as the history row.
-func decorateRunSessionView(st *repo.Store, item assistantConversation) runSessionView {
+func (h *assistantHandlers) decorateRunSessionView(item assistantConversation) runSessionView {
 	view := runSessionView{assistantConversation: item}
 	if !rootRunConversation(item) {
 		return view
 	}
-	metas := st.SidebarRunMetas([]string{item.RunID})
-	counts := st.AssistantSessionMessageCounts([]string{item.ID})
+	metas := h.repo.SidebarRunMetas([]string{item.RunID})
+	counts := h.historyStorage().AssistantSessionMessageCounts([]string{item.ID})
 	meta, ok := metas[item.RunID]
 	if !ok {
 		return view
 	}
 	issue := repo.SidebarIssue{}
 	if id := strings.TrimSpace(meta.IssueID); id != "" {
-		issue = st.IssueSidebarIdentities([]string{id})[id]
+		issue = h.repo.IssueSidebarIdentities([]string{id})[id]
 	}
 	count, counted := counts[item.ID]
 	applyRunSessionMeta(&view, meta, issue, count, counted)

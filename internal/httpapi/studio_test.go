@@ -180,6 +180,82 @@ func TestDefaultExecutionEntryDoesNotLoadLegacyStudioAssets(t *testing.T) {
 	}
 }
 
+func TestLegacyStudioExecutionSDKFollowsTheRollbackPage(t *testing.T) {
+	t.Setenv("MANTIS_EXECUTION_UI", "")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "core")
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT_FILE", "")
+	bundle := fstest.MapFS{
+		"index.html":                            {Data: []byte(studioExecutionSDKMarker + "legacy studio")},
+		"login.html":                            {Data: []byte(studioExecutionSDKMarker + "legacy login")},
+		"execution-routing.html":                {Data: []byte("routing")},
+		"mantis-execution/execution.html":       {Data: []byte("execution")},
+		"execution-sdk/" + studioExecutionSDKJS: {Data: []byte("export default () => {}")},
+	}
+	const baseCSP = "default-src 'self'; script-src 'self'; object-src 'none'"
+	request := func(server http.Handler, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Security-Policy", baseCSP)
+		server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+	legacy := "/?mantisLegacy=1"
+	withoutWasm := request(studioFileServer(bundle), legacy)
+	if strings.Contains(withoutWasm.Body.String(), "<meta") || withoutWasm.Header().Get("Content-Security-Policy") != baseCSP {
+		t.Fatalf("partial bundles must retain the source-build page: %s", withoutWasm.Body.String())
+	}
+	if login := request(studioFileServer(bundle), "/login.html"); strings.Contains(login.Body.String(), "<meta") || login.Header().Get("Content-Security-Policy") != baseCSP {
+		t.Fatalf("login without WASM must preserve the fallback and CSP: %s", login.Body.String())
+	}
+
+	wasm := "execution-sdk/" + studioExecutionSDKWasm
+	bundle[wasm] = &fstest.MapFile{Data: []byte{0, 'a', 's', 'm'}}
+	if sdk := loadStudioExecutionSDK(bundle); strings.Contains(sdk.meta(), "data-stream") {
+		t.Fatalf("a source build with only WASM must not advertise the stream module: %s", sdk.meta())
+	}
+	stream := "execution-sdk/" + studioExecutionSDKStream
+	bundle[stream] = &fstest.MapFile{Data: []byte("export const streamRunWith = () => {}")}
+	server := studioFileServer(bundle)
+	sdk := loadStudioExecutionSDK(bundle)
+	index := request(server, legacy)
+	if !strings.Contains(index.Body.String(), sdk.meta()) ||
+		!strings.Contains(index.Body.String(), `data-stream="`+sdk.prefix+studioExecutionSDKStream+`"`) ||
+		!strings.Contains(index.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") ||
+		strings.Contains(index.Header().Get("Content-Security-Policy"), "'unsafe-eval'") {
+		t.Fatalf("legacy page needs the paired bindings under its existing CSP: %s", index.Body.String())
+	}
+	if root := request(server, "/"); root.Body.String() != "routing" || root.Header().Get("Content-Security-Policy") != baseCSP {
+		t.Fatalf("the routing page should remain independent: %s", root.Body.String())
+	}
+	if login := request(server, "/login.html"); !strings.Contains(login.Body.String(), sdk.meta()) ||
+		!strings.Contains(login.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") ||
+		strings.Contains(login.Header().Get("Content-Security-Policy"), "'unsafe-eval'") {
+		t.Fatalf("login needs the packaged SDK and scoped WASM permission: %s", login.Body.String())
+	}
+	t.Setenv("MANTIS_EXECUTION_ROLLOUT", "legacy")
+	if rollback := request(server, "/"); !strings.Contains(rollback.Body.String(), sdk.meta()) {
+		t.Fatalf("the rollback page needs the same SDK: %s", rollback.Body.String())
+	}
+	for name, contentType := range map[string]string{
+		studioExecutionSDKJS:     "text/javascript; charset=utf-8",
+		studioExecutionSDKWasm:   "application/wasm",
+		studioExecutionSDKStream: "text/javascript; charset=utf-8",
+	} {
+		reply := request(server, sdk.prefix+name)
+		if reply.Code != 200 || reply.Header().Get("Content-Type") != contentType ||
+			!strings.Contains(reply.Header().Get("Cache-Control"), "immutable") {
+			t.Errorf("invalid content for %s: %d %v", name, reply.Code, reply.Header())
+		}
+	}
+	bundle[stream] = &fstest.MapFile{Data: []byte("export const streamRunWith = () => 2")}
+	next := studioFileServer(bundle)
+	if stale := request(next, sdk.prefix+studioExecutionSDKWasm); stale.Code != 404 {
+		t.Fatalf("stale URLs must not serve new WASM: %d", stale.Code)
+	}
+	if raw := request(next, studioExecutionSDKRoot+studioExecutionSDKWasm); raw.Code != 404 {
+		t.Fatalf("unversioned WASM should be unavailable: %d", raw.Code)
+	}
+}
+
 func TestStudioStylesheetChangesInvalidateURLWithoutEditingIndex(t *testing.T) {
 	const index = `<html><head><link rel="stylesheet" href="/observability.css?v=20261031metrics2"></head></html>`
 	static := fstest.MapFS{
@@ -282,10 +358,10 @@ func TestStudioVscodePageStampsAssetsWithContentHash(t *testing.T) {
 	}
 	body, _ := io.ReadAll(rec.Body)
 	html := string(body)
-	if !strings.Contains(html, "/vscode.js?v="+want) {
+	if !strings.Contains(html, "./vscode.js?v="+want) {
 		t.Fatalf("vscode.html should stamp vscode.js with content hash %s, got snippet around script: %s", want, snippet(html, "vscode.js"))
 	}
-	if !strings.Contains(html, `id="workbench"`) || !strings.Contains(html, "/vscode.js?v="+want) {
+	if !strings.Contains(html, `id="workbench"`) || !strings.Contains(html, "./vscode.js?v="+want) {
 		t.Fatal("vscode.html should host the vscode-web workbench")
 	}
 	if rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
@@ -418,10 +494,10 @@ func TestStudioServesGongfengOAuthDonePage(t *testing.T) {
 	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("done page must stay under the global CSP, got %q", rec.Header().Get("Content-Security-Policy"))
 	}
-	if strings.Contains(page, "<script>") || !strings.Contains(page, `<script src="/gongfeng-oauth-done.js" defer></script>`) {
+	if strings.Contains(page, "<script>") || !strings.Contains(page, `<script src="./gongfeng-oauth-done.js" defer></script>`) {
 		t.Fatalf("done page must load only its same-origin script: %s", snippet(page, "<script"))
 	}
-	for _, want := range []string{"工蜂授权已完成", "可以关闭此页面回到原页面继续", `id="closePage"`, "关闭页面", `href="/"`, "打开平台"} {
+	for _, want := range []string{"工蜂授权已完成", "可以关闭此页面回到原页面继续", `id="closePage"`, "关闭页面", `href="./"`, "打开平台"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("done page misses %q", want)
 		}
@@ -476,6 +552,9 @@ func TestStudioServesSiteIcons(t *testing.T) {
 			`<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=`,
 			`<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=`,
 		} {
+			if page == "/vscode.html" {
+				link = strings.Replace(link, `href="/`, `href="./`, 1)
+			}
 			if !strings.Contains(html, link) {
 				t.Fatalf("%s head missing %s", page, link)
 			}

@@ -1,15 +1,19 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
+
+	"agentflow/internal/assistantstore"
+	"agentflow/internal/domain"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"time"
 )
+
+var _ assistantstore.Generations = (*AssistantRepo)(nil)
 
 type assistantGenerationRow struct {
 	SessionID       string `gorm:"primaryKey;size:64"`
@@ -42,12 +46,6 @@ type assistantGenerationPayload struct {
 const assistantHeartbeatTimeout = 45 * time.Second
 
 var errAssistantGenerationEnded = errors.New("生成已结束或不存在")
-
-// AssistantGenerationLease is the workspace lease a reaped turn held.
-type AssistantGenerationLease struct {
-	RunID string
-	Token string
-}
 
 func (assistantGenerationRow) TableName() string { return "assistant_generations" }
 
@@ -88,7 +86,7 @@ func (r *AssistantRepo) CompletedAssistantGeneration(userID int64, sessionID, ge
 		SessionUpdatedAt time.Time
 	}
 	err := r.DB.Table("assistant_generations AS g").Joins("JOIN assistant_sessions AS s ON s.id = g.session_id AND s.user_id = g.user_id").
-		Select("g.user_id, g.status, g.cancel_requested, g.updated_at, JSON_REMOVE(g.payload, '$.events', '$.stream', '$.reply') AS payload, s.updated_at AS session_updated_at").
+		Select("g.user_id, g.status, g.cancel_requested, g.updated_at, "+r.sqlJSONRemoveKeys("g.payload", "events", "stream", "reply")+" AS payload, s.updated_at AS session_updated_at").
 		Where("g.session_id = ? AND g.user_id = ? AND g.generation_id = ? AND g.status = 'completed'", sessionID, userID, generationID).
 		Take(&row).Error
 	if err != nil {
@@ -115,12 +113,12 @@ func (r *AssistantRepo) AssistantGeneration(userID int64, sessionID string) (dom
 // ReapAssistantGeneration reads a turn and, when its heartbeat is late,
 // records it as interrupted. The lease is returned only to the caller whose
 // update actually reaped the turn, so the lease is released at most once.
-func (r *AssistantRepo) ReapAssistantGeneration(userID int64, sessionID string) (domain.AssistantGeneration, AssistantGenerationLease, bool) {
+func (r *AssistantRepo) ReapAssistantGeneration(userID int64, sessionID string) (domain.AssistantGeneration, assistantstore.GenerationLease, bool) {
 	row, ok := r.loadAssistantGeneration(userID, sessionID)
 	if !ok {
-		return domain.AssistantGeneration{}, AssistantGenerationLease{}, false
+		return domain.AssistantGeneration{}, assistantstore.GenerationLease{}, false
 	}
-	var lease AssistantGenerationLease
+	var lease assistantstore.GenerationLease
 	// A server that died cannot leave a conversation stuck forever. Never replay
 	// a model turn automatically, because its tools may already have written.
 	if row.Status == "running" && r.heartbeatLate(r.DB, row.UpdatedAt) {
@@ -128,7 +126,7 @@ func (r *AssistantRepo) ReapAssistantGeneration(userID int64, sessionID string) 
 		g.Status = "interrupted"
 		g.Error = "服务端生成已中断，请检查已执行操作后重试"
 		g.Failure = &domain.AssistantFailure{Code: "EXECUTION_INTERRUPTED", Phase: "server", Message: g.Error, Suggestion: "检查已执行操作后再重试；可下载诊断信息交给管理员排查。"}
-		_ = r.DB.Transaction(func(tx *gorm.DB) error {
+		err := r.DB.Transaction(func(tx *gorm.DB) error {
 			res := r.lateHeartbeatOnly(tx.Model(&assistantGenerationRow{}).Where("session_id = ? AND generation_id = ? AND status = ? AND updated_at = ?", sessionID, row.GenerationID, "running", row.UpdatedAt)).Updates(map[string]any{"status": g.Status, "payload": mustJSON(g), "updated_at": r.generationClock()})
 			if res.Error != nil || res.RowsAffected != 1 {
 				return res.Error
@@ -136,12 +134,17 @@ func (r *AssistantRepo) ReapAssistantGeneration(userID int64, sessionID string) 
 			if err := checkpointAssistantDiagnostics(tx, g, nil); err != nil {
 				return err
 			}
-			lease = AssistantGenerationLease{RunID: row.WorkspaceRunID, Token: row.WorkspaceLease}
+			lease = assistantstore.GenerationLease{RunID: row.WorkspaceRunID, Token: row.WorkspaceLease}
 			return nil
 		})
+		if err != nil {
+			// A lost commit reply does not establish this caller as the
+			// reaper. The workspace lease retains its own expiry.
+			lease = assistantstore.GenerationLease{}
+		}
 		reloaded, ok := r.loadAssistantGeneration(userID, sessionID)
 		if !ok {
-			return domain.AssistantGeneration{}, AssistantGenerationLease{}, false
+			return domain.AssistantGeneration{}, assistantstore.GenerationLease{}, false
 		}
 		row = reloaded
 	}
@@ -384,26 +387,10 @@ func (r *AssistantRepo) CancelAssistantGeneration(userID int64, sessionID, id st
 	return nil
 }
 
-// AssistantGenerationState is the latest reply of a conversation as the
-// history list shows it to one reader.
-type AssistantGenerationState struct {
-	ID     string
-	Status string
-	// FinishedAt is when the reply ended. Replies that ended before it was
-	// recorded have none, so read tracking leaves older history unmarked.
-	FinishedAt *time.Time
-	// Seen reports that the reader has opened the conversation since this
-	// reply (see MarkAssistantSessionRead).
-	Seen bool
-	// Stale reports a turn still stored as running whose heartbeat is late.
-	// Status reads "interrupted" for it, but nothing has been written yet.
-	Stale bool
-}
-
 // AssistantGenerationStatuses reads the latest reply of each conversation
 // and whether the reader has seen it, in one query for the whole list.
-func (r *AssistantRepo) AssistantGenerationStatuses(readerID int64, ids []string) map[string]AssistantGenerationState {
-	out := map[string]AssistantGenerationState{}
+func (r *AssistantRepo) AssistantGenerationStatuses(readerID int64, ids []string) map[string]assistantstore.GenerationState {
+	out := map[string]assistantstore.GenerationState{}
 	if len(ids) == 0 {
 		return out
 	}
@@ -430,7 +417,7 @@ func (r *AssistantRepo) AssistantGenerationStatuses(readerID int64, ids []string
 		if stale {
 			status = "interrupted"
 		}
-		out[row.SessionID] = AssistantGenerationState{
+		out[row.SessionID] = assistantstore.GenerationState{
 			ID:         row.GenerationID,
 			Status:     status,
 			FinishedAt: row.FinishedAt,

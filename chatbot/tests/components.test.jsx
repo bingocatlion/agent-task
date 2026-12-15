@@ -3,6 +3,16 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
+const { fetchAttachment, executionDownloadHref } = vi.hoisted(() => ({
+  fetchAttachment: vi.fn(),
+  executionDownloadHref: vi.fn(),
+}));
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: fetchAttachment,
+  executionDownloadHref,
+}));
+
 const { apiMock, writeMock } = vi.hoisted(() => ({
   apiMock: vi.fn(async (path) => {
     if (path.includes("/telemetry")) return { events: [], nextAfter: 0, hasMore: false };
@@ -240,7 +250,10 @@ describe("content and panels", () => {
     expect(await screen.findByText("body")).toBeInTheDocument();
     expect(screen.getByText("文件较大，不在页面内预览，可通过右上角下载查看。")).toBeInTheDocument();
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-    expect(globalThis.fetch).toHaveBeenCalledWith("/small.log");
+    expect(globalThis.fetch).toHaveBeenCalledWith("/small.log", {
+      signal: expect.any(AbortSignal),
+      redirect: "error",
+    });
     globalThis.fetch = originalFetch;
   });
 
@@ -261,10 +274,62 @@ describe("content and panels", () => {
     globalThis.fetch = originalFetch;
   });
 
+  test("previews a run artifact through the scoped execution SDK", async () => {
+    fetchAttachment.mockResolvedValueOnce({ ok: true, text: async () => "run proof" });
+    render(<ArtifactPreview artifact={{
+      id: "artifact one", name: "result.md", mimeType: "text/markdown", url: "/api/runs/run%231/artifacts/artifact%20one",
+    }} />);
+    expect(await screen.findByText("run proof")).toBeInTheDocument();
+    expect(fetchAttachment).toHaveBeenLastCalledWith(location.origin, JSON.stringify({
+      operation: "getRunArtifact", runId: "run#1", artifactId: "artifact one",
+    }), expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "下载文件" })).toBeInTheDocument();
+  });
+
+  test("routes absolute Markdown downloads through the SDK and disables unknown service links", async () => {
+    const artifact = location.origin + "/api/runs/run%231/artifacts/result.csv";
+    executionDownloadHref.mockReturnValueOnce(artifact);
+    const saved = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+      saved.push({ href: this.href, filename: this.download });
+    });
+    try {
+      render(<RichContent message={[
+        `[result.csv](${artifact})`,
+        "[Unknown API](/%61pi/unbound)",
+        "[MCP](/mcp)",
+        "[Documentation](https://example.test/docs)",
+        "[Static API guide](/docs/api/download)",
+      ].join("\n\n")} />);
+      expect(screen.getAllByRole("link")).toEqual([
+        screen.getByRole("link", { name: "Documentation" }),
+        screen.getByRole("link", { name: "Static API guide" }),
+      ]);
+      expect(screen.getByText("Unknown API").tagName).toBe("SPAN");
+      expect(screen.getByText("MCP").tagName).toBe("SPAN");
+      await userEvent.setup().click(screen.getByRole("button", { name: "result.csv" }));
+      expect(executionDownloadHref).toHaveBeenLastCalledWith(location.origin, JSON.stringify({
+        operation: "getRunArtifact", runId: "run#1", artifactId: "result.csv",
+      }));
+      expect(saved).toEqual([{ href: artifact, filename: "result.csv" }]);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  test("keeps an unrecognized service image out of the browser", () => {
+    render(<ArtifactPreview artifact={{
+      id: "unbound", name: "internal.png", mimeType: "image/png",
+      url: location.origin + "/api/unbound.png",
+    }} />);
+    expect(screen.getByText("不支持此产物接口。")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByLabelText("下载文件")).toBeNull();
+  });
+
   test("previews an attached HTML file in the script-only sandbox", async () => {
     const user = userEvent.setup();
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => ({ ok: true, text: async () => "<h1>Demo</h1>" }));
+    fetchAttachment.mockResolvedValueOnce({ ok: true, text: async () => "<h1>Demo</h1>" });
     render(
       <ArtifactPreview artifact={{
         id: "demo",
@@ -275,11 +340,14 @@ describe("content and panels", () => {
       }} />,
     );
     const frame = await screen.findByTitle("HTML 产物预览");
+    expect(fetchAttachment).toHaveBeenLastCalledWith(location.origin, JSON.stringify({
+      operation: "assistant",
+      call: { action: "attachment", attachmentId: "demo", sessionId: "s1", thumbnail: false },
+    }), expect.any(AbortSignal));
     expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     expect(frame).toHaveAttribute("src", "/chatbot/preview.html");
     await user.click(screen.getByRole("tab", { name: "源码" }));
     expect(screen.getByText("<h1>Demo</h1>")).toBeInTheDocument();
-    globalThis.fetch = originalFetch;
   });
 
   test("exercises common UI primitives", async () => {

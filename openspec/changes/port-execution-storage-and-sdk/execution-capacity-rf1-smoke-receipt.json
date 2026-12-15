@@ -1,0 +1,161 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "status": "verified local smoke",
+  "target": {
+    "origin": "http://127.0.0.1:51685",
+    "backend": "scylladb",
+    "backend_version": "2025.1.17",
+    "topology": "isolated RF1 development keyspace with two API processes, one Worker and one Runner",
+    "metadata_source": "operator"
+  },
+  "workload": {
+    "runs": 20,
+    "concurrency": 2,
+    "request_timeout_ms": 15000
+  },
+  "fixture": {
+    "project_id": "scylla-checkpoint",
+    "workflow_id": "checkpoint-flow",
+    "runner_id": "runner-TFlT51f7YHGiphAP",
+    "batch": "rf1-njpogc2ecjbjq2djzxex6cav2a"
+  },
+  "timing": {
+    "service_metric": "execution_system",
+    "request_body_read_metric": "execution_request_body_read",
+    "client_round_trip": "request_start_to_response_body_complete",
+    "percentile_method": "nearest_rank"
+  },
+  "preflight": {
+    "attempted": 20,
+    "verified_absent_with_timing": 20
+  },
+  "metrics": {
+    "dispatch_create": {
+      "service": {
+        "samples": 20,
+        "p50_ms": 25.389,
+        "p95_ms": 29.338,
+        "p99_ms": 33.863,
+        "max_ms": 33.863
+      },
+      "client_round_trip": {
+        "samples": 20,
+        "p50_ms": 26.197416000000032,
+        "p95_ms": 30.186875,
+        "p99_ms": 34.60987499999999,
+        "max_ms": 34.60987499999999
+      },
+      "request_body_read": {
+        "samples": 20,
+        "p50_ms": 0.002,
+        "p95_ms": 0.005,
+        "p99_ms": 0.009,
+        "max_ms": 0.009
+      }
+    },
+    "read_run": {
+      "service": {
+        "samples": 20,
+        "p50_ms": 4.765,
+        "p95_ms": 6.413,
+        "p99_ms": 7.268,
+        "max_ms": 7.268
+      },
+      "client_round_trip": {
+        "samples": 20,
+        "p50_ms": 5.501707999999894,
+        "p95_ms": 7.1730420000000095,
+        "p99_ms": 7.728000000000009,
+        "max_ms": 7.728000000000009
+      },
+      "request_body_read": {
+        "samples": 20,
+        "p50_ms": 0,
+        "p95_ms": 0,
+        "p99_ms": 0,
+        "max_ms": 0
+      }
+    },
+    "dispatch_replay": {
+      "service": {
+        "samples": 20,
+        "p50_ms": 3.945,
+        "p95_ms": 4.991,
+        "p99_ms": 5.304,
+        "max_ms": 5.304
+      },
+      "client_round_trip": {
+        "samples": 20,
+        "p50_ms": 4.729500000000002,
+        "p95_ms": 5.842583999999988,
+        "p99_ms": 5.844500000000039,
+        "max_ms": 5.844500000000039
+      },
+      "request_body_read": {
+        "samples": 20,
+        "p50_ms": 0.001,
+        "p95_ms": 0.006,
+        "p99_ms": 0.009,
+        "max_ms": 0.009
+      }
+    },
+    "read_dispatch_key": {
+      "service": {
+        "samples": 20,
+        "p50_ms": 4.93,
+        "p95_ms": 6.143,
+        "p99_ms": 6.517,
+        "max_ms": 6.517
+      },
+      "client_round_trip": {
+        "samples": 20,
+        "p50_ms": 5.46875,
+        "p95_ms": 6.8412910000000124,
+        "p99_ms": 7.133959000000004,
+        "max_ms": 7.133959000000004
+      },
+      "request_body_read": {
+        "samples": 20,
+        "p50_ms": 0,
+        "p95_ms": 0,
+        "p99_ms": 0,
+        "max_ms": 0
+      }
+    }
+  },
+  "writeGate": {
+    "service_p95_strictly_below_ms": 100,
+    "minimum_samples_per_operation": 20,
+    "status": "passed",
+    "reason": null,
+    "operations": {
+      "dispatch_create": {
+        "service_p95_ms": 29.338,
+        "passed": true
+      },
+      "dispatch_replay": {
+        "service_p95_ms": 4.991,
+        "passed": true
+      }
+    }
+  },
+  "verification": {
+    "executionBinarySHA256": "19932ac9010544a76f316589b6544b51f4acdf8ee81aa49d85e1ab8612e6ddb0",
+    "realBinaryTest": "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+    "seconds": 16.519,
+    "verifiedOriginalRuns": 20,
+    "rawReport": "Mantis \u6267\u884c API \u5bb9\u91cf\u672c\u673a\u9a8c\u6536.json",
+    "rawReportSHA256": "dd7001c31e91a673316cedd11c16fd3638b10a2bc3e391398288a689140435e5",
+    "logs": [
+      "capacity-live-binary-race.log",
+      "capacity-request-timing-race.log",
+      "capacity-api-binary-sha256.log"
+    ]
+  },
+  "remaining": [
+    "Verify the intended database replica and execution deployment topology.",
+    "Repeat the agreed concurrency, throughput and interruption workload on that target."
+  ]
+}

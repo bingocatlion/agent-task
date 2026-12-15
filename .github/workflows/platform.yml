@@ -20,10 +20,19 @@ jobs:
         with:
           node-version: '22'
       - run: python3 scripts/test-install.py -v
+      - name: Install the execution SDK WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Build and test the chatbot frontend embedded by the platform binary
         run: bash scripts/build-chatbot.sh
       - name: Build the Mantis execution frontend embedded by the platform binary
         run: make mantis-execution-web
+      - name: Verify execution API inventory and Rust bindings
+        run: npm --prefix packages/mantis-sdk run check:execution
+      - name: Verify desktop IPC cancellation and response decoding
+        run: node mantis/web/scripts/test-desktop-execution-cancellation.mjs
       - name: Let Chromium use its sandbox as an unprivileged user
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Engine and API tests run LOOP nodes in the shared test-native sandbox,
@@ -38,6 +47,41 @@ jobs:
           echo "Chromium: $bin"
           time timeout 120 "$bin" --headless=new --no-first-run --disable-gpu \
             --user-data-dir="$RUNNER_TEMP/chromium-warmup" --dump-dom about:blank >/dev/null
+      - name: Verify Rust WASM requests on the execution rollback page
+        run: |
+          npm --prefix e2e ci --no-audit --no-fund
+          go build -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" --legacy-sdk
+      - name: Verify the prefixed team portal with a real Runner
+        env:
+          MANTIS_PORTAL_EXPECT_RUST_HUB_BOARD: '1'
+          MANTIS_PORTAL_EXPECT_RUST_IDENTITY_PROJECTS: '1'
+          MANTIS_PORTAL_EXPECT_RUST_SDK: '1'
+          MANTIS_PORTAL_VERIFY_SDK_TIMEOUT: '1'
+          MANTIS_PORTAL_VERIFY_ARTIFACT_RANGE: '1'
+          MANTIS_PORTAL_VERIFY_EXECUTION_REVOKE: '1'
+        run: |
+          make MANTIS_OUT="$RUNNER_TEMP" mantis-hub mantis-portal-build
+          npm --prefix mantis/web run build:portal
+          MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
+            mantis/web/dist-portal --dispatch-links
+      - name: Verify VS Code workspace SDK on local and team paths
+        run: |
+          MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
+            mantis/web/dist-portal --workspace-sdk
+      - name: Verify chat startup and project switching with a real Runner
+        run: |
+          MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
+            mantis/web/dist-portal --chat-bootstrap
+      - name: Verify MUI execution bindings with a real Runner
+        run: |
+          MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
+            go test ./internal/runner -run '^TestMantisExecutionUIWithRunner$' -count=1 -timeout=145s
       # Real-Chromium tests run on their own: alongside the rest of the suite
       # the browser can miss its DevTools liveness check on a loaded runner.
       # Collect both isolated runs with identical instrumentation, then gate
@@ -417,6 +461,7 @@ jobs:
       - name: Check storage evidence rejection cases
         run: |
           python3 scripts/test-mantis-storage-contract.py -v
+          python3 scripts/test-mantis-postgres-capacity.py -v
           node --test e2e/mantis/scylladb-host-placement.test.mjs
       - name: Download this run's storage contract reports
         uses: actions/download-artifact@v8
@@ -465,6 +510,11 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
+      - name: Install the execution SDK WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Build the embedded chatbot frontend
         run: bash scripts/build-chatbot.sh
       - name: Install PostgreSQL 16 server and client tools

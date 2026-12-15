@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package httpapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/credcrypt"
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/gitcredentialstore"
+	executionmongo "agentflow/internal/runstore/mongodb"
+	"agentflow/internal/runtime"
+)
+
+func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
+	ctx, db := newHTTPMongoExecutionFixture(t)
+	keys, err := credcrypt.Parse("http-git-fixture:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores, _, err := executionmongo.OpenExecutionStores(ctx, db, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle, err := executionmongo.NewFixedTargetLifecycle(stores.Runs, executionmongo.FixedTargetSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := engine.NewFixedRunnerRuntime(runtime.NewManager(t.TempDir()), stores.Workflows, stores.Assets,
+		engine.ExecutionConfiguration{Projects: stores.Projects, Accounts: stores.Accounts, Issues: stores.Issues,
+			ProjectCredentials: stores.ProjectCredentials, Repositories: stores.Repositories, Runners: stores.Runners},
+		engine.ExecutionRuntimeStores{Lifecycle: lifecycle, Instances: stores.Instances, Workspaces: stores.Runs,
+			Artifacts: stores.Runs, Timeline: stores.Runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.ConfigureExecution("standalone-http-worker", "standalone-http-host", 20*time.Second, true)
+	workerContext, cancelWorker := context.WithCancel(ctx)
+	worker.StartClaimLoop(workerContext)
+	t.Cleanup(func() {
+		cancelWorker()
+		drainContext, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		_ = worker.Drain(drainContext)
+	})
+
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	t.Setenv("AGENTFLOW_ALLOW_SIGNUP", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "isolated-standalone-http-fixture-signing-secret")
+	t.Setenv("AGENTFLOW_TRUST_IDENTITY_HEADERS", "true")
+	router, background, err := NewFixedExecutionServer(ctx, worker, ExecutionHTTPStorage{
+		Runs: stores.Runs, Projects: stores.Projects, Accounts: stores.Accounts, Tokens: stores.Tokens,
+		Workflows: stores.Workflows, Issues: stores.Issues, Repositories: stores.Repositories, ProjectCredentials: stores.ProjectCredentials,
+		Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs, GitHTTPS: stores.GitHTTPS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(background.Stop)
+
+	call := func(method, path string, body any, headers map[string]string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := requestWithHeaders(t, router, method, path, body, headers)
+		if response.Code != status {
+			t.Fatalf("%s %s returned status %d, want %d", method, path, response.Code, status)
+		}
+		return response
+	}
+	decodeResponse := func(response *httptest.ResponseRecorder, value any) {
+		t.Helper()
+		if err := json.Unmarshal(response.Body.Bytes(), value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(http.MethodGet, "/api/health", nil, nil, http.StatusOK)
+	call(http.MethodGet, "/api/projects", nil, nil, http.StatusUnauthorized)
+	call(http.MethodGet, "/api/projects", nil, map[string]string{"Cookie": authCookieName + "=forged"}, http.StatusUnauthorized)
+	var guestSession struct {
+		AuthRequired  bool   `json:"authRequired"`
+		ExecutionMode string `json:"executionMode"`
+		User          struct {
+			IsGuest bool `json:"isGuest"`
+		} `json:"user"`
+	}
+	decodeResponse(call(http.MethodGet, "/api/auth/current", nil, map[string]string{"Staffname": "standalone-owner"}, http.StatusOK), &guestSession)
+	if !guestSession.AuthRequired || !guestSession.User.IsGuest || guestSession.ExecutionMode != "fixed-runner" {
+		t.Fatal("standalone session incorrectly allowed gateway identity or omitted fixed mode")
+	}
+	const password = "standalone-fixture-only-password"
+	register := func(login string) (domain.User, map[string]string) {
+		t.Helper()
+		origin := map[string]string{"Origin": "http://example.com"}
+		input := map[string]string{"login": login, "password": password}
+		response := call(http.MethodPost, "/api/auth/register", input, origin, http.StatusOK)
+		var receipt struct {
+			User domain.User `json:"user"`
+		}
+		decodeResponse(response, &receipt)
+		for _, cookie := range response.Result().Cookies() {
+			if cookie.Name == authCookieName && cookie.HttpOnly && cookie.Value != "" && receipt.User.ID > 0 {
+				return receipt.User, map[string]string{"Cookie": cookie.Name + "=" + cookie.Value, "Origin": origin["Origin"]}
+			}
+		}
+		t.Fatal("registration did not issue a signed HttpOnly session and persisted identity")
+		return domain.User{}, nil
+	}
+	_, adminCookie := register("standalone-bootstrap")
+	owner, ownerCookie := register("standalone-owner")
+	viewer, viewerCookie := register("standalone-viewer")
+	_, outsiderCookie := register("standalone-outsider")
+	passwordLogin := call(http.MethodPost, "/api/auth/password", map[string]string{"login": owner.LoginName, "password": password},
+		map[string]string{"Origin": "http://example.com"}, http.StatusOK)
+	if len(passwordLogin.Result().Cookies()) == 0 {
+		t.Fatal("password login did not return a signed session")
+	}
+
+	const gitHost = "standalone-git.example.invalid:8443"
+	const gitPolicy = "/api/platform/git-https-hosts"
+	hostPolicy := map[string]any{"host": gitHost, "platform": "other", "addresses": []string{"10.11.12.13"}}
+	call(http.MethodPost, gitPolicy, hostPolicy, ownerCookie, http.StatusForbidden)
+	createdHost := call(http.MethodPost, gitPolicy, hostPolicy, adminCookie, http.StatusCreated)
+	revision := createdHost.Header().Get("ETag")
+	if revision == "" {
+		t.Fatal("Git HTTPS host creation returned no revision")
+	}
+	call(http.MethodGet, gitPolicy, nil, ownerCookie, http.StatusForbidden)
+	var choices []gitcredentialstore.HTTPSHostChoice
+	choiceResponse := call(http.MethodGet, "/api/git-https-hosts", nil, ownerCookie, http.StatusOK)
+	decodeResponse(choiceResponse, &choices)
+	if len(choices) != 1 || choices[0].Host != gitHost || strings.Contains(choiceResponse.Body.String(), "10.11.12.13") {
+		t.Fatal("Git HTTPS host listing exposed more than the host selector")
+	}
+	const fixtureGitToken = "standalone-fixture-opaque-git-secret"
+	gitPath := fmt.Sprintf("/api/users/%d/git-http-credentials", owner.ID)
+	gitInput := map[string]string{"host": "https://" + gitHost, "name": "Repo credential", "platform": "other", "token": fixtureGitToken}
+	call(http.MethodPut, gitPath, gitInput, outsiderCookie, http.StatusForbidden)
+	call(http.MethodPut, gitPath, gitInput, map[string]string{"Cookie": ownerCookie["Cookie"], "Origin": "https://foreign.example.invalid"}, http.StatusForbidden)
+	savedCredential := call(http.MethodPut, gitPath, gitInput, ownerCookie, http.StatusOK)
+	var credentials []domain.GitHTTPCredential
+	decodeResponse(savedCredential, &credentials)
+	if len(credentials) != 1 || credentials[0].Host != gitHost || credentials[0].ID == "" ||
+		strings.Contains(savedCredential.Body.String(), fixtureGitToken) {
+		t.Fatal("Git HTTPS credential response did not contain only the scoped metadata")
+	}
+	checkout, err := stores.GitHTTPS.ResolveGitHTTPSCheckout(ctx, owner.ID, []string{gitHost})
+	if err != nil || checkout.Credentials[gitHost].Token != fixtureGitToken ||
+		len(checkout.Origins[gitHost]) != 1 || checkout.Origins[gitHost][0] != "10.11.12.13" {
+		t.Fatalf("authored credential and host policy did not reach the same MongoDB checkout reader: %v", err)
+	}
+	call(http.MethodDelete, gitPolicy+"/"+gitHost, nil,
+		map[string]string{"Cookie": adminCookie["Cookie"], "Origin": adminCookie["Origin"], "If-Match": "\"stale\""},
+		http.StatusPreconditionFailed)
+	call(http.MethodDelete, gitPath+"/"+credentials[0].ID, nil, ownerCookie, http.StatusOK)
+	call(http.MethodDelete, gitPolicy+"/"+gitHost, nil,
+		map[string]string{"Cookie": adminCookie["Cookie"], "Origin": adminCookie["Origin"], "If-Match": revision},
+		http.StatusNoContent)
+
+	const projectID, workflowID, sandboxID = "standalone-http-project", "standalone-http-workflow", "standalone-http-sandbox"
+	call(http.MethodPost, "/api/projects", domain.Project{ID: projectID, Name: "Standalone project",
+		Members: []domain.ProjectMember{{UserID: viewer.ID, Role: domain.ProjectRoleViewer}}}, ownerCookie, http.StatusOK)
+	storedProject, found := stores.Projects.Project(projectID)
+	if !found || storedProject.OwnerID != owner.ID {
+		t.Fatal("the project's owner was not persisted by the normal route")
+	}
+	call(http.MethodGet, "/api/projects/"+projectID, nil, viewerCookie, http.StatusOK)
+	call(http.MethodGet, "/api/projects/"+projectID, nil, outsiderCookie, http.StatusForbidden)
+	call(http.MethodGet, "/api/notifications", nil, ownerCookie, http.StatusNotImplemented)
+	call(http.MethodPut, "/api/sandboxes", domain.SandboxProfile{
+		ID: sandboxID, Name: "Native sandbox", ProjectID: projectID, Driver: domain.SandboxDriverNative,
+	}, ownerCookie, http.StatusOK)
+	const nodeID = "review"
+	call(http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
+		ID: workflowID, Name: "Manual review", ProjectID: projectID, SandboxProfileID: sandboxID,
+		Nodes: []domain.WorkflowNode{{ID: nodeID, Name: "Review", Type: "approval"}},
+	}, ownerCookie, http.StatusOK)
+	call(http.MethodGet, "/api/workflows/"+workflowID, nil, viewerCookie, http.StatusOK)
+	call(http.MethodGet, "/api/workflows/"+workflowID, nil, outsiderCookie, http.StatusForbidden)
+
+	var token struct {
+		Token string `json:"token"`
+	}
+	tokenRequest := map[string]string{"name": "Fixture runner bootstrap"}
+	decodeResponse(call(http.MethodPost, "/api/auth/tokens", tokenRequest, ownerCookie, http.StatusCreated), &token)
+	if token.Token == "" {
+		t.Fatal("token response is missing")
+	}
+	bearer := map[string]string{"Authorization": "Bearer " + token.Token}
+	call(http.MethodPost, "/api/auth/tokens", tokenRequest, bearer, http.StatusUnauthorized)
+	call(http.MethodGet, gitPath, nil, bearer, http.StatusForbidden)
+	var runner struct {
+		ID           string `json:"runnerId"`
+		SessionToken string `json:"sessionToken"`
+	}
+	decodeResponse(call(http.MethodPost, "/runners/register", map[string]any{
+		"name": "Standalone fixture runner", "version": "99.0.0", "nativeSandboxAvailable": true,
+		"runtimes": []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
+	}, bearer, http.StatusOK), &runner)
+	if runner.ID == "" || runner.SessionToken == "" {
+		t.Fatal("runner registration did not return a session")
+	}
+	call(http.MethodPost, "/runners/heartbeat", map[string]string{"status": domain.RunnerStatusOnline}, bearer, http.StatusUnauthorized)
+	runnerSession := map[string]string{"X-Runner-ID": runner.ID, "Authorization": "Bearer " + runner.SessionToken}
+	call(http.MethodPost, "/runners/heartbeat", map[string]string{"status": domain.RunnerStatusOnline}, runnerSession, http.StatusOK)
+	call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, ownerCookie, http.StatusOK)
+
+	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "dispatchKey": "fixed-http-review", "runnerId": runner.ID}
+	call(http.MethodPost, "/api/runs/dispatch", dispatch, viewerCookie, http.StatusForbidden)
+	var run domain.Run
+	decodeResponse(call(http.MethodPost, "/api/runs/dispatch", dispatch, ownerCookie, http.StatusCreated), &run)
+	if run.ID == "" {
+		t.Fatal("dispatch did not create an execution run")
+	}
+	runPath := "/api/runs/" + run.ID
+	ticker := time.NewTicker(30 * time.Millisecond)
+	defer ticker.Stop()
+	reviewContext, stopReview := context.WithTimeout(ctx, 8*time.Second)
+	defer stopReview()
+	for {
+		state, err := stores.Runs.RunWithNodes(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if node := state.Nodes[nodeID]; node != nil && node.Status == "waiting_approval" {
+			break
+		}
+		select {
+		case <-reviewContext.Done():
+			t.Fatalf("worker did not reach review (run status %q)", state.Status)
+		case <-ticker.C:
+		}
+	}
+	call(http.MethodGet, runPath, nil, viewerCookie, http.StatusOK)
+	call(http.MethodGet, runPath, nil, outsiderCookie, http.StatusForbidden)
+	call(http.MethodGet, runPath+"/stream", nil, outsiderCookie, http.StatusForbidden)
+	var workspaceStatus domain.WorkspaceRestoreStatus
+	decodeResponse(call(http.MethodGet, runPath+"/workspace/restore", nil, viewerCookie, http.StatusOK), &workspaceStatus)
+	if workspaceStatus.Status != "ready" {
+		t.Fatalf("workspace state was not read from its stored run: %+v", workspaceStatus)
+	}
+	call(http.MethodGet, runPath+"/workspace/restore", nil, outsiderCookie, http.StatusForbidden)
+	call(http.MethodGet, "/api/runs/unknown/workspace/restore", nil, ownerCookie, http.StatusNotFound)
+	call(http.MethodPost, runPath+"/workspace/restore", nil, viewerCookie, http.StatusForbidden)
+	call(http.MethodPost, runPath+"/workspace/preparation", nil, viewerCookie, http.StatusForbidden)
+	call(http.MethodGet, runPath+"/workspace/file?path=report.txt", nil, outsiderCookie, http.StatusForbidden)
+	call(http.MethodGet, runPath+"/workspace/tree", nil, outsiderCookie, http.StatusForbidden)
+	workspace := &runsHandlers{deps: &deps{fixedExecution: true, projectAccess: stores.Projects, accountStore: stores.Accounts}}
+	assertWorkspaceOwnerAccess := func(actor domain.User, want int) {
+		t.Helper()
+		c, _ := workbenchContext(actor, http.MethodPost, runPath+"/workspace/restore", bytes.NewBuffer(nil))
+		if _, status, _ := workspace.workspaceOwnerAccess(c.Request, run); status != want {
+			t.Fatalf("workspace permission for %q = %d, want %d", actor.LoginName, status, want)
+		}
+	}
+	assertWorkspaceOwnerAccess(owner, 0)
+	assertWorkspaceOwnerAccess(viewer, http.StatusForbidden)
+	setViewerRole := func(role string) {
+		t.Helper()
+		project, found := stores.Projects.Project(projectID)
+		if !found {
+			t.Fatal("missing fixture project")
+		}
+		project.Members = []domain.ProjectMember{{UserID: viewer.ID, Role: role}}
+		if err := stores.Projects.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setViewerRole(domain.ProjectRoleMember)
+	assertWorkspaceOwnerAccess(viewer, 0)
+	setViewerRole(domain.ProjectRoleViewer)
+	assertWorkspaceOwnerAccess(viewer, http.StatusForbidden)
+	streamServer := httptest.NewServer(router)
+	defer streamServer.Close()
+	streamContext, cancelStream := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelStream()
+	streamRequest, err := http.NewRequestWithContext(streamContext, http.MethodGet, streamServer.URL+runPath+"/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamRequest.Header.Set("Cookie", viewerCookie["Cookie"])
+	streamResponse, err := streamServer.Client().Do(streamRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamReader := bufio.NewReader(streamResponse.Body)
+	_, firstEventErr := streamReader.ReadString('\n')
+	eventType, eventTypeErr := streamReader.ReadString('\n')
+	_ = streamResponse.Body.Close()
+	if streamResponse.StatusCode != http.StatusOK || streamResponse.Header.Get("Content-Type") != "text/event-stream" ||
+		firstEventErr != nil || eventTypeErr != nil || eventType != "event: run\n" {
+		t.Fatalf("viewer did not receive the run stream: status=%d error=%v, %v", streamResponse.StatusCode, firstEventErr, eventTypeErr)
+	}
+	decision := domain.HumanDecision{NodeID: nodeID, Context: "approved through production HTTP router"}
+	call(http.MethodPost, runPath+"/approve", decision, viewerCookie, http.StatusForbidden)
+	call(http.MethodPost, runPath+"/approve", decision, ownerCookie, http.StatusOK)
+	state, err := stores.Runs.RunWithNodes(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node := state.Nodes[nodeID]; node == nil || node.Approval == nil || node.Approval.UserID != owner.ID {
+		t.Fatal("the browser approval receipt is missing from the execution database")
+	}
+	var summaries []domain.Run
+	decodeResponse(call(http.MethodGet, "/api/runs?projectId="+projectID, nil, viewerCookie, http.StatusOK), &summaries)
+	if len(summaries) != 1 || summaries[0].ID != run.ID {
+		t.Fatal("the project run listing omitted its dispatch or included a denied dispatch")
+	}
+}

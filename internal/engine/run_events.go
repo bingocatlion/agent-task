@@ -20,7 +20,7 @@ func (e *Engine) event(r *domain.Run, nodeID, t, msg string) {
 }
 
 func (e *Engine) observe(runID, nodeID string, observation domain.TelemetryEvent) {
-	if status, ok, _ := e.repo.ReadRunStatus(context.Background(), runID); ok && domain.TerminalRunStatus(status) && observation.Name != "sandbox.closed" {
+	if status, ok, _ := e.runLifecycle.ReadRunStatus(context.Background(), runID); ok && domain.TerminalRunStatus(status) && observation.Name != "sandbox.closed" {
 		return
 	}
 	e.enqueueObservation(runID, nodeID, observation)
@@ -36,7 +36,7 @@ func (e *Engine) IngestOTLPTraces(events []domain.TelemetryEvent) int {
 		if runID == "" {
 			continue
 		}
-		run, ok := e.repo.RunProgress(runID)
+		run, ok := e.runLifecycle.RunProgress(runID)
 		if !ok {
 			continue
 		}
@@ -60,7 +60,7 @@ func (e *Engine) IngestWorkerEnvelope(runID string, envelope domain.WorkerEnvelo
 	if envelope.SpecVersion != domain.ObservabilitySpecVersion {
 		return fmt.Errorf("unsupported observability spec %q", envelope.SpecVersion)
 	}
-	run, ok := e.repo.RunProgress(runID)
+	run, ok := e.runLifecycle.RunProgress(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
 	}
@@ -225,7 +225,7 @@ func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.No
 			ctx.AgentID = node.AgentID
 			ctx.ExecutorID = node.ExecutorID
 			ctx.MetricStage = node.MetricStage
-			if agent, ok := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID); ok {
+			if agent, ok := e.runtimeWorkflowAgent(run.WorkflowSnapshot, node.AgentID, run.ExecutionContext.ProjectID); ok {
 				ctx.AgentVersion = agent.Version
 				if executor, err := workflowNodeExecutor(e.repo, run.WorkflowSnapshot, node, agent); err == nil {
 					ctx.ExecutorID = executor.ID
@@ -233,6 +233,12 @@ func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.No
 			}
 			break
 		}
+	}
+	if e.repo == nil {
+		if issue, found := e.executionIssue(ctx.IssueID); found && issue.ProjectID == ctx.ProjectID {
+			ctx.TAPDID = issue.RequirementTAPDID()
+		}
+		return ctx
 	}
 	for _, task := range e.repo.Tasks() {
 		if task.RunID == run.ID {
@@ -298,7 +304,7 @@ func (e *Engine) NodeKnowledgeReads(runID, nodeID string, attempt int) []domain.
 	}
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	r, ok := e.repo.RunState(runID)
+	r, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return nil
 	}

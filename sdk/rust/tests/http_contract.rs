@@ -1,8 +1,10 @@
+use mantis_sdk::checklists::ChecklistWriteback;
 use mantis_sdk::credentials::{
     CredentialChannel, CredentialPermission, CredentialState, ProjectGrantDraft,
     ResourceCredentialDraft,
 };
 use mantis_sdk::documents::{DocumentRef, DocumentScope, DocumentWrite};
+use mantis_sdk::execution::RunHistoryFilters;
 use mantis_sdk::memory::{
     MemoryDelete, MemoryFileDecision, MemoryFileResolution, MemoryFileResolutionState,
     MemoryFileSync, MemoryFileSyncState, MemoryKey, MemoryRef, MemoryScope,
@@ -13,7 +15,9 @@ use mantis_sdk::project_rules::{
 };
 use mantis_sdk::task_commands::{TaskCreation, TaskDraft};
 use mantis_sdk::{Error, HubClient, MemoryQuery, SaveMemory};
+use sha2::{Digest, Sha256};
 use std::env;
+use std::fs;
 use std::time::Duration;
 
 fn setting(name: &str) -> String {
@@ -28,6 +32,68 @@ fn fault(error: Error, expected_status: u16, expected_code: &str) {
         }
         other => panic!("expected HTTP {expected_status} with code {expected_code}, got {other}"),
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a reviewed task in an isolated live Hub and its test checklist"]
+async fn rust_checklist_writeback_replays_on_a_live_hub() {
+    let hub = HubClient::new(
+        &setting("MANTIS_WIRE_HUB_URL"),
+        setting("MANTIS_WIRE_OWNER_TOKEN"),
+    )
+    .unwrap();
+    let project = setting("MANTIS_WIRE_WRITEBACK_PROJECT");
+    let change = setting("MANTIS_WIRE_WRITEBACK_CHANGE");
+    let file = setting("MANTIS_WIRE_WRITEBACK_FILE");
+    let pending = hub
+        .pending_checklist_writeback(&project, &change)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].task_id, setting("MANTIS_WIRE_WRITEBACK_TASK"));
+    assert_eq!(pending[0].key, "1.1");
+    assert!(
+        pending[0]
+            .submission_revision
+            .is_some_and(|value| value > 0)
+    );
+    let source = pending[0]
+        .source
+        .as_ref()
+        .expect("repository source must be bound");
+    let original = fs::read_to_string(&file).unwrap();
+    assert_eq!(original.matches("- [ ] 1.1 ").count(), 1);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(original.as_bytes())),
+        source.source_sha256
+    );
+    let updated = original.replacen("- [ ] 1.1 ", "- [x] 1.1 ", 1);
+    fs::write(&file, &updated).unwrap();
+    let checksum = format!("{:x}", Sha256::digest(updated.as_bytes()));
+    let confirmation = format!("sdk-writeback-{}", &checksum[..24]);
+    let report = ChecklistWriteback {
+        project: &project,
+        change: &change,
+        tasks: &pending,
+        confirmation_id: &confirmation,
+        file_sha256: &checksum,
+        repository_id: Some(&source.repository_id),
+        source_path: Some(&source.path),
+        mismatches: None,
+    };
+    for _ in 0..2 {
+        let receipt = hub.report_checklist_writeback(&report).await.unwrap();
+        assert_eq!(
+            (receipt.acknowledged, receipt.confirmation_id.as_str()),
+            (1, confirmation.as_str())
+        );
+    }
+    assert!(
+        hub.pending_checklist_writeback(&project, &change)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -503,6 +569,43 @@ async fn rust_client_matches_the_live_mantis_http_contract() {
         .await
         .unwrap();
     assert!(content.contains("mantis-actual-terminal-runner-output"));
+    let mut after = 0;
+    let mut saw_worker_output = false;
+    for _ in 0..64 {
+        let page = platform
+            .run_logs(
+                &stored.id,
+                RunHistoryFilters {
+                    after: Some(after),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(page.logs.len() <= 1);
+        if let Some(log) = page.logs.first() {
+            assert!(log.sequence > after);
+            assert_eq!(page.next_after, Some(log.sequence));
+            saw_worker_output |= log.body.contains("mantis-actual-terminal-runner-output");
+            after = log.sequence;
+        }
+        if !page.has_more {
+            break;
+        }
+    }
+    assert!(saw_worker_output);
+    let absent = platform
+        .run_logs(
+            &stored.id,
+            RunHistoryFilters {
+                node_id: Some("absent-from-wire-contract".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(absent.logs.is_empty());
     fault(
         platform
             .lookup_dispatch("d_absent_contract_case")

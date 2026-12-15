@@ -2,7 +2,7 @@ package engine
 
 import (
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"context"
 	"errors"
 	"fmt"
@@ -41,7 +41,7 @@ func (e *Engine) workspaceBlocked(r domain.Run) bool {
 		return false
 	}
 	host, _ := e.workspaceBind(r)
-	if host == e.workspaceHost || e.repo.WorkspaceHostAlive(host) {
+	if host == e.workspaceHost || e.instances().WorkspaceHostAlive(host) {
 		return true
 	}
 	return e.defaultExecutionRunner(r) != "" && (r.WorkspaceCleanedAt.IsZero() || !e.hasSavedWorkspaceCheckpoint(r.ID))
@@ -57,7 +57,7 @@ func (e *Engine) workspaceLost(r domain.Run) bool {
 }
 
 func (e *Engine) hasSavedWorkspaceCheckpoint(runID string) bool {
-	meta, ok := e.repo.WorkspaceCheckpoint(runID)
+	meta, ok := e.workspaces().WorkspaceCheckpoint(runID)
 	return ok && meta.SavedAt != nil && meta.Error == ""
 }
 
@@ -79,10 +79,10 @@ func (e *Engine) acquireLease(r domain.Run) (domain.Run, error) {
 	if !enabled || draining {
 		return domain.Run{}, ErrExecutionDisabled
 	}
-	if err := e.repo.TryAcquireRunLease(r.ID, instanceID, r.Generation, ttl); err != nil {
+	if err := e.runLifecycle.TryAcquireRunLease(r.ID, instanceID, r.Generation, ttl); err != nil {
 		return domain.Run{}, err
 	}
-	current, ok := e.repo.RunState(r.ID)
+	current, ok := e.runLifecycle.RunState(r.ID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("run not found")
 	}
@@ -98,11 +98,11 @@ func (e *Engine) renewRunLease(runID string, generation int) error {
 		if attempt > 0 {
 			time.Sleep(time.Second)
 		}
-		last = e.repo.RenewRunLease(runID, instanceID, generation, ttl)
+		last = e.runLifecycle.RenewRunLease(runID, instanceID, generation, ttl)
 		if last == nil {
 			return nil
 		}
-		if errors.Is(last, repo.ErrRunLeaseLost) || errors.Is(last, repo.ErrRunLeaseHeld) {
+		if errors.Is(last, runstore.ErrRunLeaseLost) || errors.Is(last, runstore.ErrRunLeaseHeld) {
 			return last
 		}
 	}
@@ -114,23 +114,34 @@ func (e *Engine) renewRunLease(runID string, generation int) error {
 // can continue from the last durable checkpoint instead of being marked failed.
 // Runs parked on a human gate are left alone: Approve/Retry can still resume them.
 func (e *Engine) ResumeInterruptedRuns() []string {
-	if !e.executes() {
+	return e.resumeInterruptedRuns(context.Background())
+}
+
+func (e *Engine) resumeInterruptedRuns(ctx context.Context) []string {
+	if ctx.Err() != nil || !e.executes() {
 		return nil
 	}
 	var resumed []string
 	// Promotion is per bucket; a failing bucket still returns the others and
 	// must not stop interrupted-run recovery below.
-	e.promoteQueuedRuns()
-	// This scan repeats every few seconds; artifact bodies are not needed here.
-	for _, listed := range e.repo.Runs() {
+	e.promoteQueuedRunsContext(ctx)
+	candidates, err := e.runLifecycle.RunsForRecovery()
+	if err != nil {
+		log.Printf("list runs for recovery: %v", err)
+		return resumed
+	}
+	for _, listed := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
 		if listed.IsWorkspace() || listed.HistoricalGroup() {
 			continue
 		}
 		// Approval and operator-paused Runs normally have no scheduler. A cancel
 		// request that raced with the last worker write must therefore be claimed
 		// and settled by the recovery loop instead of waiting forever.
-		if listed.Status == "waiting" && !listed.CancelRequested && alignRunWaitingApproval(listed) {
-			r, ok := e.repo.RunProgress(listed.ID)
+		if listed.Status == "waiting" && !listed.CancelRequested && alignOnlyRun(listed) {
+			r, ok := e.runLifecycle.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || r.CancelRequested || !alignRunWaitingApproval(r) {
 				continue
 			}
@@ -150,7 +161,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			continue
 		}
 		if listed.Status == "waiting" && listed.CancelRequested {
-			r, ok := e.repo.RunProgress(listed.ID)
+			r, ok := e.runLifecycle.RunProgress(listed.ID)
 			if !ok || r.Status != "waiting" || !r.CancelRequested {
 				continue
 			}
@@ -163,27 +174,21 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 			}
 			_ = e.cancelRunnerTasksForRun(r.ID)
 			e.settleOrphan(r.ID, "运行已被手动终止")
-			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+			_ = e.runLifecycle.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
-		}
-		if listed.Status == "running" {
-			fresh, ok := e.repo.RunProgress(listed.ID)
-			if !ok || fresh.Status != "running" {
-				continue
-			}
-			status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, fresh), fresh)
-			// A scheduled run still has to push into the integration branch after
-			// the last node succeeds. Settling here deletes that checkout mid-push.
-			if done && !(status == "succeeded" && scheduledIntegratePending(fresh)) {
-				e.finishAt(fresh.ID, fresh.Generation, status, msg)
-				continue
-			}
 		}
 		if listed.Status != "running" {
 			continue
 		}
-		r, ok := e.repo.RunProgress(listed.ID)
+		r, ok := e.runLifecycle.RunProgress(listed.ID)
 		if !ok || r.Status != "running" {
+			continue
+		}
+		status, msg, done := settleStatusForCompletedGraph(workflowForRun(e.repo, r), r)
+		// A scheduled run still has to push into the integration branch after
+		// the last node succeeds. Settling here deletes that checkout mid-push.
+		if done && !(status == "succeeded" && scheduledIntegratePending(r)) {
+			e.finishAt(r.ID, r.Generation, status, msg)
 			continue
 		}
 		if r.OwnerInstanceID != "" && r.LeaseUntil.After(time.Now().UTC()) {
@@ -208,24 +213,31 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 		previousOwner := r.OwnerInstanceID
 		acquired, err := e.acquireLease(r)
 		if err != nil {
+			switch {
+			case errors.Is(err, runstore.ErrRunDispatchForbidden), errors.Is(err, runstore.ErrRunTargetDenied):
+				e.publish(r.ID)
+				e.wakeRunClaimLoop()
+			case errors.Is(err, runstore.ErrRunTargetUnavailable):
+				e.publish(r.ID)
+			}
 			continue
 		}
 		if r.CancelRequested || acquired.CancelRequested {
 			_ = e.cancelRunnerTasksForRun(r.ID)
 			e.settleOrphan(r.ID, "运行已被手动终止")
-			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+			_ = e.runLifecycle.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
 		if r.PauseRequested || acquired.PauseRequested {
 			_ = e.cancelRunnerTasksForRun(r.ID)
 			e.pauseAt(r.ID, acquired.Generation, "运行已由用户暂停")
-			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+			_ = e.runLifecycle.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
 		if blocked {
 			// The control request was withdrawn between the check above and the
 			// lease. Hand the run back instead of resuming another host's bind.
-			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+			_ = e.runLifecycle.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
 		if e.workspaceLost(acquired) && !borrowsConversationWorkspace(acquired) {
@@ -239,7 +251,7 @@ func (e *Engine) ResumeInterruptedRuns() []string {
 				}
 			}
 			e.settleOrphan(r.ID, message)
-			_ = e.repo.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
+			_ = e.runLifecycle.ReleaseRunLease(r.ID, e.instanceID, acquired.Generation)
 			continue
 		}
 		e.updateRun(r.ID, func(current *domain.Run) {
@@ -279,7 +291,7 @@ func (e *Engine) Drain(ctx context.Context) error {
 		}
 	}
 	e.mu.Unlock()
-	_ = e.repo.DeleteEngineInstance(instanceID)
+	_ = e.instances().DeleteEngineInstance(instanceID)
 	for _, cancel := range cancels {
 		cancel()
 	}
@@ -316,7 +328,7 @@ func (e *Engine) clearRunning(runID string) {
 }
 
 func (e *Engine) resume(runID string) {
-	current, ok := e.repo.RunState(runID)
+	current, ok := e.runLifecycle.RunState(runID)
 	if !ok || current.Status != "running" || !e.ownsRun(current) {
 		return
 	}
@@ -344,7 +356,7 @@ func (e *Engine) resumeAfterSchedulerRelease(runID string) {
 			if e.isRunSchedulerActive(runID) {
 				continue
 			}
-			current, ok := e.repo.RunState(runID)
+			current, ok := e.runLifecycle.RunState(runID)
 			if ok && current.Status == "running" {
 				if current.IsWorkspace() && !e.ownsRun(current) {
 					if _, err := e.acquireLease(current); err != nil {
@@ -363,5 +375,5 @@ func (e *Engine) resumeAfterSchedulerRelease(runID string) {
 }
 
 func (e *Engine) runControlRequested(runID string) bool {
-	return e.repo.RunControlRequested(runID)
+	return e.runLifecycle.RunControlRequested(runID)
 }

@@ -1,0 +1,111 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v18_issue_task_progress_browser_native_runner_verified",
+  "topology": "isolated MongoDB 7.0.34 RF1 with v18 storage adapter and separately reset HTTP fixture",
+  "sourceListSHA256": "3ed10eed87efc9ba5bdf2cbbbcf8b1118537a10231fb9502de9293f3fa929c58",
+  "verified": [
+    "revisioned run/task/issue projection and rollback",
+    "older run cannot override current issue after rerun",
+    "queued cancellation or denied target projects exact task",
+    "moved issue not written from old frozen project",
+    "terminal task waits for final active node",
+    "stale and revoked writer edits refused or preserve live status",
+    "immutable original dispatch reply preserved"
+  ],
+  "tests": [
+    "TestMongoIssueTaskProgressFencesOlderRunAfterRerun",
+    "TestMongoIssueTaskProgressRejectsQueuedTargetAndPreservesMovedIssue",
+    "TestMongoIssueTaskProgressRollsBackWithRun",
+    "TestMongoIssueTaskProgressWaitsForActiveNodesAfterFailure",
+    "TestMongoIssueVersionedEditFencesDispatchProgressAndWriter",
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing"
+  ],
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mongodb-v18-issue-status-edit-real-store-race.log",
+      "sha256": "4c0a2fafcbf09edf8fb6556609b946854b4d9f409036a536a1a6559b69d521c7"
+    },
+    {
+      "file": "mongodb-v18-issue-status-edit-rf1-fixture.log",
+      "sha256": "20ecf385fc92477dd72321defd580453ea4666cf7796dd6c7c3c31c799e34075"
+    },
+    {
+      "file": "mongodb-v18-issue-status-edit-http-real-store-race.log",
+      "sha256": "ed03231dadb5911e020dec9120f588c7a3935fbab0b293ae132e71306e9fac82"
+    },
+    {
+      "file": "mongodb-v18-issue-status-edit-http-rf1-fixture.log",
+      "sha256": "f337a23040ed441fa86b5b5fc1e71bd9a1a5594c8352889ca959dfa54b54c92f"
+    },
+    {
+      "file": "mongodb-v18-issue-status-edit-exact-source-sha.log",
+      "sha256": "3ed10eed87efc9ba5bdf2cbbbcf8b1118537a10231fb9502de9293f3fa929c58"
+    },
+    {
+      "file": "mongodb-v18-issue-status-edit-source-fingerprint.log",
+      "sha256": "2f811cb1a1d1803f317f173499bb9a95293fe485d382d87fb069cbb247ed943d"
+    }
+  ],
+  "remaining": [
+    "Reconcile older v18 persisted terminal runs when Task progress is missing or stale.",
+    "Issue close/delete and scheduled integrations."
+  ],
+  "browser": {
+    "test": "TestMongoExecutionBinaryBrowserDispatchesIssue",
+    "race": true,
+    "exit": 0,
+    "packageSeconds": 14.372,
+    "topology": "MongoDB 7.0.34 RF1 execution v18, separate execution APIs and Worker, packaged MUI WASM and real Chrome with native macOS Runner",
+    "browserReceipt": {
+      "issue": "issue-1797236698761200000",
+      "taskId": "task-issue-ff0e2f4ab7b7ada477f95df5826ed4ae943d320c84e3a7221b2ecbe67bde3415",
+      "runId": "run-1797236700846385000",
+      "runner": "runner-YITjCbx8-DqO_TbA",
+      "firstStatus": 201,
+      "replayStatus": 201,
+      "approvalStatus": 200,
+      "originalMode": "primary",
+      "matchingKey": true,
+      "viewerCanDispatch": false,
+      "viewerCanApprove": false,
+      "associatedRunNavigation": true,
+      "nativeProof": true,
+      "sdkRequest": true
+    },
+    "binariesAndAssetsSHA256": {
+      "agentflow-issue-status-v18": "28d29e1d018a918cda5f8195d2ff0dca7ec92d96c47747d5c0b3742fb97addfa",
+      "agentflow-runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+      "mongodb-execution-issue-dispatch.mjs": "782eaf05b9dabb901a457fabf0d9295f8903677a3641fd8a3c341914e2d52768",
+      "mongodb_execution_issue_binary_test.go": "97993de0e3cb64f22def2ec942b9c2a756f2def9a03410dfd68b338f8880ceea",
+      "execution.html": "b47a359d96222aa6ee62779d60462e72f7c54d8b91866504db3729394d4699b5",
+      "execution-DVFmxUGj.js": "22544552771cd023a36abc60789f608d3c11c79af40398d96012e88d97c27333",
+      "mantis_execution-C7G6tyeO.js": "28fdca456a16d7764f4855cbc8501c85c98865decacd78fcb6bcbbbff57556ff",
+      "mantis_execution_bg-7vfxGzYO.wasm": "cf870088ab76fedd4a4e8d1d4fee94ec18986a72b630165edad1594b2d7149ea"
+    },
+    "verified": [
+      "native script output and exact-key replay after discarded first response",
+      "real browser approval with exact node expectation",
+      "peer Issue API observes in_review on same latest Task",
+      "Mongo progress completed and original Task ACK running",
+      "original Task and Run after terminal exact-key replay"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-v18-issue-status-browser-real-store-race.log",
+        "sha256": "e98247f337dca1f2fbb4f77d5927eee9a4093e25662fbc9223e4ae1403ce7a02"
+      },
+      {
+        "file": "mongodb-v18-issue-status-browser-rf1-fixture.log",
+        "sha256": "41ef3504003fe8d87b327b6c7de754b6702aaa1ad7dc088d770660b68c9666b8"
+      },
+      {
+        "file": "mongodb-v18-issue-status-browser-native-build.log",
+        "sha256": "fd68ae12f70df2c90f9d4ce3a7c77eb67236cb58f318491f2f2b5e0ab407c097"
+      }
+    ]
+  }
+}

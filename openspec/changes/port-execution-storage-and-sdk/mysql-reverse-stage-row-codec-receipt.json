@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "MySQL reverse-stage row codec in an isolated database",
+  "fixture": {
+    "version": "MySQL 8.4.13",
+    "topology": "single local pinned container, dedicated empty codec database",
+    "relationShapes": 17,
+    "sameForwardActivationBatch": false,
+    "migrationHandoff": false
+  },
+  "sourceManifest": "mysql-reverse-codec-source.sha256",
+  "sourceManifestSHA256": "8aacf05a981b0a0f5dc5e944a5a6421295cc4b8e9c2fb39bafe28b418a141979",
+  "raceTestExecutableSHA256": "2b03eec8c32b4bb73edf513901fe54c078388f6d0a6ea2d635cfe132d8600349",
+  "tests": {
+    "json": {
+      "name": "TestMySQLReverseManifestJSONReadback",
+      "log": "mysql-reverse-codec-unit-race.log"
+    },
+    "mysqlLive": {
+      "name": "TestMySQLReverseManifestRowsLive",
+      "log": "mysql-reverse-codec-live-race.log"
+    }
+  },
+  "cleanup": "mysql-reverse-codec-cleanup.log",
+  "verified": [
+    "Refuse DATETIME(3) before insert, preserve DATETIME(6) in UTC",
+    "Use matching PostgreSQL v1 row encoding with bytewise key ordering",
+    "Keep SQL NULL distinct from JSON null and preserve unsigned JSON and large signed integer values",
+    "Reject collating ID collision and roll back the whole failed transaction",
+    "Detect one-byte BLOB, NULL semantics and one-microsecond drift with the same row counts"
+  ],
+  "remaining": [
+    "Actual source-to-candidate import under independent source, original MySQL and candidate fences",
+    "Transactional stage receipt, durable replay, independent candidate verification and writer handoff"
+  ],
+  "rawLogs": {
+    "mysql-reverse-codec-capture.log": "f7817cb4c1fa672fac1a870f663fdda61eab9515a1890e21dc032d2ee1100790",
+    "mysql-reverse-codec-cleanup.log": "3bd5d04b3f9734ce9fef4f882aa69f75739b6ba25265ba3495fb1766cfab0f71",
+    "mysql-reverse-codec-fixture.log": "f97ff7512bea9242f6c83277fcf2b8e7c8e6a22c43d266ebdc5fc4a604a35efd",
+    "mysql-reverse-codec-live-race.log": "9709b9e1e128b64ca8332dee588c16b64f5559c9312a6d4350e6d75c0dd4c9ef",
+    "mysql-reverse-codec-source.sha256": "8aacf05a981b0a0f5dc5e944a5a6421295cc4b8e9c2fb39bafe28b418a141979",
+    "mysql-reverse-codec-unit-race.log": "fa9303cb2001bc03a77a2c1468c559d82f14f653bae7e24755ec03bf7ebb5981"
+  }
+}

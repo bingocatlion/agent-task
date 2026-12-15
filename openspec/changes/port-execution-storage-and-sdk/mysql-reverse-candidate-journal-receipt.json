@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "MySQL candidate fence, transactional journal, exact replay and independent readback",
+  "fixture": {
+    "database": "MySQL 8.4.13, pinned loopback container",
+    "data": "independent candidate rows and journal, not a linked activated PostgreSQL import"
+  },
+  "sourceManifest": "mysql-reverse-journal-native-gtid-source.sha256",
+  "sourceManifestSHA256": "1ac4adbd4b9bcf642a7f689e169516630a7a7bc6043c38c85b88f480b795eb86",
+  "priorRowCodecManifestSHA256": "8aacf05a981b0a0f5dc5e944a5a6421295cc4b8e9c2fb39bafe28b418a141979",
+  "raceTestExecutableSHA256": "a1e0e12759f55e00e1aa94271a83293abe32df4471a42808dc578330f6e2690b",
+  "tests": {
+    "offlineGrantsAndOriginalDispatch": "mysql-reverse-journal-native-gtid-unit-race.log",
+    "liveJournal": "mysql-reverse-journal-native-gtid-live-race.log",
+    "cleanup": "mysql-reverse-journal-native-gtid-cleanup.log"
+  },
+  "priorDiagnosis": {
+    "initialFenceRefusal": "mysql-reverse-journal-live-race.log",
+    "specificFailureLabel": "mysql-reverse-journal-labels-live-race.log",
+    "sameInstanceInspection": "mysql-reverse-journal-pfs-held-readonly.log",
+    "threadName": "thread/sql/compress_gtid_table",
+    "type": "FOREGROUND",
+    "command": "Daemon",
+    "mysqlUserIsNull": true,
+    "mysqlHostIsNull": true
+  },
+  "verified": [
+    "The exact native GTID system-table compactor may coexist with staging",
+    "Held real DBA connection and unlocked ordinary runtime still block the stage",
+    "Wrong server identity, absent original provenance and conflicting batch are refused",
+    "Candidate readback drift aborts row and receipt transaction",
+    "Committed receipt replays with both sources absent",
+    "Separate SELECT-only account verifies exact receipt and rejects changed target rows"
+  ],
+  "remaining": [
+    "Linked three-store stage using an activated PostgreSQL source and original fenced MySQL",
+    "Stage/verify operator CLI, deployed rollback, and writer handoff acceptance"
+  ],
+  "rawLogs": {
+    "mysql-reverse-journal-capture.log": "e4ea6ffc4fcde033f79456b03d1109f0497062357c2b42f55f4ec237f4ebc76c",
+    "mysql-reverse-journal-cleanup.log": "ff9ae6e01c653aaf3b05351ebbc066529d533815e91cfc544989a4f27adef334",
+    "mysql-reverse-journal-drained-retry-capture.log": "cc953716866b79e80babad31f7b161cfec0f24432e1e59c134f903c583b4c41e",
+    "mysql-reverse-journal-drained-retry-cleanup.log": "bda2323e666c07f4b2dea019603bd00196ace2120f139aa55a6dd6514360193f",
+    "mysql-reverse-journal-drained-retry-fixture.log": "1e75be888faf3961428365b655fcda1cd83cac88b0ff1f0eaf8baf54eac9ecf5",
+    "mysql-reverse-journal-drained-retry-live-race.log": "1fab191434f5f4d1afc71ce847575b8e92d6dab2f4c34cb339a4e11a94eeddaa",
+    "mysql-reverse-journal-drained-retry-source.sha256": "069135e7559e8422c75767a3997aeaac0ddc2b207be4791735aa04b313bcecd5",
+    "mysql-reverse-journal-drained-retry-unit-race.log": "ef21839d6b0c9764d4433a9c52b413618234305ffb60ff9a10e676e7ce987f1e",
+    "mysql-reverse-journal-fence-diagnostic-cleanup.log": "0d80b9ee2c6d40003df958f868b113779472d218205a76b8547c67934d1ab99e",
+    "mysql-reverse-journal-fence-diagnostic.log": "61688c7fa7ba6ff71f96240b1ecc317fcfc960ff634c6ec8c5e7f29ad9a0775f",
+    "mysql-reverse-journal-fixture.log": "b8703d61cfcbd67d52a7bec6b2e17a88b76728526291a68f4ff6fd25790730a1",
+    "mysql-reverse-journal-labels-capture.log": "1799c3547a0a3fea806d304faf72bfe9d99f8faa43eee3d566a274a46070aabf",
+    "mysql-reverse-journal-labels-cleanup.log": "2439373d5800f715c0db6a4c257d2c482c6c328627dfbbd4528b93143c9ac077",
+    "mysql-reverse-journal-labels-fixture.log": "d119b2647b2ebf9ba102a800211e9aead948e1f1c3f3582e985de5dbba886188",
+    "mysql-reverse-journal-labels-live-race.log": "7e7641bb3e6ff64d94c1e15eaa31412fd2792e1f001f9f9e4f79245c03edbdec",
+    "mysql-reverse-journal-labels-source.sha256": "70e6f03fdb15be227f871772f473096245e720d32dbe71461687f50508c1f1d1",
+    "mysql-reverse-journal-labels-unit-race.log": "05b398a39efcca27d45c21fea9455e097767ec533971416012523b27aa94c3f6",
+    "mysql-reverse-journal-live-race.log": "b9dc87ff148d351e351f5dca972753559018b6194b24daf251215dba17944a35",
+    "mysql-reverse-journal-native-gtid-capture.log": "2a3e3bfcf5ac938918ec83871a50b38448db8c55200353cf2ce37812a7830978",
+    "mysql-reverse-journal-native-gtid-cleanup.log": "60e5b4662ab1b3232a546cd1d90cf2406bdce606404169df81d529068bb65db5",
+    "mysql-reverse-journal-native-gtid-fixture.log": "753f344e370c1109bac442e74be099f4850d4edc4d037f952d925df76f23baeb",
+    "mysql-reverse-journal-native-gtid-live-race.log": "2df4de8cc15d6b3af05390f1fabe540bcc21e22323c0246b98be1f820e186dd9",
+    "mysql-reverse-journal-native-gtid-source.sha256": "1ac4adbd4b9bcf642a7f689e169516630a7a7bc6043c38c85b88f480b795eb86",
+    "mysql-reverse-journal-native-gtid-unit-race.log": "b9cd0cf42b4cb66b243b25c4da8b8fceb8b52cbe33631f53ec1e49ff32bdff28",
+    "mysql-reverse-journal-pfs-capture.log": "f8f27339ab1b93395939d0a9c51bcdda6f1c7ddecdca891ce0bb15ba73fd3c83",
+    "mysql-reverse-journal-pfs-cleanup.log": "6896c5bf74d019aebee8b1ffb0c586b4303a45bfdb0760c128672c4471b06d8f",
+    "mysql-reverse-journal-pfs-fixture.log": "310033ae9c4715617d60e534a14074b4ec1b6bfac2e635dfc4a39a47d6ec5e10",
+    "mysql-reverse-journal-pfs-held-readonly.log": "46d4f592f4d07d9d215d07e152297da7374a32c30625bcbd8b17d9144c94fd95",
+    "mysql-reverse-journal-pfs-live-race.log": "03f01a8c0ecdb3125943a8ee79f5cfebb2ad6835143fe521adbd9cc43f725b76",
+    "mysql-reverse-journal-pfs-source.sha256": "097b7d8300598388043067ae4e3f72d50b53d69a01a14ae1defb223dc9e13b3d",
+    "mysql-reverse-journal-source.sha256": "3d08344a296216b4346ee525d35e4784ccad986fdeffc169456afb2dc06ac58e",
+    "mysql-reverse-journal-unit-race.log": "ace2ca3b89d017184ad022c87b02783d22bbdee55be1b50575e49c9c86e0a2e9"
+  }
+}

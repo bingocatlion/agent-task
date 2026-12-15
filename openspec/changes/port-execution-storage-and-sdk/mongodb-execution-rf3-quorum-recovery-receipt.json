@@ -1,0 +1,324 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "single_physical_host_mongodb_rf3_fault_recovery_passed",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "backendVersion": "7.0.34",
+    "databaseTLSVerified": true,
+    "replicaSet": "mantis-exec-mongo-9aez",
+    "majorityVotes": 2,
+    "defaultWriteConcern": {
+      "w": "majority",
+      "wtimeout": 0
+    },
+    "members": [
+      {
+        "name": "mantis-exec-mongo-9aez-db1:27017",
+        "state": "PRIMARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db2:27017",
+        "state": "SECONDARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db3:27017",
+        "state": "SECONDARY",
+        "health": 1
+      }
+    ],
+    "executionSchema": 17,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "workerConcurrency": 2,
+    "runnerProcesses": 1,
+    "databaseArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "unauthenticatedAdministrativeReadRejected": true
+  },
+  "binaryEvidence": {
+    "linuxArm64ExecutionSHA256": "fb79c85103f96bda8d3810e5b84ca4c41f35bdc4e95ad5097aac3d1a2713eb28",
+    "darwinArm64RunnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05"
+  },
+  "measurementSource": "mongodb-execution-rf3-dispatch-retry-receipt.json",
+  "members": {
+    "before": {
+      "at": "2026-12-14T06:52:33.543Z",
+      "set": "mantis-exec-mongo-9aez",
+      "self": "mantis-exec-mongo-9aez-db1:27017",
+      "isWritablePrimary": true,
+      "knownPrimary": "mantis-exec-mongo-9aez-db1:27017",
+      "requiredMajorityVotes": 2,
+      "configuredVoters": 3,
+      "memberStates": [
+        {
+          "name": "mantis-exec-mongo-9aez-db1:27017",
+          "state": "PRIMARY",
+          "health": 1,
+          "self": true
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db2:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db3:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": false
+        }
+      ],
+      "defaultWriteConcern": {
+        "w": "majority",
+        "wtimeout": 0
+      }
+    },
+    "majorityAfterElection": {
+      "at": "2026-12-14T06:52:44.017Z",
+      "set": "mantis-exec-mongo-9aez",
+      "self": "mantis-exec-mongo-9aez-db2:27017",
+      "isWritablePrimary": true,
+      "knownPrimary": "mantis-exec-mongo-9aez-db2:27017",
+      "requiredMajorityVotes": 2,
+      "configuredVoters": 3,
+      "memberStates": [
+        {
+          "name": "mantis-exec-mongo-9aez-db1:27017",
+          "state": "(not reachable/healthy)",
+          "health": 0,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db2:27017",
+          "state": "PRIMARY",
+          "health": 1,
+          "self": true
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db3:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": false
+        }
+      ],
+      "defaultWriteConcern": {
+        "w": "majority",
+        "wtimeout": 0
+      }
+    },
+    "minority": {
+      "at": "2026-12-14T06:54:00.639Z",
+      "set": "mantis-exec-mongo-9aez",
+      "self": "mantis-exec-mongo-9aez-db3:27017",
+      "isWritablePrimary": false,
+      "knownPrimary": null,
+      "requiredMajorityVotes": 2,
+      "configuredVoters": 3,
+      "memberStates": [
+        {
+          "name": "mantis-exec-mongo-9aez-db1:27017",
+          "state": "(not reachable/healthy)",
+          "health": 0,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db2:27017",
+          "state": "(not reachable/healthy)",
+          "health": 0,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db3:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": true
+        }
+      ],
+      "defaultWriteConcern": {
+        "w": "majority",
+        "wtimeout": 0
+      }
+    },
+    "restored": {
+      "at": "2026-12-14T06:54:35.702Z",
+      "set": "mantis-exec-mongo-9aez",
+      "self": "mantis-exec-mongo-9aez-db3:27017",
+      "isWritablePrimary": false,
+      "knownPrimary": "mantis-exec-mongo-9aez-db2:27017",
+      "requiredMajorityVotes": 2,
+      "configuredVoters": 3,
+      "memberStates": [
+        {
+          "name": "mantis-exec-mongo-9aez-db1:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db2:27017",
+          "state": "PRIMARY",
+          "health": 1,
+          "self": false
+        },
+        {
+          "name": "mantis-exec-mongo-9aez-db3:27017",
+          "state": "SECONDARY",
+          "health": 1,
+          "self": true
+        }
+      ],
+      "defaultWriteConcern": {
+        "w": "majority",
+        "wtimeout": 0
+      }
+    }
+  },
+  "majorityWrite": {
+    "primary": "mantis-exec-mongo-9aez-db2:27017",
+    "healthyVoters": 2,
+    "writeConcern": {
+      "w": "majority",
+      "wtimeout": 0
+    },
+    "originalRunsVerifiedAcrossFailover": 200,
+    "originalKeysVerifiedAcrossFailover": 200,
+    "initialKeyAbsent": true,
+    "probeKey": "mongodb-rf3-majority-write",
+    "requestBodySHA256": "97d7d56d0ad7b3a41b192492ce431e261fa00a8f8b45a29c0bc85bb751f3fdf3",
+    "runID": "run-1797231188589111628",
+    "createStatus": 201,
+    "replayStatus": 201,
+    "replaySameRunID": "run-1797231188589111628",
+    "differentFingerprintHTTP": 409,
+    "differentFingerprintCode": "dispatch_conflict",
+    "sameByKeyID": "run-1797231188589111628",
+    "runStatus": "succeeded",
+    "dispatchSettled": true,
+    "proofOutputVerified": true,
+    "runnerID": "runner-AMENpsck70YT3r8q"
+  },
+  "minority": {
+    "verifiedResponses": 4,
+    "responses": [
+      {
+        "dispatch_key": "execution-capacity-mongo-rf3-c20-0001",
+        "http_status": 503,
+        "verified": true,
+        "service_ms": 10000.488,
+        "request_body_read_ms": 0,
+        "client_round_trip_ms": 10024.388666,
+        "errors": [],
+        "operation": "prior_lookup",
+        "expected_run_id": "run-1797230577231453178",
+        "response_kind": "credential_lookup_unavailable",
+        "api_error": {
+          "code": "credential_lookup_unavailable",
+          "error": "authentication service unavailable"
+        }
+      },
+      {
+        "dispatch_key": "mongodb-rf3-quorum-probe",
+        "http_status": 503,
+        "verified": true,
+        "service_ms": 10000.334,
+        "request_body_read_ms": 0,
+        "client_round_trip_ms": 10014.114917,
+        "errors": [],
+        "operation": "probe_lookup",
+        "response_kind": "credential_lookup_unavailable",
+        "api_error": {
+          "code": "credential_lookup_unavailable",
+          "error": "authentication service unavailable"
+        }
+      },
+      {
+        "dispatch_key": "execution-capacity-mongo-rf3-c20-0001",
+        "http_status": 503,
+        "verified": true,
+        "service_ms": 10003.16,
+        "request_body_read_ms": 0,
+        "client_round_trip_ms": 10012.993000000002,
+        "errors": [],
+        "operation": "prior_replay",
+        "expected_run_id": "run-1797230577231453178",
+        "response_kind": "credential_lookup_unavailable",
+        "api_error": {
+          "code": "credential_lookup_unavailable",
+          "error": "authentication service unavailable"
+        }
+      },
+      {
+        "dispatch_key": "mongodb-rf3-quorum-probe",
+        "http_status": 503,
+        "verified": true,
+        "service_ms": 10003.09,
+        "request_body_read_ms": 0,
+        "client_round_trip_ms": 10012.070249999999,
+        "errors": [],
+        "operation": "probe_dispatch",
+        "response_kind": "credential_lookup_unavailable",
+        "api_error": {
+          "code": "credential_lookup_unavailable",
+          "error": "authentication service unavailable"
+        }
+      }
+    ],
+    "noAuthenticationChallengeVerifiedByHarness": true,
+    "probe": {
+      "dispatch_key": "mongodb-rf3-quorum-probe",
+      "request_body_sha256": "91f155da648501ef3614045313da851a19c6110678ce6d7fa7cb1cf4739e43ea"
+    }
+  },
+  "restored": {
+    "verifiedReadRuns": 200,
+    "verifiedDispatchKeys": 200,
+    "unacknowledgedProbeAbsentBeforeCreation": true,
+    "probe": {
+      "dispatch_key": "mongodb-rf3-quorum-probe",
+      "request_body_sha256": "91f155da648501ef3614045313da851a19c6110678ce6d7fa7cb1cf4739e43ea",
+      "run_id": "run-1797231276302744210"
+    },
+    "nativeTerminal": {
+      "recoveryProbeKey": "mongodb-rf3-quorum-probe",
+      "requestBodySHA256": "91f155da648501ef3614045313da851a19c6110678ce6d7fa7cb1cf4739e43ea",
+      "recoveryRunID": "run-1797231276302744210",
+      "nativeAPI": "http://127.0.0.1:63372",
+      "byKeyRunID": "run-1797231276302744210",
+      "status": "succeeded",
+      "dispatchSettled": true,
+      "proofOutputVerified": true,
+      "runnerID": "runner-AMENpsck70YT3r8q",
+      "changedFingerprintHTTP": 409,
+      "changedFingerprintCode": "dispatch_conflict",
+      "earlierMajorityRunIDPreserved": "run-1797231188589111628",
+      "earlierMajorityRunSettled": true,
+      "originalRunKeysSettledAcrossRecovery": 200,
+      "allKnownRunsSettled": 202,
+      "unchangedSoleRunner": true
+    }
+  },
+  "evidence": {
+    "degraded": {
+      "source": "mongodb-quorum-degraded.json",
+      "sha256": "43ca461284e756a6ab781e4849b1a3076cbac19ca3da7e6b9a0954f72539eed0"
+    },
+    "quorum-lost": {
+      "source": "mongodb-quorum-quorum-lost.json",
+      "sha256": "68262397d273acb6e1073a69ac61ec7f30c21c115d26dc26c366f8a9c6febe3f"
+    },
+    "recovered": {
+      "source": "mongodb-quorum-recovered.json",
+      "sha256": "a9e6282aef40f7889f6e83096d0aad5d4c6e9acb3f6e6880919664468baf626f"
+    }
+  },
+  "harnessScope": "mongodb-fault-harness-scope.log",
+  "remaining": [
+    "Target physical topology fault recovery, capacity and remaining backends still require their own proofs."
+  ]
+}

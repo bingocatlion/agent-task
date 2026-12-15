@@ -278,7 +278,7 @@ func (h *evolutionHandlers) evaluateSOPTrace(ctx context.Context, projectID stri
 	if err != nil {
 		return domain.RunEvalResult{}, err
 	}
-	tools, err := h.repo.SOPDetectionTools(run.ID, 2000)
+	tools, err := h.timelineStorage().SOPDetectionTools(run.ID, 2000)
 	if err != nil {
 		return domain.RunEvalResult{}, err
 	}

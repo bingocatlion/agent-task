@@ -1,6 +1,11 @@
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  assistantGenerationHref: (_base, id) => `/api/assistant/sessions/${id}/generation?stream=1`,
+}));
+
 const { apiMock, writeMock } = vi.hoisted(() => {
   const baseSession = {
     id: "s1",

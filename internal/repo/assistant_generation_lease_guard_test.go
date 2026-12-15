@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
 )
 
@@ -56,7 +57,7 @@ func TestRecordAssistantGenerationWorkspaceLeaseOnlyOnItsRunningTurn(t *testing.
 	if err = s.DB.Model(&assistantGenerationRow{}).Where("session_id = ?", "fenced-chat").Update("updated_at", time.Now().Add(-time.Minute).UTC()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, lease, ok := s.ReapAssistantGeneration(11, "fenced-chat"); !ok || lease != (AssistantGenerationLease{RunID: "run-2", Token: "own"}) {
+	if _, lease, ok := s.ReapAssistantGeneration(11, "fenced-chat"); !ok || lease != (assistantstore.GenerationLease{RunID: "run-2", Token: "own"}) {
 		t.Fatalf("reap returned %+v", lease)
 	}
 }

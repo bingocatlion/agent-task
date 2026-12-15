@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "linked reverse stage and independent readback in a real three-store fixture",
+  "fixture": {
+    "original": "MySQL 8.4.13 frozen with persisted super_read_only",
+    "postgres": "PostgreSQL 16.15 verify-full, activated, runtime wrote data, then isolated",
+    "candidate": "independent MySQL 8.4.13, release installer and explicitly approved precision/journal",
+    "runtimeWriterHandoff": false
+  },
+  "sourceManifest": "three-store-reverse-attempt2-source.sha256",
+  "sourceManifestSHA256": "1a40d5688f44634fd8442511d9d333b7afb7e598f7308778e9577ecd4816e735",
+  "raceTestExecutableSHA256": "73ccd179b1a553aabf59713f39ff3602d5059f13f96c97ff03925ef2a248401e",
+  "stage": {
+    "batch": "batch-fixture-1",
+    "runs": 3,
+    "dispatches": 4,
+    "artifacts": 2,
+    "candidateReadbackSHA256": "32868d3ba00ecde0b232079ad0d6ba545e4a8e0a29e3bc708d4b3cee707b693a",
+    "earlierReadOnlyReversePlanSHA256": "1e6a4c855610c3ac5608179bffa352679005e42ebcc447243608d70ab422ac92"
+  },
+  "tests": {
+    "offlineCliGuards": "three-store-reverse-attempt2-offline-cli-race.log",
+    "linkedStores": "three-store-reverse-attempt2-cli-race.log",
+    "cleanup": "three-store-reverse-attempt2-cleanup.log"
+  },
+  "verified": [
+    "Real MySQL forward stage and activated PostgreSQL runtime writes",
+    "Injected late journal failure rolls back every imported row",
+    "Released candidate schema retains original run-family identities, logs, artifact bytes and dispatch dispositions",
+    "Exact committed batch replays with both source connections absent",
+    "Dedicated SELECT-only reader verifies the receipt, denies journal writes and detects target drift",
+    "Original MySQL remains fenced, PostgreSQL runtime is disconnected and candidate runtime is locked"
+  ],
+  "preservedFirstFailure": {
+    "log": "three-store-reverse-attempt1-cli-race.log",
+    "cause": "The linked fixture passed the deliberate invalid forward replay DSN. Its original guarded reader parameter is now passed explicitly."
+  },
+  "remaining": [
+    "Operator stage/verify CLI and release instructions.",
+    "Candidate runtime writer handoff and operational rollback on the selected topology."
+  ],
+  "rawLogs": {
+    "three-store-reverse-attempt1-cleanup.log": "a019c22938087e56be0f7f94a4f8804962729ef0a9c2bfa992cf068694fcbc5c",
+    "three-store-reverse-attempt1-cli-race.log": "ce62df5e22fb2cdda239340d24476ddd92a286ab665f880d4f190e71726261b2",
+    "three-store-reverse-attempt1-mysql-candidate-fixture.log": "4a0d40bf553a967a91538b0b095a285963423e49104195034a0b27d3cb6cc3de",
+    "three-store-reverse-attempt1-mysql-fixture.log": "b118d1211bbc9cdb9ddbf7a7453b6e0fe3123e565fe166839f87c6b1babf325a",
+    "three-store-reverse-attempt1-postgres-fixture.log": "f01baac3615c3ca73d1beeb7116bedac30114878305ae0597eefa6c7d39bfac5",
+    "three-store-reverse-attempt2-capture.log": "5fc625141d9f8a69354d2764e0f033471e0253694594727fe34fd6c1d5be0700",
+    "three-store-reverse-attempt2-cleanup.log": "d45ee530954d3474205617e64810a5c55176d66e937ed007a6bf4d59e0b9b653",
+    "three-store-reverse-attempt2-cli-race.log": "f028820e51b2e5e2924abe8b2e08049779fb1328e892ed62e58bf12d5f05ae3e",
+    "three-store-reverse-attempt2-mysql-candidate-fixture.log": "9a7a58edc052540440391317b27540019a7a03f09db3776771f52a38c094f2d6",
+    "three-store-reverse-attempt2-mysql-fixture.log": "2470d82970ef7f18258318b7a0ee465f2aff5d9a1a904a37caff9c0b144d3c66",
+    "three-store-reverse-attempt2-offline-cli-race.log": "55daa3ece14dd3e2c4d3e5cbb29c8a3c63a9a95b5b5c316db281e7f9ede725fc",
+    "three-store-reverse-attempt2-postgres-fixture.log": "0972715ba0c76a0e07b7c4435a28c0ba38ab9db63d50aa33a31796d612726ece",
+    "three-store-reverse-attempt2-source.sha256": "1a40d5688f44634fd8442511d9d333b7afb7e598f7308778e9577ecd4816e735",
+    "three-store-reverse-capture.log": "070a1466f3c83935b8ac853da6eb0a168d48d657b58b117ad6c11ba306c521db",
+    "three-store-reverse-offline-cli-race.log": "134cd50bb1437a2b58cc07b796e864f09d9cb89e1f5cc058c6eae1d187901799",
+    "three-store-reverse-source.sha256": "2fbfd1213cbf6add8c56f31bbac20c273bd597ae71e29c290b27419b1f8229af"
+  }
+}

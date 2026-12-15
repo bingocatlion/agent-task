@@ -13,7 +13,8 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/observability"
-	"agentflow/internal/repo"
+	"agentflow/internal/runnertaskstore"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -21,10 +22,22 @@ import (
 
 type runsHandlers struct {
 	*deps
-	runnerControls *runnerControlHub
-	evalJobs       *runEvalHub
-	terminals      runtime.TerminalPool
-	assistant      *assistantHandlers
+	dispatches        runstore.DispatchRegistry
+	fixedHeaderLister runstore.FixedRunHeaderLister
+	detailsReader     runstore.RunDetailsReader
+	runnerTasks       runnertaskstore.RunQueue
+	runnerControls    *runnerControlHub
+	evalJobs          *runEvalHub
+	terminals         runtime.TerminalPool
+	assistant         *assistantHandlers
+	native            NativeFixedRunCommands
+}
+
+func (h *runsHandlers) runDetailsReader() runstore.RunDetailsReader {
+	if h.detailsReader != nil {
+		return h.detailsReader
+	}
+	return h.runHTTPStorage()
 }
 
 func (h *runsHandlers) analytics(c *gin.Context) {
@@ -72,7 +85,7 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 		filter.ProjectIDs = ids
 	}
 	if wfID := strings.TrimSpace(filter.WorkflowID); wfID != "" {
-		if wf, ok := h.repo.Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
+		if wf, ok := h.workflowCatalog().Workflow(wfID); ok && !wf.Generic && !wf.Shared && !h.requireProjectReader(c, wf.ProjectID) {
 			return
 		}
 	}
@@ -93,7 +106,7 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
 		visible := make([]domain.WorkflowMetrics, 0, len(metrics))
 		for _, m := range metrics {
-			if wf, ok := h.repo.Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
+			if wf, ok := h.workflowCatalog().Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
 				continue
 			}
 			visible = append(visible, m)
@@ -106,6 +119,10 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 func (h *runsHandlers) runs(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
+		if h.fixedExecution {
+			h.fixedRunList(c)
+			return
+		}
 		filter := domain.AnalyticsFilter{ProjectID: c.Query("projectId")}
 		if c.Query("responsible") == "me" {
 			user, ok := h.requestUser(r, true)
@@ -115,7 +132,12 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 			filter.UserID = fmt.Sprint(user.ID)
 		}
-		runs, err := h.repo.RunSummariesFor(filter, "")
+		summaries, ok := h.runHTTPStorage().(runstore.RunSummaryReader)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "run summaries are unavailable"})
+			return
+		}
+		runs, err := summaries.RunSummariesFor(filter, "")
 		if err != nil {
 			respond(c, err)
 			return
@@ -124,12 +146,24 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		allowedProjects, restricted := h.visibleProjectIDSet(r)
 		var issueProjects map[string]string
 		if restricted {
-			issueProjects = map[string]string{}
-			for _, issue := range h.repo.Issues() {
-				issueProjects[issue.ID] = issue.ProjectID
+			var issueIDs []string
+			seen := make(map[string]bool)
+			for _, run := range runs {
+				id := run.ExecutionContext.IssueID
+				if id != "" && !seen[id] && !run.IsPersonalWorkspace() && domain.RunProjectID(run, "") == "" {
+					seen[id] = true
+					issueIDs = append(issueIDs, id)
+				}
+			}
+			if len(issueIDs) > 0 {
+				issueProjects, err = h.issueStorage().IssueProjectIDs(issueIDs)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "run project scopes are unavailable"})
+					return
+				}
 			}
 		}
-		visible := runs[:0]
+		visible := make([]domain.Run, 0, len(runs))
 		for _, run := range runs {
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
@@ -151,15 +185,37 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		return
 	}
 	if r.Method == http.MethodPost {
+		if h.native != nil {
+			h.nativeDispatch(c)
+			return
+		}
 		var req struct {
 			WorkflowID    string                 `json:"workflowId"`
 			Input         string                 `json:"input"`
 			ProjectID     string                 `json:"projectId"`
 			RunnerID      *string                `json:"runnerId,omitempty"`
+			Assignment    string                 `json:"assignment,omitempty"`
 			DispatchKey   *string                `json:"dispatchKey,omitempty"`
 			KnowledgeRefs *[]domain.KnowledgeRef `json:"knowledgeRefs,omitempty"`
 		}
 		if !decode(c, &req) {
+			return
+		}
+		timing := nativeDispatchTiming(c)
+		if timing != nil {
+			timing.beginStage("execution_dispatch_prepare")
+		}
+		auto := req.Assignment == "auto"
+		if req.Assignment != "" && (!auto || req.RunnerID != nil || req.DispatchKey == nil) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "自动分配需要 dispatchKey，且不能同时指定 runnerId", "code": "dispatch_assignment_invalid"})
+			return
+		}
+		if auto && !h.engine.ProjectAutoRunnerAvailable() {
+			fixedExecutionUnavailable(c)
+			return
+		}
+		if h.fixedExecution && (req.DispatchKey == nil || (!auto && req.RunnerID == nil) || req.KnowledgeRefs != nil) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "执行需要 dispatchKey 和指定 Runner 或自动分配，知识库引用暂不可用", "code": "fixed_dispatch_required"})
 			return
 		}
 		if c.FullPath() == "/api/runs/dispatch" && req.DispatchKey == nil {
@@ -170,24 +226,32 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		var project domain.Project
 		if req.ProjectID != "" {
 			var ok bool
-			project, ok = h.repo.Project(req.ProjectID)
+			project, ok = h.executionProject(req.ProjectID)
 			if !ok {
 				respond(c, fmt.Errorf("project %q not found", req.ProjectID))
 				return
 			}
 		}
+		workflow, workflowFound := h.workflowCatalog().Workflow(strings.TrimSpace(req.WorkflowID))
 		workflowProject := ""
-		if workflow, ok := h.repo.Workflow(strings.TrimSpace(req.WorkflowID)); ok && !workflow.Shared && !workflow.Generic {
+		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID
 		}
 		scope := scheduledAssetsFrom(r.Context())
-		scopedWorkflow := scope.Version.ID != "" && scope.ProjectID == req.ProjectID && scope.Version.HasAsset("sop", strings.TrimSpace(req.WorkflowID))
+		scopedWorkflow := !h.fixedExecution && scope.Version.ID != "" && scope.ProjectID == req.ProjectID &&
+			scope.Version.HasAsset("sop", strings.TrimSpace(req.WorkflowID))
 		if scopedWorkflow {
-			if err := h.repo.ValidateSharedScheduleAssets(scope.Version); err != nil {
+			if err := h.scheduleStorage().ValidateSharedScheduleAssets(scope.Version); err != nil {
 				respond(c, err)
 				return
 			}
 			workflowProject = ""
+		}
+		if user, ok := h.requestUser(r, true); ok && h.isDesktopDispatchUser(user.ID) {
+			if !h.desktopProjectGranted(req.ProjectID, user.ID) || (workflowProject != "" && workflowProject != req.ProjectID) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "desktop dispatch has no write grant for this project"})
+				return
+			}
 		}
 		if !h.requireProjectWriter(c, req.ProjectID, workflowProject) {
 			return
@@ -195,40 +259,53 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
-			executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
+			if req.RunnerID == nil && !auto {
+				executionContext.WorkspaceRunID = dispatchConversationWorkspace(h.deps, r, current.ID, req.ProjectID)
+			}
+		}
+		if auto {
+			executionContext.ExecutionPool = domain.ExecutionPoolProjectAuto
 		}
 		if executionContext.ResponsibleUserID == 0 {
 			c.JSON(http.StatusConflict, map[string]string{"error": "手动运行需要登录用户或已配置 Owner 的项目"})
 			return
 		}
-		var dispatch repo.RunDispatch
+		var dispatch runstore.Dispatch
 		if req.DispatchKey != nil {
-			if req.ProjectID == "" || req.RunnerID == nil || strings.TrimSpace(*req.RunnerID) == "" ||
+			runnerID := ""
+			if req.RunnerID != nil {
+				runnerID = strings.TrimSpace(*req.RunnerID)
+			}
+			if req.ProjectID == "" || (!auto && runnerID == "") ||
 				!runDispatchKeyPattern.MatchString(*req.DispatchKey) {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "projectId, runnerId and a valid dispatchKey are required"})
+				c.JSON(http.StatusBadRequest, gin.H{"error": "projectId, a dispatch target and a valid dispatchKey are required"})
 				return
 			}
 			req.WorkflowID = strings.TrimSpace(req.WorkflowID)
-			fingerprint, err := dispatchFingerprint(executionContext.ResponsibleUserID, req.WorkflowID, req.Input, strings.TrimSpace(*req.RunnerID), req.KnowledgeRefs)
+			fingerprint, err := dispatchFingerprint(executionContext.ResponsibleUserID, req.WorkflowID, req.Input, runnerID, req.KnowledgeRefs)
 			if err != nil {
 				respond(c, err)
 				return
 			}
-			dispatch = repo.RunDispatch{ProjectID: req.ProjectID, DispatchKey: *req.DispatchKey, Fingerprint: fingerprint}
-			existing, err := h.repo.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+			dispatch = runstore.Dispatch{ProjectID: req.ProjectID, DispatchKey: *req.DispatchKey, Fingerprint: fingerprint}
+			existing, err := h.dispatches.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
 			if err == nil {
+				if timing != nil {
+					timing.finishStage()
+				}
 				c.JSON(http.StatusCreated, publicRun(existing, false))
 				return
 			}
-			if !errors.Is(err, repo.ErrRunDispatchNotFound) {
+			if !errors.Is(err, runstore.ErrRunDispatchNotFound) {
 				respondDispatchRun(c, err)
 				return
 			}
 		}
 		if req.RunnerID != nil {
 			id := strings.TrimSpace(*req.RunnerID)
-			runner, found := h.repo.Runner(id)
-			if req.ProjectID == "" || id == "" || !found || !h.repo.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID) {
+			team := h.runnerTeamAccess()
+			runner, found := team.Runner(id)
+			if req.ProjectID == "" || id == "" || !found || !team.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID) {
 				c.JSON(http.StatusForbidden, gin.H{"error": "项目无权使用指定的执行机器", "code": "runner_denied"})
 				return
 			}
@@ -251,14 +328,23 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			runKnowledgeRefs = &copied
 		}
 		var repositories []domain.RepositoryContext
-		if wf, ok := h.repo.Workflow(req.WorkflowID); ok && wf.Generic && strings.TrimSpace(project.DefaultRepositoryID) != "" {
-			repositoryID := strings.TrimSpace(project.DefaultRepositoryID)
-			repoDef, found := h.repo.Repository(repositoryID)
-			if !found || repoDef.ProjectID != req.ProjectID {
+		if workflowFound && (h.fixedExecution || workflow.Generic) && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+			repoDef, found, lookupErr := h.repositoryStorage().DefaultRepository(r.Context(), req.ProjectID)
+			if lookupErr != nil {
+				respond(c, lookupErr)
+				return
+			}
+			if !found {
 				c.JSON(http.StatusConflict, map[string]string{"error": "项目默认代码仓库无效，请重新绑定", "code": "repository_required"})
 				return
 			}
-			repositories = []domain.RepositoryContext{repositoryRunContext(repoDef)}
+			if h.fixedExecution {
+				// The engine validates the selection and freezes repository
+				// metadata from the same project catalog before admission.
+				repositories = []domain.RepositoryContext{{RepositoryID: repoDef.ID}}
+			} else {
+				repositories = []domain.RepositoryContext{repositoryRunContext(repoDef)}
+			}
 		}
 		executionContext.KnowledgeRefs = runKnowledgeRefs
 		if scopedWorkflow {
@@ -267,16 +353,37 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		var v domain.Run
 		var err error
 		if dispatch.DispatchKey != "" {
-			v, err = h.engine.StartDispatchedRun(r.Context(), req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			ctx := r.Context()
+			if timing != nil {
+				timing.finishStage()
+				timing.beginStage("execution_dispatch_engine")
+				ctx = runstore.WithDispatchTiming(ctx, func(stage string, elapsed time.Duration) {
+					timing.addStage("execution_dispatch_"+stage, elapsed)
+				})
+			}
+			v, err = h.engine.StartDispatchedRun(ctx, req.WorkflowID, req.Input, repositories, executionContext, dispatch)
+			if timing != nil {
+				timing.finishStage()
+			}
 		} else {
 			v, err = h.engine.StartWithRepositories(r.Context(), req.WorkflowID, req.Input, repositories, executionContext)
 		}
 		if err != nil {
-			if errors.Is(err, repo.ErrRunDispatchConflict) || errors.Is(err, repo.ErrRunDispatchDeleted) || errors.Is(err, repo.ErrRunDispatchSealed) {
+			if errors.Is(err, engine.ErrFixedRunnerFeatureUnavailable) {
+				fixedExecutionUnavailable(c)
+				return
+			}
+			if errors.Is(err, runstore.ErrRunDispatchRequired) {
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "fixed_dispatch_required"})
+				return
+			}
+			if errors.Is(err, runstore.ErrRunDispatchConflict) || errors.Is(err, runstore.ErrRunDispatchDeleted) ||
+				errors.Is(err, runstore.ErrRunDispatchSealed) || errors.Is(err, runstore.ErrRunIDAlreadyDispatched) ||
+				errors.Is(err, runstore.ErrRunDispatchForbidden) || errors.Is(err, runstore.ErrRunTargetDenied) || errors.Is(err, runstore.ErrRunTargetUnavailable) {
 				respondDispatchRun(c, err)
 				return
 			}
-			if errors.Is(err, repo.ErrWorkspaceInUse) {
+			if errors.Is(err, runstore.ErrWorkspaceInUse) {
 				respond(c, HTTPError{http.StatusConflict, err.Error()})
 				return
 			}
@@ -287,8 +394,44 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		return
 	}
 }
+
+func (h *runsHandlers) fixedRunList(c *gin.Context) {
+	var projects []string
+	if project := strings.TrimSpace(c.Query("projectId")); project != "" {
+		if !h.requireRunProjectAccess(c, project, false) {
+			return
+		}
+		projects = []string{project}
+	} else if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		projects = make([]string, 0, len(allowed))
+		for id := range allowed {
+			projects = append(projects, id)
+		}
+	}
+	var responsibleID int64
+	if c.Query("responsible") == "me" {
+		if user, ok := h.requestUser(c.Request, true); ok {
+			responsibleID = user.ID
+		}
+	}
+	if h.fixedHeaderLister == nil {
+		fixedExecutionUnavailable(c)
+		return
+	}
+	runs, err := h.fixedHeaderLister.ListExecutionRunHeaders(c.Request.Context(), projects, responsibleID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, runSummaries(runs))
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
+	if h.native != nil && c.FullPath() == "/api/runs/:id/approve" {
+		h.nativeApprove(c)
+		return
+	}
 	switch c.FullPath() {
 	case "/api/runs/:id/approve", "/api/runs/:id/reject", "/api/runs/:id/retry", "/api/runs/:id/decline-retry", "/api/runs/:id/pause", "/api/runs/:id/resume", "/api/runs/:id/refresh-sop", "/api/runs/:id/pass":
 		if h.rejectNonSOPControl(c, id) {
@@ -298,7 +441,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 	switch c.FullPath() {
 	case "/api/runs/:id":
 		if c.Request.Method == http.MethodGet {
-			v, ok := h.repo.RunView(id)
+			v, ok := h.runDetailsReader().RunView(id)
 			if !ok {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
@@ -312,13 +455,13 @@ func (h *runsHandlers) run(c *gin.Context) {
 		}
 		c.JSON(200, map[string]string{"status": "deleted"})
 	case "/api/runs/:id/telemetry":
-		if !h.repo.RunExists(id) {
+		if !h.timelineStorage().RunExists(id) {
 			c.JSON(404, map[string]string{"error": "run not found"})
 			return
 		}
 		nodeID := strings.TrimSpace(c.Query("nodeId"))
 		adapter := strings.TrimSpace(c.Query("adapter"))
-		page, err := h.repo.QueryRunTelemetry(id, nodeID, adapter, parseQueryInt64(c.Request, "after"), parseQueryInt64(c.Request, "before"), c.Request.URL.Query().Has("after"), c.Request.URL.Query().Has("before"), parsePageLimit(c.Request))
+		page, err := h.timelineStorage().QueryRunTelemetry(id, nodeID, adapter, parseQueryInt64(c.Request, "after"), parseQueryInt64(c.Request, "before"), c.Request.URL.Query().Has("after"), c.Request.URL.Query().Has("before"), parsePageLimit(c.Request))
 		if err != nil {
 			respond(c, err)
 			return
@@ -333,12 +476,12 @@ func (h *runsHandlers) run(c *gin.Context) {
 		}
 		c.JSON(200, map[string]any{"runId": id, "sequence": page.Sequence, "events": events, "nextAfter": page.NextAfter, "nextBefore": page.NextBefore, "hasMore": page.HasMore})
 	case "/api/runs/:id/logs":
-		if !h.repo.RunExists(id) {
+		if !h.timelineStorage().RunExists(id) {
 			c.JSON(404, map[string]string{"error": "run not found"})
 			return
 		}
 		nodeID := strings.TrimSpace(c.Query("nodeId"))
-		page, err := h.repo.QueryRunLogs(id, nodeID, parseQueryInt64(c.Request, "after"), parseQueryInt64(c.Request, "before"), c.Request.URL.Query().Has("after"), c.Request.URL.Query().Has("before"), parsePageLimit(c.Request))
+		page, err := h.timelineStorage().QueryRunLogs(id, nodeID, parseQueryInt64(c.Request, "after"), parseQueryInt64(c.Request, "before"), c.Request.URL.Query().Has("after"), c.Request.URL.Query().Has("before"), parsePageLimit(c.Request))
 		if err != nil {
 			respond(c, err)
 			return
@@ -349,12 +492,12 @@ func (h *runsHandlers) run(c *gin.Context) {
 		}
 		c.JSON(200, map[string]any{"runId": id, "sequence": page.Sequence, "logs": logs, "nextAfter": page.NextAfter, "nextBefore": page.NextBefore, "hasMore": page.HasMore})
 	case "/api/runs/:id/logs.txt":
-		if !h.repo.RunExists(id) {
+		if !h.timelineStorage().RunExists(id) {
 			c.JSON(404, map[string]string{"error": "run not found"})
 			return
 		}
 		nodeID := strings.TrimSpace(c.Query("nodeId"))
-		recs, err := h.repo.DumpRunLogs(id, nodeID)
+		recs, err := h.timelineStorage().DumpRunLogs(id, nodeID)
 		if err != nil {
 			respond(c, err)
 			return
@@ -382,7 +525,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 		}
 		c.JSON(202, map[string]bool{"accepted": true})
 	case "/api/runs/:id/artifacts/:name":
-		artifact, body, err := h.repo.OpenArtifactContent(c.Request.Context(), id, c.Param("name"))
+		artifact, body, err := h.artifactStorage().OpenArtifactContent(c.Request.Context(), id, c.Param("name"))
 		if err != nil {
 			c.JSON(404, map[string]string{"error": "artifact not found"})
 			return
@@ -393,15 +536,34 @@ func (h *runsHandlers) run(c *gin.Context) {
 			mediaType += "; charset=utf-8"
 		}
 		c.Header("Content-Disposition", fmt.Sprintf("inline; filename=%q", artifactFileName(artifact)))
-		c.Header("ETag", `"`+artifact.SHA256+`"`)
-		c.DataFromReader(http.StatusOK, artifact.Size, mediaType, body, nil)
+		if h.fixedExecution {
+			// Runner-generated HTML and SVG must not inherit the workbench's origin.
+			c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+		}
+		if artifact.SHA256 != "" {
+			c.Header("ETag", `"`+artifact.SHA256+`"`)
+		}
+		if mediaType != "" {
+			c.Header("Content-Type", mediaType)
+		}
+		// Keep byte ranges and the full length exact, including on an
+		// interrupted response after access is revoked.
+		c.Writer.Header().Del("Content-Encoding")
+		c.Header("Cache-Control", "private, no-store, no-transform")
+		reader := authorizedArtifactReader{ReadSeeker: body, allowed: h.runTransferAccess(c.Request, id)}
+		http.ServeContent(c.Writer, c.Request, artifactFileName(artifact), time.Time{}, reader)
 	case "/api/runs/:id/approve":
 		var req domain.HumanDecision
 		if decode(c, &req) {
 			if rejectBlockedIssueRun(h.deps, c, id) {
 				return
 			}
-			respond(c, h.engine.Approve(id, req.NodeID, req.Context, decisionExpectation(req.NodeID, req.Expected)...))
+			var userID int64
+			var login string
+			if user, authenticated := h.requestUser(c.Request, true); authenticated && user != nil {
+				userID, login = user.ID, user.LoginName
+			}
+			respond(c, h.engine.ApproveAs(id, req.NodeID, req.Context, userID, login, decisionExpectation(req.NodeID, req.Expected)...))
 		}
 	case "/api/runs/:id/reject":
 		var req domain.RejectRequest
@@ -515,6 +677,10 @@ func publicRun(run domain.Run, summary bool) domain.Run {
 			continue
 		}
 		cp := *n
+		if cp.Approval != nil && (summary || cp.Status != "succeeded" ||
+			cp.Approval.Attempt != cp.Attempt || cp.Approval.ReworkCount != cp.ReworkCount) {
+			cp.Approval = nil
+		}
 		if summary {
 			cp.Output = ""
 			cp.Error = clipRunText(cp.Error, 160)

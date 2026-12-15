@@ -1,0 +1,171 @@
+name: Mantis team release capacity
+
+on:
+  push:
+    branches: ['codex/mantis-release-capacity/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-docker-capacity:
+    name: Mantis team package / PostgreSQL capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_DIR: ${{ runner.temp }}/mantis-team-build
+      UNPACK_DIR: ${{ runner.temp }}/mantis-team-unpack
+      EVIDENCE_DIR: ${{ runner.temp }}/mantis-release-evidence
+      MANTIS_CAPACITY_REPORT: ${{ runner.temp }}/mantis-release-evidence/capacity-report.json
+    steps:
+      - name: Record candidate and runner identity
+        run: |
+          mkdir -p "$EVIDENCE_DIR"
+          jq -n --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            --arg workflowCommit "$GITHUB_WORKFLOW_SHA" --arg runId "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg image "${ImageOS:-}" --arg imageVersion "${ImageVersion:-}" \
+            '{commit: $commit, ref: $ref, workflowCommit: $workflowCommit,
+              runId: $runId, attempt: $attempt, image: $image, imageVersion: $imageVersion}' \
+            > "$EVIDENCE_DIR/candidate.json"
+          df -h "$RUNNER_TEMP"
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Install the execution SDK WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build the Linux team package from the selected commit
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: -buildvcs=true
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          make MANTIS_OUT="$BUILD_DIR" mantis-team-package
+      - name: Verify the archive and select the packaged Hub and board
+        id: package
+        run: |
+          (
+            cd "$BUILD_DIR"
+            sha256sum mantis-team.tar.gz
+          ) | tee "$EVIDENCE_DIR/mantis-team.tar.gz.sha256"
+          mkdir -p "$UNPACK_DIR"
+          tar -xzf "$BUILD_DIR/mantis-team.tar.gz" -C "$UNPACK_DIR"
+          package="$UNPACK_DIR/mantis-team"
+          cp "$package/version.json" "$package/SHA256SUMS" "$EVIDENCE_DIR/"
+          (
+            cd "$package"
+            sha256sum --check --strict SHA256SUMS > "$EVIDENCE_DIR/package-files.log"
+            # Require a checksum for every extracted regular file other than the manifest.
+            diff -u <(find . -type f ! -path ./SHA256SUMS -printf '%P\n' | LC_ALL=C sort) \
+              <(cut -c 67- SHA256SUMS | LC_ALL=C sort)
+            for binary in mantis-hub mantis-execution mantis-portal mantis-runner mantis-gate-mcp; do
+              test -f "$binary" && test -x "$binary" || exit 1
+            done
+            test -s web/index.html
+            test -s hub-web/index.html
+          )
+          jq -e --arg commit "$GITHUB_SHA" \
+            '.sourceRevision == $commit and .sourceModified == false and .os == "linux" and .architecture == "amd64"' \
+            "$package/version.json"
+          go version -m "$package/mantis-hub" > "$EVIDENCE_DIR/mantis-hub-build.txt"
+          awk -v revision="vcs.revision=$GITHUB_SHA" '
+            $1 == "build" && $2 == revision { matched = 1 }
+            $1 == "build" && $2 == "vcs.modified=false" { clean = 1 }
+            END { exit !(matched && clean) }
+          ' "$EVIDENCE_DIR/mantis-hub-build.txt"
+          hub_sha=$(awk '$2 == "mantis-hub" { print $1 }' "$package/SHA256SUMS")
+          [[ "$hub_sha" =~ ^[a-f0-9]{64}$ ]]
+          {
+            printf 'MANTIS_CAPACITY_PREBUILT_BINARY=%s\n' "$package/mantis-hub"
+            printf 'MANTIS_CAPACITY_WEB_DIR=%s\n' "$package/hub-web"
+            printf 'MANTIS_EXPECTED_BINARY_SHA256=%s\n' "$hub_sha"
+          } >> "$GITHUB_ENV"
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: Install PostgreSQL 16 and prepare the Docker peer
+        run: |
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$pg_bin/initdb" || ! -x "$pg_bin/pg_restore" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16 postgresql-client-16
+          fi
+          echo "$pg_bin" >> "$GITHUB_PATH"
+          docker pull node:22-bookworm-slim
+          {
+            "$pg_bin/initdb" --version
+            "$pg_bin/psql" --version
+            docker version --format 'Docker server {{.Server.Version}}'
+            docker image inspect --format '{{.Id}} {{json .RepoDigests}}' node:22-bookworm-slim
+          } | tee "$EVIDENCE_DIR/fixture-tools.txt"
+      - name: Install the fixture browser
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          bash ../scripts/install-playwright-deps.sh npx playwright
+      - name: Measure both Hubs and enforce the release timing gate
+        timeout-minutes: 12
+        env:
+          MANTIS_CAPACITY_POSTGRES_POOL_MAX_CONNS: '4'
+          MANTIS_CAPACITY_POSTGRES_POOL_TIMING: '1'
+          MANTIS_CAPACITY_POSTGRES_CLAIM_TIMING: '1'
+          MANTIS_CAPACITY_POSTGRES_HEARTBEAT_TIMING: '1'
+        run: |
+          log_pipes=$(mktemp -d "$RUNNER_TEMP/mantis-capacity-logs.XXXXXX")
+          trap 'rm -rf -- "$log_pipes"' EXIT
+          mkfifo "$log_pipes/stdout" "$log_pipes/stderr"
+          # Drain both raw streams and bound the size of each retained log.
+          tail -c 8M < "$log_pipes/stdout" > "$EVIDENCE_DIR/capacity.stdout.log" &
+          stdout_pid=$!
+          tail -c 8M < "$log_pipes/stderr" > "$EVIDENCE_DIR/capacity.stderr.log" &
+          stderr_pid=$!
+          (
+            fixture_status=0
+            timeout --kill-after=20s 9m bash e2e/mantis/postgres-docker-capacity.sh || fixture_status=$?
+            echo "Capacity fixture exit code: $fixture_status"
+            gate_status=1
+            if [[ -s "$MANTIS_CAPACITY_REPORT" ]]; then
+              gate_status=0
+              bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker --release-timing \
+                "$MANTIS_CAPACITY_REPORT" || gate_status=$?
+              echo "Release timing gate exit code: $gate_status"
+            else
+              echo 'The capacity fixture did not produce a report.' >&2
+            fi
+            (( fixture_status == 0 && gate_status == 0 ))
+          ) > "$log_pipes/stdout" 2> "$log_pipes/stderr" && outcome=0 || outcome=$?
+          wait "$stdout_pid"
+          wait "$stderr_pid"
+          tail -c 4096 "$EVIDENCE_DIR/capacity.stdout.log"
+          tail -c 8192 "$EVIDENCE_DIR/capacity.stderr.log" >&2
+          exit "$outcome"
+      - name: Upload release capacity evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-release-capacity-evidence-${{ github.run_attempt }}
+          path: ${{ env.EVIDENCE_DIR }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the verified candidate archive
+        if: always() && steps.package.outputs.verified == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-team-linux-amd64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.BUILD_DIR }}/mantis-team.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

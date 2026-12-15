@@ -12,12 +12,11 @@ import (
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitegress"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 const (
@@ -27,7 +26,7 @@ const (
 
 type sshHostTrustHandlers struct {
 	*deps
-	hosts          *repo.SSHHostTrustRepo
+	hosts          gitcredentialstore.SSHHosts
 	runnerControls *runnerControlHub
 }
 
@@ -42,7 +41,7 @@ type platformSSHHostProbe struct {
 }
 
 type platformSSHHostView struct {
-	repo.PlatformGitSSHHost
+	gitcredentialstore.SSHHost
 	Fingerprints []string `json:"fingerprints"`
 	Invalid      bool     `json:"invalid,omitempty"`
 	InvalidHost  bool     `json:"invalidHost,omitempty"`
@@ -66,7 +65,7 @@ func (h *sshHostTrustHandlers) list(c *gin.Context) {
 		view, err := platformSSHHostWithFingerprints(host)
 		if err != nil || invalidHost {
 			host.PublicKeys = ""
-			view = platformSSHHostView{PlatformGitSSHHost: host, Fingerprints: []string{}, Invalid: true, InvalidHost: invalidHost}
+			view = platformSSHHostView{SSHHost: host, Fingerprints: []string{}, Invalid: true, InvalidHost: invalidHost}
 		}
 		views = append(views, view)
 	}
@@ -93,10 +92,10 @@ func readPlatformSSHHostInput(c *gin.Context) (platformSSHHostInput, bool) {
 	return input, true
 }
 
-func platformSSHHostWithFingerprints(host repo.PlatformGitSSHHost) (platformSSHHostView, error) {
+func platformSSHHostWithFingerprints(host gitcredentialstore.SSHHost) (platformSSHHostView, error) {
 	keys, fingerprints, err := gitwork.NormalizeSSHHostPublicKeys(host.PublicKeys)
 	host.PublicKeys = keys
-	return platformSSHHostView{PlatformGitSSHHost: host, Fingerprints: fingerprints}, err
+	return platformSSHHostView{SSHHost: host, Fingerprints: fingerprints}, err
 }
 
 func (h *sshHostTrustHandlers) preview(c *gin.Context) {
@@ -119,7 +118,7 @@ func (h *sshHostTrustHandlers) preview(c *gin.Context) {
 		}
 		input.PublicKeys = key
 	}
-	entry, err := platformSSHHostWithFingerprints(repo.PlatformGitSSHHost{Host: input.Host, PublicKeys: input.PublicKeys})
+	entry, err := platformSSHHostWithFingerprints(gitcredentialstore.SSHHost{Host: input.Host, PublicKeys: input.PublicKeys})
 	if err != nil {
 		status := http.StatusBadRequest
 		if input.Probe != nil {
@@ -212,7 +211,7 @@ func readPlatformGitHostRevision(c *gin.Context) (string, bool) {
 }
 
 func respondPlatformSSHHostWriteError(c *gin.Context, err error) {
-	if errors.Is(err, repo.ErrPlatformGitSSHHostChanged) {
+	if errors.Is(err, gitcredentialstore.ErrSSHHostChanged) {
 		c.JSON(http.StatusPreconditionFailed, gin.H{
 			"code":  "ssh_host_trust_changed",
 			"error": "主机信任记录已变更，请重新打开记录并核对公钥",
@@ -234,15 +233,15 @@ func (h *sshHostTrustHandlers) save(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先核对指纹，再提交公钥"})
 		return
 	}
-	entry, err := platformSSHHostWithFingerprints(repo.PlatformGitSSHHost{Host: input.Host, PublicKeys: input.PublicKeys})
+	entry, err := platformSSHHostWithFingerprints(gitcredentialstore.SSHHost{Host: input.Host, PublicKeys: input.PublicKeys})
 	if err != nil {
 		respond(c, err)
 		return
 	}
 	ctx := c.Request.Context()
 	if c.Request.Method == http.MethodPost {
-		err := h.hosts.CreatePlatformGitSSHHost(ctx, &entry.PlatformGitSSHHost)
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
+		err := h.hosts.CreatePlatformGitSSHHost(ctx, &entry.SSHHost)
+		if errors.Is(err, gitcredentialstore.ErrSSHHostExists) {
 			c.JSON(http.StatusConflict, gin.H{"error": "该主机已登记，请更新现有记录"})
 			return
 		}
@@ -258,7 +257,7 @@ func (h *sshHostTrustHandlers) save(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.hosts.UpdatePlatformGitSSHHost(ctx, &entry.PlatformGitSSHHost, revision); err != nil {
+	if err := h.hosts.UpdatePlatformGitSSHHost(ctx, &entry.SSHHost, revision); err != nil {
 		respondPlatformSSHHostWriteError(c, err)
 		return
 	}

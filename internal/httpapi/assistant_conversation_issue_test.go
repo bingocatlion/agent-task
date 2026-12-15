@@ -47,7 +47,7 @@ func conversationIssueFixture(t *testing.T) (*agentToolGateway, *AgentToolSessio
 		}
 	}
 	s := &AgentToolSession{Mode: AgentToolAssistant, ProjectID: "p", UserID: user.ID, User: user, ChatSessionID: "chat-1", ChatOwnerID: user.ID}
-	return &agentToolGateway{deps: &deps{repo: st}}, s, st
+	return &agentToolGateway{deps: &deps{repo: st, conversationDeliveries: st.DeliveryRepo}}, s, st
 }
 
 // A conversation that changes code identifies its requirement: it lands in
@@ -86,10 +86,10 @@ func TestConversationRequirementCreatedAndLinked(t *testing.T) {
 		{URL: "https://git.example.com/team/web/merge_requests/7", TargetBranch: "master"},
 		{URL: "not a merge request"},
 	}
-	if err := h.recordConversationMRs(issue.ID, results, repos); err != nil {
+	if _, err := h.recordConversationMRs(t.Context(), s.ProjectID, issue.ID, results, repos); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.recordConversationMRs(issue.ID, results, repos); err != nil {
+	if _, err := h.recordConversationMRs(t.Context(), s.ProjectID, issue.ID, results, repos); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := st.Issue(issue.ID)
@@ -108,7 +108,7 @@ func TestConversationRequirementCreatedAndLinked(t *testing.T) {
 	if done, _ := st.Issue(issue.ID); done.Status != "done" || done.DeliveryState != "merged" {
 		t.Fatalf("merged MR must deliver the requirement: status=%s delivery=%s", done.Status, done.DeliveryState)
 	}
-	if err := h.recordConversationMRs("", results, repos); err != nil {
+	if _, err := h.recordConversationMRs(t.Context(), s.ProjectID, "", results, repos); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -124,7 +124,7 @@ func TestConversationRequirementRecordsGitHubPullRequest(t *testing.T) {
 	}
 	results := []deliveredMR{{URL: "https://github.com/acme/web/pull/9", TargetBranch: "main"}}
 	repos := []domain.Repository{{ID: "repo-web", Name: "web", ProjectID: "p", CloneURL: "git@github.com:acme/web.git"}}
-	if err := h.recordConversationMRs(issue.ID, results, repos); err != nil {
+	if _, err := h.recordConversationMRs(t.Context(), s.ProjectID, issue.ID, results, repos); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := st.Issue(issue.ID)

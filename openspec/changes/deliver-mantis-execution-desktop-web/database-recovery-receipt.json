@@ -1,0 +1,730 @@
+{
+  "recorded_at": "2026-12-12T22:42:54.234782+00:00",
+  "environment": {
+    "os": "macOS",
+    "version": "27.2.1",
+    "architecture": "arm64",
+    "databaseTopology": "isolated databases on one host",
+    "webAccess": "loopback only"
+  },
+  "testedBinarySHA256": {
+    "mantis-hub": "571776e888e0c8689a1c16cd99803975439450552eb983512c1b0fbf03ada6a8",
+    "mantis-execution": "0b934619ea2e365ff5a7b2d57f74416b89c0e67d672ab880a2c72234e239094b"
+  },
+  "databases": {
+    "sqlite-hub": {
+      "engine": "sqlite-hub",
+      "sourceVersion": 9,
+      "targetVersion": 62,
+      "historicalCaptureSHA256": "5caf841a622fb68d722c2ae09cd5ff6d1c1a505b867765796030f2f353ae5d89",
+      "ledger": [
+        [
+          1,
+          "001_init.sql",
+          "18d33bafe2028beb6264a0006efab3ec747de972814ac09f148a694abe42d76b",
+          "applied",
+          "2026-12-01T06:25:46.126376Z"
+        ],
+        [
+          2,
+          "002_dispatches.sql",
+          "7edae396cc148e90abccc554d9ed1d0b22a95a937ab41a45c5137668c20e321b",
+          "applied",
+          "2026-12-01T06:25:46.126559Z"
+        ],
+        [
+          3,
+          "003_schema_history.sql",
+          "3b0faa8da8b93940296102017a05abaef23030aa68ec3756d569e829b0776535",
+          "applied",
+          "2026-12-01T06:25:46.126694Z"
+        ],
+        [
+          4,
+          "004_review_requests.sql",
+          "8223b9aeadb1587565ff0d0e14742316aad71b00c259f2db150f07c08c4ad73f",
+          "applied",
+          "2026-12-01T06:25:46.126762Z"
+        ],
+        [
+          5,
+          "005_spec_sync_conflict.sql",
+          "00a249658cef8d43a654575e646e7125c41168b99b90dd1174bf5e7594179cee",
+          "applied",
+          "2026-12-01T06:25:46.127027Z"
+        ],
+        [
+          6,
+          "006_dispatch_bindings.sql",
+          "a8a86cfd7efbc4186fcd358de6cffe189046d2577d9ce62beefbc1829f4eb905",
+          "applied",
+          "2026-12-01T06:25:46.127833Z"
+        ],
+        [
+          7,
+          "007_dispatch_attempt_lookup.sql",
+          "c0da139b98b0b486c92fd9571bd17495710212072fc1a7945c8368ae60ec6dc1",
+          "applied",
+          "2026-12-01T06:25:46.127913Z"
+        ],
+        [
+          8,
+          "008_dispatch_control.sql",
+          "5791669f752054200f20c45e78d28e606338160a761754e8bf3eaf4103d859ca",
+          "applied",
+          "2026-12-01T06:25:46.129475Z"
+        ],
+        [
+          9,
+          "009_auto_dispatch.sql",
+          "1847cbbc640df13d5ecf2168b4897f2c2e23f8cd5bdaa8b6e21b784cb7a868e5",
+          "applied",
+          "2026-12-01T06:25:46.129928Z"
+        ],
+        [
+          10,
+          "010_task_commands.sql",
+          "774dff1e7d498a8ca9e6b46c54df5d6e3bd51d10300d2bf566ba146b27eb9d97",
+          "applied",
+          "2026-12-12T22:41:21.765555Z"
+        ],
+        [
+          11,
+          "011_lease_generation.sql",
+          "fe4c5ebf12e11fa132f39a20ef2d537222e0d89b87fb142b1585dff9b1024900",
+          "applied",
+          "2026-12-12T22:41:21.765881Z"
+        ],
+        [
+          12,
+          "012_writeback_receipts.sql",
+          "27768512ba120e81efee06ddd0fd41794e1613c806ae783e62adddb728553777",
+          "applied",
+          "2026-12-12T22:41:21.76593Z"
+        ],
+        [
+          13,
+          "013_project_reviewers.sql",
+          "2908d9516c33dff997ad9d361e8e608c6d588cec1d399e428d5cd6a3d2a1c4ba",
+          "applied",
+          "2026-12-12T22:41:21.766176Z"
+        ],
+        [
+          14,
+          "014_plan_repository_sources.sql",
+          "9814408dfd30c671fb5e2c46db3c9badf4b1756c4c580e369631683a3aa7714d",
+          "applied",
+          "2026-12-12T22:41:21.766584Z"
+        ],
+        [
+          15,
+          "015_plan_import_previews.sql",
+          "c32d3392f13d8d532bc8cd0a61485f5bc3e8a6b822b13d1c015179c9b0b5c799",
+          "applied",
+          "2026-12-12T22:41:21.766859Z"
+        ],
+        [
+          16,
+          "016_repository_branch_inventory.sql",
+          "93ca18d2d8247bded5eec11462ec8fd8ea582a9ff60ea1e209541d2a2cb7e2c7",
+          "applied",
+          "2026-12-12T22:41:21.7669Z"
+        ],
+        [
+          17,
+          "017_repository_graph_snapshots.sql",
+          "396d62e5e985937153d23e5554c18801ac85eafdd3c06b2ece1d007f23286d4a",
+          "applied",
+          "2026-12-12T22:41:21.767021Z"
+        ],
+        [
+          18,
+          "018_repository_ref_access.sql",
+          "017b1edc5faefb52f903e52e24c0fca32f9e7164ef5b015ff80b67d940910e98",
+          "applied",
+          "2026-12-12T22:41:21.767121Z"
+        ],
+        [
+          19,
+          "019_segmented_plan_imports.sql",
+          "80ce4955c7102f39c7957804f7408b46ae75a2c5eff3fd02314f31f68d4db260",
+          "applied",
+          "2026-12-12T22:41:21.767239Z"
+        ],
+        [
+          20,
+          "020_command_receipts.sql",
+          "f7ffceccb8f060b44aa3745a2990bd0a917f9ee4d3d8ba1dcd818b4c8473080a",
+          "applied",
+          "2026-12-12T22:41:21.767282Z"
+        ],
+        [
+          21,
+          "021_task_command_receipts.sql",
+          "a99f7c27fbe0a66f10671cf9eb8cdf6d041da3751d9ea8a84babde5742e2ee32",
+          "applied",
+          "2026-12-12T22:41:21.767323Z"
+        ],
+        [
+          22,
+          "022_runner_dispatch_outbox.sql",
+          "c927bb637d8bfa4462105c8d03ef98f8021baeac527900a67133965b930427e8",
+          "applied",
+          "2026-12-12T22:41:21.767408Z"
+        ],
+        [
+          23,
+          "023_writeback_outbox.sql",
+          "b4ef7e256ca55e1dbffd23a8f2135266d4cdb6c48bad66d776e390275bd0027a",
+          "applied",
+          "2026-12-12T22:41:21.767511Z"
+        ],
+        [
+          24,
+          "024_task_snapshot_history.sql",
+          "dc3ce5089775987d98eaec8a2b855e1940a2d571d657bba844f79dd5a7eb50a9",
+          "applied",
+          "2026-12-12T22:41:21.767593Z"
+        ],
+        [
+          25,
+          "025_memory_tombstones.sql",
+          "4b1eafd6624de2d10528abe8ad17bfa1667798c320c25eea69f377eacd28b411",
+          "applied",
+          "2026-12-12T22:41:21.767669Z"
+        ],
+        [
+          26,
+          "026_rule_sets.sql",
+          "c17f05fd215a3f126aec88d87a551df4ef794d85454cc5c482c9c899f1fc4700",
+          "applied",
+          "2026-12-12T22:41:21.767939Z"
+        ],
+        [
+          27,
+          "027_rule_templates.sql",
+          "b97a2f1394ccb5f1f4772a31a087cc67bbe9b54286326e5b844b6f016d8ba660",
+          "applied",
+          "2026-12-12T22:41:21.772247Z"
+        ],
+        [
+          28,
+          "028_rule_delivery.sql",
+          "452eade84d24ca60fab8959cede2182bb71a86545d4b355d9a3c3d9351079b7f",
+          "applied",
+          "2026-12-12T22:41:21.772956Z"
+        ],
+        [
+          29,
+          "029_rule_sync_states.sql",
+          "9490f36ca59273f8ae5c82af23ed2f8261a970250d14f85a8509e9c33189ba3e",
+          "applied",
+          "2026-12-12T22:41:21.773055Z"
+        ],
+        [
+          30,
+          "030_credential_grants.sql",
+          "8a04863ed0fd9e30ce508a228890d381f291f8b7bb7be2cba5cedcc5f828b4bf",
+          "applied",
+          "2026-12-12T22:41:21.773138Z"
+        ],
+        [
+          31,
+          "031_memory_file_sync_conflicts.sql",
+          "961a6cdd30f00238e0d00db80a82a07beb8f4298afbbcb30ce8563360ed3e803",
+          "applied",
+          "2026-12-12T22:41:21.773256Z"
+        ],
+        [
+          32,
+          "032_document_content_encryption.sql",
+          "b49666977ec816dc51e8286fe89492b8407d40edd1e22b66910811db43cb0b77",
+          "applied",
+          "2026-12-12T22:41:21.775474Z"
+        ],
+        [
+          33,
+          "033_memory_content_encryption.sql",
+          "6c8fae4f5a3994fb5c9aa1ea2fb923cd20d7647ee09d954aa1e6e8371ad09da1",
+          "applied",
+          "2026-12-12T22:41:21.776866Z"
+        ],
+        [
+          34,
+          "034_graph_blob_encryption.sql",
+          "fd8fdd45ca7a28b65b0054c63892d51f7e23120f1ca20b3ed84c41824c9dc9dc",
+          "applied",
+          "2026-12-12T22:41:21.776981Z"
+        ],
+        [
+          35,
+          "035_memory_search_outbox.sql",
+          "a7862acea6a434daa27165761fda436dba43a9d4bbbfdf7a607ff03a0e19cce3",
+          "applied",
+          "2026-12-12T22:41:21.77726Z"
+        ],
+        [
+          36,
+          "036_knowledge_retention.sql",
+          "c7aac9951e45c09e6a06d60e42e272fe83f7ea74bbb86fab41a81b33e71c4c0c",
+          "applied",
+          "2026-12-12T22:41:21.777328Z"
+        ],
+        [
+          37,
+          "037_agent_registration_approval.sql",
+          "3b50bc8997b006b6ac0a7302a7c379ec976d9912fecb228d67affdc8b200fe85",
+          "applied",
+          "2026-12-12T22:41:21.778049Z"
+        ],
+        [
+          38,
+          "038_agent_credential_generations.sql",
+          "1b8c07120af0191cb37cf4a8e041a3f235f33ef01d83b4ebed72aceb2d15ad6a",
+          "applied",
+          "2026-12-12T22:41:21.77827Z"
+        ],
+        [
+          39,
+          "039_independent_agent_credentials.sql",
+          "6679913e6a1bf6ed361498e34fa5aeaa4518c2bc8d021d73101f0bd092ab4520",
+          "applied",
+          "2026-12-12T22:41:21.780056Z"
+        ],
+        [
+          40,
+          "040_agent_credential_channels.sql",
+          "3e5c4a7ca85e0986f78110f12f3a2e0f1b3e095b29b5d7c14fbe272459a24be5",
+          "applied",
+          "2026-12-12T22:41:21.780632Z"
+        ],
+        [
+          41,
+          "041_agent_project_grants.sql",
+          "22469a8a222037fda71151b291ee81e4addd36b7d0b87172d426cd6cc744e6eb",
+          "applied",
+          "2026-12-12T22:41:21.782424Z"
+        ],
+        [
+          42,
+          "042_credential_resource_permissions.sql",
+          "82964a636d53819b43a0b0c9afa396a5a5639a11e20473e5b4ea8a0628843985",
+          "applied",
+          "2026-12-12T22:41:21.783153Z"
+        ],
+        [
+          43,
+          "043_storage_cutover.sql",
+          "317ccd39f4443a8d60bec4db58375445e20d96d2e5a1afaebca5b9c339ca665e",
+          "applied",
+          "2026-12-12T22:41:21.783213Z"
+        ],
+        [
+          44,
+          "044_cutover_source_seal.sql",
+          "d760af71b6866e9c987449757fbce9ab0e2cb9b1d7f4425a205316d9a8712436",
+          "applied",
+          "2026-12-12T22:41:21.784106Z"
+        ],
+        [
+          45,
+          "045_cutover_return_stage.sql",
+          "b7cbd2554da378926ca3725e298d58a8b67ad753df0f90dfd3415733ea788ae5",
+          "applied",
+          "2026-12-12T22:41:21.785897Z"
+        ],
+        [
+          46,
+          "046_rule_timestamp_precision.sql",
+          "b384591e74889ec8af81c4368ef6c1fb8eba5cfdf02acf3735ff1debda0c70bd",
+          "applied",
+          "2026-12-12T22:41:21.78793Z"
+        ],
+        [
+          47,
+          "047_return_runner_history.sql",
+          "172b3f6e3381294d5f96a52300b5e4c82363109e0e9de1182951076e3bb0f8d8",
+          "applied",
+          "2026-12-12T22:41:21.790478Z"
+        ],
+        [
+          48,
+          "048_return_postgres_reviews.sql",
+          "c33c839316c3a1fd4a91f450a932f8e14e2ad95d8418618d72f080c6ac4d6403",
+          "applied",
+          "2026-12-12T22:41:21.790544Z"
+        ],
+        [
+          49,
+          "049_return_postgres_commands.sql",
+          "dc6558e5cd0d8da0281679081fc86d9011f05f8fa9bd84bd84e2a2837c6ad2e5",
+          "applied",
+          "2026-12-12T22:41:21.79066Z"
+        ],
+        [
+          50,
+          "050_return_postgres_claims.sql",
+          "a71fbce24e2ee3e28de78cb69e293e8f1617921e51302201cc4843f8596cc6b0",
+          "applied",
+          "2026-12-12T22:41:21.790727Z"
+        ],
+        [
+          51,
+          "051_return_postgres_handoffs.sql",
+          "0d769fdc0172bef041cb05bae388d21638872ad653d9767dfe05e0f1d86f459f",
+          "applied",
+          "2026-12-12T22:41:21.793121Z"
+        ],
+        [
+          52,
+          "052_return_authority_reconciliation.sql",
+          "68900a4df3fe15b10c4aaaa7eba1ea6813d3bd5abe8127e3a1231a3b2dc81b2c",
+          "applied",
+          "2026-12-12T22:41:21.794493Z"
+        ],
+        [
+          53,
+          "053_return_activation.sql",
+          "f5db7f4001777b8b4d3017e83a266ba24840e632b449514857c62c4cf5269e73",
+          "applied",
+          "2026-12-12T22:41:21.79463Z"
+        ],
+        [
+          54,
+          "054_protected_plan_conflicts.sql",
+          "77b85935b3b562a45159790ca507c1ae7743024705c4881412d4468eb7f5fe85",
+          "applied",
+          "2026-12-12T22:41:21.795447Z"
+        ],
+        [
+          55,
+          "055_rule_catalog_receipts.sql",
+          "59cf5acc07189613d41cf835af8d234aea0d1063c1fac15fc83a108d8f6a44e0",
+          "applied",
+          "2026-12-12T22:41:21.795524Z"
+        ],
+        [
+          56,
+          "056_legacy_rule_publish_receipts.sql",
+          "42c901ef1a710f63a828d09da42c9be041c4db7db7338dcca068610d0092256e",
+          "applied",
+          "2026-12-12T22:41:21.795582Z"
+        ],
+        [
+          57,
+          "057_runner_progress_observation.sql",
+          "82a06d315167086fd2f4d34f3ca36c22bbc76b3f2ac44d8aec5421fe71560fe9",
+          "applied",
+          "2026-12-12T22:41:21.796396Z"
+        ],
+        [
+          58,
+          "058_runner_outbox_policy_version.sql",
+          "b687b4d064cdd99faa661e3d0119e1950684825d122f4a73dd5fc9d14ff74df5",
+          "applied",
+          "2026-12-12T22:41:21.797156Z"
+        ],
+        [
+          59,
+          "059_runner_direct_progress_observation.sql",
+          "2cc6e525cad488fec253646b7ce12d4e9a290f458de8707528f2d7d2d3a5c7ea",
+          "applied",
+          "2026-12-12T22:41:21.797925Z"
+        ],
+        [
+          60,
+          "060_expiry_batch_event.sql",
+          "83153797739de79d504d1682ea5d8cffd36197824b779e1f159f6075f3fb3bfa",
+          "applied",
+          "2026-12-12T22:41:21.798656Z"
+        ],
+        [
+          61,
+          "061_session_instances.sql",
+          "754db149e32e5b237a7f489f2342752d8cee85cd88a229a8d3df919fdf8c9be9",
+          "applied",
+          "2026-12-12T22:41:21.798767Z"
+        ],
+        [
+          62,
+          "062_mvp_stages.sql",
+          "613eebe80aa89fb457583139a8e63fcad889e76095053b17e556323d5ab510e6",
+          "applied",
+          "2026-12-12T22:41:21.799004Z"
+        ]
+      ],
+      "originalTasks": [
+        [
+          "t_24f099053bcc2cb7d7352df5926fe770d205fef4e1284f9e86c35cd1f6893b04",
+          "baseline",
+          "Approved task",
+          "done",
+          1
+        ],
+        [
+          "t_e15a0063256e936a789fd5d22a31675f49ae6b8c8fe82803cd8031b74ef6ced1",
+          "baseline",
+          "Ready downstream task",
+          "todo",
+          0
+        ]
+      ],
+      "backupFiles": [
+        {
+          "path": "mantis.db",
+          "size": 811008,
+          "sha256": "4f26b4c9e605651056c78464f1cbb770f2b13613d06aad557abe0a539300b6a3"
+        }
+      ],
+      "statusVersion": 62,
+      "auditRefusal": "2026/12/13 06:41:22 ERROR mantis-hub error=\"Hub database migration audit failed: Hub SQL history checksum or filename mismatch at version 9 (009_auto_dispatch.sql)\"",
+      "liveTaskReads": 2
+    },
+    "mysql-execution": {
+      "engine": "mysql-execution",
+      "sourceVersion": 0,
+      "targetVersion": 2,
+      "serverVersion": "8.4.13",
+      "historicalDumpSHA256": "ad43b029fe0f4765470c88fb0b88d300bdb97238f7beb4cbb0336ba4b9126028",
+      "rows": {
+        "tables": {
+          "projects": 2,
+          "workflows": 3,
+          "runs": 6,
+          "run_nodes": 12,
+          "run_dispatch_keys": 4,
+          "run_artifacts": 7,
+          "run_artifact_blobs": 3,
+          "run_artifact_blob_chunks": 3,
+          "runner_tasks": 6,
+          "runner_task_events": 21
+        },
+        "rowSQLSHA256": "f84e8a07881e1be70374b4c1ccbbb26f0affb4f7f0629a801741dc2cbbe7dc7b"
+      },
+      "liveRun": {
+        "id": "run-1797092481061264000",
+        "status": "succeeded",
+        "health": "ok"
+      },
+      "legacySourceAuditAfterUpgrade": {
+        "service": "execution",
+        "driver": "mysql",
+        "version": 2,
+        "target_version": 2,
+        "history": [
+          {
+            "version": 1,
+            "filename": "001_run_obs_generated_columns.sql",
+            "sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+            "batch_id": "JCTOVTDZA3AKT6P2LLSHPOJOPX",
+            "applied_at": "2026-12-12T22:41:22.843132Z"
+          },
+          {
+            "version": 2,
+            "filename": "042_run_artifacts_content_mediumtext.sql",
+            "sha256": "bfbc327dc75b3ff56049ebe3890be5be1b4e2ee4be5134bc05de666eefe811bc",
+            "batch_id": "JCTOVTDZA3AKT6P2LLSHPOJOPX",
+            "applied_at": "2026-12-12T22:41:22.84379Z"
+          }
+        ],
+        "pending": [],
+        "attempts": [
+          {
+            "version": 1,
+            "filename": "001_run_obs_generated_columns.sql",
+            "sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+            "batch_id": "JCTOVTDZA3AKT6P2LLSHPOJOPX",
+            "applied_at": "2026-12-12T22:41:22.843132Z",
+            "state": "applied",
+            "started_at": "2026-12-12T22:41:22.532145Z"
+          },
+          {
+            "version": 2,
+            "filename": "042_run_artifacts_content_mediumtext.sql",
+            "sha256": "bfbc327dc75b3ff56049ebe3890be5be1b4e2ee4be5134bc05de666eefe811bc",
+            "batch_id": "JCTOVTDZA3AKT6P2LLSHPOJOPX",
+            "applied_at": "2026-12-12T22:41:22.84379Z",
+            "state": "applied",
+            "started_at": "2026-12-12T22:41:22.843371Z"
+          }
+        ]
+      },
+      "unsealedRefusal": "2026/12/13 06:41:22 execution MySQL schema version 0, need 2 (001_run_obs_generated_columns.sql); run -db-action status then init or upgrade",
+      "interruptedRefusal": "2026/12/13 06:41:23 execution MySQL schema version 0, need 2 (001_run_obs_generated_columns.sql batch XNYWILA7REPBYO6R56N452A5YJ running); run -db-action status then init or upgrade",
+      "checksumRefusal": "2026/12/13 06:41:25 execution MySQL audit version 0/2: execution MySQL schema audit mismatch at SQL version 1 (batch 6GWI6QB7ESDTAQARTKMYFGXLJ5)",
+      "auditAfterRestore": {
+        "service": "execution",
+        "driver": "mysql",
+        "version": 2,
+        "target_version": 2,
+        "history": [
+          {
+            "version": 1,
+            "filename": "001_run_obs_generated_columns.sql",
+            "sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+            "batch_id": "6GWI6QB7ESDTAQARTKMYFGXLJ5",
+            "applied_at": "2026-12-12T22:41:24.401148Z"
+          },
+          {
+            "version": 2,
+            "filename": "042_run_artifacts_content_mediumtext.sql",
+            "sha256": "bfbc327dc75b3ff56049ebe3890be5be1b4e2ee4be5134bc05de666eefe811bc",
+            "batch_id": "6GWI6QB7ESDTAQARTKMYFGXLJ5",
+            "applied_at": "2026-12-12T22:41:24.401993Z"
+          }
+        ],
+        "pending": [],
+        "attempts": [
+          {
+            "version": 1,
+            "filename": "001_run_obs_generated_columns.sql",
+            "sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+            "batch_id": "XNYWILA7REPBYO6R56N452A5YJ",
+            "state": "interrupted",
+            "started_at": "2026-12-12T22:41:23.430905Z",
+            "failure": "installer session ended"
+          },
+          {
+            "version": 1,
+            "filename": "001_run_obs_generated_columns.sql",
+            "sha256": "277b291927b473f21b0154aeb3f6448f5bc1775b0388ba491f83ed8d7593d46c",
+            "batch_id": "6GWI6QB7ESDTAQARTKMYFGXLJ5",
+            "applied_at": "2026-12-12T22:41:24.401148Z",
+            "state": "applied",
+            "started_at": "2026-12-12T22:41:24.097331Z"
+          },
+          {
+            "version": 2,
+            "filename": "042_run_artifacts_content_mediumtext.sql",
+            "sha256": "bfbc327dc75b3ff56049ebe3890be5be1b4e2ee4be5134bc05de666eefe811bc",
+            "batch_id": "6GWI6QB7ESDTAQARTKMYFGXLJ5",
+            "applied_at": "2026-12-12T22:41:24.401993Z",
+            "state": "applied",
+            "started_at": "2026-12-12T22:41:24.401596Z"
+          }
+        ]
+      },
+      "upgradedDumpSHA256": "9e635c7f425d033680b5797e98373f37698a503a7c29c0f0ac812621813ec37d"
+    },
+    "postgres-execution": {
+      "engine": "postgres-execution",
+      "serverVersion": "16.15 (Homebrew)",
+      "tls": "TLSv1.3",
+      "sslmode": "verify-full",
+      "sourceDumpSHA256": "ce9fa71bea2951663e79f657b5213fa6aa93bbbc4033ff4bb9d47b713e615653",
+      "replayedDumpSHA256": "375371eae9283fc50a22f01af645f6f6bd6777d13eb9837e14c46af59894a40a",
+      "liveRun": {
+        "id": "run-1797096093206247000",
+        "status": "succeeded",
+        "health": "ok"
+      },
+      "dispatchKey": "d1_883deab6d7901e3e44dd49a0e2b220841b57467f4bfce2b238c91e2fa3adbadf",
+      "rows": {
+        "projects": {
+          "count": 2,
+          "sha256": "5b223aee37e6903dd638d3b3c1523e27fc9b85d2dc6096c0515e78e4e811736c"
+        },
+        "workflows": {
+          "count": 1,
+          "sha256": "5678b34a7fe79f587385d98544f720d425a384832643de7f389ab3576c15465a"
+        },
+        "runs": {
+          "count": 1,
+          "sha256": "b4340c1eab16edd8ff79a3829db7d4d91c29cf3f6af1acf02418f8243dea6564"
+        },
+        "run_nodes": {
+          "count": 1,
+          "sha256": "d3d538306349dd71e7c1de6a1e72c1414b302a81048b3a8dacc06d1783b6cc56"
+        },
+        "run_dispatch_keys": {
+          "count": 1,
+          "sha256": "41c0b1e21550923ac648cf5ede21bb8982d6a21b09f2c5fe2450f60df420a036"
+        },
+        "run_artifacts": {
+          "count": 1,
+          "sha256": "31c8f5aed0bfe7aec8ff0ad953606e3109577059224cb57e43ca66d11be74e9b"
+        },
+        "run_artifact_blobs": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "run_artifact_blob_chunks": {
+          "count": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "runner_tasks": {
+          "count": 1,
+          "sha256": "9d0350e30a309023c99fa90661f8590d2dc39c751757519e669b2b6a9f3ef82c"
+        },
+        "runner_task_events": {
+          "count": 6,
+          "sha256": "3631ffa09149b838d0bc072052b83bfbd4ab9a9d72e7eb1cf13a3c5a08d1fb3a"
+        }
+      },
+      "auditAfterRestore": {
+        "service": "execution",
+        "driver": "postgres",
+        "version": 3,
+        "target_version": 3,
+        "history": [
+          {
+            "version": 1,
+            "filename": "001_execution_core.sql",
+            "sha256": "4f0682f7151bf74e31805e9db7aa46faafb77e4e8bb122102d9b0c682d6c4462",
+            "batch_id": "DEB6UUHT46BG6FFYDP7QMIEZAT",
+            "applied_at": "2026-12-12T17:21:32.669904Z"
+          },
+          {
+            "version": 2,
+            "filename": "002_execution_workbench.sql",
+            "sha256": "fe22f8389cb1d22d02843da9fd18b2e35ea40260126d287fb8da17380ce187cf",
+            "batch_id": "DEB6UUHT46BG6FFYDP7QMIEZAT",
+            "applied_at": "2026-12-12T17:21:32.695495Z"
+          },
+          {
+            "version": 3,
+            "filename": "003_execution_notifications.sql",
+            "sha256": "b80b7c7029549b8ac0317bcbeae6a04959923a2538811d29884b29fd602a4ed5",
+            "batch_id": "DEB6UUHT46BG6FFYDP7QMIEZAT",
+            "applied_at": "2026-12-12T17:21:32.707278Z"
+          }
+        ],
+        "pending": []
+      },
+      "runtimeCannotWriteLedger": true,
+      "checksumRefusal": "2026/12/13 06:42:23 execution PostgreSQL audit version 1/3: execution PostgreSQL schema audit failed at version 2 (batch DEB6UUHT46BG6FFYDP7QMIEZAT)"
+    },
+    "sqlite-execution": {
+      "engine": "sqlite-execution",
+      "snapshotMethod": "SQLite backup API into separate file",
+      "auditAfterRestore": {
+        "service": "execution",
+        "driver": "sqlite",
+        "version": 1,
+        "target_version": 1,
+        "history": [
+          {
+            "version": 1,
+            "filename": "001_initial.sql",
+            "sha256": "0df882516202eb041a81de4064f19914534da1ac2d52ccfea3d420533b4f46dc",
+            "batch_id": "TOSWBIT25WJZ7FR3TQ65XKX4RK",
+            "applied_at": "2026-12-12T22:45:01.420562Z"
+          }
+        ],
+        "pending": []
+      },
+      "sameSessionAfterRecovery": true,
+      "restoredRun": {
+        "run": "run-1797115501791483000",
+        "event": "obs-1797115501804020000",
+        "artifact": "artifact-1797115501804018000-1",
+        "sha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+      },
+      "approvedArtifactSHA256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+    }
+  },
+  "tasks": [
+    "deliver-mantis-execution-desktop-web/7.1",
+    "deliver-mantis-execution-desktop-web/7.4"
+  ]
+}

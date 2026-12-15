@@ -144,11 +144,12 @@ async function loadPlatformSSHHosts(host){
         editing&&lfT('保存会替换这条记录原有的公钥。','Saving replaces the public keys in this registration.'),
       ].filter(Boolean).join('\n\n');
       if(!await afConfirm({title:lfT('确认 SSH 主机指纹','Confirm SSH host fingerprints'),message,confirmText:lfT('确认信任','Trust host')}))return;
-      const endpoint=editing?`${platformSSHHostsEndpoint}/${encodeURIComponent(editing.host)}`:platformSSHHostsEndpoint;
       const body=JSON.stringify({host:preview.host,publicKeys:preview.publicKeys});
-      const options={method:editing?'PUT':'POST',body};
-      if(editing)options.headers={'Content-Type':'application/json','If-Match':JSON.stringify(editing.revision)};
-      const entry=await api(endpoint,options);
+      const entry=editing
+        ? await api(`${platformSSHHostsEndpoint}/${encodeURIComponent(editing.host)}`,{
+          method:'PUT',body,headers:{'Content-Type':'application/json','If-Match':JSON.stringify(editing.revision)},
+        })
+        : await api(platformSSHHostsEndpoint,{method:'POST',body});
       entries=entries.filter(item=>item.host!==entry.host).concat(entry).sort((a,b)=>a.host.localeCompare(b.host));
       hideForm();
       render();

@@ -1,5 +1,7 @@
 /node_modules/
 /dist/
+/src/execution/generated/
 /src-tauri/target/
 /src-tauri/binaries/
 /src-tauri/gen/
+/public/chatbot/

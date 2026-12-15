@@ -87,7 +87,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 	ctx := withAssistantExecMode(context.Background(), assistantExecModeForApproval(AssistantApprovalAuto))
 	prompt := strings.TrimSpace(job.AssistantPrompt)
 	if job.SharedTaskID != "" {
-		version, verr := h.repo.SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)
+		version, verr := h.scheduleStorage().SharedScheduleVersion(job.SharedTaskID, job.SharedTaskVersion)
 		if verr != nil {
 			return result, fmt.Errorf("读取订阅版本失败：%w", verr)
 		}
@@ -95,7 +95,7 @@ func (h *assistantHandlers) runScheduleJobPromptResult(job domain.ScheduleJob, o
 		if err != nil {
 			return result, err
 		}
-		if err := h.repo.ValidateSharedScheduleAssets(version); err != nil {
+		if err := h.scheduleStorage().ValidateSharedScheduleAssets(version); err != nil {
 			return result, err
 		}
 		job.References = domain.CloneAssistantReferences(version.References)

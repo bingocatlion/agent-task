@@ -1,0 +1,74 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 run controls and instance registry",
+  "recordedAt": "2026-12-13T13:49:06+00:00",
+  "contracts": {
+    "sqliteReleaseSchema": "passed",
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "result": "passed"
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "schema": "compatible relational repository",
+      "result": "passed"
+    },
+    "checks": [
+      "stale revision refused",
+      "worker snapshots cannot roll back the revision",
+      "pause and new approvals cannot displace pending cancellation",
+      "expired or removed instance is not routed",
+      "renewed instance publishes its new control address",
+      "old lease cannot write after takeover"
+    ]
+  },
+  "goRegression": {
+    "fullRepository": "passed",
+    "fullEngine": "passed",
+    "targetedHttp": "passed",
+    "legacyApprovalRollbackPreservesPauseAndEditor": true,
+    "pendingCancellationHttpStatus": 409
+  },
+  "teamCandidate": {
+    "os": "darwin",
+    "architecture": "arm64",
+    "sourceModified": true,
+    "hubDatabase": "PostgreSQL 16.15",
+    "executionDatabase": "SQLite",
+    "archiveSHA256": "efe425ebc3bec5170f57d57e355111f5c68d58e30c44efdda56a893d7e6509f8",
+    "verifiedFiles": 95,
+    "browser": {
+      "project": "portal-first",
+      "task": "task_5b9650808a148ad5af7ae1b2b9f99f374f8ba9f4b476238da52203e880f02f34",
+      "run": "run-1797169629101084000",
+      "runner": "runner-ZQ6EXaSQf2YHwnGV",
+      "request": "runner-dispatch-ccc2d120c56a017a8acf6eaa82801783",
+      "reviewer": "a_ed5ba157b50eacde674f845851937c8b64bb189bc13314d1edd34297f1ead0e5",
+      "adminUser": 2,
+      "node": "gate",
+      "worker": "codex",
+      "result": 42,
+      "runStatus": "succeeded",
+      "hubStatus": "done",
+      "nodeApproval": {
+        "userId": 2,
+        "login": "portal-codex-admin",
+        "attempt": 1,
+        "reworkCount": 0
+      },
+      "roles": {
+        "member": "dispatch granted, Hub review denied",
+        "viewer": "read granted, dispatch and both reviews denied",
+        "foreignHubStatus": 403,
+        "foreignRunStatus": 403,
+        "admin": "node approval and Hub review granted"
+      },
+      "writeback": {
+        "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+        "path": "openspec/changes/team-codex/tasks.md",
+        "before": "cd9b0ed71a838e2ce8fc254a7331cc332576abb441171d55d1a96743b8e5ffe0",
+        "after": "9041afb82de51c2609b204fcdea46f16f40ab65e4bf524a532ba2087462a301b"
+      }
+    }
+  }
+}

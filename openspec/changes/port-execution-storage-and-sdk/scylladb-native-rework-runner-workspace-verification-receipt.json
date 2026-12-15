@@ -1,0 +1,24 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "date": "2026-12-15",
+  "status": "local_runner_original_workspace_identity_guards_verified",
+  "scope": "Test exercises local original, missing and replaced workspaces and descriptor-relative file update. Full Scylla HTTP and Worker workflow is a separate gate.",
+  "verification": {
+    "test": "TestBoundScriptReworkPreservesOriginalWorkspaceAndRejectsReplacement",
+    "exit": 0,
+    "packageSeconds": 3.033,
+    "matchedProductionScopePaths": 9,
+    "feedbackDidNotFollowWorkspaceSymlink": true,
+    "missingWorkspaceWasNotRecreated": true,
+    "replacementWorkspaceWasNotTouched": true
+  },
+  "rawEvidenceSHA256": {
+    "current.bDWAXD/runner-rework-race.log": "8b8b12c2f1baf2a917a9a3eaae7f78449fe47a4437b1a3be0cc704d1cab67fdb",
+    "current.bDWAXD/source-provenance.log": "b6da37dc298b204091005fcb4a1319a6b9efd2f2c53be94f837509d21852e4cd",
+    "current.bDWAXD/source-manifest.json": "084e26e10b7ab4895047e7791e8d4b846e767d9be0f015f1570a1af53d085c6e",
+    "current.bDWAXD/sealed-input-checks.log": "328b16db43e5bc38259b37288b2612670b1dfc12ff73daa0fd9d61b5284eb63f",
+    "current.bDWAXD/sealed-input-post-unit-checks.log": "328b16db43e5bc38259b37288b2612670b1dfc12ff73daa0fd9d61b5284eb63f",
+    "current.bDWAXD/runner-rework-after.sha256": "efe870ef093b963870a832e36109e2e9dc4bf71041bca65a28892408dbfc6691"
+  }
+}

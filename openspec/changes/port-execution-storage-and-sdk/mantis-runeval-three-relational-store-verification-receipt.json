@@ -1,0 +1,35 @@
+{
+  "kind": "mantis-runeval-three-relational-store-live-verification",
+  "passed": true,
+  "routeScope": "Repository contract only; separate selected SQLite HTTP acceptance already recorded.",
+  "originalPatchSHA256": "85e877b7c01e0464d2198f96fb086d5734c696138ee01551655cd83b127383eb",
+  "testOnlyCorrectionSHA256": "57bb4754ddc1d7d1934514e6a794923f5d83a5dba1ebc02aa76aef0d696f69c9",
+  "knownDownstreamOverlays": {
+    "internal/repo/runs.go": {
+      "from": "8865e1c56a7ebea334555143317d110bdb4b60f50811ba589e56f39618d0d53b",
+      "to": "df3737265b73a34a55c24ef1483ce15d31166fe8c3854c7762cff719cb7e46a5",
+      "separatelyVerifiedDownstreamPatch": "preview"
+    },
+    "internal/assetstore/store.go": {
+      "from": "71f4122373819d3160a96e066b21e01d3c7931098278c210394c20d51fa99f7c",
+      "to": "2e216c1b7713d7890669cd0c23bc3dd8e73ce226f9ce362708897a7250edd658",
+      "separatelyVerifiedDownstreamPatch": "mcp"
+    }
+  },
+  "privateFullSourceManifestSHA256": "5b88c130ad2235efc11a4faf502d83843388ed685c02db167f43e9f7185c2a99",
+  "raceContractPassedSeconds": {
+    "SQLite": 1.68,
+    "Postgres": 0.11,
+    "MySQL": 2.28
+  },
+  "fixtures": {
+    "postgres": "16.15 TLSv1.3 sslmode=verify-full, dedicated runtime account",
+    "mysql": "8.4.13 arm64 MySQL",
+    "sqlite": "test-managed real SQLite"
+  },
+  "minimumPhysicalAvailableBytes": 6564110336,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Independent MySQL container and PostgreSQL stopped; fixture root and RAM removed.",
+  "rawEvidenceFiles": 26,
+  "rawEvidenceManifestSHA256": "9aefd928a92972c264a9ffc918311953f27efc285445ff3534458c0bef4e0885"
+}

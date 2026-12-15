@@ -588,6 +588,15 @@ type runnerTaskEventRow struct {
 
 func (runnerTaskEventRow) TableName() string { return "runner_task_events" }
 
+// Only the offline ScyllaDB reconciliation release provides the exact clock.
+// Keep its read projection out of the shared relational schema models.
+type runnerTaskEventReadRow struct {
+	Event      runnerTaskEventRow `gorm:"embedded"`
+	ExactTSUTC *string            `gorm:"column:ts_exact_utc;->;-:migration"`
+}
+
+func (runnerTaskEventReadRow) TableName() string { return runnerTaskEventRow{}.TableName() }
+
 type userRunnerPrefRow struct {
 	UserID          int64      `gorm:"column:user_id;primaryKey"`
 	DefaultRunnerID string     `gorm:"column:default_runner_id;size:64"`
@@ -892,8 +901,8 @@ func allModels() []any {
 		agentRow{}, ruleRow{}, skillRow{}, skillFileRow{}, mcpServerRow{}, mcpFileRow{}, executorRow{},
 		sandboxRow{},
 		workflowRow{}, syncConfigRow{}, scheduleJobRow{}, scheduleJobExecutionRow{}, scheduleJobExecutionStatRow{}, sharedScheduleVersionRow{},
-		issueRow{}, issueCommentRow{}, issueImageRow{}, taskRow{},
-		runAdmissionLockRow{}, runRow{}, RunDispatch{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{},
+		issueRow{}, issueCommentRow{}, issueImageRow{}, taskRow{}, issueDispatchAttemptRow{},
+		runAdmissionLockRow{}, runRow{}, runDispatchRow{}, runNodeRow{}, runEventRow{}, runTelemetryRow{}, runLogRow{}, runArtifactRow{}, runArtifactBlobRow{}, runArtifactBlobChunk{}, runEvalRow{},
 		runPreviewRow{}, previewSessionRow{}, previewBlobRow{}, WorkspaceCheckpoint{}, workspaceCheckpointChunk{},
 		mrDeliveryStateRow{}, definitionRevisionRow{},
 		runnerRow{}, runnerTaskRow{}, runnerTaskEventRow{}, userRunnerPrefRow{}, userProjectRunnerPrefRow{}, platformRunnerSettingsRow{},

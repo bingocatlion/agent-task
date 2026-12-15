@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -54,6 +55,12 @@ func workspaceOperationLabel(operation string) string {
 }
 
 func (e *Engine) requestWorkspaceCheckpoint(ctx context.Context, run domain.Run, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+	if request.CheckpointLease == "" {
+		request.CheckpointLease = ConversationWorkspaceToken(ctx, request.RunID)
+	}
+	if e.FixedRunnerRuntime() && writesWorkspaceCheckpoint(request.Operation) && !e.ownsWorkspaceCheckpointLease(run, request) {
+		return domain.RunnerWorkspaceResponse{}, runstore.ErrWorkspaceInUse
+	}
 	e.mu.Lock()
 	apiBase, token := e.workspaceControlBase, e.controlToken
 	e.mu.Unlock()
@@ -64,7 +71,7 @@ func (e *Engine) requestWorkspaceCheckpoint(ctx context.Context, run domain.Run,
 		}
 		base = apiBase
 	} else if e.foreignWorkspaceBind(run) {
-		base = e.repo.WorkspaceHostControlURL(run.WorkspaceHost)
+		base = e.instances().WorkspaceHostControlURL(run.WorkspaceHost)
 	}
 	operation := workspaceOperationLabel(request.Operation)
 	if token == "" {
@@ -77,10 +84,46 @@ func (e *Engine) requestWorkspaceCheckpoint(ctx context.Context, run domain.Run,
 		}
 		return domain.RunnerWorkspaceResponse{}, fmt.Errorf("%w：无法%s；%s", ErrWorkspaceControlConfiguration, operation, hint)
 	}
-	if request.CheckpointLease == "" {
-		request.CheckpointLease = ConversationWorkspaceToken(ctx, request.RunID)
-	}
 	return postWorkspaceRequest(ctx, base, token, request)
+}
+
+func writesWorkspaceCheckpoint(operation string) bool {
+	switch operation {
+	case domain.RunnerWorkspaceOperationRestore, domain.RunnerWorkspaceOperationReclaim,
+		domain.RunnerWorkspaceOperationCheckpointUpload, domain.RunnerWorkspaceOperationCheckpointAppend,
+		domain.RunnerWorkspaceOperationCheckpointCommit:
+		return true
+	}
+	return false
+}
+
+// AuthorizeRunnerWorkspacePeer binds a relayed RPC to the current local socket
+// session and the original workspace owner's persisted run. The caller has
+// already authenticated the control-plane peer and the originating project.
+func (e *Engine) AuthorizeRunnerWorkspacePeer(runnerID, sessionHash string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error) {
+	runner, connected := e.executionRunnerDirectory().RunnerSessionByHash(sessionHash)
+	if !connected || runnerID == "" || runner.ID != runnerID {
+		return request, errors.New("workspace Runner session is no longer current")
+	}
+	run, found := e.runLifecycle.RunState(request.RunID)
+	if !found || e.defaultExecutionRunner(run) != runnerID ||
+		request.WorkspaceRunID != "" && request.WorkspaceRunID != workspaceRunID(run) {
+		return request, errors.New("workspace is not bound to this Runner")
+	}
+	operation := request.Operation
+	switch operation {
+	case domain.RunnerWorkspaceOperationCheckpoint, domain.RunnerWorkspaceOperationCheckpointExport, domain.RunnerWorkspaceOperationCheckpointRead,
+		domain.RunnerWorkspaceOperationCheckpointUpload, domain.RunnerWorkspaceOperationCheckpointAppend, domain.RunnerWorkspaceOperationCheckpointCommit,
+		domain.RunnerWorkspaceOperationRestore, domain.RunnerWorkspaceOperationReclaim:
+		// The store hides leases from obsolete run generations. Validate before
+		// enqueuing to the socket, including after a reconnect wait.
+		if sharesWorkspace(run) || !e.ownsWorkspaceCheckpointLease(run, request) {
+			return request, errors.New("workspace checkpoint lease is no longer current")
+		}
+	}
+	request.RunStatus, request.RunKind = run.Status, run.Kind
+	request.WorkspaceLayout = run.ExecutionContext.RunnerWorkspaceLayout
+	return request, nil
 }
 
 func postWorkspaceRequest(ctx context.Context, base, token string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
@@ -129,9 +172,13 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "invalid request", 400)
 		return
 	}
-	run, ok := e.repo.RunState(request.RunID)
+	run, ok := e.runLifecycle.RunState(request.RunID)
 	if !ok {
 		http.Error(w, "run not found", 404)
+		return
+	}
+	if e.FixedRunnerRuntime() && writesWorkspaceCheckpoint(request.Operation) && !e.ownsWorkspaceCheckpointLease(run, request) {
+		http.Error(w, "workspace checkpoint lease is no longer current", http.StatusConflict)
 		return
 	}
 	if request.Operation == domain.RunnerWorkspaceOperationBrowser {
@@ -194,7 +241,6 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 			http.Error(w, "runner transport unavailable", 503)
 			return
 		}
-		request.CheckpointLease = ""
 		var err error
 		result, err = e.WorkspaceCheckpointTransport(r.Context(), run, request)
 		if err != nil {
@@ -278,7 +324,7 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 				result = e.checkpointTransfers.Handle(r.Context(), root, request)
 			}
 		} else if request.Operation == domain.RunnerWorkspaceOperationReclaim {
-			meta, saved := e.repo.WorkspaceCheckpoint(run.ID)
+			meta, saved := e.workspaces().WorkspaceCheckpoint(run.ID)
 			if !saved || meta.SavedAt == nil || meta.Error != "" || run.WorkspaceCleanedAt.IsZero() || request.CheckpointLease == "" || meta.LeaseToken != request.CheckpointLease || meta.LeaseUntil == nil || !meta.LeaseUntil.After(time.Now()) {
 				http.Error(w, "workspace cleanup not reserved", 409)
 				return
@@ -320,7 +366,7 @@ func (e *Engine) ownsWorkspaceCheckpointLease(run domain.Run, request domain.Run
 	if request.CheckpointLease == "" {
 		return false
 	}
-	meta, ok := e.repo.WorkspaceCheckpoint(run.ID)
+	meta, ok := e.workspaces().WorkspaceCheckpoint(run.ID)
 	return ok && meta.LeaseToken == request.CheckpointLease && meta.LeaseUntil != nil && meta.LeaseUntil.After(time.Now())
 }
 
@@ -334,7 +380,7 @@ func (e *Engine) ownsExecutionRestoreLease(run domain.Run, request domain.Runner
 	case domain.RunnerWorkspaceOperationRestore, domain.RunnerWorkspaceOperationCheckpointCommit,
 		domain.RunnerWorkspaceOperationCheckpointStatus, domain.RunnerWorkspaceOperationCheckpointExport,
 		domain.RunnerWorkspaceOperationCheckpoint:
-		meta, ok := e.repo.WorkspaceCheckpoint(run.ID)
+		meta, ok := e.workspaces().WorkspaceCheckpoint(run.ID)
 		return ok && meta.LeaseToken == request.CheckpointLease && meta.LeaseUntil != nil && meta.LeaseUntil.After(time.Now()) &&
 			meta.SavedAt != nil && meta.Error == "" && !e.workspaceTerminals.HasRunScope(run.ID) && (e.WorkspaceActive == nil || !e.WorkspaceActive(run))
 	default:

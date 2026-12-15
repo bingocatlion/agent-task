@@ -180,7 +180,7 @@ func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
 	}
-	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
@@ -190,7 +190,7 @@ func TestMySQLRunnerTaskCompletionScrubsCredentials(t *testing.T) {
 	if claimed.Invocation == nil || len(claimed.Invocation.GitSSHKeys) != 0 || claimed.Invocation.GitSSHUserID != 42 {
 		t.Fatal("queue must retain the SSH credential reference only")
 	}
-	if err := s.CompleteRunnerTask(claimed.ID, runnerID, domain.RunnerTaskSuccess, nil, "done", "", nil, nil, time.Now().UTC()); err != nil {
+	if err := s.CompleteRunnerTask(claimed.ID, runnerID, claimed.Attempt, domain.RunnerTaskSuccess, nil, "done", "", nil, nil, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	var payload string
@@ -237,7 +237,7 @@ func TestMySQLRunnerTaskWithLargeSkillFileIsListedAndClaimed(t *testing.T) {
 	if !listed {
 		t.Fatal("task list dropped the large runner task")
 	}
-	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute)
+	claimed, ok, err := s.ClaimRunnerTask(runnerID, []string{"codex"}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok || claimed.ID != taskID || claimed.Attempt != 1 {
 		t.Fatalf("claim: ok=%v id=%q attempt=%d err=%v", ok, claimed.ID, claimed.Attempt, err)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,6 +79,55 @@ func requestAsync(hub *runnerControlHub, runnerID string, request domain.RunnerW
 		done <- workspaceResult{response, err}
 	}()
 	return done
+}
+
+func TestRunnerWorkspaceRequestWithFallbackNeverReplaysSentCommit(t *testing.T) {
+	hub := quietRunnerHub()
+	const runnerID = "native-runner"
+	commit := domain.RunnerWorkspaceRequest{RunID: "native-run", Operation: domain.RunnerWorkspaceOperationCheckpointCommit,
+		CheckpointTransfer: &domain.WorkspaceCheckpointTransfer{ID: "fixture-transfer"}}
+	var calls atomic.Int32
+	fallback := func(_ context.Context, target string, forwarded domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		calls.Add(1)
+		if target != runnerID || forwarded.RunID != commit.RunID || forwarded.Operation != commit.Operation ||
+			forwarded.CheckpointTransfer == nil || forwarded.CheckpointTransfer.ID != commit.CheckpointTransfer.ID {
+			t.Errorf("different workspace commit reached fallback: runner=%s request=%+v", target, forwarded)
+		}
+		return domain.RunnerWorkspaceResponse{Status: http.StatusOK}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	response, err := hub.requestWithFallback(ctx, runnerID, commit, false, false, nil, fallback)
+	if err != nil || response.Status != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("a missing local socket did not invoke its one fallback: %+v err=%v calls=%d", response, err, calls.Load())
+	}
+
+	conn := testRunnerConn(runnerID)
+	registerTestConn(hub, conn)
+	done := make(chan error, 1)
+	go func() {
+		_, err := hub.requestWithFallback(ctx, runnerID, commit, false, false, nil, fallback)
+		done <- err
+	}()
+	select {
+	case message := <-conn.send:
+		if message.Type != "workspace.request" || message.WorkspaceRequest == nil || message.WorkspaceRequest.Operation != commit.Operation {
+			t.Fatalf("the local socket did not receive the checkpoint commit: %+v", message)
+		}
+		// Simulate a disconnect after the Runner received the commit, before
+		// the caller learned whether it was applied.
+		conn.close()
+	case <-ctx.Done():
+		t.Fatal("the commit did not reach the local socket")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errRunnerWorkspaceUnavailable) || calls.Load() != 1 {
+			t.Fatalf("an unacknowledged local commit was replayed: err=%v fallback calls=%d", err, calls.Load())
+		}
+	case <-ctx.Done():
+		t.Fatal("the caller did not settle after the socket disconnected")
+	}
 }
 
 // A runner that is simply offline fails immediately instead of stalling the

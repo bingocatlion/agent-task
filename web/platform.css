@@ -1663,6 +1663,8 @@ textarea.pa-input{height:auto;min-height:76px;padding:9px 11px;resize:vertical;l
 .field-help:hover,.field-help:focus{border-color:var(--blue);color:var(--blue);outline:none}
 .mcp-section-title{margin:18px 0 10px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;color:var(--text)}
 .mcp-upload-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 14px}
+.mcp-form-error{margin:12px 0;color:var(--red);font-size:13px}
+.mcp-form-error:empty{display:none}
 .mcp-upload-row .button.hui-button{height:30px;min-height:30px;padding:0 12px;border:1px solid var(--hui-border-strong);border-radius:8px;background:var(--hui-surface);color:var(--hui-text);box-shadow:none;font-weight:500;transform:none}
 .mcp-upload-row .button.hui-button:hover{background:var(--hui-soft);transform:none;box-shadow:none}
 .mcp-upload-row .button.hui-button:disabled{opacity:.5}

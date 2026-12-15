@@ -17,7 +17,10 @@ let editing=true,environmentState=null,preparingEnvironment=false,environmentPol
 const painted=[];function paintEnvironment(info){environmentState=info;painted.push(info)}
 let completeAction,completePoll;
 let action=()=>new Promise(resolve=>completeAction=resolve);
-let fetch=()=>new Promise(resolve=>completePoll=resolve);
+const workspaceJSON=(path,{method='GET'}={})=>{
+ assert.equal(path,'/api/runs/test/workspace/preparation');
+ return method==='POST'?action():new Promise(resolve=>completePoll=resolve);
+};
 let retryAction;const setTimeout=fn=>{retryAction=fn;return 2},clearTimeout=()=>{};
 const setInterval=()=>1,clearInterval=()=>{};const runId='test';
 eval(source.slice(source.indexOf('  async function refreshEnvironment('),source.indexOf('  let currentInfo=')));
@@ -26,7 +29,7 @@ eval(source.slice(source.indexOf('  async function refreshEnvironment('),source.
  assert.equal(preparingEnvironment,true);
  const slowPoll=refreshEnvironment();
  completeAction({status:'ready',steps:[{name:'索引',status:'ready'}]});await preparation;
- completePoll({ok:true,json:async()=>({status:'preparing'})});await slowPoll;
+ completePoll({status:'preparing'});await slowPoll;
  assert.equal(environmentState.status,'ready','slow poll must not replace the completed result');
  assert.equal(preparingEnvironment,false);
  action=async()=>{throw new Error('dependency missing')};await prepareEnvironment();
@@ -68,7 +71,14 @@ async function openIDE({ status, readOnly = false, preparation }) {
   const preparationMethods = [];
   const commands = [];
   let startWorkbench;
+  window.URL = URL;
   window.URLSearchParams = URLSearchParams;
+  window.crypto = require('node:crypto').webcrypto;
+  window.AbortController = AbortController;
+  window.BroadcastChannel = class {
+    postMessage() {}
+    close() {}
+  };
   window.location = new URL('https://ide.test/vscode.html?run=test&embed=1');
   window.require = (_modules, start) => {
     startWorkbench = () => start({
@@ -81,7 +91,7 @@ async function openIDE({ status, readOnly = false, preparation }) {
   window.clearInterval = () => {};
   window.fetch = async (url, { method = 'GET' } = {}) => {
     const response = body => ({ ok: true, json: async () => body });
-    switch (url) {
+    switch (url.pathname) {
       case '/api/runs/test/workspace':
         return response({ available: true, readOnly });
       case '/api/runs/test/workspace/use':
@@ -93,6 +103,7 @@ async function openIDE({ status, readOnly = false, preparation }) {
         throw new Error('Unexpected request ' + method + ' ' + url);
     }
   };
+  dom.load('app/legacy-execution-sdk.js');
   dom.load('vscode.js');
   await dom.settle();
   assert.equal(typeof startWorkbench, 'function', 'the workbench should load in parallel with preparation');

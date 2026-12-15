@@ -113,7 +113,7 @@ func (e *Engine) applyObservation(r *domain.Run, nodeID string, observation doma
 	// and ignore it when the same Run has already accepted that observation.
 	// Internal observations have no ID and continue to receive one here.
 	if id := strings.TrimSpace(observation.ID); id != "" {
-		if e.repo.TelemetryEventExists(r.ID, id) {
+		if e.timeline().TelemetryEventExists(r.ID, id) {
 			return
 		}
 		for _, existing := range r.Telemetry {

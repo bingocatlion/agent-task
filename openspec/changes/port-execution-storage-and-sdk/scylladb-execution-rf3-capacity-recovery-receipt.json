@@ -1,0 +1,791 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "status": "quorum behavior verified; write latency gate failed",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "racks": 3,
+    "dataCenter": "mantis_dc",
+    "scyllaVersion": "2025.1.17",
+    "nodeArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "cqlTLSVerified": true,
+    "replication": 3,
+    "defaultConsistency": "LOCAL_QUORUM",
+    "serialConsistency": "LOCAL_SERIAL",
+    "executionSchema": 16,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "runnerProcesses": 1
+  },
+  "binaryEvidence": [
+    "execution-api-final-binary.log",
+    "execution-api-diagnostic-binary.log",
+    "runner-binary.log",
+    "rf3-production-status.log"
+  ],
+  "faultRecovery": {
+    "degraded": {
+      "file": "quorum-degraded.json",
+      "sha256": "ac0cf1d0a50372bad6730d0345371ad5c1980b1d9a6b137102592fd18ea2c21c",
+      "verifiedOperations": {
+        "read_run": 100,
+        "read_dispatch_key": 100,
+        "probe_absence": 1
+      },
+      "probe": {
+        "dispatch_key": "rf3-quorum-probe",
+        "request_body_sha256": "448d9328561b1dedc9aaa6d264f525cc3572267673f0c30b4f493bfd32bd1298"
+      }
+    },
+    "oneReplica": {
+      "file": "quorum-quorum-lost.json",
+      "sha256": "6dbeadf54004967f6eb889321e6542dbcc43571359abedd6ee64db28ac0e7338",
+      "verifiedOperations": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      },
+      "probe": {
+        "dispatch_key": "rf3-quorum-probe",
+        "request_body_sha256": "448d9328561b1dedc9aaa6d264f525cc3572267673f0c30b4f493bfd32bd1298"
+      },
+      "apiNonAcknowledgments": [
+        {
+          "operation": "prior_lookup",
+          "status": 503,
+          "body": {
+            "code": "credential_lookup_unavailable",
+            "error": "authentication service unavailable"
+          }
+        },
+        {
+          "operation": "probe_lookup",
+          "status": 503,
+          "body": {
+            "code": "credential_lookup_unavailable",
+            "error": "authentication service unavailable"
+          }
+        },
+        {
+          "operation": "prior_replay",
+          "status": 503,
+          "body": {
+            "code": "credential_lookup_unavailable",
+            "error": "authentication service unavailable"
+          }
+        },
+        {
+          "operation": "probe_dispatch",
+          "status": 503,
+          "body": {
+            "code": "credential_lookup_unavailable",
+            "error": "authentication service unavailable"
+          }
+        }
+      ],
+      "tlsCql": {
+        "consistency": "LOCAL_QUORUM",
+        "errorCode": 1000,
+        "replicasRequired": 2,
+        "replicasAlive": 1,
+        "log": "rf3-one-live-cql.log"
+      }
+    },
+    "recovered": {
+      "file": "quorum-recovered.json",
+      "sha256": "5fb85212216c53f73686fb8ebd5f3fae35af39391cdd74f4af9b01c57b4a1d7c",
+      "verifiedOperations": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1,
+        "probe_replay": 1,
+        "probe_read_run": 1,
+        "probe_read_dispatch_key": 1
+      },
+      "probe": {
+        "dispatch_key": "rf3-quorum-probe",
+        "request_body_sha256": "448d9328561b1dedc9aaa6d264f525cc3572267673f0c30b4f493bfd32bd1298",
+        "run_id": "run-sc-ahaffcdqy7quq3zjiuhldriseh7ixwrewxog4ooyu4mmlqwu7uzq"
+      },
+      "terminalNativeRunnerEvidence": {
+        "probe": {
+          "api": "http://127.0.0.1:52656",
+          "dispatch_key": "rf3-quorum-probe",
+          "run_id": "run-sc-ahaffcdqy7quq3zjiuhldriseh7ixwrewxog4ooyu4mmlqwu7uzq",
+          "run_status": "succeeded",
+          "dispatch_settled": true,
+          "by_key_run_id": "run-sc-ahaffcdqy7quq3zjiuhldriseh7ixwrewxog4ooyu4mmlqwu7uzq",
+          "native_proof_node_status": "succeeded",
+          "runner_id": "runner-xuTWb0QmmKSM28Ap"
+        },
+        "prior": {
+          "api": "http://127.0.0.1:52656",
+          "dispatch_key": "execution-capacity-rf3-baseline-0001",
+          "run_id": "run-sc-ilnbtorq722vhrfdaybdk7fscnsyx2ra7achc3hivcga5rnvklpa",
+          "run_status": "succeeded",
+          "dispatch_settled": true,
+          "by_key_run_id": "run-sc-ilnbtorq722vhrfdaybdk7fscnsyx2ra7achc3hivcga5rnvklpa",
+          "native_proof_node_status": "succeeded",
+          "runner_id": "runner-xuTWb0QmmKSM28Ap"
+        },
+        "probeFile": "quorum-probe-native-terminal-final.json",
+        "probeSHA256": "3d25b503b806b8cd1bcc153b68e93d29620d29c78782b5e9a4842d7205a33046",
+        "priorFile": "rf3-native-runner-settlement-observation.json"
+      }
+    }
+  },
+  "capacity": [
+    {
+      "file": "capacity-three-live.json",
+      "sha256": "3aad6717e8d8538411b4fba42508dd641770ef323920543757a33cbe0a29919a",
+      "target": {
+        "origin": "http://127.0.0.1:52656",
+        "backend": "scylladb",
+        "backend_version": "2025.1.17",
+        "topology": "one physical host, three ScyllaDB TLS racks, RF3, 3 of 3 live",
+        "metadata_source": "operator"
+      },
+      "workload": {
+        "runs": 100,
+        "concurrency": 20,
+        "request_timeout_ms": 15000
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "failed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 709.395,
+            "passed": false
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 89.307,
+            "passed": true
+          }
+        }
+      },
+      "operations": {
+        "dispatch_create": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 471.086,
+            "p95_ms": 709.395,
+            "p99_ms": 731.472,
+            "max_ms": 737.368
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.008,
+            "p95_ms": 0.019,
+            "p99_ms": 0.025,
+            "max_ms": 0.031
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 477.2014160000001,
+            "p95_ms": 712.6742080000004,
+            "p99_ms": 735.3823750000001,
+            "max_ms": 740.89275
+          }
+        },
+        "read_run": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 63.235,
+            "p95_ms": 85.861,
+            "p99_ms": 96.363,
+            "max_ms": 101.514
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 66.21312499999976,
+            "p95_ms": 87.86141700000007,
+            "p99_ms": 99.08312499999988,
+            "max_ms": 103.92554199999995
+          }
+        },
+        "dispatch_replay": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 54.791,
+            "p95_ms": 89.307,
+            "p99_ms": 99.127,
+            "max_ms": 100.065
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.008,
+            "p95_ms": 0.02,
+            "p99_ms": 0.021,
+            "max_ms": 0.024
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 56.79441699999961,
+            "p95_ms": 92.94058300000006,
+            "p99_ms": 102.94870900000001,
+            "max_ms": 103.73699999999985
+          }
+        },
+        "read_dispatch_key": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 62.622,
+            "p95_ms": 89.4,
+            "p99_ms": 96.736,
+            "max_ms": 98.101
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 65.96050000000014,
+            "p95_ms": 93.60508299999992,
+            "p99_ms": 99.23033299999997,
+            "max_ms": 100.38558299999977
+          }
+        }
+      }
+    },
+    {
+      "file": "capacity-two-live.json",
+      "sha256": "d61aef84c137a7bbeec96c979d68f1f54f94ca89c22f215bcd1930fceada385a",
+      "target": {
+        "origin": "http://127.0.0.1:52662",
+        "backend": "scylladb",
+        "backend_version": "2025.1.17",
+        "topology": "one physical host, three ScyllaDB TLS racks, RF3, 2 of 3 live",
+        "metadata_source": "operator"
+      },
+      "workload": {
+        "runs": 100,
+        "concurrency": 20,
+        "request_timeout_ms": 15000
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "failed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 319.469,
+            "passed": false
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 38.268,
+            "passed": true
+          }
+        }
+      },
+      "operations": {
+        "dispatch_create": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 203.756,
+            "p95_ms": 319.469,
+            "p99_ms": 361.163,
+            "max_ms": 364.051
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.006,
+            "p95_ms": 0.011,
+            "p99_ms": 0.014,
+            "max_ms": 0.02
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 205.81562499999995,
+            "p95_ms": 321.36300000000006,
+            "p99_ms": 364.862667,
+            "max_ms": 367.09579099999996
+          }
+        },
+        "read_run": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 36.853,
+            "p95_ms": 52.213,
+            "p99_ms": 55.631,
+            "max_ms": 56.867
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 39.266208000000006,
+            "p95_ms": 65.820334,
+            "p99_ms": 66.18041599999992,
+            "max_ms": 66.40529199999992
+          }
+        },
+        "dispatch_replay": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 26.518,
+            "p95_ms": 38.268,
+            "p99_ms": 40.519,
+            "max_ms": 41.438
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.006,
+            "p95_ms": 0.013,
+            "p99_ms": 0.018,
+            "max_ms": 0.021
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 29.11370799999986,
+            "p95_ms": 41.307374999999865,
+            "p99_ms": 43.39820800000007,
+            "max_ms": 43.67733300000009
+          }
+        },
+        "read_dispatch_key": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 34.445,
+            "p95_ms": 45.786,
+            "p99_ms": 48.043,
+            "max_ms": 48.062
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 37.223791000000006,
+            "p95_ms": 47.8079580000001,
+            "p99_ms": 49.57708300000013,
+            "max_ms": 50.757334000000014
+          }
+        }
+      }
+    },
+    {
+      "file": "capacity-diagnostic-c20.json",
+      "sha256": "53fc5d5b3780981953e21f828d01f67416d5f4063429b37d69d4b168c962af4e",
+      "target": {
+        "origin": "http://127.0.0.1:52662",
+        "backend": "scylladb",
+        "backend_version": "2025.1.17",
+        "topology": "one physical host, three ScyllaDB TLS racks, RF3, 3 of 3 live, instrumented API B",
+        "metadata_source": "operator"
+      },
+      "workload": {
+        "runs": 100,
+        "concurrency": 20,
+        "request_timeout_ms": 15000
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "failed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 622.139,
+            "passed": false
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 69.871,
+            "passed": true
+          }
+        }
+      },
+      "operations": {
+        "dispatch_create": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 399.275,
+            "p95_ms": 622.139,
+            "p99_ms": 650.878,
+            "max_ms": 655.707
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.007,
+            "p95_ms": 0.012,
+            "p99_ms": 0.022,
+            "max_ms": 0.023
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 403.353417,
+            "p95_ms": 624.1635000000001,
+            "p99_ms": 652.38375,
+            "max_ms": 657.2383329999998
+          },
+          "native_dispatch_stages": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50_ms": 14.453,
+              "p95_ms": 33.267,
+              "p99_ms": 40.676,
+              "max_ms": 41.904
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50_ms": 53.531,
+              "p95_ms": 78.19,
+              "p99_ms": 81.404,
+              "max_ms": 84.784
+            },
+            "execution_dispatch_target": {
+              "samples": 100,
+              "p50_ms": 76.77,
+              "p95_ms": 104.276,
+              "p99_ms": 108.661,
+              "max_ms": 109.761
+            },
+            "execution_dispatch_command": {
+              "samples": 100,
+              "p50_ms": 3.713,
+              "p95_ms": 4.357,
+              "p99_ms": 4.885,
+              "max_ms": 5.045
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 100,
+              "p50_ms": 242.147,
+              "p95_ms": 453.374,
+              "p99_ms": 489.441,
+              "max_ms": 505.116
+            },
+            "execution_dispatch_attach": {
+              "samples": 100,
+              "p50_ms": 3.254,
+              "p95_ms": 5.203,
+              "p99_ms": 8.315,
+              "max_ms": 10.051
+            }
+          }
+        },
+        "read_run": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 57.365,
+            "p95_ms": 110.246,
+            "p99_ms": 117.476,
+            "max_ms": 119.824
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 58.75045799999998,
+            "p95_ms": 111.63837500000011,
+            "p99_ms": 118.75645799999995,
+            "max_ms": 121.68962499999998
+          }
+        },
+        "dispatch_replay": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 49.759,
+            "p95_ms": 69.871,
+            "p99_ms": 75.907,
+            "max_ms": 76.867
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0.008,
+            "p95_ms": 0.017,
+            "p99_ms": 0.037,
+            "max_ms": 0.047
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 51.335000000000036,
+            "p95_ms": 72.05445899999995,
+            "p99_ms": 77.44120800000019,
+            "max_ms": 79.02862499999992
+          },
+          "native_dispatch_stages": {
+            "execution_authentication": {
+              "samples": 100,
+              "p50_ms": 15.682,
+              "p95_ms": 26.14,
+              "p99_ms": 28.686,
+              "max_ms": 30.337
+            },
+            "execution_dispatch_prepare": {
+              "samples": 100,
+              "p50_ms": 32.18,
+              "p95_ms": 46.182,
+              "p99_ms": 48.243,
+              "max_ms": 48.392
+            }
+          }
+        },
+        "read_dispatch_key": {
+          "service": {
+            "samples": 100,
+            "p50_ms": 61.031,
+            "p95_ms": 81.829,
+            "p99_ms": 85.561,
+            "max_ms": 87.375
+          },
+          "request_body_read": {
+            "samples": 100,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 100,
+            "p50_ms": 62.783500000000004,
+            "p95_ms": 83.86612500000001,
+            "p99_ms": 87.31241599999998,
+            "max_ms": 89.68033300000002
+          }
+        }
+      }
+    },
+    {
+      "file": "capacity-diagnostic-c02.json",
+      "sha256": "766b0dfcd506d48ff0b6edcbb0a0dc53360d28cb3e8667ad5411b71da3b27e64",
+      "target": {
+        "origin": "http://127.0.0.1:52662",
+        "backend": "scylladb",
+        "backend_version": "2025.1.17",
+        "topology": "one physical host, three ScyllaDB TLS racks, RF3, 3 of 3 live, instrumented API B",
+        "metadata_source": "operator"
+      },
+      "workload": {
+        "runs": 20,
+        "concurrency": 2,
+        "request_timeout_ms": 15000
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "passed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 52.684,
+            "passed": true
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 9.454,
+            "passed": true
+          }
+        }
+      },
+      "operations": {
+        "dispatch_create": {
+          "service": {
+            "samples": 20,
+            "p50_ms": 31.661,
+            "p95_ms": 52.684,
+            "p99_ms": 54,
+            "max_ms": 54
+          },
+          "request_body_read": {
+            "samples": 20,
+            "p50_ms": 0.007,
+            "p95_ms": 0.011,
+            "p99_ms": 0.039,
+            "max_ms": 0.039
+          },
+          "client_round_trip": {
+            "samples": 20,
+            "p50_ms": 32.578666,
+            "p95_ms": 53.83254099999999,
+            "p99_ms": 55.470541,
+            "max_ms": 55.470541
+          },
+          "native_dispatch_stages": {
+            "execution_authentication": {
+              "samples": 20,
+              "p50_ms": 1.87,
+              "p95_ms": 4.685,
+              "p99_ms": 7.007,
+              "max_ms": 7.007
+            },
+            "execution_dispatch_prepare": {
+              "samples": 20,
+              "p50_ms": 7.739,
+              "p95_ms": 13.298,
+              "p99_ms": 13.338,
+              "max_ms": 13.338
+            },
+            "execution_dispatch_target": {
+              "samples": 20,
+              "p50_ms": 7.067,
+              "p95_ms": 14.273,
+              "p99_ms": 14.903,
+              "max_ms": 14.903
+            },
+            "execution_dispatch_command": {
+              "samples": 20,
+              "p50_ms": 3.338,
+              "p95_ms": 4.218,
+              "p99_ms": 4.269,
+              "max_ms": 4.269
+            },
+            "execution_dispatch_enqueue": {
+              "samples": 20,
+              "p50_ms": 8.846,
+              "p95_ms": 13.784,
+              "p99_ms": 19.442,
+              "max_ms": 19.442
+            },
+            "execution_dispatch_attach": {
+              "samples": 20,
+              "p50_ms": 2.706,
+              "p95_ms": 3.216,
+              "p99_ms": 3.344,
+              "max_ms": 3.344
+            }
+          }
+        },
+        "read_run": {
+          "service": {
+            "samples": 20,
+            "p50_ms": 6.638,
+            "p95_ms": 9.153,
+            "p99_ms": 9.474,
+            "max_ms": 9.474
+          },
+          "request_body_read": {
+            "samples": 20,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 20,
+            "p50_ms": 7.920083999999974,
+            "p95_ms": 10.284124999999989,
+            "p99_ms": 11.553416999999996,
+            "max_ms": 11.553416999999996
+          }
+        },
+        "dispatch_replay": {
+          "service": {
+            "samples": 20,
+            "p50_ms": 5.833,
+            "p95_ms": 9.454,
+            "p99_ms": 9.522,
+            "max_ms": 9.522
+          },
+          "request_body_read": {
+            "samples": 20,
+            "p50_ms": 0.008,
+            "p95_ms": 0.011,
+            "p99_ms": 0.011,
+            "max_ms": 0.011
+          },
+          "client_round_trip": {
+            "samples": 20,
+            "p50_ms": 6.905708000000004,
+            "p95_ms": 10.567624999999964,
+            "p99_ms": 11.137292000000002,
+            "max_ms": 11.137292000000002
+          },
+          "native_dispatch_stages": {
+            "execution_authentication": {
+              "samples": 20,
+              "p50_ms": 1.851,
+              "p95_ms": 3.272,
+              "p99_ms": 3.953,
+              "max_ms": 3.953
+            },
+            "execution_dispatch_prepare": {
+              "samples": 20,
+              "p50_ms": 3.719,
+              "p95_ms": 6.15,
+              "p99_ms": 6.859,
+              "max_ms": 6.859
+            }
+          }
+        },
+        "read_dispatch_key": {
+          "service": {
+            "samples": 20,
+            "p50_ms": 6.17,
+            "p95_ms": 14.883,
+            "p99_ms": 18.231,
+            "max_ms": 18.231
+          },
+          "request_body_read": {
+            "samples": 20,
+            "p50_ms": 0,
+            "p95_ms": 0,
+            "p99_ms": 0,
+            "max_ms": 0
+          },
+          "client_round_trip": {
+            "samples": 20,
+            "p50_ms": 7.303042000000005,
+            "p95_ms": 16.430041000000017,
+            "p99_ms": 19.538250000000005,
+            "max_ms": 19.538250000000005
+          }
+        }
+      }
+    }
+  ],
+  "diagnosis": {
+    "slowestFreshDispatch": {
+      "key": "execution-capacity-rf3-diagnostic-c20-0098",
+      "wholeServiceMS": 655.707,
+      "stageMS": {
+        "execution_authentication": 22.583,
+        "execution_dispatch_prepare": 77.282,
+        "execution_dispatch_target": 69.303,
+        "execution_dispatch_command": 2.952,
+        "execution_dispatch_enqueue": 481.593,
+        "execution_dispatch_attach": 1.927
+      }
+    },
+    "storagePath": "FixedAdmissionQueue.Enqueue updates one Runner partition head and creates FIFO, ticket and operation rows in one conditional batch. Concurrent submissions re-read and retry when the head version changes.",
+    "interpretation": "Enqueue dominated the slowest C20 requests, and its p95 fell from 453.374 ms at concurrency 20 to 13.784 ms at concurrency 2. Client round-trip and request-body durations are reported separately.",
+    "enqueueLongestStageSamples": 96,
+    "slowestTenMedianEnqueuePercent": 73.23
+  },
+  "remaining": [
+    "Optimize the hot Runner enqueue path and re-run identical concurrency 20 workloads under the original 100 ms service gate.",
+    "Verify intended physically separate deployment topology and sustained end-to-end throughput."
+  ]
+}

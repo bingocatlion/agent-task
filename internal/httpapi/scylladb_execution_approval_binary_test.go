@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore/scylladb"
+)
+
+func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *testing.T) {
+	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
+	if executionBin == "" || runnerBin == "" || hubBin == "" {
+		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
+	}
+	_, writer, _, keyspace := newScyllaHTTPFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	t.Cleanup(cancel)
+	root := t.TempDir()
+	env := scyllaBinaryEnv(keyspace, "AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true")
+	first := startMongoFixtureProcess(t, root, "scylla-api-source", executionBin, env,
+		"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0")
+	base := executionProcessURL(t, ctx, first)
+	call := mongoExecutionHTTPCall(t, ctx)
+	call(base, http.MethodGet, "/api/health", nil, nil, http.StatusOK, nil)
+	call(base, http.MethodGet, "/api/runs", nil, nil, http.StatusUnauthorized, nil)
+
+	register := func(login string) (*http.Cookie, int64) {
+		t.Helper()
+		var result struct{ User domain.User }
+		session := call(base, http.MethodPost, "/api/auth/register",
+			map[string]string{"login": login, "password": "scylla-fixture-only-passphrase"}, nil, http.StatusOK, &result)
+		if session == nil || result.User.ID <= 0 {
+			t.Fatalf("Scylla API did not issue the %s account and session", login)
+		}
+		return session, result.User.ID
+	}
+	owner, ownerID := register("scylla-fixture-owner")
+	reviewer, reviewerID := register("scylla-fixture-reviewer")
+	viewer, viewerID := register("scylla-fixture-viewer")
+	outsider, _ := register("scylla-fixture-outsider")
+	const projectID, workflowID, sandboxID = "scylla-native-approval", "scylla-approval-flow", "native-proof"
+	call(base, http.MethodPut, "/api/projects", domain.Project{ID: projectID, Name: "Scylla native approval", OwnerID: ownerID,
+		Members: []domain.ProjectMember{{UserID: reviewerID, Role: domain.ProjectRoleMember}, {UserID: viewerID, Role: domain.ProjectRoleViewer}},
+	}, owner, http.StatusOK, nil)
+	call(base, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandboxID, Name: "Native proof", ProjectID: projectID,
+		Driver: domain.SandboxDriverNative,
+	}, owner, http.StatusOK, nil)
+	const proof = "Mantis Scylla approved original native attempt"
+	const filePath = "approval-proof.txt"
+	call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: workflowID, Name: "Native proof approval",
+		ProjectID: projectID, SandboxProfileID: sandboxID,
+		Nodes: []domain.WorkflowNode{
+			{ID: "proof", Name: "Proof", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script:          "printf '%s\\n' '" + proof + "'; printf '%s' '" + proof + "' > " + filePath,
+				ArtifactOutputs: []domain.ArtifactContract{{Name: "approval-proof", Path: filePath, Required: true}}},
+			{ID: "gate", Name: "Review Runner proof", Type: "approval"},
+		},
+		Edges: []domain.WorkflowEdge{{ID: "proof-gate", Source: "proof", Target: "gate", When: "success"}},
+	}, owner, http.StatusOK, nil)
+	call(base, http.MethodPost, "/api/workflows/"+workflowID+"/publish", nil, owner, http.StatusOK, nil)
+	var platformToken struct{ Token string }
+	call(base, http.MethodPost, "/api/auth/tokens", map[string]string{"name": "Hub dispatch"}, owner, http.StatusCreated, &platformToken)
+	var binding struct{ Code string }
+	call(base, http.MethodPost, "/api/runners/bind-codes", map[string]string{}, owner, http.StatusOK, &binding)
+	if platformToken.Token == "" || binding.Code == "" {
+		t.Fatal("Scylla API did not issue the required credentials")
+	}
+	accounts, err := scylladb.OpenAccountsRepo(ctx, writer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, err := scylladb.OpenProjectsRepo(ctx, writer, keyspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners, err := scylladb.OpenRunnersRepo(ctx, writer, keyspace, accounts, projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, runnerID := startBoundScyllaNativeRunner(t, ctx, runnerBin, base, binding.Code, runners, ownerID)
+	call(base, http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
+	worker := startMongoFixtureProcess(t, root, "scylla-approval-worker", executionBin, env,
+		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
+	hub := launchMongoWorkbenchHub(t, ctx, hubBin, base, projectID, workflowID, runnerID, platformToken.Token)
+	var receipt mongoWorkbenchHubDispatch
+	awaitMongoWorkbench(t, ctx, "Hub dispatch to actual native Scylla API", func() bool {
+		worker.requireRunning(t)
+		receipt = hub.submit()
+		return receipt.RunID != "" && receipt.TaskID == hub.taskID && receipt.Key != ""
+	})
+	second := startMongoFixtureProcess(t, root, "scylla-api-review", executionBin, env,
+		"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0")
+	reviewURL := executionProcessURL(t, ctx, second)
+	t.Run("issue_closure", func(t *testing.T) {
+		verifyScyllaBinaryIssueClosure(t, ctx, base, reviewURL, projectID, reviewer, viewer, outsider, reviewerID)
+	})
+	path := "/api/runs/" + receipt.RunID
+	var run domain.Run
+	awaitMongoWorkbench(t, ctx, "original native Runner reaches the review gate", func() bool {
+		worker.requireRunning(t)
+		runner.requireRunning(t)
+		call(reviewURL, http.MethodGet, path, nil, viewer, http.StatusOK, &run)
+		if run.Status == "failed" || run.Status == "cancelled" {
+			t.Fatalf("script before approval ended at %s: %+v", run.Status, run.Nodes["proof"])
+		}
+		return run.Status == "waiting" && run.Nodes["gate"] != nil && run.Nodes["gate"].Status == "waiting_approval"
+	})
+	proofNode := run.Nodes["proof"]
+	if proofNode == nil || proofNode.Status != "succeeded" || !strings.Contains(proofNode.Output, proof) || run.ExecutionContext.ExecutionRunnerID != runnerID {
+		t.Fatalf("waiting run did not preserve original Runner output: %+v", proofNode)
+	}
+	var fileID string
+	for _, item := range run.Artifacts {
+		if item.NodeID == "proof" && item.Name == "approval-proof" {
+			fileID = item.ID
+			break
+		}
+	}
+	if fileID == "" {
+		t.Fatal("waiting run omitted the original Runner artifact")
+	}
+	assertArtifact := func() {
+		t.Helper()
+		var file string
+		call(reviewURL, http.MethodGet, path+"/artifacts/"+url.PathEscape(fileID), nil, viewer, http.StatusOK, &file)
+		if file != proof {
+			t.Fatal("downloaded artifact differs from the native Runner result")
+		}
+	}
+	assertArtifact()
+	var byKey struct {
+		ID      string `json:"id"`
+		Settled bool   `json:"dispatchSettled"`
+	}
+	lookup := "/api/runs/by-dispatch-key/" + url.PathEscape(receipt.Key) + "?projectId=" + url.QueryEscape(projectID)
+	call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
+	if byKey.ID != receipt.RunID || byKey.Settled {
+		t.Fatalf("run was settled while it still awaited approval: %+v", byKey)
+	}
+	tasks, err := scylladb.OpenRunnerTasksRepo(ctx, writer, keyspace, runners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, err := scylladb.FixedNativeScriptTaskID(run.ID, "proof", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptAttempt, found := tasks.RunnerTask(taskID)
+	if !found || scriptAttempt.Attempt != 1 || scriptAttempt.Status != domain.RunnerTaskSuccess || scriptAttempt.StartedAt == nil {
+		t.Fatal("waiting run did not retain the successful original script attempt")
+	}
+	waitingRevision := run.Revision
+	worker.stop()
+	worker = startMongoFixtureProcess(t, root, "scylla-approval-successor", executionBin, env,
+		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
+	awaitMongoWorkbench(t, ctx, "replacement Scylla Worker readiness", func() bool {
+		worker.requireRunning(t)
+		return strings.Contains(worker.logs(), "ScyllaDB execution Worker ready")
+	})
+	call(reviewURL, http.MethodGet, path, nil, viewer, http.StatusOK, &run)
+	if run.Status != "waiting" || run.Revision != waitingRevision || run.Nodes["gate"] == nil || run.Nodes["gate"].Status != "waiting_approval" {
+		t.Fatal("replacement Worker changed the persisted approval gate")
+	}
+	gate := run.Nodes["gate"]
+	const reviewNote = "Checked original Runner artifact"
+	decision := domain.HumanDecision{NodeID: gate.NodeID, Context: reviewNote,
+		Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
+	call(reviewURL, http.MethodGet, path, nil, outsider, http.StatusForbidden, nil)
+	call(reviewURL, http.MethodPost, path+"/approve", decision, viewer, http.StatusForbidden, nil)
+	call(reviewURL, http.MethodPost, path+"/approve", decision, reviewer, http.StatusOK, nil)
+	call(base, http.MethodPost, path+"/approve", decision, reviewer, http.StatusConflict, nil)
+	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
+	call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
+	if byKey.ID != receipt.RunID || !byKey.Settled {
+		t.Fatalf("Hub received a different or unsettled execution: %+v", byKey)
+	}
+	call(reviewURL, http.MethodGet, path, nil, viewer, http.StatusOK, &run)
+	if run.Status != "succeeded" || run.Nodes["gate"] == nil || run.Nodes["gate"].Approval == nil || run.Nodes["gate"].Approval.UserID != reviewerID ||
+		run.ExecutionContext.ExecutionRunnerID != runnerID {
+		t.Fatal("the original run did not retain its authenticated decision and assigned Runner")
+	}
+	var decisionFile string
+	for _, item := range run.Artifacts {
+		if item.NodeID == "gate" && item.Name == "decision" {
+			if decisionFile != "" {
+				t.Fatal("the same gate created multiple approval artifacts")
+			}
+			decisionFile = item.ID
+		}
+	}
+	if decisionFile == "" {
+		t.Fatal("the completed run did not retain its approval artifact")
+	}
+	var decisionText string
+	call(reviewURL, http.MethodGet, path+"/artifacts/"+url.PathEscape(decisionFile), nil, viewer, http.StatusOK, &decisionText)
+	if !strings.Contains(decisionText, reviewNote) || !strings.Contains(decisionText, "scylla-fixture-reviewer") {
+		t.Fatal("approval artifact omitted its authenticated reviewer or note")
+	}
+	assertArtifact()
+	settledScript, found := tasks.RunnerTask(taskID)
+	if !found || settledScript.Attempt != scriptAttempt.Attempt || settledScript.Status != scriptAttempt.Status || settledScript.StartedAt == nil ||
+		!settledScript.StartedAt.Equal(*scriptAttempt.StartedAt) {
+		t.Fatal("the replacement Worker did not preserve the original Runner script attempt")
+	}
+	workspace := filepath.Join(filepath.Dir(runner.logPath), "workspace", "runs", run.ID, "workspace")
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("dispatch settled before cleanup of the original workspace: %v", err)
+	}
+	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s via dispatch key %s", run.ID, hub.taskID, receipt.Key)
+}
+
+func verifyScyllaBinaryIssueClosure(t *testing.T, ctx context.Context, base, peer, projectID string,
+	member, viewer, outsider *http.Cookie, memberID int64,
+) {
+	t.Helper()
+	call := mongoExecutionHTTPCall(t, ctx)
+	var current struct {
+		IssueClosureEnabled  bool `json:"issueClosureEnabled"`
+		IssueDispatchEnabled bool `json:"issueDispatchEnabled"`
+		IssueDeletionEnabled bool `json:"issueDeletionEnabled"`
+	}
+	call(peer, http.MethodGet, "/api/auth/current", nil, member, http.StatusOK, &current)
+	if !current.IssueClosureEnabled || !current.IssueDispatchEnabled || !current.IssueDeletionEnabled {
+		t.Fatal("packaged Scylla API did not advertise its exact Issue capabilities")
+	}
+	var created issueDeletionView
+	call(base, http.MethodPost, "/api/issues", domain.Issue{ProjectID: projectID, Title: "Packaged Scylla Issue closure"}, member, http.StatusOK, &created)
+	if created.ID == "" || !created.ClosureAllowed {
+		t.Fatal("the writer API did not create an open Issue")
+	}
+	path := "/api/issues/" + url.PathEscape(created.ID)
+	readIssue := func(base string, actor *http.Cookie) issueDeletionView {
+		t.Helper()
+		var detail struct {
+			Issue issueDeletionView `json:"issue"`
+		}
+		call(base, http.MethodGet, path, nil, actor, http.StatusOK, &detail)
+		return detail.Issue
+	}
+	call(peer, http.MethodPost, path+"/close", nil, viewer, http.StatusForbidden, nil)
+	call(peer, http.MethodGet, path, nil, outsider, http.StatusForbidden, nil)
+	call(base, http.MethodPost, path+"/close", nil, member, http.StatusOK, nil)
+	closed := readIssue(peer, viewer)
+	if closed.ID != created.ID || closed.ProjectID != projectID || closed.Status != "closed" || closed.CloseSource != "manual" ||
+		closed.ClosureAllowed || !closed.ReopenAllowed || closed.CompletedAt.IsZero() || len(closed.Operations) != len(created.Operations)+1 {
+		t.Fatalf("peer close proof for %s returned id=%q project=%q status=%q source=%q close=%t reopen=%t operations=%d",
+			created.ID, closed.ID, closed.ProjectID, closed.Status, closed.CloseSource, closed.ClosureAllowed, closed.ReopenAllowed, len(closed.Operations))
+	}
+	if operation := closed.Operations[len(closed.Operations)-1]; operation.Action != "close" || operation.ActorUserID != memberID {
+		t.Fatalf("peer close proof recorded action=%q actor=%d, expected close by %d", operation.Action, operation.ActorUserID, memberID)
+	}
+	call(peer, http.MethodPost, path+"/reopen", nil, member, http.StatusOK, nil)
+	reopened := readIssue(base, member)
+	if reopened.ID != created.ID || reopened.Status != "todo" || reopened.CloseSource != "" || !reopened.ClosureAllowed || reopened.ReopenAllowed ||
+		!reopened.CompletedAt.IsZero() || len(reopened.Operations) != len(closed.Operations)+1 {
+		t.Fatalf("writer reopen proof for %s returned id=%q status=%q source=%q close=%t reopen=%t operations=%d",
+			created.ID, reopened.ID, reopened.Status, reopened.CloseSource, reopened.ClosureAllowed, reopened.ReopenAllowed, len(reopened.Operations))
+	}
+	if operation := reopened.Operations[len(reopened.Operations)-1]; operation.Action != "reopen" || operation.ActorUserID != memberID {
+		t.Fatalf("writer reopen proof recorded action=%q actor=%d, expected reopen by %d", operation.Action, operation.ActorUserID, memberID)
+	}
+	t.Logf("two packaged Scylla APIs closed and reopened Issue %s for member %d", created.ID, memberID)
+}

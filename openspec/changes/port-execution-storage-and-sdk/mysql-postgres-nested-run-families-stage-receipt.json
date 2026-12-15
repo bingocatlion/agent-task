@@ -1,0 +1,65 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_frozen_project_settled_parent_child_families_verified",
+  "sourceAggregateSHA256": "83f12995a39bd552098c06c7a35bbfdb750ce8916ffb659bd551078f9b7957c0",
+  "topology": "isolated MySQL 8.4.13 and PostgreSQL 16.15 on loopback, PostgreSQL TLS verify-full and separate runtime and migration accounts",
+  "tests": [
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/nested_run_families"
+  ],
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 6.594,
+  "verified": {
+    "keyedRoot": "nested-family-root",
+    "unkeyedRoot": "nested-family-unkeyed-root",
+    "originalChildIDs": [
+      "nested-family-10-current",
+      "nested-family-11-grandchild",
+      "nested-family-20-detached",
+      "nested-family-30-sibling",
+      "nested-family-unkeyed-child"
+    ],
+    "parentNodeTraceWorkspaceTimestampsAndOriginalProjectScope": true,
+    "originalChildApprovalArtifactAndRunLogCursors": true,
+    "originalRootReplayAndInheritedRestartFence": true,
+    "registeredOriginalRootAndSealOnly": 2,
+    "createdOrCopiedRunnerWorkRows": 0,
+    "sharedWorkspaceReleaseAndDistinctLegacyCleanupProven": true,
+    "refusedCycleWrongParentNodeExternalSourceOrTargetReferenceActiveChildLeaseAndInvalidCleanup": true,
+    "lateSiblingLogWriteRolledBackEntireProject": true,
+    "originalPublicSingleRootScopePreserved": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-nested-families-cli-race.log",
+      "sha256": "312065576648216d2a7a6ee2d9610578911a9ba5767d155813df5d747d9e31d9"
+    },
+    {
+      "file": "mysql-postgres-nested-families-fixture-cleanup.log",
+      "sha256": "387be1a81187c6629cfd0e45941f164c0e64adb11f0c68bd4a454f333c587529"
+    },
+    {
+      "file": "mysql-postgres-nested-families-fixture.log",
+      "sha256": "9e912ad92de91002e4af7826c6ba73914fa12159d0bf0bfacb21a5ceac9ae8ec"
+    },
+    {
+      "file": "mysql-postgres-nested-families-postgres-cleanup.log",
+      "sha256": "76a6e1353b38a921476d067c9faa6c91a12fa1632c730173aab3d52a80c99f73"
+    },
+    {
+      "file": "mysql-postgres-nested-families-postgres-fixture.log",
+      "sha256": "ff9b1b3fbd2002a5ad611f9e3be1d0df7f98d5b616bbe63fe503cde2bc9de85f"
+    },
+    {
+      "file": "mysql-postgres-nested-families-source-sha.log",
+      "sha256": "83f12995a39bd552098c06c7a35bbfdb750ce8916ffb659bd551078f9b7957c0"
+    }
+  ],
+  "remaining": [
+    "Dangling or deleted family members; archived role groups and handoffs; private, retained or unproven workspaces and ancillary data.",
+    "Production-scale staging, operator write freeze, activation, reconciliation and rollback using the actual source dataset."
+  ]
+}

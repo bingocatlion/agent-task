@@ -1,0 +1,35 @@
+{
+  "status": "existing_approval_passed_new_rework_partial",
+  "sourceManifestSHA256": "4adbbc8e044f8a88c0eb8cae37b6f402b410750486efe2d79f863d3fd7f75202",
+  "nativeBuild": {
+    "exit": 0,
+    "runnerVersion": "0.13.6",
+    "arm64BinaryHashes": {
+      "mantis-execution": "b33d6a010b8cd183151ac7dfdf0cda2b2a8f7161a78331a066a8c9cff844f5e7",
+      "mantis-runner": "395a696ac1bc1bb6dea6c575f64e346cbbc6c63c8ba68541a0dda858fd41d2b1",
+      "mantis-hub": "4ba18c949ac059808617380ce6c76bfe165ba492dd0b5065bcf142d45efc053a"
+    }
+  },
+  "scylla": {
+    "version": "2025.1.17",
+    "fixtureEnvironment": "local disposable development loopback CQL; separate owned DB per case",
+    "existingApprovalRegression": {
+      "exit": 0,
+      "actualHubOriginalTaskAndChecklistWriteback": true,
+      "seconds": 11.49,
+      "log": "current-live-r3.jFLMLF/scylla-approval-live-race.log",
+      "sha256": "fbf6b1fb0a5fee403e17d288826a973d58ff592b1063558203eeaa8a9cd7ca78"
+    },
+    "newReworkBinary": {
+      "exit": 1,
+      "sameRunSecondAttemptReached": true,
+      "oneConcurrentRejectSucceededAndOneStale": true,
+      "priorTaskTamperReadRejectedHTTP400": true,
+      "fixtureExpectedHTTP500": true,
+      "terminalApprovalAndReplayReached": false,
+      "log": "current-live-r3.jFLMLF/scylla-rework-live-race.log",
+      "sha256": "680e32e58b067ed68884b74e1d7eae3a4d05650b909b180e1232f9eae88ad183"
+    }
+  },
+  "ownedDatabaseFixturesRemoved": true
+}

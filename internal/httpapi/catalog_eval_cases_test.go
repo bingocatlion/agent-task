@@ -451,7 +451,7 @@ func TestRoomDecisionValidation(t *testing.T) {
 
 func TestCatalogMCPAndGenericHelperBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	definitions := []domain.MCPServerDefinition{
 		{ID: "cvb-r2-mcp-same", Name: "Same", Scope: "project", ProjectID: "platform", Transport: "http", URL: "https://example.test/same"},
 		{ID: "cvb-r2-mcp-other", Name: "Other", Scope: "project", ProjectID: "other", MarketID: "market-x", Transport: "http", URL: "https://example.test/other"},
@@ -733,7 +733,7 @@ func TestCatalogRemainingReachableBranches(t *testing.T) {
 		t.Errorf("workflow revision conflict = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	direct := cvBDirectHandlerRequest(t, f, http.MethodPatch, "/repositories", nil, h.repositories, nil, true)
 	if direct.Code != http.StatusOK {
 		t.Fatalf("unsupported repository method = %d", direct.Code)
@@ -747,10 +747,10 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	f.s.Close()
 	d := &deps{repo: f.s, engine: f.e}
-	catalog := &catalogHandlers{deps: d}
+	catalog := &catalogHandlers{deps: d, workflowStore: d.repo.CatalogRepo, assetStore: d.repo.CatalogRepo}
 	runs := &runsHandlers{deps: d}
 	schedules := &scheduleHandlers{deps: d}
-	runners := &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry()}
+	runners := &runnersHandlers{deps: d, taskStore: f.s.RunnersRepo, runnerWaiters: newRunnerWaiterRegistry()}
 	tokens := &tokenHandlers{deps: d}
 
 	cases := []struct {
@@ -846,7 +846,7 @@ func TestCatalogAnonymousPersonalMCPClone(t *testing.T) {
 	if err := f.s.PutAgent(agent); err != nil {
 		t.Fatal(err)
 	}
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	router := gin.New()
 	router.POST("/api/agents/:id/clone", h.agent)
 	rec := httptest.NewRecorder()

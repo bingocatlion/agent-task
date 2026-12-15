@@ -5,22 +5,24 @@ import (
 	"fmt"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"gorm.io/gorm"
 )
 
-var ErrIssueBusy = errors.New("需求正在澄清或执行 LOOP，请先停止后再删除")
-var ErrIssueSucceeded = errors.New("需求已有成功运行记录，不允许删除")
-var ErrIssueForceRequired = errors.New("需求已有执行记录或已完成，请确认强制删除")
-var ErrIssueNotFound = errors.New("issue not found")
+var (
+	ErrIssueBusy          = issuestore.ErrIssueBusy
+	ErrIssueSucceeded     = issuestore.ErrIssueSucceeded
+	ErrIssueForceRequired = issuestore.ErrIssueForceRequired
+	ErrIssueNotFound      = issuestore.ErrIssueNotFound
+)
 
-type IssueDeletionMode int
+type IssueDeletionMode = issuestore.DeletionMode
 
 const (
-	IssueDeleteNormal IssueDeletionMode = iota
-	IssueDeleteForce
-	// IssueDeleteUnsuccessful preserves the cleanup policy of internal callers.
-	IssueDeleteUnsuccessful
+	IssueDeleteNormal       = issuestore.DeleteNormal
+	IssueDeleteForce        = issuestore.DeleteForce
+	IssueDeleteUnsuccessful = issuestore.DeleteUnsuccessful
 )
 
 // IssueDeletionRuns checks every linked run before any destructive cleanup.
@@ -94,14 +96,7 @@ func (r *IssuesRepo) DeleteIssueAfterRunCleanup(id string, mode IssueDeletionMod
 	})
 }
 
-// IssueDeletionBlock explains active work that prevents deleting a requirement.
-// RunID is only populated for an existing run, including legacy task-linked runs.
-type IssueDeletionBlock struct {
-	Code   string `json:"code"`
-	Reason string `json:"reason"`
-	RunID  string `json:"runId,omitempty"`
-	TaskID string `json:"taskId,omitempty"`
-}
+type IssueDeletionBlock = issuestore.DeletionBlock
 
 type IssueDeletionState struct {
 	Block      *IssueDeletionBlock
@@ -115,8 +110,16 @@ func (s *IssueDeletionState) RequiresForce() bool {
 }
 
 // IssueDeletionStates checks complete execution history in two bulk queries.
-func (r *IssuesRepo) IssueDeletionStates(issues []domain.Issue) (map[string]*IssueDeletionState, error) {
-	return r.issueDeletionStates(r.DB, issues)
+func (r *IssuesRepo) IssueDeletionStates(issues []domain.Issue) (map[string]issuestore.DeletionState, error) {
+	states, err := r.issueDeletionStates(r.DB, issues)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]issuestore.DeletionState, len(states))
+	for id, state := range states {
+		out[id] = issuestore.DeletionState{Block: state.Block, ForceRequired: state.RequiresForce()}
+	}
+	return out, nil
 }
 
 func (r *IssuesRepo) issueDeletionStates(db *gorm.DB, issues []domain.Issue) (map[string]*IssueDeletionState, error) {
@@ -192,7 +195,7 @@ func (s *IssueDeletionState) addTask(taskID, status string) {
 	switch status {
 	case "completed", "succeeded":
 		s.successful = true
-	case "failed", "cancelled":
+	case "failed", "cancelled", issuestore.TaskStatusDispatchAbandoned:
 	default:
 		if s.Block == nil {
 			s.Block = &IssueDeletionBlock{Code: "active", Reason: "仍有未结束的任务，请先处理或停止后再删除", TaskID: taskID}

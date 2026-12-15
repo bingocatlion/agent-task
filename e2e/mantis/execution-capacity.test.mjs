@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
+} from './execution-capacity.mjs';
+
+test('reads the fractional service duration from a combined Server-Timing header', () => {
+  assert.equal(readExecutionTiming('other;desc="a, execution_system;dur=900", ' +
+    'execution_system;dur=99.999, execution_request_body_read;dur=120.000'), 99.999);
+  assert.equal(readExecutionTiming('execution_system;dur=100.000'), 100);
+});
+
+test('rejects missing, ambiguous and invalid service durations', () => {
+  for (const header of [null, '', 'execution_request_body_read;dur=100.000', 'other;desc="a, execution_system;dur=900"']) {
+    assert.throws(() => readExecutionTiming(header), /missing_execution_system/);
+  }
+  for (const header of ['execution_system', 'execution_system;dur=-1', 'execution_system;dur=0.000',
+    'execution_system;dur=NaN', 'execution_system;dur=100ms', 'execution_system;dur=1;dur=2',
+    'execution_system;dur=1, execution_system;dur=2', 'execution_system;dur=' + '9'.repeat(310)]) {
+    assert.throws(() => readExecutionTiming(header), /invalid_execution_system/);
+  }
+});
+
+test('keeps request body timing separate and preserves zero-length measurements', () => {
+  assert.equal(readRequestBodyTiming('execution_system;dur=8.402, execution_request_body_read;dur=0.000'), 0);
+  assert.equal(readRequestBodyTiming('execution_system;dur=8.402, execution_request_body_read;dur=0.137'), 0.137);
+  assert.equal(readRequestBodyTiming('execution_system;dur=8.402'), null);
+  assert.throws(() => readRequestBodyTiming('execution_request_body_read;dur=NaN'), /invalid_execution_request_body_read/);
+});
+
+test('reads only present native dispatch stages and keeps malformed diagnostics separate', () => {
+  assert.deepEqual(readNativeDispatchTiming('execution_system;dur=709.395, execution_authentication;dur=4.010, ' +
+    'execution_dispatch_prepare;dur=0.000, execution_dispatch_target;dur=3.405, ' +
+    'execution_dispatch_command;dur=801.101, execution_dispatch_enqueue;dur=NaN, ' +
+    'execution_dispatch_enqueue;dur=1.000, misc;desc="a, execution_dispatch_attach;dur=9"'), {
+    stages: { execution_authentication: 4.01, execution_dispatch_prepare: 0, execution_dispatch_target: 3.405,
+      execution_dispatch_command: 801.101 },
+    invalid: ['execution_dispatch_enqueue'],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_system;dur=89.307'), { stages: {}, invalid: [] });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_writer;dur=3, execution_dispatch_replay_lookup;dur=5, ' +
+    'execution_dispatch_project;dur=1, execution_dispatch_workflow;dur=2, execution_dispatch_sandbox;dur=4'), {
+    stages: { execution_dispatch_writer: 3, execution_dispatch_replay_lookup: 5, execution_dispatch_project: 1,
+      execution_dispatch_workflow: 2, execution_dispatch_sandbox: 4 },
+    invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_target;dur=11, execution_dispatch_target_opening;dur=3, ' +
+    'execution_dispatch_target_project_accounts;dur=6, execution_dispatch_target_closing;dur=2, execution_dispatch_target_retry;dur=4'), {
+    stages: { execution_dispatch_target: 11, execution_dispatch_target_opening: 3,
+      execution_dispatch_target_project_accounts: 6, execution_dispatch_target_closing: 2, execution_dispatch_target_retry: 4 },
+    invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_attach;dur=-1'), {
+    stages: {}, invalid: ['execution_dispatch_attach'],
+  });
+});
+
+test('records optional Mongo dispatch stages without changing the service gate', () => {
+  const header = 'execution_system;dur=98.999, execution_dispatch_prepare;dur=5.115, ' +
+    'execution_dispatch_engine;dur=81.300, execution_dispatch_mongo_admission_wait;dur=2.100, ' +
+    'execution_dispatch_mongo_transaction;dur=78.200, execution_dispatch_mongo_retry;dur=64.200';
+  assert.equal(readExecutionTiming(header), 98.999);
+  assert.deepEqual(readNativeDispatchTiming(header), {
+    stages: { execution_dispatch_prepare: 5.115, execution_dispatch_engine: 81.3, execution_dispatch_mongo_admission_wait: 2.1,
+      execution_dispatch_mongo_transaction: 78.2, execution_dispatch_mongo_retry: 64.2 },
+    invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_prepare;dur=2.000, execution_dispatch_mongo_retry;dur=undefined'), {
+    stages: { execution_dispatch_prepare: 2 },
+    invalid: ['execution_dispatch_mongo_retry'],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_mongo_admission_bypass;dur=0.003'), {
+    stages: { execution_dispatch_mongo_admission_bypass: 0.003 }, invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_mongo_admission_batch;dur=7.183'), {
+    stages: { execution_dispatch_mongo_admission_batch: 7.183 }, invalid: [],
+  });
+});
+
+test('reports unrounded nearest-rank percentiles and null for empty distributions', () => {
+  assert.deepEqual(latencyDistribution([150, ...Array(18).fill(1.001), 99.999]),
+    { samples: 20, p50_ms: 1.001, p95_ms: 99.999, p99_ms: 150, max_ms: 150 });
+  assert.deepEqual(latencyDistribution([]), { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null });
+});

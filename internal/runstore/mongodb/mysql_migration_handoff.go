@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"agentflow/internal/executionstorage"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
+)
+
+const (
+	mysqlMongoDecisionID   = "handoff"
+	mysqlMongoRuntimeFence = "execution_mysql_migration_runtime_fence_v1"
+	mysqlMongoFenceID      = "candidate"
+	mysqlMongoHandoffKind  = "mysql-mongodb-project-handoff"
+)
+
+type MySQLMongoHandoffAction string
+
+const (
+	AuthorizeMySQLMongoHandoff MySQLMongoHandoffAction = "migration-mongodb-authorize"
+	AbortMySQLMongoHandoff     MySQLMongoHandoffAction = "migration-mongodb-abort"
+)
+
+type MySQLMongoHandoffIntent struct {
+	Stage               MySQLMongoProjectMigration `json:"stage" bson:"stage"`
+	Candidate           MySQLMongoCandidate        `json:"candidate" bson:"candidate"`
+	VerifiedStageSHA256 string                     `json:"verifiedStageSha256" bson:"verified_stage_sha256"`
+	RuntimeAccount      MongoMigrationAccount      `json:"runtimeAccount" bson:"runtime_account"`
+}
+
+func (intent MySQLMongoHandoffIntent) Validate() error {
+	if err := intent.Stage.Validate(intent.Candidate); err != nil {
+		return err
+	}
+	candidate := intent.Candidate
+	if !mongoMigrationSHA(intent.VerifiedStageSHA256) || !validMySQLMongoAccount(intent.RuntimeAccount) ||
+		slices.Contains([]MongoMigrationAccount{candidate.Administrator, candidate.Stager, candidate.Reader}, intent.RuntimeAccount) {
+		return errors.New("MongoDB handoff requires the exact verified stage SHA-256 and a separate exact runtime account")
+	}
+	return nil
+}
+
+type MySQLMongoHandoffReceipt struct {
+	Kind                    string                  `json:"kind" bson:"kind"`
+	Version                 int                     `json:"version" bson:"version"`
+	Scope                   string                  `json:"scope" bson:"scope"`
+	State                   string                  `json:"state" bson:"state"`
+	Intent                  MySQLMongoHandoffIntent `json:"intent" bson:"intent"`
+	DecidedAt               time.Time               `json:"decidedAt" bson:"decided_at"`
+	RuntimeWriterAuthorized bool                    `json:"runtimeWriterAuthorized" bson:"runtime_writer_authorized"`
+}
+
+const mysqlMongoHandoffScope = "isolated-settled-project-worker"
+
+type mysqlMongoHandoffRecord struct {
+	ID                       string `bson:"_id"`
+	MySQLMongoHandoffReceipt `bson:",inline"`
+}
+
+type mysqlMongoFenceRecord struct {
+	CandidateIdentitySHA256 string `bson:"candidate_identity_sha256"`
+	JournalDatabase         string `bson:"journal_database"`
+}
+
+// ApplyMySQLMongoHandoff commits a single append-only authorization or abort.
+// The DBA narrows the staging principal to journal inserts before deciding and
+// provisions the separate runtime account only after observing authorization.
+// The method never changes credentials, role grants, or MySQL's durable fence.
+func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQLMongoHandoffAction,
+	intent MySQLMongoHandoffIntent, openSource func(context.Context) (*sql.DB, error),
+) (MySQLMongoHandoffReceipt, error) {
+	var zero MySQLMongoHandoffReceipt
+	if err := intent.Validate(); err != nil {
+		return zero, err
+	}
+	state := "authorized"
+	if action == AbortMySQLMongoHandoff {
+		state = "aborted"
+	} else if action != AuthorizeMySQLMongoHandoff {
+		return zero, errors.New("unknown MongoDB migration handoff action")
+	}
+	candidate := intent.Candidate
+	target, err := openMySQLMongoCandidateWithAccount(ctx, db, candidate, candidate.Stager, func(resource bson.Raw, action string) bool {
+		return allowedMySQLMongoHandoffPrivilege(candidate, resource, action)
+	})
+	if err != nil {
+		return zero, err
+	}
+	if _, err := mysqlMongoCollectionUUID(ctx, target.execution, mysqlMongoRuntimeFence); err != nil {
+		return zero, errors.New("MongoDB handoff requires its preinstalled execution runtime fence")
+	}
+	existing, err := transaction(ctx, target.execution.Client(), func(ctx context.Context) (MySQLMongoHandoffReceipt, error) {
+		return readExactMySQLMongoHandoff(ctx, target, intent, state)
+	})
+	if err != nil {
+		return zero, err
+	}
+	if existing.Kind != "" {
+		if err := checkMySQLMongoDecisionIsolation(ctx, target.execution, existing, false); err != nil {
+			return zero, err
+		}
+		return existing, nil
+	}
+	if err := checkMySQLMongoIsolation(ctx, target.execution, candidate, nil, false); err != nil {
+		return zero, err
+	}
+	if openSource == nil {
+		return zero, errors.New("a new MongoDB handoff decision requires the original fenced MySQL source")
+	}
+	source, err := openSource(ctx)
+	if err != nil {
+		return zero, err
+	}
+	if source == nil {
+		return zero, errors.New("MongoDB handoff source opener returned no MySQL connection")
+	}
+	defer source.Close()
+	sourceIntent := executionstorage.MySQLMongoHandoffSource{
+		ProjectID: intent.Stage.ProjectID, BatchID: intent.Stage.BatchID, IdentitySHA256: intent.Stage.SourceIdentitySHA256,
+		ExportSHA256: intent.Stage.SourceSHA256, CandidateSHA256: intent.Stage.TargetIdentitySHA256,
+	}
+	var result MySQLMongoHandoffReceipt
+	err = executionstorage.WithMySQLMongoHandoffSource(ctx, source, sourceIntent, state == "authorized",
+		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+			journal := true
+			concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
+			result, err = transactionWithWriteConcern(ctx, target.execution.Client(), concern,
+				func(tx context.Context) (MySQLMongoHandoffReceipt, error) {
+					decision, err := readExactMySQLMongoHandoff(tx, target, intent, state)
+					if err != nil || decision.Kind != "" {
+						return decision, err
+					}
+					return insertMySQLMongoHandoff(ctx, tx, target, intent, state, snapshot, checkSource)
+				})
+			return err
+		})
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
+
+func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent, state string,
+	snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error,
+) (MySQLMongoHandoffReceipt, error) {
+	var zero MySQLMongoHandoffReceipt
+	if err := checkMySQLMongoRuntimeStopped(tx, target.execution); err != nil {
+		return zero, err
+	}
+	authorize := state == "authorized"
+	if err := verifyMySQLMongoHandoffStage(tx, target, intent, authorize); err != nil {
+		return zero, err
+	}
+	if authorize {
+		if err := verifyMySQLMongoAnchors(tx, target.execution, snapshot); err != nil {
+			return zero, err
+		}
+		if err := checkMySQLMongoDispatchReadback(tx, target.execution, snapshot); err != nil {
+			return zero, err
+		}
+		if err := checkMySQLMongoHandoffTargetScope(tx, target.execution, snapshot); err != nil {
+			return zero, err
+		}
+	}
+	// Account and database inventory commands cannot run in the snapshot
+	// transaction. Check them on the client immediately before the write.
+	candidate := intent.Candidate
+	if err := checkMySQLMongoIsolation(ctx, target.execution, candidate, nil, false); err != nil {
+		return zero, err
+	}
+	if err := checkMySQLMongoAccount(ctx, target.execution, candidate.Stager, func(resource bson.Raw, action string) bool {
+		return allowedMySQLMongoHandoffPrivilege(candidate, resource, action)
+	}); err != nil {
+		return zero, err
+	}
+	decision := MySQLMongoHandoffReceipt{
+		Kind: mysqlMongoHandoffKind, Version: 1, Scope: mysqlMongoHandoffScope, State: state, Intent: intent,
+		DecidedAt: time.Now().UTC().Truncate(time.Millisecond), RuntimeWriterAuthorized: authorize,
+	}
+	if _, err := target.journal.InsertOne(tx, mysqlMongoHandoffRecord{ID: mysqlMongoDecisionID, MySQLMongoHandoffReceipt: decision}); err != nil {
+		return zero, classifyMySQLMongoWrite(err)
+	}
+	if err := checkSource(tx); err != nil {
+		return zero, err
+	}
+	return decision, nil
+}
+
+// VerifyMySQLMongoHandoff reads a terminal decision using the independent
+// verifier. It can replay the original decision after native runtime writes.
+func VerifyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent) (MySQLMongoHandoffReceipt, error) {
+	var zero MySQLMongoHandoffReceipt
+	if err := intent.Validate(); err != nil {
+		return zero, err
+	}
+	candidate := intent.Candidate
+	target, err := openMySQLMongoCandidateWithAccount(ctx, db, candidate, candidate.Reader, func(resource bson.Raw, action string) bool {
+		return allowedMySQLMongoPrivilege(candidate, resource, action, false)
+	})
+	if err != nil {
+		return zero, err
+	}
+	receipt, err := transaction(ctx, target.execution.Client(), func(ctx context.Context) (MySQLMongoHandoffReceipt, error) {
+		return readExactMySQLMongoHandoff(ctx, target, intent, "")
+	})
+	if err != nil {
+		return zero, err
+	}
+	if receipt.Kind == "" {
+		return zero, errors.New("MongoDB handoff decision was not committed")
+	}
+	if err := checkMySQLMongoDecisionIsolation(ctx, target.execution, receipt, false); err != nil {
+		return zero, err
+	}
+	return receipt, nil
+}
+
+func checkMySQLMongoDecisionIsolation(ctx context.Context, db *mongo.Database, receipt MySQLMongoHandoffReceipt, requireRuntime bool) error {
+	var runtime *MongoMigrationAccount
+	if receipt.RuntimeWriterAuthorized {
+		runtime = &receipt.Intent.RuntimeAccount
+	}
+	return checkMySQLMongoIsolation(ctx, db, receipt.Intent.Candidate, runtime, requireRuntime)
+}
+
+func readExactMySQLMongoHandoff(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
+	state string,
+) (MySQLMongoHandoffReceipt, error) {
+	var zero MySQLMongoHandoffReceipt
+	if err := checkMySQLMongoRuntimeFence(ctx, target.execution, intent.Candidate.IdentitySHA256, intent.Candidate.JournalDatabase); err != nil {
+		return zero, err
+	}
+	receipt, err := readMySQLMongoHandoff(ctx, target.journal)
+	if err != nil || receipt.Kind == "" {
+		return zero, err
+	}
+	if receipt.Intent != intent {
+		return zero, errors.New("MongoDB candidate already has a different handoff intent")
+	}
+	if state == "aborted" && receipt.RuntimeWriterAuthorized {
+		return zero, errors.New("MongoDB candidate was authorized to write; source restoration requires reconciliation of candidate writes")
+	}
+	if state != "" && receipt.State != state {
+		return zero, errors.New("MongoDB candidate handoff was aborted")
+	}
+	if err := verifyMySQLMongoHandoffStage(ctx, target, intent, false); err != nil {
+		return zero, err
+	}
+	return receipt, nil
+}
+
+func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQLMongoHandoffReceipt, error) {
+	var record mysqlMongoHandoffRecord
+	err := journal.FindOne(ctx, idFilter(mysqlMongoDecisionID)).Decode(&record)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return MySQLMongoHandoffReceipt{}, nil
+	}
+	if err != nil || record.Kind != mysqlMongoHandoffKind || record.Version != 1 || record.Scope != mysqlMongoHandoffScope ||
+		record.DecidedAt.IsZero() || record.State != "authorized" && record.State != "aborted" ||
+		record.RuntimeWriterAuthorized != (record.State == "authorized") || record.Intent.Validate() != nil {
+		return MySQLMongoHandoffReceipt{}, errors.New("MongoDB migration candidate has an invalid handoff record")
+	}
+	return record.MySQLMongoHandoffReceipt, nil
+}
+
+func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent, checkNative bool) error {
+	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent.Stage, checkNative)
+	if err != nil {
+		return err
+	}
+	if stage.Kind == "" {
+		return errors.New("MongoDB handoff requires the exact committed project stage")
+	}
+	digest, err := hashMySQLMongoReport(stage)
+	if err != nil || intent.VerifiedStageSHA256 != digest {
+		return errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")
+	}
+	return nil
+}
+
+func hashMySQLMongoReport(receipt any) (string, error) {
+	body, err := json.Marshal(receipt)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(append(body, '\n'))
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func allowedMySQLMongoHandoffPrivilege(candidate MySQLMongoCandidate, resource bson.Raw, action string) bool {
+	if allowedMySQLMongoPrivilege(candidate, resource, action, false) {
+		return true
+	}
+	database, _ := resource.Lookup("db").StringValueOK()
+	collection, _ := resource.Lookup("collection").StringValueOK()
+	return action == "insert" && database == candidate.JournalDatabase && collection == mysqlMongoJournal
+}
+
+func checkMySQLMongoRuntimeFence(ctx context.Context, db *mongo.Database, identity, journalDatabase string) error {
+	collection := db.Collection(mysqlMongoRuntimeFence)
+	var fence mysqlMongoFenceRecord
+	if err := collection.FindOne(ctx, idFilter(mysqlMongoFenceID)).Decode(&fence); err != nil ||
+		fence.CandidateIdentitySHA256 != identity || fence.JournalDatabase != journalDatabase {
+		return errors.New("MongoDB migration requires the exact preinstalled execution runtime fence")
+	}
+	return nil
+}
+
+func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+	counts := snapshot.Plan.Counts
+	anchors := map[string]int64{projectEntries: 1, workflowEntries: int64(counts.WorkflowIDs),
+		workflowRevisions: int64(counts.WorkflowRevisions), accountEntries: 0, issueEntries: 0}
+	for _, account := range snapshot.Accounts {
+		if account.Exists {
+			anchors[accountEntries]++
+		}
+	}
+	if snapshot.IssueID != "" {
+		anchors[issueEntries] = 1
+	}
+	collections, err := mysqlMongoCatalogCollections()
+	if err != nil {
+		return errors.New("could not read the bounded MongoDB handoff execution catalog")
+	}
+	for name := range collections {
+		if name == schemaHistory || slices.Contains(mysqlMongoNativeCollections, name) {
+			continue
+		}
+		want := anchors[name]
+		count, err := db.Collection(name).CountDocuments(ctx, bson.D{}, options.Count().SetLimit(want+1))
+		if err != nil || count != want {
+			return errors.New("MongoDB candidate contains data outside the one-project handoff")
+		}
+	}
+	return nil
+}
+
+func mysqlMongoCatalogCollections() (map[string]bool, error) {
+	plans, err := readMigrations()
+	if err != nil {
+		return nil, err
+	}
+	collections := make(map[string]bool)
+	for _, plan := range plans {
+		for _, name := range plan.Collections {
+			collections[name] = true
+		}
+	}
+	return collections, nil
+}

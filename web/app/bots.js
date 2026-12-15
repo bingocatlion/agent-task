@@ -202,7 +202,10 @@ async function botInteractionAction(id,kind,button){
  if(kind==='push-resend'&&!await afConfirm({message:'会话回复授权已过期。改用主动单聊，会把已保存的回复以 Bot 单聊消息发给原发送者。确定继续？',confirmText:'改用主动单聊发送'}))return;
  button.disabled=true;
  try{
-  await api(`/api/bot-interactions/${encodeURIComponent(id)}/${kind}`,{method:'POST',body:JSON.stringify({actionKey:botNewKey(),reason:kind==='resend'?'记录页再次发送':kind==='push-resend'?'会话回复已过期，记录页改用主动单聊':''})});
+  const key=encodeURIComponent(id);
+  await api(kind==='resend'? `/api/bot-interactions/${key}/resend`
+   :kind==='push-resend'? `/api/bot-interactions/${key}/push-resend`
+   :`/api/bot-interactions/${key}/confirm`,{method:'POST',body:JSON.stringify({actionKey:botNewKey(),reason:kind==='resend'?'记录页再次发送':kind==='push-resend'?'会话回复已过期，记录页改用主动单聊':''})});
   toast(kind==='confirm'?'已标记为已收到':'已重新加入发送队列','ok');loadBotInteractions();
  }catch(e){toast(e.message,'err');button.disabled=false}
 }
@@ -501,7 +504,7 @@ async function botSaveTargetRequest(id,payload,action){
 }
 const botTrialRequests=new Map();
 async function botSendTrial(bot,projectId,action='test',targetId=bot.target?.id){
- const path=`/api/notification-bots/${encodeURIComponent(bot.id)}/${action}`;
+ const id=encodeURIComponent(bot.id);
  const key=JSON.stringify([projectId,bot.id,bot.configVersion,action,targetId]);
  const requestId=botTrialRequests.get(key)||botNewKey();
  botTrialRequests.set(key,requestId);
@@ -509,7 +512,9 @@ async function botSendTrial(bot,projectId,action='test',targetId=bot.target?.id)
  const options={method:'POST'};
  if(action==='targets/verify')options.body=JSON.stringify({targetId});
  try{
-  const result=await api(`${path}?${new URLSearchParams({requestId})}`,options);
+  const query=new URLSearchParams({requestId});
+  const result=await api(action==='targets/verify'? `/api/notification-bots/${id}/targets/verify?${query}`
+   :`/api/notification-bots/${id}/test?${query}`,options);
   clearRequest();
   return result;
  }catch(error){
@@ -568,7 +573,9 @@ async function botChangeDelivery(id,button,action,success){
  const query=new URLSearchParams({projectId,requestId,expectedGeneration});
  button.disabled=true;
  try{
-  await api(`/api/notification-deliveries/${encodeURIComponent(id)}/${action}?${query}`,{method:'POST'});
+  const deliveryId=encodeURIComponent(id);
+  await api(action==='confirm'? `/api/notification-deliveries/${deliveryId}/confirm?${query}`
+   :`/api/notification-deliveries/${deliveryId}/retry?${query}`,{method:'POST'});
   botDeliveryRequests.delete(key);
   toast(success,'ok');
   if(state.projectFilter===projectId){botUI.watchCount=0;await loadBots({silent:true})}

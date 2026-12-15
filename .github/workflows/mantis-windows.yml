@@ -9,6 +9,8 @@ on:
       - .gitattributes
       - mantis/**
       - packages/mantis-sdk/**
+      - sdk/rust/**
+      - docs/api/openapi.yaml
       - e2e/mantis/desktop-*.py
       - LICENSE*
       - THIRD_PARTY_NOTICES.md
@@ -37,6 +39,12 @@ jobs:
       - uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.12'
+      - name: Prepare the Rust WebAssembly toolchain
+        run: |
+          rustup target add wasm32-unknown-unknown
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify exact migration bytes
         run: |
           python -c @'
@@ -55,6 +63,8 @@ jobs:
       - name: Build the SDK and install desktop dependencies
         run: |
           npm --prefix packages/mantis-sdk ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix packages/mantis-sdk run generate:execution -- --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix packages/mantis-sdk run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

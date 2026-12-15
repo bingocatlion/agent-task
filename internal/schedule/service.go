@@ -11,13 +11,13 @@ import (
 
 	"agentflow/internal/cronexpr"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/schedulestore"
 	"agentflow/internal/tracker"
 )
 
 // ErrAlreadyRunning is returned when a job is started while that same job is
 // still executing on this instance. Different jobs run concurrently.
-var ErrAlreadyRunning = errors.New("该定时任务正在运行")
+var ErrAlreadyRunning = schedulestore.ErrAlreadyRunning
 
 var errNotDue = errors.New("schedule job is not due")
 
@@ -54,9 +54,19 @@ type AssistantRunResult struct {
 	Usage     *domain.TokenUsage
 }
 
+type projectReader interface {
+	Project(string) (domain.Project, bool)
+}
+
+type DispatchInputs interface {
+	projectReader
+	Issues() []domain.Issue
+	IssueHasTask(string) bool
+}
+
 type Service struct {
-	repo           *repo.Store
-	sync           *tracker.Service
+	store          schedulestore.Runtime
+	issues         DispatchInputs
 	dispatch       Dispatcher
 	runDispatch    RunDispatcher
 	guard          BaselineGuard
@@ -73,8 +83,15 @@ type Service struct {
 	dispatchMu sync.Mutex
 }
 
-func New(st *repo.Store, sy *tracker.Service, d Dispatcher) *Service {
-	return &Service{repo: st, sync: sy, dispatch: d, running: map[string]bool{}, lastFinishedAt: map[string]time.Time{}}
+func New(st interface {
+	schedulestore.Runtime
+	DispatchInputs
+}, _ *tracker.Service, d Dispatcher) *Service {
+	return NewWithStorage(st, st, d)
+}
+
+func NewWithStorage(store schedulestore.Runtime, issues DispatchInputs, d Dispatcher) *Service {
+	return &Service{store: store, issues: issues, dispatch: d, running: map[string]bool{}, lastFinishedAt: map[string]time.Time{}}
 }
 
 func (s *Service) SetBaselineGuard(g BaselineGuard) {
@@ -149,24 +166,13 @@ func (s *Service) Stop() {
 }
 
 func (s *Service) recoverInterruptedJobs() {
-	for _, job := range s.repo.ScheduleJobs() {
-		if job.LastStatus != "running" {
-			continue
-		}
-		job.LastStatus = "failed"
-		job.LastError = interruptedReason
-		log.Printf("schedule job %s trace=%s: %s", job.ID, job.LastTraceID, interruptedReason)
-		s.saveResult(job)
-	}
-	// Executions started before this process cannot still be running here;
-	// executions this process already started are left alone.
 	s.mu.Lock()
 	cutoff := s.startedAt
 	s.mu.Unlock()
 	if cutoff.IsZero() {
 		cutoff = time.Now().UTC()
 	}
-	if err := s.repo.FailRunningScheduleJobExecutions(cutoff, interruptedReason); err != nil {
+	if err := s.store.RecoverScheduleJobs(cutoff, interruptedReason); err != nil {
 		log.Printf("schedule executions recover: %v", err)
 	}
 }
@@ -175,7 +181,7 @@ func (s *Service) runDueJobs() {
 }
 
 func (s *Service) runDueJobsAt(now time.Time) {
-	for _, job := range s.repo.ScheduleJobs() {
+	for _, job := range s.store.ScheduleJobs() {
 		claimed, err := s.claimJob(job.ID, now)
 		if errors.Is(err, ErrAlreadyRunning) || errors.Is(err, errNotDue) {
 			continue
@@ -223,7 +229,20 @@ func (s *Service) RunNow(id string) (domain.ScheduleJob, error) {
 // waits briefly for the new conversation to be recorded so the caller can jump
 // straight to the live session without polling.
 func (s *Service) StartNow(id string) (domain.ScheduleJob, error) {
-	job, err := s.claim(id)
+	return s.startNow(id, nil)
+}
+
+func (s *Service) StartNowFor(previous domain.ScheduleJob) (domain.ScheduleJob, error) {
+	return s.startNow(previous.ID, func(current domain.ScheduleJob) error {
+		if !schedulestore.SameScope(previous, current) {
+			return schedulestore.ErrJobChanged
+		}
+		return nil
+	})
+}
+
+func (s *Service) startNow(id string, check func(domain.ScheduleJob) error) (domain.ScheduleJob, error) {
+	job, err := s.claimOccurrence(id, "manual_run", time.Time{}, check)
 	if err != nil {
 		return job, err
 	}
@@ -246,7 +265,7 @@ func (s *Service) StartNow(id string) (domain.ScheduleJob, error) {
 				}
 			}
 		case <-done:
-			if stored, ok := s.repo.ScheduleJob(id); ok {
+			if stored, ok := s.store.ScheduleJob(id); ok {
 				job = stored
 			}
 		case <-timer.C:
@@ -272,7 +291,7 @@ func (s *Service) executeAsyncWithNotify(job domain.ScheduleJob, triggerOrigin s
 }
 
 func (s *Service) runJob(id, triggerOrigin string) (domain.ScheduleJob, error) {
-	job, err := s.claim(id)
+	job, err := s.claimOccurrence(id, triggerOrigin, time.Time{}, nil)
 	if err != nil {
 		return job, err
 	}
@@ -281,42 +300,44 @@ func (s *Service) runJob(id, triggerOrigin string) (domain.ScheduleJob, error) {
 }
 
 func (s *Service) claim(id string) (domain.ScheduleJob, error) {
-	return s.claimJob(id, time.Time{})
+	return s.claimOccurrence(id, "manual_run", time.Time{}, nil)
 }
 
 func (s *Service) claimJob(id string, dueAt time.Time) (domain.ScheduleJob, error) {
+	return s.claimOccurrence(id, "timer", dueAt, nil)
+}
+
+func (s *Service) claimOccurrence(id, origin string, dueAt time.Time, check func(domain.ScheduleJob) error) (domain.ScheduleJob, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	job, ok := s.repo.ScheduleJob(id)
-	if !ok {
-		return domain.ScheduleJob{}, fmt.Errorf("schedule job not found")
-	}
-	if s.running[id] || job.LastStatus == "running" {
-		return job, ErrAlreadyRunning
-	}
-	if !dueAt.IsZero() {
-		candidate := job
-		// Cron occurrences while this job runs are dropped, not queued.
-		// Use completion as the lower bound without changing LastRunAt,
-		// which continues to describe the actual execution shown in the UI.
-		if finished := s.lastFinishedAt[id]; strings.TrimSpace(job.Cron) != "" && finished.After(candidate.LastRunAt) {
-			candidate.LastRunAt = finished
+	job, err := s.store.ClaimScheduleJob(id, origin, time.Now().UTC(), func(current domain.ScheduleJob, finished time.Time) error {
+		if check != nil {
+			if err := check(current); err != nil {
+				return err
+			}
 		}
-		if !jobDue(candidate, dueAt) {
-			return job, errNotDue
+		if s.running[id] || current.LastStatus == "running" {
+			return ErrAlreadyRunning
 		}
+		if !dueAt.IsZero() {
+			// Cron occurrences during execution are dropped. Use completion
+			// as the lower bound without changing the start shown in the UI.
+			if localFinish := s.lastFinishedAt[id]; localFinish.After(finished) {
+				finished = localFinish
+			}
+			if strings.TrimSpace(current.Cron) != "" && finished.After(current.LastRunAt) {
+				current.LastRunAt = finished
+			}
+			if !jobDue(current, dueAt) {
+				return errNotDue
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.running[id] = true
 	}
-	s.running[id] = true
-	job.LastRunAt = time.Now().UTC()
-	job.LastStatus = "running"
-	job.LastError = ""
-	job.LastDispatched = 0
-	job.LastPulled = 0
-	job.LastAssistantMessage = ""
-	job.NotificationResult = ""
-	job.LastSessionID = ""
-	job.LastTraceID = domain.NewTraceID()
-	return s.saveResult(job), nil
+	return job, err
 }
 
 func (s *Service) release(id string) {
@@ -332,16 +353,16 @@ func (s *Service) execute(job domain.ScheduleJob, triggerOrigin string) (domain.
 }
 
 func (s *Service) executeWithOpened(job domain.ScheduleJob, triggerOrigin string, opened chan<- string) (domain.ScheduleJob, error) {
-	exec := s.beginExecution(job, triggerOrigin)
-	return s.executeJob(job, triggerOrigin, exec, opened)
+	exec := domain.NewScheduleJobExecution(job, triggerOrigin)
+	return s.executeJob(job, triggerOrigin, &exec, opened)
 }
 
 func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec *domain.ScheduleJobExecution, opened chan<- string) (domain.ScheduleJob, error) {
 	// finish records the outcome computed here: saveResult may return a newer
 	// stored state when the job was edited or re-run meanwhile.
 	finish := func(result domain.ScheduleJob, err error) (domain.ScheduleJob, error) {
-		s.finishExecution(exec, result)
-		return s.saveResult(result), err
+		stored, writeErr := s.finishExecution(exec, result)
+		return stored, errors.Join(err, writeErr)
 	}
 	if (s.assistant != nil || s.assistantRun != nil) && (strings.TrimSpace(job.AssistantPrompt) != "" || job.SharedTaskID != "") {
 		run, prepErr := s.runAssistant(job, exec, opened)
@@ -398,7 +419,7 @@ func (s *Service) executeJob(job domain.ScheduleJob, triggerOrigin string, exec 
 		if dispatched >= limit {
 			break
 		}
-		if issueBlocked(s.repo, issue, blocked) {
+		if issueBlocked(s.issues, issue, blocked) {
 			continue
 		}
 		runID, err := s.dispatchIssue(job, issue, triggerOrigin)
@@ -452,13 +473,11 @@ func (s *Service) recordOpenedSession(job domain.ScheduleJob, exec *domain.Sched
 	if sessionID == "" {
 		return
 	}
-	if exec != nil && exec.SessionID != sessionID {
-		exec.SessionID = sessionID
-		if err := s.repo.PutScheduleJobExecution(*exec); err != nil {
-			log.Printf("schedule job %s trace=%s: record session: %v", job.ID, exec.TraceID, err)
-		}
+	var executionID string
+	if exec != nil {
+		exec.SessionID, executionID = sessionID, exec.ID
 	}
-	if err := s.repo.SaveScheduleJobRunSession(job.ID, job.LastRunAt, sessionID); err != nil {
+	if err := s.store.RecordScheduleJobSession(job, executionID, sessionID); err != nil {
 		log.Printf("schedule job %s trace=%s: record session: %v", job.ID, job.LastTraceID, err)
 	}
 }
@@ -473,52 +492,24 @@ func (s *Service) dispatchIssue(job domain.ScheduleJob, issue domain.Issue, trig
 	return "", s.dispatch(job, issue, triggerOrigin)
 }
 
-// beginExecution records the claimed job as a running execution. The trace
-// comes from the claim; a job executed without one gets a fresh trace.
-func (s *Service) beginExecution(job domain.ScheduleJob, triggerOrigin string) *domain.ScheduleJobExecution {
-	traceID := job.LastTraceID
-	if traceID == "" {
-		traceID = domain.NewTraceID()
+func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result domain.ScheduleJob) (domain.ScheduleJob, error) {
+	var outcome domain.ScheduleJobExecution
+	if exec != nil {
+		finished := time.Now().UTC()
+		exec.Status, exec.Error = result.LastStatus, result.LastError
+		exec.Pulled, exec.Dispatched = result.LastPulled, result.LastDispatched
+		exec.AssistantMessage, exec.SessionID = result.LastAssistantMessage, result.LastSessionID
+		exec.FinishedAt = &finished
+		if !exec.StartedAt.IsZero() {
+			exec.DurationMs = finished.Sub(exec.StartedAt).Milliseconds()
+		}
+		outcome = *exec
 	}
-	started := job.LastRunAt
-	if started.IsZero() {
-		started = time.Now().UTC()
+	err := s.store.FinishScheduleJob(result, outcome)
+	if stored, exists := s.store.ScheduleJob(result.ID); exists {
+		return stored, err
 	}
-	exec := &domain.ScheduleJobExecution{
-		ID:            domain.ScheduleJobExecutionID(traceID),
-		JobID:         job.ID,
-		JobName:       job.Name,
-		JobKind:       domain.ScheduleJobKind(job),
-		ProjectID:     job.ProjectID,
-		TraceID:       traceID,
-		TriggerOrigin: triggerOrigin,
-		Status:        "running",
-		StartedAt:     started,
-	}
-	if err := s.repo.PutScheduleJobExecution(*exec); err != nil {
-		log.Printf("schedule job %s trace=%s: record execution: %v", job.ID, traceID, err)
-	}
-	return exec
-}
-
-func (s *Service) finishExecution(exec *domain.ScheduleJobExecution, result domain.ScheduleJob) {
-	if exec == nil {
-		return
-	}
-	finished := time.Now().UTC()
-	exec.Status = result.LastStatus
-	exec.Error = result.LastError
-	exec.Pulled = result.LastPulled
-	exec.Dispatched = result.LastDispatched
-	exec.AssistantMessage = result.LastAssistantMessage
-	exec.SessionID = result.LastSessionID
-	exec.FinishedAt = &finished
-	if !exec.StartedAt.IsZero() {
-		exec.DurationMs = finished.Sub(exec.StartedAt).Milliseconds()
-	}
-	if err := s.repo.PutScheduleJobExecution(*exec); err != nil {
-		log.Printf("schedule job %s trace=%s: record execution: %v", exec.JobID, exec.TraceID, err)
-	}
+	return result, err
 }
 
 // eligibleIssues keeps the matched issues the job may dispatch: a workflow
@@ -530,7 +521,7 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 		if job.ResolveWorkflow(issue) == "" {
 			continue
 		}
-		if s.repo.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
+		if s.issues.IssueHasTask(issue.ID) || issue.DeliveryLocked() || issue.GongfengClosed() || issue.Status == "done" || issue.Status == "closed" || issue.Status == "cancelled" || issue.AutomationState == "ignored" {
 			continue
 		}
 		eligible = append(eligible, issue)
@@ -540,7 +531,7 @@ func (s *Service) eligibleIssues(job domain.ScheduleJob, matched []domain.Issue)
 
 // issueBlocked reports whether the issue must wait: a multi-repository issue
 // waits when any of its repositories has an integration blocker.
-func issueBlocked(st *repo.Store, issue domain.Issue, blocked map[string]domain.ScheduleJobBlocker) bool {
+func issueBlocked(st projectReader, issue domain.Issue, blocked map[string]domain.ScheduleJobBlocker) bool {
 	for _, repoID := range issueRepositoryIDs(st, issue) {
 		if _, ok := blocked[repoID]; ok {
 			return true
@@ -551,7 +542,7 @@ func issueBlocked(st *repo.Store, issue domain.Issue, blocked map[string]domain.
 
 // issueRepositoryIDs lists every repository a scheduled issue touches:
 // the bound repositories first, then the project default as fallback.
-func issueRepositoryIDs(st *repo.Store, issue domain.Issue) []string {
+func issueRepositoryIDs(st projectReader, issue domain.Issue) []string {
 	if ids := issue.EffectiveRepositoryIDs(); len(ids) > 0 {
 		return ids
 	}
@@ -604,7 +595,7 @@ func mergeBlockers(prev []domain.ScheduleJobBlocker, blocked map[string]domain.S
 }
 func (s *Service) matchingIssues(job domain.ScheduleJob) []domain.Issue {
 	var out []domain.Issue
-	for _, issue := range s.repo.Issues() {
+	for _, issue := range s.issues.Issues() {
 		if job.ProjectID != "" && issue.ProjectID != job.ProjectID {
 			continue
 		}
@@ -617,20 +608,4 @@ func (s *Service) matchingIssues(job domain.ScheduleJob) []domain.Issue {
 		out = append(out, issue)
 	}
 	return out
-}
-func (s *Service) saveResult(result domain.ScheduleJob) domain.ScheduleJob {
-	var err error
-	if result.LastStatus == "running" {
-		err = s.repo.PutScheduleJob(result)
-	} else {
-		err = s.repo.SaveScheduleJobResult(result)
-	}
-	if err != nil {
-		log.Printf("schedule job %s trace=%s: save %s result: %v", result.ID, result.LastTraceID, result.LastStatus, err)
-	}
-	stored, ok := s.repo.ScheduleJob(result.ID)
-	if ok {
-		return stored
-	}
-	return result
 }

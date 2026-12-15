@@ -33,6 +33,8 @@ ScyllaDB 的候选管理入口可用同一组 Makefile 目标初始化、升级�
 
 ## 容量与费用
 
+完整复现命令和历史记录可在构建对应的源码仓库中查阅。团队包的 `version.json` 记录 `sourceRevision`，如果 `sourceModified` 为 `true`，使用原构建的源码快照。
+
 容量参考来自 OpenSpec 8.4 的同机双 Hub 测试。单项目 10,000 条任务和 20 个活跃 Agent 下，PostgreSQL 混合写入 p95 为 40.6–45.7 ms，首屏为 99–119 ms，连续五轮共 6,400 次写入成功。SQLite 写入 p95 18.6 ms、首屏 127 ms，1,280 次写入成功。上线前在实际网络、任务分布和并发下复验。分别记录命令及首屏 p95、错误率、活跃 Agent、项目任务规模与 SSE 重连。
 
 2026-12-08 的局域网直连 TLS 复验使用两台物理主机和 SQL 058。1,280 笔写入全部成功，320 项任务的领单、检查点与交接逐项对账。混合写入 p95 为 515.6 ms，两个 Hub 分别为 275.9 ms 和 555.9 ms，首屏分别为 115 ms 和 777 ms。同一构建在单机双 Hub 环境的混合写入 p95 为 59.4 ms、首屏 p95 为 99 ms。 [跨主机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#恢复连接后的双机协作与容量复验) · [同机样本](../openspec/changes/complete-mantis-hub-capabilities-and-storage/acceptance.md#postgresql-续租规则读取合批)

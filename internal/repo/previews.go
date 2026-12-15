@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/previewstore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -16,6 +18,8 @@ import (
 type PreviewsRepo struct {
 	*deps
 }
+
+var _ previewstore.Store = (*PreviewsRepo)(nil)
 
 func previewFromRow(row runPreviewRow) domain.RunPreview {
 	p := domain.RunPreview{
@@ -77,73 +81,111 @@ func (r *PreviewsRepo) PutPreview(p domain.RunPreview) error {
 // Only one caller can hold a live lease; expired archiving rows may be reclaimed.
 func (r *PreviewsRepo) ClaimPreviewArchive(id string, now, until time.Time) (domain.RunPreview, bool, error) {
 	id = strings.TrimSpace(id)
-	if id == "" {
+	if id == "" || !until.After(now) {
 		return domain.RunPreview{}, false, nil
 	}
 	now = now.UTC()
 	until = until.UTC()
-	result := r.DB.Model(&runPreviewRow{}).
-		Where("id = ? AND (status = ? OR (status = ? AND (archive_lease_until IS NULL OR archive_lease_until <= ?)))",
-			id, domain.PreviewPending, domain.PreviewArchiving, now).
-		Updates(map[string]any{
-			"status":              domain.PreviewArchiving,
-			"error_text":          "",
-			"archive_lease_until": timePtr(until),
-			"updated_at":          now,
-		})
-	if result.Error != nil {
-		return domain.RunPreview{}, false, result.Error
-	}
-	if result.RowsAffected != 1 {
-		return domain.RunPreview{}, false, nil
-	}
-	preview, ok := r.Preview(id)
-	return preview, ok, nil
+	var row runPreviewRow
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&runPreviewRow{}).Where("id = ? AND COALESCE(upload_token_hash, '') = ''", id).
+			Where("(status = ? OR (status = ? AND (archive_lease_until IS NULL OR archive_lease_until <= ?)))",
+				domain.PreviewPending, domain.PreviewArchiving, now).
+			Updates(map[string]any{
+				"status":              domain.PreviewArchiving,
+				"error_text":          "",
+				"archive_lease_until": timePtr(until),
+				"updated_at":          now,
+			})
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		return tx.Where("id = ?", id).Take(&row).Error
+	})
+	return previewFromRow(row), row.ID != "" && err == nil, err
 }
 
-// MarkPreviewReadyIfArchiving writes the ready payload only from archiving.
-// A concurrent Fail or delete therefore cannot be overwritten by a stale success.
-func (r *PreviewsRepo) MarkPreviewReadyIfArchiving(p domain.RunPreview) (bool, error) {
-	now := time.Now().UTC()
-	p.Status = domain.PreviewReady
-	p.UpdatedAt = now
-	p.ArchiveLeaseUntil = time.Time{}
-	p.ErrorText = ""
-	p.UploadTokenHash = ""
-	values := previewRowValues(p)
-	delete(values, "id")
-	delete(values, "run_id")
-	delete(values, "created_at")
-	result := r.DB.Model(&runPreviewRow{}).
-		Where("id = ? AND status = ?", p.ID, domain.PreviewArchiving).
-		Updates(values)
-	if result.Error != nil {
-		return false, result.Error
-	}
-	return result.RowsAffected == 1, nil
+// PublishPreviewArchive uses the persisted claim, allowing unrelated metadata
+// edits to survive the archive completion.
+func (r *PreviewsRepo) PublishPreviewArchive(p domain.RunPreview, now time.Time) (bool, error) {
+	return r.publishPreviewArchive(r.DB, p, now)
 }
 
-// FailPreviewIfOpen records a failure only while the preview is still pending
-// or archiving. Ready/expired/deleted rows stay untouched.
-func (r *PreviewsRepo) FailPreviewIfOpen(id, errText string, now time.Time) (bool, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
+// The ready reference and the content commit together. A rejected publication
+// leaves neither a new reference nor an unreferenced upload behind.
+func (r *PreviewsRepo) PublishPreviewArchiveWithBlob(ctx context.Context, p domain.RunPreview, content []byte, now time.Time) (bool, error) {
+	hash := strings.ToLower(strings.TrimSpace(p.ContentSHA256))
+	if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 ||
+		p.StorageKey != hash || p.CompressedSize != int64(len(content)) {
+		return false, errors.New("invalid preview archive content metadata")
+	}
+	var published bool
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		published, err = r.publishPreviewArchive(tx, p, now)
+		if err != nil || !published {
+			return err
+		}
+		return putPreviewBlob(tx, hash, content, now.UTC())
+	})
+	return published && err == nil, err
+}
+
+func (r *PreviewsRepo) publishPreviewArchive(db *gorm.DB, p domain.RunPreview, now time.Time) (bool, error) {
+	if p.Status != domain.PreviewArchiving && !(p.Status == domain.PreviewPending && p.UploadTokenHash != "") {
 		return false, nil
 	}
-	now = now.UTC()
-	result := r.DB.Model(&runPreviewRow{}).
-		Where("id = ? AND status IN ?", id, []string{domain.PreviewPending, domain.PreviewArchiving}).
-		Updates(map[string]any{
-			"status":              domain.PreviewFailed,
-			"error_text":          errText,
-			"upload_token_hash":   "",
-			"archive_lease_until": nil,
-			"updated_at":          now,
-		})
+	query := previewArchiveOwner(db, p)
+	switch {
+	case p.UploadTokenHash != "":
+		query = query.Where("(upload_expires_at IS NULL OR upload_expires_at > ?)", now.UTC())
+	case !p.ArchiveLeaseUntil.IsZero():
+		query = query.Where("archive_lease_until > ?", now.UTC())
+	default:
+		return false, nil
+	}
+	result := query.Updates(map[string]any{
+		"status": domain.PreviewReady, "updated_at": now.UTC(), "expires_at": timePtr(p.ExpiresAt),
+		"storage_key": p.StorageKey, "content_sha256": p.ContentSHA256, "entry_file": p.EntryFile,
+		"compressed_size": p.CompressedSize, "expanded_size": p.ExpandedSize, "file_count": p.FileCount,
+		"error_text": "", "upload_token_hash": "", "archive_lease_until": nil,
+	})
 	if result.Error != nil {
 		return false, result.Error
 	}
 	return result.RowsAffected == 1, nil
+}
+
+// ClosePreviewArchive records an unsuccessful outcome only for the observed
+// pending or archiving attempt.
+func (r *PreviewsRepo) ClosePreviewArchive(expected domain.RunPreview, status, message string, now time.Time) (bool, error) {
+	if status != domain.PreviewFailed && status != domain.PreviewSkipped {
+		return false, fmt.Errorf("invalid preview archive outcome %q", status)
+	}
+	if expected.Status != domain.PreviewPending && expected.Status != domain.PreviewArchiving {
+		return false, nil
+	}
+	result := previewArchiveOwner(r.DB, expected).Updates(map[string]any{
+		"status":              status,
+		"error_text":          message,
+		"upload_token_hash":   "",
+		"archive_lease_until": nil,
+		"updated_at":          now.UTC(),
+	})
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected == 1, nil
+}
+
+func previewArchiveOwner(db *gorm.DB, expected domain.RunPreview) *gorm.DB {
+	query := db.Model(&runPreviewRow{}).
+		Where("id = ? AND run_id = ? AND status = ? AND COALESCE(upload_token_hash, '') = ?",
+			expected.ID, expected.RunID, expected.Status, expected.UploadTokenHash)
+	if expected.ArchiveLeaseUntil.IsZero() {
+		return query.Where("archive_lease_until IS NULL")
+	}
+	return query.Where("archive_lease_until = ?", expected.ArchiveLeaseUntil)
 }
 
 func (r *PreviewsRepo) Preview(id string) (domain.RunPreview, bool) {
@@ -152,6 +194,20 @@ func (r *PreviewsRepo) Preview(id string) (domain.RunPreview, bool) {
 		return domain.RunPreview{}, false
 	}
 	return previewFromRow(row), true
+}
+
+// RunsAwaitingBuiltPreview returns runs whose static-site build already
+// succeeded and whose workspace is still on disk, but which have no preview
+// row yet. The run may still be waiting on a later gate.
+func (r *PreviewsRepo) RunsAwaitingBuiltPreview() ([]string, error) {
+	var ids []string
+	err := r.DB.Model(&runRow{}).
+		Select("DISTINCT runs.id").
+		Joins("JOIN run_nodes ON run_nodes.run_id = runs.id AND run_nodes.node_id = ? AND run_nodes.status = ?", domain.PreviewBuildNodeID, "succeeded").
+		Joins("LEFT JOIN run_previews ON run_previews.run_id = runs.id").
+		Where("runs.workspace_cleaned_at IS NULL AND runs.status <> ? AND run_previews.id IS NULL", "cancelled").
+		Pluck("runs.id", &ids).Error
+	return ids, err
 }
 
 func (r *PreviewsRepo) PreviewByRun(runID string) (domain.RunPreview, bool) {
@@ -264,10 +320,20 @@ func (r *PreviewsRepo) PutPreviewSession(s domain.PreviewSession) error {
 	if s.CreatedAt.IsZero() {
 		s.CreatedAt = now
 	}
-	return upsert(r.DB, "preview_sessions", map[string]any{
-		"id": s.ID, "preview_id": s.PreviewID, "token_hash": s.TokenHash, "backend_url": s.BackendURL,
-		"expires_at": timePtr(s.ExpiresAt), "created_at": timePtr(s.CreatedAt),
-		"last_accessed_at": timePtr(s.LastAccessedAt), "revoked_at": timePtr(s.RevokedAt),
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var preview runPreviewRow
+		if err := r.locking(tx).Select("id").Where("id = ? AND status = ?", s.PreviewID, domain.PreviewReady).
+			Take(&preview).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("preview is not ready")
+			}
+			return err
+		}
+		return upsert(tx, "preview_sessions", map[string]any{
+			"id": s.ID, "preview_id": s.PreviewID, "token_hash": s.TokenHash, "backend_url": s.BackendURL,
+			"expires_at": timePtr(s.ExpiresAt), "created_at": timePtr(s.CreatedAt),
+			"last_accessed_at": timePtr(s.LastAccessedAt), "revoked_at": timePtr(s.RevokedAt),
+		})
 	})
 }
 
@@ -288,9 +354,15 @@ func (r *PreviewsRepo) PreviewSession(id string) (domain.PreviewSession, bool) {
 }
 
 func (r *PreviewsRepo) RevokePreviewSession(id string, now time.Time) error {
-	return r.DB.Model(&previewSessionRow{}).Where("id = ?", id).Updates(map[string]any{
-		"revoked_at": now,
-	}).Error
+	return revokePreviewSession(r.DB.Where("id = ?", id), now)
+}
+
+func (r *PreviewsRepo) RevokePreviewSessionForPreview(previewID, id string, now time.Time) error {
+	return revokePreviewSession(r.DB.Where("id = ? AND preview_id = ?", id, previewID), now)
+}
+
+func revokePreviewSession(query *gorm.DB, now time.Time) error {
+	return query.Model(&previewSessionRow{}).Update("revoked_at", now).Error
 }
 
 func (r *PreviewsRepo) TouchPreviewSession(id string, expiresAt, accessedAt time.Time) error {
@@ -299,13 +371,46 @@ func (r *PreviewsRepo) TouchPreviewSession(id string, expiresAt, accessedAt time
 	}).Error
 }
 
-func (r *PreviewsRepo) DeletePreview(id string) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+func (r *PreviewsRepo) DeletePreview(id string) (domain.RunPreview, error) {
+	return r.retirePreview(id, nil)
+}
+
+func (r *PreviewsRepo) ExpirePreview(id string, now time.Time) (domain.RunPreview, error) {
+	now = now.UTC()
+	return r.retirePreview(id, &now)
+}
+
+// Retire a preview and its sessions together. Read the current key under the
+// row lock so reclamation never assumes the caller's cached bundle is current.
+func (r *PreviewsRepo) retirePreview(id string, expiry *time.Time) (domain.RunPreview, error) {
+	var detached domain.RunPreview
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var row runPreviewRow
+		query := r.locking(tx.Where("id = ?", id))
+		if expiry != nil {
+			query = query.Where("status = ? AND expires_at <= ?", domain.PreviewReady, *expiry)
+		}
+		if err := query.Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		detached = previewFromRow(row)
 		if err := tx.Where("preview_id = ?", id).Delete(&previewSessionRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", id).Delete(&runPreviewRow{}).Error
+		if expiry != nil {
+			return tx.Model(&row).Updates(map[string]any{
+				"status": domain.PreviewExpired, "storage_key": "", "updated_at": *expiry,
+			}).Error
+		}
+		return tx.Delete(&row).Error
 	})
+	if err != nil {
+		return domain.RunPreview{}, err
+	}
+	return detached, nil
 }
 
 func NewPreviewID(runID string) string {
@@ -314,7 +419,9 @@ func NewPreviewID(runID string) string {
 
 func (r *PreviewsRepo) CountReadyStorageKey(key string) (int64, error) {
 	var n int64
-	err := r.DB.Model(&runPreviewRow{}).Where("storage_key = ? AND status = ?", key, domain.PreviewReady).Count(&n).Error
+	err := r.DB.Model(&runPreviewRow{}).
+		Where("COALESCE(NULLIF(storage_key, ''), content_sha256) = ? AND status = ?", key, domain.PreviewReady).
+		Count(&n).Error
 	return n, err
 }
 
@@ -323,9 +430,18 @@ func (r *PreviewsRepo) PutPreviewBlob(sha256Hex string, content []byte) error {
 	if len(sha256Hex) != 64 {
 		return fmt.Errorf("invalid preview blob sha256")
 	}
-	now := time.Now().UTC()
+	return putPreviewBlob(r.DB, sha256Hex, content, time.Now().UTC())
+}
+
+func putPreviewBlob(db *gorm.DB, sha256Hex string, content []byte, now time.Time) error {
 	row := previewBlobRow{SHA256: sha256Hex, Content: content, Size: int64(len(content)), Created: &now}
-	return r.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
+	// An insert that does nothing on conflict may never lock the existing
+	// blob. A no-op key update serializes both first use and deduplication
+	// with reclamation while preserving the immutable byte content.
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "sha256"}},
+		DoUpdates: clause.AssignmentColumns([]string{"sha256"}),
+	}).Create(&row).Error
 }
 
 func (r *PreviewsRepo) PreviewBlob(sha256Hex string) ([]byte, int64, bool) {
@@ -337,7 +453,28 @@ func (r *PreviewsRepo) PreviewBlob(sha256Hex string) ([]byte, int64, bool) {
 }
 
 func (r *PreviewsRepo) DeletePreviewBlob(sha256Hex string) error {
-	return r.DB.Where("sha256 = ?", strings.ToLower(strings.TrimSpace(sha256Hex))).Delete(&previewBlobRow{}).Error
+	key := strings.ToLower(strings.TrimSpace(sha256Hex))
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		var blob previewBlobRow
+		if err := r.locking(tx.Select("sha256").Where("sha256 = ?", key)).Take(&blob).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		// A publisher must acquire this same blob row before it can commit a
+		// ready reference. If the collector wins, publication reinserts it.
+		var refs int64
+		if err := tx.Model(&runPreviewRow{}).
+			Where("status = ? AND LOWER(TRIM(COALESCE(NULLIF(storage_key, ''), content_sha256))) = ?", domain.PreviewReady, key).
+			Count(&refs).Error; err != nil {
+			return err
+		}
+		if refs > 0 {
+			return nil
+		}
+		return tx.Delete(&blob).Error
+	})
 }
 
 func PreviewNotFound(runID string) error {

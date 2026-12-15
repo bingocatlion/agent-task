@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 12,
+    "manifest": "012_execution_workspace_and_queue.json",
+    "sha256": "fb44822de21d7ff7a5696734e5a126d962a7ce0a37eee835fc4eac841141e986",
+    "actualCLIAdministrationRaceRuns": 3,
+    "actualCLIAdministrationSeconds": 12.205,
+    "previousCatalogUpgradeTest": "TestMongoWorkspaceConsumersExplicitUpgradeFromV11"
+  },
+  "fixture": {
+    "mongoVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "hubStorage": "separate SQLite file",
+    "hubBinarySHA256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242",
+    "executionStorage": "MongoDB run lifecycle, authorization, workspace, queue, Runner, workflow, asset, event and artifact stores; SQLite provides other legacy domains in the harness"
+  },
+  "queueAndWorkspaces": {
+    "raceRuns": 3,
+    "mongoPackageSeconds": 11.779,
+    "enginePackageSeconds": 10.757,
+    "tests": [
+      "TestMongoFixedAdmissionRechecksGrantsAndExpiryAcrossConnections",
+      "TestMongoFixedAdmissionReleaseChecksCurrentRunnerCleanup",
+      "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+      "TestMongoWorkspaceMaintenanceFencesCleanupAndDeletion",
+      "TestMongoEngineFixedAdmissionStartsFIFOOnWorkerStartup",
+      "TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover"
+    ],
+    "verified": [
+      "independent clients exercise FIFO, revocation and expired Runner sessions at the promotion and initial lease boundaries",
+      "cleanup proof and the current workspace lease gate release of an unsuccessful run's admission slot",
+      "a checkpoint larger than a single 16 MiB document retains its digest and remains readable while replaced",
+      "preemption, a failed stream and an old cleanup marker cannot displace the current archive or binding",
+      "a real Engine takeover reuses workspace files and does not accept the stale worker generation"
+    ]
+  },
+  "httpAndHub": {
+    "tests": [
+      "TestMongoWorkbenchDispatchApprovalAndReadback",
+      "TestMongoWorkbenchActualRunnerDispatchAndApproval",
+      "TestMongoHubDispatchActualRunnerApprovalAndTasksWriteback",
+      "TestMongoRunnerDaemonTerminalAndOutput",
+      "TestMongoRunnerTaskHTTPLeaseAndOutput"
+    ],
+    "raceRuns": 3,
+    "combinedPackageSeconds": 37.800,
+    "exampleRunId": "run-1797184888488862000",
+    "scope": "native Hub process, real terminal Runner, normal workflow engine and production execution HTTP routing with signed session and project checks. The second API instance approved the worker gate. Hub reconciled the original task to review, received a human decision and synced tasks.md. An independent task in the same file remained unchecked and todo. The HTTP harness does not launch a browser."
+  },
+  "verification": {
+    "localLogDirectory": "/tmp/mqueue.y9APZD",
+    "httpAndHubLog": "v12-final-hub-workspace-race.log",
+    "cliLog": "v12-cli-admin-race.log",
+    "mongoCorpusLog": "v12-mongo-corpus-retry.log",
+    "mongoCorpusRaceRuns": 1,
+    "mongoCorpusSeconds": 69.566,
+    "mongoCorpusPassingCases": 81,
+    "mongoCorpusSkippedOptIns": 5,
+    "legacyUnboundRunnerRaceRuns": 3,
+    "legacyUnboundRunnerSeconds": 4.349,
+    "legacyUnboundRunnerLog": "v12-runner-lease-legacy-fixture-final.log",
+    "finalWorkspaceMigrationLog": "v12-workspace-migration-final-race.log",
+    "finalWorkspaceMigrationRaceRuns": 3,
+    "finalWorkspaceMongoPackageSeconds": 9.770,
+    "finalWorkspaceEnginePackageSeconds": 5.508,
+    "sqlRoutesLog": "v12-sql-route-regression.log",
+    "sqlRoutesSeconds": 2.701
+  },
+  "remaining": [
+    "production MongoDB execution entry, full workbench read/write coverage and packaged browser acceptance",
+    "flexible assignment and nested workflow scheduling",
+    "issue lifecycle and external tracker sync, notification sending, personal Git and OAuth credentials",
+    "ScyllaDB execution, multi-node topology, server-side 100ms and MySQL cutover"
+  ]
+}

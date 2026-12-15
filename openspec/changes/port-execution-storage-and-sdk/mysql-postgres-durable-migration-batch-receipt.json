@@ -1,0 +1,194 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_v4_durable_batch_staging_and_independent_verification_passed",
+  "sourceAggregateSHA256": "be32f820d06b734533f7993c4a315a5505732e09cd8511d27390510c638ae03a",
+  "topology": "isolated MySQL 8.4.13 and native PostgreSQL 16.15 on loopback with certificate and host verification and distinct maintenance roles",
+  "tests": [
+    "TestPostgresExecutionReleaseLifecycle",
+    "TestMigrationBatchRequiresExplicitIdentityAndStagingCredentials",
+    "TestMySQLPostgresMigrationBatchRecovery"
+  ],
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 6.603,
+  "batchTestSeconds": 1.52,
+  "fixtureBatchReceipt": {
+    "kind": "mysql-postgres-migration-stage",
+    "version": 1,
+    "scope": "settled-project-run-history",
+    "projectId": "batch-fixture-project",
+    "batchId": "batch-fixture-1",
+    "sourceDigestFormat": "sha256/mysql-project-plan-v1",
+    "sourceSha256": "3433415b99c04dad0d1d1d207d85806d4f1cf15d565789878ac531e7fc86140a",
+    "targetDigestFormat": "sha256/postgresql-stage-v1",
+    "targetSha256": "b469dc046b8fe8ef873a13108e512dd356925783cd0ba186bf5876e530f354e7",
+    "dispatchSha256": "4733e121d5446a94441429e8cfb5139dd9c5dcd0f770a172f8a3ab6742f69b3e",
+    "counts": {
+      "projectMembers": 0,
+      "workflowIds": 1,
+      "workflowRevisions": 1,
+      "presentDispatches": 1,
+      "sealedDispatches": 1,
+      "deletedDispatches": 1,
+      "unkeyedRoots": 0,
+      "childRuns": 0,
+      "nodes": 1,
+      "events": 0,
+      "logs": 1,
+      "telemetry": 0,
+      "artifacts": 1
+    },
+    "completedAt": "2026-12-14T09:52:38.641319Z",
+    "targetActivation": "operator-controlled"
+  },
+  "verified": {
+    "sourceGlobalFenceAndTargetConnectAndDrainedPeerFences": true,
+    "otherRoleSessionWithMaskedBackendTypeRejected": true,
+    "staleSourceDigestAndLateReceiptInsertionFailureLeaveNoTargetCopies": true,
+    "exactBatchRecoversCommittedResultAfterShortWriteWithoutMySQLConnectivity": true,
+    "independentReadOnlyTransactionReturnsExactOriginalReceipt": true,
+    "changedBatchProjectAndSourceIdentitiesAreRejected": true,
+    "sameRowCountLogPayloadAndDispatchFingerprintTamperRefused": true,
+    "explicitPostgresV3ToV4KeptOldSchemaHistoryAndRuntimeAccessBoundary": true,
+    "targetActivationRemainsOperatorControlled": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-cli-race.log",
+      "sha256": "8e09b798e61a3a32b867e0c94da3730e520dcf49c61aebdb8735a8f988423731"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-fixture-cleanup.log",
+      "sha256": "d3cf8673807d0ea7420d590b629f146a9f86b9c13b93f39713092dc8437470b0"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-fixture.log",
+      "sha256": "b891fbbcc64ebc5f8c907a8e8cb1c0c11c586711a591fe0300f220165b1cc8cf"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-postgres-cleanup.log",
+      "sha256": "388f36b7c49de435320ed0f8806701938fa23153be335a6b7710c30880102c99"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-postgres-fixture.log",
+      "sha256": "583842e0880c29d564904a84a632f0bb3d9863d1ed5633c71c9bfc67f91a4e93"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-drain-fixed-source-sha.log",
+      "sha256": "be32f820d06b734533f7993c4a315a5505732e09cd8511d27390510c638ae03a"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-cli-race.log",
+      "sha256": "89829525bbc2430a495778183814f203e3271d22d6c7e3ebf58b9a7d401fee3e"
+    },
+    {
+      "file": "mysql-postgres-durable-batch-retry-cli-race.log",
+      "sha256": "bbd15158e6a8a61b450afa4986894cfeaa259b20479dd094cc6acd16c33917fd"
+    }
+  ],
+  "remaining": [
+    "Production writer handoff and activation, complete migration of unsupported historical dependencies, production-dataset reconciliation, and reverse rollback rehearsal."
+  ],
+  "binaryChunkAndReaderRegression": {
+    "sourceAndFixtureAggregateSHA256": "034c01e6624d7d116b4239c2ad58544cf9fcb7f9be97d86c60ad8a44ee8d5be4",
+    "race": true,
+    "exit": 0,
+    "packageSeconds": 6.684,
+    "batchTestSeconds": 1.93,
+    "fixtureBatchReceipt": {
+      "kind": "mysql-postgres-migration-stage",
+      "version": 1,
+      "scope": "settled-project-run-history",
+      "projectId": "batch-fixture-project",
+      "batchId": "batch-fixture-1",
+      "sourceDigestFormat": "sha256/mysql-project-plan-v1",
+      "sourceSha256": "f886da85288ec910ee7eabd075e195ea6f3d1ad72f8ffb1dd40aa624c798bb96",
+      "targetDigestFormat": "sha256/postgresql-stage-v1",
+      "targetSha256": "5f57ad6e4fa7932a6f8b6dc05d377f89a2e3dc2b97581a7679728c8bfe0f20f7",
+      "dispatchSha256": "4733e121d5446a94441429e8cfb5139dd9c5dcd0f770a172f8a3ab6742f69b3e",
+      "counts": {
+        "projectMembers": 0,
+        "workflowIds": 1,
+        "workflowRevisions": 1,
+        "presentDispatches": 1,
+        "sealedDispatches": 1,
+        "deletedDispatches": 1,
+        "unkeyedRoots": 0,
+        "childRuns": 0,
+        "nodes": 1,
+        "events": 0,
+        "logs": 1,
+        "telemetry": 0,
+        "artifacts": 2
+      },
+      "completedAt": "2026-12-14T09:57:05.817712Z",
+      "targetActivation": "operator-controlled"
+    },
+    "verified": {
+      "bothTargetBinaryChunksByteIdenticalToSource": true,
+      "singleChangedByteWithUnchangedLengthRejectedOnReadAndRetry": true,
+      "originalByteRestoresEntireReceipt": true,
+      "relockedSelectOnlyConnectionVerifiesButCannotStage": true
+    },
+    "logs": [
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-cli-race.log",
+        "sha256": "f0689448f6c1caecece48c8b0eb5ce41f7c640f48ff8d503b668d920659b2164"
+      },
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-fixture-cleanup.log",
+        "sha256": "ddb47a182fe381ee6c6cd5512cb4c427c33cde37e33fb590acd161bd6b8ac1e7"
+      },
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-fixture.log",
+        "sha256": "c8552074cc2177b9c46c6494aed442e7efab58c35a98a78bf974c6dcedaeb6cc"
+      },
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-postgres-cleanup.log",
+        "sha256": "18ca5263a57d3573286dcb46d31e4d771c0200bcea7b60bac6ba86d122614c80"
+      },
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-postgres-fixture.log",
+        "sha256": "c8f20f3f5c7fd408c369a944ea1df9483bba63533ff554fb06248e25171eccf7"
+      },
+      {
+        "file": "mysql-postgres-durable-batch-chunk-proof-source-sha.log",
+        "sha256": "034c01e6624d7d116b4239c2ad58544cf9fcb7f9be97d86c60ad8a44ee8d5be4"
+      }
+    ]
+  },
+  "previousSourceAndStageRegression": {
+    "tests": [
+      "frozen_project",
+      "nested_run_families",
+      "migration_plan"
+    ],
+    "race": true,
+    "exit": 0,
+    "packageSeconds": 7.34,
+    "logs": [
+      {
+        "file": "mysql-postgres-v4-prior-regression-cli-race.log",
+        "sha256": "9e93a6a10e299c80a97858ef972c3b47e9b7a8d18a4d7193417c99ed067d2578"
+      },
+      {
+        "file": "mysql-postgres-v4-prior-regression-fixture-cleanup.log",
+        "sha256": "7cdae9e27ad22cddf3aa7b677cc5d3ec1afed052c9d41e9e7fceed531838a02f"
+      },
+      {
+        "file": "mysql-postgres-v4-prior-regression-fixture.log",
+        "sha256": "42c5f04fb9bdcfb8c272406116582ac9acc9a3fa76021ba8bfcbf489c0df18c7"
+      },
+      {
+        "file": "mysql-postgres-v4-prior-regression-postgres-cleanup.log",
+        "sha256": "edf74feef8ad5354eb19e2d3035bb60b3073112d15177ed95915a4713d0f282e"
+      },
+      {
+        "file": "mysql-postgres-v4-prior-regression-postgres-fixture.log",
+        "sha256": "c783e64d042fca430da4a6931ebf6973981ccd0f24fcbdef2b5bad4835af9c53"
+      }
+    ]
+  }
+}

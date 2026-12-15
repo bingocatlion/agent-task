@@ -15,7 +15,7 @@ async function loginPage({ lang = 'zh', status, error }) {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   const reply = (code, body) => ({ ok: code < 400, status: code, json: async () => body });
   window.fetch = async (url) => (String(url).includes('/api/auth/setup') ? reply(200, { signupEnabled: true }) : reply(status, { error }));
-  for (const file of ['i18n-en.js', 'i18n.js', 'login.js']) {
+  for (const file of ['i18n-en.js', 'i18n.js', 'app/legacy-execution-sdk.js', 'login.js']) {
     new vm.Script(await readFile(path.join(WEB_ROOT, file), 'utf8'), { filename: file }).runInContext(dom.getInternalVMContext());
   }
   return window;

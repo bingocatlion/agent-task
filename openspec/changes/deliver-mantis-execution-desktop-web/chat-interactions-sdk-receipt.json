@@ -1,0 +1,349 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "directExecution": {
+    "confirmedMcp": {
+      "requestId": 41,
+      "session": "legacy-sdk-confirmed-tool",
+      "linkedIssue": "issue-1797140856244397000",
+      "viewerDenied": true
+    },
+    "runBrowser": {
+      "stream": "/api/runs/run-1797140828050780000/browser/stream",
+      "viewerRead": true,
+      "viewerControlDenied": true,
+      "outsiderReadDenied": true
+    }
+  },
+  "teamGateway": {
+    "mcp": "/team/mantis/execution/mcp",
+    "mcpStatus": 200,
+    "rpcId": 22,
+    "toolError": false,
+    "stream": "/team/mantis/api/runs/run-1797140668690408000/browser/stream",
+    "browserState": true
+  },
+  "inventory": {
+    "callForms": 472,
+    "openApiOperations": 348,
+    "rustRoutes": 348,
+    "unmatchedApiCallForms": 0,
+    "dynamicCallFormsForAudit": 50
+  },
+  "dynamicCallsForAudit": [
+    {
+      "file": "chatbot/src/GenerationDiagnostics.jsx",
+      "sink": "api",
+      "method": "GET",
+      "expression": "path"
+    },
+    {
+      "file": "chatbot/src/RichContent.jsx",
+      "sink": "fetch",
+      "method": "GET",
+      "expression": "artifact.url"
+    },
+    {
+      "file": "chatbot/src/api.js",
+      "sink": "api",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "chatbot/src/api.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "chatPath(path)"
+    },
+    {
+      "file": "chatbot/src/api.js",
+      "sink": "request",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "chatbot/src/assistant-sdk.js",
+      "sink": "EventSource",
+      "method": "GET",
+      "expression": "href"
+    },
+    {
+      "file": "chatbot/src/useChat.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "projectChatPath(path)"
+    },
+    {
+      "file": "mantis/web/src/AgentPanel.tsx",
+      "sink": "request",
+      "method": "GET",
+      "expression": "requestId"
+    },
+    {
+      "file": "mantis/web/src/execution/desktop-chat.ts",
+      "sink": "executionFetch",
+      "method": "?",
+      "expression": "target.href"
+    },
+    {
+      "file": "mantis/web/src/mcpConnection.ts",
+      "sink": "fetch",
+      "method": "POST",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app.js",
+      "sink": "executionResponse",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/app.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/assets.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/assets.js",
+      "sink": "skillFileResponse",
+      "method": "GET",
+      "expression": "url"
+    },
+    {
+      "file": "web/app/assistant-models.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/assistant-models.js",
+      "sink": "fetchCatalog",
+      "method": "GET",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/git-http-credentials.js",
+      "sink": "request",
+      "method": "?",
+      "expression": "DELETE"
+    },
+    {
+      "file": "web/app/git-http-credentials.js",
+      "sink": "request",
+      "method": "?",
+      "expression": "PUT"
+    },
+    {
+      "file": "web/app/git-ssh-keys.js",
+      "sink": "request",
+      "method": "?",
+      "expression": "DELETE"
+    },
+    {
+      "file": "web/app/git-ssh-keys.js",
+      "sink": "request",
+      "method": "GET",
+      "expression": "PUT"
+    },
+    {
+      "file": "web/app/issue-bulk-delete.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "issueDeletePath(issue.id, forceIDs.has(issue.id))"
+    },
+    {
+      "file": "web/app/issue-drawer.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "issueDeletePath(issueId, force)"
+    },
+    {
+      "file": "web/app/knowledge.js",
+      "sink": "executionResponse",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "{}/{}"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "platformHTTPSHostsEndpoint"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "POST",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "POST",
+      "expression": "{}/preview"
+    },
+    {
+      "file": "web/app/platform-https-hosts.js",
+      "sink": "api",
+      "method": "previous ? 'PUT' : 'POST'",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/platform-public-url.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "platformPublicURLEndpoint"
+    },
+    {
+      "file": "web/app/platform-public-url.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "platformPublicURLEndpoint"
+    },
+    {
+      "file": "web/app/platform-public-url.js",
+      "sink": "api",
+      "method": "PUT",
+      "expression": "platformPublicURLEndpoint"
+    },
+    {
+      "file": "web/app/platform-ssh-hosts.js",
+      "sink": "api",
+      "method": "?",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/platform-ssh-hosts.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/platform-ssh-hosts.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "platformSSHHostsEndpoint"
+    },
+    {
+      "file": "web/app/platform-ssh-hosts.js",
+      "sink": "api",
+      "method": "POST",
+      "expression": "{}/preview"
+    },
+    {
+      "file": "web/app/project-credentials.js",
+      "sink": "api",
+      "method": "DELETE",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/project-credentials.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "projectCredentialsPath(projectID)"
+    },
+    {
+      "file": "web/app/project-credentials.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "projectCredentialsPath(workflow.projectId)"
+    },
+    {
+      "file": "web/app/project-credentials.js",
+      "sink": "api",
+      "method": "item ? 'PUT' : 'POST'",
+      "expression": "endpoint"
+    },
+    {
+      "file": "web/app/runs.js",
+      "sink": "fetch",
+      "method": "GET",
+      "expression": "path"
+    },
+    {
+      "file": "web/app/runs.js",
+      "sink": "fetch",
+      "method": "GET",
+      "expression": "url"
+    },
+    {
+      "file": "web/app/runs.js",
+      "sink": "fetch",
+      "method": "HEAD",
+      "expression": "httpsCandidate"
+    },
+    {
+      "file": "web/app/schedule-executions.js",
+      "sink": "api",
+      "method": "GET",
+      "expression": "scheduleExecDashboardPath(projectId)"
+    },
+    {
+      "file": "web/bot-approve.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/bot-bind.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/extensions/agentflow-workspace/extension.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "new URL(path.slice(1), apiBase || origin())"
+    },
+    {
+      "file": "web/extensions/agentflow-workspace/extension.js",
+      "sink": "request",
+      "method": "?",
+      "expression": "operation"
+    },
+    {
+      "file": "web/login.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "path"
+    },
+    {
+      "file": "web/vscode.js",
+      "sink": "fetch",
+      "method": "?",
+      "expression": "new URL(path.slice(1), pageBase)"
+    }
+  ],
+  "checks": {
+    "legacyBrowser": true,
+    "teamGatewayBrowser": true,
+    "goChromiumBrowserStream": true,
+    "goTargeted": true,
+    "goVet": true,
+    "rustUnitTests": 94,
+    "chatUnitTests": 584,
+    "nativeUnitTests": 13,
+    "nativeLiveTestsIgnored": 1,
+    "frontendGuardMutationsRejected": 4,
+    "strictOpenSpecValidation": true
+  }
+}

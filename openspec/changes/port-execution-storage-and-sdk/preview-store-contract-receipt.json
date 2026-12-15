@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-13",
+  "scope": "port-execution-storage-and-sdk 2.1 preview repository and archive ownership",
+  "engines": {
+    "SQLite": "audited execution file",
+    "MySQL": "8.4.13",
+    "PostgreSQL": {
+      "version": "16.15 (Homebrew)",
+      "tls": "TLSv1.3",
+      "tlsMode": "verify-full",
+      "runtimeRole": true
+    }
+  },
+  "contract": {
+    "independentConnectionsPerEngine": 2,
+    "concurrentLocalClaimsPerEngine": 8,
+    "winningClaimsPerEngine": 1,
+    "expiredOwnerCannotPublish": true,
+    "successorRejectsOldReadyFailureOrSkip": true,
+    "runnerTokenRotationRejectsStartedUpload": true,
+    "backendEditPreserved": true,
+    "blobReadback": true,
+    "deletedPreviewRemovesSessions": true
+  },
+  "browser": {
+    "run": "run-1797157672223646000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "sourceArchive": "persisted fixture",
+    "sessionSameOrigin": true,
+    "memberSettingsRequired": true,
+    "filename": "preview-run-1797157672223646000.zip",
+    "sha256": "14f59aaef045cd1f510d450eecd17b9fcd319c6be23ccdeb89ec6e8ab144c9d8"
+  },
+  "nativeGoPreviewRegression": "pass",
+  "nativeDeleteRunAndRevokeSessionRepeats": 3,
+  "dockerEnvironment": {
+    "workspaceCleanup": "blocked by Docker teardown timeout",
+    "browserSuite": "timed out waiting for run-browser WebSocket state"
+  },
+  "executionSha256": "8d11e5da5e21c93772c29c1f29b9f64f3142c5bdc8082c75ce077343cbeab45c"
+}

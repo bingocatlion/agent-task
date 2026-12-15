@@ -148,6 +148,9 @@ func (h *assistantHandlers) bindSOPDesignerTranscript(ownerID int64, req *assist
 	if old.Source != domain.AssistantSourceSOPDesigner {
 		return fmt.Errorf("会话不是 LOOP 编排助手会话，请开启新对话")
 	}
+	if old.ProjectID != req.ProjectID || old.WorkflowID != req.WorkflowID {
+		return fmt.Errorf("会话属于其他 LOOP 或项目，请开启新对话")
+	}
 	// A background generation stores the bound transcript before it runs
 	// the turn; that transcript already extends the stored one.
 	if len(req.Messages) >= len(old.Messages) && sharedTranscriptPrefix(old.Messages, req.Messages) {
@@ -353,6 +356,15 @@ func sopDesignerDrafts(req assistantRequest, drafts []assistantDraft) []assistan
 		if id, _ := obj["id"].(string); strings.TrimSpace(id) == "" && req.WorkflowID != "" && len(req.Canvas) > 0 {
 			obj["id"] = req.WorkflowID
 		}
+		edges := sopDesignerObjects(obj["edges"])
+		for _, edge := range edges {
+			id, _ := edge["id"].(string)
+			source, _ := edge["source"].(string)
+			target, _ := edge["target"].(string)
+			if strings.TrimSpace(id) == "" && source != "" && target != "" {
+				edge["id"] = sopDesignerEdgeID(edges, source, target)
+			}
+		}
 		draft.Body, _ = json.Marshal(obj)
 		out = append(out, draft)
 		break
@@ -451,7 +463,7 @@ func assistantSessionsForSurface(items []assistantConversation, surface, workflo
 	for _, item := range items {
 		designer := item.Source == domain.AssistantSourceSOPDesigner
 		if surface != assistantSurfaceSOPDesigner {
-			if !designer {
+			if !designer && (projectID == "" || item.ProjectID == projectID) {
 				out = append(out, item)
 			}
 			continue

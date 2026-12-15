@@ -7,14 +7,14 @@ import (
 	"path"
 	"strings"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
 
 func (h *mcpHandlers) editableMCP(c *gin.Context, id string) (domain.MCPServerDefinition, bool) {
-	server, ok := h.repo.MCPServer(id)
+	server, ok := h.assetStore.MCPServer(id)
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "MCP 不存在"})
 		return server, false
@@ -32,7 +32,8 @@ func (h *mcpHandlers) editableMCP(c *gin.Context, id string) (domain.MCPServerDe
 // mcpFiles accepts a folder upload or ZIP and replaces the MCP source tree.
 func (h *mcpHandlers) mcpFiles(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
-	if _, ok := h.editableMCP(c, id); !ok {
+	server, ok := h.editableMCP(c, id)
+	if !ok {
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, skillUploadBodyLimit)
@@ -56,7 +57,7 @@ func (h *mcpHandlers) mcpFiles(c *gin.Context) {
 		header *multipart.FileHeader
 	}
 	var plain []plainPart
-	var inputs []repo.SkillFileInput
+	var inputs []assetstore.FileInput
 	seen := map[string]bool{}
 	for i, header := range headers {
 		name := header.Filename
@@ -102,7 +103,7 @@ func (h *mcpHandlers) mcpFiles(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
 		}
-		inputs = append(inputs, repo.SkillFileInput{Path: part.path, Content: content})
+		inputs = append(inputs, assetstore.FileInput{Path: part.path, Content: content})
 	}
 	var total int64
 	for _, item := range inputs {
@@ -112,18 +113,24 @@ func (h *mcpHandlers) mcpFiles(c *gin.Context) {
 		c.JSON(400, map[string]string{"error": "MCP 文件数量或总量超过限制"})
 		return
 	}
-	if err := h.repo.PutMCPFiles(id, inputs); err != nil {
-		respond(c, err)
+	put := h.assetStore.PutMCPFiles
+	if scoped, ok := h.assetStore.(assetstore.MCPFileSnapshots); ok {
+		put = func(_ string, files []assetstore.FileInput) error {
+			return scoped.PutMCPFilesForSnapshot(server, files)
+		}
+	}
+	if err := put(id, inputs); err != nil {
+		respondMCPWriteError(c, err)
 		return
 	}
-	saved, _ := h.repo.MCPServer(id)
-	c.JSON(200, domain.PublicMCPServer(saved))
+	h.respondMCPFiles(c, server)
 }
 
 func (h *mcpHandlers) mcpFile(c *gin.Context) {
 	id := strings.TrimSpace(c.Param("id"))
 	filePath := strings.TrimPrefix(c.Param("path"), "/")
-	if _, ok := h.editableMCP(c, id); !ok {
+	server, ok := h.editableMCP(c, id)
+	if !ok {
 		return
 	}
 	if err := domain.ValidateRelativeFilePath(filePath); err != nil {
@@ -132,7 +139,11 @@ func (h *mcpHandlers) mcpFile(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		content, ok := h.repo.MCPFileContent(id, filePath)
+		get := h.assetStore.MCPFileContent
+		if scoped, ok := h.assetStore.(assetstore.MCPFileSnapshots); ok {
+			get = func(_, path string) ([]byte, bool) { return scoped.MCPFileContentForSnapshot(server, path) }
+		}
+		content, ok := get(id, filePath)
 		if !ok {
 			c.JSON(404, map[string]string{"error": "file not found"})
 			return
@@ -140,13 +151,27 @@ func (h *mcpHandlers) mcpFile(c *gin.Context) {
 		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", pathEscapeRFC5987(path.Base(filePath))))
 		c.Data(200, "application/octet-stream", content)
 	case http.MethodDelete:
-		if err := h.repo.DeleteMCPFile(id, filePath); err != nil {
-			respond(c, err)
+		remove := h.assetStore.DeleteMCPFile
+		if scoped, ok := h.assetStore.(assetstore.MCPFileSnapshots); ok {
+			remove = func(_, path string) error { return scoped.DeleteMCPFileForSnapshot(server, path) }
+		}
+		if err := remove(id, filePath); err != nil {
+			respondMCPWriteError(c, err)
 			return
 		}
-		saved, _ := h.repo.MCPServer(id)
-		c.JSON(200, domain.PublicMCPServer(saved))
+		h.respondMCPFiles(c, server)
 	default:
 		c.JSON(405, map[string]string{"error": "method not allowed"})
 	}
+}
+
+func (h *mcpHandlers) respondMCPFiles(c *gin.Context, previous domain.MCPServerDefinition) {
+	saved, found := h.assetStore.MCPServer(previous.ID)
+	if _, scoped := h.assetStore.(assetstore.MCPFileSnapshots); scoped &&
+		(!found || saved.Scope != previous.Scope || saved.ProjectID != previous.ProjectID ||
+			saved.OwnerUserID != previous.OwnerUserID || saved.MarketID != previous.MarketID) {
+		respondMCPWriteError(c, assetstore.ErrMCPServerChanged)
+		return
+	}
+	c.JSON(http.StatusOK, domain.PublicMCPServer(saved))
 }

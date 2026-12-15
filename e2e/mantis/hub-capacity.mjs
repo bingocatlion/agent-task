@@ -83,6 +83,7 @@ const taskCount = 10_000;
 const archivedTasks = 8000;
 const boardSamples = 5;
 const ceilings = { writeP95: 100, boardP95: 500 };
+const writeTimingContract = 'hub-processing-v1';
 const digest = input => createHash('sha256').update(input).digest('hex');
 let firstPeerHub, peerHub;
 
@@ -149,10 +150,29 @@ function mean(values) {
   return values.length ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)) : null;
 }
 
-function latency(values) {
+function latency(values, precision = 10) {
   const sorted = [...values].sort((a, b) => a - b);
-  const pct = n => Math.round(sorted[Math.ceil(n * sorted.length) - 1] * 10) / 10;
+  const pct = n => Math.round(sorted[Math.ceil(n * sorted.length) - 1] * precision) / precision;
   return { p50_ms: pct(0.5), p95_ms: pct(0.95), max_ms: pct(1) };
+}
+
+function readHubTiming(headers) {
+  const metrics = {
+    system: 'hub_system',
+    auth: 'hub_auth',
+    bodyRead: 'hub_request_body_read',
+    encode: 'hub_response_encode',
+  };
+  const result = Object.fromEntries(Object.entries(metrics).map(([key, metric]) => {
+    const matches = headers.filter(header => header.startsWith(metric + ';'));
+    assert.equal(matches.length, 1, 'Expected one measurement for ' + metric);
+    const parsed = /^\w+;dur=(\d+\.\d{3})$/.exec(matches[0]);
+    assert.ok(parsed && Number.isFinite(Number(parsed[1])), 'Invalid measurement for ' + metric);
+    return [key, Number(parsed[1])];
+  }));
+  assert.ok(result.system > 0 && result.auth + result.encode <= result.system + 0.002,
+    'Authentication and JSON encoding must fit inside Hub processing time');
+  return result;
 }
 
 function readHeartbeatTiming(headers, duration) {
@@ -192,6 +212,7 @@ async function measureWrites(roots, tasks) {
   const ids = await Promise.all(Array.from({ length: activeAgents }, (_, agent) =>
     call(roots[agent % roots.length], '/agents', { project, name: 'Capacity Agent ' + agent, scope: 'write' })));
   const measurements = [];
+  const receipts = [];
   const retryPhases = ['admission', 'mutation', 'commit'];
   const started = performance.now();
   await Promise.all(ids.map(async (agent, index) => {
@@ -200,12 +221,12 @@ async function measureWrites(roots, tasks) {
     async function write(command, path, body) {
       const begin = performance.now();
       try {
-        let system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming;
+        let hub, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming;
         const result = await call(root, path, body, agent.token, undefined, response => {
           const timings = response.headers.get('Server-Timing')?.split(/,\s*/) ?? [];
-          system = Number(timings.find(value => value.startsWith('hub_system;dur='))?.split('=')[1]);
-          if (sampleHeartbeat && command === 'heartbeat') heartbeatTiming = readHeartbeatTiming(timings, system);
-          if (sampleClaim && command === 'claim') claimTiming = readClaimTiming(timings, system);
+          hub = readHubTiming(timings);
+          if (sampleHeartbeat && command === 'heartbeat') heartbeatTiming = readHeartbeatTiming(timings, hub.system);
+          if (sampleClaim && command === 'claim') claimTiming = readClaimTiming(timings, hub.system);
           if (samplePool) {
             const header = timings.find(value => value.startsWith('pg_pool_acquire;'));
             const entry = header?.match(/^pg_pool_acquire;dur=(\d+(?:\.\d+)?);desc=([1-9]\d*)$/);
@@ -236,7 +257,7 @@ async function measureWrites(roots, tasks) {
               const queue = queueHeader?.match(/^mongo_batch_queue;dur=(\d+(?:\.\d+)?)$/);
               const width = Number(gather?.[2]);
               assert.ok(gather && queue && Number.isSafeInteger(width) && width > 0 &&
-                Number(gather[1]) + Number(queue[1]) + backoff <= system + 0.003, 'Invalid MongoDB project batch timing');
+                Number(gather[1]) + Number(queue[1]) + backoff <= hub.system + 0.003, 'Invalid MongoDB project batch timing');
               batchTiming = { gather: Number(gather[1]), queue: Number(queue[1]), width };
             }
           }
@@ -250,11 +271,11 @@ async function measureWrites(roots, tasks) {
           ? (!result.rules_error && result.rules_target === 'codex' && /^[a-f0-9]{64}$/.test(result.rules_digest) ? result.rules_digest : null)
           : undefined;
         const elapsed = performance.now() - begin;
-        assert.ok(Number.isFinite(system) && system > 0 && system <= elapsed + 0.001,
-          'Missing or invalid Hub service latency sample');
-        assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= system + 0.001 &&
+        assert.ok(hub.system + hub.bodyRead <= elapsed + 0.001,
+          'Hub processing and body reads must fit inside the same request round trip');
+        assert.ok(!mongoFixture || (Number.isFinite(backoff) && backoff >= 0 && backoff <= hub.system + 0.001 &&
           Number.isSafeInteger(retries) && retries >= 0), 'Missing or invalid MongoDB backoff sample');
-        measurements.push({ instance, command, elapsed, system, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest, ok: true });
+        measurements.push({ instance, command, elapsed, ...hub, backoff, retries, retryPhaseSamples, batchTiming, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest, ok: true });
         return result;
       } catch (error) {
         measurements.push({ instance, command, elapsed: performance.now() - begin, ok: false, error: error.message.split('\n')[0] });
@@ -268,13 +289,15 @@ async function measureWrites(roots, tasks) {
       const params = { ...ref, claim_token: lease.claim_token, lease_generation: lease.lease_generation };
       await write('heartbeat', '/tasks/heartbeat', params);
       await write('snapshot', '/tasks/snapshot', { ...params, snapshot: { next_step: 'Check fixture evidence', branch: 'dev' } });
-      await write('handoff', '/tasks/handoff', { ...params, to_status: 'review', note: 'Fixture submitted', request_id: 'capacity-handoff-' + round });
+      const handoff = { ...params, to_status: 'review', note: 'Fixture submitted', request_id: 'capacity-handoff-' + round };
+      const receipt = await write('handoff', '/tasks/handoff', handoff);
+      if (receipt) receipts.push({ instance, handoff, receipt, token: agent.token });
     }
   }));
   const elapsed_ms = Math.round(performance.now() - started);
   function summarize(rows, field = "elapsed") {
     const passed = rows.filter(item => item.ok);
-    return { attempted: rows.length, passed: passed.length, ...latency(passed.map(item => item[field])) };
+    return { attempted: rows.length, passed: passed.length, ...latency(passed.map(item => item[field]), field === 'system' ? 1000 : 10) };
   }
   const summarizeCommands = (rows, field) => Object.fromEntries(['claim', 'heartbeat', 'snapshot', 'handoff']
     .map(command => [command, summarize(rows.filter(item => item.command === command), field)]));
@@ -312,13 +335,25 @@ async function measureWrites(roots, tasks) {
         tail_mean_queue_ms: mean(tail.map(row => row.batchTiming.queue)),
         tail_mean_backoff_ms: mean(tail.map(row => row.backoff)) }];
     })));
-  return { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
-    ...((dsn || mongoFixture) ? { service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest }) =>
-      ({ instance, command, duration_ms: system, postgres_rules_digest: postgresRulesDigest,
-        postgres_heartbeat: heartbeatTiming, postgres_claim: claimTiming, postgres_pool_acquire: poolTiming })) } : {}),
+  const writes = { ...summarizeWrites('elapsed'), system: summarizeWrites('system'),
+    service_samples: measurements.filter(row => row.ok).map(({ instance, command, system, elapsed, auth, bodyRead, encode, heartbeatTiming, claimTiming, poolTiming, postgresRulesDigest }) =>
+      ({ instance, command, duration_ms: system, round_trip_ms: elapsed, auth_ms: auth, request_body_read_ms: bodyRead,
+        response_encode_ms: encode, postgres_rules_digest: postgresRulesDigest,
+        postgres_heartbeat: heartbeatTiming, postgres_claim: claimTiming, postgres_pool_acquire: poolTiming })),
     ...(mongoBackoff ? { mongo_backoff: mongoBackoff } : {}),
     ...(mongoProjectBatch ? { mongo_project_batch: mongoProjectBatch } : {}),
     expected: activeAgents * iterations, elapsed_ms, failures: measurements.filter(item => !item.ok) };
+  return { writes, receipts };
+}
+
+async function verifyHandoffReceipts(roots, receipts) {
+  const counts = roots.map(() => 0);
+  for (const { instance, handoff, receipt, token } of receipts) {
+    const replayed = await call(roots[1 - instance], '/tasks/handoff', handoff, token);
+    assert.deepEqual(replayed, receipt, 'Peer must return the original durable handoff receipt');
+    counts[instance]++;
+  }
+  return { verified: receipts.length, by_origin_instance: counts };
 }
 
 // Check the committed history independently of the write responses and timing.
@@ -536,7 +571,7 @@ async function verifyHubCapacity() {
   const readPeerDelay = peerDatabaseDelay ? await peerHub.shapeDatabase(peerDatabaseDelay) : undefined;
   const before = mongoFixture && readMongoWriteCounters();
   const measure = () => measureWrites([a, b], tasks);
-  const { result: writes, waitSampling } = sampleWaits
+  const { result: { writes, receipts }, waitSampling } = sampleWaits
     ? await samplePostgresWaits(dsn, measure)
     : { result: await measure() };
   if (waitSampling) {
@@ -547,6 +582,7 @@ async function verifyHubCapacity() {
     assert.ok(Number.isSafeInteger(value) && Number.isSafeInteger(before[key]) && value >= before[key], `Invalid MongoDB counter ${key}`);
     return [key, value - before[key]];
   }));
+  const handoffReplays = await verifyHandoffReceipts([a, b], receipts);
   const snapshot = await call(b, `/projects/${project}/snapshot`);
   assert.equal(snapshot.tasks.length, taskCount);
   const reviewedTasks = activeAgents * (iterations / 4);
@@ -587,11 +623,13 @@ async function verifyHubCapacity() {
       : { journal: 'WAL' }),
     fixture: { tasks: taskCount, statuses, agents: activeAgents, operations_per_agent: iterations },
     thresholds_ms: ceilings,
-    writes, write_effects: writeEffects, board,
+    write_timing_contract: writeTimingContract,
+    writes, write_effects: { ...writeEffects, handoff_replays: handoffReplays }, board,
   };
   await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   console.log(JSON.stringify(report));
   assert.equal(writes.passed, writes.expected, 'Every Agent write must succeed');
+  assert.equal(handoffReplays.verified, reviewedTasks, 'Every measured handoff must replay on the peer');
   if (dsn) {
     const notices = writes.service_samples.filter(sample => sample.command === 'heartbeat');
     assert.equal(notices.filter(sample => sample.postgres_rules_digest).length, activeAgents * iterations / 4,

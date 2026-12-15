@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/schedulestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -20,7 +20,7 @@ func (h *scheduleHandlers) scheduleJobExecutions(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	jobID := strings.TrimSpace(c.Query("jobId"))
 	ids := []string{}
-	for _, job := range h.visibleScheduleJobs(c.Request, h.repo.ScheduleJobs()) {
+	for _, job := range h.visibleScheduleJobs(c.Request, h.scheduleStorage().ScheduleJobs()) {
 		if projectID != "" && job.ProjectID != projectID {
 			continue
 		}
@@ -30,13 +30,13 @@ func (h *scheduleHandlers) scheduleJobExecutions(c *gin.Context) {
 		ids = append(ids, job.ID)
 	}
 	if jobID != "" && len(ids) == 0 {
-		if _, exists := h.repo.ScheduleJob(jobID); exists {
+		if _, exists := h.scheduleStorage().ScheduleJob(jobID); exists {
 			c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的定时任务访问权限"})
 			return
 		}
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	items := h.repo.ScheduleJobExecutions(repo.ScheduleJobExecutionQuery{
+	items := h.scheduleStorage().ScheduleJobExecutions(schedulestore.ExecutionQuery{
 		JobIDs:  ids,
 		Status:  strings.TrimSpace(c.Query("status")),
 		TraceID: strings.TrimSpace(c.Query("traceId")),
@@ -87,7 +87,7 @@ func (h *scheduleHandlers) scheduleJobExecutionDashboard(c *gin.Context) {
 	jobID := strings.TrimSpace(c.Query("jobId"))
 	project := []string{}
 	scoped := []string{}
-	for _, job := range h.visibleScheduleJobs(c.Request, h.repo.ScheduleJobs()) {
+	for _, job := range h.visibleScheduleJobs(c.Request, h.scheduleStorage().ScheduleJobs()) {
 		if job.ProjectID != projectID {
 			continue
 		}
@@ -97,14 +97,14 @@ func (h *scheduleHandlers) scheduleJobExecutionDashboard(c *gin.Context) {
 		}
 	}
 	if jobID != "" && len(scoped) == 0 {
-		if job, exists := h.repo.ScheduleJob(jobID); exists && !h.scheduleJobAllowed(c.Request, job, false) {
+		if job, exists := h.scheduleStorage().ScheduleJob(jobID); exists && !h.scheduleJobAllowed(c.Request, job, false) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "没有该项目的定时任务访问权限"})
 			return
 		}
 	}
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	items, total := h.repo.ScheduleJobExecutionPage(repo.ScheduleJobExecutionPageQuery{
+	items, total := h.scheduleStorage().ScheduleJobExecutionPage(schedulestore.ExecutionPageQuery{
 		JobIDs: scoped,
 		Status: strings.TrimSpace(c.Query("status")),
 		Since:  since,
@@ -113,17 +113,17 @@ func (h *scheduleHandlers) scheduleJobExecutionDashboard(c *gin.Context) {
 		Limit:  limit,
 	})
 	now := time.Now().UTC()
-	current, previous := h.repo.ScheduleJobExecutionOverview(scoped, now)
+	current, previous := h.scheduleStorage().ScheduleJobExecutionOverview(scoped, now)
 	recentFailed := current.Failed
 	if jobID != "" {
-		whole, _ := h.repo.ScheduleJobExecutionOverview(project, now)
+		whole, _ := h.scheduleStorage().ScheduleJobExecutionOverview(project, now)
 		recentFailed = whole.Failed
 	}
 	c.JSON(http.StatusOK, scheduleExecutionDashboard{
 		Items:        h.scheduleExecutionViews(items),
 		Total:        total,
 		Overview:     scheduleExecutionOverview{Current: current, Previous: previous, Since: now.Truncate(time.Hour).Add(-167 * time.Hour)},
-		Records:      h.repo.CountScheduleJobExecutions(project),
+		Records:      h.scheduleStorage().CountScheduleJobExecutions(project),
 		RecentFailed: recentFailed,
 	})
 }

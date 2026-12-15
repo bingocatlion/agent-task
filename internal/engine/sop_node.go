@@ -25,7 +25,11 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		}
 		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node))
 	}
-	parent, ok := e.repo.RunState(runID)
+	readRun := e.runLifecycle.RunState
+	if e.fixedRunnerRuntime {
+		readRun = e.runLifecycle.RunProgress
+	}
+	parent, ok := readRun(runID)
 	if !ok {
 		fail(fmt.Errorf("parent run disappeared"))
 		return
@@ -39,9 +43,11 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(err)
 		return
 	}
-	if _, found := e.repo.Workflow(childID); !found {
-		fail(fmt.Errorf("LOOP 流程 %q 不存在", childID))
-		return
+	if !e.fixedRunnerRuntime {
+		if _, found := e.workflowDefinition(childID); !found {
+			fail(fmt.Errorf("LOOP 流程 %q 不存在", childID))
+			return
+		}
 	}
 	// A LOOP node does not acquire a sandbox itself. Restore the checkout
 	// before its child can start in it.
@@ -57,7 +63,11 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		// child kept going (or finished); keep following that child, including
 		// its outcome, instead of starting the LOOP over. Reset paths that want a
 		// fresh child clear ChildRunID.
-		if prev, ok := e.repo.RunState(nr.ChildRunID); ok {
+		if prev, ok := readRun(nr.ChildRunID); ok {
+			if e.fixedRunnerRuntime && !fixedChildMatches(parent, prev, node.ID) {
+				fail(fmt.Errorf("子 LOOP 的项目、节点或工作区与父流程不一致"))
+				return
+			}
 			if prev.WorkflowID == childID {
 				child = prev
 			} else if isLiveStatus(prev.Status) {
@@ -77,7 +87,6 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			return
 		}
 		parent = bound
-		childInput := sopChildInput(parent, node)
 		exec := parent.ExecutionContext
 		exec.ParentRunID = parent.ID
 		exec.ParentNodeID = node.ID
@@ -86,24 +95,31 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		exec.WorkspaceRunID = workspaceRunID(parent)
 		exec.RunID = ""
 		exec.TraceID = parent.ExecutionContext.TraceID
-		started, err := e.StartWithRepositories(ctx, childID, childInput, parent.RepositoryContexts(), exec)
+		var started domain.Run
+		if e.fixedRunnerRuntime {
+			started, err = e.startFixedChild(ctx, parent, node, exec, generation, attempt)
+		} else {
+			started, err = e.StartWithRepositories(ctx, childID, sopChildInput(parent, node), parent.RepositoryContexts(), exec)
+		}
 		if err != nil {
 			fail(fmt.Errorf("启动子 LOOP：%w", err))
 			return
 		}
 		child = started
-		e.updateRun(runID, func(r *domain.Run) {
-			if nr := r.Nodes[node.ID]; nr != nil {
-				nr.ChildRunID = child.ID
-				nr.Activity = "正在执行子 LOOP " + childID
-			}
-			e.event(r, node.ID, "sop.started", node.Name+" 启动子流程 "+childID)
-		})
-		e.observe(runID, node.ID, domain.TelemetryEvent{
-			Category: "orchestration", Name: "sop.child.started", Phase: "start",
-			Message:    "子 LOOP 已启动",
-			Attributes: map[string]any{"childRunId": child.ID, "sopWorkflowId": childID},
-		})
+		if !e.fixedRunnerRuntime {
+			e.updateRun(runID, func(r *domain.Run) {
+				if nr := r.Nodes[node.ID]; nr != nil {
+					nr.ChildRunID = child.ID
+					nr.Activity = "正在执行子 LOOP " + childID
+				}
+				e.event(r, node.ID, "sop.started", node.Name+" 启动子流程 "+childID)
+			})
+			e.observe(runID, node.ID, domain.TelemetryEvent{
+				Category: "orchestration", Name: "sop.child.started", Phase: "start",
+				Message:    "子 LOOP 已启动",
+				Attributes: map[string]any{"childRunId": child.ID, "sopWorkflowId": childID},
+			})
+		}
 	} else {
 		if nr := parent.Nodes[node.ID]; nr != nil && isResumePausedChildActivity(nr.Activity) && child.Status == "waiting" && child.PauseRequested {
 			if err := e.ResumePausedContext(ctx, child.ID, nr.Feedback); err != nil {
@@ -131,7 +147,14 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(fmt.Errorf("子 LOOP %s %s", childID, finished.Status))
 		return
 	}
-	imported, err := importChildArtifacts(parent.ID, node, attempt, finished)
+	var imported []domain.Artifact
+	if e.fixedRunnerRuntime {
+		imported, err = importChildArtifactsWithCopy(parent.ID, node, attempt, finished, func(source domain.Artifact, target *domain.Artifact) error {
+			return e.copyFixedChildArtifact(ctx, source, target)
+		})
+	} else {
+		imported, err = importChildArtifacts(parent.ID, node, attempt, finished)
+	}
 	if err != nil {
 		fail(err)
 		return
@@ -192,7 +215,7 @@ func (e *Engine) guardSOPCycle(parent domain.Run, childWorkflowID string) error 
 		if parentID == "" {
 			return nil
 		}
-		next, ok := e.repo.RunState(parentID)
+		next, ok := e.runLifecycle.RunState(parentID)
 		if !ok {
 			return nil
 		}
@@ -247,22 +270,25 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (do
 		case <-ctx.Done():
 			// Drain, pause or lease loss: the child is resumed on its own and the
 			// parent re-attaches to it. Only an explicit parent cancel stops it.
-			if parent, ok := e.repo.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
+			if parent, ok := e.runLifecycle.RunState(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
 				_ = e.Cancel(childID)
 			}
 			return domain.Run{}, ctx.Err()
 		case <-ticker.C:
-			if parent, ok := e.repo.RunProgress(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
+			if parent, ok := e.runLifecycle.RunProgress(parentID); ok && (parent.CancelRequested || parent.Status == "cancelled") {
 				_ = e.Cancel(childID)
 				return domain.Run{}, fmt.Errorf("父流程已取消")
 			}
 			// Poll without artifact bodies; the handoff reads them once.
-			child, ok := e.repo.RunProgress(childID)
+			child, ok := e.runLifecycle.RunProgress(childID)
 			if !ok {
 				return domain.Run{}, fmt.Errorf("子 LOOP 运行消失")
 			}
 			if domain.TerminalRunStatus(child.Status) {
-				if child, ok = e.repo.RunState(childID); !ok {
+				if e.fixedRunnerRuntime {
+					return child, nil
+				}
+				if child, ok = e.runLifecycle.RunState(childID); !ok {
 					return domain.Run{}, fmt.Errorf("读取子 LOOP %s 的产物失败", childID)
 				}
 				return child, nil
@@ -272,6 +298,12 @@ func (e *Engine) waitChildRun(ctx context.Context, parentID, childID string) (do
 }
 
 func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int, child domain.Run) ([]domain.Artifact, error) {
+	return importChildArtifactsWithCopy(parentID, node, attempt, child, nil)
+}
+
+func importChildArtifactsWithCopy(parentID string, node domain.WorkflowNode, attempt int, child domain.Run,
+	copyBody func(source domain.Artifact, target *domain.Artifact) error,
+) ([]domain.Artifact, error) {
 	want := map[string]bool{}
 	for _, contract := range node.ArtifactOutputs {
 		if name := strings.TrimSpace(contract.Name); name != "" {
@@ -304,7 +336,8 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 	imported := make([]domain.Artifact, 0, len(order))
 	have := map[string]bool{}
 	for _, name := range order {
-		art := latest[name]
+		source := latest[name]
+		art := source
 		have[name] = true
 		// Keep the key stable for this handoff and within run_artifacts.id's 64 characters.
 		key := fmt.Sprintf("%q/%q/%d/%q/%q", parentID, node.ID, attempt, child.ID, name)
@@ -314,6 +347,11 @@ func importChildArtifacts(parentID string, node domain.WorkflowNode, attempt int
 		art.NodeID = node.ID
 		art.Attempt = attempt
 		art.CreatedAt = now
+		if copyBody != nil {
+			if err := copyBody(source, &art); err != nil {
+				return nil, fmt.Errorf("复制子 LOOP 产物 %q：%w", name, err)
+			}
+		}
 		imported = append(imported, art)
 	}
 	for name := range want {

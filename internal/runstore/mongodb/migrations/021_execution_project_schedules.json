@@ -1,0 +1,21 @@
+{
+  "version": 21,
+  "collections": ["execution_project_schedules", "execution_project_schedule_occurrences"],
+  "indexes": [
+    {
+      "collection": "execution_project_schedules",
+      "name": "project_schedule_due",
+      "fields": ["enabled", "next_run_at", "_id"]
+    },
+    {
+      "collection": "execution_project_schedules",
+      "name": "project_schedule_catalog",
+      "fields": ["project_id", "schedule_id"]
+    },
+    {
+      "collection": "execution_project_schedule_occurrences",
+      "name": "project_schedule_history",
+      "fields": ["_id.schedule.project_id", "_id.schedule.schedule_id", "_id.due_at"]
+    }
+  ]
+}

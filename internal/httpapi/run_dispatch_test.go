@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +19,16 @@ import (
 
 func dispatchTestPlatform(t *testing.T) (*repo.Store, func(string) http.Handler) {
 	t.Helper()
-	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
 	store, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return store, dispatchTestHandlers(t, store)
+}
+
+func dispatchTestHandlers(t *testing.T, store *repo.Store) func(string) http.Handler {
+	t.Helper()
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
 	t.Cleanup(func() { store.Close() })
 	if err := store.PutRunner(domain.Runner{ID: "dispatch-runner", OwnerUserID: 1, Status: domain.RunnerStatusOnline,
 		RunnerVersion: "99.0.0", NativeSandboxAvailable: true, OS: "darwin"}); err != nil {
@@ -35,7 +41,7 @@ func dispatchTestPlatform(t *testing.T) (*repo.Store, func(string) http.Handler)
 		Nodes: []domain.WorkflowNode{{ID: "proof", Name: "Proof", Type: "script", ScriptLanguage: "shell", Script: "printf proof", MaxAttempts: 1}}}); err != nil {
 		t.Fatal(err)
 	}
-	return store, func(instance string) http.Handler {
+	return func(instance string) http.Handler {
 		eng := engine.New(store, runtime.NewManager(t.TempDir()))
 		eng.ConfigureExecution(instance, instance, 30*time.Second, false)
 		return New(store, eng, tracker.NewService(), "", "")
@@ -253,8 +259,25 @@ func TestDispatchedRun_RemainsTerminal_WhenPlatformAttemptsInPlaceRestart(t *tes
 }
 
 func TestDispatchRun_OneRun_WhenTwoPlatformInstancesSubmitSameKey(t *testing.T) {
-	// given
 	store, platform := dispatchTestPlatform(t)
+	testConcurrentPlatformDispatch(t, store, platform)
+}
+
+func TestPostgresConcurrentPlatformDispatch(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_DISPATCH_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_DISPATCH_DSN to a fresh PostgreSQL execution fixture")
+	}
+	store, err := repo.OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testConcurrentPlatformDispatch(t, store, dispatchTestHandlers(t, store))
+}
+
+func testConcurrentPlatformDispatch(t *testing.T, store *repo.Store, platform func(string) http.Handler) {
+	t.Helper()
+	// given
 	a, b := platform("dispatch-a"), platform("dispatch-b")
 	start := make(chan struct{})
 	responses := make(chan *httptest.ResponseRecorder, 2)

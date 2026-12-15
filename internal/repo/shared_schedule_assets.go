@@ -1,15 +1,15 @@
 package repo
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/schedulestore"
 )
 
-var ErrSharedScheduleReferences = errors.New("共享任务引用资产不可用")
+var ErrSharedScheduleReferences = schedulestore.ErrSharedReferences
 
 // sharedScheduleAssets resolves only the direct references of a shared
 // schedule. Nested dependencies remain owned by the referenced asset's

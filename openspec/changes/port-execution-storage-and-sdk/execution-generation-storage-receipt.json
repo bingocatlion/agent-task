@@ -1,0 +1,83 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 assistant generation persistence",
+  "recordedAt": "2026-12-13T12:54:11+00:00",
+  "backendTests": {
+    "sqlite": {
+      "generationLifecycle": true,
+      "rollbackBeforeLeaseRelease": true,
+      "httpGenerationAndNativeApproval": true
+    },
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "concurrentSteering": true,
+      "cancelledAndReplacedRepliesRejected": true
+    },
+    "mysqlForThisChange": "pending"
+  },
+  "teamCandidate": {
+    "os": "darwin",
+    "architecture": "arm64",
+    "sourceModified": true,
+    "archiveSHA256": "6af2c3e3571276a09e3bb419fe32a41981a5a665fb87c9851e04d735113ed195",
+    "verifiedFiles": 95,
+    "chromium": {
+      "mount": "/team/mantis/",
+      "runner": "runner-wLaztvwDA8T8OhdJ",
+      "generation": "afdnjmbavo6xdk",
+      "session": "chat-a9f671c1dc3d40526e2a2e7fdd3530c8",
+      "reload": true,
+      "logout": true,
+      "scopedHistory": true,
+      "routeAudit": {
+        "requests": 122,
+        "operations": [
+          "getAssistantAttachment",
+          "getAssistantGeneration",
+          "getAssistantPreferences",
+          "getAssistantSession",
+          "getEmployeePhoto",
+          "getExecutionSession",
+          "getRunnerDefault",
+          "getTeamPortalConfig",
+          "getTeamPortalSession",
+          "listAssistantModels",
+          "listAssistantNativeApprovals",
+          "listAssistantReferences",
+          "listAssistantSessions",
+          "listProjects",
+          "listRunners",
+          "listRuns",
+          "listSandboxProfiles",
+          "listUsers",
+          "markAssistantSessionRead",
+          "putAssistantSession",
+          "startAssistantGeneration",
+          "uploadAssistantAttachment"
+        ]
+      },
+      "standaloneRouteAudit": {
+        "requests": 12,
+        "operations": [
+          "getAssistantPreferences",
+          "getEmployeePhoto",
+          "getExecutionSession",
+          "getRunnerDefault",
+          "listAssistantModels",
+          "listAssistantReferences",
+          "listAssistantSessions",
+          "listProjects",
+          "listRunners",
+          "listSandboxProfiles",
+          "listUsers"
+        ]
+      }
+    }
+  },
+  "priorCandidateDispatch": {
+    "runner": "runner-vWzUg4AwmyUfg3Mk",
+    "run": "run-1797166204692491000",
+    "task": "t_fffac1905f15372531b997cbf4c431f487ad7f809c8827d937ee97412d2c8f01",
+    "taskStatus": "review"
+  }
+}

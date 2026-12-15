@@ -1,8 +1,6 @@
 package repo
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"time"
 
@@ -11,11 +9,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const sopDetectionIDPrefix = "sop-check-"
+const sopDetectionIDPrefix = domain.SOPDetectionEvalIDPrefix
 
 func SOPDetectionEvalID(runID string) string {
-	hash := sha256.Sum256([]byte(runID))
-	return sopDetectionIDPrefix + hex.EncodeToString(hash[:16])
+	return domain.SOPDetectionEvalID(runID)
 }
 
 func (r *RunsRepo) PendingSOPDetections(projectID string, since, staleBefore time.Time, limit int) ([]string, error) {
@@ -34,10 +31,7 @@ func (r *RunsRepo) pendingSOPDetections(projectID string, includeWorkflowIDs, ex
 	project := r.sqlExecutionContextJSONText("projectId")
 	issue := r.sqlExecutionContextJSONText("issueId")
 	purpose := r.sqlExecutionContextJSONText("purpose")
-	snapshotMode := "JSON_EXTRACT(snapshot, '$.collaborationMode')"
-	if r.isMySQL() {
-		snapshotMode = "JSON_UNQUOTE(" + snapshotMode + ")"
-	}
+	snapshotMode := r.sqlColumnJSONText("snapshot", "collaborationMode")
 	var ids []string
 	q := r.DB.Table("runs").
 		Joins("LEFT JOIN run_evals AS checks ON checks.run_id = runs.id AND checks.id LIKE ?", sopDetectionIDPrefix+"%").

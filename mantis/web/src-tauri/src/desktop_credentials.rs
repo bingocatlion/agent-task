@@ -111,6 +111,54 @@ impl CredentialStore for MacKeychain {
     }
 }
 
+// Additional desktop credentials use the local data directory as their keychain namespace.
+#[cfg(target_os = "macos")]
+fn desktop_account(dir: &Path, scope: &str) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let directory = dir.canonicalize().map_err(|_| "无法定位本地凭证目录")?;
+    let digest = Sha256::digest(directory.as_os_str().as_encoded_bytes());
+    let encoded: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("{scope}:{encoded}"))
+}
+
+pub(crate) fn read_secret(dir: &Path, scope: &str) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    return MacKeychain {
+        account: desktop_account(dir, scope)?,
+    }
+    .read()
+    .map_err(|error| error.to_string());
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dir, scope);
+        Ok(None)
+    }
+}
+
+pub(crate) fn write_secret(dir: &Path, scope: &str, value: Option<&str>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let account = desktop_account(dir, scope)?;
+        if let Some(value) = value {
+            return MacKeychain { account }
+                .write(value)
+                .map_err(|error| error.to_string());
+        }
+        match security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, &account) {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == -25300 => Ok(()),
+            Err(error) => Err(format!("无法移除 macOS 钥匙串凭证 · {}", error.code())),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (dir, scope, value);
+        Ok(())
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn owner_token(dir: &Path) -> Result<String, LaunchError> {
     use std::fs::OpenOptions;

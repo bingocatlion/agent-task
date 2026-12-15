@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 )
 
 // commitTurnTranscript keeps a turn that is stopped, fails or times out. A turn
@@ -66,7 +66,7 @@ func (h *assistantHandlers) keepInterruptedReply(g domain.AssistantGeneration) {
 	if g.MessageCount <= 0 || len(g.Reply) > 0 {
 		return
 	}
-	session, ok := h.repo.AssistantSession(g.UserID, g.SessionID)
+	session, ok := h.historyStorage().AssistantSession(g.UserID, g.SessionID)
 	if !ok || len(session.Messages) != g.MessageCount {
 		return
 	}
@@ -74,7 +74,7 @@ func (h *assistantHandlers) keepInterruptedReply(g domain.AssistantGeneration) {
 	if !ok {
 		return
 	}
-	if _, err := h.repo.AppendUnfinishedAssistantReply(g.UserID, g.SessionID, g.ID, g.MessageCount, message); err != nil {
+	if _, err := h.generationStorage().AppendUnfinishedAssistantReply(g.UserID, g.SessionID, g.ID, g.MessageCount, message); err != nil {
 		log.Printf("assistant unfinished reply session=%s: %v", g.SessionID, err)
 	}
 }
@@ -83,8 +83,15 @@ func (h *assistantHandlers) keepInterruptedReply(g domain.AssistantGeneration) {
 // executing it. A poll or a follow-up message used to mark a live turn
 // interrupted after one slow heartbeat, and the next message then failed
 // immediately because the CLI and workspace lease were still held.
-func (h *assistantHandlers) readGeneration(ownerID int64, sessionID string) (domain.AssistantGeneration, bool) {
-	return readAssistantGeneration(h.repo, ownerID, sessionID)
+func (d *deps) readGeneration(ownerID int64, sessionID string) (domain.AssistantGeneration, bool) {
+	return readAssistantGeneration(d.generationStorage(), d.workspaceStorage().ReleaseAbandonedWorkspaceUse, ownerID, sessionID)
+}
+
+func (d *deps) generationStorage() assistantstore.Generations {
+	if d.generationStore != nil {
+		return d.generationStore
+	}
+	return d.repo.AssistantRepo
 }
 
 // assistantDirectGenerations holds the synchronous shared turns this process
@@ -111,7 +118,7 @@ func generationExecutingHere(id string) bool {
 // A turn owned by another replica is still reaped after the heartbeat timeout,
 // as before. Its workspace lease is released only when the reaped turn recorded
 // it and the lease itself stopped being renewed (see ReleaseAbandonedWorkspaceUse).
-func readAssistantGeneration(store *repo.Store, ownerID int64, sessionID string) (domain.AssistantGeneration, bool) {
+func readAssistantGeneration(store assistantstore.GenerationReader, releaseWorkspace func(string, string, time.Time) (bool, error), ownerID int64, sessionID string) (domain.AssistantGeneration, bool) {
 	peek, ok := store.PeekAssistantGeneration(ownerID, sessionID)
 	if !ok {
 		return domain.AssistantGeneration{}, false
@@ -121,7 +128,7 @@ func readAssistantGeneration(store *repo.Store, ownerID int64, sessionID string)
 	}
 	g, lease, ok := store.ReapAssistantGeneration(ownerID, sessionID)
 	if lease.Token != "" {
-		released, err := store.ReleaseAbandonedWorkspaceUse(lease.RunID, lease.Token, time.Now().UTC())
+		released, err := releaseWorkspace(lease.RunID, lease.Token, time.Now().UTC())
 		switch {
 		case err != nil:
 			log.Printf("assistant release workspace lease session=%s run=%s: %v", sessionID, lease.RunID, err)
@@ -139,7 +146,7 @@ func (h *assistantHandlers) recordGenerationWorkspaceLease(g domain.AssistantGen
 	if g.ID == "" || runID == "" || token == "" {
 		return
 	}
-	if err := h.repo.RecordAssistantGenerationWorkspaceLease(g.UserID, g.SessionID, g.ID, runID, token); err != nil {
+	if err := h.generationStorage().RecordAssistantGenerationWorkspaceLease(g.UserID, g.SessionID, g.ID, runID, token); err != nil {
 		log.Printf("assistant record workspace lease session=%s generation=%s run=%s: %v", g.SessionID, g.ID, runID, err)
 	}
 }

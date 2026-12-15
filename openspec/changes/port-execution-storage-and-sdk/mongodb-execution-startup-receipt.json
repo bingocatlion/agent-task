@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 12,
+    "manifest": "012_execution_workspace_and_queue.json",
+    "sha256": "fb44822de21d7ff7a5696734e5a126d962a7ce0a37eee835fc4eac841141e986",
+    "fixtureVersion": "MongoDB 7.0.34",
+    "replicaSetMembers": 1,
+    "verified": [
+      "the real execution binary rejects an empty catalog before listening and creates no collections",
+      "the explicit database init command installs the versioned catalog",
+      "changing the installed checksum blocks startup before listening",
+      "restoring the checksum re-enables startup with the runtime connection"
+    ]
+  },
+  "entrypoints": {
+    "execution": "mantis-execution -db-driver mongodb -role all|api|worker",
+    "executionSHA256": "c29c9203409e1cdf01538352edfebb691580219d920d01f8c20c0542ebc21b28",
+    "runnerSHA256": "0529202237ffac7ad6178425f44413a5ee6c0c52c9a08097442c244bde5f0ae0",
+    "hubSHA256": "3b9e85f5abe5d6bf8c677c65459d4a9f0b765aadc5c11ab2a56e2e74bc0fe242",
+    "scope": "native execution, Runner and Hub executables. Execution uses MongoDB without a SQL execution store. The separately launched Hub uses SQLite. Test state is isolated and local."
+  },
+  "runtime": {
+    "engineTest": "TestMongoFixedRunnerRuntimeWithoutSQLScriptApprovalAndCleanup",
+    "engineRaceRuns": 3,
+    "enginePackageSeconds": 6.832,
+    "engineScope": "command and review, pause and cancellation, live workspace cleanup, and local-auth role/rule invocation using a synthetic model completion",
+    "combinedProcessTest": "TestMongoExecutionBinaryAuditsThenRunsHubApproval",
+    "splitProcessTest": "TestMongoExecutionBinarySeparateAPIAndWorker",
+    "browserEvidence": "system Chrome used the embedded MUI bundle and Rust SDK to approve the real Runner gate. The viewer could inspect it and the approval control was omitted. The original Hub task entered review before tasks.md could be updated.",
+    "browserRaceRuns": 3,
+    "browserPackageSeconds": 21.955,
+    "browserDirectDispatchEvidence": "a project member selected a shared online Runner and a workflow in MUI. The execution server committed the first request while the fixture discarded its response. After reloading Chrome, the same user repeated the form through the Rust SDK and received the original run ID with the same dispatch key."
+  },
+  "verification": {
+    "localLogDirectory": "/tmp/mstartup.A56HuX",
+    "initialCombinedBrowserLog": "mongo-startup-browser-smoke.log",
+    "initialSplitProcessLog": "mongo-startup-split-smoke.log",
+    "splitProcessRaceRuns": 3,
+    "splitProcessRaceSeconds": 19.148,
+    "splitProcessRaceLog": "mongo-startup-split-final-retry.log",
+    "canonicalSplitAndStandaloneSeconds": 11.975,
+    "canonicalSplitAndStandaloneLog": "mongo-startup-split-http-canonical.log",
+    "initialBrowserDirectDispatchLog": "mongo-startup-browser-direct-diagnostic.log",
+    "finalBrowserDirectDispatchLog": "mongo-startup-browser-direct-final-race.log",
+    "webBuildLog": "execution-web-canonical-build.log",
+    "mongoCorpusLog": "mongo-startup-corpus.log",
+    "mongoCorpusPassingCases": 81,
+    "mongoCorpusSeconds": 65.425,
+    "mongoCorpusSkippedOptIns": 5,
+    "engineLog": "mongo-engine-no-sql-retro-retry.log",
+    "sqlAuthDispatchLog": "sql-startup-auth-dispatch-regression.log",
+    "sqlAuthDispatchSeconds": 2.555
+  },
+  "remaining": [
+    "other execution workbench and management surfaces, repository checkout, assignment, nested workflows, issue lifecycle, external tracker sync, live notification and personal OAuth",
+    "authenticated external model provider, cross-host checkpoint transfer and restore, packaged portal and Tauri release",
+    "ScyllaDB execution, multi-node topology, server-side 100 ms capacity, and MySQL migration cutover"
+  ]
+}

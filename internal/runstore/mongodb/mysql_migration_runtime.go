@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+// MySQLMongoRuntimeIntent is supplied only to the bounded migration worker.
+// The ordinary execution startup path always rejects the candidate namespace.
+type MySQLMongoRuntimeIntent struct {
+	JournalDatabase         string
+	CandidateIdentitySHA256 string
+	AuthorizationSHA256     string
+}
+
+func (intent MySQLMongoRuntimeIntent) Validate() error {
+	if !validMigrationMongoDatabase(intent.JournalDatabase) || !mongoMigrationSHA(intent.CandidateIdentitySHA256) ||
+		!mongoMigrationSHA(intent.AuthorizationSHA256) {
+		return errors.New("MongoDB candidate runtime requires the exact journal database, candidate identity and authorization receipt SHA-256")
+	}
+	return nil
+}
+
+func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, intent MySQLMongoRuntimeIntent) error {
+	if err := intent.Validate(); err != nil {
+		return err
+	}
+	db = executionDatabase(db)
+	identity, err := IdentifyMySQLMongoCandidate(ctx, db, intent.JournalDatabase)
+	if err != nil || identity != intent.CandidateIdentitySHA256 {
+		return errors.New("MongoDB candidate runtime identity differs from its configured SHA-256")
+	}
+	if _, err := mysqlMongoCollectionUUID(ctx, db, mysqlMongoRuntimeFence); err != nil {
+		return errors.New("MongoDB candidate runtime requires the preinstalled execution fence")
+	}
+	journalDB := executionDatabase(db.Client().Database(intent.JournalDatabase))
+	names, err := journalDB.ListCollectionNames(ctx, bson.D{})
+	if err != nil || !slices.Equal(names, []string{mysqlMongoJournal}) {
+		return errors.New("MongoDB candidate runtime requires a dedicated migration journal database")
+	}
+	target := mongoMigrationTarget{execution: db, journal: journalDB.Collection(mysqlMongoJournal)}
+	receipt, err := transaction(ctx, db.Client(), func(ctx context.Context) (MySQLMongoHandoffReceipt, error) {
+		if err := checkMySQLMongoRuntimeFence(ctx, db, identity, intent.JournalDatabase); err != nil {
+			return MySQLMongoHandoffReceipt{}, err
+		}
+		if err := rejectMySQLMongoReverseFence(ctx, db); err != nil {
+			return MySQLMongoHandoffReceipt{}, err
+		}
+		receipt, err := readMySQLMongoHandoff(ctx, target.journal)
+		if err != nil {
+			return MySQLMongoHandoffReceipt{}, err
+		}
+		candidate := receipt.Intent.Candidate
+		if !receipt.RuntimeWriterAuthorized || candidate.IdentitySHA256 != identity || candidate.Database != db.Name() ||
+			candidate.JournalDatabase != intent.JournalDatabase {
+			return MySQLMongoHandoffReceipt{}, errors.New("MongoDB candidate runtime lacks an authorized handoff for its exact identity")
+		}
+		digest, err := hashMySQLMongoReport(receipt)
+		if err != nil || digest != intent.AuthorizationSHA256 {
+			return MySQLMongoHandoffReceipt{}, errors.New("MongoDB candidate runtime authorization differs from its configured SHA-256")
+		}
+		if err := verifyMySQLMongoHandoffStage(ctx, target, receipt.Intent, false); err != nil {
+			return MySQLMongoHandoffReceipt{}, err
+		}
+		return receipt, nil
+	})
+	if err != nil {
+		return err
+	}
+	collections, err := mysqlMongoCatalogCollections()
+	if err != nil {
+		return errors.New("could not verify the MongoDB candidate runtime execution catalog")
+	}
+	candidate := receipt.Intent.Candidate
+	heartbeat := make(map[string]bool)
+	if err := checkMySQLMongoAccount(ctx, db, receipt.Intent.RuntimeAccount, func(resource bson.Raw, action string) bool {
+		database, _ := resource.Lookup("db").StringValueOK()
+		collection, _ := resource.Lookup("collection").StringValueOK()
+		if database == candidate.Database && collection == engineInstances {
+			heartbeat[action] = true
+		}
+		return allowedMySQLMongoRuntimePrivilege(candidate, collections, resource, action)
+	}); err != nil {
+		return err
+	}
+	if !heartbeat["insert"] || !heartbeat["update"] || !heartbeat["remove"] {
+		return errors.New("MongoDB candidate runtime lacks its exact Worker heartbeat privileges")
+	}
+	return checkMySQLMongoDecisionIsolation(ctx, db, receipt, true)
+}
+
+func allowedMySQLMongoRuntimePrivilege(candidate MySQLMongoCandidate, collections map[string]bool, resource bson.Raw, action string) bool {
+	if allowedMySQLMongoPrivilege(candidate, resource, action, false) {
+		return true
+	}
+	database, _ := resource.Lookup("db").StringValueOK()
+	collection, _ := resource.Lookup("collection").StringValueOK()
+	if database != candidate.Database || !collections[collection] || collection == schemaHistory {
+		return false
+	}
+	switch action {
+	case "insert", "update", "remove":
+		return true
+	default:
+		return false
+	}
+}

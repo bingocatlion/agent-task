@@ -1,0 +1,123 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v18_manual_issue_dispatch_browser_native_runner_verified",
+  "sourceStorageEvidence": "mongodb-v18-issue-dispatch-storage-receipt.json",
+  "topology": "MongoDB 7.0.34 isolated RF1 execution catalog v18 and two independently connected HTTP APIs",
+  "verified": [
+    "real same-key 201 from two APIs and exactly one original Task/Run",
+    "scope-filtered associated run lookup and read-only/outsider write refusal",
+    "same canonical intent replays after persisted title edit; changed fingerprint conflicts",
+    "intent separates current writer authority and chosen runner/issue assignee",
+    "close 501 and DELETE 405 do not mutate issue state",
+    "Rust fixed request serializer preserves Runner, dispatch key and prior legacy shape",
+    "MUI TypeScript checks and old approval/dispatch regressions passed"
+  ],
+  "firstFixtureFailure": "Test expected 404 from unsupported close; proof now asserts actual fixed route status/code and unchanged issue.",
+  "verification": {
+    "primaryRacePackageSeconds": 5.161,
+    "rustPassed": 5,
+    "muiTypecheckExit": 0,
+    "logs": [
+      {
+        "file": "mongodb-v18-issue-route-proof-retry-real-store-race.log",
+        "sha256": "7800886510dbe27272c10742708f6463d9e1653822fd8cb8458ee17e8a536540"
+      },
+      {
+        "file": "mongodb-v18-issue-route-proof-retry-rf1-fixture.log",
+        "sha256": "dd80cf7b719c0a7d9727ed1eb3204ca4bd5f07384a2e45c06bc42d9a33c9d3de"
+      },
+      {
+        "file": "mongodb-v18-issue-route-proof-retry-source.log",
+        "sha256": "965437d400c4b4c0095d6b002f43294b21aa1f5e6c73f6156351f976fbee64c9"
+      },
+      {
+        "file": "mongodb-v18-issue-route-regressions-real-store-race.log",
+        "sha256": "939e9ef98af0793cca4d5e61a1773006398cda526fe00f62930aa93aad4aa708"
+      },
+      {
+        "file": "mongodb-v18-issue-route-regressions-rf1-fixture.log",
+        "sha256": "12bd3d84d6b0ad48d755ddcc408eb87e38380f8b82fb0c9302378ec0e83da9e4"
+      },
+      {
+        "file": "mongodb-v18-issue-route-rust-codecs.log",
+        "sha256": "dad874809aada9127705caf3510bf6654e39917739e393517dc26d7e6921e281"
+      },
+      {
+        "file": "mongodb-v18-issue-route-mui-typecheck.log",
+        "sha256": "484d24b69dcf48374922a0249e3c070f821a3408b9aba499c5bc926c1546b97f"
+      },
+      {
+        "file": "mongodb-v18-issue-route-real-store-race.log",
+        "sha256": "63b2a7b8d82d5eee4844bd91f00f9aba4b0a5dda4ee02df015d1993d43b4bcc7"
+      }
+    ]
+  },
+  "remaining": [
+    "Project-scoped Task/Issue status projection, issue close, delete and reopen, scheduled dispatch, and broader 4.1 closure."
+  ],
+  "browser": {
+    "test": "TestMongoExecutionBinaryBrowserDispatchesIssue",
+    "race": true,
+    "exit": 0,
+    "packageElapsedSeconds": 14.319,
+    "topology": "MongoDB 7.0.34 RF1 execution catalog v18, two execution APIs, standalone Worker, real Chrome, packaged MUI and Rust WASM, native macOS Runner",
+    "browserReceipt": {
+      "issue": "issue-1797235860263051000",
+      "taskId": "task-issue-c034d928ab1e86c4c71285d2df8f66c604848dd070da23f4d173eaac3d475ad1",
+      "runId": "run-1797235862490514000",
+      "runner": "runner-ltY51A5xdwdtW1GV",
+      "firstStatus": 201,
+      "replayStatus": 201,
+      "originalMode": "primary",
+      "matchingKey": true,
+      "viewerCanDispatch": false,
+      "associatedRunNavigation": true,
+      "nativeProof": true,
+      "sdkRequest": true
+    },
+    "binariesAndAssetsSHA256": {
+      "agentflow-issue-v18": "be5219bd0f05acb123c117ebd3dabdbc63b1669314895ddaeb750a8455f89599",
+      "agentflow-runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+      "mongodb-execution-issue-dispatch.mjs": "423c8aacf9ff8adaf1352c91f93b60ad343ae5682414dd097b9771f619e2f3ac",
+      "mongodb_execution_issue_binary_test.go": "7be2bde9cd563bb2b59811d5e2e972bc21230b1aaf9c4184d6cc22722114e878",
+      "execution.html": "b47a359d96222aa6ee62779d60462e72f7c54d8b91866504db3729394d4699b5",
+      "execution-DVFmxUGj.js": "22544552771cd023a36abc60789f608d3c11c79af40398d96012e88d97c27333",
+      "mantis_execution-C7G6tyeO.js": "28fdca456a16d7764f4855cbc8501c85c98865decacd78fcb6bcbbbff57556ff",
+      "mantis_execution_bg-7vfxGzYO.wasm": "cf870088ab76fedd4a4e8d1d4fee94ec18986a72b630165edad1594b2d7149ea"
+    },
+    "verified": [
+      "first committed 201 response discarded by Chrome",
+      "reload recovered original runner, primary mode, key, Task and Run",
+      "viewer can read original associated run and return to issue, writer-only dispatch",
+      "independent Mongo read counted one dispatch, one actor audit and one successful native script task"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-v18-issue-browser-real-store-race.log",
+        "sha256": "0a9da008d420262a63dd266eb3659de390a144b7f32aaf63967775f2925db028"
+      },
+      {
+        "file": "mongodb-v18-issue-browser-native-build.log",
+        "sha256": "9ac81277970482a8aeb998215fcc80596cc5e61be06a5a9c81c4e7a33300b594"
+      },
+      {
+        "file": "mongodb-v18-issue-browser-rf1-fixture.log",
+        "sha256": "ef956cb2a04d58101a6e530aa7d77e044f72b614bf7edaca4a3bfdd0c3b4d380"
+      },
+      {
+        "file": "mongodb-v18-issue-browser-cleanup.log",
+        "sha256": "9630421d1c21b79e90543cf77eef889a1a37fa9d207ee37d00eee102d001d281"
+      },
+      {
+        "file": "mongodb-v18-issue-route-browser-bundle-prep.log",
+        "sha256": "b754c3d413f3f0268f410965178998cccd27a87788ae69a017b1394b28910a0c"
+      },
+      {
+        "file": "mongodb-v18-issue-route-current-embed-sha.log",
+        "sha256": "1e82b8085e793b686392cfbcc8e181c5d1d13f0b844f6db4e239399666fe16b1"
+      }
+    ]
+  }
+}

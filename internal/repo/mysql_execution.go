@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package repo
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"agentflow/internal/executionstorage"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// OpenMySQLExecution requires a complete release history before attaching the
+// domain repositories. Schema changes are performed by the installer command.
+func OpenMySQLExecution(ctx context.Context, dsn string) (*Store, error) {
+	return openMySQLExecution(ctx, dsn, nil)
+}
+
+// OpenMySQLExecutionForStartup checks candidate authorization before exposing
+// a store to an API or Worker process. Maintenance readers use OpenMySQLExecution.
+func OpenMySQLExecutionForStartup(ctx context.Context, dsn string, intent *executionstorage.MySQLReverseRuntimeIntent) (*Store, error) {
+	return openMySQLExecution(ctx, dsn, func(ctx context.Context, db *sql.DB) error {
+		return executionstorage.CheckMySQLReverseRuntimeStartup(ctx, db, intent)
+	})
+}
+
+func openMySQLExecution(ctx context.Context, dsn string, check func(context.Context, *sql.DB) error) (*Store, error) {
+	db, err := executionstorage.ConnectMySQL(ctx, dsn, false)
+	if err != nil {
+		return nil, err
+	}
+	if check != nil {
+		if err := check(ctx, db); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	store, err := checkedMySQLExecution(ctx, db)
+	if err != nil {
+		db.Close()
+	}
+	return store, err
+}
+
+func checkedMySQLExecution(ctx context.Context, database *sql.DB) (*Store, error) {
+	audit, err := executionstorage.AuditMySQL(ctx, database)
+	if err != nil {
+		return nil, fmt.Errorf("execution MySQL audit version %d/%d: %w", audit.Version, audit.TargetVersion, err)
+	}
+	if len(audit.Pending) != 0 {
+		pending := audit.Pending[0]
+		detail := pending.Filename
+		if n := len(audit.Attempts); n > 0 {
+			last := audit.Attempts[n-1]
+			if last.Version == pending.Version {
+				detail = fmt.Sprintf("%s batch %s %s", detail, last.BatchID, last.State)
+			}
+		}
+		return nil, fmt.Errorf("execution MySQL schema version %d, need %d (%s); run -db-action status then init or upgrade",
+			audit.Version, audit.TargetVersion, detail)
+	}
+	db, err := mysqlExecutionGorm(database)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkMySQLCatalog(ctx, db); err != nil {
+		return nil, err
+	}
+	return newStore(db), nil
+}
+
+// PrepareMySQLExecution keeps the upstream additive model setup in the
+// explicit installer, on the same connection that holds the migration lock.
+func PrepareMySQLExecution(ctx context.Context, conn *sql.Conn) error {
+	db, err := mysqlExecutionGorm(conn)
+	if err != nil {
+		return err
+	}
+	return autoMigrateIncremental(db.WithContext(ctx))
+}
+
+// CheckMySQLExecutionCatalog checks the same model requirements as startup.
+func CheckMySQLExecutionCatalog(ctx context.Context, database *sql.DB) error {
+	db, err := mysqlExecutionGorm(database)
+	if err != nil {
+		return err
+	}
+	return checkMySQLCatalog(ctx, db)
+}
+
+func mysqlExecutionGorm(conn gorm.ConnPool) (*gorm.DB, error) {
+	return gorm.Open(mysql.New(mysql.Config{Conn: conn}), &gorm.Config{
+		TranslateError: true,
+		Logger:         logger.Default.LogMode(logger.Silent),
+	})
+}
+
+func checkMySQLCatalog(ctx context.Context, db *gorm.DB) error {
+	type column struct {
+		TableName  string
+		ColumnName string
+	}
+	var columns []column
+	err := db.WithContext(ctx).Raw(`SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
+		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()`).Scan(&columns).Error
+	if err != nil {
+		return fmt.Errorf("read execution MySQL catalog: %w", err)
+	}
+	present := make(map[column]bool, len(columns))
+	for _, item := range columns {
+		present[item] = true
+	}
+	type index struct {
+		TableName string
+		IndexName string
+	}
+	var indexes []index
+	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT TABLE_NAME AS table_name, INDEX_NAME AS index_name
+		FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()`).Scan(&indexes).Error; err != nil {
+		return fmt.Errorf("read execution MySQL indexes: %w", err)
+	}
+	indexed := make(map[index]bool, len(indexes))
+	for _, key := range indexes {
+		indexed[key] = true
+	}
+	for _, model := range allModels() {
+		stmt := &gorm.Statement{DB: db}
+		if err := stmt.Parse(model); err != nil {
+			return err
+		}
+		for _, field := range stmt.Schema.Fields {
+			if field.DBName != "" && !present[column{stmt.Schema.Table, field.DBName}] {
+				return fmt.Errorf("execution MySQL catalog is missing %s.%s", stmt.Schema.Table, field.DBName)
+			}
+		}
+		if len(stmt.Schema.PrimaryFields) != 0 && !indexed[index{stmt.Schema.Table, "PRIMARY"}] {
+			return fmt.Errorf("execution MySQL catalog table %s is missing its primary key", stmt.Schema.Table)
+		}
+		for _, key := range stmt.Schema.ParseIndexes() {
+			if !indexed[index{stmt.Schema.Table, key.Name}] {
+				return fmt.Errorf("execution MySQL catalog table %s is missing index %s", stmt.Schema.Table, key.Name)
+			}
+		}
+	}
+	return nil
+}

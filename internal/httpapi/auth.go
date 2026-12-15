@@ -34,6 +34,9 @@ func authSessionExpired(user *auth.User) bool {
 
 type authHandlers struct {
 	*deps
+	fixedRunnerAuto           bool
+	fixedNotifications        bool
+	fixedNotificationBindings bool
 }
 
 func trustGatewayIdentityHeaders() bool {
@@ -80,6 +83,9 @@ func secureRequest(r *http.Request) bool {
 func (h *authHandlers) authLocal(c *gin.Context) {
 	login := strings.TrimSpace(os.Getenv("AGENTFLOW_LOCAL_LOGIN_USER"))
 	enabled := login != "" && isLoopbackAddr(c.Request.RemoteAddr) && c.GetHeader("X-Forwarded-For") == "" && c.GetHeader("Forwarded") == ""
+	if h.fixedExecution && c.GetHeader("X-Real-IP") != "" {
+		enabled = false
+	}
 	if c.Request.Method == http.MethodGet {
 		c.JSON(http.StatusOK, map[string]bool{"enabled": enabled})
 		return
@@ -89,8 +95,13 @@ func (h *authHandlers) authLocal(c *gin.Context) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": "本地验收登录未启用或请求来源不允许"})
 		return
 	}
-	u, ok := h.repo.UserByLoginName(login)
-	if !ok {
+	accounts := h.accountStorage()
+	if accounts == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号存储不可用"})
+		return
+	}
+	u, ok, err := accounts.IdentityByLogin(login)
+	if err != nil || !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "本地验收用户不存在"})
 		return
 	}
@@ -181,11 +192,16 @@ func bareHostname(hostport string) string {
 // an existing row supplies ID and non-empty profile fields (StaffID only when
 // the caller has none); a missing row is persisted and its ID read back.
 // source ("gateway" / "cookie") only labels the persist-failure log line.
-func (h *authHandlers) syncAuthUserRecord(user *auth.User, source string) {
-	if h.repo == nil {
-		return
+func (h *authHandlers) syncAuthUserRecord(user *auth.User, source string) bool {
+	accounts := h.accountStorage()
+	if accounts == nil {
+		return true
 	}
-	if existing, ok := h.repo.UserByLoginName(user.LoginName); ok {
+	existing, found, err := accounts.IdentityByLogin(user.LoginName)
+	if err != nil || user.ID > 0 && (!found || existing.ID != user.ID) || h.fixedExecution && (!found || user.ID <= 0) {
+		return false
+	}
+	if found {
 		user.ID = existing.ID
 		if existing.ChineseName != "" {
 			user.ChineseName = existing.ChineseName
@@ -199,22 +215,46 @@ func (h *authHandlers) syncAuthUserRecord(user *auth.User, source string) {
 		if existing.StaffID > 0 && user.StaffID == 0 {
 			user.StaffID = existing.StaffID
 		}
-		return
+		return true
 	}
-	// 数据库未查到该用户，但请求已经合法登录，执行写表补齐
-	if putErr := h.repo.PutUser(user.ToDomain()); putErr != nil {
-		log.Printf("[auth] persist %s user %s failed: %v", source, user.LoginName, putErr)
-	} else if saved, ok := h.repo.UserByLoginName(user.LoginName); ok {
-		user.ID = saved.ID
+	saved, err := accounts.RefreshIdentity(user.ToDomain())
+	if err != nil {
+		log.Printf("[auth] could not persist %s identity", source)
+		return false
 	}
+	user.ID = saved.ID
+	return true
 }
 
 func (h *authHandlers) authCurrent(c *gin.Context) {
 	r := c.Request
+	respondSession := func(payload gin.H) {
+		if h.fixedExecution {
+			payload["executionMode"] = "fixed-runner"
+			payload["runnerAutoAssignmentEnabled"] = h.fixedRunnerAuto || h.engine.ProjectAutoRunnerAvailable()
+			payload["issueDispatchEnabled"] = h.fixedIssueDispatchAvailable()
+			payload["issueClosureEnabled"] = h.fixedIssueClosure() != nil
+			payload["issueDeletionEnabled"] = h.fixedIssueDeletion() != nil
+			payload["notificationsEnabled"] = h.fixedNotifications
+			payload["notificationBindingsEnabled"] = h.fixedNotificationBindings
+		}
+		c.JSON(http.StatusOK, payload)
+	}
+
+	// Desktop workbenches use a personal platform token instead of a browser cookie.
+	if _, bearer := bearerToken(r); bearer {
+		user, ok := h.requestUser(r, true)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid execution access token"})
+			return
+		}
+		respondSession(gin.H{"user": h.annotateUser(user), "authRequired": h.authRequired()})
+		return
+	}
 
 	// 1. 优先检查认证网关透传的员工身份 Header
 	staffName := gatewayLoginName(r)
-	if staffName != "" {
+	if staffName != "" && !h.fixedExecution {
 		staffID, _ := strconv.Atoi(strings.TrimSpace(getHeaderCaseInsensitive(r, "Staffid")))
 		if staffID == 0 {
 			staffID, _ = strconv.Atoi(strings.TrimSpace(getHeaderCaseInsensitive(r, "x-staff-id")))
@@ -226,12 +266,15 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			IsGuest:     false,
 			AuthTime:    time.Now().UTC(),
 		}
-		h.syncAuthUserRecord(user, "gateway")
+		if !h.syncAuthUserRecord(user, "gateway") {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号存储不可用"})
+			return
+		}
 		user.AvatarURL = auth.AvatarURL(user.LoginName, 100)
 		if token, signErr := h.getAuthClient().SignUser(user); signErr == nil && token != "" {
 			h.setAuthCookie(c.Writer, c.Request, token)
 		}
-		c.JSON(http.StatusOK, map[string]any{"user": h.annotateUser(user), "authRequired": authRequired(), "appDomain": h.getAuthClient().Config().AppDomain})
+		c.JSON(http.StatusOK, map[string]any{"user": h.annotateUser(user), "authRequired": h.authRequired(), "appDomain": h.getAuthClient().Config().AppDomain})
 		return
 	}
 
@@ -243,17 +286,15 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			// 会话超过 authSessionTTL：清掉过期 Cookie 并落到下面的访客分支。
 			// 否则这里会用原始 AuthTime 重新签发一个"看起来仍然登录"的 Cookie，
 			// 而受保护接口按同一时长判定 401，用户将永久卡在启动失败页面上。
-			if authSessionExpired(user) {
+			if authSessionExpired(user) || strings.TrimSpace(user.LoginName) == "" || !h.syncAuthUserRecord(user, "cookie") {
 				h.clearAuthCookie(c.Writer, r)
 			} else {
-				if user.LoginName != "" {
-					h.syncAuthUserRecord(user, "cookie")
-					user.AvatarURL = auth.AvatarURL(user.LoginName, 100)
-				}
+				user.AvatarURL = auth.AvatarURL(user.LoginName, 100)
+				h.annotateUser(user)
 				if token, signErr := h.getAuthClient().SignUser(user); signErr == nil && token != "" {
 					h.setAuthCookie(c.Writer, c.Request, token)
 				}
-				c.JSON(http.StatusOK, map[string]any{"user": h.annotateUser(user), "authRequired": authRequired(), "appDomain": h.getAuthClient().Config().AppDomain})
+				respondSession(gin.H{"user": user, "authRequired": h.authRequired(), "appDomain": h.getAuthClient().Config().AppDomain})
 				return
 			}
 		}
@@ -273,10 +314,10 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 	// 3. 兜底为访客身份，附带登录跳转链接 loginUrl
 	returnURL := h.getReturnURL(r)
 	loginURL := h.getAuthClient().LoginURL(returnURL)
-	c.JSON(http.StatusOK, map[string]any{
+	respondSession(gin.H{
 		"user":         auth.FallbackGuestUser(),
 		"loginUrl":     loginURL,
-		"authRequired": authRequired(),
+		"authRequired": h.authRequired(),
 		"appDomain":    h.getAuthClient().Config().AppDomain,
 	})
 }
@@ -301,12 +342,13 @@ func (h *authHandlers) authExchange(c *gin.Context) {
 		user = auth.FallbackGuestUser()
 	}
 	// 当兑换到合法员工身份时，持久化至数据库 users 表
-	if user != nil && !user.IsGuest && user.LoginName != "" && h.repo != nil {
-		if putErr := h.repo.PutUser(user.ToDomain()); putErr != nil {
-			log.Printf("[auth] persist user %s failed: %v", user.LoginName, putErr)
-		} else if saved, ok := h.repo.UserByLoginName(user.LoginName); ok {
-			user.ID = saved.ID
+	if accounts := h.accountStorage(); user != nil && !user.IsGuest && user.LoginName != "" && accounts != nil {
+		saved, err := accounts.RefreshIdentity(user.ToDomain())
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号存储不可用"})
+			return
 		}
+		user.ID = saved.ID
 	}
 	if user != nil && !user.IsGuest && user.LoginName != "" {
 		user.AvatarURL = auth.AvatarURL(user.LoginName, 100)

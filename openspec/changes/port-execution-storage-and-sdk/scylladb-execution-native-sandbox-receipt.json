@@ -1,0 +1,122 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 7,
+    "manifest": "007_execution_sandboxes.cql",
+    "sha256": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "d66687c1a1716883e6fd37d696280a8538bf133b66ec7ff570106c4a7f2c5dc8",
+    "statusVersions": [
+      6,
+      7
+    ],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "rawAnchorsCompared": 10,
+    "rawAnchorLogSHA256": "fcd36edd857603650d338696a233b92564980d9df88222a4bdcc59420219d1ef",
+    "rawAnchorBytesAndWriteTimesPreserved": true,
+    "listenerObservedBeforeOrAfterUpgrade": false
+  },
+  "sandboxCatalog": {
+    "partitionKey": "sandbox_id",
+    "directoryBuckets": 32,
+    "maximumEncodedProfileBytes": 4194304,
+    "tests": [
+      "TestScyllaExecutionSandboxReservedOverrideAndLegacyCollision",
+      "TestScyllaExecutionSandboxSnapshotFencesAndRecreation",
+      "TestScyllaExecutionSandboxDockerMetadataAndStaleDirectory"
+    ],
+    "verified": [
+      "The platform override takes precedence over the built-in fallback. Deleting the override restores the fallback. A project cannot claim the reserved ID.",
+      "Snapshot writes compare the authorized scope, version and operation ID. Concurrent save or delete has one winner and a stale snapshot cannot alter a recreated record.",
+      "A bucket entry without a live authoritative row cannot expose a sandbox. Docker recipe metadata survives round trip."
+    ]
+  },
+  "runnerQueue": {
+    "tests": [
+      "TestScyllaExecutionRunnerTaskNativeSnapshotReplaysHistoricalBytes",
+      "TestScyllaExecutionRunnerTaskNativeSnapshotKeepsBindingsAndScrubsClaimSecrets",
+      "TestScyllaExecutionRunnerTaskNativeSnapshotRejectsUnsupportedInputs"
+    ],
+    "verified": [
+      "A historical terminal input is byte-identical when replayed without credential IDs.",
+      "The original native environment and ordered credential IDs are immutable for the existing queue ID. A different Runner cannot claim the task. Stored inputs and control reads omit ephemeral credential values.",
+      "The queue rejects invalid task identity, invalid credential bindings, unsupported native sandbox flags and unsafe launcher environment before storing the task."
+    ]
+  },
+  "runnerHTTP": {
+    "nativeRunnerSHA256": "e4218d38503da814b37a79178fc8a3286e6952614ab5e73f7532725850346104",
+    "scope": "Local ScyllaDB-backed fixed routes and a native macOS Runner process. The test inserts the pinned terminal task through its actual ScyllaDB repository.",
+    "tests": [
+      "TestScyllaExecutionNativeRunnerPersistsTerminalOutput",
+      "TestScyllaExecutionNativeRunnerUsesFrozenSandboxAndCurrentCredential",
+      "TestScyllaExecutionRunnerLongPollRechecksRotatedSession"
+    ],
+    "verified": [
+      "The Runner executes with the prior sandbox environment after catalog edit and receives the rotated project credential at claim. The resulting artifact has the frozen marker. Recorded output masks credential values.",
+      "A disabled credential fails the queued attempt before the Runner starts the command.",
+      "An already waiting request returns 401 after Runner session rotation. The new bearer claims the original task under its first attempt."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv7.NoIySD",
+    "nativeCLIMigrationLog": "scylla-v7-cli-migration.log",
+    "preUpgradeAnchorsLog": "cli-v6-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v6-anchors-after.log",
+    "focusedStoreRaceLog": "scylla-v7-core-first.log",
+    "focusedStoreCases": 6,
+    "focusedStoreRacePackageSeconds": 12.842,
+    "focusedRunnerHTTPLog": "scylla-v7-http-first.log",
+    "focusedRunnerHTTPCases": 3,
+    "focusedRunnerHTTPPackageSeconds": 17.031,
+    "fullStoreRaceLog": "scylla-v7-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 54,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 302.116,
+    "httpAndPriorRunnerRaceLog": "scylla-v7-http-prior-race.log",
+    "httpAndPriorRunnerRaceCasesPerRepetition": 8,
+    "httpAndPriorRunnerRaceRepetitions": 3,
+    "httpAndPriorRunnerRacePackageSeconds": 97.288,
+    "documentValidationLog": "scylla-v7-doc-browser-validation.log",
+    "mongoBaselineLog": "mongo-sandbox-shared-regression.log",
+    "mongoBaselineCases": [
+      2,
+      1
+    ],
+    "mongoBaselinePackageSeconds": [
+      3.456,
+      5.239
+    ],
+    "sqliteBaselineLog": "sqlite-sandbox-shared-regression.log",
+    "sqliteBaselineCases": [
+      3,
+      8
+    ],
+    "sqliteBaselinePackageSeconds": [
+      0.496,
+      2.24
+    ],
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "minimumAvailableDiskKiB": 13774800,
+    "diskWatchFloorKiB": 5242880
+  },
+  "remaining": [
+    "Docker task execution, provider Agent execution, Git checkout and complete ScyllaDB execution API and Worker startup.",
+    "Target multi-node failure recovery, server-side capacity and cross-engine import and rollback."
+  ]
+}

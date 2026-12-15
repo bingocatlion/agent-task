@@ -1,0 +1,328 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "identical_build_single_physical_host_rf3_both_write_latency_gates_reproduced",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "racks": 3,
+    "dataCenter": "mantis_dc",
+    "scyllaVersion": "2025.1.17",
+    "nodeArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "cqlTLSVerified": true,
+    "replication": 3,
+    "defaultConsistency": "LOCAL_QUORUM",
+    "serialConsistency": "LOCAL_SERIAL",
+    "executionSchema": 16,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "runnerProcesses": 1
+  },
+  "workload": {
+    "runs": 100,
+    "concurrency": 20,
+    "request_timeout_ms": 15000
+  },
+  "preflight": {
+    "attempted": 100,
+    "verified_absent_with_timing": 100
+  },
+  "binaryEvidence": {
+    "linuxArm64CandidateApiAndWorkerSHA256": "7585f4bb621ae9eef67acccb326946b7e54adf20ce7af7594149e391928b90fa",
+    "darwinArm64NativeRunnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+    "runnerWebSocketApi": "unchanged API A",
+    "pressureTrafficApi": "candidate API B",
+    "workerConcurrency": 2,
+    "repeatTopologyAndIdentityLog": "rf3-middle-authority-repeat-preflight.log"
+  },
+  "drainedFixture": {
+    "captured_at": "2026-12-14T06:31:19.791847+00:00",
+    "same_fixture_project": "capacity-rf3-c801761794ab55fd",
+    "source_wave": "capacity-middle-authority-c20.json",
+    "prior_wave_all_succeeded": 100,
+    "prior_wave_all_settled": 100,
+    "participating_runner_ids": [
+      "runner-7Jv4U-26-xSkpxeq"
+    ],
+    "next_wave_uses_new_dispatch_keys": true
+  },
+  "baseline": {
+    "source": "scylladb-execution-middle-authority-capacity-receipt.json",
+    "measurement": "capacity-middle-authority-c20.json",
+    "comparison": "Same binary, established processes, Runner, project, workflow, load, isolated physical host and three-replica TLS topology. Fresh keys after the original 100 runs settled."
+  },
+  "candidate": {
+    "source": "capacity-middle-authority-repeat-c20.json",
+    "sha256": "960e5441e854b3ddab29030725455881c844f0dff9f1980e76b79ba39024a460",
+    "operations": {
+      "dispatch_create": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 63.93,
+          "p95_ms": 89.36,
+          "p99_ms": 93.365,
+          "max_ms": 94.667
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.004,
+          "p99_ms": 0.014,
+          "max_ms": 0.016
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 68.064167,
+          "p95_ms": 92.58533299999999,
+          "p99_ms": 96.32566700000007,
+          "max_ms": 97.96054200000003
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 4.505,
+            "p95_ms": 8.777,
+            "p99_ms": 10.063,
+            "max_ms": 10.073
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 14.952,
+            "p95_ms": 21.085,
+            "p99_ms": 24.502,
+            "max_ms": 24.526
+          },
+          "execution_dispatch_writer": {
+            "samples": 100,
+            "p50_ms": 2.312,
+            "p95_ms": 6.122,
+            "p99_ms": 8.38,
+            "max_ms": 8.387
+          },
+          "execution_dispatch_replay_lookup": {
+            "samples": 100,
+            "p50_ms": 2.237,
+            "p95_ms": 2.572,
+            "p99_ms": 2.802,
+            "max_ms": 2.807
+          },
+          "execution_dispatch_project": {
+            "samples": 100,
+            "p50_ms": 4.944,
+            "p95_ms": 9.27,
+            "p99_ms": 9.279,
+            "max_ms": 9.61
+          },
+          "execution_dispatch_workflow": {
+            "samples": 100,
+            "p50_ms": 1.808,
+            "p95_ms": 3.502,
+            "p99_ms": 7.526,
+            "max_ms": 7.538
+          },
+          "execution_dispatch_sandbox": {
+            "samples": 100,
+            "p50_ms": 2.096,
+            "p95_ms": 3.786,
+            "p99_ms": 4.282,
+            "max_ms": 4.295
+          },
+          "execution_dispatch_target": {
+            "samples": 100,
+            "p50_ms": 11.716,
+            "p95_ms": 17.493,
+            "p99_ms": 17.565,
+            "max_ms": 17.574
+          },
+          "execution_dispatch_target_opening": {
+            "samples": 100,
+            "p50_ms": 2.008,
+            "p95_ms": 6.319,
+            "p99_ms": 6.718,
+            "max_ms": 6.718
+          },
+          "execution_dispatch_target_project_accounts": {
+            "samples": 100,
+            "p50_ms": 4.181,
+            "p95_ms": 7.356,
+            "p99_ms": 7.371,
+            "max_ms": 7.407
+          },
+          "execution_dispatch_target_closing": {
+            "samples": 100,
+            "p50_ms": 3.273,
+            "p95_ms": 8.135,
+            "p99_ms": 8.816,
+            "max_ms": 8.831
+          },
+          "execution_dispatch_command": {
+            "samples": 100,
+            "p50_ms": 6.695,
+            "p95_ms": 11.12,
+            "p99_ms": 11.37,
+            "max_ms": 11.452
+          },
+          "execution_dispatch_enqueue": {
+            "samples": 100,
+            "p50_ms": 19.868,
+            "p95_ms": 34.437,
+            "p99_ms": 36.645,
+            "max_ms": 43.632
+          },
+          "execution_dispatch_attach": {
+            "samples": 100,
+            "p50_ms": 5.137,
+            "p95_ms": 6.674,
+            "p99_ms": 7.529,
+            "max_ms": 7.941
+          }
+        }
+      },
+      "read_run": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 44.802,
+          "p95_ms": 71.834,
+          "p99_ms": 80.112,
+          "max_ms": 81.631
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 47.82337500000017,
+          "p95_ms": 73.79545799999994,
+          "p99_ms": 81.85416699999996,
+          "max_ms": 83.07633299999998
+        }
+      },
+      "dispatch_replay": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 9.261,
+          "p95_ms": 17.015,
+          "p99_ms": 18.246,
+          "max_ms": 18.321
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.007,
+          "p99_ms": 0.017,
+          "max_ms": 0.231
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 14.651666000000091,
+          "p95_ms": 20.368749999999977,
+          "p99_ms": 23.343916000000036,
+          "max_ms": 23.383041999999932
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 2.851,
+            "p95_ms": 8.664,
+            "p99_ms": 11.759,
+            "max_ms": 11.89
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 5.311,
+            "p95_ms": 7.979,
+            "p99_ms": 11.016,
+            "max_ms": 11.021
+          },
+          "execution_dispatch_writer": {
+            "samples": 100,
+            "p50_ms": 3.15,
+            "p95_ms": 5.022,
+            "p99_ms": 5.045,
+            "max_ms": 5.061
+          },
+          "execution_dispatch_replay_lookup": {
+            "samples": 100,
+            "p50_ms": 2.407,
+            "p95_ms": 3.433,
+            "p99_ms": 7.277,
+            "max_ms": 7.28
+          }
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 45.449,
+          "p95_ms": 70.529,
+          "p99_ms": 77.317,
+          "max_ms": 78.526
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 47.42279099999996,
+          "p95_ms": 72.14029099999993,
+          "p99_ms": 79.47400000000016,
+          "max_ms": 80.42254200000002
+        }
+      }
+    },
+    "writeGate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "passed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 89.36,
+          "passed": true
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 17.015,
+          "passed": true
+        }
+      }
+    },
+    "errors": []
+  },
+  "retryEvidence": {
+    "positiveSamples": 0,
+    "freshSamples": 100,
+    "pairedTimingSource": "capacity-middle-authority-repeat-c20-retry-and-paired-target.json",
+    "pairedTimingSHA256": "569cf8867717a81a5a5dc013c102c923a69023f796268119f828c7ca9080d0ac"
+  },
+  "realNativeRunner": {
+    "runner_id": "runner-7Jv4U-26-xSkpxeq",
+    "dispatch_key": "execution-capacity-rf3-middle-authority-repeat-c20-0001",
+    "run_id": "run-sc-gygzyltyb77edxrtsgmjzcupwxzcgaky6py5wqai4nsqr36ge6iq",
+    "by_key_run_id": "run-sc-gygzyltyb77edxrtsgmjzcupwxzcgaky6py5wqai4nsqr36ge6iq",
+    "run_status": "succeeded",
+    "proof_node_status": "succeeded",
+    "dispatch_settled": true,
+    "sampling_note": "Prior and current capacity reports are independent 100@20 benchmark phases on the same local RF3 topology and are not paired per request."
+  },
+  "remaining": [
+    "Verify failure isolation and sustained capacity on the target physical topology and the remaining execution backends."
+  ]
+}

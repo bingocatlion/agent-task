@@ -6,21 +6,21 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
 )
 
+var errRunDispatchExists = errors.New("dispatch key already exists")
+
 var (
-	ErrRunDispatchNotFound = errors.New("dispatch key not found")
-	ErrRunDispatchConflict = errors.New("dispatch key already exists with different input")
-	ErrRunDispatchDeleted  = errors.New("the run for this dispatch key was deleted")
-	ErrRunDispatchSealed   = errors.New("dispatch key was closed before a run was created")
-	ErrRunDispatchClosed   = errors.New("terminal dispatch cannot be restarted in place; retry the task in Mantis Hub")
-	errRunDispatchExists   = errors.New("dispatch key already exists")
+	_ runstore.DispatchRegistry = (*RunsRepo)(nil)
+	_ runstore.Lifecycle        = (*RunsRepo)(nil)
 )
 
-// RunDispatch binds one project-scoped request to a run for the lifetime of the key.
-type RunDispatch struct {
+// runDispatchRow binds a project-scoped request to its SQL run row. An empty
+// run ID marks a sealed key. This model is private to the SQL adapter.
+type runDispatchRow struct {
 	ProjectID   string    `gorm:"size:64;primaryKey;not null"`
 	DispatchKey string    `gorm:"size:128;primaryKey;not null"`
 	Fingerprint string    `gorm:"size:64;not null"`
@@ -28,7 +28,7 @@ type RunDispatch struct {
 	CreatedAt   time.Time `gorm:"precision:3;not null"`
 }
 
-func (RunDispatch) TableName() string { return "run_dispatch_keys" }
+func (runDispatchRow) TableName() string { return "run_dispatch_keys" }
 
 func (r *RunsRepo) RequireRunRestartable(runID string) error {
 	return r.requireRunRestartable(r.DB, runID)
@@ -47,10 +47,10 @@ func (r *RunsRepo) requireRunRestartable(tx *gorm.DB, runID string) error {
 	seen := map[string]bool{}
 	for runID != "" && !seen[runID] {
 		seen[runID] = true
-		var association RunDispatch
+		var association runDispatchRow
 		err := tx.Select("run_id").Where("run_id = ?", runID).Take(&association).Error
 		if err == nil {
-			return ErrRunDispatchClosed
+			return runstore.ErrRunDispatchClosed
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -67,23 +67,23 @@ func (r *RunsRepo) requireRunRestartable(tx *gorm.DB, runID string) error {
 // RunForDispatch reads a committed run by key. A fingerprint is required for
 // creation replays and omitted for authorized reconciliation reads.
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
-	var dispatch RunDispatch
+	var dispatch runDispatchRow
 	err := r.DB.Where("project_id = ? AND dispatch_key = ?", projectID, key).Take(&dispatch).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return domain.Run{}, ErrRunDispatchNotFound
+		return domain.Run{}, runstore.ErrRunDispatchNotFound
 	}
 	if err != nil {
 		return domain.Run{}, err
 	}
 	if dispatch.RunID == "" {
-		return domain.Run{}, ErrRunDispatchSealed
+		return domain.Run{}, runstore.ErrRunDispatchSealed
 	}
 	if fingerprint != "" && fingerprint != dispatch.Fingerprint {
-		return domain.Run{}, ErrRunDispatchConflict
+		return domain.Run{}, runstore.ErrRunDispatchConflict
 	}
 	run, err := r.RunWithNodes(dispatch.RunID)
 	if err == nil && run.ID == "" {
-		return domain.Run{}, ErrRunDispatchDeleted
+		return domain.Run{}, runstore.ErrRunDispatchDeleted
 	}
 	return run, err
 }
@@ -91,23 +91,25 @@ func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Ru
 // SealRunDispatch competes for the same unique key as creation. The empty
 // run ID is durable evidence that no execution can be created for this key.
 func (r *RunsRepo) SealRunDispatch(projectID, key string) (domain.Run, error) {
-	err := r.DB.Create(&RunDispatch{ProjectID: projectID, DispatchKey: key}).Error
+	err := r.DB.Create(&runDispatchRow{ProjectID: projectID, DispatchKey: key}).Error
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return r.RunForDispatch(projectID, key, "")
 	}
 	if err != nil {
 		return domain.Run{}, err
 	}
-	return domain.Run{}, ErrRunDispatchSealed
+	return domain.Run{}, runstore.ErrRunDispatchSealed
 }
 
 // CreateDispatchedRun makes the key and the run visible in one commit. Only
 // the caller that creates the row may publish or execute it.
-func (r *RunsRepo) CreateDispatchedRun(run domain.Run, dispatch RunDispatch) (domain.Run, bool, error) {
+func (r *RunsRepo) CreateDispatchedRun(run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
 	run.UpdatedAt = time.Now().UTC()
 	run.Revision++
-	dispatch.RunID = run.ID
-	err := r.writeRunWithDispatch(run, &dispatch)
+	entry := runDispatchRow{
+		ProjectID: dispatch.ProjectID, DispatchKey: dispatch.DispatchKey, Fingerprint: dispatch.Fingerprint, RunID: run.ID,
+	}
+	err := r.writeRunWithDispatch(run, &entry)
 	if errors.Is(err, errRunDispatchExists) {
 		existing, err := r.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
 		return existing, false, err

@@ -521,7 +521,7 @@ func TestCloneAgentMCPServersCopiesByTargetScope(t *testing.T) {
 		}
 	}
 	server := &Server{deps: &deps{repo: s}}
-	server.catalog = &catalogHandlers{deps: server.deps}
+	server.catalog = &catalogHandlers{deps: server.deps, workflowStore: server.deps.repo.CatalogRepo, assetStore: server.deps.repo.CatalogRepo}
 	ids, err := server.catalog.cloneAgentMCPServers([]string{"project-source", "personal-source"}, "target", 2, func(projectID string) bool {
 		return projectID == "source"
 	})
@@ -842,7 +842,7 @@ func TestExecutorModelsCatalogUsesOnlyTheEditorsSavedModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	user, _ = assistant.repo.UserByLoginName(user.LoginName)
-	handler := &catalogHandlers{deps: assistant.deps}
+	handler := &catalogHandlers{deps: assistant.deps, workflowStore: assistant.repo.CatalogRepo, assetStore: assistant.repo.CatalogRepo}
 	c, rec := workbenchContext(user, "GET", "/api/executor-models", bytes.NewBuffer(nil))
 	handler.executorModels(c)
 	var catalogs map[string]executorModelCatalog
@@ -910,7 +910,7 @@ func TestExecutorModelsConfiguredMatchesRunTimeCredentials(t *testing.T) {
 	if err := st.SetDefaultRunner(login.ID, machine.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	handler := &catalogHandlers{deps: assistant.deps}
+	handler := &catalogHandlers{deps: assistant.deps, workflowStore: assistant.repo.CatalogRepo, assetStore: assistant.repo.CatalogRepo}
 	executorModels := func(user domain.User) map[string]map[string]any {
 		t.Helper()
 		c, rec := workbenchContext(user, http.MethodGet, "/api/executor-models", &bytes.Buffer{})
@@ -1020,7 +1020,7 @@ func TestExecutorModelsConfiguredFollowsTheCloudPool(t *testing.T) {
 	runs := engine.New(st, runtime.NewManager(t.TempDir()))
 	runs.ConfigureCloudRunnerPool(engine.CloudRunnerPool{Label: "pool", Projects: []string{"pool-project"}})
 	assistant.deps.engine = runs
-	handler := &catalogHandlers{deps: assistant.deps}
+	handler := &catalogHandlers{deps: assistant.deps, workflowStore: assistant.repo.CatalogRepo, assetStore: assistant.repo.CatalogRepo}
 	for query, want := range map[string]bool{"": false, "?projectId=pool-project": true, "?projectId=plain-project": false} {
 		c, rec := workbenchContext(user, http.MethodGet, "/api/executor-models"+query, &bytes.Buffer{})
 		handler.executorModels(c)

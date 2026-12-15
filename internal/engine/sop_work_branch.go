@@ -45,7 +45,7 @@ func (e *Engine) assignSOPWorkBranches(ctx context.Context, ec domain.TelemetryC
 			repository.CreateNewWorkBranch || strings.TrimSpace(repository.WorkBranch) != "" {
 			continue
 		}
-		definition, ok := e.repo.Repository(repository.RepositoryID)
+		definition, ok := e.executionRepositories().Repository(repository.RepositoryID)
 		if !ok || definition.WorkBranchNaming == nil || ec.ProjectID != "" && ec.ProjectID != definition.ProjectID {
 			continue
 		}

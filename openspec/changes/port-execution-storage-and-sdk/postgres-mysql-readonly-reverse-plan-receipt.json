@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "action": "migration-reverse-plan",
+  "source": "PostgreSQL 16.15, verified TLS",
+  "forwardFixture": "MySQL 8.4.13 to activated PostgreSQL v5",
+  "manifestSHA256": "9e5ef638fb85d08295382c5c3951fe2a0ad0cd0ebe4f4eecffcad98dc77d4049",
+  "raceBinarySHA256": "a06cbf6d4b7b8776db62b92002d91049d6fe28ec6ae510d396a80529305496f0",
+  "result": {
+    "runs": 3,
+    "artifacts": 2,
+    "digest": "697440544cda64bcb33d9335b4d791155b208cd8114a4949be81f0e370692d4f",
+    "fullSeconds": 30.11,
+    "reverseSubtestSeconds": 10.98,
+    "settledIssueTasks": 1,
+    "dispatches": 4
+  },
+  "verified": [
+    "Exact original activated batch, database and runtime identity required.",
+    "Restricted exporter reads current settled Run families and linked completed Issue Task.",
+    "Active writer grants/leases and wrong identity rejected.",
+    "Same-count log change affects digest and same-size artifact corruption is rejected."
+  ],
+  "remaining": [
+    "MySQL reverse import, independent target verification and production handoff."
+  ],
+  "rawLogs": {
+    "mysql-postgres-reverse-attempt1-build.log": "8240cd90d2f533e1c519d348df54faa6d0364ca50eaf3ca733d746543a1ecb77",
+    "mysql-postgres-reverse-attempt1-cleanup.log": "28b39ef7580d5203dfdc92a181e93a76ba3fb52ea49b0d76d5a8035ed1e56453",
+    "mysql-postgres-reverse-attempt1-cli-race.log": "daa979a162779a6b057dee683c89c5c6f3209a27b9280c924743121f64711811",
+    "mysql-postgres-reverse-attempt1-final-source-check.log": "6d88b44a283e4b871da1dbd0721f49a803879be300e3a72d38a8bb8024dbe57a",
+    "mysql-postgres-reverse-attempt1-live-race.log": "b0dfcac553854ce0f55cefe9438e9ed90f39ec55a5f7ea00a32bcee8739c13a8",
+    "mysql-postgres-reverse-attempt1-mysql-fixture.log": "543b27a535b1b26d85879068dcee62cf2c997972303fad7164734db5c1ea6ea8",
+    "mysql-postgres-reverse-attempt1-offline-race.log": "389e1069cefc1f68808086fbd90a81750aad7ac3b4a2e1c7ed54a9c3a266d646",
+    "mysql-postgres-reverse-attempt1-postgres-fixture.log": "cc1f7fa5c137c3318246ccf1ba509204bb648f3efa83fea640e75ce30445dbe0",
+    "mysql-postgres-reverse-attempt1-source-check.log": "484a1b828e1ebf81fc7dea970a2d1cbf2f3a58d89f7c1f9e6e9e1937050d4478",
+    "mysql-postgres-reverse-attempt1-source.sha256": "c53915e93b16fc62bfdfc697f4c02829961ddb876b3cea1fe7ddd3a2e5d6e3e5",
+    "mysql-postgres-reverse-attempt1-start-hash.log": "3cfdae2ffddee99af1b0cb63e18afe99df9868dbc48ff64542be7e069f9c2d5b",
+    "mysql-postgres-reverse-attempt2-build.log": "4da4760887f68b07e4a675a7474d45fbaed8f7205c1b9bd577ab494d1b9a0a5a",
+    "mysql-postgres-reverse-attempt2-cleanup.log": "b297691507e959be7441af2ec3a7652e18e5f3d5fa2d70e7fe8134296e31937b",
+    "mysql-postgres-reverse-attempt2-cli-race.log": "467750a9232fdd2863dd58092c222e17acdbb0173607ad88718547d6c1674ad6",
+    "mysql-postgres-reverse-attempt2-final-source-check.log": "6d88b44a283e4b871da1dbd0721f49a803879be300e3a72d38a8bb8024dbe57a",
+    "mysql-postgres-reverse-attempt2-live-race.log": "64caf15fbfa397cc2b6f4d1a5656a5f32f82236dce259010f32b3f36d2869c5a",
+    "mysql-postgres-reverse-attempt2-mysql-fixture.log": "880c15231deac83a0abdb446a41cdf677502848300babe4d444bc41fdd00500d",
+    "mysql-postgres-reverse-attempt2-offline-race.log": "91ad91e0953095376a809b92609cb3f6f1b371c6fdd750590b0cf250b4c782d1",
+    "mysql-postgres-reverse-attempt2-postgres-fixture.log": "536bda2c60b598d97f93311df1ad849e2ab9a50f2784e065f1bcf491efa910f6",
+    "mysql-postgres-reverse-attempt2-source-check.log": "ae0aaac2474db5e2a5e2d93568391a44c7891b818805d6462a239ccf7086251d",
+    "mysql-postgres-reverse-attempt2-source.sha256": "9e5ef638fb85d08295382c5c3951fe2a0ad0cd0ebe4f4eecffcad98dc77d4049",
+    "mysql-postgres-reverse-attempt2-start-hash.log": "d3c3256b6ea70dfc78ad5e1971ba797e659b2b95ec710bd95d238d2f30a60860",
+    "mysql-postgres-reverse-preflight.log": "4a36247148e6d4945b23e834f8720d595ec2f64d7b19a44299c75a37fae6f84a"
+  }
+}

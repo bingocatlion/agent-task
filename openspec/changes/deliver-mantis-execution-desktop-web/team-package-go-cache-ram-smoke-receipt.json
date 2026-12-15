@@ -1,0 +1,55 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "macos_read_only_host_go_cache_ram_overlay_smoke_verified",
+  "scope": "Go 1.26.11 macOS arm64 local smoke on an owned ephemeral RAM volume with a local cache file proxy.",
+  "toolchain": "go1.26.11 darwin/arm64",
+  "previousEvidence": {
+    "file": "team-package-real-macos-build-attempt-receipt.json",
+    "sha256": "e3657943b5f46395b1c0ff2fda7859b61100454bcf3943da95951f696544d6ba"
+  },
+  "fixture": {
+    "paths": {
+      "cacheprog.py": "e511f9faa11e2f12017f3d88603f32ef6f67f58f549d765eb334bcf1eaa5ecf8",
+      "smoke.py": "f8412ad9fa6afa21b2a33c51d64f346db61ad9fb5405471f2c1e1ee6d516f086",
+      "fixture/Makefile": "b242eb16c81a50776c1f4262e70d52fd4472f371e2864a85c736f6d1e4d0abc6",
+      "fixture/go.mod": "37996975fa94ce8f605d71ab4cdd3ec54ce86daf69193b4587e01f3b8dab4e88",
+      "fixture/go.sum": "77c0dc6bbb251b14a93a95a9c311cbb519943f023caa96bd8058b03dbe175087",
+      "fixture/main.go": "942692a872f71deeb3156401860509491c369c9dcbf043aac999c5417f320b63",
+      "HANDOFF.md": "c91d71bcf8c7f2f2a86a883914542578dfb5b9599a1ab12cb4f38b6802dc8488"
+    },
+    "manifestSHA256": "64ac173359a7b63f7c0aa913c2c59188e5178e133d2b7058f6dbcb03f6ed3ef5"
+  },
+  "goCache": {
+    "initialHostHits": 178,
+    "initialMisses": 5,
+    "initialPuts": 9,
+    "offlineRAMHits": 184,
+    "hostMetadataSHA256Before": "f47f6214e876d4f5b87a95cc2bbab6efb99060bb77cfd7b6c827098d404f8bc2",
+    "hostMetadataSHA256After": "f47f6214e876d4f5b87a95cc2bbab6efb99060bb77cfd7b6c827098d404f8bc2"
+  },
+  "verified": [
+    "Two real Go builds with host/RAM hits and a local-only proxy.",
+    "Staged executable retained its basename and mode and ran.",
+    "Wrong length and wrong digest were refused, with no action published.",
+    "The corrected smoke passed with byte-identical helper.",
+    "The owned smoke RAM image was ejected."
+  ],
+  "rawEvidenceSHA256": {
+    "team-package-ram-cache.tNf7jR/deliver-mantis-execution-desktop-web.log": "d88b08a5675c2813cbfe183b30137273ae47d0a456233260d70f1d5a40e1ddb4",
+    "team-package-ram-cache.tNf7jR/diagnostic-mount.log": "6bd25d7c517c15e93c29598d7f3a6be15698e4e689d0ca178d7a74338a184b5f",
+    "team-package-ram-cache.tNf7jR/go-smoke-malformed-diagnostic.log": "4d9e194c5300ef16a31819372001370aede4cbc539a98b2cc056765aebf49ecc",
+    "team-package-ram-cache.tNf7jR/go-smoke-v2.log": "f02c37b9ce13f59fafd6fa73343323bd41a492a26d920f3367cee2df681442d8",
+    "team-package-ram-cache.tNf7jR/go-smoke.log": "ef0627cd74aaa33f36cf3ba1d7ebbd104e2a229da95fb917ad469acf08120f59",
+    "team-package-ram-cache.tNf7jR/input-checksums-v2.log": "61b1aecbcc0b30b602c93e0a5da3e363e66207241086fb7f1d0b2d526f607f31",
+    "team-package-ram-cache.tNf7jR/input-checksums.log": "19111310a0b889366b570a6321b1e093db1ef5fc03bf243881d565277f7d0938",
+    "team-package-ram-cache.tNf7jR/port-execution-storage-and-sdk.log": "cb47f7549b53f772993f9d2d0236edcf9e245d8c17fdebdccb4f7b8c5d14aabb",
+    "team-package-ram-cache.tNf7jR/smoke-mount-v2.log": "d49935238ec80f3c6420e861d5c46bb8a38ac95f6b907ffcaa0105c08fc48f0a",
+    "team-package-ram-cache.tNf7jR/smoke-mount.log": "e7eef178555160f874998dcdab74e971056eb3f47c16f649286e133bea08fb7d"
+  },
+  "remaining": [
+    "Build and verify the actual macOS team archive",
+    "Validate both release paths and remote release capacity"
+  ]
+}

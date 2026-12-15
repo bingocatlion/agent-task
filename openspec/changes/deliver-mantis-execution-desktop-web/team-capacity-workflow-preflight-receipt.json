@@ -1,0 +1,57 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.5",
+  "date": "2026-12-14",
+  "status": "team_capacity_workflow_and_dual_web_package_layout_preflight_verified",
+  "sourceSHA256": {
+    ".github/workflows/mantis-team-release-capacity.yml": "e9d1ec650ff65374f53c33a53b9885797104bf8bc85adfb379acb5573d6898f8",
+    "Makefile": "84b0f3a7cc5cbea455097100896280f850d177531afa8e99b2547c9b8808c258",
+    "scripts/package-mantis-team.mjs": "c16151f22805eb3c885b5c607acf93e56114487fd71d080b4fcb1481063ba5c9"
+  },
+  "workflowTriggers": [
+    "explicit candidate branch push",
+    "workflow_dispatch once present on default branch"
+  ],
+  "declaredRemoteTopology": "GitHub-hosted Ubuntu 24.04, two Hub processes with separate Docker network namespaces, PostgreSQL 16 verify-full TLS",
+  "declaredGate": {
+    "agents": 20,
+    "successfulWrites": 1280,
+    "originalPeerReplays": 320,
+    "boards": 2,
+    "serverSideP95MsExclusive": 100,
+    "boardP95MsExclusive": 500
+  },
+  "localLayoutSmoke": {
+    "scope": "canonical packaging with retained darwin arm64 binaries and freshly built portal and standalone frontend assets",
+    "payloadSHA256MembersVerified": 103,
+    "portalEntrypoint": "web/index.html",
+    "hubEntrypoint": "hub-web/index.html",
+    "cleanLinuxCandidateBuilt": false,
+    "startedCapacityTest": false,
+    "disposableArchiveSHA256": "193b79cea124f2f3f82a0eae461ce4f40cd8c635fbc439c875e8f7415eead5e5"
+  },
+  "staticChecks": [
+    "GitHub workflow parsed and seven shell blocks parsed with bash -n",
+    "Node syntax",
+    "Make dry run",
+    "Git scoped whitespace"
+  ],
+  "logs": [
+    {
+      "file": "Mantis 团队发布工作流静态校验.log",
+      "sha256": "241ce13a32e93f1651f51e733875ed4e5e2680148afb15892a3b2ecd6f114481"
+    },
+    {
+      "file": "Mantis 团队包双入口本地布局检查复验.log",
+      "sha256": "d0e4dab393800f02fdbe5c7ae6289a103cd11e1009ece494845c2ed571f56835"
+    },
+    {
+      "file": "Mantis 团队包双入口本地布局检查.log",
+      "sha256": "8aa41046f6217533e118b95bc7bea73f4ee0c34546456ec68daef245d55e40de"
+    }
+  ],
+  "remaining": [
+    "Run the workflow with the final committed candidate on an authorized remote environment and collect the exact 7.5 capacity report.",
+    "Finish 7.6 final desktop and team package acceptance."
+  ]
+}

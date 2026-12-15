@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ExecutionDownload } from "./ExecutionDownload";
 import type { FormEvent } from "react";
 import type { Project, Run, RunLog, RunTelemetry, components } from "@mantis/sdk";
 import {
@@ -7,9 +8,14 @@ import {
   Link, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography,
 } from "@mui/material";
 import { DataTable, LoadFeedback, useShell } from "../Shell";
-import { canWrite, client, executionApi, isDenied, runPath, runProject } from "./api";
+import { canWrite, executionApi, isDenied, runProject } from "./api";
+import { adminJson } from "./admin/sdk";
 import type { RunAction, Session } from "./api";
+import { executionTransferSignal } from "./desktop";
+import { clearDispatchAttempt, prepareDispatchAttempt } from "./dispatch-attempt";
+import type { DispatchAttempt } from "./dispatch-attempt";
 import { routeHref } from "./navigation";
+import type { RunHref } from "./navigation";
 import { errorText, useQuery } from "./query";
 
 type Node = components["schemas"]["NodeRun"];
@@ -33,8 +39,9 @@ function Status({ status }: { status?: string }) {
       status === "running" ? "primary" : status?.startsWith("waiting") ? "warning" : "default"} variant="outlined" />;
 }
 
-export function Runs({ id, project, projects, session, approvals = false }: {
+export function Runs({ id, project, projects, session, approvals = false, expectedProject, node = "", runHref = routeHref }: {
   id: string; project: string; projects: Project[]; session: Session; approvals?: boolean;
+  expectedProject?: string; node?: string; runHref?: RunHref;
 }) {
   const { t } = useShell();
   const [search, setSearch] = useState("");
@@ -47,7 +54,8 @@ export function Runs({ id, project, projects, session, approvals = false }: {
   const items = (runs.value ?? []).filter(run => (!approvals || run.status === "waiting") &&
     (!status || run.status === status) && [run.id, run.workflowId, run.workflowSnapshot?.name, run.input]
       .some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
-  if (id) return <RunDetail key={id} id={id} projects={projects} session={session} approvals={approvals} />;
+  if (id) return <RunDetail key={JSON.stringify([id, expectedProject, node, session.user?.id])} id={id} projects={projects}
+    session={session} approvals={approvals} expectedProject={expectedProject} node={node} runHref={runHref} />;
   return (
     <Stack spacing={2}>
       {approvals && <Alert severity="info">{t("这里处理工作流人工关卡。Hub 任务审核在任务中心完成。", "Workflow gates are handled here. Hub task reviews stay in the Hub.")}</Alert>}
@@ -65,9 +73,9 @@ export function Runs({ id, project, projects, session, approvals = false }: {
         </>}
       </Stack>
       <LoadFeedback loading={runs.loading} error={errorText(runs.error)} retry={runs.refresh} />
-      {runs.value && (approvals ? <ApprovalQueue items={items} /> :
+      {runs.value && (approvals ? <ApprovalQueue items={items} runHref={runHref} /> :
         <DataTable label={t("运行记录", "Runs")} items={items} rowKey={run => run.id} empty={t("没有匹配的运行", "No matching runs")} columns={[
-          { label: t("运行", "Run"), render: run => <Link href={routeHref("runs", run.id, runProject(run))}>{run.workflowSnapshot?.name || run.workflowId || run.id}</Link> },
+          { label: t("运行", "Run"), render: run => <Link href={runHref("runs", run.id, runProject(run))}>{run.workflowSnapshot?.name || run.workflowId || run.id}</Link> },
           { label: t("运行编号", "Run ID"), render: run => <Typography variant="caption">{run.id}</Typography> },
           { label: t("状态", "Status"), render: run => <Status status={run.status} /> },
           { label: t("更新时间", "Updated"), render: run => timestamp(run.updatedAt) },
@@ -77,14 +85,14 @@ export function Runs({ id, project, projects, session, approvals = false }: {
         <Box component="iframe" src={hubURL} title={t("Hub 任务看板", "Hub task board")} sx={{ flex: 1, border: 0 }} />
         <DialogActions><Button onClick={() => setDispatch(false)}>{t("关闭", "Close")}</Button></DialogActions>
       </Dialog>}
-      {create && <StartRun projects={editable} project={project} close={() => setCreate(false)} started={run => {
+      {create && <StartRun projects={editable} project={project} session={session} close={() => setCreate(false)} started={run => {
         setCreate(false); location.hash = routeHref("runs", run.id, runProject(run));
       }} />}
     </Stack>
   );
 }
 
-function ApprovalQueue({ items }: { items: Run[] }) {
+function ApprovalQueue({ items, runHref }: { items: Run[]; runHref: RunHref }) {
   const { t } = useShell();
   const ids = items.map(run => run.id).join("\n");
   const detail = useQuery(useCallback(async (signal: AbortSignal) => {
@@ -100,15 +108,19 @@ function ApprovalQueue({ items }: { items: Run[] }) {
       <LoadFeedback loading={detail.loading} error={errorText(detail.error)} retry={detail.refresh} />
       {detail.value && <DataTable label={t("工作流审批", "Workflow approvals")} items={detail.value}
         rowKey={row => row.run.id + "/" + row.id} empty={t("没有待审批的工作流节点", "No workflow gates awaiting approval")} columns={[
-          { label: t("运行", "Run"), render: ({ run }) => <Link href={routeHref("approvals", run.id, runProject(run))}>{run.workflowSnapshot?.name || run.id}</Link> },
-          { label: t("人工关卡", "Human gate"), render: ({ run, id }) => run.workflowSnapshot?.nodes?.find(node => node.id === id)?.name || id },
+          { label: t("运行", "Run"), render: ({ run, id }) => <Link href={runHref("approvals", run.id, runProject(run), id)}>{run.workflowSnapshot?.name || run.id}</Link> },
+          { label: t("人工关卡", "Human gate"), render: ({ run, id }) => <Link href={runHref("approvals", run.id, runProject(run), id)}>
+            {run.workflowSnapshot?.nodes?.find(node => node.id === id)?.name || id}
+          </Link> },
           { label: t("状态", "Status"), render: ({ node }) => <Status status={node.status} /> },
         ]} />}
     </Stack>
   );
 }
 
-export function StartRun({ projects, project, workflowId, close, started }: { projects: Project[]; project: string; workflowId?: string; close(): void; started(run: Run): void }) {
+export function StartRun({ projects, project, workflowId, session, close, started }: {
+  projects: Project[]; project: string; workflowId?: string; session: Session; close(): void; started(run: Run): void;
+}) {
   const { t } = useShell();
   const [projectId, setProject] = useState(project || projects[0]?.id || "");
   const [workflow, setWorkflow] = useState(workflowId ?? "");
@@ -116,18 +128,40 @@ export function StartRun({ projects, project, workflowId, close, started }: { pr
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const latch = useRef(false);
+  const pending = useRef<DispatchAttempt | undefined>(undefined);
+  const fixedRunner = session.executionMode === "fixed-runner";
+  const auto = fixedRunner && session.runnerAutoAssignmentEnabled && runner === "project-auto";
+  const pendingStorageKey = "mantis.execution.pending-dispatch." + session.user?.id;
   const [error, setError] = useState("");
   const workflows = useQuery(useCallback((signal: AbortSignal) => executionApi.workflows.list({ signal }), []));
-  const runners = useQuery(useCallback((signal: AbortSignal) => client.http.json<{ id: string; name?: string; status?: string }[]>("/api/runners", {
-    signal, query: { projectId },
-  }), [projectId]));
+  const runners = useQuery(useCallback((signal: AbortSignal) =>
+    adminJson<{ id: string; name?: string; status?: string }[]>({ action: "listRunners", projectId }, signal), [projectId]));
   const available = (workflows.value ?? []).filter(item => item.id &&
-    (item.generic || item.shared || item.projectId === projectId || item.id === projects.find(p => p.id === projectId)?.workflowId));
+    (item.generic || item.shared || item.projectId === projectId || item.id === projects.find(p => p.id === projectId)?.workflowId) &&
+    (!fixedRunner || (!item.generic && !item.autoSelectSandbox && item.sandboxProfileId)));
+  const onlineRunners = (runners.value ?? []).filter(item => item.status === "online");
+  const validWorkflow = available.some(item => item.id === workflow);
+  const validRunner = onlineRunners.some(item => item.id === runner);
+  const validTarget = validRunner || auto;
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (latch.current || !projectId || !workflow) return;
+    if (latch.current || !projectId || !validWorkflow || (fixedRunner && !validTarget)) return;
     latch.current = true; setBusy(true); setError("");
-    try { started(await executionApi.startRun({ projectId, workflowId: workflow, runnerId: runner || undefined, input })); }
+    const request = auto ? { projectId, workflowId: workflow, assignment: "auto" as const, input } :
+      { projectId, workflowId: workflow, runnerId: runner || undefined, input };
+    try {
+      let dispatchKey: string | undefined;
+      if (fixedRunner) {
+        pending.current = await prepareDispatchAttempt(pendingStorageKey, JSON.stringify(request), pending.current);
+        dispatchKey = pending.current.dispatchKey;
+      }
+      const run = await executionApi.startRun(dispatchKey ? { ...request, dispatchKey } : request);
+      if (dispatchKey) {
+        pending.current = undefined;
+        clearDispatchAttempt(pendingStorageKey, dispatchKey);
+      }
+      started(run);
+    }
     catch (error) { setError(errorText(error) ?? ""); }
     finally { latch.current = false; setBusy(false); }
   }
@@ -145,15 +179,17 @@ export function StartRun({ projects, project, workflowId, close, started }: { pr
             <MenuItem value="">{t("选择工作流", "Choose a workflow")}</MenuItem>
             {available.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
-          <TextField select label="Runner" value={runner} onChange={e => setRunner(e.target.value)}>
-            <MenuItem value="">{t("平台自动分配", "Automatic assignment")}</MenuItem>
-            {(runners.value ?? []).filter(item => item.status === "online").map(item => <MenuItem key={item.id} value={item.id}>{item.name || item.id}</MenuItem>)}
+          {fixedRunner && <LoadFeedback loading={runners.loading} error={errorText(runners.error)} retry={runners.refresh} />}
+          <TextField required={fixedRunner} select label="Runner" value={fixedRunner && !validTarget ? "" : runner} onChange={e => setRunner(e.target.value)}>
+            <MenuItem value="">{fixedRunner ? t("选择在线 Runner", "Choose an online Runner") : t("平台自动分配", "Automatic assignment")}</MenuItem>
+            {fixedRunner && session.runnerAutoAssignmentEnabled && <MenuItem value="project-auto">{t("项目自动分配", "Project automatic assignment")}</MenuItem>}
+            {onlineRunners.map(item => <MenuItem key={item.id} value={item.id}>{item.name || item.id}</MenuItem>)}
           </TextField>
           <TextField multiline minRows={3} label={t("运行输入", "Run input")} value={input} onChange={e => setInput(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button disabled={busy} onClick={close}>{t("取消", "Cancel")}</Button>
-          <Button disabled={busy || !available.some(item => item.id === workflow)} type="submit" variant="contained">{t("确认发起", "Start execution")}</Button>
+          <Button disabled={busy || !validWorkflow || (fixedRunner && !validTarget)} type="submit" variant="contained">{t("确认发起", "Start execution")}</Button>
         </DialogActions>
       </Stack>
     </Dialog>
@@ -161,7 +197,7 @@ export function StartRun({ projects, project, workflowId, close, started }: { pr
 }
 
 type History = { logs: RunLog[]; telemetry: RunTelemetry[]; logsBefore?: number; telemetryBefore?: number };
-type LiveState = History & { run?: Run; error?: unknown; reconnecting?: boolean };
+type LiveState = History & { run?: Run; error?: unknown; reconnecting?: boolean; scopeRejected?: "project" | "node" };
 const initial: LiveState = { logs: [], telemetry: [] };
 
 function mergeRows<T extends { sequence?: number; id?: string }>(previous: T[], incoming: readonly T[]) {
@@ -170,6 +206,23 @@ function mergeRows<T extends { sequence?: number; id?: string }>(previous: T[], 
   return [...rows.values()].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
 }
 const latest = (rows: { sequence?: number }[]) => rows.reduce((last, item) => Math.max(last, item.sequence ?? 0), 0);
+
+async function fillHistoryGap<T extends { sequence?: number }>(
+  delta: readonly T[], cursor: number, load: (after: number) => Promise<{ rows: T[]; hasMore?: boolean; nextAfter?: number }>,
+) {
+  const before = delta.reduce((first, row) => row.sequence && row.sequence > cursor ? Math.min(first, row.sequence) : first, Infinity);
+  if (!Number.isFinite(before) || before <= cursor + 1) return delta;
+  const missing: T[] = [];
+  let after = cursor;
+  while (after < before - 1) {
+    const page = await load(after);
+    missing.push(...page.rows.filter(row => row.sequence !== undefined && row.sequence < before));
+    if (!page.hasMore || !page.nextAfter || page.nextAfter <= after) break;
+    after = page.nextAfter;
+  }
+  return [...missing, ...delta];
+}
+
 function newer(current: Run | undefined, incoming: Run) {
   if (!current) return incoming;
   if (current.revision !== undefined && incoming.revision !== undefined && incoming.revision < current.revision) return current;
@@ -177,23 +230,40 @@ function newer(current: Run | undefined, incoming: Run) {
   return incoming;
 }
 
-function useLiveRun(id: string) {
+function useLiveRun(id: string, expectedProject?: string, node = "") {
   const [view, update] = useState<LiveState>(initial);
   const [refresh, renew] = useState(0);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     const active = new AbortController();
     controller.current = active;
-    const signal = active.signal;
+    const signal = executionTransferSignal(active.signal);
     let expiry: number | undefined;
     let run: Run | undefined;
     let logsAfter = 0;
     let after = 0;
     update(initial);
+    function clearOldIdentity() {
+      clearTimeout(expiry);
+      if (!active.signal.aborted) update(initial);
+    }
+    signal.addEventListener("abort", clearOldIdentity, { once: true });
+    function verifyScope(candidate: Run) {
+      const scopeRejected = expectedProject && runProject(candidate) !== expectedProject ? "project" :
+        node && !Object.hasOwn(candidate.nodes ?? {}, node) && !candidate.workflowSnapshot?.nodes?.some(definition => definition.id === node)
+          ? "node" : undefined;
+      if (!scopeRejected) return true;
+      if (!signal.aborted) update({ ...initial, scopeRejected });
+      active.abort();
+      return false;
+    }
     async function authorize() {
       try {
-        run = newer(run, await executionApi.runs.get(id, { signal }));
-        if (!signal.aborted) update(prev => ({ ...prev, run }));
+        const updated = newer(run, await executionApi.runs.get(id, { signal }));
+        if (!signal.aborted && verifyScope(updated)) {
+          run = updated;
+          update(prev => ({ ...prev, run }));
+        }
       } catch (error) {
         if (!signal.aborted && isDenied(error)) {
           update({ ...initial, error });
@@ -205,8 +275,9 @@ function useLiveRun(id: string) {
     }
     async function listen() {
       try {
-        const [initialRun, logs, telemetry] = await Promise.all([
-          executionApi.runs.get(id, { signal }),
+        const initialRun = await executionApi.runs.get(id, { signal });
+        if (signal.aborted || !verifyScope(initialRun)) return;
+        const [logs, telemetry] = await Promise.all([
           executionApi.runs.logs(id, { limit: 200 }, { signal }),
           executionApi.runs.telemetry(id, { limit: 200 }, { signal }),
         ]);
@@ -223,12 +294,24 @@ function useLiveRun(id: string) {
         for (;;) {
           try {
             for await (const frame of executionApi.runs.events(id, { signal, after, logsAfter, maxReconnects: 0 })) {
-              run = newer(run, frame.run);
-              logsAfter = Math.max(logsAfter, latest([...frame.logDelta]));
-              after = Math.max(after, latest([...frame.telemetryDelta]));
+              const updated = newer(run, frame.run);
+              if (signal.aborted || !verifyScope(updated)) return;
+              const [logs, telemetry] = await Promise.all([
+                fillHistoryGap(frame.logDelta, logsAfter, async after => {
+                  const page = await executionApi.runs.logs(id, { after, limit: 200 }, { signal });
+                  return { ...page, rows: page.logs };
+                }),
+                fillHistoryGap(frame.telemetryDelta, after, async after => {
+                  const page = await executionApi.runs.telemetry(id, { after, limit: 200 }, { signal });
+                  return { ...page, rows: page.events };
+                }),
+              ]);
+              run = newer(run, updated);
+              logsAfter = Math.max(logsAfter, latest([...logs]));
+              after = Math.max(after, latest([...telemetry]));
               if (!signal.aborted) update(prev => ({
                 ...prev, run, error: undefined, reconnecting: false,
-                logs: mergeRows(prev.logs, frame.logDelta), telemetry: mergeRows(prev.telemetry, frame.telemetryDelta),
+                logs: mergeRows(prev.logs, logs), telemetry: mergeRows(prev.telemetry, telemetry),
               }));
             }
           } catch (error) {
@@ -245,8 +328,12 @@ function useLiveRun(id: string) {
       }
     }
     void listen();
-    return () => { active.abort(); clearTimeout(expiry); };
-  }, [id, refresh]);
+    return () => {
+      signal.removeEventListener("abort", clearOldIdentity);
+      active.abort();
+      clearTimeout(expiry);
+    };
+  }, [id, expectedProject, node, refresh]);
   async function earlier(type: "logs" | "telemetry") {
     const signal = controller.current?.signal;
     if (!signal || signal.aborted) return;
@@ -269,27 +356,46 @@ function useLiveRun(id: string) {
 
 type Decision = { action: RunAction; node?: Node; nodeId?: string; targetId?: string };
 
-function RunDetail({ id, projects, session, approvals }: { id: string; projects: Project[]; session: Session; approvals: boolean }) {
+function RunDetail({ id, projects, session, approvals, expectedProject, node, runHref }: {
+  id: string; projects: Project[]; session: Session; approvals: boolean; expectedProject?: string; node: string; runHref: RunHref;
+}) {
   const { t } = useShell();
-  const live = useLiveRun(id);
+  const live = useLiveRun(id, expectedProject, node);
   const [tab, setTab] = useState("nodes");
   const [decision, decide] = useState<Decision>();
   const [artifact, setArtifact] = useState<Artifact>();
   const run = live.run;
+  const projectId = run ? runProject(run) : "";
+  const project = projects.find(project => project.id === projectId);
+  const editable = !!run && (projectId ? canWrite(session, project) :
+    session.authRequired === false || session.user?.isPlatformAdmin ||
+    session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace";
+  const fixedRunner = session.executionMode === "fixed-runner";
+  const checkRework = fixedRunner && editable && run?.status === "waiting" && run.admissionState === "held" &&
+    !run.pauseRequested && !run.cancelRequested &&
+    run.workflowSnapshot?.nodes?.some(definition =>
+      definition.type === "approval" && !!definition.rejectTo && run.nodes?.[definition.id]?.status === "waiting_approval");
+  const revision = run?.revision;
+  const workspaceCleanedAt = run?.workspaceCleanedAt;
+  const control = useQuery(useCallback((signal: AbortSignal) => checkRework
+    ? executionApi.runs.control(id, { signal: executionTransferSignal(signal) })
+    : Promise.resolve(undefined), [checkRework, id, revision, workspaceCleanedAt]));
+  const fixedRework = !!checkRework && control.value?.runId === id && control.value.projectId === projectId &&
+    control.value.status === "waiting" && Array.isArray(control.value.allowedActions) && control.value.allowedActions.includes("runs_reject");
+  if (live.scopeRejected) return <LoadFeedback error={live.scopeRejected === "project"
+    ? t("运行不属于当前项目。", "This run belongs to a different project.")
+    : t("审批节点不属于当前运行。", "This gate belongs to a different run.")} />;
   if (!run) return <LoadFeedback loading={!live.error} error={isDenied(live.error)
     ? t("当前账号无法访问该运行。", "This run is no longer available to your account.")
     : errorText(live.error)} retry={live.refresh} />;
-  const project = projects.find(project => project.id === runProject(run));
-  const editable = (runProject(run) ? canWrite(session, project) :
-    session.authRequired === false || session.user?.isPlatformAdmin ||
-    session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace";
   const definitions = run.workflowSnapshot?.nodes ?? [];
   const ordered = new Set([...definitions.map(node => node.id), ...Object.keys(run.nodes ?? {})]);
   const selectedNodes = [...ordered].flatMap(nodeID => {
-    const node = run.nodes?.[nodeID];
-    return node ? [{ nodeID, node, definition: definitions.find(item => item.id === nodeID) }] : [];
+    const record = run.nodes?.[nodeID];
+    return record && (!node || node === nodeID) ? [{ nodeID, node: record, definition: definitions.find(item => item.id === nodeID) }] : [];
   });
   const active = !terminal(run.status);
+  const { parentRunId, parentNodeId } = run.executionContext ?? {};
   return (
     <Stack spacing={2}>
       <Link href={routeHref(approvals ? "approvals" : "runs", "", runProject(run))}>{approvals ? t("返回审批队列", "Back to approvals") : t("返回运行列表", "Back to runs")}</Link>
@@ -300,6 +406,8 @@ function RunDetail({ id, projects, session, approvals }: { id: string; projects:
             <Status status={run.pauseRequested ? "paused" : run.status} />
           </Stack>
           <Typography color="text.secondary" variant="body2" sx={{ overflowWrap: "anywhere" }}>{run.id} · {timestamp(run.createdAt)}</Typography>
+          {typeof parentRunId === "string" && parentRunId && <Link href={runHref("runs", parentRunId, runProject(run),
+            typeof parentNodeId === "string" ? parentNodeId : undefined)}>{t("返回父工作流节点", "Back to parent workflow node")}</Link>}
           {project && <Stack direction="row" spacing={1}>
             <Link href={routeHref("projects", project.id, project.id)}>{project.name}</Link>
             {typeof run.executionContext?.issueId === "string" && run.executionContext.issueId &&
@@ -307,12 +415,12 @@ function RunDetail({ id, projects, session, approvals }: { id: string; projects:
           </Stack>}
           {run.input && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{run.input}</Typography>}
           {editable && <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
-            {active && run.status !== "queued" && <Button onClick={() => decide({ action: run.pauseRequested ? "resume" : "pause" })}>
+            {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: run.pauseRequested ? "resume" : "pause" })}>
               {run.pauseRequested ? t("恢复运行", "Resume run") : t("暂停运行", "Pause run")}
             </Button>}
             {active && !run.cancelRequested && <Button color="error" onClick={() => decide({ action: "cancel" })}>{t("取消运行", "Cancel run")}</Button>}
-            {active && run.status !== "queued" && <Button onClick={() => decide({ action: "refresh-sop" })}>{t("刷新 LOOP 版本", "Refresh LOOP version")}</Button>}
-            {!active && <Button color="error" onClick={() => decide({ action: "delete" })}>{t("删除运行", "Delete run")}</Button>}
+            {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: "refresh-sop" })}>{t("刷新 LOOP 版本", "Refresh LOOP version")}</Button>}
+            {!fixedRunner && !active && <Button color="error" onClick={() => decide({ action: "delete" })}>{t("删除运行", "Delete run")}</Button>}
           </Stack>}
         </Stack>
       </Paper>
@@ -327,7 +435,9 @@ function RunDetail({ id, projects, session, approvals }: { id: string; projects:
       {tab === "nodes" && <Stack spacing={1.25}>
         {selectedNodes.length === 0 && <Alert severity="info">{t("暂无节点记录", "No node records")}</Alert>}
         {selectedNodes.map(({ nodeID, node, definition }) =>
-          <NodeCard key={nodeID} id={nodeID} node={node} definition={definition} editable={editable && run.status !== "queued"} decide={decide} />)}
+          <NodeCard key={nodeID} id={nodeID} node={node} definition={definition} editable={editable && run.status !== "queued"}
+            childHref={typeof node.childRunId === "string" && node.childRunId ? runHref("runs", node.childRunId, runProject(run)) : undefined}
+            fixedRunner={fixedRunner} fixedRework={fixedRework} decide={decide} />)}
       </Stack>}
       {tab === "logs" && <Evidence kind="logs" id={id} view={live} />}
       {tab === "telemetry" && <Evidence kind="telemetry" id={id} view={live} />}
@@ -336,7 +446,7 @@ function RunDetail({ id, projects, session, approvals }: { id: string; projects:
           { label: t("文件", "File"), render: item => <Button onClick={() => setArtifact(item)}>{item.name}</Button> },
           { label: t("大小", "Size"), render: item => `${item.size.toLocaleString()} B` },
           { label: "SHA-256", render: item => <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>{item.sha256}</Typography> },
-          { label: t("操作", "Action"), render: item => <Button href={`${runPath(id)}/artifacts/${encodeURIComponent(item.id)}`} download={item.name}>{t("下载", "Download")}</Button> },
+          { label: t("操作", "Action"), render: item => <ExecutionDownload runId={id} artifactId={item.id} filename={item.name} /> },
         ]} />}
       {decision && editable && <DecisionDialog id={id} decision={decision} close={() => decide(undefined)}
         done={() => { decide(undefined); live.refresh(); if (decision.action === "delete") location.hash = routeHref("runs", "", runProject(run)); }} />}
@@ -345,19 +455,25 @@ function RunDetail({ id, projects, session, approvals }: { id: string; projects:
   );
 }
 
-function NodeCard({ id, node, definition, editable, decide }: {
-  id: string; node: Node; definition?: Definition; editable: boolean; decide(value: Decision): void;
+function NodeCard({ id, node, definition, editable, childHref, fixedRunner, fixedRework, decide }: {
+  id: string; node: Node; definition?: Definition; editable: boolean; childHref?: string;
+  fixedRunner: boolean; fixedRework: boolean; decide(value: Decision): void;
 }) {
   const { t } = useShell();
+  const approval = node.approval;
+  const approver = approval && typeof approval === "object" && "login" in approval &&
+    typeof approval.login === "string" ? approval.login : "";
   const buttons: { action: RunAction; label: string; targetId?: string }[] = [];
   const rejectTo = typeof definition?.rejectTo === "string" ? definition.rejectTo : undefined;
   const exhausted = /max turns|轮次用尽|是否重试/i.test(`${node.error ?? ""} ${node.activity ?? ""}`);
   if (node.status === "waiting_approval" && !exhausted) {
     buttons.push({ action: "approve", label: t("批准节点", "Approve node") });
-    buttons.push({ action: "retry", label: t("补充信息并重跑", "Retry with notes") });
-    if (rejectTo) buttons.push({ action: "reject", label: t("打回节点", "Reject node"), targetId: rejectTo });
+    if (!fixedRunner) buttons.push({ action: "retry", label: t("补充信息并重跑", "Retry with notes") });
+    if (rejectTo && (!fixedRunner || fixedRework && definition?.type === "approval")) {
+      buttons.push({ action: "reject", label: t("打回节点", "Reject node"), targetId: rejectTo });
+    }
   }
-  if (["failed", "waiting_retry"].includes(node.status ?? "") || (node.status === "waiting_approval" && exhausted)) {
+  if (!fixedRunner && (["failed", "waiting_retry"].includes(node.status ?? "") || (node.status === "waiting_approval" && exhausted))) {
     buttons.push({ action: "retry", label: t("重试节点", "Retry node") });
     if (node.status === "failed") buttons.push({ action: "pass", label: t("标记通过", "Mark passed") });
     else buttons.push({ action: "decline-retry", label: t("放弃重试", "Decline retry") });
@@ -370,8 +486,10 @@ function NodeCard({ id, node, definition, editable, decide }: {
           <Typography color="text.secondary" variant="caption">{t("尝试", "Attempt")} {node.attempt ?? 0}</Typography>
         </Stack>
         <Typography variant="caption" color="text.secondary">{timestamp(typeof node.startedAt === "string" ? node.startedAt : undefined)} · {timestamp(typeof node.finishedAt === "string" ? node.finishedAt : undefined)}</Typography>
+        {approver && <Typography variant="body2">{t("审批人", "Approved by")} {approver}</Typography>}
         {node.error && <Alert severity="error">{node.error}</Alert>}
         {node.activity && <Typography variant="body2">{node.activity}</Typography>}
+        {childHref && <Link href={childHref}>{t("查看子工作流运行", "Open child workflow run")}</Link>}
         {node.feedback && <Typography variant="body2">{node.feedback}</Typography>}
         {node.output && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 160, overflowY: "auto" }}>{node.output}</Typography>}
         {editable && buttons.length > 0 && <Stack direction="row" spacing={0.5} sx={{ flexWrap: "wrap" }}>
@@ -399,7 +517,7 @@ function Evidence({ kind, id, view }: { kind: "logs" | "telemetry"; id: string; 
         {(kind === "logs" ? view.logsBefore : view.telemetryBefore) && <Button disabled={busy} onClick={async () => {
           setBusy(true); try { await view.earlier(kind); } finally { setBusy(false); }
         }}>{t("加载更早记录", "Load earlier records")}</Button>}
-        {kind === "logs" && <Button href={runPath(id) + "/logs.txt"} download>{t("下载完整日志", "Download all logs")}</Button>}
+        {kind === "logs" && <ExecutionDownload runId={id} filename={`${id}-logs.txt`} label={t("下载完整日志", "Download all logs")} />}
       </Stack>
       <Paper variant="outlined" sx={{ maxHeight: 520, overflowY: "auto", p: 1 }}>
         {rows.filter(row => `${row.type ?? ""} ${row.text}`.toLowerCase().includes(search.toLowerCase())).map(row => (
@@ -490,7 +608,7 @@ function ArtifactDialog({ id, artifact, close }: { id: string; artifact: Artifac
       </DialogContent>
       <DialogActions>
         <Button onClick={close}>{t("关闭", "Close")}</Button>
-        <Button href={`${runPath(id)}/artifacts/${encodeURIComponent(artifact.id)}`} download={artifact.name}>{t("下载", "Download")}</Button>
+        <ExecutionDownload runId={id} artifactId={artifact.id} filename={artifact.name} />
       </DialogActions>
     </Dialog>
   );

@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-13",
+  "scope": "port-execution-storage-and-sdk 2.1 issue persistence and dispatch reservation",
+  "contracts": {
+    "engines": {
+      "SQLite": "audited execution file",
+      "MySQL": "8.4.13",
+      "PostgreSQL": {
+        "version": "16.15 (Homebrew)",
+        "tls": "TLSv1.3",
+        "tlsMode": "verify-full",
+        "runtimeRole": true
+      }
+    },
+    "twoIndependentConnectionsPerEngine": true,
+    "imageOrderRollbackAndScope": true,
+    "dispatchReservationReplayAndDeletionPolicy": true,
+    "commentDeleteRacesPerEngine": 12,
+    "remainingComments": 0
+  },
+  "browser": {
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "project": "portal-first",
+    "run": "run-1797155397239096000",
+    "requirementLifecycle": true,
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+  },
+  "executionSha256": "0a3efb80bcc6dd189f4e7cd07b73cc9d0f774680a1dfa33dbeb317e1f0199a15",
+  "goRegression": {
+    "packages": [
+      "agentflow/internal/repo",
+      "agentflow/internal/httpapi"
+    ],
+    "result": "pass"
+  }
+}

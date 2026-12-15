@@ -3,17 +3,22 @@ package repo
 import (
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runnerstore"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrRunnerShareForbidden = errors.New("只有机器绑定人可以管理共享项目")
-	ErrRunnerProjectDenied  = errors.New("执行机器未向该项目共享，或你没有该项目的执行权限")
+	ErrRunnerShareForbidden = runnerstore.ErrShareForbidden
+	ErrRunnerProjectDenied  = runnerstore.ErrProjectDenied
 )
+
+var _ runnerstore.TeamAccess = (*RunnersRepo)(nil)
+
+type RunnerProjectView = runnerstore.RunnerProjectView
+type RunnerDefaults = runnerstore.RunnerDefaults
 
 func (r *RunnersRepo) lockRunner(tx *gorm.DB, id string) (runnerRow, error) {
 	var row runnerRow
@@ -29,11 +34,12 @@ func (r *RunnersRepo) writableRunnerProject(projectID string, userID int64) (dom
 		return domain.Project{}, false
 	}
 	project, err := r.projects.projectWithMembersInTx(r.DB, projectID)
-	return project, err == nil && writableRunnerProject(project, projectID, userID)
+	return project, err == nil && runnerstore.WritableProject(project, projectID, userID)
 }
 
-func writableRunnerProject(project domain.Project, projectID string, userID int64) bool {
-	return project.ID == projectID && project.ArchivedAt == nil && project.HasWritableMember(userID)
+func (r *RunnersRepo) ProjectWritableBy(projectID string, userID int64) bool {
+	_, writable := r.writableRunnerProject(projectID, userID)
+	return writable
 }
 
 // canAssignProjectRun checks current membership and sharing on the admission
@@ -46,11 +52,11 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 	if err != nil {
 		return false, err
 	}
-	if !writableRunnerProject(project, ec.ProjectID, ec.ResponsibleUserID) {
+	if !runnerstore.WritableProject(project, ec.ProjectID, ec.ResponsibleUserID) {
 		return false, nil
 	}
 	if runner != nil {
-		return runner.ID == ec.ExecutionRunnerID && runnerSharedByWritableOwner(*runner, project), nil
+		return runner.ID == ec.ExecutionRunnerID && runnerstore.SharedByWritableOwner(*runner, project), nil
 	}
 	if ec.ExecutionRunnerID == "" {
 		return true, nil
@@ -65,16 +71,12 @@ func (r *RunnersRepo) canAssignProjectRun(tx *gorm.DB, ec domain.TelemetryContex
 	return (row.OwnerUserID == nil || *row.OwnerUserID == 0) && row.Status == domain.RunnerStatusOnline, err
 }
 
-func runnerSharedByWritableOwner(runner domain.Runner, project domain.Project) bool {
-	return runner.SharedWithProject(project.ID) && project.HasWritableMember(runner.OwnerUserID)
-}
-
 func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userID int64) bool {
 	if projectID == "" {
 		return userID > 0 && runner.OwnerUserID == userID
 	}
 	project, writable := r.writableRunnerProject(projectID, userID)
-	return writable && runnerSharedByWritableOwner(runner, project)
+	return writable && runnerstore.SharedByWritableOwner(runner, project)
 }
 
 // CanUseConversationRunner lets a machine owner use it for their own turns
@@ -82,20 +84,8 @@ func (r *RunnersRepo) CanUseRunner(runner domain.Runner, projectID string, userI
 func (r *RunnersRepo) CanUseConversationRunner(runner domain.Runner, projectID string, userID int64) bool {
 	project, writable := r.writableRunnerProject(projectID, userID)
 	owned := userID > 0 && runner.OwnerUserID == userID
-	shared := writable && runnerSharedByWritableOwner(runner, project)
-	return canUseRunnerInConversation(projectID, owned, shared, writable)
-}
-
-func canUseRunnerInConversation(projectID string, owned, shared, writable bool) bool {
-	return shared || (owned && (projectID == "" || writable))
-}
-
-type RunnerProjectView struct {
-	domain.Runner
-	CanUseInProject      bool               `json:"canUseInProject,omitempty"`
-	CanUseInConversation bool               `json:"canUseInConversation"`
-	SupportsConversation bool               `json:"supportsConversation"`
-	Load                 *domain.RunnerLoad `json:"load,omitempty"`
+	shared := writable && runnerstore.SharedByWritableOwner(runner, project)
+	return runnerstore.CanUseInConversation(projectID, owned, shared, writable)
 }
 
 func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerProjectView {
@@ -104,12 +94,12 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 	out := make([]RunnerProjectView, 0, len(items))
 	for _, runner := range items {
 		owned := userID > 0 && runner.OwnerUserID == userID
-		shared := writable && runnerSharedByWritableOwner(runner, project)
+		shared := writable && runnerstore.SharedByWritableOwner(runner, project)
 		if owned || shared {
 			out = append(out, RunnerProjectView{
 				Runner:               runner,
 				CanUseInProject:      shared,
-				CanUseInConversation: canUseRunnerInConversation(projectID, owned, shared, writable),
+				CanUseInConversation: runnerstore.CanUseInConversation(projectID, owned, shared, writable),
 				SupportsConversation: runner.SupportsConversationCLI(),
 			})
 		}
@@ -120,18 +110,13 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 // SetRunnerSharedProjects replaces the grant list and clears preferences for
 // revoked projects in the same transaction.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
-	projectIDs = append([]string(nil), projectIDs...)
-	for i, id := range projectIDs {
-		projectIDs[i] = strings.TrimSpace(id)
-	}
-	slices.Sort(projectIDs)
-	projectIDs = slices.Compact(projectIDs)
-	for _, projectID := range projectIDs {
-		if _, writable := r.writableRunnerProject(projectID, userID); !writable {
-			return ErrRunnerProjectDenied
-		}
-	}
+	projectIDs = runnerstore.CanonicalProjectIDs(projectIDs)
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		for _, projectID := range projectIDs {
+			if _, err := r.lockWritableRunnerProject(tx, projectID, userID); err != nil {
+				return err
+			}
+		}
 		row, err := r.lockRunner(tx, id)
 		if err != nil {
 			return err
@@ -151,6 +136,17 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 		}
 		return revoked.Delete(&userProjectRunnerPrefRow{}).Error
 	})
+}
+
+func (r *RunnersRepo) lockWritableRunnerProject(tx *gorm.DB, projectID string, userID int64) (domain.Project, error) {
+	if projectID == "" || userID <= 0 {
+		return domain.Project{}, ErrRunnerProjectDenied
+	}
+	project, err := r.projects.projectWithMembersInTx(r.locking(tx), projectID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && !runnerstore.WritableProject(project, projectID, userID) {
+		return domain.Project{}, ErrRunnerProjectDenied
+	}
+	return project, err
 }
 
 // ProjectDefaultRunner rechecks both memberships and the grant on each resolution
@@ -174,17 +170,10 @@ func (r *RunnersRepo) projectRunnerPreference(userID int64, projectID string) (d
 		return domain.Runner{}, pref.SelectionMode
 	}
 	runner, ok := r.Runner(pref.DefaultRunnerID)
-	if !ok || !runnerSharedByWritableOwner(runner, project) {
+	if !ok || !runnerstore.SharedByWritableOwner(runner, project) {
 		return domain.Runner{}, ""
 	}
 	return runner, ""
-}
-
-type RunnerDefaults struct {
-	Runner            domain.Runner
-	PersonalRunnerID  string
-	ProjectRunnerID   string
-	ProjectRunnerMode string
 }
 
 // ResolveRunnerDefaults chooses the effective machine and returns the preference
@@ -237,33 +226,102 @@ func (r *RunnersRepo) SetProjectDefaultRunner(userID int64, projectID, runnerID 
 }
 
 func (r *RunnersRepo) SetProjectRunnerPreference(userID int64, projectID, runnerID, mode string) error {
+	return r.setProjectRunnerPreference(userID, projectID, runnerID, mode, false)
+}
+
+func (r *RunnersRepo) setProjectRunnerPreference(userID int64, projectID, runnerID, mode string, interactive bool) error {
 	if userID <= 0 || projectID == "" {
 		return ErrRunnerProjectDenied
 	}
 	if mode == "" && runnerID == "" {
 		return r.DB.Where("user_id = ? AND project_id = ?", userID, projectID).Delete(&userProjectRunnerPrefRow{}).Error
 	}
-	project, writable := r.writableRunnerProject(projectID, userID)
-	if !writable {
-		return ErrRunnerProjectDenied
+	if err := runnerstore.ValidatePreferenceTarget(projectID, runnerID, mode); err != nil {
+		return err
 	}
-	values := map[string]any{
-		"user_id": userID, "project_id": projectID, "default_runner_id": runnerID, "selection_mode": mode,
-	}
-	if mode != "" {
-		if runnerID != "" || (mode != domain.RunnerSelectionModeAuto && mode != domain.RunnerSelectionModePlatform) {
-			return errors.New("无效的项目执行模式")
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		project, err := r.lockWritableRunnerProject(tx, projectID, userID)
+		if err != nil {
+			return err
 		}
-		return upsert(r.DB, "user_project_runner_prefs", values)
+		if runnerID != "" {
+			row, err := r.lockRunner(tx, runnerID)
+			if err != nil {
+				return err
+			}
+			runner := runnerFromRow(row)
+			if !runnerstore.SharedByWritableOwner(runner, project) {
+				return ErrRunnerProjectDenied
+			}
+			if interactive {
+				if err := runnerstore.ValidateSelectableRunner(runner); err != nil {
+					return err
+				}
+			}
+		}
+		return upsert(tx, "user_project_runner_prefs", map[string]any{
+			"user_id": userID, "project_id": projectID, "default_runner_id": runnerID, "selection_mode": mode,
+		})
+	})
+}
+
+func (r *RunnersRepo) SelectRunnerPreference(userID int64, projectID, runnerID, mode string, now time.Time) error {
+	if projectID != "" {
+		return r.setProjectRunnerPreference(userID, projectID, runnerID, mode, true)
+	}
+	if err := runnerstore.ValidatePreferenceTarget(projectID, runnerID, mode); err != nil {
+		return err
+	}
+	if userID <= 0 {
+		return runnerstore.ErrPersonalSelection
+	}
+	if runnerID == "" {
+		return r.SetDefaultRunner(userID, "", now)
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		row, err := r.lockRunner(tx, runnerID)
 		if err != nil {
 			return err
 		}
-		if !runnerSharedByWritableOwner(runnerFromRow(row), project) {
-			return ErrRunnerProjectDenied
+		runner := runnerFromRow(row)
+		if runner.OwnerUserID != userID {
+			return runnerstore.ErrPersonalSelection
 		}
-		return upsert(tx, "user_project_runner_prefs", values)
+		if err := runnerstore.ValidateSelectableRunner(runner); err != nil {
+			return err
+		}
+		return upsert(tx, "user_runner_prefs", map[string]any{
+			"user_id": userID, "default_runner_id": runnerID, "updated_at": timePtr(now),
+		})
+	})
+}
+
+// GrantDesktopRunner authorizes the installed Hub's service identity and
+// shares its Runner in one transaction. The project owner initiates the grant.
+func (r *RunnersRepo) GrantDesktopRunner(projectID, runnerID string, ownerID, serviceID int64) error {
+	if ownerID <= 0 || serviceID <= 0 || ownerID == serviceID {
+		return ErrRunnerProjectDenied
+	}
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.projects.grantDesktopProjectMember(r.locking(tx), projectID, ownerID, serviceID); err != nil {
+			return err
+		}
+		row, err := r.lockRunner(tx, runnerID)
+		if err != nil {
+			return err
+		}
+		if row.OwnerUserID == nil || *row.OwnerUserID != serviceID {
+			return ErrRunnerShareForbidden
+		}
+		projectIDs := runnerFromRow(row).SharedProjectIDs
+		if slices.Contains(projectIDs, projectID) {
+			return nil
+		}
+		projectIDs = append(projectIDs, projectID)
+		slices.Sort(projectIDs)
+		return tx.Model(&runnerRow{}).Where("id = ?", runnerID).Updates(map[string]any{
+			"shared_project_ids": jsonBytes(projectIDs),
+			"updated_at":         time.Now().UTC(),
+		}).Error
 	})
 }

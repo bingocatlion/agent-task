@@ -13,6 +13,11 @@ func TestAssistantParticipantsLegacyProjectionAndBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	testAssistantParticipantsLegacyProjectionAndBranches(t, st)
+}
+
+func testAssistantParticipantsLegacyProjectionAndBranches(t *testing.T, st *Store) {
+	t.Helper()
 	owner := int64(100)
 	peer := int64(101)
 	messages := []domain.AssistantMessage{{Role: "user", Content: "甲", AuthorID: owner, AuthorName: "alice"}, {Role: "assistant", AuthorID: 900, Content: "AI"}, {Role: "user", Content: "乙", AuthorID: peer, AuthorName: "bob"}, {Role: "user", Content: "再次发言", AuthorID: owner}, {Role: "user", AuthorID: 102, Trigger: "group_followup", Content: "系统续接"}, {Role: "user", AuthorID: 103, Content: "已确认并执行 issues_save。请核对这条草稿的保存回执，继续完成原始请求；自动确认"}, {Role: "user", Content: "未知历史"}}

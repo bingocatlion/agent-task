@@ -67,6 +67,7 @@ const (
 const (
 	RunnerTaskDesiredCancel        = "cancel"
 	RunnerTaskActionCleanupRun     = "cleanup_run"
+	RunnerTaskActionReworkScript   = "rework_script"
 	RunnerTaskActionArchivePreview = "archive_preview"
 	RunnerTaskActionPullWorkBranch = "pull_work_branch"
 	RunnerTaskActionPushWorkBranch = "push_work_branch"
@@ -174,6 +175,38 @@ func (r Runner) SupportsGitSSH() bool {
 // RunnerVersionGitHTTP is the first runner whose workspace helper answers
 // Git credential and gh/glab requests through the session gateway.
 const RunnerVersionGitHTTP = "0.11.0"
+
+// RunnerVersionVerifiedGitCheckout receives private HTTPS authentication only
+// for a TLS-verified checkout, never for the task command or Agent process.
+const RunnerVersionVerifiedGitCheckout = "0.13.3"
+
+// RunnerVersionBoundWorkspaceIdentity verifies the original physical
+// workspace before deleting a bound run directory.
+const RunnerVersionBoundWorkspaceIdentity = "0.13.4"
+
+// RunnerVersionRecoverableWorkspaceCleanup can replay a bound cleanup using
+// an on-disk witness written before removing the detached workspace.
+const RunnerVersionRecoverableWorkspaceCleanup = "0.13.5"
+
+func (r Runner) SupportsRecoverableWorkspaceCleanup() bool {
+	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionRecoverableWorkspaceCleanup)
+}
+
+// RunnerVersionBoundScriptRework verifies an existing workspace without
+// creating a new one before executing a returned Shell task.
+const RunnerVersionBoundScriptRework = "0.13.6"
+
+func (r Runner) SupportsBoundScriptRework() bool {
+	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionBoundScriptRework)
+}
+
+func (r Runner) SupportsBoundWorkspaceIdentity() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionBoundWorkspaceIdentity)
+}
+
+func (r Runner) SupportsVerifiedGitCheckout() bool {
+	return versionAtLeast(r.RunnerVersion, RunnerVersionVerifiedGitCheckout)
+}
 
 func (r Runner) SupportsGitHTTP() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionGitHTTP)
@@ -511,6 +544,11 @@ type RunnerRuntime struct {
 	AuthMode string `json:"authMode,omitempty"`
 }
 
+// RunnerTaskAttemptHeader carries the attempt number returned by the claim.
+const RunnerTaskAttemptHeader = "X-AgentFlow-Runner-Task-Attempt"
+
+const RunnerEventSequenceLimit = 1 << 32
+
 type RunnerTask struct {
 	ID           string     `json:"id"`
 	RunnerID     string     `json:"runnerId,omitempty"` // empty = any compatible runner
@@ -536,6 +574,11 @@ type RunnerTask struct {
 	RunID      string            `json:"runId,omitempty"`
 	NodeID     string            `json:"nodeId,omitempty"`
 	Invocation *RunnerInvocation `json:"invocation,omitempty"`
+	// The nested workflow scheduler passes this write fence to the queue.
+	// The Runner uses its independent task lease and never receives these fields.
+	ExecutionLeaseOwner      string `json:"-"`
+	ExecutionLeaseGeneration int    `json:"-"`
+	ExecutionNodeAttempt     int    `json:"-"`
 	// GitSSHKnownHosts is attached on authenticated claim and is never queued.
 	GitSSHKnownHosts     *GitSSHKnownHosts `json:"gitSshKnownHosts,omitempty"`
 	ProjectCredentialIDs []string          `json:"projectCredentialIds,omitempty"`
@@ -563,6 +606,11 @@ type RunnerTask struct {
 	// DefaultBranch of the single Invocation.Repositories entry into its
 	// IntegrateBranch in a throwaway clone; Result is a JSON RunnerAlignResult.
 	Action string `json:"action,omitempty"`
+	// ExpectedWorkspaceIdentity binds cleanup and script rework to the original run directory.
+	ExpectedWorkspaceIdentity string `json:"expectedWorkspaceIdentity,omitempty"`
+	// WorkspaceCleanupGeneration opts into cleanup recovery for the original
+	// operation. It identifies the owner generation of the settled run.
+	WorkspaceCleanupGeneration int `json:"workspaceCleanupGeneration,omitempty"`
 	// WorkBranchMessage is the commit message for push_work_branch.
 	WorkBranchMessage string `json:"workBranchMessage,omitempty"`
 	// IntegrationLabel names the run in integrate commit messages.
@@ -576,6 +624,13 @@ type RunnerTask struct {
 	// PreviewArchive is set on archive_preview tasks. Upload tokens are
 	// stripped from management responses.
 	PreviewArchive *RunnerPreviewArchiveSpec `json:"previewArchive,omitempty"`
+}
+
+// HasLiveLease checks the state, deadline and generation of a claim.
+func (t RunnerTask) HasLiveLease(runnerID string, attempt int, now time.Time) bool {
+	return attempt > 0 && t.Attempt == attempt && t.LeaseOwner == runnerID &&
+		(t.Status == RunnerTaskLeased || t.Status == RunnerTaskRunning) &&
+		t.LeaseUntil != nil && t.LeaseUntil.After(now)
 }
 
 // RunnerSandboxRequirements freezes the union needed by every run node, so
@@ -661,6 +716,7 @@ func PublicRunnerTask(task RunnerTask) RunnerTask {
 	copyInvocation.GitSSHKeys = nil
 	copyInvocation.GitHTTPUserID = 0
 	copyInvocation.GitHTTPCredentials = nil
+	copyInvocation.GitHTTPSOrigins = nil
 	if copyInvocation.Repository != nil {
 		copyRepository := publicRunnerRepository(*copyInvocation.Repository)
 		copyInvocation.Repository = &copyRepository
@@ -714,6 +770,7 @@ type RunnerInvocation struct {
 	// move a missing output file found elsewhere in the workspace into
 	// place, as the control plane does for its own sandboxes.
 	ReportOutputs                bool     `json:"reportOutputs,omitempty"`
+	RequireWorkspaceIdentity     bool     `json:"requireWorkspaceIdentity,omitempty"`
 	ArtifactTransfer             bool     `json:"artifactTransfer,omitempty"`
 	OutputFiles                  []string `json:"outputFiles,omitempty"`
 	RecoverOutputs               bool     `json:"recoverOutputs,omitempty"`
@@ -753,6 +810,10 @@ type RunnerInvocation struct {
 	// authenticated claim/control dispatch and never persisted in the task.
 	GitHTTPUserID      int64                                 `json:"gitHttpUserId,omitempty"`
 	GitHTTPCredentials map[string]GitHTTPExecutionCredential `json:"gitHttpCredentials,omitempty"`
+	VerifiedGitHTTPS   bool                                  `json:"verifiedGitHttps,omitempty"`
+	// GitHTTPSOrigins is resolved on authenticated claim and never persisted.
+	// An empty list for an authority uses the Runner's public/CIDR egress policy.
+	GitHTTPSOrigins map[string][]string `json:"gitHttpsOrigins,omitempty"`
 	// The first LOOP Agent may recover a failed automatic checkout. The runner
 	// validates the frozen repository and branch before reporting success.
 	RepositoryPreparationFallback bool `json:"repositoryPreparationFallback,omitempty"`
@@ -829,6 +890,8 @@ type RunnerInputFile struct {
 // RunnerTaskOutputs is what a runner reports about the task workspace after
 // an invocation or script.
 type RunnerTaskOutputs struct {
+	WorkspaceIdentity       string `json:"workspaceIdentity,omitempty"`
+	WorkspaceCleanupWitness string `json:"workspaceCleanupWitness,omitempty"`
 	// Files maps a workspace-relative OutputFiles path to its content. Missing
 	// files and non-regular files are absent; oversized ones are in TooLarge.
 	Files      map[string]string       `json:"files,omitempty"`

@@ -92,7 +92,11 @@ func (s *Schema) ListRuntimePlans(ctx context.Context, key storage.ProjectKey, c
 		if err != nil {
 			return err
 		}
-		out, err = pgx.CollectRows(rows, pgx.RowToStructByPos[storage.RuntimePlan])
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (storage.RuntimePlan, error) {
+			var plan storage.RuntimePlan
+			err := row.Scan(&plan.Change, &plan.Goal, &plan.Updated, &plan.TaskCount)
+			return plan, err
+		})
 		return err
 	})
 	return out, err

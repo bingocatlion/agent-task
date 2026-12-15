@@ -108,6 +108,11 @@ func TestAnalyticsActivityTokenUsageUsesReplyTimeAndExcludesInheritedHistory(t *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	testAnalyticsActivityTokenUsageUsesReplyTimeAndExcludesInheritedHistory(t, s)
+}
+
+func testAnalyticsActivityTokenUsageUsesReplyTimeAndExcludesInheritedHistory(t *testing.T, s *Store) {
+	t.Helper()
 	sept := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	oct := sept.AddDate(0, 1, 7)
 	nov := sept.AddDate(0, 2, 2)

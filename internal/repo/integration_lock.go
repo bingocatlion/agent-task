@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,12 +15,12 @@ import (
 var localIntegrationLocks sync.Map
 
 // LockIntegration serializes merges into a repository's integration branch
-// across every control-plane instance. On MySQL it holds a named lock on a
-// dedicated connection, so the lock also ends if the holder dies. The
-// returned function releases it.
+// across control-plane instances. Relational team deployments hold the lock
+// in the database, so it also ends if the holder dies. The returned function
+// releases it.
 func (r *DeliveryRepo) LockIntegration(ctx context.Context, repositoryID string, wait time.Duration) (func(), error) {
 	name := integrationLockName(repositoryID)
-	if !r.isMySQL() {
+	if !r.isMySQL() && !r.isPostgres() {
 		m, _ := localIntegrationLocks.LoadOrStore(name, &sync.Mutex{})
 		mu := m.(*sync.Mutex)
 		mu.Lock()
@@ -28,6 +29,9 @@ func (r *DeliveryRepo) LockIntegration(ctx context.Context, repositoryID string,
 	db, err := r.DB.DB()
 	if err != nil {
 		return nil, err
+	}
+	if r.isPostgres() {
+		return lockPostgresIntegration(ctx, db, name, wait)
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -46,6 +50,31 @@ func (r *DeliveryRepo) LockIntegration(ctx context.Context, repositoryID string,
 		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", name)
 		_ = conn.Close()
 	}, nil
+}
+
+func lockPostgresIntegration(ctx context.Context, db *sql.DB, name string, wait time.Duration) (func(), error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	const hash = "hashtextextended($1, 0)"
+	if wait <= 0 {
+		var acquired bool
+		err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock("+hash+")", name).Scan(&acquired)
+		if err == nil && !acquired {
+			err = errors.New("仓库合入锁已被占用")
+		}
+	} else {
+		timeout := fmt.Sprintf("%dms", max(1, wait.Milliseconds()))
+		if _, err = tx.ExecContext(ctx, "SELECT set_config('lock_timeout', $1, true)", timeout); err == nil {
+			_, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock("+hash+")", name)
+		}
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("获取仓库合入锁失败（%s）: %w", wait, err)
+	}
+	return func() { _ = tx.Rollback() }, nil
 }
 
 // integrationLockName fits MySQL's 64-character lock name limit.

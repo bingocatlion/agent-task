@@ -118,7 +118,7 @@ func TestKnowledgeOAuthDonePageStaysUnderGlobalCSP(t *testing.T) {
 	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Fatalf("done page CSP = %q", rec.Header().Get("Content-Security-Policy"))
 	}
-	if strings.Contains(page, "<script>") || !strings.Contains(page, `<script src="/knowledge-oauth-done.js" defer></script>`) {
+	if strings.Contains(page, "<script>") || !strings.Contains(page, `<script src="./knowledge-oauth-done.js" defer></script>`) {
 		t.Fatalf("done page must load only its same-origin script")
 	}
 	for _, leak := range []string{"location.search", "location.hash"} {

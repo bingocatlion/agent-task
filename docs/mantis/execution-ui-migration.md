@@ -103,6 +103,12 @@ A 批次与现有 MVP 共用工作项。后面的 OpenSpec 变更负责迁移工
 
 默认入口通过独立的路由模板分发书签，MUI 页面无需加载旧版 `app.js` 和 `styles.css`。旧页面模板及其依赖仅由兼容入口和回退配置加载。退役的早期工作台样式和房间脚本已从源码删除。登录、钉钉绑定与审批、OAuth 和 IDE 回调仍按原路径访问。回滚以 UI 路由和构建产物为单位，任务、工作流和运行回执继续留在原服务。
 
+带 WASM 资源的执行包在兼容页面同样使用 Rust SDK。已切换身份、启动数据、项目、LOOP、运行详情、分页及导出日志、遥测、审批、运行产物、模型列表和评测。运行流与 MUI 复用 SSE 解码、双游标续读和去重。评测流能在集群中的节点只有运行快照时重连，直到获取结果。在页面切换或退出时取消旧连接。高级设置、部分上传下载和独立协议页仍沿用各自接口。
+
+`make mantis-execution-web` 为旧入口生成内容版本一致的绑定 JavaScript、WASM 和流模块。发布开关回退后仍可使用这些资源。只从源码编译 Go 且缺少前端资产时，旧页面使用原请求方式。运行流在 SDK 重连耗尽后使用分页状态接口更新页面。会话过期或项目访问撤销会结束更新。
+
+需求的列表、详情、关联运行、创建、编辑、关闭、重开、删除和派发接入共享 SDK。运行弹窗的 Runner 列表、本机初始化工作流时的沙箱和角色保存也走同一绑定。执行网页把登录回跳的短期授权码写入请求体。团队门户自身的配置和会话读取由门户客户端处理。
+
 ## 实施清单
 
 OpenSpec 变更 `migrate-mantis-execution-ui-to-mui` 包含 [提案](../../openspec/changes/migrate-mantis-execution-ui-to-mui/proposal.md)、[设计](../../openspec/changes/migrate-mantis-execution-ui-to-mui/design.md) 和 [详细任务](../../openspec/changes/migrate-mantis-execution-ui-to-mui/tasks.md)。迁移进度按实际完成的路由和复验记录更新。
@@ -119,5 +125,7 @@ MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
 ```
 
 在同一命令设置 `MANTIS_TEST_EXECUTION_CUTOVER=1`、将超时调整至 `135s`，可在真实 Runner 仍有待审批节点时切换三批入口，回退再启用，并对照项目运行集合和节点状态。测试使用独立配置文件时会在退出前恢复旧默认入口。
+
+复验回退页的 Rust 请求可在构建后运行 `MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" python3 -B e2e/mantis/portal-browser.py <执行程序目录> --legacy-sdk`。目录内需有带 WASM 和流模块的 `mantis-execution`。用例直接连接隔离的 SQLite 执行服务，核对真实审批、网络失败时的提交次数、运行流断线及重复帧、成员撤权、会话过期，以及评测从已持久化快照恢复结果。
 
 可设置 `MANTIS_EXECUTION_EVIDENCE` 写入旧版和新版截图。复验记录包含实际 Runner、工作流修订、运行编号、日志游标和产物路径。聊天对话使用本地 Codex app-server 协议夹具。管理端回归覆盖项目凭证元数据、Runner 所有权、平台管理员入口、调度启停和移动端导航。[验收记录](verification.md#执行平台-mui-主路径验收)

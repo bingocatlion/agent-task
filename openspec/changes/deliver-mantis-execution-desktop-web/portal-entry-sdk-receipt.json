@@ -1,0 +1,86 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "portal": {
+    "path": "/team/mantis/api/mantis-portal",
+    "session": "/team/mantis/api/mantis-portal/session",
+    "noStore": true,
+    "wasm": true
+  },
+  "portalProtocolPreflight": {
+    "supported": 1,
+    "rejected": [
+      "missing",
+      2
+    ],
+    "businessRequestsWhileBlocked": 0,
+    "retry": "signed-in"
+  },
+  "session": {
+    "signIn": "cookie",
+    "signOut": "cleared",
+    "wrongProjectStatus": 403
+  },
+  "legacySignIn": {
+    "signupCheck": true,
+    "incorrectPassword": 401,
+    "authenticatedHttpOnly": true,
+    "registration": true,
+    "callbackPost": true,
+    "callbackCodeRemoved": true,
+    "unconfiguredProviderReturnedGuest": true
+  },
+  "compatibilityRoutes": {
+    "scopedRunnerList": "portal-first",
+    "ruleEditor": {
+      "id": "sdk-legacy-rule-editor",
+      "saved": true,
+      "sharedAndUnshared": true,
+      "deleted": true
+    }
+  },
+  "designer": {
+    "runner": "runner-KfagDah13h27b7yU",
+    "project": "portal-first",
+    "workflow": "portal-first-gate",
+    "acceptedRevision": 3,
+    "publishedRevision": 4
+  },
+  "inventory": {
+    "callForms": 474,
+    "openApiOperations": 344,
+    "rustRoutes": 344,
+    "unmatchedApiCallForms": 3
+  },
+  "pending": [
+    {
+      "file": "chatbot/src/AgentBrowser.jsx",
+      "method": "POST",
+      "path": "/api/runs/{}/browser"
+    },
+    {
+      "file": "chatbot/src/SidePanel.jsx",
+      "method": "POST",
+      "path": "/mcp"
+    },
+    {
+      "file": "chatbot/src/useChat.js",
+      "method": "POST",
+      "path": "/mcp"
+    }
+  ],
+  "checks": {
+    "rustUnitTests": 92,
+    "chatUnitTests": 584,
+    "nativeTeamTests": 5,
+    "nativeTeamLiveTestsIgnored": 1,
+    "goTargetedTests": true,
+    "goVet": true,
+    "wasmBuild": true,
+    "legacyBrowser": true,
+    "teamGatewayBrowser": true,
+    "frontendGuardMutationsRejected": 4,
+    "strictOpenSpecValidation": true
+  }
+}

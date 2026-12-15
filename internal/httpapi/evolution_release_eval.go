@@ -55,8 +55,8 @@ func (h *evolutionHandlers) releaseEvaluation(p domain.EvoProposal) *evoReleaseE
 		if first == nil {
 			first = pair
 		}
-		before, beforeOK := h.repo.LatestRunEval(source.ID)
-		after, afterOK := h.repo.LatestRunEval(replay.ID)
+		before, beforeOK := h.runEvaluations().LatestRunEval(source.ID)
+		after, afterOK := h.runEvaluations().LatestRunEval(replay.ID)
 		if !beforeOK || !afterOK || !evoRunSettledBy(source, before.CreatedAt) || !evoRunSettledBy(replay, after.CreatedAt) {
 			continue
 		}

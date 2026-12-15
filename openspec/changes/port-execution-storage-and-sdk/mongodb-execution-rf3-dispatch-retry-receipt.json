@@ -1,0 +1,283 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "mongo_fresh_dispatch_retry_time_dominates_under_contention",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "backendVersion": "7.0.34",
+    "databaseTLSVerified": true,
+    "replicaSet": "mantis-exec-mongo-9aez",
+    "majorityVotes": 2,
+    "defaultWriteConcern": {
+      "w": "majority",
+      "wtimeout": 0
+    },
+    "members": [
+      {
+        "name": "mantis-exec-mongo-9aez-db1:27017",
+        "state": "PRIMARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db2:27017",
+        "state": "SECONDARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db3:27017",
+        "state": "SECONDARY",
+        "health": 1
+      }
+    ],
+    "executionSchema": 17,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "workerConcurrency": 2,
+    "runnerProcesses": 1,
+    "databaseArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "unauthenticatedAdministrativeReadRejected": true
+  },
+  "binaryEvidence": {
+    "linuxArm64ExecutionSHA256": "fb79c85103f96bda8d3810e5b84ca4c41f35bdc4e95ad5097aac3d1a2713eb28",
+    "darwinArm64RunnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05"
+  },
+  "fixture": {
+    "project_id": "capacity-rf3-fbabf4d9d34aae74",
+    "workflow_id": "capacity-rf3-fbabf4d9d34aae74-flow",
+    "runner_id": "runner-AMENpsck70YT3r8q",
+    "batch": "mongo-rf3-diagnostic-c20"
+  },
+  "workload": {
+    "runs": 100,
+    "concurrency": 20,
+    "request_timeout_ms": 15000
+  },
+  "preflight": {
+    "attempted": 100,
+    "verified_absent_with_timing": 100
+  },
+  "baseline": {
+    "source": "mongodb-execution-rf3-capacity-baseline-receipt.json",
+    "measurement": "mongodb-rf3-capacity-c20.json"
+  },
+  "candidate": {
+    "source": "mongodb-rf3-diagnostic-c20.json",
+    "sha256": "ab58275a97e878bbb032d44e6f252d49b0c486d40eb22b12ea48ff3bc1efe7f2",
+    "operations": {
+      "dispatch_create": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 159.785,
+          "p95_ms": 759.739,
+          "p99_ms": 879.824,
+          "max_ms": 956.552
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.003,
+          "p99_ms": 0.016,
+          "max_ms": 0.107
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 162.81541700000002,
+          "p95_ms": 761.6172919999997,
+          "p99_ms": 883.6431660000001,
+          "max_ms": 963.802
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 0.962,
+            "p95_ms": 1.861,
+            "p99_ms": 2.428,
+            "max_ms": 2.792
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 12.952,
+            "p95_ms": 21.751,
+            "p99_ms": 43.878,
+            "max_ms": 45.249
+          },
+          "execution_dispatch_engine": {
+            "samples": 100,
+            "p50_ms": 136.758,
+            "p95_ms": 743.984,
+            "p99_ms": 867.491,
+            "max_ms": 944.516
+          },
+          "execution_dispatch_mongo_transaction": {
+            "samples": 100,
+            "p50_ms": 127.203,
+            "p95_ms": 690.224,
+            "p99_ms": 858.394,
+            "max_ms": 927.942
+          },
+          "execution_dispatch_mongo_retry": {
+            "samples": 90,
+            "p50_ms": 139.376,
+            "p95_ms": 730.776,
+            "p99_ms": 906.756,
+            "max_ms": 906.756
+          }
+        }
+      },
+      "read_run": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 10.949,
+          "p95_ms": 17.346,
+          "p99_ms": 17.83,
+          "max_ms": 17.867
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 14.360166000000163,
+          "p95_ms": 22.130916999999954,
+          "p99_ms": 22.259041000000025,
+          "max_ms": 22.400916999999936
+        }
+      },
+      "dispatch_replay": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 13.866,
+          "p95_ms": 27.462,
+          "p99_ms": 28.092,
+          "max_ms": 28.34
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.004,
+          "p99_ms": 0.005,
+          "max_ms": 0.006
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 18.105999999999995,
+          "p95_ms": 31.156416999999692,
+          "p99_ms": 31.36487500000021,
+          "max_ms": 31.486707999999908
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 0.87,
+            "p95_ms": 1.846,
+            "p99_ms": 2.22,
+            "max_ms": 2.651
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 12.909,
+            "p95_ms": 24.952,
+            "p99_ms": 26.632,
+            "max_ms": 26.814
+          }
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 7.758,
+          "p95_ms": 10.489,
+          "p99_ms": 11.429,
+          "max_ms": 11.583
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 11.224665999999615,
+          "p95_ms": 15.765541000000212,
+          "p99_ms": 16.10504200000014,
+          "max_ms": 16.15008399999988
+        }
+      }
+    },
+    "writeGate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "failed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 759.739,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 27.462,
+          "passed": true
+        }
+      }
+    },
+    "errors": []
+  },
+  "retryEvidence": {
+    "positiveRetrySpanCount": 90,
+    "freshSamples": 100,
+    "slowestTenWhereRetryExceedsHalfOfServerTime": 10,
+    "slowestFreshDispatch": {
+      "dispatch_key": "execution-capacity-mongo-rf3-diagnostic-c20-0004",
+      "http_status": 201,
+      "verified": true,
+      "service_ms": 956.552,
+      "request_body_read_ms": 0.005,
+      "client_round_trip_ms": 963.802,
+      "errors": [],
+      "native_dispatch_stages_ms": {
+        "execution_authentication": 0.421,
+        "execution_dispatch_prepare": 11.526,
+        "execution_dispatch_engine": 944.516,
+        "execution_dispatch_mongo_transaction": 927.942,
+        "execution_dispatch_mongo_retry": 906.756
+      },
+      "run_id": "run-1797231019268095299"
+    },
+    "source": "mongodb-rf3-diagnostic-c20-summary.json"
+  },
+  "healthyInvalidCredential": {
+    "api": "http://127.0.0.1:63378",
+    "route": "/api/runs",
+    "httpStatus": 401,
+    "wwwAuthenticate": "Bearer realm=\"AgentFlow\"",
+    "json": {
+      "error": "authentication required"
+    }
+  },
+  "focusedVerification": {
+    "mongoAuthorityAndRetryRace": "mongodb-diagnostic-token-store-race.log",
+    "httpTimingAndCredentialRace": "mongodb-diagnostic-http-race.log",
+    "capacityParser": "mongodb-diagnostic-node-parser.log"
+  },
+  "remaining": [
+    "Reduce transaction retries and verify new/replayed dispatch capacity at accepted load.",
+    "Verify failover across the target physical deployment and remaining backends."
+  ]
+}

@@ -347,9 +347,24 @@ func (s *PostgresRuntime) registerRunnerRoutes(rest *http.ServeMux, platform str
 	rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}/dispatch", read(func(ctx context.Context, actor Actor, r *http.Request) (TaskDispatchView, error) {
 		return s.taskDispatch(ctx, actor, r.PathValue("project"), r.PathValue("task"))
 	}))
+	if backend, ok := s.schema.(runtimeExecutionProjects); ok {
+		rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/execution-projects", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ExecutionProject, error) {
+			project := r.PathValue("project")
+			if err := projectAccess(actor, project); err != nil {
+				return nil, err
+			}
+			targets, err := backend.ListRuntimeRunnerTargets(ctx, s.projectKey(project), actor.runtimeCredential)
+			return workbenchProjects(targets), err
+		}))
+	}
 	if _, ok := s.schema.(runtimeRunnerViews); ok {
 		rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ProjectDispatchView, error) {
 			return s.projectDispatches(ctx, actor, r.PathValue("project"))
+		}))
+	}
+	if backend, ok := s.schema.(runtimeDispatchLinks); ok {
+		rest.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches/{request}", read(func(ctx context.Context, actor Actor, r *http.Request) (DispatchLink, error) {
+			return s.dispatchLink(ctx, backend, actor, r.PathValue("project"), r.PathValue("request"))
 		}))
 	}
 }

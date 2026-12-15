@@ -1,0 +1,35 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "run": "run-1797130846689291000",
+  "manualApproval": true,
+  "utilities": {
+    "mcpImport": {
+      "persisted": "legacy-sdk-import-asset",
+      "conflictStatus": 400,
+      "viewerStatus": 403
+    },
+    "sharedKey": {
+      "administratorOnly": true,
+      "secretWriteOnly": true,
+      "emptyEnvironmentPreserved": true,
+      "cleared": true
+    },
+    "archive": {
+      "sessionSameOrigin": true,
+      "memberSettingsRequired": true,
+      "filename": "preview-run-1797130846689291000.zip",
+      "sha256": "14f59aaef045cd1f510d450eecd17b9fcd319c6be23ccdeb89ec6e8ab144c9d8"
+    }
+  },
+  "runner": "runner-Y9rhJFoO8JAXM7ST",
+  "inventory": {
+    "calls": 472,
+    "contracts": 275,
+    "generatedRustOperations": 271
+  },
+  "archiveContents": [
+    "index.html"
+  ]
+}

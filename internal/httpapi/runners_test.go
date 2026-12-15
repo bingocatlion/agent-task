@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,8 +17,11 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
+	"agentflow/internal/runnerstore"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+
+	"github.com/gin-gonic/gin"
 )
 
 // requestWithHeaders issues a JSON request with extra headers (runner session
@@ -479,9 +483,10 @@ func TestRunnerObservationUploadIsIdempotent(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	until := time.Now().UTC().Add(time.Minute)
 	task := domain.RunnerTask{
 		ID: "rt-observation", RunnerID: runnerID, Provider: "codex", Status: domain.RunnerTaskRunning,
-		LeaseOwner: runnerID, RunID: runID, NodeID: "work", MaxAttempts: 1,
+		LeaseOwner: runnerID, LeaseUntil: &until, RunID: runID, NodeID: "work", Attempt: 1, MaxAttempts: 1,
 	}
 	if err := s.PutRunnerTask(task); err != nil {
 		t.Fatal(err)
@@ -1040,5 +1045,54 @@ func TestRunnerRunLimitOnlyOwnerCanSet(t *testing.T) {
 	rec = requestWithHeaders(t, h, http.MethodPut, path, map[string]any{"runLimit": 0}, userAuth)
 	if err := json.Unmarshal(rec.Body.Bytes(), &updated); rec.Code != http.StatusOK || err != nil || updated.RunLimit != 0 {
 		t.Fatalf("clear limit: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type runLimitTestRegistry struct {
+	runnerstore.Registry
+	setLimit func(context.Context, string, int64, int) error
+}
+
+func (r runLimitTestRegistry) SetOwnedRunnerRunLimit(ctx context.Context, id string, owner int64, limit int) error {
+	return r.setLimit(ctx, id, owner, limit)
+}
+
+func TestRunnerRunLimitHonorsSelectedRegistry(t *testing.T) {
+	f := cvBNewHTTPFixture(t)
+	const id = "runner-limit-registry"
+	if err := f.s.RegisterRunner(domain.Runner{ID: id, OwnerUserID: f.user.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"owner changed", runnerstore.ErrShareForbidden, http.StatusForbidden},
+		{"registration removed", runnerstore.ErrNotFound, http.StatusNotFound},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			registry := runLimitTestRegistry{Registry: f.s.RunnersRepo, setLimit: func(_ context.Context, gotID string, owner int64, limit int) error {
+				calls++
+				if gotID != id || owner != f.user.ID || limit != 1 {
+					t.Fatalf("write arguments = (%q, %d, %d)", gotID, owner, limit)
+				}
+				return test.err
+			}}
+			h := &runnersHandlers{deps: &deps{repo: f.s, runnerStore: registry}}
+			router := gin.New()
+			router.PUT("/api/runners/:id/run-limit", h.runnerRunLimitSet)
+			req := httptest.NewRequest(http.MethodPut, "/api/runners/"+id+"/run-limit", strings.NewReader(`{"runLimit":1}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, authedRequest(t, req, f.user))
+			if rec.Code != test.status || calls != 1 {
+				t.Fatalf("status=%d writes=%d response=%s", rec.Code, calls, rec.Body)
+			}
+			if got, found := f.s.Runner(id); !found || got.RunLimit != domain.DefaultRunnerRunLimit {
+				t.Fatalf("denial changed the underlying Runner: found=%v limit=%d", found, got.RunLimit)
+			}
+		})
 	}
 }

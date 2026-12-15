@@ -1,0 +1,120 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "schemaVersion": 16,
+  "fixture": {
+    "scyllaVersion": "2025.1.17",
+    "linuxArchitecture": "arm64",
+    "replicationFactor": 1,
+    "dataCenter": "datacenter1",
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "runnerProcesses": 1
+  },
+  "productionBinaries": {
+    "executionSHA256": "129aeeaa02cd3ab24394baec01f56e447836e4fae376f1ed49474df63e4793c3",
+    "runnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05"
+  },
+  "realBinaryRace": {
+    "command": "go test -mod=readonly -race -v -count=3 ./internal/httpapi -run '^TestScyllaExecutionBinary(Relays|Restores)NativeRunnerCheckpoint$'",
+    "passed": 6,
+    "skipped": 0,
+    "seconds": 60.606,
+    "cases": [
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": false,
+        "archiveSHA256": "fc47fbd2fe8bec88ff1b78b6315d68f95b1fdcde2d923fdee9e81ead224db77d",
+        "archiveBytes": 10488225,
+        "originalAndRestoredFileSHA256": "89a2d4552afb01a9f66dd98a0fb902024fe3a7ef4497b9e26a884adc4112cc6a",
+        "test": "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+        "seconds": 12.39
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": true,
+        "archiveSHA256": "6c78b11b871d9fb872fff9a510b2af0d30c3a2cd7eaf85a923ee3079fbea2a89",
+        "archiveBytes": 10488230,
+        "originalAndRestoredFileSHA256": "bd622b78b948ade5d51fb26e087dfb8053e9feff495f913ce875f0542bd0f305",
+        "test": "TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint",
+        "seconds": 8.93
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": false,
+        "archiveSHA256": "96c9803d20e2b6aa6d3ad496f85c8913bfcf785dd4d46ac8dbdfe37fb0709d56",
+        "archiveBytes": 10488228,
+        "originalAndRestoredFileSHA256": "6b0c51f7c9e64a39ccb8afafd3792a642c365bbb139c58ea84a9445256c7b5f7",
+        "test": "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+        "seconds": 9.0
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": true,
+        "archiveSHA256": "98fedc4eb84fa20af3b9ef5c1b5d9861326979cda224105867402d20febcb0fa",
+        "archiveBytes": 10488223,
+        "originalAndRestoredFileSHA256": "3e2bfc3d77b0f60479b118c4018db07825244295507b8ebafd74510db6edbaf7",
+        "test": "TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint",
+        "seconds": 8.06
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": false,
+        "archiveSHA256": "53434c54eddb48b4b21add38e8010e3cb5d8f86a34fc9953ff1a77e848281808",
+        "archiveBytes": 10488227,
+        "originalAndRestoredFileSHA256": "5f45e57cce0fc0b0776b76ad990184eaeaf19a7111872d0e76cd65fcad9c4594",
+        "test": "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+        "seconds": 8.65
+      },
+      {
+        "runID": "run-sc-m2or7kuojjcnohf255vw47cumpfojqlq2efzwxbzm4ksq7w5bewq",
+        "throughPeer": true,
+        "archiveSHA256": "01e461063a1913ec89d1111b32cc0f37c26e2d343b1de5f16815dd66658307a6",
+        "archiveBytes": 10488227,
+        "originalAndRestoredFileSHA256": "9173b517b1fccd9651de84da7c7be38da82c65e439b5b2e5e11167403e93ebbf",
+        "test": "TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint",
+        "seconds": 9.67
+      }
+    ],
+    "verified": [
+      "The original physical Runner keeps its socket to API A. API B drives checkpoint capture, asynchronous restore and read-only tree/file operations through its configured one-hop API peer.",
+      "The original workflow approval, verified workspace cleanup, released Runner reservation and original archive pointer survive restoration and replay.",
+      "A restored 10 MiB physical file matches the original SHA-256. Project readers can inspect the durable restore status from the other API.",
+      "Wrong service token, unknown fields, viewers writing, non-members and obsolete lease coordinates are rejected. A revoked Runner share blocks further browse requests."
+    ],
+    "log": "binary-acceptance-race.log"
+  },
+  "directStorageRace": {
+    "tests": [
+      "TestScyllaExecutionCheckpointArchiveStreamsAcrossBucketsAndChecksIdentity",
+      "TestScyllaExecutionCheckpointArchiveExactFailureReplayAndDiscard",
+      "TestScyllaExecutionNativeWorkspaceCheckpointFencesApprovalAndRestore",
+      "TestScyllaExecutionNativeWorkspaceCheckpointApprovalRetiresExpiredCapture"
+    ],
+    "log": "scylladb-checkpoint-resolver-race.log"
+  },
+  "focusedRuntimeAndTransportRace": {
+    "tests": [
+      "TestBoundRunnerWorkspaceSandboxKeepsIdentityOutsideWritableWorkspace",
+      "TestNativeWorkspaceCheckpointReceiptSurvivesLostCommitReply",
+      "TestNativeWorkspaceCheckpointUploadRejectsOtherLeaseScopes",
+      "TestBoundRunnerWorkspaceCleanupUsesOriginalIdentity",
+      "TestBoundRunnerWorkspaceRejectsMovedSymlinkAndReplacedChild",
+      "TestBoundRunnerCheckpointExportRejectsReplacementWorkspace",
+      "TestBoundRunnerWorkspaceRestoresReplacementRacingDetach",
+      "TestNativeWorkspacePeerDoesNotRetryAfterLostHTTPResponse",
+      "TestRunnerWorkspaceRequestWithFallbackNeverReplaysSentCommit"
+    ],
+    "log": "focused-race.log"
+  },
+  "fixtureNotes": [
+    "The first run was stopped before any cases could start because the host filter rejected the container RPC address. The disposable Scylla node was configured to advertise loopback and the entire binary and storage sets were repeated."
+  ],
+  "remaining": [
+    "Recovery on a different Runner or physical host.",
+    "General workflow and idle archive lifecycle coverage.",
+    "Target-topology failure and server-side capacity acceptance under 4.3."
+  ]
+}

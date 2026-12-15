@@ -1,0 +1,57 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_frozen_project_unkeyed_original_runs_verified",
+  "sourceSHA256": "9e7b8f1d2ae10f470540250f59c260af1050db7d52a61a49d2a3c6a8e00daeca",
+  "previousKeyedEvidence": "mysql-postgres-frozen-keyed-project-stage-receipt.json",
+  "topology": "MySQL 8.4.13 and PostgreSQL 16.15 verified loopback TLS, separately authenticated runtime and migration roles, fresh disposable schemas",
+  "test": "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 6.093,
+  "verified": {
+    "unkeyedOriginalIDs": [
+      "frozen-original-unkeyed-direct",
+      "frozen-original-unkeyed-linked"
+    ],
+    "normalProjectScopedListAndRead": true,
+    "originalTimesStatusOwnerAndGraphPreserved": true,
+    "originalLogsTelemetryEventsApprovalAndArtifactBytes": true,
+    "insertedDispatchRegistryRowsForUnkeyedRuns": 0,
+    "originalIssuedKeysPreserved": 4,
+    "topologyAndConflictingScopeRefused": true,
+    "lateUnkeyedLogFailureRollsBackEarlierLogAndAllFourReceipts": true,
+    "sourceFinalAuditFailureStillRollsBack": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-unkeyed-project-cli-race.log",
+      "sha256": "09d8df7f6f756b9317ac2b5baebfe19fd1b1aeb25de28bd58ade0f8664c1c96c"
+    },
+    {
+      "file": "mysql-postgres-unkeyed-project-fixture.log",
+      "sha256": "afc07aa212c59a70842ef2a13fbe3c369b57cae07e8800d37591d87a13742ccf"
+    },
+    {
+      "file": "mysql-postgres-unkeyed-project-fixture-cleanup.log",
+      "sha256": "357e8b0365a7cc9106fb93352dd7c5e2816cd3ddb57444a4c2de3c9eab860a49"
+    },
+    {
+      "file": "mysql-postgres-unkeyed-project-postgres-fixture.log",
+      "sha256": "ba7c7b7d09c09d4f60290a2be81e40c570a8654743d2194846c6d26579a37fd7"
+    },
+    {
+      "file": "mysql-postgres-unkeyed-project-postgres-cleanup.log",
+      "sha256": "a9766b3e16994e3d1ea6197c6afb45b01909ae1cc4800ed33355e47dae765ff7"
+    },
+    {
+      "file": "mysql-postgres-unkeyed-project-source-files.log",
+      "sha256": "8685f84f90a3de9f9180645bea6fbb952043f5aec3bb4c6a4e6654d67052f667"
+    }
+  ],
+  "remaining": [
+    "Owner-zero project-scoped legacy history, child and other ancillary records.",
+    "Actual legacy dataset, operator freeze/activation, post-write reconciliation and rollback."
+  ]
+}

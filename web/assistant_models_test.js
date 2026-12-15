@@ -59,7 +59,7 @@ function pickerFixture() {
 
 const ctx = {
   console, setTimeout, clearTimeout, Promise,
-  document: { addEventListener() {}, querySelectorAll: () => [], createElement },
+  document: { addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], createElement },
   Option: class Option { constructor(text, value) { this.text = text; this.value = value; } },
   fetch: async () => ({
     ok: true,
@@ -79,6 +79,7 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
+vm.runInContext(fs.readFileSync('app/legacy-execution-sdk.js', 'utf8'), ctx);
 vm.runInContext(moduleSource, ctx);
 
 (async () => {

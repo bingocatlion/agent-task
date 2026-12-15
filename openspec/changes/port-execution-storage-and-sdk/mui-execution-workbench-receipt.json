@@ -1,0 +1,264 @@
+{
+  "task": "port-execution-storage-and-sdk/3.3",
+  "recordedAt": "2026-12-13T12:20:28+00:00",
+  "desktop": {
+    "environment": "macOS arm64, ad hoc signed acceptance bundle, real WKWebView, native Rust IPC, separate Hub and execution SQLite files and real Codex Runner",
+    "verifiedRunRequests": [
+      [
+        "GET",
+        "run-1797164325172818000",
+        "logs",
+        "200"
+      ],
+      [
+        "GET",
+        "run-1797164325172818000",
+        "stream",
+        "200"
+      ]
+    ],
+    "runnerArtifact": {
+      "fullBytes": 8388608,
+      "rangeBytes": "MANTIS42",
+      "crossesStorageChunk": true
+    },
+    "project": "wk-desktop-proof",
+    "task": "t_1cbd67e366606866a1fb32a249b3feda8fd9072aad68679651c94f1044b6f0c1",
+    "run": "run-1797164325172818000",
+    "runner": "runner-TiPqFqa72Zvm3ce6",
+    "dispatch_request": "runner-dispatch-fd91fab1cbe6301aabe898ba53a2b8a0",
+    "task_status": "done",
+    "asset_uploads": [
+      {
+        "kind": "skill",
+        "bytes": 8388608,
+        "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3"
+      },
+      {
+        "kind": "mcp",
+        "bytes": 786432,
+        "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348"
+      }
+    ],
+    "local_workflow": {
+      "workflow": "local-codex-c58ead353aa3bf348c54b55b",
+      "sandbox": "local-codex-c58ead353aa3bf348c54b55b-native",
+      "role": "local-codex-c58ead353aa3bf348c54b55b-agent",
+      "revision": 2
+    },
+    "loop_designer": {
+      "workflow": "local-codex-c58ead353aa3bf348c54b55b",
+      "version": 3,
+      "revision": 6,
+      "clone": "loop-c392d18389a3a2403080ebe8",
+      "restoredFrom": 1,
+      "run": "run-1797164325172818000"
+    },
+    "checklist_sha256": "d2426e638c7661903fdc01604a27232056500d500dd0612ac4d98e53e31de162",
+    "writeback": {
+      "status": "synced",
+      "client": "tauri-native-rust",
+      "confirmation": "writeback-3dcb99830a74cd6fd43c4c464224150bb2802ae8f248de074d14253236d95c5f",
+      "repository": "repo_a6422d7113bb2292ad88b41c4c213c86161cece6490052411bce15c057db50b9",
+      "source_path": "openspec/changes/wk-proof/tasks.md",
+      "wrong_repository_rejected": true,
+      "edited_conflict_recorded": true,
+      "other_entry_unchanged": true
+    },
+    "reopened": [
+      "project",
+      "settings",
+      "connection",
+      "binding",
+      "run",
+      "node_approval",
+      "hub_review",
+      "checklist"
+    ]
+  },
+  "teamWeb": {
+    "environment": "Chromium, /team/mantis/, Rust WASM, real Go gateway, execution, Hub and Runner with isolated SQLite stores",
+    "dispatchAndReview": {
+      "mount": "/team/mantis/",
+      "login": "cookie",
+      "logout": "cleared",
+      "oauthReturn": "run-1797164211348294000",
+      "routeAudit": {
+        "requests": 125,
+        "operations": [
+          "approveRunNode",
+          "finishTeamPortalSignIn",
+          "getExecutionSession",
+          "getProject",
+          "getRun",
+          "getRunArtifact",
+          "getTeamPortalConfig",
+          "getTeamPortalSession",
+          "invokeTeamExecutionMcp",
+          "listProjects",
+          "listRunLogs",
+          "listRunTelemetry",
+          "listRuns",
+          "signInExecutionWithPassword",
+          "signOutExecution",
+          "startTeamPortalSignIn",
+          "streamRun",
+          "streamRunBrowser",
+          "upsertProject"
+        ]
+      },
+      "portalBootstrap": {
+        "path": "/team/mantis/api/mantis-portal",
+        "session": "/team/mantis/api/mantis-portal/session",
+        "noStore": true,
+        "wasm": true
+      },
+      "portalChat": {
+        "mcp": "/team/mantis/execution/mcp",
+        "mcpStatus": 200,
+        "rpcId": 22,
+        "toolError": false,
+        "stream": "/team/mantis/api/runs/run-1797164211348294000/browser/stream",
+        "browserState": true
+      },
+      "protocolPreflight": {
+        "supported": 1,
+        "rejected": [
+          "missing",
+          2
+        ],
+        "businessRequestsWhileBlocked": 0,
+        "retry": "signed-in"
+      },
+      "rejectedPassword": 401,
+      "rustHubBoard": [
+        "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/board-bootstrap",
+        "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/projects/portal-first/tasks/t_5aaa0abc09cd545d42c3c404b9874f7f81e2479a9c1ba128a744c440c2822a15"
+      ],
+      "rejectedCallbackReplay": true,
+      "viewerWrite": 403,
+      "crossProjectWrite": 403,
+      "revokedProject": 403,
+      "revokedHubCredential": 403,
+      "rustWasmAssets": [
+        "/team/mantis/assets/mantis_execution_bg-B6IdTi8E.wasm"
+      ],
+      "projectSettings": {
+        "project": "portal-first",
+        "description": "saved",
+        "roster": "preserved",
+        "staleMembership": 409
+      },
+      "dispatchLinks": {
+        "task": "t_5aaa0abc09cd545d42c3c404b9874f7f81e2479a9c1ba128a744c440c2822a15",
+        "runner": "runner-vWbF6j3VjEKC8Q4n",
+        "original": "portal-receipt-original",
+        "originalRun": "run-1797164212218579000",
+        "latest": "portal-receipt-replacement",
+        "latestRun": "run-1797164213075863000",
+        "webTask": "t_d1b11ead8e62e76491f8c2b18a9a8b9b2cf604c12f01a2109b4056f27eb9c5e7"
+      },
+      "browserDispatch": {
+        "task": "t_d1b11ead8e62e76491f8c2b18a9a8b9b2cf604c12f01a2109b4056f27eb9c5e7",
+        "run": "run-1797164217805615000",
+        "request": "runner-dispatch-84d19b48281619b951cc8deefcac777a",
+        "originalAttempt": 1,
+        "taskStatus": "review",
+        "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+        "binaryArtifact": {
+          "bytes": 8388608,
+          "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+          "contentRange": "bytes 4194300-4194307/8388608"
+        },
+        "revocation": {
+          "closed": true,
+          "reconnect": 403,
+          "range": 403,
+          "approval": {
+            "run": "run-1797164213075863000",
+            "viewer": 403,
+            "revoked": 403,
+            "refreshedDeepLinkDenied": true
+          }
+        }
+      }
+    },
+    "loopDesigner": {
+      "mount": "/team/mantis/",
+      "runner": "runner-qxLNjqH4bWj-trQx",
+      "project": "portal-first",
+      "workflow": "portal-first-gate",
+      "generation": "afdnjliqd2r53k",
+      "session": "chat-4648fcb23d9cf8410bd35f3b22ebd18e",
+      "acceptedRevision": 3,
+      "publishedRevision": 4,
+      "originalNode": "gate",
+      "newNode": "assisted-review",
+      "mismatchedWorkflowStatus": 409,
+      "reopened": true
+    },
+    "administration": {
+      "runner": "runner-V4qXrwWRLbIeSBBZ",
+      "runLimit": 0,
+      "sharedProject": "portal-first",
+      "projectDefault": "runner-V4qXrwWRLbIeSBBZ",
+      "codexRuntime": 200,
+      "privilegedSandbox": 204,
+      "sandbox": "asset-a578073499fd431c05a123a3",
+      "agent": "asset-fb858902191613e0becc980e",
+      "restoredRevision": "agent-asset-fb858902191613e0becc980e-1-0-1797164156239698000",
+      "viewerWrite": [
+        403,
+        403
+      ],
+      "catalogs": {
+        "rules": "asset-784b4b6f5cd2d156102cbb01",
+        "skills": "asset-40c1ef553b6af632c9f1475b",
+        "mcp": "asset-93dafe275a83a84a5dcd53e6"
+      },
+      "access": {
+        "credential": "TQtSpGySLS-PLTX7",
+        "memberDenied": 403,
+        "viewerDenied": 403,
+        "tokenRevoked": true,
+        "otherRevocation": 404,
+        "modelKeyCleared": true,
+        "adminGrantAndRevoke": true
+      },
+      "operations": {
+        "preferencesUpdated": true,
+        "collaborationSpace": "room-dnjlix41yt7s-XTa4HnRWpPIy1M",
+        "trigger": "asset-29f6846c032f11b02de5f04c",
+        "job": "asset-43d3df64cb3cd8be66c8840d",
+        "session": "afdnjlixotq7zc",
+        "trace": "4a1703a5384f6494318f021d5670795c",
+        "scheduler": "success",
+        "viewerStatuses": [
+          403,
+          403
+        ],
+        "evolution": 200,
+        "analytics": 200
+      },
+      "connections": {
+        "bot": "bot-a9h4s3G4kFwMu0Gd",
+        "memberBotDenied": 403,
+        "viewerSessionsDenied": 403,
+        "connector": "obsidian-cX5HM2KxN9MMy5TC",
+        "connectorCheck": true,
+        "foreignVaultDenied": 404,
+        "gongfengStart": 302,
+        "knowledgeCallbackPage": 200,
+        "syncInterval": 600,
+        "account": 4,
+        "accountPasswordReset": true,
+        "publicAddressCleared": true
+      }
+    }
+  },
+  "bindingInventory": {
+    "verified": true,
+    "muiTypedCallPatterns": 115,
+    "muiResolvedSelectors": 128
+  }
+}

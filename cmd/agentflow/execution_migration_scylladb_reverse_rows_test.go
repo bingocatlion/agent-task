@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
+)
+
+const scyllaReverseRowsFixtureEnv = scyllaMigrationFixturePrefix + "REVERSE_ROWS"
+
+func TestMySQLScyllaProjectReverseRows(t *testing.T) {
+	mode := os.Getenv(scyllaReverseRowsFixtureEnv)
+	if mode == "" {
+		t.Skip("requires fresh loopback MySQL and authenticated TLS ScyllaDB")
+	}
+	switch mode {
+	case "settled", "unsettled", "wrong-index", "reworked", "changed-prior-task":
+	default:
+		t.Fatal("set the reverse rows scenario to settled, unsettled, wrong-index, reworked or changed-prior-task")
+	}
+	reworked := mode == "reworked" || mode == "changed-prior-task"
+	workflow := reverseRowsWorkflow()
+	if reworked {
+		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "shell", 1
+	}
+	f := prepareMySQLScyllaHandoff(t, func(f mysqlScyllaHandoffFixture) { f.seedReverseRowsWorkflow(t, workflow) })
+	f.sealStaging(t)
+	_, authorization, err := f.decision(t.Context(), string(scylladb.AuthorizeMySQLScyllaHandoff), f.cli.source, f.intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := scyllaReverseReceiptDigest(authorization)
+	password := f.provisionWorker(t)
+	seed := func(t *testing.T, stores scyllaRunStores) domain.Run {
+		return f.seedNativeHandoffWorkflow(t, stores, workflow)
+	}
+	var settle func(context.Context, scyllaRunStores, domain.Run)
+	if mode != "unsettled" {
+		settle = func(ctx context.Context, stores scyllaRunStores, run domain.Run) {
+			f.finishReverseRowsRun(t, ctx, stores, run, reworked)
+		}
+	}
+	run := f.runWorkerScenario(t, password, auth, seed, settle)
+	f.query(t, fmt.Sprintf("DROP ROLE %q", f.intent.RuntimeRole))
+	f.waitForRetiredReverseRunner(t)
+	if mode != "unsettled" {
+		address, shard, month := f.reverseFixtureRecoveryIndex(t, run)
+		if mode == "wrong-index" {
+			f.query(t, "INSERT INTO "+f.table("run_index")+" (scope,shard,month,created_at_ns,command_id) VALUES ('recovery',?,?,?,?)",
+				shard, month, run.CreatedAt.UnixNano()+1, address)
+		}
+	}
+	if mode == "changed-prior-task" {
+		taskID, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+		var version int64
+		if err := f.admin.QueryWithContext(t.Context(), "SELECT task_version FROM "+f.table("runner_tasks")+" WHERE task_id=? AND cursor=0",
+			taskID).Consistency(gocql.LocalQuorum).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		f.query(t, "UPDATE "+f.table("runner_tasks")+" SET task_version=? WHERE task_id=? AND cursor=0", version+1, taskID)
+	}
+	_, sealed, err := f.reverseSource(t.Context(), migrationScyllaReverseSeal, auth, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence := scyllaReverseReceiptDigest(sealed)
+	plan, raw, err := f.reverseRowsPlan(t.Context(), auth, fence)
+	if mode != "settled" && mode != "reworked" {
+		want := "fully settled"
+		if mode == "wrong-index" {
+			want = "detached or mismatched native Run index row"
+		}
+		if mode == "changed-prior-task" {
+			want = "changed native Runner script receipt"
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(err.Error(), want) || len(raw) != 0 || plan.Kind != "" {
+			t.Fatalf("expected the sealed native source to be refused with %q: %v", want, err)
+		}
+		return
+	}
+	if mode == "reworked" {
+		f.assertScyllaReverseReworkRows(t, run, plan, raw, err, auth, fence)
+		if dsn := os.Getenv(scyllaReverseCandidateFixtureDSN); dsn != "" {
+			f.testScyllaReverseCandidate(t, dsn, plan, run, true)
+		}
+		return
+	}
+	var requiredPrecisionProjection int
+	if run.CreatedAt.Nanosecond()%1000 != 0 {
+		requiredPrecisionProjection = 1
+	}
+	if err != nil || plan.Kind != "scylladb-mysql-reverse-plan" || plan.ProjectID != myScyllaFixtureProject || plan.CatalogVersion != 25 ||
+		plan.OriginalRunID != myScyllaFixtureRun || !slices.Equal(plan.NewRunIDs, []string{run.ID}) || !plan.RequiresReconciliation ||
+		plan.AuthorizationSHA256 != auth || plan.FenceSHA256 != fence || plan.MySQLRows["runs"] != 2 || plan.MySQLRows["run_dispatch_keys"] != 4 ||
+		plan.MySQLRows["run_logs"] != 2 || plan.MySQLRows["run_telemetry"] != 2 || plan.MySQLRows["run_artifacts"] != 4 ||
+		plan.RequiredNativeRows["mantis_execution_runner_tasks"] != 6 || plan.ProjectedDateTimeCells["runs.created_at"] != requiredPrecisionProjection ||
+		plan.RequiredMySQLTextWidths["runner_tasks.id"] != 71 || plan.RequiredMySQLTextWidths["run_artifacts.id"] != 92 ||
+		plan.ObservedIdentityWidths["run_artifacts.id"] != 92 || plan.GeneratedIdentityWidths["run_artifacts.id"] != 92 ||
+		plan.ObservedIdentityWidths["run_artifacts.blob_id"] != 80 || plan.GeneratedIdentityWidths["run_artifacts.blob_id"] != 80 ||
+		plan.RequiredMySQLTextWidths["run_artifact_blobs.id"] != 80 || plan.RequiredMySQLTextWidths["run_artifact_blob_chunks.blob_id"] != 80 ||
+		plan.RequiredMySQLTextWidths["run_events.event_id"] <= 64 || plan.GeneratedIdentityWidths["runs.id"] != 59 ||
+		plan.ObservedIdentityWidths["runs.id"] != len(run.ID) || plan.ObservedIdentityWidths["run_logs.payload.id"] != 72 ||
+		plan.RequiredMySQLDateTimeScale != 6 {
+		t.Fatalf("ScyllaDB native history was not projected under its exact fence: %+v %v", plan, err)
+	}
+	if _, replay, err := f.reverseRowsPlan(t.Context(), auth, fence); err != nil || !bytes.Equal(raw, replay) {
+		t.Fatalf("independent ScyllaDB reverse planning did not reproduce the evidence: %v", err)
+	}
+	input, err := scylladb.ReadScyllaMySQLReverseRows(t.Context(), f.candidate, f.cli.config["VERIFY_PASSWORD"], f.sourceReader, f.intent,
+		auth, fence, plan.SourceSHA256)
+	if err != nil || input.Plan.SourceSHA256 != plan.SourceSHA256 {
+		t.Fatalf("could not reproduce exact typed MySQL history and native evidence: %v", err)
+	}
+	originalEvents, logSeq, telemetrySeq := 0, int64(0), int64(0)
+	var originalBinary, newBinary []byte
+	var scriptArtifact, approvalArtifact bool
+	for _, row := range input.MySQLRows {
+		value := func(column string) any { return row.Values[slices.Index(row.Columns, column)] }
+		switch row.Table {
+		case "run_events":
+			if value("run_id") != myScyllaFixtureRun {
+				continue
+			}
+			originalEvents++
+			switch value("seq") {
+			case int64(0):
+				if value("payload") != nil {
+					t.Fatal("lost SQL NULL in frozen MySQL event")
+				}
+			case int64(2):
+				raw, ok := value("payload").(json.RawMessage)
+				if !ok || string(raw) != "null" {
+					t.Fatal("lost JSON null in frozen MySQL event")
+				}
+			case int64(6):
+				if value("event_id") != "approval" {
+					t.Fatal("lost original sparse event coordinates")
+				}
+			default:
+				t.Fatal("created an unproven original event during reverse export")
+			}
+		case "run_logs":
+			if value("run_id") == run.ID {
+				logSeq, _ = value("seq").(int64)
+				var log domain.LogRecord
+				task, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+				if err := json.Unmarshal(value("payload").(json.RawMessage), &log); err != nil || log.ID != task+"/3" || log.Body != "native retained stdout" || log.Timestamp.Nanosecond() != 456789123 {
+					t.Fatalf("changed native stdout identity, payload or nanoseconds: %+v %v", log, err)
+				}
+			}
+		case "run_telemetry":
+			if value("run_id") == run.ID {
+				telemetrySeq, _ = value("seq").(int64)
+				var event domain.TelemetryEvent
+				task, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+				if err := json.Unmarshal(value("payload").(json.RawMessage), &event); err != nil || event.ID != task+"/9" || event.Name != "reverse-fixture" || event.Timestamp.Nanosecond() != 456789124 {
+					t.Fatalf("changed native observation identity, payload or nanoseconds: %+v %v", event, err)
+				}
+			}
+		case "run_artifacts":
+			if value("run_id") != run.ID {
+				continue
+			}
+			id, _ := value("id").(string)
+			blobID, _ := value("blob_id").(string)
+			if id != "artifact-sc-"+blobID {
+				t.Fatal("native artifact ID no longer binds its original blob identity")
+			}
+			switch value("path") {
+			case "report.bin":
+				scriptArtifact = blobID == reverseRowsBlobID(run.ID) && len(id) == 76
+			case "decision.md":
+				approvalArtifact = strings.HasPrefix(blobID, "native-approval-") && len(blobID) == 80 && len(id) == 92
+			}
+		case "run_artifact_blob_chunks":
+			if value("run_id") == myScyllaFixtureRun {
+				originalBinary = append(originalBinary, value("data").([]byte)...)
+			} else if value("blob_id") == reverseRowsBlobID(run.ID) {
+				newBinary = append(newBinary, value("data").([]byte)...)
+			}
+		}
+	}
+	if originalEvents != 3 || logSeq != 3 || telemetrySeq != 9 || len(originalBinary) != runstore.ArtifactChunkBytes+3 ||
+		!bytes.Equal(newBinary, reverseRowsArtifact()) || !scriptArtifact || !approvalArtifact {
+		t.Fatal("sparse cursor coordinates or binary content did not survive typed reverse export")
+	}
+	seenExactTime := false
+	for _, row := range input.RequiredNative {
+		if row.Table != "mantis_execution_run_commands" {
+			continue
+		}
+		payload := row.Cells[slices.Index(row.Columns, `"run_payload"`)]
+		var native domain.Run
+		if json.Unmarshal(payload, &native) == nil && native.ID == run.ID {
+			seenExactTime = native.CreatedAt.Equal(run.CreatedAt)
+		}
+	}
+	if !seenExactTime {
+		t.Fatal("exact original native nanoseconds were lost from the required evidence")
+	}
+	if result, err := scylladb.ReadScyllaMySQLReverseRows(t.Context(), f.candidate, f.cli.config["VERIFY_PASSWORD"], f.sourceReader, f.intent,
+		auth, fence, strings.Repeat("a", 64)); err == nil || result.Plan.Kind != "" || len(result.MySQLRows)+len(result.RequiredNative) != 0 {
+		t.Fatal("reverse history did not bind both sections to the exact source digest")
+	}
+	f.assertSourceFrozen(t)
+	if dsn := os.Getenv(scyllaReverseCandidateFixtureDSN); dsn != "" {
+		f.testScyllaReverseCandidate(t, dsn, plan, run, false)
+	}
+}
+
+func reverseRowsWorkflow() domain.WorkflowDefinition {
+	return domain.WorkflowDefinition{ID: "fixture-scylla-reverse-workflow", Name: "Reverse workflow", ProjectID: myScyllaFixtureProject,
+		Version: 1, Revision: 1, Status: "published", SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{ID: "reverse-native", Driver: domain.SandboxDriverNative}),
+		Nodes: []domain.WorkflowNode{
+			{ID: "shell", Name: "Shell", Type: "script", Script: "printf 'hello\\n'", ArtifactOutputs: []domain.ArtifactContract{{Name: "report", Path: "report.bin", Required: true}}},
+			{ID: "review", Name: "Review", Type: "approval"},
+		}, Edges: []domain.WorkflowEdge{{ID: "then", Source: "shell", Target: "review", When: "success"}}}
+}
+
+func (f mysqlScyllaHandoffFixture) seedReverseRowsWorkflow(t *testing.T, workflow domain.WorkflowDefinition) {
+	t.Helper()
+	body, err := json.Marshal(workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mysqlExecFixture(t, f.sourceAdmin, "INSERT INTO workflows (id,name,version,revision,status,payload) VALUES (?,?,1,1,'published',?)", workflow.ID, workflow.Name, body)
+	op, err := gocql.RandomUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.query(t, "INSERT INTO "+f.table("workflows")+" (workflow_id,generic,revision_key,row_version,generation,revision,project_id,deleted,operation_id,updated_ns,payload) VALUES (?,false,0,1,1,1,?,false,?,?,?)",
+		workflow.ID, workflow.ProjectID, op, time.Now().UnixNano(), body)
+}
+
+func reverseRowsArtifact() []byte {
+	return append(bytes.Repeat([]byte{0x00, 0xff, 0xb3, 0x01}, runstore.ArtifactChunkBytes/4), 0x00, 0x97, 0xff)
+}
+
+func reverseRowsBlobID(runID string) string {
+	task, _ := scylladb.FixedNativeScriptTaskID(runID, "shell", 1)
+	return domain.RunnerOutputBlobID(task, "report.bin", 1)
+}
+
+func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx context.Context, stores scyllaRunStores, run domain.Run, reworked bool) {
+	t.Helper()
+	runner := run.ExecutionContext.ExecutionRunnerID
+	claim := func(wantAction string) domain.RunnerTask {
+		var chosen domain.RunnerTask
+		waitScyllaReverseRows(t, ctx, wantAction+" Runner task", func() bool {
+			task, found, err := stores.tasks.ClaimRunnerTask(runner, []string{"terminal"}, time.Now(), time.Minute, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found && (task.RunID != run.ID || task.Action != wantAction) {
+				t.Fatalf("claimed the wrong native Runner task %q", task.ID)
+			}
+			chosen = task
+			return found
+		})
+		if err := stores.tasks.StartRunnerTask(chosen.ID, runner, chosen.Attempt, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return chosen
+	}
+	now := time.Date(2026, 12, 15, 1, 2, 3, 456789123, time.UTC)
+	exit, identity := 0, strings.Repeat("b", 64)
+	actor := scylladb.FixedNativeApprovalActor{UserID: myScyllaFixtureUser, Login: myScyllaFixtureActor}
+	terminalScript := func(attempt int, action string, wantEvents []domain.RunnerTaskEvent, contents []byte) {
+		t.Helper()
+		task := claim(action)
+		id, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", attempt)
+		if task.ID != id || task.Attempt != 1 || attempt > 1 && (task.ExpectedWorkspaceIdentity != identity ||
+			task.Invocation == nil || task.Invocation.HumanContext != reverseRowsReworkFeedback) {
+			t.Fatalf("did not receive the exact Shell attempt %d: %+v", attempt, task)
+		}
+		if count, err := stores.tasks.AppendLeasedRunnerTaskEvents(task.ID, runner, task.Attempt, time.Now(), wantEvents); err != nil || count != len(wantEvents) {
+			t.Fatalf("could not persist actual sparse Runner events: %d %v", count, err)
+		}
+		blobID := domain.RunnerOutputBlobID(task.ID, "report.bin", task.Attempt)
+		blob, err := stores.artifacts.SaveArtifactBlob(ctx, run.ID, blobID, bytes.NewReader(contents))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stores.tasks.CompleteRunnerTask(task.ID, runner, task.Attempt, domain.RunnerTaskSuccess, &exit, "script outcome", "", nil,
+			&domain.RunnerTaskOutputs{WorkspaceIdentity: identity, FileBlobs: map[string]domain.ArtifactBlob{"report.bin": blob}}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		waitScyllaReverseRows(t, ctx, "Worker to publish approval", func() bool {
+			current, found := stores.runs.RunState(run.ID)
+			return found && current.Status == "waiting" && current.Nodes["review"] != nil &&
+				current.Nodes["review"].Status == "waiting_approval" && current.Nodes["review"].Attempt == attempt
+		})
+	}
+	terminalScript(1, "", []domain.RunnerTaskEvent{
+		{Seq: 3, Type: "stdout", Data: "native retained stdout", Ts: now},
+		{Seq: 9, Type: "observation", Data: `{"category":"fixture","name":"reverse-fixture"}`, Ts: now.Add(time.Nanosecond)},
+	}, reverseRowsArtifact())
+	gateAttempt, artifacts := 1, 2
+	if reworked {
+		if _, err := stores.runs.RejectFixedNativeRun(ctx, run.ID, myScyllaFixtureProject,
+			domain.RejectRequest{NodeID: "review", TargetID: "shell", Reason: reverseRowsReworkReason, Context: reverseRowsReworkContext,
+				Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}},
+			actor, stores.tasks, stores.artifacts); err != nil {
+			t.Fatal(err)
+		}
+		terminalScript(2, domain.RunnerTaskActionReworkScript, []domain.RunnerTaskEvent{
+			{Seq: 2, Type: "stdout", Data: "reworked retained stdout", Ts: now.Add(3 * time.Nanosecond)},
+			{Seq: 13, Type: "observation", Data: `{"category":"fixture","name":"reworked-fixture"}`, Ts: now.Add(4 * time.Nanosecond)},
+		}, []byte(reverseRowsReworkArtifact))
+		gateAttempt, artifacts = 2, 4
+	}
+	if _, err := stores.runs.ApproveFixedNativeRun(ctx, run.ID, myScyllaFixtureProject,
+		domain.HumanDecision{NodeID: "review", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: gateAttempt}, Context: "Review the native result", Reason: "Keep exact approval"},
+		actor, stores.artifacts); err != nil {
+		t.Fatal(err)
+	}
+	cleanup := claim(domain.RunnerTaskActionCleanupRun)
+	outputs := &domain.RunnerTaskOutputs{WorkspaceIdentity: identity}
+	if cleanup.WorkspaceCleanupGeneration != 0 {
+		outputs.WorkspaceCleanupWitness = strings.Repeat("c", 64)
+	}
+	if reworked {
+		if count, err := stores.tasks.AppendLeasedRunnerTaskEvents(cleanup.ID, runner, cleanup.Attempt, time.Now(), []domain.RunnerTaskEvent{
+			{Seq: 7, Type: "system", Data: "native workspace cleanup", Ts: now.Add(7 * time.Nanosecond)},
+		}); err != nil || count != 1 {
+			t.Fatalf("could not preserve the cleanup-local Runner event: %d %v", count, err)
+		}
+	}
+	if err := stores.tasks.CompleteRunnerTask(cleanup.ID, runner, cleanup.Attempt, domain.RunnerTaskSuccess, &exit, "", "", nil, outputs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitScyllaReverseRows(t, ctx, "Worker to confirm cleanup and release Runner admission", func() bool {
+		current, found := stores.runs.RunState(run.ID)
+		if !found || current.Status != "succeeded" || current.AdmissionState != scylladb.FixedAdmissionReleased ||
+			current.WorkspaceCleanedAt.IsZero() || len(current.Artifacts) != artifacts {
+			return false
+		}
+		// Publishing the terminal Run and acknowledging the queue receipt are
+		// separate commits. Wait for the latter before stopping the Worker.
+		var kind int
+		statement := "SELECT kind FROM " + f.table("fixed_admission") + " WHERE runner_id=? AND kind=4 LIMIT 1"
+		err := f.admin.QueryWithContext(ctx, statement, runner).Consistency(gocql.LocalQuorum).Scan(&kind)
+		if err != nil && !errors.Is(err, gocql.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return errors.Is(err, gocql.ErrNotFound)
+	})
+}
+
+const (
+	reverseRowsReworkReason   = "revise the first native report"
+	reverseRowsReworkContext  = "retain the original report and audit"
+	reverseRowsReworkFeedback = reverseRowsReworkReason + "\n\n" + reverseRowsReworkContext
+	reverseRowsReworkArtifact = "second report with distinct content\x00\xff"
+)
+
+func (f mysqlScyllaHandoffFixture) assertScyllaReverseReworkRows(t *testing.T, run domain.Run, plan scylladb.ScyllaMySQLReversePlan,
+	raw []byte, err error, auth, fence string,
+) {
+	t.Helper()
+	first, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+	second, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 2)
+	if err != nil || plan.CatalogVersion != 25 || !slices.Equal(plan.NewRunIDs, []string{run.ID}) || !plan.RequiresReconciliation ||
+		plan.AuthorizationSHA256 != auth || plan.FenceSHA256 != fence ||
+		plan.MySQLRows["runs"] != 2 || plan.MySQLRows["run_logs"] != 3 || plan.MySQLRows["run_telemetry"] != 3 ||
+		plan.MySQLRows["run_artifacts"] != 6 || plan.RequiredNativeRows["mantis_execution_runner_tasks"] != 13 ||
+		plan.ObservedIdentityWidths["runner_tasks.id"] != len(second) || plan.GeneratedIdentityWidths["runner_tasks.id"] != len(second) {
+		t.Fatalf("reworked Run did not project its exact settled history: %+v %v", plan, err)
+	}
+	if _, replay, err := f.reverseRowsPlan(t.Context(), auth, fence); err != nil || !bytes.Equal(raw, replay) {
+		t.Fatalf("independent typed rework export changed the original receipt: %v", err)
+	}
+	input, err := scylladb.ReadScyllaMySQLReverseRows(t.Context(), f.candidate, f.cli.config["VERIFY_PASSWORD"], f.sourceReader,
+		f.intent, auth, fence, plan.SourceSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondBlob := domain.RunnerOutputBlobID(second, "report.bin", 1)
+	var logIDs, telemetryIDs []string
+	var artifacts, blobs, originalEvent, finalGate int
+	for _, row := range input.MySQLRows {
+		value := func(field string) any {
+			i := slices.Index(row.Columns, field)
+			if i < 0 {
+				return nil
+			}
+			return row.Values[i]
+		}
+		if table := row.Table; table == "runs" && value("id") == run.ID {
+			if value("log_sequence") != int64(22) || value("telemetry_sequence") != int64(22) {
+				t.Fatal("reworked Run lost its cumulative high water mark")
+			}
+		}
+		if value("run_id") != run.ID {
+			continue
+		}
+		switch row.Table {
+		case "run_logs":
+			var log domain.LogRecord
+			if err := json.Unmarshal(value("payload").(json.RawMessage), &log); err != nil {
+				t.Fatal(err)
+			}
+			logIDs = append(logIDs, log.ID)
+			if log.ID == first+"/3" && (log.Sequence != 3 || log.Context.Attempt != 1 || log.Timestamp.Nanosecond() != 456789123) ||
+				log.ID == second+"/2" && (log.Sequence != 11 || log.Context.Attempt != 2 || log.Timestamp.Nanosecond() != 456789126) ||
+				value("seq") != log.Sequence {
+				t.Fatalf("lost sparse coordinates or nanosecond clock in reworked log: %+v", log)
+			}
+		case "run_telemetry":
+			var event domain.TelemetryEvent
+			if err := json.Unmarshal(value("payload").(json.RawMessage), &event); err != nil {
+				t.Fatal(err)
+			}
+			telemetryIDs = append(telemetryIDs, event.ID)
+			if event.ID == first+"/9" && (event.Sequence != 9 || event.Context.Attempt != 1 || event.Timestamp.Nanosecond() != 456789124) ||
+				event.ID == second+"/13" && (event.Sequence != 22 || event.Context.Attempt != 2 || event.Timestamp.Nanosecond() != 456789127) ||
+				value("seq") != event.Sequence {
+				t.Fatalf("lost sparse coordinates or nanosecond clock in reworked telemetry: %+v", event)
+			}
+		case "run_events":
+			if value("event_id") == "gate.rejected:"+first && value("node_id") == "review" &&
+				value("message") == "打回到 shell："+reverseRowsReworkReason {
+				originalEvent++
+			}
+		case "run_nodes":
+			if value("node_id") == "review" {
+				var node domain.NodeRun
+				if err := json.Unmarshal(value("payload").(json.RawMessage), &node); err != nil {
+					t.Fatal(err)
+				}
+				if node.Approval != nil && node.Approval.Attempt == 2 && node.Approval.UserID == myScyllaFixtureUser && node.Status == "succeeded" {
+					finalGate++
+				}
+			}
+		case "run_artifacts":
+			id := value("blob_id").(string)
+			attempt := value("attempt").(int64)
+			if id == reverseRowsBlobID(run.ID) && attempt == 1 || strings.HasPrefix(id, "native-rework-") && attempt == 1 ||
+				id == secondBlob && attempt == 2 || strings.HasPrefix(id, "native-approval-") && attempt == 2 {
+				artifacts++
+			}
+		case "run_artifact_blob_chunks":
+			id := value("blob_id").(string)
+			body := string(value("data").([]byte))
+			author := fmt.Sprintf("Rejected by %q (user %d)", myScyllaFixtureActor, myScyllaFixtureUser)
+			if id == secondBlob && body == reverseRowsReworkArtifact ||
+				strings.HasPrefix(id, "native-rework-") && strings.Contains(body, author) && strings.Contains(body, reverseRowsReworkFeedback) {
+				blobs++
+			}
+		}
+	}
+	slices.Sort(logIDs)
+	slices.Sort(telemetryIDs)
+	wantLog, wantTelemetry := []string{first + "/3", second + "/2"}, []string{first + "/9", second + "/13"}
+	slices.Sort(wantLog)
+	slices.Sort(wantTelemetry)
+	if !slices.Equal(logIDs, wantLog) || !slices.Equal(telemetryIDs, wantTelemetry) ||
+		artifacts != 4 || blobs != 2 || originalEvent != 1 || finalGate != 1 {
+		t.Fatalf("missing original/final task, audit, gate or attempt artifact from the typed rework history: %v %v %d %d %d %d",
+			logIDs, telemetryIDs, artifacts, blobs, originalEvent, finalGate)
+	}
+	f.assertSourceFrozen(t)
+}
+
+func (f mysqlScyllaHandoffFixture) reverseFixtureRecoveryIndex(t *testing.T, run domain.Run) (string, int, int) {
+	t.Helper()
+	ctx := t.Context()
+	id := strings.TrimPrefix(run.ID, "run-sc-")
+	statement := "SELECT scope,shard,month,created_at_ns,command_id FROM " + f.table("run_index")
+	rows := f.admin.QueryWithContext(ctx, statement).Consistency(gocql.LocalQuorum).Iter()
+	var scope, address string
+	var shard, month, recoveryShard, recoveryMonth, matches int
+	var created int64
+	for rows.Scan(&scope, &shard, &month, &created, &address) {
+		if scope == "recovery" && address == id && created == run.CreatedAt.UnixNano() {
+			matches++
+			recoveryShard, recoveryMonth = shard, month
+		}
+	}
+	if err := rows.Close(); err != nil || matches != 1 {
+		t.Fatalf("settled native Run did not retain its original recovery coordinate: %d %v", matches, err)
+	}
+	statement = "SELECT month FROM " + f.table("run_index_buckets") + " WHERE scope=? AND shard=? AND month=?"
+	if err := f.admin.QueryWithContext(ctx, statement, "fixed-submit:"+run.ExecutionContext.ExecutionRunnerID,
+		recoveryShard%4, recoveryMonth).Consistency(gocql.LocalQuorum).Scan(&month); err != nil || month != recoveryMonth {
+		t.Fatalf("settled native Run did not retain its exact fixed-submit bucket: %v", err)
+	}
+	return id, recoveryShard, recoveryMonth
+}
+
+func waitScyllaReverseRows(t *testing.T, ctx context.Context, name string, ready func() bool) {
+	t.Helper()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s: %v", name, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (f mysqlScyllaHandoffFixture) waitForRetiredReverseRunner(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	waitScyllaReverseRows(t, ctx, "retired Worker sessions to drain", func() bool {
+		rows := f.admin.QueryWithContext(ctx, "SELECT username FROM system.clients").Iter()
+		var user string
+		found := false
+		for rows.Scan(&user) {
+			found = found || user == f.intent.RuntimeRole
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return !found
+	})
+}
+
+func (f mysqlScyllaHandoffFixture) reverseRowsPlan(ctx context.Context, auth, fence string) (scylladb.ScyllaMySQLReversePlan, []byte, error) {
+	var plan scylladb.ScyllaMySQLReversePlan
+	attempt, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	args := append(mysqlScyllaFixtureArgs(migrationScyllaReversePlan, f.intent.Stage),
+		"-"+scyllaVerifiedStageFlag+"="+f.intent.VerifiedStageSHA256, "-"+scyllaRuntimeRoleFlag+"="+f.intent.RuntimeRole,
+		"-"+scyllaAuthorizationFlag+"="+auth, "-"+scyllaReverseFenceFlag+"="+fence)
+	cmd := exec.CommandContext(attempt, f.cli.binary, args...)
+	cmd.Dir, cmd.Env = f.cli.workdir, f.environment(f.cli.source)
+	raw, err := cmd.Output()
+	var exit *exec.ExitError
+	body := string(raw)
+	if errors.As(err, &exit) {
+		body += string(exit.Stderr)
+	}
+	if reverseHandoffFixtureRedactor(f.cli.secrets).Replace(body) != body {
+		return plan, nil, errors.New("ScyllaDB reverse plan exposed a fixture credential")
+	}
+	if err != nil {
+		return plan, raw, fmt.Errorf("ScyllaDB reverse plan failed: %w: %s", err, body)
+	}
+	err = json.Unmarshal(raw, &plan)
+	return plan, raw, err
+}

@@ -15,6 +15,9 @@ import HarnessIcon from "./HarnessIcon";
 import KnowledgeSources from "./KnowledgeSources";
 import SlidingTabs from "./SlidingTabs";
 import { attachmentURL, attachmentThumbnailURL, visibleText } from "./api";
+import { isRunArtifact, saveNativeAssistantAttachment, saveRunArtifact } from "./assistant-sdk.js";
+import { classifyChatFile, openArtifactFile, openAttachmentFile, useAttachmentImage } from "./attachment-files.js";
+import { chatPath } from "./chat-location.js";
 import { definitionTarget } from "./platform.js";
 import {
   AgentBrowserLinks,
@@ -68,7 +71,7 @@ export function safeSVG(source) {
   });
 }
 export function download(name, content, type = "text/plain") {
-  const url = URL.createObjectURL(new Blob([content], { type }));
+  const url = URL.createObjectURL(content instanceof Blob ? content : new Blob([content], { type }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -309,7 +312,7 @@ export function CodeBlock({
           className="html-preview"
           sandbox="allow-scripts"
           key={source}
-          src="/chatbot/preview.html"
+          src={chatPath("/chatbot/preview.html")}
           onLoad={(event) =>
             event.currentTarget.contentWindow?.postMessage(
               { type: "agentflow-html-preview", source },
@@ -484,14 +487,26 @@ const markdownComponents = {
         </sup>
       );
     }
-    const target = openInBrowser ? agentBrowserTarget(href) : "";
+    const file = classifyChatFile(href);
+    if (file.kind === "attachment" || file.kind === "artifact") {
+      const name = typeof children === "string" ? children : file.path.split("?")[0].split("/").at(-1);
+      return (
+        <InsideLink.Provider value>
+          <ArtifactFileDownload attachment={{ url: file.path, name }}>{children}</ArtifactFileDownload>
+        </InsideLink.Provider>
+      );
+    }
+    const target = openInBrowser && (file.kind === "public" || /^file:/i.test(href || ""))
+      ? agentBrowserTarget(href) : "";
     if (target)
       return (
         <AgentBrowserLink target={target} open={openInBrowser}>
           {children}
         </AgentBrowserLink>
       );
-    if (/^file:/i.test(href || "")) return <span>{children}</span>;
+    if (file.kind === "unsupported" && !/^(?:mailto|tel|irc|ircs|xmpp):/i.test(href || "")) {
+      return <span>{children}</span>;
+    }
     return (
       <InsideLink.Provider value>
         <a href={href} target="_blank" rel="noopener noreferrer">
@@ -500,14 +515,16 @@ const markdownComponents = {
       </InsideLink.Provider>
     );
   },
-  img: ({ src, alt }) =>
-    src?.startsWith("/api/assistant/attachments/") ? (
-      <ZoomableImage src={src} alt={alt || "图片"} />
+  img: ({ src, alt }) => {
+    const file = classifyChatFile(src);
+    return file.kind === "attachment" || file.kind === "artifact" ? (
+      <ZoomableImage src={file.path} alt={alt || "图片"} />
     ) : (
       <span className="unavailable-image">
         {alt || "图片"} · 请在产物中查看
       </span>
-    ),
+    );
+  },
   table: ({ children }) => (
     <div className="table-scroll">
       <table>{children}</table>
@@ -611,6 +628,7 @@ export function RichContent({
 // Full-window viewer shared by chat images, artifact previews and LOOP node
 // files. Double-click an image to open; Esc closes.
 export function ImageLightbox({ src, alt, onClose }) {
+  const image = useAttachmentImage(src);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -624,7 +642,8 @@ export function ImageLightbox({ src, alt, onClose }) {
       aria-label={`查看大图 ${alt || ""}`}
       onClick={onClose}
     >
-      <img src={src} alt={alt} onClick={(e) => e.stopPropagation()} />
+      {image.failed ? <p role="alert">图片加载失败</p> :
+        <img src={image.src} alt={alt} onClick={(e) => e.stopPropagation()} />}
       <button
         type="button"
         className="icon-button image-lightbox-close"
@@ -638,11 +657,16 @@ export function ImageLightbox({ src, alt, onClose }) {
   );
 }
 
+export function AttachmentImage({ src, ...props }) {
+  const image = useAttachmentImage(src);
+  return <img {...props} src={image.src} />;
+}
+
 export function ZoomableImage({ src, fullSrc = src, alt, className }) {
   const [zoom, setZoom] = useState(false);
   return (
     <>
-      <img
+      <AttachmentImage
         className={className}
         src={src}
         alt={alt}
@@ -666,15 +690,18 @@ export function Attachment({ attachment, sessionId, onOpen, localPreviewURL }) {
   const url = attachmentURL(attachment, sessionId);
   const [failedLocalURL, setFailedLocalURL] = useState(null);
   const local = localPreviewURL && localPreviewURL !== failedLocalURL ? localPreviewURL : null;
-  const src = local || retryImageURL(attachmentThumbnailURL(url, attachment.mimeType), attempt);
+  const preview = useAttachmentImage(image
+    ? local || retryImageURL(attachmentThumbnailURL(url, attachment.mimeType), attempt)
+    : undefined);
+  const src = preview.src;
   // While a silent reload is pending the failure notice stays hidden, so the
   // first fetch of a just-sent message never flashes an error.
   const retrying = image && shouldAutoRetryImage(status, attempt);
   const shown = retrying ? "loading" : status;
   const failed = image && shown === "error";
   useEffect(() => {
-    if (image) setStatus(initialImageStatus(img.current));
-  }, [image, src]);
+    if (image) setStatus(preview.failed ? "error" : src ? initialImageStatus(img.current) : "loading");
+  }, [image, preview.failed, src]);
   // The just-sent message is on screen before its transcript (and the
   // attachment entry inside it) reaches the server. Reload quietly first so the
   // user does not see a failure they would fix by refreshing the page.
@@ -795,6 +822,52 @@ function looksBinary(content) {
   const head = content.slice(0, 65536);
   return (head.match(/\uFFFD/g) || []).length > head.length * 0.1;
 }
+
+function ArtifactFileDownload({ attachment, children }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [savedAs, setSavedAs] = useState("");
+  const inProgress = useRef(null);
+  useEffect(() => () => inProgress.current?.abort(), [attachment.url]);
+  async function save() {
+    if (inProgress.current) return;
+    const request = new AbortController();
+    inProgress.current = request;
+    setBusy(true);
+    setError("");
+    setSavedAs("");
+    try {
+      if (isRunArtifact(attachment.url)) {
+        const name = await saveRunArtifact(attachment.url, attachment.name || attachment.path, request.signal);
+        if (name) setSavedAs(name);
+        return;
+      }
+      const native = saveNativeAssistantAttachment(attachment.url, attachment.name, request.signal);
+      if (native) {
+        setSavedAs(await native);
+      } else {
+        const response = await openAttachmentFile(attachment.url, request.signal);
+        const bytes = await response.blob();
+        if (!request.signal.aborted) download(attachment.name, bytes);
+      }
+    } catch (err) {
+      if (!request.signal.aborted) setError(err.message);
+    } finally {
+      inProgress.current = null;
+      setBusy(false);
+    }
+  }
+  const inline = children != null;
+  return <>
+    <button type="button" className={inline ? "markdown-file-link" : "icon-button artifact-preview-icon-action"}
+      aria-label={inline ? undefined : "下载文件"} title="下载文件" disabled={busy} onClick={save}>
+      {inline ? children : <Download size={15} />}
+    </button>
+    {error && <span role="alert" className="error">{error}</span>}
+    {savedAs && <span role="status" className="muted">已保存到下载目录：{savedAs}</span>}
+  </>;
+}
+
 export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -825,6 +898,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
       : artifact?.kind;
   useEffect(() => {
     let current = true;
+    const request = new AbortController();
     setText("");
     setError("");
     setMode("preview");
@@ -848,8 +922,9 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         current = false;
       };
     }
-    if (artifact?.url && readable && !oversized)
-      fetch(artifact.url)
+    if (artifact?.url && readable && !oversized) {
+      const response = openArtifactFile(artifact.url, request.signal);
+      void response
         .then((r) => {
           if (!r.ok) throw Error("文件读取失败");
           return r.text();
@@ -860,11 +935,14 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         .catch((e) => {
           if (current) setError(e.message);
         });
+    }
     return () => {
       current = false;
+      request.abort();
     };
   }, [artifact?.id, artifact?.url, artifact?.localDataUrl, readable, oversized]);
   if (!artifact) return null;
+  const file = classifyChatFile(artifact.url);
   const source = artifact.url ? text : (artifact.content ?? text);
   const binary = Boolean(artifact.url) && looksBinary(text);
   const hasSource =
@@ -946,7 +1024,9 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
                 label="复制正文"
               />
             ) : null}
-            {artifact.url ? (
+            {file.kind === "attachment" || file.kind === "artifact" ? (
+              <ArtifactFileDownload key={file.path} attachment={{ ...artifact, url: file.path }} />
+            ) : file.kind === "unsupported" ? null : artifact.url ? (
               <a
                 className="icon-button artifact-preview-icon-action"
                 aria-label="下载文件"
@@ -979,13 +1059,13 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
         </div>
       </header>
       <div className="artifact-preview-stage">
-        {error ? (
-          <p className="error">{error}</p>
+        {error || file.kind === "unsupported" ? (
+          <p className="error">{error || "不支持此产物接口。"}</p>
         ) : artifact.mimeType?.startsWith("image/") && artifact.url ? (
           <ZoomableImage
             className="artifact-image"
-            src={attachmentThumbnailURL(artifact.url, artifact.mimeType)}
-            fullSrc={artifact.url}
+            src={attachmentThumbnailURL(file.path, artifact.mimeType)}
+            fullSrc={file.path}
             alt={artifact.name}
           />
         ) : oversized ? (
@@ -1009,7 +1089,7 @@ export function ArtifactPreview({ artifact, knowledgeReads = [], attempt }) {
             className="html-preview"
             sandbox="allow-scripts"
             key={source}
-            src="/chatbot/preview.html"
+            src={chatPath("/chatbot/preview.html")}
             onLoad={(event) =>
               event.currentTarget.contentWindow?.postMessage(
                 { type: "agentflow-html-preview", source },

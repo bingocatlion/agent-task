@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "localReplicaSetRunsWithRaceDetector": 3,
+    "failoverMembersOnOneHost": 3,
+    "failoverVerified": [
+      "replay dispatched run",
+      "commit interrupted decision once"
+    ]
+  },
+  "schema": {
+    "version": 3,
+    "manifest": "003_run_timeline_artifacts.json",
+    "sha256": "1304bdf86397878924c33045ed8b7357b49e4c380d08cd5a68335cb775ab7baa",
+    "verified": [
+      "pre-v3 catalog blocks startup",
+      "failed backfill blocks startup without publishing v3 history",
+      "explicit retry preserves original payload and v1/v2 records",
+      "startup detects a weakened dispatch run ID index"
+    ]
+  },
+  "timeline": {
+    "logs": 207,
+    "observations": 207,
+    "streamTailPerKind": 80,
+    "maximumPageSize": 200,
+    "executionMilliseconds": 2000,
+    "verified": [
+      "forward and backward cursors",
+      "node and adapter filters",
+      "metadata-only artifact projection"
+    ]
+  },
+  "artifacts": {
+    "bytes": 16777253,
+    "chunks": 5,
+    "chunkBytes": 4194304,
+    "verified": [
+      "seek and read across a chunk boundary",
+      "whole-body SHA-256 agrees with the stored manifest",
+      "same-ID replay does not consume another payload",
+      "same blob identifier resolves independently across runs",
+      "concurrent uploads publish one manifest and clear staging markers",
+      "exact-boundary reader failure and no-progress handling leave the identifier retryable",
+      "deletion during staging cannot publish or reuse the deleted run ID"
+    ]
+  },
+  "relationalArtifactRegression": {
+    "sqlite": "passed interruption and retry",
+    "postgres": "passed on a disposable PostgreSQL 16.15 instance with verify-full TLS",
+    "mysql": "no dedicated real-MySQL fixture available locally"
+  },
+  "executionRegression": {
+    "engine": "full uncached package passed after the workspace lease fixtures were made deterministic",
+    "httpapi": "full package passed in the original broad run",
+    "command": "execution binary build and help smoke passed",
+    "sqliteInstallation": "CLI init, status and upgrade succeeded in an isolated directory",
+    "specification": "both OpenSpec changes passed strict validation",
+    "html": "acceptance row visible in Chromium with no page errors"
+  },
+  "remaining": [
+    "selectable full MongoDB execution service",
+    "project-auto, nested execution and Runner persistence",
+    "real Runner browser approval and Hub callback",
+    "production topology and server-side latency gate",
+    "MySQL source data migration and rollback"
+  ]
+}

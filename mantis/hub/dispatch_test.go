@@ -42,6 +42,25 @@ func TestProjectExecutionView_ShowsProjectRunWithoutExposingOtherProjects(t *tes
 	f.request(t, "GET", "/projects/demo/dispatches", other.Token, nil, http.StatusForbidden, nil)
 }
 
+func TestExecutionProjects_ReturnsOnlyEnabledMappingsWithinProject(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.bind(t, "runner-one", true)
+	f.request(t, "POST", "/dispatches/bindings", dispatchOwner, hub.DispatchBinding{
+		Project: "demo", BaseURL: "https://loopforge.example", PlatformProject: "platform-demo", WorkflowID: "second", RunnerID: "runner-one", Enabled: true,
+	}, http.StatusOK, nil)
+	f.request(t, "POST", "/dispatches/bindings", dispatchOwner, hub.DispatchBinding{
+		Project: "demo", BaseURL: "https://loopforge.example", PlatformProject: "disabled", WorkflowID: "build", RunnerID: "runner-one", Enabled: false,
+	}, http.StatusOK, nil)
+	var viewer hub.IssuedAgent
+	f.request(t, "POST", "/agents", dispatchOwner, hub.AgentInput{Project: "demo", Name: "Viewer", Scope: "read"}, http.StatusOK, &viewer)
+	var mappings []hub.ExecutionProject
+	f.request(t, "GET", "/projects/demo/execution-projects", viewer.Token, nil, http.StatusOK, &mappings)
+	if len(mappings) != 1 || mappings[0].BaseURL != "https://loopforge.example" || mappings[0].PlatformProject != "platform-demo" {
+		t.Fatalf("unexpected execution mappings: %+v", mappings)
+	}
+	f.request(t, "GET", "/projects/other/execution-projects", viewer.Token, nil, http.StatusForbidden, nil)
+}
+
 func TestDispatch_ReservesTheSelectedTask_InsteadOfTheNextTask(t *testing.T) {
 	// given
 	f := newDispatchFixture(t)
@@ -239,6 +258,40 @@ func TestDispatchRejectsLateEvidenceAfterTaskIsReclaimed(t *testing.T) {
 		task.Status != "doing" || task.Attempt != current.Attempt || len(task.Notes) != 1 || task.Notes[0].Kind != "lease_expired" {
 		t.Fatalf("late output affected the new attempt: %+v, %+v, %+v", old, current, task)
 	}
+}
+
+func TestDispatchLink_ResolvesAnOlderAttemptInsideItsProject(t *testing.T) {
+	f := newDispatchFixture(t)
+	f.bind(t, "runner-one", true)
+	var original hub.Dispatch
+	f.request(t, "POST", "/dispatches/reserve", f.token, dispatchRequest("original"), 200, &original)
+	f.request(t, "POST", "/dispatches/update", f.token, hub.DispatchUpdate{
+		Project: "demo", RequestID: "original", RunID: "run-original", Status: "running",
+	}, 200, nil)
+	f.now.Add((hub.DefaultLease + time.Second).Milliseconds())
+	f.request(t, "POST", "/dispatches/reserve", f.token, dispatchRequest("replacement"), 200, nil)
+	f.request(t, "POST", "/dispatches/update", f.token, hub.DispatchUpdate{
+		Project: "demo", RequestID: "replacement", RunID: "run-replacement", Status: "running",
+	}, 200, nil)
+
+	var latest []hub.ProjectDispatchView
+	f.request(t, "GET", "/projects/demo/dispatches", f.token, nil, 200, &latest)
+	if len(latest) != 1 || latest[0].RequestID != "replacement" || latest[0].TaskID != original.TaskID {
+		t.Fatalf("latest view did not advance to the replacement: %+v", latest)
+	}
+	var viewer hub.IssuedAgent
+	f.request(t, "POST", "/agents", dispatchOwner, hub.AgentInput{Project: "demo", Name: "Viewer", Scope: "read"}, 200, &viewer)
+	var link hub.DispatchLink
+	f.request(t, "GET", "/projects/demo/dispatches/original", viewer.Token, nil, 200, &link)
+	if link.TaskID != original.TaskID || link.RequestID != "original" || link.Attempt != original.Attempt ||
+		link.RunID != "run-original" || link.RunURL != "https://loopforge.example/#/runs/run-original" ||
+		link.PlatformProject != "platform-demo" {
+		t.Fatalf("wrong historical receipt: %+v", link)
+	}
+	f.request(t, "GET", "/projects/demo/dispatches/missing", viewer.Token, nil, 404, nil)
+	f.request(t, "GET", "/projects/other/dispatches/original", viewer.Token, nil, 403, nil)
+	f.request(t, "POST", "/projects", dispatchOwner, hub.Project{ID: "other"}, 200, nil)
+	f.request(t, "GET", "/projects/other/dispatches/original", dispatchOwner, nil, 404, nil)
 }
 
 func TestDispatchFailureBlocksAndKeepsEvidence(t *testing.T) {

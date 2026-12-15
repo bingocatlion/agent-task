@@ -117,11 +117,11 @@ func (r *assistantGenerationRecorder) activity() []domain.AssistantActivityEvent
 // rewrite interval elapsed.
 func (h *assistantHandlers) checkpointRunningGeneration(g domain.AssistantGeneration, d *assistantDiagnosticsCollector) error {
 	if d == nil {
-		return h.repo.CheckpointAssistantGeneration(g)
+		return h.generationStorage().CheckpointAssistantGeneration(g)
 	}
 	report, write := d.checkpointSnapshot(g)
 	if !write {
-		return h.repo.HeartbeatAssistantGeneration(g)
+		return h.generationStorage().HeartbeatAssistantGeneration(g)
 	}
-	return h.repo.CheckpointAssistantGeneration(g, report)
+	return h.generationStorage().CheckpointAssistantGeneration(g, report)
 }

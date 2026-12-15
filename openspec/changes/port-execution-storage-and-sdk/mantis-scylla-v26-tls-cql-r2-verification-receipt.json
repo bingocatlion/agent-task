@@ -1,0 +1,14 @@
+{
+  "kind": "mantis-scylla-v26-authenticated-tls-component-verification",
+  "passed": false,
+  "incrementalDiagnosticPatchSHA256": "18fb407e96a821df218baadcc53cbee5850963c771f10156ce638c2457aaf765",
+  "completeTestPatchSHA256": "6c5609ea1fb6e035bef4cd8e938b257df75a1aa6db4f723ff0e156cf1c6887bc",
+  "combinedSourceManifestSHA256": "44a50e90139afdd49fd8f4a897677642506b7099bb81b3d738588fbc9040aaa7",
+  "verifiedScyllaServer": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "failure": "Disposable Scylla node ran real TLS CQL. Restore controller preflight refused container TLS bind mounts. No subsequent catalog, apply or verify ran.",
+  "cleanup": "Owned Docker container, named volume, network, scratch and RAM removed.",
+  "minimumPhysicalAvailableBytes": 7143710720,
+  "physicalFloorBytes": 5368709120,
+  "evidenceFiles": 28,
+  "evidenceManifestSHA256": "bccce2d9dbbe52e4065e586ceb7196feff1e8f778e1f857f853064fdc41f5058"
+}

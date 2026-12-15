@@ -1,0 +1,134 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 9,
+    "manifest": "009_execution_fixed_admission.cql",
+    "sha256": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "53fb3d8c8bcb95d96915dc3fb95804b8520ce633aa4e7beb8a6e209c85b13dac",
+    "statusVersions": [
+      8,
+      9
+    ],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "rawAnchorsCompared": 28,
+    "rawAnchorLogSHA256": "d7610e782faa9416a81ef80f621b1afc75951093dafc753b20c25c1d1977fef0",
+    "oldValuesWriteTimesAndIndexKeysPreserved": true,
+    "oldCommandsWithoutAdmission": 4,
+    "newLedgerEmptyAfterHistoricalUpgrade": true,
+    "listenerObservedBeforeOrAfterUpgrade": false
+  },
+  "admission": {
+    "runnerPartitionKey": "runner_id",
+    "largestConditionalBatchRows": 5,
+    "tests": [
+      "TestScyllaExecutionFixedAdmissionCoordinatorFIFOAndPendingRecovery",
+      "TestScyllaExecutionFixedAdmissionCoordinatorOfflineAndRevokedFIFO",
+      "TestScyllaExecutionFixedAdmissionCoordinatorLateHoldCannotResumeCancelledRun",
+      "TestScyllaExecutionFixedAdmissionCoordinatorRecoversPreparedRunBeforeEnqueue",
+      "TestScyllaExecutionFixedAdmissionCoordinatorRecoversAckAfterRunDeletion",
+      "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",
+      "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
+      "TestScyllaExecutionFixedRunAdmissionOwnsExactReceipt",
+      "TestScyllaExecutionFixedRunAdmissionNeverAdoptsLegacyOrReopensCancellation",
+      "TestScyllaExecutionFixedRunAdmissionRequiresDrainedStartedRun"
+    ],
+    "verified": [
+      "The oldest eligible offer owns the slot. Concurrent claimants and a competing release are fenced by the durable Runner partition.",
+      "A previously committed reservation or release can be read by operation ID even after the same ticket progresses to a later state.",
+      "A peer resumes a run published before enqueue, and applies the original reserved slot after a crash between Runner and run commits.",
+      "A temporarily offline Runner retains the original sequence. Revoked project write access settles the head without consuming a slot and the following eligible run advances.",
+      "A late held receipt after cancellation cannot move the run back to running. An exact canceled-before-start reservation releases once.",
+      "An unacknowledged release can settle after deletion of its original run. Public dispatch still reports that run as deleted.",
+      "The v9 Worker lease remains fenced. Runs with legacy admission-free receipts remain readable and cannot be adopted by v9 scheduling."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv9.PeTG82",
+    "nativeCLIMigrationLog": "canonical/scylla-v9-cli-migration.log",
+    "preUpgradeAnchorsLog": "canonical/cli-v8-anchors-before.log",
+    "postUpgradeAnchorsLog": "canonical/cli-v8-anchors-after.log",
+    "focusedStoreRaceLog": "scylla-v9-final-focused.log",
+    "focusedStoreCases": 13,
+    "focusedStoreRacePackageSeconds": 39.309,
+    "nativeCleanupHTTPLog": "scylla-v9-runner-cleanup-native-first.log",
+    "nativeCleanupHTTPPackageSeconds": 9.943,
+    "nativeCleanupRejectionCases": 8,
+    "cleanupGateUnitLog": "scylla-v9-runner-cleanup-unit.log",
+    "cleanupGateUnitRepetitions": 3,
+    "cleanupGateUnitPackageSeconds": 3.855,
+    "documentValidationLog": "scylla-v9-doc-browser-validation.log",
+    "fullStoreRaceLog": "scylla-v9-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 68,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 504.578,
+    "httpRaceLog": "scylla-v9-http-prior-race.log",
+    "httpRaceCasesPerRepetition": 11,
+    "httpRaceRepetitions": 3,
+    "httpRacePackageSeconds": 166.456,
+    "mongoBaselineLog": "mongo-fixed-admission-shared-regression.log",
+    "mongoBaselineCases": [
+      4,
+      1
+    ],
+    "mongoBaselinePackageSeconds": [
+      5.756,
+      5.121
+    ],
+    "sqliteBaselineLog": "sqlite-fixed-admission-shared-regression.log",
+    "sqliteBaselineCases": [
+      4,
+      1,
+      3
+    ],
+    "sqliteBaselinePackageSeconds": [
+      2.521,
+      2.508,
+      2.313
+    ],
+    "legacyRunnerControlFixtureFirstAttempt": "The existing marker-dependent process test failed in the combined test command. No run ID was set, and the test did not enter the v9 workspace gate. The original output was kept.",
+    "legacyRunnerIsolatedRetryLog": "runner-early-control-isolated-retry.log",
+    "legacyRunnerIsolatedRaceCases": [
+      "TestCleanupRunWaitsForReaderAndReleasesGateBeforeReceipt",
+      "TestManagedEarlyControlFailureReapsProcessBeforeCompletion"
+    ],
+    "legacyRunnerIsolatedRaceRepetitions": 3,
+    "legacyRunnerIsolatedRacePackageSeconds": 7.713,
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "minimumAvailableDiskKiB": 12950064,
+    "diskWatchFloorKiB": 5242880
+  },
+  "remaining": [
+    "Wire the production API and Worker, the first-claim authority fence, exact Runner task attempt recovery, and release of started runs following verified remote cleanup.",
+    "Target multi-node failure recovery, server-side capacity, and cross-engine import and rollback."
+  ],
+  "nativeRunnerCleanup": {
+    "test": "TestScyllaExecutionNativeRunnerRemovesOriginalRunWorkspace",
+    "runnerSHA256": "8add046e2bdfc95b953700caa63111de5d1c2019bcae12b286dfb7e1297be5e4",
+    "scope": "A native macOS Runner against actual fixed HTTP task routes and a ScyllaDB terminal run. The test persists its terminal state and submits cleanup through the ScyllaDB Runner task repository.",
+    "verified": [
+      "A real script writes a marker in the original workspace. The same native Runner removes that run directory after terminal state and the neighboring run's marker survives.",
+      "A live run, a mismatched Runner, altered or invalid scope, action extensions and unwanted secret input cannot create an eligible cleanup task.",
+      "The same daemon waits for existing workspace readers before cleanup. It releases the exclusive lock before transmitting the terminal receipt.",
+      "The first attempt's scoped receipt is persistent and replay preserves it."
+    ]
+  }
+}

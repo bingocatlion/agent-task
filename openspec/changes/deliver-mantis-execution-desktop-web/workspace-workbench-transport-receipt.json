@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-13",
+  "openSpecChanges": {
+    "port-execution-storage-and-sdk": [
+      "1.2",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5"
+    ]
+  },
+  "scope": "VS Code single parent transport and strict bundled workbench requests",
+  "workspaceBinarySHA256": "c7fac281ba68caf2a4790af4f2b86e8f6d688eced3ed0f97a8a62c739ca7e5f0",
+  "workbenchBinarySHA256": "c7fac281ba68caf2a4790af4f2b86e8f6d688eced3ed0f97a8a62c739ca7e5f0",
+  "workspaceChromium": {
+    "run": "run-1797153375718664000",
+    "runner": "runner-aC8aYrUGA1hZUjZG",
+    "file": "上下文 +100% #1.txt",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM over the VS Code extension bridge",
+    "local": {
+      "prefix": "/",
+      "readWrite": true,
+      "viewerWriteStatus": 403,
+      "viewerTerminalStatus": 403,
+      "staleSaveStatus": 409,
+      "gitCommit": "65672fc547fafebf237b5171dfd3123a13829c02",
+      "terminalResponded": true,
+      "terminalClosed": true,
+      "crossRunStatus": 403,
+      "unregisteredQueryStatus": 503,
+      "releasedOnClose": true,
+      "digest": "84d2b809f088865634aef458889d0e0566eee37dfb0ec3de7ba200059f395e78"
+    },
+    "team": {
+      "prefix": "/team/mantis",
+      "readWrite": true,
+      "viewerWriteStatus": 403,
+      "viewerTerminalStatus": 403,
+      "staleSaveStatus": 409,
+      "gitCommit": "65672fc547fafebf237b5171dfd3123a13829c02",
+      "terminalResponded": true,
+      "terminalClosed": true,
+      "crossRunStatus": 403,
+      "unregisteredQueryStatus": 503,
+      "releasedOnClose": true,
+      "digest": "1aa5310ce40e01a37093b3ca92f6de937b2c0bb3ca2a9a1d627c47803eecaf21"
+    },
+    "unbundled": {
+      "prefix": "/team/mantis",
+      "workerBridge": true,
+      "rawRequestsFromParent": true,
+      "readOnly": true
+    }
+  },
+  "legacyChromium": {
+    "engine": "Chromium",
+    "run": "run-1797153235034927000",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "rejectedUnboundBootstrapQuery": true
+  },
+  "ciRejects": [
+    "raw HTTP in VS Code worker",
+    "raw HTTP in workspace page",
+    "raw HTTP in common workbench script"
+  ],
+  "inventory": {
+    "callPatterns": 473,
+    "rustOperations": 365,
+    "unmatchedExpressions": 7
+  },
+  "legacyWebTests": 485
+}

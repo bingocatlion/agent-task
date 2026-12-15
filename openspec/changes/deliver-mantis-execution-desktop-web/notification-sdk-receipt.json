@@ -1,0 +1,40 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "run": "run-1797130470084460000",
+  "manualApproval": true,
+  "notifications": {
+    "disabledBotCrud": true,
+    "noSecretInList": true,
+    "readOnlyPreview": true,
+    "memberAndViewerWriteDenied": true,
+    "delivery": {
+      "staleGenerationStatus": 409,
+      "generation": 0,
+      "idempotentReceipt": "manual"
+    },
+    "interaction": {
+      "idempotentReceipt": "manual",
+      "pendingCleared": true
+    },
+    "draft": {
+      "foreignStatus": 404,
+      "ownCancellation": true,
+      "disabledBotInvalidation": 409
+    },
+    "binding": {
+      "disabledLocalSignIn": 403,
+      "claimRequiresSenderConfirmation": true,
+      "fragmentCleared": true,
+      "ownRevocation": 204
+    },
+    "outboundProviderCalls": 0
+  },
+  "runner": "runner-p0UWa1qAEqjCPmoC",
+  "inventory": {
+    "calls": 463,
+    "contracts": 268,
+    "generatedRustOperations": 263
+  }
+}

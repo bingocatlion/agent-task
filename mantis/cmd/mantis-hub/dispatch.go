@@ -225,7 +225,7 @@ func dispatchBindingCommand(ctx context.Context, args []string) error {
 	platform := flags.String("loopforge-url", os.Getenv("MANTIS_LOOPFORGE_URL"), "LoopForge base URL")
 	platformProject := flags.String("loopforge-project", "", "LoopForge project ID")
 	workflow := flags.String("workflow", "", "LoopForge workflow ID")
-	runner := flags.String("runner", "", "Exact LoopForge Runner ID")
+	runner := flags.String("runner", "", "Exact Mantis Runner ID or project-auto")
 	disable := flags.Bool("disable", false, "Disable this target binding")
 	request := flags.String("request-id", "", "Stable request ID for this configuration change")
 	if err := flags.Parse(args); err != nil {

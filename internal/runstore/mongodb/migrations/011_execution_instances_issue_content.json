@@ -1,0 +1,36 @@
+{
+  "version": 11,
+  "collections": [
+    "execution_engine_instances",
+    "execution_issue_comments"
+  ],
+  "backfillRunLineage": true,
+  "indexes": [
+    {
+      "collection": "execution_engine_instances",
+      "name": "engine_instance_expiry",
+      "fields": ["lease_until"],
+      "expireAfterSeconds": 0
+    },
+    {
+      "collection": "execution_engine_instances",
+      "name": "engine_instance_role_live",
+      "fields": ["role", "lease_until", "_id"]
+    },
+    {
+      "collection": "execution_engine_instances",
+      "name": "engine_instance_workspace",
+      "fields": ["workspace_host", "heartbeat_at", "_id"]
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_parent",
+      "fields": ["parent_run_id", "_id"]
+    },
+    {
+      "collection": "execution_issue_comments",
+      "name": "issue_comment_timeline",
+      "fields": ["issue_id", "created_at_ns", "_id"]
+    }
+  ]
+}

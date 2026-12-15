@@ -1,0 +1,55 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "runeval_selected_relational_storage_dual_sqlite_http_race_verified",
+  "scope": "Ordinary RunEval HTTP handlers tested with two independent SQLite execution stores and a controlled local CLI fixture.",
+  "exactFrozenSourceSHA256": "4adbbc8e044f8a88c0eb8cae37b6f402b410750486efe2d79f863d3fd7f75202",
+  "verification": {
+    "command": "go test -race ./internal/httpapi -run '^TestRunEval' -count=1 -v",
+    "exit": 0,
+    "seconds": 12.857,
+    "topLevelPassed": {
+      "TestRunEvalBusyApplyAndCloneHelpers": 0.43,
+      "TestRunEvalRequiresSelectedCLICredentials": 0.4,
+      "TestRunEvalPreservesSelectedModelInChunkedRequest": 0.41,
+      "TestRunEvalCloneAndApplyBranches": 0.43,
+      "TestRunEvalJobAndLiveStreamBranches": 0.42,
+      "TestRunEvalStreamWithoutLocalJobPreservesRecentRunningRecord": 0.4,
+      "TestRunEvalExecutorSuccessAndFailureBranches": 0.4,
+      "TestRunEvalHTTPValidationAndApplyBranches": 0.45,
+      "TestRunEvalLocalEntityReuseBranches": 0.39,
+      "TestRunEvalHTTPStartSuccessAndBusy": 0.41,
+      "TestRunEvalActiveRowRecoveryAndJobReplacement": 0.4,
+      "TestRunEvalLiveStreamAndPersistenceErrors": 0.79,
+      "TestRunEvalRecoveryAndApplyConflicts": 0.43,
+      "TestRunEvalApplyFallsBackWhenModelTargetIDIsUnknown": 0.4,
+      "TestRunEvalConcurrentStartsRunOnce": 0.94,
+      "TestRunEvalSelectedStorageRoutes": 1.24,
+      "TestRunEvalRequiresTerminalRunAndUserKey": 0.42,
+      "TestRunEvalScoresAndAppliesNodePatch": 0.43
+    },
+    "skipped": 0,
+    "selectedStorageContract": "No fallback to the primary database, directly covers selected policies, credentials, facts, legacy IDs, permissions, version conflicts and scoped recommendation copy.",
+    "initialFailure": "Corrected StaffID type in the new Go fixture. No production changes between exact private R1 and R2."
+  },
+  "rawEvidenceSHA256": {
+    "current-r2.qfHicc/owned-race-cache-separation.log": "34c6ea6e0cd2378409d7959f2ed977d9348292b9b0a75d2250d4de0afe669e85",
+    "current-r2.qfHicc/private-test-only-apply.log": "fef7924c564ac876c3b745241faf350fcc0becceb4b03d207ffe47fd7fba9b12",
+    "current-r2.qfHicc/runeval-disk-floor.log": "165b49408abfe6c76c3d9e5019c3fe32b1237581c0af957309c12f4bbdbb72ff",
+    "current-r2.qfHicc/runeval-fixture-staffid-test-only.patch": "57bb4754ddc1d7d1934514e6a794923f5d83a5dba1ebc02aa76aef0d696f69c9",
+    "current-r2.qfHicc/runeval-race-exit.log": "5acf8b484882e6c357a35f24b33691c15ca82bc6a2183257ae6cdc4dc03f73ec",
+    "current-r2.qfHicc/runeval-race.log": "6c3b4515a1510085ee0ed5a712378b8b8722716ad4a0f87b1f98e52d33b44a67",
+    "current-r2.qfHicc/source-frozen-proof.txt": "44771a49b2b721f47dc8658338534cc933e5e99c5d7f31c648140e885f679b05",
+    "current-r2.qfHicc/source-manifest.json": "4adbbc8e044f8a88c0eb8cae37b6f402b410750486efe2d79f863d3fd7f75202",
+    "current.bDWAXD/native-build-initial-cache-stop.log": "08c648ea7fac4a026c45aa12820f555a4f0f95d31dccfdfcd09fa1e92a31ca4c",
+    "current.bDWAXD/native-build.log": "90643980bd3e9b09b853f78b2fd54ee31ad69c72b98827c1eee4d3d67ba71b0c",
+    "current.bDWAXD/runeval-race.log": "8348fc46c5e51c40681815546ff70ac8b0d0ef3cb28abf1b488b14dca01fd101",
+    "current.bDWAXD/runner-rework-race.log": "8b8b12c2f1baf2a917a9a3eaae7f78449fe47a4437b1a3be0cc704d1cab67fdb",
+    "current.bDWAXD/source-provenance.log": "b6da37dc298b204091005fcb4a1319a6b9efd2f2c53be94f837509d21852e4cd"
+  },
+  "remainingAcceptance": [
+    "Re-run the legacy MySQL and PostgreSQL evaluation storage contracts alongside SQLite.",
+    "Finish remaining domain storage boundaries in 2.1."
+  ]
+}

@@ -17,7 +17,7 @@ import (
 
 func TestGenericWorkflowHelperBranches(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	h := &catalogHandlers{deps: &deps{repo: f.s}}
+	h := &catalogHandlers{deps: &deps{repo: f.s}, workflowStore: f.s.CatalogRepo, assetStore: f.s.CatalogRepo}
 	if _, err := h.adoptGenericWorkflow(domain.WorkflowDefinition{}, "id", "name", "", ""); err == nil {
 		t.Fatal("blank target project accepted")
 	}

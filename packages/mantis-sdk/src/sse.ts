@@ -1,6 +1,6 @@
 import { abortError, MantisSdkError } from "./transport.js";
 
-interface SseFrame {
+export interface SseFrame {
   readonly event: string;
   readonly data: string;
   readonly id: string;

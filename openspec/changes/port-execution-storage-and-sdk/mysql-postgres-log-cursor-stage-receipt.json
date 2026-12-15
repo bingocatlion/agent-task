@@ -1,0 +1,59 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_terminal_root_log_cursor_verified",
+  "sourceSHA256": "c849cbaf6c7149c422f5a5fad6afae2e297791a157bdc421be41f1824145eabb",
+  "priorEvidence": "mysql-postgres-offline-stage-receipt.json",
+  "topology": "official MySQL 8.4.13 and PostgreSQL 16.15 verify-full loopback TLS, separate migrator and runtime accounts, fresh isolated schemas",
+  "test": "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage",
+  "verified": {
+    "legacyLogRowSequences": [
+      3,
+      17,
+      24
+    ],
+    "logHighWater": 31,
+    "telemetryHighWater": 13,
+    "normalLogPaginationAndFiltering": true,
+    "sourceLogScopeAndShapePrevalidation": true,
+    "sourceAndTargetFailureRollBackLogs": true,
+    "stagingUsesOriginalRawLogRows": true
+  },
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mysql-postgres-stage-log-cursor-retry-cli-race.log",
+      "sha256": "27a56f947cba60f5e952aa7fc60a6300d94e04491d534ab19f0c796db2eeb034"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-retry-fixture.log",
+      "sha256": "56dea715b726553538b131cc28c4b74554c1021d820cb903cce7485f27a041c4"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-retry-fixture-cleanup.log",
+      "sha256": "ae591afcef5b0d47a3b0f296727e030473a62f2abad49f745c7ee36ee0b06277"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-retry-postgres-fixture.log",
+      "sha256": "cff75dc96c87ce41deeae31e444c8f9a6238e63b14c1ed0d2e932940dd556a00"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-retry-postgres-cleanup.log",
+      "sha256": "fb6f3e307a176819cd175bd12f77c215355bce32decd0b9a2543ed3f8b2b3071"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-source-files.log",
+      "sha256": "ad0aa3df40256faafe4a5296800810cbb09351f31f6cafcd98667fd344e6cc75"
+    },
+    {
+      "file": "mysql-postgres-stage-log-cursor-cli-race.log",
+      "sha256": "787753897b78d064d3a5d1a6a35a6c7adde44799c545b1b11029a0e00da07fe0"
+    }
+  ],
+  "remaining": [
+    "Cover ancillary execution dependencies and whole-project imports from real source data.",
+    "Rehearse source writer freeze, destination activation, reconciliation and rollback."
+  ]
+}

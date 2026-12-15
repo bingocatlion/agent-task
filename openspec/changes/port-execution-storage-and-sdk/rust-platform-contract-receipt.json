@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-13",
+  "changes": {
+    "port-execution-storage-and-sdk": {
+      "3.1": "verified",
+      "3.2": "verified subset"
+    }
+  },
+  "sourceIncludesWorktreeChanges": true,
+  "sourceBaseCommit": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+  "contracts": {
+    "generatedRustRoutes": 366,
+    "typedWebSelectors": 128,
+    "manifestSha256": "066cdf50e9f572b9c44b9326554c16f9203e1943980dd55ba9ca13d4bfa84c8c",
+    "openApiSha256": "2d20fe97173ea23ee7eeb349a495b7e6b839876b5771e058ae4ddda27adf68ff"
+  },
+  "sdkLiveWire": {
+    "database": "isolated SQLite",
+    "run": "run-1797162928211136000",
+    "runner": "runner-8dq7_7oAyMCc_Nd8",
+    "returnedOutput": "mantis-actual-terminal-runner-output",
+    "clients": [
+      "Rust PlatformClient",
+      "TypeScript SDK"
+    ],
+    "pagedLogs": true,
+    "perNodeFilter": true,
+    "artifactDownload": true,
+    "sameDispatchKeyAfterLostReceipt": true,
+    "rustTests": 3
+  },
+  "checklistLiveWire": {
+    "database": "SQLite",
+    "task": "t_ef5dd83f2e56fe1707f7e414ff11c8abb11ac361e70c364653ed14dbc1e6156e",
+    "writeback": {
+      "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+      "path": "openspec/changes/team-codex/tasks.md",
+      "before": "17a08f656cf7e825d839b5c85fbc377e339fe7eed6e780e47e94f42a6c249f18",
+      "after": "ea20bd9d06bfd32c7a379493bcbc6b795d459d91a584125050c10a19eeec5d2c",
+      "client": "rust"
+    }
+  },
+  "desktop": {
+    "packageSignature": "macOS arm64 ad hoc",
+    "startupAndRunner": {
+      "fresh_schema": 62,
+      "upgraded_from": 9,
+      "upgraded_to": 62,
+      "old_migrations_preserved": 9,
+      "restart_ledger_unchanged": true,
+      "package_served_web_assets": true,
+      "unauthenticated_access_rejected": true,
+      "checksum_mismatch_rejected": true,
+      "keychain_upgrade": true,
+      "restart_data_preserved": true,
+      "installed_webview_selected_migrated_project": true,
+      "relocated_after_dmg_install": false,
+      "docker_available": false,
+      "runner": {
+        "task": "t_a1ba94471730556d0f8ed9b7b2b885439200aa70bd94f718bc03da1cfb83887f",
+        "run": "run-1797163228040934000",
+        "runner": "runner-l0lktiYVKbNjLtGI",
+        "checklist": "synced",
+        "executor": "terminal",
+        "crash_recovery_pids": {},
+        "restart": "same-runner-port-and-records",
+        "schema_versions": [
+          62,
+          1
+        ],
+        "migration_recovery": "uncommitted-ddl-rolled-back",
+        "startup_conflicts": [
+          "directory-lock",
+          "port",
+          "read-only"
+        ]
+      }
+    },
+    "nativeUnitTests": 14,
+    "nativeUnitIgnored": 1,
+    "socketFixture": {
+      "partialResponseClosed": true,
+      "oldSessionCannotCancel": true,
+      "sessionChangeClosed": true
+    },
+    "ipcFixture": {
+      "cancelBeforeRegistration": true,
+      "cancelAfterRegistration": true,
+      "requestIdAndConflictStatus": true
+    },
+    "actualWKWebViewCancellation": "open",
+    "binarySha256": "b41671e0d0e6085de0438d943c25fbcea3637c829a8a7107707bff632a3eef86"
+  },
+  "teamWeb": {
+    "mount": "/team/mantis/",
+    "run": "run-1797163232647506000",
+    "hubTask": "t_7bb48618c91604576051ac2cb063cfa8faed8f87d7547137992ddaa5acd1b0a1",
+    "hubStatus": "review",
+    "sdkTimeout": {
+      "displayed": true,
+      "recoveredOriginal": true,
+      "deadlineMs": 30000
+    },
+    "rangeDownload": {
+      "bytes": 8388608,
+      "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+      "contentRange": "bytes 4194300-4194307/8388608"
+    },
+    "permissionRevocation": {
+      "closed": true,
+      "reconnect": 403,
+      "range": 403,
+      "approval": {
+        "run": "run-1797163227912299000",
+        "viewer": 403,
+        "revoked": 403,
+        "refreshedDeepLinkDenied": true
+      }
+    }
+  },
+  "tests": {
+    "rustSdkUnitPassed": 100,
+    "openSpecStrict": "passed",
+    "desktopIpcCheckInPlatformCI": true
+  }
+}

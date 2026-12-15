@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Hub, team};
+use crate::{
+    local_hub::{Hub, LocalHub},
+    team,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
@@ -325,7 +328,7 @@ impl DesktopMonitor {
     }
 }
 
-fn valid_project(id: &str) -> bool {
+pub(crate) fn valid_project(id: &str) -> bool {
     let mut bytes = id.bytes();
     id.len() <= 128
         && bytes
@@ -380,7 +383,7 @@ pub(crate) fn desktop_notification_enabled(
 #[tauri::command]
 pub(crate) async fn set_desktop_notification(
     window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
+    hub: State<'_, LocalHub>,
     monitor: State<'_, Result<DesktopMonitor, String>>,
     project: String,
     enabled: bool,
@@ -390,8 +393,8 @@ pub(crate) async fn set_desktop_notification(
     if !enabled {
         return monitor.change(|prefs| prefs.subscriptions.remove(&project).is_some());
     }
-    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
-    let snapshot = read_snapshot(hub, &project).await?;
+    let hub = hub.running()?;
+    let snapshot = read_snapshot(&hub, &project).await?;
     monitor.change(|prefs| {
         if prefs.subscriptions.contains_key(&project) {
             return false;
@@ -578,9 +581,15 @@ pub(crate) fn start(app: &AppHandle) {
 }
 
 async fn refresh_monitor(app: &AppHandle, summary: Option<&MenuItem<tauri::Wry>>) {
-    let hub = app.state::<Result<Hub, String>>();
+    let hub = app.state::<LocalHub>();
     let monitor = app.state::<Result<DesktopMonitor, String>>();
-    let (Ok(hub), Ok(monitor)) = (hub.inner(), monitor.inner()) else {
+    let Ok(hub) = hub.running() else {
+        if let Some(summary) = summary {
+            mark_tray_offline(app, summary);
+        }
+        return;
+    };
+    let Ok(monitor) = monitor.inner() else {
         return;
     };
     let (preferences, generation) = match monitor.current.lock() {
@@ -597,9 +606,9 @@ async fn refresh_monitor(app: &AppHandle, summary: Option<&MenuItem<tauri::Wry>>
         projects.insert(project);
     }
     for project in projects {
-        if let Ok(snapshot) = read_snapshot(hub, project).await {
+        if let Ok(snapshot) = read_snapshot(&hub, project).await {
             if let Some(summary) = summary.filter(|_| active == Some(project))
-                && update_tray(app, summary, hub, project, &snapshot)
+                && update_tray(app, summary, &hub, project, &snapshot)
                     .await
                     .is_err()
             {
@@ -607,7 +616,7 @@ async fn refresh_monitor(app: &AppHandle, summary: Option<&MenuItem<tauri::Wry>>
             }
             if let Some(after) = preferences.subscriptions.get(project) {
                 let _ =
-                    poll_notifications(app, monitor, hub, project, generation, *after, &snapshot)
+                    poll_notifications(app, monitor, &hub, project, generation, *after, &snapshot)
                         .await;
             }
         } else if let Some(summary) = summary.filter(|_| active == Some(project)) {

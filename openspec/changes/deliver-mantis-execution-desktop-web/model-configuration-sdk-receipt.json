@@ -1,0 +1,48 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "run": "run-1797135351856508000",
+  "manualApproval": true,
+  "modelConfiguration": {
+    "model": "gpt-sdk-fixture",
+    "crossAccountStatus": 403,
+    "savedReviewOriginEnforced": true,
+    "blankReviewKeyPreserved": true,
+    "clearKeyRespected": true,
+    "credentialResponsesRedacted": true,
+    "cli": {
+      "engine": "pi",
+      "unsupportedInstallStatus": 400,
+      "startStatus": 202,
+      "sameAttemptAfterReopen": true,
+      "noStore": true,
+      "installed": true,
+      "blockingCompatibility": true
+    }
+  },
+  "chatCliInstallTransport": true,
+  "fixtures": {
+    "modelCatalog": "isolated loopback protocol fixture, four authenticated requests",
+    "differentModelOriginRequests": 0,
+    "cliInstaller": "isolated npm replacement activating a local test executable",
+    "installAttempts": 1
+  },
+  "inventory": {
+    "callForms": 473,
+    "openApiOperations": 317,
+    "rustRoutes": 317,
+    "unmatchedApiCallForms": 41
+  },
+  "checks": {
+    "rustUnitTests": 85,
+    "ignoredRustLiveTests": 4,
+    "chatTests": 584,
+    "goTargetedTests": true,
+    "goVet": true,
+    "wasmBuild": true,
+    "tauriCargoCheck": true,
+    "rejectedUnboundFrontendMutations": 4,
+    "legacyBrowser": true
+  }
+}

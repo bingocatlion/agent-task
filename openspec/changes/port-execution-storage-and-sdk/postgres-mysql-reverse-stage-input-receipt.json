@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "versioned PostgreSQL reverse-stage input for settled project execution history",
+  "stageInputVersion": 1,
+  "fixture": {
+    "source": "PostgreSQL 16.15 verify-full TLS",
+    "forwardSource": "MySQL 8.4.13",
+    "sourceBoundary": "activated, runtime writes committed, then drained and fenced",
+    "destinationWrites": false
+  },
+  "forwardBatch": "batch-fixture-1",
+  "readOnlyReversePlan": {
+    "runs": 3,
+    "artifacts": 2,
+    "sha256": "59fc546de7809e39ef05ea55b1acd090ea4950c2d16197568a054d6ecb5e113e"
+  },
+  "verifiedStageTransfer": {
+    "confirmedRelationCount": 17,
+    "rawArtifactChunks": 2,
+    "exactMicrosecondDispatchTime": true,
+    "sqlNullDistinctFromJsonNull": true,
+    "largeIntegralUserIdExact": true,
+    "completedOriginalIssueTask": true,
+    "independentReversePlanBytesMatch": true,
+    "sourceFenceRecheckedAfterConsumer": true
+  },
+  "refused": [
+    "changed reviewed digest",
+    "inexact JSON fraction",
+    "out-of-range BC timestamp",
+    "uncovered Issue comment and terminal Runner cleanup rows",
+    "invalid log cursor",
+    "changed artifact bytes",
+    "missing original run",
+    "error returned by the receiving consumer",
+    "a writer grant reopened while streaming"
+  ],
+  "sourceManifest": "postgres-reverse-stage-input-retry-source.sha256",
+  "sourceManifestSHA256": "289befd1ed798e646479110679fb6a45f7159ec45a9267aa023976c6347d887a",
+  "raceTestExecutableSHA256": "2c769b853c0a5633017521b3758ecea3cba593eb0e08d3a60025d65be0e32206",
+  "tests": {
+    "jsonNumbers": "postgres-reverse-stage-input-numbers-race.log",
+    "offlineCLI": "postgres-reverse-stage-input-retry-offline-cli-race.log",
+    "live": "mysql-postgres-reverse-stage-input-retry-cli-race.log",
+    "cleanup": "mysql-postgres-reverse-stage-input-retry-cleanup.log"
+  },
+  "preservedFirstFailure": {
+    "log": "mysql-postgres-reverse-stage-input-cli-race.log",
+    "reason": "An idle fixture reader connection prevented a second CLI from satisfying the drain check.",
+    "productionFenceChanged": false
+  },
+  "remaining": [
+    "Transfer authority for other persisted data outside the settled project version.",
+    "Import and transactional readback in an isolated MySQL candidate, independently verify its stage receipt, then exercise write authority handoff."
+  ],
+  "rawLogs": {
+    "mysql-postgres-reverse-stage-input-cleanup.log": "b1ef75fe66af0c62114cc550a45405194dc383210fa77009b145f47be614976b",
+    "mysql-postgres-reverse-stage-input-cli-race.log": "131a27bbd57289285018e973a6a4b24906092d59b4ba1837dff8054ef947b4c3",
+    "mysql-postgres-reverse-stage-input-mysql-fixture.log": "2089f7f3d537c139e8320c98ea5a20cec59dba228e59417331a0ebd8a87b226f",
+    "mysql-postgres-reverse-stage-input-postgres-fixture.log": "79cd5400eb4f67c22b5c68743d1d77e20d7f7cb39880ba12968be86d17eeab54",
+    "mysql-postgres-reverse-stage-input-retry-cleanup.log": "9d8bb41b88c4757c7defb260ea52ea3a22b06d9ee7fbc7a3caef28ed09541987",
+    "mysql-postgres-reverse-stage-input-retry-cli-race.log": "544b62fb4232381139c066c5c770934d2e8c6c4db53ad1ecaf4022d7115e5a02",
+    "mysql-postgres-reverse-stage-input-retry-mysql-fixture.log": "3c30e0bfa852b7655a53985a63c85a325e0ab5782ef42f8ae15961a95f9e82e5",
+    "mysql-postgres-reverse-stage-input-retry-postgres-fixture.log": "989e25a205f3ef45fc0d411c19903155b6e933707d42f1fee14aa77b71ae2279",
+    "postgres-reverse-stage-input-capture.log": "704051a1a5d7e0eebb50fb8a8d67a67a17ddd2d069afa2c3b08d5cd076b60b05",
+    "postgres-reverse-stage-input-fixture-script.log": "088a14936f63bb6a46d4d4e53130d2dd25712732c64b86e92d429c7d744b99b8",
+    "postgres-reverse-stage-input-numbers-race.log": "7b944bc078bcda752cd27272748dc69fc231078809e2a61f0a309dca8aecac5e",
+    "postgres-reverse-stage-input-offline-cli-race.log": "7410cf25b139ad7e2ea17c9b9a15688f3a314204540f5ae7e2c2bcc02e0316b6",
+    "postgres-reverse-stage-input-retry-capture.log": "f4ea45bb0b4f412552a8001fc156782b0d4f98d9e8f3c7c040efe8d26ccb81c4",
+    "postgres-reverse-stage-input-retry-offline-cli-race.log": "5b09d26f6faf4737f684d629cd6b71188ab023c344fe3c7ec13640f96575bc64",
+    "postgres-reverse-stage-input-retry-source.sha256": "289befd1ed798e646479110679fb6a45f7159ec45a9267aa023976c6347d887a",
+    "postgres-reverse-stage-input-source.sha256": "6063f53dd793043b779e3f8b6386cdf0deaf4494e0be49655a69ddee354a85a5"
+  }
+}

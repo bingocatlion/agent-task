@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
@@ -66,8 +69,12 @@ func (h *knowledgeHandlers) legacySettings(c *gin.Context) {
 		}
 		current = saved
 	}
+	public := current.Public()
+	if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted {
+		maps.DeleteFunc(public.ProjectSources, func(id string, _ []string) bool { return !allowed[id] })
+	}
 	c.JSON(http.StatusOK, legacyKnowledgeSettingsView{
-		KnowledgeSettings: current.Public(),
+		KnowledgeSettings: public,
 		Ready:             current.Ready(),
 		CanManage:         h.canManageLegacy(c.Request),
 		ProxyPath:         knowledge.ProxyPath,
@@ -93,7 +100,11 @@ func (h *knowledgeHandlers) legacyCheck(c *gin.Context) {
 
 // 路由: GET /api/knowledge/sources (TODO(knowledge-legacy-compat): deprecated)
 func (h *knowledgeHandlers) legacySources(c *gin.Context) {
-	list, err := h.legacyService().Sources(c.Request.Context(), c.Query("projectId"))
+	projectID, ok := h.legacyReadProject(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
+	list, err := h.legacyService().Sources(c.Request.Context(), projectID)
 	render(c, list, err)
 }
 
@@ -107,33 +118,75 @@ func (h *knowledgeHandlers) legacySearch(c *gin.Context) {
 	if !decode(c, &input) {
 		return
 	}
-	out, err := h.legacyService().Search(c.Request.Context(), input.ProjectID, input.Query, input.Sources)
+	projectID, ok := h.legacyReadProject(c, input.ProjectID)
+	if !ok {
+		return
+	}
+	out, err := h.legacyService().Search(c.Request.Context(), projectID, input.Query, input.Sources)
 	render(c, out, err)
 }
 
 // 路由: GET /api/knowledge/document (TODO(knowledge-legacy-compat): deprecated)
 func (h *knowledgeHandlers) legacyDocument(c *gin.Context) {
+	projectID, ok := h.legacyReadProject(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
 	start, _ := strconv.Atoi(c.Query("start"))
 	end, _ := strconv.Atoi(c.Query("end"))
-	doc, err := h.legacyService().Document(c.Request.Context(), c.Query("projectId"), c.Query("source"), c.Query("path"), start, end)
+	doc, err := h.legacyService().Document(c.Request.Context(), projectID, c.Query("source"), c.Query("path"), start, end)
 	render(c, doc, err)
 }
 
 // 路由: GET /api/knowledge/candidates (TODO(knowledge-legacy-compat): deprecated)
 func (h *knowledgeHandlers) legacyCandidates(c *gin.Context) {
-	c.JSON(http.StatusOK, h.legacyService().Candidates(c.Query("projectId")))
+	projectID, ok := h.legacyReadProject(c, c.Query("projectId"))
+	if !ok {
+		return
+	}
+	items := h.legacyService().Candidates(projectID)
+	if projectID == "" {
+		if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted {
+			items = slices.DeleteFunc(items, func(item domain.KnowledgeCandidate) bool {
+				return item.ProjectID != "" && !allowed[item.ProjectID]
+			})
+		}
+	}
+	c.JSON(http.StatusOK, items)
 }
 
 // 路由: GET/POST /api/knowledge/submissions (TODO(knowledge-legacy-compat): deprecated)
 func (h *knowledgeHandlers) legacySubmissions(c *gin.Context) {
 	svc := h.legacyService()
 	if c.Request.Method == http.MethodGet {
-		c.JSON(http.StatusOK, svc.Submissions(c.Query("projectId"), c.Query("status")))
+		projectID, ok := h.legacyReadProject(c, c.Query("projectId"))
+		if !ok {
+			return
+		}
+		items := svc.Submissions(projectID, c.Query("status"))
+		if projectID == "" {
+			if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted {
+				items = slices.DeleteFunc(items, func(item domain.KnowledgeSubmission) bool {
+					return item.ProjectID != "" && !allowed[item.ProjectID]
+				})
+			}
+		}
+		c.JSON(http.StatusOK, items)
 		return
 	}
 	var input knowledge.LegacySubmissionInput
 	if !decode(c, &input) {
 		return
+	}
+	if input.ArtifactID != "" {
+		run, found, err := h.runAccessStore().RunAccess(input.RunID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if found && run.ProjectID != "" && !h.requireRunProjectAccess(c, run.ProjectID, true) {
+			return
+		}
 	}
 	item, err := svc.Submit(input, h.legacyActor(c.Request))
 	render(c, item, err)
@@ -146,6 +199,11 @@ func (h *knowledgeHandlers) legacySubmission(c *gin.Context) {
 	switch c.Request.Method {
 	case http.MethodGet:
 		item, err := svc.Submission(id)
+		if err == nil {
+			if _, ok := h.legacyReadProject(c, item.ProjectID); !ok {
+				return
+			}
+		}
 		render(c, item, err)
 	case http.MethodDelete:
 		respond(c, svc.Delete(id))
@@ -163,6 +221,17 @@ func (h *knowledgeHandlers) legacySubmission(c *gin.Context) {
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 	}
+}
+
+func (h *knowledgeHandlers) legacyReadProject(c *gin.Context, raw string) (string, bool) {
+	projectID := strings.TrimSpace(raw)
+	if projectID != "" {
+		if allowed, restricted := h.visibleProjectIDSet(c.Request); restricted && !allowed[projectID] {
+			c.JSON(http.StatusForbidden, gin.H{"error": "无权查看该项目的知识库内容"})
+			return "", false
+		}
+	}
+	return projectID, true
 }
 
 // 路由: POST /api/knowledge/submissions/:id/publish (TODO(knowledge-legacy-compat): deprecated)

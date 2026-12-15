@@ -1,0 +1,45 @@
+{
+  "environment": {
+    "browser": "Chromium",
+    "executionDatabase": "SQLite",
+    "transport": "Rust WASM",
+    "thirdPartyMarket": "isolated loopback fixture"
+  },
+  "runner": {
+    "id": "runner-GJRR1HaCTi99OhZa",
+    "run": "run-1797124382155533000",
+    "approval": true
+  },
+  "marketAndSchedules": {
+    "catalog": "isolated loopback fixture",
+    "routes": 18,
+    "skillVersion": "2.0.0",
+    "encodedPreview": "ref/版本 +100%.md",
+    "failedUpdatePreservedFiles": true,
+    "viewerWritesStatus": 403,
+    "publicationVersions": [
+      2,
+      1
+    ],
+    "pinnedSubscriptionVersion": 1,
+    "stalePublicationStatus": 409
+  },
+  "apiInventory": {
+    "callPatterns": 455,
+    "openapiContracts": 246,
+    "generatedRustOperations": 224
+  },
+  "tests": {
+    "rustUnit": 67,
+    "chat": 583,
+    "targetedLegacyWeb": 43,
+    "goPackages": [
+      "docs/api",
+      "internal/httpapi",
+      "web"
+    ],
+    "guardRejectsRawMarketFetch": true,
+    "guardRejectsUnknownSharedScheduleRoute": true,
+    "guardRejectsUnknownJobRoute": true
+  }
+}

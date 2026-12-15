@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strconv"
 )
 
 const MaxSOPArtifactBytes = 20 << 20
@@ -17,7 +18,11 @@ type ArtifactBlob struct {
 	SHA256 string `json:"sha256"`
 }
 
-func RunnerOutputBlobID(taskID, path string) string {
+func RunnerOutputBlobID(taskID, path string, attempt int) string {
+	if attempt > 1 {
+		// Keep the first attempt's identifier compatible with stored artifacts.
+		taskID += "\x00" + strconv.Itoa(attempt)
+	}
 	sum := sha256.Sum256([]byte(taskID + "\x00" + path))
 	return hex.EncodeToString(sum[:])
 }

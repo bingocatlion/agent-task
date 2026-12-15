@@ -603,7 +603,7 @@ async function provisionFallbackProjectSOP(projectId, workflowId, owner) {
       id: sandboxId,
       name: "本地开发沙箱",
       projectId,
-      driver: "local",
+      driver: "native",
       shared: false,
     },
     "PUT",
@@ -1117,19 +1117,17 @@ export default function QuickAccessWizard({
   async function verifyGit() {
     if (!userId || verifyingGit) return false;
     const secret = gitToken.trim();
-    const userPath = `/api/users/${encodeURIComponent(userId)}`;
     setVerifyingGit(true);
     setGitVerify(null);
     setError("");
     try {
       const result = secret
-        ? await write(`${userPath}/git-token/verify`, { token: secret })
-        : await api(`${userPath}/git-token/verify`);
+        ? await write(`/api/users/${encodeURIComponent(userId)}/git-token/verify`, { token: secret })
+        : await api(`/api/users/${encodeURIComponent(userId)}/git-token/verify`);
       if (result.valid && secret) {
-        const endpoint = `${userPath}/git-http-credentials`;
-        const credentials = await api(endpoint);
+        const credentials = await api(`/api/users/${encodeURIComponent(userId)}/git-http-credentials`);
         const existing = credentials.find(credential => credential.host === "github.com");
-        await write(endpoint, {
+        await write(`/api/users/${encodeURIComponent(userId)}/git-http-credentials`, {
           ...(existing ? { id: existing.id } : {}),
           host: "github.com", platform: "github", name: "GitHub", username: "x-access-token", token: secret,
         }, "PUT");

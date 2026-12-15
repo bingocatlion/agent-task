@@ -14,7 +14,12 @@ export type { components, operations, paths } from "./generated/loopforge.js";
 export type {
   DispatchedRun,
   DispatchRunInput,
+  ExecutionSession,
   Issue,
+  IssueDeletionPending,
+  IssueDetail,
+  IssueDispatchAbandonInput,
+  IssueDispatchAbandonReceipt,
   IssueFilters,
   LogFilters,
   PlatformApi,
@@ -29,7 +34,9 @@ export type {
   TelemetryFilters,
 } from "./platform.js";
 export { memoryFileResolutionReceiptQuery, memoryFileSyncReceiptQuery } from "./hub.js";
-export { createHttpClient, MantisSdkError } from "./transport.js";
+export { streamRunEvaluationWith, streamRunWith } from "./platform.js";
+export { readServerEvents } from "./sse.js";
+export { createHttpClient, MantisSdkError, openBoundResponse, readBoundBlob, readBoundJson } from "./transport.js";
 export type {
   CallOptions,
   ClientOptions,

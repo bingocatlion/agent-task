@@ -1,0 +1,156 @@
+{
+  "date": "2026-12-13",
+  "legacyRollbackWorkbench": {
+    "project": "portal-first",
+    "run": "run-1797119690208756000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "noRetryOnNetworkError": true,
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "expiredRedirect": "/login.html",
+    "legacyBookmark": true,
+    "flagRollback": true,
+    "stream": {
+      "after": 8,
+      "logsAfter": 8,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797119690217017000",
+      "resumedPersistedResult": true
+    },
+    "requirementLifecycle": true,
+    "administration": {
+      "runner": "runner-uMNKBhy8ClM5eRp5",
+      "mine": true,
+      "runLimit": 0,
+      "defaultMode": "auto",
+      "viewerStatus": 403,
+      "modelProbeStatus": 409,
+      "artifacts": [
+        {
+          "resource": "skills",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403,
+          "replacementCancelled": true
+        },
+        {
+          "resource": "mcp-servers",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403
+        }
+      ]
+    }
+  },
+  "teamMUI": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1797119700675852000",
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-CNapTfVD.wasm"
+    ],
+    "dispatchLinks": {
+      "task": "t_4c4c0cb3a7f7965029cce7fbea9bc032215c65f223ea5d69a05dde0ee549c51e",
+      "runner": "runner-ALDl6KIT8uTrh_Fh",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797119701568262000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797119702494596000",
+      "webTask": "t_21149281d9524b379f710703885b89ce3cc8785a27ab0f42e65b1ea917232351"
+    },
+    "browserDispatch": {
+      "task": "t_21149281d9524b379f710703885b89ce3cc8785a27ab0f42e65b1ea917232351",
+      "run": "run-1797119705993297000",
+      "request": "runner-dispatch-9453382959631e26989fad6eaebc7d6e",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+      "binaryArtifact": {
+        "bytes": 8388608,
+        "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+        "contentRange": "bytes 4194300-4194307/8388608"
+      },
+      "uploads": [
+        {
+          "kind": "skill",
+          "bytes": 8388608,
+          "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3",
+          "cancelled": true,
+          "nestedPath": "references/验收 #100%.bin",
+          "nestedDigest": "efd3c19eb4a0fc907156410cf3c2258692ba723f9871de3598f150ec3f2525a8",
+          "downloadCancelled": true,
+          "deleted": 404
+        },
+        {
+          "kind": "mcp",
+          "bytes": 786432,
+          "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348",
+          "cancelled": false,
+          "nestedPath": "references/验收 #100%.bin",
+          "nestedDigest": "efd3c19eb4a0fc907156410cf3c2258692ba723f9871de3598f150ec3f2525a8",
+          "downloadCancelled": false,
+          "deleted": 404
+        }
+      ],
+      "revocation": {
+        "closed": true,
+        "reconnect": 403,
+        "range": 403,
+        "approval": {
+          "run": "run-1797119702494596000",
+          "viewer": 403,
+          "revoked": 403,
+          "refreshedDeepLinkDenied": true
+        },
+        "uploadForbidden": {
+          "skill": 403,
+          "mcp": 403
+        }
+      }
+    }
+  },
+  "apiInventoryGuard": {
+    "baseline": "Execution frontend inventory: 407 call patterns, 160 generated Rust operations",
+    "mutations": [
+      {
+        "mutation": "new direct asset route",
+        "rejected": true
+      },
+      {
+        "mutation": "duplicate legacy browser fallback",
+        "rejected": true
+      },
+      {
+        "mutation": "transport alias",
+        "rejected": true
+      }
+    ]
+  },
+  "testCounts": {
+    "rustSDK": 62,
+    "legacyWorkbench": 484
+  }
+}

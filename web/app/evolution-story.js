@@ -391,7 +391,7 @@ function evoStoryArtifactPairs(source,candidate,nodeID){
 async function evoStoryReadArtifact(runID,artifact){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   try{
-    const res=await fetch(`/api/runs/${encodeURIComponent(runID)}/artifacts/${encodeURIComponent(artifact.id)}`,{signal:controller.signal});
+    const res=await executionResponse(`/api/runs/${encodeURIComponent(runID)}/artifacts/${encodeURIComponent(artifact.id)}`,{signal:controller.signal});
     if(!res.ok)throw new Error(`HTTP ${res.status}`);
     if(Number(res.headers.get('content-length'))>32768)throw new Error('产物过大');
     const reader=res.body?.getReader();if(!reader)throw new Error('当前浏览器无法读取产物');

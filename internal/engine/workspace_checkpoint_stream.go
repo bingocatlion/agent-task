@@ -2,7 +2,7 @@ package engine
 
 import (
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 	"context"
 	"crypto/sha256"
@@ -45,7 +45,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 			if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
 				return err
 			}
-			if meta, _ := e.repo.WorkspaceCheckpoint(run.ID); idleSOPStatus(run) && meta.SavedAt != nil {
+			if meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID); idleSOPStatus(run) && meta.SavedAt != nil {
 				return err
 			}
 			if err = file.Truncate(0); err != nil {
@@ -63,7 +63,7 @@ func (e *Engine) saveConversationWorkspace(ctx context.Context, run domain.Run, 
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return e.repo.SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
+	return e.workspaces().SaveWorkspaceCheckpointStream(run.ID, token, time.Now().UTC(), workspaceCheckpointContextReader{ctx, file})
 }
 
 func (e *Engine) closeCheckpointTransfer(ctx context.Context, run domain.Run, id string) {
@@ -93,7 +93,7 @@ func workspaceCheckpointResponseError(response domain.RunnerWorkspaceResponse) e
 		return fmt.Errorf("%w（%s）", errWorkspaceTerminalActive, response.Error)
 	}
 	if runnerWorkspaceBusy(response) {
-		return repo.ErrWorkspaceInUse
+		return runstore.ErrWorkspaceInUse
 	}
 	if response.Code == domain.WorkspaceErrorMissing || response.Status == 404 {
 		return fmt.Errorf("%w: %s", os.ErrNotExist, response.Error)
@@ -138,7 +138,7 @@ func (e *Engine) downloadConversationCheckpoint(ctx context.Context, run domain.
 		if errors.Is(err, os.ErrNotExist) && idleSOPStatus(run) && e.defaultExecutionRunner(run) != "" {
 			// Export may also report a missing file inside the checkout. Only
 			// the Runner's direct probe can confirm that the root is absent.
-			meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
+			meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
 			if meta.SavedAt == nil {
 				probe, probeErr := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout, Operation: domain.RunnerWorkspaceOperationCheckpointStatus})
 				if probeErr != nil {
@@ -214,6 +214,14 @@ func (e *Engine) restoreOrReuseRemoteConversationCheckpoint(ctx context.Context,
 				return err
 			}
 			e.closeCheckpointTransfer(ctx, run, transfer.ID)
+			if e.FixedRunnerRuntime() && transfer.ID == "" {
+				var legacy struct {
+					Checkpoint []byte `json:"checkpoint"`
+				}
+				if json.Unmarshal(probe.Payload, &legacy) != nil || len(legacy.Checkpoint) == 0 || len(legacy.Checkpoint) > runtime.WorkspaceCheckpointMaxBytes {
+					return errors.New("Runner did not confirm the workspace state")
+				}
+			}
 		} else if legacyCheckpointMissingPath(probe.Error) {
 			if e.defaultExecutionRunner(run) != "" {
 				// Old transfer handlers returned 409 for all filesystem errors.
@@ -240,9 +248,14 @@ func (e *Engine) restoreOrReuseRemoteConversationCheckpoint(ctx context.Context,
 		err = workspaceCheckpointResponseError(probe)
 		if err == nil {
 			var status struct {
-				Empty bool `json:"empty"`
+				Exists bool `json:"exists"`
+				Empty  bool `json:"empty"`
 			}
-			if len(probe.Payload) > 0 && json.Unmarshal(probe.Payload, &status) == nil && status.Empty {
+			decoded := json.Unmarshal(probe.Payload, &status) == nil
+			if e.FixedRunnerRuntime() && (!decoded || !status.Exists) {
+				return errors.New("Runner did not confirm the workspace state")
+			}
+			if decoded && status.Empty {
 				err = os.ErrNotExist
 			}
 		}
@@ -261,7 +274,7 @@ func legacyCheckpointMissingPath(message string) bool {
 }
 
 func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.Run, root string) error {
-	source, err := e.repo.OpenWorkspaceCheckpointArchive(run.ID)
+	source, err := e.workspaces().OpenWorkspaceCheckpointArchive(run.ID)
 	if err != nil {
 		return err
 	}
@@ -270,7 +283,7 @@ func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.R
 	if root != "" {
 		return runtime.RestoreWorkspaceCheckpointFrom(root, sourceReader)
 	}
-	meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
+	meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
 	if meta.ArchiveBytes <= runtime.WorkspaceCheckpointMaxBytes {
 		archive, err := io.ReadAll(io.LimitReader(sourceReader, runtime.WorkspaceCheckpointMaxBytes+1))
 		if err != nil {
@@ -283,7 +296,7 @@ func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.R
 		if err != nil {
 			return err
 		}
-		return workspaceCheckpointResponseError(response)
+		return e.checkWorkspaceRestoreReceipt(response)
 	}
 	manifest, err := e.checkpointTransferRequest(ctx, run, domain.RunnerWorkspaceOperationCheckpointUpload, &domain.WorkspaceCheckpointTransfer{Size: meta.ArchiveBytes, SHA256: meta.SHA256})
 	if err != nil {
@@ -309,12 +322,40 @@ func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.R
 			return fmt.Errorf("invalid checkpoint upload acknowledgement")
 		}
 	}
-	_, err = e.checkpointTransferRequest(ctx, run, domain.RunnerWorkspaceOperationCheckpointCommit, &domain.WorkspaceCheckpointTransfer{ID: manifest.ID})
-	return err
+	response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{
+		RunID: run.ID, RunStatus: run.Status, WorkspaceLayout: run.ExecutionContext.RunnerWorkspaceLayout,
+		Operation: domain.RunnerWorkspaceOperationCheckpointCommit, CheckpointTransfer: &domain.WorkspaceCheckpointTransfer{ID: manifest.ID},
+	})
+	if err != nil {
+		return err
+	}
+	if err := e.checkWorkspaceRestoreReceipt(response); err != nil {
+		return err
+	}
+	if !e.FixedRunnerRuntime() {
+		var result domain.WorkspaceCheckpointTransfer
+		return json.Unmarshal(response.Payload, &result)
+	}
+	return nil
+}
+
+func (e *Engine) checkWorkspaceRestoreReceipt(response domain.RunnerWorkspaceResponse) error {
+	if err := workspaceCheckpointResponseError(response); err != nil {
+		return err
+	}
+	if e.FixedRunnerRuntime() {
+		var receipt struct {
+			Restored bool `json:"restored"`
+		}
+		if json.Unmarshal(response.Payload, &receipt) != nil || !receipt.Restored {
+			return errors.New("Runner did not confirm the workspace restore")
+		}
+	}
+	return nil
 }
 
 func (e *Engine) verifyStoredCheckpoint(ctx context.Context, id string) error {
-	source, err := e.repo.OpenWorkspaceCheckpointArchive(id)
+	source, err := e.workspaces().OpenWorkspaceCheckpointArchive(id)
 	if err != nil {
 		return err
 	}

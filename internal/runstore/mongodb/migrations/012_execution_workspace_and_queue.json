@@ -1,0 +1,17 @@
+{
+  "version": 12,
+  "collections": ["execution_workspace_checkpoints"],
+  "backfillRunWorkspaceConsumers": true,
+  "indexes": [
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_fixed_queue_buckets",
+      "fields": ["admission_state", "admission_bucket"]
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_workspace_consumers",
+      "fields": ["workspace_run_id", "status", "_id"]
+    }
+  ]
+}

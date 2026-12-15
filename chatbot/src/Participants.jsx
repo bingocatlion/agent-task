@@ -1,5 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { confirmationCaption } from "./api";
+import { loadEmployeePhoto } from "./assistant-sdk.js";
+import { desktopChat } from "./chat-location.js";
 const MAX_FACES = 3;
 export function authorFor(message, session, users = []) {
   const id = message.authorId || (!session?.shared ? session?.userId : 0);
@@ -19,22 +21,50 @@ export function authorFor(message, session, users = []) {
   };
 }
 export function Avatar({ person, className = "" }) {
+  const login = person.loginName;
+  const avatar = useRef(null);
+  const [photo, setPhoto] = useState(null);
+  useEffect(() => {
+    if (!login) return;
+    const controller = new AbortController();
+    let objectURL;
+    let observer;
+    function load() {
+      void loadEmployeePhoto(login, 100, controller.signal).then(url => {
+        if (!url) return;
+        if (url.startsWith("blob:")) objectURL = url;
+        if (controller.signal.aborted) {
+          if (objectURL) URL.revokeObjectURL(objectURL);
+          return;
+        }
+        setPhoto({ login, url });
+      }).catch(() => {});
+    }
+    if (desktopChat && typeof IntersectionObserver === "function") {
+      observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        load();
+      });
+      observer.observe(avatar.current);
+    } else {
+      load();
+    }
+    return () => {
+      observer?.disconnect();
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [login]);
+  const src = photo?.login === login ? photo?.url : undefined;
   return (
     <span
+      ref={avatar}
       className={`human-avatar${className ? ` ${className}` : ""}`}
       aria-hidden="true"
     >
       <span>{person.name?.[0]?.toUpperCase() || "?"}</span>
-      {person.loginName ? (
-        <img
-          src={`/api/auth/photo/100/${encodeURIComponent(person.loginName)}.png`}
-          alt=""
-          loading="lazy"
-          onError={(e) => {
-            e.currentTarget.style.display = "none";
-          }}
-        />
-      ) : null}
+      {src ? <img src={src} alt="" loading="lazy" onError={() => setPhoto(null)} /> : null}
     </span>
   );
 }

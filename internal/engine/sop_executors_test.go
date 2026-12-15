@@ -10,11 +10,7 @@ import (
 )
 
 func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
-	st, err := repo.OpenTest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	e, st := newRecoveryEngine(t)
 	if err := st.PutGenericTemplate(repo.GenericTemplate{
 		Workflow: domain.WorkflowDefinition{ID: "sop-template", Name: "Template"},
 		Agents:   []domain.AgentDefinition{{ID: "reviewer"}, {ID: "author"}},
@@ -38,12 +34,12 @@ func TestGenericSOPCopyUsesPersonalDefaultForUnpinnedRoles(t *testing.T) {
 			{ID: "custom", Type: "agent", AgentID: "custom"},
 		},
 	}
-	e := &Engine{repo: st}
 	execution := domain.TelemetryContext{ResponsibleUserID: 1}
-	workflow.ExecutorDefaults, _, err = e.planSOPExecutors(workflow, execution, false)
+	defaultsByNode, _, err := e.planSOPExecutors(workflow, execution, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	workflow.ExecutorDefaults = defaultsByNode
 	run := domain.Run{
 		ID: "run-deferred", WorkflowID: workflow.ID, WorkflowSnapshot: workflow, ExecutionContext: execution, Status: "running",
 	}
@@ -264,7 +260,7 @@ func TestSOPDefaultSnapshotFollowsRunnerAuthMode(t *testing.T) {
 			if err := st.PutWorkflow(workflow); err != nil {
 				t.Fatal(err)
 			}
-			e := &Engine{repo: st}
+			e := &Engine{repo: st, runLifecycle: st.RunsRepo}
 			check := func(label string, userID int64, model, effort string) {
 				t.Helper()
 				run, err := e.StartWithExecutionContext(workflow.ID, "", domain.RepositoryContext{},

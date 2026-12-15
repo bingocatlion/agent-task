@@ -17,6 +17,11 @@ vi.mock("../src/api.js", async (original) => ({
   api: apiMock,
 }));
 
+vi.mock("../src/assistant-sdk.js", async (original) => ({
+  ...(await original()),
+  loadEmployeePhoto: vi.fn(async login => `https://workbench.example/avatar/${login}`),
+}));
+
 import ActivityTrace from "../src/ActivityTrace.jsx";
 import MentionPicker from "../src/MentionPicker.jsx";
 import ModelPicker from "../src/ModelPicker.jsx";
@@ -127,7 +132,12 @@ describe("pickers and activity", () => {
       </>,
     );
     await user.click(screen.getByText("项目一"));
-    fireEvent.error(document.querySelector('img[src*="tester"]'));
+    const photo = document.querySelector('img[src="https://workbench.example/avatar/tester"]');
+    expect(photo).toHaveAttribute("loading", "lazy");
+    const avatar = photo.parentElement;
+    fireEvent.error(photo);
+    expect(avatar.querySelector("img")).toBeNull();
+    expect(avatar).toHaveTextContent("测");
     expect(screen.getByText("会话项")).toBeInTheDocument();
   });
 

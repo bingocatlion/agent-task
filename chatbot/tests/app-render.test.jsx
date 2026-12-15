@@ -57,6 +57,21 @@ const chat = {
 };
 
 vi.mock("../src/useChat.js", () => ({ useChat: () => chat }));
+const { sdkOperation, sdkUpload } = vi.hoisted(() => ({
+  sdkOperation: vi.fn(async (_base, encoded, signal) => {
+    const request = JSON.parse(encoded);
+    if (request.operation === "issue" && request.call.action === "get") {
+      return fetch(`/api/issues/${encodeURIComponent(request.call.issueId)}`, { signal });
+    }
+    return { ok: true, status: 200, json: async () => ({ recorded: true }) };
+  }),
+  sdkUpload: vi.fn(),
+}));
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: sdkOperation,
+  uploadExecutionAssetFiles: sdkUpload,
+}));
 vi.mock("../src/useLocalConversations.js", () => ({
   useLocalConversations: (value) => value,
 }));
@@ -1047,19 +1062,17 @@ describe("App", () => {
       target: { files: [new File(["hello"], "hello.txt", { type: "text/plain" })] },
     });
     expect(await screen.findByText("hello.txt")).toBeInTheDocument();
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => ({
+    sdkUpload.mockResolvedValueOnce({
       ok: true,
-      status: 200,
+      status: 201,
       json: async () => ({ id: "remote-file", name: "remote.txt", mimeType: "text/plain", size: 6 }),
-    }));
+    });
     chat.local = false;
     view.rerender(<App />);
     fireEvent.change(document.querySelector('input[type="file"]'), {
       target: { files: [new File(["remote"], "remote.txt", { type: "text/plain" })] },
     });
     expect(await screen.findByText("remote.txt")).toBeInTheDocument();
-    globalThis.fetch = originalFetch;
 
     Object.assign(chat, {
       local: false,
@@ -1096,15 +1109,12 @@ describe("App", () => {
 
   test("keeps a pasted screenshot visible through sending and transcript refresh", async () => {
     const previous = { ...chat };
-    const originalFetch = globalThis.fetch;
     const originalCreate = URL.createObjectURL;
     const originalRevoke = URL.revokeObjectURL;
     URL.createObjectURL = vi.fn(() => "blob:composer-preview");
     URL.revokeObjectURL = vi.fn();
     const attachment = { id: "shot-1", name: "shot.png", mimeType: "image/png", size: 2048 };
-    globalThis.fetch = vi.fn(async () => ({
-      ok: true, status: 200, json: async () => attachment,
-    }));
+    sdkUpload.mockResolvedValueOnce({ ok: true, status: 201, json: async () => attachment });
     const session = { id: "sent-screenshot", projectId: "p1", messages: [] };
     Object.assign(chat, { local: false, activeId: session.id, session, projectId: "p1", readOnly: false });
     const view = render(<App />);
@@ -1116,6 +1126,9 @@ describe("App", () => {
         },
       });
       const composerImage = await screen.findByLabelText("查看图片 shot.png");
+      expect(sdkUpload).toHaveBeenLastCalledWith(location.origin,
+        JSON.stringify({ projectId: "p1", file: { name: "shot.png", size: 3 } }),
+        [expect.any(File)], expect.any(AbortSignal));
       expect(within(composerImage).getByAltText("shot.png")).toHaveAttribute("src", "blob:composer-preview");
       fireEvent.click(composerImage);
       const lightbox = screen.getByLabelText("查看大图 shot.png");
@@ -1139,7 +1152,6 @@ describe("App", () => {
     } finally {
       view.unmount();
       Object.assign(chat, previous);
-      globalThis.fetch = originalFetch;
       try {
         expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:composer-preview");
       } finally {
@@ -1152,7 +1164,6 @@ describe("App", () => {
   });
 
   test("uploads a pasted screenshot over plain HTTP, where crypto.randomUUID is missing", async () => {
-    const originalFetch = globalThis.fetch;
     const originalCreate = globalThis.URL.createObjectURL;
     const originalRevoke = globalThis.URL.revokeObjectURL;
     Object.defineProperty(globalThis.crypto, "randomUUID", {
@@ -1161,11 +1172,11 @@ describe("App", () => {
     });
     globalThis.URL.createObjectURL = vi.fn(() => "blob:http-preview");
     globalThis.URL.revokeObjectURL = vi.fn();
-    globalThis.fetch = vi.fn(async () => ({
+    sdkUpload.mockResolvedValueOnce({
       ok: true,
-      status: 200,
+      status: 201,
       json: async () => ({ id: "shot-2", name: "http.png", mimeType: "image/png", size: 10 }),
-    }));
+    });
     Object.assign(chat, {
       local: false,
       activeId: null,
@@ -1192,7 +1203,6 @@ describe("App", () => {
       view.unmount();
     } finally {
       delete globalThis.crypto.randomUUID;
-      globalThis.fetch = originalFetch;
       if (originalCreate) globalThis.URL.createObjectURL = originalCreate;
       else delete globalThis.URL.createObjectURL;
       if (originalRevoke) globalThis.URL.revokeObjectURL = originalRevoke;
@@ -1465,8 +1475,7 @@ describe("sidebar reply status", () => {
   test("an unread completed reply shows a blue dot, a running one spins, a failed one warns", async () => {
     const user = userEvent.setup();
     const previous = { ...chat };
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, recorded: true }) }));
+    sdkOperation.mockClear();
     const now = new Date().toISOString();
     const row = (id, title, generationStatus, generationId, unread = false) => ({
       id, title, projectId: "p1", userId: "u1", generationStatus, generationId, unread, updatedAt: now, messages: [],
@@ -1499,9 +1508,12 @@ describe("sidebar reply status", () => {
       Object.assign(chat, { activeId: "unread" });
       view.rerender(<App />);
       await waitFor(() =>
-        expect(globalThis.fetch).toHaveBeenCalledWith(
-          "/api/assistant/sessions/unread/read",
-          expect.objectContaining({ method: "POST", body: JSON.stringify({ generationId: "g2" }) }),
+        expect(sdkOperation).toHaveBeenCalledWith(
+          location.origin,
+          JSON.stringify({ operation: "assistant", call: {
+            action: "readSession", sessionId: "unread", input: { generationId: "g2" },
+          } }),
+          expect.any(AbortSignal),
         ),
       );
       Object.assign(chat, { activeId: null });
@@ -1509,7 +1521,6 @@ describe("sidebar reply status", () => {
       await waitFor(() => expect(status("完成未读")).toBeNull());
     } finally {
       view.unmount();
-      globalThis.fetch = originalFetch;
       Object.assign(chat, previous);
     }
   });

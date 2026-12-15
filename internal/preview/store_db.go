@@ -9,21 +9,31 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"agentflow/internal/previewstore"
 )
 
-// DBStore keeps tar.zst blobs in MySQL (sqlite in tests). Serving reads the
-// blob back out and extracts the requested member in memory; no shared disk.
+// DBStore reads stored tar.zst blobs and extracts requested members in memory.
 type DBStore struct {
-	repo BlobRepository
+	repo previewstore.Blobs
 }
 
-func NewDBStore(st BlobRepository) *DBStore {
+func NewDBStore(st previewstore.Blobs) *DBStore {
 	return &DBStore{repo: st}
 }
 
 func (s *DBStore) Put(ctx context.Context, key string, src io.Reader, size int64, sha256Hex string) error {
-	if err := ctx.Err(); err != nil {
+	data, digest, err := readPreviewBlob(ctx, src, size, sha256Hex)
+	if err != nil {
 		return err
+	}
+	_ = key
+	return s.repo.PutPreviewBlob(digest, data)
+}
+
+func readPreviewBlob(ctx context.Context, src io.Reader, size int64, sha256Hex string) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
 	}
 	var (
 		data []byte
@@ -35,18 +45,17 @@ func (s *DBStore) Put(ctx context.Context, key string, src io.Reader, size int64
 		data, err = io.ReadAll(src)
 	}
 	if err != nil {
-		return fmt.Errorf("read preview blob: %w", err)
+		return nil, "", fmt.Errorf("read preview blob: %w", err)
 	}
 	if size > 0 && int64(len(data)) != size {
-		return fmt.Errorf("preview object size mismatch: got %d want %d", len(data), size)
+		return nil, "", fmt.Errorf("preview object size mismatch: got %d want %d", len(data), size)
 	}
 	sum := sha256.Sum256(data)
 	got := hex.EncodeToString(sum[:])
 	if sha256Hex != "" && !strings.EqualFold(got, sha256Hex) {
-		return errors.New("preview object sha256 mismatch")
+		return nil, "", errors.New("preview object sha256 mismatch")
 	}
-	_ = key
-	return s.repo.PutPreviewBlob(ContentKey(got), data)
+	return data, got, nil
 }
 
 func (s *DBStore) Open(ctx context.Context, key string) (io.ReadSeekCloser, Object, error) {

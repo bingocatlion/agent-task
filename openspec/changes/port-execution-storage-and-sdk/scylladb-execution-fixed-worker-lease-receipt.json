@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 11,
+    "manifest": "011_execution_fixed_worker_lease.cql",
+    "sha256": "331fd1b10bc91c6c9e2cfce03ca2c7d7a3354cc1613563e2a0f8768042a10c6a",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+      "10": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, one node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "statusVersions": [
+      10,
+      11
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 10,
+    "oldAnchorRowsUnchanged": 52,
+    "retainedLegacyArtifactMetadata": true,
+    "workerClaimOwnerGenerationDBClockDeadlinePreserved": true,
+    "heldDiscoveryPreserved": true,
+    "newScriptAndTakeoverColumnsRemainUnset": true,
+    "listenerObserved": false,
+    "rawAnchorLogSHA256": "a59b6d0ed2dc9a763db76c440c27add6137b4106c2799e23017facf81d4a0916",
+    "executionSHA256": "43f111421e2b548a2d5e4f7e1791036662b340eb42f40470eefc20c2da42619e",
+    "initialExecutionSHA256": "428da2185e4fb6f648bd73f9fdb98c78c3a7c48be2a1614cd009e33ee75a37c9",
+    "canonicalOldRowsSHA256": "788883743c9305218abf851828b2d2404827ceb4374dfd6cd55ebcf65cfc9452"
+  },
+  "workerLease": {
+    "verified": [
+      "A current generation can renew using the previous database-clock deadline. Retry cannot consume that deadline twice.",
+      "Surrender verifies the exact Worker fence. Once expired or surrendered, one successor advances the generation on the same original grant and Runner ticket.",
+      "Renew, surrender and takeover preserve first-grant bytes, ticket evidence, and graph/header CQL writetimes."
+    ]
+  },
+  "nativeRunnerTakeover": {
+    "scope": "Two independent Worker child processes, actual Mantis Runner executable, production Runner HTTP handlers in a loopback HTTP test server, and a genuine single-node ScyllaDB fixture.",
+    "test": "TestScyllaExecutionNativeWorkerProcessTakeover",
+    "failureWindows": [
+      "Kill Worker A while the original shell is running",
+      "Kill Worker A after a terminal Runner receipt is durable before run projection"
+    ],
+    "verification": [
+      "Original run and Runner task IDs and logical/Runner attempt 1 preserved",
+      "Shell executes once",
+      "Successor projects the original task result and cursor",
+      "Former Worker cannot overwrite the result",
+      "Artifact bytes and digest remain readable from the original task",
+      "Exact successful successor replay preserves generation and revision",
+      "Original run includes the matching artifact identity, digest and attempt"
+    ],
+    "initialLog": "scylla-v11-native-first.log",
+    "nativeRunnerSHA256": "Usage",
+    "finalRace": {
+      "log": "scylla-v11-native-canonical.log",
+      "passed": 3,
+      "failed": [],
+      "skipped": 0,
+      "packageSeconds": 80.93,
+      "failureWindowsPerRun": 2,
+      "verifiedFailureWindows": 6
+    }
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv11.9uMm47",
+    "migrationLog": "canonical/scylla-v11-cli-migration.log",
+    "preUpgradeAnchorsLog": "cli-v10-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v10-anchors-after.log",
+    "leaseInitialRaceLog": "scylla-v11-lease-first.log",
+    "diskWatchFloorKiB": 5242880,
+    "finalDirectedRace": {
+      "log": "scylla-v11-directed-canonical.log",
+      "passed": 18,
+      "failed": [],
+      "skipped": 0,
+      "packageSeconds": 74.555,
+      "distinctCases": 6,
+      "repetitions": 3
+    },
+    "sharedEngineScriptBaseline": {
+      "log": "engine-script-baseline.log",
+      "passed": 4,
+      "failed": [],
+      "skipped": 0,
+      "packageSeconds": 6.766
+    },
+    "initialFullStoreRace": {
+      "log": "scylla-v11-full-store-race.log",
+      "passed": 80,
+      "failed": [
+        "TestScyllaExecutionFixedRunAdmissionRequiresDrainedStartedRun"
+      ],
+      "skipped": 0,
+      "packageSeconds": 252.323,
+      "resolution": "The historical test constructed a managed lease then used generic release to arrange its fixture. The fixture now clears its exact seeded lease through the private decision path, preserving the public gate and both drain checks. The corrected case passed three runs in finalDirectedRace."
+    },
+    "openSpecAndChromeLog": "scylla-v11-doc-browser-validation.log",
+    "initialMigrationLog": "scylla-v11-cli-migration.log",
+    "previousRunnerHTTPRace": {
+      "log": "scylla-v11-http-prior-race.log",
+      "passed": 11,
+      "skipped": 0,
+      "packageSeconds": 65.968
+    },
+    "finalFullStoreRace": {
+      "log": "scylla-v11-full-store-race-retry.log",
+      "passed": 81,
+      "skipped": 0,
+      "packageSeconds": 267.456
+    },
+    "minimumObservedDiskKiB": 12640020,
+    "fixtureCleanupLog": "fixture-cleanup.log"
+  },
+  "remaining": [
+    "Wire the deployed execution API and Worker, approvals, workspace cleanup and exact started-run slot release.",
+    "Complete multi-node failure recovery, server-side capacity gates and cross-engine migration and rollback."
+  ]
+}

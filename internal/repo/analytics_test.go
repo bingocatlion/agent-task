@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,37 @@ func TestAnalyticsBuildsLoopDemoMetricsAndTraceChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	testAnalyticsBuildsLoopDemoMetricsAndTraceChain(t, s)
+}
+
+func TestPostgresExecutionAnalytics(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_ANALYTICS_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_ANALYTICS_DSN to a fresh PostgreSQL execution fixture")
+	}
+	s, err := OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	t.Run("tool-outcomes", func(t *testing.T) { testAnalyticsBuildsLoopDemoMetricsAndTraceChain(t, s) })
+	t.Run("delivery-cohorts", func(t *testing.T) { testAnalyticsDashboardCohorts(t, s) })
+	t.Run("adapter-and-level-coverage", func(t *testing.T) {
+		run := domain.Run{ID: "analytics-source-coverage", TelemetrySequence: 2, LogSequence: 2,
+			Telemetry: []domain.TelemetryEvent{{Sequence: 1, Source: domain.TelemetrySource{Adapter: "live"}}, {Sequence: 2}},
+			Logs:      []domain.LogRecord{{Sequence: 1, Level: "warn"}, {Sequence: 2}}}
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+		adapters, levels, err := s.queryAnalyticsCoverage([]string{run.ID})
+		if err != nil || adapters["live"] != 1 || adapters["unknown"] != 1 || levels["warn"] != 1 || levels["info"] != 1 {
+			t.Fatalf("coverage adapters=%+v levels=%+v err=%v", adapters, levels, err)
+		}
+	})
+}
+
+func testAnalyticsBuildsLoopDemoMetricsAndTraceChain(t *testing.T, s *Store) {
+	t.Helper()
 	now := time.Date(2026, 9, 20, 8, 0, 0, 0, time.UTC)
 	if err := s.PutIssue(domain.Issue{
 		ID: "tapd-1001", ProjectID: "alpha", Source: "tapd", Title: "Loop demo",

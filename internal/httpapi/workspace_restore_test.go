@@ -628,3 +628,63 @@ func TestSharedRunnerWorkspaceRestoreRequiresConnectedRunner(t *testing.T) {
 		checkInfo(id, false, true, "工作区已回收")
 	}
 }
+
+func TestWorkspaceCheckpointAccessRejectsForeignOrNoncanonicalOwner(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	a, owner, _, outsider, _ := sharedWorkbenchFixture(t)
+	s := a.repo
+	if err := s.PutProject(domain.Project{ID: "foreign-workspace-project", OwnerID: outsider.ID, Name: "Foreign workspace"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []domain.Run{
+		{ID: "canonical-owner", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "workbench"}},
+		{ID: "repository-owner", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "workbench"},
+			Repository: domain.RepositoryContext{RepositoryID: "stored-repository", CloneURL: "https://example.invalid/project.git"}},
+		{ID: "foreign-owner", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "foreign-workspace-project"}},
+		{ID: "private-owner", Kind: domain.RunKindWorkspace, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ResponsibleUserID: outsider.ID}},
+		{ID: "noncanonical-owner", Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: "workbench", WorkspaceRunID: "canonical-owner"}},
+	} {
+		if err := s.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	en := engine.New(s, runtime.NewManager(t.TempDir()))
+	h := &runsHandlers{deps: &deps{fixedExecution: true, engine: en, runAccess: s.RunsRepo, runHTTP: s.RunsRepo,
+		runStateReader: s.RunsRepo, workspaceStore: s.RunsRepo, accountStore: s.UsersRepo,
+		projectAccess: s.ProjectsRepo, runnerStore: s.RunnersRepo}}
+	router := gin.New()
+	router.Use(h.runWriteGuard())
+	router.GET("/api/runs/:id/workspace/restore", h.workspaceRestoreStatus)
+	router.GET("/api/runs/:id/workspace/preparation", h.workspacePreparation)
+	router.POST("/api/runs/:id/workspace/preparation", h.workspacePreparation)
+	req, rec := workbenchContext(owner, http.MethodPost, "/api/runs/repository-owner/workspace/preparation", bytes.NewBuffer(nil))
+	router.ServeHTTP(rec, req.Request)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("repository environment preparation must use verified checkout: %d %s", rec.Code, rec.Body)
+	}
+	for _, linkedRun := range []string{"canonical-owner", "foreign-owner", "private-owner", "noncanonical-owner", "missing-owner"} {
+		t.Run(linkedRun, func(t *testing.T) {
+			child := domain.Run{ID: "child-" + linkedRun, Status: "succeeded", ExecutionContext: domain.TelemetryContext{
+				ProjectID: "workbench", ParentRunID: linkedRun, WorkspaceRunID: linkedRun, ResponsibleUserID: owner.ID,
+				ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: "legacy-per-node-runner",
+			}}
+			if err := s.PutRun(child); err != nil {
+				t.Fatal(err)
+			}
+			for _, view := range []string{"restore", "preparation"} {
+				if linkedRun == "canonical-owner" && view == "preparation" {
+					continue // The scope is valid, but this route also requires a live Runner.
+				}
+				req, rec := workbenchContext(owner, http.MethodGet, "/api/runs/"+child.ID+"/workspace/"+view, bytes.NewBuffer(nil))
+				router.ServeHTTP(rec, req.Request)
+				want := http.StatusGone
+				if linkedRun == "canonical-owner" {
+					want = http.StatusOK
+				}
+				if rec.Code != want {
+					t.Fatalf("%s: got %d, want %d: %s", view, rec.Code, want, rec.Body)
+				}
+			}
+		})
+	}
+}

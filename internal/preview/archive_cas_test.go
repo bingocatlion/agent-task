@@ -19,7 +19,7 @@ func TestFailDoesNotOverwriteReadyPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	svc := NewService(store, NewDBStore(store), Config{
+	svc := NewService(store, nil, Config{
 		PublicScheme: "http", FinalizationTimeout: time.Minute,
 		DefaultRetention: time.Hour, MaxFiles: 20, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20,
 	})
@@ -44,7 +44,7 @@ func TestConcurrentArchiveLocalKeepsReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	svc := NewService(store, NewDBStore(store), Config{
+	svc := NewService(store, nil, Config{
 		PublicScheme: "http", FinalizationTimeout: time.Minute,
 		DefaultRetention: time.Hour, MaxFiles: 20, MaxCompressed: 1 << 20, MaxExpanded: 1 << 20,
 	})

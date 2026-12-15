@@ -146,12 +146,12 @@ async function loadPlatformHTTPSHosts(host) {
         confirmText:lfT('确认授权', 'Authorize host'),
       });
       if (!confirmed || !card.isConnected) return;
-      const endpoint = previous ? `${platformHTTPSHostsEndpoint}/${encodeURIComponent(previous.host)}` : platformHTTPSHostsEndpoint;
-      const headers = previous ? {'Content-Type':'application/json', 'If-Match':JSON.stringify(previous.revision)} : undefined;
-      const entry = await api(endpoint, {
-        method:previous ? 'PUT' : 'POST', headers,
-        body:JSON.stringify({host:preview.host, platform:preview.platform, addresses:preview.addresses}),
-      });
+      const body = JSON.stringify({host:preview.host, platform:preview.platform, addresses:preview.addresses});
+      const entry = previous
+        ? await api(`${platformHTTPSHostsEndpoint}/${encodeURIComponent(previous.host)}`, {
+          method:'PUT', body, headers:{'Content-Type':'application/json', 'If-Match':JSON.stringify(previous.revision)},
+        })
+        : await api(platformHTTPSHostsEndpoint, {method:'POST', body});
       entries = [...entries.filter(item => item.host !== entry.host), entry].sort((a, b) => a.host.localeCompare(b.host));
       hideForm();
       render();

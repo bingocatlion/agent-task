@@ -1,0 +1,29 @@
+{
+  "status": "portal_and_wasm_candidate_build_verified",
+  "covered": "Frozen candidate build of native arm64 Hub, Portal and the portal frontend with WASM",
+  "chromiumAcceptanceCompleted": false,
+  "rawReceiptDirectory": "v21-portal-r8.CChNma",
+  "nativeBinarySHA256": {
+    "mantis-hub": "4ba18c949ac059808617380ce6c76bfe165ba492dd0b5065bcf142d45efc053a",
+    "mantis-portal": "6edde9abddf7c1a418dd749b1d0ab7b3d5a1df932e5e74fd228e819537e4accb"
+  },
+  "assetSHA256": {
+    "assets/Administration-_Dx7nON4.js": "ffda6574e00d5963db6f9691853c14bf3321cfb3b7d2ee0a6c100197e0612dcd",
+    "assets/CredentialPermissionEditor-BIzQVyjL.js": "de1e4b75065d8c1031333783afe31ca51302d233fe11587f1f95e817e33e8fbb",
+    "assets/ExecutionWorkspace-B8D4jfr5.js": "ad28a7ef70316338c71268e0ab3882367c3a836f42eaf538d8196e7db39dd62e",
+    "assets/favicon-C02_l9ze.svg": "faf3e91f4883b0f4d46d3f06a9f7df9d48fb177209cf22b48d61db7563a93847",
+    "assets/index-Dmg_mvje.js": "73101e896bc6a1685f550064e59d0b90ccc5232d58f178b99b4cd23378fa30ae",
+    "assets/mantis_execution-C8YV0gE0.js": "4bd70eb972c60d3173286ff6e1ac0bd003e30e22a886f3c12c4a9ba417a90a60",
+    "assets/mantis_execution_bg-GCACBZId.wasm": "09f9f52c98c2744cca21f8d99c8a4b2b532fb81d525b4e4876ff2b57f850a141",
+    "index.html": "63e490ba94f08389db8dc14fafc25743c1a552b578d7ca33dbe93e8c4e648084"
+  },
+  "rawEvidenceSHA256": {
+    "portal-build.log": "f2ef8ed7ea5b5391591b1c3052a9020e5d6eb18acacea66a68110e9d344ef1dc",
+    "portal-build-artifacts.log": "00d37bb294a414af17580a56d0f71e503ca17ba2d913c8623a74fb3d513ffa85",
+    "portal-toolchain.log": "ccfa5ebf0e47d7efe75e0a9679216cd43974f8bf1e8b83d29fb02fdfcac380c7",
+    "portal-generated-assets.sha256": "32b09d6db02ed5ecb4c5485436076387f77b76ae08a0bd28cefffaba307e250d",
+    "test-build-source-manifest.json": "bd18e42047419bb1c0c38d2534e83c9b8f4ac8989c1b6098646da37675413ecc",
+    "linker-argv-proof.log": "77c94d7db3363073700c046da3c445bf8c1a0da27b0876f1f0c87b9e20a54b5d",
+    "accepted-portal-overlays.json": "bed87ddf1b52d5960111e992601aba1911690f46a51e9d07d7e654ec80254b30"
+  }
+}

@@ -55,7 +55,8 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 			adopted.Nodes[index].AgentID = target
 		}
 	}
-	if err := h.repo.PutWorkflow(adopted); err != nil {
+	stored, err := h.workflowStore.SaveWorkflow(adopted)
+	if err != nil {
 		// Deliberately no compensation deletes here. The cloned roles, rules
 		// and skills may already be referenced by a concurrent adoption that
 		// succeeded (or is still running), and deleting them would break that
@@ -64,7 +65,6 @@ func (h *catalogHandlers) adoptGenericWorkflow(template domain.WorkflowDefinitio
 		// and manually removable in the catalog if never retried.
 		return domain.WorkflowDefinition{}, err
 	}
-	stored, _ := h.repo.Workflow(id)
 	return stored, nil
 }
 
@@ -93,7 +93,7 @@ func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID strin
 		// Projects that did not get the plain template id (a sibling project
 		// owns it) hold a deterministic <id>-<project> clone instead; reuse it
 		// so re-adopting the template never duplicates the roles.
-		if existing, found := findGenericProjectClone(source.ID, projectID, h.repo.Agent, func(a domain.AgentDefinition) string { return a.ProjectID }); found {
+		if existing, found := findGenericProjectClone(source.ID, projectID, h.assetStore.Agent, func(a domain.AgentDefinition) string { return a.ProjectID }); found {
 			h.upgradeGenericTemplateAgent(&existing, source, projectID, now)
 			remap[source.ID] = existing.ID
 			continue
@@ -107,7 +107,7 @@ func (h *catalogHandlers) cloneGenericTemplateAgents(workflowID, projectID strin
 		agent.MCPServers = h.resolveGenericTemplateMCP(agent.MCPServers, projectID)
 		agent.Rules = remapAssetIDs(agent.Rules, ruleRemap)
 		agent.Skills = remapAssetIDs(agent.Skills, skillRemap)
-		if err := h.repo.PutAgent(agent); err != nil {
+		if err := h.assetStore.PutAgent(agent); err != nil {
 			return nil, err
 		}
 		remap[source.ID] = agent.ID
@@ -130,13 +130,13 @@ func (h *catalogHandlers) upgradeGenericTemplateAgent(existing *domain.AgentDefi
 	}
 	existing.MCPServers = resolved
 	existing.UpdatedAt = now
-	_ = h.repo.PutAgent(*existing)
+	_ = h.assetStore.PutAgent(*existing)
 }
 
 func (h *catalogHandlers) cloneGenericTemplateRules(sources []domain.RuleDefinition, projectID string, now time.Time) (map[string]string, error) {
 	remap := make(map[string]string, len(sources))
 	for _, source := range sources {
-		if existing, found := findGenericProjectClone(source.ID, projectID, h.repo.Rule, func(v domain.RuleDefinition) string { return v.ProjectID }); found {
+		if existing, found := findGenericProjectClone(source.ID, projectID, h.assetStore.Rule, func(v domain.RuleDefinition) string { return v.ProjectID }); found {
 			remap[source.ID] = existing.ID
 			continue
 		}
@@ -145,7 +145,7 @@ func (h *catalogHandlers) cloneGenericTemplateRules(sources []domain.RuleDefinit
 		rule.ProjectID = projectID
 		rule.Shared = false
 		rule.UpdatedAt = now
-		if err := h.repo.PutRule(rule); err != nil {
+		if err := h.assetStore.PutRule(rule); err != nil {
 			return nil, err
 		}
 		remap[source.ID] = rule.ID
@@ -156,7 +156,7 @@ func (h *catalogHandlers) cloneGenericTemplateRules(sources []domain.RuleDefinit
 func (h *catalogHandlers) cloneGenericTemplateSkills(sources []domain.SkillDefinition, projectID string, now time.Time) (map[string]string, error) {
 	remap := make(map[string]string, len(sources))
 	for _, source := range sources {
-		if existing, found := findGenericProjectClone(source.ID, projectID, h.repo.Skill, func(v domain.SkillDefinition) string { return v.ProjectID }); found {
+		if existing, found := findGenericProjectClone(source.ID, projectID, h.assetStore.Skill, func(v domain.SkillDefinition) string { return v.ProjectID }); found {
 			remap[source.ID] = existing.ID
 			continue
 		}
@@ -165,7 +165,7 @@ func (h *catalogHandlers) cloneGenericTemplateSkills(sources []domain.SkillDefin
 		skill.ProjectID = projectID
 		skill.Shared = false
 		skill.UpdatedAt = now
-		if err := h.repo.CreateSkill(skill); err != nil {
+		if err := h.assetStore.CreateSkill(skill); err != nil {
 			return nil, err
 		}
 		remap[source.ID] = skill.ID
@@ -213,21 +213,21 @@ func findGenericProjectClone[T any](sourceID, projectID string, lookup func(stri
 
 func (h *catalogHandlers) availableGenericRuleID(sourceID, projectID string) string {
 	return h.pickAvailableID(genericAssetIDCandidates(sourceID, projectID), func(id string) bool {
-		_, taken := h.repo.Rule(id)
+		_, taken := h.assetStore.Rule(id)
 		return taken
 	})
 }
 
 func (h *catalogHandlers) availableGenericSkillID(sourceID, projectID string) string {
 	return h.pickAvailableID(genericAssetIDCandidates(sourceID, projectID), func(id string) bool {
-		_, taken := h.repo.Skill(id)
+		_, taken := h.assetStore.Skill(id)
 		return taken
 	})
 }
 
 func (h *catalogHandlers) availableGenericAgentID(sourceID, projectID string) string {
 	return h.pickAvailableID(genericAssetIDCandidates(sourceID, projectID), func(id string) bool {
-		_, taken := h.repo.Agent(id)
+		_, taken := h.assetStore.Agent(id)
 		return taken
 	})
 }
@@ -260,13 +260,13 @@ func (h *catalogHandlers) pickAvailableID(candidates []string, taken func(string
 func (h *catalogHandlers) resolveGenericTemplateMCP(ids []string, projectID string) []string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if _, found := h.repo.MCPServer(id); found {
+		if _, found := h.assetStore.MCPServer(id); found {
 			out = append(out, id)
 			continue
 		}
 		item, found := marketItem(id)
 		if !found {
-			for _, server := range h.repo.MCPServers() {
+			for _, server := range h.assetStore.MCPServers() {
 				if server.ProjectID == projectID && server.Scope == "project" && (strings.EqualFold(server.Name, id) || strings.HasPrefix(strings.ToLower(server.Name), strings.ToLower(id)+" ")) {
 					out = append(out, server.ID)
 					break
@@ -274,7 +274,7 @@ func (h *catalogHandlers) resolveGenericTemplateMCP(ids []string, projectID stri
 			}
 			continue
 		}
-		for _, server := range h.repo.MCPServers() {
+		for _, server := range h.assetStore.MCPServers() {
 			if server.Scope != "project" || server.ProjectID != projectID || server.MarketID == "" {
 				continue
 			}
@@ -291,15 +291,17 @@ func (h *catalogHandlers) resolveGenericTemplateMCP(ids []string, projectID stri
 // sandbox the project can actually run, so a deployment without the built-in
 // "local" profile still adopts the template.
 func (h *catalogHandlers) genericTemplateSandbox(preferred, projectID string) string {
-	if profile, found := h.repo.Sandbox(preferred); found && (profile.ProjectID == projectID || profile.ProjectID == "" || profile.Shared) {
+	catalog := h.sandboxStorage()
+	if profile, found := catalog.Sandbox(preferred); found && (profile.ProjectID == projectID || profile.ProjectID == "" || profile.Shared) {
 		return profile.ID
 	}
-	for _, profile := range h.repo.Sandboxes() {
+	profiles := catalog.Sandboxes()
+	for _, profile := range profiles {
 		if profile.ProjectID == projectID {
 			return profile.ID
 		}
 	}
-	for _, profile := range h.repo.Sandboxes() {
+	for _, profile := range profiles {
 		if profile.Shared || profile.ProjectID == "" {
 			return profile.ID
 		}

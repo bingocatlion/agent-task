@@ -230,7 +230,7 @@ func TestUpdateCustomMCPKeepsScopeAndClearsIcon(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{deps: &deps{repo: st}}
-	s.mcp = &mcpHandlers{deps: s.deps}
+	s.mcp = &mcpHandlers{deps: s.deps, assetStore: s.deps.repo.CatalogRepo}
 	g := gin.New()
 	g.PUT("/api/mcp-servers", s.mcp.mcpServers)
 	req := httptest.NewRequest(http.MethodPut, "/api/mcp-servers", bytes.NewBufferString(`{"id":"custom","name":"New","scope":"personal","ownerUserId":99,"projectId":"other","iconUrl":"https://bad.example/icon.svg","transport":"http","url":"https://new.example/mcp"}`))
@@ -258,7 +258,7 @@ func TestUpdateMarketMCPIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{deps: &deps{repo: st}}
-	s.mcp = &mcpHandlers{deps: s.deps}
+	s.mcp = &mcpHandlers{deps: s.deps, assetStore: s.deps.repo.CatalogRepo}
 	g := gin.New()
 	g.PUT("/api/mcp-servers", s.mcp.mcpServers)
 	req := httptest.NewRequest(http.MethodPut, "/api/mcp-servers", bytes.NewBufferString(`{"id":"market","name":"Changed","transport":"http","url":"https://changed.example/mcp"}`))

@@ -7,15 +7,14 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/gitcredentialstore"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 type gitHTTPHostTrustHandlers struct {
 	*deps
-	hosts *repo.GitHTTPHostTrustRepo
+	hosts gitcredentialstore.HTTPHosts
 }
 
 func (h *gitHTTPHostTrustHandlers) list(c *gin.Context) {
@@ -65,9 +64,9 @@ func (h *gitHTTPHostTrustHandlers) save(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	entry := repo.PlatformGitHTTPHost{Host: host}
+	entry := gitcredentialstore.HTTPHost{Host: host}
 	if err := h.hosts.CreatePlatformGitHTTPHost(c.Request.Context(), &entry); err != nil {
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
+		if errors.Is(err, gitcredentialstore.ErrHTTPHostExists) {
 			c.JSON(http.StatusConflict, gin.H{"error": "该 HTTP Git 主机已授权"})
 		} else {
 			respond(c, err)
@@ -92,7 +91,7 @@ func (h *gitHTTPHostTrustHandlers) remove(c *gin.Context) {
 		return
 	}
 	if err := h.hosts.DeletePlatformGitHTTPHost(c.Request.Context(), host, revision); err != nil {
-		if errors.Is(err, repo.ErrGitHTTPHostChanged) {
+		if errors.Is(err, gitcredentialstore.ErrHTTPHostChanged) {
 			c.JSON(http.StatusPreconditionFailed, gin.H{"code": "http_host_trust_changed", "error": "主机授权已变更，请刷新后重试"})
 		} else {
 			respond(c, err)

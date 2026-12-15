@@ -1,0 +1,35 @@
+{
+  "version": 15,
+  "collections": [
+    "execution_notification_receivers",
+    "execution_notification_sender_bindings",
+    "execution_notification_link_challenges",
+    "execution_notification_incoming_events",
+    "execution_notification_trials"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_notification_bots",
+      "name": "notification_receiver_catalog_order",
+      "fields": ["receive_slot", "_id"]
+    },
+    {
+      "collection": "execution_notification_sender_bindings",
+      "name": "notification_binding_public_id",
+      "fields": ["public_id"],
+      "unique": true,
+      "partialNonEmptyString": "public_id"
+    },
+    {
+      "collection": "execution_notification_sender_bindings",
+      "name": "notification_binding_account",
+      "fields": ["user_id", "confirmed_at", "_id"]
+    },
+    {
+      "collection": "execution_notification_link_challenges",
+      "name": "notification_link_retention",
+      "fields": ["purge_at"],
+      "expireAfterSeconds": 0
+    }
+  ]
+}

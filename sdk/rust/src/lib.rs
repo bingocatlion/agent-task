@@ -3,12 +3,18 @@
 pub mod checklists;
 pub mod credentials;
 pub mod documents;
+pub mod execution;
+mod execution_routes;
+pub mod hub_workbench;
 pub mod leases;
 pub mod memory;
 pub mod platform;
 pub mod project_rules;
 pub mod repositories;
 pub mod task_commands;
+
+#[cfg(target_arch = "wasm32")]
+mod execution_web;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_support;
@@ -33,6 +39,7 @@ pub enum Error {
         status: u16,
         code: String,
         message: String,
+        request_id: Option<String>,
     },
     #[error("the execution platform returned a run outside the expected project")]
     ProjectMismatch,
@@ -40,13 +47,18 @@ pub enum Error {
     RunMismatch,
     #[error("the artifact is not listed on the selected run")]
     ArtifactNotFound,
+    #[error("Hub returned different checklist confirmation coordinates")]
+    ChecklistConfirmationMismatch,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct Fault {
-    code: Option<String>,
-    #[serde(alias = "error")]
-    message: Option<String>,
+    code: Option<serde_json::Value>,
+    error: Option<serde_json::Value>,
+    message: Option<serde_json::Value>,
+    #[serde(rename = "requestId")]
+    camel_request_id: Option<serde_json::Value>,
+    request_id: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -301,6 +313,12 @@ impl Transport {
         let http = http
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(30));
+        #[cfg(not(target_arch = "wasm32"))]
+        let http = if base.scheme() == "http" {
+            http.no_proxy()
+        } else {
+            http
+        };
         let http = http.build().map_err(Error::Transport)?;
         Ok(Self { base, token, http })
     }
@@ -332,16 +350,47 @@ impl Transport {
         if let Some(body) = body {
             request = request.json(body);
         }
+        self.send(request).await
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
         let response = request.send().await.map_err(Error::Transport)?;
         let status = response.status();
         if !status.is_success() {
-            let fault = response.json::<Fault>().await.ok();
-            let (code, message) = fault.map_or((None, None), |fault| (fault.code, fault.message));
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .and_then(|header| header.to_str().ok())
+                .map(str::to_owned);
+            let fault = response.json::<Fault>().await.unwrap_or_default();
+            let code = match fault.code {
+                Some(serde_json::Value::String(code)) => code,
+                Some(serde_json::Value::Number(code)) => code.to_string(),
+                _ => "HTTP_ERROR".into(),
+            };
+            let message = fault
+                .error
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| fault.message.as_ref().and_then(serde_json::Value::as_str))
+                .filter(|message| !message.is_empty())
+                .unwrap_or("Mantis returned an unexpected response.")
+                .into();
+            let request_id = request_id.or_else(|| {
+                [fault.camel_request_id, fault.request_id]
+                    .iter()
+                    .find_map(|value| {
+                        value
+                            .as_ref()
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    })
+            });
             return Err(Error::Api {
                 status: status.as_u16(),
-                code: code.unwrap_or_else(|| "HTTP_ERROR".into()),
-                message: message
-                    .unwrap_or_else(|| "Mantis returned an unexpected response.".into()),
+                code,
+                message,
+                request_id,
             });
         }
         Ok(response)

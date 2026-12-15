@@ -16,8 +16,8 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
   const context = {
-    fetch: async path => {
-      calls.push(['fetch', path]);
+    executionResponse: async path => {
+      calls.push(['executionResponse', path]);
       await waiting;
       return {
         ok: status === 200, status,
@@ -45,7 +45,7 @@ async function testDownload({status = 200, type = 'application/zip', message = '
   await task;
   assert.equal(button.disabled, false);
   assert.equal(button.textContent, '下载静态文件');
-  assert.deepEqual(calls[0], ['fetch', '/api/runs/run%3Ftest/preview/download']);
+  assert.deepEqual(calls[0], ['executionResponse', '/api/runs/run%3Ftest/preview/download']);
   timers.forEach(callback => callback());
   return {calls, notifications};
 }

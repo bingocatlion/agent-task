@@ -1,0 +1,44 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_scoped_membership_and_workflow_source_evidence_verified_on_synthetic_fixture",
+  "mysql": {
+    "version": "8.4.13",
+    "architecture": "linux/arm64",
+    "imageDigest": "sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "fixture": "two separate empty disposable loopback schemas for final evidence and v1 regression"
+  },
+  "sourceSHA256": "51c11e9e1d1f387456f2ff3da8f95c74c2e854a9436a18efa17bbe0bd14f3f5d",
+  "previousAudit": "mysql-dispatch-migration-source-audit-receipt.json",
+  "entryPoint": [
+    "agentflow",
+    "-db-driver",
+    "mysql",
+    "-db-action",
+    "migration-source-evidence",
+    "-db-project",
+    "<project-id>"
+  ],
+  "fixtureCoverage": [
+    "Project owner and member role and exact IDs greater than 2^53.",
+    "Explicit legacy generic workflow reference and exclusion of unreferenced templates and unrelated projects.",
+    "Original workflow revision IDs, retained history after a head was removed, and older unscoped snapshots retained after assignment to the project.",
+    "Physical source paths and SHA-256 of MySQL native UTF-8 JSON checked against source values.",
+    "Cross-project or inconsistent revision IDs rejected; run input, workflow script, project tokens and unrelated payloads omitted from evidence."
+  ],
+  "verification": {
+    "race": true,
+    "tests": [
+      "TestMySQLMigrationSourceEvidence",
+      "TestMySQLDispatchMigrationAudit",
+      "TestDispatchMigrationAuditRequiresMySQLAndExplicitProject"
+    ],
+    "log": "mysql-migration-source-evidence-final-cli-race.log",
+    "sha256": "304fc905afad4cf170e7376f6e5443bd70233355c502a7fe43345be6031362fb"
+  },
+  "remaining": [
+    "Run source audit against a sanitized copy of the actual legacy MySQL source after controlled freeze.",
+    "Export full scoped data, verify target import with original IDs/ACL/approvals/artifacts and test write cutover and rollback."
+  ]
+}

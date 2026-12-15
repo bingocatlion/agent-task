@@ -1,0 +1,428 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "group_durability_verified_create_and_replay_gate_failed",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "backendVersion": "7.0.34",
+    "databaseTLSVerified": true,
+    "replicaSet": "mantis-exec-mongo-9aez",
+    "majorityVotes": 2,
+    "defaultWriteConcern": {
+      "w": "majority",
+      "wtimeout": 0
+    },
+    "members": [
+      {
+        "name": "mantis-exec-mongo-9aez-db1:27017",
+        "state": "PRIMARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db2:27017",
+        "state": "SECONDARY",
+        "health": 1
+      },
+      {
+        "name": "mantis-exec-mongo-9aez-db3:27017",
+        "state": "SECONDARY",
+        "health": 1
+      }
+    ],
+    "executionSchema": 17,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "workerConcurrency": 2,
+    "runnerProcesses": 1,
+    "databaseArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "unauthenticatedAdministrativeReadRejected": true
+  },
+  "binaryEvidence": {
+    "linuxArm64APIAndWorkerSHA256": "fc46dc653771083e1831805540b5cae8eb0fa3f4dd00289daedb6a955ceafd1f",
+    "linuxArm64TemporaryBuildLinkFlags": "-s -w",
+    "darwinArm64RunnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+    "buildLog": {
+      "file": "production-linux-grouped-majority-stripped.log",
+      "sha256": "34b7d6fac65c3d8e988e4bc165f466e8619671681eebf5b0b85e4c29f23efefc"
+    }
+  },
+  "timing": {
+    "service_metric": "execution_system",
+    "request_body_read_metric": "execution_request_body_read",
+    "client_round_trip": "request_start_to_response_body_complete",
+    "percentile_method": "nearest_rank"
+  },
+  "startedAt": "2026-12-14T07:15:42.940Z",
+  "fixture": {
+    "project_id": "capacity-rf3-fbabf4d9d34aae74",
+    "workflow_id": "capacity-rf3-fbabf4d9d34aae74-flow",
+    "runner_id": "runner-AMENpsck70YT3r8q",
+    "batch": "mongo-rf3-grouped-majority-c20"
+  },
+  "workload": {
+    "runs": 100,
+    "concurrency": 20,
+    "request_timeout_ms": 15000
+  },
+  "preflight": {
+    "attempted": 100,
+    "verified_absent_with_timing": 100
+  },
+  "priorSettledRunsBeforeLoad": 402,
+  "baseline": {
+    "receipt": "mongodb-execution-rf3-combined-reads-capacity-receipt.json",
+    "sameHostAndReplicaFixture": true,
+    "serviceP95Ms": {
+      "dispatch_create": 153.5,
+      "read_run": 10.942,
+      "dispatch_replay": 18.802,
+      "read_dispatch_key": 12.414
+    }
+  },
+  "candidate": {
+    "source": "mongodb-rf3-grouped-majority-c20.json",
+    "sha256": "cc954d9457e9dd1af0dffd8ef3f0a9f49154a6b23b13b8dbcab2dc323e77e2d4",
+    "capacityExit": 1,
+    "distinctFreshIDs": 100,
+    "errors": [],
+    "operations": {
+      "dispatch_create": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 236.297,
+          "p95_ms": 520.132,
+          "p99_ms": 635.919,
+          "max_ms": 698.855
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.002,
+          "p95_ms": 0.007,
+          "p99_ms": 0.015,
+          "max_ms": 0.059
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 247.18670799999995,
+          "p95_ms": 533.5031250000002,
+          "p99_ms": 647.390292,
+          "max_ms": 707.2725829999999
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 2.037,
+            "p95_ms": 11.436,
+            "p99_ms": 24.733,
+            "max_ms": 27.075
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 51.364,
+            "p95_ms": 90.448,
+            "p99_ms": 90.625,
+            "max_ms": 91.784
+          },
+          "execution_dispatch_engine": {
+            "samples": 100,
+            "p50_ms": 178.727,
+            "p95_ms": 427.762,
+            "p99_ms": 544.581,
+            "max_ms": 606.912
+          },
+          "execution_dispatch_mongo_admission_wait": {
+            "samples": 100,
+            "p50_ms": 99.818,
+            "p95_ms": 279.042,
+            "p99_ms": 335.638,
+            "max_ms": 457.518
+          },
+          "execution_dispatch_mongo_admission_batch": {
+            "samples": 92,
+            "p50_ms": 37.492,
+            "p95_ms": 86.421,
+            "p99_ms": 125.137,
+            "max_ms": 125.137
+          },
+          "execution_dispatch_mongo_transaction": {
+            "samples": 100,
+            "p50_ms": 36.328,
+            "p95_ms": 86.421,
+            "p99_ms": 125.137,
+            "max_ms": 125.137
+          },
+          "execution_dispatch_mongo_retry": {
+            "samples": 19,
+            "p50_ms": 10.443,
+            "p95_ms": 43.272,
+            "p99_ms": 43.272,
+            "max_ms": 43.272
+          }
+        }
+      },
+      "read_run": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 43.393,
+          "p95_ms": 65.643,
+          "p99_ms": 65.926,
+          "max_ms": 66.113
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 61.219084000000066,
+          "p95_ms": 81.17466599999989,
+          "p99_ms": 81.80837500000007,
+          "max_ms": 83.65637500000003
+        }
+      },
+      "dispatch_replay": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 96.68,
+          "p95_ms": 171.158,
+          "p99_ms": 173.034,
+          "max_ms": 173.613
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.002,
+          "p95_ms": 0.013,
+          "p99_ms": 0.333,
+          "max_ms": 0.634
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 121.29966699999977,
+          "p95_ms": 179.40483300000005,
+          "p99_ms": 184.12033399999996,
+          "max_ms": 185.10029200000008
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 2.975,
+            "p95_ms": 16.616,
+            "p99_ms": 19.704,
+            "max_ms": 23.81
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 91.921,
+            "p95_ms": 168.178,
+            "p99_ms": 169.093,
+            "max_ms": 171.185
+          }
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 59.565,
+          "p95_ms": 129.317,
+          "p99_ms": 131.766,
+          "max_ms": 140.168
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 74.07895899999994,
+          "p95_ms": 145.36608400000023,
+          "p99_ms": 153.40962499999978,
+          "max_ms": 153.98325000000023
+        }
+      }
+    },
+    "reportedBatchDurationSamples": 92,
+    "positiveRetrySpanSamples": 19,
+    "localAdmissionBypassSamples": 0,
+    "slowestCreates": [
+      {
+        "key": "execution-capacity-mongo-rf3-grouped-majority-c20-0085",
+        "serviceMs": 698.855,
+        "stageMs": {
+          "execution_authentication": 2.767,
+          "execution_dispatch_prepare": 88.637,
+          "execution_dispatch_engine": 606.912,
+          "execution_dispatch_mongo_admission_wait": 457.518,
+          "execution_dispatch_mongo_transaction": 65.387,
+          "execution_dispatch_mongo_retry": 24.678
+        }
+      },
+      {
+        "key": "execution-capacity-mongo-rf3-grouped-majority-c20-0083",
+        "serviceMs": 635.919,
+        "stageMs": {
+          "execution_authentication": 0.83,
+          "execution_dispatch_prepare": 90.448,
+          "execution_dispatch_engine": 544.581,
+          "execution_dispatch_mongo_admission_wait": 335.638,
+          "execution_dispatch_mongo_admission_batch": 125.137,
+          "execution_dispatch_mongo_transaction": 125.137,
+          "execution_dispatch_mongo_retry": 43.272
+        }
+      },
+      {
+        "key": "execution-capacity-mongo-rf3-grouped-majority-c20-0093",
+        "serviceMs": 635.857,
+        "stageMs": {
+          "execution_authentication": 1.972,
+          "execution_dispatch_prepare": 89.884,
+          "execution_dispatch_engine": 543.892,
+          "execution_dispatch_mongo_admission_wait": 335.57,
+          "execution_dispatch_mongo_admission_batch": 125.137,
+          "execution_dispatch_mongo_transaction": 125.137,
+          "execution_dispatch_mongo_retry": 43.272
+        }
+      },
+      {
+        "key": "execution-capacity-mongo-rf3-grouped-majority-c20-0090",
+        "serviceMs": 626.287,
+        "stageMs": {
+          "execution_authentication": 1.545,
+          "execution_dispatch_prepare": 90.382,
+          "execution_dispatch_engine": 534.272,
+          "execution_dispatch_mongo_admission_wait": 332.674,
+          "execution_dispatch_mongo_admission_batch": 125.137,
+          "execution_dispatch_mongo_transaction": 125.137,
+          "execution_dispatch_mongo_retry": 43.272
+        }
+      },
+      {
+        "key": "execution-capacity-mongo-rf3-grouped-majority-c20-0082",
+        "serviceMs": 523.63,
+        "stageMs": {
+          "execution_authentication": 2.053,
+          "execution_dispatch_prepare": 89.63,
+          "execution_dispatch_engine": 431.876,
+          "execution_dispatch_mongo_admission_wait": 279.042,
+          "execution_dispatch_mongo_admission_batch": 57.93,
+          "execution_dispatch_mongo_transaction": 57.93
+        }
+      }
+    ],
+    "writeGate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "failed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 520.132,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 171.158,
+          "passed": false
+        }
+      }
+    }
+  },
+  "nativeFirstRun": {
+    "sourceAPI": "http://127.0.0.1:63372",
+    "dispatchKey": "execution-capacity-mongo-rf3-grouped-majority-c20-0001",
+    "runID": "run-1797232543194550255",
+    "byKeyRunID": "run-1797232543194550255",
+    "runStatus": "succeeded",
+    "proofStatus": "succeeded",
+    "proofOutputVerified": true,
+    "proof": "scylladb-capacity-runner-proof",
+    "dispatchSettled": true,
+    "runnerID": "runner-AMENpsck70YT3r8q",
+    "source": "mongodb-rf3-grouped-majority-native-terminal.json"
+  },
+  "regression": {
+    "topLevelRaceSuitePassed": 40,
+    "additionalLostCommitReplyPassed": true,
+    "multiMemberOptInCasesSkippedOnRF1": [
+      "TestMongoExecutionDispatchSurvivesPrimaryChange",
+      "TestMongoExecutionDecisionSurvivesPrimaryChange"
+    ],
+    "nodeParserTestPassed": 6,
+    "verifiedCases": [
+      "majority commit before acknowledgement",
+      "caller cancellation after group admission",
+      "semantic rollback with no early acknowledgement",
+      "independent connection replay",
+      "fixed lane FIFO and compatibility",
+      "same-commit retry after a lost reply"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-grouped-majority-real-store-race.log",
+        "sha256": "76ead27078e852fa4c61c020f1ecc47afb239b405d21934b31b1313d5ac1246f"
+      },
+      {
+        "file": "mongodb-grouped-majority-lost-commit-real-store-race.log",
+        "sha256": "b0c56d1bc84c26fd068be25e877ceba44da0dbd2c62f718049759371dae283cc"
+      },
+      {
+        "file": "mongodb-grouped-majority-node-parser.log",
+        "sha256": "409696f93c3224a38720c0a28e529e94a9deef421d8e3002f9ff8adbfd2a3d2b"
+      }
+    ]
+  },
+  "conclusion": "The candidate failed both service-side write gates on the one-host replica set. Both ordinary read phases slowed compared with the independent prior round, so this round does not isolate a causal application regression. Physical deployment and the 100 ms gate remain open.",
+  "waveCompleted": {
+    "receipt": "mongodb-grouped-majority-c20-drained-fixture.json",
+    "capturedAt": "2026-12-14T07:17:28.468939+00:00",
+    "successfulRuns": 100,
+    "settledRuns": 100
+  },
+  "environmentObservation": {
+    "collectedAfterWorkloadAndDrain": true,
+    "candidateApiStartupToWorkloadSeconds": 3.935,
+    "priorApiStartupToWorkloadSeconds": 2.878,
+    "hostActiveLogicalCPUs": 12,
+    "hostLoadAverage1Minute": 17.72,
+    "hostSwapInUseMiB": 810.62,
+    "guestMemoryAvailableKiB": 6108208,
+    "guestCpuPressureSomeAvg10": 1.93,
+    "guestIoPressureSomeAvg10": 3.0,
+    "containerCgroupsWithCpuThrottling": 0,
+    "mongoNodesWithCacheSpaceTimeouts": 0,
+    "logs": [
+      {
+        "file": "mongodb-grouped-majority-host-vm-container-snapshot.log",
+        "sha256": "928f0530b1d81b1e4c5a613e702433a8dd2ce5784c2d03f263801f4e972af465"
+      },
+      {
+        "file": "mongodb-grouped-majority-post-drain-node-1.json",
+        "sha256": "26b63466ccd5056c55575f0e69f2a05af06d236bba982d25778408cd7d4895c6"
+      },
+      {
+        "file": "mongodb-grouped-majority-post-drain-node-2.json",
+        "sha256": "266422e11be5746fe080b33b692696eac21d619b197d6776776185a0231ee703"
+      },
+      {
+        "file": "mongodb-grouped-majority-post-drain-node-3.json",
+        "sha256": "962179d7ae38772a47e29aa5e64844ccf0d02f3f6b612cb8e90fd0c46be92789"
+      }
+    ],
+    "limitations": "Snapshots were taken after the drain. No concurrent trace ties host load, cgroup, WiredTiger, or network to specific slow requests."
+  }
+}

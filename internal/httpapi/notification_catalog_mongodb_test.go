@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"agentflow/internal/credcrypt"
+	"agentflow/internal/domain"
+	"agentflow/internal/notification"
+	"agentflow/internal/repo"
+	executionmongo "agentflow/internal/runstore/mongodb"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestMongoNotificationHTTPSetupWorkflowAndPermissions(t *testing.T) {
+	ctx, db := newHTTPMongoExecutionFixture(t)
+	projects, err := executionmongo.OpenProjectsRepo(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := executionmongo.OpenAccountsRepo(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := executionmongo.OpenTokensRepo(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := credcrypt.Parse("notification-http-fixture:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xbb}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices, err := executionmongo.OpenNotificationsRepo(ctx, db, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflows, err := executionmongo.OpenWorkflowsRepo(ctx, db, executionmongo.WorkflowLookups{NotificationBinding: notices.ValidateWorkflowNotificationBindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sql.Close)
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_BOT_WORKERS_ENABLED", "true")
+	fixtureUser := func(label string) (int64, map[string]string) {
+		t.Helper()
+		login := "mongo-notification-" + label
+		account, err := accounts.RefreshIdentity(domain.User{LoginName: login})
+		if err != nil || account.ID <= 0 {
+			t.Fatalf("create fixture user %q: %v", label, err)
+		}
+		raw := "fixture-notification-token-" + label
+		digest := sha256.Sum256([]byte(raw))
+		if err := tokens.PutAPIToken(domain.APIToken{ID: login, UserID: account.ID, TokenHash: hex.EncodeToString(digest[:])}); err != nil {
+			t.Fatal(err)
+		}
+		return account.ID, map[string]string{"Authorization": "Bearer " + raw}
+	}
+	owner, ownerToken := fixtureUser("owner")
+	member, memberToken := fixtureUser("member")
+	viewer, viewerToken := fixtureUser("viewer")
+	_, outsiderToken := fixtureUser("outsider")
+	const projectID = "mongo-notification-http-project"
+	if err := projects.PutProject(domain.Project{
+		ID: projectID, Name: "Notifications project", OwnerID: owner,
+		Members: []domain.ProjectMember{{UserID: member, Role: domain.ProjectRoleMember}, {UserID: viewer, Role: domain.ProjectRoleViewer}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := &deps{repo: sql, projectAccess: projects, accountStore: accounts, tokenStore: tokens, workflowReader: workflows}
+	// The local adapter only simulates credential verification. No provider
+	// receiver, session lookup or notification send is started or called.
+	service := notification.New(sql)
+	service.Interactions.RegisterChannel(stubChannel{kind: domain.BotChannelDingTalk})
+	h := &notificationHandlers{deps: d, catalog: notices, service: service}
+	catalog := &catalogHandlers{deps: d, notifications: h, workflowStore: workflows, assetStore: sql.CatalogRepo}
+	router := gin.New()
+	router.Use((&tokenHandlers{deps: d}).userAccessAuth())
+	const botPath, workflowPath = "/api/notification-bots", "/api/workflows"
+	router.GET(botPath, h.bots)
+	router.POST(botPath, h.bots)
+	router.PUT(botPath+"/:id", h.bot)
+	router.DELETE(botPath+"/:id", h.bot)
+	router.POST(botPath+"/:id/test", h.test)
+	router.PUT(workflowPath, catalog.workflows)
+	check := func(method, url string, body any, headers map[string]string, status int) []byte {
+		t.Helper()
+		response := requestWithHeaders(t, router, method, url, body, headers)
+		if response.Code != status {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, url, response.Code, status, response.Body.String())
+		}
+		return response.Body.Bytes()
+	}
+	config := map[string]any{
+		"projectId": projectID, "name": "Project notifications", "channel": "dingtalk", "botId": "local-app",
+		"secret": "good", "enabled": true, "interactionEnabled": true, "tenantKey": "local-corp",
+	}
+	check(http.MethodPost, botPath, config, viewerToken, http.StatusForbidden)
+	check(http.MethodPost, botPath, config, outsiderToken, http.StatusForbidden)
+	public := check(http.MethodPost, botPath, config, ownerToken, http.StatusOK)
+	var bot domain.NotificationBot
+	if err := json.Unmarshal(public, &bot); err != nil || bot.ID == "" || bot.OwnerID != owner ||
+		bot.TenantState != domain.BotTenantAwaiting || bot.CredentialFormat != "encrypted" ||
+		bytes.Contains(public, []byte(`"secret":`)) || bytes.Contains(public, []byte("lf1:")) {
+		t.Fatalf("unexpected public configuration: %v", err)
+	}
+	if _, err := sql.NotificationBot(bot.ID); err == nil {
+		t.Fatal("the notification configuration was written to SQL")
+	}
+	list := botPath + "?projectId=" + projectID
+	var bots []domain.NotificationBot
+	if err := json.Unmarshal(check(http.MethodGet, list, nil, viewerToken, http.StatusOK), &bots); err != nil ||
+		len(bots) != 1 || bots[0].ID != bot.ID {
+		t.Fatalf("project viewer could not inspect stored notifications: %v", err)
+	}
+	check(http.MethodGet, list, nil, outsiderToken, http.StatusForbidden)
+	wf := domain.WorkflowDefinition{
+		ID: "http-notification-workflow", Name: "Notification workflow", ProjectID: projectID, AutoSelectSandbox: true,
+		Notifications: []domain.NotificationBinding{{BotID: bot.ID, Events: []string{"succeeded"}, Scope: "run"}},
+	}
+	check(http.MethodPut, workflowPath, wf, viewerToken, http.StatusForbidden)
+	check(http.MethodPut, workflowPath, wf, memberToken, http.StatusBadRequest)
+	if state, err := notices.RecordBotTenantCandidate(bot.ID, "local-corp", "fixture-receiver-event", bot.CredentialVersion); err != nil ||
+		state != domain.BotTenantLocked {
+		t.Fatalf("persist fixture receiver event: %v", err)
+	}
+	bot, err = notices.NotificationBot(bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := botPath + "/" + bot.ID
+	now := time.Now().UTC()
+	binding := domain.BotUserBinding{
+		ID: "fixture-binding", ConfigID: bot.ID, BotID: bot.IdentityScope(), Channel: bot.ChannelKind(),
+		SenderID: "fixture-member-sender", SenderName: "Bound viewer", UserID: viewer, UpdatedAt: now,
+	}
+	update := map[string]any{
+		"name": bot.Name, "botId": bot.BotID, "enabled": true, "targetId": binding.SenderID, "configVersion": bot.ConfigVersion,
+	}
+	check(http.MethodPut, item, update, memberToken, http.StatusForbidden)
+	check(http.MethodPut, item, update, ownerToken, http.StatusConflict)
+	bindingRevision, err := notices.RecordNotificationRecipient(ctx, bot, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(http.MethodPut, item, update, ownerToken, http.StatusConflict)
+	check(http.MethodPost, item+"/test", nil, ownerToken, http.StatusServiceUnavailable)
+	at := now.Add(time.Millisecond)
+	if err := notices.RecordVerifiedNotificationTrial(ctx, bot, bindingRevision, domain.NotificationDelivery{
+		ID: "fixture-http-delivery", ProjectID: projectID, BotID: bot.ID, EventType: "test", TargetType: "single",
+		TargetID: binding.SenderID, Status: "sent", PlatformMessageID: "fixture-receipt-from-local-adapter",
+		SendKey: "fixture-http-intent", DeliveryGeneration: 1, SendStartedAtUS: now.UnixMicro(), SentAt: &at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	public = check(http.MethodPut, item, update, ownerToken, http.StatusOK)
+	if err := json.Unmarshal(public, &bot); err != nil || bot.Target == nil || bot.Target.VerifiedAt == nil {
+		t.Fatalf("verified target was not selected: %v", err)
+	}
+	check(http.MethodPut, item, update, ownerToken, http.StatusConflict)
+	check(http.MethodPut, workflowPath, wf, memberToken, http.StatusOK)
+	if err := notices.RevokeNotificationRecipient(ctx, bot.ID, binding.SenderID, bindingRevision, viewer); err != nil {
+		t.Fatal(err)
+	}
+	revised, ok := workflows.Workflow(wf.ID)
+	if !ok {
+		t.Fatal("the workflow was not saved in MongoDB")
+	}
+	revised.Name = "Workflow change after revocation"
+	check(http.MethodPut, workflowPath, revised, memberToken, http.StatusBadRequest)
+	check(http.MethodDelete, item, nil, viewerToken, http.StatusForbidden)
+	check(http.MethodDelete, item, nil, ownerToken, http.StatusOK)
+}

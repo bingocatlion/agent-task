@@ -1,0 +1,20 @@
+{
+  "kind": "scylladb-v26-tls-isolated-component-r4",
+  "passed": false,
+  "goExit": 1,
+  "successfulPhases": [
+    "preflight",
+    "catalog"
+  ],
+  "firstFailure": "Apply controller refused exact recovery table grants; no apply or verify receipt was emitted.",
+  "controllerSHA256": "d484abd7d8d90f7d0013fd892c8c03502df7be4758281c32ff05a428d237ae32",
+  "testManifestSHA256": "11a3bfa1bf2a1acbbc1f80b939cbd9f5c70fc072ce556673675c8b27494f0706",
+  "mountMetadataSHA256": "04dc9b0ea13c392653120ea8dd2df5e46daa9a3163a3d731971dfcf0bda24a9f",
+  "preflightSHA256": "37e5e1d1f8a3521f8d27e3c09c816632102d356c16f402c7580e5a8d2a83ba01",
+  "catalogSHA256": "c0181a6a767d130b56fb759f9a7735f48afa233fa20ab18a1a994a53268c447a",
+  "minimumPhysicalAvailableBytes": 7017349120,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned container, named volume, network, scratch and RAM removed.",
+  "rawEvidenceFiles": 36,
+  "evidenceManifestSHA256": "d78329f048cfd481660a69972830d42308617df4282ae7d48952e031431b64a5"
+}

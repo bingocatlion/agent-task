@@ -120,36 +120,8 @@ func TestRoomViewsFiltersSignalsAndFallbacks(t *testing.T) {
 func TestRunPaginationTimingAndFilterHelpers(t *testing.T) {
 	s := cvEStore(t)
 	now := time.Now().UTC()
-	logs := []domain.LogRecord{
-		{Sequence: 1, Body: "one", Context: domain.TelemetryContext{NodeID: "a"}},
-		{Sequence: 2, Body: "two", Context: domain.TelemetryContext{NodeID: "b"}},
-		{Sequence: 3, Body: "three", Context: domain.TelemetryContext{NodeID: "a"}},
-	}
-	page := buildLogPage(logs, 3, "a", 0, 0, false, false, 1)
-	if len(page.Logs) != 1 || page.Logs[0].Sequence != 3 || !page.HasMore {
-		t.Fatalf("log page=%+v", page)
-	}
-	page = buildLogPage(logs, 3, "", 1, 3, true, true, 10)
-	if len(page.Logs) != 2 || page.Logs[0].Sequence != 2 || page.Logs[1].Sequence != 3 {
-		t.Fatalf("cursor log page=%+v", page)
-	}
-	events := []domain.TelemetryEvent{
-		{Sequence: 1, NodeID: "a", Source: domain.TelemetrySource{Adapter: "cli"}},
-		{Sequence: 2, NodeID: "b", Source: domain.TelemetrySource{Adapter: "runner"}},
-		{Sequence: 3, NodeID: "a", Source: domain.TelemetrySource{Adapter: "cli"}},
-	}
-	telemetry := buildTelemetryPage(events, 3, "a", "cli", 0, 0, false, false, 1)
-	if len(telemetry.Events) != 1 || telemetry.Events[0].Sequence != 3 || !telemetry.HasMore {
-		t.Fatalf("telemetry page=%+v", telemetry)
-	}
 	if clampPageLimit(-1) != defaultLogPageSize || clampPageLimit(5000) != maxLogPageSize || clampPageLimit(25) != 25 {
 		t.Fatal("page limit clamp")
-	}
-	if indexes, more := pageByCursor(3, 0, 0, false, false, 2, func(i int) int64 { return int64(i + 1) }); len(indexes) != 2 || !more {
-		t.Fatalf("indexes=%v more=%v", indexes, more)
-	}
-	if indexes, more := pageByCursor(0, 0, 0, false, false, 2, func(int) int64 { return 0 }); len(indexes) != 0 || more {
-		t.Fatalf("empty indexes=%v more=%v", indexes, more)
 	}
 	if nodeWhere, args := s.nodeIDFilter("payload", "node"); nodeWhere == "" || len(args) != 2 {
 		t.Fatalf("node filter=%q %v", nodeWhere, args)
@@ -157,10 +129,10 @@ func TestRunPaginationTimingAndFilterHelpers(t *testing.T) {
 	if nodeWhere, args := s.nodeIDFilter("payload", ""); nodeWhere != "" || args != nil {
 		t.Fatalf("empty node filter=%q %v", nodeWhere, args)
 	}
-	if filter := adapterSQLFilter("runner"); filter.clause == "" || len(filter.args) != 1 {
+	if filter := adapterSQLFilter("runner", "adapter"); filter.clause == "" || len(filter.args) != 1 {
 		t.Fatalf("adapter filter=%+v", filter)
 	}
-	if filter := adapterSQLFilter(""); filter.clause != "" {
+	if filter := adapterSQLFilter("", "adapter"); filter.clause != "" {
 		t.Fatalf("empty adapter=%+v", filter)
 	}
 
@@ -189,11 +161,7 @@ func TestRunPaginationTimingAndFilterHelpers(t *testing.T) {
 	if err := parallel(func() error { return nil }, func() error { return errors.New("parallel failure") }); err == nil {
 		t.Fatal("parallel error lost")
 	}
-	values := []int{3, 1, 2}
-	sortSliceStable(values, func(a, b int) bool { return a < b })
-	if values[0] != 1 || values[2] != 3 {
-		t.Fatalf("sorted=%v", values)
-	}
+
 }
 
 func TestCatalogValidationDeletionAndBuiltins(t *testing.T) {

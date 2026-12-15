@@ -20,7 +20,7 @@ func (h *assistantHandlers) validateSessionProjectCredentials(c *gin.Context, se
 		c.JSON(http.StatusForbidden, gin.H{"error": "仅有权限的普通项目会话可以绑定项目凭据"})
 		return false
 	}
-	if _, err := h.repo.ProjectCredentialVariableNames(c.Request.Context(), session.ProjectID, session.ProjectCredentialIDs); err != nil {
+	if _, err := h.authorizedCredentialNames(c.Request, session.ProjectID, session.ProjectCredentialIDs, userID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return false
 	}
@@ -53,7 +53,7 @@ func (h *assistantHandlers) sessionProjectCredentialContext(c *gin.Context, sess
 		}
 		return assistantProjectCredentialNotes{changes: "\n本轮无权使用已绑定的项目凭据。继续处理用户请求，仅在任务确实需要凭据时说明。\n"}, observations, true
 	}
-	items, err := h.repo.AvailableProjectCredentialMetadata(c.Request.Context(), session.ProjectID, session.ProjectCredentialIDs)
+	items, err := h.availableCredentialMetadata(c.Request, session.ProjectID, session.ProjectCredentialIDs, userID)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return assistantProjectCredentialNotes{}, nil, false

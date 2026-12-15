@@ -1,0 +1,152 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mysql_scylladb_v23_actual_authenticated_tls_offline_staging_verified",
+  "source": {
+    "engine": "mysql",
+    "version": "8.4.13",
+    "writeFenceEnforced": true
+  },
+  "target": {
+    "engine": "scylladb",
+    "version": "2025.1.17",
+    "catalogVersion": 23,
+    "replicas": 1,
+    "tlsServerNameAndCAValidated": true,
+    "passwordAuthentication": true,
+    "roleAuthorization": true
+  },
+  "scope": {
+    "projects": 1,
+    "settledKeyedRootRuns": 1,
+    "runtimeWriteAuthorized": false
+  },
+  "verified": [
+    "Original Run ID, dispatch identity, approval, timeline, telemetry and artifact bytes remain readable.",
+    "Provisional rows remain hidden before complete publication and can be resumed by their exact batch.",
+    "Competing batches commit only one original publication.",
+    "The independent read-only verifier returns the original exact receipt and rejects a same-length log change.",
+    "Source-free stage replay returns the durable receipt and normal runtime candidate admission is blocked."
+  ],
+  "tests": {
+    "trueStoreCases": 3,
+    "trueTwoStoreRaceCases": 1,
+    "liveDurationSeconds": 4.18,
+    "finalSkipped": 0,
+    "cleanupExit": 0
+  },
+  "sourceFiles": 21,
+  "raceBinarySHA256": "98aae39a4d8f5372e133fcfbbe78980444b5da09077ec854daf4cb5e908b71e7",
+  "adjustments": [
+    "Removed one unused import from the test fixture after the first Go compile.",
+    "Retried two earlier fixture-only setup issues and used a container-local TLS relay for cqlsh bootstrap; Go connected through the verified CA to the loopback-published port."
+  ],
+  "remaining": [
+    "Public CLI and Make invocation acceptance",
+    "MongoDB/ScyllaDB production-topology and runtime cutover gates",
+    "Reconciled rollback after future target writes"
+  ],
+  "rawEvidence": [
+    {
+      "name": "disk-headroom.log",
+      "sha256": "c837a7ca74454f71b6907f47a1a1e18430695d73b4d92b491aff380c8383ef2e"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2-cleanup.log",
+      "sha256": "76d82bc4dc5fcc07935ac80ae9b67f9c881ee15386a7b7c3333c8132d1819eab"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2-fixture-script.log",
+      "sha256": "39eb79593f1142f20b82cba50891a0e29642b8ec55768f278bb76abee705f05d"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2-mysql-fixture.log",
+      "sha256": "26a8bfab616ece8ef131c47b7c57fd83bf3cdec0d22e581e51dbb1566d0d7270"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2-scylla-fixture.log",
+      "sha256": "f319ad7751c93f7bbc74eea02bba346de9ba028899b013a814171e2b837d8949"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2b-cleanup.log",
+      "sha256": "e85d88b886874c2a943ccd03c77949cc39b72c1bf0d8c982d880b24cc922e04b"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2b-fixture-script.log",
+      "sha256": "14c70dc0a08776137d5cbb29b94dce453334df9709fa3322068fd81dbc411cd7"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2b-mysql-fixture.log",
+      "sha256": "ecd8b2580539ca5c97c03078c4926674547045da83543694d2cec7a4ada45280"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2b-scylla-fixture.log",
+      "sha256": "62be6dcc9eebd762d89fa4f2138a6c54565546fb069506da0506437d6eddfd62"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-bootstrap-relay.log",
+      "sha256": "3ceb3adc9da9340ea4a2c6cd7c34218115a233eb7ff91af6cb1aa48ed7304c9b"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-cleanup.log",
+      "sha256": "5675c5970146a2284d2e43c699cf2f40ec349a4078d0927a2d3849657b5abfe8"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-fixture-script.log",
+      "sha256": "f86a5e026d17028a1342a73c8ed2627c6acc1961dcf89208955cea4ce4f0d6f7"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-live-race.log",
+      "sha256": "42547ad7b4517b6b1ee746a0435bc56f10f2aaf46d627f990dfee18441b7dd8a"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-mysql-fixture.log",
+      "sha256": "4fb544617eaaca8eec37e1ff481e1deb42ab17b477ad6009cc8e21a486216c70"
+    },
+    {
+      "name": "mysql-scylladb-tls-r2c-scylla-fixture.log",
+      "sha256": "55497cbbee57cd022c00a147fefb9b2f26cc16bf11d2cde65d50d1724d961092"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-base-and-result.sha256",
+      "sha256": "3f604025f6ac62e1a0ead3a36e61ddfa919ed158cba71943f9796449bec3a78f"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-cmd-capture-r2.log",
+      "sha256": "789c1f2b92810d84fea3cf6a0c71dd8332155a0b1bd9ccd006b9a922c2a2b55b"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-live-store-race-r2.log",
+      "sha256": "e9c72f763db598fac40aaea983337985b095b831608bbb5cb5f952ab6a49b625"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-live-store-race.log",
+      "sha256": "d18245f404d4d1c4e0d9544bc98b53cb2c739483a167c1445e9349740dfe4b75"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-rf1-cleanup.log",
+      "sha256": "a7a010d6372eed5510d8aebd84321fb174bd097f3b1c37fcb9e9ae9e38424e16"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-rf1-preflight.log",
+      "sha256": "35c1ab2bd98100db91fe40763f91f3865a03a01a087d9368e5d479622085b8b2"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-source-check-r2.log",
+      "sha256": "c9087a9d453d7ee9f4d651ed5cad1a565c93ae9529c2218349a5b3bac79c16db"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-source-check.log",
+      "sha256": "00c43e9c36ade04912bb084a9da672803e5fba100872aa1d7d95f81df4171f24"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-source-r2.sha256",
+      "sha256": "0208ed4f316b746ce2b23316d19e7cfdf73266c36bc08c5cfb2226d4d6df808f"
+    },
+    {
+      "name": "scylladb-v23-mysql-stage-source.sha256",
+      "sha256": "34ce619c8cc18fbe02467b83fdfca14c8790391b73950243cb4897a4be01479e"
+    }
+  ]
+}

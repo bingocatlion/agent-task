@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 5,
+    "manifest": "005_execution_project_membership_and_credentials.cql",
+    "sha256": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+    "preservedV1SHA256": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+    "preservedV2SHA256": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+    "preservedV3SHA256": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+    "preservedV4SHA256": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+    "fixture": "ScyllaDB 2025.1.17, native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "8f6742c22230d437a8a09b7e7b17ef32d7cd394b8b105aab75a710f58c105088",
+    "statusVersions": [4, 5],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "runAccountProjectRunnerWorkflowBytesAndWriteTimesPreserved": true,
+    "legacyArtifactMetadataPreserved": true,
+    "listenerObserved": false,
+    "verified": [
+      "The CLI upgrades a provisioned v4 catalog with the exact v1 through v4 manifests and existing data anchors. Old and current ordinary startup both remain closed.",
+      "A second connection audits a prepared v5 migration after only the first ADD, then two callers resume the same batch. Existing project settings and roster bytes keep their original writetimes and the new columns start empty.",
+      "An exact future column without a prepared receipt and an out-of-order addition with a receipt are both rejected without advancing the applied version."
+    ]
+  },
+  "projectMembership": {
+    "partitionKey": "project_id",
+    "maximumEncodedJoinJournalBytes": 4194304,
+    "verified": [
+      "Two connections contend for duplicate creation and settlement, including approval versus withdrawal. The winner retains the original request ID and approval grants the member role in the same conditional project write.",
+      "A stale roster, a demoted reviewer, an archived project or a stale ID locator cannot grant membership. Archived requests remain readable and a pending applicant can withdraw.",
+      "A 53-bit join ID round trips through the JSON HTTP path and the same applicant API token gains the requested project access after approval."
+    ]
+  },
+  "projectCredentials": {
+    "maximumEncodedMetadataBytes": 262144,
+    "maximumEncodedCiphertextBytes": 4194304,
+    "verified": [
+      "Credential metadata and encrypted values are separate projections of the project row. Reads of metadata omit values; encrypted storage preserves the shared envelope and project plus credential associated data.",
+      "Two connections test key rotation, same-name conflicts, exact credential scope, stale delete protection, membership demotion and archive fencing.",
+      "The fixed HTTP handlers distinguish owner, maintainer, approved member, viewer and unrelated user. The approved member can bind an enabled credential to a LOOP and publish it. Disabling the credential blocks publication; revocation during a credential request blocks the subsequent storage read."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv5.aJcL0D",
+    "nativeCLIMigrationLog": "scylla-v5-cli-migration-retry.log",
+    "preUpgradeAnchorsLog": "cli-v4-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v4-anchors-after.log",
+    "focusedStoreLog": "scylla-v5-focused-retry.log",
+    "focusedStoreCases": 6,
+    "focusedStoreRacePackageSeconds": 10.249,
+    "auditIntegrationLog": "scylla-v5-audit-first.log",
+    "auditIntegrationCases": 2,
+    "auditIntegrationPackageSeconds": 2.784,
+    "httpIntegrationLog": "scylla-v5-http-first.log",
+    "httpIntegrationPackageSeconds": 5.701,
+    "httpTest": "TestScyllaExecutionProjectHTTPJoinCredentialsAndWorkflowBinding",
+    "fullStoreRaceLog": "scylla-v5-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 40,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 166.195,
+    "httpAndPriorRunnerRaceLog": "scylla-v5-http-prior-race-retry.log",
+    "httpAndPriorRunnerRaceCasesPerRepetition": 5,
+    "httpAndPriorRunnerRaceRepetitions": 3,
+    "httpAndPriorRunnerRacePackageSeconds": 52.497,
+    "nativeRunnerSHA256": "7201f85fdc1dc2eccd7f5754f2ffa631d044fff7291ae6ba51d2667ac61d2505",
+    "sqliteBaselineLog": "sqlite-project-shared-regression.log",
+    "sqliteBaselineCases": [3, 5],
+    "sqliteBaselinePackageSeconds": [0.778, 3.322],
+    "mongoBaselineLog": "mongo-project-shared-regression.log",
+    "mongoBaselineVersion": "7.0.34",
+    "mongoBaselineCases": [4, 2],
+    "mongoBaselinePackageSeconds": [4.738, 5.360]
+  },
+  "remaining": [
+    "Platform administrator eligibility comes from the account partition. An account-only role change racing after that read is distinct from the atomic membership and archive check in the project partition.",
+    "Business domains, default repository bindings, remaining domain adapters and full ScyllaDB execution server and Worker startup.",
+    "Target multi-node failover, server-side capacity, production data migration and rollback."
+  ]
+}

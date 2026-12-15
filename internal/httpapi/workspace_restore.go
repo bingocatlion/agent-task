@@ -1,21 +1,23 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/engine"
-	"agentflow/internal/repo"
 	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/runstore"
+
 	"github.com/gin-gonic/gin"
 )
 
 func (h *runsHandlers) workspaceRestore(c *gin.Context) {
-	run, err := h.repo.RunHeader(c.Param("id"))
-	if err != nil || run.ID == "" {
+	id := c.Param("id")
+	run, err := h.runDetailsReader().RunHeader(id)
+	if err != nil || id == "" || run.ID != id {
 		c.JSON(http.StatusNotFound, gin.H{"error": "运行不存在"})
 		return
 	}
@@ -64,7 +66,7 @@ func (h *runsHandlers) workspaceRestore(c *gin.Context) {
 }
 
 func (h *runsHandlers) prepareRunActivationWorkspace(c *gin.Context, id string) bool {
-	if run, ok := h.repo.RunState(id); ok && h.engine.ShouldDeferRestoreUntilAdmitted(run) {
+	if run, ok := h.workspaceRunState(id); ok && h.engine.ShouldDeferRestoreUntilAdmitted(run) {
 		return false
 	}
 	return h.prepareWorkspaceRestore(c, id)
@@ -82,7 +84,7 @@ func (h *runsHandlers) prepareWorkspaceRestore(c *gin.Context, id string) bool {
 	}
 	state, err := h.engine.StartWorkspaceRestore(id)
 	if err != nil {
-		if errors.Is(err, repo.ErrWorkspaceInUse) {
+		if errors.Is(err, runstore.ErrWorkspaceInUse) {
 			c.Header("Retry-After", "1")
 			c.JSON(409, gin.H{"code": domain.WorkspaceErrorBusy, "error": err.Error(), "retryAfterMs": 1000})
 			return true
@@ -104,7 +106,7 @@ func (h *runsHandlers) prepareWorkspaceRestore(c *gin.Context, id string) bool {
 }
 
 func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.workspaceRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
@@ -112,7 +114,7 @@ func (h *runsHandlers) workspaceRestoreStatus(c *gin.Context) {
 	if _, allowed := h.projectRunUser(c, run.ExecutionContext.ProjectID); !allowed {
 		return
 	}
-	owner, ok := h.workspaceOwner(run)
+	owner, ok := h.workspaceCheckpointOwner(run)
 	if !ok {
 		c.JSON(http.StatusGone, gin.H{"error": "共享工作区所属运行已不可用"})
 		return
@@ -139,8 +141,10 @@ func (h *runsHandlers) workspaceLifecycleInfo(c *gin.Context, run domain.Run, pa
 	payload["restorable"] = restorable
 	payload["checkpointSavedAt"] = meta.SavedAt
 	if allowRestore {
-		if state, err := h.engine.WorkspaceRestoreStatus(run.ID); err == nil && (state.Status == "restoring" || state.Status == "failed") {
-			payload["restore"] = state
+		if owner, ok := h.workspaceCheckpointOwner(run); ok {
+			if state, err := h.engine.WorkspaceRestoreStatus(owner.ID); err == nil && (state.Status == "restoring" || state.Status == "failed") {
+				payload["restore"] = state
+			}
 		}
 	}
 	if meta.FollowUp {
@@ -159,11 +163,11 @@ func (h *runsHandlers) touchWorkspaceBrowse(c *gin.Context, run domain.Run) {
 	}
 	access := assistantHandlers{deps: h.deps}
 	if access.workbenchProjectAllowed(c, run.ExecutionContext.ProjectID, user.ID) {
-		_ = h.repo.TouchWorkspaceUse(run.ID, time.Now().UTC())
+		_ = h.workspaceStorage().TouchWorkspaceUse(run.ID, time.Now().UTC())
 	}
 }
 func (h *runsHandlers) workspaceActivity(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, ok := h.workspaceRunState(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "运行不存在"})
 		return
@@ -176,7 +180,7 @@ func (h *runsHandlers) workspaceActivity(c *gin.Context) {
 		c.JSON(http.StatusGone, gin.H{"error": "共享工作区所属运行已不可用"})
 		return
 	}
-	if err := h.repo.TouchWorkspaceUse(owner.ID, time.Now().UTC()); err != nil {
+	if err := h.workspaceStorage().TouchWorkspaceUse(owner.ID, time.Now().UTC()); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}

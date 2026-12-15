@@ -1,0 +1,48 @@
+{
+  "status": "actual_native_mysql_worker_process_authorize_and_abort_verified",
+  "exactPrivateProductSourceManifestSHA256": "9eded2261c0fc37ccfce83fa731f634ce35d9842ccc779c1f969bf4ccb602a29",
+  "workerProcessTestOnlyPatchSHA256": "430aff0049108166803395604f72d11bee256ebb85773ce3d97f870fcef92c23",
+  "nativeBinarySHA256": "0dfbba5936d51d9c828c37309daf1c25707d9d2fd8b4f2198c6a5c50bee019ec",
+  "pinnedDatabaseFixtures": {
+    "scylla": "2025.1.17-0.20261111.ba0acfcb6d74 authenticated TLS",
+    "mysql": "8.4.13 distinct original/candidate"
+  },
+  "runtimePath": "direct native mantis-execution, no CLI recorder wrapper",
+  "physicalFloorBytes": 5368709120,
+  "minimumSampledAvailableBytes": 6851817472,
+  "ownedRAMAndDatabaseFixturesRemoved": true,
+  "freshModes": {
+    "authorize": {
+      "testExit": 0,
+      "refusedBeforeListenerAndHeartbeat": [
+        "ordinary_dsn",
+        "missing_receipt_digest",
+        "role_api",
+        "role_all",
+        "wrong_receipt_digest"
+      ],
+      "postFlightHeartbeats": 0,
+      "verifiedBindingAndTerminalReplayAndIndependentReadThroughParent": true,
+      "log": "authorize/scylladb-rows-authorize-live-race.log",
+      "logSHA256": "7b46ce36b57ec54124d3f968b0ef09bf2c092bb8784c5d5e7892cf8a43d0caad",
+      "nativePID": 84561,
+      "authorizationSHA256": "04bea7e46c6ebf07191aabe4c9b7846b07d03fe4c22c671585f7ffe73727405d",
+      "gracefulSIGTERMHeartbeatRemoved": true
+    },
+    "abort": {
+      "testExit": 0,
+      "refusedBeforeListenerAndHeartbeat": [
+        "ordinary_dsn",
+        "missing_receipt_digest",
+        "role_api",
+        "role_all",
+        "aborted_handoff"
+      ],
+      "postFlightHeartbeats": 0,
+      "verifiedBindingAndTerminalReplayAndIndependentReadThroughParent": true,
+      "log": "abort/scylladb-rows-abort-live-race.log",
+      "logSHA256": "e4b04f5b004dbdaac2c4e12f24c6bb5e48959b2cd6e3374dfc176be6aff7e89e"
+    }
+  },
+  "localVerificationReceiptSHA256": "acae63fa98d6e1d848394744f70619b0a4b73eb709f294115160882697ef7ed2"
+}

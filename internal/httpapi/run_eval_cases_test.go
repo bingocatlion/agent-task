@@ -101,7 +101,7 @@ func TestRunEvalCloneAndApplyBranches(t *testing.T) {
 	if err := f.s.PutRunEval(failure); err != nil {
 		t.Fatal(err)
 	}
-	h.failRunEval(failure, "boom")
+	h.finishRunEval(&runEvalJob{}, failure, nil, "boom")
 	stored, _ := f.s.RunEval(failure.ID)
 	if stored.Status != domain.RunEvalFailed {
 		t.Fatalf("failed eval = %+v", stored)
@@ -171,6 +171,10 @@ func TestRunEvalStreamWithoutLocalJobPreservesRecentRunningRecord(t *testing.T) 
 			router.ServeHTTP(response, httptest.NewRequest("GET", "/api/runs/"+id+"/eval/stream", nil))
 			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"`+tc.want+`"`) {
 				t.Fatalf("stream status=%d body=%s", response.Code, response.Body.String())
+			}
+			stored, found := f.s.RunEval(rec.ID)
+			if !found || stored.Status != tc.want || (tc.want == domain.RunEvalFailed && stored.FinishedAt.IsZero()) {
+				t.Fatalf("unexpected persisted evaluation after the stream: %+v", stored)
 			}
 		})
 	}
@@ -354,7 +358,7 @@ func TestRunEvalActiveRowRecoveryAndJobReplacement(t *testing.T) {
 	if err := f.s.PutRunEval(stale); err != nil {
 		t.Fatal(err)
 	}
-	h.failRunEval(stale, "stale")
+	h.finishRunEval(&runEvalJob{}, stale, nil, "stale")
 	if saved, ok := f.s.RunEval(stale.ID); !ok || saved.Status != domain.RunEvalFailed {
 		t.Fatalf("failed stale eval: %+v", saved)
 	}

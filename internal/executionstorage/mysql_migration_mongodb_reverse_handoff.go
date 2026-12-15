@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"time"
+)
+
+const (
+	mongoMySQLReverseHandoffJournal = "execution_mongodb_reverse_handoff"
+	mongoMySQLReverseHandoffKind    = "mongodb-mysql-reverse-handoff"
+)
+
+type MongoMySQLReverseHandoffIntent struct {
+	Stage               MongoMySQLReverseCandidateIntent
+	OperatorAccount     string
+	RuntimeAccount      string
+	VerifiedStageSHA256 string
+}
+
+func (intent MongoMySQLReverseHandoffIntent) Validate() error {
+	if err := intent.Stage.Validate(); err != nil {
+		return err
+	}
+	candidate := intent.Stage.Candidate
+	accounts := []string{candidate.WriterAccount, candidate.ReaderAccount, intent.OperatorAccount, intent.RuntimeAccount}
+	seen := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		if !mysqlReverseCandidateAccount(account) || seen[account] {
+			return errors.New("MongoDB reverse MySQL handoff requires distinct exact stage, verifier, operator and runtime accounts")
+		}
+		seen[account] = true
+	}
+	if !migrationDigestPattern.MatchString(intent.VerifiedStageSHA256) {
+		return errors.New("MongoDB reverse MySQL handoff requires the independently verified staging receipt SHA-256")
+	}
+	return nil
+}
+
+type MongoMySQLReverseHandoffReceipt struct {
+	Kind                      string                       `json:"kind"`
+	Version                   int                          `json:"version"`
+	State                     string                       `json:"state"`
+	Scope                     string                       `json:"scope"`
+	Source                    MongoMySQLReverseSourceProof `json:"source"`
+	MongoSnapshotSHA256       string                       `json:"mongoSnapshotSha256"`
+	OriginalMySQLServerSHA256 string                       `json:"originalMySqlServerSha256"`
+	CandidateIdentitySHA256   string                       `json:"candidateIdentitySha256"`
+	VerifiedStageSHA256       string                       `json:"verifiedStageSha256"`
+	StageWriterAccount        string                       `json:"stageWriterAccount"`
+	StageReaderAccount        string                       `json:"stageReaderAccount"`
+	OperatorAccount           string                       `json:"operatorAccount"`
+	RuntimeAccount            string                       `json:"runtimeAccount"`
+	DecidedAt                 time.Time                    `json:"decidedAt"`
+	RuntimeWriterAuthorized   bool                         `json:"runtimeWriterAuthorized"`
+}
+
+const mongoMySQLReverseHandoffScope = "isolated-settled-project-worker"
+
+// DecideMongoMySQLReverseHandoff commits one terminal decision while the old
+// databases are still fenced. It never modifies any account, MongoDB block or
+// MySQL maintenance setting. Aborting leaves all writers disabled.
+func DecideMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseHandoffIntent,
+	authorize bool, source MongoMySQLReverseCandidateSource,
+) (MongoMySQLReverseHandoffReceipt, error) {
+	state := "aborted"
+	if authorize {
+		state = "authorized"
+	}
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, state, source)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+// VerifyMongoMySQLReverseHandoff reads the exact terminal decision and its
+// still-offline MySQL staging data using the independent candidate reader.
+func VerifyMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB,
+	intent MongoMySQLReverseHandoffIntent,
+) (MongoMySQLReverseHandoffReceipt, error) {
+	receipt, err := processMongoMySQLReverseHandoff(ctx, candidate, intent, "", nil)
+	return receipt, sanitizeMySQLReverseCandidateError(err)
+}
+
+func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseHandoffIntent,
+	state string, source MongoMySQLReverseCandidateSource,
+) (MongoMySQLReverseHandoffReceipt, error) {
+	var zero MongoMySQLReverseHandoffReceipt
+	if err := intent.Validate(); err != nil {
+		return zero, err
+	}
+	if candidate == nil {
+		return zero, errors.New("MongoDB reverse handoff requires its isolated MySQL candidate connection")
+	}
+	conn, release, err := lockMySQL(ctx, candidate, 0)
+	if err != nil {
+		return zero, err
+	}
+	defer release()
+	if err := checkMongoMySQLHandoffAccount(ctx, conn, intent, state != ""); err != nil {
+		return zero, err
+	}
+	steps, err := mysqlPlan()
+	if err != nil {
+		return zero, err
+	}
+	audit, err := inspectMySQL(ctx, conn, steps)
+	if err != nil {
+		return zero, err
+	}
+	if audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
+		return zero, errors.New("MongoDB reverse handoff requires the complete initialized MySQL release catalog")
+	}
+	readOnly := state == ""
+	isolation := sql.LevelReadCommitted
+	if readOnly {
+		isolation = sql.LevelRepeatableRead
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: isolation, ReadOnly: readOnly})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+	if err := checkMySQLReverseJournalTable(ctx, tx, mongoMySQLReverseHandoffJournal); err != nil {
+		return zero, err
+	}
+	decision, found, err := readMongoMySQLReverseHandoffReceipt(ctx, tx)
+	if err != nil {
+		return zero, err
+	}
+	if found {
+		if err := checkMongoMySQLHandoffReplay(intent, decision, state); err != nil {
+			return zero, err
+		}
+		if readOnly {
+			staged, err := verifyMongoMySQLHandoffStage(ctx, tx, mysqlReverseRelations(), intent)
+			if err != nil {
+				return zero, err
+			}
+			if !mongoMySQLDecisionMatchesStage(decision, staged) {
+				return zero, errors.New("MongoDB reverse MySQL handoff differs from the exact candidate stage")
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return zero, err
+		}
+		return decision, nil
+	}
+	if readOnly || source == nil {
+		return zero, errors.New("MongoDB reverse MySQL handoff requires a committed decision or both fenced source connections")
+	}
+	relations := mysqlReverseRelations()
+	staged, err := verifyMongoMySQLHandoffStage(ctx, tx, relations, intent)
+	if err != nil {
+		return zero, err
+	}
+	committed := false
+	err = source(ctx, func(input MongoMySQLReverseCandidateInput, recheck func(context.Context) error) error {
+		defer func() {
+			if !committed {
+				_ = tx.Rollback()
+			}
+		}()
+		if committed || recheck == nil {
+			return errors.New("MongoDB reverse handoff requires one source proof with a final fence recheck")
+		}
+		if input.Proof != staged.Source || mysqlReverseHash(input.OriginalServerUUID) != staged.OriginalMySQLServerSHA256 ||
+			input.MongoSnapshotSHA256 != staged.MongoSnapshotSHA256 || !maps.Equal(input.Counts, staged.Counts) {
+			return errors.New("MongoDB reverse handoff source no longer matches the verified MySQL stage")
+		}
+		candidate := intent.Stage.Candidate
+		decision = MongoMySQLReverseHandoffReceipt{Kind: mongoMySQLReverseHandoffKind, Version: 1, State: state,
+			Scope: mongoMySQLReverseHandoffScope, Source: staged.Source, MongoSnapshotSHA256: staged.MongoSnapshotSHA256,
+			OriginalMySQLServerSHA256: staged.OriginalMySQLServerSHA256, CandidateIdentitySHA256: staged.CandidateIdentitySHA256,
+			VerifiedStageSHA256: intent.VerifiedStageSHA256, StageWriterAccount: candidate.WriterAccount, StageReaderAccount: candidate.ReaderAccount,
+			OperatorAccount: intent.OperatorAccount, RuntimeAccount: intent.RuntimeAccount, RuntimeWriterAuthorized: state == "authorized",
+			DecidedAt: time.Now().UTC().Truncate(time.Microsecond)}
+		if err := insertMongoMySQLHandoffDecision(ctx, tx, decision); err != nil {
+			return err
+		}
+		if _, err := verifyMongoMySQLHandoffStage(ctx, tx, relations, intent); err != nil {
+			return err
+		}
+		if err := checkMongoMySQLHandoffAccount(ctx, tx, intent, true); err != nil {
+			return err
+		}
+		if err := recheck(ctx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit MongoDB reverse MySQL handoff; retry the exact decision to reconcile: %v", sanitizeMySQLReverseCandidateError(err))
+		}
+		committed = true
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	if !committed {
+		return zero, errors.New("MongoDB reverse source did not complete the candidate handoff")
+	}
+	return decision, nil
+}
+
+func checkMongoMySQLHandoffAccount(ctx context.Context, conn mysqlReverseQueries, intent MongoMySQLReverseHandoffIntent, operator bool) error {
+	candidate := intent.Stage.Candidate
+	account := candidate.ReaderAccount
+	if operator {
+		account = intent.OperatorAccount
+	}
+	err := checkMongoMySQLCandidateScope(ctx, conn, candidate, account, operator, func(grant, privileges, object string) bool {
+		if mongoMySQLCandidateGrant(grant, privileges, object, candidate.Database, false) {
+			return true
+		}
+		return operator && object == quoteMySQLReverseName(candidate.Database)+"."+quoteMySQLReverseName(mongoMySQLReverseHandoffJournal) &&
+			(privileges == "INSERT" || privileges == "SELECT, INSERT" || privileges == "INSERT, SELECT")
+	})
+	if err != nil {
+		return err
+	}
+	return checkMySQLReverseRuntimeAccountLocked(ctx, conn, intent.RuntimeAccount)
+}
+
+func verifyMongoMySQLHandoffStage(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation,
+	intent MongoMySQLReverseHandoffIntent,
+) (MongoMySQLReverseCandidateReceipt, error) {
+	var zero MongoMySQLReverseCandidateReceipt
+	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
+		return zero, err
+	}
+	if err := checkMySQLReverseJournalTable(ctx, tx, mongoMySQLReverseCandidateJournal); err != nil {
+		return zero, err
+	}
+	staged, found, err := readMongoMySQLReverseCandidateReceipt(ctx, tx)
+	if err != nil {
+		return zero, err
+	}
+	if !found {
+		return zero, errors.New("MongoDB reverse handoff requires a committed MySQL candidate stage")
+	}
+	digest, err := mysqlReverseReceiptSHA256(staged)
+	if err != nil || digest != intent.VerifiedStageSHA256 {
+		return zero, errors.New("MongoDB reverse handoff differs from the independently verified stage receipt SHA-256")
+	}
+	if err := verifyMongoMySQLCandidateReceipt(ctx, tx, relations, intent.Stage, staged); err != nil {
+		return zero, err
+	}
+	return staged, nil
+}
+
+func insertMongoMySQLHandoffDecision(ctx context.Context, tx *sql.Tx, decision MongoMySQLReverseHandoffReceipt) error {
+	packed, err := json.Marshal(decision)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+quoteMySQLReverseName(mongoMySQLReverseHandoffJournal)+`
+		(slot, receipt) VALUES (1, CAST(? AS JSON))`, string(packed)); err != nil {
+		return err
+	}
+	stored, found, err := readMongoMySQLReverseHandoffReceipt(ctx, tx)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(stored)
+	if err != nil || !found || !bytes.Equal(body, packed) {
+		return errors.New("MongoDB reverse MySQL candidate did not preserve the exact handoff decision")
+	}
+	return nil
+}
+
+func readMongoMySQLReverseHandoffReceipt(ctx context.Context, conn mysqlReverseQueries) (MongoMySQLReverseHandoffReceipt, bool, error) {
+	var receipt MongoMySQLReverseHandoffReceipt
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, conn, mongoMySQLReverseHandoffJournal, &receipt)
+	return receipt, found, err
+}
+
+func validMongoMySQLReverseHandoffReceipt(receipt MongoMySQLReverseHandoffReceipt) bool {
+	return receipt.Kind == mongoMySQLReverseHandoffKind && receipt.Version == 1 && receipt.Scope == mongoMySQLReverseHandoffScope &&
+		(receipt.State == "authorized" && receipt.RuntimeWriterAuthorized || receipt.State == "aborted" && !receipt.RuntimeWriterAuthorized) &&
+		!receipt.DecidedAt.IsZero() && receipt.Source.validate() == nil && migrationDigestPattern.MatchString(receipt.VerifiedStageSHA256) &&
+		migrationDigestPattern.MatchString(receipt.MongoSnapshotSHA256) && migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) &&
+		migrationDigestPattern.MatchString(receipt.CandidateIdentitySHA256)
+}
+
+func checkMongoMySQLHandoffReplay(intent MongoMySQLReverseHandoffIntent, receipt MongoMySQLReverseHandoffReceipt, state string) error {
+	candidate := intent.Stage.Candidate
+	if !validMongoMySQLReverseHandoffReceipt(receipt) || receipt.Source != intent.Stage.Source ||
+		receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(candidate) || receipt.VerifiedStageSHA256 != intent.VerifiedStageSHA256 ||
+		receipt.OperatorAccount != intent.OperatorAccount || receipt.RuntimeAccount != intent.RuntimeAccount ||
+		receipt.StageWriterAccount != candidate.WriterAccount || receipt.StageReaderAccount != candidate.ReaderAccount {
+		return errors.New("MongoDB reverse MySQL candidate already has a different handoff decision")
+	}
+	if state == "aborted" && receipt.RuntimeWriterAuthorized {
+		return errors.New("MongoDB reverse MySQL candidate was authorized to write; a return requires reconciliation of candidate writes")
+	}
+	if state != "" && receipt.State != state {
+		return errors.New("MongoDB reverse MySQL candidate handoff was aborted")
+	}
+	return nil
+}
+
+func mongoMySQLDecisionMatchesStage(decision MongoMySQLReverseHandoffReceipt, stage MongoMySQLReverseCandidateReceipt) bool {
+	digest, err := mysqlReverseReceiptSHA256(stage)
+	return err == nil && stage.Kind == mongoMySQLReverseStageKind && stage.Version == 1 && stage.DigestFormat == MongoMySQLReverseDigestFormat &&
+		decision.VerifiedStageSHA256 == digest && decision.Source == stage.Source &&
+		decision.MongoSnapshotSHA256 == stage.MongoSnapshotSHA256 && decision.OriginalMySQLServerSHA256 == stage.OriginalMySQLServerSHA256 &&
+		decision.CandidateIdentitySHA256 == stage.CandidateIdentitySHA256
+}

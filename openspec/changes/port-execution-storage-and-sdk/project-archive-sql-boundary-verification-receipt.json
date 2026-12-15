@@ -1,0 +1,17 @@
+{
+  "kind": "mantis-project-archive-sql-repository-boundary-verification",
+  "passed": true,
+  "goExit": 0,
+  "raceTestsSeconds": {
+    "TestSQLProjectArchiveUsesDurableWorkBlockers": 1.64,
+    "TestSQLProjectArchiveSerializesScheduleEnable": 1.61
+  },
+  "patchSHA256": "ba09693032f60965a3be5f0b04dbb138f70e2a736131a37c59edf48644761aae",
+  "exactAffectedSourceSHA256": "c5783d54c560d8b3b71837d7fdfd49f2133c13c45cbdd881a58f6450fa6c4253",
+  "minimumPhysicalAvailableBytes": 7115685888,
+  "physicalFloorBytes": 5368709120,
+  "scope": "Candidate SQL repository and same-database peer connections only.",
+  "cleanup": "Owned RAM ejected. No external or Docker database started.",
+  "rawEvidenceFiles": 16,
+  "rawEvidenceManifestSHA256": "c5735820a62158e3d979fe4aa47010db1354fc1a572871cabf9667ccc88e314c"
+}

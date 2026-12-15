@@ -622,7 +622,7 @@ func TestSOPIdleReclaimPromotedRunnerRestoresBeforeDispatch(t *testing.T) {
 					if tc.cleanupStatus == domain.RunnerTaskQueued && cleanup.Status != domain.RunnerTaskCanceled {
 						t.Errorf("stale Runner cleanup task status = %s", cleanup.Status)
 					}
-					task, ok, err := s.ClaimRunnerTask(runner.ID, []string{provider}, time.Now().UTC(), time.Minute)
+					task, ok, err := s.ClaimRunnerTask(runner.ID, []string{provider}, time.Now().UTC(), time.Minute, true)
 					if err != nil || !ok || task.ID != queued.ID {
 						t.Errorf("claim script task: %s, %v, %v", task.ID, ok, err)
 						return
@@ -634,7 +634,7 @@ func TestSOPIdleReclaimPromotedRunnerRestoresBeforeDispatch(t *testing.T) {
 					if err != nil {
 						status, message = domain.RunnerTaskFailed, err.Error()
 					}
-					if err := s.CompleteRunnerTask(task.ID, runner.ID, status, nil, string(output), message, nil, nil, time.Now().UTC()); err != nil {
+					if err := s.CompleteRunnerTask(task.ID, runner.ID, task.Attempt, status, nil, string(output), message, nil, nil, time.Now().UTC()); err != nil {
 						t.Error(err)
 					}
 				}

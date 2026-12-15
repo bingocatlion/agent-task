@@ -15,7 +15,7 @@ import (
 
 func enablePreview(t *testing.T, engine *Engine, store *repo.Store) *preview.Service {
 	t.Helper()
-	svc := preview.NewService(store, preview.NewDBStore(store), preview.Config{
+	svc := preview.NewService(store, nil, preview.Config{
 		PublicScheme:        "http",
 		FrameAncestors:      "'self'",
 		MaxFiles:            50,

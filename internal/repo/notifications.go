@@ -2,6 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/notificationstore"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,10 +44,10 @@ func (notificationBotRow) TableName() string { return "notification_bots" }
 
 var (
 	// ErrBotConfigChanged: the expected configVersion no longer matches.
-	ErrBotConfigChanged = errors.New("config_changed")
+	ErrBotConfigChanged = notificationstore.ErrBotConfigChanged
 	// ErrBotImmutableField: channel, project or (for new channels) the app
 	// identity cannot change; create a new configuration instead.
-	ErrBotImmutableField = errors.New("机器人渠道、项目和应用标识创建后不可修改，请新建配置")
+	ErrBotImmutableField = notificationstore.ErrBotImmutableField
 )
 
 func (row notificationBotRow) bot() (domain.NotificationBot, error) {
@@ -273,7 +274,7 @@ func ptr[T any](v T) *T { return &v }
 
 // ErrBotTenantCandidate: the confirmation does not match the recorded
 // candidate, its credential version, or the current state.
-var ErrBotTenantCandidate = errors.New("tenant_candidate_mismatch")
+var ErrBotTenantCandidate = notificationstore.ErrBotTenantCandidate
 
 // RecordBotTenantCandidate stores the enterprise scope seen on a trusted
 // event of an unlocked configuration. It never changes config_version, so an
@@ -885,23 +886,9 @@ func (r *NotificationsRepo) ValidateNotificationBindings(projectID string, bindi
 	return r.validateNotificationBindings(r.DB, projectID, bindings, task)
 }
 func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID string, bindings []domain.NotificationBinding, task bool) error {
-	if len(bindings) > 3 {
-		return fmt.Errorf("最多配置 3 个通知 Bot")
-	}
-	seen := map[string]bool{}
-	for _, binding := range bindings {
-		if binding.BotID == "" || seen[binding.BotID] {
-			return fmt.Errorf("通知 Bot 不能为空或重复")
-		}
-		seen[binding.BotID] = true
-		if err := domain.ValidateNotificationBinding(binding); err != nil {
-			return err
-		}
-		if task && (binding.Scope == "run" || notificationEventSelected(binding, "waiting")) {
-			return fmt.Errorf("定时任务通知仅支持成功或失败")
-		}
+	return notificationstore.ValidateBindings(bindings, task, func(botID string) error {
 		var row notificationBotRow
-		err := db.Where("id = ?", binding.BotID).First(&row).Error
+		err := db.Where("id = ?", botID).First(&row).Error
 		var bot domain.NotificationBot
 		if err == nil {
 			err = json.Unmarshal(row.Payload, &bot)
@@ -912,8 +899,8 @@ func (r *NotificationsRepo) validateNotificationBindings(db *gorm.DB, projectID 
 		if bot.Target == nil {
 			return fmt.Errorf("请先为通知 Bot 绑定接收会话")
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func notificationRunProject(run domain.Run) string {
@@ -1002,7 +989,7 @@ func (r *NotificationsRepo) NotificationDeliveryByPlatformMessage(botID, platfor
 	return item, true
 }
 
-var ErrInteractiveBotAlreadyExists = fmt.Errorf("同一企业微信 Bot 只能有一个启用的对话配置")
+var ErrInteractiveBotAlreadyExists = notificationstore.ErrInteractiveBotAlreadyExists
 
 var notificationTerminal = []string{"sent", "failed", "cancelled", "expired", "target_unavailable"}
 

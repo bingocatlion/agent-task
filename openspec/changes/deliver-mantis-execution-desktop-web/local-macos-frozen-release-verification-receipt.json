@@ -1,0 +1,122 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "frozen_candidate_adhoc_dmg_install_and_native_runner_verified",
+  "sourceScope": "A sealed dirty source snapshot including MongoDB v21 Go changes, before ScyllaDB return activation 056 and the MongoDB v21 frontend bindings.",
+  "verification": {
+    "task": "7.6 local macOS release path",
+    "platform": "macOS 27.2.1 arm64",
+    "snapshot": {
+      "revision": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+      "dirtySource": true,
+      "paths": 6626,
+      "pathManifestSHA256": "f0212daaf9deed9ade596c08926b6097e11b21c122b566405e716f0f01eb5528",
+      "exactSnapshotMatchedSharedWIPBeforeBuild": true,
+      "sharedWIPChangedAfterFreeze": true,
+      "postFreezeDiff": "post-freeze-shared-wip-diff.json",
+      "firstAttemptStoppedOnConcurrentSourceChangeBeforeBuild": true
+    },
+    "build": {
+      "command": "APPLE_SIGNING_IDENTITY=- npm --prefix mantis/web run desktop -- build --ci --bundles dmg -- --locked",
+      "tauriCLI": "2.13.0",
+      "node": "22.23.5",
+      "npm": "10.9.9",
+      "go": "1.26.11",
+      "rust": "1.98.1",
+      "exit": 0,
+      "method": "tauri-dmg",
+      "networkAfterDependencyCacheSetup": "offline npm, offline Cargo, local file-only Go module proxy"
+    },
+    "artifact": {
+      "name": "Mantis-0.1.0-macos-arm64-adhoc.dmg",
+      "bytes": 123278240,
+      "sha256": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+      "hdiutilVerifyExit": 0,
+      "strictAppAndEmbeddedCodesignVerifyExit": 0,
+      "signature": "adhoc",
+      "embeddedBinariesSHA256": {
+        "mantis-desktop": "a0e726e24a9fe094f50376a1782b60f80fec0f15942f2e8288dbc404fdc2eac1",
+        "mantis-hub": "6df80ecdb95ba1dbf2d06830aa5e55f81e9902e6aca479e5a8a55f3a75ded8ed",
+        "mantis-execution": "7415653ee9737e825ab5fad61b09c9412e841ec550c8a67d64bb9f6a8a2d09b4",
+        "mantis-runner": "6d695db7fc3abe5f011cb4258a471154bfe7ac796b10c68bb9d29644e5c9d1c3",
+        "mantis-gate-mcp": "ef544f338b609138bd1bfc769194b167c2f953b596ae95bb01b0891b2f9c981b"
+      }
+    },
+    "installedVerification": {
+      "command": "python3 -B e2e/mantis/desktop-package.py <new-dmg> --verify-runner",
+      "exit": 0,
+      "receipt": {
+        "fresh_schema": 62,
+        "upgraded_from": 9,
+        "upgraded_to": 62,
+        "old_migrations_preserved": 9,
+        "restart_ledger_unchanged": true,
+        "package_served_web_assets": true,
+        "unauthenticated_access_rejected": true,
+        "checksum_mismatch_rejected": true,
+        "keychain_upgrade": true,
+        "restart_data_preserved": true,
+        "installed_webview_selected_migrated_project": true,
+        "relocated_after_dmg_install": true,
+        "image_sha256": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+        "docker_available": false,
+        "runner": {
+          "task": "t_1d3b33d3c5e57dd36fd49626952640653ae79a3dfc9365d41210f4477fb97fe1",
+          "run": "run-1797292116967114000",
+          "runner": "runner-6Mnn3wyfRzAK8zfI",
+          "checklist": "synced",
+          "executor": "terminal",
+          "crash_recovery_pids": {},
+          "restart": "same-runner-port-and-records",
+          "schema_versions": [
+            62,
+            1
+          ],
+          "migration_recovery": "uncommitted-ddl-rolled-back",
+          "startup_conflicts": [
+            "directory-lock",
+            "port",
+            "read-only"
+          ]
+        }
+      }
+    },
+    "outerGuardedScriptExit": 1,
+    "outerGuardedScriptExitReason": "The shared worktree advanced after sealing the successful build snapshot. Build, image verification, installed product verification and cleanup each exited zero.",
+    "physicalDisk": {
+      "floorBytes": 5368709120,
+      "minimumAvailableBytes": 7054827520
+    },
+    "ownedBuildRAMAndAuditMountDetached": true
+  },
+  "rawEvidenceSHA256": {
+    "desktop-r2.XYM2b3/Mantis-0.1.0-macos-arm64-adhoc.dmg": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+    "desktop-r2.XYM2b3/cleanup.log": "2913b3a2b4e9252d049ee558bdaae99d456dd5d7ec8b9db99d77a52ea2ede8ec",
+    "desktop-r2.XYM2b3/dependency-setup.log": "713a8414d2f93a5c7a82d867f32bf67100b928d87cf44b3bdf6684b9c036950a",
+    "desktop-r2.XYM2b3/desktop-build.log": "cdedd8f5c50e6f391fd8a04af8a3d9f4f2860784c4ce082b60651f7f6a33dd71",
+    "desktop-r2.XYM2b3/desktop-install-receipt.json": "4506dfb2e92be03f8e689bdcae208d415eab2982000e0e32804cd593b0f82505",
+    "desktop-r2.XYM2b3/desktop-install.log": "f9a53730c1db27397602f32cd0c9c0d17b9d9d02c27e760f866e370299818230",
+    "desktop-r2.XYM2b3/desktop-release.py": "b20d23a8b73be92df80adff7bd90a0b6a18166cb5af46f6351f617c49512ce71",
+    "desktop-r2.XYM2b3/evidence.sha256": "481af118bbeb79c923db214a6523fad13fd6b50602882d44877f67ef650ff396",
+    "desktop-r2.XYM2b3/image-audit.log": "d24c6ad8151f22be7701231e58d1b2ed2aa31364255361dbc66e0ced82ccde7c",
+    "desktop-r2.XYM2b3/input-checksums.log": "c5edc2f860ccb5b6506c3a4ba9541f6c220a51262f38d5f7043df2bc3e18f271",
+    "desktop-r2.XYM2b3/node22-fetch.log": "67fefff8ac9ac0679700051291cb9036d96b7e9d1e7a3c1c32d704cc1639229c",
+    "desktop-r2.XYM2b3/node22.sha256": "648e1a64067c733685432f31f64f413038bc3bf0e207f28573a16bbddbd67163",
+    "desktop-r2.XYM2b3/post-freeze-shared-wip-diff.json": "f9d33aec0fdf932be5fa4ac824501149d19a2df4f31339dd149389f6355e3241",
+    "desktop-r2.XYM2b3/ram-go-phase-release.log": "80bb32a473678a7592fdc5c494e6f114287e87751ede962c7294de8fa28c7b55",
+    "desktop-r2.XYM2b3/ram-mount.log": "7425f72d9fd6f060a69b6147d248a1a8d3703bd05ff8a722990ab10a29646d26",
+    "desktop-r2.XYM2b3/release-retention.log": "e45fa0b657eea7f3bad1d0f1cade1a4737c844ce26c63eff65cf0062d76000a3",
+    "desktop-r2.XYM2b3/resource-monitor.log": "e959563749d467fbe121d74fe37c279388bba654761bb7803d3a3b5ca2f07f9f",
+    "desktop-r2.XYM2b3/retained-package-audit.log": "117beffae307451f2a2a62715b941414f632d435c8ae508d07b33e76df10ccda",
+    "desktop-r2.XYM2b3/source-manifest.json": "f0212daaf9deed9ade596c08926b6097e11b21c122b566405e716f0f01eb5528",
+    "desktop-r2.XYM2b3/source-provenance.log": "2da2f736e312172a1673de8c00edfc07fef63929c91974d3860cdf365c2d4462",
+    "desktop-r2.XYM2b3/summary.txt": "acb697f96d30bf6a8f8012d28555c3327c7524d52cfff7bc339b0f8b54052886",
+    "desktop-r2.XYM2b3/toolchain.log": "43e020c4545e228432eca60565847ab411cb396be3e63c7ccf1cafa7092c4f36",
+    "desktop-r2.XYM2b3/verification.json": "1c41660e8b189c7d40cadc70a0c8a83b3508f057c2006bac297685688b20110d"
+  },
+  "remainingAcceptance": [
+    "Repeat desktop and Linux team release paths against the final committed source and verify their correspondence.",
+    "Pass the independent remote PostgreSQL-backed team Hub capacity test in 7.5."
+  ]
+}

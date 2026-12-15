@@ -1,0 +1,242 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_v20_fixed_runner_issue_calendar_and_prewrite_offline_schema_guard_verified",
+  "storageAndInitialFixtureSourceAggregateSHA256": "7109334cfdb2e3bbc7d8fed3c8b8c237c0f9f8962f4555f2c42009767cc9fbcb",
+  "managementAndPackagedFixtureSourceAggregateSHA256": "e24a296d8af635b9ad085c3e23700655457d75ee8cfb92416baaa385acf205d3",
+  "topology": "two Mongo clients / execution compositions using fresh isolated RF1 MongoDB 7.0.34, production tick handler and project management API",
+  "storeTests": [
+    "TestMongoIssueCalendarTakeoverKeepsOriginalRunAndTask",
+    "TestMongoIssueCalendarFencesConfigurationAndLiveAuthority",
+    "TestMongoIssueCalendarRequiresV20OfflineUpgrade",
+    "TestMongoIssueDeletionRequiresExplicitV19OfflineUpgrade",
+    "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun"
+  ],
+  "httpTest": "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
+  "storePackageSeconds": 10.874,
+  "httpPackageSeconds": 5.308,
+  "race": true,
+  "exit": 0,
+  "verified": [
+    "two concurrent scheduler compositions produce one original Issue Task and Run",
+    "lease takeover preserves scheduled identity and fences the older generation",
+    "current config version, writer authority, Runner project binding, archived project and deleting Issue are revalidated",
+    "ordinary project API enforces read/write permissions and version checks",
+    "next same-Issue calendar occurrence skips without replacing the original Run",
+    "disabling the schedule durably clears its next-run cursor",
+    "explicit offline schema upgrade and previous Issue delete/dispatch regressions"
+  ],
+  "logs": [
+    {
+      "file": "mongodb-v20-issue-calendar-store-real-store-race.log",
+      "sha256": "36b173586aaeb3ddf1eb1e0e9d62d6153e2566e146f5eb694ef166fdcd92a4bd"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-store-rf1-fixture.log",
+      "sha256": "1da2262f37decaeb13515d5a82b5a91edbe277084b2ab228b02626a917b83cd4"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-source-sha.log",
+      "sha256": "7109334cfdb2e3bbc7d8fed3c8b8c237c0f9f8962f4555f2c42009767cc9fbcb"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-http-real-store-race.log",
+      "sha256": "b9e03827b7c0c38b0e67a412e5b00970949d466158c5686a7514896aaa761592"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-http-proof-fix-real-store-race.log",
+      "sha256": "365d965e843a80441806506600751158e5aa7355e688b18a2e7a951c6ad6082a"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-http-proof-fix2-real-store-race.log",
+      "sha256": "bb21ff86c49a79423d5c2f62d56b02ed1834c28b956e10282b325039033bc4f8"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-http-proof-fix2-rf1-fixture.log",
+      "sha256": "6a8b135309511cee69943f844de9c0ca5a2cb35e5984e446a34b11a582b029a7"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-proof-fix2-source-sha.log",
+      "sha256": "e24a296d8af635b9ad085c3e23700655457d75ee8cfb92416baaa385acf205d3"
+    },
+    {
+      "file": "mongodb-v20-issue-calendar-cleanup.log",
+      "sha256": "89a7a06053a89e7436edf007af82032f22ec9643f84ee96bf6700a0d9f634f01"
+    },
+    {
+      "file": "mongodb-v20-offline-guard-cleanup.log",
+      "sha256": "a06ff75434f2e6afc8f2fe82d76ced599d4a100e7ae27ddef1811993eedba6cc"
+    }
+  ],
+  "remaining": [
+    "Calendar management UI and other shared, generic, AI and external tracker schedule forms outside the verified project Issue fixed-Runner scope.",
+    "Broader MongoDB production rollout and physical-node capacity remain under separate OpenSpec acceptance."
+  ],
+  "apiContractRegression": {
+    "openapiTests": 2,
+    "resolvedCurrentFrontendSelectors": 135,
+    "generatedRustOperations": 368,
+    "executionInventoryChanged": false,
+    "logs": [
+      {
+        "file": "mongodb-v20-calendar-openapi-execution-scan.log",
+        "sha256": "860fedec5d397694128aa95210143a6ff4e4729b5c57a53b5bef626caecbde8f"
+      }
+    ]
+  },
+  "priorNativeRuntime": {
+    "test": "TestMongoExecutionBinaryCalendarWithTwoWorkers",
+    "race": true,
+    "exit": 0,
+    "testSeconds": 8.75,
+    "packageSeconds": 15.559,
+    "topology": "fresh MongoDB 7.0.34 RF1, API and two separate native Worker OS processes with the same catalog, actual native Runner",
+    "buildSHA256": {
+      "agentflow-issue-calendar-v20": "fd9f473bc780735ca1d4bfa367b0c4ed1949eee3e81420e1c57a065930a5c2ca",
+      "agentflow-issue-deletion-v19": "9bab43867e82c9bc21e3a5bc2540cc4f79e2c697ce249398c234f0e7d91a379c",
+      "agentflow-runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05"
+    },
+    "issueId": "issue-1797242167948428000",
+    "taskId": "task-issue-ad8e3f5cafbfbdcf16e45963ec8b870d3492fb7261d0df02f2c7578d66de83f0",
+    "runId": "run-1797242169156175000",
+    "runnerId": "runner-4kSfTo5vXEWRSOBF",
+    "laterOccurrence": "skipped",
+    "verified": [
+      "one persisted Issue dispatch and original native script attempt",
+      "real approval and original Runner cleanup/release",
+      "repeat skip and disabled cursor"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-v20-issue-calendar-binary-real-store-race.log",
+        "sha256": "52de769a653bf2aa435758ba8ae76cbf27afb33ae911a6c1d33bfdc7990a74be"
+      },
+      {
+        "file": "mongodb-v20-issue-calendar-binary-rf1-fixture.log",
+        "sha256": "74d0d01380a4e6a5a0ec6603638877f7c6543c010994325e4116b2f097517332"
+      },
+      {
+        "file": "mongodb-v20-issue-calendar-native-build.log",
+        "sha256": "b3beaffb04d51079e39db18346b2c73dfe3a3ad62656c39287db104a13927e4b"
+      }
+    ]
+  },
+  "priorNativeCLI": {
+    "v19Initial": 19,
+    "v20RefusedWhileV19WorkerLive": true,
+    "workerInstance": "worker-LEOLION.local-83692",
+    "v20Final": 20,
+    "pending": 0,
+    "historyRowsPreserved": 19,
+    "issuePreserved": "issue-1797242180513780000",
+    "actualOldWorkerGracefullyStopped": true,
+    "loopbackOnly": true,
+    "v19BinarySHA256": "9bab43867e82c9bc21e3a5bc2540cc4f79e2c697ce249398c234f0e7d91a379c",
+    "v20BinarySHA256": "fd9f473bc780735ca1d4bfa367b0c4ed1949eee3e81420e1c57a065930a5c2ca",
+    "logs": [
+      {
+        "file": "mongodb-v20-cli-upgrade-production-receipt.json",
+        "sha256": "8a0cbf06a4536779f7c24e2674161772153275be026d3aba2ed83809f03cf0c4"
+      },
+      {
+        "file": "mongodb-v20-cli-upgrade-production-native-cli-race.log",
+        "sha256": "4c00fc7a36f3d0786e0ffcf90d64cfbae6a4f3c31e756c3733bc6b59129157f8"
+      },
+      {
+        "file": "mongodb-v20-cli-upgrade-production-rf1-fixture.log",
+        "sha256": "c5816bf47630aebd34830074fd5e857cd8d4bf7d6160fa32f2ec02d35ad975ef"
+      }
+    ]
+  },
+  "finalStorage": {
+    "sourceAggregateSHA256": "b6d653c2f3ac5e81b3018cfef0e3c27108da448fd4be1af86f6ac3766a2c2b40",
+    "race": true,
+    "exit": 0,
+    "packageSeconds": 11.088,
+    "addedTest": "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+    "verified": "With live Worker registration in a v17 catalog, status is available but upgrade stops before any intermediate catalog write; prior migration history and complete collection roster match.",
+    "logs": [
+      {
+        "file": "mongodb-v20-offline-guard-source-sha.log",
+        "sha256": "b6d653c2f3ac5e81b3018cfef0e3c27108da448fd4be1af86f6ac3766a2c2b40"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-store-real-store-race.log",
+        "sha256": "864494b919634b84a0c75b2bed7c8df828f37ee45267a295e4b50b1ae871e613"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-store-rf1-fixture.log",
+        "sha256": "37074ac43d25f3afff5dd06cef4a82511a4cd35996cd968efe6e1ac2b770cdd6"
+      }
+    ]
+  },
+  "nativeRuntime": {
+    "test": "TestMongoExecutionBinaryCalendarWithTwoWorkers",
+    "race": true,
+    "exit": 0,
+    "testSeconds": 8.33,
+    "packageSeconds": 12.417,
+    "topology": "fresh real MongoDB 7.0.34 RF1 with separate API and two native Worker processes, actual native Runner",
+    "binarySHA256": "9f6542188df0ca1e32149408b2ced7a5c66d64d790cf1501343223a8530e8e56",
+    "issueId": "issue-1797242506983891000",
+    "taskId": "task-issue-617acb48ec90ea46ac254e2a78ecf6c0f17054681bf6dcb3c4ea956744a91154",
+    "runId": "run-1797242507344969000",
+    "runnerId": "runner-VZAvYuX049CUMBz6",
+    "laterOccurrence": "skipped",
+    "verified": [
+      "one durable original dispatch and native execution attempt",
+      "actual approval and exact Runner cleanup/release",
+      "later skipped occurrence and disabled cursor"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-v20-offline-guard-native-build.log",
+        "sha256": "08df503df455f957d81f5db94b8f9532aee556c26c1c947f90b59a673c79e048"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-binary-real-store-race.log",
+        "sha256": "00bbd8d7564683b51923fc85ed2e0d574f3a43c52bc993720b108b0f6da96bc9"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-binary-rf1-fixture.log",
+        "sha256": "6fa1c06094309c7b391da0005c7c27e1b8df4f55b419dba5f5abe6a790a7c001"
+      }
+    ]
+  },
+  "nativeCLI": {
+    "v19Initial": 19,
+    "v20RefusedWhileV19WorkerLive": true,
+    "workerInstance": "worker-LEOLION.local-89787",
+    "v20Final": 20,
+    "pending": 0,
+    "historyRowsPreserved": 19,
+    "issuePreserved": "issue-1797242519382076000",
+    "actualOldWorkerGracefullyStopped": true,
+    "loopbackOnly": true,
+    "v19BinarySHA256": "9bab43867e82c9bc21e3a5bc2540cc4f79e2c697ce249398c234f0e7d91a379c",
+    "v20BinarySHA256": "9f6542188df0ca1e32149408b2ced7a5c66d64d790cf1501343223a8530e8e56",
+    "logs": [
+      {
+        "file": "mongodb-v20-offline-guard-cli-production-receipt.json",
+        "sha256": "7daff483329118628bffb1ec2a8316612a92f1754d43b40d3be088abd78a1112"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-cli-production-native-cli-race.log",
+        "sha256": "1c5ccfc9d9b375d0a8a9890f76b96e4438c5b144fe7479db40d14a50efb7ac66"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-cli-production-rf1-fixture.log",
+        "sha256": "239958c82214beb562782f2cf6f22ccdb0c7ec2ddb6ae0b7e92b9ab139a77bdc"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-cli-v19-api.log",
+        "sha256": "2f481c40275960d53d04b61d5b96d388f6c89387fd87bd6c39449fe044badc5d"
+      },
+      {
+        "file": "mongodb-v20-offline-guard-cli-v19-worker.log",
+        "sha256": "d18d6fc1f993434ca849062d3f9801d45e0d74448db0eab0ed779e6df1e7225d"
+      }
+    ]
+  }
+}

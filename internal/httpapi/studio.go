@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,11 +13,12 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var studioReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
-var studioAssetRef = regexp.MustCompile(`((?:href|src)=")(/[^"]+\.(?:js|css))(\?v=[^"]*)?(")`)
+var studioAssetRef = regexp.MustCompile(`((?:href|src)=")((?:\./|/)[^"]+\.(?:js|css))(\?v=[^"]*)?(")`)
 
 // The default covers released routes. The routing page retains explicit
 // compatibility paths for the actions that still need the legacy shell.
@@ -35,7 +37,7 @@ func stampStudioIndex(static fs.FS, raw []byte) []byte {
 		if len(sub) < 5 {
 			return m
 		}
-		name := strings.TrimPrefix(sub[2], "/")
+		name := strings.TrimPrefix(strings.TrimPrefix(sub[2], "./"), "/")
 		body, err := fs.ReadFile(static, name)
 		if err != nil {
 			return m
@@ -116,7 +118,12 @@ func studioFileServer(static fs.FS) http.Handler {
 	files := http.FileServer(http.FS(static))
 	native, _ := fs.Sub(static, "native-chat")
 	nativeFiles := http.StripPrefix(chatPath, http.FileServer(http.FS(native)))
+	sdk := loadStudioExecutionSDK(static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, studioExecutionSDKRoot) {
+			sdk.serve(w, r)
+			return
+		}
 		if r.URL.Path == "/execution" || strings.HasPrefix(r.URL.Path, "/execution/") {
 			serveMantisExecution(static, w, r)
 			return
@@ -141,14 +148,19 @@ func studioFileServer(static fs.FS) http.Handler {
 			nativeFiles.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path == "/login.html" {
-			raw, err := fs.ReadFile(static, "login.html")
+		if r.URL.Path == "/login.html" || r.URL.Path == "/bot-approve.html" || r.URL.Path == "/bot-bind.html" {
+			raw, err := fs.ReadFile(static, strings.TrimPrefix(r.URL.Path, "/"))
 			if err != nil {
 				files.ServeHTTP(w, r)
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-cache")
+			if r.URL.Path == "/login.html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			} else {
+				w.Header().Set("Cache-Control", "no-store")
+			}
+			raw = sdk.inject(w.Header(), raw, false)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(injectBuildCommit(string(raw))))
 			return
@@ -174,6 +186,7 @@ func studioFileServer(static fs.FS) http.Handler {
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
+			raw = sdk.inject(w.Header(), raw, name == "vscode.html")
 			// 显式写状态码：gin 的 NoRoute 预设 404，隐式 WriteHeader 会沿用。
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(stampStudioIndex(static, raw))
@@ -185,6 +198,100 @@ func studioFileServer(static fs.FS) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+const (
+	studioExecutionSDKRoot   = "/execution-sdk/"
+	studioExecutionSDKMarker = "<!-- mantis-legacy-sdk -->"
+	studioExecutionSDKJS     = "mantis_execution.js"
+	studioExecutionSDKWasm   = "mantis_execution_bg.wasm"
+	studioExecutionSDKStream = "mantis_legacy_stream.js"
+)
+
+type studioExecutionSDK struct {
+	prefix string
+	glue   []byte
+	wasm   []byte
+	stream []byte
+}
+
+func loadStudioExecutionSDK(static fs.FS) *studioExecutionSDK {
+	dir := strings.Trim(studioExecutionSDKRoot, "/")
+	glue, glueErr := fs.ReadFile(static, dir+"/"+studioExecutionSDKJS)
+	wasm, wasmErr := fs.ReadFile(static, dir+"/"+studioExecutionSDKWasm)
+	if glueErr != nil || wasmErr != nil || len(glue) == 0 || len(wasm) == 0 {
+		return nil
+	}
+	hash := sha256.New()
+	stream, _ := fs.ReadFile(static, dir+"/"+studioExecutionSDKStream)
+	_, _ = hash.Write(glue)
+	_, _ = hash.Write(wasm)
+	_, _ = hash.Write(stream)
+	return &studioExecutionSDK{
+		prefix: studioExecutionSDKRoot + hex.EncodeToString(hash.Sum(nil)[:16]) + "/",
+		glue:   glue,
+		wasm:   wasm,
+		stream: stream,
+	}
+}
+
+func (sdk *studioExecutionSDK) meta() string {
+	stream := ""
+	if len(sdk.stream) != 0 {
+		stream = ` data-stream="` + sdk.prefix + studioExecutionSDKStream + `"`
+	}
+	return `<meta name="mantis-legacy-sdk" content="` + sdk.prefix + studioExecutionSDKJS + `"` + stream + `>`
+}
+
+func (sdk *studioExecutionSDK) inject(header http.Header, raw []byte, relative bool) []byte {
+	marker := []byte(studioExecutionSDKMarker)
+	if sdk == nil || !bytes.Contains(raw, marker) {
+		return raw
+	}
+	if csp := header.Get("Content-Security-Policy"); csp != "" {
+		header.Set("Content-Security-Policy", strings.Replace(csp, "script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';", 1))
+	}
+	meta := sdk.meta()
+	if relative {
+		meta = `<meta name="mantis-legacy-sdk" data-base="./" content="` +
+			strings.TrimPrefix(sdk.prefix, "/") + studioExecutionSDKJS + `">`
+	}
+	return bytes.Replace(raw, marker, []byte(meta), 1)
+}
+
+func (sdk *studioExecutionSDK) serve(w http.ResponseWriter, r *http.Request) {
+	if sdk == nil || !strings.HasPrefix(r.URL.Path, sdk.prefix) {
+		http.NotFound(w, r)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, sdk.prefix)
+	var body []byte
+	switch name {
+	case studioExecutionSDKJS:
+		body = sdk.glue
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	case studioExecutionSDKWasm:
+		body = sdk.wasm
+		w.Header().Set("Content-Type", "application/wasm")
+	case studioExecutionSDKStream:
+		if len(sdk.stream) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		body = sdk.stream
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("ETag", `"`+strings.TrimSuffix(strings.TrimPrefix(sdk.prefix, studioExecutionSDKRoot), "/")+`"`)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 }
 
 func executionUIAvailable(static fs.FS) bool {

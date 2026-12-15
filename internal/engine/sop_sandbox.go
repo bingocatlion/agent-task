@@ -39,7 +39,7 @@ type SOPSandboxCandidate struct {
 }
 
 func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinition, ec *domain.TelemetryContext, repositories []domain.RepositoryContext, input, workspaceSandboxID string) (domain.SandboxProfile, string, error) {
-	runner, _ := e.repo.Runner(ec.ExecutionRunnerID)
+	runner, _ := e.executionRunnerDirectory().Runner(ec.ExecutionRunnerID)
 	nativeAvailable := runner.SupportsNativeSandbox
 	dockerAvailable := true
 	var poolLabel string
@@ -73,7 +73,7 @@ func (e *Engine) selectSOPSandbox(ctx context.Context, wf domain.WorkflowDefinit
 		compatible := func(runner domain.Runner) bool {
 			return sopNativeRunnerSupports(runner, profile.Driver, wf, repositories)
 		}
-		target, ok := e.repo.Runner(ec.ExecutionRunnerID)
+		target, ok := e.executionRunnerDirectory().Runner(ec.ExecutionRunnerID)
 		if !ok || !poolRunnerEligible(target, poolLabel) || !compatible(target) {
 			target, ok = e.pickPoolRunner(poolLabel, compatible)
 			if !ok {
@@ -154,7 +154,7 @@ func sopNativeRunnerSupports(runner domain.Runner, driver string, wf domain.Work
 }
 
 func (e *Engine) sopSandboxSelection(wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext, input string, choices []domain.SandboxProfile, workspaceSandboxID string) SOPSandboxSelection {
-	project, _ := e.repo.Project(ec.ProjectID)
+	project, _ := e.executionProject(ec.ProjectID)
 	task := input
 	if issue, ok := e.repo.Issue(ec.IssueID); ok && issue.ProjectID == ec.ProjectID && ec.ParentRunID == "" {
 		// Dispatch also puts repository URLs and checkout instructions into the
@@ -180,7 +180,7 @@ func (e *Engine) sopSandboxSelection(wf domain.WorkflowDefinition, ec domain.Tel
 		request.Repositories = append(request.Repositories, cmp.Or(repository.Name, repository.RepositoryID))
 	}
 	if len(repositories) == 0 && project.DefaultRepositoryID != "" {
-		if repository, ok := e.repo.Repository(project.DefaultRepositoryID); ok && repository.ProjectID == ec.ProjectID {
+		if repository, found, err := e.executionRepositories().DefaultRepository(context.Background(), ec.ProjectID); err == nil && found {
 			request.Repositories = []string{cmp.Or(repository.Name, repository.ID)}
 		}
 	}

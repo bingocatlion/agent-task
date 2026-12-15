@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,39 +26,40 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 	tasks := h.repo.Tasks()
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
 		user, authenticated := h.requestUser(c.Request, true)
-		issueProjects := map[string]string{}
-		for _, issue := range h.repo.Issues() {
-			issueProjects[issue.ID] = issue.ProjectID
+		var issueIDs, runIDs []string
+		seenIssues, seenRuns := map[string]bool{}, map[string]bool{}
+		for _, task := range tasks {
+			if task.IssueID != "" && !seenIssues[task.IssueID] {
+				seenIssues[task.IssueID] = true
+				issueIDs = append(issueIDs, task.IssueID)
+			}
+			if task.RunID != "" && !seenRuns[task.RunID] {
+				seenRuns[task.RunID] = true
+				runIDs = append(runIDs, task.RunID)
+			}
 		}
-		var runHeaders map[string]domain.Run
+		issueProjects, err := h.issueStorage().IssueProjectIDs(issueIDs)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		runs, err := h.runAccessStore().RunAccesses(runIDs)
+		if err != nil {
+			respond(c, err)
+			return
+		}
 		visible := make([]domain.Task, 0, len(tasks))
 		for _, task := range tasks {
-			projectID := issueProjects[task.IssueID]
+			run := runs[task.RunID]
+			projectID, valid := taskAccessProject(issueProjects[task.IssueID], run)
+			if !valid {
+				continue
+			}
 			if projectID != "" {
 				if !allowedProjects[projectID] {
 					continue
 				}
-			} else if task.RunID != "" {
-				if runHeaders == nil {
-					runHeaders = map[string]domain.Run{}
-					if runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{}, ""); err == nil {
-						for _, run := range runs {
-							runHeaders[run.ID] = run
-						}
-					}
-				}
-				run, ok := runHeaders[task.RunID]
-				if !ok || run.ID == "" {
-					continue
-				}
-				if rp := domain.RunProjectID(run, ""); rp != "" {
-					if !allowedProjects[rp] {
-						continue
-					}
-				} else if !authenticated || user.ID <= 0 || run.ExecutionContext.ResponsibleUserID != user.ID {
-					continue
-				}
-			} else {
+			} else if run.ID == "" || !authenticated || user.ID <= 0 || run.ResponsibleUserID != user.ID {
 				continue
 			}
 			visible = append(visible, publicTask(task))
@@ -77,30 +80,42 @@ func (h *tasksHandlers) task(c *gin.Context) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "task not found"})
 		return
 	}
-	if issue, found := h.repo.Issue(task.IssueID); found && strings.TrimSpace(issue.ProjectID) != "" {
-		if !h.requireProjectReader(c, issue.ProjectID) {
+	if user, ok := h.requestUser(c.Request, true); authRequired() && ok && !h.isPlatformAdmin(c.Request) {
+		issueProject, err := h.issueStorage().IssueProjectID(task.IssueID)
+		if err != nil {
+			respond(c, err)
 			return
 		}
-	} else if _, restricted := h.visibleProjectIDSet(c.Request); restricted {
-		allowed := false
-		if task.RunID != "" {
-			if run, err := h.repo.RunHeader(task.RunID); err == nil && run.ID != "" {
-				if rp := domain.RunProjectID(run, ""); rp != "" {
-					if !h.requireProjectReader(c, rp) {
-						return
-					}
-					allowed = true
-				} else if user, ok := h.requestUser(c.Request, true); ok && user.ID > 0 && run.ExecutionContext.ResponsibleUserID == user.ID {
-					allowed = true
-				}
-			}
+		run, _, err := h.runAccessStore().RunAccess(task.RunID)
+		if err != nil {
+			respond(c, err)
+			return
 		}
-		if !allowed {
+		projectID, valid := taskAccessProject(issueProject, run)
+		if valid && projectID != "" {
+			if !h.requireRunProjectAccess(c, projectID, false) {
+				return
+			}
+		} else if !valid || run.ID == "" || user.ID <= 0 || run.ResponsibleUserID != user.ID {
 			c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
 			return
 		}
 	}
+
 	c.JSON(http.StatusOK, publicTask(task))
+}
+
+// taskAccessProject gives the issue and run a single scope. The personal
+// workspace owner check applies even if a legacy task carries an issue ID.
+func taskAccessProject(issueProject string, run runstore.Access) (string, bool) {
+	if run.PersonalWorkspace {
+		return "", true
+	}
+	issueProject = strings.TrimSpace(issueProject)
+	if issueProject == "" {
+		return run.ProjectID, true
+	}
+	return issueProject, run.ProjectID == "" || run.ProjectID == issueProject
 }
 
 func publicTask(task domain.Task) domain.Task {
@@ -130,6 +145,9 @@ func (h *tasksHandlers) settleIssueTasks(issueID string) {
 
 // syncTasks 由 issues/tasks 两个领域共同触发，2 秒内只跑一轮。
 func (h *tasksHandlers) syncTasks() {
+	if _, supported := h.issueLifecycleStorage(); !supported {
+		return
+	}
 	h.syncTasksMu.Lock()
 	defer h.syncTasksMu.Unlock()
 	if time.Since(h.syncTasksAt) < 2*time.Second {
@@ -167,26 +185,34 @@ func (h *tasksHandlers) syncTasks() {
 	h.syncIssuesToLatestTask(latestTaskByIssue(tasks))
 }
 
-// latestTaskByIssue picks each issue's newest task: the later CreatedAt wins,
-// and on a tie the larger ID wins. Tasks without an IssueID are skipped.
+// latestTaskByIssue orders published attempts by their reservation time.
+// Legacy tasks use CreatedAt. Ties use the task ID.
 func latestTaskByIssue(tasks []domain.Task) map[string]domain.Task {
 	latest := map[string]domain.Task{}
 	for _, task := range tasks {
-		if task.IssueID == "" {
+		if task.IssueID == "" || issuestore.IsAbandonedDispatch(task) || (task.RunID == "" && task.Status == "queued") {
 			continue
 		}
 		prev, ok := latest[task.IssueID]
-		if !ok || task.CreatedAt.After(prev.CreatedAt) || (task.CreatedAt.Equal(prev.CreatedAt) && task.ID > prev.ID) {
+		attempt, previous := taskDispatchTime(task), taskDispatchTime(prev)
+		if !ok || attempt.After(previous) || (attempt.Equal(previous) && task.ID > prev.ID) {
 			latest[task.IssueID] = task
 		}
 	}
 	return latest
 }
 
+func taskDispatchTime(task domain.Task) time.Time {
+	if task.DispatchReservedAt != nil {
+		return *task.DispatchReservedAt
+	}
+	return task.CreatedAt
+}
+
 // syncIssuesToLatestTask points every issue at its latest task and derives the
 // issue status from it, patching only issues whose linkage or status changed.
 func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
-	for _, issue := range h.repo.Issues() {
+	for _, issue := range h.issueStorage().Issues() {
 		task, ok := latest[issue.ID]
 		if !ok {
 			continue
@@ -197,7 +223,7 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 		if next.LatestTaskID == issue.LatestTaskID && next.Status == issue.Status {
 			continue
 		}
-		_, _ = h.repo.PatchIssue(issue.ID, func(current *domain.Issue) error {
+		_, _ = h.issueStorage().PatchIssue(issue.ID, func(current *domain.Issue) error {
 			current.LatestTaskID = task.ID
 			current.Status = issueStatusFromLatestTask(*current, task.Status)
 			return nil
@@ -207,15 +233,19 @@ func (h *tasksHandlers) syncIssuesToLatestTask(latest map[string]domain.Task) {
 
 // rejectBlockedIssueRun 由 tasks/runs 两个领域共同调用（跨领域共享走包级函数）。
 func rejectBlockedIssueRun(d *deps, c *gin.Context, runID string) bool {
-	run, ok := d.repo.RunView(runID)
-	if !ok {
+	run, err := d.runHTTPStorage().RunHeader(runID)
+	if err != nil {
+		respond(c, err)
+		return true
+	}
+	if run.ID == "" {
 		return false
 	}
 	issueID := strings.TrimSpace(run.ExecutionContext.IssueID)
 	if issueID == "" {
 		return false
 	}
-	issue, found := d.repo.Issue(issueID)
+	issue, found := d.issueStorage().Issue(issueID)
 	if !found {
 		return false
 	}
@@ -228,35 +258,9 @@ func rejectBlockedIssueRun(d *deps, c *gin.Context, runID string) bool {
 }
 
 func taskStatusFromRun(runStatus string) string {
-	return map[string]string{"queued": "queued", "running": "running", "waiting": "running", "succeeded": "completed", "failed": "failed", "cancelled": "cancelled"}[runStatus]
+	return issuestore.TaskStatusFromRun(runStatus)
 }
 
 func issueStatusFromLatestTask(issue domain.Issue, taskStatus string) string {
-	if strings.EqualFold(issue.Status, "closed") {
-		return "closed"
-	}
-	if issue.TrackerClosed() {
-		return "closed"
-	}
-	if issue.DeliveryLocked() {
-		return "done"
-	}
-	switch taskStatus {
-	case "running":
-		return "in_progress"
-	case "completed":
-		if issue.Status == "done" {
-			return "done"
-		}
-		return "in_review"
-	case "failed":
-		return "blocked"
-	case "cancelled":
-		if issue.Status == "done" {
-			return "done"
-		}
-		return "cancelled"
-	default:
-		return issue.Status
-	}
+	return issuestore.IssueStatusFromLatestTask(issue, taskStatus)
 }

@@ -399,7 +399,7 @@ func (h *evolutionHandlers) diagnoseInput(projectID string, days int, runs []dom
 	ids := make([]string, 0, len(runs))
 	for _, run := range runs {
 		ids = append(ids, run.ID)
-		if rec, ok := h.repo.LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
+		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
 			evals[run.ID] = rec
 		}
 	}

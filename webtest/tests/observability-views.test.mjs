@@ -65,7 +65,7 @@ test('period-scoped analytics and external source dialog expose trace metrics an
   const app = await loadApp();
   t.after(app.close);
   app.router.get('/api/insights/v1/sources?projectId=project-1', [{ id: 'src-1', name: 'Review CI', tokenPrefix: 'af_x', expiresAt: '2027-01-01T00:00:00Z' }]);
-  app.router.post('/api/insights/v1/sources', call => ({ ...call.body, id: 'src-2', token: 'secret-token' }));
+  app.router.post('/api/insights/v1/sources', call => ({ source: { ...call.body, id: 'src-2' }, token: 'secret-token' }));
   app.router.get(/^\/api\/analytics\?/, { summary: {}, trend: [], runTraces: [] });
   app.evaluate(`
     state.currentUser={id:1,isGuest:false,isPlatformAdmin:true};

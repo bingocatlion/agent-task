@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
+)
+
+// ScyllaMySQLReconciliationPlan is an independently reproducible assessment
+// of the verified offline candidate. It does not claim that Runner rows
+// were materialized or that either writer may resume.
+type ScyllaMySQLReconciliationPlan struct {
+	Kind                      string                                         `json:"kind"`
+	Version                   int                                            `json:"version"`
+	VerifiedStageSHA256       string                                         `json:"verifiedStageSha256"`
+	CandidateIdentitySHA256   string                                         `json:"candidateIdentitySha256"`
+	Source                    executionstorage.ScyllaMySQLReverseSourceProof `json:"source"`
+	PlanSHA256                string                                         `json:"planSha256"`
+	TerminalRunIDs            []string                                       `json:"terminalRunIds"`
+	DormantRunners            int                                            `json:"dormantRunners"`
+	RunnerSessionsToRetire    int                                            `json:"runnerSessionsToRetire"`
+	TerminalRunnerTasks       int                                            `json:"terminalRunnerTasks"`
+	RunnerEvents              int                                            `json:"runnerEvents"`
+	ObservedRunTimelineEvents int                                            `json:"observedRunTimelineEvents"`
+	NodeApprovals             int                                            `json:"nodeApprovals"`
+	NativeCleanupReceipts     int                                            `json:"nativeCleanupReceipts"`
+	ReleasedQueueTickets      int                                            `json:"releasedQueueTickets"`
+	RequiredTextWidths        map[string]int                                 `json:"requiredTextWidths"`
+	NarrowTargetColumns       map[string]int                                 `json:"narrowTargetColumns"`
+	RunTimePrecisionGaps      map[string]int                                 `json:"runTimePrecisionGaps"`
+	RunnerEventPrecisionGaps  int                                            `json:"runnerEventPrecisionGaps"`
+	RunnerEventDataOverflow   int                                            `json:"runnerEventDataOverflow"`
+	BlockedBy                 []string                                       `json:"blockedBy"`
+}
+
+func PlanScyllaMySQLReconciliation(ctx context.Context, db *sql.DB, intent executionstorage.ScyllaMySQLReverseCandidateIntent,
+	verifiedStageSHA256 string,
+) (ScyllaMySQLReconciliationPlan, error) {
+	var zero, plan ScyllaMySQLReconciliationPlan
+	err := executionstorage.InspectScyllaMySQLReverseCandidate(ctx, db, intent, verifiedStageSHA256,
+		func(ctx context.Context, tx *sql.Tx, receipt executionstorage.ScyllaMySQLReverseCandidateReceipt, native []executionstorage.ScyllaMySQLNativeRow) error {
+			var err error
+			plan, _, err = inspectScyllaMySQLReconciliation(ctx, tx, receipt, native, verifiedStageSHA256)
+			return err
+		})
+	if err != nil {
+		return zero, err
+	}
+	return plan, nil
+}
+
+func inspectScyllaMySQLReconciliation(ctx context.Context, tx *sql.Tx, receipt executionstorage.ScyllaMySQLReverseCandidateReceipt,
+	native []executionstorage.ScyllaMySQLNativeRow, verifiedStageSHA256 string,
+) (ScyllaMySQLReconciliationPlan, scyllaReconciliationEvidence, error) {
+	plan := ScyllaMySQLReconciliationPlan{Kind: "scylladb-mysql-reconciliation-preflight", Version: 1, VerifiedStageSHA256: verifiedStageSHA256,
+		CandidateIdentitySHA256: receipt.CandidateIdentitySHA256, Source: receipt.Source, TerminalRunIDs: []string{},
+		RequiredTextWidths: make(map[string]int), NarrowTargetColumns: make(map[string]int), RunTimePrecisionGaps: make(map[string]int), BlockedBy: []string{}}
+	archive, err := reconcileScyllaRunnerEvidence(plan.Source.ProjectID, native, &plan)
+	if err != nil {
+		return plan, archive, err
+	}
+	if err := verifyScyllaReconciliationSQL(ctx, tx, archive, &plan); err != nil {
+		return plan, archive, err
+	}
+	plan.setReconciliationBlockers()
+	plan.PlanSHA256, err = hashMySQLScyllaReport(plan)
+	return plan, archive, err
+}
+
+func (plan *ScyllaMySQLReconciliationPlan) setReconciliationBlockers() {
+	if len(plan.NarrowTargetColumns) != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-identity-width")
+	}
+	if len(plan.RunTimePrecisionGaps) != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "run-timestamp-precision")
+	}
+	if plan.RunnerEventPrecisionGaps != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-event-timestamp-precision")
+	}
+	if plan.RunnerEventDataOverflow != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-event-text-capacity")
+	}
+	if plan.NativeCleanupReceipts != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-cleanup-payload-readback")
+	}
+	if plan.RunnerSessionsToRetire != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-session-retirement")
+	}
+	if plan.DormantRunners+plan.TerminalRunnerTasks+plan.RunnerEvents != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "runner-history-materialization")
+	}
+	slices.Sort(plan.BlockedBy)
+}
+
+type scyllaReconciliationRun struct {
+	run         domain.Run
+	key         string
+	fingerprint string
+	script      fixedNativeScriptEvidence
+	cleanup     fixedNativeCleanupEvidence
+	approval    *fixedNativeApprovalEvidence
+	spans       []scyllaReverseScriptSpan
+	cursor      int64
+}
+
+type scyllaReconciliationEvidence struct {
+	runs    map[string]scyllaReconciliationRun
+	runners map[string]domain.Runner
+	tasks   map[string]scyllaTaskRow
+	events  map[string][]domain.RunnerTaskEvent
+	tickets map[string]FixedAdmissionTicket
+}
+
+func reconcileScyllaRunnerEvidence(project string, source []executionstorage.ScyllaMySQLNativeRow,
+	plan *ScyllaMySQLReconciliationPlan,
+) (scyllaReconciliationEvidence, error) {
+	var result scyllaReconciliationEvidence
+	result.runs = make(map[string]scyllaReconciliationRun)
+	result.runners = make(map[string]domain.Runner)
+	result.tasks = make(map[string]scyllaTaskRow)
+	result.events = make(map[string][]domain.RunnerTaskEvent)
+	result.tickets = make(map[string]FixedAdmissionTicket)
+	for _, entry := range source {
+		row := ScyllaMySQLReverseNativeRow(entry)
+		switch row.Table {
+		case runCommandTable:
+			if len(row.cell("mysql_dispatch_origin")) != 0 {
+				continue // the original SQL history stayed in the frozen baseline
+			}
+			item, err := readScyllaReconciliationRun(project, row)
+			if err != nil {
+				return result, err
+			}
+			result.runs[item.run.ID] = item
+		case runnerRegistryTable:
+			profile, hadSession, err := readScyllaReconciliationDormantRunner(project, row)
+			if err != nil {
+				return result, err
+			}
+			result.runners[profile.ID] = profile
+			if hadSession {
+				plan.RunnerSessionsToRetire++
+			}
+		case taskAuthorityTable:
+			id, cursor := row.text("task_id"), row.number("cursor")
+			switch {
+			case cursor == 0:
+				task, err := readScyllaReconciliationTask(row)
+				if err != nil || task.id != id {
+					return result, errors.New("ScyllaDB reverse reconciliation found an unsettled Runner task")
+				}
+				result.tasks[id] = task
+			case cursor > 0:
+				event, err := decodeScyllaReverseTaskEvent(cursor, row.cell("event_payload"))
+				if err != nil {
+					return result, err
+				}
+				result.events[id] = append(result.events[id], event)
+			}
+		case fixedAdmissionQueueTable:
+			switch row.number("kind") {
+			case fixedAdmissionHeadKind:
+				var head fixedAdmissionHeadPayload
+				if row.number("occupied") != 0 || json.Unmarshal(row.cell("receipt"), &head) != nil || head.Queued != 0 {
+					return result, errors.New("ScyllaDB reverse reconciliation cannot import occupied Runner capacity")
+				}
+			case fixedAdmissionTicketKind:
+				id := row.text("run_id")
+				ticket, err := decodeFixedAdmissionTicket(row.cell("receipt"), row.text("runner_id"), id, row.number("version"))
+				if err != nil || !verifyRunTicket(ticket, FixedAdmissionReleased) || result.tickets[id].RunID != "" {
+					return result, errors.New("ScyllaDB reverse reconciliation found an unsettled or repeated Runner queue ticket")
+				}
+				result.tickets[id] = ticket
+			case fixedAdmissionOperationKind:
+				// Source-local historical operation receipts remain bound to the archive.
+			default:
+				return result, errors.New("ScyllaDB reverse reconciliation found queued admission authority")
+			}
+		case taskActiveTable, taskQueueTable, engineInstanceTable:
+			return result, errors.New("ScyllaDB reverse reconciliation cannot import live Runner work or a registered runtime")
+		}
+	}
+	if err := result.bindRunnerEvidence(plan); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func readScyllaReconciliationDormantRunner(project string, row ScyllaMySQLReverseNativeRow) (domain.Runner, bool, error) {
+	id, status, hash := row.text("runner_id"), row.text("runner_status"), row.text("session_hash")
+	owner, created, updated := row.number("owner_user_id"), row.number("created_ms"), row.number("updated_ms")
+	seen, expiry, generation := row.number("last_seen_ms"), row.number("session_expires_ms"), row.number("session_generation")
+	pending, operation := row.cell("cleanup_pending"), row.cell("operation_id")
+	var profile domain.Runner
+	var shares []string
+	if !validRunnerID(id) || owner <= 0 || row.text("runner_state") != runnerRegistryActive ||
+		status != domain.RunnerStatusOnline && status != domain.RunnerStatusOffline ||
+		row.number("row_version") <= 0 || len(operation) != 16 || bytes.Equal(operation, make([]byte, 16)) ||
+		len(pending) != 1 || pending[0] != 0 || len(row.cell("worker_claim_guard")) != 0 ||
+		created <= 0 || updated < created || seen < 0 || expiry < 0 || generation < 0 ||
+		json.Unmarshal(row.cell("profile"), &profile) != nil || profile.ID != id || profile.OwnerUserID != owner ||
+		profile.MaxConcurrency < 1 || profile.RunLimit < 0 ||
+		json.Unmarshal(row.cell("shares"), &shares) != nil || shares == nil || len(shares) > 1 || len(shares) == 1 && shares[0] != project {
+		return domain.Runner{}, false, errors.New("ScyllaDB reverse reconciliation found a Runner outside its settled project scope")
+	}
+	digest, valid := runnerDigest(hash)
+	if hash != "" && (!valid || digest != hash || generation == 0) || hash == "" && (expiry != 0 || generation != 0) {
+		return domain.Runner{}, false, errors.New("ScyllaDB reverse reconciliation found inconsistent old Runner session evidence")
+	}
+	profile.SharedProjectIDs = shares
+	profile.Status = domain.RunnerStatusOffline
+	profile.CreatedAt, profile.UpdatedAt = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
+	profile.LastSeenAt = runnerTimePointer(seen)
+	profile.SessionTokenHash, profile.SessionExpiresAt = "", nil
+	return profile, hash != "", nil
+}
+
+func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow) (scyllaReconciliationRun, error) {
+	var out scyllaReconciliationRun
+	var admission fixedRunAdmissionEvidence
+	out.key, out.fingerprint = row.text("dispatch_key"), row.text("fingerprint")
+	address, err := RunIDForDispatch(project, out.key)
+	generation := row.number("lease_generation")
+	if err != nil || address != runIDPrefix+row.text("command_id") || !validMySQLHistorySHA256(out.fingerprint) ||
+		row.text("project_id") != project || row.text("command_state") != commandActive || row.text("lease_owner") != "" ||
+		row.number("lease_until_ms") != 0 || generation < 0 || generation > math.MaxInt ||
+		decodeRunGraph(row.cell("run_payload"), &out.run) != nil || out.run.ID != address ||
+		!domain.TerminalRunStatus(out.run.Status) || row.text("run_status") != out.run.Status ||
+		out.run.OwnerInstanceID != "" || out.run.Generation != 0 || !out.run.LeaseUntil.IsZero() ||
+		out.run.AdmissionState != FixedAdmissionReleased || out.run.ExecutionContext.ProjectID != project ||
+		json.Unmarshal(row.cell("fixed_admission"), &admission) != nil || admission.Auto != nil || admission.Settled == nil || !verifyRunTicket(*admission.Settled, FixedAdmissionReleased) ||
+		json.Unmarshal(row.cell("native_script"), &out.script) != nil || out.script.Result == nil || out.script.Result.RunnerLeaseExpired ||
+		json.Unmarshal(row.cell("native_cleanup"), &out.cleanup) != nil || !out.cleanup.authorizesReleased(*admission.Settled) || out.cleanup.Source != *out.script.Result ||
+		out.cleanup.Held.RunID != out.run.ID || out.script.RunnerID != out.run.ExecutionContext.ExecutionRunnerID ||
+		out.cleanup.Held.RunnerID != out.script.RunnerID || out.run.WorkspaceCleanedAt.UnixMilli() != out.cleanup.Receipt.CompletedMS {
+		return out, errors.New("ScyllaDB reverse reconciliation has an unproved terminal Run, cleanup or admission release")
+	}
+	// Generation is authoritative in the native lease columns, outside the Run graph.
+	out.run.Generation = int(generation)
+	if raw := row.cell("native_approval"); len(raw) != 0 {
+		var approval fixedNativeApprovalEvidence
+		if err := json.Unmarshal(raw, &approval); err != nil || approval.Decision == nil || approval.TaskID != out.script.TaskID || approval.Source != *out.script.Result {
+			return out, errors.New("ScyllaDB reverse reconciliation found unresolved native approval authority")
+		}
+		out.approval = &approval
+	}
+	if len(out.script.Reworks) != 0 {
+		command := runCommand{run: out.run, nativeScript: &out.script, nativeApproval: out.approval, workspaceCleanup: &out.cleanup}
+		if len(row.cell("native_checkpoint")) != 0 || checkScyllaReverseRework(command, row.cell("native_script")) != nil {
+			return out, errors.New("ScyllaDB reverse reconciliation found unproved rework and approval history")
+		}
+	}
+	out.spans, out.cursor, err = scyllaReverseScriptSpans(out.script)
+	if err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func readScyllaReconciliationTask(row ScyllaMySQLReverseNativeRow) (scyllaTaskRow, error) {
+	state := scyllaTaskRow{id: row.text("task_id"), runner: row.text("runner_id"), run: row.text("run_id"), node: row.text("node_id"),
+		provider: row.text("provider"), status: row.text("task_status"), desired: row.text("desired_state"), owner: row.text("lease_owner"),
+		attempt: int(row.number("attempt")), maxAttempts: int(row.number("max_attempts")), completed: row.number("completed_ms"),
+		created: row.number("created_ms"), updated: row.number("updated_ms"), started: row.number("started_ms"),
+		version: row.number("task_version"), eventCursor: row.number("event_cursor"), input: row.cell("input_payload"), result: row.cell("result_payload")}
+	copy(state.operation[:], row.cell("operation_id"))
+	leaseExpired := row.cell("lease_expired")
+	if state.id == "" || state.owner != "" || row.number("lease_until_ms") > 0 || len(leaseExpired) != 1 || leaseExpired[0] != 0 || !state.terminal() ||
+		state.provider != "terminal" || state.version <= 0 || state.eventCursor < 0 || state.attempt < 1 || state.attempt > state.maxAttempts ||
+		state.completed <= 0 || state.operation == (gocql.UUID{}) {
+		return scyllaTaskRow{}, errors.New("ScyllaDB reverse reconciliation found live or unsupported Runner task authority")
+	}
+	return state, nil
+}
+
+func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconciliationPlan) error {
+	seenRunners, seenTasks := make(map[string]bool), make(map[string]bool)
+	for _, id := range slices.Sorted(maps.Keys(e.runs)) {
+		item := e.runs[id]
+		runner, ok := e.runners[item.script.RunnerID]
+		cleanup := e.tasks[item.cleanup.TaskID]
+		if !ok || !item.cleanup.authorizesReleased(e.tickets[id]) || runner.OwnerUserID != item.run.ExecutionContext.ResponsibleUserID && !runner.SharedWithProject(plan.Source.ProjectID) ||
+			cleanup.run != id || cleanup.runner != runner.ID || cleanup.node != "" || cleanup.version != item.cleanup.Receipt.TaskVersion ||
+			cleanup.operation != item.cleanup.Receipt.TaskOperation || cleanup.completed != item.cleanup.Receipt.CompletedMS ||
+			seenTasks[cleanup.id] {
+			return errors.New("ScyllaDB reverse reconciliation could not reconcile the exact terminal Runner tasks and cleanup receipt")
+		}
+		states := make([]scyllaTaskRow, 0, len(item.spans)+1)
+		for _, span := range item.spans {
+			state := e.tasks[span.taskID]
+			if state.run != id || state.runner != runner.ID || state.id == cleanup.id || seenTasks[state.id] || !span.matchesTask(state) {
+				return errors.New("ScyllaDB reverse reconciliation could not prove every exact terminal Runner script receipt")
+			}
+			task, err := state.task()
+			if err != nil {
+				return err
+			}
+			if err := span.checkReworkTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
+				return err
+			}
+			seenTasks[state.id] = true
+			states = append(states, state)
+		}
+		states = append(states, cleanup)
+		task, err := cleanup.task()
+		if err != nil {
+			return err
+		}
+		if task.Action != domain.RunnerTaskActionCleanupRun || task.Outputs == nil ||
+			task.ExpectedWorkspaceIdentity != item.cleanup.WorkspaceIdentity || task.WorkspaceCleanupGeneration != item.cleanup.RecoveryGeneration ||
+			!validNativeCleanupSuccess(task, task.ExitCode, task.Outputs) || task.Outputs.WorkspaceCleanupWitness != item.cleanup.Receipt.WorkspaceCleanupWitness {
+			return errors.New("ScyllaDB reverse reconciliation could not prove the exact workspace cleanup task result")
+		}
+		for _, state := range states {
+			var last int64
+			for _, event := range e.events[state.id] {
+				if event.Seq > state.eventCursor {
+					return errors.New("ScyllaDB reverse reconciliation has Runner events beyond a terminal cursor")
+				}
+				last = max(last, event.Seq)
+				plan.RunnerEvents++
+				if event.Ts.Nanosecond()%1000 != 0 {
+					plan.RunnerEventPrecisionGaps++
+				}
+				plan.observeWidth("runner_task_events.task_id", state.id)
+				plan.observeWidth("runner_task_events.type", event.Type)
+			}
+			if last != state.eventCursor {
+				return errors.New("ScyllaDB reverse reconciliation is missing the terminal Runner event cursor")
+			}
+			plan.observeWidth("runner_tasks.id", state.id)
+			plan.observeWidth("runner_tasks.runner_id", runner.ID)
+			seenTasks[state.id] = true
+		}
+		seenRunners[runner.ID] = true
+		plan.observeWidth("runners.id", runner.ID)
+		plan.TerminalRunIDs = append(plan.TerminalRunIDs, id)
+		plan.NativeCleanupReceipts++
+		plan.ReleasedQueueTickets++
+		if item.approval != nil {
+			plan.NodeApprovals++
+		}
+	}
+	if len(seenRunners) != len(e.runners) || len(seenTasks) != len(e.tasks) || len(e.tickets) != len(e.runs) {
+		return errors.New("ScyllaDB reverse reconciliation contains detached Runner identities or task authorities")
+	}
+	for id := range e.events {
+		if !seenTasks[id] {
+			return errors.New("ScyllaDB reverse reconciliation contains detached Runner event history")
+		}
+	}
+	plan.DormantRunners, plan.TerminalRunnerTasks = len(seenRunners), len(seenTasks)
+	return nil
+}
+
+func (plan *ScyllaMySQLReconciliationPlan) observeWidth(field, value string) {
+	plan.RequiredTextWidths[field] = max(plan.RequiredTextWidths[field], utf8.RuneCountInString(value))
+}
+
+func verifyScyllaReconciliationSQL(ctx context.Context, tx *sql.Tx, e scyllaReconciliationEvidence, plan *ScyllaMySQLReconciliationPlan) error {
+	for _, field := range slices.Sorted(maps.Keys(plan.RequiredTextWidths)) {
+		table, column, _ := strings.Cut(field, ".")
+		var capacity int
+		if err := tx.QueryRowContext(ctx, `SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?`, table, column).Scan(&capacity); err != nil {
+			return errors.New("ScyllaDB reverse reconciliation could not audit the target Runner text widths")
+		}
+		if need := plan.RequiredTextWidths[field]; capacity < need {
+			plan.NarrowTargetColumns[field] = need
+		}
+	}
+	if plan.RunnerEvents != 0 {
+		var limit int64
+		if err := tx.QueryRowContext(ctx, `SELECT CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='runner_task_events' AND COLUMN_NAME='data'`).Scan(&limit); err != nil || limit <= 0 {
+			return errors.New("ScyllaDB reverse reconciliation could not audit the target Runner event text capacity")
+		}
+		for _, events := range e.events {
+			for _, event := range events {
+				if int64(len(event.Data)) > limit {
+					plan.RunnerEventDataOverflow++
+				}
+			}
+		}
+	}
+	for _, id := range plan.TerminalRunIDs {
+		item := e.runs[id]
+		if err := checkScyllaReconciliationRunSQL(ctx, tx, item, plan); err != nil {
+			return err
+		}
+		for _, span := range item.spans {
+			timeline := span.timeline(item.run)
+			for _, event := range e.events[span.taskID] {
+				if err := checkScyllaReconciliationEventSQL(ctx, tx, timeline, event); err != nil {
+					return err
+				}
+				plan.ObservedRunTimelineEvents++
+			}
+		}
+	}
+	return nil
+}
+
+func checkScyllaReconciliationRunSQL(ctx context.Context, tx *sql.Tx, item scyllaReconciliationRun, plan *ScyllaMySQLReconciliationPlan) error {
+	var created, updated, queued, cleaned sql.NullTime
+	var status, admission, owner string
+	var lease sql.NullTime
+	var generation, logCursor, telemetryCursor int64
+	err := tx.QueryRowContext(ctx, `SELECT status,admission_state,owner_instance_id,lease_until,execution_generation,log_sequence,telemetry_sequence,
+		created_at,updated_at,queue_entered_at,workspace_cleaned_at FROM runs WHERE BINARY id=?`, item.run.ID).
+		Scan(&status, &admission, &owner, &lease, &generation, &logCursor, &telemetryCursor, &created, &updated, &queued, &cleaned)
+	if err != nil || status != item.run.Status || admission != FixedAdmissionReleased || owner != "" || lease.Valid || generation != int64(item.run.Generation) ||
+		logCursor != item.cursor || telemetryCursor != logCursor {
+		return errors.New("ScyllaDB reverse reconciliation SQL Run lost its terminal ownership, release or event cursor")
+	}
+	for _, pair := range []struct {
+		name   string
+		sql    sql.NullTime
+		native time.Time
+	}{{"created_at", created, item.run.CreatedAt}, {"updated_at", updated, item.run.UpdatedAt},
+		{"queue_entered_at", queued, item.run.QueueEnteredAt}, {"workspace_cleaned_at", cleaned, item.run.WorkspaceCleanedAt}} {
+		if err := checkScyllaReconciliationDate(plan, "runs."+pair.name, pair.native, pair.sql); err != nil {
+			return err
+		}
+	}
+	var fingerprint, runID string
+	var dispatchCreated sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT fingerprint,run_id,created_at FROM run_dispatch_keys WHERE BINARY project_id=? AND BINARY dispatch_key=?`,
+		plan.Source.ProjectID, item.key).Scan(&fingerprint, &runID, &dispatchCreated); err != nil || fingerprint != item.fingerprint || runID != item.run.ID {
+		return errors.New("ScyllaDB reverse reconciliation SQL history lost its closed dispatch identity")
+	}
+	if err := checkScyllaReconciliationDate(plan, "run_dispatch_keys.created_at", item.run.CreatedAt, dispatchCreated); err != nil {
+		return err
+	}
+	if err := checkScyllaReconciliationEventsAndArtifacts(ctx, tx, item.run, plan, len(item.script.Reworks) != 0); err != nil {
+		return err
+	}
+	if item.approval != nil {
+		var body []byte
+		var node domain.NodeRun
+		if err := tx.QueryRowContext(ctx, `SELECT payload FROM run_nodes WHERE BINARY run_id=? AND BINARY node_id=?`, item.run.ID, item.approval.NodeID).
+			Scan(&body); err != nil || json.Unmarshal(body, &node) != nil || node.Approval == nil || *node.Approval != item.approval.Decision.Approver {
+			return errors.New("ScyllaDB reverse reconciliation SQL node lost its exact approval authority")
+		}
+		artifact := item.approval.artifact(item.run.ID)
+		var blobID, digest string
+		var size int64
+		if err := tx.QueryRowContext(ctx, `SELECT blob_id,sha256,size_bytes FROM run_artifacts WHERE BINARY id=? AND BINARY run_id=? AND BINARY node_id=?`,
+			artifact.ID, artifact.RunID, artifact.NodeID).Scan(&blobID, &digest, &size); err != nil || blobID != artifact.BlobID || digest != artifact.SHA256 || size != artifact.Size {
+			return errors.New("ScyllaDB reverse reconciliation SQL history lost the linked approval artifact")
+		}
+	}
+	for _, past := range item.script.Reworks {
+		var login string
+		if err := tx.QueryRowContext(ctx, `SELECT login_name FROM users WHERE id=?`, past.Decision.UserID).Scan(&login); err != nil {
+			return errors.New("ScyllaDB reverse reconciliation lost the original MySQL rejection actor")
+		}
+		stored, valid := accountLogin(login)
+		expected, _ := accountLogin(past.Decision.Login)
+		if !valid || stored != expected {
+			return errors.New("ScyllaDB reverse reconciliation changed the original MySQL rejection actor")
+		}
+	}
+	return nil
+}
+
+func checkScyllaReconciliationDate(plan *ScyllaMySQLReconciliationPlan, field string, native time.Time, stored sql.NullTime) error {
+	if !stored.Valid && native.IsZero() || stored.Valid && stored.Time.Equal(native) {
+		return nil
+	}
+	if !stored.Valid || !stored.Time.Equal(native.Truncate(time.Microsecond)) {
+		return fmt.Errorf("ScyllaDB reverse reconciliation SQL timestamp %s differs from its exact projection", field)
+	}
+	plan.RunTimePrecisionGaps[field]++
+	return nil
+}
+
+func checkScyllaReconciliationEventsAndArtifacts(ctx context.Context, tx *sql.Tx, run domain.Run, plan *ScyllaMySQLReconciliationPlan, reworked bool) error {
+	rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,ts,node_id,type,message,payload FROM run_events WHERE BINARY run_id=? ORDER BY seq`, run.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var count int
+	for rows.Next() {
+		var seq int
+		var id string
+		var node, kind, message sql.NullString
+		var payload []byte
+		var at sql.NullTime
+		if err := rows.Scan(&seq, &id, &at, &node, &kind, &message, &payload); err != nil || count >= len(run.Events) || seq != count || id != run.Events[count].ID {
+			return errors.New("ScyllaDB reverse reconciliation SQL audit event order differs from native Run history")
+		}
+		if reworked {
+			event := run.Events[count]
+			expected, err := json.Marshal(event)
+			if err != nil || !node.Valid || node.String != event.NodeID || !kind.Valid || kind.String != event.Type ||
+				!message.Valid || message.String != event.Message || !sameMySQLScyllaJSON(payload, expected) {
+				return errors.New("ScyllaDB reverse reconciliation SQL audit changed the original rework event")
+			}
+		}
+		if err := checkScyllaReconciliationDate(plan, "run_events.ts", run.Events[count].Timestamp, at); err != nil {
+			return err
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if count != len(run.Events) {
+		return errors.New("ScyllaDB reverse reconciliation SQL history lost a native audit event")
+	}
+	for _, artifact := range run.Artifacts {
+		var at sql.NullTime
+		var blob string
+		var node, digest sql.NullString
+		var attempt, size sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT created_at,blob_id,node_id,attempt,sha256,size_bytes FROM run_artifacts WHERE BINARY id=? AND BINARY run_id=?`, artifact.ID, run.ID).
+			Scan(&at, &blob, &node, &attempt, &digest, &size); err != nil || artifact.BlobID != blob ||
+			reworked && (node != (sql.NullString{String: artifact.NodeID, Valid: true}) ||
+				attempt != (sql.NullInt64{Int64: int64(artifact.Attempt), Valid: true}) ||
+				digest != (sql.NullString{String: artifact.SHA256, Valid: true}) ||
+				size != (sql.NullInt64{Int64: artifact.Size, Valid: true})) {
+			return errors.New("ScyllaDB reverse reconciliation SQL history lost a native artifact identity")
+		}
+		if err := checkScyllaReconciliationDate(plan, "run_artifacts.created_at", artifact.CreatedAt, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkScyllaReconciliationEventSQL(ctx context.Context, tx *sql.Tx, timeline nativeRunTimeline, event domain.RunnerTaskEvent) error {
+	var table string
+	var expected any
+	if log, ok := nativeRunnerLog(timeline, event); ok {
+		table, expected = "run_logs", log
+	} else if telemetry, ok := nativeRunnerObservation(timeline, event); ok {
+		table, expected = "run_telemetry", telemetry
+	} else {
+		return errors.New("ScyllaDB reverse reconciliation found an unsupported native Run event kind")
+	}
+	body, err := json.Marshal(expected)
+	if err != nil {
+		return err
+	}
+	var stored []byte
+	query := "SELECT payload FROM " + table + " WHERE BINARY run_id=? AND seq=?"
+	cursor := timeline.offset + event.Seq
+	if err := tx.QueryRowContext(ctx, query, timeline.run.ID, cursor).Scan(&stored); err != nil || !sameMySQLScyllaJSON(stored, body) {
+		return fmt.Errorf("ScyllaDB reverse reconciliation found changed SQL timeline data at cursor %d", cursor)
+	}
+	return nil
+}

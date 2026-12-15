@@ -43,6 +43,9 @@ type dingtalkChannel struct {
 	// api is the open API origin; tests point it at a local server.
 	api  string
 	http *http.Client
+	// Fixed execution only subscribes to messages for account binding.
+	bindingOnly bool
+	dialStream  func(context.Context, string, http.Header) (*websocket.Conn, *http.Response, error)
 	// allowInsecureStream accepts ws:// endpoints (tests only).
 	allowInsecureStream bool
 	keepAlive           time.Duration
@@ -139,8 +142,10 @@ func (d *dingtalkChannel) openConnection(ctx context.Context, bot domain.Notific
 			{Type: "SYSTEM", Topic: "ping"},
 			{Type: "SYSTEM", Topic: "disconnect"},
 			{Type: "CALLBACK", Topic: payload.BotMessageCallbackTopic},
-			{Type: "CALLBACK", Topic: payload.CardInstanceCallbackTopic},
 		},
+	}
+	if !d.bindingOnly {
+		reqBody.Subscriptions = append(reqBody.Subscriptions, &payload.SubscriptionModel{Type: "CALLBACK", Topic: payload.CardInstanceCallbackTopic})
 	}
 	status, data, err := d.postJSON(ctx, d.api+"/v1.0/gateway/connections/open", reqBody)
 	if err != nil {
@@ -154,7 +159,7 @@ func (d *dingtalkChannel) openConnection(ctx context.Context, bot domain.Notific
 		return nil, errors.New("钉钉 Stream 接入点响应无效")
 	}
 	u, err := url.Parse(endpoint.Endpoint)
-	if err != nil || (u.Scheme != "wss" && !(d.allowInsecureStream && u.Scheme == "ws")) || u.Host == "" {
+	if err != nil || (u.Scheme != "wss" && !(d.allowInsecureStream && u.Scheme == "ws")) || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return nil, errors.New("钉钉 Stream 接入点地址无效")
 	}
 	return endpoint, nil
@@ -171,8 +176,12 @@ func (d *dingtalkChannel) Connect(ctx context.Context, bot domain.NotificationBo
 	q.Set("ticket", endpoint.Ticket)
 	u.RawQuery = q.Encode()
 	dialer := &websocket.Dialer{HandshakeTimeout: d.handshakeTimeout, Proxy: http.ProxyFromEnvironment}
+	dial := d.dialStream
+	if dial == nil {
+		dial = dialer.DialContext
+	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, d.handshakeTimeout)
-	ws, resp, err := dialer.DialContext(dialCtx, u.String(), nil)
+	ws, resp, err := dial(dialCtx, u.String(), nil)
 	cancelDial()
 	if resp != nil && resp.Body != nil {
 		resp.Body.Close()
@@ -286,7 +295,8 @@ func (c *dingtalkConn) handleFrame(data []byte) bool {
 	case frame.Type == "SYSTEM" && frame.GetTopic() == "disconnect":
 		// The server is about to close this connection; reconnect now.
 		return false
-	case frame.Type == "CALLBACK" && (frame.GetTopic() == payload.BotMessageCallbackTopic || frame.GetTopic() == payload.CardInstanceCallbackTopic):
+	case frame.Type == "CALLBACK" && (frame.GetTopic() == payload.BotMessageCallbackTopic ||
+		(!c.channel.bindingOnly && frame.GetTopic() == payload.CardInstanceCallbackTopic)):
 		select {
 		case c.slots <- struct{}{}:
 		case <-c.ctx.Done():
@@ -313,7 +323,7 @@ func (c *dingtalkConn) handleFrame(data []byte) bool {
 // handleCallback persists a bot message and builds its acknowledgement.
 func (c *dingtalkConn) handleCallback(frame *payload.DataFrame) *payload.DataFrameResponse {
 	resp := payload.NewSuccessDataFrameResponse()
-	ev, reason := dingtalkEvent(c.bot, frame.Data, frame.GetMessageId(), c.channel.webhookAllowed)
+	ev, reason := decodeDingTalkEvent(c.bot, frame.Data, frame.GetMessageId(), c.channel.webhookAllowed, !c.channel.bindingOnly)
 	if reason != "" {
 		log.Printf("dingtalk inbound ignored reason=%s", reason)
 	} else if err := c.acknowledge(ev); err != nil {
@@ -458,6 +468,10 @@ type dingtalkCallback struct {
 // dingtalkEvent maps a bot callback to the channel-neutral event. A non-empty
 // reason means the callback is acknowledged and dropped.
 func dingtalkEvent(bot domain.NotificationBot, raw, frameID string, webhookAllowed func(*url.URL) bool) (InboundEvent, string) {
+	return decodeDingTalkEvent(bot, raw, frameID, webhookAllowed, true)
+}
+
+func decodeDingTalkEvent(bot domain.NotificationBot, raw, frameID string, webhookAllowed func(*url.URL) bool, keepWebhook bool) (InboundEvent, string) {
 	var m dingtalkCallback
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
 		return InboundEvent{}, "undecodable"
@@ -501,7 +515,7 @@ func dingtalkEvent(bot domain.NotificationBot, raw, frameID string, webhookAllow
 	if m.Msgtype == "text" {
 		ev.Text = strings.TrimSpace(m.Text.Content)
 	}
-	if m.SessionWebhook != "" {
+	if keepWebhook && m.SessionWebhook != "" {
 		u, err := url.Parse(m.SessionWebhook)
 		if err != nil || webhookAllowed == nil || !webhookAllowed(u) {
 			return InboundEvent{}, "untrusted_webhook"
@@ -517,6 +531,9 @@ func dingtalkEvent(bot domain.NotificationBot, raw, frameID string, webhookAllow
 
 // Reply answers in the original conversation through its session webhook.
 func (c *dingtalkConn) Reply(ctx context.Context, msg OutboundMessage) SendResult {
+	if c.channel.bindingOnly {
+		return SendResult{Outcome: Rejected, Code: "reply_route_unavailable", SafeDetail: "此连接仅用于账号绑定"}
+	}
 	return c.channel.replyWebhook(ctx, msg)
 }
 

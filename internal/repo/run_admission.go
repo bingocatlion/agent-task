@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
 	ProjectRunLimit            = domain.DefaultRunnerRunLimit
-	PlatformAdmissionBucketKey = "platform"
+	PlatformAdmissionBucketKey = runstore.PlatformAdmissionBucketKey
 	projectAutoBucketPrefix    = "project-auto:"
 	runnerBucketPrefix         = "runner:"
 	legacyProjectBucketPrefix  = "project:"
@@ -49,7 +50,7 @@ func lockAdmissionGate(d *deps, tx *gorm.DB, key string) error {
 // every commit up to that lock, and avoids gap locks on missing run IDs.
 // sqlite serializes writers on its single test connection already.
 func (d *deps) admissionTxOptions() []*sql.TxOptions {
-	if d.isMySQL() {
+	if d.isMySQL() || d.isPostgres() {
 		return []*sql.TxOptions{{Isolation: sql.LevelReadCommitted}}
 	}
 	return nil
@@ -62,7 +63,7 @@ type admissionLockRequired struct{ key string }
 func (e *admissionLockRequired) Error() string { return "admission lock required for " + e.key }
 
 func runnerAdmissionBucketKey(id string) string {
-	return runnerBucketPrefix + strings.TrimSpace(id)
+	return runstore.RunnerAdmissionBucketKey(id)
 }
 
 func admissionBucketKey(runnerID string, exempt bool) string {

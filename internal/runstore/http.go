@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package runstore
+
+import (
+	"context"
+
+	"agentflow/internal/domain"
+)
+
+// HTTPStore supplies one authoritative store for dispatch receipts, run
+// permissions, and the views that a client uses to review a dispatched run.
+type HTTPStore interface {
+	AccessReader
+	DispatchRegistry
+	Timeline
+	Artifacts
+	RunDetailsReader
+	RunWithNodes(id string) (domain.Run, error)
+}
+
+// RunDetailsReader keeps run detail and wait views independent of timeline
+// queries, artifact reads and dispatch reconciliation.
+type RunDetailsReader interface {
+	RunWaitReader
+	RunView(id string) (domain.Run, bool)
+}
+
+// RunSummaryReader supplies list-safe execution summaries in newest-first
+// order, with the requested project and responsible-user filters applied.
+type RunSummaryReader interface {
+	RunSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error)
+}
+
+// ProjectArchiveRunReader projects unfinished run scopes for the ordinary
+// project archive check. It includes explicitly scoped runs and legacy
+// candidates whose issue scope the caller resolves through its issue store.
+type ProjectArchiveRunReader interface {
+	ProjectArchiveRunCandidates(projectID string) ([]domain.Run, error)
+}
+
+// RunWaitReader supplies the initial header and status polling for run waits.
+type RunWaitReader interface {
+	RunHeader(id string) (domain.Run, error)
+	RunWorkflowProjectID(id string) (string, error)
+	ReadRunStatus(ctx context.Context, id string) (status string, found bool, err error)
+}
+
+// FixedRunHeaderLister supplies project-scoped run summaries. A nil project
+// list means platform-wide authority; an empty slice matches no projects.
+type FixedRunHeaderLister interface {
+	ListExecutionRunHeaders(ctx context.Context, projectIDs []string, responsibleID int64) ([]domain.Run, error)
+}
+
+type FixedRunnerLoadReader interface {
+	FixedRunnerLoads(ctx context.Context, runnerIDs []string) (map[string]domain.RunnerLoad, error)
+}
+
+// FixedHTTPQueries supplies both read projections required by the complete
+// standalone fixed execution router.
+type FixedHTTPQueries interface {
+	FixedRunHeaderLister
+	FixedRunnerLoadReader
+}

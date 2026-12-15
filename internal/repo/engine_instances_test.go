@@ -3,6 +3,8 @@ package repo
 import (
 	"testing"
 	"time"
+
+	"agentflow/internal/runstore"
 )
 
 func TestEngineInstanceHeartbeatLookupAndExpiry(t *testing.T) {
@@ -12,33 +14,54 @@ func TestEngineInstanceHeartbeatLookupAndExpiry(t *testing.T) {
 	}
 	defer s.Close()
 
-	if got := s.EngineInstanceControlURL("worker-a"); got != "" {
+	testEngineInstanceRegistry(t, s)
+}
+
+func testEngineInstanceRegistry(t *testing.T, s *Store) {
+	t.Helper()
+	var registry runstore.InstanceRegistry = s.EngineInstancesRepo
+	if got := registry.EngineInstanceControlURL("worker-a"); got != "" {
 		t.Fatalf("empty registry URL = %q", got)
 	}
-	if err := s.HeartbeatEngineInstance(EngineInstance{InstanceID: "worker-a", Role: "worker", ControlURL: "http://worker-a:8081", WorkspaceHost: "worker-a"}, 40*time.Millisecond); err != nil {
+	if err := registry.HeartbeatEngineInstance(runstore.Instance{InstanceID: "worker-a", Role: "worker", ControlURL: "http://worker-a:8081/", WorkspaceHost: "host-a"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.HeartbeatEngineInstance(EngineInstance{InstanceID: "worker-b", Role: "worker", ControlURL: "http://worker-b:8081", WorkspaceHost: "worker-b"}, time.Second); err != nil {
+	if err := registry.HeartbeatEngineInstance(runstore.Instance{InstanceID: "worker-b", Role: "all", ControlURL: "http://worker-b:8081", WorkspaceHost: "host-b"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.EngineInstanceControlURL("worker-a"); got != "http://worker-a:8081" {
+	if err := registry.HeartbeatEngineInstance(runstore.Instance{InstanceID: "api-only", Role: "api", ControlURL: "http://api:8081", WorkspaceHost: "api-host"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.EngineInstanceControlURL("worker-a"); got != "http://worker-a:8081" {
 		t.Fatalf("live URL = %q", got)
 	}
-	urls := s.LiveWorkerControlURLs()
-	if len(urls) != 2 {
-		t.Fatalf("live workers = %v", urls)
+	if url := registry.WorkspaceHostControlURL("host-a"); !registry.WorkspaceHostAlive("host-a") || url != "http://worker-a:8081" {
+		t.Fatalf("live workspace was not routed to its host: %q", url)
 	}
-	time.Sleep(60 * time.Millisecond)
-	if got := s.EngineInstanceControlURL("worker-a"); got != "" {
-		t.Fatalf("expired URL = %q", got)
+	if urls := registry.LiveWorkerControlURLs(); len(urls) != 2 || registry.WorkspaceHostAlive("api-host") {
+		t.Fatalf("API-only transport should not affect worker routing: %v", urls)
 	}
-	if got := s.EngineInstanceControlURL("worker-b"); got != "http://worker-b:8081" {
-		t.Fatalf("still-live URL = %q", got)
-	}
-	if err := s.DeleteEngineInstance("worker-b"); err != nil {
+	if err := s.DB.Model(&engineInstanceRow{}).Where("instance_id = ?", "worker-a").Update("lease_until", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := s.EngineInstanceControlURL("worker-b"); got != "" {
-		t.Fatalf("deleted URL = %q", got)
+	if got := registry.EngineInstanceControlURL("worker-a"); got != "" || registry.WorkspaceHostAlive("host-a") {
+		t.Fatalf("expired worker %q is still routable", got)
+	}
+	if err := registry.HeartbeatEngineInstance(runstore.Instance{InstanceID: "worker-a", Role: "worker", ControlURL: "http://new-worker:8081", WorkspaceHost: "host-a"}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if url := registry.WorkspaceHostControlURL("host-a"); url != "http://new-worker:8081" {
+		t.Fatalf("renewal didn't replace the address: %q", url)
+	}
+	for _, id := range []string{"worker-a", "worker-b"} {
+		if err := registry.DeleteEngineInstance(id); err != nil {
+			t.Fatal(err)
+		}
+		if url := registry.EngineInstanceControlURL(id); url != "" {
+			t.Fatalf("deleted worker kept URL %q", url)
+		}
+	}
+	if registry.HasLiveWorker() {
+		t.Fatal("API-only registration should not supply worker capacity")
 	}
 }

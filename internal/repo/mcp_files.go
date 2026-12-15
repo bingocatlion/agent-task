@@ -56,11 +56,16 @@ func (r *CatalogRepo) PutMCPFiles(mcpID string, files []SkillFileInput) error {
 		return errors.New("no MCP files to store")
 	}
 	now := time.Now().UTC()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if _, ok := payloadOne[domain.MCPServerDefinition](tx, "mcp_servers", mcpID); !ok {
+	return r.catalogWrite(func(catalog *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.MCPServerDefinition](catalog, "mcp_servers", mcpID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("MCP %s not found", mcpID)
 		}
-		if err := tx.Where("mcp_id = ?", mcpID).Delete(&mcpFileRow{}).Error; err != nil {
+		if err != nil {
+			return err
+		}
+		tx := catalog.DB
+		if err := tx.Where("mcp_id = ?", canonical).Delete(&mcpFileRow{}).Error; err != nil {
 			return err
 		}
 		for _, file := range files {
@@ -72,14 +77,14 @@ func (r *CatalogRepo) PutMCPFiles(mcpID string, files []SkillFileInput) error {
 			}
 			sum := sha256.Sum256(file.Content)
 			if err := upsert(tx, "mcp_files", map[string]any{
-				"mcp_id": mcpID, "path": file.Path, "content": file.Content,
+				"mcp_id": canonical, "path": file.Path, "content": file.Content,
 				"size": int64(len(file.Content)), "sha256": hex.EncodeToString(sum[:]),
 				"unix_mode": domain.NormalizeSkillFileMode(file.Mode), "updated_at": &now,
 			}); err != nil {
 				return err
 			}
 		}
-		return refreshMCPFileRefs(tx, mcpID, now)
+		return refreshMCPFileRefs(tx, canonical, now)
 	})
 }
 
@@ -88,11 +93,19 @@ func (r *CatalogRepo) DeleteMCPFile(mcpID, filePath string) error {
 		return errors.New("MCP id and path are required")
 	}
 	now := time.Now().UTC()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("mcp_id = ? AND path = ?", mcpID, filePath).Delete(&mcpFileRow{}).Error; err != nil {
+	return r.catalogWrite(func(catalog *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.MCPServerDefinition](catalog, "mcp_servers", mcpID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("MCP %s not found", mcpID)
+		}
+		if err != nil {
 			return err
 		}
-		return refreshMCPFileRefs(tx, mcpID, now)
+		tx := catalog.DB
+		if err := tx.Where("mcp_id = ? AND path = ?", canonical, filePath).Delete(&mcpFileRow{}).Error; err != nil {
+			return err
+		}
+		return refreshMCPFileRefs(tx, canonical, now)
 	})
 }
 

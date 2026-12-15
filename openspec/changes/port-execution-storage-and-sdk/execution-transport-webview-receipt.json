@@ -1,0 +1,210 @@
+{
+  "task": "port-execution-storage-and-sdk/3.2",
+  "recordedAt": "2026-12-13T12:14:42+00:00",
+  "transportFixture": {
+    "scope": "Real Chromium and macOS arm64 WKWebView using production transport source and equivalent isolated loopback HTTP fixture behavior",
+    "prefix": "/team/mantis/",
+    "deadlineMs": 650,
+    "explicitCancelScheduledMs": 450,
+    "elapsedBasis": "Fixture monotonic time from sending partial response, or accepting the stalled SSE request, until the fixture observed its peer disconnect",
+    "commonContractAssertions": {
+      "conflict": {
+        "status": 409,
+        "code": "VERSION_CONFLICT",
+        "requestId": "request-fixture"
+      },
+      "artifact": {
+        "encodedId": "a%20%231",
+        "status": 206,
+        "contentRange": "bytes 4-7/16",
+        "bytes": [
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      "multipartFileBytes": 307200,
+      "sseResumeAndDedupe": {
+        "telemetryResume": 8,
+        "logResume": 12,
+        "telemetryDeliveredAfterReconnect": [
+          9
+        ],
+        "logsDeliveredAfterReconnect": [
+          13
+        ]
+      }
+    },
+    "native": {
+      "runtime": "macOS WKWebView Tauri IPC",
+      "jsonDeadline": {
+        "closed": true,
+        "elapsedMs": 648
+      },
+      "jsonCancel": {
+        "closed": true,
+        "elapsedMs": 453
+      },
+      "sessionChange": {
+        "closed": true,
+        "elapsedMs": 503
+      },
+      "conflict": true,
+      "rangeHeader": "bytes=4-7",
+      "range": true,
+      "multipart": {
+        "filename": true,
+        "bodyLength": 307550,
+        "containsAllBytes": true
+      },
+      "sseOpenDeadline": {
+        "closed": true,
+        "elapsedMs": 652
+      },
+      "sseCursors": [
+        {
+          "after": [
+            "5"
+          ],
+          "logsAfter": [
+            "10"
+          ]
+        },
+        {
+          "after": [
+            "8"
+          ],
+          "logsAfter": [
+            "12"
+          ]
+        }
+      ],
+      "sseCancel": {
+        "closed": true,
+        "elapsedMs": 18
+      },
+      "webviewResult": "ok"
+    },
+    "web": {
+      "runtime": "Chromium WASM",
+      "wasmLoaded": true,
+      "sameOriginWrite": true,
+      "cookieSent": true,
+      "jsonDeadline": {
+        "closed": true,
+        "elapsedMs": 651
+      },
+      "jsonCancel": {
+        "closed": true,
+        "elapsedMs": 454
+      },
+      "conflict": true,
+      "rangeHeader": "bytes=4-7",
+      "range": true,
+      "multipart": {
+        "filename": true,
+        "bodyLength": 307503,
+        "containsAllBytes": true
+      },
+      "sseOpenDeadline": {
+        "closed": true,
+        "elapsedMs": 652
+      },
+      "sseCursors": [
+        {
+          "after": [
+            "5"
+          ],
+          "logsAfter": [
+            "10"
+          ]
+        },
+        {
+          "after": [
+            "8"
+          ],
+          "logsAfter": [
+            "12"
+          ]
+        }
+      ],
+      "sseCancel": {
+        "closed": true,
+        "elapsedMs": 4
+      },
+      "logout": true,
+      "webviewResult": "ok",
+      "cookieAttributes": [
+        "HttpOnly",
+        "Path=/team/mantis/",
+        "SameSite=Lax"
+      ]
+    }
+  },
+  "productionDesktopSmoke": {
+    "distribution": "Ad hoc signed local macOS application bundle",
+    "fresh_schema": 62,
+    "upgraded_from": 9,
+    "upgraded_to": 62,
+    "old_migrations_preserved": 9,
+    "restart_ledger_unchanged": true,
+    "package_served_web_assets": true,
+    "unauthenticated_access_rejected": true,
+    "checksum_mismatch_rejected": true,
+    "keychain_upgrade": true,
+    "restart_data_preserved": true,
+    "installed_webview_selected_migrated_project": true,
+    "relocated_after_dmg_install": false,
+    "docker_available": false,
+    "runner": {
+      "task": "t_614cbf0931363a0cb91fe163d24bb0651cd7537aaa57ac308d5d9f94d598deaf",
+      "run": "run-1797164037960577000",
+      "runner": "runner-tQWNu1-ZYeG1kri0",
+      "checklist": "synced",
+      "executor": "terminal",
+      "crash_recovery_pids": {},
+      "restart": "same-runner-port-and-records",
+      "schema_versions": [
+        62,
+        1
+      ],
+      "migration_recovery": "uncommitted-ddl-rolled-back",
+      "startup_conflicts": [
+        "directory-lock",
+        "port",
+        "read-only"
+      ]
+    }
+  },
+  "checks": {
+    "typescriptTypecheck": "pass",
+    "generatedRustAndFrontendInventory": "pass",
+    "nativeIPCRegistrationCancellation": "pass",
+    "executionServiceAuthAndMutation": [
+      "TestPasswordLoginOriginCredentialsAndSession",
+      "TestPlatformAdminsManageAccounts",
+      "TestRegisterFirstAccountBecomesAdminAndSignupToggle"
+    ],
+    "teamGatewaySameOrigin": [
+      "TestPortalProxy",
+      "TestTeamHubValidatesPublicHTTPSOriginBeforeForwarding"
+    ],
+    "nativeRustSuite": {
+      "passed": 14,
+      "failed": 0,
+      "requiresExternalHTTPSFixture": 1
+    }
+  },
+  "relatedRealServiceEvidence": [
+    "../deliver-mantis-execution-desktop-web/verification.md#54-断线重放和身份切换",
+    "../deliver-mantis-execution-desktop-web/team-https-receipt.json",
+    "rust-platform-contract-receipt.json"
+  ],
+  "sourceSHA256": {
+    "mantis/web/src/execution/desktop.ts": "eb8b51356f3f30843b92dfff18bbab603781df3b48476afdf539820a1c7187ed",
+    "mantis/web/src/execution/sdk.ts": "53b591fa5ada792055628c966a595b25f8989ab62dc9ce94ad70adc0b0828459",
+    "mantis/web/src-tauri/src/execution.rs": "089db8d03ee79c515ebeb2f5fe910a3fd6e6d1b799e255c360dd7a6e28a83efa",
+    "sdk/rust/src/execution_web.rs": "b394b9d24da63e200101d3676346010ec9e813fac1b55a396420e688ad58777b"
+  }
+}

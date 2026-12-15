@@ -1,8 +1,10 @@
-use crate::{Error, Transport};
+use crate::{
+    Error, Transport,
+    execution::{RunHistoryFilters, WorkbenchCall},
+    execution_routes::Operation,
+};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-
-const RUNS_API: &[&str] = &["api", "runs"];
 
 /// Operates on one server-configured execution project with a dedicated credential.
 pub struct PlatformClient {
@@ -48,6 +50,30 @@ pub struct ArtifactMetadata {
     pub sha256: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunLogPage {
+    pub run_id: String,
+    pub sequence: u64,
+    pub logs: Vec<RunLog>,
+    pub next_after: Option<u64>,
+    pub next_before: Option<u64>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunLog {
+    pub id: String,
+    pub sequence: u64,
+    pub timestamp: String,
+    pub level: Option<String>,
+    pub stream: String,
+    pub body: String,
+    #[serde(flatten)]
+    pub details: serde_json::Map<String, serde_json::Value>,
+}
+
 impl PlatformClient {
     pub fn new(
         origin: &str,
@@ -77,7 +103,7 @@ impl PlatformClient {
             project_id: &self.project,
             run: request,
         };
-        let url = self.transport.endpoint(RUNS_API, &["dispatch"])?;
+        let (_, url) = Operation::DispatchRun.bind(&self.transport.base, None, None)?;
         let run = self
             .transport
             .json(Method::POST, url, Some(&payload))
@@ -93,24 +119,62 @@ impl PlatformClient {
 
     /// Resolve a previously submitted operation without attempting to start it again.
     pub async fn lookup_dispatch(&self, key: &str) -> Result<PlatformRun, Error> {
-        let mut url = self
-            .transport
-            .endpoint(RUNS_API, &["by-dispatch-key", key])?;
-        url.query_pairs_mut()
-            .append_pair("projectId", &self.project);
+        let (_, url) = Operation::GetRunByDispatchKey.bind(
+            &self.transport.base,
+            Some(key),
+            Some(("projectId", self.project.as_str())),
+        )?;
         let run = self.transport.json(Method::GET, url, None::<&()>).await?;
+        self.check_project(run)
+    }
+
+    /// Seal a key against late submission. If the run was already committed,
+    /// the execution service returns it without changing its state.
+    pub async fn seal_dispatch(&self, key: &str) -> Result<PlatformRun, Error> {
+        let (_, url) = Operation::SealRunDispatchKey.bind(
+            &self.transport.base,
+            Some(key),
+            Some(("projectId", self.project.as_str())),
+        )?;
+        let run = self.transport.json(Method::POST, url, None::<&()>).await?;
         self.check_project(run)
     }
 
     /// Read one run and check that it belongs to the configured project.
     pub async fn get_run(&self, id: &str) -> Result<PlatformRun, Error> {
-        let url = self.transport.endpoint(RUNS_API, &[id])?;
-        let run = self.transport.json(Method::GET, url, None::<&()>).await?;
+        let run = self
+            .open_run_read(WorkbenchCall::GetRun { run_id: id.into() })
+            .await?
+            .json()
+            .await
+            .map_err(Error::Transport)?;
         let run = self.check_project(run)?;
         if run.id != id {
             return Err(Error::RunMismatch);
         }
         Ok(run)
+    }
+
+    /// Read a cursor-paged slice of logs for a run in the configured project.
+    pub async fn run_logs(
+        &self,
+        run_id: &str,
+        filters: RunHistoryFilters,
+    ) -> Result<RunLogPage, Error> {
+        self.get_run(run_id).await?;
+        let page: RunLogPage = self
+            .open_run_read(WorkbenchCall::RunLogs {
+                run_id: run_id.into(),
+                filters,
+            })
+            .await?
+            .json()
+            .await
+            .map_err(Error::Transport)?;
+        if page.run_id != run_id {
+            return Err(Error::RunMismatch);
+        }
+        Ok(page)
     }
 
     /// Open an artifact on a checked run. The caller can stream the response body.
@@ -127,10 +191,25 @@ impl PlatformClient {
         {
             return Err(Error::ArtifactNotFound);
         }
-        let url = self
+        self.open_run_read(WorkbenchCall::GetRunArtifact {
+            run_id: run_id.into(),
+            artifact_id: artifact_id.into(),
+            range: None,
+        })
+        .await
+    }
+
+    async fn open_run_read(&self, call: WorkbenchCall) -> Result<reqwest::Response, Error> {
+        let request = call.request(&self.transport.base)?;
+        let method = Method::from_bytes(request.method.as_bytes())
+            .map_err(|_| Error::Configuration("invalid execution request method"))?;
+        let upstream = self
             .transport
-            .endpoint(RUNS_API, &[run_id, "artifacts", artifact_id])?;
-        self.transport.request(Method::GET, url, None::<&()>).await
+            .http
+            .request(method, request.url)
+            .bearer_auth(&self.transport.token)
+            .header("Accept", request.accept);
+        self.transport.send(upstream).await
     }
 
     fn check_project(&self, run: PlatformRun) -> Result<PlatformRun, Error> {
@@ -147,7 +226,7 @@ impl PlatformClient {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::test_support::serve_once;
+    use crate::test_support::{serve_once, serve_replies};
 
     #[tokio::test]
     async fn dispatch_sends_a_stable_key_and_the_bound_project() {
@@ -238,6 +317,126 @@ mod tests {
             client.artifact("run-outside", "artifact-proof").await,
             Err(Error::ProjectMismatch)
         ));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn artifact_read_uses_the_bound_route_after_checking_the_run() {
+        let mut requests = [
+            "GET /mantis/api/runs/accepted%2Frun HTTP/1.1",
+            "GET /mantis/api/runs/accepted%2Frun/artifacts/proof%20%231 HTTP/1.1",
+        ]
+        .into_iter();
+        let (base, server) = serve_replies(
+            [
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"id":"accepted/run","workflowId":"smoke","status":"succeeded","executionContext":{"projectId":"staging"},"artifacts":[{"id":"proof #1","name":"result","mediaType":"text/plain","size":5,"sha256":"fixture"}]}"#,
+                ),
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nproof",
+            ],
+            move |line, headers, _| {
+                assert_eq!(line, requests.next().unwrap());
+                assert!(headers.contains("authorization: Bearer platform-credential\r\n"));
+            },
+        );
+        let client =
+            PlatformClient::new(&format!("{base}/mantis/"), "platform-credential", "staging")
+                .unwrap();
+        let response = client.artifact("accepted/run", "proof #1").await.unwrap();
+        assert_eq!(response.text().await.unwrap(), "proof");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn paged_logs_use_the_shared_run_history_contract() {
+        let mut requests = [
+            "GET /mantis/api/runs/run-fixture HTTP/1.1",
+            "GET /mantis/api/runs/run-fixture/logs?after=18&limit=1&nodeId=verify+%2F+A HTTP/1.1",
+        ]
+        .into_iter();
+        let (base, server) = serve_replies(
+            [
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"id":"run-fixture","workflowId":"smoke","status":"running","executionContext":{"projectId":"staging"}}"#,
+                ),
+                concat!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"runId":"run-fixture","sequence":23,"logs":[{"id":"log-19","sequence":19,"timestamp":"2026-12-13T00:01:00Z","stream":"stdout","body":"ready","context":{"nodeId":"verify / A"}}],"nextAfter":19,"nextBefore":19,"hasMore":true}"#,
+                ),
+            ],
+            move |line, headers, _| {
+                assert_eq!(line, requests.next().unwrap());
+                assert!(headers.contains("authorization: Bearer platform-credential\r\n"));
+                assert!(headers.contains("accept: application/json\r\n"));
+            },
+        );
+        let client =
+            PlatformClient::new(&format!("{base}/mantis"), "platform-credential", "staging")
+                .unwrap();
+        let page = client
+            .run_logs(
+                "run-fixture",
+                RunHistoryFilters {
+                    after: Some(18),
+                    limit: Some(1),
+                    node_id: Some("verify / A".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(page.has_more);
+        assert_eq!(page.next_after, Some(19));
+        assert_eq!(page.sequence, 23);
+        assert_eq!(page.logs[0].details["context"]["nodeId"], "verify / A");
+        assert_eq!(page.logs[0].body, "ready");
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn execution_faults_preserve_http_coordinates_and_request_ids() {
+        let (base, server) = serve_replies(
+            [
+                concat!(
+                    "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nX-Request-Id: request-header\r\nConnection: close\r\n\r\n",
+                    r#"{"error":"版本已变更","message":"legacy message","code":910,"requestId":"request-body"}"#
+                ),
+                concat!(
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                    r#"{"message":"access denied","code":"forbidden","request_id":"legacy-body"}"#
+                ),
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nX-Request-Id: opaque-fault\r\nConnection: close\r\n\r\nupstream failure",
+            ],
+            |line, _, _| assert_eq!(line, "GET /api/runs/run-fixture HTTP/1.1"),
+        );
+        let client = PlatformClient::new(&base, "platform-credential", "staging").unwrap();
+        for (expected_status, expected_code, expected_message, expected_id) in [
+            (409, "910", "版本已变更", "request-header"),
+            (403, "forbidden", "access denied", "legacy-body"),
+            (
+                502,
+                "HTTP_ERROR",
+                "Mantis returned an unexpected response.",
+                "opaque-fault",
+            ),
+        ] {
+            let Error::Api {
+                status,
+                code,
+                message,
+                request_id,
+            } = client.get_run("run-fixture").await.unwrap_err()
+            else {
+                panic!("expected a structured HTTP error");
+            };
+            assert_eq!(
+                (status, code.as_str(), message.as_str()),
+                (expected_status, expected_code, expected_message)
+            );
+            assert_eq!(request_id.as_deref(), Some(expected_id));
+        }
         server.join().unwrap();
     }
 }

@@ -253,17 +253,20 @@ async function closeAssetDetail({force=false}={}){
 // the platform, not only offered for binding, so sharing one asks first.
 const SHARED_SKILL_NOTICE='共享后，这个技能会自动装入平台上所有用户的对话和定时任务（包括其他项目和无项目的对话），模型可以直接调用。继续？';
 async function toggleAssetShare(id){
-  const item=(state.data[state.assetType]||[]).find(x=>x.id===id);
+  const type=state.assetType, projectId=state.projectFilter;
+  const item=(state.data[type]||[]).find(x=>x.id===id);
   if(!item||!catalogOwned(item.projectId))return toast('只能共享本项目的资产');
-  if(!item.shared&&state.assetType==='skills'&&!(await afConfirm({title:'共享技能',message:SHARED_SKILL_NOTICE,confirmText:'共享'})))return;
+  if(!item.shared&&type==='skills'&&!(await afConfirm({title:'共享技能',message:SHARED_SKILL_NOTICE,confirmText:'共享'})))return;
   try{
     const saved={...item,shared:!item.shared};
-    await api(`/api/${state.assetType}`,{method:'PUT',body:JSON.stringify(saved)});
+    await api(type==='rules'?'/api/rules':type==='skills'?'/api/skills':'/api/sandboxes',{method:'PUT',body:JSON.stringify(saved)});
     Object.assign(item,saved);
-    if(state.selectedAsset===id){renderAssetDetailHead(item);refreshAssetAside(item)}
-    else renderAssets();
-    const agent=state.data.agents.find(a=>a.id===state.selectedAgent)||state.agentDraft;if(agent)renderAgentAssetsPanel(agent);
-    toast(saved.shared?(state.assetType==='skills'?'已共享，所有对话和定时任务会自动装入':'已共享，其他项目可绑定'):'已取消共享');
+    if(state.assetType===type&&state.projectFilter===projectId){
+      if(state.selectedAsset===id){renderAssetDetailHead(item);refreshAssetAside(item)}
+      else renderAssets();
+      const agent=state.data.agents.find(a=>a.id===state.selectedAgent)||state.agentDraft;if(agent)renderAgentAssetsPanel(agent);
+    }
+    toast(saved.shared?(type==='skills'?'已共享，所有对话和定时任务会自动装入':'已共享，其他项目可绑定'):'已取消共享');
   }catch(e){toast(e.message)}
 }
 function assetEmptyHint(){return ({rules:'规则是写给 Agent 的行为约束，例如编码规范、禁止事项。建好后在「角色定义」里绑定到角色。',skills:'技能是 Agent 可按需加载的说明和附加文件，例如某个框架的操作手册。建好后在「角色定义」里绑定到角色。',sandboxes:'沙箱决定 LOOP 节点和对话工作区在什么隔离环境里执行：docker 沙箱自带 Dockerfile，native 沙箱使用执行机器上已安装的工具。建好后在流程设置里选用；也可以直接用「共享」里的现成配置。'})[state.assetType]||''}
@@ -287,19 +290,24 @@ function assetDeleteBlocked(a){
   return '';
 }
 async function deleteAsset(id){
-  const item=(state.data[state.assetType]||[]).find(x=>x.id===id);
+  const type=state.assetType, projectId=state.projectFilter;
+  const item=(state.data[type]||[]).find(x=>x.id===id);
   if(!item)return toast('资产不存在或已删除');
   if(!catalogOwned(item.projectId))return toast('只能删除本项目的资产');
   const blocked=assetDeleteBlocked(item);
   if(blocked)return toast(blocked);
-  const label=assetKindLabel();
+  const label=assetKindLabel(),labelEn=assetKindLabelEn();
   if(!await afConfirm({title:lfT(`删除${label}确认`,`Delete ${assetKindLabelEn()}`),message:lfT(`确认删除${label}「${item.name}」？此操作不可恢复。`,`Delete ${assetKindLabelEn()} "${item.name}"? This can't be undone.`),messageData:true,confirmText:'确认删除',danger:true}))return;
   try{
-    await api(`/api/${state.assetType}?id=${encodeURIComponent(id)}`,{method:'DELETE'});
-    state.data[state.assetType]=(state.data[state.assetType]||[]).filter(x=>x.id!==id);
-    if(state.selectedAsset===id)await closeAssetDetail({force:true});
-    else renderAssets();
-    toast(lfT(`${label}已删除`,`${assetKindLabelEn().replace(/^./,c=>c.toUpperCase())} deleted`));
+    await api((type==='rules'?'/api/rules':type==='skills'?'/api/skills':'/api/sandboxes')+'?id='+encodeURIComponent(id),{method:'DELETE'});
+    if(state.projectFilter===projectId){
+      state.data[type]=(state.data[type]||[]).filter(x=>x.id!==id);
+      if(state.assetType===type){
+        if(state.selectedAsset===id)await closeAssetDetail({force:true});
+        else renderAssets();
+      }
+    }
+    toast(lfT(`${label}已删除`,`${labelEn.replace(/^./,c=>c.toUpperCase())} deleted`));
   }catch(e){toast(e.message||'删除失败')}
 }
 function assetKind(){return assetKindLabel()}
@@ -466,7 +474,11 @@ function renderAssetForm(a){
   }
   f.querySelectorAll('select.asset-select').forEach(sel=>window.enhanceSelect?.(sel));
   if(readonly)f.querySelectorAll('input,textarea,select,.repo-picker-tag').forEach(el=>{if(el.type!=='file')el.disabled=true});
-  if(state.assetType==='skills'&&!creating){skillUploadButtons(readonly||!!assetSkillSource(a));bindAssetSourceActions(a)}
+  if(state.assetType==='skills'&&!creating){
+    skillUploadButtons(readonly||!!assetSkillSource(a));
+    bindSkillFileLinks(a.id);
+    bindAssetSourceActions(a);
+  }
 }
 function fmtBytes(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1024*1024)return (n/1024).toFixed(1)+' KB';return (n/1024/1024).toFixed(1)+' MB'}
 function skillFileSummary(a){
@@ -499,11 +511,24 @@ function refreshSkillFileTree(){
   const host=$('#skillFileTree')||$('#assetForm .skill-upload-block > .empty-inline');
   if(!host||!skill)return;
   host.outerHTML=skillFileRowsHTML(skill);
+  bindSkillFileLinks(skill.id);
+}
+function skillFilePath(id,path){
+  return `/api/skills/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+function bindSkillFileLinks(id){
+  $$('#skillFileTree [data-skill-file-download]').forEach(link=>{
+    void window.mantisEntryDownloadHref(skillFilePath(id,link.dataset.skillFileDownload)).then(href=>{
+      if(link.isConnected)link.href=href;
+    }).catch(err=>{
+      link.setAttribute('aria-disabled','true');
+      link.title=err.message;
+    });
+  });
 }
 function skillFileRowsHTML(a){
   const refs=a.fileRefs||[];
   if(!refs.length)return '<p class="empty-inline">还没有文件。选择文件夹或 zip 后自动上传。</p>';
-  const base=`/api/skills/${encodeURIComponent(a.id)}/files`;
   const readonly=catalogForeign(a.projectId)||!!assetSkillSource(a);
   if(!(state.skillTreeCollapsed instanceof Set))state.skillTreeCollapsed=new Set();
   // 构建 VS Code 风格文件树：目录可折叠，文件带预览/下载；本项目技能才显示删除
@@ -538,9 +563,8 @@ function skillFileRowsHTML(a){
     });
     node.files.sort((x,y)=>x.path.localeCompare(y.path)).forEach(r=>{
       const name=r.path.split('/').pop();
-      const url=`${base}/${r.path.split('/').map(encodeURIComponent).join('/')}`;
       const canPreview=skillFilePreviewable(r.path);
-      html.push(`<div class="skill-file-row" style="padding-left:${depth*14+18}px" title="${escapeHTML(r.path)}"><span class="skill-file-icon">${skillFileIcon(r.path)}</span><code class="skill-file-path">${escapeHTML(name)}</code><span class="chip">${fmtBytes(r.size)}</span>${(r.mode&0o111)?'<span class="chip">可执行</span>':''}<button type="button" class="skill-file-preview" data-skill-file-preview="${escapeHTML(r.path)}" title="预览" ${canPreview?'':'disabled'}>预览</button><a href="${url}" download title="下载">下载</a>${readonly?'':`<button type="button" class="skill-file-del" data-skill-file-del="${escapeHTML(r.path)}" title="删除">×</button>`}</div>`);
+      html.push(`<div class="skill-file-row" style="padding-left:${depth*14+18}px" title="${escapeHTML(r.path)}"><span class="skill-file-icon">${skillFileIcon(r.path)}</span><code class="skill-file-path">${escapeHTML(name)}</code><span class="chip">${fmtBytes(r.size)}</span>${(r.mode&0o111)?'<span class="chip">可执行</span>':''}<button type="button" class="skill-file-preview" data-skill-file-preview="${escapeHTML(r.path)}" title="预览" ${canPreview?'':'disabled'}>预览</button><a data-skill-file-download="${escapeHTML(r.path)}" download title="下载">下载</a>${readonly?'':`<button type="button" class="skill-file-del" data-skill-file-del="${escapeHTML(r.path)}" title="删除">×</button>`}</div>`);
     });
   })(root,0,'');
   return `<div id="skillFileTree" class="skill-file-list skill-file-tree">${html.join('')}</div>`;
@@ -640,12 +664,12 @@ async function uploadSkillFiles(input){
   let fetchP=null;
   if(!readErr){
     const fd=buildFd(parts);
-    fetchP=fetch(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
+    fetchP=skillFileResponse(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
   }else{
     // ===== 方式 B（降级）：流式直传原始 File，由浏览器网络进程读取 =====
     setStatusRow(`读取受阻，正在尝试流式直传 ${files.length} 个文件…`,-1);
     const fd=buildFd(files.map(f=>({path:f.webkitRelativePath||f.name,blob:f})));
-    fetchP=fetch(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
+    fetchP=skillFileResponse(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd,signal:ctrl.signal});
   }
 
   // ===== 上传等待：模拟进度 + 看门狗 15s 必给结论 =====
@@ -678,6 +702,9 @@ async function uploadSkillFiles(input){
   }
 }
 let skillMdUploadLastStart=0;
+function skillFileResponse(path, request){
+  return window.mantisEntryResponse(path,request);
+}
 async function uploadSkillMd(input){
   const now=Date.now();
   if(now-skillMdUploadLastStart<800)return;
@@ -710,7 +737,7 @@ async function uploadSkillMd(input){
     const fd=new FormData();
     fd.append('paths','SKILL.md');
     fd.append('files',file,'SKILL.md');
-    const res=await fetch(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd});
+    const res=await skillFileResponse(`/api/skills/${encodeURIComponent(id)}/files`,{method:'POST',body:fd});
     const data=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
@@ -730,7 +757,7 @@ async function deleteSkillFile(path){
   if(!await afConfirm({title:'删除文件',message:`确定删除 ${path} 吗？此操作不可恢复。`,confirmText:'确认删除',danger:true}))return;
   const id=state.selectedAsset;
   try{
-    const res=await fetch(`/api/skills/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'DELETE'});
+    const res=await skillFileResponse(skillFilePath(id,path),{method:'DELETE'});
     const data=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
     const i=(state.data.skills||[]).findIndex(x=>x.id===id);
@@ -743,15 +770,16 @@ async function openSkillFilePreview(skill, path, opener){
   if(!path)return toast('无法预览：缺少文件路径','err');
   if(!skill)return toast('无法预览：未选中技能','err');
   const ref=(skill.fileRefs||[]).find(r=>r.path===path)||{};
-  const url=`/api/skills/${encodeURIComponent(skill.id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
   const host=$('#artifactPreview');
   if(!host)return toast('预览窗口不可用','err');
+  let downloadURL;
+  try{downloadURL=await window.mantisEntryDownloadHref(skillFilePath(skill.id,path))}catch(err){return toast(err.message,'err')}
   const signal=openArtifactPreview({
     title:path.split('/').pop(),icon:skillFileIcon(path),details:[path],
-    url,action:'下载',download:true,loading:'正在加载文件…',opener,
+    url:downloadURL,action:'下载',download:true,loading:'正在加载文件…',opener,
   });
   try{
-    const res=await fetch(url,{signal});
+    const res=await skillFileResponse(skillFilePath(skill.id,path),{signal});
     if(!res.ok)throw new Error(`HTTP ${res.status}`);
     const blob=await res.blob();
     const ext=(path.split('.').pop()||'').toLowerCase();
@@ -783,10 +811,9 @@ async function openSkillFilePreview(skill, path, opener){
     toast(err.message,'err');
   }
 }
-async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=state.data[state.assetType]||[],projectScoped=isProjectSharedAsset(state.assetType),identity=resolveAssetSaveIdentity(items,state.selectedAsset,f.elements.id.value.trim());if(identity.error)return toast(identity.error);const existing=identity.existing;if(existing&&projectScoped&&catalogForeign(existing.projectId))return toast('共享资产只读');let value={id:identity.id,name:f.elements.name.value.trim(),description:f.elements.description.value,projectId:existing?(existing.projectId||''):(state.projectFilter||''),shared:projectScoped&&!!existing?.shared};if(!value.id||!value.name)return toast('标识和名称不能为空');try{
-  if(state.assetType==='rules'){const global=!!f.elements.global?.checked;Object.assign(value,{priority:Number(f.elements.priority.value),content:f.elements.content.value,global,workflowIds:global?selectedRuleWorkflowIds():[]})}
-  if(state.assetType==='skills'){/* 文件经独立上传接口承载；此处只提交元数据。服务端会强制保留 Content/Files/FileRefs。 */}
-  if(state.assetType==='sandboxes'){
+async function saveAsset(e){e.preventDefault();const f=e.currentTarget,type=state.assetType,projectId=state.projectFilter,selected=state.selectedAsset,items=state.data[type]||[],projectScoped=isProjectSharedAsset(type),identity=resolveAssetSaveIdentity(items,selected,f.elements.id.value.trim());if(identity.error)return toast(identity.error);const existing=identity.existing;if(existing&&projectScoped&&catalogForeign(existing.projectId))return toast('共享资产只读');let value={id:identity.id,name:f.elements.name.value.trim(),description:f.elements.description.value,projectId:existing?(existing.projectId||''):(projectId||''),shared:projectScoped&&!!existing?.shared};if(!value.id||!value.name)return toast('标识和名称不能为空');try{
+  if(type==='rules'){const global=!!f.elements.global?.checked;Object.assign(value,{priority:Number(f.elements.priority.value),content:f.elements.content.value,global,workflowIds:global?selectedRuleWorkflowIds():[]})}
+  if(type==='sandboxes'){
     const driver=f.elements.driver.value;
     const sandbox={driver,toolchain:f.elements.toolchain.value.trim(),environment:JSON.parse(f.elements.environment.value||'{}')};
     if(driver==='docker'){
@@ -799,9 +826,20 @@ async function saveAsset(e){e.preventDefault();const f=e.currentTarget,items=sta
     }
     Object.assign(value,sandbox);
   }
-  const endpoints={rules:'rules',skills:'skills',sandboxes:'sandboxes'};await api(`/api/${endpoints[state.assetType]}`,{method:'PUT',body:JSON.stringify(value)});const i=items.findIndex(x=>x.id===value.id);if(state.assetType==='skills'&&existing)value={...existing,...value,fileRefs:existing.fileRefs||[],content:existing.content||'',files:existing.files||{}};if(i>=0)items[i]=value;else items.push(value);state.selectedAsset=value.id;state.assetDirty=false;
-  if(identity.created){history.replaceState(history.state,'',assetViewHash(state.assetType,value.id));state.assetDetailKey='';renderAssets()}
-  else{renderAssetDetailHead(value);refreshAssetAside(value)}
-  renderWorkflowMeta();renderProperties();toast(identity.created?'资产已创建':'资产修改已保存');
+  await api(type==='rules'?'/api/rules':type==='skills'?'/api/skills':'/api/sandboxes',{method:'PUT',body:JSON.stringify(value)});
+  // Skill metadata writes leave the content and files attached to the same asset.
+  if(type==='skills'&&existing)value={...existing,...value,fileRefs:existing.fileRefs||[],content:existing.content||'',files:existing.files||{}};
+  if(state.projectFilter===projectId){
+    const current=state.data[type]||[],index=current.findIndex(x=>x.id===value.id);
+    if(index>=0)current[index]=value;else current.push(value);
+    state.data[type]=current;
+    if(state.assetType===type&&state.selectedAsset===selected){
+      state.selectedAsset=value.id;state.assetDirty=false;
+      if(identity.created){history.replaceState(history.state,'',assetViewHash(type,value.id));state.assetDetailKey='';renderAssets()}
+      else{renderAssetDetailHead(value);refreshAssetAside(value)}
+      renderWorkflowMeta();renderProperties();
+    }
+  }
+  toast(identity.created?'资产已创建':'资产修改已保存');
   }catch(err){toast(err.message)}
 }

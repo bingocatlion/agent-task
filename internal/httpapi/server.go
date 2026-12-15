@@ -18,19 +18,34 @@ import (
 
 	deployassets "agentflow/deploy"
 	apidocs "agentflow/docs/api"
+	"agentflow/internal/accountstore"
 	"agentflow/internal/application"
+	"agentflow/internal/assetstore"
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/auth"
 	"agentflow/internal/config"
+	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
+	"agentflow/internal/gitcredentialstore"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/knowledge"
 	"agentflow/internal/mcpserver"
 	"agentflow/internal/notification"
 	"agentflow/internal/observability"
+	"agentflow/internal/projectcredentialstore"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/repo"
+	"agentflow/internal/repositorystore"
+	"agentflow/internal/runnerstore"
+	"agentflow/internal/runnertaskstore"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 	"agentflow/internal/schedule"
+	"agentflow/internal/schedulestore"
+	"agentflow/internal/tokenstore"
 	"agentflow/internal/tracker"
+	"agentflow/internal/workflowstore"
 	webassets "agentflow/web"
 
 	"github.com/gin-gonic/gin"
@@ -38,16 +53,55 @@ import (
 
 // deps 聚合所有领域 handler 共享的基础依赖与跨领域行为。
 type deps struct {
-	repo          *repo.Store
-	engine        *engine.Engine
-	sync          *tracker.Service
-	schedule      *schedule.Service
-	authClient    *auth.Client
-	knowledgeSvc  *knowledge.Service
-	knowledgeExec *knowledge.Executor
-	api           http.Handler
+	repo            *repo.Store
+	fixedExecution  bool
+	assetCatalog    assetstore.Store
+	workflowReader  workflowstore.Reader
+	sandboxStore    assetstore.SandboxCatalog
+	projectAccess   projectstore.AuthorizationReader
+	projectSettings interface {
+		Project(string) (domain.Project, bool)
+	}
+	repositoryStore repositorystore.Reader
+	credentialStore projectcredentialstore.Store
+	gitHTTPS        gitcredentialstore.Store
+	runAccess       runstore.AccessReader
+	runHTTP         runstore.HTTPStore
+	runStateReader  interface {
+		RunState(string) (domain.Run, bool)
+	}
+	evaluations        runstore.Evaluations
+	issueStore         issuestore.ContentStore
+	issueDispatch      issuestore.Dispatches
+	issueClosure       issuestore.Closure
+	issueDeletion      issuestore.ExecutionDeletion
+	issueCalendar      issuestore.IssueCalendar
+	accountStore       accountstore.Store
+	tokenStore         tokenstore.Store
+	runnerStore        runnerstore.Registry
+	runnerTeamStore    runnerstore.TeamAccess
+	runnerProjectStore runnerstore.ProjectExecutionAccess
+	generationStore    assistantstore.Generations
+	historyStore       assistantstore.History
+	scheduledTasks     assistantstore.ScheduledTasks
+	scheduleStore      schedulestore.Store
+	workspaceStore     runstore.Workspaces
+	artifactStore      runstore.Artifacts
+	timelineStore      runstore.Timeline
+	admissionStore     runstore.Admission
+	engine             *engine.Engine
+	sync               *tracker.Service
+	schedule           *schedule.Service
+	authClient         *auth.Client
+	knowledgeSvc       *knowledge.Service
+	knowledgeExec      *knowledge.Executor
+	api                http.Handler
 	// passwordAttempts is this server's brute-force budget (auth_password.go).
 	passwordAttempts *passwordLimiter
+	desktopDispatch  *DesktopDispatchOptions
+
+	conversationDeliveries deliverystore.Conversation
+	issueDispatchRecovery  issuestore.DispatchReservationRecovery
 }
 
 // configureSync 是跨领域共享的依赖配置行为（mcp/issues/sync 都调用）。
@@ -56,6 +110,41 @@ func (d deps) configureSync(cfg domain.SyncConfig) {
 		return
 	}
 	d.sync.ConfigureWithStore(cfg, d.repo)
+}
+
+func (d *deps) admissionStorage() runstore.Admission {
+	if d.admissionStore != nil {
+		return d.admissionStore
+	}
+	return d.repo.RunsRepo
+}
+
+func (d *deps) timelineStorage() runstore.Timeline {
+	if d.timelineStore != nil {
+		return d.timelineStore
+	}
+	return d.repo.RunsRepo
+}
+
+func (d *deps) artifactStorage() runstore.Artifacts {
+	if d.artifactStore != nil {
+		return d.artifactStore
+	}
+	return d.repo.RunsRepo
+}
+
+func (d *deps) workspaceStorage() runstore.Workspaces {
+	if d.workspaceStore != nil {
+		return d.workspaceStore
+	}
+	return d.repo.RunsRepo
+}
+
+func (d deps) sandboxStorage() assetstore.SandboxCatalog {
+	if d.sandboxStore != nil {
+		return d.sandboxStore
+	}
+	return d.repo.CatalogRepo
 }
 
 // getAuthClient 挂 deps（token 鉴权与 auth 流程共用）。
@@ -122,7 +211,7 @@ func (b *Background) gate() <-chan struct{} {
 // caller's shutdown context. The returned stop function cancels and joins them.
 // Cancelling ctx stops claiming; running work is only cancelled by Stop.
 func NewWithNotificationsAndBackground(ctx context.Context, s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, opts BackgroundOptions) (*gin.Engine, *Background) {
-	bg := &Background{recoveryGate: opts.RecoveryGate, sopDetectionContext: ctx}
+	bg := &Background{recoveryGate: opts.RecoveryGate, sopDetectionContext: ctx, desktopDispatch: opts.DesktopDispatch, executionStorage: opts.ExecutionStorage}
 	router := newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, bg, func(h *assistantHandlers, runs *runsHandlers) {
 		h.startSessionJanitor(ctx)
 		h.startAttachmentSweeper(ctx)
@@ -133,7 +222,37 @@ func NewWithNotificationsAndBackground(ctx context.Context, s *repo.Store, e *en
 func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, bg *Background, startBackground func(*assistantHandlers, *runsHandlers)) *gin.Engine {
 	knowledgeSvc := knowledge.NewService(s, randomID)
 	knowledgeExec := knowledge.NewExecutor(knowledgeSvc)
-	d := &deps{repo: s, engine: e, sync: syncSvc, authClient: auth.NewClientFromEnv(), knowledgeSvc: knowledgeSvc, knowledgeExec: knowledgeExec, passwordAttempts: newPasswordLimiter()}
+	d := &deps{repo: s, workflowReader: s.CatalogRepo, sandboxStore: s.CatalogRepo, projectAccess: s.ProjectsRepo, runAccess: s.RunsRepo, evaluations: s.RunsRepo, issueStore: s.IssuesRepo,
+		accountStore: s.UsersRepo, tokenStore: s.TokensRepo, runnerStore: s.RunnersRepo, runnerTeamStore: s.RunnersRepo, generationStore: s.AssistantRepo,
+		historyStore: s.AssistantRepo, scheduledTasks: s.AssistantRepo, scheduleStore: s.CatalogRepo,
+		workspaceStore: s.RunsRepo, artifactStore: s.RunsRepo, timelineStore: s.RunsRepo, admissionStore: s.RunsRepo, engine: e, sync: syncSvc,
+		authClient: auth.NewClientFromEnv(), knowledgeSvc: knowledgeSvc, knowledgeExec: knowledgeExec, passwordAttempts: newPasswordLimiter()}
+	d.conversationDeliveries = s.DeliveryRepo
+	runnerTasks := runnertaskstore.Store(s.RunnersRepo)
+	if e != nil {
+		if backend := e.ConfiguredRunnerBackend(); backend != nil {
+			d.runnerStore, d.runnerTeamStore, runnerTasks = backend, backend, backend
+			d.artifactStore = e.RunnerArtifactStorage()
+			d.runStateReader = e
+		}
+	}
+	projectCatalog := projectstore.TeamStore(s.ProjectsRepo)
+	workflowCatalog := workflowstore.Store(s.CatalogRepo)
+	if bg != nil {
+		d.desktopDispatch = bg.desktopDispatch
+		bg.executionStorage.configure(d)
+		if bg.executionStorage.Schedules != nil {
+			e.ConfigureScheduleVersions(bg.executionStorage.Schedules)
+			notifications.ScheduleJobs = bg.executionStorage.Schedules
+		}
+		if bg.executionStorage.Projects != nil {
+			projectCatalog = bg.executionStorage.Projects
+		}
+		if bg.executionStorage.Workflows != nil {
+			workflowCatalog = bg.executionStorage.Workflows
+		}
+	}
+	d.issueDispatchRecovery = selectedSQLIssueDispatchReservationRecovery(d)
 	if trustGatewayIdentityHeaders() && strings.TrimSpace(os.Getenv("AGENTFLOW_IDENTITY_HEADER_SECRET")) == "" {
 		log.Printf("warning: AGENTFLOW_TRUST_IDENTITY_HEADERS is on without AGENTFLOW_IDENTITY_HEADER_SECRET; any loopback caller without forwarding headers, including a proxy that passes client headers through, can sign in as any user")
 	}
@@ -151,7 +270,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		stream.clarifyRun = testClarifyExec
 	}
 	runnerControls := newRunnerControlHub()
-	runnerControls.sshHostLookup = s.PlatformSSHKnownHosts
+	sshHosts := s.SSHHostStorage()
+	runnerControls.sshHostLookup = sshHosts.PlatformSSHKnownHosts
 	runnerControls.successor = relayRunnerWorkspaceToSuccessor(e)
 	if bg != nil {
 		bg.runnerControls = runnerControls
@@ -168,25 +288,25 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		auth:            &authHandlers{deps: d},
 		github:          newGitHubHandlers(d),
 		users:           &usersHandlers{deps: d},
-		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
-		httpsHostTrust:  &httpsHostTrustHandlers{deps: d, hosts: s.HTTPSHostTrustRepo, lookupIP: net.DefaultResolver.LookupNetIP},
+		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: sshHosts, runnerControls: runnerControls},
+		httpsHostTrust:  &httpsHostTrustHandlers{deps: d, hosts: sqlHTTPSHostStorage{s.HTTPSHostTrustRepo}, lookupIP: net.DefaultResolver.LookupNetIP},
 		platformSetting: &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
-		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.GitHTTPHostTrustRepo},
-		catalog:         &catalogHandlers{deps: d},
+		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.HTTPHostStorage()},
+		catalog:         &catalogHandlers{deps: d, workflowStore: workflowCatalog, assetStore: s.CatalogRepo},
 		businessDomains: &businessDomainsHandlers{deps: d},
 		insights:        &insightsHandlers{deps: d},
-		projects:        &projectsHandlers{deps: d},
+		projects:        &projectsHandlers{deps: d, store: projectCatalog, archive: selectedSQLProjectArchive(d, projectCatalog)},
 		credentials:     &projectCredentialsHandlers{deps: d},
-		mcp:             &mcpHandlers{deps: d},
+		mcp:             &mcpHandlers{deps: d, assetStore: s.CatalogRepo},
 		market:          &marketHandlers{deps: d},
-		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv()},
+		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv(), assetStore: s.CatalogRepo},
 		issues:          &issuesHandlers{deps: d, tasks: tasks, stream: stream},
 		tasks:           tasks,
-		runs:            &runsHandlers{deps: d, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
+		runs:            &runsHandlers{deps: d, dispatches: d.runHTTPStorage(), runnerTasks: runnerTasks, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
 		previews:        &previewsHandlers{deps: d},
 		browser:         &browserHandlers{deps: d, runnerControls: runnerControls},
 		stream:          stream,
-		runners:         &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
+		runners:         &runnersHandlers{deps: d, taskStore: runnerTasks, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
 		schedule:        &scheduleHandlers{deps: d},
 		tokens:          &tokenHandlers{deps: d},
 		syncAPI:         &syncHandlers{deps: d},
@@ -208,12 +328,16 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	e.SetRunnerDispatchNotify(func(provider string) { api.runners.runnerWaiters.notify([]string{provider}) })
 	// Push durable task controls (cancel) to connected runners over WebSocket.
 	e.SetRunnerControlNotify(api.runners.runnerControls.sendControl)
-	sched := schedule.New(s, syncSvc, api.schedule.dispatchScheduled)
+	sched := schedule.NewWithStorage(d.scheduleStorage(), s, api.schedule.dispatchScheduled)
 	sched.SetBaselineGuard(api.schedule.guardScheduledBaseline)
 	sched.SetRunDispatcher(api.schedule.dispatchScheduledRun)
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。
 	d.schedule = sched
-	api.runners.startRunnerSweeper()
+	runnerContext := context.Background()
+	if bg != nil && bg.sopDetectionContext != nil {
+		runnerContext = bg.sopDetectionContext
+	}
+	api.runners.startRunnerSweeper(runnerContext)
 	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
 	if bg != nil && bg.sopDetectionContext != nil {
 		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
@@ -238,7 +362,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})
 	g.Use(logging(), securityHeaders(), cors(), gzipMaybe())
-	g.Use(api.tokens.userAccessAuth())
+	g.Use(executionRequestTiming(time.Now, false), api.tokens.userAccessAuth())
 	if basicUser != "" && basicPass != "" {
 		g.Use(basicAuth(basicUser, basicPass))
 	}
@@ -338,12 +462,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	asst := &assistantHandlers{deps: d, runnerControls: runnerControls, sourceRoot: assistantSourceRoot(), notifications: api.notifications, identities: api.botIdentities, attachmentSweepWake: make(chan struct{}, 1), clarify: stream}
 	e.SelectSOPSandbox = asst.selectSOPSandbox
 	e.GenerateSOPWorkBranch = asst.generateSOPWorkBranch
-	if schedulerEnabled() {
-		d.schedule.StartAfter(bg.gate())
-		if bg != nil {
-			bg.scheduler = d.schedule
-		}
-	}
+
 	api.runs.assistant = asst
 	api.runners.assistant = asst
 	api.schedule.assistant = asst
@@ -427,6 +546,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/projects", api.projects.projects)
 	g.POST("/api/projects", api.projects.projects)
 	g.GET("/api/projects/:id", api.projects.project)
+	if d.desktopDispatch != nil {
+		g.POST("/api/projects/:id/desktop-runner", api.projects.grantDesktopRunner)
+	}
 	g.GET("/api/projects/:id/credentials", api.credentials.list)
 	g.POST("/api/projects/:id/credentials", api.credentials.save)
 	g.PUT("/api/projects/:id/credentials/:credentialId", api.credentials.save)
@@ -464,6 +586,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/requirement", api.issues.issue)
 	g.Any("/api/issues/:id/sops", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)
+	g.POST("/api/issues/:id/tasks/:taskId/recover-dispatch", api.issues.recoverIssueDispatchReservation)
+	g.POST("/api/issues/:id/tasks/:taskId/abandon-dispatch", api.issues.abandonIssueDispatchReservation)
 	rooms := &roomsHandlers{deps: d}
 	g.GET("/api/rooms", rooms.rooms)
 	g.POST("/api/rooms", rooms.rooms)
@@ -524,13 +648,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/skills/:id/files", api.catalog.skillFiles)
 	g.GET("/api/skills/:id/files/*path", api.catalog.skillFile)
 	g.DELETE("/api/skills/:id/files/*path", api.catalog.skillFile)
-	g.GET("/api/mcp-servers", api.mcp.mcpServers)
-	g.PUT("/api/mcp-servers", api.mcp.mcpServers)
-	g.DELETE("/api/mcp-servers", api.mcp.mcpServers)
-	g.POST("/api/mcp-servers/import", api.mcp.mcpImport)
-	g.POST("/api/mcp-servers/:id/files", api.mcp.mcpFiles)
-	g.GET("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
-	g.DELETE("/api/mcp-servers/:id/files/*path", api.mcp.mcpFile)
+	registerMCPConfigurationRoutes(g, api.mcp)
 	g.POST("/api/mcp-servers/custom", api.market.mcpCustomInstall)
 	g.GET("/api/mcp-market", api.market.mcpMarket)
 	g.POST("/api/mcp-market/install", api.market.mcpMarketInstall)
@@ -623,18 +741,12 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/runs/:id/logs.txt", api.runs.run)
 	g.POST("/api/runs/:id/workspace/takeover", api.runs.workspaceTakeover)
 	g.POST("/api/runs/:id/workspace/release", api.runs.workspaceRelease)
-	g.POST("/api/runs/:id/workspace/restore", api.runs.workspaceRestore)
-	g.GET("/api/runs/:id/workspace/restore", api.runs.workspaceRestoreStatus)
-	g.GET("/api/runs/:id/workspace/preparation", api.runs.workspacePreparation)
-	g.POST("/api/runs/:id/workspace/preparation", api.runs.workspacePreparation)
+	registerRunWorkspaceCheckpointRoutes(g, api.runs)
 	g.POST("/api/runs/:id/workspace/use", api.runs.workspaceActivity)
 	g.PUT("/api/runs/:id/workspace/file", api.runs.workspaceWrite)
 	g.POST("/api/runs/:id/workspace/terminal", api.runs.workspaceTerminal)
 	g.POST("/api/runs/:id/browser", api.browser.browser)
 	g.GET("/api/runs/:id/browser/stream", api.browser.stream)
-	g.GET("/api/runs/:id/workspace", api.runs.runWorkspace)
-	g.GET("/api/runs/:id/workspace/tree", api.runs.runWorkspace)
-	g.GET("/api/runs/:id/workspace/file", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/log", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/commit", api.runs.runWorkspace)
 	g.GET("/api/runs/:id/workspace/diff", api.runs.runWorkspace)
@@ -763,7 +875,14 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		d.schedule.SetAssistantPrep(asst.prepareScheduleJob)
 		d.schedule.SetAssistantSessionPrep(asst.runScheduleJobPromptResult)
 	}
+	if schedulerEnabled() {
+		d.schedule.StartAfter(bg.gate())
+		if bg != nil {
+			bg.scheduler = d.schedule
+		}
+	}
 	static, _ := fs.Sub(webassets.Files, ".")
+	studio := studioFileServer(static)
 	g.NoRoute(func(c *gin.Context) {
 		// master(net/http ServeMux 前缀挂载) 时代每个实体同时注册了
 		// "/api/<entity>" 与 "/api/<entity>/" 两个模式，子树 handler 对
@@ -777,7 +896,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		// body 不显式 WriteHeader，会继承该 404。先显式置 200，静态文件
 		// 缺失时 FileServer 仍会以显式 WriteHeader(404) 覆盖。
 		c.Status(http.StatusOK)
-		studioFileServer(static).ServeHTTP(c.Writer, c.Request)
+		studio.ServeHTTP(c.Writer, c.Request)
 	})
 	if startBackground != nil {
 		startBackground(asst, api.runs)
@@ -850,12 +969,12 @@ func (s *Server) bootstrap(c *gin.Context) {
 	go func() { defer load.Done(); skills = s.repo.Skills() }()
 	go func() { defer load.Done(); mcpServers = s.repo.MCPServers() }()
 	go func() { defer load.Done(); executors = repo.BuiltInExecutors() }()
-	go func() { defer load.Done(); sandboxes = s.repo.Sandboxes() }()
+	go func() { defer load.Done(); sandboxes = s.sandboxStorage().Sandboxes() }()
 	go func() { defer load.Done(); workflows = s.repo.Workflows() }()
 	go func() { defer load.Done(); syncConfig = s.repo.SyncConfig() }()
 	go func() {
 		defer load.Done()
-		scheduleJobs = s.schedule.visibleScheduleJobs(c.Request, s.repo.ScheduleJobs())
+		scheduleJobs = s.schedule.visibleScheduleJobs(c.Request, s.scheduleStorage().ScheduleJobs())
 	}()
 	go func() { defer load.Done(); users = s.repo.Users() }()
 	load.Wait()
@@ -877,6 +996,8 @@ func (s *Server) bootstrap(c *gin.Context) {
 	}
 	projects = s.filterVisibleProjects(c.Request, projects)
 	if allowedProjects, restricted := s.visibleProjectIDSet(c.Request); restricted {
+		agents = readableAgents(agents, allowedProjects)
+		sandboxes = readableSandboxes(sandboxes, allowedProjects)
 		visibleRepos := make([]domain.Repository, 0, len(repositories))
 		for _, r := range repositories {
 			if r.ProjectID == "" || allowedProjects[r.ProjectID] {

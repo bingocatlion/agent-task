@@ -95,13 +95,17 @@ function applyRunPayload(run,{list=true}={}){
 function startLiveRun(id){
   stopLiveRun();
   const previous=state.activeRun?.id===id?state.activeRun:null;
-  const after=previous?.telemetrySequence||state.runTelemetry?.maxSeq||0;
+  const after=previous?.telemetrySequence??(state.runTelemetry?.runId===id?(state.runTelemetry.maxSeq||0):0);
   const logsAfter=state.runLogs?.runId===id?(state.runLogs.maxSeq||0):0;
-  const stream=new EventSource(`/api/runs/${encodeURIComponent(id)}/stream?after=${after}&logsAfter=${logsAfter}`);
+  const controller=new AbortController();
+  const sdkEvents=window.mantisEntryEvents('run',id,{after,logsAfter,signal:controller.signal});
+  const stream=sdkEvents?{close:()=>controller.abort()}:window.mantisDebugEventSource(`/api/runs/${encodeURIComponent(id)}/stream?after=${after}&logsAfter=${logsAfter}`);
   state.runStream=stream;
-  stream.addEventListener('run',event=>{
-    if(state.runStream!==stream)return;
-    const payload=JSON.parse(event.data),run=mergeLiveRun(id,payload.run,payload);
+  const accept=payload=>{
+    if(state.runStream!==stream||payload.run?.id!==id)return;
+    const current=state.activeRun?.id===id?state.activeRun:state.issueDetailData?.run?.id===id?state.issueDetailData.run:null;
+    const snapshot=current?.revision>payload.run.revision?current:payload.run;
+    const run=mergeLiveRun(id,snapshot,payload);
     patchCachedRun(id,run);
     if(state.selectedRun===id){
       applyRunPayload(run,{list:false});
@@ -120,8 +124,27 @@ function startLiveRun(id){
       if(state.issueDetailTab!=='clarify'||!issueClarifying(state.issueDetailData.issue?.id))renderIssueDetailTab();
     }
     if(['succeeded','failed','cancelled'].includes(run.status)){stopLiveRun();refreshWorkflowMetrics();renderRuns()}
-  });
-  stream.onerror=()=>{stream.close();if(state.runStream!==stream)return;state.runStream=null;startPollingFallback(id)}
+  };
+  const disconnect=error=>{
+    if(state.runStream!==stream)return;
+    stopLiveRun();
+    if(error?.status===401||error?.status===403){toast(error.message,'err');return}
+    startPollingFallback(id);
+  };
+  if(sdkEvents){
+    void (async()=>{
+      try{
+        for await(const payload of sdkEvents){
+          if(state.runStream!==stream)return;
+          accept(payload);
+        }
+        disconnect();
+      }catch(error){disconnect(error)}
+    })();
+  }else{
+    stream.addEventListener('run',event=>accept(JSON.parse(event.data)));
+    stream.onerror=()=>disconnect();
+  }
 }
 async function refreshRunPagesDelta(id){
   const pg=state.activeRun?.id===id?runPageTarget(state.activeRun,state.selectedRunNode):{runId:id,nodeId:state.selectedRunNode||''};
@@ -154,7 +177,11 @@ function startPollingFallback(id){
       if(state.selectedRun===id){applyRunPayload(run,{list:false});await refreshRunPagesDelta(id)}
       if(state.drawerOpen&&state.issueDetailData?.run?.id===id)renderIssueDetailTab();
       if(['succeeded','failed','cancelled'].includes(run.status)){stop();renderRuns()}
-    }catch{}finally{busy=false}
+    }catch(error){
+      if(state.poll===timer&&(error?.status===401||error?.status===403)){
+        stop();toast(error.message,'err');
+      }
+    }finally{busy=false}
   };
   const timer=setInterval(tick,4000);state.poll=timer;tick();
 }
@@ -1319,6 +1346,7 @@ async function resolvePreviewSessionURL(rawUrl){
   try{
     const parsed=new URL(rawUrl,window.location.href);
     if(parsed.protocol==='https:')return parsed.href;
+    if(!/\/preview\/[^/]+\/?$/.test(parsed.pathname))return parsed.href;
     const httpsCandidate=previewCandidateHttpsURL(rawUrl);
     if(httpsCandidate===rawUrl)return rawUrl;
 
@@ -1328,7 +1356,8 @@ async function resolvePreviewSessionURL(rawUrl){
       const resp=await fetch(httpsCandidate,{
         method:'HEAD',
         signal:controller?.signal,
-        credentials:'omit'
+        credentials:'omit',
+        redirect:'error'
       });
       if(timer)clearTimeout(timer);
       if(resp.ok||resp.status<500){
@@ -1470,7 +1499,7 @@ async function downloadRunPreview(runId,button){
   const label=button?.textContent;
   if(button){button.disabled=true;button.textContent='正在打包…'}
   try{
-    const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/preview/download`);
+    const res=await executionResponse(`/api/runs/${encodeURIComponent(runId)}/preview/download`);
     if(!res.ok){
       const body=await res.json().catch(()=>({}));
       throw new Error(body.error||`HTTP ${res.status}`);
@@ -1589,10 +1618,9 @@ async function restoreRunWorkspace(runId,inProgress=false){
   renderWorkspacePane(state.activeRun);
   try{
     if(!inProgress){
-      const path='/api/runs/'+encodeURIComponent(runId)+'/workspace/restore';
       for(let retries=0;isCurrent();retries++){
         try{
-          const result=await api(path,{method:'POST',headers:{'Prefer':'respond-async'}});
+          const result=await api(`/api/runs/${encodeURIComponent(runId)}/workspace/restore`,{method:'POST',headers:{'Prefer':'respond-async'}});
           inProgress=result.workspaceRestore?.status==='restoring';
           break;
         }catch(err){
@@ -1918,7 +1946,8 @@ function fallbackCopyText(value){
 async function copyText(value,message){if(navigator.clipboard&&window.isSecureContext){try{await navigator.clipboard.writeText(value);toast(message);return}catch(e){}}toast(fallbackCopyText(value)?message:'复制失败，请手动复制')}
 async function downloadRunLogs(runId){
   try{
-    const res=await fetch(`/api/runs/${encodeURIComponent(runId)}/logs.txt`);
+    const path=`/api/runs/${encodeURIComponent(runId)}/logs.txt`;
+    const res=await executionResponse(path);
     if(!res.ok)throw new Error(`HTTP ${res.status}`);
     const blob=await res.blob();
     const url=URL.createObjectURL(blob);
@@ -2320,7 +2349,10 @@ function paintRunEvalProgress(stream){
 function attachRunEvalStream(runId,evalId){
   if(runEvalStream?.runId===runId&&runEvalStream.evalId===evalId&&runEvalStream.source.readyState!==2)return;
   stopRunEvalStream();
-  const source=new EventSource(`/api/runs/${encodeURIComponent(runId)}/eval/stream`);
+  const controller=new AbortController();
+  const sdkEvents=window.mantisEntryEvents('evaluation',runId,{signal:controller.signal});
+  const source=sdkEvents?{readyState:0,close:()=>controller.abort()}:
+    window.mantisDebugEventSource(`/api/runs/${encodeURIComponent(runId)}/eval/stream`);
   const stream={runId,evalId,source,stage:0,reconnecting:false};
   runEvalStream=stream;
   const current=()=>runEvalStream===stream&&runEvalIsCurrent(runId)&&state.runEval?.id===evalId;
@@ -2330,7 +2362,7 @@ function attachRunEvalStream(runId,evalId){
     state.runEval={...rec,runId};
     paintRunEvalPane(runId);
   };
-  source.addEventListener('thought',event=>{
+  const thought=event=>{
     if(!current())return;
     let payload;
     try{payload=JSON.parse(event.data)}catch{return}
@@ -2338,13 +2370,13 @@ function attachRunEvalStream(runId,evalId){
     if(stage<=stream.stage)return;
     stream.stage=stage;
     paintRunEvalProgress(stream);
-  });
-  source.addEventListener('open',()=>{
+  };
+  const connected=()=>{
     if(!current()||!stream.reconnecting)return;
     stream.reconnecting=false;
     paintRunEvalProgress(stream);
-  });
-  source.addEventListener('done',event=>{
+  };
+  const done=event=>{
     if(!current())return;
     let rec;
     try{rec=JSON.parse(event.data)}catch{}
@@ -2355,14 +2387,14 @@ function attachRunEvalStream(runId,evalId){
     }
     if(rec.status==='running'){
       // Another API instance can return the persisted record without owning
-      // the evaluation job. EventSource will reconnect for progress.
+      // the evaluation job. Reconnect to follow its progress.
       stream.reconnecting=true;
       paintRunEvalProgress(stream);
       return;
     }
     finish(rec);
-  });
-  source.addEventListener('error',event=>{
+  };
+  const disconnected=event=>{
     if(!current())return;
     if(event.data){
       let error;
@@ -2372,7 +2404,33 @@ function attachRunEvalStream(runId,evalId){
     }
     stream.reconnecting=true;
     paintRunEvalProgress(stream);
-  });
+  };
+  if(sdkEvents){
+    void (async()=>{
+      try{
+        for await(const frame of sdkEvents){
+          if(!current())return;
+          switch(frame.event){
+            case 'open':source.readyState=1;connected();break;
+            case 'thought':thought(frame);break;
+            case 'done':done(frame);break;
+            case 'error':disconnected(frame);break;
+            case 'reconnecting':source.readyState=0;disconnected(frame);break;
+          }
+        }
+      }catch(error){
+        if(!current())return;
+        source.readyState=2;
+        disconnected({data:''});
+        toast(error.message,'err');
+      }
+    })();
+  }else{
+    source.addEventListener('thought',thought);
+    source.addEventListener('open',connected);
+    source.addEventListener('done',done);
+    source.addEventListener('error',disconnected);
+  }
 }
 
 async function applyRunEvalRec(run,recId){
@@ -2466,7 +2524,7 @@ function openArtifactPreview({title,icon,details,url,action,download=false,loadi
       </div>
     </div>
     <div class="artifact-preview-head-actions">
-      <a class="button ghost small" href="${escapeHTML(url)}" ${download?'download':'target="_blank" rel="noopener noreferrer"'}>${escapeHTML(action)}</a>
+      <a class="button ghost small" ${url?`href="${escapeHTML(url)}"`:''} ${download?'download':'target="_blank" rel="noopener noreferrer"'}>${escapeHTML(action)}</a>
     </div>`;
   $('#artifactPreview').innerHTML=`<div class="artifact-loading" role="status">${escapeHTML(loading)}</div>`;
   if(!modal.open){
@@ -2493,9 +2551,9 @@ function artifactDownloadName(artifact){
   return String(artifact?.path||'').split('/').pop()||artifact?.name||'artifact.txt';
 }
 /** 通过产物地址下载原始字节，二进制文件不会经过文本解码。 */
-function downloadArtifactFile(url,artifact){
+function downloadArtifactFile(href,artifact){
   const a=document.createElement('a');
-  a.href=url;
+  a.href=href;
   a.download=artifactDownloadName(artifact);
   document.body.appendChild(a);
   a.click();
@@ -2508,9 +2566,12 @@ async function previewArtifact(run,artifactId,opener){
   const url=`/api/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifactId)}`;
   const signal=openArtifactPreview({
     title:artifact.name,icon:isMarkdownArtifact(artifact)?'MD':'{}',details:[artifact.path,`attempt ${artifact.attempt}`],
-    url,action:'在新窗口打开 ↗',loading:'正在加载交付物…',opener,
+    action:'在新窗口打开 ↗',loading:'正在加载交付物…',opener,
   });
   try{
+    const href=await window.mantisEntryDownloadHref(url);
+    if(signal.aborted)return;
+    $('#artifactPreviewHeading a').href=href;
     const renderDownloadOnly=reason=>{
       const sizeKB=Math.max(1,Math.ceil((artifact.size||0)/1024));
       const size=sizeKB>=1024?`${(sizeKB/1024).toFixed(1)} MB`:`${sizeKB} KB`;
@@ -2527,11 +2588,11 @@ async function previewArtifact(run,artifactId,opener){
           </div>
         </div>
         <div class="empty-properties"><b>此文件不在页面内预览</b><p>${escapeHTML(reason)}</p></div>`;
-      host.querySelector('[data-download-artifact]').onclick=()=>downloadArtifactFile(url,artifact);
+      host.querySelector('[data-download-artifact]').onclick=()=>downloadArtifactFile(href,artifact);
     };
     if((artifact.size||0)>ARTIFACT_PREVIEW_MAX_BYTES){renderDownloadOnly('文件超过 5 MiB，请下载后查看。');return}
     if(artifactHasBinaryType(artifact)){renderDownloadOnly('此类型请下载后查看。');return}
-    const res=await fetch(url,{signal});
+    const res=await executionResponse(url,{signal});
     if(!res.ok)throw new Error(`HTTP ${res.status}`);
     const content=await res.text();
     if(signal.aborted)return;
@@ -2580,7 +2641,7 @@ async function previewArtifact(run,artifactId,opener){
       });
 
       host.querySelector('[data-copy-artifact]').onclick=()=>copyText(viewMode==='preview'&&isMd&&artReads.length?formatRunTextForCopy(content,artSummary,true):content, '产物内容已复制到剪贴板');
-      host.querySelector('[data-download-artifact]').onclick=()=>downloadArtifactFile(url,artifact);
+      host.querySelector('[data-download-artifact]').onclick=()=>downloadArtifactFile(href,artifact);
 
       host.querySelectorAll('.md-code-copy').forEach(b=>{
         b.onclick=()=>{
@@ -2599,8 +2660,24 @@ async function previewArtifact(run,artifactId,opener){
 async function runAction(id,action,body){
   if(action!=='cancel'&&queuedRunActionBlocked(id))return;
   try{
-    if(action==='retry'||action==='resume')await requestRunActivation(id,action,body);
-    else await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',body:JSON.stringify(body)});
+    const payload=JSON.stringify(body);
+    switch(action){
+      case 'retry':
+      case 'resume':
+        await requestRunActivation(id,action,body);
+        break;
+      case 'approve':
+        await api(`/api/runs/${encodeURIComponent(id)}/approve`,{method:'POST',body:payload});
+        break;
+      case 'reject':
+        await api(`/api/runs/${encodeURIComponent(id)}/reject`,{method:'POST',body:payload});
+        break;
+      case 'cancel':
+        await api(`/api/runs/${encodeURIComponent(id)}/cancel`,{method:'POST',body:payload});
+        break;
+      default:
+        throw new Error('不支持的运行操作');
+    }
     const run=await syncRunControlState(id);
     await refreshRuns(true);
     toast(action==='cancel'?runCancelToast(run):runControlToast(run,action==='approve'?'已批准，流程继续':action==='reject'?'已打回，开始返工':'已从中断处继续'));

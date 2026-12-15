@@ -1,0 +1,90 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mysql_scylladb_v23_offline_cli_and_all_four_make_targets_passed",
+  "previousEvidence": {
+    "file": "mysql-scylladb-v23-offline-stage-receipt.json",
+    "sha256": "f8f60102ec0340abc013f0feefe7a27bfd3f0e9b43eb8437a4568435bb144092"
+  },
+  "scope": {
+    "source": "MySQL 8.4.13 frozen disposable source",
+    "target": "ScyllaDB 2025.1.17 RF1 with password authentication, role authorization, and CA and hostname verified TLS",
+    "deployment": "isolated single host, one project with a settled run, Darwin arm64 CLI and race test",
+    "accounts": "distinct administrator, non-superuser stage account and non-superuser verification account"
+  },
+  "operations": [
+    {
+      "cli": "migration-scylladb-plan",
+      "make": "mantis-execution-db-scylladb-plan"
+    },
+    {
+      "cli": "migration-scylladb-identity",
+      "make": "mantis-execution-db-scylladb-identity"
+    },
+    {
+      "cli": "migration-scylladb-stage",
+      "make": "mantis-execution-db-scylladb-stage"
+    },
+    {
+      "cli": "migration-scylladb-verify",
+      "make": "mantis-execution-db-scylladb-verify"
+    }
+  ],
+  "verified": [
+    "Native CLI performed the first write and emitted one JSON receipt.",
+    "The four real Make targets reused that same prebuilt binary and each emitted the exact corresponding CLI JSON bytes.",
+    "Missing or malformed MySQL credentials could replay the exact staged receipt. Stage and verify use independent credentials.",
+    "Independent verify emitted the original receipt and the fixture kept both ordinary API and Worker behind the startup fence.",
+    "Scope errors emitted no success receipt. Fixture cleanup succeeded."
+  ],
+  "tests": [
+    {
+      "name": "TestMySQLScyllaMigrationCLIRequiresExactScope",
+      "race": true,
+      "exit": 0
+    },
+    {
+      "name": "TestMySQLScyllaProjectMigrationOffline",
+      "race": true,
+      "cli": true,
+      "make": true,
+      "elapsedSeconds": 9.67,
+      "exit": 0
+    }
+  ],
+  "binariesSHA256": {
+    "mantis-execution": "9c1de3db8f001a818ac37d66eda77c382ccc3962fe2e72d0ed7d8da346e04321",
+    "agentflow.test": "4f642424fb80a58644d7b95d91996c8929198b0412314c723b57fe3237192f18"
+  },
+  "sourceSHA256": {
+    "Makefile": "642783c55a51a4f445731b8543c7ab03fcc3685c8cca00dadf727b32f0c45ec0",
+    "cmd/agentflow/execution_migration_mysql_scylladb_test.go": "2150184b9e0f2f2abfefed07e313ec446f0b5bd2389e4ef76caabaf38be402db",
+    "cmd/agentflow/execution_migration_scylladb.go": "3270196c898d4c35d5da19d8e12711901e8bc07a7ea74f5c6b935d7ad9d41550",
+    "cmd/agentflow/execution_migration_scylladb_cli_test.go": "d0c8f1386c389d8870c045f55ec75d4170928414dcc65af04c129644156ec4df",
+    "internal/runstore/scylladb/mysql_project_stage.go": "c146d3397baa231677290fd89dcc798ec7a6f9e958b560231353050dff88f6ce"
+  },
+  "rawEvidenceSHA256": {
+    "scylladb-v23-operator-source.sha256": "d714d26e20e62ad7b88d6c30fe7e4000015e1115416712388bb76029955df72f",
+    "scylladb-v23-operator-base-and-result.sha256": "bd0f72fc7e894eefb2da8c740a6b639d297b02a5e260cb271c86a6a6e4b4ef68",
+    "scylladb-v23-operator-source-check.log": "3feb1bb84e2eaa7a41cfb14bca7e8d825f700837dbb8b01a253ae878e53b6a44",
+    "scylladb-v23-operator-capture-race.log": "075ceb581f3905fb583b7800bd893039a7c5543990107c3cd3f32c81874e4f59",
+    "scylladb-v23-operator-race-executable.log": "c07d941cd8b6d3a8bc2d5fec6745a8e4d6e51866d9eedec3fffa6b2f822bfa26",
+    "scylladb-v23-operator-scope-offline-race.log": "bc639d227ffa0073ec61f827fd809ead87e990ce6594c4e8eb8e71fd7466e0fb",
+    "scylladb-v23-operator-build-native.log": "a8ee0cd39aeb1bff4e5793d547a80a4e1ff9df2569afcff4d96b5359b4766ecb",
+    "scylladb-v23-operator-binaries.log": "ef9091931be7c9bb8422983a50bf45b90cd79ac5144807a9fd4377d1baadfc62",
+    "scylladb-v23-operator-live-launch.log": "9e3a8f0ab8cb6227caa7f446a98d91b38f4e7d84862dbcca0f79bb67be88227b",
+    "scylladb-v23-operator-live-race.log": "e7aaa6ab88bb466225a611623210bef47d7749fba90146fe0b5471fbd9fd21c9",
+    "scylladb-v23-operator-mysql-fixture.log": "679cc0f68ac1c33338adeed50c150b9cd31eed5055b37ac30f3788bccff6f2b7",
+    "scylladb-v23-operator-scylla-fixture.log": "77efa5d76ad9f24188485f578cd412d1556197f5f92bd075ebf5a60de11a516f",
+    "scylladb-v23-operator-relay-recovery.log": "89fe822c0192dc93767c949aa8c55625304d47d68cfa8db929ad5966a01eb01c",
+    "scylladb-v23-operator-cleanup.log": "a369cd8d430de9dac5a718353a410eb643d32b14fa4132f8ed331f4490d6dc3e",
+    "disk-headroom.log": "bb57d64393894e3b7c2eceb6e1439c85c86a50ec015644e9291d53ad25c8b349"
+  },
+  "fixtureRecovery": "Restored the disposable container-local CQL bootstrap relay and ran the same binary with verified TLS.",
+  "remaining": [
+    "Authorized ScyllaDB runtime handoff",
+    "Reconciled reversal after target writes",
+    "Release topology and capacity gates"
+  ]
+}

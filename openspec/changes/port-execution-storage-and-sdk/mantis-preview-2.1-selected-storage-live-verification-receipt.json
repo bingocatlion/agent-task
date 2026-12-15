@@ -1,0 +1,27 @@
+{
+  "kind": "preview-2.1-selected-execution-storage-live-verification",
+  "passed": true,
+  "productionPatchSHA256": "b8cafd6844ba243f126e7fdede0a0cfe95c3e425dcf26d4f6d2f28f2515f48d3",
+  "testFixturePatchSHA256": "83a096bb79c80564a3d2f43bc109c7c01ac8a06b8455a0545958921a6f639e4e",
+  "exactSourceManifestSHA256": "28a2ce3972342c368936106513db79b58084e2b28b6801d8e2dde7a29201bcaa",
+  "routeAcceptance": [
+    "isolated selected SQLite and independent primary SQLite",
+    "project viewer reads metadata/download/archive",
+    "unrelated project actor gets 403 on metadata and download",
+    "Run that exists only on primary does not authorize selected preview read or deletion",
+    "preview state reopens from selected store"
+  ],
+  "raceSQLContractsPassedSeconds": {
+    "SQLite": 1.76,
+    "Postgres": 0.2,
+    "MySQL": 2.72
+  },
+  "legacyMySQLDownload": "Verified real MySQL 8.4.13 using its own fresh database separate from the MySQL PreviewStore contract database.",
+  "postgres": "PostgreSQL 16.15 as least-privilege runtime role via TLSv1.3, sslmode=verify-full.",
+  "otherSkip": "TestSeedLocalClarifyPreview is explicitly opt-in TAPD sample data seeding.",
+  "minimumPhysicalAvailableBytes": 6658924544,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned MySQL container and PostgreSQL stopped; temporary fixture and RAM absent.",
+  "evidenceFiles": 22,
+  "evidenceManifestSHA256": "fd8128b313d4be485694bb292628ca7cd3cf6bb5f0e700eb37a3022c09209cdc"
+}

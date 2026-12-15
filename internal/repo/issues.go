@@ -7,12 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"gorm.io/gorm"
 )
 
 // ---------- Issues ----------
+
+var _ issuestore.Store = (*IssuesRepo)(nil)
 
 // IssueAnalyticsViews loads the columns analytics needs without hydrating the
 // full issue payload (clarification, comments, and delivery lock blobs).
@@ -123,39 +127,21 @@ func (r *IssuesRepo) Issue(id string) (domain.Issue, bool) {
 	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.Issue{}, false
 	}
+	issue, err := row.toIssue()
+	return issue, err == nil
+}
+
+func (row issueRow) toIssue() (domain.Issue, error) {
 	var issue domain.Issue
-	if jsonUnmarshal(row.Payload, &issue) != nil {
-		return domain.Issue{}, false
+	if err := jsonUnmarshal(row.Payload, &issue); err != nil {
+		return domain.Issue{}, err
 	}
 	if row.AssigneeUserID != nil {
 		issue.AssigneeUserID = *row.AssigneeUserID
 	} else {
 		issue.AssigneeUserID = 0
 	}
-	return issue, true
-}
-
-// preserveIssueDeliveryFields keeps delivery lock metadata when Gongfeng/TAPD sync
-// writes an issue snapshot that omitted those fields (race with MR reconcile).
-func preserveIssueDeliveryFields(v *domain.Issue, old domain.Issue) {
-	if strings.TrimSpace(old.DeliveryState) == "" {
-		return
-	}
-	if strings.TrimSpace(v.DeliveryState) == "" {
-		v.DeliveryState = old.DeliveryState
-	}
-	if strings.TrimSpace(v.DeliveryMRURL) == "" {
-		v.DeliveryMRURL = old.DeliveryMRURL
-	}
-	if strings.TrimSpace(v.DeliveryMRState) == "" {
-		v.DeliveryMRState = old.DeliveryMRState
-	}
-	if len(v.DeliveryMRs) == 0 && domain.SameGongfengMR(v.DeliveryMRURL, old.DeliveryMRURL) {
-		v.DeliveryMRs = old.DeliveryMRs
-	}
-	if v.DeliveryUpdatedAt.IsZero() {
-		v.DeliveryUpdatedAt = old.DeliveryUpdatedAt
-	}
+	return issue, nil
 }
 
 func (r *IssuesRepo) PutIssue(v domain.Issue) error {
@@ -164,27 +150,56 @@ func (r *IssuesRepo) PutIssue(v domain.Issue) error {
 	return r.putIssueLocked(v)
 }
 
-// ReserveIssueDispatch holds the issue row lock through task reservation so
-// dispatch and the final delete cannot both succeed.
+var _ issuestore.ProjectDispatchReserver = (*IssuesRepo)(nil)
+
+// ReserveIssueDispatch is the compatibility entry point for callers without
+// a prior authorization snapshot.
 func (r *IssuesRepo) ReserveIssueDispatch(task domain.Task) (domain.Task, bool, error) {
+	projectID, err := r.IssueProjectID(task.IssueID)
+	if err != nil {
+		return domain.Task{}, false, err
+	}
+	return r.ReserveIssueDispatchForProject(task, projectID)
+}
+
+func (r *IssuesRepo) ReserveIssueDispatchForProject(task domain.Task, projectID string) (domain.Task, bool, error) {
+	projectID = strings.TrimSpace(projectID)
 	var stored domain.Task
 	var created bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var issue issueRow
-		err := r.locking(tx).Select("id").Where("id = ?", task.IssueID).Take(&issue).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrIssueNotFound
+		// An accepted reservation is itself a blocker until the Run exists or
+		// the existing failure/release path settles the Task reservation.
+		if err := r.lockProjectForWork(tx, projectID); err != nil {
+			return err
 		}
+		current, err := r.lockIssueProjectScope(tx, task.IssueID)
 		if err != nil {
 			return err
 		}
+		if current != projectID {
+			return issuestore.ErrIssueScopeChanged
+		}
+		if _, managed, err := latestIssueDispatchAttempt(tx, task.ID); err != nil {
+			return err
+		} else if managed {
+			return dispatchAttemptConflict()
+		}
 		stored, created, err = r.tasks.createTask(tx, task)
 		return err
-	})
+	}, r.admissionTxOptions()...)
 	if err != nil {
 		return domain.Task{}, false, err
 	}
 	return stored, created, nil
+}
+
+func (r *IssuesRepo) lockIssueIdentity(tx *gorm.DB, id string) error {
+	var issue issueRow
+	err := r.locking(tx).Select("id").Where("id = ?", id).Take(&issue).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return issuestore.ErrIssueNotFound
+	}
+	return err
 }
 
 // PutSyncedIssue refreshes tracker data without changing an existing issue's
@@ -230,94 +245,121 @@ func (r *IssuesRepo) putIssueLocked(v domain.Issue) error {
 }
 
 func (r *IssuesRepo) saveIssueLocked(v domain.Issue, fromSync, existingOnly bool) error {
-	v, err := r.prepareIssueForSave(v, fromSync, existingOnly)
+	issue, previous, err := r.prepareIssueWrite(v, fromSync, existingOnly)
 	if err != nil {
 		return err
 	}
-	if existingOnly {
-		result := r.DB.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v))
-		if result.Error == nil && result.RowsAffected == 0 {
-			return ErrIssueNotFound
-		}
-		return result.Error
-	}
-	return r.writeIssue(v)
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		return r.writeIssueInScope(tx, issue, previous)
+	}, r.admissionTxOptions()...)
 }
 
-func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, error) {
-	now := time.Now().UTC()
-	old, ok := r.Issue(v.ID)
-	if existingOnly && !ok {
-		return v, ErrIssueNotFound
+type issueWriteScope struct {
+	projectID string
+	exists    bool
+}
+
+func (r *IssuesRepo) lockIssueProjectScope(tx *gorm.DB, issueID string) (string, error) {
+	var row issueRow
+	err := r.locking(tx).Select("project_id", "payload").Where("id = ?", issueID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", issuestore.ErrIssueNotFound
 	}
-	preserveStatus := fromSync && ok
-	if ok {
-		if preserveStatus {
-			v.Status = old.Status
-			v.CloseSource = old.CloseSource
-			v.AutomationState = old.AutomationState
+	if err != nil {
+		return "", err
+	}
+	return row.executionProjectID()
+}
+
+func (row issueRow) executionProjectID() (string, error) {
+	if project := strings.TrimSpace(row.ProjectID); project != "" {
+		return project, nil
+	}
+	issue, err := row.toIssue()
+	return strings.TrimSpace(issue.ProjectID), err
+}
+
+func (r *IssuesRepo) prepareIssueWrite(v domain.Issue, fromSync, existingOnly bool) (domain.Issue, issueWriteScope, error) {
+	var row issueRow
+	err := r.DB.Where("id = ?", v.ID).Take(&row).Error
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		if existingOnly {
+			return v, issueWriteScope{}, ErrIssueNotFound
 		}
-		v.CreatedAt = old.CreatedAt
-		if v.Number == 0 {
-			v.Number = old.Number
-		}
-		if strings.TrimSpace(v.AutomationState) == "" {
-			v.AutomationState = old.AutomationState
-			// sopMode=sop lifts the no-LOOP choice, and with it the "ignored"
-			// that choice set, as binding or running a LOOP from the page does.
-			if old.WithoutSOP() && strings.EqualFold(strings.TrimSpace(v.SOPMode), domain.IssueSOPUse) && v.AutomationState == "ignored" {
-				v.AutomationState = "eligible"
-			}
-		}
-		if len(v.Operations) == 0 && len(old.Operations) > 0 {
-			v.Operations = old.Operations
-		}
-		if strings.TrimSpace(v.ConversationSessionID) == "" {
-			v.ConversationSessionID = old.ConversationSessionID
-		}
-		if strings.TrimSpace(v.SOPMode) == "" {
-			v.SOPMode = old.SOPMode
-		}
-		if !old.Clarification.StartedAt.IsZero() && (v.Clarification.StartedAt.IsZero() || v.Clarification.StartedAt.After(old.Clarification.StartedAt)) {
-			v.Clarification.StartedAt = old.Clarification.StartedAt
-		}
-		preserveIssueDeliveryFields(&v, old)
-	} else {
-		v.CreatedAt = now
-		if v.Number == 0 {
-			v.Number = 1
-			var maxNumber sql.NullInt64
-			if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
-				return v, err
-			}
-			if maxNumber.Valid {
-				v.Number = int(maxNumber.Int64) + 1
-			}
+		issue, err := r.prepareIssueForSaveFrom(v, domain.Issue{}, false, fromSync)
+		return issue, issueWriteScope{}, err
+	case err != nil:
+		return v, issueWriteScope{}, err
+	}
+	old, err := row.toIssue()
+	if err != nil {
+		return v, issueWriteScope{}, err
+	}
+	projectID, err := row.executionProjectID()
+	if err != nil {
+		return v, issueWriteScope{}, err
+	}
+	issue, err := r.prepareIssueForSaveFrom(v, old, true, fromSync)
+	return issue, issueWriteScope{projectID, true}, err
+}
+
+func (r *IssuesRepo) writeIssueInScope(tx *gorm.DB, v domain.Issue, previous issueWriteScope) error {
+	projectID := strings.TrimSpace(v.ProjectID)
+	moving := previous.exists && previous.projectID != projectID
+	if moving || !previous.exists {
+		if err := r.lockProjectForWork(tx, projectID); err != nil {
+			return err
 		}
 	}
-	if !preserveStatus {
-		if v.TrackerClosed() && v.Status != "closed" {
-			v.Status = "closed"
-			v.CloseSource = "external"
+	if !previous.exists {
+		err := tx.Table("issues").Create(issueValues(v)).Error
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			return issuestore.ErrIssueScopeChanged
 		}
-		if v.Status == "closed" {
-			if v.CloseSource == "" {
-				if ok && old.Status == "closed" {
-					v.CloseSource = old.CloseSource
-					if v.CloseSource == "" {
-						v.CloseSource = "manual" // pre-CloseSource manual close
-					}
-				} else if v.TrackerClosed() {
-					v.CloseSource = "external"
-				} else {
-					v.CloseSource = "manual"
-				}
-			}
-		} else {
-			v.CloseSource = ""
+		return err
+	}
+	var row issueRow
+	err := r.locking(tx).Select("project_id", "payload").Where("id = ?", v.ID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrIssueNotFound
+	}
+	if err != nil {
+		return err
+	}
+	project, err := row.executionProjectID()
+	if err != nil {
+		return err
+	}
+	if project != previous.projectID {
+		return issuestore.ErrIssueScopeChanged
+	}
+	if moving {
+		var pending int64
+		if err := tx.Model(&taskRow{}).Where("issue_id = ? AND status = ? AND COALESCE(run_id, '') = ''", v.ID, "queued").
+			Count(&pending).Error; err != nil {
+			return err
 		}
-		if v.Status == "done" || v.Status == "closed" || v.Status == "cancelled" || v.GongfengClosed() {
-			v.AutomationState = "ignored"
+		if pending != 0 {
+			return apperr.New(apperr.Conflict, "需求正在派发，请完成或停止后再移动")
+		}
+	}
+	return tx.Model(&issueRow{}).Where("id = ?", v.ID).Updates(issueValues(v)).Error
+}
+
+func (r *IssuesRepo) prepareIssueForSaveFrom(v, old domain.Issue, exists, fromSync bool) (domain.Issue, error) {
+	v, err := issuestore.PrepareIssueForSave(v, old, exists, fromSync, time.Now().UTC())
+	if err != nil {
+		return v, err
+	}
+	if !exists && v.Number == 0 {
+		var maxNumber sql.NullInt64
+		if err := r.DB.Raw(`SELECT MAX(number) FROM issues WHERE project_id=?`, v.ProjectID).Scan(&maxNumber).Error; err != nil {
+			return v, err
+		}
+		v.Number = 1
+		if maxNumber.Valid {
+			v.Number = int(maxNumber.Int64) + 1
 		}
 	}
 	if v.AssigneeUserID == 0 {
@@ -325,30 +367,10 @@ func (r *IssuesRepo) prepareIssueForSave(v domain.Issue, fromSync, existingOnly 
 			v.AssigneeUserID = project.OwnerID
 		}
 	}
-	// Completion is a lifecycle event, not an editable client timestamp. Keep
-	// legacy unknown times unknown on ordinary edits, and clear on reopening.
-	v.CompletedAt = time.Time{}
-	if ok && v.Completed() {
-		if old.Completed() {
-			v.CompletedAt = old.CompletedAt
-		} else {
-			v.CompletedAt = now
-		}
+	if !v.WithoutSOP() {
+		issuestore.BindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
 	}
-	if v.WithoutSOP() {
-		v.SOPMode = domain.IssueSOPNone
-		v.WorkflowID, v.PlaybookID, v.SOPBindings = "", "", nil
-		v.AutomationState = "ignored"
-	} else {
-		v.SOPMode = ""
-		bindDefaultWorkflow(&v, r.projectWorkflowID(v.ProjectID), r.projectIssueWorkflowID(v.ProjectID))
-	}
-	v.UpdatedAt = now
 	return v, nil
-}
-
-func (r *IssuesRepo) writeIssue(v domain.Issue) error {
-	return upsert(r.DB, "issues", issueValues(v))
 }
 
 func issueValues(v domain.Issue) map[string]any {
@@ -391,7 +413,7 @@ func (r *IssuesRepo) ResponsibleUser(issue domain.Issue) (domain.User, error) {
 // bound to when it is saved without one (see bindDefaultWorkflow).
 func (r *IssuesRepo) DefaultIssueWorkflow(projectID, source, kind string) string {
 	v := domain.Issue{ProjectID: projectID, Source: source, Kind: kind}
-	bindDefaultWorkflow(&v, r.projectWorkflowID(projectID), r.projectIssueWorkflowID(projectID))
+	issuestore.BindDefaultWorkflow(&v, r.projectWorkflowID(projectID), r.projectIssueWorkflowID(projectID))
 	return v.WorkflowID
 }
 
@@ -427,7 +449,7 @@ func (r *IssuesRepo) IssueHasTaskForWorkflow(issueID, workflowID string) bool {
 	}
 	workflowID = strings.TrimSpace(workflowID)
 	for _, task := range r.tasks.Tasks() {
-		if task.IssueID != issueID {
+		if task.IssueID != issueID || issuestore.IsAbandonedDispatch(task) {
 			continue
 		}
 		taskWF := strings.TrimSpace(task.WorkflowID)
@@ -440,7 +462,8 @@ func (r *IssuesRepo) IssueHasTaskForWorkflow(issueID, workflowID string) bool {
 		return false
 	}
 	if issue, ok := r.Issue(issueID); ok && strings.TrimSpace(issue.LatestTaskID) != "" {
-		return true
+		task, found := r.tasks.Task(issue.LatestTaskID)
+		return !found || task.IssueID != issue.ID || !issuestore.IsAbandonedDispatch(task)
 	}
 	return false
 }
@@ -455,7 +478,12 @@ func (r *IssuesRepo) Comments(issueID string) []domain.IssueComment {
 
 func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
 	v.CreatedAt = time.Now().UTC()
-	return upsert(r.DB, "issue_comments", map[string]any{
-		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := r.lockIssueIdentity(tx, v.IssueID); err != nil {
+			return err
+		}
+		return upsert(tx, "issue_comments", map[string]any{
+			"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
+		})
 	})
 }

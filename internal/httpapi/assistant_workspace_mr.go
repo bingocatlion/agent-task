@@ -166,14 +166,24 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 			keys = append(keys, domain.MRDeliveryKey{Project: project, IID: iid})
 		}
 	}
-	tracked := h.repo.MRDeliveryStatesMap(keys)
+	if len(keys) == 0 {
+		return ""
+	}
+	tracked, err := h.conversationDeliveries.LookupMRDeliveryStates(ctx, keys)
+	if err != nil {
+		log.Printf("look up conversation workspace %s deliveries: %v", run.ID, err)
+		return ""
+	}
 	fresh := []workspacePull{}
+	linksByKey := map[domain.MRDeliveryKey]string{}
 	for _, p := range pulls {
 		project, iid, _, ok := domain.ParseDeliveryMRURL(p.URL)
-		if !ok || strings.TrimSpace(tracked[domain.MRDeliveryKey{Project: project, IID: iid}].IssueID) != "" {
+		key := domain.MRDeliveryKey{Project: project, IID: iid}
+		if !ok || strings.TrimSpace(tracked[key].IssueID) != "" || linksByKey[key] != "" {
 			continue
 		}
 		fresh = append(fresh, p)
+		linksByKey[key] = p.link()
 	}
 	if len(fresh) == 0 {
 		return ""
@@ -185,14 +195,20 @@ func (h *assistantHandlers) registerTurnDeliveries(ctx context.Context, s *Agent
 		return ""
 	}
 	mrs := make([]deliveredMR, 0, len(fresh))
-	links := make([]string, 0, len(fresh))
 	for _, p := range fresh {
 		mrs = append(mrs, deliveredMR{URL: p.URL, TargetBranch: p.Base.Ref, RegisteredBy: s.UserID})
-		links = append(links, p.link())
 	}
-	if err := gateway.recordConversationMRs(issue.ID, mrs, projectRepositories(h.repo.Repositories(), s.ProjectID)); err != nil {
+	registered, err := gateway.recordConversationMRs(ctx, s.ProjectID, issue.ID, mrs, projectRepositories(h.repositoryStorage().Repositories(), s.ProjectID))
+	if err != nil {
 		log.Printf("record conversation workspace %s delivery: %v", run.ID, err)
 		return ""
+	}
+	if len(registered) == 0 {
+		return ""
+	}
+	links := make([]string, 0, len(registered))
+	for _, key := range registered {
+		links = append(links, linksByKey[key])
 	}
 	if created {
 		return fmt.Sprintf("已新建需求 %s「%s」并登记 %s，合入后需求自动完成。", issue.ID, truncateRunes(issue.Title, 60), strings.Join(links, "、"))

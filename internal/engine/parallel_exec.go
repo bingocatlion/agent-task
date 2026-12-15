@@ -130,7 +130,7 @@ func (e *Engine) reconcileNodeExecutions(runID string) {
 	if len(registered) == 0 {
 		return
 	}
-	r, ok := e.repo.RunState(runID)
+	r, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return
 	}

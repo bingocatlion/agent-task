@@ -1,0 +1,24 @@
+{
+  "status": "three_sql_contracts_and_recovery_passed_http_authorization_failed",
+  "selectedStoragePatchSHA256": "b8cafd6844ba243f126e7fdede0a0cfe95c3e425dcf26d4f6d2f28f2515f48d3",
+  "rawEvidenceDirectory": "Mantis Preview 2.1 selected store.s6aFrw",
+  "passed": [
+    "TestPreviewRecoveryUsesSelectedStores",
+    "TestSQLitePreviewStoreContract",
+    "TestPostgresPreviewStoreContract",
+    "TestMySQLPreviewStoreContract"
+  ],
+  "httpFailure": {
+    "test": "TestPreviewRoutesUseSelectedRunAndPreviewStores",
+    "expectedOutsiderStatus": 403,
+    "observedOutsiderStatus": 200,
+    "overallExit": 1
+  },
+  "rawEvidenceSHA256": {
+    "live-preview-race.log": "78cea0d5699ee62b9201e46e3420036f7d767048779058f1f7b17fca51fc19f5",
+    "fixture-cleanup.log": "2859c9b076fe15adf5e4a34111022349b49880e63a90d6e0bcff4797dcbc7b5d",
+    "exact-build-scope.sha256": "ebad9be3c8d1e26625529e2afde06ccfccd7f93e032b250112830115abafb20b",
+    "sealed-full-files.sha256": "5443fa97722311608542bae7b473b55c419f7a0790b21e66c148f6607cae8898",
+    "disk-floor.log": "ffa24b77526799a27c91d2499c11218630a863f270abc45ddb6b35a7a2083eee"
+  }
+}

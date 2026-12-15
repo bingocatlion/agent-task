@@ -641,6 +641,20 @@ exec sleep 30
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	e, id := checkpointFixture(t)
+	run, found := e.repo.RunState(id)
+	if !found {
+		t.Fatal("missing checkpoint run")
+	}
+	fallback, _, err := e.workspaceSandboxProfile(run)
+	if err != nil || fallback.Driver != domain.SandboxDriverDocker {
+		t.Fatalf("a legacy run must resolve the Docker profile: %+v, %v", fallback, err)
+	}
+	// The Chromium fixture above is on the host. Select the native test
+	// sandbox so the checkpoint assertions exercise that fixture.
+	run.WorkflowSnapshot.SandboxProfileID = repo.TestNativeSandboxID
+	if err := e.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		_, _ = runtime.HandleBrowser(context.Background(), id, domain.BrowserRequest{Operation: "stop"})
 		_ = e.releaseRunEnvironment(id, true)

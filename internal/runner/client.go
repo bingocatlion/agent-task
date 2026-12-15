@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,18 @@ func (c *Client) sessionToken() string {
 
 const runnerTaskClaimPath = "/runners/tasks/claim"
 
+type runnerTaskAttemptKey struct{}
+
+func withRunnerTaskAttempt(ctx context.Context, attempt int) context.Context {
+	return context.WithValue(ctx, runnerTaskAttemptKey{}, attempt)
+}
+
+func setRunnerTaskAttempt(req *http.Request) {
+	if attempt, ok := req.Context().Value(runnerTaskAttemptKey{}).(int); ok && attempt > 0 {
+		req.Header.Set(domain.RunnerTaskAttemptHeader, strconv.Itoa(attempt))
+	}
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -72,6 +85,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	if path == runnerTaskClaimPath {
 		req.Header.Set(domain.RunnerPrivilegedSandboxHeader, "1")
+	} else if strings.HasPrefix(path, "/runners/tasks/") {
+		setRunnerTaskAttempt(req)
 	}
 	if session := c.sessionToken(); session != "" {
 		req.Header.Set("Authorization", "Bearer "+session)
@@ -219,6 +234,7 @@ type ClaimRequest struct {
 	Capacity                    int      `json:"capacity"`
 	Preflight                   bool     `json:"preflight,omitempty"`
 	NoWait                      bool     `json:"noWait,omitempty"`
+	SupportsTaskAttempt         bool     `json:"supportsTaskAttempt,omitempty"`
 	SupportsGitSSHKnownHosts    bool     `json:"supportsGitSshKnownHosts,omitempty"`
 	SupportsDockerSandboxLimits bool     `json:"supportsDockerSandboxLimits,omitempty"`
 }
@@ -227,6 +243,7 @@ type ClaimRequest struct {
 // and return a leased task, which the daemon can still execute.
 func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *domain.RunnerTask, error) {
 	req.Preflight = true
+	req.SupportsTaskAttempt = true
 	req.SupportsGitSSHKnownHosts = true
 	req.SupportsDockerSandboxLimits = true
 	var out struct {
@@ -246,6 +263,7 @@ func (c *Client) WaitForTask(ctx context.Context, req ClaimRequest) (bool, *doma
 // is reported as (nil, false, nil); the caller simply polls again. The
 // context deadline must exceed the server long-poll timeout.
 func (c *Client) Claim(ctx context.Context, req ClaimRequest) (*domain.RunnerTask, bool, error) {
+	req.SupportsTaskAttempt = true
 	req.SupportsGitSSHKnownHosts = true
 	req.SupportsDockerSandboxLimits = true
 	var out struct {

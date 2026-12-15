@@ -1,0 +1,63 @@
+{
+  "kind": "issue-dispatch-archive-sdk-follow-up-final-verification",
+  "passed": true,
+  "suites": {
+    "Go repo": {
+      "passedTopLevel": 17,
+      "passedSubtests": 42,
+      "skipped": [
+        "TestBusinessDeliveryMetrics/mysql",
+        "TestDeleteIssue/mysql",
+        "TestProjectScheduleSQLContract/MySQL",
+        "TestProjectScheduleSQLContract/PostgreSQL"
+      ]
+    },
+    "Go HTTP": {
+      "passedTopLevel": 15,
+      "passedSubtests": 8,
+      "skipped": []
+    },
+    "latest OpenAPI": {
+      "passedTopLevel": 3,
+      "passedSubtests": 0,
+      "skipped": []
+    },
+    "Rust SDK": {
+      "passed": 6,
+      "skipped": 0,
+      "filteredOut": 99
+    },
+    "npm test": {
+      "tests": 28,
+      "pass": 25,
+      "skipped": 3,
+      "skipNames": [
+        "TypeScript SDK recovers committed Hub writes after lost responses",
+        "TypeScript SDK reads the original workspace sync receipt after losing the committed reply",
+        "TypeScript client matches the live Mantis HTTP contract"
+      ]
+    },
+    "OpenSpec strict": {
+      "changesPassed": 2
+    },
+    "SDK inventory write and check": {
+      "passed": 2
+    }
+  },
+  "failedRetries": [
+    "First isolated npm check lacked web TypeScript dependency types; linked existing dependencies.",
+    "Second check lacked the Rust example for listNativeProjectScheduleOccurrences; refreshed three exact fixture examples. Full regenerated check passed."
+  ],
+  "inputAndGeneratedSHA256": {
+    "latest-source.sha256": "e9be7aded19eacc58ddc1be851fc932c7035277e40f5151ff36b68ade3290daa",
+    "api-docs-latest-inputs.sha256": "de268b9f6d33c8f4e2c685f92e90ef9b902cc4654f4bb2c3f97e741ff36eda7b",
+    "sdk-refreshed-inputs.sha256": "035613b6025a2bcd09bf4c3cc4529c6e0e7251df865b5a43ce83169a19fe756f",
+    "sdk-examples-r3-input.sha256": "e0825ad4c30049161cf5e59ecfd9aec511ca30720689e80294059213159f778e",
+    "frontend-api-inventory.json": "8918803a90978313ccfd535ecd18382b57ba75c6b9186a49cca6c35386c10363"
+  },
+  "minimumPhysicalAvailableBytes": 6300590080,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned RAM ejected; shared source unchanged; no Docker fixture ran.",
+  "rawCount": 59,
+  "rawEvidenceManifestSHA256": "d089848ca13fc22a14c7385d2ecafbb94ff154617e49a4a25232b340e51ed16e"
+}

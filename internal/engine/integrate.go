@@ -51,7 +51,7 @@ func lockIntegration(locks IntegrationLocker, id string) (func(), error) {
 // integration branch once a scheduled run succeeded. It reports true when a
 // conflict sent the run back to a repair node.
 func (e *Engine) integrateScheduledRun(id string) (bool, error) {
-	r, ok := e.repo.RunState(id)
+	r, ok := e.runLifecycle.RunState(id)
 	if !ok || strings.TrimSpace(r.ExecutionContext.ScheduleJobID) == "" {
 		return false, nil
 	}
@@ -131,7 +131,7 @@ func (e *Engine) integrationRunner(r domain.Run) (domain.Runner, bool, error) {
 	if runnerID == "" || r.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 		return domain.Runner{}, false, nil
 	}
-	runner, ok := e.repo.Runner(runnerID)
+	runner, ok := e.executionRunnerDirectory().Runner(runnerID)
 	if !ok {
 		return domain.Runner{}, false, fmt.Errorf("执行机器 %s 不存在", runnerID)
 	}
@@ -240,7 +240,7 @@ func mergeLatestRemoteBranch(ctx context.Context, w, branch string) ([]string, e
 }
 
 func (e *Engine) requeueIntegrationConflict(id, targetBranch string, files []string) error {
-	r, ok := e.repo.RunState(id)
+	r, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return fmt.Errorf("run not found")
 	}

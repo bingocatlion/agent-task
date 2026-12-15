@@ -16,12 +16,19 @@ node_modules
 e2e/test-results
 bin
 web/native-chat
+web/execution-sdk/mantis_execution.js
+web/execution-sdk/mantis_execution_bg.wasm
+web/execution-sdk/mantis_legacy_stream.js
 web/mantis-execution/assets
 web/mantis-execution/execution.html
 mantis/web/dist
+mantis/web/dist-portal
+mantis/web/public/chatbot
+mantis/web/src/execution/generated
 mantis/web/src-tauri/target
 mantis/web/src-tauri/binaries
 packages/mantis-sdk/dist
+sdk/rust/target
 *.log
 
 !web/vscode-web/**/node_modules/

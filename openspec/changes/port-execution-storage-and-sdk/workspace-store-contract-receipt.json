@@ -1,0 +1,87 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 workspace lease and checkpoint storage",
+  "recordedAt": "2026-12-13T13:06:50+00:00",
+  "targetedGoTests": {
+    "repositoryPassed": 12,
+    "enginePassed": 17,
+    "httpPassed": 8,
+    "fixtureDependentSkipped": 4
+  },
+  "relationalArchiveContract": {
+    "sqlite": "passed",
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "result": "passed"
+    },
+    "mysqlForThisChange": {
+      "version": "8.4.13",
+      "os": "darwin",
+      "architecture": "arm64",
+      "database": "isolated loopback MySQL",
+      "result": "passed",
+      "tests": [
+        "TestMySQLWorkspaceCheckpointChunks",
+        "TestMySQLWorkspaceCheckpointSharedBackoff"
+      ],
+      "verifiedAt": "2026-12-13T13:27:55+00:00"
+    },
+    "cases": [
+      "chunked round trip",
+      "aborted write leaves prior archive readable",
+      "stale token rejected",
+      "corruption detected",
+      "superseded chunks removed",
+      "run deletion removes chunks"
+    ]
+  },
+  "teamCandidate": {
+    "os": "darwin",
+    "architecture": "arm64",
+    "sourceModified": true,
+    "archiveSHA256": "5c352aedc612b23592545f1c8fd819dc12d380da91727d5cdc893af85ba5bac1",
+    "verifiedFiles": 95,
+    "browser": {
+      "run": "run-1797167159417739000",
+      "runner": "runner-vYPAHA4_fr0XDPLi",
+      "file": "上下文 +100% #1.txt",
+      "engine": "Chromium",
+      "database": "SQLite",
+      "transport": "Rust WASM over the VS Code extension bridge",
+      "local": {
+        "prefix": "/",
+        "readWrite": true,
+        "viewerWriteStatus": 403,
+        "viewerTerminalStatus": 403,
+        "staleSaveStatus": 409,
+        "gitCommit": "232e6f79b8d2f50598622827fdce708501ce3c75",
+        "terminalResponded": true,
+        "terminalClosed": true,
+        "crossRunStatus": 403,
+        "unregisteredQueryStatus": 503,
+        "releasedOnClose": true,
+        "digest": "84d2b809f088865634aef458889d0e0566eee37dfb0ec3de7ba200059f395e78"
+      },
+      "team": {
+        "prefix": "/team/mantis",
+        "readWrite": true,
+        "viewerWriteStatus": 403,
+        "viewerTerminalStatus": 403,
+        "staleSaveStatus": 409,
+        "gitCommit": "232e6f79b8d2f50598622827fdce708501ce3c75",
+        "terminalResponded": true,
+        "terminalClosed": true,
+        "crossRunStatus": 403,
+        "unregisteredQueryStatus": 503,
+        "releasedOnClose": true,
+        "digest": "1aa5310ce40e01a37093b3ca92f6de937b2c0bb3ca2a9a1d627c47803eecaf21"
+      },
+      "unbundled": {
+        "prefix": "/team/mantis",
+        "workerBridge": true,
+        "rawRequestsFromParent": true,
+        "readOnly": true
+      }
+    }
+  }
+}

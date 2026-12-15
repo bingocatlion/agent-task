@@ -21,7 +21,7 @@ func taskLeaseManaged(ctx context.Context) bool {
 // StartTask and artifact collection after the process exits. Its independent
 // goroutine is not delayed by output uploads or sandbox setup.
 func (d *Daemon) keepTaskLease(parent context.Context, task domain.RunnerTask, interval time.Duration) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(context.WithValue(parent, taskLeaseContextKey{}, true))
+	ctx, cancel := context.WithCancel(context.WithValue(withRunnerTaskAttempt(parent, task.Attempt), taskLeaseContextKey{}, true))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -35,14 +35,14 @@ func runnerWorkspaceBusy(response domain.RunnerWorkspaceResponse) bool {
 var errWorkspaceTerminalActive = errors.New("工作区终端仍处于打开状态，请先关闭终端再继续")
 
 // runnerWorkspaceResponseError classifies a failed runner workspace response.
-// Busy conflicts wrap repo.ErrWorkspaceInUse so HTTP callers answer "busy,
+// Busy conflicts wrap runstore.ErrWorkspaceInUse so HTTP callers answer "busy,
 // retry" and the scheduler waits instead of failing the node.
 func runnerWorkspaceResponseError(response domain.RunnerWorkspaceResponse) error {
 	if response.Code == domain.WorkspaceErrorTerminalActive {
 		return fmt.Errorf("%w（%s）", errWorkspaceTerminalActive, response.Error)
 	}
 	if runnerWorkspaceBusy(response) {
-		return fmt.Errorf("%w（%s）", repo.ErrWorkspaceInUse, response.Error)
+		return fmt.Errorf("%w（%s）", runstore.ErrWorkspaceInUse, response.Error)
 	}
 	return fmt.Errorf("%s", response.Error)
 }
@@ -66,7 +66,7 @@ func (e *Engine) waitWorkspaceNotBusy(ctx context.Context, run domain.Run, attem
 	delay := nodePreparationBusyRetryMin
 	for {
 		state, err := attempt(run)
-		if err == nil || !errors.Is(err, repo.ErrWorkspaceInUse) {
+		if err == nil || !errors.Is(err, runstore.ErrWorkspaceInUse) {
 			return state, err
 		}
 		if !time.Now().Before(deadline) {
@@ -80,7 +80,7 @@ func (e *Engine) waitWorkspaceNotBusy(ctx context.Context, run domain.Run, attem
 		if delay *= 2; delay > nodePreparationBusyRetryMax {
 			delay = nodePreparationBusyRetryMax
 		}
-		if current, ok := e.repo.RunState(run.ID); ok {
+		if current, ok := e.runLifecycle.RunState(run.ID); ok {
 			run = current
 		}
 	}

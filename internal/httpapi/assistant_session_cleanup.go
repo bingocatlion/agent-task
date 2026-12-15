@@ -82,7 +82,7 @@ func (h *assistantHandlers) pruneScheduledAssistantSessions(now time.Time) int {
 	removed := 0
 	pinned := map[string]bool{}
 	jobs := map[string]domain.ScheduleJob{}
-	for _, job := range h.repo.ScheduleJobs() {
+	for _, job := range h.scheduleStorage().ScheduleJobs() {
 		jobs[job.ID] = job
 		if job.UsesFixedSession() && job.FixedSessionID != "" {
 			pinned[job.FixedSessionID] = true
@@ -200,15 +200,15 @@ func sharedRootName(name string) bool {
 	return err == nil && len(name) == 64 && strings.ToLower(name) == name
 }
 
-// deleteScheduledSessions removes every conversation a deleted scheduled task
-// left behind; keepID preserves the run that is being written right now.
-func (h *assistantHandlers) deleteScheduledSessions(taskID, keepID string) {
+// A personal task can remove only the owner's sessions that precede its
+// deletion or committed run. Legacy schedule jobs retain task-wide cleanup.
+func (h *assistantHandlers) deleteScheduledSessions(taskID, keepID string, ownerID int64, before time.Time) {
 	taskID = strings.TrimSpace(taskID)
 	if h == nil || h.repo == nil || taskID == "" {
 		return
 	}
 	for _, item := range h.repo.ListAssistantSessionsByTask(domain.AssistantSourceScheduled, taskID) {
-		if item.ID == keepID {
+		if item.ID == keepID || (ownerID > 0 && item.UserID != ownerID) || (!before.IsZero() && !item.CreatedAt.Before(before)) {
 			continue
 		}
 		if err := h.deleteConversation(item.UserID, item.ID); err != nil {
@@ -218,9 +218,9 @@ func (h *assistantHandlers) deleteScheduledSessions(taskID, keepID string) {
 }
 
 func (h *assistantHandlers) deleteScheduledSessionsExcept(taskID, keepID string) {
-	h.deleteScheduledSessions(taskID, keepID)
+	h.deleteScheduledSessions(taskID, keepID, 0, time.Time{})
 }
 
 func (h *assistantHandlers) deleteScheduledSessionsForTask(taskID string) {
-	h.deleteScheduledSessions(taskID, "")
+	h.deleteScheduledSessions(taskID, "", 0, time.Time{})
 }

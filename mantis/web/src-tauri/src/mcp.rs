@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::{Hub, sidecar_path, team};
+use crate::{local_hub::LocalHub, sidecar_path, team};
 use serde_json::Value;
 use tauri::{State, WebviewWindow};
 
@@ -13,7 +13,7 @@ pub(crate) struct MCPReply {
 #[tauri::command]
 pub(crate) fn local_cli_path(window: WebviewWindow) -> Result<String, String> {
     team::require_local_window(&window)?;
-    sidecar_path()
+    sidecar_path("mantis-hub")
         .ok()
         .and_then(|path| path.into_os_string().into_string().ok())
         .ok_or_else(|| "无法读取 Mantis Hub 命令路径".to_owned())
@@ -43,14 +43,14 @@ fn allowed_probe(body: &str) -> bool {
 #[tauri::command]
 pub(crate) async fn local_mcp_probe(
     window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
+    hub: State<'_, LocalHub>,
     body: String,
     token: String,
     protocol: String,
     session: String,
 ) -> Result<MCPReply, String> {
     team::require_local_window(&window)?;
-    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
+    let hub = hub.running()?;
     if !allowed_probe(&body)
         || token.len() > 512
         || token.bytes().any(|byte| !(b'!'..=b'~').contains(&byte))

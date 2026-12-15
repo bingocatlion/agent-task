@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+const (
+	nodeEntry      = "node"
+	eventEntry     = "event"
+	artifactEntry  = "artifact"
+	telemetryEntry = "telemetry"
+	logEntry       = "log"
+)
+
+type runSnapshot struct {
+	LeaseState      runLeaseState    `bson:",inline"`
+	ID              string           `bson:"_id"`
+	ProjectID       string           `bson:"project_id"`
+	ParentRunID     string           `bson:"parent_run_id"`
+	WorkspaceRunID  string           `bson:"workspace_run_id"`
+	Access          *runAccessFields `bson:"access,omitempty"`
+	AdmissionBucket string           `bson:"admission_bucket"`
+	AdmissionState  string           `bson:"admission_state"`
+	FixedFirstClaim bool             `bson:"fixed_first_claim,omitempty"`
+	IssueDeletionID string           `bson:"issue_deletion_id,omitempty"`
+	Payload         []byte           `bson:"payload"`
+	HasNodeMap      bool             `bson:"has_node_map"`
+	HasEventList    bool             `bson:"has_event_list"`
+	NodeCount       int              `bson:"node_count"`
+	EventCount      int              `bson:"event_count"`
+	ArtifactCount   int              `bson:"artifact_count"`
+	WriteRevision   int              `bson:"write_revision,omitempty"`
+	Control         *runControl      `bson:"control,omitempty"`
+	QueueEnteredAt  time.Time        `bson:"queue_entered_at,omitempty"`
+	QueueKind       string           `bson:"queue_kind,omitempty"`
+	Timeline        timelineCounters `bson:"timeline"`
+}
+
+type runControl struct {
+	Cancel bool `bson:"cancel"`
+	Pause  bool `bson:"pause"`
+}
+
+type runEntry struct {
+	RunID      string         `bson:"run_id"`
+	Kind       string         `bson:"kind"`
+	Position   int64          `bson:"position"`
+	Key        string         `bson:"key"`
+	Payload    []byte         `bson:"payload"`
+	Body       []byte         `bson:"body,omitempty"`
+	BlobID     string         `bson:"blob_id,omitempty"`
+	Timeline   *entryTimeline `bson:"timeline,omitempty"`
+	StreamNode []byte         `bson:"stream_node,omitempty"`
+}
+
+func checkInitialRun(run domain.Run, dispatch runstore.Dispatch) error {
+	if run.ExecutionContext.ProjectID != dispatch.ProjectID {
+		return errors.New("run project does not match its MongoDB dispatch")
+	}
+	if run.Status != "running" || run.IsWorkspace() || run.WorkflowID == domain.FreeCollaborationWorkflowID ||
+		run.ExecutionContext.ParentRunID != "" || run.UsesConversationWorkspace() ||
+		run.ExecutionContext.ExecutionRunnerID == "" || run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
+		return errors.New("MongoDB dispatch requires a new top-level fixed-target LOOP run")
+	}
+	if len(run.Artifacts) != 0 || len(run.Logs) != 0 || len(run.Telemetry) != 0 {
+		return errors.New("new MongoDB dispatch cannot contain existing logs, telemetry or artifacts")
+	}
+	return nil
+}
+
+// admitDispatch runs after the caller obtains the quota bucket lock.
+func (r *RunsRepo) admitDispatch(ctx context.Context, run *domain.Run, policy dispatchAdmission) error {
+	if err := checkAdmissionPolicy(*run, policy); err != nil {
+		return err
+	}
+	run.ConcurrencyExempt = policy.ConcurrencyExempt
+	run.AdmissionState = "held"
+	snapshots := r.db.Collection(runSnapshots)
+	queue := admissionFilter(policy.Bucket, "queued")
+	if policy.Runner.OwnerUserID > 0 && slices.ContainsFunc(policy.Runner.SharedProjectIDs, func(id string) bool { return id != "" }) {
+		// For slot admission we only need to know whether either queue has
+		// work. The scheduler still chooses the oldest compatible head.
+		queue = bson.D{{Key: "$or", Value: bson.A{queue, autoQueueFilter(policy.Runner.SharedProjectIDs)}}}
+	}
+	alreadyQueued := snapshots.FindOne(ctx, queue, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
+	if alreadyQueued != nil && !errors.Is(alreadyQueued, mongo.ErrNoDocuments) {
+		return alreadyQueued
+	}
+	if alreadyQueued != nil {
+		if policy.Limit == 0 {
+			return nil
+		}
+		occupied, err := snapshots.CountDocuments(ctx, admissionFilter(policy.Bucket, "held"), options.Count().SetLimit(int64(policy.Limit)))
+		if err != nil {
+			return err
+		}
+		if occupied < int64(policy.Limit) {
+			return nil
+		}
+	}
+	run.Status, run.AdmissionState = "queued", "queued"
+	run.QueueEnteredAt = run.UpdatedAt
+	run.OwnerInstanceID, run.LeaseUntil = "", time.Time{}
+	run.CancelRequested, run.PauseRequested = false, false
+	run.Events = slices.Clone(run.Events)
+	for i := range run.Events {
+		if run.Events[i].Type == "run.started" {
+			run.Events[i].Type = "run.queued"
+			run.Events[i].Message = "等待平台执行机器可用运行名额"
+			if policy.Bucket != runstore.PlatformAdmissionBucketKey {
+				run.Events[i].Message = "等待执行机器可用运行名额"
+			}
+		}
+	}
+	return nil
+}
+
+func admissionFilter(bucket, state string) bson.D {
+	return bson.D{{Key: "admission_bucket", Value: bucket}, {Key: "admission_state", Value: state}}
+}
+
+func encodeRunHeader(run domain.Run) ([]byte, error) {
+	run.Nodes, run.Events, run.Artifacts, run.Logs, run.Telemetry = nil, nil, nil, nil, nil
+	run.OwnerInstanceID, run.Generation, run.LeaseUntil = "", 0, time.Time{}
+	run.WorkspaceHost, run.WorkspaceRoot, run.WorkspaceCleanedAt = "", "", time.Time{}
+	return json.Marshal(run)
+}
+
+func (r *RunsRepo) insertRun(ctx context.Context, run domain.Run, bucket string) error {
+	payload, err := encodeRunHeader(run)
+	if err != nil {
+		return fmt.Errorf("encode initial MongoDB run: %w", err)
+	}
+	queueKind := ""
+	if run.Status == "queued" && validAutoQueueBucket(bucket) {
+		queueKind = domain.ExecutionPoolProjectAuto
+	}
+	_, err = r.db.Collection(runSnapshots).InsertOne(ctx, runSnapshot{
+		ID: run.ID, ProjectID: run.ExecutionContext.ProjectID, ParentRunID: run.ExecutionContext.ParentRunID,
+		WorkspaceRunID:  run.ExecutionContext.WorkspaceRunID,
+		AdmissionBucket: bucket, AdmissionState: run.AdmissionState,
+		FixedFirstClaim: bucket != "" && run.OwnerInstanceID == "" && (run.Status == "running" || run.Status == "queued"),
+		Access:          accessFieldsForRun(run.Kind, run.ExecutionContext.IssueID, run.ExecutionContext.ResponsibleUserID),
+		LeaseState: runLeaseState{
+			Status: run.Status, Lease: persistedLease{run.OwnerInstanceID, run.Generation, run.LeaseUntil},
+			WorkspaceHost: run.WorkspaceHost, WorkspaceRoot: run.WorkspaceRoot, WorkspaceCleanedAt: run.WorkspaceCleanedAt,
+		},
+		Payload: payload, HasNodeMap: run.Nodes != nil, HasEventList: run.Events != nil,
+		NodeCount: len(run.Nodes), EventCount: len(run.Events), WriteRevision: run.Revision,
+		Control:        &runControl{Cancel: run.CancelRequested, Pause: run.PauseRequested},
+		QueueEnteredAt: run.QueueEnteredAt, QueueKind: queueKind, Timeline: timelineCountersFor(run),
+	})
+	if err != nil {
+		return fmt.Errorf("insert initial MongoDB run: %w", err)
+	}
+
+	// Keep the graph and timeline out of the run header so the snapshot does
+	// not grow with the number of nodes or events.
+	entries := make([]runEntry, 0, len(run.Nodes)+len(run.Events))
+	for i, key := range slices.Sorted(maps.Keys(run.Nodes)) {
+		entry, err := encodeNode(run.ID, key, int64(i), run.Nodes[key])
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
+	for i, event := range run.Events {
+		entry, err := encodeEntry(run.ID, eventEntry, int64(i), event.ID, event)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	_, err = r.db.Collection(runEntries).InsertMany(ctx, entries)
+	return err
+}
+
+func (r *RunsRepo) readRun(ctx context.Context, id string, view runView) (domain.Run, error) {
+	var snapshot runSnapshot
+	if err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(id)).Decode(&snapshot); err != nil {
+		return domain.Run{}, err
+	}
+	run, err := snapshot.decodeHeader()
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if err := r.loadRunEntries(ctx, &run, snapshot, view); err != nil {
+		return domain.Run{}, err
+	}
+	if view == runState {
+		for i := range run.Artifacts {
+			if err := r.hydrateArtifact(ctx, &run.Artifacts[i]); err != nil {
+				return domain.Run{}, err
+			}
+		}
+	}
+	return run, nil
+}
+
+func (snapshot runSnapshot) decodeHeader() (domain.Run, error) {
+	var run domain.Run
+	if err := json.Unmarshal(snapshot.Payload, &run); err != nil {
+		return domain.Run{}, fmt.Errorf("decode MongoDB run %q: %w", snapshot.ID, err)
+	}
+	if run.ID != snapshot.ID || run.ExecutionContext.ProjectID != snapshot.ProjectID ||
+		run.AdmissionState != snapshot.AdmissionState || run.Status != snapshot.LeaseState.Status ||
+		snapshot.Control != nil && (run.CancelRequested != snapshot.Control.Cancel || run.PauseRequested != snapshot.Control.Pause) {
+		return domain.Run{}, fmt.Errorf("inconsistent MongoDB run projection for %q", snapshot.ID)
+	}
+	run.OwnerInstanceID, run.Generation, run.LeaseUntil = snapshot.LeaseState.Lease.Owner, snapshot.LeaseState.Lease.Generation, snapshot.LeaseState.Lease.Until
+	run.WorkspaceHost, run.WorkspaceRoot, run.WorkspaceCleanedAt = snapshot.LeaseState.WorkspaceHost, snapshot.LeaseState.WorkspaceRoot, snapshot.LeaseState.WorkspaceCleanedAt
+	return run, nil
+}
+
+type runView int
+
+const (
+	nodesOnly runView = iota
+	runProgress
+	runState
+	streamView
+)
+
+func (r *RunsRepo) loadRunEntries(ctx context.Context, run *domain.Run, snapshot runSnapshot, view runView) error {
+	if snapshot.HasNodeMap {
+		run.Nodes = make(map[string]*domain.NodeRun)
+	}
+	kinds := []string{nodeEntry}
+	hasArtifacts := view != nodesOnly
+	hasEvents := view == runProgress || view == runState
+	if hasArtifacts {
+		kinds = append(kinds, artifactEntry)
+	}
+	if hasEvents {
+		kinds = append(kinds, eventEntry)
+		if snapshot.HasEventList {
+			run.Events = []domain.RunEvent{}
+		}
+	}
+	filter := bson.D{{Key: "run_id", Value: run.ID}, {Key: "kind", Value: bson.D{{Key: "$in", Value: kinds}}}}
+	order := bson.D{{Key: "kind", Value: 1}, {Key: "position", Value: 1}}
+	opts := options.Find().SetSort(order)
+	if view == streamView {
+		node := bson.D{{Key: "$eq", Value: bson.A{"$kind", nodeEntry}}}
+		payload := bson.D{{Key: "$cond", Value: bson.A{node, "$stream_node", "$payload"}}}
+		opts.SetProjection(bson.D{
+			{Key: "run_id", Value: 1}, {Key: "kind", Value: 1},
+			{Key: "position", Value: 1}, {Key: "key", Value: 1}, {Key: "blob_id", Value: 1},
+			{Key: "payload", Value: payload},
+		})
+	} else {
+		projection := bson.D{{Key: "stream_node", Value: 0}, {Key: "timeline", Value: 0}}
+		if view != runState {
+			projection = append(projection, bson.E{Key: "body", Value: 0})
+		}
+		opts.SetProjection(projection)
+	}
+	entries, err := r.db.Collection(runEntries).Find(ctx, filter, opts)
+	if err != nil {
+		return err
+	}
+	defer entries.Close(ctx)
+	for entries.Next(ctx) {
+		var row runEntry
+		if err := entries.Decode(&row); err != nil {
+			return err
+		}
+		if err := decodeEntry(run, row); err != nil {
+			return err
+		}
+	}
+	if err := entries.Err(); err != nil {
+		return err
+	}
+	if len(run.Nodes) != snapshot.NodeCount ||
+		hasEvents && len(run.Events) != snapshot.EventCount ||
+		hasArtifacts && len(run.Artifacts) != snapshot.ArtifactCount {
+		return fmt.Errorf("incomplete MongoDB run projection for %q", run.ID)
+	}
+	run.ArtifactCount = snapshot.ArtifactCount
+	return nil
+}
+
+func decodeEntry(run *domain.Run, row runEntry) error {
+	switch row.Kind {
+	case nodeEntry:
+		if run.Nodes == nil || row.Position != int64(len(run.Nodes)) {
+			return fmt.Errorf("inconsistent node projection for run %q", run.ID)
+		}
+		var node *domain.NodeRun
+		if err := json.Unmarshal(row.Payload, &node); err != nil {
+			return err
+		}
+		run.Nodes[row.Key] = node
+	case eventEntry:
+		if run.Events == nil || row.Position != int64(len(run.Events)) {
+			return fmt.Errorf("inconsistent event projection for run %q", run.ID)
+		}
+		var event domain.RunEvent
+		if err := json.Unmarshal(row.Payload, &event); err != nil {
+			return err
+		}
+		run.Events = append(run.Events, event)
+	case artifactEntry:
+		if row.Position != int64(len(run.Artifacts)) {
+			return fmt.Errorf("inconsistent artifact projection for run %q", run.ID)
+		}
+		artifact, err := decodeArtifact(row)
+		if err != nil {
+			return err
+		}
+		run.Artifacts = append(run.Artifacts, artifact)
+	default:
+		return fmt.Errorf("unknown projection kind %q for run %q", row.Kind, run.ID)
+	}
+	return nil
+}

@@ -10,23 +10,38 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
 	"agentflow/internal/preview"
 	"agentflow/internal/repo"
+	"agentflow/internal/runnertaskstore"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
+	"agentflow/internal/workflowstore"
 )
 
 type Engine struct {
-	repo               *repo.Store
-	sandboxes          *runtime.Manager
-	runner             *runtime.ExecutorRunner
-	mu                 sync.Mutex
-	stateMu            sync.Mutex
-	running            map[string]context.CancelFunc
-	runEnvMu           sync.Mutex
-	runEnvs            map[string]*runEnvironment
-	workspaceTerminals runtime.TerminalPool
+	repo                   *repo.Store
+	workflowCatalog        workflowstore.Reader
+	assetCatalog           assetstore.RuntimeReader
+	executionConfiguration ExecutionConfiguration
+	fixedRunnerRuntime     bool
+	runLifecycle           runstore.Lifecycle
+	workspaceStore         runstore.Workspaces
+	artifactStore          runstore.Artifacts
+	timelineStore          runstore.Timeline
+	instanceStore          runstore.InstanceRegistry
+	admissionStore         runstore.Admission
+	runnerTaskStore        runnertaskstore.RunQueue
+	sandboxes              *runtime.Manager
+	runner                 *runtime.ExecutorRunner
+	mu                     sync.Mutex
+	stateMu                sync.Mutex
+	running                map[string]context.CancelFunc
+	runEnvMu               sync.Mutex
+	runEnvs                map[string]*runEnvironment
+	workspaceTerminals     runtime.TerminalPool
 
 	checkpointTransfers runtime.CheckpointTransfers
 	conversationSaves   sync.Map // background save token -> context.CancelFunc
@@ -108,8 +123,112 @@ var ErrExecutionDisabled = errors.New("run execution is disabled on this instanc
 
 func New(s *repo.Store, sm *runtime.Manager) *Engine {
 	host, _ := os.Hostname()
-	e := &Engine{repo: s, sandboxes: sm, runner: runtime.NewExecutorRunner(), running: map[string]context.CancelFunc{}, runEnvs: map[string]*runEnvironment{}, workspaceFacts: map[string]domain.RunnerWorkspaceFacts{}, subs: map[string]map[chan domain.Run]struct{}{}, runnerTaskSubs: map[string]map[chan struct{}]struct{}{}, instanceID: fmt.Sprintf("%s-%d", host, os.Getpid()), workspaceHost: host, leaseTTL: 30 * time.Second, executeRuns: true, claimKick: make(chan struct{}, 1), obsKick: make(chan struct{}, 1)}
+	e := &Engine{
+		repo: s, sandboxes: sm, runner: runtime.NewExecutorRunner(),
+		running: map[string]context.CancelFunc{}, runEnvs: map[string]*runEnvironment{},
+		workspaceFacts: map[string]domain.RunnerWorkspaceFacts{}, subs: map[string]map[chan domain.Run]struct{}{},
+		runnerTaskSubs: map[string]map[chan struct{}]struct{}{}, instanceID: fmt.Sprintf("%s-%d", host, os.Getpid()),
+		workspaceHost: host, leaseTTL: 30 * time.Second, executeRuns: true, claimKick: make(chan struct{}, 1), obsKick: make(chan struct{}, 1),
+	}
+	if s != nil {
+		e.runLifecycle, e.workspaceStore, e.artifactStore, e.timelineStore = s.RunsRepo, s.RunsRepo, s.RunsRepo, s.RunsRepo
+		e.instanceStore, e.admissionStore, e.runnerTaskStore = s.EngineInstancesRepo, s.RunsRepo, s.RunnersRepo
+	}
 	return e
+}
+
+// NewWithWorkflowCatalog selects the catalog that supplies future run graphs.
+// Existing runs continue to use their stored workflow snapshots.
+func NewWithWorkflowCatalog(s *repo.Store, sm *runtime.Manager, catalog workflowstore.Reader) *Engine {
+	return NewWithExecutionCatalogs(s, sm, catalog, nil)
+}
+
+// NewWithExecutionCatalogs configures workflow and runtime asset reads without
+// changing the engine's separate lifecycle, user or repository stores.
+func NewWithExecutionCatalogs(s *repo.Store, sm *runtime.Manager, workflows workflowstore.Reader, assets assetstore.RuntimeReader) *Engine {
+	e := New(s, sm)
+	e.workflowCatalog, e.assetCatalog = workflows, assets
+	return e
+}
+
+// ExecutionRuntimeStores selects the persistence used for run commands
+// independently of catalogs, identities and Runner selection.
+type ExecutionRuntimeStores struct {
+	Lifecycle  runstore.Lifecycle
+	Instances  runstore.InstanceRegistry
+	Admission  runstore.Admission
+	Workspaces runstore.Workspaces
+	Artifacts  runstore.Artifacts
+	Timeline   runstore.Timeline
+}
+
+func NewWithExecutionRuntime(s *repo.Store, sm *runtime.Manager, workflows workflowstore.Reader, assets assetstore.RuntimeReader,
+	config ExecutionConfiguration, stores ExecutionRuntimeStores,
+) *Engine {
+	e := NewWithExecutionConfiguration(s, sm, workflows, assets, config)
+	if stores.Lifecycle != nil {
+		e.runLifecycle = stores.Lifecycle
+	}
+	if stores.Instances != nil {
+		e.instanceStore = stores.Instances
+	}
+	if stores.Admission != nil {
+		e.admissionStore = stores.Admission
+	}
+	if stores.Workspaces != nil {
+		e.workspaceStore = stores.Workspaces
+	} else if workspaces, ok := stores.Lifecycle.(runstore.Workspaces); ok {
+		e.workspaceStore = workspaces
+	}
+	if stores.Artifacts != nil {
+		e.artifactStore = stores.Artifacts
+	}
+	if stores.Timeline != nil {
+		e.timelineStore = stores.Timeline
+	}
+	return e
+}
+
+func (e *Engine) workflowDefinition(id string) (domain.WorkflowDefinition, bool) {
+	if e.workflowCatalog != nil {
+		return e.workflowCatalog.Workflow(id)
+	}
+	return e.repo.Workflow(id)
+}
+
+func (e *Engine) admission() runstore.Admission {
+	if e.admissionStore != nil {
+		return e.admissionStore
+	}
+	return e.repo.RunsRepo
+}
+
+func (e *Engine) instances() runstore.InstanceRegistry {
+	if e.instanceStore != nil {
+		return e.instanceStore
+	}
+	return e.repo.EngineInstancesRepo
+}
+
+func (e *Engine) timeline() runstore.Timeline {
+	if e.timelineStore != nil {
+		return e.timelineStore
+	}
+	return e.repo.RunsRepo
+}
+
+func (e *Engine) artifacts() runstore.Artifacts {
+	if e.artifactStore != nil {
+		return e.artifactStore
+	}
+	return e.repo.RunsRepo
+}
+
+func (e *Engine) workspaces() runstore.Workspaces {
+	if e.workspaceStore != nil {
+		return e.workspaceStore
+	}
+	return e.repo.RunsRepo
 }
 
 // ConfigureKnowledge attaches the user-scoped knowledge Connector Executor.
@@ -187,6 +306,9 @@ func (e *Engine) ConfigurePlatformMCP(baseURL, token string) {
 }
 
 func (e *Engine) SetPreview(svc *preview.Service) {
+	if e.fixedRunnerRuntime {
+		return
+	}
 	e.preview = svc
 	if svc != nil {
 		svc.SetHost(e)
@@ -196,6 +318,9 @@ func (e *Engine) SetPreview(svc *preview.Service) {
 func (e *Engine) Preview() *preview.Service { return e.preview }
 
 func (e *Engine) OnRunnerTaskCompleted(task domain.RunnerTask) {
+	if e.fixedRunnerRuntime && task.Action == domain.RunnerTaskActionCleanupRun && task.Status == domain.RunnerTaskSuccess {
+		e.cleanupRunWorkspace(task.RunID)
+	}
 	if e.preview != nil {
 		e.preview.OnArchiveTaskCompleted(task)
 	}

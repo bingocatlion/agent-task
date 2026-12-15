@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"context"
 	"github.com/gin-gonic/gin"
 )
@@ -21,17 +22,32 @@ func assistantControlScopeFrom(ctx context.Context) assistantControlScope {
 }
 
 func (h *runsHandlers) runControl(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
-	if !ok {
+	run, err := h.runHTTPStorage().RunWithNodes(c.Param("id"))
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if run.ID == "" {
 		c.JSON(404, gin.H{"error": "任务不存在"})
 		return
 	}
 	if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
 		return
 	}
-	c.JSON(200, h.runControlPayload(run))
+	runnerStopping := false
+	if run.PauseRequested && !run.IsWorkspace() && !run.HistoricalGroup() {
+		active, err := h.runnerTasks.ActiveRunnerTasksForRun(run.ID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		runnerStopping = len(active) > 0
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(200, h.runControlPayload(run, runnerStopping))
 }
-func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
+
+func (h *runsHandlers) runControlPayload(run domain.Run, runnerStopping bool) gin.H {
 	mode, reason := "sop", ""
 	actions := []string{}
 	switch {
@@ -41,28 +57,61 @@ func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 	case run.HistoricalGroup():
 		reason = "历史角色协作记录，没有可继续的 LOOP 节点"
 	default:
-		for _, n := range run.Nodes {
-			if n != nil && n.Status == "waiting_approval" {
-				actions = append(actions, "runs_approve", "runs_reject")
-				reason = "有节点等待人工审批"
+		var waiting, rework bool
+		fixedRework := h.engine != nil && h.engine.SupportsGateRejection()
+		for _, node := range run.Nodes {
+			if node == nil || node.Status != "waiting_approval" {
+				continue
+			}
+			waiting = true
+			if !h.fixedExecution {
+				rework = true
 				break
 			}
+			if fixedRework {
+				rejection := runstore.GateRejection{NodeID: node.NodeID, Expected: domain.NodeDecisionExpectation{
+					Status: node.Status, Attempt: node.Attempt, ReworkCount: node.ReworkCount,
+				}}
+				if rejection.Matches(run, node) && rejection.Target(run.WorkflowSnapshot) != "" {
+					rework = true
+					break
+				}
+			}
+		}
+		if waiting {
+			actions = append(actions, "runs_approve")
+			reason = "有节点等待人工审批"
+		}
+		if rework {
+			actions = append(actions, "runs_reject")
 		}
 		if run.PauseRequested {
-			actions = append(actions, "runs_resume")
-			reason = "LOOP 已暂停"
+			actions = actions[:0]
+			switch {
+			case runnerStopping || run.Status == "running":
+				reason = "正在停止执行中的任务"
+			case run.Status == "waiting":
+				if !h.fixedExecution {
+					actions = append(actions, "runs_resume")
+				}
+				reason = "LOOP 已暂停"
+			}
 		}
 	}
-	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
+	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "runnerStopping": runnerStopping, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
 }
 func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
-	run, ok := h.repo.RunState(id)
-	if !ok || (!run.IsWorkspace() && !run.HistoricalGroup()) {
+	run, err := h.runHTTPStorage().RunWithNodes(id)
+	if err != nil {
+		respond(c, err)
+		return true
+	}
+	if run.ID == "" || (!run.IsWorkspace() && !run.HistoricalGroup()) {
 		return false
 	}
 	if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
 		return true
 	}
-	c.JSON(409, gin.H{"code": "NON_SOP_RUN", "error": "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行", "control": h.runControlPayload(run)})
+	c.JSON(409, gin.H{"code": "NON_SOP_RUN", "error": "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行", "control": h.runControlPayload(run, false)})
 	return true
 }

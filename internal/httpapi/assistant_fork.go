@@ -25,7 +25,7 @@ func (h *assistantHandlers) forkSession(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	source, exists := h.repo.AssistantSession(owner, c.Param("id"))
+	source, exists := h.historyStorage().AssistantSession(owner, c.Param("id"))
 	if !exists {
 		c.JSON(404, gin.H{"error": "原会话不存在"})
 		return
@@ -113,11 +113,11 @@ func (h *assistantHandlers) forkSession(c *gin.Context) {
 	if source.Shared {
 		branch.ID = "sop-branch-" + branch.ID
 	}
-	if err := h.repo.CreateAssistantSessionBranch(source, branch); err != nil {
+	if err := h.historyStorage().CreateAssistantSessionBranch(source, branch); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	saved, _ := h.repo.AssistantSession(user.ID, branch.ID)
+	saved, _ := h.historyStorage().AssistantSession(user.ID, branch.ID)
 	c.JSON(201, saved)
 }
 
@@ -139,7 +139,7 @@ func (h *assistantHandlers) forkExecutor(c *gin.Context, session domain.Assistan
 		if err != nil {
 			continue
 		}
-		parent, ok := h.repo.AssistantSession(owner, id)
+		parent, ok := h.historyStorage().AssistantSession(owner, id)
 		if !ok || parent.ProjectID != session.ProjectID || parent.RunID != session.RunID || parent.Shared != session.Shared {
 			continue
 		}
@@ -228,7 +228,7 @@ func (h *assistantHandlers) editSession(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	source, ok := h.repo.AssistantSession(owner, c.Param("id"))
+	source, ok := h.historyStorage().AssistantSession(owner, c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "会话不存在"})
 		return
@@ -276,7 +276,7 @@ func (h *assistantHandlers) editSession(c *gin.Context) {
 	var target []domain.AssistantSession
 	resultOwner, resultID := owner, source.ID
 	if source.Shared && source.ParentSessionID != "" {
-		main, ok := h.repo.SharedAssistantSession(source.RootSessionID)
+		main, ok := h.historyStorage().SharedAssistantSession(source.RootSessionID)
 		if !ok {
 			c.JSON(409, gin.H{"error": "主讨论不存在"})
 			return
@@ -296,11 +296,11 @@ func (h *assistantHandlers) editSession(c *gin.Context) {
 		target = append(target, main)
 		resultOwner, resultID = main.UserID, main.ID
 	}
-	if err := h.repo.ReplaceAssistantTurn(source, *body.MessageIndex, edited, target...); err != nil {
+	if err := h.historyStorage().ReplaceAssistantTurn(source, *body.MessageIndex, edited, target...); err != nil {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	saved, _ := h.repo.AssistantSession(resultOwner, resultID)
+	saved, _ := h.historyStorage().AssistantSession(resultOwner, resultID)
 	saved.Executor = h.forkExecutor(c, saved, user.ID)
 	c.JSON(200, sanitizeAssistantSessionForViewer(saved, user.ID))
 }

@@ -1,0 +1,169 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-15",
+  "status": "v21_real_storage_and_signed_binary_dual_worker_project_schedule_approval_verified",
+  "previousStorageAndFailureReceipt": {
+    "file": "mongodb-v21-project-schedule-storage-verification-receipt.json",
+    "sha256": "765c7c5473ab8343b8cc3a51c7d7225a04baac5b6c5683641af21269aa354ba9"
+  },
+  "verification": {
+    "status": "live_mongodb_v21_storage_and_both_signed_binary_races_passed",
+    "previousEvidence": {
+      "file": "mongodb-v21-live-verification.json",
+      "sha256": "984310bd7057f39d0cd895190475eab0b7f4e2b1c2c28c1485df0aa58200adab"
+    },
+    "fixture": {
+      "mongodb": "7.0.34",
+      "replicaMembers": 1,
+      "host": "127.0.0.1",
+      "imageDigest": "sha256:4b5bf3c2bb7516164f6dcb44acce4fdcb428abfe5771a1128304a0f34ab9ff7c"
+    },
+    "signedMacOSDmGSHA256": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+    "signedProductionBinariesSHA256": {
+      "mantis-execution": "7415653ee9737e825ab5fad61b09c9412e841ec550c8a67d64bb9f6a8a2d09b4",
+      "mantis-runner": "6d695db7fc3abe5f011cb4258a471154bfe7ac796b10c68bb9d29644e5c9d1c3"
+    },
+    "affectedSourcePaths": 18,
+    "privatePostflightChecksumDivergences": 0,
+    "approvedTestOnlyDifferencesFromSignedDmGSource": {
+      "internal/httpapi/mongodb_project_schedule_test.go": {
+        "original": "afa89aed721e511a18b8e5feda375f4417c0ab3942fc344a5a6c46d0bfd43ed3",
+        "tested": "8d2f8209b62e66bb40d9ea4457d2d71cbe14a3b35b57181b4e7b28ab6d2eeed3"
+      },
+      "internal/runstore/mongodb/issue_calendar_integration_test.go": {
+        "original": "50701c4813f74d71f013f15c1db51a1c3bbd4547fcadac81a2e5947100b451e8",
+        "tested": "2f3632ee023194ca3ab121cedaa9a601094f56c934c8f5c7816c7436ad089b1d"
+      },
+      "internal/runstore/mongodb/project_schedules_integration_test.go": {
+        "original": "f6b024d267b4da85153252761c887a6d912a15490347d02f8e1cce853204d5fc",
+        "tested": "a9bea8a740b2538018a8056e71672ac49f9f07f7eae8204668199ce2b6ffc59b"
+      }
+    },
+    "exactTestBuildSourceSHA256": "ab115b9b1f630da11e70aa765c1f2bbb44e9b68762eb7e54d14c6540cc504143",
+    "exactIgnoredNativeChatAssetsSHA256": "348aebf129400e6a5d27728c5266b4feaad6dcb711389cb5fd7149ab9578dfbb",
+    "storage": {
+      "exit": 0,
+      "topLevelPassed": [
+        "TestMongoIssueCalendarTakeoverKeepsOriginalRunAndTask",
+        "TestMongoIssueCalendarFencesConfigurationAndLiveAuthority",
+        "TestMongoIssueCalendarRequiresV20OfflineUpgrade",
+        "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+        "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
+        "TestMongoProjectScheduleFencesDefinitionWorkflowAndAuthority",
+        "TestMongoProjectScheduleRequiresV21OfflineUpgrade"
+      ],
+      "subtestsPassed": 12,
+      "evidenceDirectory": "v21-storage.5N76wH",
+      "rawLogSha256": "4dd6036d0a2edd00b1d88452e7d12dd026d3793c2fdc8925258a18f45c373972"
+    },
+    "binary": {
+      "suiteExit": 0,
+      "evidenceDirectory": "v21-binary-final.DTiswk",
+      "logSHA256": "c922d753c4e3d5c1e13bf5b3158881097ac5aa7dcfdcfce5b135f2dbc1fb1f74",
+      "calendarDualWorkers": {
+        "passed": true,
+        "seconds": 6.66,
+        "repeatSkipped": true
+      },
+      "projectScheduleDualWorkers": {
+        "passed": true,
+        "seconds": 4.04,
+        "durableSameRevisionAcrossTwoAPIsAndMongo": 10,
+        "leaseOwnerClearedBeforeDecision": true,
+        "incorrectAttemptHTTPStatus": 409,
+        "correctAttemptHTTPStatus": 200,
+        "originalRunSucceededAndAdmissionReleasedAndWorkspaceCleaned": true,
+        "exactlyOneDispatchReceipt": true,
+        "subsequentNoEligibleIssueSkippedWithoutOldIDs": true,
+        "disableClearedNextSlot": true
+      }
+    },
+    "outerHarnessExit": 1,
+    "outerHarnessExitReason": "Shared fixed_execution_server.go advanced with the independent Scylla 4.2 patch after the private exact input freeze. Test process and private postflight exited zero.",
+    "ownedDatabaseFixturesAndRAMCleaned": true,
+    "physicalDiskFloorBytes": 5368709120,
+    "minimumAvailableAcrossFinalStorageAndBinaryRunsBytes": 6927781888
+  },
+  "rawEvidenceSHA256": {
+    "mongodb-v21-live-final-verification.json": "bd7e584f11e42df93a418716bb421ba83a4087762553a9ef0f395419e403a7b2",
+    "v21-binary-final.DTiswk/absent": "0c84af98423c7a8cb71ba3c8d37bc8a84ac86e8278b1c4bc3091e5b8fc4dc61e",
+    "v21-binary-final.DTiswk/baseline.sha256": "0ee9dd9c7018ca3c7e67f2673224eb9e7bc6ddb0c09958d315f1118185c78001",
+    "v21-binary-final.DTiswk/binary-two-workers-race-warm.log": "44775648de9e259686b0bd929925e1f72e8fcb9010b724987958a89a58dce247",
+    "v21-binary-final.DTiswk/binary-two-workers-race.log": "c922d753c4e3d5c1e13bf5b3158881097ac5aa7dcfdcfce5b135f2dbc1fb1f74",
+    "v21-binary-final.DTiswk/claim-result-test-only.patch": "6be89b2ac96bfe060eb628e0fbdc18862eb61ce796bb4dc00d4708b709110379",
+    "v21-binary-final.DTiswk/cleanup.log": "6bef8213fa141cdf895b64c930fa29d2272a15092167e3e1e3c3ebfd78a04c22",
+    "v21-binary-final.DTiswk/dmg-binaries.log": "a712b9069cea52e4ee170775cb9ae13803187a907f8b73e7712a8336b97e2a4f",
+    "v21-binary-final.DTiswk/dmg-release-verification.json": "1c41660e8b189c7d40cadc70a0c8a83b3508f057c2006bac297685688b20110d",
+    "v21-binary-final.DTiswk/dmg-source-manifest.json": "f0212daaf9deed9ade596c08926b6097e11b21c122b566405e716f0f01eb5528",
+    "v21-binary-final.DTiswk/durable-gate-binary-fixture.patch": "1a829ea29416ce0e34568695822f17efef2e1c66929aa760495800d7eebe9d4b",
+    "v21-binary-final.DTiswk/durable-gate-test-after.sha256": "1ec267b7ed9cc9d84a40459f2ab5206d5e8c1eb566884c4e8b07f8fc82240000",
+    "v21-binary-final.DTiswk/durable-gate-test-before.sha256": "cf88642dc5e8cdb8c103c36eee7f30c1b09539f8769e6247d2a1add38411f57f",
+    "v21-binary-final.DTiswk/evidence.sha256": "80d0877f951773b395e9a0776a36a97dd465c02a6da8b9432326519009af1239",
+    "v21-binary-final.DTiswk/exact-dmg-native-chat-assets.json": "348aebf129400e6a5d27728c5266b4feaad6dcb711389cb5fd7149ab9578dfbb",
+    "v21-binary-final.DTiswk/fixture.log": "9c3dc983da88451c2c2a5376b8bfeac45a25b236fa63b302fb40531dedb62fc8",
+    "v21-binary-final.DTiswk/input-checksums.log": "c5edc2f860ccb5b6506c3a4ba9541f6c220a51262f38d5f7043df2bc3e18f271",
+    "v21-binary-final.DTiswk/mongo-live.py": "228bb87054aa72f48851eebe04f3874d21ebc35995cbf9968ec1df22dcc9cd4a",
+    "v21-binary-final.DTiswk/mongodb-project-schedule.patch": "27a1f48003aaa557172189d59b3eda750b1037391680141d3309e98125aeee9f",
+    "v21-binary-final.DTiswk/occurrence-decode-test-only.patch": "777d13ffcedb6cf4f78adc5561d71729c91f26f9b28b0118c3dc629f5301437a",
+    "v21-binary-final.DTiswk/occurrence-test-after.sha256": "f5aac7d0298cfc18b2642a0c5161578144bd50e92b98816d43a53c8b796db8fe",
+    "v21-binary-final.DTiswk/occurrence-test-before.sha256": "1ec267b7ed9cc9d84a40459f2ab5206d5e8c1eb566884c4e8b07f8fc82240000",
+    "v21-binary-final.DTiswk/ram-mount.log": "c86835efdc5941b999f0a040458381977d73882763ee3b5d0fee006f155279b4",
+    "v21-binary-final.DTiswk/resource-monitor.log": "86288703b4d10afdc0425ed57ed28d30304f359345b65e309b3d19f753daf777",
+    "v21-binary-final.DTiswk/result.sha256": "6a11fd9d793ef51c49c9cf93b42bddfd7edb8d0dd8988e959df175f25c24d1a9",
+    "v21-binary-final.DTiswk/source-provenance.log": "347dcba9ec88240646c1717bab4cc859c690eaace7a00357b3f03ee799e8cc32",
+    "v21-binary-final.DTiswk/source-reconstruction.json": "5e6aed542be07644f34c373a97892c6bf44f5eabc837323b86f29404f5e5752a",
+    "v21-binary-final.DTiswk/storage-fixture-after.sha256": "7783520e675bc6154e58599eb4e8179dc7be54b8a2cacea37cb73d7cb79252b2",
+    "v21-binary-final.DTiswk/storage-fixture-before.sha256": "91b1418d4a38f7bb2be46916680193738ebba7bf4f403f3b7702da33d09c41b7",
+    "v21-binary-final.DTiswk/storage-fixture-test-only.patch": "0f23fe285f7f14b2e738b465f817c8e7dc2e1b8aca7b563d77525310cecc58e5",
+    "v21-binary-final.DTiswk/summary.txt": "a1d1d06a3ffd2cde797760b12a0528fd2ea035fbdf27b7bd90f9b4529062f233",
+    "v21-binary-final.DTiswk/test-build-source-manifest.json": "ab115b9b1f630da11e70aa765c1f2bbb44e9b68762eb7e54d14c6540cc504143",
+    "v21-binary-final.DTiswk/test-only-baseline.sha256": "d2a6c00022edd54d3d5d4a703d649c5496e56a852ac36a363836f55e343dcb06",
+    "v21-binary-final.DTiswk/test-only-result.sha256": "3b68644738ddfe176ed0d964d52dc94112c4917435a6f5abbee3c8f9199aa6a0",
+    "v21-binary-final.DTiswk/test-overrides-original.sha256": "960cfa93cfad42366ccda61bf51c0c1ad1b25ddec4910c609609d57d5be51cb5",
+    "v21-binary-final.DTiswk/toolchain.log": "3620b341df61c7178b55ac1f7cba550f18e99c32f0294fa85363a0c6baa4ec62",
+    "v21-binary-final.DTiswk/v21-live-source.log": "c4b0108c3ee84591468a53b16ba0ac959e752154d0c9d62f40706b3e5dcf28da",
+    "v21-binary-final.DTiswk/v21-original-result.sha256": "ee3fdab5bcf060d26c7fbdf522c6a0115e28c9f3b16001933ad12eeedf175072",
+    "v21-binary-final.DTiswk/v21-postflight.log": "c4b0108c3ee84591468a53b16ba0ac959e752154d0c9d62f40706b3e5dcf28da",
+    "v21-binary-final.DTiswk/v21-reconstructed-source.log": "c4b0108c3ee84591468a53b16ba0ac959e752154d0c9d62f40706b3e5dcf28da",
+    "v21-binary-final.DTiswk/v21-shared-postflight.log": "d8d3b67c9b863acffc12a36f0496dd17fb31f0cd629ebb83807613989c67e492",
+    "v21-storage.5N76wH/absent": "0c84af98423c7a8cb71ba3c8d37bc8a84ac86e8278b1c4bc3091e5b8fc4dc61e",
+    "v21-storage.5N76wH/baseline.sha256": "0ee9dd9c7018ca3c7e67f2673224eb9e7bc6ddb0c09958d315f1118185c78001",
+    "v21-storage.5N76wH/claim-result-test-only.patch": "6be89b2ac96bfe060eb628e0fbdc18862eb61ce796bb4dc00d4708b709110379",
+    "v21-storage.5N76wH/cleanup.log": "d4fa6328d9aa5d9a83721e51422308504b5b0688e788236f578e487d5fe51f78",
+    "v21-storage.5N76wH/dmg-binaries.log": "2173b3c7dc69f05d4c795664ccf9687e2f98d3ef843630c8de9a65d8e0c5723f",
+    "v21-storage.5N76wH/dmg-release-verification.json": "1c41660e8b189c7d40cadc70a0c8a83b3508f057c2006bac297685688b20110d",
+    "v21-storage.5N76wH/dmg-source-manifest.json": "f0212daaf9deed9ade596c08926b6097e11b21c122b566405e716f0f01eb5528",
+    "v21-storage.5N76wH/evidence.sha256": "008a5f129069082b862f5981b654f99b57845d9f0e8f6db5637e7d0c40e17c36",
+    "v21-storage.5N76wH/exact-dmg-native-chat-assets.json": "348aebf129400e6a5d27728c5266b4feaad6dcb711389cb5fd7149ab9578dfbb",
+    "v21-storage.5N76wH/fixture.log": "f8fcd327ca4a2e990d8c4a864f3a46d0d4e0754ac9401e09d553cd420da5508e",
+    "v21-storage.5N76wH/input-checksums.log": "c5edc2f860ccb5b6506c3a4ba9541f6c220a51262f38d5f7043df2bc3e18f271",
+    "v21-storage.5N76wH/mongo-live.py": "1a04a14e6593fd9d955fa5b7a984ce3f96c75ec046f204a1baeeb7a8d756a902",
+    "v21-storage.5N76wH/mongodb-project-schedule.patch": "27a1f48003aaa557172189d59b3eda750b1037391680141d3309e98125aeee9f",
+    "v21-storage.5N76wH/ram-mount.log": "cccf64a93bea0f104b7322be64f1cb7b057b1908293bde918e290219e05a6f2b",
+    "v21-storage.5N76wH/resource-monitor.log": "98d016debfb52a35211c39feae9ab95d63519d202fa86660ff60d2ab9d04989b",
+    "v21-storage.5N76wH/result.sha256": "fc374d5c8afb528e6b610e033259ba188487f1e988713babbbcc8eb9ac30cb5c",
+    "v21-storage.5N76wH/source-provenance.log": "b728a0f00c7867096be7adc00c83f4d414bb4e1e47a08d008f63212ae295bdea",
+    "v21-storage.5N76wH/source-reconstruction.json": "aeea4fcb53113d983792c42730b2130c16fe40803e4485ffcf7ad0dc7e48f3fc",
+    "v21-storage.5N76wH/storage-fixture-after.sha256": "7783520e675bc6154e58599eb4e8179dc7be54b8a2cacea37cb73d7cb79252b2",
+    "v21-storage.5N76wH/storage-fixture-before.sha256": "91b1418d4a38f7bb2be46916680193738ebba7bf4f403f3b7702da33d09c41b7",
+    "v21-storage.5N76wH/storage-fixture-test-only.patch": "0f23fe285f7f14b2e738b465f817c8e7dc2e1b8aca7b563d77525310cecc58e5",
+    "v21-storage.5N76wH/storage-race-warm.log": "b6e382ec53be774e9dcca7d66fb2dd919142829fcfd4e4b52fd675780764b8a5",
+    "v21-storage.5N76wH/storage-race.log": "4dd6036d0a2edd00b1d88452e7d12dd026d3793c2fdc8925258a18f45c373972",
+    "v21-storage.5N76wH/summary.txt": "c4d3b4ef112b708ae31159baddab97f9b425f37ab913ee49f597a32232124df9",
+    "v21-storage.5N76wH/test-build-source-manifest.json": "58b4b5a8820752d5526ee55f39a3091e7cbf3e8f47f1f43c7b5e7f50a20b8f95",
+    "v21-storage.5N76wH/test-only-baseline.sha256": "d2a6c00022edd54d3d5d4a703d649c5496e56a852ac36a363836f55e343dcb06",
+    "v21-storage.5N76wH/test-only-result.sha256": "3b68644738ddfe176ed0d964d52dc94112c4917435a6f5abbee3c8f9199aa6a0",
+    "v21-storage.5N76wH/test-overrides-original.sha256": "960cfa93cfad42366ccda61bf51c0c1ad1b25ddec4910c609609d57d5be51cb5",
+    "v21-storage.5N76wH/toolchain.log": "3620b341df61c7178b55ac1f7cba550f18e99c32f0294fa85363a0c6baa4ec62",
+    "v21-storage.5N76wH/v21-live-source.log": "23ea61a144ac6b5bc898a66a7c6ddb00f9a31fb48720b23cdc38fb62fdbce2d4",
+    "v21-storage.5N76wH/v21-original-result.sha256": "ee3fdab5bcf060d26c7fbdf522c6a0115e28c9f3b16001933ad12eeedf175072",
+    "v21-storage.5N76wH/v21-postflight.log": "23ea61a144ac6b5bc898a66a7c6ddb00f9a31fb48720b23cdc38fb62fdbce2d4",
+    "v21-storage.5N76wH/v21-reconstructed-source.log": "23ea61a144ac6b5bc898a66a7c6ddb00f9a31fb48720b23cdc38fb62fdbce2d4",
+    "v21-storage.5N76wH/v21-shared-postflight.log": "23ea61a144ac6b5bc898a66a7c6ddb00f9a31fb48720b23cdc38fb62fdbce2d4"
+  },
+  "remainingAcceptance": [
+    "Current Rust SDK Web WASM and Tauri project-schedule management against the same v21 scope.",
+    "Remaining MongoDB execution platform capabilities under 4.1."
+  ]
+}

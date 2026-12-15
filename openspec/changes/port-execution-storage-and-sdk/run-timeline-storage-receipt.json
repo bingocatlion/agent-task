@@ -1,0 +1,53 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 run observation timeline",
+  "recordedAt": "2026-12-13T13:38:22+00:00",
+  "contracts": {
+    "sqliteReleaseSchema": "passed",
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "result": "passed"
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "schema": "execution release migrations",
+      "result": "passed"
+    }
+  },
+  "sqliteProbe": {
+    "host": "Apple M4 Pro, macOS arm64",
+    "logRows": 8000,
+    "pageRows": 100,
+    "iterationsPerSample": 12,
+    "scope": "local repository microbenchmark",
+    "LoadWholeTimeline": {
+      "medianMsPerOperation": 91.077,
+      "medianBytesPerOperation": 45995673
+    },
+    "QueryPage": {
+      "medianMsPerOperation": 2.544,
+      "medianBytesPerOperation": 563022
+    }
+  },
+  "browser": {
+    "run": "run-1797168990798579000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "stream": {
+      "after": 10,
+      "logsAfter": 10,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "manualApproval": true,
+    "viewerStatus": 403
+  },
+  "goHttpapi": {
+    "passed": 1506,
+    "skipped": 26,
+    "failed": 0,
+    "shards": 8
+  }
+}

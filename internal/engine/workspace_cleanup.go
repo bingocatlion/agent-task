@@ -2,7 +2,7 @@ package engine
 
 import (
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"context"
 	"fmt"
 	"log"
@@ -15,7 +15,7 @@ func (e *Engine) RunWorkspace(runID string) string {
 	if e.sandboxes == nil {
 		return ""
 	}
-	if run, ok := e.repo.RunState(runID); ok {
+	if run, ok := e.runLifecycle.RunState(runID); ok {
 		return e.sandboxes.RunWorkspace(workspaceRunID(run))
 	}
 	return e.sandboxes.RunWorkspace(runID)
@@ -51,7 +51,7 @@ func (e *Engine) QueuePreviewArchive(run domain.Run, spec domain.RunnerPreviewAr
 }
 
 func (e *Engine) CancelPreviewArchive(runID string) {
-	tasks, err := e.repo.ActiveRunnerTasksForRun(runID)
+	tasks, err := e.runnerTaskStore.ActiveRunnerTasksForRun(runID)
 	if err != nil {
 		log.Printf("list preview archive tasks %s: %v", runID, err)
 		return
@@ -61,12 +61,12 @@ func (e *Engine) CancelPreviewArchive(runID string) {
 		if task.Action != domain.RunnerTaskActionArchivePreview {
 			continue
 		}
-		if err := e.repo.CancelRunnerTask(task.ID, now); err != nil {
+		if err := e.runnerTaskStore.CancelRunnerTask(task.ID, now); err != nil {
 			log.Printf("cancel preview archive %s: %v", task.ID, err)
 			continue
 		}
 		e.NotifyRunnerTaskChanged(task.ID)
-		if updated, ok := e.repo.RunnerTask(task.ID); ok {
+		if updated, ok := e.runnerTaskStore.RunnerTask(task.ID); ok {
 			e.notifyRunnerControl(updated.LeaseOwner, updated.ID, updated.DesiredState)
 		}
 	}
@@ -107,23 +107,23 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 		seen[run.ID] = true
 		if run.WorkspaceCleanedAt.IsZero() {
 			var err error
-			run, err = e.repo.RunWithNodes(run.ID)
+			run, err = e.runLifecycle.RunWithNodes(run.ID)
 			if err != nil || run.ID == "" {
 				return
 			}
 		}
 		e.cleanupWorkspace(run, now)
 	}
-	for _, run := range e.repo.TerminalWorkspaceCleanupRuns() {
+	for _, run := range e.workspaces().TerminalWorkspaceCleanupRuns() {
 		visit(run)
 	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.workspaces().CheckpointWorkspaceRunIDs() {
 		visit(domain.Run{ID: id})
 	}
-	for _, run := range e.repo.IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTTL)) {
+	for _, run := range e.workspaces().IdleReclaimableSOPRuns(now.Add(-ConversationWorkspaceIdleTTL)) {
 		visit(run)
 	}
-	for _, run := range e.repo.CleanedSOPRunsHoldingAdmission() {
+	for _, run := range e.workspaces().CleanedSOPRunsHoldingAdmission() {
 		visit(run)
 	}
 }
@@ -137,12 +137,17 @@ func (e *Engine) recoverBuiltPreviewArchives() {
 	if e.preview == nil {
 		return
 	}
-	for _, runID := range e.repo.RunsAwaitingBuiltPreview() {
-		run, ok := e.repo.RunState(runID)
+	candidates, err := e.preview.RunsAwaitingBuiltPreview()
+	if err != nil {
+		log.Printf("recover built previews: %v", err)
+		return
+	}
+	for _, runID := range candidates {
+		run, ok := e.runLifecycle.RunState(runID)
 		if !ok || !run.WorkflowSnapshot.Preview.Static() || !run.WorkspaceCleanedAt.IsZero() {
 			continue
 		}
-		if _, ok := e.repo.PreviewByRun(run.ID); ok {
+		if _, ok := e.preview.PreviewByRun(run.ID); ok {
 			continue
 		}
 		_ = e.preview.ArchiveBuiltPreview(run)
@@ -156,14 +161,14 @@ func (e *Engine) recoverMissingPreviewFinalizers() {
 	if e.preview == nil {
 		return
 	}
-	for _, run := range e.repo.TerminalWorkspaceCleanupRuns() {
+	for _, run := range e.workspaces().TerminalWorkspaceCleanupRuns() {
 		if run.Status != "succeeded" || !run.WorkspaceCleanedAt.IsZero() {
 			continue
 		}
 		if !run.WorkflowSnapshot.Preview.Static() {
 			continue
 		}
-		if _, ok := e.repo.PreviewByRun(run.ID); ok {
+		if _, ok := e.preview.PreviewByRun(run.ID); ok {
 			continue
 		}
 		_ = e.preview.BeginFinalization(run)
@@ -171,7 +176,7 @@ func (e *Engine) recoverMissingPreviewFinalizers() {
 }
 
 func (e *Engine) cleanupRunWorkspace(runID string) {
-	run, ok := e.repo.RunState(runID)
+	run, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return
 	}
@@ -179,23 +184,23 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 }
 
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
-	if run.Status == "running" || run.Status == "queued" {
+	if run.Status == "running" || run.Status == "queued" || e.fixedRunnerRuntime && !domain.TerminalRunStatus(run.Status) {
 		return
 	}
 	runnerID := e.defaultExecutionRunner(run)
 	if !run.WorkspaceCleanedAt.IsZero() {
 		// A checkpoint claim marks the workspace before its files are removed.
 		// Only its lease holder may release the slot while cleanup is in flight.
-		if meta, ok := e.repo.WorkspaceCheckpoint(run.ID); ok && meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
+		if meta, ok := e.workspaces().WorkspaceCheckpoint(run.ID); ok && meta.LeaseUntil != nil && meta.LeaseUntil.After(now) {
 			return
 		}
 		if runnerID != "" {
-			task, exists := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(run.ID))
-			_, runnerExists := e.repo.Runner(runnerID)
+			task, exists := e.runnerTaskStore.RunnerTask("rt-cleanup-" + safeRunnerPath(run.ID))
+			_, runnerExists := e.executionRunnerDirectory().Runner(runnerID)
 			// Deregistration removes the workspace itself. A registered Runner
 			// with a missing or failed cleanup task needs another cleanup pass.
 			if !exists && runnerExists || task.Status == domain.RunnerTaskFailed || task.Status == domain.RunnerTaskCanceled {
-				if err := e.repo.ResetSettledRunWorkspaceCleanup(run.ID, run.WorkspaceCleanedAt, now); err != nil {
+				if err := e.workspaces().ResetSettledRunWorkspaceCleanup(run.ID, run.WorkspaceCleanedAt, now); err != nil {
 					log.Printf("reset failed Runner workspace cleanup %s: %v", run.ID, err)
 				}
 				return
@@ -209,7 +214,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			now.Before(run.UpdatedAt.Add(ConversationWorkspaceIdleTTL)) || now.Before(run.WorkspaceCleanupNotBefore) || !e.sopWorkspaceTreeIdle(run) {
 			return
 		}
-		released, err := e.repo.ReleaseIdleBorrowedSOPAdmission(run.ID, run.Revision, now)
+		released, err := e.releaseIdleBorrowedAdmission(run.ID, run.Revision, now)
 		if err != nil {
 			log.Printf("release borrowed LOOP admission %s: %v", run.ID, err)
 		} else if released {
@@ -218,7 +223,12 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 		}
 		return
 	}
-	managed, checkpointClaimed, releaseCheckpoint, checkpointErr := e.claimIdleConversationWorkspace(run, now)
+	var managed, checkpointClaimed bool
+	var releaseCheckpoint func()
+	var checkpointErr error
+	if !e.fixedRunnerRuntime {
+		managed, checkpointClaimed, releaseCheckpoint, checkpointErr = e.claimIdleConversationWorkspace(run, now)
+	}
 	if releaseCheckpoint != nil {
 		defer releaseCheckpoint()
 	}
@@ -231,7 +241,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	}
 	claimed, err := checkpointClaimed, error(nil)
 	if !managed {
-		claimed, err = e.repo.ClaimRunWorkspaceCleanup(run.ID, now)
+		claimed, err = e.workspaces().ClaimRunWorkspaceCleanup(run.ID, now)
 	}
 	if err != nil {
 		log.Printf("claim workspace cleanup %s: %v", run.ID, err)
@@ -242,7 +252,13 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	}
 	reset := func(cleanupErr error) {
 		log.Printf("cleanup workspace %s: %v", run.ID, cleanupErr)
-		if resetErr := e.repo.ResetRunWorkspaceCleanup(run.ID); resetErr != nil {
+		var resetErr error
+		if _, checked := e.workspaces().(runstore.WorkspaceResourceReader); checked {
+			resetErr = e.workspaces().ResetSettledRunWorkspaceCleanup(run.ID, now, time.Now().UTC())
+		} else {
+			resetErr = e.workspaces().ResetRunWorkspaceCleanup(run.ID)
+		}
+		if resetErr != nil {
 			log.Printf("reset workspace cleanup %s: %v", run.ID, resetErr)
 		}
 	}
@@ -251,7 +267,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			reset(fmt.Errorf("workspace belongs to %s:%s", run.WorkspaceHost, run.WorkspaceRoot))
 			return
 		}
-		meta, _ := e.repo.WorkspaceCheckpoint(run.ID)
+		meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
 		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, Operation: domain.RunnerWorkspaceOperationReclaim, CheckpointLease: meta.LeaseToken})
@@ -295,7 +311,7 @@ func (e *Engine) reclaimLocalRunWorkspace(runID string) error {
 		if err != nil {
 			return err
 		}
-		return repo.ErrWorkspaceInUse
+		return runstore.ErrWorkspaceInUse
 	}
 	return nil
 }
@@ -305,7 +321,7 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 		run.AdmissionState == "released" || run.AdmissionState == "unstarted" {
 		return
 	}
-	released, err := e.repo.ReleaseCleanedRunAdmission(run.ID, message)
+	released, err := e.releaseCleanedAdmission(run.ID, message)
 	if err != nil {
 		log.Printf("release cleaned run admission %s: %v", run.ID, err)
 	} else if released {
@@ -315,25 +331,30 @@ func (e *Engine) releaseCleanedRunAdmission(run domain.Run, message string) {
 }
 
 func (e *Engine) liveSandboxRunIDs() []string {
-	ids := e.repo.LiveSandboxRunIDs()
+	return e.includeManagedSandboxIDs(e.workspaces().LiveSandboxRunIDs())
+}
+
+func (e *Engine) includeManagedSandboxIDs(ids []string) []string {
 	seen := map[string]bool{}
 	for _, id := range ids {
 		seen[id] = true
 	}
 	// A not-yet-reclaimed managed workspace, including one with a failed save,
 	// stays protected from the lower-level orphan directory/container sweeps.
-	for _, session := range e.repo.ListSharedAssistantSessions() {
-		if seen[session.RunID] {
-			continue
-		}
-		if run, ok := e.repo.RunState(session.RunID); ok && run.WorkspaceCleanedAt.IsZero() {
-			ids = append(ids, run.ID)
-			seen[run.ID] = true
+	if e.repo != nil {
+		for _, session := range e.repo.ListSharedAssistantSessions() {
+			if seen[session.RunID] {
+				continue
+			}
+			if run, ok := e.runLifecycle.RunState(session.RunID); ok && run.WorkspaceCleanedAt.IsZero() {
+				ids = append(ids, run.ID)
+				seen[run.ID] = true
+			}
 		}
 	}
-	for _, id := range e.repo.CheckpointWorkspaceRunIDs() {
+	for _, id := range e.workspaces().CheckpointWorkspaceRunIDs() {
 		if !seen[id] {
-			if run, ok := e.repo.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
+			if run, ok := e.runLifecycle.RunState(id); ok && run.WorkspaceCleanedAt.IsZero() {
 				ids = append(ids, id)
 				seen[id] = true
 			}
@@ -352,12 +373,12 @@ func (e *Engine) liveSandboxRunIDs() []string {
 // that had grown to gigabytes. The workspace is left in place so the previous
 // attempt can still be inspected; only the container is reclaimable.
 func (e *Engine) SupersedeIssueRuns(issueID, keepRunID string) {
-	if !e.executes() {
+	if e.repo == nil || !e.executes() {
 		return
 	}
-	kept, keptFound := e.repo.RunState(keepRunID)
+	kept, keptFound := e.runLifecycle.RunState(keepRunID)
 	for _, runID := range e.repo.SupersededIssueRunIDs(issueID, keepRunID) {
-		run, ok := e.repo.RunState(runID)
+		run, ok := e.runLifecycle.RunState(runID)
 		if !ok || e.foreignWorkspaceBind(run) {
 			continue
 		}
@@ -383,7 +404,7 @@ func (e *Engine) destroySandbox(runID string) {
 // queued. Failed runs normally keep their workspace for retry; an explicit
 // delete must therefore clean both hosts.
 func (e *Engine) DeleteRun(runID string) error {
-	run, err := e.repo.RunWithNodes(runID)
+	run, err := e.runLifecycle.RunWithNodes(runID)
 	if err != nil {
 		return err
 	}
@@ -397,22 +418,22 @@ func (e *Engine) DeleteRun(runID string) error {
 		return fmt.Errorf("运行 %s 仍有未结束的节点，请先停止后再删除", runID)
 	}
 	if run.IsWorkspace() {
-		inUse, err := e.repo.HasWorkspaceSOPRuns(run.ID)
+		inUse, err := e.workspaces().HasWorkspaceSOPRuns(run.ID)
 		if err != nil {
 			return err
 		}
 		if inUse {
-			return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", repo.ErrWorkspaceInUse)
+			return fmt.Errorf("工作区仍有关联的 LOOP 运行：%w", runstore.ErrWorkspaceInUse)
 		}
 	}
 	token, err := e.beginWorkspaceUseAfterCleanup(context.Background(), runID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = e.repo.FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "") }()
+	defer func() { _ = e.workspaces().FinishWorkspaceUse(runID, token, time.Now().UTC(), nil, "") }()
 	// Terminal cleanup can release admission and advance the revision while
 	// deletion waits on its workspace lease. Claim against the fresh state.
-	run, err = e.repo.RunWithNodes(runID)
+	run, err = e.runLifecycle.RunWithNodes(runID)
 	if err != nil {
 		return err
 	}
@@ -425,7 +446,7 @@ func (e *Engine) DeleteRun(runID string) error {
 	if e.WorkspaceActive != nil && e.WorkspaceActive(run) || e.conversationGenerationRunning(run) {
 		return fmt.Errorf("工作区仍在使用，请先停止")
 	}
-	if err := e.repo.ClaimWorkspaceDeletion(runID, token, run.Revision, time.Now().UTC()); err != nil {
+	if err := e.workspaces().ClaimWorkspaceDeletion(runID, token, run.Revision, time.Now().UTC()); err != nil {
 		return err
 	}
 	// Preserve the terminal outcome on the durable Task before removing the
@@ -445,7 +466,7 @@ func (e *Engine) DeleteRun(runID string) error {
 	if err := e.releaseRunEnvironment(runID, true); err != nil {
 		return fmt.Errorf("destroy run sandbox: %w", err)
 	}
-	if err := e.repo.DeleteRun(runID); err != nil {
+	if err := e.runLifecycle.DeleteRun(runID); err != nil {
 		return err
 	}
 	if run.AdmissionState == "held" && run.ExecutionContext.ParentRunID == "" && !run.IsWorkspace() {
@@ -455,6 +476,9 @@ func (e *Engine) DeleteRun(runID string) error {
 }
 
 func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
+	if e.repo == nil {
+		return nil
+	}
 	status := map[string]string{"succeeded": "completed", "failed": "failed", "cancelled": "cancelled"}[run.Status]
 	if status == "" {
 		return nil
@@ -475,12 +499,34 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 }
 
 func (e *Engine) reclaimSandboxes() {
-	live := e.liveSandboxRunIDs()
+	if e.sandboxes == nil {
+		return
+	}
+	var live []string
+	var keep []domain.DockerfileDefinition
+	if resources, ok := e.workspaces().(runstore.WorkspaceResourceReader); ok {
+		var err error
+		live, keep, err = resources.LiveWorkspaceResources(context.Background())
+		if err != nil {
+			log.Printf("read live sandbox workspaces: %v", err)
+			return
+		}
+		live = e.includeManagedSandboxIDs(live)
+		if err := resources.SweepWorkspaceArchives(context.Background()); err != nil {
+			log.Printf("reclaim retired workspace archives: %v", err)
+		}
+	} else {
+		live = e.liveSandboxRunIDs()
+		keep = e.workspaces().LiveSandboxDockerfiles()
+	}
 	n, err := e.sandboxes.ReclaimExcept(live)
 	if err != nil {
 		log.Printf("reclaim sandboxes: %v", err)
 	} else if n > 0 {
 		log.Printf("reclaimed %d finished sandbox workspace(s)", n)
+	}
+	if e.fixedRunnerRuntime {
+		return
 	}
 	// Containers outlive the directory sweep above: a run whose workspace was
 	// already reclaimed, or one deleted outright, still has a container holding
@@ -496,7 +542,6 @@ func (e *Engine) reclaimSandboxes() {
 	if idle := e.discardIdleRunContainers(context.Background(), time.Now().UTC()); idle > 0 {
 		log.Printf("discarded %d idle failed/waiting sandbox container(s)", idle)
 	}
-	keep := e.repo.LiveSandboxDockerfiles()
 	for _, profile := range e.repo.Sandboxes() {
 		if spec := domain.RunnerSandbox(profile); spec.Dockerfile != nil {
 			keep = append(keep, *spec.Dockerfile)
@@ -527,7 +572,7 @@ func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) in
 	if !e.executes() || e.sandboxes == nil {
 		return 0
 	}
-	candidates := e.repo.IdleSandboxRunIDs(now.Add(-idleFailedRunContainerTTL), now.Add(-idleWaitingRunContainerTTL))
+	candidates := e.workspaces().IdleSandboxRunIDs(now.Add(-idleFailedRunContainerTTL), now.Add(-idleWaitingRunContainerTTL))
 	if len(candidates) == 0 {
 		return 0
 	}
@@ -573,10 +618,10 @@ func (e *Engine) discardLocalSandbox(runID string) {
 func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now time.Time) bool {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	run, ok := e.repo.RunState(runID)
+	run, ok := e.runLifecycle.RunState(runID)
 	// Keep preview's local-container reclamation for runs moved to a runner,
 	// while preserving active workspace operations and the new idle deadline.
-	if meta, managed := e.repo.WorkspaceCheckpoint(runID); managed && (meta.Error != "" || meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTTL))) {
+	if meta, managed := e.workspaces().WorkspaceCheckpoint(runID); managed && (meta.Error != "" || meta.LeaseUntil != nil && meta.LeaseUntil.After(now) || meta.FollowUp && now.Before(meta.LastUsedAt.Add(ConversationWorkspaceIdleTTL))) {
 		return false
 	}
 	if e.WorkspaceActive != nil && e.WorkspaceActive(run) {

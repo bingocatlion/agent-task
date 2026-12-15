@@ -14,11 +14,23 @@ Use `./start.sh dev` to build and run this checkout. It installs the starter cat
 
 The execution platform serves the projects, requirements, LOOP design, runs and approvals workspace at `/execution/`. The legacy dashboard also links to it. The chat workbench shares the Mantis theme on `/chatbot/`, including links to existing sessions. Native `make build` and the platform container build embed its bundle. For a focused native build, run `make mantis-execution-web` before building `./cmd/agentflow`.
 
+The chat bundle uses the shared Rust execution SDK. Local build hosts need the `wasm32-unknown-unknown` Rust target and the `wasm-bindgen-cli` version pinned in `sdk/rust/Cargo.lock`. The platform container builds this dependency in its WASM stage.
+
 Set `MANTIS_HUB_WEB_URL` to the Hub's browser URL to show a Hub link in the execution header. Keep the execution UI and its `/api/` requests on the same origin and allow streaming responses through the reverse proxy. The UI uses the execution platform's existing session cookies. Set `MANTIS_EXECUTION_UI=off` on the API process to hide the entry and disable the new routes. Legacy route bookmarks continue to load the same persisted runs and approval state. See the [route map](mantis/execution-ui-migration.md).
+
+## ScyllaDB execution catalog upgrade
+
+The native fixed Runner API exposes project Issue schedules after the ScyllaDB execution catalog is upgraded to v20. A schedule targets a local Issue, a published workflow owned by its project, and an explicitly shared Runner. Start the separate execution Worker role to process due occurrences. A Worker resumes the original claimed occurrence after a stop and advances cron past elapsed slots after recording the outcome. Later ticks for an Issue with an existing execution record a skip.
+
+Stop all execution API and Worker processes that use the keyspace before running the upgrade. The catalog command checks the ScyllaDB instance registry before applying pending v20 through v23 releases and refuses a live registration. Older ScyllaDB API processes have no registry heartbeat, so stop those processes explicitly. `-db-action=status` remains read-only while a process is live.
+
+For a v23 build, run `-db-driver=scylladb -db-action=upgrade` against the dedicated execution keyspace using the configured migration account. Verify `-db-action=status` reports the build’s target version with an empty pending list, then start the matching API and Workers. The v22 catalog adds a read path for published historical Run identities. [Historical identity verification](../openspec/changes/port-execution-storage-and-sdk/scylladb-v22-mysql-historical-identity-receipt.json). v23 adds audited offline MySQL stage tables. [Offline stage verification](../openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v23-offline-stage-receipt.json).
+
+Version 21 supports project automatic Runner assignment. The workbench sends `assignment: "auto"` for a keyed dispatch. A Hub project can select the `project-auto` target. The original run and dispatch key stay queued until a compatible shared Runner has capacity. The first execution lease pins the run to that Runner. The Issue calendar uses an explicitly shared Runner. [Project automatic assignment verification](../openspec/changes/port-execution-storage-and-sdk/scylladb-v21-project-auto-runner-receipt.json).
 
 ## Native development
 
-`bash scripts/dev.sh` explicitly configures local secrets, starts only this checkout's MySQL service, builds the platform, provisions the `admin` account, installs the missing observability generated columns through an explicit script, applies the starter catalog and migration 051, and starts the server on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
+`bash scripts/dev.sh` configures local secrets, starts this checkout's MySQL service, builds the platform, initializes the execution schema and provisions the `admin` account. It applies the starter catalog and migration 051 before serving on port 8090. Existing catalog definitions are preserved by `INSERT IGNORE`. Keep `.env`, `.local/` and database volumes outside version control.
 
 For a native installation, use Node.js 22+ on the API host and install the CLI you plan to use. Example with Codex:
 
@@ -47,7 +59,7 @@ A conversation workspace on a custom Dockerfile without Node.js, npm or Python 3
 
 Stop the foreground service with Ctrl-C. Start it again with the same command. MySQL data stays in its Compose volume. `docker compose stop mysql` stops the database without deleting it.
 
-Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. A fresh account command or server connection creates missing schema objects. Apply existing-installation data migrations individually after reviewing their prerequisites; do not blindly replay all historical migrations against a new database.
+Use `AGENTFLOW_MYSQL_DSN` for your own MySQL deployment. Run `make mantis-execution-db-init MANTIS_EXECUTION_DB_DRIVER=mysql` for a new database or use the corresponding `mantis-execution-db-upgrade` target for an existing database. Startup audits the SQL history before opening its listener. The installer records the schema SQL it verifies and applies. Apply any older, installation-specific data migrations after reviewing their prerequisites. See the [team package instructions](mantis/team-deployment.md#执行服务与-runner).
 
 ## Choosing an executor
 
@@ -118,6 +130,8 @@ Browser self-registration is available on password-only installations. SSO count
 ### Project credentials
 
 The installer and `./start.sh pull` configure `AGENTFLOW_PROJECT_CREDENTIAL_KEY` in `.env` when the setting is missing or blank. They preserve an existing nonempty setting. For a custom deployment, set it in the platform environment to a Base64-encoded 32-byte random key, which you can generate with `openssl rand -base64 32`. Share the same key across instances and keep it with database backups. After replacing the key, enter every value again on each existing credential to keep its bindings. Leaving values blank requires the previous ciphertext to be readable with the configured key.
+
+The packaged Mantis desktop app provisions independent encryption keys for project credentials and notification bots in each local execution data directory. macOS stores the seeds in the system keychain. Other desktop builds save the seeds in the local credential files under `execution/project-credentials/` and `execution/bot-credentials/`. Keep the corresponding keychain entries or local credential files when backing up the desktop execution database.
 
 Use a project-specific name for any credential that would otherwise share a variable name with a platform executor, Git authentication, or proxy setting. Runners receive only the variables selected for the current execution. Remote execution of these bindings requires Runner 0.12.1 or later.
 

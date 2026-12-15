@@ -13,7 +13,6 @@ import (
 // mutex, has to make "no evaluation is running" and the insert one step.
 func TestMySQLConcurrentRunEvalStartsKeepOne(t *testing.T) {
 	stores := []*Store{openBotMySQL(t), openBotMySQL(t)}
-	live := func(v domain.RunEvalRecord) bool { return time.Since(v.CreatedAt) < time.Minute }
 	for round := 0; round < 10; round++ {
 		id := fmt.Sprintf("eval-race-%d-%d", time.Now().UnixNano(), round)
 		if err := stores[0].PutRun(domain.Run{ID: id, Status: "succeeded", Nodes: map[string]*domain.NodeRun{}}); err != nil {
@@ -34,7 +33,7 @@ func TestMySQLConcurrentRunEvalStartsKeepOne(t *testing.T) {
 				defer wg.Done()
 				<-gate
 				v := domain.RunEvalRecord{ID: fmt.Sprintf("%s-%d", id, i), RunID: id, Status: domain.RunEvalRunning, CreatedAt: time.Now().UTC()}
-				started[i], errs[i] = stores[i%2].StartRunEval(v, live, "interrupted")
+				started[i], errs[i] = stores[i%2].StartRunEval(v, v.CreatedAt.Add(-time.Minute), "interrupted")
 			}()
 		}
 		close(gate)

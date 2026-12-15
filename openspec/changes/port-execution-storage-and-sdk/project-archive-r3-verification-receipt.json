@@ -1,0 +1,41 @@
+{
+  "kind": "mantis-project-archive-five-patch-race-verification",
+  "passed": true,
+  "goExit": 0,
+  "racePassedSeconds": {
+    "repo": {
+      "TestCreateIssueWithImagesRollsBackOnImageWriteFailure": 0.43,
+      "TestDeleteIssue": 0.62,
+      "TestDeletedTaskResultsAreNotResurrected": 0.43,
+      "TestSQLProjectArchiveSerializesRunAndIssueReservation": 5.27,
+      "TestSQLArchiveWorkFenceKeepsExistingRunLifecycle": 1.38,
+      "TestSQLArchivePreventsWorkFromEnteringThroughLegacyScopeChanges": 1.79,
+      "TestSQLProjectArchiveUsesDurableWorkBlockers": 1.8,
+      "TestSQLProjectArchiveSerializesScheduleEnable": 1.79,
+      "TestProjectScheduleSQLContract": 1.81,
+      "TestCreateTaskUsesTaskIDAsAtomicIdempotencyKey": 0.45,
+      "TestCreateTaskConcurrentPrimaryReservationHasOneWinner": 0.47
+    },
+    "analytics": {
+      "TestBusinessDeliveryMetrics": 0.53,
+      "TestBusinessExecutionDuration": 0.0
+    },
+    "http": {
+      "TestIssueDispatchCreatesTaskAndRun": 0.61,
+      "TestIssueDispatchSecondLaneKeepsDefaultSOP": 3.39,
+      "TestProjectArchiveHTTPSerializesNewWork": 4.92,
+      "TestProjectArchiveHTTPKeepsIssueFirstRunAfterRestore": 1.7,
+      "TestProjectArchiveUsesSelectedRunAndIssueScopes": 0.89,
+      "TestProjectDeleteArchivesAndRestores": 0.47,
+      "TestDispatchRun_ReplaysOriginal_WhenRunnerGoesOffline": 0.44,
+      "TestDispatchRun_PreservesLegacyCreation_WhenNoKeyIsSent": 0.45,
+      "TestScheduleJobsRequireProjectAccess": 0.51
+    }
+  },
+  "exactAffectedManifestSHA256": "c587e3fd27d1ceae77794e5b4875f0e684931d3a9dc42db88eda4b4262e1f6bd",
+  "minimumPhysicalAvailableBytes": 6277578752,
+  "physicalFloorBytes": 5368709120,
+  "preventiveStopBytes": 5905580032,
+  "cleanup": "Private RAM released. No container or product build. Shared source unchanged.",
+  "rawEvidenceManifestSHA256": "2f37796482ca467a04766f21759974d4a12120aaf25c336cb58e950686ea2e8a"
+}

@@ -1,0 +1,48 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "macos_wip_real_team_build_controlled_stop_before_archive",
+  "previousEvidence": {
+    "file": "team-package-runbook-node22-compatibility-receipt.json",
+    "sha256": "5e3a3066dbd7661b6465fe1b7c92f1ad536f05e7cd39ad8ae020058856bb0f1f"
+  },
+  "scope": "Exact private RAM snapshot of the actual macOS arm64 WIP, official pinned Node22, normal Make entry.",
+  "build": {
+    "command": "make mantis-team-package",
+    "exit": -15,
+    "completedSteps": [
+      "native Hub",
+      "npm SDK and Web dependency installs"
+    ],
+    "stoppedAt": "Portal WASM build",
+    "archiveProduced": false
+  },
+  "disk": {
+    "floorBytes": 5368709120,
+    "minimumObservedBytes": 5380775936,
+    "freeAfterCleanupBytes": 5380874240
+  },
+  "verified": [
+    "Original source snapshot unchanged at cleanup.",
+    "Owned RAM volume detached.",
+    "Resource guard interrupted build before reaching the floor."
+  ],
+  "rawEvidenceSHA256": {
+    "team-package-real-macos.l6xlvnn6/cleanup.log": "d74d7b4a4b932d3cfba22be255aa4e24ec8772d77867ec2b609a5aad8880426d",
+    "team-package-real-macos.l6xlvnn6/make.log": "8e5865b22d80e926d03be5ffd20db2e7fec497b2805c30c78799c6351291bb0c",
+    "team-package-real-macos.l6xlvnn6/node22-fetch.log": "5afb907b85f128160c23790951c864444b4d6fdae311cbc35cff1055460ab8e3",
+    "team-package-real-macos.l6xlvnn6/node22.sha256": "648e1a64067c733685432f31f64f413038bc3bf0e207f28573a16bbddbd67163",
+    "team-package-real-macos.l6xlvnn6/packager-provenance.log": "81e150058a8673e7f4723da9236f7c4812f3c4d7a2296919658c576b8e65db5d",
+    "team-package-real-macos.l6xlvnn6/ram-mount.log": "c53abf938f7cacca4a0f72b7dfd8765faa6e72bb436743fc231558f99500b153",
+    "team-package-real-macos.l6xlvnn6/resource-monitor.log": "e3ee9df7b251a655198070223fde04ab2cd5d897435a5401d7948c35332f2afe",
+    "team-package-real-macos.l6xlvnn6/source-manifest.json": "bd44b19f45b7c6828b3e373c822da4c28b3cabf80e63663e556468feea86bf47",
+    "team-package-real-macos.l6xlvnn6/source-provenance.log": "4edfeab4a810e48949e00d239ab4e78ad2241c4a542fa94181647cf92da1aa0b",
+    "team-package-real-macos.l6xlvnn6/summary.txt": "9407c8bd4a4cf66ad06c41bbd2a8fd05007719d333807387600ecbce5e74e9c6",
+    "team-package-real-macos.l6xlvnn6/toolchain.log": "205996af744f5e93cdf77f3c4eb7ec3397b4607d67617a0b192d96de6d35b98c"
+  },
+  "remaining": [
+    "Run normal Make end to end with a host-read-only Go cache and RAM build outputs, or a sufficiently sized approved environment.",
+    "Verify full archive, installation and remote capacity."
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "scylladb_v25_reverse_source_fence_post_write_verified",
+  "scope": "Fresh MySQL 8.4.13 and ScyllaDB 2025.1.17 RF1 v25, password and role authorization, CA and localhost verified TLS, one guarded project after real Worker writes.",
+  "previousEvidence": {
+    "file": "combined-execution-storage-handoff-regression-receipt.json",
+    "sha256": "fbce64e0202fc9947edac202073369d0ec0b8725c322caa4216643f8711e2df2"
+  },
+  "operations": [
+    "migration-scylladb-reverse-seal",
+    "migration-scylladb-reverse-verify"
+  ],
+  "tests": {
+    "live": "TestMySQLScyllaProjectReverseSourceFence",
+    "race": true,
+    "elapsedSeconds": 13.62,
+    "exit": 0,
+    "offlinePassed": 2
+  },
+  "verified": [
+    "Require revoked Worker privileges, disabled login, drained connections, and durable MySQL super_read_only.",
+    "Reject active per-cell TTL and primary-key-only row TTL.",
+    "Reproduce the sealed receipt by exact replay and separate verification.",
+    "Reject native task drift and old authorization after Worker login recreation."
+  ],
+  "recovery": "R1 stopped before invoking the test at its physical disk admission guard and cleaned up. R2 used fresh resources and the same binaries.",
+  "sourceSHA256": {
+    "cmd/agentflow/execution_migration_scylladb.go": "377a20a56d86ff0eced04caf0570907052d94488b501c4ceeaa2fb67696301b1",
+    "cmd/agentflow/execution_migration_scylladb_handoff_worker_test.go": "3decf294e71b7044ef5ca3098e0379537b50e77f976da032f9a119d59af72407",
+    "cmd/agentflow/execution_migration_scylladb_reverse_source_test.go": "1454e83233275e42c1208171450e363eb00e50c1d58c83a765a9d4a659907c71",
+    "cmd/agentflow/main.go": "9fcd18ab32d55d1de37e5e273eed2d91448bd0203ab0e4baa0bde570c2d73939",
+    "internal/runstore/scylladb/mysql_project_candidate.go": "c7bb1ffc54a65334c2b5092d8cf60667674f86e2e7e84d05de774955e3637142",
+    "internal/runstore/scylladb/mysql_project_handoff.go": "9bbcde259b5aad1d07c88d2fbfa95013910deba75c7653877297bb10d3ed57e6",
+    "internal/runstore/scylladb/mysql_project_handoff_worker.go": "99f4adb8f2c9bd58ad89f4b36e7c6338994ae1ac6ba9bac23d3806ac88bb3c54",
+    "internal/runstore/scylladb/mysql_project_reverse_snapshot.go": "4049698bd0424398e1524f41017acf211c5ada9fd2a4e4d4d2d13a1a80de6e5a",
+    "internal/runstore/scylladb/mysql_project_reverse_source.go": "83ee430805d2a6c3ebbd353bf7df64ed45f4c917a38d4a169b85f67f83d85daa"
+  },
+  "rawEvidenceSHA256": {
+    "after.sha256": "bd4fd38ae62ab66ff23228379a03ea6942b42f5bb3ba4c5c868331adfc239f31",
+    "before.sha256": "03b207b45a0d7c82aa188b38b0d9974724ce0fe5a4b1e38661c86fb98590bcae",
+    "scylla-reverse-source.patch": "3c1e5931f31412e4e554fed44741261f84ca1f7c7f79c2d731e47af91ca642e2",
+    "disk-headroom.log": "1d0f86a7f6682ee05c87315c6ce744caca8ab80472010b739d06f36be6e15354",
+    "disk-headroom-r2.log": "64ba06d4a6f886322da396db9c25562f90e11deadb55c8e5a32e4e5f7d2b7f1f",
+    "scylladb-v25-build.log": "ab916a48a48a8fe78fe12b9a05fd9308a25323aac84976372d7c313a1d07259f",
+    "scylladb-v25-offline-race.log": "146058db7e190060186c2c9778206a07f4e54bd0c0ffe9de51a0fb4e81cb4818",
+    "scylladb-v25-resource-release.log": "298f7c5e2bea168854c5a6749228f6afbb5cdda41883585692531254fc2453da",
+    "scylladb-v25-reverse-source-r1-cleanup.log": "97d0b0073c38debf9318a7a715e2748be33c324dcff2a34a7b0159385c371b3f",
+    "scylladb-v25-reverse-source-r1-mysql-fixture.log": "9bf4f7a8248105441ecb476ba481573e43cb4cde1afdd67047e125b25edec24a",
+    "scylladb-v25-reverse-source-r1-run.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "scylladb-v25-reverse-source-r1-scylla-fixture.log": "a70bffe221605665aaf5e4c436052faf5f94f87895425b1a175ccf664976fb37",
+    "scylladb-v25-reverse-source-r2-cleanup.log": "c9f90d8f73f58588f50a29cf63e1f018040a29612f5d4b165197859ba7e7d892",
+    "scylladb-v25-reverse-source-r2-live-race.log": "fb6e312713e19785626ddee063257bfcec0e8a440548ed62380b39c2ad1aeff2",
+    "scylladb-v25-reverse-source-r2-mysql-fixture.log": "d0a7952f492e33642692e1094b9a8ba2dec857a2dcc1bfdf0dea717288f3b6ac",
+    "scylladb-v25-reverse-source-r2-run.log": "0acf7452dcdd8bcee1e640ffb6532251e1db53e807fd42fb969dac3e3fbc672e",
+    "scylladb-v25-reverse-source-r2-scylla-fixture.log": "9eb405c2c9b23b0b1113ab954ed8f28796736f09f7e284a9d3a53993aaed5344",
+    "scylladb-v25-source-roundtrip-r2.log": "676932924582c8e174f2e0cb7675a8298c2c2ee2104a6d40400ece284638e5ba",
+    "scylladb-v25-source-roundtrip.log": "37b9a315b84edceb86178430a157b01199708cb1bfd5f305f42d45fcb7a0b079",
+    "scylladb-v25-source-seal.log": "424cb1e91842da756fededb22f71f326c8965cf0b1e70b131bd359d76064752f",
+    "scylladb-v25-verification-evidence.sha256": "6d93680e96032d46ce94bb90fc4488e4b34e5dd9b487ed899da1772accd3ab84"
+  },
+  "remaining": [
+    "Typed ScyllaDB export to MySQL",
+    "Transactional import and independent reconciliation",
+    "Target writer handoff and complete rollback"
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "date": "2026-12-15",
+  "task": "4.2",
+  "status": "verified subset",
+  "scope": "Scoped issue deletion and logical deletion of independently settled native root-run history",
+  "catalog": {
+    "version": 19,
+    "retainedOriginalLedgerEntries": 16,
+    "retainedOriginalRunLinks": 33
+  },
+  "fixture": {
+    "database": "ScyllaDB 2025.1.17 RF1, local loopback",
+    "processes": "two APIs, initial and replacement Worker, native Runner",
+    "architecture": "darwin/arm64",
+    "separateHubRegression": true
+  },
+  "orderedSourceManifest": "scylladb-v19-core-ordered-source.sha256",
+  "orderedSourceConcatSHA256": "89eb60ee6504a0ed1a8a05756fb1b41da1b7cfd315583ac42eaed7c275836a03",
+  "packagedTestSourceManifest": "scylladb-v19-packaged-coherent-source.sha256",
+  "packagedTestSourceConcatSHA256": "24ae3da736ad3ca610441550bb3e4850baf4d7e3dd2b98963fae140db459f847",
+  "binaries": {
+    "agentflow": "edaf82218855a72957adc32d295a22ebda3ca7c5d27df4637f5be73b1ca27f76",
+    "agentflow-runner": "9c312329f5d76b360235e13779397c2836e7ea5e2211cb00db03a3b45e94964f",
+    "mantis-hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff"
+  },
+  "packagedRaceTestExecutableSHA256": "fb9cfe1f4ebc92ae0d4ed95e1f44ce5ee4b28f25d39b2413d0eb479819f538eb",
+  "deletion": {
+    "issueId": "issue-1797271456227709000",
+    "taskId": "task-issue-8e3930674803a70b8afb3c29e4dc54a275019eebe9459d1c64637e26f3e7afde",
+    "runId": "run-sc-hr4iblol2ge4qhl32x524xofxd55how75kbocmk25cu34csrgzha",
+    "scriptAttemptId": "rt-sc-125233b58df122cc23460cd84b4bcc1e0006222de2c15ebfce0b1ffa170f609e",
+    "cleanupAttemptId": "rt-scc-05354c5cec758d5ae6a2878ddea9b8af2e7ec6e0c7bf80142ef842bee26c3f1b",
+    "queueReceipt": {
+      "sequence": 1,
+      "epoch": 1,
+      "version": 3,
+      "releaseOperation": "8a08af3c-f2d5-85c6-8bf2-1859331527b7"
+    },
+    "unrelatedRunId": "run-sc-5zq7bqrtbug7meikphthrcrl56vksyfyesaiqszt5vsnvk3m2psa",
+    "forceBeforeOriginalCleanup": 409,
+    "forceAndExactPeerReplay": [
+      204,
+      204
+    ],
+    "viewerAndOutsideProject": [
+      403,
+      403
+    ],
+    "normalIssueRunAndArtifactReadsAfterDeletion": 404,
+    "retainedOriginalDispatchAndRunnerReceipts": true
+  },
+  "separateHubRegression": {
+    "runId": "run-sc-teprermstabk3dd2bc5w4ksukx33dmieyylfgd7jckzy2gnj3y7a",
+    "taskId": "t_3c9dd0ee48d8d03f189acdc263dba8845af795b42c026acaa5e9e573d39f8893",
+    "dispatchKey": "d1_8e5796a959486eb366140c0efdf87a43e8f10fd798e1237287a5bae0c2b2f9ef"
+  },
+  "tests": {
+    "scyllaLiveStore": {
+      "log": "scylladb-v19-live-store-race.log",
+      "passed": [
+        "TestScyllaExecutionIssueDeletionFencesAndRetiresOwnedContent (3.84s)",
+        "TestScyllaExecutionIssueDeletionResumesExactSettledRunTombstone (4.08s)",
+        "TestScyllaExecutionIssueDispatchRecoversOriginalPublication (3.89s)",
+        "TestScyllaExecutionIssueClosureUpgradesOriginalRunHistory (2.69s)"
+      ]
+    },
+    "packagedProcesses": {
+      "log": "scylladb-v19-packaged-panel-race-coherent.log",
+      "passed": [
+        "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask (11.58s)",
+        "TestScyllaExecutionBinaryDeletesOnlyVerifiedOriginalIssueHistory (15.02s)",
+        "TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask (10.45s)"
+      ]
+    }
+  },
+  "cleanup": "scylladb-v19-rf1-cleanup.log",
+  "preservedCompileFailures": [
+    {
+      "log": "scylladb-v19-packaged-panel-race.log",
+      "cause": "Unused variable in the new acceptance test; the retry checks the unrelated Issue detail."
+    },
+    {
+      "log": "scylladb-v19-packaged-panel-race-retry.log",
+      "cause": "Concurrent in-progress MySQL files entered the HTTP compilation; these files were isolated for coherent capture."
+    }
+  ],
+  "remaining": [
+    "Issue deletion involving nested Run families or pending cleanup handoff.",
+    "Physical erasure of retained Run content and artifacts, general workflows, and target deployment verification."
+  ],
+  "rawLogs": {
+    "scylladb-v19-binaries-sha.log": "8cb82ac8d09ca22b567c50446539d5a550fd3704f0404f6f4e7b6c5697aba0ad",
+    "scylladb-v19-build-execution.log": "1bc0dfc8293ef8a26bc922af8c315b75c0292e4356798456c451c65a59836a13",
+    "scylladb-v19-build-hub.log": "28621a5937d813e7b842bf0f20a86f987b1370cf2e3d7fb2a5048a9ff4e7d9a1",
+    "scylladb-v19-build-runner.log": "e0cdfa9642eb2e3b44e5b39be17bcccfcae5f0a25e06871583a0ace17977e4e6",
+    "scylladb-v19-core-ordered-source-check.log": "80f0c7dd1169c9a4afeb9ba05213daca1feeae6019a95661591e441b61eec4b1",
+    "scylladb-v19-core-ordered-source.sha256": "be7faa4733a927791ff94bab6b2037d0532cab56cef64fec60e598ff93505179",
+    "scylladb-v19-live-store-race.log": "220e9343ab523cd4cfbd23cba2031d48cd0d2d43d13cc61b2df4d50d2c7c867b",
+    "scylladb-v19-packaged-coherent-source.sha256": "a5d825340025ca0d0c0b8fb343a57ef32a086006241983f33e43f2ddf9de1d5a",
+    "scylladb-v19-packaged-panel-capture-coherent.log": "f2dbc6932a035d1dbf0a8298f2fc441b5b5cdda645a0c11060bdf6ac514771cd",
+    "scylladb-v19-packaged-panel-race-coherent.log": "1ad840e312b6192af7b61977758f602fc47b570ced254e1f364bc35d0c672717",
+    "scylladb-v19-packaged-panel-race-retry.log": "1ef2cc39c60bda51e9965b624b9d98b65a236f188f9559a7779d62778658e884",
+    "scylladb-v19-packaged-panel-race.log": "7cadeab5b50a9867feec41c7cc80c97fd7bb2433d67487e6d4513c7647e44458",
+    "scylladb-v19-packaged-retry-test-source.sha256": "a5d825340025ca0d0c0b8fb343a57ef32a086006241983f33e43f2ddf9de1d5a",
+    "scylladb-v19-packaged-test-source.sha256": "0ff5b8ddb7249b35ff489536de1202c4e54d94805820ad447c3802e90e98eb1f",
+    "scylladb-v19-rf1-cleanup.log": "5a995a2dcd6be8453104a1087c636829b45c7db73f15fa5af6bc491658847866",
+    "scylladb-v19-rf1-preflight.log": "ce7afa1afef59f66a898aef93b3d7d3d820c11a565f1b7fbd696deb46c20b767"
+  }
+}

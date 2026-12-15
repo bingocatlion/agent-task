@@ -12,26 +12,30 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 )
 
 type assistantTask = domain.AssistantTask
 
-type assistantDueTask struct {
-	UserID int64
-	Task   assistantTask
-}
-
 var errAssistantBusy = errors.New("assistant busy")
 
 const (
 	assistantTaskTickInterval = 30 * time.Second
-	assistantTaskRunStale     = 4 * time.Minute
-	assistantTaskMinInterval  = 60
+	assistantTaskMinInterval  = assistantstore.TaskMinInterval
 	assistantTaskMaxInterval  = 7 * 24 * 3600
 )
+
+func (h *assistantHandlers) scheduledTaskStorage() assistantstore.ScheduledTasks {
+	if h.scheduledTasks != nil {
+		return h.scheduledTasks
+	}
+	if h.repo != nil {
+		return h.repo.AssistantRepo
+	}
+	return nil
+}
 
 func (h *assistantHandlers) listTasks(c *gin.Context) {
 	current, ok := h.requestUser(c.Request, true)
@@ -39,7 +43,7 @@ func (h *assistantHandlers) listTasks(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
 		return
 	}
-	items, err := listAssistantTasks(h.repo, current.ID)
+	items, err := listAssistantTasks(h.scheduledTaskStorage(), current.ID)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "读取定时任务失败"})
 		return
@@ -66,7 +70,8 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 	if !decode(c, &in) {
 		return
 	}
-	existing, _ := loadAssistantTask(h.repo, current.ID, in.ID)
+	store := h.scheduledTaskStorage()
+	existing, _ := loadAssistantTask(store, current.ID, in.ID)
 	task, err := normalizeAssistantTask(in, existing)
 	if err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
@@ -101,16 +106,8 @@ func (h *assistantHandlers) putTask(c *gin.Context) {
 			return
 		}
 	}
-	task.NotificationSnapshot = existing.NotificationSnapshot
-	task.NotificationResult = existing.NotificationResult
-	if existing.ID != "" {
-		task.LastStatus = existing.LastStatus
-		task.LastRunAt = existing.LastRunAt
-		task.LastMessage = existing.LastMessage
-		task.LastError = existing.LastError
-		task.SessionID = existing.SessionID
-	}
-	if err := saveAssistantTask(h.repo, current.ID, task); err != nil {
+	task, err = store.SaveAssistantTaskDefinition(current.ID, task)
+	if err != nil {
 		c.JSON(500, gin.H{"error": "保存定时任务失败"})
 		return
 	}
@@ -124,15 +121,17 @@ func (h *assistantHandlers) deleteTask(c *gin.Context) {
 		return
 	}
 	id := c.Param("id")
-	task, _ := h.repo.AssistantTask(current.ID, id)
-	if err := deleteAssistantTask(h.repo, current.ID, id); err != nil {
+	store := h.scheduledTaskStorage()
+	task, _ := loadAssistantTask(store, current.ID, id)
+	cleanupBefore := time.Now().UTC()
+	if err := deleteAssistantTask(store, current.ID, id); err != nil {
 		c.JSON(404, gin.H{"error": "定时任务不存在"})
 		return
 	}
 	if strings.TrimSpace(task.SessionID) != "" {
 		_ = h.deleteConversation(current.ID, task.SessionID)
 	}
-	h.deleteScheduledSessionsForTask(id)
+	h.deleteScheduledSessions(task.ID, "", current.ID, cleanupBefore)
 	c.JSON(200, gin.H{"ok": true})
 }
 
@@ -143,7 +142,7 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 		return
 	}
 	user, ok := h.repo.User(current.ID)
-	task, err := loadAssistantTask(h.repo, current.ID, c.Param("id"))
+	task, err := loadAssistantTask(h.scheduledTaskStorage(), current.ID, c.Param("id"))
 	model := scheduledAssistantDefault(h.repo, user, task.ProjectID, task.Model)
 	engine, _ := assistantModelEngine(model)
 	if !ok || !scheduleHasPersonalCredential(h.repo, user, task.ProjectID, engine) {
@@ -158,11 +157,16 @@ func (h *assistantHandlers) runTaskNow(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "定时任务不存在"})
 		return
 	}
-	if _, loaded := h.active.Load(assistantTaskActiveKey(task.ID, current.ID)); loaded {
+	claimed, accepted, err := h.claimAssistantTask(current.ID, task.ID, time.Now().UTC(), assistantstore.TaskManual)
+	if err != nil {
+		c.JSON(500, gin.H{"error": "无法开始定时任务"})
+		return
+	}
+	if !accepted {
 		c.JSON(429, gin.H{"error": "该定时任务正在运行，请稍后重试"})
 		return
 	}
-	go h.runStoredAssistantTask(user, task)
+	go h.runClaimedAssistantTask(user, claimed)
 	c.JSON(202, task)
 }
 
@@ -183,25 +187,59 @@ func (h *assistantHandlers) tickAssistantTasks() {
 	if h == nil || h.repo == nil {
 		return
 	}
-	for _, item := range listDueAssistantTasks(h.repo, time.Now().UTC()) {
+	now := time.Now().UTC()
+	due, err := h.scheduledTaskStorage().DueAssistantTasks(now)
+	if err != nil {
+		log.Printf("read due assistant tasks: %v", err)
+		return
+	}
+	for _, item := range due {
 		user, ok := h.repo.User(item.UserID)
 		if !ok {
 			continue
 		}
-		h.runStoredAssistantTask(user, item.Task)
+		claimed, accepted, err := h.claimAssistantTask(user.ID, item.ID, time.Now().UTC(), assistantstore.TaskScheduled)
+		if err != nil {
+			log.Printf("claim assistant task %s user=%d: %v", item.ID, user.ID, err)
+			continue
+		}
+		if accepted {
+			h.runClaimedAssistantTask(user, claimed)
+		}
 	}
 }
 
-func (h *assistantHandlers) runStoredAssistantTask(user domain.User, task assistantTask) {
+func (h *assistantHandlers) claimAssistantTask(ownerID int64, id string, now time.Time, trigger assistantstore.TaskTrigger) (assistantTask, bool, error) {
+	if _, busy := h.active.Load(assistantTaskActiveKey(id, ownerID)); busy {
+		return assistantTask{}, false, nil
+	}
+	return h.scheduledTaskStorage().ClaimAssistantTask(ownerID, id, now, trigger)
+}
+
+func (h *assistantHandlers) runClaimedAssistantTask(user domain.User, task assistantTask) {
 	defer inflightTasks.Add()()
+	previousSession := task.SessionID
 	ctx := withAssistantSessionOrigin(context.Background(), domain.AssistantSourceScheduled, task.ID)
-	if err := h.executeAssistantTask(ctx, user, &task); err != nil {
+	if err := h.executeScheduledTurn(ctx, user, &task, true); err != nil {
 		if errors.Is(err, errAssistantBusy) {
 			return
 		}
 		log.Printf("assistant task %s user=%d failed", task.ID, user.ID)
 	}
-	_ = h.repo.SaveAssistantTaskResult(user.ID, task)
+	finished, err := h.scheduledTaskStorage().FinishAssistantTask(user.ID, task)
+	if err != nil {
+		log.Printf("save assistant task %s user=%d result: %v", task.ID, user.ID, err)
+		return
+	}
+	if !finished {
+		if task.SessionID != "" && task.SessionID != previousSession {
+			_ = h.deleteConversation(user.ID, task.SessionID)
+		}
+		return
+	}
+	if task.LastStatus == "ok" {
+		h.deleteScheduledSessions(task.ID, task.SessionID, user.ID, task.LastRunAt)
+	}
 }
 
 // executeAssistantTask runs one scheduled task as an ordinary chat turn: it
@@ -211,6 +249,10 @@ func (h *assistantHandlers) runStoredAssistantTask(user domain.User, task assist
 // Only the trigger lives here: who runs it, what is asked, the session's
 // metadata and how the result is reported.
 func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domain.User, task *assistantTask) error {
+	return h.executeScheduledTurn(ctx, user, task, false)
+}
+
+func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domain.User, task *assistantTask, claimed bool) error {
 	origin := assistantSessionOriginFrom(ctx)
 	if origin.Source == "" {
 		origin.Source = domain.AssistantSourceScheduled
@@ -247,12 +289,11 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 	ctx = withAssistantExecMode(ctx, assistantExecModeForApproval(AssistantApprovalAuto))
 	mode := assistantExecModeFrom(ctx)
 
-	task.NotificationResult = ""
-	task.LastStatus = "running"
-	task.LastError = ""
-	task.LastRunAt = time.Now().UTC()
-	if strings.TrimSpace(task.ID) != "" {
-		_ = saveAssistantTask(h.repo, user.ID, *task)
+	if !claimed {
+		task.NotificationResult = ""
+		task.LastStatus = "running"
+		task.LastError = ""
+		task.LastRunAt = time.Now().UTC()
 	}
 	model := scheduledAssistantDefault(h.repo, user, task.ProjectID, task.Model)
 	engine, _ := assistantModelEngine(model)
@@ -317,7 +358,7 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		Messages:        pending.Messages,
 	}
 	g := domain.AssistantGeneration{StartedAt: now, ActorID: user.ID, ActorName: user.LoginName, ID: newAssistantSessionID(), SessionID: sessionID, UserID: user.ID, ProjectID: task.ProjectID, Status: "running", Events: []domain.AssistantGenerationEvent{}, MessageCount: len(req.Messages)}
-	if err := h.repo.BeginAssistantGeneration(g, pending); err != nil {
+	if err := h.generationStorage().BeginAssistantGeneration(g, pending); err != nil {
 		if policy.Continue == sessionID {
 			_ = fail("固定会话正在使用中或已更新：" + err.Error())
 		} else {
@@ -334,9 +375,9 @@ func (h *assistantHandlers) executeAssistantTask(ctx context.Context, user domai
 		ctx = context.WithValue(ctx, scheduledUsageReportKey{}, scheduledUsageReport{GenerationID: g.ID, Report: policy.ReportUsage})
 	}
 	h.executeGeneration(ctx, req, g, domainUserToAuth(user))
-	if policy.KeepHistory {
-		// Schedule jobs keep every run's conversation for their execution
-		// records; the session janitor trims old ones.
+	if policy.KeepHistory || claimed {
+		// Schedule jobs keep their history. A stored assistant task may
+		// remove older sessions only after committing its current receipt.
 		prevSession, origin.TaskID = "", ""
 	}
 	err = h.readScheduledTurn(user, task, g, len(req.Messages), prevSession, origin.TaskID)
@@ -552,20 +593,7 @@ func limitRunes(text string, max int) string {
 	return string(runes[:max]) + "…"
 }
 
-func saveAssistantTask(st *repo.Store, userID int64, task assistantTask) error {
-	if st == nil {
-		return os.ErrInvalid
-	}
-	if task.ID == "" {
-		task.ID = newAssistantTaskID()
-	}
-	if task.UpdatedAt.IsZero() {
-		task.UpdatedAt = time.Now().UTC()
-	}
-	return st.PutAssistantTask(userID, task)
-}
-
-func loadAssistantTask(st *repo.Store, userID int64, id string) (assistantTask, error) {
+func loadAssistantTask(st assistantstore.ScheduledTasks, userID int64, id string) (assistantTask, error) {
 	if st == nil {
 		return assistantTask{}, os.ErrNotExist
 	}
@@ -576,14 +604,14 @@ func loadAssistantTask(st *repo.Store, userID int64, id string) (assistantTask, 
 	return task, nil
 }
 
-func listAssistantTasks(st *repo.Store, userID int64) ([]assistantTask, error) {
+func listAssistantTasks(st assistantstore.ScheduledTasks, userID int64) ([]assistantTask, error) {
 	if st == nil {
 		return nil, os.ErrInvalid
 	}
 	return st.ListAssistantTasks(userID), nil
 }
 
-func deleteAssistantTask(st *repo.Store, userID int64, id string) error {
+func deleteAssistantTask(st assistantstore.ScheduledTasks, userID int64, id string) error {
 	if st == nil {
 		return os.ErrNotExist
 	}
@@ -591,39 +619,4 @@ func deleteAssistantTask(st *repo.Store, userID int64, id string) error {
 		return os.ErrNotExist
 	}
 	return nil
-}
-
-func listDueAssistantTasks(st *repo.Store, now time.Time) []assistantDueTask {
-	if st == nil {
-		return nil
-	}
-	due := []assistantDueTask{}
-	for _, task := range st.EnabledAssistantTasks() {
-		if !assistantTaskDue(task, now) {
-			continue
-		}
-		due = append(due, assistantDueTask{UserID: task.UserID, Task: task})
-	}
-	return due
-}
-
-func assistantTaskDue(task assistantTask, now time.Time) bool {
-	if !task.Enabled {
-		return false
-	}
-	cron := strings.TrimSpace(task.Cron)
-	if cron == "" && task.IntervalSec < assistantTaskMinInterval {
-		return false
-	}
-	if task.LastStatus == "running" && !task.LastRunAt.IsZero() && now.Sub(task.LastRunAt) < assistantTaskRunStale {
-		return false
-	}
-	if task.LastRunAt.IsZero() {
-		return true
-	}
-	if cron != "" {
-		next, err := nextAssistantCron(cron, task.LastRunAt)
-		return err == nil && !next.After(now.UTC())
-	}
-	return now.Sub(task.LastRunAt) >= time.Duration(task.IntervalSec)*time.Second
 }

@@ -78,7 +78,7 @@ func (r *RunsRepo) checkConversationWorkspaceForSOP(tx *gorm.DB, run domain.Run,
 // updateConversationWorkspaceRun rewrites only the named JSON columns of a
 // conversation workspace run under its row lock, so a concurrent conversation
 // turn never loses an increment. It does nothing for any other kind of run.
-func (r *RunsRepo) updateConversationWorkspaceRun(runID string, mutate func(row *runRow) (map[string]any, bool)) (bool, error) {
+func (r *RunsRepo) updateConversationWorkspaceRun(runID string, mutate func(tx *gorm.DB, row *runRow) (map[string]any, error)) (bool, error) {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return false, nil
@@ -86,7 +86,7 @@ func (r *RunsRepo) updateConversationWorkspaceRun(runID string, mutate func(row 
 	changed := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row runRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "kind", "execution_context", "usage_json").Where("id = ?", runID).Take(&row).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "kind", "status", "execution_context", "usage_json").Where("id = ?", runID).Take(&row).Error; err != nil {
 			if err == gorm.ErrRecordNotFound {
 				return nil
 			}
@@ -95,9 +95,9 @@ func (r *RunsRepo) updateConversationWorkspaceRun(runID string, mutate func(row 
 		if row.Kind != domain.RunKindWorkspace {
 			return nil
 		}
-		values, ok := mutate(&row)
-		if !ok {
-			return nil
+		values, err := mutate(tx, &row)
+		if err != nil || values == nil {
+			return err
 		}
 		values["revision"] = gorm.Expr("revision + 1")
 		values["updated_at"] = time.Now().UTC()
@@ -134,7 +134,7 @@ func (r *RunsRepo) AddConversationRunUsage(runID, model string, usage domain.Tok
 		return nil
 	}
 	usage = domain.PriceScheduleExecutionUsage(model, usage)
-	_, err := r.updateConversationWorkspaceRun(runID, func(row *runRow) (map[string]any, bool) {
+	_, err := r.updateConversationWorkspaceRun(runID, func(_ *gorm.DB, row *runRow) (map[string]any, error) {
 		var total domain.TokenUsage
 		if len(row.UsageJSON) > 0 {
 			_ = json.Unmarshal(row.UsageJSON, &total)
@@ -159,7 +159,7 @@ func (r *RunsRepo) AddConversationRunUsage(runID, model string, usage domain.Tok
 		case usage.CostStatus == "estimated" && total.CostStatus == "reported":
 			total.CostStatus = "estimated"
 		}
-		return map[string]any{"usage_json": jsonBytes(total)}, true
+		return map[string]any{"usage_json": jsonBytes(total)}, nil
 	})
 	return err
 }
@@ -173,18 +173,19 @@ func (r *RunsRepo) LinkConversationRunIssue(runID, issueID string) (bool, error)
 		return false, nil
 	}
 	linked := false
-	_, err := r.updateConversationWorkspaceRun(runID, func(row *runRow) (map[string]any, bool) {
-		var ctx domain.TelemetryContext
-		if len(row.ExecutionContext) > 0 {
-			_ = json.Unmarshal(row.ExecutionContext, &ctx)
-		}
-		current := strings.TrimSpace(ctx.IssueID)
-		linked = current == "" || current == issueID
+	_, err := r.updateConversationWorkspaceRun(runID, func(tx *gorm.DB, row *runRow) (map[string]any, error) {
+		run := runFromRow(*row)
+		current := strings.TrimSpace(run.ExecutionContext.IssueID)
 		if current != "" {
-			return nil, false
+			linked = current == issueID
+			return nil, nil
 		}
-		ctx.IssueID = issueID
-		return map[string]any{"execution_context": jsonBytes(ctx)}, true
+		run.ExecutionContext.IssueID = issueID
+		if err := r.lockRunProjectEntry(tx, run, *row); err != nil {
+			return nil, err
+		}
+		linked = true
+		return map[string]any{"execution_context": jsonBytes(run.ExecutionContext)}, nil
 	})
 	return linked, err
 }

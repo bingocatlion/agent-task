@@ -4,7 +4,7 @@
 services:
   platform:
     image: loopforge-platform:local
-    build:
+    build: &platform-build
       context: .
       args:
         LOOPFORGE_BUILD_JOBS: ${LOOPFORGE_BUILD_JOBS:-}
@@ -12,3 +12,10 @@ services:
         CODEBUDDY_PACKAGE: ${CODEBUDDY_PACKAGE-@tencent-ai/codebuddy-code@2.167.0}
     environment:
       AGENTFLOW_ISOLATED_IMAGE: loopforge-platform:local
+  artifact-migration:
+    image: loopforge-platform:local
+    build: *platform-build
+    entrypoint: ["/app/bin/agentflow"]
+    command: ["-db-driver", "mysql", "-db-action", "init"]
+    environment:
+      AGENTFLOW_MYSQL_DSN: loopforge:${LOOPFORGE_DB_PASSWORD}@tcp(mysql:3306)/loopforge

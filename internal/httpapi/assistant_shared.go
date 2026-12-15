@@ -1,19 +1,19 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
-
-	"agentflow/internal/repo"
 	"bytes"
-
 	"encoding/json"
 	"fmt"
+
+	"agentflow/internal/assistantstore"
+	"agentflow/internal/domain"
+
 	"github.com/gin-gonic/gin"
 )
 
 // Storage retains a stable slot; authorization and tool credentials always use
 // the caller, never the user who first opened a run conversation.
-func assistantStorageOwner(st *repo.Store, id string, fallback int64) int64 {
+func assistantStorageOwner(st assistantstore.HistoryReader, id string, fallback int64) int64 {
 	if s, ok := st.SharedAssistantSession(id); ok {
 		return s.UserID
 	}
@@ -27,7 +27,7 @@ func assistantStorageOwner(st *repo.Store, id string, fallback int64) int64 {
 // multi-user. LOOP run sessions and every conversation bound to a project are
 // shared with that project's members; only unbound conversations are private.
 func (h *assistantHandlers) conversationScope(c *gin.Context, id, runID, projectID string, userID int64) (int64, bool, error) {
-	if s, ok := h.repo.SharedAssistantSession(id); ok {
+	if s, ok := h.historyStorage().SharedAssistantSession(id); ok {
 		r, exists := h.repo.RunState(s.RunID)
 		if s.ProjectID == "" || !exists || r.ExecutionContext.ProjectID != s.ProjectID || !h.workbenchProjectAllowed(c, s.ProjectID, userID) {
 			return 0, false, fmt.Errorf("无权访问共享 LOOP 会话")
@@ -40,7 +40,7 @@ func (h *assistantHandlers) conversationScope(c *gin.Context, id, runID, project
 	if runID != "" {
 		return 0, false, fmt.Errorf("请从任务运行打开共享 LOOP 会话")
 	}
-	if s, ok := h.repo.ProjectAssistantSession(id); ok {
+	if s, ok := h.historyStorage().ProjectAssistantSession(id); ok {
 		if !h.workbenchProjectAllowed(c, s.ProjectID, userID) {
 			return 0, false, errProjectConversationReadOnly
 		}
@@ -59,7 +59,7 @@ func (h *assistantHandlers) conversationReadScope(c *gin.Context, id string, use
 	if err == nil {
 		return owner, shared, false, nil
 	}
-	if s, ok := h.repo.ProjectAssistantSession(id); ok && len(s.KnowledgeRefs) == 0 && !s.KnowledgeRestricted {
+	if s, ok := h.historyStorage().ProjectAssistantSession(id); ok && len(s.KnowledgeRefs) == 0 && !s.KnowledgeRestricted {
 		return s.UserID, true, true, nil
 	}
 	return 0, false, false, err
@@ -92,7 +92,7 @@ func (h *assistantHandlers) runConversation(c *gin.Context) {
 	if target.Pool != domain.ExecutionModeRunner {
 		target.Pool = domain.ExecutionModeCloud
 	}
-	session, err := h.repo.EnsureRunAssistantSession(r.ID, project, title, user.ID, target)
+	session, err := h.historyStorage().EnsureRunAssistantSession(r.ID, project, title, user.ID, target)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "读取共享会话失败"})
 		return
@@ -187,7 +187,7 @@ func sharedReceiptUpdate(old, next domain.AssistantSession, userID int64, name s
 // Messages carrying a system trigger (retired role follow-ups) may only be
 // resent unchanged at their stored position; new turns cannot carry one.
 func (h *assistantHandlers) validateAssistantTriggerHistory(ownerID int64, req assistantRequest) error {
-	old, _ := h.repo.AssistantSession(ownerID, req.SessionID)
+	old, _ := h.historyStorage().AssistantSession(ownerID, req.SessionID)
 	for i, message := range req.Messages {
 		if message.Trigger == "" && message.TriggerID == "" {
 			continue

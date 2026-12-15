@@ -54,6 +54,25 @@ test('issue drawer loads every tab and preserves clarification answers', async (
   assert.match(app.document.querySelector('#issueDetailDrawer').textContent, /58\/100|Improve dashboard/);
 });
 
+test('opening a stale issue row resumes the current server-side clarification', async (t) => {
+  const app = await loadApp();
+  t.after(app.close);
+  const row = app.evaluate(`
+    state.data.tasks=[];state.data.runs=[];
+    state.data.issues[0].clarification={status:'needs_user'};
+    structuredClone(state.data.issues[0])
+  `);
+  const analyzing = { ...row, clarification: { status: 'analyzing', history: [{ role: 'user', content: 'New turn' }] } };
+  app.router.get('/api/issues/issue-1', { issue: analyzing, comments: [] });
+  app.router.get('/api/issues/issue-1/chat-clarify', {}, 404);
+  await app.evaluate(`openIssueDetail('issue-1','clarify')`);
+  await settle(3);
+  assert.equal(app.evaluate('state.issueDetailData.issue.clarification.status'), 'analyzing');
+  assert.equal(app.evaluate('state.data.issues[0].clarification.history[0].content'), 'New turn');
+  assert.ok(app.router.calls.some(call => call.method === 'GET' && call.path === '/api/issues/issue-1/chat-clarify'),
+    app.document.querySelector('#issueDetailBody').textContent);
+});
+
 test('issue clarification helpers handle thinking, protocol recovery, and action controls', async (t) => {
   const app = await loadApp();
   t.after(app.close);

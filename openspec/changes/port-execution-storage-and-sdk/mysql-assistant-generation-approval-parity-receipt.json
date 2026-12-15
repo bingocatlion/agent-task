@@ -1,0 +1,35 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-14",
+  "status": "mysql_assistant_generation_and_native_approval_parity_verified",
+  "fixture": "Official MySQL 8.4.13 in isolated bounded loopback fixture with two independent empty test schemas",
+  "verified": [
+    "one concurrent steering request accepted and one rejected, pending steering retained on finalization",
+    "cancelled or replaced generation cannot overwrite original/new messages",
+    "independent API connections see native approval, checkpoint preserves the approved decision, cancellation removes the pending authority"
+  ],
+  "race": true,
+  "exit": 0,
+  "logs": [
+    {
+      "file": "mysql-assistant-parity-retry-generation-race.log",
+      "sha256": "38fc8ba8ba38759e3a71da8e6aaafe13aeb8e17ccb3a1c4322dfcc5cc8bda1ca"
+    },
+    {
+      "file": "mysql-assistant-parity-retry-approvals-race.log",
+      "sha256": "685c30a126f9328c5f244d61c303413330bf75239cc0bb56a0f9fc17cb176f78"
+    },
+    {
+      "file": "mysql-assistant-parity-retry-fixture.log",
+      "sha256": "50d34a9b111a220e551d2504fd0e3921c94d4df23c64ea6b00b7729b646abf14"
+    },
+    {
+      "file": "mysql-assistant-parity-retry-fixture-cleanup.log",
+      "sha256": "d0b79141e6cef08def1704fba62ad2e5eb391abe602a26607999376a0bdab7d6"
+    }
+  ],
+  "remaining": [
+    "The remaining 2.1 domain contracts and production publishing verification."
+  ]
+}

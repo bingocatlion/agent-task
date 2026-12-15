@@ -163,7 +163,7 @@ function loadExecutorModelCatalogs(){
   if(executorModelCatalogUser!==user)window.AgentFlowExecutorModels=null;
   executorModelCatalogUser=user;
   const request={user};
-  request.pending=api(`/api/executor-models${project?`?projectId=${encodeURIComponent(project)}`:''}`,{silent:true}).catch(()=>null).then(data=>{
+  request.pending=api(`/api/executor-models?${project?new URLSearchParams({projectId:project}):''}`,{silent:true}).catch(()=>null).then(data=>{
     if(executorModelCatalogRequest===request&&executorModelCatalogKey()===user){
       window.AgentFlowExecutorModels=data;
     }

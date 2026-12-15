@@ -21,10 +21,7 @@ func (r *AnalyticsRepo) analyticsDashboardSignalRuns(runs []domain.Run, filter d
 		}
 	}
 	out := append([]domain.Run(nil), runs...)
-	snapshot := "json_object('collaborationMode', json_extract(snapshot, '$.collaborationMode')) AS snapshot"
-	if r.isMySQL() {
-		snapshot = "JSON_OBJECT('collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode'))) AS snapshot"
-	}
+	snapshot := r.analyticsCollaborationSnapshot()
 	for len(frontier) > 0 {
 		var next []string
 		for start := 0; start < len(frontier); start += 500 {
@@ -49,6 +46,13 @@ func (r *AnalyticsRepo) analyticsDashboardSignalRuns(runs []domain.Run, filter d
 		frontier = next
 	}
 	return out, nil
+}
+
+func (r *AnalyticsRepo) analyticsCollaborationSnapshot() string {
+	if r.isPostgres() {
+		return r.postgresJSONProjection("snapshot", "collaborationMode") + " AS snapshot"
+	}
+	return "JSON_OBJECT('collaborationMode', " + r.sqlColumnJSONText("snapshot", "collaborationMode") + ") AS snapshot"
 }
 
 func analyticsSOPCohortRun(run domain.Run, filter domain.AnalyticsFilter, issue domain.Issue) bool {

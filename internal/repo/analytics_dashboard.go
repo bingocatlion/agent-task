@@ -229,10 +229,7 @@ func (r *AnalyticsRepo) analyticsDashboardDeliveries(filter domain.AnalyticsFilt
 	for start := 0; start < len(ids); start += 500 {
 		batch := ids[start:min(start+500, len(ids))]
 		var rows []runRow
-		snapshot := "json_object('collaborationMode', json_extract(snapshot, '$.collaborationMode')) AS snapshot"
-		if r.isMySQL() {
-			snapshot = "JSON_OBJECT('collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode'))) AS snapshot"
-		}
+		snapshot := r.analyticsCollaborationSnapshot()
 		// No nodes, artifacts, logs or telemetry are needed to identify the route.
 		if err := r.DB.Select("id", "kind", "execution_context", snapshot, "created_at").
 			Where(r.sqlExecutionContextJSONText("issueId")+" IN ?", batch).Find(&rows).Error; err != nil {

@@ -11,7 +11,14 @@ func invocationGitCredentials(inv *domain.RunnerInvocation) runtime.RunCredentia
 	if inv == nil {
 		return runtime.RunCredentials{}
 	}
-	return runtime.RunCredentials{GitHTTPCredentials: inv.GitHTTPCredentials, GitUserName: inv.GitUserName, GitUserEmail: inv.GitUserEmail}
+	return runtime.RunCredentials{GitHTTPCredentials: invocationProcessGitCredentials(inv), GitUserName: inv.GitUserName, GitUserEmail: inv.GitUserEmail}
+}
+
+func invocationProcessGitCredentials(inv *domain.RunnerInvocation) map[string]domain.GitHTTPExecutionCredential {
+	if inv == nil || inv.VerifiedGitHTTPS {
+		return nil
+	}
+	return inv.GitHTTPCredentials
 }
 
 func invocationGitHTTPContext(ctx context.Context, inv *domain.RunnerInvocation) context.Context {

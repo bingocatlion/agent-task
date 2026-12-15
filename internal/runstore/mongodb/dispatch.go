@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+var (
+	_ runstore.DispatchRegistry = (*RunsRepo)(nil)
+	_ runstore.Leases           = (*RunsRepo)(nil)
+	_ runstore.WorkspaceBinding = (*RunsRepo)(nil)
+)
+
+// RunsRepo owns the MongoDB execution dispatch command and run projections.
+// OpenRunsRepo audits the explicitly installed catalog without changing it.
+type RunsRepo struct {
+	db                 *mongo.Database
+	fixedDispatchLanes fixedDispatchLanes
+}
+
+func OpenRunsRepo(ctx context.Context, db *mongo.Database) (*RunsRepo, error) {
+	db = executionDatabase(db)
+	if err := requireReplicaPrimary(ctx, db); err != nil {
+		return nil, err
+	}
+	if _, err := auditDispatchSchema(ctx, db); err != nil {
+		return nil, err
+	}
+	return &RunsRepo{db: db}, nil
+}
+
+type dispatchID struct {
+	ProjectID string `bson:"project_id"`
+	Key       string `bson:"key"`
+}
+
+type dispatchCommand struct {
+	ID          dispatchID `bson:"_id"`
+	Fingerprint string     `bson:"fingerprint"`
+	RunID       string     `bson:"run_id"`
+	AppliedAt   time.Time  `bson:"applied_at"`
+}
+
+type dispatchResult struct {
+	command dispatchCommand
+	run     domain.Run
+	created bool
+}
+
+type dispatchReservations struct {
+	existing      dispatchCommand
+	found         bool
+	runIDReserved bool
+}
+
+func readDispatchReservations(ctx context.Context, commands *mongo.Collection, entry dispatchCommand) (dispatchReservations, error) {
+	var result dispatchReservations
+	key := idFilter(entry.ID)
+	if entry.RunID == "" {
+		err := commands.FindOne(ctx, key).Decode(&result.existing)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return result, nil
+		}
+		result.found = err == nil
+		return result, err
+	}
+	// The audited partial run-ID index covers non-empty IDs. Both OR
+	// branches match at most one row, so all results fit in one batch.
+	runID := bson.D{{Key: "run_id", Value: bson.D{{Key: "$eq", Value: entry.RunID}, {Key: "$gt", Value: ""}}}}
+	filter := bson.D{{Key: "$or", Value: bson.A{key, runID}}}
+	rows, err := commands.Find(ctx, filter, options.Find().SetLimit(-2))
+	if err != nil {
+		return result, err
+	}
+	var matches []bson.Raw
+	if err := rows.All(ctx, &matches); err != nil {
+		return result, err
+	}
+	for _, match := range matches {
+		var id dispatchID
+		if err := match.Lookup("_id").Unmarshal(&id); err != nil {
+			return result, err
+		}
+		if id == entry.ID {
+			if err := bson.Unmarshal(match, &result.existing); err != nil {
+				return result, err
+			}
+			result.found = true
+		} else {
+			result.runIDReserved = true
+		}
+	}
+	return result, nil
+}
+
+func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
+	return transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+		filter := idFilter(dispatchID{ProjectID: projectID, Key: key})
+		var entry dispatchCommand
+		err := r.db.Collection(dispatchKeys).FindOne(ctx, filter).Decode(&entry)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			// Reconciliation stays available while the derived index is rebuilt.
+			err = r.db.Collection(dispatchCommands).FindOne(ctx, filter).Decode(&entry)
+		}
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return domain.Run{}, runstore.ErrRunDispatchNotFound
+		}
+		if err != nil {
+			return domain.Run{}, err
+		}
+		return r.resolveDispatch(ctx, entry, fingerprint)
+	})
+}
+
+func (r *RunsRepo) SealRunDispatch(projectID, key string) (domain.Run, error) {
+	result, err := r.applyDispatch(context.Background(), dispatchCommand{
+		ID: dispatchID{ProjectID: projectID, Key: key}, AppliedAt: time.Now().UTC(),
+	}, nil, nil)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if result.command.RunID == "" {
+		return domain.Run{}, runstore.ErrRunDispatchSealed
+	}
+	return result.run, nil
+}
+
+type dispatchAdmission struct {
+	Bucket                 string
+	Limit                  int
+	ConcurrencyExempt      bool
+	RunnerSessionExpiresAt *time.Time
+	Runner                 domain.Runner
+	CheckedAt              time.Time
+}
+
+type createDispatchRun func(context.Context) (domain.Run, error)
+
+func newDispatchCommand(run domain.Run, dispatch runstore.Dispatch) dispatchCommand {
+	return dispatchCommand{
+		ID:          dispatchID{ProjectID: dispatch.ProjectID, Key: dispatch.DispatchKey},
+		Fingerprint: dispatch.Fingerprint, RunID: run.ID, AppliedAt: time.Now().UTC(),
+	}
+}
+
+// CreateDispatchedRun authorizes new fixed-target work and reserves its slot
+// in the same transaction. The application sets ResponsibleUserID from the
+// authenticated actor. A replay only rechecks that actor's project scope.
+func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, dispatch runstore.Dispatch,
+	settings FixedTargetSettings,
+) (domain.Run, bool, error) {
+	if isNestedRunID(run.ID) {
+		return domain.Run{}, false, runstore.ErrRunIDAlreadyDispatched
+	}
+	if run.ID == "" || dispatch.Fingerprint == "" {
+		return domain.Run{}, false, errors.New("MongoDB dispatch requires a run ID and fingerprint")
+	}
+	request := fixedDispatchRequest{run: run, dispatch: dispatch, settings: settings, entry: newDispatchCommand(run, dispatch)}
+	target := run.ExecutionContext
+	if target.ExecutionPool != domain.ExecutionPoolProjectAuto && target.ExecutionPinned && target.ExecutionMode == domain.ExecutionModeRunner &&
+		target.ExecutionRunnerID != "" && strings.TrimSpace(target.ExecutionRunnerID) == target.ExecutionRunnerID {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		request.ctx, request.queuedAt = ctx, time.Now()
+		request.done = make(chan fixedDispatchOutcome, 1)
+		request.batchable = dispatch.ProjectID != "" && dispatch.DispatchKey != "" && settings.validate() == nil && checkInitialRun(run, dispatch) == nil
+		observe := runstore.DispatchTimingObserver(ctx)
+		outcome, admitted := r.fixedDispatchLanes.submit(settings.bucket(target.ExecutionRunnerID), &request, r.executeFixedDispatchGroup)
+		if admitted {
+			if observe != nil {
+				outcome.publishTimings(observe)
+			}
+			return outcome.result.run, outcome.result.created, outcome.err
+		}
+		if observe != nil {
+			observe("mongo_admission_bypass", time.Since(request.queuedAt))
+		}
+	}
+	result, err := r.applyDispatchRequest(ctx, &request)
+	return result.run, result.created, err
+}
+
+func (r *RunsRepo) applyDispatchRequest(ctx context.Context, request *fixedDispatchRequest) (dispatchResult, error) {
+	authorize, prepare := r.dispatchActions(request, nil)
+	return r.applyDispatch(ctx, request.entry, authorize, prepare)
+}
+
+func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
+	run, dispatch, settings := request.run, request.dispatch, request.settings
+	recheckProject := func(ctx context.Context) error {
+		_, err := r.lockDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID)
+		return err
+	}
+	prepare := func(ctx context.Context) (createDispatchRun, error) {
+		if run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
+			return r.prepareAutoDispatch(ctx, run, dispatch, settings)
+		}
+		if err := checkInitialRun(run, dispatch); err != nil {
+			return nil, err
+		}
+		if err := settings.validate(); err != nil {
+			return nil, err
+		}
+		bucket := settings.bucket(run.ExecutionContext.ExecutionRunnerID)
+		if bucketLocked == nil || !*bucketLocked {
+			if err := r.lockAdmissionBucket(ctx, bucket); err != nil {
+				return nil, err
+			}
+			if bucketLocked != nil {
+				*bucketLocked = true
+			}
+		}
+		policy, err := r.fixedTargetAdmission(ctx, run, settings)
+		if err != nil {
+			return nil, err
+		}
+		if policy.Bucket != bucket {
+			return nil, errors.New("MongoDB dispatch admission bucket changed during creation")
+		}
+		return func(ctx context.Context) (domain.Run, error) {
+			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy)
+		}, nil
+	}
+	return recheckProject, prepare
+}
+
+func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission) (domain.Run, error) {
+	run.UpdatedAt = at
+	run.Revision++
+	run.LeaseUntil = run.LeaseUntil.Truncate(time.Millisecond)
+	run.WorkspaceCleanedAt = run.WorkspaceCleanedAt.Truncate(time.Millisecond)
+	if err := r.admitDispatch(ctx, &run, policy); err != nil {
+		return domain.Run{}, err
+	}
+	return run, r.insertRun(ctx, run, policy.Bucket)
+}
+
+func (r *RunsRepo) applyDispatch(ctx context.Context, entry dispatchCommand,
+	authorizeReplay func(context.Context) error, prepare func(context.Context) (createDispatchRun, error),
+) (dispatchResult, error) {
+	if entry.ID.ProjectID == "" || entry.ID.Key == "" {
+		return dispatchResult{}, errors.New("MongoDB dispatch requires a project and key")
+	}
+	return dispatchTransaction(ctx, r.db.Client(), func(ctx context.Context) (dispatchResult, error) {
+		return r.applyDispatchInTransaction(ctx, entry, authorizeReplay, prepare)
+	})
+}
+
+func dispatchTransaction[T any](ctx context.Context, client *mongo.Client, apply func(context.Context) (T, error)) (T, error) {
+	observe := runstore.DispatchTimingObserver(ctx)
+	var attemptStarted time.Time
+	var retry time.Duration
+	if observe != nil {
+		started := time.Now()
+		defer func() {
+			observe("mongo_transaction", time.Since(started))
+			if retry > 0 {
+				observe("mongo_retry", retry)
+			}
+		}()
+	}
+	return transaction(ctx, client, func(ctx context.Context) (T, error) {
+		if observe != nil {
+			started := time.Now()
+			if !attemptStarted.IsZero() {
+				// A new callback means the preceding attempt was abandoned.
+				// Include its work, abort or failed commit, and the retry wait.
+				retry += started.Sub(attemptStarted)
+			}
+			attemptStarted = started
+		}
+		return apply(ctx)
+	})
+}
+
+func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatchCommand,
+	authorizeReplay func(context.Context) error, prepare func(context.Context) (createDispatchRun, error),
+) (dispatchResult, error) {
+	commands := r.db.Collection(dispatchCommands)
+	reservations, err := readDispatchReservations(ctx, commands, entry)
+	if err != nil {
+		return dispatchResult{}, err
+	}
+	if reservations.found {
+		existing := reservations.existing
+		if authorizeReplay != nil {
+			if err := authorizeReplay(ctx); err != nil {
+				return dispatchResult{}, err
+			}
+		}
+		if prepare == nil && existing.RunID == "" {
+			return dispatchResult{command: existing}, nil
+		}
+		run, err := r.resolveDispatch(ctx, existing, entry.Fingerprint)
+		return dispatchResult{command: existing, run: run}, err
+	}
+	var create createDispatchRun
+	if prepare != nil {
+		create, err = prepare(ctx)
+		if err != nil {
+			return dispatchResult{}, err
+		}
+	}
+	// Check the reservation only after authorization. An immutable
+	// command still reserves its run ID after the run is deleted.
+	if reservations.runIDReserved {
+		return dispatchResult{}, runstore.ErrRunIDAlreadyDispatched
+	}
+	if _, err := commands.InsertOne(ctx, entry); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return dispatchResult{}, errWriteRace
+		}
+		return dispatchResult{}, err
+	}
+	var run domain.Run
+	if create != nil {
+		run, err = create(ctx)
+		if err != nil {
+			return dispatchResult{}, err
+		}
+	}
+	if _, err := r.db.Collection(dispatchKeys).InsertOne(ctx, entry); err != nil {
+		return dispatchResult{}, err
+	}
+	return dispatchResult{command: entry, run: run, created: create != nil}, nil
+}
+
+func (r *RunsRepo) resolveDispatch(ctx context.Context, entry dispatchCommand, fingerprint string) (domain.Run, error) {
+	if entry.RunID == "" {
+		return domain.Run{}, runstore.ErrRunDispatchSealed
+	}
+	if fingerprint != "" && fingerprint != entry.Fingerprint {
+		return domain.Run{}, runstore.ErrRunDispatchConflict
+	}
+	run, err := r.readRun(ctx, entry.RunID, runProgress)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.Run{}, runstore.ErrRunDispatchDeleted
+	}
+	if err == nil && run.ExecutionContext.ProjectID != entry.ID.ProjectID {
+		return domain.Run{}, fmt.Errorf("MongoDB dispatch %q points to a run outside its project", entry.ID.Key)
+	}
+	return run, err
+}
+
+// RebuildDispatchIndex restores derived lookups from committed commands. Both
+// a dispatch and its index row are committed together, so live writes during
+// rebuild can be skipped by the scan without leaving a gap.
+func (r *RunsRepo) RebuildDispatchIndex(ctx context.Context) error {
+	commands, err := r.db.Collection(dispatchCommands).Find(ctx, bson.D{})
+	if err != nil {
+		return err
+	}
+	defer commands.Close(ctx)
+	keys := r.db.Collection(dispatchKeys)
+	for commands.Next(ctx) {
+		var entry dispatchCommand
+		if err := commands.Decode(&entry); err != nil {
+			return err
+		}
+		if _, err := keys.ReplaceOne(ctx, idFilter(entry.ID), entry, options.Replace().SetUpsert(true)); err != nil {
+			return fmt.Errorf("rebuild MongoDB dispatch index: %w", err)
+		}
+	}
+	return commands.Err()
+}
+
+func idFilter(id any) bson.D { return bson.D{{Key: "_id", Value: id}} }

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "collections": [
+    "execution_dispatch_commands",
+    "execution_dispatch_keys",
+    "execution_run_snapshots",
+    "execution_run_entries",
+    "execution_admission_gates",
+    "execution_schema_history"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_dispatch_keys",
+      "name": "dispatch_by_run",
+      "fields": ["run_id"]
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_entries_in_order",
+      "fields": ["run_id", "kind", "position"],
+      "unique": true
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_admission_state",
+      "fields": ["admission_bucket", "admission_state"]
+    }
+  ]
+}

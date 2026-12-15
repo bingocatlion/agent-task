@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { legacyRunHref, muiRunHref } from "../../mantis/web/src/execution/navigation.ts";
+import { legacyRunHref, muiRunHref } from "../../mantis/web/src/execution/routes.ts";
 import { verifyWorkbench } from "./workbench-ui.mjs";
 import { verifyAdministration } from "./admin-ui.mjs";
 import { verifyCutover } from "./execution-cutover.mjs";
@@ -25,6 +25,21 @@ async function newPage(cookie) {
   await context.addInitScript(() => {
     if (!localStorage.getItem("loopforge.lang")) localStorage.setItem("loopforge.lang", "en");
     if (!localStorage.getItem("agentflow.theme.v3")) localStorage.setItem("agentflow.theme.v3", "light");
+    const send = window.fetch;
+    window.executionRequests = [];
+    window.fetch = function (input, init) {
+      if (input instanceof Request) {
+        window.executionRequests.push({
+          path: new URL(input.url).pathname, method: input.method,
+          bound: input.credentials === "same-origin" && input.redirect === "error",
+        });
+      } else {
+        window.executionRequests.push({
+          path: new URL(input, location.href).pathname, method: init?.method ?? "GET", bound: false,
+        });
+      }
+      return send.call(this, input, init);
+    };
   });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -55,11 +70,19 @@ async function confirm(page, title, keyboard = false) {
   if (keyboard) await button.press("Enter");
   else await button.click();
 }
+async function verifyBound(page, method, path) {
+  await page.waitForFunction(({ method, path }) => window.executionRequests
+    .some(request => request.method === method && request.path === path), { method, path });
+  assert.ok(await page.evaluate(({ method, path }) => window.executionRequests
+    .filter(request => request.method === method && request.path === path).every(request => request.bound), { method, path }),
+  `${method} ${path} bypassed the execution SDK`);
+}
 async function start(page, workflow) {
   await go(page, "#/runs?project=" + project);
   await page.getByRole("button", { name: "Start run", exact: true }).click();
   await select(page, "LOOP", workflow);
   await select(page, "Runner", "mui-real-runner");
+  await verifyBound(page, "GET", "/api/runners");
   await page.getByLabel("Run input").fill("acceptance via Material UI");
   const response = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/runs");
   await page.getByRole("button", { name: "Start execution" }).click();
@@ -118,6 +141,36 @@ try {
   await owner.getByRole("dialog").getByLabel("Description").fill("Requirement saved through the MUI form");
   await owner.getByRole("dialog").getByRole("button", { name: "Save requirement" }).click();
   await wait(owner.getByText("Requirement saved through the MUI form", { exact: true }));
+  await verifyBound(owner, "GET", "/api/issues");
+  await verifyBound(owner, "GET", "/api/issues/mui-requirement");
+  await verifyBound(owner, "GET", "/api/issues/mui-requirement/runs");
+  await verifyBound(owner, "PUT", "/api/issues");
+  await owner.getByRole("button", { name: "Close requirement" }).click();
+  await confirm(owner, "Close requirement");
+  await wait(owner.getByRole("button", { name: "Reopen" }));
+  await verifyBound(owner, "POST", "/api/issues/mui-requirement/close");
+  await owner.getByRole("button", { name: "Reopen" }).click();
+  await confirm(owner, "Reopen");
+  await wait(owner.getByRole("button", { name: "Close requirement" }));
+  await verifyBound(owner, "POST", "/api/issues/mui-requirement/reopen");
+
+  await owner.getByRole("link", { name: "Back to requirements" }).click();
+  await owner.getByRole("button", { name: "New requirement" }).click();
+  const issueEditor = owner.getByRole("dialog");
+  await issueEditor.getByLabel("Title").fill("Temporary SDK requirement");
+  const created = owner.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === "/api/issues");
+  await issueEditor.getByRole("button", { name: "Save requirement" }).click();
+  const createdResponse = await created;
+  assert.equal(createdResponse.status(), 200);
+  const disposable = await createdResponse.json();
+  await verifyBound(owner, "POST", "/api/issues");
+  await owner.getByRole("button", { name: "Delete requirement" }).click();
+  const removed = owner.waitForResponse(response =>
+    response.request().method() === "DELETE" && new URL(response.url()).pathname === "/api/issues/" + disposable.id);
+  await confirm(owner, "Delete requirement");
+  assert.equal((await removed).status(), 204);
+  await verifyBound(owner, "DELETE", "/api/issues/" + disposable.id);
 
   const run = await start(owner, "MUI gated workflow");
   const linkFromHub = new URL(muiRunHref(base + "/#/runs/" + run, run, project));
@@ -195,11 +248,29 @@ try {
   await wait(owner.getByText("Release gate", { exact: true }));
   await capture(owner, "04-mui-approvals");
   await owner.getByRole("link", { name: "MUI gated workflow" }).click();
+  const beforeReject = await (await owner.request.get(base + "/api/runs/" + run)).json();
   await owner.getByRole("button", { name: "Reject node" }).click();
   await owner.getByLabel("Rejection reason").fill("Regenerate the evidence");
+  const rejected = owner.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === "/api/runs/" + run + "/reject");
   await confirm(owner, "Reject node");
+  assert.equal((await rejected).status(), 200);
+  await wait(owner.locator("article").filter({ hasText: "Release gate" })
+    .getByText(`Attempt ${beforeReject.nodes.gate.attempt + 1}`, { exact: true }));
+  // Approval deep links focus one gate. Inspect the producer on the full run page.
+  await go(owner, runURL);
   const produce = owner.locator("article").filter({ hasText: "Produce evidence" });
-  await wait(produce.getByText("Attempt 2", { exact: true }));
+  try {
+    await wait(produce.getByText(`Attempt ${beforeReject.nodes.produce.attempt + 1}`, { exact: true }));
+  } catch (error) {
+    const latest = await (await owner.request.get(base + "/api/runs/" + run)).json();
+    console.error("Rework run evidence", {
+      saved: { revision: latest.revision, status: latest.status, produce: latest.nodes?.produce, gate: latest.nodes?.gate },
+      displayed: await produce.allTextContents(),
+    });
+    await capture(owner, "04a-mui-rework-diagnostic");
+    throw error;
+  }
   await owner.getByRole("button", { name: "Approve node" }).click();
   await confirm(owner, "Approve node", true);
   const active = owner.locator("article").filter({ hasText: "Complete execution" });
@@ -227,7 +298,11 @@ try {
   await owner.getByRole("button", { name: "Pause run" }).click();
   await confirm(owner, "Pause run");
   await owner.getByRole("button", { name: "Resume run" }).click();
+  const resumeResponse = owner.waitForResponse(response => response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/api/runs/" + controlledRun + "/resume");
   await confirm(owner, "Resume run");
+  const resumed = await resumeResponse;
+  assert.ok(resumed.ok(), `Resume returned ${resumed.status()}: ${await resumed.text()}`);
   await wait(owner.getByRole("button", { name: "Pause run" }));
   await owner.getByRole("button", { name: "Cancel run" }).click();
   await confirm(owner, "Cancel run");
@@ -237,7 +312,7 @@ try {
   assert.equal(revoke.status(), 204);
   await wait(reader.getByRole("alert").filter({ hasText: "This run is no longer available to your account." }));
   assert.equal(await reader.getByRole("heading", { name: "Release gate" }).count(), 0);
-  assert.equal((await reader.request.get(base + artifactPath)).status(), 403);
+  assert.equal((await reader.request.get(new URL(artifactPath, base).href)).status(), 403);
 
   await go(expired, runURL);
   await wait(expired.getByRole("heading", { name: "Sign in to Execution" }));
@@ -304,7 +379,8 @@ try {
   assert.deepEqual(errors, []);
   const finalRuns = await owner.request.get(base + "/api/runs?projectId=" + project);
   assert.deepEqual((await finalRuns.json()).map(run => run.id).sort(), runResponses.sort());
-  console.log(JSON.stringify({ project, runner: env.MANTIS_TEST_RUNNER, run, failedRun, controlledRun, administrationSandbox, cursors: urls.slice(0, 3), artifact: artifactPath }));
+  console.log(JSON.stringify({ project, runner: env.MANTIS_TEST_RUNNER, run, failedRun, controlledRun, administrationSandbox,
+    cursors: urls.slice(0, 3), artifact: new URL(artifactPath, base).pathname, requirementLifecycle: true }));
 } finally {
   await browser.close();
 }

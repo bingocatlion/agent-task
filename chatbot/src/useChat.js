@@ -11,6 +11,8 @@ import {
   restoreStream,
   confirmationCaption,
 } from "./api";
+import { watchAssistantGeneration } from "./assistant-sdk.js";
+import { fixedProject, projectChatPath } from "./chat-location.js";
 import { reviewedOperation, operationError } from "./operations.js";
 import { credentialHint } from "./credentials.js";
 import { cliFailureSettles, isCLIInstallNotice } from "./cli-install.jsx";
@@ -211,14 +213,14 @@ export function useChat() {
     const titlesAtRequest = renamedTitles.current;
     const mode = recent ? "recent" : view;
     const path = sessionPath(id) + (mode ? `?view=${mode}` : "");
-    return mergeRenamedTitle(await api(path), titlesAtRequest);
+    return mergeRenamedTitle(await api(projectChatPath(path)), titlesAtRequest);
   }, [mergeRenamedTitle]);
   const activityRequests = useRef(new Map());
   const loadActivity = useCallback((id, index, ref) => {
     const path = sessionPath(id) + `?view=activity&index=${index}&ref=${encodeURIComponent(ref)}`;
     const pending = activityRequests.current.get(path);
     if (pending) return pending;
-    const request = api(path).then((activity) => {
+    const request = api(projectChatPath(path)).then((activity) => {
       if (currentId.current !== id) return;
       setSession((current) => {
         if (current?.id !== id) return current;
@@ -234,7 +236,7 @@ export function useChat() {
   }, []);
   const refreshSessions = useCallback(async () => {
     const titlesAtRequest = renamedTitles.current;
-    const rows = (await api("/api/assistant/sessions") || [])
+    const rows = (await api(projectChatPath("/api/assistant/sessions")) || [])
       .map((row) => mergeRenamedTitle(row, titlesAtRequest));
     setSessions(rows);
     const row = rows.find((item) => item.id === currentId.current);
@@ -590,7 +592,7 @@ export function useChat() {
     const connect = (revision) => {
       if (source || cancelled || typeof EventSource === "undefined")
         return false;
-      source = new EventSource(`${sessionPath(activeId)}/generation?stream=1`);
+      source = watchAssistantGeneration(activeId);
       const stream = source;
       const close = () => {
         if (source !== stream) return;
@@ -669,6 +671,7 @@ export function useChat() {
   }, [activeId, openedId, readSession, ready, refreshSessions, setGenerationKnown]);
   const selectProject = useCallback(
     async (id, { external = false } = {}) => {
+      if (fixedProject && id !== fixedProject) return;
       const current = sessionRef.current;
       const strategy = projectChange(current, id);
       setError("");
@@ -719,6 +722,7 @@ export function useChat() {
   // conversation that is open now (selectProject would bind a personal one).
   const startProjectDraft = useCallback(
     (id) => {
+      if (fixedProject && id !== fixedProject) return;
       newChat();
       if (id === projectRef.current) return;
       setSandboxProfileId(""); setDraftKnowledgeRefs([]);
@@ -732,7 +736,7 @@ export function useChat() {
   // instead of failing on the first message. The parent page keeps its
   // project; only this draft drops it.
   useEffect(() => {
-    if (!ready || activeId || !projectId) return;
+    if (fixedProject || !ready || activeId || !projectId) return;
     const project = projects.find((p) => p.id === projectId);
     if (project && !canChatInProject(project, user)) setProjectId("");
   }, [ready, activeId, projectId, projects, user]);
@@ -758,7 +762,7 @@ export function useChat() {
         setRevealId(sid);
         setActiveId(sid);
         setError("");
-        void api("/api/assistant/sessions")
+        void api(projectChatPath("/api/assistant/sessions"))
           .then((rows) => {
             if (Array.isArray(rows)) setSessions(rows);
           })

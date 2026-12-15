@@ -1,65 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { createMantisClient, MantisSdkError } from "@mantis/sdk";
-import type { CallOptions, Issue, Project, Run, StartRunInput } from "@mantis/sdk";
+import { MantisSdkError } from "@mantis/sdk";
+import type { CallOptions, ExecutionSession, Issue, IssueDeletionPending, IssueDetail, LogFilters, PlatformApi, PlatformTask, Project, Run, StartRunInput, TelemetryFilters, components } from "@mantis/sdk";
 
-const segment = (value: string) => encodeURIComponent(value);
-export const runPath = (id: string) => `/api/runs/${segment(id)}`;
-export const issuePath = (id: string) => `/api/issues/${segment(id)}`;
-export const client = createMantisClient({
-  baseUrl: window.location.origin,
-  credentials: { mode: "session" },
-});
-const { http, platform } = client;
+import { embeddedExecution } from "./desktop";
+import { executionBlob, executionEvents, executionJson } from "./sdk";
+import type { NodeDecision, RunAction } from "./sdk";
+import { workflows } from "./workflow-api";
 
-export type Session = {
-  authRequired?: boolean;
-  loginUrl?: string;
-  user?: { id: number; loginName: string; chineseName?: string; isGuest: boolean; isPlatformAdmin?: boolean };
-};
-export type RunAction = "approve" | "reject" | "pause" | "resume" | "cancel" | "retry" | "decline-retry" | "pass" | "refresh-sop" | "delete";
+export type { RunAction } from "./sdk";
+
+export type Session = Partial<ExecutionSession>;
 type RestoreState = { status?: string; error?: string };
+type RunControl = { runId: string; projectId: string; status: string; allowedActions: string[] };
 
 export const executionApi = {
-  ...platform,
-  session: (options?: CallOptions) => http.json<Session>("/api/auth/current", {
-    ...options, query: { return_url: window.location.href },
-  }),
-  logout: () => http.json<unknown>("/api/auth/logout", { method: "POST" }),
-  runsIn: (projectId: string, options?: CallOptions) => http.json<Run[]>("/api/runs", {
-    ...options, query: { projectId: projectId || undefined },
-  }),
-  startRun: (value: StartRunInput & { runnerId?: string }) =>
-    http.json<Run>("/api/runs", { method: "POST", json: value }),
+  workflows: { list: (options?: CallOptions) => workflows.list("", options) },
+  projects: {
+    list: (options?: CallOptions) => executionJson<Project[]>({ operation: "listProjects" }, options),
+    get: (projectId: string, options?: CallOptions) => executionJson<Project>({ operation: "getProject", projectId }, options),
+    create: (input: Project, options?: CallOptions) => executionJson<Project>({ operation: "createProject", input }, options),
+  },
+  runs: {
+    get: (runId: string, options?: CallOptions) => executionJson<Run>({ operation: "getRun", runId }, options),
+    control: (runId: string, options?: CallOptions) => executionJson<RunControl>({ operation: "getRunControl", runId }, options),
+    logs: (runId: string, filters: LogFilters = {}, options?: CallOptions) =>
+      executionJson<Awaited<ReturnType<PlatformApi["runs"]["logs"]>>>({ operation: "runLogs", runId, filters }, options),
+    telemetry: (runId: string, filters: TelemetryFilters = {}, options?: CallOptions) => {
+      const { adapter, ...history } = filters;
+      return executionJson<Awaited<ReturnType<PlatformApi["runs"]["telemetry"]>>>({
+        operation: "runTelemetry", runId, filters: history, ...(adapter === undefined ? {} : { adapter }),
+      }, options);
+    },
+    events: executionEvents,
+    artifact: (runId: string, artifactId: string, options?: CallOptions) => executionBlob({ operation: "getRunArtifact", runId, artifactId }, options),
+  },
+  session: (options?: CallOptions) => executionJson<Session>(embeddedExecution
+    ? { operation: "getSession" }
+    : { operation: "getSession", returnUrl: window.location.href }, options),
+  passwordSignIn: (login: string, password: string) =>
+    executionJson<Session>({ operation: "passwordSignIn", input: { login, password } }),
+  exchangeCode: (code: string, options?: CallOptions) =>
+    executionJson<Session>({ operation: "exchangeCode", code }, options),
+  logout: () => executionJson<Session>({ operation: "signOut" }),
+  runsIn: (projectId: string, options?: CallOptions) => executionJson<Run[]>({ operation: "listRuns", projectId }, options),
+  startRun: (value: StartRunInput & { runnerId?: string; dispatchKey?: string }) =>
+    executionJson<Run>({ operation: "startRun", input: value }),
   issuesIn: async (projectId: string, options?: CallOptions) => {
-    const result = await platform.issues.list({ projectId: projectId || undefined }, options);
+    const result = await executionJson<Issue[] | components["schemas"]["IssueListPage"]>({
+      operation: "issue", call: { action: "list", filters: projectId ? { projectId } : {} },
+    }, options);
     return Array.isArray(result) ? result : result.items;
   },
-  issue: async (id: string, options?: CallOptions) => (await platform.issues.get(id, options)).issue,
-  issueRuns: (id: string, options?: CallOptions) => http.json<Run[]>(`${issuePath(id)}/runs`, options),
-  saveIssue: (value: Issue) => http.json<Issue>("/api/issues", {
-    method: value.id ? "PUT" : "POST", json: value,
-  }),
-  issueAction: (id: string, action: "close" | "reopen" | "delete") => action === "delete"
-    ? http.json<unknown>(issuePath(id), { method: "DELETE" })
-    : http.json<unknown>(`${issuePath(id)}/${action}`, { method: "POST", json: {} }),
-  saveProject: (value: Project, create: boolean) => http.json<Project>("/api/projects", {
-    method: create ? "POST" : "PUT", json: value,
-  }),
-  async runAction(id: string, action: RunAction, body: unknown, signal: AbortSignal, restoration: (pending: boolean) => void) {
-    const path = runPath(id);
-    if (action === "delete") return http.json<unknown>(path, { method: "DELETE", signal });
+  issue: async (issueId: string, options?: CallOptions) =>
+    (await executionJson<IssueDetail>({ operation: "issue", call: { action: "get", issueId } }, options)).issue,
+  issueRuns: (issueId: string, options?: CallOptions) =>
+    executionJson<Run[]>({ operation: "issue", call: { action: "runs", issueId } }, options),
+  saveIssue: (input: Issue) =>
+    executionJson<Issue>({ operation: "issue", call: { action: input.id ? "save" : "create", input } }),
+  dispatchIssue: (issueId: string, rerun: boolean, fixed?: { runnerId: string; dispatchKey: string }) =>
+    executionJson<PlatformTask>({ operation: "issue", call: { action: "dispatch", issueId, input: { rerun, ...fixed } } }),
+  issueAction: (issueId: string, action: "close" | "reopen") =>
+    executionJson<Issue>({ operation: "issue", call: { action, issueId } }),
+  deleteIssue: (issueId: string, force: boolean) =>
+    executionJson<IssueDeletionPending | undefined>({ operation: "issue", call: { action: "delete", issueId, force } }),
+  saveProject: (input: Project, create: boolean) => executionJson<Project>({ operation: create ? "createProject" : "updateProject", input }),
+  async runAction(id: string, action: RunAction, body: NodeDecision, signal: AbortSignal, restoration: (pending: boolean) => void) {
     const activate = action === "retry" || action === "resume";
     for (;;) {
-      const result = await http.json<{ workspaceRestore?: RestoreState }>(`${path}/${action}`, {
-        method: "POST", json: body, signal,
-        headers: activate ? { Prefer: "respond-async" } : undefined,
-      });
+      const result = await executionJson<{ workspaceRestore?: RestoreState }>({ operation: "runDecision", runId: id, action, input: body }, { signal });
       if (!activate || result?.workspaceRestore?.status !== "restoring") return result;
       restoration(true);
       for (;;) {
         await new Promise(resolve => setTimeout(resolve, 1000));
         signal.throwIfAborted();
-        const state = await http.json<RestoreState>(path + "/workspace/restore", { signal });
+        const state = await executionJson<RestoreState>({ operation: "workspaceRestoreStatus", runId: id }, { signal });
         if (state.status === "ready") break;
         if (state.status !== "restoring") throw new Error(state.error || "Workspace restore did not complete.");
       }

@@ -8,19 +8,22 @@ import (
 )
 
 type Run struct {
-	Kind               string             `json:"kind,omitempty"`
-	ID                 string             `json:"id"`
-	WorkflowID         string             `json:"workflowId"`
-	WorkflowSnapshot   WorkflowDefinition `json:"workflowSnapshot"`
-	SandboxID          string             `json:"sandboxId,omitempty"`
-	OwnerInstanceID    string             `json:"ownerInstanceId,omitempty"`
-	LeaseUntil         time.Time          `json:"leaseUntil,omitempty"`
-	Generation         int                `json:"executionGeneration,omitempty"`
-	WorkspaceHost      string             `json:"workspaceHost,omitempty"`
-	WorkspaceEditorID  int64              `json:"workspaceEditorId,omitempty"`
-	WorkspaceEditUntil time.Time          `json:"workspaceEditUntil,omitempty"`
-	WorkspaceRoot      string             `json:"workspaceRoot,omitempty"`
-	WorkspaceCleanedAt time.Time          `json:"workspaceCleanedAt,omitempty"`
+	Kind             string             `json:"kind,omitempty"`
+	ID               string             `json:"id"`
+	WorkflowID       string             `json:"workflowId"`
+	WorkflowSnapshot WorkflowDefinition `json:"workflowSnapshot"`
+	SandboxID        string             `json:"sandboxId,omitempty"`
+	OwnerInstanceID  string             `json:"ownerInstanceId,omitempty"`
+	LeaseUntil       time.Time          `json:"leaseUntil,omitempty"`
+	Generation       int                `json:"executionGeneration,omitempty"`
+	// IssueDispatchGeneration authorizes only the initial SQL Run insert.
+	// The reservation ledger owns the persisted generation.
+	IssueDispatchGeneration int64     `json:"-"`
+	WorkspaceHost           string    `json:"workspaceHost,omitempty"`
+	WorkspaceEditorID       int64     `json:"workspaceEditorId,omitempty"`
+	WorkspaceEditUntil      time.Time `json:"workspaceEditUntil,omitempty"`
+	WorkspaceRoot           string    `json:"workspaceRoot,omitempty"`
+	WorkspaceCleanedAt      time.Time `json:"workspaceCleanedAt,omitempty"`
 	// WorkspaceCleanupNotBefore delays terminal workspace deletion while a
 	// preview finalizer still needs the run directory. Zero means no hold.
 	WorkspaceCleanupNotBefore time.Time         `json:"workspaceCleanupNotBefore,omitempty"`
@@ -154,7 +157,15 @@ func (r *Run) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+type NodeApproval struct {
+	UserID      int64  `json:"userId"`
+	Login       string `json:"login"`
+	Attempt     int    `json:"attempt"`
+	ReworkCount int    `json:"reworkCount"`
+}
+
 type NodeRun struct {
+	Approval        *NodeApproval   `json:"approval,omitempty"`
 	KnowledgeReads  []KnowledgeRead `json:"knowledgeReads,omitempty"`
 	NodeID          string          `json:"nodeId"`
 	Status          string          `json:"status"`

@@ -54,11 +54,11 @@ func (h *agentToolGateway) waitForMCPWriteApproval(ctx context.Context, session 
 		Summary:      redactAgentToolResult(summary, session.User),
 		Input:        shown,
 	}
-	if err := h.repo.CreateNativeApproval(session.ChatOwnerID, session.ChatSessionID, phase, item); err != nil {
+	if err := h.generationStorage().CreateNativeApproval(session.ChatOwnerID, session.ChatSessionID, phase, item); err != nil {
 		return fmt.Errorf("无法保存外部 MCP 审批请求: %w", err)
 	}
 	defer func() {
-		_ = h.repo.ReleaseNativeApproval(session.ChatOwnerID, session.ChatSessionID, generation, phase, id)
+		_ = h.generationStorage().ReleaseNativeApproval(session.ChatOwnerID, session.ChatSessionID, generation, phase, id)
 	}()
 
 	wait, cancel := context.WithTimeout(ctx, nativeApprovalWait)
@@ -72,7 +72,7 @@ func (h *agentToolGateway) waitForMCPWriteApproval(ctx context.Context, session 
 		if !session.nativeToolPhaseActive(wait) {
 			return errMCPApprovalExpired
 		}
-		current, ok := h.repo.NativeApproval(session.ChatOwnerID, session.ChatSessionID, id)
+		current, ok := h.generationStorage().NativeApproval(session.ChatOwnerID, session.ChatSessionID, id)
 		if !ok || current.GenerationID != generation {
 			return errMCPApprovalExpired
 		}

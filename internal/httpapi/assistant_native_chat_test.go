@@ -155,7 +155,7 @@ func TestNativeChatWorkflowClonePreservesSourceProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	catalog := &catalogHandlers{deps: h.deps}
+	catalog := &catalogHandlers{deps: h.deps, workflowStore: h.repo.CatalogRepo, assetStore: h.repo.CatalogRepo}
 	router.POST("/api/workflows/:id/clone", catalog.workflow)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/workflows/native-clone-source/clone", strings.NewReader(`{"id":"native-clone-copy","name":"Copy"}`))

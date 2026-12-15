@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/procwatch"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -19,11 +20,10 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 		if id == "" {
 			id = repo.DefaultSandboxProfileID
 		}
-		profile, ok := e.repo.Sandbox(id)
-		if !ok {
-			return profile, runtime.SandboxResources{}, fmt.Errorf("sandbox profile %q not found", id)
+		profile, err := e.lookupRuntimeSandbox(context.Background(), id, run.ExecutionContext.ProjectID)
+		if err != nil {
+			return profile, runtime.SandboxResources{}, err
 		}
-		var err error
 		if spec, err = resolveSandbox(profile); err != nil {
 			return profile, runtime.SandboxResources{}, err
 		}
@@ -38,14 +38,14 @@ func (e *Engine) workspaceSandboxProfile(run domain.Run) (domain.SandboxProfile,
 // lease. The workspace-use lease fences cleanup; the sandbox's workspace flock
 // fences another process. An active local scheduler shares its existing handle.
 func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.Run) (*runEnvironment, error) {
-	if latest, ok := e.repo.RunState(run.ID); ok {
+	if latest, ok := e.runLifecycle.RunState(run.ID); ok {
 		run = latest
 	}
 	if e.foreignWorkspaceBind(run) || e.defaultExecutionRunner(run) != "" {
 		return nil, fmt.Errorf("工作区属于其他执行实例")
 	}
 	if !run.WorkspaceCleanedAt.IsZero() {
-		if meta, saved := e.repo.WorkspaceCheckpoint(run.ID); saved && meta.SavedAt != nil {
+		if meta, saved := e.workspaces().WorkspaceCheckpoint(run.ID); saved && meta.SavedAt != nil {
 			return nil, fmt.Errorf("工作区已回收，请先恢复快照后再打开环境")
 		}
 	}
@@ -59,12 +59,12 @@ func (e *Engine) acquireConversationEnvironment(ctx context.Context, run domain.
 	if err != nil {
 		return nil, err
 	}
-	requirements, err := workspaceConversationRequirements(e.repo, run.WorkflowSnapshot, false)
+	requirements, err := e.workspaceConversationRequirements(run.WorkflowSnapshot, run.ExecutionContext.ProjectID, false)
 	if err != nil {
 		return nil, err
 	}
 	credentials := e.resolveRunCredentials(run)
-	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.repo.PlatformRunnerPrivilegedSandbox)
+	ctx = runtime.WithPrivilegedSandboxSetting(ctx, e.platformRunnerPrivilegedSandbox)
 	sb, err := e.sandboxes.AcquireRunIn(ctx, run.ID, workspaceRunID(run), profile, requirements, credentials, resources)
 	if err != nil {
 		return nil, err
@@ -124,7 +124,7 @@ func (e *Engine) preparedWorkspaceRequest(run domain.Run, request domain.RunnerW
 			return request, fmt.Errorf("此历史运行使用逐节点工作区，不能自动重建共享环境；请重新发起一次运行")
 		}
 		var ok bool
-		runner, ok = e.repo.Runner(runnerID)
+		runner, ok = e.executionRunnerDirectory().Runner(runnerID)
 		if run.IsWorkspace() && (!ok || !runner.SupportsConversationWorkspace()) {
 			return request, fmt.Errorf("对话工作区需要执行机器升级至 %s", domain.RunnerVersionConversationWorkspace)
 		}
@@ -236,7 +236,7 @@ func (e *Engine) remoteWorkspacePreparation(ctx context.Context, run domain.Run,
 // WorkspacePreparationStatus reads only the last recorded readiness state.
 // Actual source and environment fingerprints are checked before every use.
 func (e *Engine) WorkspacePreparationStatus(ctx context.Context, id string) (runtime.WorkspacePreparationStatus, error) {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return runtime.WorkspacePreparationStatus{}, fmt.Errorf("运行不存在")
 	}
@@ -293,7 +293,7 @@ func (e *Engine) WorkspacePreparationStatus(ctx context.Context, id string) (run
 // EnsureWorkspaceReady establishes the execution environment after file
 // restoration. It deliberately leaves the run outcome and node history intact.
 func (e *Engine) EnsureWorkspaceReady(ctx context.Context, id string) (runtime.WorkspacePreparationStatus, error) {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return runtime.WorkspacePreparationStatus{}, fmt.Errorf("运行不存在")
 	}
@@ -306,7 +306,7 @@ func (e *Engine) EnsureWorkspaceReady(ctx context.Context, id string) (runtime.W
 	}
 	env.nodeMu.Lock()
 	defer env.nodeMu.Unlock()
-	if current, ok := e.repo.RunState(id); ok {
+	if current, ok := e.runLifecycle.RunState(id); ok {
 		run = current
 	}
 	if run.HasActiveNode() || env.activeExecutions.Load() > 0 || e.workspaceTerminals.HasRunScope(id) || e.WorkspaceActive != nil && e.WorkspaceActive(run) {
@@ -330,7 +330,7 @@ func (e *Engine) PrepareNodeWorkspace(ctx context.Context, run domain.Run, env *
 	}
 	if e.defaultExecutionRunner(run) != "" {
 		if run.IsWorkspace() {
-			if current, ok := e.repo.RunState(run.ID); ok {
+			if current, ok := e.runLifecycle.RunState(run.ID); ok {
 				run = current
 			}
 		}
@@ -361,6 +361,9 @@ func (e *Engine) PrepareNodeWorkspace(ctx context.Context, run domain.Run, env *
 // HandleWorkspaceTerminal uses exactly the same environment and preparation
 // contract as LOOP execution. The pool owns the PTY, the Engine owns the sandbox.
 func (e *Engine) HandleWorkspaceTerminal(ctx context.Context, id string, pool *runtime.TerminalPool, scope string, req domain.WorkspaceTerminalRequest, actorID int64) (runtime.TerminalResult, error) {
+	if e.fixedRunnerRuntime {
+		return runtime.TerminalResult{}, fmt.Errorf("%w: interactive workspace terminal", ErrFixedRunnerFeatureUnavailable)
+	}
 	if req.Operation == "open" {
 		if err := e.RestoreConversationWorkspaceIfNeeded(ctx, id); err != nil {
 			return runtime.TerminalResult{}, err
@@ -369,7 +372,7 @@ func (e *Engine) HandleWorkspaceTerminal(ctx context.Context, id string, pool *r
 			return runtime.TerminalResult{}, err
 		}
 	}
-	run, _ := e.repo.RunState(id)
+	run, _ := e.runLifecycle.RunState(id)
 	run.ID = id
 	var credentials runtime.TerminalGitCredentials
 	if req.Operation == "open" {
@@ -381,7 +384,7 @@ func (e *Engine) HandleWorkspaceTerminal(ctx context.Context, id string, pool *r
 // WorkspaceTerminalGitCredentials resolves the opening user's credentials before
 // acquiring an editor transaction on the run.
 func (e *Engine) WorkspaceTerminalGitCredentials(ctx context.Context, run domain.Run, actorID int64) runtime.TerminalGitCredentials {
-	if actorID <= 0 {
+	if actorID <= 0 || e.repo == nil {
 		return runtime.TerminalGitCredentials{}
 	}
 	return runtime.TerminalGitCredentials{
@@ -410,7 +413,7 @@ func (e *Engine) HandlePreparedWorkspaceTerminal(ctx context.Context, run domain
 		// Keep the readiness check and PTY launch on the same container. This
 		// caller may hold the run row, so it cannot wait for node preparation.
 		if !env.nodeMu.TryLock() {
-			return runtime.TerminalResult{}, repo.ErrWorkspaceInUse
+			return runtime.TerminalResult{}, runstore.ErrWorkspaceInUse
 		}
 		defer env.nodeMu.Unlock()
 	}
@@ -427,7 +430,7 @@ func (e *Engine) HandlePreparedWorkspaceTerminal(ctx context.Context, run domain
 // TrustedWorkspaceRequest attaches frozen execution configuration to an
 // authenticated workspace transport. It is never exposed as user-controlled configuration.
 func (e *Engine) TrustedWorkspaceRequest(id string, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error) {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return request, fmt.Errorf("运行不存在")
 	}
@@ -447,12 +450,26 @@ func (e *Engine) ForwardWorkspaceRequest(ctx context.Context, run domain.Run, re
 // Opening its files/terminal must not require resurrecting that model role.
 // Execution still uses the strict workflow validation and executor resolution.
 func workspaceConversationRequirements(st *repo.Store, wf domain.WorkflowDefinition, codexLoginRelay bool) (runtime.SandboxRequirements, error) {
+	return workspaceConversationRequirementsWithRoles(st, wf, codexLoginRelay, func(id string) (domain.AgentDefinition, bool) {
+		return workflowAgent(st, wf, id)
+	})
+}
+
+func (e *Engine) workspaceConversationRequirements(wf domain.WorkflowDefinition, projectID string, codexLoginRelay bool) (runtime.SandboxRequirements, error) {
+	return workspaceConversationRequirementsWithRoles(e.repo, wf, codexLoginRelay, func(id string) (domain.AgentDefinition, bool) {
+		return e.runtimeWorkflowAgent(wf, id, projectID)
+	})
+}
+
+func workspaceConversationRequirementsWithRoles(st *repo.Store, wf domain.WorkflowDefinition, codexLoginRelay bool,
+	lookup func(string) (domain.AgentDefinition, bool),
+) (runtime.SandboxRequirements, error) {
 	var items []runtime.SandboxRequirements
 	for _, node := range wf.Nodes {
 		if node.Type != "agent" {
 			continue
 		}
-		agent, ok := workflowAgent(st, wf, node.AgentID)
+		agent, ok := lookup(node.AgentID)
 		if !ok {
 			continue
 		}

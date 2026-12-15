@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 9,
+    "manifest": "009_assets.json",
+    "sha256": "ab8153bd501a27014180b92528d3bd88cbb26adae2bcdb71b06aefdfd73f18ea",
+    "actualCLIAdministrationRaceRuns": 3,
+    "actualCLIAdministrationSeconds": 12.225
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "focusedCases": 8,
+    "focusedRaceRuns": 3,
+    "focusedPackageSeconds": 14.466,
+    "packageCorpusRaceRuns": 1,
+    "packageCorpusPassingCases": 67,
+    "packageCorpusSkippedOptIns": 5,
+    "packageCorpusSeconds": 50.184,
+    "packageCorpusScope": "broad regression before the last sandbox guard refinement; final touched storage and HTTP paths rerun separately",
+    "verified": [
+      "skill metadata edits preserve staged package source and file bytes",
+      "MCP batch ownership, atomic rollback and masked-secret preservation",
+      "scoped attachment replacement, cleanup of expired staging, and digest checks",
+      "role history and updates to project-owned dependencies commit or roll back together",
+      "opaque SQL role revision remains restorable",
+      "reserved platform sandbox fallback and workflow project access rules"
+    ],
+    "largeSkillPackageBytes": 67108864,
+    "largeSkillPackageSeconds": 1.85,
+    "finalSandboxRaceRuns": 3,
+    "finalSandboxDirectSeconds": 5.223,
+    "finalSandboxVerified": "competing projects cannot take the same sandbox ID, and a stale delete cannot remove a recreated profile"
+  },
+  "http": {
+    "fileTest": "TestMongoAssetsHTTPFileAuthorizationAndBytes",
+    "sandboxTest": "TestMongoAssetSandboxHTTPWorkflowAndPermissions",
+    "raceRuns": 3,
+    "filePackageSeconds": 5.713,
+    "combinedPackageSeconds": 8.895,
+    "finalSandboxPackageSeconds": 7.532,
+    "scope": "production file, sandbox and workflow handlers on local fixtures using MongoDB project, account, token, workflows and execution assets; isolated SQLite for unrelated supporting reads"
+  },
+  "engine": {
+    "test": "TestMongoExecutionCatalogRuntimeBundleAndFrozenSandbox",
+    "raceRuns": 3,
+    "packageSeconds": 5.133,
+    "scope": "production engine control-plane start, asset bundle and frozen sandbox reading paths backed by MongoDB; SQLite fixture for run state; no real model or workflow node execution"
+  },
+  "verification": {
+    "sqlHttpAndEngineAssetRegressions": 15,
+    "goAffectedPackages": "cmd/agentflow, internal/repo and internal/engine passed",
+    "html": "runtime asset evidence row visible in Chromium with zero page errors",
+    "localLogDirectory": "/tmp/masset.OMR6AA"
+  },
+  "remaining": [
+    "production MongoDB execution startup and remaining SQL catalog handler composition",
+    "repository and notification catalogs, external credentials and other execution domains",
+    "real approval and Hub writeback with MongoDB execution",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and real MySQL migration"
+  ]
+}

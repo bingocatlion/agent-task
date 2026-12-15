@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, elapsedSeconds, formatElapsed, formatFileSize } from "./api.js";
 import HarnessIcon from "./HarnessIcon";
 
-const installPath = "/api/assistant/cli-install";
 const installNoticeSuffix = " 已安装，请重新发送。";
 const statusMessages = {
   checking: "正在检查安装状态…",
@@ -66,13 +65,13 @@ export function cliFailureSettles(text, engine, sameEngine) {
 async function requestCLIInstall(engine, signal, start = false) {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
   const result = start
-    ? await api(installPath, {
+    ? await api("/api/assistant/cli-install", {
         method: "POST",
         body: JSON.stringify({ engine }),
         headers: { Prefer: "respond-async" },
         signal: requestSignal,
       })
-    : await api(`${installPath}?engine=${encodeURIComponent(engine)}`, {
+    : await api(`/api/assistant/cli-install?engine=${encodeURIComponent(engine)}`, {
         signal: requestSignal,
         cache: "no-store",
       });

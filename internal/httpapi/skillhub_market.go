@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -40,7 +40,8 @@ var (
 // 路由: /api/skillhub/*（skillhub_market.go）
 type skillhubHandlers struct {
 	*deps
-	client *skillhubClient
+	client     *skillhubClient
+	assetStore assetstore.Store
 	// writeMu serialises the check-then-write phase of install/update so two
 	// concurrent installs of one slug cannot both succeed.
 	writeMu sync.Mutex
@@ -376,7 +377,7 @@ func skillhubInstalled(skills []domain.SkillDefinition, projectID, namespace, sl
 }
 
 // skillhubPackage downloads and unpacks one version under the platform caps.
-func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, version string) ([]repo.SkillFileInput, error) {
+func (h *skillhubHandlers) skillhubPackage(c *gin.Context, slug, namespace, version string) ([]assetstore.FileInput, error) {
 	raw, err := h.client.download(c.Request.Context(), slug, namespace, version, h.userKey(c), skillhubZipLimit)
 	if err != nil {
 		return nil, err
@@ -487,23 +488,23 @@ func (h *skillhubHandlers) install(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	if err := h.repo.PutSkillSnapshot(skill, files, true); err != nil {
-		if errors.Is(err, repo.ErrSkillExists) {
+	if err := h.assetStore.PutSkillSnapshot(skill, files, true); err != nil {
+		if errors.Is(err, assetstore.ErrSkillExists) {
 			c.JSON(http.StatusConflict, map[string]string{"error": fmt.Sprintf("技能标识「%s」已被占用，请换一个", id)})
 			return
 		}
 		respond(c, err)
 		return
 	}
-	saved, _ := h.repo.Skill(id)
+	saved, _ := h.assetStore.Skill(id)
 	c.JSON(http.StatusCreated, saved)
 }
 
 func (h *skillhubHandlers) installConflict(projectID, namespace, slug, id string) error {
-	if existing, found := skillhubInstalled(h.repo.Skills(), projectID, namespace, slug); found {
+	if existing, found := skillhubInstalled(h.assetStore.Skills(), projectID, namespace, slug); found {
 		return HTTPError{Status: http.StatusConflict, Message: fmt.Sprintf("本项目已安装该技能（标识 %s），如需新版本请使用更新", existing.ID)}
 	}
-	if existing, found := h.repo.Skill(id); found {
+	if existing, found := h.assetStore.Skill(id); found {
 		owner := "其他项目"
 		if existing.ProjectID == projectID {
 			owner = "本项目"
@@ -528,7 +529,7 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 		return
 	}
 	skillID := strings.TrimSpace(input.SkillID)
-	skill, found := h.repo.Skill(skillID)
+	skill, found := h.assetStore.Skill(skillID)
 	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "skill not found"})
 		return
@@ -564,7 +565,7 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	h.writeMu.Lock()
 	defer h.writeMu.Unlock()
 	// Re-read so concurrent metadata edits (name, sharing) are kept.
-	current, found := h.repo.Skill(skillID)
+	current, found := h.assetStore.Skill(skillID)
 	if !found || current.ProjectID != skill.ProjectID || current.Source == nil ||
 		current.Source.Provider != src.Provider || current.Source.Namespace != src.Namespace ||
 		current.Source.Slug != src.Slug || !current.Source.InstalledAt.Equal(src.InstalledAt) {
@@ -580,11 +581,10 @@ func (h *skillhubHandlers) update(c *gin.Context) {
 	if next.Homepage == "" {
 		next.Homepage = skillhubHomepage(next.Namespace, next.Slug)
 	}
-	current.Source = &next
-	if err := h.repo.PutSkillSnapshot(current, files, false); err != nil {
-		respond(c, err)
+	if err := h.assetStore.UpdateSkillSource(current, next, files); err != nil {
+		respondCatalogAssetWrite(c, err)
 		return
 	}
-	saved, _ := h.repo.Skill(skillID)
+	saved, _ := h.assetStore.Skill(skillID)
 	c.JSON(http.StatusOK, saved)
 }

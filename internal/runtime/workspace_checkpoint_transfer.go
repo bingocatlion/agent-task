@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"agentflow/internal/domain"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -109,13 +111,29 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 	p.Sweep(time.Now())
 	op := req.Operation
 	info := req.CheckpointTransfer
+	scope := req.NativeCheckpointScope
+	if scope != "" && (!domain.ValidRunnerWorkspaceIdentity(scope) || req.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared || req.WorkspaceRunID != "") {
+		return nil, fmt.Errorf("invalid native checkpoint transfer scope")
+	}
 	if op == domain.RunnerWorkspaceOperationCheckpointExport || op == domain.RunnerWorkspaceOperationCheckpointUpload {
+		if scope != "" && op == domain.RunnerWorkspaceOperationCheckpointExport && !domain.ValidRunnerWorkspaceIdentity(req.BoundCheckpointIdentity) {
+			return nil, fmt.Errorf("native checkpoint export requires the original workspace identity")
+		}
 		if op == domain.RunnerWorkspaceOperationCheckpointUpload {
+			if scope != "" && (info == nil || info.NativeArchiveID == "") {
+				return nil, fmt.Errorf("native checkpoint upload requires the original archive")
+			}
 			if info == nil || info.Size <= 0 || info.Size > WorkspaceCheckpointArchiveMaxBytes || len(info.SHA256) != 64 {
 				return nil, fmt.Errorf("invalid checkpoint upload manifest")
 			}
 			if _, err := hex.DecodeString(info.SHA256); err != nil {
 				return nil, err
+			}
+			if info.NativeArchiveID != "" {
+				id, err := hex.DecodeString(info.NativeArchiveID)
+				if err != nil || len(id) != 16 || req.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared || req.WorkspaceRunID != "" {
+					return nil, fmt.Errorf("invalid native checkpoint upload binding")
+				}
 			}
 		}
 		p.mu.Lock()
@@ -142,7 +160,7 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 			return nil, err
 		}
 		item := &checkpointTransfer{runID: req.RunID, root: root, file: f, mode: op, used: time.Now()}
-		item.info.ID = hex.EncodeToString(raw)
+		item.info.ID, item.info.NativeCheckpointScope = hex.EncodeToString(raw), scope
 		if op == domain.RunnerWorkspaceOperationCheckpointExport {
 			hash := sha256.New()
 			if err = CreateWorkspaceCheckpointToContext(ctx, root, checkpointContextWriter{ctx, io.MultiWriter(f, hash)}); err != nil {
@@ -155,6 +173,7 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 			item.info.Size, item.info.SHA256 = stat.Size(), hex.EncodeToString(hash.Sum(nil))
 		} else {
 			item.info.Size, item.info.SHA256 = info.Size, info.SHA256
+			item.info.NativeArchiveID = info.NativeArchiveID
 		}
 		item.used = time.Now()
 		p.mu.Lock()
@@ -177,7 +196,7 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 	}
 	item.mu.Lock()
 	defer item.mu.Unlock()
-	if item.runID != req.RunID || item.root != root {
+	if item.runID != req.RunID || item.root != root || item.info.NativeCheckpointScope != scope {
 		return nil, fmt.Errorf("checkpoint transfer scope mismatch")
 	}
 	item.used = time.Now()
@@ -200,7 +219,7 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 		if _, err := item.file.ReadAt(data, info.Offset); err != nil {
 			return nil, err
 		}
-		return domain.WorkspaceCheckpointTransfer{ID: info.ID, Offset: info.Offset, Data: data}, nil
+		return domain.WorkspaceCheckpointTransfer{ID: info.ID, Offset: info.Offset, Data: data, NativeCheckpointScope: scope}, nil
 	case domain.RunnerWorkspaceOperationCheckpointAppend:
 		if item.mode != domain.RunnerWorkspaceOperationCheckpointUpload || len(info.Data) == 0 || len(info.Data) > WorkspaceCheckpointChunkBytes || info.Offset != item.offset || int64(len(info.Data)) > item.info.Size-item.offset {
 			return nil, fmt.Errorf("invalid checkpoint chunk offset or size")
@@ -210,7 +229,7 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 		if err != nil {
 			return nil, err
 		}
-		return domain.WorkspaceCheckpointTransfer{ID: info.ID, Offset: item.offset}, nil
+		return domain.WorkspaceCheckpointTransfer{ID: info.ID, Offset: item.offset, NativeCheckpointScope: scope}, nil
 	case domain.RunnerWorkspaceOperationCheckpointCommit:
 		if item.mode != domain.RunnerWorkspaceOperationCheckpointUpload || item.offset != item.info.Size {
 			return nil, fmt.Errorf("incomplete checkpoint upload")
@@ -229,12 +248,65 @@ func (p *CheckpointTransfers) handle(ctx context.Context, root string, req domai
 		if _, err := item.file.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		if err := RestoreWorkspaceCheckpointFrom(root, checkpointContextReader{ctx, item.file}); err != nil {
+		var receipt []byte
+		if item.info.NativeArchiveID != "" {
+			digest := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", item.info.NativeArchiveID, item.info.Size, item.info.SHA256)))
+			receipt = digest[:]
+			confirmed, err := confirmNativeCheckpointReceipt(root, receipt)
+			if err != nil {
+				return nil, err
+			}
+			if confirmed {
+				return map[string]bool{"restored": true}, nil
+			}
+		}
+		if err := restoreWorkspaceCheckpointFrom(root, checkpointContextReader{ctx, item.file}, receipt); err != nil {
 			return nil, err
 		}
 		return map[string]bool{"restored": true}, nil
 	}
 	return nil, fmt.Errorf("unsupported checkpoint transfer operation")
+}
+
+func confirmNativeCheckpointReceipt(root string, receipt []byte) (bool, error) {
+	mismatch := fmt.Errorf("workspace restore receipt differs from the requested archive")
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !info.IsDir() {
+		return false, mismatch
+	}
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer base.Close()
+	actual, err := base.Stat(".")
+	if err != nil || !os.SameFile(info, actual) {
+		return false, mismatch
+	}
+	marker, err := base.Lstat(nativeCheckpointReceipt)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || !marker.Mode().IsRegular() || marker.Size() != int64(len(receipt)) {
+		return false, mismatch
+	}
+	file, err := base.OpenFile(nativeCheckpointReceipt, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(marker, opened) {
+		return false, mismatch
+	}
+	stored, err := io.ReadAll(io.LimitReader(file, int64(len(receipt)+1)))
+	if err != nil || !bytes.Equal(stored, receipt) {
+		return false, mismatch
+	}
+	return true, nil
 }
 
 // Checkpoint files are created with os.CreateTemp in the process temp

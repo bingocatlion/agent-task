@@ -13,13 +13,18 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	stdsync "sync"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runnerstore"
+	"agentflow/internal/runnertaskstore"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -89,11 +94,20 @@ const (
 
 type runnersHandlers struct {
 	*deps
-	runnerWaiters   *runnerWaiterRegistry
-	runnerControls  *runnerControlHub
-	assistant       *assistantHandlers
-	runnerBindMu    stdsync.Mutex
-	runnerBindCodes map[string]runnerBindCode
+	nativeGitCheckout nativeGitCheckoutAuthority
+	taskStore         runnertaskstore.Store
+	runnerWaiters     *runnerWaiterRegistry
+	runnerControls    *runnerControlHub
+	assistant         *assistantHandlers
+	runnerBindMu      stdsync.Mutex
+	runnerBindCodes   map[string]runnerBindCode
+}
+
+func (d *deps) runnerRegistry() runnerstore.Registry {
+	if d.runnerStore != nil {
+		return d.runnerStore
+	}
+	return d.repo.RunnersRepo
 }
 
 // ---------- waiter registry ----------
@@ -159,14 +173,23 @@ func (w *runnerWaiter) accepts(providers []string) bool {
 // startRunnerSweeper recovers tasks whose lease expired (runner slept or
 // crashed) and marks silent runners offline. Both thresholds follow the
 // defaults recommended in cli-connect.md.
-func (h *runnersHandlers) startRunnerSweeper() {
+func (h *runnersHandlers) startRunnerSweeper(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(runnerSweepInterval)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 			now := time.Now().UTC()
-			h.repo.MarkOfflineRunners(runnerOfflineThreshold, now)
-			recovered, err := h.repo.ExpireRunnerTasks(now)
+			h.runnerRegistry().MarkOfflineRunners(runnerOfflineThreshold, now)
+			if h.engine == nil {
+				// The separate native Worker owns task lease recovery.
+				continue
+			}
+			recovered, err := h.taskStore.ExpireRunnerTasks(now)
 			if err != nil {
 				continue
 			}
@@ -194,7 +217,7 @@ func (h *runnersHandlers) runnerFromSession(r *http.Request) (domain.Runner, boo
 		return domain.Runner{}, false
 	}
 	sum := sha256.Sum256([]byte(raw))
-	return h.repo.RunnerSessionByHash(hex.EncodeToString(sum[:]))
+	return h.runnerRegistry().RunnerSessionByHash(hex.EncodeToString(sum[:]))
 }
 
 // runnerSessionAuth resolves the runner session for task-plane handlers and
@@ -202,10 +225,14 @@ func (h *runnersHandlers) runnerFromSession(r *http.Request) (domain.Runner, boo
 func (h *runnersHandlers) runnerSessionAuth(c *gin.Context) (domain.Runner, bool) {
 	runner, ok := h.runnerFromSession(c.Request)
 	if !ok {
-		c.Header("WWW-Authenticate", `Bearer realm="AgentFlow Runner"`)
-		c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid runner session"})
+		writeInvalidRunnerSession(c)
 	}
 	return runner, ok
+}
+
+func writeInvalidRunnerSession(c *gin.Context) {
+	c.Header("WWW-Authenticate", `Bearer realm="AgentFlow Runner"`)
+	c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid runner session"})
 }
 
 func newRunnerSessionToken() (string, string, error) {
@@ -224,9 +251,12 @@ func newRunnerSessionToken() (string, string, error) {
 func (h *runnersHandlers) runners(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	mine := strings.TrimSpace(c.Query("mine")) == "1"
+	if h.fixedExecution && projectID != "" && !h.requireProjectReader(c, projectID) {
+		return
+	}
 	user, signedIn := h.requestUser(c.Request, true)
 	if !mine && projectID == "" && (!signedIn || h.isPlatformAdmin(c.Request)) {
-		list := domain.PublicRunners(h.repo.Runners())
+		list := domain.PublicRunners(h.runnerProjectAccess().Runners())
 		if !signedIn {
 			for i := range list {
 				list[i].SharedProjectIDs = nil
@@ -243,7 +273,7 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 	if mine {
 		projectID = ""
 	}
-	list := h.repo.RunnersForUser(user.ID, projectID)
+	list := h.runnerProjectAccess().RunnersForUser(user.ID, projectID)
 	var loads map[string]domain.RunnerLoad
 	if mine || projectID != "" {
 		ids := make([]string, 0, len(list))
@@ -251,7 +281,11 @@ func (h *runnersHandlers) runners(c *gin.Context) {
 			ids = append(ids, runner.ID)
 		}
 		var err error
-		loads, err = h.repo.RunnerLoadSnapshots(ids)
+		if h.fixedExecution {
+			loads, err = h.runHTTPStorage().(runstore.FixedRunnerLoadReader).FixedRunnerLoads(c.Request.Context(), ids)
+		} else {
+			loads, err = h.admissionStorage().RunnerLoadSnapshots(ids)
+		}
 		if err != nil {
 			respond(c, err)
 			return
@@ -293,11 +327,12 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		return
 	}
 	projectID := strings.TrimSpace(c.Query("projectId"))
-	var defaults repo.RunnerDefaults
+	team := h.runnerTeamAccess()
+	var defaults runnerstore.RunnerDefaults
 	if c.Query("conversation") == "1" {
-		defaults = h.repo.ResolveConversationRunnerDefaults(user.ID, projectID)
+		defaults = team.ResolveConversationRunnerDefaults(user.ID, projectID)
 	} else {
-		defaults = h.repo.ResolveRunnerDefaults(user.ID, projectID)
+		defaults = team.ResolveRunnerDefaults(user.ID, projectID)
 	}
 	runner := defaults.Runner
 	platform, err := h.platformRunnerStatus(c.Request.Context(), projectID, h.isPlatformAdmin(c.Request))
@@ -325,7 +360,7 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 }
 
 func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID string, canEdit bool) (domain.PlatformRunnerStatus, error) {
-	loads, err := h.repo.LoadSnapshots(nil)
+	loads, err := h.admissionStorage().LoadSnapshots(nil)
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
@@ -333,7 +368,7 @@ func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID st
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
-	load := loads[repo.PlatformAdmissionBucketKey]
+	load := loads[runstore.PlatformAdmissionBucketKey]
 	status := domain.PlatformRunnerStatus{
 		Name: domain.PlatformRunnerName, Status: domain.RunnerStatusOffline,
 		RunLimit: h.repo.PlatformRunnerRunLimit(), CanEditLimit: canEdit, Load: &load,
@@ -366,8 +401,8 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	if err := h.repo.SetRunnerSharedProjects(id, user.ID, input.ProjectIDs); err != nil {
-		if errors.Is(err, repo.ErrRunnerProjectDenied) {
+	if err := h.runnerProjectAccess().SetRunnerSharedProjects(id, user.ID, input.ProjectIDs); err != nil {
+		if errors.Is(err, runnerstore.ErrProjectDenied) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "只能共享给你有写权限的项目"})
 			return
 		}
@@ -378,10 +413,14 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 }
 
 func runnerPreferenceError(c *gin.Context, err error) {
+	if _, ok := apperr.As(err); ok {
+		respond(c, err)
+		return
+	}
 	switch {
-	case errors.Is(err, repo.ErrRunnerNotFound):
+	case errors.Is(err, runnerstore.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
-	case errors.Is(err, repo.ErrRunnerShareForbidden), errors.Is(err, repo.ErrRunnerProjectDenied):
+	case errors.Is(err, runnerstore.ErrShareForbidden), errors.Is(err, runnerstore.ErrProjectDenied), errors.Is(err, runnerstore.ErrPersonalSelection):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -397,7 +436,7 @@ func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理执行机器"})
 		return
 	}
-	runner, found := h.repo.Runner(strings.TrimSpace(c.Param("id")))
+	runner, found := h.runnerRegistry().Runner(strings.TrimSpace(c.Param("id")))
 	if !found {
 		c.JSON(http.StatusOK, map[string]bool{"ok": true})
 		return
@@ -410,7 +449,7 @@ func (h *runnersHandlers) runnerRemove(c *gin.Context) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "机器在线，请先在该机器上执行卸载命令，或停止后再移除"})
 		return
 	}
-	if err := h.repo.DeregisterRunner(runner.ID, time.Now().UTC()); err != nil && err != repo.ErrRunnerNotFound {
+	if err := h.runnerRegistry().DeregisterRunner(runner.ID, time.Now().UTC()); err != nil && !errors.Is(err, runnerstore.ErrNotFound) {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -436,7 +475,8 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "runLimit 需为非负整数，0 表示不限制"})
 		return
 	}
-	runner, found := h.repo.Runner(strings.TrimSpace(c.Param("id")))
+	registry := h.runnerRegistry()
+	runner, found := registry.Runner(strings.TrimSpace(c.Param("id")))
 	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
 		return
@@ -445,9 +485,18 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": "只能设置自己绑定的执行机器"})
 		return
 	}
-	if err := h.repo.SetRunnerRunLimit(runner.ID, *input.RunLimit); err != nil {
-		if err == repo.ErrRunnerNotFound {
+	store, ok := registry.(runnerstore.OwnedRunLimitWriter)
+	if !ok {
+		fixedExecutionUnavailable(c)
+		return
+	}
+	if err := store.SetOwnedRunnerRunLimit(c.Request.Context(), runner.ID, user.ID, *input.RunLimit); err != nil {
+		if errors.Is(err, runnerstore.ErrNotFound) {
 			c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
+			return
+		}
+		if errors.Is(err, runnerstore.ErrShareForbidden) {
+			c.JSON(http.StatusForbidden, map[string]string{"error": "只能设置自己绑定的执行机器"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -456,7 +505,7 @@ func (h *runnersHandlers) runnerRunLimitSet(c *gin.Context) {
 	if h.engine != nil && (*input.RunLimit == 0 || (runner.RunLimit > 0 && *input.RunLimit > runner.RunLimit)) {
 		h.engine.PromoteQueuedRunsAsync()
 	}
-	runner, _ = h.repo.Runner(runner.ID)
+	runner, _ = registry.Runner(runner.ID)
 	c.JSON(http.StatusOK, domain.PublicRunner(runner))
 }
 
@@ -529,30 +578,12 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 			return
 		}
 	}
-	if runnerID != "" {
-		runner, found := h.repo.Runner(runnerID)
-		if !found {
-			c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
-			return
-		}
-		if projectID == "" && runner.OwnerUserID != user.ID {
-			c.JSON(http.StatusForbidden, map[string]string{"error": "只能选择自己绑定的执行机器"})
-			return
-		}
-		if projectID != "" && !h.repo.CanUseRunner(runner, projectID, user.ID) {
-			runnerPreferenceError(c, repo.ErrRunnerProjectDenied)
-			return
-		}
-		if reason := runner.DefaultSelectionBlocker(); reason != "" {
-			c.JSON(http.StatusConflict, map[string]string{"error": reason})
-			return
-		}
+	team := h.runnerTeamAccess()
+	if err := team.SelectRunnerPreference(user.ID, projectID, runnerID, mode, time.Now().UTC()); err != nil {
+		runnerPreferenceError(c, err)
+		return
 	}
 	if projectID != "" {
-		if err := h.repo.SetProjectRunnerPreference(user.ID, projectID, runnerID, mode); err != nil {
-			runnerPreferenceError(c, err)
-			return
-		}
 		message := "已设为你在此项目的默认执行机器"
 		switch {
 		case mode == domain.RunnerSelectionModeAuto:
@@ -562,16 +593,8 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 		case runnerID == "":
 			message = "已清除此项目的默认执行机器"
 		}
-		defaults := h.repo.ResolveRunnerDefaults(user.ID, projectID)
+		defaults := team.ResolveRunnerDefaults(user.ID, projectID)
 		c.JSON(http.StatusOK, gin.H{"runnerId": defaults.Runner.ID, "projectRunnerMode": defaults.ProjectRunnerMode, "message": message})
-		return
-	}
-	if err := h.repo.SetDefaultRunner(user.ID, runnerID, time.Now().UTC()); err != nil {
-		if err == repo.ErrRunnerNotFound {
-			c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	if runnerID == "" {
@@ -614,7 +637,7 @@ func (h *runnersHandlers) runnerRuntimeStatus(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理执行机器"})
 		return
 	}
-	runner, found := h.repo.Runner(input.RunnerID)
+	runner, found := h.runnerRegistry().Runner(input.RunnerID)
 	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
 		return
@@ -644,7 +667,7 @@ func (h *runnersHandlers) runnerRuntimeStatus(c *gin.Context) {
 			return
 		}
 	}
-	runner, _ = h.repo.Runner(input.RunnerID)
+	runner, _ = h.runnerRegistry().Runner(input.RunnerID)
 	c.JSON(http.StatusOK, domain.PublicRunner(runner))
 }
 
@@ -660,9 +683,22 @@ func (h *runnersHandlers) runnerDisconnect(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.MarkRunnerOffline(runner.ID, time.Now().UTC()); err != nil {
-		if err == repo.ErrRunnerNotFound {
-			c.JSON(http.StatusOK, map[string]bool{"ok": true})
+	now := time.Now().UTC()
+	registry := h.runnerRegistry()
+	controls, guarded := registry.(runnerstore.SessionControls)
+	var err error
+	if guarded {
+		err = controls.MarkRunnerOfflineForSession(runner.ID, runner.SessionTokenHash, now)
+	} else {
+		err = registry.MarkRunnerOffline(runner.ID, now)
+	}
+	if err != nil {
+		if errors.Is(err, runnerstore.ErrNotFound) {
+			if guarded {
+				writeInvalidRunnerSession(c)
+			} else {
+				c.JSON(http.StatusOK, map[string]bool{"ok": true})
+			}
 			return
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -755,6 +791,9 @@ func (h *runnersHandlers) resolveRunnerRegistrant(r *http.Request) (ownerUserID 
 		return userID, true
 	}
 	if bootstrap := runnerBootstrapToken(); bootstrap != "" && constantTimeEqual(provided, bootstrap) {
+		if h.desktopDispatch != nil {
+			return h.desktopDispatch.UserID, isLoopbackAddr(r.RemoteAddr)
+		}
 		return 0, true
 	}
 	if user, userOK := h.requestUser(r, true); userOK && user.ID > 0 {
@@ -773,9 +812,22 @@ func (h *runnersHandlers) runnerDeregister(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.DeregisterRunner(runner.ID, time.Now().UTC()); err != nil {
-		if err == repo.ErrRunnerNotFound {
-			c.JSON(http.StatusOK, map[string]bool{"ok": true})
+	now := time.Now().UTC()
+	registry := h.runnerRegistry()
+	controls, guarded := registry.(runnerstore.SessionControls)
+	var err error
+	if guarded {
+		err = controls.DeregisterRunnerForSession(runner.ID, runner.SessionTokenHash, now)
+	} else {
+		err = registry.DeregisterRunner(runner.ID, now)
+	}
+	if err != nil {
+		if errors.Is(err, runnerstore.ErrNotFound) {
+			if guarded {
+				writeInvalidRunnerSession(c)
+			} else {
+				c.JSON(http.StatusOK, map[string]bool{"ok": true})
+			}
 			return
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -848,7 +900,8 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 		OwnerUserID:            owner,
 		LastSeenAt:             &now,
 	}
-	existing, found := h.repo.Runner(strings.TrimSpace(input.RunnerID))
+	registry := h.runnerRegistry()
+	existing, found := registry.Runner(strings.TrimSpace(input.RunnerID))
 	renew := found && existing.OwnerUserID == owner
 	if renew {
 		runner.ID = existing.ID
@@ -865,8 +918,8 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 	expires := now.Add(runnerSessionTTL)
 	runner.SessionTokenHash = hash
 	runner.SessionExpiresAt = &expires
-	if err := h.repo.RegisterRunner(runner, renew); err != nil {
-		if errors.Is(err, repo.ErrRunnerNotFound) {
+	if err := registry.RegisterRunner(runner, renew); err != nil {
+		if errors.Is(err, runnerstore.ErrNotFound) {
 			c.JSON(http.StatusConflict, gin.H{"error": "runner registration changed; retry"})
 			return
 		}
@@ -883,27 +936,7 @@ func (h *runnersHandlers) runnerRegister(c *gin.Context) {
 }
 
 func normalizeRunnerRuntimes(reported, existing []domain.RunnerRuntime) []domain.RunnerRuntime {
-	preferences := map[string]domain.RunnerRuntime{}
-	for _, rt := range existing {
-		preferences[strings.ToLower(strings.TrimSpace(rt.Provider))] = rt
-	}
-	out := append([]domain.RunnerRuntime(nil), reported...)
-	for i := range out {
-		previous := preferences[strings.ToLower(strings.TrimSpace(out[i].Provider))]
-		if previous.Status == domain.RuntimeStatusDisabled {
-			out[i].Status = domain.RuntimeStatusDisabled
-		}
-		if domain.IsAgentCLIKind(out[i].Provider) && !domain.SupportsRunnerLogin(out[i].Provider) {
-			out[i].AuthMode = domain.RuntimeAuthPersonal
-		} else if previous.AuthMode == domain.RuntimeAuthLocal || previous.AuthMode == domain.RuntimeAuthPersonal {
-			out[i].AuthMode = previous.AuthMode
-		} else if strings.EqualFold(out[i].Provider, "codebuddy") {
-			out[i].AuthMode = domain.RuntimeAuthPersonal
-		} else {
-			out[i].AuthMode = domain.RuntimeAuthLocal
-		}
-	}
-	return out
+	return runnerstore.NormalizeRuntimes(reported, existing)
 }
 
 // ---------- heartbeat ----------
@@ -928,7 +961,20 @@ func (h *runnersHandlers) runnerHeartbeat(c *gin.Context) {
 	}
 	now := time.Now().UTC()
 	expires := now.Add(runnerSessionTTL)
-	if err := h.repo.RunnerHeartbeat(runner.ID, input.Runtimes, strings.TrimSpace(input.Version), input.NativeSandboxAvailable, now, expires); err != nil {
+	version := strings.TrimSpace(input.Version)
+	registry := h.runnerRegistry()
+	controls, guarded := registry.(runnerstore.SessionControls)
+	var err error
+	if guarded {
+		err = controls.RunnerHeartbeatForSession(runner.ID, runner.SessionTokenHash, input.Runtimes, version, input.NativeSandboxAvailable, now, expires)
+	} else {
+		err = registry.RunnerHeartbeat(runner.ID, input.Runtimes, version, input.NativeSandboxAvailable, now, expires)
+	}
+	if guarded && errors.Is(err, runnerstore.ErrNotFound) {
+		writeInvalidRunnerSession(c)
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -946,7 +992,7 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		tasks := h.repo.RunnerTasks()
+		tasks := h.taskStore.RunnerTasks()
 		for i := range tasks {
 			tasks[i] = domain.PublicRunnerTask(tasks[i])
 			if len(tasks[i].Prompt) > 512 {
@@ -991,12 +1037,12 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 			Status:      domain.RunnerTaskQueued,
 			MaxAttempts: input.MaxAttempts,
 		}
-		if err := h.repo.PutRunnerTask(task); err != nil {
+		if err := h.taskStore.PutRunnerTask(task); err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 		// Re-read so the response carries the persisted timestamps.
-		created, ok := h.repo.RunnerTask(task.ID)
+		created, ok := h.taskStore.RunnerTask(task.ID)
 		if !ok {
 			created = task
 		}
@@ -1007,6 +1053,8 @@ func (h *runnersHandlers) runnerTasksCollection(c *gin.Context) {
 }
 
 // ---------- long-poll claim ----------
+
+var errRunnerClaimSessionChanged = errors.New("runner session changed during claim")
 
 func runnerLongPollTimeout() time.Duration {
 	if raw := strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT")); raw != "" {
@@ -1039,6 +1087,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		Capacity                    int      `json:"capacity"`
 		Preflight                   bool     `json:"preflight"`
 		NoWait                      bool     `json:"noWait"`
+		SupportsTaskAttempt         bool     `json:"supportsTaskAttempt"`
 		SupportsGitSSHKnownHosts    bool     `json:"supportsGitSshKnownHosts"`
 		SupportsDockerSandboxLimits bool     `json:"supportsDockerSandboxLimits"`
 	}
@@ -1052,35 +1101,76 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 	if input.Capacity <= 0 {
 		input.Capacity = 1
 	}
+	sessionVerifier, guarded := h.runnerRegistry().(runnerstore.SessionVerifier)
+	verifySession := func() error {
+		if !guarded {
+			return nil
+		}
+		valid, err := sessionVerifier.CheckRunnerSession(c.Request.Context(), runner.ID, runner.SessionTokenHash)
+		if err != nil {
+			return errors.New("runner session verification failed")
+		}
+		if !valid {
+			return errRunnerClaimSessionChanged
+		}
+		return nil
+	}
+	writeClaimError := func(err error) {
+		if errors.Is(err, errRunnerClaimSessionChanged) {
+			writeInvalidRunnerSession(c)
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	}
+	// Authentication already checked the initial request. An open poll
+	// needs a fresh check before it comes back around to the queue.
+	firstClaim := true
 	claimOrSignal := func() (domain.RunnerTask, bool, error) {
+		if !firstClaim {
+			if err := verifySession(); err != nil {
+				return domain.RunnerTask{}, false, err
+			}
+		}
+		firstClaim = false
 		if input.Preflight {
-			available, err := h.repo.RunnerTaskAvailable(runner.ID, input.AvailableRuntimes)
+			available, err := h.taskStore.RunnerTaskAvailable(runner.ID, input.AvailableRuntimes, input.SupportsTaskAttempt)
 			return domain.RunnerTask{}, available, err
 		}
 		for {
-			task, claimed, err := h.repo.ClaimRunnerTask(runner.ID, input.AvailableRuntimes, time.Now().UTC(), runnerTaskLeaseTTL)
-			if err != nil || !claimed || task.Sandbox == nil {
+			task, claimed, err := h.taskStore.ClaimRunnerTask(runner.ID, input.AvailableRuntimes, time.Now().UTC(), runnerTaskLeaseTTL, input.SupportsTaskAttempt)
+			if err != nil || !claimed {
 				return task, claimed, err
 			}
-			profile := task.Sandbox.Profile
-			switch {
-			case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
-				err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
-			case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
-				err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
-			case task.RunID != "" && task.Action == "":
-				err = domain.ValidateFrozenSandbox(profile)
-				if err == nil {
-					task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
+			if task.Sandbox != nil {
+				profile := task.Sandbox.Profile
+				switch {
+				case profile.Privileged && c.GetHeader(domain.RunnerPrivilegedSandboxHeader) != "1":
+					err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
+				case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
+					err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
+				case task.RunID != "" && (task.Action == "" || task.Action == domain.RunnerTaskActionReworkScript):
+					err = domain.ValidateFrozenSandbox(profile)
+					if err == nil {
+						task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)
+						if err == nil && guarded {
+							err = checkNativeCredentialEnvironment(profile, task.ProjectCredentialEnv)
+						}
+					}
 				}
 			}
+			if err == nil && h.fixedExecution {
+				err = h.resolveFixedRunnerGitCheckout(c.Request.Context(), &task, runner)
+			}
 			if err != nil {
-				// Finish the task before sending an unusable sandbox to the runner.
-				if finishErr := h.repo.CompleteRunnerTask(task.ID, runner.ID, domain.RunnerTaskFailed, nil, "", err.Error(), nil, nil, time.Now().UTC()); finishErr != nil {
+				// Fail the attempt before sending an unusable invocation to the Runner.
+				if finishErr := h.taskStore.CompleteRunnerTask(task.ID, runner.ID, task.Attempt, domain.RunnerTaskFailed, nil, "", err.Error(), nil, nil, time.Now().UTC()); finishErr != nil {
 					return domain.RunnerTask{}, false, finishErr
 				}
 				if ctxErr := c.Request.Context().Err(); ctxErr != nil {
 					return domain.RunnerTask{}, false, ctxErr
+				}
+				if err := verifySession(); err != nil {
+					return domain.RunnerTask{}, false, err
 				}
 				continue
 			}
@@ -1089,13 +1179,23 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 	}
 	respond := func(task domain.RunnerTask) {
 		if input.Preflight {
+			if err := verifySession(); err != nil {
+				writeClaimError(err)
+				return
+			}
 			c.JSON(http.StatusOK, map[string]bool{"taskAvailable": true})
 			return
 		}
 		if len(task.ProjectCredentialEnv) > 0 {
 			c.Header("Cache-Control", "no-store")
 		}
-		if task.Invocation != nil && task.Invocation.GitSSHUserID > 0 && runner.SupportsGitSSH() && len(task.Invocation.GitSSHRemotes()) > 0 {
+		if h.fixedExecution && task.Invocation != nil {
+			task.Invocation.GitSSHUserID, task.Invocation.GitHTTPUserID = 0, 0
+			if task.Invocation.VerifiedGitHTTPS {
+				c.Header("Cache-Control", "no-store")
+			}
+		}
+		if h.repo != nil && task.Invocation != nil && task.Invocation.GitSSHUserID > 0 && runner.SupportsGitSSH() && len(task.Invocation.GitSSHRemotes()) > 0 {
 			task.Invocation.GitSSHKeys = h.repo.GitSSHKeysForRemotes(task.Invocation.GitSSHUserID, task.Invocation.GitSSHRemotes())
 			if input.SupportsGitSSHKnownHosts {
 				ctx := gitwork.WithSSHKnownHostsLookup(c.Request.Context(), h.repo.PlatformSSHKnownHosts)
@@ -1104,11 +1204,15 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 			task.Invocation.GitSSHUserID = 0
 			c.Header("Cache-Control", "no-store")
 		}
-		if task.Invocation != nil && task.Invocation.GitHTTPUserID > 0 && runner.SupportsGitHTTP() {
+		if h.repo != nil && task.Invocation != nil && task.Invocation.GitHTTPUserID > 0 && runner.SupportsGitHTTP() {
 			credentials := h.repo.GitHTTPCredentialSecrets(c.Request.Context(), task.Invocation.GitHTTPUserID)
 			task.Invocation.GitHTTPCredentials = runner.FilterGitHTTPCredentials(credentials)
 			task.Invocation.GitHTTPUserID = 0
 			c.Header("Cache-Control", "no-store")
+		}
+		if err := verifySession(); err != nil {
+			writeClaimError(err)
+			return
 		}
 		c.JSON(http.StatusOK, map[string]any{"task": resolveRunnerTaskSandbox(task, runner.OS)})
 	}
@@ -1120,7 +1224,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		}
 		task, claimed, err := claimOrSignal()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeClaimError(err)
 			return
 		}
 		if claimed {
@@ -1145,7 +1249,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 		task, claimed, err = claimOrSignal()
 		if err != nil {
 			h.runnerWaiters.unregister(waiter)
-			c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeClaimError(err)
 			return
 		}
 		if claimed {
@@ -1183,7 +1287,7 @@ func (h *runnersHandlers) runnerTaskGet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	task, exists := h.repo.RunnerTask(c.Param("id"))
+	task, exists := h.taskStore.RunnerTask(c.Param("id"))
 	if !exists || !runnerMaySeeTask(runner, task) {
 		c.Status(http.StatusNotFound)
 		return
@@ -1225,7 +1329,7 @@ func runnerMaySeeTask(runner domain.Runner, task domain.RunnerTask) bool {
 // exposes every project's prompts. Only platform admins may use it once
 // authentication is enabled; the engine dispatches workflow tasks directly.
 func (h *runnersHandlers) requireRunnerTaskAdmin(c *gin.Context) bool {
-	if !authRequired() || h.isPlatformAdmin(c.Request) {
+	if !h.authRequired() || h.isPlatformAdmin(c.Request) {
 		return true
 	}
 	c.JSON(http.StatusForbidden, map[string]string{"error": "只有平台管理员可以直接管理执行机器任务"})
@@ -1240,7 +1344,7 @@ func (h *runnersHandlers) runnerTaskCancel(c *gin.Context) {
 		return
 	}
 	taskID := c.Param("id")
-	if err := h.repo.CancelRunnerTask(taskID, time.Now().UTC()); err != nil {
+	if err := h.taskStore.CancelRunnerTask(taskID, time.Now().UTC()); err != nil {
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1255,12 +1359,26 @@ func (h *runnersHandlers) runnerTaskEventsOut(c *gin.Context) {
 	if !ok {
 		return
 	}
-	task, exists := h.repo.RunnerTask(c.Param("id"))
+	task, exists := h.taskStore.RunnerTask(c.Param("id"))
 	if !exists || !runnerMaySeeTask(runner, task) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.JSON(http.StatusOK, h.repo.RunnerTaskEvents(task.ID))
+	c.JSON(http.StatusOK, h.taskStore.RunnerTaskEvents(task.ID))
+}
+
+func runnerTaskAttempt(c *gin.Context) int {
+	raw := c.GetHeader(domain.RunnerTaskAttemptHeader)
+	if raw == "" {
+		// Older runners can finish an initial claim. A reclaimed task requires
+		// the generation explicitly to avoid accepting an old request.
+		return 1
+	}
+	attempt, err := strconv.Atoi(raw)
+	if err != nil || attempt < 1 {
+		return 0
+	}
+	return attempt
 }
 
 // runnerTaskStart acknowledges the runner picked up the leased task.
@@ -1272,8 +1390,8 @@ func (h *runnersHandlers) runnerTaskStart(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.StartRunnerTask(c.Param("id"), runner.ID, time.Now().UTC()); err != nil {
-		if err == repo.ErrRunnerTaskLeaseLost {
+	if err := h.taskStore.StartRunnerTask(c.Param("id"), runner.ID, runnerTaskAttempt(c), time.Now().UTC()); err != nil {
+		if errors.Is(err, runnertaskstore.ErrLeaseLost) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
 			return
 		}
@@ -1292,16 +1410,17 @@ func (h *runnersHandlers) runnerTaskLeaseRenew(c *gin.Context) {
 	if !ok {
 		return
 	}
-	desired, err := h.repo.RenewRunnerTaskLease(c.Param("id"), runner.ID, runnerTaskLeaseTTL, time.Now().UTC())
+	now := time.Now().UTC()
+	desired, err := h.taskStore.RenewRunnerTaskLease(c.Param("id"), runner.ID, runnerTaskAttempt(c), runnerTaskLeaseTTL, now)
 	if err != nil {
-		if err == repo.ErrRunnerTaskLeaseLost {
+		if errors.Is(err, runnertaskstore.ErrLeaseLost) {
 			c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, map[string]any{"leaseUntil": time.Now().UTC().Add(runnerTaskLeaseTTL), "desiredState": desired})
+	c.JSON(http.StatusOK, map[string]any{"leaseUntil": now.Add(runnerTaskLeaseTTL), "desiredState": desired})
 }
 
 // runnerTaskEventsIngest accepts batched task events from the lease owner.
@@ -1314,45 +1433,58 @@ func (h *runnersHandlers) runnerTaskEventsIngest(c *gin.Context) {
 		return
 	}
 	taskID := c.Param("id")
-	task, exists := h.repo.RunnerTask(taskID)
-	if !exists {
-		c.Status(http.StatusNotFound)
-		return
-	}
-	// Events are accepted from the lease owner; retries after a lease loss
-	// are idempotent through (task_id, seq) anyway.
-	if task.LeaseOwner != runner.ID || (task.Status != domain.RunnerTaskLeased && task.Status != domain.RunnerTaskRunning) {
-		c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
-		return
-	}
 	var input struct {
 		Events []domain.RunnerTaskEvent `json:"events"`
 	}
 	if !decode(c, &input) {
 		return
 	}
-	if len(input.Events) == 0 {
-		c.JSON(http.StatusOK, map[string]int{"accepted": 0})
-		return
-	}
 	if len(input.Events) > 500 {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "单批事件数量不能超过 500"})
 		return
 	}
+	now := time.Now().UTC()
 	for i := range input.Events {
+		if input.Events[i].Seq <= 0 || input.Events[i].Seq >= domain.RunnerEventSequenceLimit {
+			c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid task event sequence"})
+			return
+		}
 		if input.Events[i].Type == "" {
 			input.Events[i].Type = "stdout"
 		}
 		if input.Events[i].Ts.IsZero() {
-			input.Events[i].Ts = time.Now().UTC()
+			input.Events[i].Ts = now
 		}
 	}
-	accepted, err := h.repo.AppendRunnerTaskEvents(taskID, input.Events)
+	accepted, err := h.taskStore.AppendLeasedRunnerTaskEvents(taskID, runner.ID, runnerTaskAttempt(c), now, input.Events)
 	if err != nil {
+		if errors.Is(err, runnertaskstore.ErrLeaseLost) {
+			if _, exists := h.taskStore.RunnerTaskControl(taskID); !exists {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, map[string]int{"accepted": accepted})
+}
+
+type runnerTaskCompletionReceipts interface {
+	VerifyRunnerTaskCompletion(ctx context.Context, id, runnerID string, attempt int, status string, exitCode *int,
+		result, errMsg string, artifacts map[string]string, outputs *domain.RunnerTaskOutputs) (bool, error)
+	CompleteRunnerTaskWithOutcome(id, runnerID string, attempt int, status string, exitCode *int,
+		result, errMsg string, artifacts map[string]string, outputs *domain.RunnerTaskOutputs, now time.Time) (bool, error)
+}
+
+func runnerTaskCompletionError(c *gin.Context, err error) {
+	if errors.Is(err, runnertaskstore.ErrLeaseLost) {
+		c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 }
 
 // runnerTaskComplete closes out a task with result and artifacts.
@@ -1393,20 +1525,47 @@ func (h *runnersHandlers) runnerTaskComplete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": message})
 		return
 	}
-	if input.Outputs != nil && (len(input.Outputs.FileBlobs) != 0 || len(input.Outputs.FileErrors) != 0) && !h.validateRunnerOutputTransfer(c, runner.ID, input.Outputs) {
-		return
-	}
-	if err := h.repo.CompleteRunnerTask(c.Param("id"), runner.ID, input.Status, input.ExitCode, input.Result, input.Error, input.Artifacts, input.Outputs, time.Now().UTC()); err != nil {
-		if err == repo.ErrRunnerTaskLeaseLost {
-			c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
+	taskID, attempt := c.Param("id"), runnerTaskAttempt(c)
+	receipts, scoped := h.taskStore.(runnerTaskCompletionReceipts)
+	if input.Outputs != nil && (len(input.Outputs.FileBlobs) != 0 || len(input.Outputs.FileErrors) != 0) {
+		var replyFromReceipt func() bool
+		if scoped {
+			replyFromReceipt = func() bool {
+				accepted, err := receipts.VerifyRunnerTaskCompletion(c.Request.Context(), taskID, runner.ID, attempt,
+					input.Status, input.ExitCode, input.Result, input.Error, input.Artifacts, input.Outputs)
+				if err != nil {
+					runnerTaskCompletionError(c, err)
+					return true
+				}
+				if accepted {
+					c.JSON(http.StatusOK, gin.H{"ok": true})
+				}
+				return accepted
+			}
+		}
+		if !h.validateRunnerOutputTransfer(c, runner.ID, input.Outputs, replyFromReceipt) {
 			return
 		}
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+
+	committed, now := true, time.Now().UTC()
+	var err error
+	if scoped {
+		committed, err = receipts.CompleteRunnerTaskWithOutcome(taskID, runner.ID, attempt, input.Status,
+			input.ExitCode, input.Result, input.Error, input.Artifacts, input.Outputs, now)
+	} else {
+		err = h.taskStore.CompleteRunnerTask(taskID, runner.ID, attempt, input.Status,
+			input.ExitCode, input.Result, input.Error, input.Artifacts, input.Outputs, now)
+	}
+	if err != nil {
+		runnerTaskCompletionError(c, err)
 		return
 	}
-	h.engine.NotifyRunnerTaskChanged(c.Param("id"))
-	if task, ok := h.repo.RunnerTask(c.Param("id")); ok {
-		h.engine.OnRunnerTaskCompleted(task)
+	if committed && h.engine != nil {
+		h.engine.NotifyRunnerTaskChanged(taskID)
+		if task, ok := h.taskStore.RunnerTask(taskID); ok {
+			h.engine.OnRunnerTaskCompleted(task)
+		}
 	}
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
@@ -1420,12 +1579,12 @@ func (h *runnersHandlers) runnerTaskControl(c *gin.Context) {
 	if !ok {
 		return
 	}
-	task, exists := h.repo.RunnerTaskControl(c.Param("id"))
+	task, exists := h.taskStore.RunnerTaskControl(c.Param("id"))
 	if !exists {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	if task.LeaseOwner != runner.ID {
+	if !task.HasLiveLease(runner.ID, runnerTaskAttempt(c), time.Now().UTC()) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
 		return
 	}
@@ -1446,6 +1605,13 @@ func (h *runnersHandlers) runnerTaskControl(c *gin.Context) {
 func validateRunnerTaskOutputs(outputs *domain.RunnerTaskOutputs) string {
 	if outputs == nil {
 		return ""
+	}
+	if outputs.WorkspaceIdentity != "" && !domain.ValidRunnerWorkspaceIdentity(outputs.WorkspaceIdentity) {
+		return "无效的执行工作区标识"
+	}
+	if outputs.WorkspaceCleanupWitness != "" && (!domain.ValidRunnerWorkspaceIdentity(outputs.WorkspaceCleanupWitness) ||
+		!domain.ValidRunnerWorkspaceIdentity(outputs.WorkspaceIdentity)) {
+		return "无效的执行工作区清理回执"
 	}
 	if len(outputs.Files) > 64 {
 		return "单次最多上报 64 个产物文件"

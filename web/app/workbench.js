@@ -646,7 +646,8 @@ function credentialFieldHTML({label,note='',name,type='password',value='',placeh
   return `<label class="credential-field"><span>${escapeHTML(label)}${note?`<em>${escapeHTML(note)}</em>`:''}</span><div class="credential-input${secret?'':' is-plain'}${hintTone?' is-'+(hintTone==='err'?'bad':hintTone==='ok'?'good':hintTone):''}"><input${id?` id="${id}"`:''} name="${name}" type="${type}" ${secret?'autocomplete="new-password"':'autocomplete="off" spellcheck="false"'}${secret?'':` value="${escapeHTML(value)}"`} placeholder="${escapeHTML(placeholder)}">${secret?`<button type="button" class="credential-eye" data-credential-eye aria-label="显示">${credentialGlyph('eye',15)}</button>`:''}</div>${hint!==null?`<small data-credential-hint="${name}"${hintTone?` class="is-${hintTone}"`:''}>${escapeHTML(hint)}</small>`:''}</label>`;
 }
 function credentialOAuthHTML(label,note){
-  return (typeof githubConnectHTML==='function'?githubConnectHTML():'')+`<div class="credential-oauth" data-gongfeng-oauth${state.gongfengOAuthEnabled?'':' hidden'}><a class="credential-btn secondary credential-ink" href="/api/auth/gongfeng/start" target="_blank" rel="noopener noreferrer">${credentialLogo(credentialKind('gitToken'),'is-mini')}<span>${label}</span></a><small>${note}</small></div>`;
+  const href=state.gongfengOAuthHref;
+  return (typeof githubConnectHTML==='function'?githubConnectHTML():'')+`<div class="credential-oauth" data-gongfeng-oauth${href?'':' hidden'}><a class="credential-btn secondary credential-ink"${href?` href="${escapeHTML(href)}"`:''} target="_blank" rel="noopener noreferrer">${credentialLogo(credentialKind('gitToken'),'is-mini')}<span>${label}</span></a><small>${note}</small></div>`;
 }
 function credentialPatWarningHTML(show){return `<div class="credential-note is-warn git-token-pat-warning"${show?'':' hidden'}>${credentialGlyph('alert',14)}<span>${CREDENTIAL_PAT_WARNING}</span></div>`}
 const GIT_TOKEN_REPLACE_HINT='保存后替换当前的令牌，对下一次任务生效';
@@ -1091,8 +1092,8 @@ async function saveCredential(key,values={},options={}){
   const user=state.currentUser,kind=credentialKind(key);
   let saved;
   if(key==='gitToken'){
-    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
-    const listed=await api(endpoint,{method:'PUT',body:JSON.stringify({...(existing?{id:existing.id}:{}),name:'GitHub',platform:'github',host:'github.com',username:'x-access-token',token:values.secret})});
+    const credentials=await api(`/api/users/${user.id}/git-http-credentials`),existing=credentials.find(credential=>credential.host==='github.com');
+    const listed=await api(`/api/users/${user.id}/git-http-credentials`,{method:'PUT',body:JSON.stringify({...(existing?{id:existing.id}:{}),name:'GitHub',platform:'github',host:'github.com',username:'x-access-token',token:values.secret})});
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialSavePayload(kind,values))});
   if(key==='gitToken'&&!options.verified)state.gitTokenVerify=null;
@@ -1104,8 +1105,8 @@ async function deleteCredential(key){
   const user=state.currentUser,kind=credentialKind(key);
   let saved;
   if(key==='gitToken'){
-    const endpoint=`/api/users/${user.id}/git-http-credentials`,credentials=await api(endpoint),existing=credentials.find(credential=>credential.host==='github.com');
-    const listed=existing?await api(`${endpoint}/${encodeURIComponent(existing.id)}`,{method:'DELETE'}):credentials;
+    const credentials=await api(`/api/users/${user.id}/git-http-credentials`),existing=credentials.find(credential=>credential.host==='github.com');
+    const listed=existing?await api(`/api/users/${user.id}/git-http-credentials/${encodeURIComponent(existing.id)}`,{method:'DELETE'}):credentials;
     saved={...credentialUser(),id:user.id,gitHubCredentialConfigured:listed.some(item=>item.host==='github.com'),gitHttpCredentialsConfigured:listed.length>0};
   }else saved=await api(`/api/users/${user.id}/credentials`,{method:'PUT',body:JSON.stringify(credentialClearPayload(kind))});
   if(key==='gitToken')state.gitTokenVerify=null;
@@ -1646,7 +1647,18 @@ async function renderPersonalSettings(){
   hydrateCredentialIcons(host);
   setTimeout(()=>panel.classList.remove('is-entering'),900);
   // Offer the OAuth shortcut only when the server has a Gongfeng application.
-  api('/api/auth/gongfeng',{silent:true}).then(capability=>{state.gongfengOAuthEnabled=!!capability?.enabled;document.querySelectorAll('[data-gongfeng-oauth]').forEach(el=>{el.hidden=!state.gongfengOAuthEnabled})}).catch(()=>{});
+  api('/api/auth/gongfeng',{silent:true})
+    .then(capability=>capability?.enabled?window.mantisEntryGongfengHref():'')
+    .catch(()=> '')
+    .then(href=>{
+      if(state.currentUser?.id!==user.id)return;
+      state.gongfengOAuthHref=href;
+      document.querySelectorAll('[data-gongfeng-oauth]').forEach(el=>{
+        const link=el.querySelector('a');
+        if(href)link.href=href;else link.removeAttribute('href');
+        el.hidden=!href;
+      });
+    });
   if(storedUser.gitHubCredentialConfigured){
     const cached=gitTokenVerifyFor(user);
     if(!cached||(cached.busy&&!state.gitTokenVerifyInFlight)){state.gitTokenVerifyInFlight=true;refreshGitTokenStatus().finally(()=>{state.gitTokenVerifyInFlight=false})}
@@ -2062,8 +2074,8 @@ async function loadPlatformSharedKey(host){
     state.data.sponsoredModels=models;state.data.sponsoredModel=models[0]||'';
   };
   const fetchStatus=async environment=>{
-    const query=environment===undefined?'':`?environment=${encodeURIComponent(environment)}`;
-    const result=await api('/api/platform/codebuddy-key'+query);
+    const result=await api(environment===undefined? '/api/platform/codebuddy-key'
+      :`/api/platform/codebuddy-key?environment=${encodeURIComponent(environment)}`);
     catalog=Array.isArray(result?.catalog)?result.catalog:[];
     return result;
   };
@@ -2387,6 +2399,7 @@ function renderUserProfilePopover() {
       logoutBtn.onclick = async () => {
         try {
           await api('/api/auth/logout', {method: 'POST'});
+          stopLiveRun();stopRunEvalStream();
           location.replace('/login.html');
         } catch (err) {
           toast('退出登录失败: ' + err.message, 'err');
@@ -2433,6 +2446,27 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   }, true);
 }
 
+if (typeof window !== 'undefined' && window.MantisLegacyExecution && typeof MutationObserver === 'function') {
+  const selector = 'img[data-employee-photo]';
+  const observer = new MutationObserver(changes => {
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        const images = node.matches?.(selector) ? [node] : node.querySelectorAll?.(selector) ?? [];
+        for (const image of images) {
+          if (!image.isConnected || !image.hasAttribute('data-employee-photo')) continue;
+          const loginName = image.dataset.employeePhoto;
+          const size = Number(image.dataset.employeePhotoSize);
+          image.removeAttribute('data-employee-photo');
+          void window.MantisLegacyExecution.employeePhotoHref(loginName, size).then(href => {
+            if (image.isConnected) image.src = href;
+          }).catch(() => image.remove());
+        }
+      }
+    }
+  });
+  observer.observe(document.body, {childList: true, subtree: true});
+}
+
 function userAvatarHTML(userOrId, spec=100, extraClass=''){
   let user = null;
   if(userOrId && typeof userOrId === 'object'){
@@ -2451,8 +2485,10 @@ function userAvatarHTML(userOrId, spec=100, extraClass=''){
     return `<span class="user-avatar-text">${escapeHTML(initial)}</span>`;
   }
   const specNum = Number(spec) || 100;
-  const photoUrl = `/api/auth/photo/${specNum}/${encodeURIComponent(user.loginName)}.png`;
-  return `<img class="user-avatar-img ${extraClass}" src="${photoUrl}" alt="" loading="lazy"><span class="user-avatar-text">${escapeHTML(initial)}</span>`;
+  const photo = window.MantisLegacyExecution
+    ? `data-employee-photo="${escapeHTML(user.loginName)}" data-employee-photo-size="${specNum}"`
+    : `src="/api/auth/photo/${specNum}/${encodeURIComponent(user.loginName)}.png"`;
+  return `<img class="user-avatar-img ${extraClass}" ${photo} alt="" loading="lazy"><span class="user-avatar-text">${escapeHTML(initial)}</span>`;
 }
 
 function renderUserBadge(){

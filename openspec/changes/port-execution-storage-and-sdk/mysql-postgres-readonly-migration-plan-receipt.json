@@ -1,0 +1,75 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_readonly_migration_preflight_true_stores_verified",
+  "command": "mantis-execution -db-driver mysql -db-action migration-plan -db-project <exact-project-id>",
+  "sourceAggregateSHA256": "28b8ed106a8f0201017458eff7f0b2e7f0338f1d4963947fc1037aa16198af72",
+  "topology": "isolated MySQL 8.4.13 plus native PostgreSQL 16.15 on verify-full TLS; distinct SELECT-only readers, PostgreSQL runtime and migration accounts",
+  "tests": [
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/nested_run_families",
+    "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/nested_run_families/migration_plan"
+  ],
+  "offlineTests": [
+    "TestMigrationPlanRequiresExplicitMySQLProjectAndPostgresTarget",
+    "TestDispatchMigrationAuditRequiresMySQLAndExplicitProject"
+  ],
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 7.853,
+  "offlinePackageSeconds": 3.95,
+  "verified": {
+    "actualReaderRolesRejectDML": true,
+    "postgresTransactionReadOnly": true,
+    "targetInstallerConnectionUnused": true,
+    "stableRedactedReceipt": true,
+    "countsStayStableAndSHAChangesWithSourceContent": true,
+    "dispatchCounts": {
+      "present": 1,
+      "sealed": 1,
+      "deleted": 1
+    },
+    "scopedRunCounts": {
+      "unkeyedRoots": 1,
+      "children": 5
+    },
+    "unsupportedGroupStrayReferenceActiveRunAndTargetHistoryOrCollisionRefuse": true,
+    "refusalsAndPreflightLeaveSourceAndTargetUntouched": true,
+    "publicAuditAndExistingStagingRegressionCovered": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-readonly-plan-cli-race.log",
+      "sha256": "762a7dac76849338dacb867f7cd6d40c3ac6b2573c898687a745948ad87b73b4"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-fixture-cleanup.log",
+      "sha256": "5d9b3fa0e07ef7685cd4dbcefde12c4b8dbb76122240a7e588ec48956ac97603"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-fixture.log",
+      "sha256": "36ad923e26d51a5fa0659888cdc434583a1706dc540dd9c251dd4dcf83e2687c"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-offline-guards.log",
+      "sha256": "3281514e765bf603a85e05407d7ce8b7e514bbd2604fc9c022a354c2017add76"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-postgres-cleanup.log",
+      "sha256": "26d4febe36f0c9a4843929b287fe10679801daf1e489919f2b75ee6380859276"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-postgres-fixture.log",
+      "sha256": "54807fcf74091358f7c76944a613f3299a2175bf318992f225047515a4101590"
+    },
+    {
+      "file": "mysql-postgres-readonly-plan-source-sha.log",
+      "sha256": "28b8ed106a8f0201017458eff7f0b2e7f0338f1d4963947fc1037aa16198af72"
+    }
+  ],
+  "remaining": [
+    "Execute an operator-managed source write freeze and durable target stage using the actual dataset.",
+    "Reconcile before activation and rehearse rollback after target-originated writes."
+  ]
+}

@@ -1,6 +1,5 @@
-// Package repo is the gorm-backed persistence layer of AgentFlow. MySQL is the
-// only production datasource; tests open an in-process sqlite database through
-// the same gorm code paths. There is no second in-memory implementation.
+// Package repo is the GORM-backed persistence layer of Mantis execution.
+// MySQL and SQLite use the same domain repositories.
 package repo
 
 import (
@@ -15,6 +14,7 @@ import (
 
 	"agentflow/internal/credcrypt"
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -23,10 +23,10 @@ import (
 )
 
 var (
-	ErrRunDecisionStale  = errors.New("run changed before the decision was committed")
-	ErrRunLeaseHeld      = errors.New("run lease is held by another instance")
-	ErrRunLeaseLost      = errors.New("run lease ownership or generation changed")
-	ErrRunWorkspaceBound = errors.New("run workspace is already bound to another host path")
+	ErrRunDecisionStale  = runstore.ErrRunDecisionStale
+	ErrRunLeaseHeld      = runstore.ErrRunLeaseHeld
+	ErrRunLeaseLost      = runstore.ErrRunLeaseLost
+	ErrRunWorkspaceBound = runstore.ErrRunWorkspaceBound
 )
 
 // deps 是所有领域 Repo 共享的依赖（repo 层的共享依赖只有 gorm 句柄）。
@@ -38,10 +38,15 @@ func (d *deps) isMySQL() bool {
 	return d.DB != nil && d.DB.Dialector.Name() == "mysql"
 }
 
-// sqlJSONText returns a portable "extract text at JSON path" expression.
-// MySQL needs the JSON_UNQUOTE wrapper; sqlite's json_extract already returns
-// unquoted text for string values.
-func (d *deps) sqlJSONText(path string) string {
+func (d *deps) isPostgres() bool {
+	return d.DB != nil && d.DB.Dialector.Name() == "postgres"
+}
+
+// sqlJSONText extracts a scalar with a bound JSON path.
+func (d *deps) sqlJSONText() string {
+	if d.isPostgres() {
+		return "(jsonb_path_query_first(payload::jsonb, CAST(? AS jsonpath)) #>> '{}')"
+	}
 	if d.isMySQL() {
 		return "JSON_UNQUOTE(JSON_EXTRACT(payload, ?))"
 	}
@@ -52,26 +57,64 @@ func (d *deps) sqlJSONText(path string) string {
 // projections that cannot bind the path as a parameter. path is the JSON path
 // below "$." and must be a code constant, never user input.
 func (d *deps) sqlPayloadJSONText(path string) string {
-	if d.isMySQL() {
-		return "JSON_UNQUOTE(JSON_EXTRACT(payload, '$." + path + "'))"
-	}
-	return "json_extract(payload, '$." + path + "')"
+	return d.sqlColumnJSONText("payload", path)
 }
 
 // sqlExecutionContextJSONText is the execution_context-column counterpart of
 // sqlPayloadJSONText. path is the JSON path below "$." and must be a code
 // constant, never user input.
 func (d *deps) sqlExecutionContextJSONText(path string) string {
-	if d.isMySQL() {
-		return "JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$." + path + "'))"
-	}
-	return "json_extract(execution_context, '$." + path + "')"
+	return d.sqlColumnJSONText("execution_context", path)
 }
 
-// locking returns the query with a row-lock clause on MySQL. sqlite serializes
+// column and path are literals controlled by the calling repository.
+func (d *deps) sqlColumnJSONText(column, path string) string {
+	if d.isPostgres() {
+		return d.postgresJSONPath(column, path, true)
+	}
+	if d.isMySQL() {
+		return "JSON_UNQUOTE(JSON_EXTRACT(" + column + ", '$." + path + "'))"
+	}
+	return "json_extract(" + column + ", '$." + path + "')"
+}
+
+func (d *deps) sqlColumnJSONValue(column, path string) string {
+	if d.isPostgres() {
+		return d.postgresJSONPath(column, path, false)
+	}
+	return "json_extract(" + column + ", '$." + path + "')"
+}
+
+// column and keys are literals controlled by the calling repository.
+func (d *deps) sqlJSONRemoveKeys(column string, keys ...string) string {
+	if d.isPostgres() {
+		return "(" + column + "::jsonb - '" + strings.Join(keys, "' - '") + "')"
+	}
+	return "JSON_REMOVE(" + column + ", '$." + strings.Join(keys, "', '$.") + "')"
+}
+
+func (d *deps) postgresJSONPath(column, path string, text bool) string {
+	function := "json_extract_path"
+	if text {
+		function = "json_extract_path_text"
+	}
+	return function + "(" + column + "::json, '" + strings.ReplaceAll(path, ".", "', '") + "')"
+}
+
+// postgresJSONProjection keeps projections on the database side and preserves
+// JSON types, including numbers and nested objects.
+func (d *deps) postgresJSONProjection(column string, keys ...string) string {
+	parts := make([]string, 0, 2*len(keys))
+	for _, key := range keys {
+		parts = append(parts, "'"+key+"'", d.postgresJSONPath(column, key, false))
+	}
+	return "json_build_object(" + strings.Join(parts, ", ") + ")"
+}
+
+// locking adds row locking on MySQL and PostgreSQL. SQLite serializes
 // writers already (single connection in tests), so no clause is needed there.
 func (d *deps) locking(q *gorm.DB) *gorm.DB {
-	if d.isMySQL() {
+	if d.isMySQL() || d.isPostgres() {
 		return q.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	return q
@@ -247,7 +290,7 @@ func Open(dsn string) (*Store, error) {
 		dsn = strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN"))
 	}
 	if dsn == "" {
-		return nil, errors.New("AGENTFLOW_MYSQL_DSN 未配置：MySQL 是唯一数据源，缺少 DSN 时拒绝启动")
+		return nil, errors.New("AGENTFLOW_MYSQL_DSN 未配置：MySQL 缺少 DSN，拒绝启动")
 	}
 	if !strings.Contains(dsn, "charset=") {
 		if strings.Contains(dsn, "?") {
@@ -299,7 +342,7 @@ func (s *Store) StorageInfo() map[string]any {
 	return map[string]any{
 		"driver":   s.DB.Dialector.Name(),
 		"database": true,
-		"note":     "所有状态都在 MySQL：项目、Issue、LOOP、运行记录、助手对话和定时任务都直接读写数据库。",
+		"note":     "项目、需求、LOOP、运行记录、助手对话和定时任务都直接读写数据库。",
 	}
 }
 

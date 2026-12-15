@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 // A run bound to a workspace root this instance does not serve must never be
@@ -18,14 +19,14 @@ import (
 func TestResumeInterruptedRunsSkipsForeignWorkspaceBind(t *testing.T) {
 	t.Parallel()
 	e, s := newRecoveryEngine(t)
-	e.ConfigureExecution("instance-a", "host-a", 10*time.Millisecond, true)
+	e.ConfigureExecution("instance-a", "host-a", time.Minute, true)
 	now := time.Now().UTC()
 	r := domain.Run{ID: "run-bound", WorkflowID: "wf", Status: "running", CreatedAt: now, UpdatedAt: now,
 		Nodes: map[string]*domain.NodeRun{"test": {NodeID: "test", Status: "running"}}}
 	if err := s.PutRun(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TryAcquireRunLease(r.ID, "instance-a", 0, 10*time.Millisecond); err != nil {
+	if err := s.TryAcquireRunLease(r.ID, "instance-a", 0, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	owned, _ := s.RunState(r.ID)
@@ -34,14 +35,17 @@ func TestResumeInterruptedRunsSkipsForeignWorkspaceBind(t *testing.T) {
 	if err != nil || !first {
 		t.Fatalf("bind = %v, %v", first, err)
 	}
-	time.Sleep(30 * time.Millisecond)
+	expireBoundWorkspaceLease(t, s, r.ID)
 
 	if resumed := e.ResumeInterruptedRuns(); len(resumed) != 0 {
 		t.Fatalf("foreign-bound run must not be resumed, got %v", resumed)
 	}
-	got, _ := s.RunState(r.ID)
-	if got.OwnerInstanceID != "instance-a" {
-		t.Fatalf("owner changed to %q, want instance-a", got.OwnerInstanceID)
+	got, ok := s.RunState(r.ID)
+	if !ok {
+		t.Fatal("bound run missing after recovery")
+	}
+	if got.OwnerInstanceID != "instance-a" || got.Generation != owned.Generation {
+		t.Fatalf("recovery changed the original lease owner or generation: owner=%q generation=%d", got.OwnerInstanceID, got.Generation)
 	}
 	if got.Nodes["test"].Status != "running" {
 		t.Fatalf("in-flight node was reset: %+v", got.Nodes["test"])
@@ -59,7 +63,7 @@ func TestApproveRejectsForeignWorkspaceBind(t *testing.T) {
 	if err := s.PutRun(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TryAcquireRunLease(r.ID, "someone-else", 0, 10*time.Millisecond); err != nil {
+	if err := s.TryAcquireRunLease(r.ID, "someone-else", 0, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	owned, _ := s.RunState(r.ID)
@@ -67,18 +71,30 @@ func TestApproveRejectsForeignWorkspaceBind(t *testing.T) {
 		t.Fatal(err)
 	}
 	heartbeatHost(t, s, "someone-else", "host-b")
-	time.Sleep(30 * time.Millisecond) // lease expired so only the bind check can reject
+	expireBoundWorkspaceLease(t, s, r.ID)
 
 	err := e.Approve(r.ID, "gate", "")
 	if err == nil || !strings.Contains(err.Error(), "工作区绑定") {
 		t.Fatalf("Approve error = %v, want foreign workspace bind error", err)
 	}
-	got, _ := s.RunState(r.ID)
-	if got.OwnerInstanceID != "someone-else" {
-		t.Fatalf("lease was stolen by %q before the bind check", got.OwnerInstanceID)
+	got, ok := s.RunState(r.ID)
+	if !ok {
+		t.Fatal("bound run missing after approval attempt")
+	}
+	if got.OwnerInstanceID != "someone-else" || got.Generation != owned.Generation {
+		t.Fatalf("approval changed the original lease owner or generation: owner=%q generation=%d", got.OwnerInstanceID, got.Generation)
 	}
 	if got.Nodes["gate"].Status != "waiting_approval" {
 		t.Fatalf("gate node changed: %+v", got.Nodes["gate"])
+	}
+}
+
+// Expire the lease only after the workspace has been bound under a valid lease.
+func expireBoundWorkspaceLease(t *testing.T, s *repo.Store, runID string) {
+	t.Helper()
+	update := s.DB.Table("runs").Where("id = ?", runID).Update("lease_until", time.Now().UTC().Add(-time.Minute))
+	if update.Error != nil || update.RowsAffected != 1 {
+		t.Fatalf("expire bound run lease: updated=%d error=%v", update.RowsAffected, update.Error)
 	}
 }
 

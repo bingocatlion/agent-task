@@ -1,0 +1,51 @@
+{
+  "version": 8,
+  "collections": [
+    "execution_accounts",
+    "execution_local_accounts",
+    "execution_account_sequences",
+    "execution_api_tokens",
+    "execution_workflows",
+    "execution_workflow_revisions"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_accounts",
+      "name": "execution_account_login",
+      "fields": ["canonical_login"],
+      "unique": true
+    },
+    {
+      "collection": "execution_accounts",
+      "name": "execution_account_role",
+      "fields": ["platform_role", "_id"]
+    },
+    {
+      "collection": "execution_api_tokens",
+      "name": "execution_api_token_hash",
+      "fields": ["token_hash"],
+      "unique": true
+    },
+    {
+      "collection": "execution_api_tokens",
+      "name": "execution_api_token_owner",
+      "fields": ["user_id", "created_at_ns", "_id"]
+    },
+    {
+      "collection": "execution_workflows",
+      "name": "workflow_catalog_order",
+      "fields": ["_id.generic", "deleted", "updated_at_ns", "_id.workflow_id"]
+    },
+    {
+      "collection": "execution_workflows",
+      "name": "workflow_catalog_scope",
+      "fields": ["_id.generic", "deleted", "_id.workflow_id"]
+    },
+    {
+      "collection": "execution_workflow_revisions",
+      "name": "workflow_revision_scope",
+      "fields": ["workflow_id", "generic", "generation", "revision"],
+      "unique": true
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 4,
+    "manifest": "004_runner_tasks.json",
+    "sha256": "7c46d326e8e160234e60681536187191d01eaeb0164c3631e23d05169b9db1de",
+    "previousManifestVersionsPreserved": [
+      1,
+      2,
+      3
+    ],
+    "verified": "v3 cannot open the Runner repository before migration, an incompatible index leaves v4 pending, and explicit retry applies v4 once"
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "singleMemberCacheGiB": 0.25,
+    "haMembersOnOneHost": 3
+  },
+  "payloads": {
+    "observedOriginalFailure": {
+      "errorCode": -31800,
+      "skillBytes": 18874368,
+      "reproducedInAnIsolatedRetry": true
+    },
+    "verifiedAfterStaging": {
+      "sameCacheConfiguration": true,
+      "previouslyFailingSkillBytes": 18874368,
+      "fullSkillBudgetBytes": 67108864,
+      "encodedInvocationBytes": 89480063,
+      "payloadParts": 86,
+      "partLimitBytes": 1048576,
+      "lightweightControlRead": true
+    },
+    "cleanup": [
+      "expired staging",
+      "retired revisions",
+      "old credential-bearing chunks"
+    ]
+  },
+  "queueAndLease": [
+    "concurrent runners exclusively claim the oldest eligible tasks with provider and runner scoping",
+    "expired or previous claim owners cannot start, renew, report events or settle",
+    "stable task ID requeue preserves lifetime attempt fencing",
+    "duplicate local event sequences are ignored per attempt",
+    "late unseen local events remain readable after an already returned global cursor",
+    "bulk cancellation is run-scoped and active tasks receive desired cancellation on renewal",
+    "expiry exhaustion is retained as missing runner acknowledgement",
+    "terminal writes scrub runner credentials"
+  ],
+  "httpTest": {
+    "testName": "TestMongoRunnerTaskHTTPLeaseAndOutput",
+    "identityFixture": "disposable SQLite runner session and registry",
+    "taskAndArtifactStorage": "real MongoDB replica set",
+    "verified": [
+      "authenticated claim and start",
+      "scoped event replay",
+      "artifact upload",
+      "reject wrong-owner write",
+      "reject forged artifact digest",
+      "retrieve committed output"
+    ]
+  },
+  "runnerCompletionFailover": {
+    "testName": "TestMongoRunnerTaskCompletionSurvivesPrimaryChange",
+    "commitCommandsObserved": 3,
+    "committedCompletions": 1,
+    "verified": "new primary retained the original lease and cursor until the staged terminal payload was published once"
+  },
+  "verification": {
+    "mongoRaceRuns": 3,
+    "mongoThreePassSeconds": 57.385,
+    "fullSkillBudgetCaseSeconds": 1.6,
+    "allGoPackagesExitCode": 0,
+    "engineSeconds": 56.441,
+    "httpapiSeconds": 244.946,
+    "executionBinary": "build and help smoke passed",
+    "openspec": "both changes validated in strict mode",
+    "html": "Runner queue acceptance visible in Chromium with no page errors",
+    "localLogDirectory": "/tmp/mrv.5x6Hzy"
+  },
+  "remaining": [
+    "selectable full MongoDB execution service",
+    "MongoDB runner registry and other execution business repositories",
+    "project-auto and nested execution integration",
+    "real Runner platform execution, browser approval and Hub callback",
+    "production topology, server-side capacity and MySQL cutover",
+    "ScyllaDB execution store"
+  ]
+}

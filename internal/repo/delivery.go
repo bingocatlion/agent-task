@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -679,9 +680,14 @@ func deliveryMRFieldsEqual(a, b domain.Issue) bool {
 }
 
 func (r *DeliveryRepo) MRDeliveryStatesMap(keys []domain.MRDeliveryKey) map[domain.MRDeliveryKey]domain.MRDeliveryState {
+	out, _ := r.LookupMRDeliveryStates(context.Background(), keys)
+	return out
+}
+
+func (r *DeliveryRepo) LookupMRDeliveryStates(ctx context.Context, keys []domain.MRDeliveryKey) (map[domain.MRDeliveryKey]domain.MRDeliveryState, error) {
 	out := map[domain.MRDeliveryKey]domain.MRDeliveryState{}
 	if len(keys) == 0 {
-		return out
+		return out, nil
 	}
 	conditions := make([]string, 0, len(keys))
 	args := make([]any, 0, len(keys)*2)
@@ -693,17 +699,17 @@ func (r *DeliveryRepo) MRDeliveryStatesMap(keys []domain.MRDeliveryKey) map[doma
 		args = append(args, k.Project, k.IID)
 	}
 	if len(conditions) == 0 {
-		return out
+		return out, nil
 	}
 	var rows []mrDeliveryStateRow
-	if err := r.DB.Where(strings.Join(conditions, " OR "), args...).Find(&rows).Error; err != nil {
-		return out
+	if err := r.DB.WithContext(ctx).Where(strings.Join(conditions, " OR "), args...).Find(&rows).Error; err != nil {
+		return out, err
 	}
 	for _, row := range rows {
 		item := row.toDomain()
 		out[domain.MRDeliveryKey{Project: item.MRProject, IID: item.MRIID}] = item
 	}
-	return out
+	return out, nil
 }
 
 func (r *DeliveryRepo) MRDeliveryStatesNeedingRefresh(staleBefore time.Time) ([]domain.MRDeliveryState, error) {

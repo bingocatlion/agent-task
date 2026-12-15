@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-13",
+  "scope": "OpenSpec execution desktop/web 5.3 and 5.5, standalone legacy workbench",
+  "executionSha256": "a6901538092077bf7ac91c954ca1e68fed7f8eeccea45d528ef19164b90c4182",
+  "browser": {
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "project": "portal-first",
+    "run": "run-1797154803991036000",
+    "manualApproval": true,
+    "gongfengNavigation": {
+      "capabilityViaRust": true,
+      "status": 302,
+      "signedState": true
+    },
+    "missingStreamBinding": {
+      "runPollingViaRust": true,
+      "evaluationMissingBindingReported": true,
+      "rawStreamRequests": 0
+    },
+    "stream": {
+      "after": 10,
+      "logsAfter": 10,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797154803999588000",
+      "resumedPersistedResult": true
+    },
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+  },
+  "testEnvironment": {
+    "runner": "real Shell Runner",
+    "oauth": "isolated OAuth configuration, verified signed-state callback before code exchange"
+  },
+  "ciRejects": [
+    "raw authorization href in legacy workbench",
+    "raw EventSource in legacy run view",
+    "raw HTTP in legacy orchestration page"
+  ],
+  "inventory": {
+    "callPatterns": 483,
+    "rustOperations": 365,
+    "unmatchedExpressions": 8
+  },
+  "legacyWebTests": 485,
+  "goWebTests": "pass",
+  "goHTTPAPITests": "OpenAPI and Gongfeng tests passed"
+}

@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"unicode"
+
+	"agentflow/internal/executionstorage"
+	executionmongo "agentflow/internal/runstore/mongodb"
+
+	"github.com/go-sql-driver/mysql"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+const (
+	migrationMongoPlanAction           = "migration-mongodb-plan"
+	migrationMongoIdentityAction       = "migration-mongodb-identity"
+	migrationMongoStageAction          = "migration-mongodb-stage"
+	migrationMongoVerifyAction         = "migration-mongodb-verify"
+	migrationMongoHandoffVerify        = "migration-mongodb-handoff-verify"
+	migrationMongoReverseAuthorize     = "migration-mongodb-reverse-authorize"
+	migrationMongoReverseAbort         = "migration-mongodb-reverse-abort"
+	migrationMongoReverseHandoffVerify = "migration-mongodb-reverse-handoff-verify"
+	migrationMongoReverseStage         = "migration-mongodb-reverse-stage"
+	migrationMongoReverseVerify        = "migration-mongodb-reverse-verify"
+	migrationMongoReversePlan          = "migration-mongodb-reverse-plan"
+	migrationMongoReverseFence         = "migration-mongodb-reverse-fence"
+	migrationMongoReverseFenceVerify   = "migration-mongodb-reverse-fence-verify"
+	mongoMigrationSourceEnv            = "MANTIS_EXECUTION_MYSQL_MONGODB_SOURCE_DSN"
+	mongoMigrationStagerEnv            = "MANTIS_EXECUTION_MONGODB_OFFLINE_STAGING_URI"
+	mongoMigrationReaderEnv            = "MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI"
+	mongoMigrationHandoffEnv           = "MANTIS_EXECUTION_MONGODB_HANDOFF_URI"
+	mongoMigrationFenceEnv             = "MANTIS_EXECUTION_MONGODB_REVERSE_FENCE_URI"
+)
+
+const (
+	mongoCandidateDatabaseFlag     = "db-mongodb-candidate-database"
+	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
+	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
+	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
+	mongoAdminAccountFlag          = "db-mongodb-candidate-admin-account"
+	mongoStagerAccountFlag         = "db-mongodb-candidate-stage-account"
+	mongoReaderAccountFlag         = "db-mongodb-candidate-reader-account"
+	mongoRuntimeAccountFlag        = "db-mongodb-candidate-runtime-account"
+	mongoVerifiedStageFlag         = "db-mongodb-verified-receipt-sha256"
+	mongoReverseAuthorizationFlag  = "db-mongodb-reverse-authorization-sha256"
+	mongoReverseReplicaSetFlag     = "db-mongodb-reverse-replica-set-id"
+	mongoReverseFenceProofFlag     = "db-mongodb-reverse-fence-sha256"
+	mongoReverseStageSourceFlag    = "db-mongodb-reverse-source-sha256"
+	mongoReverseTargetUUIDFlag     = "db-mongodb-reverse-mysql-server-uuid"
+	mongoReverseTargetDBFlag       = "db-mongodb-reverse-mysql-database"
+	mongoReverseTargetWriterFlag   = "db-mongodb-reverse-mysql-writer-account"
+	mongoReverseTargetReaderFlag   = "db-mongodb-reverse-mysql-reader-account"
+	mongoReverseTargetOperatorFlag = "db-mongodb-reverse-mysql-operator-account"
+	mongoReverseTargetRuntimeFlag  = "db-mongodb-reverse-mysql-runtime-account"
+	mongoReverseVerifiedStageFlag  = "db-mongodb-reverse-verified-stage-sha256"
+)
+
+type mysqlMongoMigrationFlags struct {
+	database, journal, sourceIdentity, candidateIdentity       string
+	adminAccount, stagerAccount, readerAccount                 string
+	runtimeAccount, verifiedStage                              string
+	reverseAuthorization, reverseReplicaSet, reverseFenceProof string
+	reverseStageSource                                         string
+	reverseTarget                                              executionstorage.MySQLReverseCandidate
+	reverseOperator, reverseRuntime, reverseVerifiedStage      string
+}
+
+func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
+	var settings mysqlMongoMigrationFlags
+	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
+	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
+	fs.StringVar(&settings.sourceIdentity, mongoSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-mongodb-plan")
+	fs.StringVar(&settings.candidateIdentity, mongoCandidateIdentityFlag, "", "candidate identity SHA-256 from migration-mongodb-identity")
+	fs.StringVar(&settings.adminAccount, mongoAdminAccountFlag, "", "declared MongoDB candidate administrator as user@authenticationDatabase")
+	fs.StringVar(&settings.stagerAccount, mongoStagerAccountFlag, "", "exact MongoDB candidate stager as user@authenticationDatabase")
+	fs.StringVar(&settings.readerAccount, mongoReaderAccountFlag, "", "exact MongoDB candidate verifier as user@authenticationDatabase")
+	fs.StringVar(&settings.runtimeAccount, mongoRuntimeAccountFlag, "", "exact separate MongoDB candidate runtime account as user@authenticationDatabase")
+	fs.StringVar(&settings.verifiedStage, mongoVerifiedStageFlag, "", "SHA-256 of exact migration-mongodb-verify output including its trailing newline")
+	fs.StringVar(&settings.reverseAuthorization, mongoReverseAuthorizationFlag, "", "SHA-256 of the exact MongoDB authorization receipt with its trailing newline")
+	fs.StringVar(&settings.reverseReplicaSet, mongoReverseReplicaSetFlag, "", "exact replica-set ID independently observed on the authorized MongoDB candidate")
+	fs.StringVar(&settings.reverseFenceProof, mongoReverseFenceProofFlag, "", "SHA-256 of the exact MongoDB reverse source fence receipt with its trailing newline")
+	fs.StringVar(&settings.reverseStageSource, mongoReverseStageSourceFlag, "", "exact MongoDB typed source SHA-256 from migration-mongodb-reverse-plan")
+	fs.StringVar(&settings.reverseTarget.ServerUUID, mongoReverseTargetUUIDFlag, "", "exact isolated MySQL candidate server UUID")
+	fs.StringVar(&settings.reverseTarget.Database, mongoReverseTargetDBFlag, "", "exact isolated MySQL candidate database")
+	fs.StringVar(&settings.reverseTarget.WriterAccount, mongoReverseTargetWriterFlag, "", "exact MySQL staging CURRENT_USER() account")
+	fs.StringVar(&settings.reverseTarget.ReaderAccount, mongoReverseTargetReaderFlag, "", "exact MySQL verification CURRENT_USER() account")
+	fs.StringVar(&settings.reverseOperator, mongoReverseTargetOperatorFlag, "", "exact MySQL reverse handoff operator CURRENT_USER() account")
+	fs.StringVar(&settings.reverseRuntime, mongoReverseTargetRuntimeFlag, "", "exact dedicated MySQL reverse Worker runtime account")
+	fs.StringVar(&settings.reverseVerifiedStage, mongoReverseVerifiedStageFlag, "", "SHA-256 of the exact migration-mongodb-reverse-verify output including trailing newline")
+	return &settings
+}
+
+func isMySQLMongoMigrationAction(action string) bool {
+	switch action {
+	case migrationMongoPlanAction, migrationMongoIdentityAction, migrationMongoStageAction, migrationMongoVerifyAction:
+		return true
+	default:
+		return isMySQLMongoHandoffAction(action)
+	}
+}
+
+func isMySQLMongoHandoffAction(action string) bool {
+	return action == migrationMongoHandoffVerify || action == string(executionmongo.AuthorizeMySQLMongoHandoff) ||
+		action == string(executionmongo.AbortMySQLMongoHandoff) || isMySQLMongoReverseFenceAction(action)
+}
+
+func isMySQLMongoReverseFenceAction(action string) bool {
+	return action == migrationMongoReverseFence || action == migrationMongoReverseFenceVerify || action == migrationMongoReversePlan ||
+		isMySQLMongoReverseCandidateAction(action) || isMySQLMongoReverseHandoffAction(action)
+}
+
+func isMySQLMongoReverseHandoffAction(action string) bool {
+	return action == migrationMongoReverseAuthorize || action == migrationMongoReverseAbort || action == migrationMongoReverseHandoffVerify
+}
+
+func isMySQLMongoReverseCandidateAction(action string) bool {
+	return action == migrationMongoReverseStage || action == migrationMongoReverseVerify
+}
+
+func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
+	migration := isMySQLMongoMigrationAction(action)
+	if migration && fs.NArg() != 0 {
+		return fmt.Errorf("%s does not accept positional arguments", action)
+	}
+	var result error
+	fs.Visit(func(option *flag.Flag) {
+		if result != nil {
+			return
+		}
+		if !migration {
+			if strings.HasPrefix(option.Name, "db-mongodb-") {
+				result = errors.New("-db-mongodb-* flags require a migration-mongodb action")
+			}
+			return
+		}
+		switch option.Name {
+		case "db-driver", "db-action":
+			return
+		case "db-project":
+			if action != migrationMongoIdentityAction {
+				return
+			}
+		case mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag:
+			if action != migrationMongoPlanAction {
+				return
+			}
+		case "db-migration-batch", "db-migration-source-sha256", mongoSourceIdentityFlag,
+			mongoCandidateIdentityFlag, mongoAdminAccountFlag, mongoStagerAccountFlag, mongoReaderAccountFlag:
+			if action == migrationMongoStageAction || action == migrationMongoVerifyAction || isMySQLMongoHandoffAction(action) {
+				return
+			}
+		case mongoRuntimeAccountFlag, mongoVerifiedStageFlag:
+			if isMySQLMongoHandoffAction(action) {
+				return
+			}
+		case mongoReverseAuthorizationFlag, mongoReverseReplicaSetFlag:
+			if isMySQLMongoReverseFenceAction(action) {
+				return
+			}
+		case mongoReverseFenceProofFlag:
+			if action == migrationMongoReverseFenceVerify || action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action) ||
+				isMySQLMongoReverseHandoffAction(action) {
+				return
+			}
+		case mongoReverseStageSourceFlag, mongoReverseTargetUUIDFlag, mongoReverseTargetDBFlag, mongoReverseTargetWriterFlag, mongoReverseTargetReaderFlag:
+			if isMySQLMongoReverseCandidateAction(action) || isMySQLMongoReverseHandoffAction(action) {
+				return
+			}
+		case mongoReverseTargetOperatorFlag, mongoReverseTargetRuntimeFlag, mongoReverseVerifiedStageFlag:
+			if isMySQLMongoReverseHandoffAction(action) {
+				return
+			}
+		case "mysql-dsn":
+			result = fmt.Errorf("%s uses role-specific environment credentials; remove -mysql-dsn", action)
+			return
+		}
+		result = fmt.Errorf("-%s cannot be used with %s", option.Name, action)
+	})
+	return result
+}
+
+type mysqlMongoCandidateIdentityReport struct {
+	Kind                    string `json:"kind"`
+	Version                 int    `json:"version"`
+	Database                string `json:"database"`
+	JournalDatabase         string `json:"journalDatabase"`
+	CandidateIdentitySHA256 string `json:"candidateIdentitySha256"`
+}
+
+func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action string, out io.Writer) error {
+	if action == migrationMongoPlanAction {
+		return db.writeMySQLMongoMigrationPlan(ctx, out)
+	}
+	if db.driver != "mongodb" {
+		return fmt.Errorf("%s requires -db-driver mongodb", action)
+	}
+	settings := db.mongoOfflineMigration
+	if validateExecutionMongoDatabase(settings.database) != nil || validateExecutionMongoDatabase(settings.journal) != nil ||
+		settings.database == settings.journal {
+		return fmt.Errorf("%s requires two distinct exact database names via -%s and -%s", action, mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag)
+	}
+	db.mongoDatabase = settings.database
+	targetEnv := mongoMigrationReaderEnv
+	if action == migrationMongoStageAction {
+		targetEnv = mongoMigrationStagerEnv
+	}
+	if isMySQLMongoReverseHandoffAction(action) {
+		return db.writeMySQLMongoReverseHandoff(ctx, action, out)
+	}
+	if isMySQLMongoReverseCandidateAction(action) {
+		return db.writeMySQLMongoReverseCandidate(ctx, action, out)
+	}
+	if isMySQLMongoReverseFenceAction(action) {
+		return db.writeMySQLMongoReverseFence(ctx, action, out)
+	}
+	if isMySQLMongoHandoffAction(action) {
+		return db.writeMySQLMongoHandoff(ctx, action, out)
+	}
+	var intent executionmongo.MySQLMongoProjectMigration
+	var candidate executionmongo.MySQLMongoCandidate
+	if action != migrationMongoIdentityAction {
+		var err error
+		intent, candidate, err = db.mysqlMongoCandidateIntent()
+		if err != nil {
+			return fmt.Errorf("%s: %w", action, err)
+		}
+	}
+
+	target, closeTarget, err := db.connectMongoExecution(strings.TrimSpace(os.Getenv(targetEnv)), targetEnv, action, "mantis-execution-mongodb-migration")
+	if err != nil {
+		return err
+	}
+	defer closeTarget()
+	if action == migrationMongoIdentityAction {
+		identity, err := executionmongo.IdentifyMySQLMongoCandidate(ctx, target, settings.journal)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, mysqlMongoCandidateIdentityReport{
+			Kind: "mysql-mongodb-candidate-identity", Version: 1, Database: settings.database, JournalDatabase: settings.journal,
+			CandidateIdentitySHA256: identity,
+		})
+	}
+	var receipt executionmongo.MySQLMongoProjectReceipt
+	if action == migrationMongoVerifyAction {
+		receipt, err = executionmongo.VerifyMySQLMongoProject(ctx, target, candidate, intent)
+	} else {
+		receipt, err = executionmongo.StageMySQLMongoProjectFromSource(ctx, target, candidate, intent, openMySQLMongoExportSource)
+	}
+	if err != nil {
+		return sanitizeMySQLMongoCLIError(action, err)
+	}
+	return writeExecutionMigrationReport(out, action, receipt)
+}
+
+func (db executionDatabase) mysqlMongoCandidateIntent() (executionmongo.MySQLMongoProjectMigration, executionmongo.MySQLMongoCandidate, error) {
+	options := db.mongoOfflineMigration
+	intent := executionmongo.MySQLMongoProjectMigration{
+		ProjectID: db.migrationProject, BatchID: db.migrationBatch, SourceSHA256: db.migrationSourceSHA,
+		SourceIdentitySHA256: options.sourceIdentity, TargetIdentitySHA256: options.candidateIdentity,
+	}
+	candidate := executionmongo.MySQLMongoCandidate{
+		Database: options.database, JournalDatabase: options.journal, IdentitySHA256: options.candidateIdentity,
+	}
+	for _, account := range []struct {
+		flag, value string
+		target      *executionmongo.MongoMigrationAccount
+	}{
+		{mongoAdminAccountFlag, options.adminAccount, &candidate.Administrator},
+		{mongoStagerAccountFlag, options.stagerAccount, &candidate.Stager},
+		{mongoReaderAccountFlag, options.readerAccount, &candidate.Reader},
+	} {
+		value, err := parseMySQLMongoMigrationAccount(account.flag, account.value)
+		if err != nil {
+			return intent, candidate, err
+		}
+		*account.target = value
+	}
+	return intent, candidate, intent.Validate(candidate)
+}
+
+func parseMySQLMongoMigrationAccount(flag, value string) (executionmongo.MongoMigrationAccount, error) {
+	index := strings.LastIndexByte(value, '@')
+	if index <= 0 || index == len(value)-1 ||
+		strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return executionmongo.MongoMigrationAccount{}, fmt.Errorf("-%s requires an exact user@authenticationDatabase", flag)
+	}
+	return executionmongo.MongoMigrationAccount{User: value[:index], Database: value[index+1:]}, nil
+}
+
+func (db executionDatabase) mysqlMongoHandoffIntent() (executionmongo.MySQLMongoHandoffIntent, error) {
+	stage, candidate, err := db.mysqlMongoCandidateIntent()
+	if err != nil {
+		return executionmongo.MySQLMongoHandoffIntent{}, err
+	}
+	settings := db.mongoOfflineMigration
+	runtime, err := parseMySQLMongoMigrationAccount(mongoRuntimeAccountFlag, settings.runtimeAccount)
+	if err != nil {
+		return executionmongo.MySQLMongoHandoffIntent{}, err
+	}
+	intent := executionmongo.MySQLMongoHandoffIntent{
+		Stage: stage, Candidate: candidate, RuntimeAccount: runtime, VerifiedStageSHA256: settings.verifiedStage,
+	}
+	return intent, intent.Validate()
+}
+
+func (db executionDatabase) writeMySQLMongoHandoff(ctx context.Context, action string, out io.Writer) error {
+	intent, err := db.mysqlMongoHandoffIntent()
+	if err != nil {
+		return err
+	}
+	setting := mongoMigrationHandoffEnv
+	if action == migrationMongoHandoffVerify {
+		setting = mongoMigrationReaderEnv
+	}
+	target, closeTarget, err := db.connectMongoExecution(strings.TrimSpace(os.Getenv(setting)), setting, action, "mantis-execution-mongodb-handoff")
+	if err != nil {
+		return err
+	}
+	defer closeTarget()
+	var receipt executionmongo.MySQLMongoHandoffReceipt
+	if action == migrationMongoHandoffVerify {
+		receipt, err = executionmongo.VerifyMySQLMongoHandoff(ctx, target, intent)
+	} else {
+		receipt, err = executionmongo.ApplyMySQLMongoHandoff(ctx, target, executionmongo.MySQLMongoHandoffAction(action), intent, openMySQLMongoExportSource)
+	}
+	if err != nil {
+		return sanitizeMySQLMongoCLIError(action, err)
+	}
+	return writeExecutionMigrationReport(out, action, receipt)
+}
+
+func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, out io.Writer) error {
+	if err := db.validateMySQLMigrationProject(migrationMongoPlanAction); err != nil {
+		return err
+	}
+	source, err := openMySQLMongoExportSource(ctx)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, source, db.migrationProject)
+	if err != nil {
+		return sanitizeMySQLMongoCLIError(migrationMongoPlanAction, err)
+	}
+	return writeExecutionMigrationReport(out, migrationMongoPlanAction, plan)
+}
+
+func openMySQLMongoExportSource(ctx context.Context) (*sql.DB, error) {
+	dsn := strings.TrimSpace(os.Getenv(mongoMigrationSourceEnv))
+	if dsn == "" {
+		return nil, fmt.Errorf("a MySQL export or new MongoDB stage or handoff requires %s", mongoMigrationSourceEnv)
+	}
+	source, err := executionstorage.ConnectMySQL(ctx, dsn, false)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("could not connect to the original MySQL; check %s and the source account", mongoMigrationSourceEnv)
+	}
+	return source, nil
+}
+
+func sanitizeMySQLMongoCLIError(action string, err error) error {
+	var mysqlErr *mysql.MySQLError
+	var mongoErr mongo.ServerError
+	var networkErr net.Error
+	switch {
+	case errors.As(err, &mysqlErr):
+		return fmt.Errorf("%s original MySQL request failed (error %d)", action, mysqlErr.Number)
+	case errors.As(err, &mongoErr), errors.As(err, &networkErr), mongo.IsNetworkError(err), mongo.IsTimeout(err):
+		return fmt.Errorf("%s database connection or request failed; check the operation endpoint and account", action)
+	default:
+		return err
+	}
+}

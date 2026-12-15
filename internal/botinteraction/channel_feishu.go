@@ -34,6 +34,8 @@ type feishuChannel struct {
 	// base is the open platform origin; tests point it at a local server.
 	base string
 	http *http.Client
+	// Fixed execution does not expose conversation replies or card callbacks.
+	bindingOnly bool
 	// ackTimeout bounds persistence inside the event callback so the SDK
 	// acknowledges within Feishu's three-second window.
 	ackTimeout time.Duration
@@ -96,19 +98,25 @@ func (f *feishuChannel) Connect(ctx context.Context, bot domain.NotificationBot,
 		if !ok {
 			return nil
 		}
+		if f.bindingOnly {
+			inbound.Route = ReplyRoute{}
+		}
 		_, err := f.acknowledge(ctx, inbound, sink)
 		return err
-	}).OnP2CardActionTrigger(func(evCtx context.Context, ev *callback.CardActionTriggerEvent) (*callback.CardActionTriggerResponse, error) {
-		inbound, ok := feishuCardEvent(ev)
-		if !ok {
-			return feishuToast("error", "这张卡片已失效，请到平台查看运行状态"), nil
-		}
-		ack, err := f.acknowledge(ctx, inbound, sink)
-		if err != nil {
-			return feishuToast("error", "暂时无法处理，请稍后再点一次"), nil
-		}
-		return feishuCardAnswer(ack), nil
 	})
+	if !f.bindingOnly {
+		handler = handler.OnP2CardActionTrigger(func(evCtx context.Context, ev *callback.CardActionTriggerEvent) (*callback.CardActionTriggerResponse, error) {
+			inbound, ok := feishuCardEvent(ev)
+			if !ok {
+				return feishuToast("error", "这张卡片已失效，请到平台查看运行状态"), nil
+			}
+			ack, err := f.acknowledge(ctx, inbound, sink)
+			if err != nil {
+				return feishuToast("error", "暂时无法处理，请稍后再点一次"), nil
+			}
+			return feishuCardAnswer(ack), nil
+		})
+	}
 	ready := make(chan struct{})
 	var readyOnce sync.Once
 	conn.ws = larkws.NewClient(bot.BotID, cred.Secret,
@@ -353,6 +361,9 @@ func (c *feishuConn) Close() error {
 
 // Reply answers the original message with the persisted key as uuid.
 func (c *feishuConn) Reply(ctx context.Context, msg OutboundMessage) SendResult {
+	if c.channel.bindingOnly {
+		return SendResult{Outcome: Rejected, Code: "reply_route_unavailable", SafeDetail: "此连接仅用于账号绑定"}
+	}
 	if msg.Route.MessageID == "" {
 		return SendResult{Outcome: Rejected, Code: "route_missing", SafeDetail: "缺少飞书原消息标识，无法在原会话回复"}
 	}

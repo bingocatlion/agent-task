@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use local_hub::LocalHub;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -9,29 +10,25 @@ use std::sync::mpsc;
 use std::time::Duration;
 use tauri::{Manager, State, WebviewWindow};
 
+mod checklist_writeback;
 mod desktop_credentials;
 mod desktop_monitor;
+mod execution;
+mod hub_dispatch;
+mod local_execution;
+mod local_hub;
 mod mcp;
 mod team;
 
 type LaunchError = Box<dyn std::error::Error>;
 
-struct Hub {
-    address: SocketAddr,
-    data_dir: PathBuf,
-    token: String,
-    client: reqwest::Client,
-    _process: Sidecar,
-    _lock: File,
-}
-
 struct Sidecar(Child);
 
 impl Drop for Sidecar {
     fn drop(&mut self) {
-        // Closing the pipe normally allows the Hub to shut down and checkpoint.
+        // Closing stdin lets a bundled service shut down and checkpoint.
         drop(self.0.stdin.take());
-        for _ in 0..20 {
+        for _ in 0..60 {
             if self.0.try_wait().ok().flatten().is_some() {
                 return;
             }
@@ -43,14 +40,14 @@ impl Drop for Sidecar {
 }
 
 #[derive(serde::Serialize)]
-struct Reply {
+pub(crate) struct Reply {
     status: u16,
     body: String,
 }
 
-fn sidecar_path() -> Result<PathBuf, LaunchError> {
+fn sidecar_path(name: &str) -> Result<PathBuf, LaunchError> {
     let exe = std::env::current_exe()?;
-    let name = format!("mantis-hub{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     Ok(exe.with_file_name(name))
 }
 
@@ -65,82 +62,42 @@ fn new_command(path: &Path) -> Command {
     command
 }
 
-impl Hub {
-    fn launch(dir: &Path, web: &Path) -> Result<Self, LaunchError> {
-        std::fs::create_dir_all(dir)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(dir.join("desktop.lock"))?;
-        fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "Mantis 已在运行")?;
-        let token = desktop_credentials::owner_token(dir)?;
-        let db = dir.join("mantis.db");
-        let binary = sidecar_path()?;
-        let init = new_command(&binary)
-            .arg("init")
-            .arg("-db")
-            .arg(&db)
-            .output()?;
-        if !init.status.success() {
-            return Err(format!(
-                "本地数据库初始化失败 · {}",
-                String::from_utf8_lossy(&init.stderr)
-            )
-            .into());
-        }
-        let mut cmd = new_command(&binary);
-        cmd.args([
-            "serve",
-            "-listen",
-            "127.0.0.1:0",
-            "-print-address",
-            "-parent-stdin",
-            "-db",
-        ])
-        .arg(&db)
-        .env("MANTIS_OWNER_TOKEN", &token)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-        if web.join("index.html").is_file() {
-            cmd.arg("-web-dir").arg(web);
-        }
-        let mut sidecar = Sidecar(cmd.spawn()?);
-        let stdout = sidecar.0.stdout.take().ok_or("读取不到 Hub 启动状态")?;
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut line = String::new();
-            let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
-            let _ = tx.send(result);
-        });
-        let address: SocketAddr = rx.recv_timeout(Duration::from_secs(10))??.trim().parse()?;
-        if !address.ip().is_loopback() || address.port() == 0 {
-            return Err("Hub 返回了无效的本地端口".into());
-        }
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self {
-            address,
-            data_dir: dir.canonicalize()?,
-            token,
-            client,
-            _process: sidecar,
-            _lock: lock,
-        })
+fn start_sidecar(cmd: &mut Command, service: &str) -> Result<(Sidecar, SocketAddr), LaunchError> {
+    let mut sidecar = Sidecar(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?);
+    let stdout = sidecar.0.stdout.take().ok_or("无法读取本地服务启动状态")?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let _ = tx.send(result);
+    });
+    let output = rx.recv_timeout(Duration::from_secs(10))??;
+    let address: SocketAddr = output
+        .trim()
+        .parse()
+        .map_err(|_| format!("{service} 未返回有效的本地服务地址"))?;
+    if !address.ip().is_loopback() || address.port() == 0 {
+        return Err(format!("{service} 返回了无效的本地端口").into());
     }
+    Ok((sidecar, address))
+}
+
+fn lock_desktop_dir(dir: &Path) -> Result<File, LaunchError> {
+    std::fs::create_dir_all(dir)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("desktop.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| "Mantis 已在运行")?;
+    Ok(lock)
 }
 
 #[tauri::command]
-fn local_address(
-    window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
-) -> Result<String, String> {
+fn local_address(window: WebviewWindow, hub: State<'_, LocalHub>) -> Result<String, String> {
     team::require_local_window(&window)?;
-    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
+    let hub = hub.running()?;
     Ok(format!("http://{}", hub.address))
 }
 
@@ -154,10 +111,10 @@ struct LocalConnectionInfo {
 #[tauri::command]
 fn local_connection_info(
     window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
+    hub: State<'_, LocalHub>,
 ) -> Result<LocalConnectionInfo, String> {
     team::require_local_window(&window)?;
-    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
+    let hub = hub.running()?;
     Ok(LocalConnectionInfo {
         address: format!("http://{}", hub.address),
         data_dir: hub.data_dir.display().to_string(),
@@ -166,27 +123,21 @@ fn local_connection_info(
 }
 
 #[tauri::command]
-fn local_access_token(
-    window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
-) -> Result<String, String> {
+fn local_access_token(window: WebviewWindow, hub: State<'_, LocalHub>) -> Result<String, String> {
     team::require_local_window(&window)?;
-    hub.inner()
-        .as_ref()
-        .map(|hub| hub.token.clone())
-        .map_err(Clone::clone)
+    Ok(hub.running()?.token.clone())
 }
 
 #[tauri::command]
 async fn local_request(
     window: WebviewWindow,
-    hub: State<'_, Result<Hub, String>>,
+    hub: State<'_, LocalHub>,
     path: String,
     method: String,
     body: Option<String>,
 ) -> Result<Reply, String> {
     team::require_local_window(&window)?;
-    let hub = hub.inner().as_ref().map_err(Clone::clone)?;
+    let hub = hub.running()?;
     if !path.starts_with("/api/hub/v1/") || path.contains(['\\', '\r', '\n', '#']) {
         return Err("无效的 Hub API 路径".into());
     }
@@ -251,7 +202,7 @@ fn main() {
             let resources = if cfg!(target_os = "macos") {
                 // The application bundle can be moved after installation. Locate its
                 // packaged resources relative to Contents/MacOS.
-                let sidecar = sidecar_path()?;
+                let sidecar = sidecar_path("mantis-hub")?;
                 sidecar
                     .parent()
                     .and_then(Path::parent)
@@ -261,11 +212,36 @@ fn main() {
                 app.path().resource_dir()?.join("web")
             };
             app.manage(team::TeamSettings::new(&dir));
-            app.manage(Hub::launch(&dir, &resources).map_err(|error| error.to_string()));
+            app.manage(team::TeamViews::new(&dir));
+            team::install_menu(app.handle())?;
+            app.manage(execution::Workbench::new(&dir)?);
+            let locked_dir = lock_desktop_dir(&dir)
+                .map(|lock| {
+                    app.manage(lock);
+                    dir.clone()
+                })
+                .map_err(|error| error.to_string());
+            let config = locked_dir
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|directory| {
+                    local_execution::LocalExecutionConfig::load(directory)
+                        .map_err(|error| error.to_string())
+                });
+            let hub = LocalHub::open(locked_dir, resources, config.as_ref().ok());
+            let platform = config.and_then(|config| {
+                local_execution::LocalExecution::launch(&config).map_err(|error| error.to_string())
+            });
+            if let Err(error) = &platform {
+                eprintln!("Mantis 执行服务 · {error}");
+            }
+            app.manage(std::sync::Mutex::new(platform));
+            app.manage(hub);
             app.manage(desktop_monitor::DesktopMonitor::open(&dir));
             desktop_monitor::start(app.handle());
             Ok(())
         })
+        .on_menu_event(|app, event| team::menu_event(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             if window.label() == "main"
                 && desktop_monitor::has_tray(window.app_handle())
@@ -280,6 +256,9 @@ fn main() {
             local_address,
             local_connection_info,
             local_access_token,
+            checklist_writeback::write_desktop_checklist,
+            local_hub::local_hub_status,
+            local_hub::restart_local_hub,
             desktop_monitor::desktop_selected_project,
             desktop_monitor::select_desktop_project,
             desktop_monitor::desktop_notification_enabled,
@@ -287,6 +266,28 @@ fn main() {
             mcp::local_mcp_probe,
             mcp::local_cli_path,
             team::open_team_workspace,
+            local_execution::local_execution_status,
+            local_execution::restart_local_execution,
+            execution::execution_connection,
+            execution::connect_execution,
+            execution::connect_local_execution,
+            execution::disconnect_execution,
+            execution::execution_request,
+            execution::execution_operation,
+            execution::execution_operation_close,
+            execution::execution_stream_open,
+            execution::execution_stream_read,
+            execution::execution_stream_close,
+            execution::asset_upload::execution_asset_upload,
+            execution::asset_upload::execution_asset_upload_chunk,
+            execution::asset_upload::execution_asset_upload_close,
+            execution::attachment_download::execution_save_attachment,
+            execution::attachment_download::execution_save_open_file,
+            hub_dispatch::desktop_dispatch_credential,
+            hub_dispatch::save_desktop_dispatch_credential,
+            hub_dispatch::desktop_dispatch_request,
+            hub_dispatch::hub_workbench_request,
+            hub_dispatch::bind_local_execution,
             team::stored_team_workspace
         ])
         .build(tauri::generate_context!())

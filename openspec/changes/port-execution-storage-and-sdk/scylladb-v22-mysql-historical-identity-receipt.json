@@ -1,0 +1,61 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "scylladb_v22_historical_identity_foundation_true_store_passed",
+  "backend": {
+    "engineVersion": "2025.1.17",
+    "previousCatalog": 21,
+    "targetCatalog": 22,
+    "replicaMembers": 1
+  },
+  "scope": "History rows provisioned by direct CQL within the disposable test keyspace; production import writer was not used.",
+  "verified": [
+    "v21 catalog history and native IDs survive v22 upgrade",
+    "Prepared history and artifacts stay invisible until the exact project publication marker",
+    "Original historical Run ID, dispatch fingerprint, sealed/deleted receipt semantics and approval survive native adapter reads",
+    "Adapter returns the original artifact bytes and refuses runtime mutation of historical Run identities",
+    "Forged aliases and changed proof are refused"
+  ],
+  "tests": {
+    "genuineRaceCases": [
+      "TestScyllaExecutionMySQLHistoricalRunAndDispatchIdentity",
+      "TestScyllaExecutionProjectAutoCatalogPreservesCalendarAndRefusesLiveUpgrade",
+      "TestScyllaExecutionRunDispatchReplaySealAndScope",
+      "TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline"
+    ],
+    "skipCount": 0,
+    "cleanupExit": 0
+  },
+  "sourceFiles": 13,
+  "rawEvidence": [
+    {
+      "name": "scylladb-v22-mysql-history-base-and-result.sha256",
+      "sha256": "b4024a78f20d46b2b6df65c1e58bb569fd025bc5d2469c1ac0eaba4b1c3ca932"
+    },
+    {
+      "name": "scylladb-v22-mysql-history-live-race.log",
+      "sha256": "781d954820e940ab73632371e08d3401c0576e14db461f75e0248542920960eb"
+    },
+    {
+      "name": "scylladb-v22-mysql-history-rf1-cleanup.log",
+      "sha256": "4e3e4bb38c74d0bcdf57787b2836f3c5740aced0a6f2ae50fd7270314f8073ef"
+    },
+    {
+      "name": "scylladb-v22-mysql-history-rf1-preflight.log",
+      "sha256": "4bd34ea0976afa670e32679ad8682594fdddbbbaf9c9a5c2b80cbccb0db56161"
+    },
+    {
+      "name": "scylladb-v22-mysql-history-source-check.log",
+      "sha256": "e38acb582e7031e7004c181ad1e2b50eb37b8e6e21c20dd0e24671e399d2612e"
+    },
+    {
+      "name": "scylladb-v22-mysql-history-source.sha256",
+      "sha256": "e3e318cd48442668c04a0e4ac52dc372c00a274fba7d2cd392a6ea0353442849"
+    }
+  ],
+  "remaining": [
+    "MySQL-backed offline source transfer, full journal/timeline projection, publication and independent verification",
+    "Candidate startup policy, runtime handoff or rollback and release topology"
+  ]
+}

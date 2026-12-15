@@ -188,6 +188,11 @@ func TestRenameAssistantSessionKeepsLegacyScheduledSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	testRenameAssistantSessionKeepsLegacyScheduledSource(t, st)
+}
+
+func testRenameAssistantSessionKeepsLegacyScheduledSource(t *testing.T, st *Store) {
+	t.Helper()
 	const owner = int64(93)
 	const id = "legacy-scheduled-title"
 	title := scheduledAssistantTitlePrefix + " 定时巡检"

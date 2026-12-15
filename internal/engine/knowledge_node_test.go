@@ -252,7 +252,7 @@ func TestRecordKnowledgeReadRequiresRunningNodeAndCurrentAttempt(t *testing.T) {
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	eng := &Engine{repo: store}
+	eng := &Engine{repo: store, runLifecycle: store.RunsRepo}
 
 	eng.RecordKnowledgeRead(run.ID, "n1", domain.KnowledgeRead{ID: "stale", Attempt: 1, Status: domain.KnowledgeStatusHit})
 	eng.RecordKnowledgeRead(run.ID, "n1", domain.KnowledgeRead{ID: "current", Attempt: 2, Status: domain.KnowledgeStatusHit})
@@ -301,7 +301,7 @@ func TestMarkNodeKnowledgeReadsOnFailurePreservesFrozenArtifactCitations(t *test
 	if err := store.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	eng := &Engine{repo: store}
+	eng := &Engine{repo: store, runLifecycle: store.RunsRepo}
 	frozen := []domain.Artifact{{Name: "partial.md", Path: "partial.md", Content: "局部交付物 [[knowledge:ev_2]]"}}
 	eng.markNodeKnowledgeReads(run.ID, "n1", 3, 1, "失败前输出 [[knowledge:ev_1]]", frozen)
 

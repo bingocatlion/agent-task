@@ -3,7 +3,6 @@ package repo
 import (
 	"agentflow/internal/domain"
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"gorm.io/gorm"
@@ -13,10 +12,6 @@ import (
 	"time"
 )
 
-func RunAssistantSessionID(runID string) string {
-	sum := sha256.Sum256([]byte(runID))
-	return fmt.Sprintf("sop-%x", sum[:20])
-}
 func (r *AssistantRepo) SharedAssistantSession(id string) (domain.AssistantSession, bool) {
 	// Both run roots and their branches have an sop- ID. Ordinary chats
 	// only need ProjectAssistantSession's metadata for authorization.
@@ -39,7 +34,7 @@ func (r *AssistantRepo) EnsureRunAssistantSession(runID, projectID, title string
 	item := domain.AssistantSession{ID: id, RunID: runID, ProjectID: projectID, Title: title, UserID: userID, Shared: true, Source: domain.AssistantSourceSOP, CreatedAt: now, UpdatedAt: now}
 	// Existing task discussions become the initial shared transcript, preserving authors.
 	var rows []assistantSessionRow
-	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText("$.runId")+" = ?", "$.runId", runID).Order("created_at ASC").Find(&rows).Error; err != nil {
+	if err := r.DB.Where("project_id = ?", projectID).Where(r.sqlJSONText()+" = ?", "$.runId", runID).Order("created_at ASC").Find(&rows).Error; err != nil {
 		return item, err
 	}
 	for _, row := range rows {
@@ -149,22 +144,17 @@ func validSharedAssistantSession(s domain.AssistantSession) bool {
 	return s.Shared && s.RunID != "" && (s.ID == root || (s.ParentSessionID != "" && s.RootSessionID == root && strings.HasPrefix(s.ID, "sop-branch-")))
 }
 
-// ProjectSharedAssistantSession reports whether an ordinary conversation is
-// shared with its project's members. LOOP run sessions keep their own rules;
-// legacy per-user run discussions stay private. A LOOP designer conversation
-// stays private to its author too: it edits one person's unsaved canvas and
-// is not a project discussion.
-func ProjectSharedAssistantSession(s domain.AssistantSession) bool {
-	return !s.Shared && s.RunID == "" && strings.TrimSpace(s.ProjectID) != "" && !strings.HasPrefix(s.ID, "sop-") && s.Source != domain.AssistantSourceSOPDesigner
-}
+const assistantSessionColumns = "id, user_id, project_id, title, model, source, task_id, created_at, updated_at"
 
-const assistantSessionMetadataColumns = "id, user_id, project_id, title, model, source, task_id, created_at, updated_at, JSON_REMOVE(payload, '$.messages') AS payload"
+func (d *deps) assistantSessionMetadataColumns() string {
+	return assistantSessionColumns + ", " + d.sqlJSONRemoveKeys("payload", "messages") + " AS payload"
+}
 
 // AssistantSessionMetadata looks up a conversation without its transcript.
 // Callers authorize access using the returned owner and project.
 func (r *AssistantRepo) AssistantSessionMetadata(id string) (domain.AssistantSession, bool) {
 	var row assistantSessionRow
-	if r.DB.Select(assistantSessionMetadataColumns).Where("id = ?", assistantRecordID(id)).Take(&row).Error != nil {
+	if r.DB.Select(r.assistantSessionMetadataColumns()).Where("id = ?", assistantRecordID(id)).Take(&row).Error != nil {
 		return domain.AssistantSession{}, false
 	}
 	return decodeAssistantSession(row), true

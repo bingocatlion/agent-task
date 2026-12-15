@@ -8,6 +8,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/workflowstore"
 )
 
 type SOPExecutorRequirement struct {
@@ -27,12 +28,21 @@ type sopExecutorAccess struct {
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
-	return newSOPExecutorAccess(e.repo, ec)
+	runner, _ := e.executionRunnerDirectory().Runner(ec.ExecutionRunnerID)
+	if accounts := e.executionConfiguration.Accounts; accounts != nil {
+		user, _, _ := accounts.Identity(ec.ResponsibleUserID)
+		return sopExecutorAccess{user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec}
+	}
+	return sqlSOPExecutorAccess(e.repo, ec, runner)
 }
 
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
-	user, _ := s.User(ec.ResponsibleUserID)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
+	return sqlSOPExecutorAccess(s, ec, runner)
+}
+
+func sqlSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext, runner domain.Runner) sopExecutorAccess {
+	user, _ := s.User(ec.ResponsibleUserID)
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,
 		sharedCodeBuddy: resolveCodeBuddyCredential(s, user.ID).Sponsored,
@@ -56,8 +66,8 @@ func ExecutorCredentials(s *repo.Store, userID int64, projectID string) func(kin
 // the run-time check still verifies the machine it lands on.
 func (e *Engine) ExecutorCredentials(userID int64, projectID string) func(kind string) bool {
 	ec := domain.TelemetryContext{ResponsibleUserID: userID, ProjectID: projectID}
-	ec.ExecutionRunnerID = e.repo.ResolveRunnerDefaults(userID, projectID).Runner.ID
-	access := newSOPExecutorAccess(e.repo, ec)
+	ec.ExecutionRunnerID = e.executionRunnerDirectory().ResolveRunnerDefaults(userID, projectID).Runner.ID
+	access := e.sopExecutorAccess(ec)
 	if ec.ExecutionRunnerID != "" {
 		return access.hasCredential
 	}
@@ -197,7 +207,10 @@ func (a sopExecutorAccess) firstSavedModel(kind string) string {
 	return ""
 }
 
-func templateSOPRoleIDs(st *repo.Store, wf domain.WorkflowDefinition) map[string]bool {
+func templateSOPRoleIDs(st workflowstore.BundleReader, wf domain.WorkflowDefinition) map[string]bool {
+	if st == nil {
+		return nil
+	}
 	source := wf.ID
 	if !wf.Generic {
 		source = ""
@@ -231,8 +244,11 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 }
 
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
-	roleIDs := templateSOPRoleIDs(e.repo, wf)
-	access := e.sopExecutorAccess(ec)
+	return e.planSOPExecutorsWithAccess(wf, ec, e.sopExecutorAccess(ec), preflight)
+}
+
+func (e *Engine) planSOPExecutorsWithAccess(wf domain.WorkflowDefinition, ec domain.TelemetryContext, access sopExecutorAccess, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	roleIDs := templateSOPRoleIDs(e.workflowBundles(), wf)
 	defaults := access.defaults()
 	selected := make(map[string]domain.AssistantDefaults)
 	requirements := make([]SOPExecutorRequirement, 0)
@@ -241,7 +257,7 @@ func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.Teleme
 		if node.Type != "agent" {
 			continue
 		}
-		role, ok := workflowAgent(e.repo, wf, node.AgentID)
+		role, ok := e.runtimeWorkflowAgent(wf, node.AgentID, ec.ProjectID)
 		if !ok {
 			if !preflight {
 				continue
@@ -276,6 +292,9 @@ func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.Teleme
 // SOPExecutorRequirements checks the same executor configuration a manual
 // start uses. It only reports provider names and configuration status.
 func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID int64, projectID string) ([]SOPExecutorRequirement, error) {
+	if e.fixedRunnerRuntime {
+		return nil, fmt.Errorf("%w: executor preflight without a pinned Runner", ErrFixedRunnerFeatureUnavailable)
+	}
 	wf, err := configureBaselineAlignCLI(wf)
 	if err != nil {
 		return nil, err
@@ -331,7 +350,7 @@ func (e *Engine) resolveDeferredSOPExecutor(run domain.Run, node domain.Workflow
 	if !pending || defaults.Executor != "" {
 		return run, nil
 	}
-	role, found := workflowAgent(e.repo, run.WorkflowSnapshot, node.AgentID)
+	role, found := e.runtimeWorkflowAgent(run.WorkflowSnapshot, node.AgentID, run.ExecutionContext.ProjectID)
 	if !found || !followsSOPExecutorDefault(node, role) {
 		return run, nil
 	}

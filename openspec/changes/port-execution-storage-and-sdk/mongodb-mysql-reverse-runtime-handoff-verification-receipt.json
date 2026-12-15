@@ -1,0 +1,99 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mongodb_to_mysql_reverse_isolated_worker_authorize_and_abort_verified",
+  "scope": "Two separate disposable fixtures, each with two distinct MySQL 8.4.13 instances and an authenticated MongoDB 7.0.34 replica set.",
+  "previousEvidence": {
+    "file": "mongodb-mysql-reverse-candidate-verification-receipt.json",
+    "sha256": "e2a61f846c32fee1b5b94f9a9c07fba937df22d75aef1891def9d5f2ef32f882"
+  },
+  "tests": {
+    "authorize": {
+      "seconds": 14.44,
+      "exit": 0,
+      "stableStageReceipts": 4,
+      "stableDecisionReceipts": 3,
+      "terminalDecision": "authorized",
+      "decisionSha256": "613d854984faf5f3b8008e3dc0d8fcae926191c141493eb2d5cee701909672f8"
+    },
+    "abort": {
+      "seconds": 10.9,
+      "exit": 0,
+      "stableStageReceipts": 4,
+      "stableDecisionReceipts": 3,
+      "terminalDecision": "aborted",
+      "decisionSha256": "c91e6f318aacbf7ef030db621fcb67b45c3190470a53e4f50276a870c1fc5282"
+    }
+  },
+  "verified": [
+    "Authorized isolated Worker heartbeated and performed the permitted project write.",
+    "Abort preserved staged data and denied runtime startup. Both source fences held during assertions.",
+    "Decisions replayed without source connections and matched independent target readback.",
+    "Wrong target, scope drift, candidate drift and opposite terminal decision were rejected.",
+    "Owned fixture resources removed, including RAM. Fixture cleanup then unfroze the original source."
+  ],
+  "unitNativeWriteBlockPassed": true,
+  "minimumObservedPhysicalFreeKiB": 7492224,
+  "sourceSHA256": {
+    "cmd/agentflow/execution_migration_mongodb.go": "e849ada55bb3d4a87e3e1c81bd6131d37c5d9d67281f35189c743380da0f2ac1",
+    "cmd/agentflow/execution_migration_mongodb_reverse_handoff.go": "1b99f3bef9fbb7d2f1b8d0094cca34510508f9ea8712031a0da4aef2b777b554",
+    "cmd/agentflow/execution_migration_mongodb_reverse_handoff_test.go": "a61f7fb2766d0d88ca7669ea26a431ec84f493e591b92ee4a3e2b06ca425be87",
+    "cmd/agentflow/execution_migration_mongodb_reverse_stage_test.go": "5b1ce85a4eb44a89a1f7eff51632dd1dbc4a2209bc26f1f7e42c70ec2a000fb3",
+    "cmd/agentflow/execution_migration_reverse_handoff_test.go": "98dc3901b669edf1fda402b92d16bdb7a99ff84af0620ce1fefe1f71f3aa530e",
+    "cmd/agentflow/main.go": "421138c2e16e959586c581692faff472c67791a8ab2e2785f629b8ae74bd3fe3",
+    "internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go": "73e1636e36dcc377789a538713938a92b5b4fb288fa7c0be82d989591e7c3054",
+    "internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go": "0ff734795b31a321456c920c1e4a6c00ca8ddf8ffd920f7857b7e8ab6ce231d6",
+    "internal/executionstorage/mysql_migration_reverse_fence.go": "6b68e4fc0a9e4c153982de7d724dd2efd06b9dcdc8530d570a58c4afe9b6c99b",
+    "internal/executionstorage/mysql_migration_reverse_handoff.go": "22430bb5e20f27864500dc2fb9d1db5d686d286bd318fff482ad54cf7612374d",
+    "internal/executionstorage/mysql_migration_reverse_runtime.go": "3a8d9c4640fc73ee2036a3fc365a63ddfe60ddff4d10f1c0c0fe3bb45973d44a",
+    "internal/runstore/mongodb/mysql_migration_reverse_fence.go": "a696fa608b1e330c1591edb7f64cae5ec3f0f9ead08280f149acb16c2526b2fb",
+    "internal/runstore/mongodb/mysql_migration_reverse_handoff.go": "06f9c8d4779b6c4e5c123e9cacfa8b1943c4db651287cc8df2caa0b2761523c5",
+    "internal/runstore/mongodb/mysql_migration_reverse_handoff_test.go": "19c6f55e12cd8fcd28b27598b459716c5500db586b1290bfdaf13e99b9eb72e6",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-mysql-reverse-runtime-handoff.md": "09d0844be0eb37958e44f2e70b0f348cd3b1ec9ff608124f3ce73b04446686db"
+  },
+  "rawEvidenceSHA256": {
+    "R5.za96rcS1/base.absent": "427262816e32eb0048a24cb1e27eb1eac0e3e9fc774320a2974b46605037c5c8",
+    "R5.za96rcS1/base.sha256": "2551e969f01b73fec00cc2b8db80398218c7369536e34788b9970725e6009b73",
+    "R5.za96rcS1/build-attempt1.log": "94cddac8b83024be54cf6d1847d2d32d7dd465596903d3a2ee25256101c2e863",
+    "R5.za96rcS1/build.log": "dcc072c5aa8a812ff97b7e72550594cc25dd73e178a4bd0771e4b4e7c96f1918",
+    "R5.za96rcS1/cleanup-audit.log": "fd2ade119e5b41c66251b55bb9dc78c439de6fea76085ca1078c7a9e2762ef4e",
+    "R5.za96rcS1/evidence.sha256": "28abc4505a61f6f4b1d7077f8299af283ede53324b16d8fc16e103d7c3ff6fb6",
+    "R5.za96rcS1/fixture.zsh": "9f97c1c5d416f636c9d85110e5ad1425ffb253fc5e60cd4dcb9c20b8eb2bdbf7",
+    "R5.za96rcS1/mongo-mysql-reverse-handoff.patch": "c9418e1ac9e9e8a7ca4423c20e4fdb160a2599556714ed244e4097d81b4bcb4f",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-cleanup.log": "3aabace9bfd4abf77d708b976c88cdf0b68abe3656e8143260bc8de42e2bd0ca",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-live.log": "7ec83f640968449de988df9f2822d8392fa89766606c43752657a4e615774182",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-mongo-fixture.log": "0a7910e9c4102c9626683471399ccab7965bd5b7ec00803e8fd4f7be599bac49",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-mysql-fixture.log": "e412e2505fabaf8fb5b7ffe4c94741d2eda2accf84853497792cafb78e668d93",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-receipts.ndjson": "02def4c7226c38916af25a64017358e4b45ca7dac75bef3cd0d1f4f591649e4b",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-status.log": "334a81c65c499a2cc711738c22426b03579093df77aef04bd2d0c80842621266",
+    "R5.za96rcS1/mongodb-reverse-handoff-abort-target-fixture.log": "a644fb889633bdc7770de03ef52d85aef05bc4936d54df5c2235415bbd46edd7",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-cleanup.log": "d8fea170c31f40e08cff12c57af3173bfeb324cc43961f406daf08c6d7b10924",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-live.log": "d64bac7af85f8c0313badb54c3ed102b851bbcd7741f60bdd828d7b1ff6421f2",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-mongo-fixture.log": "7e053f64761919db23ca0e8f36cb837cc45a7a5fc9ffaa2697c51dd7b66b9c6f",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-mysql-fixture.log": "e427af1acda9f0dc4a0f248dce9ce033e2a022c3e63ab21ec93ea63582c21312",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-receipts.ndjson": "e48373ca22151eb7dacb74619423a1440aef16a9de22a301bced315af80bab85",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-status.log": "b705aeea86b944d2aab50b526cb34f9e0d9becfe22d349e291b0533d33afa916",
+    "R5.za96rcS1/mongodb-reverse-handoff-authorize-target-fixture.log": "3f7637f2af798ceb75dd51325c96417c9f9ae5d6a1f69bdf7cfee313758c7943",
+    "R5.za96rcS1/native-write-block-race.log": "448803c371f7d129edc143b6b80f2fe409977217137e03a3a408f822dbe06fb7",
+    "R5.za96rcS1/physical-disk-guard-attempt1.log": "4b3b3c684d33ebaef538ee3aec8fbd51a8ecd93deac703d3b8bf448d0119c0ff",
+    "R5.za96rcS1/physical-disk-guard.log": "669796c8b0a913b7862591844c37ebc99968dad007dc1e5637927f21de056edb",
+    "R5.za96rcS1/ram-cleanup-attempt1.log": "2e9cee36cacefd42859125767bf9c84b16098ba00e84f38958a8ec62f745fa7c",
+    "R5.za96rcS1/ram-cleanup-held-mount.log": "5e676855e019215bac7595f2234ded238058b956574329839be5bc58dda8fbad",
+    "R5.za96rcS1/ram-cleanup.log": "0237e2e7fb04b6e4566c9042148e713ec5a295a87ea9e1c82e6f7ab03bf9a1d8",
+    "R5.za96rcS1/ram-setup-attempt1.log": "f4236c6d434e9587a64ae217a8c76c0a4545de777f31be6593ca3ffb14f5e9bc",
+    "R5.za96rcS1/ram-setup.log": "d16e144124f298b144065a1f25592cd8f8977ebf70f1be0eeba80b548984cee5",
+    "R5.za96rcS1/record-receipt": "b99cefedb38dbfee083f2373c9bdc2dd598e87d37ec340e64a0d216a442f4d1c",
+    "R5.za96rcS1/result.sha256": "bcd2d755e5164962e5b9a75584f88abae41ddf85840d3c4f556b1f780d571998",
+    "R5.za96rcS1/run.zsh": "b81782d9d0dcad8871baff649b1e01c92e7107ac30bd6bcfcddc157e2cc206bc",
+    "R5.za96rcS1/scenario-status.log": "b1a1d10145fda239431bfb0dc760c674c8e7e90ea40c5451299469b99c028a72",
+    "R5.za96rcS1/source-after.log": "1a37a0be497553a6d7fda1a80304cd61bfb2166d92513c90a87d91d6ece73386",
+    "R5.za96rcS1/source-before.log": "d0a953833ad8a680998cb4685d8e9b283b4b3f5320cd986ce5df52372e233603",
+    "R5.za96rcS1/summarize.py": "25cc51a363dca06cae932d80984631814d901350ac398cfc9bbd582b351e27ef",
+    "R5.za96rcS1/verification-notes.md": "f467d9fb0ca9ff0416022c826fab877ddcf2809acf164440f0a039de07fb24e3",
+    "R5.za96rcS1/verification-receipt.json": "26a207801af99f05727e8791947d3a59fd81a7273ef59418203f304a0e6865b1"
+  },
+  "remaining": [
+    "General production cutover, post-activation reverse recovery and ScyllaDB reverse candidate staging"
+  ]
+}

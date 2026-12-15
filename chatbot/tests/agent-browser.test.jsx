@@ -7,6 +7,16 @@ import ArtifactPanel from "../src/ArtifactPanel.jsx";
 import { RichContent } from "../src/RichContent.jsx";
 import { AgentBrowserLinks, agentBrowserTarget, devServerAddress, devServerTarget } from "../src/agent-browser-links.js";
 
+vi.mock("../src/assistant-sdk.js", async importOriginal => {
+  const sdk = await importOriginal();
+  return {
+    ...sdk,
+    openRunBrowserStream: async id => new WebSocket(`ws://${location.host}/api/runs/${id}/browser/stream`),
+    fetchAssistantOperation: (path, options, transport) => path.endsWith("/browser")
+      ? fetch(path, options) : sdk.fetchAssistantOperation(path, options, transport),
+  };
+});
+
 class FakeSocket {
   static OPEN = 1;
   static instances = [];
@@ -46,6 +56,10 @@ const live = {
   ],
 };
 const lastSocket = () => FakeSocket.instances.at(-1);
+async function connectedSocket() {
+  await waitFor(() => expect(lastSocket()?.onopen).toEqual(expect.any(Function)));
+  return lastSocket();
+}
 let fetchMock;
 
 beforeEach(() => {
@@ -105,7 +119,7 @@ describe("AgentBrowser", () => {
     const { rerender, container } = render(
       <AgentBrowser runId="run-1" request={{ id: "r1", url: "https://example.org/demo.html" }} onRequestHandled={handled} />,
     );
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     expect(socket.url).toBe(`ws://${location.host}/api/runs/run-1/browser/stream`);
     // The socket is not open yet, so the first link starts the browser over HTTP.
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -169,7 +183,7 @@ describe("AgentBrowser", () => {
     expect(open).toHaveBeenCalledWith(expect.stringContaining("/devpreview/run-5/5173/"), "_blank", "noopener");
     fireEvent.click(screen.getByLabelText("切换到 Agent 浏览器画面"));
     expect(container.querySelector("iframe.agent-browser-frame")).toBeNull();
-    expect(lastSocket().url).toContain("/api/runs/run-5/browser/stream");
+    expect((await connectedSocket()).url).toContain("/api/runs/run-5/browser/stream");
   });
 
   test("opens workspace files natively", async () => {
@@ -184,9 +198,9 @@ describe("AgentBrowser", () => {
     expect(FakeSocket.instances).toHaveLength(0);
   });
 
-  test("the panel in use takes the shared viewport back and never slides the frame", () => {
+  test("the panel in use takes the shared viewport back and never slides the frame", async () => {
     const { container } = render(<AgentBrowser runId="run-5" />);
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     const stage = container.querySelector(".agent-browser-stage");
     const img = container.querySelector(".agent-browser-screen");
     // A tall panel; another viewer last sized the browser to 1024×866.
@@ -205,9 +219,9 @@ describe("AgentBrowser", () => {
     expect(resizes()).toHaveLength(1);
   });
 
-  test("a panel whose size already fits leaves the viewport alone", () => {
+  test("a panel whose size already fits leaves the viewport alone", async () => {
     const { container } = render(<AgentBrowser runId="run-6" />);
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     const stage = container.querySelector(".agent-browser-stage");
     stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1024, height: 866, right: 1024, bottom: 866, x: 0, y: 0 });
     act(() => {
@@ -221,7 +235,7 @@ describe("AgentBrowser", () => {
 
   test("project viewers watch the browser without driving it", async () => {
     const { container } = render(<AgentBrowser runId="run-2" />);
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     act(() => {
       socket.open();
       socket.state(live);
@@ -237,7 +251,7 @@ describe("AgentBrowser", () => {
   test("offers to start a browser that is not running", async () => {
     const user = userEvent.setup();
     render(<AgentBrowser runId="run-3" />);
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     act(() => {
       socket.open();
       socket.state({ available: false, reason: "Agent 浏览器尚未启动" });
@@ -247,9 +261,9 @@ describe("AgentBrowser", () => {
     expect(screen.getByText("正在启动 Agent 浏览器…")).toBeInTheDocument();
   });
 
-  test("stops streaming once unmounted", () => {
+  test("stops streaming once unmounted", async () => {
     const { unmount } = render(<AgentBrowser runId="run-4" />);
-    const socket = lastSocket();
+    const socket = await connectedSocket();
     act(() => socket.open());
     unmount();
     expect(socket.readyState).toBe(3);
@@ -374,7 +388,7 @@ describe("side panel browser tab", () => {
     rerender(panel({ view: "browser", workspaceRunId: "run-9", onViewChange }));
     expect(screen.getByRole("tab", { name: /浏览器/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("complementary", { name: "Agent 浏览器" })).toBeInTheDocument();
-    expect(lastSocket().url).toContain("/api/runs/run-9/browser/stream");
+    expect((await connectedSocket()).url).toContain("/api/runs/run-9/browser/stream");
     rerender(panel({ view: "artifacts", workspaceRunId: "run-9", onViewChange }));
     expect(lastSocket().readyState).toBe(3);
   });

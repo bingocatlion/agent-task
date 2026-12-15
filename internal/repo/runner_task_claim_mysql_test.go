@@ -51,7 +51,7 @@ func TestMySQLRunnerTaskClaimWithLargePayload(t *testing.T) {
 	if !listed[ids[0]] || !listed[ids[1]] {
 		t.Fatalf("task list omitted large tasks: %v", listed)
 	}
-	task, ok, err := store.ClaimRunnerTask(runner.ID, []string{provider}, time.Now().UTC(), time.Minute)
+	task, ok, err := store.ClaimRunnerTask(runner.ID, []string{provider}, time.Now().UTC(), time.Minute, true)
 	if err != nil || !ok {
 		t.Fatalf("claim with a large queued payload = %v, %v", ok, err)
 	}

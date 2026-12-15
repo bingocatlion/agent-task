@@ -245,7 +245,8 @@
     return host.modelPickerReady;
   }
   async function fetchCatalog(path = '/api/assistant/models') {
-    const resp = await fetch(path, {headers: {Accept: 'application/json'}, credentials: 'same-origin'});
+    const request = {headers: {Accept: 'application/json'}, credentials: 'same-origin'};
+    const resp = await window.mantisEntryResponse(path, request);
     if (!resp.ok) throw new Error(`模型列表加载失败（${resp.status}）`);
     return resp.json();
   }

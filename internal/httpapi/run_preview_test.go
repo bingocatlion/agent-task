@@ -28,7 +28,7 @@ func TestPreviewAPIAndPathGateway(t *testing.T) {
 	t.Cleanup(store.Close)
 	root := t.TempDir()
 	eng := engine.New(store, runtime.NewManager(filepath.Join(root, "workspaces")))
-	svc := preview.NewService(store, preview.NewDBStore(store), preview.Config{
+	svc := preview.NewService(store, nil, preview.Config{
 		PublicScheme: "http", FrameAncestors: "http://studio.test", MaxFiles: 20,
 		MaxCompressed: 1 << 20, MaxExpanded: 1 << 20, DefaultRetention: time.Hour,
 		FinalizationTimeout: time.Minute, SessionTTL: time.Hour,

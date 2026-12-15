@@ -160,7 +160,7 @@ func TestEvolutionSOPTracksChatbotAndManualAssetEdits(t *testing.T) {
 	}
 
 	// Simulate Chatbot editing the agent prompt via catalog HTTP endpoint with assistantEditSourceContextKey.
-	cat := &catalogHandlers{deps: env.h.deps}
+	cat := &catalogHandlers{deps: env.h.deps, workflowStore: env.h.repo.CatalogRepo, assetStore: env.h.repo.CatalogRepo}
 	env.router.PUT("/api/agents", cat.agents)
 	updatedAgent := env.agent
 	updatedAgent.ExecutorID = "codebuddy"

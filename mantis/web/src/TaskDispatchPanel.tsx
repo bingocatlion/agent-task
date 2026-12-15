@@ -22,26 +22,30 @@ export const dispatchStatusLabels: Record<HubDispatchStatus, string> = {
 
 const terminal = (status: HubDispatchStatus) => ["succeeded", "failed", "cancelled"].includes(status);
 const describe = (error: unknown) => error instanceof Error ? error.message : "操作未完成，请重试。";
+export const dispatchTargetLabel = (runnerId?: string) => runnerId === "project-auto" ? "项目自动分配" : runnerId;
 const controlLabels: Record<PendingRunnerControl["action"], string> = {
   cancel: "取消运行",
   release: "释放占用",
   retry: "恢复待领",
 };
 
-export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scope }: {
+export function TaskDispatchPanel({ api, dispatchApi = api, project, task, owner, canDispatch, scope, dispatchScope = scope, openRun }: {
   api: HubApi;
+  dispatchApi?: Pick<HubApi, "taskDispatch" | "dispatchTask" | "resumeDispatch">;
+  dispatchScope?: ReviewScope;
   project: string;
   task: HubTask;
   owner: boolean;
   canDispatch: boolean;
   scope: ReviewScope;
+  openRun?: (run: NonNullable<HubTaskDispatch["dispatch"]>) => void;
 }) {
   const [view, setView] = useState<HubTaskDispatch>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pendingControl, setPendingControl] = useState(() => owner ? readPendingRunnerControl(scope, project, task.id) : undefined);
-  const [pendingDispatch, setPendingDispatch] = useState(() => canDispatch ? readPendingRunnerDispatch(scope, project, task.id) : undefined);
+  const [pendingDispatch, setPendingDispatch] = useState(() => canDispatch ? readPendingRunnerDispatch(dispatchScope, project, task.id, Boolean(openRun)) : undefined);
   const working = useRef(false);
 
   useEffect(() => {
@@ -52,17 +56,23 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
       if (refreshing || working.current) return;
       refreshing = true;
       try {
-        const next = await api.taskDispatch(project, task.id, options);
+        const next = await dispatchApi.taskDispatch(project, task.id, options);
         if (controller.signal.aborted) return;
         setView(next);
         if (next.dispatch?.can_resume && next.dispatch.status === "running") {
-          await api.resumeDispatch(project, next.dispatch.request_id, options);
-          const updated = await api.taskDispatch(project, task.id, options);
+          await dispatchApi.resumeDispatch(project, next.dispatch.request_id, options);
+          const updated = await dispatchApi.taskDispatch(project, task.id, options);
           if (!controller.signal.aborted) setView(updated);
         }
       } catch (err) {
         if (!controller.signal.aborted) {
-          if (err instanceof MantisSdkError && (err.status === 401 || err.status === 403)) setView(undefined);
+          if (err instanceof MantisSdkError && (err.status === 401 || err.status === 403)) {
+            setView(undefined);
+            if (dispatchApi !== api) {
+              const original = await api.taskDispatch(project, task.id, options).catch(() => undefined);
+              if (!controller.signal.aborted) setView(original);
+            }
+          }
           setError(describe(err));
         }
       } finally {
@@ -75,7 +85,7 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [api, project, task.id]);
+  }, [api, dispatchApi, project, task.id]);
 
   async function respond(action: () => Promise<unknown>) {
     if (working.current) return;
@@ -84,7 +94,7 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
     setError("");
     try {
       await action();
-      setView(await api.taskDispatch(project, task.id));
+      setView(await dispatchApi.taskDispatch(project, task.id));
     } catch (err) {
       setError(describe(err));
     } finally {
@@ -110,7 +120,7 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
       project, taskId: task.id, requestId: newRequestID("runner-dispatch"),
       target: { id, version, base_url, platform_project, workflow_id, runner_id },
     };
-    storePendingRunnerDispatch(scope, command);
+    storePendingRunnerDispatch(dispatchScope, command, Boolean(openRun));
     setPendingDispatch(command);
     return submitDispatch(command);
   }
@@ -118,12 +128,12 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
   function submitDispatch(command: PendingRunnerDispatch) {
     if (!canDispatch) return;
     function settle() {
-      clearPendingRunnerDispatch(scope, command);
+      clearPendingRunnerDispatch(dispatchScope, command, Boolean(openRun));
       setPendingDispatch(undefined);
     }
     return respond(async () => {
       try {
-        const receipt = await api.dispatchTask(command.project, command.taskId, command.requestId, command.target);
+        const receipt = await dispatchApi.dispatchTask(command.project, command.taskId, command.requestId, command.target);
         const pinned = receipt?.target;
         const original = command.target;
         if (receipt?.task_id !== command.taskId || !Number.isSafeInteger(receipt.attempt) || receipt.attempt < 1 ||
@@ -183,7 +193,7 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
         <Alert severity="warning" action={
           <Button color="inherit" size="small" disabled={busy} onClick={() => submitDispatch(unresolvedDispatch)}>重试原派发</Button>
         }>
-          「{unresolvedDispatch.target.workflow_id} · {unresolvedDispatch.target.runner_id}」的派发等待确认。
+          「{unresolvedDispatch.target.workflow_id} · {dispatchTargetLabel(unresolvedDispatch.target.runner_id)}」的派发等待确认。
         </Alert>
       )}
       {unresolvedControl && (
@@ -199,9 +209,9 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
             <Chip size="small" label={d.cancel_requested && !terminal(d.status) ? "正在取消" : dispatchStatusLabels[d.status]} />
             <Typography variant="caption">尝试 {d.attempt}{d.automatic ? " · 自动派发" : ""}</Typography>
           </Stack>
-          {d.workflow_id && <Typography variant="body2">工作流 {d.workflow_id} · Runner {d.runner_id}</Typography>}
+          {d.workflow_id && <Typography variant="body2">工作流 {d.workflow_id} · {dispatchTargetLabel(d.runner_id)}</Typography>}
           {d.run_url && d.run_id && <>
-            <Link href={muiRunHref(d.run_url, d.run_id, d.platform_project) ?? d.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {d.run_id}</Link>
+            {openRun ? <Button size="small" onClick={() => openRun(d)}>查看运行 {d.run_id}</Button> : <Link href={muiRunHref(d.run_url, d.run_id, d.platform_project) ?? d.run_url} target="_blank" rel="noopener noreferrer" variant="body2">查看运行 {d.run_id}</Link>}
             <Link href={legacyRunHref(d.run_url, d.run_id, d.platform_project) ?? d.run_url} target="_blank" rel="noopener noreferrer" variant="body2" color="text.secondary">旧版运行</Link>
           </>}
           {d.release_pending && <Alert severity="warning">运行已结束，等待负责人释放任务占用。</Alert>}
@@ -232,7 +242,7 @@ export function TaskDispatchPanel({ api, project, task, owner, canDispatch, scop
       {canStart && (
         <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ alignItems: { sm: "center" } }}>
           <TextField select fullWidth size="small" label="工作流与 Runner" value={target.id} disabled={controlsDisabled} onChange={(event) => setSelected(event.target.value)}>
-            {targets.map((binding) => <MenuItem key={binding.id} value={binding.id}>{binding.workflow_id} · {binding.runner_id}</MenuItem>)}
+            {targets.map((binding) => <MenuItem key={binding.id} value={binding.id}>{binding.workflow_id} · {dispatchTargetLabel(binding.runner_id)}</MenuItem>)}
           </TextField>
           <Button variant="contained" disabled={controlsDisabled} sx={{ whiteSpace: "nowrap" }} onClick={dispatch}>派发此任务</Button>
         </Stack>

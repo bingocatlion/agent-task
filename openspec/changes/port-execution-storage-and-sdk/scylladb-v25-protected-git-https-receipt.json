@@ -1,0 +1,75 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "date": "2026-12-15",
+  "status": "scylladb_v25_protected_git_https_native_runner_verified",
+  "previousEvidence": {
+    "file": "mysql-scylladb-v24-guarded-worker-handoff-receipt.json",
+    "sha256": "72bd21e39856cb91a93e9e6ac397b62ff077669205658387771ba11ce3faaee4"
+  },
+  "scope": "Local ScyllaDB 2025.1.17 RF1, local protected Git HTTPS, actual Execution API, Worker and native Runner.",
+  "tests": {
+    "storageRace": [
+      "TestScyllaExecutionGitHTTPSAuthorityAndEncryptedOwnerScope",
+      "TestScyllaExecutionNativeGitCheckoutTaskRejectsUnfrozenCoordinates"
+    ],
+    "native": "TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS",
+    "elapsedSeconds": 11.21,
+    "commit": "7072d4c73dd75d332466c1ad93e2f6972a075955",
+    "branch": "feature/mantis-94863488df0747af1a2dc09cea9b4908",
+    "authorizedGitUploadPacks": 2
+  },
+  "verified": [
+    "Host permission is checked at dispatch and claim.",
+    "Catalog edits and exact replay preserve frozen checkout coordinates.",
+    "Stored credentials are encrypted and claim-only secrets are absent from public and durable execution data.",
+    "Revoking host permission before claim prevents another Git request."
+  ],
+  "corrections": [
+    "Corrected the fixture loopback address.",
+    "Provisioned the first administrator via the normal account bootstrap and password session. Retained the same product and Runner builds."
+  ],
+  "binariesSHA256": {
+    "agentflow": "ced255fec68bf97c2a708732ab9c638e63a7975785855d642890b854a3f129ca",
+    "agentflow-runner": "1f1c11dfc7094982b9440d6bed948344057ed56b20d81ea6e29160ea63fcc9d9"
+  },
+  "sourceSHA256": {
+    "cmd/agentflow/execution_scylla_api.go": "729e6caf07f7b6448512c102611eeb49b50f8eb5c99e9459beba4c8a9acdd2cf",
+    "cmd/agentflow/execution_scylla_worker.go": "897b610a081adbef603f293824ee0420af26e008feff387488b75ee4955dd1e0",
+    "internal/domain/native_script.go": "aeb1c645abf94e5c3dd69ad65a54128c1d8b65403291b2fea679ab4ce4c7f809",
+    "internal/engine/fixed_git_checkout.go": "aba4e545e7a96a576ec543c4a5b7c9e25a24c21b210535bae0d8bf7983937629",
+    "internal/gitcredentialstore/fixed_checkout.go": "e40911001ac9a4e3c855d77b8c4fe38bba99c62bbc32ef4bd4559b2c19e12ebd",
+    "internal/httpapi/fixed_execution_native.go": "add5eaf7466c2591f56cb8f4e740724a75f003f3cc8c8980a85de317bac5a3b1",
+    "internal/httpapi/fixed_execution_server.go": "ea4e61fb9b8fd65e71452e1090bdc65eaaf691010c320079984650d6e7411d0e",
+    "internal/httpapi/fixed_issue_calendar.go": "bfec30182a36bf140a3e4aea64da52e54e20a5b9771ba52b02aa5d26903940b0",
+    "internal/httpapi/fixed_native_git_checkout.go": "2e8fa487094221ac1fe6c5abb19e57f0ac0012d4b0a2c3ade8f789042098a615",
+    "internal/httpapi/issue_fixed_dispatch.go": "6c3535a89933dd7c3c82b4deef941ccee8f53da7c9b845fa6192e77c5c44540d",
+    "internal/httpapi/runner_git_checkout.go": "322a75f4f4a67834f549efc7758e39388b3d7d210c8f56af1b77f0da979cf455",
+    "internal/httpapi/runners.go": "9ca3f99199cacb5e0e11a8b601284491153e16c397dcd301284df7816b3d4bcd",
+    "internal/httpapi/scylladb_git_checkout_binary_test.go": "c4ae53deea8f8bb647c5aebce23f5c98bc16ce098ed04e6049ee73f36b1d3868",
+    "internal/runstore/scylladb/catalog_plan.go": "c23a75b13e2963aa5f7860e45d3197c9dc9fa8f8f5c92f246be6169d707a3d83",
+    "internal/runstore/scylladb/fixed_admission_coordinator.go": "a9b81635ccf33e16de8489f982eb1354db22dda12045b104f8d7f668ff57674b",
+    "internal/runstore/scylladb/fixed_native_git_checkout.go": "d90d3af82efb092f74a3d6823d99707c892ce16b44e5260abdee73453a019dae",
+    "internal/runstore/scylladb/fixed_native_script.go": "ead57a4bd7073ebd1f137504428d93e1513367cd997cdb4865e18ef618c2e2fa",
+    "internal/runstore/scylladb/git_https_credentials.go": "92d90247985d9594abf0bfe47c6aead189346203d3b1899ca16810fd1d86b472",
+    "internal/runstore/scylladb/git_https_hosts.go": "c7e66bab08d00f903e2f626bf946cb95c38956b9d4f88a95bc95ebface07fcb2",
+    "internal/runstore/scylladb/git_https_integration_test.go": "9dc64c4d8750e3880ea34bb2d0fe510399b7ff006d85b8b9869de333ad9e3862",
+    "internal/runstore/scylladb/migrations/025_execution_git_https.cql": "1af0a418c75d480b42eeba2e6a5507326a7bb4d6efe13327cee173f93c06636e",
+    "internal/runstore/scylladb/runner_task_queue.go": "51b1e709c2f704862ed3b5c4b054275195e305a50dad2e860748e650e941a42d",
+    "internal/scyllaworker/service.go": "a881c564ec32999c9c53dab0ca85640c9227ef032b2da9b9773039a3660a9da1"
+  },
+  "rawEvidenceSHA256": {
+    "disk-headroom.log": "4852b6fec1a26c5204a7f66cc7375a9780b4d50e1136e88e35331227efac0877",
+    "scylla-git-https-fixture-admin.patch": "4cfdbd47c07a89e1db310adc600cb1126cb46bc6cf5bb20b549cb7b2f520a072",
+    "scylla-protected-git-https-v25-r2-source.sha256": "8edcdbfd5ad6b9de8825c06ef0c6e5fe5d37a9fa77c163120959079dbb4cf2fe",
+    "scylla-protected-git-https-v25-r2-verification.log": "a5cf2121f75fff13b0b428882428fd1f887d43f8fd66663f0f9e47cc6d6cf331",
+    "scylla-protected-git-https-v25-source.sha256": "d5486806abcc4420dbfb7aa4374346ab5617fb348c9b6099c1bd7bb26cbce300",
+    "scylla-protected-git-https-v25-verification.log": "79348faf3c1a62722d37431d904d94e5bc159cf2a31f7a0087689b800afcd3da",
+    "scylla-protected-git-https-v25.patch": "0ecff32ce407f164b1efa00a505de065c835708b2828c112aa03060785371dc1",
+    "scylla-protected-git-https-v25.sha256": "2d89308cdcd40ea7d4c94250494d23ef0f6e524b9cc05b5a0b9a8e128c857a7f"
+  },
+  "remaining": [
+    "Full ScyllaDB execution parity",
+    "Cross-physical-host capacity"
+  ]
+}

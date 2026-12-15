@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -42,7 +42,10 @@ func (h *runsHandlers) runByDispatchKey(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "projectId and a valid dispatch key are required"})
 		return
 	}
-	if _, exists := h.repo.Project(projectID); !exists {
+	if _, exists, err := h.projectAccessStore().ProjectMembership(projectID); err != nil {
+		respondDispatchRun(c, err)
+		return
+	} else if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "project not found"})
 		return
 	}
@@ -52,18 +55,23 @@ func (h *runsHandlers) runByDispatchKey(c *gin.Context) {
 		if !h.requireProjectWriter(c, projectID) {
 			return
 		}
-		run, err = h.repo.SealRunDispatch(projectID, key)
+		run, err = h.dispatches.SealRunDispatch(projectID, key)
 	} else {
 		if !h.requireProjectReader(c, projectID) {
 			return
 		}
-		run, err = h.repo.RunForDispatch(projectID, key, "")
+		run, err = h.dispatches.RunForDispatch(projectID, key, "")
 	}
 	if err != nil {
 		respondDispatchRun(c, err)
 		return
 	}
-	settled, err := h.engine.DispatchRunSettled(run)
+	var settled bool
+	if h.native != nil {
+		settled, err = h.native.DispatchSettled(c.Request.Context(), run)
+	} else {
+		settled, err = h.engine.DispatchRunSettled(run)
+	}
 	if err != nil {
 		respondDispatchRun(c, err)
 		return
@@ -76,13 +84,21 @@ func (h *runsHandlers) runByDispatchKey(c *gin.Context) {
 
 func respondDispatchRun(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, repo.ErrRunDispatchNotFound):
+	case errors.Is(err, runstore.ErrRunDispatchNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "dispatch_not_found"})
-	case errors.Is(err, repo.ErrRunDispatchConflict):
+	case errors.Is(err, runstore.ErrRunDispatchConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "dispatch_conflict"})
-	case errors.Is(err, repo.ErrRunDispatchDeleted):
+	case errors.Is(err, runstore.ErrRunIDAlreadyDispatched):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "run_id_already_dispatched"})
+	case errors.Is(err, runstore.ErrRunDispatchForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "dispatch_project_denied"})
+	case errors.Is(err, runstore.ErrRunTargetDenied):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "runner_denied"})
+	case errors.Is(err, runstore.ErrRunTargetUnavailable):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "runner_offline"})
+	case errors.Is(err, runstore.ErrRunDispatchDeleted):
 		c.JSON(http.StatusGone, gin.H{"error": err.Error(), "code": "dispatch_run_deleted"})
-	case errors.Is(err, repo.ErrRunDispatchSealed):
+	case errors.Is(err, runstore.ErrRunDispatchSealed):
 		c.JSON(http.StatusGone, gin.H{"error": err.Error(), "code": "dispatch_key_sealed"})
 	default:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "dispatch association unavailable"})

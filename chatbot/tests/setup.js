@@ -3,6 +3,12 @@ import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 if (typeof window !== "undefined") {
+  // Keep the test globals on the jsdom document's origin across Node versions.
+  const storageWindow = globalThis.jsdom?.window ?? window;
+  Object.defineProperties(globalThis, {
+    localStorage: { configurable: true, value: storageWindow.localStorage, writable: true },
+    sessionStorage: { configurable: true, value: storageWindow.sessionStorage, writable: true },
+  });
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
     value: (query) => ({

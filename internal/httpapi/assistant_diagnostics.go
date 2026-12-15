@@ -459,7 +459,7 @@ func (h *assistantHandlers) generationDiagnostics(c *gin.Context) {
 		return
 	}
 	id := c.Param("generationId")
-	report, ok := h.repo.AssistantDiagnostics(ownerID, c.Param("id"), id)
+	report, ok := h.generationStorage().AssistantDiagnostics(ownerID, c.Param("id"), id)
 	if !ok {
 		c.JSON(404, gin.H{"error": "该轮次没有可用的诊断记录"})
 		return

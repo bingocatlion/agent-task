@@ -4,7 +4,7 @@ import HarnessIcon from "./HarnessIcon";
 import SlidingTabs from "./SlidingTabs";
 import HarnessSelect from "./HarnessSelect";
 import { api } from "./api";
-import { RichContent, ArtifactPreview, ImageLightbox } from "./RichContent";
+import { RichContent, ArtifactPreview, ImageLightbox, AttachmentImage } from "./RichContent";
 import KnowledgeSources from "./KnowledgeSources";
 import {
   buildKnowledgeSummary,
@@ -73,7 +73,7 @@ function NodeArtifact({ run, artifact, onPreview }) {
         title={image ? "单击预览，双击查看大图" : undefined}
         aria-label={`预览 ${file.name}`}
       >
-        {image ? <img src={file.url} alt={file.name} loading="lazy" /> : null}
+        {image ? <AttachmentImage src={file.url} alt={file.name} loading="lazy" /> : null}
         <span className="node-artifact-file">
           {image ? <FileImage size={18} /> : <FileText size={18} />}
           <span>

@@ -1,0 +1,67 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "conversation_mr_three_sql_stores_and_http_binding_verified",
+  "scope": "Assistant end-of-turn PR and MR delivery in the synchronous project chat route, plus the normal generation admission checks.",
+  "databaseCasesPerBackend": [
+    "legacy and project scope",
+    "competing issue claims",
+    "transaction rollback"
+  ],
+  "backends": [
+    "SQLite",
+    "MySQL 8.4.13",
+    "PostgreSQL 16.15 with Release v5, a restricted runtime role and verify-full TLS"
+  ],
+  "http": {
+    "tests": 11,
+    "admissionSubcases": 4,
+    "authorizedStatus": 200,
+    "outOfScopeStatus": 403
+  },
+  "deliveryRegressionTests": 17,
+  "verified": [
+    "The selected storage receives the MR and issue update together and the main app connection does not receive the delivery write.",
+    "Existing issue ownership, legacy delivery data and the original registrant survive concurrent same-MR claims and later updates.",
+    "Synchronous start preserves the authorized persisted issue ID and rejects a stale binding under the existing transaction lock."
+  ],
+  "adjustment": "First and isolated retry exposed HTTP 409 for an existing authorized conversation binding. A product correction preserved the authorized issue ID without bypassing the transaction comparison.",
+  "sourceSHA256": {
+    "internal/deliverystore/conversation.go": "13eaa113a21038a0549ed3c2881533b91781ceb2dd5c4dc32e7862024bd45140",
+    "internal/httpapi/assistant_conversation_delivery_storage_test.go": "ad3c317d189ef29a43bb85c06c729afe27349d0ecc9ec8ff6da4be667d7aa623",
+    "internal/httpapi/assistant_conversation_issue.go": "fc2c01b1399eadc329e0398898aef7405fc96f3765493f34a65e7388630ff824",
+    "internal/httpapi/assistant_conversation_issue_test.go": "196c5cb09ff7be0b79d6b86c8c014d356d4fc0edd32ff0b0b775dad1ab16b01e",
+    "internal/httpapi/assistant_workspace_mr.go": "5ead7d38245bfe57d31539f415d7be7a89bed80f0c5c9c8780f50fd175726f60",
+    "internal/httpapi/execution_http_storage.go": "d3d86b8a160ce77082af0fabc6d59cd49becc9853fae51832261dc36fc7251f2",
+    "internal/httpapi/server.go": "9ab346f71e2a6c0d25852b1e6e1e7ce62d1e6c7eb56ad3303eb9a5603c35e149",
+    "internal/repo/delivery.go": "494c4438b34fab3b9a7623804083aa22c768e5d5c95af5a09b82fd6c7cb885d0",
+    "internal/repo/delivery_conversation.go": "7be855ad2c4406a463e3856146717b309e1f1b8e4819feeebf56301c48983ffb",
+    "internal/repo/delivery_conversation_contract_test.go": "28a2fc45f6f78ddc9737a9600d622e82c9a2e3b97987c7f6a3f1968a8238c9c0",
+    "internal/repo/issues.go": "8c13c25b190815e98cebd6f0f826d537c879e367381e727e8cc081da89a08125",
+    "internal/httpapi/assistant.go": "6e1606ce290fd3973848cbd1faf8947be7ceb4512d23cd8e1f5cc6d13405925c",
+    "internal/httpapi/assistant_direct_generation.go": "3e5a17966a1715dd7af5c2830f534c82a1c3a44ff211a6dec979508bbf936f8b",
+    "internal/httpapi/assistant_direct_generation_live_test.go": "b6afa818327574962f44cb6fb2c4161b222391add1b0935f87a6f64b5e8f35cd"
+  },
+  "rawEvidenceSHA256": {
+    "conversation-mr-store.patch": "4763dff5d994e288868a34318c9da75ed650209b85be71e83b2ca97cd9ea3ab1",
+    "direct-shared-chat-issue-binding.patch": "9befe404f86c4ca37f867a31abf2fa8a748a51a013b7d958ca57c5e2bd34015c",
+    "direct-shared-chat-issue-binding.sha256": "94f32620c3dcd2f54cbecc4f1ed828e8fa77ae290821d32ae4440b9df5575bc2",
+    "disk-headroom-r2.log": "313c5a024bcbc115363fbdaa55e23ab85f94ea0d6987dd6533493cf9fb8bfc19",
+    "disk-headroom.log": "bd5ac197aeca30272b7a7f86e554cc759afea8d1f403bc4ed20b0e8660149c4e",
+    "fixture-cleanup.log": "f02ee8ba6153001c68d0e9ad6bd6b21075a44cff4725e5770e47cb4f6bd13b30",
+    "fixture-setup.log": "5fcb5b550c7a248e8523531f7347d544e94265cb38ffccfb3cd1d0552309af63",
+    "freeze-after.log": "71622baeea9d6d4ed5fa3be67e9f21c315ea1d31d0f07edec1faa598fdab3756",
+    "freeze-r2-after.log": "36ae93dfc934a94d70de268d12ccd52253884754d922f8a9a5c95368ee6275c7",
+    "freeze-r2-before.log": "36f22947f356598bb47bfd8f8142ef194be2c221982d666049cb8efb41651456",
+    "http-conversation-mr-r2.log": "3b40fed666d3e5ea7be9c400ad804f2c51aea049c7cee07c0c5911d5663e0ad8",
+    "http-conversation-mr-retry.log": "0bc422e573a227d14c0d138f420627833a8a7fbf7c70744422ea671e79303b24",
+    "http-conversation-mr.log": "e26edf6adf2c4f82b0150153e025d43ce58b3d98a9709b59693634667ea5d0e5",
+    "shared-result.sha256": "c53a2beb79fce11dcceaced63132c8cf3ce744a0c8ef18bc60b371518a260f96",
+    "sql-contract.log": "56fd44bb8c31ec8091a310916f750ca64035bcebe383be1e8b2b208394ed4834",
+    "tracker-regression.log": "5a8a8e7e0a432d2993b90720e715fc48f95115293da9a0ed6e2b4259b6da7271"
+  },
+  "remaining": [
+    "Remaining execution domain storage interfaces and full compatibility evidence under 2.1"
+  ]
+}

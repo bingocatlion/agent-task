@@ -39,7 +39,13 @@ For workspace files, compute `upload.receipt_query()?` from the original `Memory
 
 For a conflict decision, persist `decision.receipt_query()?` before `hub.resolve_memory_file_conflict(&decision)`. Recover the first decision with `hub.memory_file_resolution_receipt(&saved_query)`. The lookup sends receipt coordinates only. Use the resolution lookup for a decision and the sync lookup for an upload.
 
-`PlatformClient` uses separate execution credentials and a configured project. Use `dispatch` with a persisted key and frozen inputs. If the reply is lost, `lookup_dispatch` reconciles the same key in that project. `get_run` checks the run's project, and `artifact` opens a download only for an artifact listed on that checked run. The host service owns local project authorization, operation persistence and the formal test verdict.
+`PlatformClient` uses separate execution credentials and a configured project. Use `dispatch` with a persisted key and frozen inputs. If the reply is lost, `lookup_dispatch` reconciles the same key in that project. `seal_dispatch` closes a key against delayed creation and returns any run already linked to it. `get_run` checks the run's project, and `artifact` opens a download only for an artifact listed on that checked run. The host service owns local project authorization, operation persistence and the formal test verdict.
+
+The `execution::WorkbenchCall` operations compile requests from the current Go OpenAPI routes. Local Tauri and browser WASM use them for execution identity, project reads and settings, run discovery and creation, node decisions, and workspace restore status. The browser owns its same-origin session. Tauri establishes the local account session in the desktop process. A project settings edit leaves `members` absent. A roster update carries the complete roster and the `membersVersion` from its last read. Follow the workbench build instructions to regenerate routes and build the browser binding. [Workbench build instructions](../../docs/mantis/development.md#执行平台入口发布和回退)
+
+The `hub_workbench` module prepares Hub dispatch, reconciliation, receipt and review requests for Tauri and browser WASM. The selected transport supplies the project-scoped dispatch credential or the current owner or reviewer session. When a response is lost, retry with the original request ID and input.
+
+For OpenSpec writeback, call `pending_checklist_writeback` to read the approved entries and their source coordinates. After checking and updating the local file, call `report_checklist_writeback` with the original entries, file digest and stable confirmation ID. Use the same values on retry. The SDK checks that the Hub acknowledges those coordinates.
 
 The `hub_probe` example reads `MANTIS_URL`, `MANTIS_TOKEN` and `MANTIS_PROJECT` from the environment and verifies identity, tasks, plan and event access against a running Hub.
 

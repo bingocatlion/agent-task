@@ -25,7 +25,7 @@ func newMCPCloneTestServer(t *testing.T) (*repo.Store, *catalogHandlers) {
 		}
 	}
 	server := &Server{deps: &deps{repo: s}}
-	return s, &catalogHandlers{deps: server.deps}
+	return s, &catalogHandlers{deps: server.deps, assetStore: server.deps.repo.CatalogRepo}
 }
 
 // A shared role may depend on a market MCP installed in a project the caller

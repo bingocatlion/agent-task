@@ -7,17 +7,14 @@ import (
 	"fmt"
 	"time"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
 )
 
 // SkillFileInput is one binary file to persist for a skill.
-type SkillFileInput struct {
-	Path    string
-	Content []byte
-	Mode    uint32
-}
+type SkillFileInput = assetstore.FileInput
 
 // SkillFileRefs returns the binary manifest of a skill, sorted by path.
 func (r *CatalogRepo) SkillFileRefs(skillID string) []domain.SkillFileRef {
@@ -80,21 +77,29 @@ func (r *CatalogRepo) PutSkillFiles(skillID string, files []SkillFileInput) erro
 		return errors.New("no skill files to store")
 	}
 	now := time.Now().UTC()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("skill_id = ?", skillID).Delete(&skillFileRow{}).Error; err != nil {
+	return r.catalogWrite(func(catalog *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.SkillDefinition](catalog, "skills", skillID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("skill %s not found", skillID)
+		}
+		if err != nil {
+			return err
+		}
+		tx := catalog.DB
+		if err := tx.Where("skill_id = ?", canonical).Delete(&skillFileRow{}).Error; err != nil {
 			return err
 		}
 		for _, file := range files {
-			if err := writeSkillFileRow(tx, skillID, file, now); err != nil {
+			if err := writeSkillFileRow(tx, canonical, file, now); err != nil {
 				return err
 			}
 		}
-		return refreshSkillFileRefs(tx, skillID, now)
+		return refreshSkillFileRefs(tx, canonical, now)
 	})
 }
 
 // ErrSkillExists is returned when creating a skill with an existing ID.
-var ErrSkillExists = errors.New("skill id already exists")
+var ErrSkillExists = assetstore.ErrSkillExists
 
 // CreateSkill stores an optional initial body as SKILL.md in the file table.
 func (r *CatalogRepo) CreateSkill(v domain.SkillDefinition) error {
@@ -129,7 +134,8 @@ func (r *CatalogRepo) PutSkillSnapshot(v domain.SkillDefinition, files []SkillFi
 	}
 	now := time.Now().UTC()
 	v.UpdatedAt = now
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.catalogWrite(func(catalog *CatalogRepo) error {
+		tx := catalog.DB
 		if create {
 			if err := insertSkill(tx, v); err != nil {
 				return err
@@ -176,11 +182,19 @@ func (r *CatalogRepo) DeleteSkillFile(skillID, path string) error {
 		return errors.New("skill id and path are required")
 	}
 	now := time.Now().UTC()
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("skill_id = ? AND path = ?", skillID, path).Delete(&skillFileRow{}).Error; err != nil {
+	return r.catalogWrite(func(catalog *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.SkillDefinition](catalog, "skills", skillID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("skill %s not found", skillID)
+		}
+		if err != nil {
 			return err
 		}
-		return refreshSkillFileRefs(tx, skillID, now)
+		tx := catalog.DB
+		if err := tx.Where("skill_id = ? AND path = ?", canonical, path).Delete(&skillFileRow{}).Error; err != nil {
+			return err
+		}
+		return refreshSkillFileRefs(tx, canonical, now)
 	})
 }
 

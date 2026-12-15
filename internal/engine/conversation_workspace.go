@@ -11,10 +11,11 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
-const ConversationWorkspaceIdleTTL = time.Hour
+const ConversationWorkspaceIdleTTL = runstore.WorkspaceFollowUpIdleTTL
 
 type conversationWorkspaceTokenKey struct{}
 
@@ -42,7 +43,7 @@ func ConversationWorkspaceToken(ctx context.Context, runID ...string) string {
 	return lease.token
 }
 func (e *Engine) BeginConversationWorkspaceUse(id string) (string, error) {
-	token, previous, err := e.repo.BeginWorkspaceUsePreemptingSave(id, time.Now().UTC())
+	token, previous, err := e.workspaces().BeginWorkspaceUsePreemptingSave(id, time.Now().UTC())
 	return e.finishTakingWorkspaceLease(id, token, previous, err)
 }
 
@@ -56,22 +57,22 @@ func (e *Engine) finishTakingWorkspaceLease(id, token, previous string, err erro
 	// Another API instance may own the save. Its lease watcher cancels the
 	// export; wait only for the runner's read-only gate probe, never its archive.
 	if err = e.waitForBackgroundWorkspaceSave(id); err != nil {
-		_ = e.repo.FinishWorkspaceUse(id, token, time.Now().UTC(), nil, "")
+		_ = e.workspaces().FinishWorkspaceUse(id, token, time.Now().UTC(), nil, "")
 		return "", err
 	}
 	return token, nil
 }
 func (e *Engine) RenewConversationWorkspaceUse(id, token string) error {
-	return e.repo.RenewWorkspaceUse(id, token, time.Now().UTC())
+	return e.workspaces().RenewWorkspaceUse(id, token, time.Now().UTC())
 }
 
 // ReleaseConversationWorkspace hands a workspace a conversation switched away
 // from to the idle sweep, which saves and reclaims it once nothing runs there.
 func (e *Engine) ReleaseConversationWorkspace(id string) error {
-	return e.repo.ReleaseWorkspace(id, time.Now().UTC())
+	return e.workspaces().ReleaseWorkspace(id, time.Now().UTC())
 }
-func (e *Engine) ConversationWorkspaceStatus(id string) (repo.WorkspaceCheckpoint, bool) {
-	return e.repo.WorkspaceCheckpoint(id)
+func (e *Engine) ConversationWorkspaceStatus(id string) (runstore.WorkspaceCheckpoint, bool) {
+	return e.workspaces().WorkspaceCheckpoint(id)
 }
 func (e *Engine) conversationWorkspaceIdle(run domain.Run) bool {
 	return !sharesWorkspace(run) && e.sopWorkspaceTreeIdle(run)
@@ -89,7 +90,7 @@ func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
 		if current.Status == "running" || current.Status == "queued" || current.HasActiveNode() {
 			return false
 		}
-		tasks, err := e.repo.ActiveRunnerTasksForRun(current.ID)
+		tasks, err := e.runnerTaskStore.ActiveRunnerTasksForRun(current.ID)
 		if err != nil || len(tasks) > 0 {
 			return false
 		}
@@ -98,7 +99,7 @@ func (e *Engine) sopWorkspaceTreeIdle(run domain.Run) bool {
 				continue
 			}
 			seen[id] = true
-			child, err := e.repo.RunWithNodes(id)
+			child, err := e.runLifecycle.RunWithNodes(id)
 			if err != nil {
 				return false
 			}
@@ -124,7 +125,7 @@ func (e *Engine) EndConversationWorkspaceUse(ctx context.Context, id, token stri
 	if err != nil {
 		message = err.Error()
 	}
-	if finishErr := e.repo.FinishWorkspaceUse(id, token, now, nil, message); finishErr != nil {
+	if finishErr := e.workspaces().FinishWorkspaceUse(id, token, now, nil, message); finishErr != nil {
 		return finishErr
 	}
 	return err
@@ -139,14 +140,14 @@ func (e *Engine) EnsureConversationWorkspace(ctx context.Context, id, token stri
 // command ran. A workspace that was saved or reclaimed is restored by
 // PrepareConversationWorkspace instead.
 func (e *Engine) MaterializeConversationWorkspace(ctx context.Context, id string) error {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return fmt.Errorf("运行不存在")
 	}
 	if !run.IsWorkspace() || sharesWorkspace(run) || !run.WorkspaceCleanedAt.IsZero() || e.foreignWorkspaceBind(run) {
 		return nil
 	}
-	if meta, exists := e.repo.WorkspaceCheckpoint(id); exists && meta.SavedAt != nil {
+	if meta, exists := e.workspaces().WorkspaceCheckpoint(id); exists && meta.SavedAt != nil {
 		return nil
 	}
 	if e.defaultExecutionRunner(run) != "" {
@@ -235,11 +236,11 @@ func (e *Engine) prepareConversationWorkspace(ctx context.Context, id, token str
 	if err := e.ensureConversationWorkspace(ctx, id, token); err != nil && (requireLocal || !errors.Is(err, ErrConversationWorkspaceBound)) {
 		return nil, err
 	}
-	meta, _ := e.repo.WorkspaceCheckpoint(id)
+	meta, _ := e.workspaces().WorkspaceCheckpoint(id)
 	if meta.SavedAt != nil {
 		return nil, nil
 	}
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return nil, fmt.Errorf("运行不存在")
 	}
@@ -252,18 +253,18 @@ func (e *Engine) prepareConversationWorkspace(ctx context.Context, id, token str
 }
 
 func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token string) error {
-	if run, ok := e.repo.RunState(id); ok && sharesWorkspace(run) {
+	if run, ok := e.runLifecycle.RunState(id); ok && sharesWorkspace(run) {
 		return fmt.Errorf("子 LOOP 共享父任务工作区，请从父任务操作")
 	}
-	meta, ok := e.repo.WorkspaceCheckpoint(id)
+	meta, ok := e.workspaces().WorkspaceCheckpoint(id)
 	if !ok || meta.LeaseToken != token || meta.LeaseUntil == nil || meta.LeaseUntil.Before(time.Now()) {
-		return repo.ErrWorkspaceInUse
+		return runstore.ErrWorkspaceInUse
 	}
 	ctx = WithConversationWorkspaceToken(ctx, token, id)
-	if err := e.repo.MarkWorkspaceFollowUp(id, token, time.Now().UTC()); err != nil {
+	if err := e.workspaces().MarkWorkspaceFollowUp(id, token, time.Now().UTC()); err != nil {
 		return err
 	}
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return fmt.Errorf("运行不存在")
 	}
@@ -273,7 +274,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 			if err := e.restoreOrReuseRemoteConversationCheckpoint(ctx, run); err != nil {
 				return err
 			}
-			return e.repo.RestoreCheckpointWorkspaceBinding(id, token, run.WorkspaceHost, run.WorkspaceRoot, time.Now().UTC())
+			return e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, run.WorkspaceHost, run.WorkspaceRoot, time.Now().UTC())
 		}
 		// An uncleaned checkout still belongs to a live instance. Returning
 		// success here used to let the chat start, then fail in
@@ -293,7 +294,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 				return fmt.Errorf("工作区路径不是目录")
 			}
 			if run.IsWorkspace() && run.WorkspaceRoot == "" {
-				return e.repo.RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
+				return e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
 			}
 			return nil
 		} else if !os.IsNotExist(err) {
@@ -318,7 +319,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 		} else if !run.IsWorkspace() && e.foreignWorkspaceBind(run) && !e.workspaceBlocked(run) {
 			host, root = "", ""
 		}
-		return e.repo.RestoreCheckpointWorkspaceBinding(id, token, host, root, time.Now().UTC())
+		return e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, host, root, time.Now().UTC())
 	}
 	root := e.sandboxes.RunWorkspace(id)
 	if info, statErr := os.Lstat(root); statErr == nil && info.IsDir() && !e.foreignWorkspaceBind(run) {
@@ -330,7 +331,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 			if err = e.verifyStoredCheckpoint(ctx, id); err != nil {
 				return err
 			}
-			return e.repo.RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
+			return e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
 		}
 		// An empty or .agentflow-only directory created before restoration
 		// holds no user files; tear down any container bound to its old inode
@@ -344,7 +345,7 @@ func (e *Engine) ensureConversationWorkspace(ctx context.Context, id, token stri
 	if err = e.restoreConversationCheckpoint(ctx, run, root); err != nil {
 		return err
 	}
-	return e.repo.RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
+	return e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC())
 }
 
 // ErrConversationWorkspaceBound means this process must not open a checkout
@@ -379,7 +380,7 @@ func (e *Engine) rebindOfflineConversationWorkspace(ctx context.Context, id, tok
 			return err
 		}
 		e.sandboxes.DiscardRunContainer(ctx, id)
-		meta, _ := e.repo.WorkspaceCheckpoint(id)
+		meta, _ := e.workspaces().WorkspaceCheckpoint(id)
 		if meta.SavedAt != nil && meta.SHA256 != "" {
 			if err := e.restoreConversationCheckpoint(ctx, run, local); err != nil {
 				return err
@@ -393,7 +394,7 @@ func (e *Engine) rebindOfflineConversationWorkspace(ctx context.Context, id, tok
 			message = lost.Error()
 		}
 	}
-	if err := e.repo.RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC()); err != nil {
+	if err := e.workspaces().RestoreCheckpointWorkspaceBinding(id, token, e.workspaceHost, e.sandboxes.Root(), time.Now().UTC()); err != nil {
 		return err
 	}
 	e.noteConversationWorkspaceRebound(id, message)
@@ -416,7 +417,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if !run.IsWorkspace() && (run.Status == "failed" || run.Status == "waiting") && !sopIdleReclaim {
 		return true, false, nil, nil
 	}
-	meta, exists := e.repo.WorkspaceCheckpoint(run.ID)
+	meta, exists := e.workspaces().WorkspaceCheckpoint(run.ID)
 	if !exists && !run.IsWorkspace() && !sopIdleReclaim && run.Status != "succeeded" && run.Status != "cancelled" {
 		return false, false, nil, nil
 	}
@@ -438,7 +439,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	if run.IsWorkspace() {
-		busy, err := e.repo.HasWorkspaceSOPRuns(run.ID, "running", "queued", "waiting")
+		busy, err := e.workspaces().HasWorkspaceSOPRuns(run.ID, "running", "queued", "waiting")
 		if err != nil || busy {
 			return true, false, nil, err
 		}
@@ -450,11 +451,11 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	if cleanupHeld && !heldWorkspaceCheckpointNeedsSave(meta, idleSinceBeforeLease, now) {
 		return true, false, nil, nil
 	}
-	token, err := e.repo.BeginWorkspaceCheckpointSave(run.ID, now)
+	token, err := e.workspaces().BeginWorkspaceCheckpointSave(run.ID, now)
 	if err != nil {
 		return true, false, nil, nil
 	}
-	meta, _ = e.repo.WorkspaceCheckpoint(run.ID)
+	meta, _ = e.workspaces().WorkspaceCheckpoint(run.ID)
 	idleSince := meta.LastUsedAt
 	if run.UpdatedAt.After(idleSince) {
 		idleSince = run.UpdatedAt
@@ -465,8 +466,8 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 	// An idle group is still an ongoing conversation, even if Main Bot has
 	// only delegated and never invoked a workspace tool. Give it the same hour.
 	if run.IsWorkspace() && !meta.FollowUp {
-		if err := e.repo.MarkWorkspaceFollowUp(run.ID, token, idleSince); err != nil {
-			_ = e.repo.FinishWorkspaceCheckpointSave(run.ID, token, idleSince, now, err.Error())
+		if err := e.workspaces().MarkWorkspaceFollowUp(run.ID, token, idleSince); err != nil {
+			_ = e.workspaces().FinishWorkspaceCheckpointSave(run.ID, token, idleSince, now, err.Error())
 			return true, false, nil, err
 		}
 		meta.FollowUp = true
@@ -477,7 +478,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		if now.After(attemptedAt) {
 			attemptedAt = now
 		}
-		_ = e.repo.FinishWorkspaceCheckpointSave(run.ID, token, idleSince, attemptedAt, saveError)
+		_ = e.workspaces().FinishWorkspaceCheckpointSave(run.ID, token, idleSince, attemptedAt, saveError)
 	}
 	defer func() {
 		if !claimed {
@@ -485,7 +486,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		}
 	}()
 	if sopIdleReclaim {
-		current, err := e.repo.RunWithNodes(run.ID)
+		current, err := e.runLifecycle.RunWithNodes(run.ID)
 		if err != nil || current.ID == "" || current.Revision != run.Revision || !current.WorkspaceCleanedAt.IsZero() ||
 			now.Before(idleSince.Add(ConversationWorkspaceIdleTTL)) || !e.conversationWorkspaceIdle(current) {
 			return true, false, nil, nil
@@ -513,7 +514,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	// Revision and node checks serialize the deletion claim against LOOP or group dispatch.
-	claimed, err = e.repo.ClaimCheckpointWorkspaceCleanup(run.ID, token, run.Revision, now)
+	claimed, err = e.workspaces().ClaimCheckpointWorkspaceCleanup(run.ID, token, run.Revision, now)
 	if claimed {
 		release = finish
 	}
@@ -522,7 +523,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 
 // Preserve the first checkpoint after release or idle expiry, even while
 // reclamation is held. Subsequent sweeps can reuse that checkpoint.
-func heldWorkspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, idleSince, now time.Time) bool {
+func heldWorkspaceCheckpointNeedsSave(meta runstore.WorkspaceCheckpoint, idleSince, now time.Time) bool {
 	if meta.Released() {
 		if meta.ReleasedAt.After(idleSince) {
 			idleSince = *meta.ReleasedAt
@@ -533,7 +534,7 @@ func heldWorkspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, idleSince, 
 	return workspaceCheckpointNeedsSave(meta, idleSince, now)
 }
 
-func workspaceCheckpointNeedsSave(meta repo.WorkspaceCheckpoint, changedAt, now time.Time) bool {
+func workspaceCheckpointNeedsSave(meta runstore.WorkspaceCheckpoint, changedAt, now time.Time) bool {
 	return meta.SavedAt == nil || meta.SHA256 == "" || meta.Error != "" ||
 		changedAt.After(*meta.SavedAt) || meta.SaveRetryAt != nil && !now.Before(*meta.SaveRetryAt)
 }
@@ -547,14 +548,14 @@ func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domai
 	if sharesWorkspace(run) {
 		return e.RestoreConversationWorkspaceIfNeeded(ctx, workspaceRunID(run))
 	}
-	checkpoint, _ := e.repo.WorkspaceCheckpoint(run.ID)
+	checkpoint, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
 	// A Main Bot turn or IDE heartbeat also creates this metadata row. Old
 	// reclaimed runs may therefore have a lease but no saved archive. Execution
 	// must still be able to prepare repositories and archived upstream inputs;
 	// EnsureConversationWorkspace remains strict for exact history restoration.
 	if checkpoint.SavedAt == nil {
 		if checkpoint.LeaseUntil != nil && checkpoint.LeaseUntil.After(time.Now()) && checkpoint.LeaseToken != ConversationWorkspaceToken(ctx, run.ID) {
-			return repo.ErrWorkspaceInUse
+			return runstore.ErrWorkspaceInUse
 		}
 		if !run.WorkspaceCleanedAt.IsZero() && e.defaultExecutionRunner(run) != "" {
 			return e.cancelQueuedRunnerWorkspaceCleanup(run.ID)
@@ -571,23 +572,23 @@ func (e *Engine) restoreCheckpointBeforeExecution(ctx context.Context, run domai
 		}
 		// Reconnecting reuses immutable saved files; recapturing them here would
 		// add another full archive/upload before the retry can even start.
-		defer func() { _ = e.repo.FinishWorkspaceUse(run.ID, token, time.Now().UTC(), nil, "") }()
+		defer func() { _ = e.workspaces().FinishWorkspaceUse(run.ID, token, time.Now().UTC(), nil, "") }()
 	}
 	return e.EnsureConversationWorkspace(ctx, run.ID, token)
 }
 
 func (e *Engine) cancelQueuedRunnerWorkspaceCleanup(runID string) error {
-	task, _ := e.repo.RunnerTask("rt-cleanup-" + safeRunnerPath(runID))
+	task, _ := e.runnerTaskStore.RunnerTask("rt-cleanup-" + safeRunnerPath(runID))
 	if task.Status == domain.RunnerTaskQueued {
-		if err := e.repo.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
+		if err := e.runnerTaskStore.CancelRunnerTask(task.ID, time.Now().UTC()); err != nil {
 			return err
 		}
 		// Cancellation may only have requested a stop if the Runner took the
 		// task in the meantime. Wait for that cleanup to settle before use.
-		task, _ = e.repo.RunnerTask(task.ID)
+		task, _ = e.runnerTaskStore.RunnerTask(task.ID)
 	}
 	if task.Status == domain.RunnerTaskLeased || task.Status == domain.RunnerTaskRunning {
-		return fmt.Errorf("工作区尚在回收，请稍后恢复：%w", repo.ErrWorkspaceInUse)
+		return fmt.Errorf("工作区尚在回收，请稍后恢复：%w", runstore.ErrWorkspaceInUse)
 	}
 	return nil
 }
@@ -603,7 +604,7 @@ func (e *Engine) restoreCheckpointForExecution(ctx context.Context, run domain.R
 			return err
 		}
 		err := e.restoreCheckpointBeforeExecution(ctx, run)
-		if !errors.Is(err, repo.ErrWorkspaceInUse) {
+		if !errors.Is(err, runstore.ErrWorkspaceInUse) {
 			return err
 		}
 		if !notified && onBusy != nil {
@@ -621,7 +622,7 @@ func (e *Engine) restoreCheckpointForExecution(ctx context.Context, run domain.R
 // RestoreConversationWorkspaceIfNeeded is called before activation changes a
 // task's status or revision. A generation may reuse its existing workspace lease.
 func (e *Engine) RestoreConversationWorkspaceIfNeeded(ctx context.Context, id string) error {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return nil // normal activation validation reports the missing run
 	}
@@ -638,7 +639,7 @@ func (e *Engine) beginWorkspaceUseAfterCleanup(ctx context.Context, id string) (
 	// short-lived save/delete lease completes instead of racing the deletion.
 	for attempt := 0; attempt < 50; attempt++ {
 		token, err = e.BeginConversationWorkspaceUse(id)
-		if !errors.Is(err, repo.ErrWorkspaceInUse) {
+		if !errors.Is(err, runstore.ErrWorkspaceInUse) {
 			return token, err
 		}
 		select {

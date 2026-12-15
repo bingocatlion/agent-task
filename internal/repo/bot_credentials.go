@@ -2,8 +2,7 @@ package repo
 
 import (
 	"agentflow/internal/credcrypt"
-	"agentflow/internal/domain"
-	"encoding/json"
+	"agentflow/internal/notificationstore"
 	"errors"
 	"fmt"
 	"sort"
@@ -26,10 +25,6 @@ func (botCredentialRow) TableName() string { return "user_bot_credentials" }
 // ErrCredentialKeyMissing is returned when a secret must be sealed but no
 // credential key is configured; HTTP maps it to 503 credential_key_missing.
 var ErrCredentialKeyMissing = credcrypt.ErrKeyMissing
-
-type botCredentialPayload struct {
-	Secret string `json:"secret"`
-}
 
 // SetCredentialKeyring installs the keyring used to seal and open Bot
 // credentials. A nil keyring keeps legacy plaintext readable but refuses new
@@ -73,10 +68,6 @@ func botRouteAAD(configID, interactionID string) string {
 	return "bot-route|" + configID + "|" + interactionID + "|session_webhook"
 }
 
-func botCredentialAAD(id, channel string) string {
-	return "bot-credential|" + id + "|" + domain.NotificationBot{Channel: channel}.ChannelKind()
-}
-
 // botChannel reads the immutable channel of a configuration for credential
 // binding. Rows not yet backfilled by migration 036 are legacy WeCom.
 func (r *UsersRepo) botChannel(db *gorm.DB, id string) string {
@@ -86,8 +77,7 @@ func (r *UsersRepo) botChannel(db *gorm.DB, id string) string {
 }
 
 func (r *UsersRepo) sealBotSecret(id, channel, secret string) (string, error) {
-	plain, _ := json.Marshal(botCredentialPayload{Secret: secret})
-	return r.credentialKeyring().Seal(plain, botCredentialAAD(id, channel))
+	return notificationstore.SealBotSecret(r.credentialKeyring(), id, channel, secret)
 }
 
 // openBotSecret returns legacy plaintext as-is; a sealed value must open.
@@ -95,15 +85,7 @@ func (r *UsersRepo) openBotSecret(id, channel, stored string) (string, error) {
 	if !credcrypt.IsSealed(stored) {
 		return stored, nil
 	}
-	plain, err := r.credentialKeyring().Open(stored, botCredentialAAD(id, channel))
-	if err != nil {
-		return "", err
-	}
-	var payload botCredentialPayload
-	if err := json.Unmarshal(plain, &payload); err != nil {
-		return "", credcrypt.ErrDecrypt
-	}
-	return payload.Secret, nil
+	return notificationstore.OpenBotSecret(r.credentialKeyring(), id, channel, stored)
 }
 
 func (r *UsersRepo) BotCredential(botID string) (string, error) {

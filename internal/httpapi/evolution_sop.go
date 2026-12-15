@@ -1296,21 +1296,21 @@ func (h *evolutionHandlers) computeSOPSummary(
 	}
 
 	summary := domain.EvoSOPSummary{
-		WorkflowID:        wf.ID,
-		WorkflowName:      wf.Name,
-		Description:       wf.Description,
-		CurrentVersion:    evolution.FormatSOPVersion(wf.Version),
-		Enabled:           policy.Enabled,
-		Preferences:       policy.Preferences,
-		BatchSize:         policy.BatchSize,
-		Model:             model,
-		Stage:             stage,
-		PendingRuns:       pendingRuns,
-		ConsecutiveNoGain: policy.ConsecutiveNoGain,
-		SleepStage:        policy.SleepStage,
-		SleepingUntil:     policy.SleepingUntil,
-		SleepReason:       policy.SleepReason,
-		AutoBlockReason:   autoBlockReason,
+		WorkflowID:         wf.ID,
+		WorkflowName:       wf.Name,
+		Description:        wf.Description,
+		CurrentVersion:     evolution.FormatSOPVersion(wf.Version),
+		Enabled:            policy.Enabled,
+		Preferences:        policy.Preferences,
+		BatchSize:          policy.BatchSize,
+		Model:              model,
+		Stage:              stage,
+		PendingRuns:        pendingRuns,
+		ConsecutiveNoGain:  policy.ConsecutiveNoGain,
+		SleepStage:         policy.SleepStage,
+		SleepingUntil:      policy.SleepingUntil,
+		SleepReason:        policy.SleepReason,
+		AutoBlockReason:    autoBlockReason,
 		LastRunNote:        lastNote,
 		LatestMetrics:      latestMetrics,
 		AssertionCount:     assertionCount,
@@ -1597,7 +1597,7 @@ func (h *evolutionHandlers) loadSOPRunEvals(runs []domain.Run) (map[string]domai
 	ids := make([]string, 0, len(runs))
 	for _, run := range runs {
 		ids = append(ids, run.ID)
-		if rec, ok := h.repo.LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
+		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
 			evals[run.ID] = rec
 		}
 	}

@@ -41,6 +41,7 @@ async function waitForRunWorkspaceRestore(id, isCurrent=()=>true){
 }
 
 function requestRunActivation(id,action,body={}){
+  if(action!=='retry'&&action!=='resume')return Promise.reject(new Error('不支持的继续执行操作'));
   const intent=JSON.stringify({action,body});
   const existing=runActivationRequests.get(id);
   if(existing)return existing.intent===intent?existing.promise:Promise.reject(new Error('已有执行请求正在处理，请等待完成后再操作'));
@@ -48,12 +49,15 @@ function requestRunActivation(id,action,body={}){
   // cannot reset a newer attempt completed by another operator in the meantime.
   const node=body.nodeId?cachedRun(id)?.nodes?.[body.nodeId]:null;
   if(action==='retry'&&node&&!body.expected)body={...body,expected:{status:node.status,attempt:node.attempt||0,reworkCount:node.reworkCount||0}};
+  const request={method:'POST',headers:{'Content-Type':'application/json','Prefer':'respond-async'},body:JSON.stringify(body)};
   const pending={restoring:false,promise:null,intent};
   runActivationRequests.set(id,pending);
   paintRunActivationProgress(id);
   pending.promise=(async()=>{
     for(;;){
-      const result=await api(`/api/runs/${encodeURIComponent(id)}/${action}`,{method:'POST',headers:{'Content-Type':'application/json','Prefer':'respond-async'},body:JSON.stringify(body)});
+      const result=await api(action==='retry'
+        ? `/api/runs/${encodeURIComponent(id)}/retry`
+        : `/api/runs/${encodeURIComponent(id)}/resume`,request);
       if(result.workspaceRestore?.status!=='restoring')return result;
       pending.restoring=true;
       paintRunActivationProgress(id);

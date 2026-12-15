@@ -26,6 +26,10 @@ type browserHandlers struct {
 
 var browserReadOperations = map[string]bool{"": true, "status": true, "frame": true}
 
+func browserRequestIsReadOnly(req domain.BrowserRequest) bool {
+	return !req.Ensure && browserReadOperations[req.Operation]
+}
+
 // The panel polls frames for as long as it is open, so only operating the
 // browser counts as workspace use; a forgotten tab must not pin the sandbox.
 const browserTouchInterval = time.Minute
@@ -46,11 +50,12 @@ func (h *browserHandlers) browser(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	if !browserReadOperations[req.Operation] && !h.canControl(c.Request, run, user.ID) {
+	readOnly := browserRequestIsReadOnly(req)
+	if !readOnly && !h.canControl(c.Request, run, user.ID) {
 		c.JSON(403, gin.H{"error": "无权操作该任务的浏览器"})
 		return
 	}
-	if !browserReadOperations[req.Operation] {
+	if !readOnly {
 		h.touchWorkspace(run.ID)
 	}
 	payload, opErr := h.dispatch(c.Request.Context(), run, req)
@@ -130,7 +135,7 @@ func (h *browserHandlers) touchWorkspace(runID string) {
 	}
 	h.touched[runID] = now
 	h.touchMu.Unlock()
-	_ = h.repo.TouchWorkspaceUse(runID, now)
+	_ = h.workspaceStorage().TouchWorkspaceUse(runID, now)
 }
 
 func (h *browserHandlers) canControl(r *http.Request, run domain.Run, userID int64) bool {

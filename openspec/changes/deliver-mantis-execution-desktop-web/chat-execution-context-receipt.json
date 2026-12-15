@@ -1,0 +1,121 @@
+{
+  "date": "2026-12-13",
+  "teamAndStandaloneChromium": {
+    "mount": "/team/mantis/",
+    "runner": "runner-osNCGDIdIdtQ94mE",
+    "generation": "afdnj5yx9hzzo8",
+    "session": "chat-8ad60b1fc1b87288c18322416dc31e6b",
+    "projects": [
+      "portal-first",
+      "portal-second"
+    ],
+    "reload": true,
+    "scopedHistory": true,
+    "logout": true,
+    "attachment": "337d48e72e1c656830a1eacb16e8046c",
+    "downloadedSHA256": "46639dacc20ddc558c93a80b4374fb7ed1c4017b1bcdb39b28970841c4bf1ef4",
+    "thumbnail": "fb4d91eea39de871846b939186047f6a",
+    "outsiderUploadStatus": 403,
+    "outsiderDraftStatus": 404,
+    "readOnlyTranscriptLink": true,
+    "references": {
+      "issue": "issue-1797120273754289000",
+      "project": "portal-first",
+      "rust": true,
+      "standalone": true
+    }
+  },
+  "localMacOSAdHocWKWebView": {
+    "session": "chat-b8112bceecf05a42fc96d222f220c77e",
+    "src": "/chatbot/index.html?embedded=1&projectId=desktop-chat-proof&platform=desktop",
+    "sameWindow": true,
+    "references": {
+      "issue": "issue-1797120231451893000",
+      "project": "desktop-chat-proof",
+      "native": true
+    },
+    "status": "completed",
+    "generation": "afdnj5ydk2p0mo",
+    "runner": "runner-rmpfzXfX-Fd9XITW",
+    "project": "desktop-chat-proof"
+  },
+  "legacyChromiumGitWorkspace": {
+    "project": "portal-first",
+    "run": "run-1797120114477842000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "noRetryOnNetworkError": true,
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "expiredRedirect": "/login.html",
+    "legacyBookmark": true,
+    "flagRollback": true,
+    "stream": {
+      "after": 8,
+      "logsAfter": 8,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797120114487416000",
+      "resumedPersistedResult": true
+    },
+    "requirementLifecycle": true,
+    "administration": {
+      "runner": "runner-39g0zIBg-QNWJVFc",
+      "mine": true,
+      "runLimit": 0,
+      "defaultMode": "auto",
+      "viewerStatus": 403,
+      "modelProbeStatus": 409,
+      "artifacts": [
+        {
+          "resource": "skills",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403,
+          "replacementCancelled": true
+        },
+        {
+          "resource": "mcp-servers",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403
+        }
+      ]
+    },
+    "context": {
+      "references": "issue-1797120116788350000",
+      "referencePagination": true,
+      "mismatchedRunStatus": 403,
+      "expandedTelemetry": true,
+      "file": "context +100%.txt"
+    }
+  },
+  "apiInventoryGuard": {
+    "baseline": "Execution frontend inventory: 407 call patterns, 163 generated Rust operations",
+    "mutations": [
+      {
+        "mutation": "new direct workspace read",
+        "rejected": true
+      },
+      {
+        "mutation": "reference transport alias",
+        "rejected": true
+      }
+    ],
+    "workspaceOperations": [
+      "getRunWorkspace",
+      "getRunWorkspaceDiff",
+      "getRunWorkspaceDiff"
+    ]
+  },
+  "testCounts": {
+    "rustSDK": 63,
+    "chatbot": 583
+  }
+}

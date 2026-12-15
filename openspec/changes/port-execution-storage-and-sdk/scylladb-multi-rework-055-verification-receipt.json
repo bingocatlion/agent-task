@@ -1,0 +1,43 @@
+{
+  "kind": "scylladb-mysql-053-055-native-multi-rework-offline-verification",
+  "passed": true,
+  "scylla": "2025.1.17 arm64 TLS authenticated v25",
+  "mysql": "8.4.13 arm64",
+  "candidateActiveWritesTested": false,
+  "sourcePatchSHA256": "5b21aea28c159afbb8a43a6f35b2e58bdcd4ed420301318bd8badb03cea37d33",
+  "impactedPaths": 11,
+  "fullSourceSHA256Manifest": "02a6ce2b273522fe675c22582a3506c51196e98a6021fc2907759922571d9100",
+  "sparseGlobalCursorsRacePassed": true,
+  "modes": {
+    "reworked": {
+      "passed": true,
+      "rows": {
+        "runner_task_events": 5,
+        "runner_tasks": 3,
+        "runners": 1
+      },
+      "retiredRunnerSessions": 1,
+      "stageReplayIndependentVerifySHA256": "33291e35936c2544844877610f6abeb4dd79bc7aeae0722b8e16f4f05e1a084b"
+    },
+    "changed-prior-task": {
+      "passed": true,
+      "sourceRefusal": "changed native Runner script receipt",
+      "stdoutBytes": 0
+    },
+    "settled": {
+      "passed": true,
+      "rows": {
+        "runner_task_events": 2,
+        "runner_tasks": 2,
+        "runners": 1
+      },
+      "retiredRunnerSessions": 1,
+      "stageReplayIndependentVerifySHA256": "af6638eb2de27505e4000fd12e2e98f4c7b8dd5239cdd015d45f484cf78a5201"
+    }
+  },
+  "minimumPhysicalAvailableBytes": 6775853056,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "All three fresh owned networks and container sets removed; guarded RAM ejected.",
+  "rawEvidenceFiles": 86,
+  "rawEvidenceManifestSHA256": "4d3b24cbe48d9a77b072c66dc6ce2cede153ff8aa990bbac253896efaf2113de"
+}

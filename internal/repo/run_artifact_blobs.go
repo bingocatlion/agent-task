@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
 )
 
-const artifactBlobChunkBytes = 4 << 20
+var _ runstore.Artifacts = (*RunsRepo)(nil)
+
+const artifactBlobChunkBytes = runstore.ArtifactChunkBytes
 
 type runArtifactBlobRow struct {
 	RunID  string `gorm:"primaryKey;size:64"`
@@ -99,53 +101,34 @@ func (row runArtifactBlobRow) blob() domain.ArtifactBlob {
 func (r *RunsRepo) ArtifactBlob(ctx context.Context, runID, id string) (domain.ArtifactBlob, error) {
 	var row runArtifactBlobRow
 	err := r.DB.WithContext(ctx).Where("run_id = ? AND id = ?", runID, id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.ArtifactBlob{}, runstore.ErrArtifactNotFound
+	}
 	return row.blob(), err
 }
 
 func (r *RunsRepo) OpenArtifactBlob(ctx context.Context, runID, id string) (domain.ArtifactBlob, io.ReadCloser, error) {
+	blob, body, err := r.openArtifactBlob(ctx, runID, id)
+	if err != nil {
+		return blob, nil, err
+	}
+	return blob, body, nil
+}
+
+func (r *RunsRepo) openArtifactBlob(ctx context.Context, runID, id string) (domain.ArtifactBlob, io.ReadSeekCloser, error) {
 	blob, err := r.ArtifactBlob(ctx, runID, id)
 	if err != nil {
 		return blob, nil, err
 	}
-	rows, err := r.DB.WithContext(ctx).Model(&runArtifactBlobChunk{}).Select("data").
-		Where("run_id = ? AND blob_id = ?", runID, id).Order("sequence").Rows()
-	if err != nil {
-		return blob, nil, err
-	}
-	return blob, &artifactBlobReader{rows: rows, remaining: blob.Size}, nil
-}
-
-type artifactBlobReader struct {
-	rows      *sql.Rows
-	chunk     []byte
-	remaining int64
-}
-
-func (r *artifactBlobReader) Read(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	if len(r.chunk) == 0 {
-		if !r.rows.Next() {
-			if err := r.rows.Err(); err != nil {
-				return 0, err
-			}
-			if r.remaining != 0 {
-				return 0, io.ErrUnexpectedEOF
-			}
-			return 0, io.EOF
+	query := r.DB.WithContext(ctx).Model(&runArtifactBlobChunk{}).Select("data").
+		Where("run_id = ? AND blob_id = ?", runID, id)
+	body := runstore.NewArtifactChunkReader(blob.Size, func(sequence int64) ([]byte, error) {
+		var row runArtifactBlobChunk
+		err := query.Session(&gorm.Session{}).Where("sequence = ?", sequence).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, io.ErrUnexpectedEOF
 		}
-		if err := r.rows.Scan(&r.chunk); err != nil {
-			return 0, err
-		}
-		if len(r.chunk) == 0 || int64(len(r.chunk)) > r.remaining {
-			return 0, errors.New("invalid artifact chunk size")
-		}
-	}
-	n := copy(p, r.chunk)
-	r.chunk = r.chunk[n:]
-	r.remaining -= int64(n)
-	return n, nil
+		return row.Data, err
+	})
+	return blob, body, nil
 }
-
-func (r *artifactBlobReader) Close() error { return r.rows.Close() }

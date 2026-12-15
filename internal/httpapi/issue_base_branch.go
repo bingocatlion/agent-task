@@ -123,12 +123,12 @@ func legacyIssueDefaultBranch(branch string, repository domain.Repository) bool 
 func (h issuesHandlers) normalizeLegacyIssueBaseBranch(issue *domain.Issue) {
 	ids := issue.EffectiveRepositoryIDs()
 	if len(ids) == 0 {
-		if project, ok := h.repo.Project(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+		if project, ok := h.executionProject(issue.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
 			ids = []string{project.DefaultRepositoryID}
 		}
 	}
 	if len(ids) > 0 {
-		if repository, ok := h.repo.Repository(ids[0]); ok && legacyIssueDefaultBranch(issue.BaseBranch, repository) {
+		if repository, ok := h.repositoryStorage().Repository(ids[0]); ok && legacyIssueDefaultBranch(issue.BaseBranch, repository) {
 			issue.BaseBranch = ""
 		}
 	}
@@ -140,7 +140,7 @@ func (h issuesHandlers) invalidateIssueClarifySessionOnRepositoryChange(issue *d
 	ids := func(v domain.Issue) []string {
 		out := v.EffectiveRepositoryIDs()
 		if len(out) == 0 {
-			if project, ok := h.repo.Project(v.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
+			if project, ok := h.executionProject(v.ProjectID); ok && strings.TrimSpace(project.DefaultRepositoryID) != "" {
 				out = []string{strings.TrimSpace(project.DefaultRepositoryID)}
 			}
 		}

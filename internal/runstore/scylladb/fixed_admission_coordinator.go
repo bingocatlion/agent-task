@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"slices"
+	"strconv"
+	"sync"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runnerstore"
+	"agentflow/internal/runstore"
+
+	"github.com/gocql/gocql"
+)
+
+const fixedAdmissionRecoveryLimit = 32
+
+var ErrFixedAdmissionCleanupRequired = errors.New("fixed Runner slot requires a confirmed workspace cleanup")
+
+// FixedAdmissionCoordinator reconciles the durable Runner decisions into the
+// original run. Reserving a slot here does not issue a Worker execution lease.
+type FixedAdmissionCoordinator struct {
+	runs               *RunsRepo
+	queue              *FixedAdmissionQueue
+	runners            *RunnersRepo
+	coalescer          *fixedAdmissionEnqueueCoalescer
+	submitTargetOpens  closedReadCohort[string, fixedAdmissionTargetOpening]
+	submitTargetFences closedReadCohort[string, runnerRow]
+}
+
+func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, keyspace string,
+	runs *RunsRepo, runners *RunnersRepo,
+) (*FixedAdmissionCoordinator, error) {
+	if runs == nil || runners == nil || runs.session != session || runners.session != session ||
+		runs.table != qualifiedTable(keyspace, runCommandTable) || runners.registry != qualifiedTable(keyspace, runnerRegistryTable) {
+		return nil, errors.New("fixed admission requires execution runs and Runner registry in the same keyspace")
+	}
+	queue, err := OpenFixedAdmissionQueue(ctx, session, keyspace)
+	if err != nil {
+		return nil, err
+	}
+	return &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
+		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatch)}, nil
+}
+
+func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	if proposed.ExecutionContext.ProjectID != dispatch.ProjectID {
+		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
+	}
+	if proposed.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
+		return c.submitProjectAuto(ctx, proposed, dispatch)
+	}
+	mark := fixedAdmissionSubmitTimer(ctx)
+	var targetTimings fixedAdmissionTargetTimings
+	_, err := c.targetLimitWithReads(ctx, proposed, fixedAdmissionTargetReads{
+		opening: c.readSubmitTargetOpening, membership: c.runners.projects.readMembershipCohort,
+		accountActive: c.readSubmitTargetAccountActive, closing: c.readSubmitTargetFence,
+	}, &targetTimings)
+	mark("target")
+	targetTimings.report(ctx)
+	if err != nil && !errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		return domain.Run{}, false, err
+	}
+	run, created, err := c.runs.CreateFixedAdmissionRun(ctx, proposed, dispatch)
+	mark("command")
+	if err != nil {
+		return run, false, err
+	}
+	ticket, err := c.enqueueSubmittedRun(ctx, run, created)
+	mark("enqueue")
+	if err != nil {
+		return run, created, err
+	}
+	defer mark("attach")
+	if ticket.State == FixedAdmissionQueued {
+		run, err = c.attachFixedTicket(ctx, ticket)
+		return run, created, err
+	}
+	// A same-key submit can resume an earlier reservation acknowledgement.
+	// Its original queue decision remains the source of truth.
+	run, _, err = c.applyFixedAdmissionTicket(ctx, ticket)
+	if errors.Is(err, runstore.ErrRunTargetUnavailable) {
+		stored, found, readErr := c.runs.ReadFixedRunAdmission(ctx, ticket.RunID)
+		if readErr == nil && found {
+			return stored.Run, created, nil
+		}
+		return domain.Run{}, created, errors.Join(err, readErr)
+	}
+	return run, created, err
+}
+
+// PromoteRunner reconciles unacknowledged decisions before advancing the
+// oldest queued task. Permanent denials are recorded without taking a slot.
+func (c *FixedAdmissionCoordinator) PromoteRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
+	return c.promoteRunner(ctx, runnerID, false)
+}
+
+// PromoteNativeRunner preserves FIFO when the next run needs a workflow shape
+// outside the native script Worker's execution scope.
+func (c *FixedAdmissionCoordinator) PromoteNativeRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
+	return c.promoteRunner(ctx, runnerID, true)
+}
+
+func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID string, nativeOnly bool) (runstore.FixedQueueChanges, error) {
+	var changes runstore.FixedQueueChanges
+	if err := c.recoverPreparedRuns(ctx, runnerID); err != nil {
+		return changes, err
+	}
+	pending, err := c.queue.Pending(ctx, runnerID, fixedAdmissionRecoveryLimit)
+	if err != nil {
+		return changes, err
+	}
+	for _, ticket := range pending {
+		_, changed, err := c.applyFixedAdmissionTicket(ctx, ticket)
+		if errors.Is(err, runstore.ErrRunTargetUnavailable) {
+			return changes, nil
+		}
+		if err != nil {
+			return changes, err
+		}
+		recordFixedAdmissionChange(&changes, changed)
+	}
+	if len(pending) == fixedAdmissionRecoveryLimit {
+		return changes, nil
+	}
+	for range fixedAdmissionRecoveryLimit {
+		if nativeOnly {
+			if err := c.promoteProjectAuto(ctx, runnerID); err != nil {
+				return changes, err
+			}
+		}
+		head, found, err := c.queue.Head(ctx, runnerID)
+		if err != nil || !found {
+			return changes, err
+		}
+		resolved, err := c.decideFixedAdmissionHead(ctx, head, nativeOnly)
+		switch {
+		case errors.Is(err, runstore.ErrRunTargetUnavailable), errors.Is(err, ErrFixedAdmissionAtCapacity):
+			return changes, nil
+		case nativeOnly && (errors.Is(err, ErrFixedNativeScriptUnsupported) || errors.Is(err, ErrRunnerTaskUnsupported)):
+			return changes, nil
+		case errors.Is(err, ErrFixedAdmissionNotHead), errors.Is(err, ErrFixedAdmissionConflict):
+			continue
+		case err != nil:
+			return changes, err
+		}
+		_, changed, err := c.applyFixedAdmissionTicket(ctx, resolved)
+		if errors.Is(err, runstore.ErrRunTargetUnavailable) {
+			return changes, nil
+		}
+		if err != nil {
+			return changes, err
+		}
+		recordFixedAdmissionChange(&changes, changed)
+		if resolved.State == FixedAdmissionHeld {
+			break
+		}
+	}
+	return changes, nil
+}
+
+func recordFixedAdmissionChange(changes *runstore.FixedQueueChanges, ticket FixedAdmissionTicket) {
+	switch ticket.State {
+	case FixedAdmissionHeld:
+		changes.Promoted = append(changes.Promoted, ticket.RunID)
+	case FixedAdmissionRejected, FixedAdmissionReleased:
+		changes.Settled = append(changes.Settled, ticket.RunID)
+	}
+}
+
+func (c *FixedAdmissionCoordinator) decideFixedAdmissionHead(ctx context.Context, ticket FixedAdmissionTicket, nativeOnly bool) (FixedAdmissionTicket, error) {
+	run, err := c.attachFixedTicket(ctx, ticket)
+	if err != nil {
+		return FixedAdmissionTicket{}, err
+	}
+	if domain.TerminalRunStatus(run.Status) || run.CancelRequested {
+		return c.rejectFixedAdmissionTicket(ctx, ticket)
+	}
+	if nativeOnly {
+		task, err := BuildFixedNativeScriptTask(run)
+		if err != nil {
+			return FixedAdmissionTicket{}, err
+		}
+		if _, err := encodeTaskInput(task); err != nil {
+			return FixedAdmissionTicket{}, err
+		}
+	}
+	limit, err := c.targetLimit(ctx, run)
+	if permanentFixedAdmissionDenial(err) {
+		return c.rejectFixedAdmissionTicket(ctx, ticket)
+	}
+	if err != nil {
+		return FixedAdmissionTicket{}, err
+	}
+	return c.queue.Reserve(ctx, ticket, limit, admissionOperation(ticket.RunID, ticket.Epoch, "reserve"))
+}
+
+func (c *FixedAdmissionCoordinator) rejectFixedAdmissionTicket(ctx context.Context, ticket FixedAdmissionTicket) (FixedAdmissionTicket, error) {
+	return c.queue.Reject(ctx, ticket, admissionOperation(ticket.RunID, ticket.Epoch, "reject"))
+}
+
+// CancelUnstarted commits cancellation to the run before it changes the
+// Runner ledger. A concurring reservation then has to replay into a terminal
+// run and can never make it eligible for execution.
+func (c *FixedAdmissionCoordinator) CancelUnstarted(ctx context.Context, runID string) (domain.Run, error) {
+	current, found, err := c.runs.ReadFixedRunAdmission(ctx, runID)
+	if err != nil || !found {
+		if err == nil {
+			err = runstore.ErrRunDispatchNotFound
+		}
+		return domain.Run{}, err
+	}
+	if current.Run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
+		if current.State == FixedAdmissionReleased || current.State == FixedAdmissionRejected {
+			return current.Run, nil
+		}
+		if !domain.TerminalRunStatus(current.Run.Status) {
+			return c.cancelProjectAuto(ctx, runID)
+		}
+	}
+	ticket, found, err := c.queue.ReadTicket(ctx, current.RunnerID, runID)
+	if err != nil || !found {
+		if err == nil {
+			err = ErrFixedAdmissionConflict
+		}
+		return domain.Run{}, err
+	}
+	if ticket.State == FixedAdmissionQueued && current.State == FixedRunAwaitingTicket {
+		if _, err := c.attachFixedTicket(ctx, ticket); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	if ticket.State == FixedAdmissionQueued || ticket.State == FixedAdmissionHeld {
+		if _, err := c.runs.CancelUnstartedFixedRun(ctx, ticket, "固定 Runner 任务已取消"); err != nil {
+			return domain.Run{}, err
+		}
+	}
+	for range fixedAdmissionRecoveryLimit {
+		switch ticket.State {
+		case FixedAdmissionQueued:
+			ticket, err = c.rejectFixedAdmissionTicket(ctx, ticket)
+		case FixedAdmissionHeld:
+			ticket, err = c.releaseUnstarted(ctx, ticket)
+		}
+		if errors.Is(err, ErrFixedAdmissionConflict) {
+			ticket, found, err = c.queue.ReadTicket(ctx, current.RunnerID, runID)
+			if err == nil && found {
+				continue
+			}
+			if err == nil {
+				err = ErrFixedAdmissionConflict
+			}
+		}
+		if err != nil {
+			return domain.Run{}, err
+		}
+		run, _, err := c.applyFixedAdmissionTicket(ctx, ticket)
+		return run, err
+	}
+	return domain.Run{}, ErrFixedAdmissionConflict
+}
+
+func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicket(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, FixedAdmissionTicket, error) {
+	actual, found, err := c.queue.ReadTicket(ctx, ticket.RunnerID, ticket.RunID)
+	if err != nil || !found {
+		if err == nil {
+			err = ErrFixedAdmissionConflict
+		}
+		return domain.Run{}, FixedAdmissionTicket{}, err
+	}
+	current, found, err := c.runs.readFixedRunCommand(ctx, actual.RunID)
+	if err != nil || !found {
+		if err == nil {
+			err = ErrFixedAdmissionConflict
+		}
+		return domain.Run{}, FixedAdmissionTicket{}, err
+	}
+	evidence := current.fixedAdmission
+	run := current.run
+	if evidence.Auto != nil && (evidence.Auto.Epoch > actual.Epoch || evidence.Auto.Epoch == actual.Epoch && evidence.RunnerID == "") {
+		// Retirement already acknowledged this previous placement.
+		return run, FixedAdmissionTicket{}, nil
+	}
+	if evidence.RunnerID != actual.RunnerID || evidence.Auto != nil && evidence.Auto.Epoch != actual.Epoch {
+		return domain.Run{}, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
+	}
+	if evidence.Auto != nil && !fixedRunEverStarted(run) && !domain.TerminalRunStatus(run.Status) {
+		return run, FixedAdmissionTicket{}, c.advanceProjectAutoPlacement(ctx, current)
+	}
+	previous, previousTicket := evidence.last()
+	if previous == actual.State && (actual.State == FixedAdmissionRejected || actual.State == FixedAdmissionReleased) {
+		if previousTicket != actual {
+			return domain.Run{}, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
+		}
+		return run, FixedAdmissionTicket{}, c.queue.AckPending(ctx, actual)
+	}
+	switch actual.State {
+	case FixedAdmissionHeld:
+		heldUntilCleanup := fixedRunEverStarted(run) && domain.TerminalRunStatus(run.Status)
+		if previous == FixedAdmissionHeld && (heldUntilCleanup || !domain.TerminalRunStatus(run.Status) && !run.CancelRequested) {
+			if previousTicket != actual {
+				return domain.Run{}, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
+			}
+			break
+		}
+		if !domain.TerminalRunStatus(run.Status) && !run.CancelRequested {
+			_, err = c.targetLimit(ctx, run)
+			if err == nil {
+				run, err = c.runs.ConfirmFixedRunHeld(ctx, actual)
+				break
+			}
+			if !permanentFixedAdmissionDenial(err) {
+				return domain.Run{}, FixedAdmissionTicket{}, err
+			}
+			if _, err := c.runs.CancelUnstartedFixedRun(ctx, actual, "项目权限或 Runner 授权已失效"); err != nil {
+				return domain.Run{}, FixedAdmissionTicket{}, err
+			}
+		}
+		actual, err = c.releaseUnstarted(ctx, actual)
+		if err == nil {
+			run, err = c.runs.SettleFixedRunAdmission(ctx, actual, "")
+		}
+	case FixedAdmissionRejected:
+		run, err = c.runs.SettleFixedRunAdmission(ctx, actual, "固定 Runner 调度申请已失效")
+	case FixedAdmissionReleased:
+		if fixedRunEverStarted(run) {
+			run, err = c.runs.settleNativeCleanupRelease(ctx, actual)
+		} else {
+			run, err = c.runs.SettleFixedRunAdmission(ctx, actual, "")
+		}
+	default:
+		return domain.Run{}, FixedAdmissionTicket{}, ErrFixedAdmissionConflict
+	}
+	if err != nil {
+		return domain.Run{}, FixedAdmissionTicket{}, err
+	}
+	if err := c.queue.AckPending(ctx, actual); err != nil {
+		return run, FixedAdmissionTicket{}, err
+	}
+	if previous == actual.State {
+		return run, FixedAdmissionTicket{}, nil
+	}
+	return run, actual, nil
+}
+
+func (c *FixedAdmissionCoordinator) releaseUnstarted(ctx context.Context, ticket FixedAdmissionTicket) (FixedAdmissionTicket, error) {
+	readiness, err := c.runs.FixedRunReleaseReadiness(ctx, ticket)
+	if err != nil {
+		return FixedAdmissionTicket{}, err
+	}
+	if !readiness.Ready || readiness.RequiresCleanup {
+		return FixedAdmissionTicket{}, ErrFixedAdmissionCleanupRequired
+	}
+	return c.queue.Release(ctx, ticket, admissionOperation(ticket.RunID, ticket.Epoch, "release"))
+}
+
+func permanentFixedAdmissionDenial(err error) bool {
+	return errors.Is(err, runstore.ErrRunDispatchForbidden) || errors.Is(err, runstore.ErrRunTargetDenied)
+}
+
+func admissionOperation(runID string, epoch int64, action string) gocql.UUID {
+	// Run IDs and action names are canonical, so replay in another process
+	// computes the same opaque operation ID.
+	hash := sha256.Sum256([]byte(runID + "/" + strconv.FormatInt(epoch, 10) + "/" + action))
+	var id gocql.UUID
+	copy(id[:], hash[:])
+	id[6] = (id[6] & 15) | 0x80
+	id[8] = (id[8] & 63) | 0x80
+	return id
+}
+
+func (c *FixedAdmissionCoordinator) targetLimit(ctx context.Context, run domain.Run) (int, error) {
+	return c.targetLimitWithReads(ctx, run, fixedAdmissionTargetReads{
+		opening: c.readTargetOpening, membership: c.runners.projects.readMembership,
+		accountActive: c.runners.runnerOwnerActive, closing: c.readTargetFence,
+	}, nil)
+}
+
+type fixedAdmissionTargetReads struct {
+	opening       func(context.Context, string) (fixedAdmissionTargetOpening, error)
+	membership    func(context.Context, string) (domain.Project, bool, error)
+	accountActive func(context.Context, int64) (bool, error)
+	closing       func(context.Context, string) (runnerRow, error)
+}
+
+// The opening projection retains only the validated authority and capability
+// fields used by fixed admission. The share roster is its only mutable value.
+type fixedAdmissionTargetOpening struct {
+	state, hash string
+	version     int64
+	operation   gocql.UUID
+	runner      domain.Runner
+	terminal    bool
+}
+
+func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
+	row, err := c.runners.readRunner(ctx, runnerID, true)
+	if err != nil {
+		return fixedAdmissionTargetOpening{}, err
+	}
+	return fixedAdmissionTargetOpening{
+		state: row.state, hash: row.hash, version: row.version, operation: row.operation,
+		runner: domain.Runner{ID: row.id, OwnerUserID: row.ownerID, SharedProjectIDs: row.shares,
+			OS: row.profile.OS, RunnerVersion: row.profile.RunnerVersion, NativeSandboxAvailable: row.profile.NativeSandboxAvailable,
+			RunLimit: row.profile.RunLimit},
+		terminal: slices.ContainsFunc(row.profile.Runtimes, func(runtime domain.RunnerRuntime) bool {
+			return runtime.Provider == "terminal" && runtime.Status == domain.RuntimeStatusOnline
+		}),
+	}, nil
+}
+
+func (c *FixedAdmissionCoordinator) readSubmitTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
+	opening, err := c.submitTargetOpens.Do(ctx, runnerID, c.readTargetOpening)
+	opening.runner.SharedProjectIDs = slices.Clone(opening.runner.SharedProjectIDs)
+	return opening, err
+}
+
+func (c *FixedAdmissionCoordinator) readSubmitTargetAccountActive(ctx context.Context, userID int64) (bool, error) {
+	// Identity uses the same validated LOCAL_SERIAL account row. Only the
+	// active state participates in admission; platform roles grant no bypass.
+	identity, err := c.runners.accounts.readAccountIdentityCohort(ctx, userID)
+	return identity.active, err
+}
+
+func (c *FixedAdmissionCoordinator) readTargetFence(ctx context.Context, runnerID string) (runnerRow, error) {
+	return c.runners.readRunner(ctx, runnerID, false)
+}
+
+func (c *FixedAdmissionCoordinator) readSubmitTargetFence(ctx context.Context, runnerID string) (runnerRow, error) {
+	// The thin Runner read returns scalar authority fields only. Every
+	// submitter performs its own opening read and compares its own fence.
+	return c.submitTargetFences.Do(ctx, runnerID, c.readTargetFence)
+}
+
+func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, run domain.Run, reads fixedAdmissionTargetReads,
+	timings *fixedAdmissionTargetTimings,
+) (int, error) {
+	target := run.ExecutionContext
+	if !target.ExecutionPinned || target.ExecutionMode != domain.ExecutionModeRunner || !validRunnerID(target.ExecutionRunnerID) ||
+		!validProjectID(target.ProjectID) || target.ResponsibleUserID <= 0 {
+		return 0, runstore.ErrRunTargetDenied
+	}
+	sandbox := run.WorkflowSnapshot.SandboxSnapshot
+	if sandbox == nil || !supportsFixedAdmissionSandbox(sandbox.Profile) {
+		return 0, runstore.ErrRunTargetDenied
+	}
+	for range maxRunnerCASAttempts {
+		attemptStarted := timings.start()
+		opening, err := reads.opening(ctx, target.ExecutionRunnerID)
+		timings.record(fixedTargetOpeningStage, attemptStarted)
+		if errors.Is(err, runnerstore.ErrNotFound) {
+			return 0, runstore.ErrRunTargetDenied
+		}
+		if err != nil {
+			return 0, err
+		}
+		runner := opening.runner
+		if opening.state != runnerRegistryActive || runner.OwnerUserID <= 0 {
+			return 0, runstore.ErrRunTargetDenied
+		}
+		started := timings.start()
+		err = reads.checkProjectAndAccounts(ctx, target.ProjectID, target.ResponsibleUserID, runner)
+		timings.record(fixedTargetProjectAccountsStage, started)
+		if err != nil {
+			return 0, err
+		}
+		started = timings.start()
+		latest, err := reads.closing(ctx, runner.ID)
+		timings.record(fixedTargetClosingStage, started)
+		if errors.Is(err, runnerstore.ErrNotFound) {
+			return 0, runstore.ErrRunTargetDenied
+		}
+		if err != nil {
+			return 0, err
+		}
+		if latest.state != runnerRegistryActive {
+			return 0, runstore.ErrRunTargetDenied
+		}
+		if latest.version != opening.version || latest.operation != opening.operation {
+			timings.record(fixedTargetRetryStage, attemptStarted)
+			continue
+		}
+		if latest.status != domain.RunnerStatusOnline || !latest.authorizedSession(opening.hash) || !opening.terminal ||
+			!runner.SupportsNativeSandbox(sandbox.Profile.Driver) ||
+			len(run.WorkflowSnapshot.ProjectCredentialIDs) > 0 && !runner.SupportsProjectCredentials() ||
+			len(run.RepositoryContexts()) > 0 && (!runner.SupportsVerifiedGitCheckout() || !runner.SupportsReportedOutputs()) {
+			return 0, runstore.ErrRunTargetUnavailable
+		}
+		if c.runs.nativeCleanup && !runner.SupportsBoundWorkspaceIdentity() {
+			if _, err := fixedNativeScriptNode(run); err == nil {
+				return 0, runstore.ErrRunTargetUnavailable
+			}
+		}
+		return runner.RunLimit, nil
+	}
+	return 0, runnerstore.ErrRegistrationConflict
+}
+
+func (reads fixedAdmissionTargetReads) checkProjectAndAccounts(ctx context.Context, projectID string, actorID int64, runner domain.Runner) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var accounts sync.WaitGroup
+	defer func() {
+		cancel()
+		accounts.Wait()
+	}()
+	checkAccount := func(userID int64) <-chan error {
+		checked := make(chan error, 1)
+		accounts.Go(func() {
+			active, err := reads.accountActive(ctx, userID)
+			if err == nil && !active {
+				err = runstore.ErrRunDispatchForbidden
+			}
+			checked <- err
+		})
+		return checked
+	}
+	// The project and account authorities occupy independent partitions.
+	// Keep the result precedence independent of their completion order.
+	actor := checkAccount(actorID)
+	var owner <-chan error
+	if runner.OwnerUserID != actorID {
+		owner = checkAccount(runner.OwnerUserID)
+	}
+	project, found, err := reads.membership(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if !found || !runnerstore.WritableProject(project, projectID, actorID) {
+		return runstore.ErrRunDispatchForbidden
+	}
+	if !runnerstore.SharedByWritableOwner(runner, project) {
+		return runstore.ErrRunTargetDenied
+	}
+	if err := <-actor; err != nil {
+		return err
+	}
+	if owner != nil {
+		return <-owner
+	}
+	return nil
+}
+
+func supportsFixedAdmissionSandbox(profile domain.SandboxProfile) bool {
+	return domain.ConversationSandboxDriver(profile.Driver) && profile.Driver != domain.SandboxDriverDocker &&
+		!profile.Privileged && !profile.NetworkDisabled && !profile.ReadOnlyRootFS && domain.ValidateFrozenSandbox(profile) == nil
+}

@@ -25,7 +25,8 @@ type runWaitResult struct {
 // another API replica finishes the run. Only the status column is polled.
 func (h *runsHandlers) waitRun(c *gin.Context) {
 	ctx := c.Request.Context()
-	run, err := h.repo.RunHeader(c.Param("id"))
+	runs := h.runDetailsReader()
+	run, err := runs.RunHeader(c.Param("id"))
 	if err != nil {
 		respond(c, err)
 		return
@@ -36,12 +37,12 @@ func (h *runsHandlers) waitRun(c *gin.Context) {
 	}
 	projectID := domain.RunProjectID(run, "")
 	if projectID == "" && run.ExecutionContext.IssueID != "" {
-		if issue, found := h.repo.Issue(run.ExecutionContext.IssueID); found {
+		if issue, found := h.issueStorage().Issue(run.ExecutionContext.IssueID); found {
 			projectID = strings.TrimSpace(issue.ProjectID)
 		}
 	}
 	if projectID == "" {
-		projectID, err = h.repo.RunWorkflowProjectID(run.ID)
+		projectID, err = runs.RunWorkflowProjectID(run.ID)
 		if err != nil {
 			respond(c, err)
 			return
@@ -62,7 +63,7 @@ func (h *runsHandlers) waitRun(c *gin.Context) {
 	}
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
 	for {
-		status, found, err := h.repo.ReadRunStatus(ctx, run.ID)
+		status, found, err := runs.ReadRunStatus(ctx, run.ID)
 		if ctx.Err() != nil {
 			c.Status(http.StatusRequestTimeout)
 			return

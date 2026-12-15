@@ -23,8 +23,7 @@ func TestPreviewLifecycleQueriesSessionsAndBlobs(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	p := domain.RunPreview{
 		RunID: "cve-run", ProjectID: "platform", Kind: domain.PreviewKindStatic,
-		Status: domain.PreviewPending, SourcePath: "dist", UploadTokenHash: "secret",
-		UploadExpiresAt: now.Add(time.Hour), ExpiresAt: now.Add(2 * time.Hour),
+		Status: domain.PreviewPending, SourcePath: "dist", ExpiresAt: now.Add(2 * time.Hour),
 	}
 	if err := s.PutPreview(p); err != nil {
 		t.Fatal(err)
@@ -46,10 +45,10 @@ func TestPreviewLifecycleQueriesSessionsAndBlobs(t *testing.T) {
 	claimed.StorageKey = "objects/cve"
 	claimed.ContentSHA256 = strings.Repeat("a", 64)
 	claimed.ExpiresAt = now.Add(-time.Minute)
-	if ok, err = s.MarkPreviewReadyIfArchiving(claimed); err != nil || !ok {
+	if ok, err = s.PublishPreviewArchive(claimed, now); err != nil || !ok {
 		t.Fatalf("ready = %v %v", ok, err)
 	}
-	if ok, err = s.FailPreviewIfOpen(p.ID, "late", now); err != nil || ok {
+	if ok, err = s.ClosePreviewArchive(p, domain.PreviewFailed, "late", now); err != nil || ok {
 		t.Fatalf("ready preview failed: %v %v", ok, err)
 	}
 	if got := s.ExpiredReadyPreviews(now); len(got) != 1 {
@@ -113,7 +112,7 @@ func TestPreviewLifecycleQueriesSessionsAndBlobs(t *testing.T) {
 	if NewPreviewID(" ") != "preview" {
 		t.Fatal("empty preview ID")
 	}
-	if err := s.DeletePreview(p.ID); err != nil {
+	if _, err := s.DeletePreview(p.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := s.Preview(p.ID); ok {
@@ -127,7 +126,7 @@ func TestPreviewLifecycleQueriesSessionsAndBlobs(t *testing.T) {
 func TestPreviewFailureAndExpiredLease(t *testing.T) {
 	s := cvEStore(t)
 	now := time.Now().UTC()
-	if ok, err := s.FailPreviewIfOpen("", "x", now); err != nil || ok {
+	if ok, err := s.ClosePreviewArchive(domain.RunPreview{}, domain.PreviewFailed, "x", now); err != nil || ok {
 		t.Fatalf("empty fail = %v %v", ok, err)
 	}
 	if _, ok, err := s.ClaimPreviewArchive("", now, now); err != nil || ok {
@@ -137,7 +136,7 @@ func TestPreviewFailureAndExpiredLease(t *testing.T) {
 	if err := s.PutPreview(p); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.FailPreviewIfOpen(p.ID, "boom", now); err != nil || !ok {
+	if ok, err := s.ClosePreviewArchive(p, domain.PreviewFailed, "boom", now); err != nil || !ok {
 		t.Fatalf("fail = %v %v", ok, err)
 	}
 	got, _ := s.Preview(p.ID)

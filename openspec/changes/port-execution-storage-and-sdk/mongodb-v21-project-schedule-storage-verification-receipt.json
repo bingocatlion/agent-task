@@ -1,0 +1,84 @@
+{
+  "status": "storage_and_calendar_live_verified_project_schedule_binary_approval_failed",
+  "fixture": {
+    "mongodb": "7.0.34",
+    "replicaMembers": 1,
+    "host": "127.0.0.1",
+    "imageDigest": "sha256:4b5bf3c2bb7516164f6dcb44acce4fdcb428abfe5771a1128304a0f34ab9ff7c"
+  },
+  "productionDmGSha256": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+  "productionBinariesRebuilt": false,
+  "productionSignedBinariesSHA256": {
+    "mantis-execution": "7415653ee9737e825ab5fad61b09c9412e841ec550c8a67d64bb9f6a8a2d09b4",
+    "mantis-runner": "6d695db7fc3abe5f011cb4258a471154bfe7ac796b10c68bb9d29644e5c9d1c3"
+  },
+  "v21ResultManifestSha256": "fc374d5c8afb528e6b610e033259ba188487f1e988713babbbcc8eb9ac30cb5c",
+  "v21AffectedPaths": 18,
+  "approvedTestOnlySourceDifferences": {
+    "internal/runstore/mongodb/issue_calendar_integration_test.go": {
+      "sealed": "50701c4813f74d71f013f15c1db51a1c3bbd4547fcadac81a2e5947100b451e8",
+      "tested": "2f3632ee023194ca3ab121cedaa9a601094f56c934c8f5c7816c7436ad089b1d"
+    },
+    "internal/runstore/mongodb/project_schedules_integration_test.go": {
+      "sealed": "f6b024d267b4da85153252761c887a6d912a15490347d02f8e1cce853204d5fc",
+      "tested": "a9bea8a740b2538018a8056e71672ac49f9f07f7eae8204668199ce2b6ffc59b"
+    }
+  },
+  "storage": {
+    "exit": 0,
+    "topLevelPassed": [
+      "TestMongoIssueCalendarTakeoverKeepsOriginalRunAndTask",
+      "TestMongoIssueCalendarFencesConfigurationAndLiveAuthority",
+      "TestMongoIssueCalendarRequiresV20OfflineUpgrade",
+      "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+      "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
+      "TestMongoProjectScheduleFencesDefinitionWorkflowAndAuthority",
+      "TestMongoProjectScheduleRequiresV21OfflineUpgrade"
+    ],
+    "subtestsPassed": 12,
+    "evidenceDirectory": "v21-storage.5N76wH",
+    "rawLogSha256": "4dd6036d0a2edd00b1d88452e7d12dd026d3793c2fdc8925258a18f45c373972",
+    "seconds": 15.875,
+    "skipped": 0
+  },
+  "binary": {
+    "exit": 1,
+    "topLevelPassed": [
+      "TestMongoExecutionBinaryCalendarWithTwoWorkers"
+    ],
+    "failed": "TestMongoExecutionBinaryProjectScheduleWithTwoWorkers",
+    "approveStatus": 409,
+    "approveResponse": "节点状态已变化，请刷新后重试",
+    "evidenceDirectory": "v21-binary.SoGuFi",
+    "rawLogSha256": "a2585c85109f2a871120a1dbbdca655c0c0e1f20c14ac4ba6309fc531ce4e30f",
+    "v20Seconds": 6.82,
+    "v21RunID": "run-1797292942501413000",
+    "v21ReachedOriginalRunnerApprovalGate": true
+  },
+  "earlierStorageFixtureRejectionsPreserved": "v21-r6.8B2iO4",
+  "ownedDockerFixturesAndRAMCleaned": true,
+  "physicalDiskFloorBytes": 5368709120,
+  "minimumAvailableAcrossLiveRunsBytes": 7017979904,
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-15",
+  "rawEvidenceSHA256": {
+    "v21-binary.SoGuFi/binary-two-workers-race.log": "a2585c85109f2a871120a1dbbdca655c0c0e1f20c14ac4ba6309fc531ce4e30f",
+    "v21-binary.SoGuFi/cleanup.log": "14219279603adf472e19134c413e2460f4ff743fc48d051e388c45f0bc3df5ab",
+    "v21-binary.SoGuFi/dmg-binaries.log": "49d8f7309b86e2fab7b41e13a0187078db3b7e558e5faa90889ba1205f3c2a99",
+    "v21-binary.SoGuFi/fixture.log": "91bd3242a7586f5d950e7af359c355608b6ee8b9bb9120f3923ecacb6cac0e5e",
+    "v21-binary.SoGuFi/resource-monitor.log": "fb60ed45d1cf6a0ca16fc76d49c700d944a6443f5ce3527ec646fc4073dd8d83",
+    "v21-binary.SoGuFi/source-provenance.log": "dda0f15c5edc1870dfda38986a0128e194748b4580e1dd8641d2c3faad1e899a",
+    "v21-storage.5N76wH/cleanup.log": "d4fa6328d9aa5d9a83721e51422308504b5b0688e788236f578e487d5fe51f78",
+    "v21-storage.5N76wH/dmg-binaries.log": "2173b3c7dc69f05d4c795664ccf9687e2f98d3ef843630c8de9a65d8e0c5723f",
+    "v21-storage.5N76wH/fixture.log": "f8fcd327ca4a2e990d8c4a864f3a46d0d4e0754ac9401e09d553cd420da5508e",
+    "v21-storage.5N76wH/resource-monitor.log": "98d016debfb52a35211c39feae9ab95d63519d202fa86660ff60d2ab9d04989b",
+    "v21-storage.5N76wH/source-provenance.log": "b728a0f00c7867096be7adc00c83f4d414bb4e1e47a08d008f63212ae295bdea",
+    "v21-storage.5N76wH/storage-race.log": "4dd6036d0a2edd00b1d88452e7d12dd026d3793c2fdc8925258a18f45c373972"
+  },
+  "runnerVerificationSummarySHA256": "984310bd7057f39d0cd895190475eab0b7f4e2b1c2c28c1485df0aa58200adab",
+  "remainingAcceptance": [
+    "Verify peer approval of the original project schedule run with the durable state diagnostic.",
+    "Verify the three project schedule routes through the current Rust SDK in Web WASM and Tauri."
+  ]
+}

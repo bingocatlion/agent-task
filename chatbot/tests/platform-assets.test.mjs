@@ -1,6 +1,24 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { collectArtifacts, mergeEvents } from "../src/api.js";
+import { fetchAssistantOperation } from "../src/assistant-sdk.js";
+
+test("definition previews resolve role and workflow reads through the shared SDK", async () => {
+  const signal = new AbortController().signal;
+  const requests = [];
+  const transport = { async operation(request, cancellation) {
+    assert.equal(cancellation, signal);
+    requests.push(request);
+    return Response.json({ ok: true });
+  } };
+  await fetchAssistantOperation("/api/agents/role%20%2B%201", { signal }, transport);
+  await fetchAssistantOperation("/api/workflows/flow%20%23%202", { signal }, transport);
+  assert.deepEqual(requests, [
+    { operation: "admin", call: { action: "getAgent", agentId: "role + 1" } },
+    { operation: "workflow", call: { action: "get", workflowId: "flow # 2" } },
+  ]);
+});
+
 test("automatic platform writes become artifacts; confirmation receipts merge instead of duplicating the saved asset", () => {
   const role = {
     kind: "role",

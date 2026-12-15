@@ -58,12 +58,27 @@ func (h *syncHandlers) syncNow(c *gin.Context) {
 	c.JSON(200, map[string]any{"status": "started", "syncing": true})
 }
 
+func (h *syncHandlers) visibleSyncLogs(r *http.Request) []domain.SyncLog {
+	logs := h.sync.Logs()
+	allowed, restricted := h.visibleProjectIDSet(r)
+	if !restricted {
+		return logs
+	}
+	visible := make([]domain.SyncLog, 0, len(logs))
+	for _, entry := range logs {
+		if allowed[entry.ProjectID] {
+			visible = append(visible, entry)
+		}
+	}
+	return visible
+}
+
 func (h *syncHandlers) syncLogs(c *gin.Context) {
-	c.JSON(200, h.sync.Logs())
+	c.JSON(200, h.visibleSyncLogs(c.Request))
 }
 
 func (h *syncHandlers) syncStatus(c *gin.Context) {
-	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": h.sync.Logs()})
+	c.JSON(200, map[string]any{"syncing": h.sync.IsSyncing(), "config": h.repo.SyncConfig(), "logs": h.visibleSyncLogs(c.Request)})
 }
 
 func (h *syncHandlers) syncCreate(c *gin.Context) {

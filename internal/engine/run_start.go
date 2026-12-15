@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 )
 
 // assignWorkBranches gives every repository without a branch the first
@@ -60,29 +61,37 @@ func (e *Engine) StartWithRepositoriesContext(workflowID, input string, reposito
 // StartWithRepositories allows cancellation while resolving an automatic
 // sandbox. Once admitted, the run continues independently of the caller.
 func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext) (domain.Run, error) {
-	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, nil)
+	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, nil, nil)
 }
 
-func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch repo.RunDispatch) (domain.Run, error) {
-	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, &dispatch)
+type dispatchedRunStart struct {
+	request runstore.Dispatch
+	commit  func(context.Context, domain.Run) (domain.Run, bool, error)
 }
 
-func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch *repo.RunDispatch) (domain.Run, error) {
-	wf, ok := e.repo.Workflow(workflowID)
+func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch runstore.Dispatch) (domain.Run, error) {
+	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, &dispatchedRunStart{request: dispatch}, nil)
+}
+
+func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch *dispatchedRunStart, seed func(*domain.Run)) (domain.Run, error) {
+	wf, ok := e.workflowDefinition(workflowID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("workflow not found")
 	}
+	if e.fixedRunnerRuntime && executionContext.SharedScheduleID != "" {
+		return domain.Run{}, fmt.Errorf("%w: shared schedules", ErrFixedRunnerFeatureUnavailable)
+	}
 	if executionContext.SharedScheduleID != "" {
-		version, err := e.repo.SharedScheduleVersion(executionContext.SharedScheduleID, executionContext.SharedScheduleVersion)
+		version, err := e.sharedScheduleVersions().SharedScheduleVersion(executionContext.SharedScheduleID, executionContext.SharedScheduleVersion)
 		if err != nil {
 			return domain.Run{}, err
 		}
-		if err := e.repo.ValidateSharedScheduleAssets(version); err != nil {
+		if err := e.sharedScheduleVersions().ValidateSharedScheduleAssets(version); err != nil {
 			return domain.Run{}, err
 		}
 		allowed := version.HasAsset("sop", workflowID)
 		if !allowed && executionContext.ParentRunID != "" {
-			if parent, ok := e.repo.RunState(executionContext.ParentRunID); ok && parent.ExecutionContext.SharedScheduleID == executionContext.SharedScheduleID && parent.ExecutionContext.SharedScheduleVersion == executionContext.SharedScheduleVersion &&
+			if parent, ok := e.runLifecycle.RunState(executionContext.ParentRunID); ok && parent.ExecutionContext.SharedScheduleID == executionContext.SharedScheduleID && parent.ExecutionContext.SharedScheduleVersion == executionContext.SharedScheduleVersion &&
 				parent.ExecutionContext.ProjectID == executionContext.ProjectID && parent.ExecutionContext.ResponsibleUserID == executionContext.ResponsibleUserID {
 				for _, node := range parent.WorkflowSnapshot.Nodes {
 					if node.Type == "sop" && node.SOPWorkflowID == workflowID && node.ID == executionContext.ParentNodeID {
@@ -96,27 +105,61 @@ func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input st
 			return domain.Run{}, fmt.Errorf("LOOP 不在共享任务的引用范围内")
 		}
 	}
-	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, false, nil, dispatch)
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, false, seed, dispatch, nil)
 }
 
 // startWorkflowDefinition also accepts a run-only conversation workspace definition.
 // It never writes a template to the catalog.
 func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool) (domain.Run, error) {
-	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil, nil)
+	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil, nil, nil)
 }
 
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
 // artifacts) after every node is initialized and before it is persisted.
-func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run), dispatch *repo.RunDispatch) (domain.Run, error) {
+func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool, seed func(*domain.Run), dispatchStart *dispatchedRunStart, childStart *fixedChildStart) (domain.Run, error) {
+	var dispatch *runstore.Dispatch
+	if dispatchStart != nil {
+		dispatch = &dispatchStart.request
+	}
+	keyed, usesKeyedDispatch := e.runLifecycle.(runstore.KeyedDispatchLifecycle)
+	fixedProjectAuto := e.ProjectAutoRunnerAvailable() && unboundProjectAuto(executionContext)
+	if childStart == nil && usesKeyedDispatch && keyed.RequiresDispatchKey() &&
+		(dispatch == nil || workspace || executionContext.ParentRunID != "" || executionContext.WorkspaceRunID != "" ||
+			!fixedProjectAuto && (!executionContext.ExecutionPinned || strings.TrimSpace(executionContext.ExecutionRunnerID) == "" ||
+				executionContext.ExecutionPool == domain.ExecutionPoolProjectAuto)) {
+		return domain.Run{}, runstore.ErrRunDispatchRequired
+	}
 	if executionContext.IsEvolutionReplay() {
 		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
 			return domain.Run{}, err
 		}
 	}
 	workflowID := wf.ID
-	repositories = normalizeRepositories(repositories)
-	if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
+	if childStart != nil {
+		// The child uses the already-authorized root checkout. Its original
+		// remote, branch and directory survive catalog and default changes.
+		repositories = childStart.parent.RepositoryContexts()
+	} else {
+		repositories = normalizeRepositories(repositories)
+	}
+	if e.fixedRunnerRuntime && childStart == nil {
+		var err error
+		repositories, err = e.fixedRepositorySnapshots(executionContext, repositories, dispatch)
+		if err != nil {
+			return domain.Run{}, err
+		}
+	} else if executionContext.ParentRunID == "" || !executionContext.ExecutionPinned || executionContext.WorkspaceRunID == "" {
 		domain.AssignRepositoryDirs(repositories)
+	}
+	if fixedProjectAuto {
+		if err := e.checkFixedRunnerWorkflow(wf, repositories, executionContext, domain.Runner{}, true, false); err != nil {
+			return domain.Run{}, err
+		}
+	} else if err := e.validateFixedRunnerWorkflow(wf, repositories, executionContext); err != nil {
+		return domain.Run{}, err
+	}
+	if err := e.preflightFixedSOPChildren(wf, repositories, executionContext, fixedProjectAuto); err != nil {
+		return domain.Run{}, err
 	}
 	e.mu.Lock()
 	draining, executeRuns := e.draining, e.executeRuns
@@ -135,7 +178,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if strings.TrimSpace(executionContext.ProjectID) == "" {
 			return domain.Run{}, fmt.Errorf("直接运行通用模板需要先选择项目")
 		}
-		if _, found := e.repo.Project(executionContext.ProjectID); !found {
+		if _, found := e.executionProject(executionContext.ProjectID); !found {
 			return domain.Run{}, fmt.Errorf("项目 %q 不存在，请刷新后重试", executionContext.ProjectID)
 		}
 	}
@@ -161,9 +204,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	}
 	var workspaceSandboxID string
 	var parent domain.Run
-	if executionContext.ParentRunID != "" {
+	if childStart != nil {
+		parent = childStart.parent
+	} else if executionContext.ParentRunID != "" {
 		var ok bool
-		parent, ok = e.repo.RunState(executionContext.ParentRunID)
+		parent, ok = e.runLifecycle.RunState(executionContext.ParentRunID)
 		if !ok {
 			return domain.Run{}, fmt.Errorf("父 LOOP 运行不存在")
 		}
@@ -188,11 +233,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		workspaceSandboxID = owner.WorkflowSnapshot.SandboxProfileID
 		executionContext.ExecutionRunnerID = e.defaultExecutionRunner(owner)
 		if executionContext.ExecutionRunnerID != "" {
-			runner, ok := e.repo.Runner(executionContext.ExecutionRunnerID)
+			runner, ok := e.executionRunnerDirectory().Runner(executionContext.ExecutionRunnerID)
 			if !ok || !runner.SupportsWorkspaceOwnerPreparation() || owner.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared {
 				return domain.Run{}, fmt.Errorf("原执行机器或工作区不支持共享检出目录，请更新执行机器并重新打开工作区")
 			}
-			if runner.OwnerUserID > 0 && !e.repo.CanUseRunner(runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
+			if runner.OwnerUserID > 0 && !e.executionRunnerDirectory().CanUseRunner(runner, executionContext.ProjectID, executionContext.ResponsibleUserID) {
 				return domain.Run{}, apperr.New(apperr.Forbidden, repo.ErrRunnerProjectDenied.Error())
 			}
 			if len(repositories) > 0 && !runner.SupportsConversationSOPWorkspace() {
@@ -202,34 +247,43 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		executionContext.ExecutionPinned = true
 		executionContext.ExecutionPool = ""
 	}
-	autoAssign := e.selectSOPExecutionTarget(&executionContext, !workspace)
+	autoAssign := fixedProjectAuto
+	if !fixedProjectAuto && childStart == nil {
+		autoAssign = e.selectSOPExecutionTarget(&executionContext, !workspace)
+	}
 	if len(wf.ProjectCredentialIDs) > 0 {
 		if _, err := e.ResolveRunProjectCredentialEnv(context.Background(), domain.Run{WorkflowSnapshot: wf, ExecutionContext: executionContext}); err != nil {
 			return domain.Run{}, err
 		}
 	}
 	var profile domain.SandboxProfile
+	var sandbox *domain.RunnerSandboxSpec
 	var sandboxSelection string
 	var candidates []autoAssignCandidate
 	switch {
+	case childStart != nil:
+		sandbox = parent.WorkflowSnapshot.SandboxSnapshot
+		profile = sandbox.Profile
 	case workspace:
 		profile, err = e.repo.ConversationSandbox(executionContext.ProjectID, wf.SandboxProfileID)
-	case autoAssign:
+	case autoAssign && !fixedProjectAuto:
 		candidates, profile, sandboxSelection, err = e.prepareAutoAssign(ctx, wf, executionContext, repositories, input)
 	case wf.AutoSelectSandbox:
 		profile, sandboxSelection, err = e.selectSOPSandbox(ctx, wf, &executionContext, repositories, input, workspaceSandboxID)
 	default:
-		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
-			err = fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
+		profile, err = e.lookupRuntimeSandbox(ctx, wf.SandboxProfileID, executionContext.ProjectID)
+	}
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if e.fixedRunnerRuntime && profile.Privileged {
+		return domain.Run{}, fmt.Errorf("%w: privileged sandbox", ErrFixedRunnerFeatureUnavailable)
+	}
+	if sandbox == nil {
+		sandbox, err = resolveSandbox(profile)
+		if err != nil {
+			return domain.Run{}, err
 		}
-	}
-	if err != nil {
-		return domain.Run{}, err
-	}
-	sandbox, err := resolveSandbox(profile)
-	if err != nil {
-		return domain.Run{}, err
 	}
 	if err := e.requireRunnerSandboxVersion(executionContext.ExecutionRunnerID, profile); err != nil {
 		return domain.Run{}, err
@@ -253,11 +307,13 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 				return domain.Run{}, err
 			}
 		}
-		if _, err := workflowSandboxRequirements(e.repo, wf); err != nil {
+		if _, err := e.workflowSandboxRequirements(wf, executionContext.ProjectID); err != nil {
 			return domain.Run{}, err
 		}
-		if err := e.assignSOPWorkBranches(ctx, executionContext, repositories, input, time.Now().UTC(), nil); err != nil {
-			return domain.Run{}, err
+		if !e.fixedRunnerRuntime {
+			if err := e.assignSOPWorkBranches(ctx, executionContext, repositories, input, time.Now().UTC(), nil); err != nil {
+				return domain.Run{}, err
+			}
 		}
 		if err := e.requireRunnerRepositoryCapabilities(executionContext.ExecutionRunnerID, repositories); err != nil {
 			return domain.Run{}, err
@@ -265,11 +321,22 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	}
 	now := time.Now().UTC()
 	id := fmt.Sprintf("run-%d", now.UnixNano())
+	if childStart == nil && dispatch != nil && usesKeyedDispatch {
+		if allocator, ok := keyed.(runstore.KeyedDispatchIDAllocator); ok {
+			id, err = allocator.AllocateDispatchRunID(*dispatch)
+			if err != nil {
+				return domain.Run{}, err
+			}
+		}
+	}
 	var firstRepository domain.RepositoryContext
 	if len(repositories) > 0 {
 		firstRepository = repositories[0]
 	}
 	executionContext.RunID, executionContext.TraceID, executionContext.WorkflowID, executionContext.WorkflowVersion = id, id, workflowID, wf.Version
+	if childStart != nil && parent.ExecutionContext.TraceID != "" {
+		executionContext.TraceID = parent.ExecutionContext.TraceID
+	}
 	wf.SandboxSnapshot = sandbox
 	var canaryNames []string
 	if !workspace {
@@ -279,6 +346,9 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		ID: id, WorkflowID: workflowID, WorkflowSnapshot: wf, Status: "running", Input: input,
 		Repository: firstRepository, ExecutionContext: executionContext, Nodes: map[string]*domain.NodeRun{},
 		CreatedAt: now, UpdatedAt: now,
+	}
+	if childStart != nil {
+		r.ConcurrencyExempt = parent.ConcurrencyExempt
 	}
 	if len(repositories) > 0 {
 		r.Repositories = append([]domain.RepositoryContext(nil), repositories...)
@@ -312,8 +382,8 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	if seed != nil {
 		seed(&r)
 	}
-	executeHere := executeRuns && !workspace && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
-	if executeHere {
+	executeHere := executeRuns && !workspace && !fixedProjectAuto && (!borrowsConversationWorkspace(r) || !e.workspaceBlocked(r))
+	if executeHere && childStart == nil {
 		if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
 			return domain.Run{}, ErrExecutionDisabled
 		}
@@ -322,21 +392,49 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	// Control plane persists an unowned running row. The worker claims it
 	// through ResumeInterruptedRuns. Combined instances still insert already
 	// leased so another process cannot start a second execute() on the same run.
-	if dispatch != nil {
+	if childStart != nil {
 		var created bool
-		r, created, err = e.repo.CreateDispatchedRun(r, *dispatch)
+		r, created, err = childStart.lifecycle.CreateOrAttachChildRun(ctx, r, instanceID, childStart.generation, childStart.attempt)
+		if err != nil || !created {
+			return r, err
+		}
+		e.publish(parent.ID)
+		e.observe(parent.ID, executionContext.ParentNodeID, domain.TelemetryEvent{
+			Category: "orchestration", Name: "sop.child.started", Phase: "start", Message: "子 LOOP 已启动",
+			Attributes: map[string]any{"childRunId": r.ID, "sopWorkflowId": workflowID},
+		})
+		if executeHere {
+			// Creation publishes the child unowned and recoverable. Another
+			// Worker may claim before us without starting a duplicate scheduler.
+			if claimed, claimErr := e.acquireLease(r); claimErr == nil {
+				r = claimed
+			} else {
+				e.wakeRunClaimLoop()
+				return r, nil
+			}
+		}
+	} else if dispatch != nil {
+		var created bool
+		if dispatchStart.commit != nil {
+			r, created, err = dispatchStart.commit(ctx, r)
+		} else if usesKeyedDispatch {
+			r, created, err = keyed.CreateDispatchedRunContext(ctx, r, *dispatch)
+		} else {
+			r, created, err = e.runLifecycle.CreateDispatchedRun(r, *dispatch)
+		}
 		if err != nil || !created {
 			return r, err
 		}
 	} else if autoAssign {
 		err = e.submitAutoAssignRun(r, candidates)
 	} else {
-		err = e.repo.PutRun(r)
+		err = e.runLifecycle.PutRun(r)
 	}
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if current, ok := e.repo.RunState(r.ID); ok {
+	r.IssueDispatchGeneration = 0
+	if current, ok := e.runLifecycle.RunState(r.ID); ok {
 		r = current
 	}
 	if !workspace {
@@ -350,11 +448,11 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		return r, nil
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	if !e.claimRunning(id, cancel) {
+	if !e.claimRunning(r.ID, cancel) {
 		cancel()
 		return r, nil
 	}
-	go e.execute(runCtx, id)
+	go e.execute(runCtx, r.ID)
 	return r, nil
 }
 
@@ -363,7 +461,7 @@ func (e *Engine) selectSOPExecutionTarget(executionContext *domain.TelemetryCont
 		return false
 	}
 	if executionContext.ParentRunID == "" && !executionContext.ExecutionPinned {
-		defaults := e.repo.ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
+		defaults := e.executionRunnerDirectory().ResolveRunnerDefaults(executionContext.ResponsibleUserID, executionContext.ProjectID)
 		if allowAuto && executionContext.WorkspaceRunID == "" && executionContext.ProjectID != "" &&
 			defaults.ProjectRunnerMode == domain.RunnerSelectionModeAuto {
 			executionContext.ExecutionPool = domain.ExecutionPoolProjectAuto

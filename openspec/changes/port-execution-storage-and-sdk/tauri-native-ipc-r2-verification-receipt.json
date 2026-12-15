@@ -1,0 +1,14 @@
+{
+  "kind": "mantis-v21-tauri-native-ipc-and-wkwebview-intermediate",
+  "nativeIPCContractPassed": true,
+  "teamWKWebViewRaceExecuted": false,
+  "instrumentedAppBuildAndSignaturePassed": true,
+  "teamWKWebViewBlocker": "macOS swap allocation grew by 1 GiB and caused the guarded Go warm compile to stop before any test or MongoDB fixture started.",
+  "retainedInstrumentedBundleSHA256": "6489b2ad0704f492ea5dfbcd4df7531d4527c30a8823f7b6779dd12f2457d7b6",
+  "candidateSourceManifestSHA256": "3403a1adbcf3dea455eac1855f62ce5581cc71206eb24c3fab23a034c7d397db",
+  "minimumPhysicalAvailableBytes": 5131010048,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "No Mongo fixture ran. Original DMG detached and owned RAM ejected promptly after orphan compiler exited.",
+  "evidenceFiles": 56,
+  "evidenceManifestSHA256": "dc8cfe8cced2fb7ba50a14eeb07b0e3ed4159a2b8cc3a796ea09ee3824be44b8"
+}

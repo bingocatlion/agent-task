@@ -1,0 +1,154 @@
+{
+  "date": "2026-12-13",
+  "teamPortal": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1797118191320659000",
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedPassword": 401,
+    "rustHubBoard": [
+      "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/board-bootstrap",
+      "/team/mantis/api/mantis-portal/hub/portal-first/api/hub/v1/projects/portal-first/tasks/t_aede7ba28774cee3479954319a4366085d853cfe9f464909342cb4ea5121aa34"
+    ],
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-CDC7VFSn.wasm"
+    ],
+    "projectSettings": {
+      "project": "portal-first",
+      "description": "saved",
+      "roster": "preserved",
+      "staleMembership": 409
+    },
+    "dispatchLinks": {
+      "task": "t_aede7ba28774cee3479954319a4366085d853cfe9f464909342cb4ea5121aa34",
+      "runner": "runner-sYTw5gP-ePHg-ZDg",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797118192446951000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797118193350948000",
+      "webTask": "t_5e03802b595ecf7d9d68cb2ceb953b235c19ff7e4875fc03f21952ca4b1c73c5"
+    },
+    "browserDispatch": {
+      "task": "t_5e03802b595ecf7d9d68cb2ceb953b235c19ff7e4875fc03f21952ca4b1c73c5",
+      "run": "run-1797118197830523000",
+      "request": "runner-dispatch-4d8310164e2112ab29a89669723f4ae2",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+      "binaryArtifact": {
+        "bytes": 8388608,
+        "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+        "contentRange": "bytes 4194300-4194307/8388608"
+      },
+      "revocation": {
+        "closed": true,
+        "reconnect": 403,
+        "range": 403,
+        "approval": {
+          "run": "run-1797118193350948000",
+          "viewer": 403,
+          "revoked": 403,
+          "refreshedDeepLinkDenied": true
+        }
+      },
+      "sdkTimeout": {
+        "displayed": true,
+        "recoveredOriginal": true,
+        "deadlineMs": 30000
+      }
+    }
+  },
+  "teamCodexWriteback": {
+    "project": "portal-first",
+    "task": "task_b3587942f078b60703521c70a0a50387ae036f5f8a97660d892f545874e1292d",
+    "run": "run-1797118084228830000",
+    "runner": "runner-4krvQ8tck1dsGiQb",
+    "request": "runner-dispatch-ab97a4578e6edce4a776b8caef9cbc98",
+    "reviewer": "a_b4a4e86ab95cf4e0bffb9771c67703c1190829a2b7c70a2ea0328e526ab321d1",
+    "adminUser": 2,
+    "node": "gate",
+    "worker": "codex",
+    "result": 42,
+    "runStatus": "succeeded",
+    "hubStatus": "done",
+    "nodeApproval": {
+      "userId": 2,
+      "login": "portal-codex-admin",
+      "attempt": 1,
+      "reworkCount": 0
+    },
+    "roles": {
+      "member": "dispatch granted, Hub review denied",
+      "viewer": "read granted, dispatch and both reviews denied",
+      "foreignHubStatus": 403,
+      "foreignRunStatus": 403,
+      "admin": "node approval and Hub review granted"
+    },
+    "writeback": {
+      "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+      "path": "openspec/changes/team-codex/tasks.md",
+      "before": "cd9b0ed71a838e2ce8fc254a7331cc332576abb441171d55d1a96743b8e5ffe0",
+      "after": "9041afb82de51c2609b204fcdea46f16f40ab65e4bf524a532ba2087462a301b",
+      "client": "rust"
+    }
+  },
+  "localMacOSAdHoc": {
+    "project": "wk-desktop-proof",
+    "task": "t_2918663a877c3d843ee93742a1806de3e8c566bd3978085c7788cd77866524bc",
+    "run": "run-1797117915681463000",
+    "runner": "runner-SiZh7IPFEj4yK8AM",
+    "dispatch_request": "runner-dispatch-f52d6382854a9a80010bb54c30d83e15",
+    "task_status": "done",
+    "asset_uploads": [
+      {
+        "kind": "skill",
+        "bytes": 8388608,
+        "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3"
+      },
+      {
+        "kind": "mcp",
+        "bytes": 786432,
+        "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348"
+      }
+    ],
+    "local_workflow": {
+      "workflow": "local-codex-e3c762a2e857acdbf9c9689f",
+      "sandbox": "local-codex-e3c762a2e857acdbf9c9689f-native",
+      "role": "local-codex-e3c762a2e857acdbf9c9689f-agent",
+      "revision": 2
+    },
+    "loop_designer": {
+      "workflow": "local-codex-e3c762a2e857acdbf9c9689f",
+      "version": 3,
+      "revision": 6,
+      "clone": "loop-b27617539f103141d6d345fd",
+      "restoredFrom": 1,
+      "run": "run-1797117915681463000"
+    },
+    "checklist_sha256": "738a2273762466474269b77066660b9080cebd297ed561d8dab649112da3a8ec",
+    "reopened": [
+      "project",
+      "settings",
+      "connection",
+      "binding",
+      "run",
+      "node_approval",
+      "hub_review"
+    ],
+    "checklist_client": "mantis-hub sync"
+  }
+}

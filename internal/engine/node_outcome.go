@@ -9,6 +9,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 
 	"github.com/go-sql-driver/mysql"
@@ -24,7 +25,7 @@ func (e *Engine) waitApproval(runID string, node domain.WorkflowNode, msg string
 }
 
 func (e *Engine) nodeFailed(runID string, node domain.WorkflowNode, err error, allowReject bool) {
-	r, ok := e.repo.RunState(runID)
+	r, ok := e.runLifecycle.RunState(runID)
 	if !ok || r.Nodes[node.ID] == nil {
 		return
 	}
@@ -99,7 +100,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 		// PutRun rolls back the transaction on a lock wait timeout.
 		writeErr = repo.RetryDeadlock(writeFailure)
 	}
-	if errors.Is(writeErr, repo.ErrRunLeaseLost) || errors.Is(writeErr, repo.ErrRunLeaseHeld) {
+	if errors.Is(writeErr, runstore.ErrRunLeaseLost) || errors.Is(writeErr, runstore.ErrRunLeaseHeld) {
 		// Another worker owns the run now; it decides what happens next.
 		return
 	}
@@ -258,7 +259,7 @@ func (e *Engine) nodeCancelled(runID string, node domain.WorkflowNode) {
 }
 
 func (e *Engine) finishInterruptedAt(runID string, generation int) {
-	current, ok := e.repo.RunState(runID)
+	current, ok := e.runLifecycle.RunState(runID)
 	if ok && current.PauseRequested {
 		e.pauseAt(runID, generation, "运行已由用户暂停")
 		return
@@ -344,7 +345,7 @@ func (e *Engine) pauseAt(runID string, generation int, message string) {
 }
 
 func (e *Engine) finish(id, status, msg string) {
-	r, ok := e.repo.RunState(id)
+	r, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return
 	}
@@ -360,7 +361,7 @@ func (e *Engine) stalePipelineFailure(id, status, msg string) bool {
 	}
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	current, ok := e.repo.RunState(id)
+	current, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return false
 	}
@@ -410,16 +411,16 @@ func (e *Engine) finishAt(id string, generation int, status, msg string) {
 		return
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
-	if delivered != nil {
+	if delivered != nil && e.repo != nil {
 		_ = e.repo.MarkIssueDeliveredFromSOPMRs(delivered.ExecutionContext.IssueID, e.deliveryMRsFromRun(*delivered), deliveredAt)
 	}
 	// Failed runs can be retried in the same workspace. Successful and
 	// cancelled runs release their workspace immediately to keep control-plane
 	// and low-capacity Runner disks bounded.
-	if status == "succeeded" || status == "cancelled" {
+	if status == "succeeded" || status == "cancelled" || e.fixedRunnerRuntime && status == "failed" {
 		e.observe(id, "", domain.TelemetryEvent{Category: "sandbox", Name: "sandbox.closed", Phase: "finish", Message: "run sandbox released"})
 		if status == "succeeded" && e.preview != nil {
-			if current, ok := e.repo.RunState(id); ok && e.preview.BeginFinalization(current) {
+			if current, ok := e.runLifecycle.RunState(id); ok && e.preview.BeginFinalization(current) {
 				return
 			}
 		}

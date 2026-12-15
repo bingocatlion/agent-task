@@ -52,7 +52,7 @@ func (r *HTTPSHostTrustRepo) CreatePlatformGitHTTPSHost(ctx context.Context, ent
 func (r *HTTPSHostTrustRepo) UpdatePlatformGitHTTPSHost(ctx context.Context, entry *PlatformGitHTTPSHost, expected string) error {
 	next := rand.Text()
 	result := r.DB.WithContext(ctx).Model(&PlatformGitHTTPSHost{}).
-		Where(platformGitHostRevisionWhere, entry.Host, entry.Host, expected).
+		Where(platformGitHostRevisionWhere(r.DB), entry.Host, entry.Host, expected).
 		Select("platform", "addresses", "revision").
 		Updates(PlatformGitHTTPSHost{Platform: entry.Platform, Addresses: entry.Addresses, Revision: next})
 	if result.Error != nil {
@@ -66,7 +66,7 @@ func (r *HTTPSHostTrustRepo) UpdatePlatformGitHTTPSHost(ctx context.Context, ent
 }
 
 func (r *HTTPSHostTrustRepo) DeletePlatformGitHTTPSHost(ctx context.Context, host, expected string) error {
-	result := r.DB.WithContext(ctx).Where(platformGitHostRevisionWhere, host, host, expected).Delete(&PlatformGitHTTPSHost{})
+	result := r.DB.WithContext(ctx).Where(platformGitHostRevisionWhere(r.DB), host, host, expected).Delete(&PlatformGitHTTPSHost{})
 	if result.Error != nil {
 		return result.Error
 	}

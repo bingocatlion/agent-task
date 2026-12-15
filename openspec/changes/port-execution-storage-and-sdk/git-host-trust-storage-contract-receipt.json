@@ -1,0 +1,94 @@
+{
+  "date": "2026-12-15",
+  "task": "2.1",
+  "status": "verified subset",
+  "databases": {
+    "SQLite": "release schema",
+    "MySQL": "8.4.13",
+    "PostgreSQL": "16.15 verify-full TLS"
+  },
+  "sourceManifestSHA256": "ec8351368cf364996720dd1e6d92147398a8c577cadaa1d46f18b1a0078be41e",
+  "threeBackendCases": [
+    "sqlite/ssh",
+    "sqlite/http",
+    "sqlite/https",
+    "mysql/ssh",
+    "mysql/http",
+    "mysql/https",
+    "postgres/ssh",
+    "postgres/http",
+    "postgres/https"
+  ],
+  "suites": [
+    {
+      "suite": "shared",
+      "log": "shared-cli-race.log",
+      "cases": [
+        "TestGitHostTrustStorageContract (3.87s)"
+      ],
+      "exit": 0
+    },
+    {
+      "suite": "httpapi",
+      "log": "httpapi-cli-race.log",
+      "cases": [
+        "TestBindWorkspaceGitCarriesHostsNotTokens (0.44s)",
+        "TestGitHTTPHostAuthorizationUsesTheInstanceAddress (0.46s)",
+        "TestPlatformGitHTTPSHostAuthorization (0.42s)",
+        "TestPlatformGitHTTPSIPv6Authorization (0.43s)",
+        "TestSOPGitCredentialsAreHydratedOnlyOnAuthenticatedRunnerClaim (0.42s)",
+        "TestRunnerWorkspaceSendsScopedPlatformSSHKnownHosts (0.38s)",
+        "TestRunnerWorkspaceRelayHydratesConversationSSHKnownHosts (0.00s)",
+        "TestPlatformGitSSHHostTrustAPI (0.43s)"
+      ],
+      "exit": 0
+    },
+    {
+      "suite": "runner",
+      "log": "runner-cli-race.log",
+      "cases": [
+        "TestConfigureRepositoryGitIdentityOverridesStaleLocalConfig (0.08s)",
+        "TestRunnerGitHelperUsesInvocationHostCredentials (5.70s)",
+        "TestClaimSSHKnownHostsFitsAfterLegacyPayload (0.39s)"
+      ],
+      "exit": 0
+    },
+    {
+      "suite": "engine",
+      "log": "engine-cli-race.log",
+      "cases": [
+        "TestApplyWorkspaceGitAuthRemovesPersistedCredentials (0.06s)",
+        "TestGitHTTPRepositoryRequiresCompatibleRunner (0.45s)",
+        "TestResolveGitIdentityUsesResponsibleUserLogin (0.46s)",
+        "TestResolveGitIdentityForRunMatchesRepositoryAndFallsBack (0.47s)"
+      ],
+      "exit": 0
+    }
+  ],
+  "baseline": "PostgreSQL 16.15 rejected the former HEX predicate with SQLSTATE 42883. Bytewise predicate rejected case and revision mismatches.",
+  "verified": [
+    "Both concurrent connections observe one accepted revision and one stale revision.",
+    "Blank and malformed SSH legacy revisions retain exact semantics.",
+    "Authorized plaintext endpoints and SSH known_hosts remain scoped. HTTPS changes rotate revisions.",
+    "The targeted API, Runner and Engine regressions pass. No Git trust migration SQL changed."
+  ],
+  "rawLogs": {
+    "baseline-cleanup-attempt1.log": "6a8325178c4d170878363418626d0a393442a3c035e8fbe43a43b1b9c0993443",
+    "baseline-cleanup.log": "d45c3738277b793982d494b0912847639a0b53ec6919a1f387c50307d721ce97",
+    "baseline-postgres-fixture-attempt1.log": "ff578f83c52acb392e51256355f422ae3a1079a4aaa53f16e311faad8f4ed868",
+    "baseline-postgres-fixture.log": "8e21812cd1cc5f8bb4482ac8d103f574cec4ef89b84a8834419fbda1870a6a31",
+    "engine-cli-race.log": "8cd87015a4107dfb12aca6a0b437715b53ed12acb8cc30b8537ee0640ff9d783",
+    "final-source-and-cleanup-check.log": "bff492a0456bf104155fda1d6cc3d9225d77b04d1cd4e83d9f92971d95c4af0a",
+    "httpapi-cli-race.log": "256382c5e515e6259b46289ddcfd5e59b9774f8265382c0e0f7a60d9baffed6e",
+    "postgres-cas-baseline-attempt1.log": "5701aaa04f0a60b62875186f78fd1d4e4ab891c79ff5272f850d5b0cbee7f83c",
+    "postgres-cas-baseline.log": "71db0d59d6447d1f274c378b1c64b7516db1381f885d106946adfad291edfd6d",
+    "runner-cli-race.log": "6300f38fd91e6a602c725efa70aafc1691a270605341f2ce36baac98731c19ca",
+    "shared-cleanup.log": "0e36a0276acdd1a1c6950928f2c15b484cb1b969e974e1f4312102cee432bc75",
+    "shared-cli-race.log": "8cdd55e9233a7ef5b83573659201851df95bb4e1bf257f751e67b4aaf0ad7024",
+    "shared-mysql-fixture.log": "c0f49a7d5f1998f29b30efa51b4cbd3309827094378606bec514db5567a641e0",
+    "shared-postgres-fixture.log": "55f7b1beb3561a5c174e9b498ebeefa95fb97d980c35c77092f067ece17220fa",
+    "shared-postgres-schema.log": "9f1e535aa9278042ee4d7029cf58c53ef730556b7b0987d59b9059967f497bcf",
+    "shared-source-check.log": "7e7c09c071c2a7af9b15e5507191eb2cf7e304dfa333685308571a079ca9a2ec",
+    "shared-source.sha256": "ec8351368cf364996720dd1e6d92147398a8c577cadaa1d46f18b1a0078be41e"
+  }
+}

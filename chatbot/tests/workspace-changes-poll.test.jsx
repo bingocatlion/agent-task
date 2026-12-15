@@ -3,6 +3,15 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { useWorkspaceChanges } from "../src/useWorkspaceChanges.js";
 
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: async (_base, encoded, signal) => {
+    const call = JSON.parse(encoded);
+    const workspace = `/api/runs/${encodeURIComponent(call.runId)}/workspace`;
+    return fetch(call.operation === "getRunWorkspaceDiff" ? workspace + "/diff" : workspace, { signal });
+  },
+}));
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 afterEach(() => {

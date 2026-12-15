@@ -1,0 +1,113 @@
+{
+  "date": "2026-12-15",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "previousFixtureVersion": 16,
+    "resumedIntermediateVersion": 17,
+    "currentVersion": 18,
+    "oldLedgerEntriesPreserved": 16,
+    "originalRunLinksRetained": 33
+  },
+  "fixture": {
+    "scylla": "2025.1.17 RF1, loopback Docker service",
+    "architecture": "darwin/arm64",
+    "issueDispatch": "two API processes, initial and replacement Worker processes, one native Runner",
+    "separateHubRegression": "two API processes, independent Worker, one native Runner, independent Hub",
+    "mongo": "7.0.34 RF1 replica set, loopback Docker service"
+  },
+  "orderedSourceManifest": "scylladb-v18-native-rebind-ordered-source.sha256",
+  "orderedSourceConcatSHA256": "9e91091e8953761851b636280c1228da45e4f5dab4e206efb82a456a2a3c363e",
+  "binaries": {
+    "agentflow": "600c719e1f0bc54349a99c98f6437db4e681d61238961d1ed6deba916ed1dddc",
+    "agentflow-runner": "9c312329f5d76b360235e13779397c2836e7ea5e2211cb00db03a3b45e94964f",
+    "mantis-hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff"
+  },
+  "issueDispatch": {
+    "issueId": "issue-1797269642541672000",
+    "taskId": "task-issue-97ce5e326ece36de771c816b3ce5b41a328e375d0e84a8d95c945f855b32ee3a",
+    "runId": "run-sc-whdasf5u53a7zho42v64sxdaueqgstgq2ry4g7mf545s25fp3dcq",
+    "runnerId": "runner-1eT5-pBr6uXQ9QqK",
+    "sameKeyParallelHTTPStatuses": [
+      201,
+      201
+    ],
+    "postApprovalIssueStatus": "in_review",
+    "originalRunnerAttempts": 1
+  },
+  "separateHubRegression": {
+    "taskId": "t_70948acf4ba9a39defd5f808b55d4ad408e0aae24e5059bbccc16de445d94c47",
+    "runId": "run-sc-anja2dc2au2z3qblk4umufpt6fsqcvfh74hytb2a7ev7isjyxzxa",
+    "dispatchKey": "d1_5c4113115e7820c46a717949d53c96c719993a471371e424980c650eeaaea224",
+    "originalChecklistWritebackVerified": true
+  },
+  "tests": {
+    "scyllaLiveStore": {
+      "log": "scylladb-v18-native-rebind-live-store-race.log",
+      "passed": [
+        "TestScyllaExecutionIssueDispatchRecoversOriginalPublication (3.91s)",
+        "TestScyllaExecutionIssueDispatchRevocationClearsOwnPendingClaim (3.84s)",
+        "TestScyllaExecutionIssueDispatchRebindsOnlyUnchangedUnusedDefault (3.83s)",
+        "TestScyllaExecutionIssueClosureUpgradesOriginalRunHistory (2.59s)"
+      ]
+    },
+    "scyllaNativeHTTP": {
+      "log": "scylladb-v18-native-rebind-http-race.log",
+      "passed": [
+        "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput (7.00s)"
+      ]
+    },
+    "scyllaPackagedProcesses": {
+      "log": "scylladb-v18-native-rebind-packaged-race.log",
+      "passed": [
+        "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask (10.92s)",
+        "TestScyllaExecutionBinaryDispatchesAndApprovesOriginalIssueTask (11.35s)"
+      ]
+    },
+    "mongoCompatibility": {
+      "log": "scylladb-v18-mongo-compat-real-store-race.log",
+      "passed": [
+        "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing (1.16s)"
+      ]
+    }
+  },
+  "priorFailure": {
+    "log": "scylladb-v18-native-binary-race.log",
+    "symptom": "Both authorized issue dispatch requests returned an empty HTTP 200.",
+    "cause": "The handler resolved the Runner through a team-store fallback requiring an unconfigured SQL repository.",
+    "fix": "The handler uses the configured project Runner access port."
+  },
+  "remaining": [
+    "ScyllaDB Issue scheduling and deletion, general workflows, and complete team deployment under 4.2.",
+    "Target physical topology recovery and capacity under 4.3."
+  ],
+  "rawLogs": {
+    "scylladb-v18-binaries-sha.log": "eafaf9edc22069e5bd37ffbf90834022e6f8f976b78c0ba9d6ad01efc4ed5cc6",
+    "scylladb-v18-build-execution.log": "9a4b306c35fbeacead14385c19ec3065b048a65b0b8261e4bfc5d04bf789b9b0",
+    "scylladb-v18-build-hub.log": "48c0e8f605b50068bef71eacf0c2997db7533cf9a3562b35f1d43d25d4935364",
+    "scylladb-v18-build-runner.log": "f2f2496a7401a8098a3d823bea4c7c3eda264a1aa109f9d69da1cd71443e13e8",
+    "scylladb-v18-fixture-retry-ordered-source-check.log": "b107da8be64319e633407126941c68974a9466adc76f86cabe97a3c0cc292277",
+    "scylladb-v18-fixture-retry-ordered-source.sha256": "2cbccba161198380540ee04002187fbb9c8ac851e3bb478a10c7ac4be1f0ba55",
+    "scylladb-v18-live-store-race-retry.log": "e4c1a2b5eeddd779f31934a04cb43c954e5db881874b2902d10d327cdb7de194",
+    "scylladb-v18-live-store-race.log": "b995f2140b85634340e65deb022f1bc1b08e385613ab40e62e605f65f64acfe1",
+    "scylladb-v18-mongo-compat-real-store-race.log": "1b16cf07cb9fc41dd5b29720a0fbd5417de3d81cf7d4627baf78b942a483304e",
+    "scylladb-v18-mongo-compat-result.log": "abaf2a4d025419b2b110032d30e3e337e85a3d27cd8f2035973d49394d87a7bc",
+    "scylladb-v18-mongo-compat-rf1-fixture.log": "7bee7499d2b39e62b1deeb24cfaa91b0667b4c780d10662773ef4127e4b51d31",
+    "scylladb-v18-native-binary-race.log": "bceec4df848fcef3ca827edd51722eadf5d1bb0a0ff860072230a095f8b9ed35",
+    "scylladb-v18-native-http-race.log": "e516dbf95201a72a9d5fdb5896fcf01a88b8b507385326a2a74bf0c255d4cfce",
+    "scylladb-v18-native-rebind-binaries-sha.log": "fc156a53fdfb53adbbc6541f24b18fdf8a2b5d4a6f94be6323e69c03eb91ad25",
+    "scylladb-v18-native-rebind-build-execution.log": "e22fa8583ae55f6043d15067b571d79d606d5fd71d905bda0bec6e1446f1b4d3",
+    "scylladb-v18-native-rebind-build-hub.log": "013846bb66d8fe1ac4f5ff61c413a5f0925e798b5e6959987b8c85177bb86eff",
+    "scylladb-v18-native-rebind-build-runner.log": "3dc73590ca5b3399ce9b8ad98083593eac9fe9fec3252a03a75fe4c78a4cca66",
+    "scylladb-v18-native-rebind-http-race.log": "6bb6b78a8a6589612ff6efe6721ed2890a6295eef59901428b88b6d0f8f09b19",
+    "scylladb-v18-native-rebind-live-store-race.log": "525c8b344f9f3a2346724029e59a3f7c40ff132f760ded7597ad052ed49b18d5",
+    "scylladb-v18-native-rebind-ordered-source-check.log": "76ac32e6e30a36016834151fd8f9432c8cb7ddf7344f09b15b41099a8a86e90e",
+    "scylladb-v18-native-rebind-ordered-source.sha256": "5e1598e6dd698ab5365b125547bb0bbdf9fa5e5ec91da09c94bcaac8cfe17dba",
+    "scylladb-v18-native-rebind-packaged-race.log": "f8a3590fa52846a021a60748342e3a9df283f99e11ef67c342bd7f3b6d38fb80",
+    "scylladb-v18-ordered-source-check.log": "fa299bc70f550ddd5a0621707756aa384befef191da4c567d04ead5858eddf28",
+    "scylladb-v18-ordered-source.sha256": "56ccabca751e608cae5ecb0a6e711cbb1dbee4d65665b6b3cf007c901348cfc4",
+    "scylladb-v18-rf1-cleanup.log": "4f9622b415666b25c1637cc28e5c27dd19902376c0c66b9200021aae34b3a4d8",
+    "scylladb-v18-rf1-preflight.log": "5285eda87eb9b30807b677d1a271f87632abb33e3c167a2bd74237d6928c7d66",
+    "scylladb-v18-runner-auth-retry-preflight.log": "844b9d591abf5d6ab15a132f61f6d266b1418c567eba19169e7e6d21bdec7d68"
+  }
+}

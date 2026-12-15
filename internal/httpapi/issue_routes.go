@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/issuestore"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -14,17 +14,27 @@ import (
 )
 
 func (h issuesHandlers) issueDetail(c *gin.Context, issue domain.Issue) {
-	views, err := h.issueDeletionViews([]domain.Issue{issue})
+	view, err := h.issueView(c, issue)
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
-	images, err := h.repo.IssueImages(issue.ID)
+	storage := h.issueStorage()
+	var images []issuestore.Image
+	var comments []domain.IssueComment
+	if scoped, ok := storage.(issuestore.ScopedContentStore); ok {
+		images, comments, err = scoped.IssueContentForScope(c.Request.Context(), issue.ID, issue.ProjectID)
+	} else {
+		images, err = storage.IssueImages(issue.ID)
+		if err == nil {
+			comments = storage.Comments(issue.ID)
+		}
+	}
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
-	c.JSON(200, map[string]any{"issue": views[0], "comments": h.repo.Comments(issue.ID), "images": images})
+	c.JSON(200, map[string]any{"issue": view, "comments": comments, "images": images})
 }
 
 func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
@@ -35,7 +45,31 @@ func (h issuesHandlers) addIssueComment(c *gin.Context, issue domain.Issue) {
 		if v.AuthorType == "" {
 			v.AuthorType = "member"
 		}
-		respond(c, h.repo.PutComment(v))
+		storage := h.issueStorage()
+		var err error
+		if scoped, ok := storage.(issuestore.ScopedContentStore); ok {
+			err = scoped.PutCommentForScope(c.Request.Context(), v, issue.ProjectID)
+		} else {
+			err = storage.PutComment(v)
+		}
+		respondIssueContent(c, err)
+	}
+}
+
+func respondIssueContent(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, issuestore.ErrIssueNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, issuestore.ErrIssueScopeChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, issuestore.ErrIssueDeleting):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "issue_deleting"})
+	case errors.Is(err, issuestore.ErrIssueEditStale):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "issue_edit_stale"})
+	case errors.Is(err, issuestore.ErrIssueEditForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	default:
+		respond(c, err)
 	}
 }
 
@@ -75,7 +109,7 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 		respond(c, err)
 		return
 	}
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		respond(c, err)
 		return
 	}
@@ -95,19 +129,19 @@ func (h issuesHandlers) submitIssueClarification(c *gin.Context, issue domain.Is
 			}
 		}
 		issue.Clarification = assessment
-		if err := h.repo.PutIssue(issue); err != nil {
+		if err := h.issueStorage().PutIssue(issue); err != nil {
 			respond(c, err)
 			return
 		}
 	} else if request.Ready && assessment.WriteBackStatus == "pending" && !issueSyncedFromTracker(issue) {
 		assessment.WriteBackStatus = "skipped"
 		issue.Clarification = assessment
-		if err := h.repo.PutIssue(issue); err != nil {
+		if err := h.issueStorage().PutIssue(issue); err != nil {
 			respond(c, err)
 			return
 		}
 	}
-	stored, _ := h.repo.Issue(issue.ID)
+	stored, _ := h.issueStorage().Issue(issue.ID)
 	c.JSON(200, stored)
 }
 
@@ -189,16 +223,21 @@ func (h issuesHandlers) reopenIssue(c *gin.Context, issue domain.Issue) {
 }
 
 func (h issuesHandlers) closeIssue(c *gin.Context, issue domain.Issue) {
+	lifecycle, ok := h.issueLifecycleStorage()
+	if !ok {
+		respond(c, issueLifecycleUnavailable())
+		return
+	}
 	alreadyClosed := issue.ManuallyClosed()
 	// The busy guard reads Task status, which trails a finished Run until the
 	// next sync; without this a just-succeeded requirement answers 409.
 	if h.tasks != nil {
 		h.tasks.settleIssueTasks(issue.ID)
 	}
-	closed, err := h.repo.CloseIssue(issue.ID)
+	closed, err := lifecycle.CloseIssue(issue.ID)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, repo.ErrIssueCloseBusy) {
+		if errors.Is(err, issuestore.ErrIssueCloseBusy) {
 			status = http.StatusConflict
 		}
 		c.JSON(status, map[string]string{"error": err.Error()})
@@ -301,11 +340,11 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 	if issue.WithoutSOP() && strings.TrimSpace(issue.WorkflowID) != "" {
 		issue.SOPMode, issue.AutomationState = domain.IssueSOPUse, "eligible"
 	}
-	if err := h.repo.PutIssue(issue); err != nil {
+	if err := h.issueStorage().PutIssue(issue); err != nil {
 		respond(c, err)
 		return
 	}
-	stored, _ := h.repo.Issue(issue.ID)
+	stored, _ := h.issueStorage().Issue(issue.ID)
 	c.JSON(http.StatusOK, stored)
 }
 
@@ -344,16 +383,21 @@ func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 
 // deleteIssue checks all execution history before cleaning any settled run.
 func (h issuesHandlers) deleteIssue(c *gin.Context, issue domain.Issue) {
-	mode := repo.IssueDeleteNormal
+	lifecycle, ok := h.issueLifecycleStorage()
+	if !ok {
+		respond(c, issueLifecycleUnavailable())
+		return
+	}
+	mode := issuestore.DeleteNormal
 	if c.Query("force") == "true" {
-		mode = repo.IssueDeleteForce
+		mode = issuestore.DeleteForce
 	}
 	// Same as close: Task status trails a just-cancelled Run until the next
 	// sync, which would answer 409 "正在执行 LOOP" for a stopped requirement.
 	if h.tasks != nil {
 		h.tasks.settleIssueTasks(issue.ID)
 	}
-	ids, err := h.repo.IssueDeletionRuns(issue.ID, mode)
+	ids, err := lifecycle.IssueDeletionRuns(issue.ID, mode)
 	if err == nil {
 		for _, id := range ids {
 			if err = h.engine.DeleteRun(id); err != nil {
@@ -362,17 +406,17 @@ func (h issuesHandlers) deleteIssue(c *gin.Context, issue domain.Issue) {
 		}
 	}
 	if err == nil {
-		err = h.repo.DeleteIssueAfterRunCleanup(issue.ID, mode)
+		err = lifecycle.DeleteIssueAfterRunCleanup(issue.ID, mode)
 	}
 	if err != nil {
 		switch {
-		case errors.Is(err, repo.ErrIssueForceRequired):
+		case errors.Is(err, issuestore.ErrIssueForceRequired):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "deletionRequiresForce": true})
-		case errors.Is(err, repo.ErrIssueBusy):
+		case errors.Is(err, issuestore.ErrIssueBusy):
 			// Report the same concrete reason shown by list/detail affordances,
 			// including when execution history changed after the menu was opened.
-			if current, ok := h.repo.Issue(issue.ID); ok {
-				if states, checkErr := h.repo.IssueDeletionStates([]domain.Issue{current}); checkErr == nil {
+			if current, ok := h.issueStorage().Issue(issue.ID); ok {
+				if states, checkErr := lifecycle.IssueDeletionStates([]domain.Issue{current}); checkErr == nil {
 					if block := states[issue.ID].Block; block != nil {
 						c.JSON(http.StatusConflict, gin.H{"error": block.Reason, "deletionBlock": block})
 						return
@@ -380,7 +424,7 @@ func (h issuesHandlers) deleteIssue(c *gin.Context, issue domain.Issue) {
 				}
 			}
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-		case errors.Is(err, repo.ErrIssueNotFound):
+		case errors.Is(err, issuestore.ErrIssueNotFound):
 			c.JSON(http.StatusNotFound, map[string]string{"error": "issue not found"})
 		default:
 			respond(c, err)

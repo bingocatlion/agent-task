@@ -1,0 +1,47 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "six_previously_skipped_mysql_schedule_variants_verified",
+  "previousEvidence": {
+    "file": "project-schedule-storage-contract-verification-receipt.json",
+    "sha256": "b8c77a753ff6d4c05020bb61a49dbd50299eb8f5040adae6d94970808c23d2fa"
+  },
+  "verification": {
+    "scope": "OpenSpec 2.1 follow-up for the six optional MySQL schedule regressions",
+    "prior_three_backend_receipt": "../live.e2d1RA/verification.json",
+    "verified_schedule_manifest_sha256": "46e480d7b1ac36e4b56d684b1d68d75042f058aae9e2d9f8e84d34337308221b",
+    "manifest_paths_verified_before_and_after": 27,
+    "mysql_fixture": "8.4.13; fresh loopback database on container tmpfs; authenticated account requires TLS; disposable self-signed server certificate",
+    "race_test_passes": [
+      "TestScheduleJobExecutionOverviewOutlivesTheKeptHistory/mysql",
+      "TestScheduleJobExecutionSearchMatchesEscapedCharacters/mysql",
+      "TestScheduleJobExecutionUsageOverview/mysql",
+      "TestScheduleJobExecutionsPruneAndFollowJobDelete/mysql",
+      "TestScheduleJobDispatchLimitPersistence/mysql",
+      "TestSharedScheduleImmutableVersions/mysql"
+    ],
+    "skips": 0,
+    "failures": 0,
+    "physical_disk_floor_bytes": 5368709120,
+    "minimum_observed_physical_available_bytes": 7347154944,
+    "mysql_container_absent": true,
+    "owned_ram_mount_and_device_absent": true,
+    "exit_status": 0
+  },
+  "rawEvidenceSHA256": {
+    "legacy-mysql.lfIMkM/build.log": "8354e076a32f1f3c9bef114887d7a9705dc6a2c93f25d0508280cf3b7ffbf0c4",
+    "legacy-mysql.lfIMkM/cleanup.log": "9e52c8678e779923d0f73672b1b091a5e114ce100cdb321fb65e0fce0e2ffe58",
+    "legacy-mysql.lfIMkM/disk-floor.log": "88face6dc707491ba97ed02e92d52f8551261b40e6ca3386427dc60bb875a42b",
+    "legacy-mysql.lfIMkM/evidence.sha256": "d82ccdd7783480f34fba3e868cb8e2af02330f898cfcd3b79d25772c085c0625",
+    "legacy-mysql.lfIMkM/fixture.log": "985abbb4ed7ee3a6345a274232db37e3179e4b59aaf5f525b380548789c24d81",
+    "legacy-mysql.lfIMkM/guard.py": "4dc7b7670e17cab0f65085a7c81bea394ffca3cbf3f4a3a76ac86f20f473085b",
+    "legacy-mysql.lfIMkM/owned-ram-device": "0b341961fcee52077b5dea4298d9e57e43d6c47117fde935172f4d497a9e8d62",
+    "legacy-mysql.lfIMkM/ram-setup.log": "57ef252ae3fe675b1a6e570fbef5374b12f0a547eb4e52c9f0bab86fc4bd34fd",
+    "legacy-mysql.lfIMkM/regression.log": "ba394164a80ab1670910ae06488707b66982d5e27dd4e4271ae75c02e41e5e54",
+    "legacy-mysql.lfIMkM/run.zsh": "6ab1dba2da9a0ba9877ac37cefc23b6feb61889aa5fa93034e8d48c173f8ae19",
+    "legacy-mysql.lfIMkM/source-and-result-after.log": "6dc225f564d95a59041e9ea0d4ffd80e56c479aac8ea9d6351b9d0d874b917e4",
+    "legacy-mysql.lfIMkM/source-before.log": "8ddfbc36bbb055c76eb468659e7f448bf416cbf78b40d7cae7e9e85e3746537b",
+    "legacy-mysql.lfIMkM/verification.json": "646c41b2a52305a466ae53e6e7ea1da1af31769ee92f8ec9817764a9bfe24f6e"
+  }
+}

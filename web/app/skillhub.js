@@ -264,13 +264,12 @@ async function openSkillhubDrawer(item,opener){
   if(scrim)scrim.classList.add('is-open');
   renderSkillhubDrawer();
   drawer?.querySelector('[data-skillhub-close]')?.focus();
-  const scope=`?namespace=${encodeURIComponent(d.namespace)}`;
-  const base=`/api/skillhub/skills/${encodeURIComponent(d.slug)}`;
-  const load=async(key,path)=>{try{const body=await api(base+path,{silent:true});if(state.skillhubDrawer!==d)return;d[key]=body}catch(err){if(state.skillhubDrawer!==d)return;d.errors[key]=err.message||'加载失败'}renderSkillhubDrawer()};
+  const slug=encodeURIComponent(d.slug),namespace=encodeURIComponent(d.namespace);
+  const load=async(key,pending)=>{try{const body=await pending;if(state.skillhubDrawer!==d)return;d[key]=body}catch(err){if(state.skillhubDrawer!==d)return;d.errors[key]=err.message||'加载失败'}renderSkillhubDrawer()};
   await Promise.all([
-    load('detail',scope).then(()=>{const v=d.detail?.latestVersion?.version;if(v){skillhubState().latest[skillhubKey(d.namespace||d.detail?.skill?.namespace,d.slug)]=v;if(!d.version){d.version=v;loadSkillhubFiles(d)}}}),
-    load('versions',`/versions${scope}`),
-    load('evaluation',`/evaluation${scope}`),
+    load('detail',api(`/api/skillhub/skills/${slug}?namespace=${namespace}`,{silent:true})).then(()=>{const v=d.detail?.latestVersion?.version;if(v){skillhubState().latest[skillhubKey(d.namespace||d.detail?.skill?.namespace,d.slug)]=v;if(!d.version){d.version=v;loadSkillhubFiles(d)}}}),
+    load('versions',api(`/api/skillhub/skills/${slug}/versions?namespace=${namespace}`,{silent:true})),
+    load('evaluation',api(`/api/skillhub/skills/${slug}/evaluation?namespace=${namespace}`,{silent:true})),
     d.version?loadSkillhubFiles(d):Promise.resolve(),
   ]);
 }

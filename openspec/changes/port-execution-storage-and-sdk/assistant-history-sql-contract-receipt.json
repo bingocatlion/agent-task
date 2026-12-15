@@ -1,0 +1,90 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "assistant_history_port_real_sql_and_routed_http_verified",
+  "sourceFiles": 21,
+  "storageInterface": "assistantstore.History",
+  "adapter": "repo.AssistantRepo",
+  "databaseMatrix": [
+    {
+      "driver": "sqlite",
+      "twoIndependentConnections": true
+    },
+    {
+      "driver": "mysql",
+      "version": "8.4.13",
+      "twoIndependentConnections": true
+    },
+    {
+      "driver": "postgres",
+      "version": "16.15",
+      "executionSchemaVersion": 5,
+      "tlsMode": "verify-full",
+      "tlsProtocol": "TLSv1.3",
+      "twoIndependentConnections": true
+    }
+  ],
+  "verified": [
+    "legacy session shape, defaults, transcript tail and metadata-only index",
+    "private owner boundary and stable shared LOOP session with original authors",
+    "cross-connection stale receipt, stale branch creation and stale edit rejected",
+    "original source history and lineage preserved after branch edits",
+    "existing shared title lock, private rename, archive and ownership-constrained deletion",
+    "production router selects the injected adapter for reads and writes",
+    "project link-only read allowed under existing policy, unauthorized rename returns 403"
+  ],
+  "tests": {
+    "storageAdapters": 3,
+    "injectedHTTPRoutes": 1,
+    "existingHTTPRegressionCases": 15,
+    "skippedInFinalRuns": 0
+  },
+  "cleanup": {
+    "mysqlExit": 0,
+    "postgresExit": 0,
+    "fixtureDirectoryRemoved": true
+  },
+  "remaining": [
+    "Repository-wide domain storage extraction and acceptance under task 2.1.",
+    "MongoDB and ScyllaDB chat history adapters are separate from this relational extraction."
+  ],
+  "rawEvidence": [
+    {
+      "name": "source.sha256",
+      "sha256": "f6c005536ce7e265570f2c34f2ecf6fba12fbece96c395d2ec5c3cedf92f3364"
+    },
+    {
+      "name": "freeze-before.log",
+      "sha256": "22c9134518246d44688c75361daae24d309cfae2c502f33a8e53e3d300727bd9"
+    },
+    {
+      "name": "freeze-after.log",
+      "sha256": "22c9134518246d44688c75361daae24d309cfae2c502f33a8e53e3d300727bd9"
+    },
+    {
+      "name": "sqlite-smoke.log",
+      "sha256": "c7380a6f8da7fd4d3121d60aa10236de87934c3c098009917c4585ec3f40ebc1"
+    },
+    {
+      "name": "fixture-setup.log",
+      "sha256": "49fddcbfa4023c51edc501ba28ca441b3c1e8a46b98036591da1de12d8fbc31d"
+    },
+    {
+      "name": "sql-contract.log",
+      "sha256": "09955ec93cf172d7c468eec1862bf9312f0563dd108f9b565608f7f82750d7fe"
+    },
+    {
+      "name": "http-route.log",
+      "sha256": "cc1acbe2c1d361d5b2e6ed3f4d3843807c05a579e9affae2227f8a563223e854"
+    },
+    {
+      "name": "http-regressions.log",
+      "sha256": "c84564c6db41ec401ea9fce3b201f071fe8cbbb29702301f442a29d17bf3da85"
+    },
+    {
+      "name": "fixture-cleanup.log",
+      "sha256": "889cf21ee7b23d11e8bfa38ed64ad6f8ec50b5abb515ca80a61e9801ceea3572"
+    }
+  ]
+}

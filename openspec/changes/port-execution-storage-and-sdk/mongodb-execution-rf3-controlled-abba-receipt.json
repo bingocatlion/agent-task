@@ -1,0 +1,534 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "grouped_candidate_passed_both_controlled_single_host_rf3_waves",
+  "topology": {
+    "physicalHosts": 1,
+    "mongoDBVersion": "7.0.34",
+    "votingDataReplicas": 3,
+    "verifiedTLS": true,
+    "writeConcern": "majority",
+    "sameIndependentWorkerConcurrency": 2,
+    "sameRunnerSocketApi": true,
+    "fixture": {
+      "project_id": "capacity-rf3-fbabf4d9d34aae74",
+      "workflow_id": "capacity-rf3-fbabf4d9d34aae74-flow",
+      "runner_id": "runner-AMENpsck70YT3r8q"
+    }
+  },
+  "candidates": {
+    "a": "combined reads with bounded FIFO",
+    "b": "compatible requests grouped into majority transactions"
+  },
+  "experiment": {
+    "order": "A-B-B-A",
+    "distinctMeasuredRuns": 400,
+    "warmupPerWave": 20,
+    "warmupConcurrency": 2,
+    "measuredRunsPerWave": 100,
+    "concurrency": 20,
+    "same100msStrictGatePerWriteOperation": true
+  },
+  "waves": [
+    {
+      "wave": "abba-1-a",
+      "rawSHA256": "9cb69650353f40238f8093ab858fe4077b1f9178fd85d0bdff1dea440fe7afa5",
+      "binarySHA256": "7f427d2e39106e8daa0c74c9e43649cbb1b836b058478eea8dd34263f0ace33d",
+      "warmSettled": 20,
+      "settled": 100,
+      "writeGate": "failed",
+      "sampleCounts": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "p95ms": {
+        "dispatch_create": 131.19,
+        "read_run": 9.266,
+        "dispatch_replay": 14.04,
+        "read_dispatch_key": 8.878
+      },
+      "spansP95ms": {
+        "execution_authentication": 1.823,
+        "execution_dispatch_prepare": 15.125,
+        "execution_dispatch_engine": 118.613,
+        "execution_dispatch_mongo_admission_wait": 100.049,
+        "execution_dispatch_mongo_transaction": 9.879,
+        "execution_dispatch_mongo_retry": 14.239
+      },
+      "ordinaryReadControls": [
+        "read_run",
+        "read_dispatch_key"
+      ],
+      "pressureSamples": 6,
+      "pressureSamplesInMeasuredInterval": 1,
+      "warmDrainToMeasurementSeconds": 31.322121,
+      "freeKiBAfterMeasure": 7029772,
+      "databaseDeltas": {
+        "db1": {
+          "writeConflicts": 0,
+          "networkBytesIn": 12077637,
+          "networkBytesOut": 17474276,
+          "dirtyBytesBefore": 642079,
+          "dirtyBytesAfter": 8062414
+        },
+        "db2": {
+          "writeConflicts": 0,
+          "networkBytesIn": 4021210,
+          "networkBytesOut": 4897692,
+          "dirtyBytesBefore": 704481,
+          "dirtyBytesAfter": 6042393
+        },
+        "db3": {
+          "writeConflicts": 0,
+          "networkBytesIn": 52386,
+          "networkBytesOut": 115117,
+          "dirtyBytesBefore": 1663061,
+          "dirtyBytesAfter": 7609608
+        }
+      },
+      "clientP95ms": {
+        "dispatch_create": 133.377458,
+        "read_run": 16.813875000000053,
+        "dispatch_replay": 17.958957999999996,
+        "read_dispatch_key": 13.109583999999927
+      },
+      "evidence": [
+        {
+          "file": "abba-1-a-measure.json",
+          "sha256": "9cb69650353f40238f8093ab858fe4077b1f9178fd85d0bdff1dea440fe7afa5"
+        },
+        {
+          "file": "abba-1-a-start.json",
+          "sha256": "1dd938e967ce66fe7c60ce4ccc7631f2e2aa1460eac5c1779b14e68f868710fa"
+        },
+        {
+          "file": "abba-1-a-measure-command.json",
+          "sha256": "bd5ac691567a6270e0d817b1b7d937a4c31d8a451685b0c4c343300568063388"
+        },
+        {
+          "file": "abba-1-a-warm-drained.json",
+          "sha256": "530bf514c408afdd8d97802bb01dec9705123bcfb806abf7988d9d8d7ce69aff"
+        },
+        {
+          "file": "abba-1-a-measure-drained.json",
+          "sha256": "5cae910a32683b1cea04d6235d4e70c4492a9c5045557e08615a8870cc932362"
+        },
+        {
+          "file": "abba-1-a-pressure.jsonl",
+          "sha256": "a9a512740d6590265927e4042f32417b963d77b820c2a3d4f12638b9c097e526"
+        },
+        {
+          "file": "abba-1-a-native-terminal.json",
+          "sha256": "3c8c583fca85424305daa5e615124de0c4dfab2ec7cd0a473571a47fd85f592d"
+        },
+        {
+          "file": "abba-1-a-before-db1.json",
+          "sha256": "19b3de435fd1e196daa9c9df7f8e3f4a34352841149dcec34e049316e1dd88d1"
+        },
+        {
+          "file": "abba-1-a-before-db2.json",
+          "sha256": "aaa1ace9d086765efde3aba7154c5ea16ea7cff041d12f5385eb819006e9616e"
+        },
+        {
+          "file": "abba-1-a-before-db3.json",
+          "sha256": "5ec8ad111f0a7ae41b0513b8c6bc3a86ca0b708007e609e6ae32975360f21bb6"
+        },
+        {
+          "file": "abba-1-a-after-db1.json",
+          "sha256": "b5c1dd93d6e1c2323d701c83861361f3a32f6f7e9180681fd62b68e8edf1f20c"
+        },
+        {
+          "file": "abba-1-a-after-db2.json",
+          "sha256": "260f935681bbb1e30a3259719bab2329170fecd751ca67773633270e1df16021"
+        },
+        {
+          "file": "abba-1-a-after-db3.json",
+          "sha256": "d219a50d6c3bb5450af35947688b36a44f5bc2c87ce80622af99a838280e4697"
+        }
+      ]
+    },
+    {
+      "wave": "abba-2-b",
+      "rawSHA256": "2b9c59c3d7539f934048f106c9bfb8cd923da7ba01fbea54cd7b378672de0770",
+      "binarySHA256": "fc46dc653771083e1831805540b5cae8eb0fa3f4dd00289daedb6a955ceafd1f",
+      "warmSettled": 20,
+      "settled": 100,
+      "writeGate": "passed",
+      "sampleCounts": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "p95ms": {
+        "dispatch_create": 90.089,
+        "read_run": 9.786,
+        "dispatch_replay": 14.067,
+        "read_dispatch_key": 10.767
+      },
+      "spansP95ms": {
+        "execution_authentication": 1.787,
+        "execution_dispatch_prepare": 13.68,
+        "execution_dispatch_engine": 75.853,
+        "execution_dispatch_mongo_admission_wait": 56.051,
+        "execution_dispatch_mongo_admission_batch": 17.617,
+        "execution_dispatch_mongo_transaction": 17.617,
+        "execution_dispatch_mongo_retry": 12.877
+      },
+      "ordinaryReadControls": [
+        "read_run",
+        "read_dispatch_key"
+      ],
+      "pressureSamples": 6,
+      "pressureSamplesInMeasuredInterval": 1,
+      "warmDrainToMeasurementSeconds": 31.270404,
+      "freeKiBAfterMeasure": 7053284,
+      "databaseDeltas": {
+        "db1": {
+          "writeConflicts": 0,
+          "networkBytesIn": 11428380,
+          "networkBytesOut": 16676002,
+          "dirtyBytesBefore": 7676115,
+          "dirtyBytesAfter": 145636
+        },
+        "db2": {
+          "writeConflicts": 0,
+          "networkBytesIn": 3974671,
+          "networkBytesOut": 4889214,
+          "dirtyBytesBefore": 8129774,
+          "dirtyBytesAfter": 5857522
+        },
+        "db3": {
+          "writeConflicts": 0,
+          "networkBytesIn": 57409,
+          "networkBytesOut": 110780,
+          "dirtyBytesBefore": 6752548,
+          "dirtyBytesAfter": 5486117
+        }
+      },
+      "clientP95ms": {
+        "dispatch_create": 92.96058299999999,
+        "read_run": 14.391374999999982,
+        "dispatch_replay": 17.949624999999997,
+        "read_dispatch_key": 14.101167000000004
+      },
+      "evidence": [
+        {
+          "file": "abba-2-b-measure.json",
+          "sha256": "2b9c59c3d7539f934048f106c9bfb8cd923da7ba01fbea54cd7b378672de0770"
+        },
+        {
+          "file": "abba-2-b-start.json",
+          "sha256": "b315595be5b9fa6b8ecd6c64a1b3dd70b8d87f87ce303e065706f9fd275cd472"
+        },
+        {
+          "file": "abba-2-b-measure-command.json",
+          "sha256": "48ab8b9afadfc70610b0101f322d627163d18576b8e6fada856457b26bc271c1"
+        },
+        {
+          "file": "abba-2-b-warm-drained.json",
+          "sha256": "ceda613404292676f4db8bf54e84e33ab16803732cebb638db83756c0368eb20"
+        },
+        {
+          "file": "abba-2-b-measure-drained.json",
+          "sha256": "e4321d81a8d0ee1da40b0a4bbe5ab6dd9942d8d5d40b6a045f126f5b90531d41"
+        },
+        {
+          "file": "abba-2-b-pressure.jsonl",
+          "sha256": "a2b554ae53654b359d6e5733ce114dd56690de4fdb41851e2a504583148e4357"
+        },
+        {
+          "file": "abba-2-b-native-terminal.json",
+          "sha256": "ca874c8b68e2da0f0273b6785c9807744b039dc84dbd9f2419dc8242d06913ce"
+        },
+        {
+          "file": "abba-2-b-before-db1.json",
+          "sha256": "8c6835ffe931a060d155cf9d7c1d8880e24ed623e1a9bd5744cad84b04495327"
+        },
+        {
+          "file": "abba-2-b-before-db2.json",
+          "sha256": "e4e8ab9b7561e1baf45256d653511aa1a2457c451ecb4e688565683e766a26ed"
+        },
+        {
+          "file": "abba-2-b-before-db3.json",
+          "sha256": "5350569d72bc55bc76864489ec916f06a6b20a908d95e5485786dd051a0d4a57"
+        },
+        {
+          "file": "abba-2-b-after-db1.json",
+          "sha256": "44f2d0914ccf6814b74f312152969744b0bbc46c949670d3044b1890f8a15b3f"
+        },
+        {
+          "file": "abba-2-b-after-db2.json",
+          "sha256": "bdab84fae303d7e8dd84b291bfa6b43179be0df6fc056c96f2c44e0b5099167b"
+        },
+        {
+          "file": "abba-2-b-after-db3.json",
+          "sha256": "ee41497f6b1ea092548e57f5857b66073642c73ed1330fee08e09090a8c0d6fb"
+        }
+      ]
+    },
+    {
+      "wave": "abba-3-b",
+      "rawSHA256": "90fb1a1558593d3e741bea3ffae131294b79e94a9d50ffaa847f8b1f88d02fa6",
+      "binarySHA256": "fc46dc653771083e1831805540b5cae8eb0fa3f4dd00289daedb6a955ceafd1f",
+      "warmSettled": 20,
+      "settled": 100,
+      "writeGate": "passed",
+      "sampleCounts": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "p95ms": {
+        "dispatch_create": 87.378,
+        "read_run": 8.624,
+        "dispatch_replay": 13.856,
+        "read_dispatch_key": 6.919
+      },
+      "spansP95ms": {
+        "execution_authentication": 1.681,
+        "execution_dispatch_prepare": 13.08,
+        "execution_dispatch_engine": 76.037,
+        "execution_dispatch_mongo_admission_wait": 53.358,
+        "execution_dispatch_mongo_admission_batch": 19.577,
+        "execution_dispatch_mongo_transaction": 19.577,
+        "execution_dispatch_mongo_retry": 12.62
+      },
+      "ordinaryReadControls": [
+        "read_run",
+        "read_dispatch_key"
+      ],
+      "pressureSamples": 6,
+      "pressureSamplesInMeasuredInterval": 1,
+      "warmDrainToMeasurementSeconds": 31.363318,
+      "freeKiBAfterMeasure": 6776096,
+      "databaseDeltas": {
+        "db1": {
+          "writeConflicts": 0,
+          "networkBytesIn": 16311477,
+          "networkBytesOut": 22431720,
+          "dirtyBytesBefore": 4258428,
+          "dirtyBytesAfter": 9817694
+        },
+        "db2": {
+          "writeConflicts": 0,
+          "networkBytesIn": 5090718,
+          "networkBytesOut": 5816595,
+          "dirtyBytesBefore": 2751386,
+          "dirtyBytesAfter": 7681369
+        },
+        "db3": {
+          "writeConflicts": 0,
+          "networkBytesIn": 55488,
+          "networkBytesOut": 111067,
+          "dirtyBytesBefore": 4654128,
+          "dirtyBytesAfter": 5204098
+        }
+      },
+      "clientP95ms": {
+        "dispatch_create": 91.00429100000001,
+        "read_run": 11.15908300000001,
+        "dispatch_replay": 16.808042,
+        "read_dispatch_key": 10.402666999999951
+      },
+      "evidence": [
+        {
+          "file": "abba-3-b-measure.json",
+          "sha256": "90fb1a1558593d3e741bea3ffae131294b79e94a9d50ffaa847f8b1f88d02fa6"
+        },
+        {
+          "file": "abba-3-b-start.json",
+          "sha256": "3f18b09d7cb0bcf83fad784c60cf55183de5062146d147ef52b6daf5d8164218"
+        },
+        {
+          "file": "abba-3-b-measure-command.json",
+          "sha256": "f972c88f0024b5d7c19bbdbac1dbb819c3e416c0d95fa8d88407ad548b94e3af"
+        },
+        {
+          "file": "abba-3-b-warm-drained.json",
+          "sha256": "b98b7061d5427e23452766f5f92435808eb46aa2b89e94b1cfdaf64a03c56501"
+        },
+        {
+          "file": "abba-3-b-measure-drained.json",
+          "sha256": "d61792d061f625b77b16789588f24cb486738f931639ddbf80e213e98648903b"
+        },
+        {
+          "file": "abba-3-b-pressure.jsonl",
+          "sha256": "dafa62d6cec612baf0240365803480fbea6033b3c74a2b09904cd74deea7a2f3"
+        },
+        {
+          "file": "abba-3-b-native-terminal.json",
+          "sha256": "f9f1e13fbaf5b5a274c555e7629327fc45beb11ada0ed597d50429d852a2eb30"
+        },
+        {
+          "file": "abba-3-b-before-db1.json",
+          "sha256": "4914992069e03ea08c57e82cd6996ee43e691d584777b9eda704bd65657fb48f"
+        },
+        {
+          "file": "abba-3-b-before-db2.json",
+          "sha256": "68113ce66d2b14f57d57df1e23697d9aa2b0f4ec7820eb11a4db52fec9fdcab0"
+        },
+        {
+          "file": "abba-3-b-before-db3.json",
+          "sha256": "e86291349285fd0e8e6d3686be55fd07cad62cb3d6fc496ff19598c00ad29d81"
+        },
+        {
+          "file": "abba-3-b-after-db1.json",
+          "sha256": "c5dc7a3ebebfe878e0348f0bd7005d5c13959022fbf3e63b81903e8e5da17777"
+        },
+        {
+          "file": "abba-3-b-after-db2.json",
+          "sha256": "4f9902e33f1863b22676a96ce49b0700deb17ffd6e03fb518c99631e4963ae8a"
+        },
+        {
+          "file": "abba-3-b-after-db3.json",
+          "sha256": "0aba00cbf92a765381c3581f399ac542d406407b49e669bdfe94b7ef609be09a"
+        }
+      ]
+    },
+    {
+      "wave": "abba-4-a",
+      "rawSHA256": "fcc313f76a4b668ec6eefcbfa6a15dbdc8db71abd0667a0c32b3079cd22fc7ad",
+      "binarySHA256": "7f427d2e39106e8daa0c74c9e43649cbb1b836b058478eea8dd34263f0ace33d",
+      "warmSettled": 20,
+      "settled": 100,
+      "writeGate": "failed",
+      "sampleCounts": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "p95ms": {
+        "dispatch_create": 104.98,
+        "read_run": 8.811,
+        "dispatch_replay": 11.814,
+        "read_dispatch_key": 7.523
+      },
+      "spansP95ms": {
+        "execution_authentication": 1.333,
+        "execution_dispatch_prepare": 12.514,
+        "execution_dispatch_engine": 92.544,
+        "execution_dispatch_mongo_admission_wait": 79.519,
+        "execution_dispatch_mongo_transaction": 9.392,
+        "execution_dispatch_mongo_retry": 11.588
+      },
+      "ordinaryReadControls": [
+        "read_run",
+        "read_dispatch_key"
+      ],
+      "pressureSamples": 6,
+      "pressureSamplesInMeasuredInterval": 1,
+      "warmDrainToMeasurementSeconds": 31.294098,
+      "freeKiBAfterMeasure": 5683616,
+      "databaseDeltas": {
+        "db1": {
+          "writeConflicts": 0,
+          "networkBytesIn": 13694083,
+          "networkBytesOut": 19861378,
+          "dirtyBytesBefore": 800302,
+          "dirtyBytesAfter": 5897799
+        },
+        "db2": {
+          "writeConflicts": 0,
+          "networkBytesIn": 4756230,
+          "networkBytesOut": 5439355,
+          "dirtyBytesBefore": 656755,
+          "dirtyBytesAfter": 7058136
+        },
+        "db3": {
+          "writeConflicts": 0,
+          "networkBytesIn": 55406,
+          "networkBytesOut": 111471,
+          "dirtyBytesBefore": 1418456,
+          "dirtyBytesAfter": 7136418
+        }
+      },
+      "clientP95ms": {
+        "dispatch_create": 108.00462499999999,
+        "read_run": 13.93874999999997,
+        "dispatch_replay": 16.432083999999975,
+        "read_dispatch_key": 9.730665999999928
+      },
+      "evidence": [
+        {
+          "file": "abba-4-a-measure.json",
+          "sha256": "fcc313f76a4b668ec6eefcbfa6a15dbdc8db71abd0667a0c32b3079cd22fc7ad"
+        },
+        {
+          "file": "abba-4-a-start.json",
+          "sha256": "8e9c9e6179b3a12f59000cf04835b25e58b54e864e6edc8a51a0246d991d81b9"
+        },
+        {
+          "file": "abba-4-a-measure-command.json",
+          "sha256": "9abfd1a731388b866d9a0fdf8d72e0edbd65ad4efbd143638e17a56aeba29473"
+        },
+        {
+          "file": "abba-4-a-warm-drained.json",
+          "sha256": "70cfedbdefe57e4336a9f6506beb5f6c80f5032c12532a40c300146b65637ed1"
+        },
+        {
+          "file": "abba-4-a-measure-drained.json",
+          "sha256": "351f25e08366872380c0ddae4b7843639b1c6108d604ca4fb47678f0fc982a0b"
+        },
+        {
+          "file": "abba-4-a-pressure.jsonl",
+          "sha256": "828af76989047c4e29725cd87121bf1c3834ab469d74a4f2db1fe66c1b874703"
+        },
+        {
+          "file": "abba-4-a-native-terminal.json",
+          "sha256": "3209a07e08f31697c3ec67f7b2e6a321cc0a21dee251ce92e490e0589a0750a1"
+        },
+        {
+          "file": "abba-4-a-before-db1.json",
+          "sha256": "8c7c8a2bd53cd4ca375b0f08c1a5dd5ec9d2761025b91fbf92c515864bd1233f"
+        },
+        {
+          "file": "abba-4-a-before-db2.json",
+          "sha256": "ef209167aaa7f46e39c08e0821e2782f8121eb91ff8529b3b82e838d9d004ec2"
+        },
+        {
+          "file": "abba-4-a-before-db3.json",
+          "sha256": "1650daf9b43bb9be69ace470be69eb5ea3eb4112fcd63fdca64814044e1f9577"
+        },
+        {
+          "file": "abba-4-a-after-db1.json",
+          "sha256": "ad61f0c5808742fab3372e3a9a0090432f710e951a2f6607d4ef2b0af60696a9"
+        },
+        {
+          "file": "abba-4-a-after-db2.json",
+          "sha256": "f3484d34418e586d5fb9aa217fd56c5b984dac144a841847bf539b68b2e781c9"
+        },
+        {
+          "file": "abba-4-a-after-db3.json",
+          "sha256": "27d4804896eb4d16bc0a5f98eae99ccdd07a1f1a5f3fc3b4ec8a95c1be7a2d80"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "file": "mongodb-rf3-abba-summary.json",
+      "sha256": "7aeb8fc5e0a4a23a54322ffa4394ce6c6f68638a4f96a13534bbed5d102c4d49"
+    },
+    {
+      "file": "mongodb-rf3-controlled-abba-runbook.md",
+      "sha256": "f53e58ad688969d98889e27ce1624b4d84fb19d497903552f830dc9218006abf"
+    },
+    {
+      "file": "mongodb-abba-final-quorum.json",
+      "sha256": "abad7c4cac912afb0df590003a495a73b13498a759c20c7d72c648c8509b3761"
+    },
+    {
+      "file": "mongodb-abba-observer-restoration.log",
+      "sha256": "38f6b0665ba141b896d547c40f971fdce7ceea36db7a484e0ece8dd237d45ede"
+    }
+  ],
+  "remaining": [
+    "Cross-physical-host target deployment and remaining backend fault/capacity verification."
+  ]
+}

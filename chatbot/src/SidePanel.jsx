@@ -445,24 +445,9 @@ export default function SidePanel({
       if (kind === "clone") {
         const source = workflows.find((w) => w.id === workflowId);
         const id = "chat-sop-" + Date.now().toString(36);
-        const response = await write("/mcp", {
-          jsonrpc: "2.0",
-          id: Date.now(),
-          method: "tools/call",
-          params: {
-            name: "workflows_clone",
-            arguments: {
-              path: { id: source.id },
-              body: { id, name: name.trim(), projectId },
-            },
-          },
+        await write(`/api/workflows/${encodeURIComponent(source.id)}/clone`, {
+          id, name: name.trim(), projectId,
         });
-        if (response.error || response.result?.isError)
-          throw Error(
-            response.error?.message ||
-              response.result?.content?.[0]?.text ||
-              "创建失败",
-          );
         setWorkflowId(id);
       } else {
         const issue = await write("/api/issues", {

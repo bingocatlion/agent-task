@@ -1,14 +1,16 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
+	"agentflow/internal/domain"
+
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"strings"
-	"time"
 )
 
 // summaryProjectionUnsupported reports a server that cannot parse the
@@ -51,6 +53,13 @@ func deriveAssistantParticipants(s *domain.AssistantSession, messages []domain.A
 // Old rows have no cached summary. Project only author metadata in SQL so a
 // history list never transfers message bodies, attachments, or tool output.
 func (r *AssistantRepo) assistantParticipantSummarySQL() string {
+	if r.isPostgres() {
+		return `CASE WHEN payload::jsonb ->> 'participantsVersion' = '1' THEN '[]'::jsonb ELSE
+   (SELECT COALESCE(jsonb_agg(jsonb_build_object('role','user','authorId',m.value -> 'authorId', 'authorName',m.value -> 'authorName') ORDER BY m.position), '[]'::jsonb)
+    FROM jsonb_array_elements(` + postgresAssistantMessages("payload") + `) WITH ORDINALITY AS m(value, position)
+    WHERE m.value ->> 'role' = 'user' AND COALESCE(m.value ->> 'trigger', '') = ''
+    AND COALESCE(m.value ->> 'content', '') NOT LIKE '已确认并执行 %请核对这条草稿的保存回执，继续完成原始请求%') END`
+	}
 	if r.DB.Dialector.Name() == "sqlite" {
 		return `CASE WHEN json_extract(payload, '$.participantsVersion') = 1 THEN '[]' ELSE
    (SELECT json_group_array(json_object('role','user','authorId',json_extract(m.value,'$.authorId'),'authorName',json_extract(m.value,'$.authorName')))
@@ -62,6 +71,13 @@ func (r *AssistantRepo) assistantParticipantSummarySQL() string {
   (SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('role','user','authorId',m.author_id,'authorName',m.author_name)),JSON_ARRAY())
    FROM JSON_TABLE(payload,'$.messages[*]' COLUMNS (role VARCHAR(32) PATH '$.role', author_id BIGINT PATH '$.authorId', author_name VARCHAR(255) PATH '$.authorName', message_trigger VARCHAR(64) PATH '$.trigger', content LONGTEXT PATH '$.content')) m
    WHERE m.role='user' AND COALESCE(m.message_trigger,'')='' AND COALESCE(m.content,'') NOT LIKE '已确认并执行 %请核对这条草稿的保存回执，继续完成原始请求%') END`
+}
+
+// column is a literal controlled by the calling repository. A missing, null,
+// or non-array transcript has no messages.
+func postgresAssistantMessages(column string) string {
+	messages := column + "::jsonb -> 'messages'"
+	return "CASE WHEN jsonb_typeof(" + messages + ") = 'array' THEN " + messages + " ELSE '[]'::jsonb END"
 }
 
 // Keep binding changes under the same row lock used by generation startup. A

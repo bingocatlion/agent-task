@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/mcpclient"
+	"agentflow/internal/runstore"
 )
 
 // TODO(knowledge-legacy-compat): 历史平台级单知识库（lightcloud kb）与沉淀审核队列的
@@ -31,6 +32,7 @@ var ErrLegacyNotConfigured = errors.New("知识库未接入：请在「知识库
 
 // LegacyStore is the persistence subset required by LegacyService.
 type LegacyStore interface {
+	runstore.ArtifactReader
 	KnowledgeSettings() domain.KnowledgeSettings
 	PutKnowledgeSettings(domain.KnowledgeSettings) error
 	KnowledgeSubmissions(projectID, status string, limit int) []domain.KnowledgeSubmission
@@ -39,7 +41,6 @@ type LegacyStore interface {
 	PutKnowledgeSubmission(domain.KnowledgeSubmission) error
 	DeleteKnowledgeSubmission(id string) error
 	KnowledgeArtifacts(projectID string, limit int) []domain.KnowledgeCandidate
-	Artifact(runID, artifactID string) (domain.Artifact, bool)
 	RunHeader(id string) (domain.Run, error)
 }
 

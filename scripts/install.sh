@@ -176,6 +176,7 @@ if [[ "${COMPOSE_FILE:-}" != "$dev_compose" ]]; then
     step "Pulling the configured platform image ${LOOPFORGE_IMAGE:-pinned in compose.yaml}"
     docker_access compose --profile platform pull --policy "$pull_policy" platform mysql
   fi
+  bash scripts/install-schema-extensions.sh --before-start
   docker_access compose --profile platform up -d --no-build --wait --wait-timeout 180
 else
   step 'Building Mantis from source (first install takes several minutes; frontend, Go and runtime stages build in parallel)'

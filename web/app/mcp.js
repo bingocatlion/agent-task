@@ -134,7 +134,10 @@ async function importMCPJSONText(text){
   mcpApplyImportedServer(selected);toast(`已从 mcp.json 填入 ${selected.name}`,'ok');
 }
 function openCustomMCPModal(item=null){
+  if($('#customMcpSubmit')?.disabled)return;
   const form=$('#customMcpForm'),editing=Boolean(item?.id);state.editingMCPId=editing?item.id:'';form.reset();
+  form.mcpEditing=editing?item:null;
+  $('#customMcpError').textContent='';
   const jsonImport=$('#mcpJsonImport');if(jsonImport)jsonImport.open=false;
   form.elements.scope.value=editing?item.scope:state.mcpScope;form.elements.id.value=editing?item.id:'';form.elements.name.value=editing?item.name||'':'';form.elements.transport.value=editing?item.transport||'http':'http';form.elements.description.value=editing?item.description||'':'';form.elements.authType.value=editing?item.authType||'':'';form.elements.timeoutSecHttp.value=editing?item.timeoutSec||60:60;form.elements.timeoutSecStdio.value=editing?item.timeoutSec||60:60;form.elements.url.value=editing?item.url||'':'';form.elements.command.value=editing?item.command||'':'';form.elements.args.value=editing?(item.args||[]).join('\n'):'';form.elements.installScript.value=editing?item.installScript||'':'';form.elements.workingDirectory.value=editing?item.workingDirectory||'':'';form.elements.pathEntries.value=editing?(item.pathEntries||[]).join('\n'):'';
   mcpRenderKV('environment',editing?item.environment||{}:{});mcpRenderKV('headers',editing?item.headers||{}:{});mcpSetTransport(form.elements.transport.value);mcpUpdateFileSummary(null,editing?item.fileRefs||[]:[]);
@@ -163,20 +166,56 @@ async function uploadMCPSelection(id){
   const body=new FormData();for(const file of files){body.append('files',file,file.name);body.append('paths',file.webkitRelativePath||file.name)}
   return api(`/api/mcp-servers/${encodeURIComponent(id)}/files`,{method:'POST',body});
 }
+function rememberCustomMCP(server){
+  const index=state.data.mcpServers.findIndex(item=>item.id===server.id);
+  if(index>=0)state.data.mcpServers[index]=server;
+  else state.data.mcpServers.push(server);
+}
 async function saveCustomMCP(e){
-	e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type="submit"]'),wasEditing=Boolean(state.editingMCPId);button.disabled=true;button.textContent=wasEditing?'保存中…':'添加中…';
+  e.preventDefault();
+  const form=e.currentTarget,button=form.querySelector('button[type="submit"]'),wasEditing=Boolean(state.editingMCPId);
+  if(button.disabled)return;
+  const errorBox=$('#customMcpError');
+  errorBox.textContent='';
+  button.disabled=true;button.textContent=wasEditing?'保存中…':'添加中…';
+  let saved,uploading=false;
   try{
     const transport=form.elements.transport.value,server={id:form.elements.id.value.trim(),name:form.elements.name.value.trim(),description:form.elements.description.value.trim(),transport,timeoutSec:Number((transport==='http'?form.elements.timeoutSecHttp:form.elements.timeoutSecStdio).value||60)};
     if(transport==='http')Object.assign(server,{authType:form.elements.authType.value,url:form.elements.url.value.trim(),headers:mcpCollectKV('headers')});
     else Object.assign(server,{command:form.elements.command.value.trim(),args:lines(form.elements.args.value),installScript:form.elements.installScript.value,workingDirectory:form.elements.workingDirectory.value.trim(),pathEntries:lines(form.elements.pathEntries.value),environment:mcpCollectKV('environment')});
-    const editing=state.editingMCPId&&state.data.mcpServers.find(item=>item.id===state.editingMCPId);
-    let saved;
-    if(editing){Object.assign(server,{id:editing.id,scope:editing.scope,projectId:editing.projectId||'',ownerUserId:editing.ownerUserId||0,marketId:'',iconUrl:''});saved=await api('/api/mcp-servers',{method:'PUT',body:JSON.stringify(server)});toast('自定义 MCP 已更新','ok')}
-    else{const scope=form.elements.scope.value;saved=await api('/api/mcp-servers/custom',{method:'POST',body:JSON.stringify({server,scope,projectId:scope==='project'?state.projectFilter:''})});state.mcpScope=scope;state.mcpTab='installed';toast('自定义 MCP 已添加','ok')}
-    if(transport==='stdio'){const uploaded=await uploadMCPSelection(saved.id);if(uploaded)saved=uploaded}
-    const index=state.data.mcpServers.findIndex(item=>item.id===saved.id);if(index>=0)state.data.mcpServers[index]=saved;else state.data.mcpServers.push(saved);
-    state.editingMCPId='';$('#customMcpModal').classList.remove('open');renderMCPManagement();renderAgents()
-	}catch(err){toast(err.message,'err')}finally{button.disabled=false;button.textContent=wasEditing?'保存修改':'添加 MCP'}
+    const editing=form.mcpEditing;
+    if(editing){
+      Object.assign(server,{id:editing.id,scope:editing.scope,projectId:editing.projectId||'',ownerUserId:editing.ownerUserId||0,marketId:'',iconUrl:''});
+      saved=await api('/api/mcp-servers',{method:'PUT',body:JSON.stringify(server)});
+    }else{
+      const scope=form.elements.scope.value;
+      saved=await api('/api/mcp-servers/custom',{method:'POST',body:JSON.stringify({server,scope,projectId:scope==='project'?state.projectFilter:''})});
+      state.mcpScope=scope;state.mcpTab='installed';
+    }
+
+    rememberCustomMCP(saved);
+    if(transport==='stdio'){
+      uploading=true;
+      const uploaded=await uploadMCPSelection(saved.id);
+      uploading=false;
+      if(uploaded)rememberCustomMCP(uploaded);
+    }
+    state.editingMCPId='';form.mcpEditing=null;
+    $('#customMcpModal').classList.remove('open');
+    renderMCPManagement();renderAgents();
+    toast(wasEditing?'自定义 MCP 已更新':'自定义 MCP 已添加','ok');
+  }catch(err){
+    if(uploading){
+      state.editingMCPId=saved.id;form.mcpEditing=saved;
+      form.elements.id.value=saved.id;form.elements.id.disabled=true;form.elements.scope.disabled=true;
+      $('#customMcpTitle').textContent='修改自定义 MCP';
+      renderMCPManagement();renderAgents();
+      errorBox.textContent='配置已保存，文件未上传。请选择文件后重试。'+err.message;
+    }else errorBox.textContent=err.message;
+  }finally{
+    button.disabled=false;
+    button.textContent=state.editingMCPId?'保存修改':'添加 MCP';
+  }
 }
 function renderMCPManagement(){
   const grid=$('#mcpMarketGrid'),hint=$('#mcpScopeHint');if(!grid||!hint)return;

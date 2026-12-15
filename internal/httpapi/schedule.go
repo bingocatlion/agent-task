@@ -13,6 +13,7 @@ import (
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
 	"agentflow/internal/schedule"
+	"agentflow/internal/schedulestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,13 +31,13 @@ type scheduleHandlers struct {
 func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(200, h.visibleScheduleJobs(c.Request, h.repo.ScheduleJobs()))
+		c.JSON(200, h.visibleScheduleJobs(c.Request, h.scheduleStorage().ScheduleJobs()))
 	case http.MethodPut, http.MethodPost:
 		var job domain.ScheduleJob
 		if !decode(c, &job) {
 			return
 		}
-		existingJob, _ := h.repo.ScheduleJob(job.ID)
+		existingJob, _ := h.scheduleStorage().ScheduleJob(job.ID)
 		if job.ProjectID == "" {
 			job.ProjectID = "platform"
 		}
@@ -119,7 +120,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 			}
 		}
 		if job.WorkflowID != "" {
-			if _, ok := h.repo.Workflow(job.WorkflowID); !ok {
+			if _, ok := h.workflowCatalog().Workflow(job.WorkflowID); !ok {
 				c.JSON(400, map[string]string{"error": "workflow not found"})
 				return
 			}
@@ -142,7 +143,7 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		// The job runs with its owner's key and identity; never take that from
 		// the request.
-		if project, ok := h.repo.Project(job.ProjectID); ok && project.OwnerID > 0 {
+		if project, ok := h.executionProject(job.ProjectID); ok && project.OwnerID > 0 {
 			job.OwnerUserID = project.OwnerID
 		} else if job.SharedTaskID == "" {
 			job.OwnerUserID = existingJob.OwnerUserID
@@ -152,56 +153,17 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		}
 		if job.ID == "" {
 			job.ID = "job-" + time.Now().UTC().Format("20060102150405.000000000")
-		} else if existing, ok := h.repo.ScheduleJob(job.ID); ok {
-			if job.LastRunAt.IsZero() {
-				job.LastRunAt = existing.LastRunAt
-				job.LastStatus = existing.LastStatus
-				job.LastError = existing.LastError
-				job.LastPulled = existing.LastPulled
-				job.LastDispatched = existing.LastDispatched
-				job.LastAssistantMessage = existing.LastAssistantMessage
-			}
-			if job.CreatedAt.IsZero() {
-				job.CreatedAt = existing.CreatedAt
-			}
-			if job.OwnerUserID == 0 && job.SharedTaskID == "" {
-				job.OwnerUserID = existing.OwnerUserID
-			}
-			if job.Blockers == nil {
-				job.Blockers = existing.Blockers
-			}
 		}
-		if job.Cron == "" && job.IntervalSec < 30 {
-			job.IntervalSec = 300
-		}
-
-		prior, _ := h.repo.ScheduleJob(job.ID)
-		if len(job.Notifications) > 0 || len(prior.Notifications) > 0 {
+		if len(job.Notifications) > 0 || len(existingJob.Notifications) > 0 {
 			if h.notifications == nil || !h.notifications.access(c, job.ProjectID, true) {
 				return
 			}
-			if prior.ID != "" && prior.ProjectID != job.ProjectID && !h.notifications.access(c, prior.ProjectID, true) {
+			if existingJob.ID != "" && existingJob.ProjectID != job.ProjectID && !h.notifications.access(c, existingJob.ProjectID, true) {
 				return
 			}
 		}
-		// Runtime fields and generated content cannot be forged by a config save.
-		job.LastRunAt = prior.LastRunAt
-		job.LastStatus = prior.LastStatus
-		job.LastError = prior.LastError
-		job.LastPulled = prior.LastPulled
-		job.LastDispatched = prior.LastDispatched
-		job.LastAssistantMessage = prior.LastAssistantMessage
-		job.LastTraceID = prior.LastTraceID
-		job.LastSessionID = prior.LastSessionID
-		job.LastSessionGone = false
-		// The pinned conversation is chosen by the first fixed-mode run, never
-		// by a save; leaving fixed mode unpins it, so re-enabling starts fresh.
-		job.FixedSessionID = ""
 		if job.SkipDispatch && strings.TrimSpace(job.SessionMode) == domain.ScheduleSessionFixed {
 			job.SessionMode = domain.ScheduleSessionFixed
-			if prior.UsesFixedSession() && prior.ProjectID == job.ProjectID {
-				job.FixedSessionID = prior.FixedSessionID
-			}
 		} else {
 			job.SessionMode = ""
 		}
@@ -217,23 +179,11 @@ func (h *scheduleHandlers) scheduleJobs(c *gin.Context) {
 		} else {
 			job.SessionKeep = 0
 		}
-		job.NotificationSnapshot = prior.NotificationSnapshot
-		job.NotificationResult = prior.NotificationResult
-		var saveErr error
-		if job.SkipDispatch {
-			saveErr = h.repo.PutScheduleJob(job)
-		} else {
-			saveErr = h.repo.PutProjectTriggerConfig(job)
-		}
-		if errors.Is(saveErr, repo.ErrProjectTriggerConfigExists) {
-			c.JSON(http.StatusConflict, gin.H{"error": saveErr.Error()})
+		stored, err := h.scheduleStorage().SaveScheduleJobDefinition(job, existingJob)
+		if err != nil {
+			respondScheduleJob(c, err)
 			return
 		}
-		if saveErr != nil {
-			respond(c, saveErr)
-			return
-		}
-		stored, _ := h.repo.ScheduleJob(job.ID)
 		visible := h.visibleScheduleJobs(c.Request, []domain.ScheduleJob{stored})
 		if len(visible) == 1 {
 			c.JSON(200, visible[0])
@@ -278,10 +228,10 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 		if job.Enabled || !scheduleRunConfigUnchanged(prior, *job) {
 			return false
 		}
-		stored, err := h.repo.DisableScheduleJob(prior.ID, func(current domain.ScheduleJob) bool {
+		stored, err := h.scheduleStorage().DisableScheduleJob(prior.ID, func(current domain.ScheduleJob) bool {
 			return scheduleStopAllowed(prior, *job, current)
 		})
-		if errors.Is(err, repo.ErrScheduleJobChanged) {
+		if errors.Is(err, schedulestore.ErrJobChanged) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			return true
 		}
@@ -324,7 +274,7 @@ func (h *scheduleHandlers) bindScheduleRunAs(c *gin.Context, job *domain.Schedul
 // it must be in the project write access was checked for and run exactly what
 // the request was checked against.
 func scheduleStopAllowed(prior, request, current domain.ScheduleJob) bool {
-	return current.ProjectID == prior.ProjectID && scheduleRunConfigUnchanged(current, request)
+	return schedulestore.SameScope(prior, current) && scheduleRunConfigUnchanged(current, request)
 }
 
 // scheduleRunConfigUnchanged reports whether job still runs exactly what the
@@ -375,11 +325,16 @@ func (h *scheduleHandlers) scheduleJob(c *gin.Context) {
 		http.NotFound(c.Writer, c.Request)
 		return
 	}
-	if job, ok := h.repo.ScheduleJob(c.Param("id")); ok && !h.requireScheduleJob(c, job, true) {
+	job, found := h.scheduleStorage().ScheduleJob(c.Param("id"))
+	if !found {
+		respond(c, schedulestore.ErrNotFound)
 		return
 	}
-	if err := h.repo.DeleteScheduleJob(c.Param("id")); err != nil {
-		respond(c, err)
+	if !h.requireScheduleJob(c, job, true) {
+		return
+	}
+	if err := h.scheduleStorage().DeleteScheduleJobFor(job); err != nil {
+		respondScheduleJob(c, err)
 		return
 	}
 	if h.assistant != nil {
@@ -403,7 +358,7 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "enabled is required"})
 		return
 	}
-	job, ok := h.repo.ScheduleJob(c.Param("id"))
+	job, ok := h.scheduleStorage().ScheduleJob(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "schedule job not found"})
 		return
@@ -411,9 +366,9 @@ func (h *scheduleHandlers) scheduleJobEnabled(c *gin.Context) {
 	if !h.requireScheduleJob(c, job, true) {
 		return
 	}
-	saved, err := h.repo.SetScheduleJobEnabled(job.ID, *body.Enabled)
+	saved, err := h.scheduleStorage().SetScheduleJobEnabledFor(job, *body.Enabled)
 	if err != nil {
-		respond(c, err)
+		respondScheduleJob(c, err)
 		return
 	}
 	c.JSON(200, saved)
@@ -432,19 +387,28 @@ func (h *scheduleHandlers) scheduleJobRun(c *gin.Context) {
 		respond(c, fmt.Errorf("scheduler is unavailable"))
 		return
 	}
-	if job, ok := h.repo.ScheduleJob(c.Param("id")); ok && !h.requireScheduleJob(c, job, true) {
+	job, found := h.scheduleStorage().ScheduleJob(c.Param("id"))
+	if !found {
+		respond(c, schedulestore.ErrNotFound)
 		return
 	}
-	job, err := h.schedule.StartNow(c.Param("id"))
-	if errors.Is(err, schedule.ErrAlreadyRunning) {
-		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+	if !h.requireScheduleJob(c, job, true) {
 		return
 	}
+	job, err := h.schedule.StartNowFor(job)
 	if err != nil {
-		respond(c, err)
+		respondScheduleJob(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, job)
+}
+
+func respondScheduleJob(c *gin.Context, err error) {
+	if errors.Is(err, schedulestore.ErrJobChanged) || errors.Is(err, schedulestore.ErrTriggerConfigExists) || errors.Is(err, schedule.ErrAlreadyRunning) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	respond(c, err)
 }
 
 func (h *scheduleHandlers) dispatchScheduled(job domain.ScheduleJob, issue domain.Issue, triggerOrigin string) error {

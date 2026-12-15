@@ -80,18 +80,23 @@ type RunnerWorkspaceRequest struct {
 	RefreshCleanRepositories bool `json:"refreshCleanRepositories,omitempty"`
 	// Sandbox and Workflow are resolved exclusively from the frozen run by the
 	// control plane. A terminal must never silently substitute a host shell.
-	PreparationNodeID     string                    `json:"preparationNodeId,omitempty"`
-	PreparationOutput     string                    `json:"preparationOutput,omitempty"`
-	PreparationInvocation *RunnerInvocation         `json:"preparationInvocation,omitempty"`
-	Sandbox               *RunnerSandboxSpec        `json:"sandbox,omitempty"`
-	Workflow              *WorkflowDefinition       `json:"workflow,omitempty"`
-	ArtifactFiles         []WorkspaceArtifactFile   `json:"artifactFiles,omitempty"`
-	CheckpointLease       string                    `json:"checkpointLease,omitempty"`
-	Checkpoint            []byte                    `json:"checkpoint,omitempty"`
-	Terminal              *WorkspaceTerminalRequest `json:"terminal,omitempty"`
-	TerminalOwner         int64                     `json:"terminalOwner,omitempty"`
-	TerminalGitSSHKeys    map[string]string         `json:"terminalGitSshKeys,omitempty"`
-	GitSSHKnownHosts      *GitSSHKnownHosts         `json:"gitSshKnownHosts,omitempty"`
+	PreparationNodeID     string                  `json:"preparationNodeId,omitempty"`
+	PreparationOutput     string                  `json:"preparationOutput,omitempty"`
+	PreparationInvocation *RunnerInvocation       `json:"preparationInvocation,omitempty"`
+	Sandbox               *RunnerSandboxSpec      `json:"sandbox,omitempty"`
+	Workflow              *WorkflowDefinition     `json:"workflow,omitempty"`
+	ArtifactFiles         []WorkspaceArtifactFile `json:"artifactFiles,omitempty"`
+	CheckpointLease       string                  `json:"checkpointLease,omitempty"`
+	// NativeCheckpointScope binds Runner transfer handles to one control-plane
+	// checkpoint lease. It is derived by the execution API.
+	NativeCheckpointScope string `json:"nativeCheckpointScope,omitempty"`
+	// BoundCheckpointIdentity must match the physical workspace on export.
+	BoundCheckpointIdentity string                    `json:"boundCheckpointIdentity,omitempty"`
+	Checkpoint              []byte                    `json:"checkpoint,omitempty"`
+	Terminal                *WorkspaceTerminalRequest `json:"terminal,omitempty"`
+	TerminalOwner           int64                     `json:"terminalOwner,omitempty"`
+	TerminalGitSSHKeys      map[string]string         `json:"terminalGitSshKeys,omitempty"`
+	GitSSHKnownHosts        *GitSSHKnownHosts         `json:"gitSshKnownHosts,omitempty"`
 	// TerminalGitHTTPCredentials belongs to TerminalOwner and is sent only on open.
 	TerminalGitHTTPCredentials map[string]GitHTTPExecutionCredential `json:"terminalGitHttpCredentials,omitempty"`
 	PreviewService             *WorkspacePreviewServiceRequest       `json:"previewService,omitempty"`
@@ -147,11 +152,14 @@ type WorkspaceImageBuildProgress struct {
 }
 
 type WorkspaceCheckpointTransfer struct {
-	ID     string `json:"id,omitempty"`
-	Size   int64  `json:"size,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Offset int64  `json:"offset,omitempty"`
-	Data   []byte `json:"data,omitempty"`
+	ID                    string `json:"id,omitempty"`
+	Size                  int64  `json:"size,omitempty"`
+	SHA256                string `json:"sha256,omitempty"`
+	Offset                int64  `json:"offset,omitempty"`
+	Data                  []byte `json:"data,omitempty"`
+	WorkspaceIdentity     string `json:"workspaceIdentity,omitempty"`
+	NativeArchiveID       string `json:"nativeArchiveId,omitempty"`
+	NativeCheckpointScope string `json:"nativeCheckpointScope,omitempty"`
 }
 
 // IsCancelableRunnerWorkspaceOperation identifies synchronous requests that

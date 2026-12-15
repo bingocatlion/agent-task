@@ -1,0 +1,59 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_run_approval_and_artifact_source_evidence_verified_on_synthetic_fixture",
+  "mysql": {
+    "version": "8.4.13",
+    "architecture": "linux/arm64",
+    "imageDigest": "sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "fixture": "two independent, empty, disposable loopback schemas, 512 MiB guest tmpfs, 64 MiB InnoDB buffer pool"
+  },
+  "auditedCodeSetSHA256": "6486de6b6b4f505d4d6a1117c5519d111dfb0215bd398009d313c3b533442a1b",
+  "previousEvidence": "mysql-migration-project-workflow-source-evidence-receipt.json",
+  "entryPoint": [
+    "agentflow",
+    "-db-driver",
+    "mysql",
+    "-db-action",
+    "migration-source-evidence",
+    "-db-project",
+    "<project-id>"
+  ],
+  "preservedEvidence": [
+    "Read-only REPEATABLE READ snapshot scoped to one project and settled dispatches.",
+    "Original event and telemetry identities for historical approval, rejection, and manual pass. No inferred decision author.",
+    "Actual saved approval user ID, node, attempt and rework counts when the structured row exists. High numeric IDs serialized losslessly as strings.",
+    "Original artifact ID, node, attempt, content length, SHA-256 and source format for legacy inline, empty and multi-chunk binary contents.",
+    "Missing blob, missing or extra chunk, sequence gaps, digest mismatch and orphan alias fail without printing partial evidence.",
+    "Artifact data, decision notes, account logins and secrets excluded. Unrelated project data excluded."
+  ],
+  "verification": {
+    "raceEnabled": true,
+    "temporaryTestLinkFlags": "-s -w",
+    "tests": [
+      "TestMySQLMigrationSourceEvidence",
+      "TestMySQLDispatchMigrationAudit",
+      "TestDispatchMigrationAuditRequiresMySQLAndExplicitProject"
+    ],
+    "exit": 0,
+    "logs": [
+      {
+        "file": "mysql-run-evidence-cli-race.log",
+        "sha256": "91593cacd50383fc728fddac21c3370e846d912fe2a5a02f098826e84a5378d3"
+      },
+      {
+        "file": "mysql-run-evidence-fixture.log",
+        "sha256": "b468ab51ecd49f91f4365fd8c43c7e9b24de433fb738347247f18e8fc5201899"
+      },
+      {
+        "file": "mysql-run-evidence-fixture-cleanup.log",
+        "sha256": "c48338db728dec800c90ea6fdd6dec01bf8aa802ce573c11a5ed255701b7f19e"
+      }
+    ]
+  },
+  "remaining": [
+    "Run against a sanitized copy of the actual legacy MySQL source with writers frozen.",
+    "Build and verify scoped target import, original-identity replay and artifact digest, activation, and rollback."
+  ]
+}

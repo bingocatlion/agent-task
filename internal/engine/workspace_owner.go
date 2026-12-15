@@ -41,7 +41,7 @@ func nodeControlKey(r domain.Run, nodeID string) string {
 // follows the run that owns the checkout once that run has bound one.
 func (e *Engine) workspaceBind(r domain.Run) (string, string) {
 	if sharesWorkspace(r) {
-		if owner, ok := e.repo.RunState(workspaceRunID(r)); ok && strings.TrimSpace(owner.WorkspaceRoot) != "" {
+		if owner, ok := e.runLifecycle.RunState(workspaceRunID(r)); ok && strings.TrimSpace(owner.WorkspaceRoot) != "" {
 			return owner.WorkspaceHost, owner.WorkspaceRoot
 		}
 	}

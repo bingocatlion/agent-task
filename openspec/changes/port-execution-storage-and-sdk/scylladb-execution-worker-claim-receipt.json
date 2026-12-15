@@ -1,0 +1,114 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 10,
+    "manifest": "010_execution_worker_claim.cql",
+    "sha256": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "0530754eacb5e38351bcc61be82d66ee0def34fa2b429b89db432068358d70a5",
+    "statusVersions": [
+      9,
+      10
+    ],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerRowsPreserved": 9,
+    "oldAnchorRowsPreserved": 47,
+    "canonicalOldRowsSHA256": "79cff9524094b18a080e7deb72a00cd085359a8927bf7ccd5dc3ce161e9518ad",
+    "existingGraphReceiptHeadAndLeaseEvidencePreserved": true,
+    "existingClaimsAndGuardsUnset": true,
+    "originalHeldDiscoveryRowsAdded": 1,
+    "listenerObservedBeforeOrAfterUpgrade": false
+  },
+  "firstWorkerLease": {
+    "tests": [
+      "TestScyllaExecutionFixedWorkerCoordinatorOneLeaseAndExactReplay",
+      "TestScyllaExecutionFixedWorkerCoordinatorRevocationBeforeGrant",
+      "TestScyllaExecutionFixedWorkerCoordinatorExpiryAndLostGrant",
+      "TestScyllaExecutionWorkerClaimProjectGuardWrites",
+      "TestScyllaExecutionWorkerClaimRunnerGuardWrites",
+      "TestScyllaExecutionFixedWorkerClaimPublishesFirstLeaseOnce",
+      "TestScyllaExecutionFixedWorkerClaimAbortAndGrantShareOneDecision",
+      "TestScyllaExecutionFixedWorkerClaimRecoversExpiryAndFencesOldEpoch"
+    ],
+    "scope": "Real ScyllaDB fixed admission coordinator and Worker claim APIs over independent connections. No workflow execution is started by these claim tests.",
+    "verified": [
+      "An exact held ticket can yield one live generation-one lease. The issued identity, ticket and operation are stable on acknowledgement replay.",
+      "Project and Runner authorities fence member, ownership, sharing, current session and native runtime changes. A same-session heartbeat can extend session validity without aborting a prepared claim.",
+      "Permission revocation and granting compete on the same run. A revoked pending claim loses the grant. A later change preserves an already committed live grant.",
+      "Recovery aborts only an expired preparation and removes its exact guards. A successor uses a new claim epoch and the same held ticket. Stale workers fail lease verification.",
+      "A Worker granted a lease cannot be canceled or released using the never-started path. The exact started-run cleanup integration remains pending.",
+      "The legacy release entry is denied even when supplied with the correct scoped Worker and generation. The same authoritative typed lease remains live."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv10.xjOrQU",
+    "nativeCLIMigrationLog": "final/scylla-v10-cli-migration.log",
+    "preUpgradeAnchorsLog": "final/cli-v9-anchors-before.log",
+    "postUpgradeAnchorsLog": "final/cli-v9-anchors-after.log",
+    "firstFocusedRaceLog": "scylla-v10-direct-first.log",
+    "firstFocusedCases": 8,
+    "firstFocusedRacePackageSeconds": 28.76,
+    "documentValidationLog": "scylla-v10-doc-browser-validation.log",
+    "directedRaceLog": "scylla-v10-directed-race.log",
+    "directedRaceCasesPerRepetition": 8,
+    "directedRaceRepetitions": 3,
+    "directedRacePackageSeconds": 87.089,
+    "directedRaceStage": "Before additionally fencing legacy generic release. A separate final-source run exercises scoped release.",
+    "fullStoreRaceLog": "scylla-v10-full-store-race.log",
+    "fullStoreRaceCases": 76,
+    "fullStoreRacePackageSeconds": 205.167,
+    "fullStoreRaceStage": "Before additionally fencing legacy generic release.",
+    "httpRaceLog": "scylla-v10-http-prior-race.log",
+    "httpRaceCases": 11,
+    "httpRacePackageSeconds": 60.978,
+    "nativeRunnerSHA256": "8add046e2bdfc95b953700caa63111de5d1c2019bcae12b286dfb7e1297be5e4",
+    "finalScopedReleaseRaceLog": "scylla-v10-final-release-guard-race.log",
+    "finalScopedReleaseRaceRepetitions": 3,
+    "finalScopedReleaseRacePackageSeconds": 13.831,
+    "mongoBaselineLog": "mongo-worker-claim-shared-regression.log",
+    "mongoBaselineCases": [
+      3,
+      1
+    ],
+    "mongoBaselinePackageSeconds": [
+      4.385,
+      3.664
+    ],
+    "sqliteBaselineLog": "sqlite-worker-claim-shared-regression.log",
+    "sqliteBaselineCases": [
+      2,
+      1,
+      3
+    ],
+    "sqliteBaselinePackageSeconds": [
+      0.592,
+      0.539,
+      2.194
+    ],
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "minimumAvailableDiskKiB": 13411244,
+    "diskWatchFloorKiB": 5242880
+  },
+  "remaining": [
+    "Integrate the production API and Worker. Persist the logical node attempt and Runner task key, renew and recover the execution lease, and release the started run's slot only after an exact remote cleanup receipt.",
+    "Target multi-node failure recovery, server-side capacity, and cross-engine import and rollback."
+  ]
+}

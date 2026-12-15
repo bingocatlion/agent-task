@@ -1,0 +1,95 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "isolated_offline_mysql_to_mongodb_single_settled_project_verified",
+  "source": {
+    "engine": "mysql",
+    "version": "8.4.13",
+    "durablyFencedDuringStage": true
+  },
+  "target": {
+    "engine": "mongodb",
+    "version": "7.0.34",
+    "replicaMembers": 1,
+    "authenticationEnabled": true,
+    "separateStagingAndVerificationAccounts": true,
+    "runtimeWriteAuthorized": false
+  },
+  "scope": {
+    "projects": 1,
+    "settledKeyedRootRuns": 1,
+    "dispatchReceipts": 3,
+    "artifacts": 2,
+    "sourceProofPreservesTypedRows": true,
+    "candidateReadbackUsesNativeReaders": true
+  },
+  "verified": [
+    "Extra account in another authentication database rejects staging and independent verification.",
+    "Candidate receives the original dispatch identity, with a sealed key and a deleted key.",
+    "Late journal write failure rolls back history, dispatch receipts, artifact chunks and migration proof.",
+    "Two distinct concurrent batch requests leave one committed receipt.",
+    "Exact replay reads the original receipt without a source SQL connection.",
+    "Independent read-only verification rejects a replacement byte sequence of the same length."
+  ],
+  "initialFailure": "MongoDB returned code 13 when the role applied viewUser to a database wildcard. The all-user query now uses the exact cluster metadata action.",
+  "binarySHA256": "f79a4876ad4d80bc4d56467448524a75ae83937136838cce90bdfc027ac782f1",
+  "tests": {
+    "offlineCases": 9,
+    "liveRaceCases": 1,
+    "liveDurationSeconds": 2.73,
+    "finalSkipped": 0,
+    "cleanupExit": 0
+  },
+  "remaining": [
+    "CLI and final deployment workflow",
+    "runtime handoff and rollback for MongoDB",
+    "broader project data, ScyllaDB import and target topology verification"
+  ],
+  "rawEvidence": [
+    {
+      "name": "mysql-mongodb-offline-source.sha256",
+      "sha256": "c880a372cf182213f73f70575bc829980a79784ab13c23f006fb7396ee4f3dae"
+    },
+    {
+      "name": "mysql-mongodb-offline-source-r2.sha256",
+      "sha256": "cf721b2f9eb1a5c67ade51a9d1d7062e642d735c681d959e906c9d461f98de86"
+    },
+    {
+      "name": "mysql-mongodb-offline-live-race.log",
+      "sha256": "24f851f85f04ad770794d12d5e41a2123aba054934dad94fffe306a8c53e8aa3"
+    },
+    {
+      "name": "mysql-mongodb-offline-mongo-diagnostic.log",
+      "sha256": "d9feb467ca97731b6a6d275a5104a60e3824487adeaab718dc8acc01c0216a34"
+    },
+    {
+      "name": "mysql-mongodb-offline-mongo-diagnostic-cleanup.log",
+      "sha256": "4557cf5262b88bd85d81d6bf9d5807d5c57e6095756b26804546e2cb29aeb7e3"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-grants-race.log",
+      "sha256": "afbd44118659078c1c1d3ec1f9fb0533e22ce911de98619fff6808ff661d1929"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-capture.log",
+      "sha256": "25646a3fa09d0859eab6173bc6c63079655225ac88b4d4644ee86dfe6fea7192"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-live-race.log",
+      "sha256": "afcd33013b5e05a29824c033d7a66b4a83dad96cda2be0835246ff8be40bf191"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-mysql-fixture.log",
+      "sha256": "3f2127ab7c177c985323e9f7a023067fb233fdd9831087fd5a0e6719bab507ee"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-mongo-fixture.log",
+      "sha256": "8675cf547f92e69e7248fb35cc714096028f792b80d5706485d073350888cd6d"
+    },
+    {
+      "name": "mysql-mongodb-offline-r2-cleanup.log",
+      "sha256": "6b88823be4d6134436e2552ff4d0d970385b1090d930dafb8c3ead406453161c"
+    }
+  ]
+}

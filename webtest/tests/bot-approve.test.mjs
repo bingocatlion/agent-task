@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const root = new URL('../../web/', import.meta.url);
-const html = readFileSync(new URL('bot-approve.html', root), 'utf8').replace(/<script[^>]*><\/script>/, '');
-const script = readFileSync(new URL('bot-approve.js', root), 'utf8');
+const documentHTML = readFileSync(new URL('bot-approve.html', root), 'utf8');
+const html = documentHTML.replace(/<script[^>]*><\/script>/g, '');
+const scripts = Array.from(documentHTML.matchAll(/<script[^>]* src="\/([^"]+)"[^>]*>/g),
+  ([, file]) => readFileSync(new URL(file, root), 'utf8'));
 const id = 'ab'.repeat(16);
 
 function page(routes, hash = `#draft=${id})`) {
@@ -18,7 +20,7 @@ function page(routes, hash = `#draft=${id})`) {
     const [status, body] = routes[key] || [404, { error: 'not found' }];
     return { ok: status < 300, status, json: async () => structuredClone(typeof body === 'function' ? body() : body) };
   };
-  dom.window.eval(script);
+  for (const script of scripts) dom.window.eval(script);
   return { dom, calls, text: () => dom.window.document.getElementById('content').textContent, $: (s) => dom.window.document.querySelector(s) };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };

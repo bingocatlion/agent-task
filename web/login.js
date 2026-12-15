@@ -34,7 +34,11 @@ function render() {
 
 $('switchMode').onclick = () => { mode = mode === 'login' ? 'register' : 'login'; render(); };
 
-fetch('/api/auth/setup')
+function loginResponse(path, request) {
+  return window.mantisEntryResponse(path, request);
+}
+
+loginResponse('/api/auth/setup')
   .then(response => response.ok ? response.json() : null)
   .catch(() => null)
   .then(state => {
@@ -59,14 +63,17 @@ $('loginForm').onsubmit = async event => {
   button.disabled = true;
   error.textContent = '';
   try {
-    const response = await fetch(creating ? '/api/auth/register' : '/api/auth/password', {
+    const request = {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({login: form.elements.login.value.trim(), password: form.elements.password.value}),
-    });
+    };
+    const response = await (creating
+      ? loginResponse('/api/auth/register', request)
+      : loginResponse('/api/auth/password', request));
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(authErrorMessage(response.status, payload, creating));
     const destination = new URL(location.href).searchParams.get('return_url');
-    const executionReturn = destination === '/execution/' ||
+    const executionReturn = destination === '/execution/' || destination === '/bot-bind.html' ||
       (destination && /^\/execution\/#\/(projects|issues|workflows|runs|approvals|admin)(?:[/?]|$)/.test(destination));
     location.replace(executionReturn ? destination : '/');
   } catch (err) { error.textContent = err.message; button.disabled = false; }

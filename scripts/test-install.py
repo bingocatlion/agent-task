@@ -62,7 +62,16 @@ if [[ "$*" == 'compose --profile platform config --format json platform' ]]; the
 fi
 if [[ "$1" == image && "$2" == inspect && "$3" == --format ]]; then
   [[ "$5" == ghcr.io/example/target:next ]] || exit 1
-  printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  if [[ "$4" == *io.mantis.execution-mysql* ]]; then
+    printf '%s\\n' "${MOCK_EXECUTION_SCHEMA:-}"
+  else
+    printf '%s\\n' "${MOCK_SANDBOX_CATALOG:-}"
+  fi
+  exit 0
+fi
+if [[ "$*" == *'run --rm --no-deps platform -db-driver mysql -db-action status' ]]; then
+  if [[ "${MOCK_EXECUTION_AUDIT_FAILED:-0}" == 1 ]]; then exit 1; fi
+  printf '{"pending":%s}\\n' "${MOCK_EXECUTION_PENDING:-[]}"
   exit 0
 fi
 if [[ "$1" == image && "$2" == inspect && "${MOCK_IMAGE_PRESENT:-0}" != 1 ]]; then exit 1; fi
@@ -97,6 +106,7 @@ if [[ "$*" == *'exec -T mysql'* ]]; then
 fi
 ''')
         self.executable('id', '#!/usr/bin/env bash\nif [[ "$1" == -u ]]; then echo "${MOCK_USER:-0}"; else /usr/bin/id "$@"; fi\n')
+        self.executable('uname', '#!/usr/bin/env bash\nif [[ "$1" == -s ]]; then echo Linux; else echo x86_64; fi\n')
         self.executable('sudo', '''#!/usr/bin/env bash
 [[ "${MOCK_SUDO_DENIED:-0}" != 1 ]] || exit 1
 [[ -z "${MOCK_SUDO_EXPIRED_FILE:-}" || ! -e "$MOCK_SUDO_EXPIRED_FILE" ]] || exit 1
@@ -111,6 +121,8 @@ exec "$@"
         self.environ.pop('MOCK_MIGRATION_PLATFORM', None)
         self.environ.pop('AGENTFLOW_PROJECT_CREDENTIAL_KEY', None)
         for name in ('MOCK_SANDBOX_CATALOG', 'MOCK_LEGACY_SANDBOX_TABLES', 'MOCK_BACKUP_FAILURE', 'MOCK_SANDBOX_MIGRATION_FAILURE'):
+            self.environ.pop(name, None)
+        for name in ('MOCK_EXECUTION_SCHEMA', 'MOCK_EXECUTION_PENDING', 'MOCK_EXECUTION_AUDIT_FAILED'):
             self.environ.pop(name, None)
 
     def executable(self, name, contents):
@@ -240,6 +252,22 @@ exec "$@"
         self.assertNotIn('build platform', log)
         self.assertNotIn('ghcr.nju.edu.cn', log)
         self.assertIn("LOOPFORGE_IMAGE=''", (self.root / '.env').read_text())
+
+    def test_managed_image_installs_sql_before_starting_execution(self):
+        self.assert_success(self.install(MOCK_EXECUTION_SCHEMA='release-v1', MOCK_EXECUTION_PENDING='[{"version":1}]'))
+        log = (self.root / 'docker.log').read_text()
+        status = log.index('platform -db-driver mysql -db-action status')
+        stop = log.index('stop platform', status)
+        init = log.index('platform -db-driver mysql -db-action init', stop)
+        self.assertLess(init, log.index('up -d --no-build --wait', init))
+
+    def test_managed_image_rejects_failed_execution_audit(self):
+        result = self.install(MOCK_EXECUTION_SCHEMA='release-v1', MOCK_EXECUTION_AUDIT_FAILED='1')
+        self.assertNotEqual(result.returncode, 0)
+        log = (self.root / 'docker.log').read_text()
+        self.assertIn('platform -db-driver mysql -db-action status', log)
+        self.assertNotIn('platform -db-driver mysql -db-action init', log)
+        self.assertNotIn('up -d --no-build --wait', log)
 
     def test_mirror_host_replaces_ghcr_and_tags_the_pinned_name(self):
         self.use_compose_file()

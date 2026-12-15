@@ -1,0 +1,14 @@
+{
+  "kind": "mantis-scylla-v26-authenticated-tls-component-verification",
+  "passed": false,
+  "patchSHA256": "76ccc1c5a2c9c8b467cd9d9601cbc3a8b240e23f28afeaf883bfe8c81eddfa46",
+  "combinedSourceManifestSHA256": "341232f07b2dc843e1e192bf0c63741e3ca433642325d44b967a44fe4acaa14f",
+  "verifiedScyllaServer": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "failure": "Real authenticated TLS component controller returned ExitError at preflight. The test omits its stderr and there is no successful preflight receipt.",
+  "minimumPhysicalAvailableBytes": 6252699648,
+  "physicalFloorBytes": 5368709120,
+  "scope": "One isolated Scylla fixture. No full three-store restore was attempted.",
+  "cleanup": "Owned Scylla container, named volume, network, private scratch and RAM disk removed.",
+  "rawEvidenceFiles": 26,
+  "rawEvidenceManifestSHA256": "fa16066014bbd1b526ca6e422abc9f9af19b58503a4d5cd97a2845eea79b7f04"
+}

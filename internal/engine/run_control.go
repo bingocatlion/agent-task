@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 )
 
 const controlTokenHeader = "X-Agentflow-Control-Token"
@@ -88,8 +88,8 @@ func (e *Engine) notifyRunControl(runID string) {
 
 func (e *Engine) runControlURLs(runID, fallback string) []string {
 	if runID != "" {
-		if r, ok := e.repo.RunState(runID); ok {
-			if u := e.repo.EngineInstanceControlURL(r.OwnerInstanceID); u != "" {
+		if r, ok := e.runLifecycle.RunState(runID); ok {
+			if u := e.instances().EngineInstanceControlURL(r.OwnerInstanceID); u != "" {
 				return []string{u}
 			}
 		}
@@ -107,7 +107,7 @@ func (e *Engine) runControlURLs(runID, fallback string) []string {
 		seen[u] = struct{}{}
 		urls = append(urls, u)
 	}
-	for _, u := range e.repo.LiveWorkerControlURLs() {
+	for _, u := range e.instances().LiveWorkerControlURLs() {
 		add(u)
 	}
 	add(fallback)
@@ -199,7 +199,7 @@ func (e *Engine) heartbeatInstance() {
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
-	if err := e.repo.HeartbeatEngineInstance(repo.EngineInstance{
+	if err := e.instances().HeartbeatEngineInstance(runstore.Instance{
 		InstanceID: id, Role: role, ControlURL: controlURL, WorkspaceHost: host,
 	}, ttl); err != nil {
 		log.Printf("engine instance heartbeat: %v", err)

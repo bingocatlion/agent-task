@@ -14,6 +14,16 @@ import { ReplyTimeline } from "../src/ActivityTrace.jsx";
 import SopRunPanel from "../src/SopRunPanel.jsx";
 import { activityFace, activityTarget } from "../src/activity.js";
 
+vi.mock("../../mantis/web/src/execution/generated/mantis_execution.js", () => ({
+  default: async () => {},
+  fetchExecutionOperation: async (_base, encoded, signal) => {
+    const request = JSON.parse(encoded);
+    expect(request.operation).toBe("runTelemetry");
+    expect(request.expanded).toBe(true);
+    return fetch(`/api/runs/${encodeURIComponent(request.runId)}/telemetry`, { signal });
+  },
+}));
+
 const sampleReads = [
   {
     id: "kr_cat_1",

@@ -174,7 +174,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 	evidence := []evolution.Evidence{}
 	for _, plan := range plans {
 		if plan.Group == domain.EvoGroupDiagnosis {
-			tools, _ := h.repo.SOPDetectionTools(plan.Run.ID, 120)
+			tools, _ := h.timelineStorage().SOPDetectionTools(plan.Run.ID, 120)
 			evidence = append(evidence, evolution.BuildEvidenceWithTools(plan.Run, finding, tools))
 		}
 	}
@@ -530,7 +530,7 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 					break
 				}
 			}
-			tools, _ := h.repo.SOPDetectionTools(r.RunID, 120)
+			tools, _ := h.timelineStorage().SOPDetectionTools(r.RunID, 120)
 			if len(tools) == 0 {
 				if replayRun, ok := h.repo.RunState(r.RunID); ok {
 					tools = replayRun.Telemetry

@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 5,
+    "manifest": "005_runner_registry.json",
+    "sha256": "1fb954141d87e6299fa82979d0891e05451547a1be74710f002f82b9475db051",
+    "previousManifestVersionsPreserved": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "registryRaceRuns": 3,
+    "fullMongoRaceRuns": 3,
+    "fullMongoRaceSeconds": 56.056,
+    "rawSkillBudgetRerunBytes": 67108864
+  },
+  "registry": {
+    "verified": [
+      "SHA-256 session hash lookup, uniqueness and same-owner rotation",
+      "wrong-owner renewal and expired sessions rejected",
+      "legacy session without a deadline still resolves",
+      "heartbeat preserves disabled runtimes and authorization mode",
+      "offline state retains identity; heartbeat restores online status",
+      "deregistration revokes the session before queued work cleanup",
+      "interrupted credential cleanup resumes after repairing its fixture data",
+      "revoked runner ID cannot return to the claim queue",
+      "already leased work retains original owner and attempt fencing"
+    ]
+  },
+  "httpAndDaemon": {
+    "httpTest": "TestMongoRunnerTaskHTTPLeaseAndOutput",
+    "daemonTest": "TestMongoRunnerDaemonTerminalAndOutput",
+    "daemonSeconds": 2.29,
+    "identityTaskAndArtifactStorage": "same MongoDB test database",
+    "execution": "actual Runner daemon via loopback HTTP and WebSocket, built-in terminal and isolated workspace",
+    "verified": [
+      "real daemon gets its own registered ID",
+      "fixed-target task claimed with attempt 1",
+      "terminal output event and successful completion receipt stay in MongoDB",
+      "uploaded output bytes and SHA-256 match",
+      "graceful disconnect leaves the registered machine offline"
+    ],
+    "finalPairedRaceRuns": 3,
+    "finalPairedPackageSeconds": 10.055
+  },
+  "verification": {
+    "allGoPackagesExitCode": 0,
+    "engineSeconds": 60.163,
+    "httpapiSeconds": 250.319,
+    "openspec": "both changes validated in strict mode",
+    "html": "registry and terminal runner acceptance row visible in Chromium with no page errors",
+    "localLogDirectory": "/tmp/msreg.i6hxW5"
+  },
+  "remaining": [
+    "production MongoDB execution startup composition",
+    "team/user authorization, sharing and credential workflows",
+    "external Agent CLI and real Hub writeback acceptance",
+    "server-side 100 ms capacity and release validation",
+    "ScyllaDB execution adapter and source cutover"
+  ]
+}

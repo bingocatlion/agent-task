@@ -1,0 +1,61 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_to_postgres_frozen_project_ownerless_original_identity_verified",
+  "sourceFileListSHA256": "7d73b1665b74ca78c68af110cb919561067c2f8b23ac9667b1e17185e75874c4",
+  "previousUnkeyedEvidence": "mysql-postgres-unkeyed-project-stage-receipt.json",
+  "topology": "isolated MySQL 8.4.13 and PostgreSQL 16.15 on loopback, PostgreSQL TLS verify-full and separate migration and runtime accounts",
+  "test": "TestMySQLMigrationSourceEvidence/settled_root/postgres_stage/frozen_project",
+  "race": true,
+  "exit": 0,
+  "packageSeconds": 6.978,
+  "verified": {
+    "originalResponsibleUserIdShapes": {
+      "frozen-ownerless-absent": "field absent",
+      "frozen-ownerless-null": "JSON null",
+      "frozen-ownerless-zero": "JSON number 0"
+    },
+    "scopePaths": [
+      "direct original project",
+      "project from original linked Issue"
+    ],
+    "originalOwnerlessRunIDsStatusAndLogCursorsReadUsingNormalRepository": true,
+    "projectACLAndExistingProjectOwnerPreserved": true,
+    "insertedDispatchRegistryRowsForOwnerlessRuns": 0,
+    "malformedNegativeAndDanglingPositiveOriginalOwnerRefused": true,
+    "personalWorkspaceWithNoOwnerRefused": true,
+    "lateOwnerlessLogFailureRollsBackEarlierLogsAndAllFourReceipts": true,
+    "sourceFinalAuditFailureStillRollsBack": true
+  },
+  "logs": [
+    {
+      "file": "mysql-postgres-ownerless-project-cli-race.log",
+      "sha256": "dc9c03b4024986beaa079b0d0d53f85eb1211e827221c1b833c1ac9bf91a8097"
+    },
+    {
+      "file": "mysql-postgres-ownerless-project-fixture-cleanup.log",
+      "sha256": "4de8f9cb12a5d97c0790784ff8a55dcabb62c02c14397dbbed6bcee22fb63d6a"
+    },
+    {
+      "file": "mysql-postgres-ownerless-project-fixture.log",
+      "sha256": "ce479e36627285682a90d55a6fed269a19dd11274d04489dda547abc8e3dc47f"
+    },
+    {
+      "file": "mysql-postgres-ownerless-project-postgres-cleanup.log",
+      "sha256": "274442801e7005e845970182e1016adb5368316504efa4667708c20094935d81"
+    },
+    {
+      "file": "mysql-postgres-ownerless-project-postgres-fixture.log",
+      "sha256": "d0399cd77eebf4aa016635697673b4d15aa3087a0c2bc9d3dd202781f3c55557"
+    },
+    {
+      "file": "mysql-postgres-ownerless-project-source-files.log",
+      "sha256": "7d73b1665b74ca78c68af110cb919561067c2f8b23ac9667b1e17185e75874c4"
+    }
+  ],
+  "remaining": [
+    "Child run families and ancillary records outside the verified project scope.",
+    "Real legacy dataset freeze, activation, post-write reconciliation and rollback."
+  ]
+}

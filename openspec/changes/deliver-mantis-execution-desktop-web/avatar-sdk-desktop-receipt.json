@@ -1,0 +1,90 @@
+{
+  "date": "2026-12-13",
+  "openSpecChanges": {
+    "port-execution-storage-and-sdk": [
+      "1.3",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5",
+      "7.6"
+    ]
+  },
+  "teamChromium": {
+    "mount": "/team/mantis/",
+    "runner": "runner-SVmyFiz_G3jgtL-r",
+    "generation": "afdnjgv7h3vbmw",
+    "session": "chat-9e426c165592bd5029b854d7dececba6",
+    "authorPhoto": {
+      "size": 100,
+      "prefix": true,
+      "decodedWidth": 1
+    }
+  },
+  "legacyChromium": {
+    "decoded": true,
+    "size": 150,
+    "missingStatus": 404,
+    "initials": true,
+    "missingProvider": "isolated response fixture"
+  },
+  "macOS": {
+    "signature": "ad hoc",
+    "notarized": false,
+    "binarySHA256": {
+      "mantis-desktop": "38777ec80cdfdfa056ed766f5406883a08f6985e862bfeca733e7a58dbca58b4",
+      "mantis-execution": "015f08fdd6ef777eb0e035af02ce208cae87eb8223f8683cf24febd7477e2c9f",
+      "mantis-runner": "981292bd31371d5baf237bec5ed6e53f1c2871465ed4353a825e8af8f2ad8171",
+      "mantis-hub": "dea093aeecd75d6ca9fa217d6d52f0f7066ddebd8deacb9dd91dd1efe731e4fe"
+    },
+    "localPackage": {
+      "fresh_schema": 62,
+      "upgraded_from": 9,
+      "upgraded_to": 62,
+      "old_migrations_preserved": 9,
+      "restart_ledger_unchanged": true,
+      "package_served_web_assets": true,
+      "unauthenticated_access_rejected": true,
+      "checksum_mismatch_rejected": true,
+      "keychain_upgrade": true,
+      "restart_data_preserved": true,
+      "installed_webview_selected_migrated_project": true,
+      "relocated_after_dmg_install": false,
+      "docker_available": false,
+      "runner": {
+        "task": "t_083a67bf64c5401eb287d2d73325b2a79f5405ef51ca19fc9e82b234b9615c5b",
+        "run": "run-1797151225054245000",
+        "runner": "runner-1Y3vjsN3NrLricoM",
+        "checklist": "synced",
+        "executor": "terminal",
+        "crash_recovery_pids": {},
+        "restart": "same-runner-port-and-records",
+        "schema_versions": [
+          62,
+          1
+        ],
+        "migration_recovery": "uncommitted-ddl-rolled-back",
+        "startup_conflicts": [
+          "directory-lock",
+          "port",
+          "read-only"
+        ]
+      }
+    },
+    "avatarRenderingVerifiedInInstalledTauri": false
+  },
+  "tests": {
+    "chat": 587,
+    "rustSDK": 97,
+    "tauriNative": 13,
+    "guardRejectsRawAvatarSource": true,
+    "legacyWeb": 485
+  },
+  "inventory": {
+    "callPatterns": 478,
+    "rustOperations": 365,
+    "unmatchedExpressions": 14
+  }
+}

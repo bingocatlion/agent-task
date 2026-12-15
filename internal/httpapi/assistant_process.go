@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/config"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/projectcredentialstore"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"bufio"
@@ -101,7 +102,7 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 		defer func() {
 			s.nativePhaseClosed.Store(true)
 			if h.repo != nil && generation != "" {
-				_ = h.repo.ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
+				_ = h.generationStorage().ReleaseNativeApprovals(s.ChatOwnerID, s.ChatSessionID, generation, phase)
 			}
 		}()
 		preparing := true
@@ -155,14 +156,20 @@ func (h *assistantHandlers) conversationExecutor(s *AgentToolSession, root strin
 				return "", fmt.Errorf("对话工作区只支持 Docker 或 native 沙箱")
 			}
 			if len(s.projectCredentialIDs) > 0 {
-				project, ok := h.repo.Project(s.ProjectID)
-				platformAdmin := h.repo.IsPlatformAdmin(s.User.LoginName)
+				project, ok := h.executionProject(s.ProjectID)
+				platformAdmin := h.currentPlatformAdmin(s.User.LoginName, s.UserID)
 				if !ok || project.ID != s.ProjectID || run.ExecutionContext.ProjectID != s.ProjectID ||
 					!workbenchProjectAllowsUser(project, s.UserID, platformAdmin) {
 					return "", fmt.Errorf("无权在该工作区使用项目凭据")
 				}
 				if use, _ := domain.ProjectCredentialAccess(project, s.UserID, platformAdmin); use {
-					projectCredentialEnv, err = h.repo.ResolveAvailableProjectCredentialEnv(ctx, project.ID, s.projectCredentialIDs)
+					credentials := h.projectCredentialStorage()
+					if scoped, ok := credentials.(projectcredentialstore.ActorStore); ok {
+						projectCredentialEnv, err = scoped.ResolveProjectCredentialEnvForActor(ctx, project.ID, s.projectCredentialIDs,
+							projectcredentialstore.Actor{UserID: s.UserID, PlatformAdmin: platformAdmin, AllowlistedAdmin: repo.IsAllowlistedPlatformAdmin(s.User.LoginName)}, false)
+					} else {
+						projectCredentialEnv, err = credentials.ResolveAvailableProjectCredentialEnv(ctx, project.ID, s.projectCredentialIDs)
+					}
 					if err != nil {
 						return "", err
 					}

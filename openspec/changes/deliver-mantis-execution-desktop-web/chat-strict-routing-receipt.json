@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-13",
+  "openSpecChanges": {
+    "port-execution-storage-and-sdk": [
+      "1.2",
+      "3.4",
+      "3.5"
+    ],
+    "deliver-mantis-execution-desktop-web": [
+      "5.3",
+      "5.5"
+    ]
+  },
+  "scope": "Strict Rust SDK routing for chat requests, previews and the native frontend bridge",
+  "executionBinarySHA256": "81dccbe1be730fe4161ba4f8e4ebcea511464a1cfea26de1b89d53f75a285dd6",
+  "teamChromium": {
+    "mount": "/team/mantis/",
+    "runner": "runner-5mV89MpjhsfjpbzA",
+    "generation": "afdnjgottsx6l4",
+    "session": "chat-8f4ba0b402245c5f5c535ddc746f8e5f",
+    "projects": [
+      "portal-first",
+      "portal-second"
+    ],
+    "reload": true,
+    "scopedHistory": true,
+    "logout": true,
+    "attachment": "7e32032a0e031528b3038511cdffc97d",
+    "downloadedSHA256": "46639dacc20ddc558c93a80b4374fb7ed1c4017b1bcdb39b28970841c4bf1ef4",
+    "thumbnail": "b768e3a9bc235123dcfee340e506f270",
+    "rustPreview": true,
+    "outsiderUploadStatus": 403,
+    "outsiderDraftStatus": 404,
+    "readOnlyTranscriptLink": true,
+    "references": {
+      "issue": "issue-1797150514774825000",
+      "project": "portal-first",
+      "rust": true,
+      "standalone": true
+    },
+    "bootstrap": {
+      "endpoints": [
+        "auth/current",
+        "projects",
+        "users",
+        "sandboxes",
+        "assistant/preferences",
+        "runners",
+        "runners/default"
+      ],
+      "conversationDefaults": true,
+      "projectSwitch": true,
+      "reload": true,
+      "standalone": true
+    }
+  },
+  "legacyChromium": {
+    "run": "run-1797150340335945000",
+    "database": "SQLite",
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "legacySignIn": {
+      "signupCheck": true,
+      "refusedRawFallback": true,
+      "incorrectPassword": 401,
+      "authenticatedHttpOnly": true,
+      "registration": true,
+      "callbackPost": true,
+      "callbackCodeRemoved": true,
+      "unconfiguredProviderReturnedGuest": true
+    }
+  },
+  "verification": {
+    "chatTests": 587,
+    "rustUnitTests": 96,
+    "desktopFrontendBuilt": true,
+    "nativeRoutingContract": true,
+    "installedTauriRetested": false,
+    "ciRejects": [
+      "raw chat HTTP call",
+      "raw desktop chat relay"
+    ]
+  },
+  "inventory": {
+    "callPatterns": 477,
+    "documentedOperations": 365,
+    "rustOperations": 364,
+    "unmatchedExpressions": 14,
+    "knownOpenOperation": "getEmployeePhoto"
+  }
+}

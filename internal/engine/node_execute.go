@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/gitwork"
 	"agentflow/internal/knowledge"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 	"context"
 	"errors"
@@ -16,7 +17,7 @@ import (
 )
 
 func (e *Engine) execute(ctx context.Context, runID string) {
-	r, ok := e.repo.RunProgress(runID)
+	r, ok := e.runLifecycle.RunProgress(runID)
 	if !ok || r.IsWorkspace() || r.HistoricalGroup() || r.Status == "queued" || r.AdmissionState == "unstarted" {
 		e.clearRunning(runID)
 		return
@@ -26,6 +27,12 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		if done && !(status == "succeeded" && scheduledIntegratePending(r)) {
 			e.finishAt(runID, r.Generation, status, msg)
 		}
+		e.clearRunning(runID)
+		return
+	}
+	if err := e.validateFixedRunnerWorkflow(workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
+		e.finishAt(runID, r.Generation, "failed", err.Error())
+		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, r.Generation)
 		e.clearRunning(runID)
 		return
 	}
@@ -89,7 +96,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		cancel()
 		nodesWG.Wait()
 		<-heartbeatDone
-		_ = e.repo.ReleaseRunLease(runID, e.instanceID, generation)
+		_ = e.runLifecycle.ReleaseRunLease(runID, e.instanceID, generation)
 		e.mu.Lock()
 		delete(e.running, runID)
 		e.mu.Unlock()
@@ -102,7 +109,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 			return
 		default:
 		}
-		r, ok := e.repo.RunProgress(runID)
+		r, ok := e.runLifecycle.RunProgress(runID)
 		if !ok || domain.TerminalRunStatus(r.Status) || r.IsWorkspace() || r.HistoricalGroup() {
 			return
 		}
@@ -210,11 +217,11 @@ func resolveNodeExecutor(st *repo.Store, node domain.WorkflowNode, agent domain.
 		executorID = "codebuddy"
 	}
 	ex, found := repo.BuiltInExecutor(executorID)
-	if !found && executorID == "mock" {
+	if !found && st != nil && executorID == "mock" {
 		// The deterministic mock is reserved for internal tests and old run snapshots.
 		ex, found = st.Executor(executorID)
 	}
-	if !found {
+	if !found && st != nil {
 		// Before executors became a fixed catalog, Agents and workflow snapshots
 		// persisted arbitrary executor IDs. Resolve their provider kind to the
 		// corresponding built-in CLI while the one-time database migration is
@@ -239,12 +246,26 @@ func resolveNodeExecutor(st *repo.Store, node domain.WorkflowNode, agent domain.
 }
 
 func workflowSandboxRequirements(st *repo.Store, wf domain.WorkflowDefinition) (runtime.SandboxRequirements, error) {
+	return workflowSandboxRequirementsWithRoles(st, wf, func(id string) (domain.AgentDefinition, bool) {
+		return workflowAgent(st, wf, id)
+	})
+}
+
+func (e *Engine) workflowSandboxRequirements(wf domain.WorkflowDefinition, projectID string) (runtime.SandboxRequirements, error) {
+	return workflowSandboxRequirementsWithRoles(e.repo, wf, func(id string) (domain.AgentDefinition, bool) {
+		return e.runtimeWorkflowAgent(wf, id, projectID)
+	})
+}
+
+func workflowSandboxRequirementsWithRoles(st *repo.Store, wf domain.WorkflowDefinition,
+	lookup func(string) (domain.AgentDefinition, bool),
+) (runtime.SandboxRequirements, error) {
 	var requirements []runtime.SandboxRequirements
 	for _, node := range wf.Nodes {
 		if node.Type == "script" || node.Type == "command" || node.Type == "approval" || node.Type == "sop" {
 			continue
 		}
-		agent, ok := workflowAgent(st, wf, node.AgentID)
+		agent, ok := lookup(node.AgentID)
 		if !ok {
 			return runtime.SandboxRequirements{}, fmt.Errorf("agent %q not found", node.AgentID)
 		}
@@ -337,7 +358,7 @@ func dockerfileID(snap *domain.RunnerSandboxSpec) string {
 }
 
 func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.WorkflowDefinition, node domain.WorkflowNode, prepareWorkspace ...func() error) {
-	currentLease, ok := e.repo.RunProgress(runID)
+	currentLease, ok := e.runLifecycle.RunProgress(runID)
 	if !ok || !e.ownsRun(currentLease) {
 		return
 	}
@@ -375,6 +396,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	ctx, cancelNode := context.WithCancel(ctx)
 	defer cancelNode()
 	defer e.registerNodeExecution(runID, node.ID, executionAttempt, cancelNode)()
+	if e.fixedRunnerRuntime && currentLease.ExecutionContext.ParentRunID != "" {
+		ctx = context.WithValue(ctx, fixedChildTaskFenceKey{}, fixedChildTaskFence{
+			owner: currentLease.OwnerInstanceID, generation: executionGeneration, runID: runID, nodeID: node.ID, attempt: executionAttempt,
+		})
+	}
 	failNode := func(err error, allowReject bool) {
 		if err == nil {
 			return
@@ -389,9 +415,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.nodeFailedAt(runID, node, executionAttempt, executionGeneration, err, allowReject)
 	}
 	if currentLease.ExecutionContext.SharedScheduleID != "" {
-		version, err := e.repo.SharedScheduleVersion(currentLease.ExecutionContext.SharedScheduleID, currentLease.ExecutionContext.SharedScheduleVersion)
+		version, err := e.sharedScheduleVersions().SharedScheduleVersion(currentLease.ExecutionContext.SharedScheduleID, currentLease.ExecutionContext.SharedScheduleVersion)
 		if err == nil {
-			err = e.repo.ValidateSharedScheduleAssets(version)
+			err = e.sharedScheduleVersions().ValidateSharedScheduleAssets(version)
 		}
 		if err != nil {
 			failNode(err, false)
@@ -433,7 +459,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		reason := "等待人工批准"
-		if r, ok := e.repo.RunProgress(runID); ok {
+		if r, ok := e.runLifecycle.RunProgress(runID); ok {
 			if why := domain.ApprovalWaitReason(r, node.ID); why != "" {
 				reason += "：" + why
 			}
@@ -441,7 +467,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		e.waitApproval(runID, node, reason)
 		return
 	}
-	current, _ := e.repo.RunProgress(runID)
+	current, _ := e.runLifecycle.RunProgress(runID)
 	current, err := e.bindPoolRunner(ctx, current, node.ID)
 	if err != nil {
 		failNode(err, false)
@@ -457,12 +483,15 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if current.WorkflowSnapshot.SandboxSnapshot != nil {
 		profile = current.WorkflowSnapshot.SandboxSnapshot.Profile
 	} else {
-		var found bool
-		profile, found = e.repo.Sandbox(wf.SandboxProfileID)
-		if !found {
-			failNode(fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID), nodeRejects(node))
+		profile, err = e.lookupRuntimeSandbox(ctx, wf.SandboxProfileID, current.ExecutionContext.ProjectID)
+		if err != nil {
+			failNode(err, nodeRejects(node))
 			return
 		}
+	}
+	if e.fixedRunnerRuntime && profile.Privileged {
+		failNode(fmt.Errorf("%w: privileged sandbox", ErrFixedRunnerFeatureUnavailable), false)
+		return
 	}
 	if err := domain.ValidateFrozenSandbox(profile); err != nil {
 		failNode(err, false)
@@ -475,7 +504,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	}
 	var projectCredentialNote string
 	if len(current.WorkflowSnapshot.ProjectCredentialIDs) > 0 {
-		names, err := e.repo.ProjectCredentialVariableNames(ctx, current.ExecutionContext.ProjectID, current.WorkflowSnapshot.ProjectCredentialIDs)
+		names, err := e.runProjectCredentialNames(ctx, current)
 		if err != nil {
 			failNode(err, false)
 			return
@@ -490,7 +519,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		ctx = runtime.WithProjectCredentialEnv(ctx, env)
 	}
-	requirements, err := workflowSandboxRequirements(e.repo, wf)
+	requirements, err := e.workflowSandboxRequirements(wf, current.ExecutionContext.ProjectID)
 	if err != nil {
 		failNode(err, nodeRejects(node))
 		return
@@ -554,13 +583,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return sb.Exec(ctx, spec, gateSink)
 	}
-	current, _ = e.repo.RunProgress(runID)
+	current, _ = e.runLifecycle.RunProgress(runID)
 	runnerID := e.defaultExecutionRunner(current)
-	runner, runnerFound := e.repo.Runner(runnerID)
+	runner, runnerFound := e.executionRunnerDirectory().Runner(runnerID)
 	legacyRunner := runnerID != "" && !runner.SupportsArtifactTransfer()
 	if legacyRunner {
 		var ok bool
-		current, ok = e.repo.RunState(runID)
+		current, ok = e.runLifecycle.RunState(runID)
 		if !ok {
 			failNode(errors.New("读取旧版执行机器所需的产物归档失败"), false)
 			return
@@ -580,6 +609,13 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	stagingCheckout := true
 	if runnerID != "" {
 		stagingCheckout = !current.UsesConversationWorkspace() && !runner.SupportsIntegrate()
+	}
+	if e.fixedRunnerRuntime {
+		if err := e.validateFixedRepositorySnapshots(current.ExecutionContext, current.RepositoryContexts()); err != nil {
+			failNode(err, false)
+			return
+		}
+		stagingCheckout = false
 	}
 	checkoutCtx := runtime.WithRepositoryCacheIn(ctx, sb.Unwrap())
 	if current.UsesConversationWorkspace() {
@@ -620,7 +656,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		reported = sb.beginReportedOutputs(node.ID, inputs)
 		reported.transfer = runner.SupportsArtifactTransfer()
 		reported.openBlob = func(id string) (io.ReadCloser, error) {
-			_, body, err := e.repo.OpenArtifactBlob(ctx, runID, id)
+			_, body, err := e.artifacts().OpenArtifactBlob(ctx, runID, id)
 			return body, err
 		}
 		defer sb.endReportedOutputs(node.ID)
@@ -630,7 +666,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			return
 		}
 		artifactContext, err = materializeInputs(sb.Workspace(), wf, node, current, func(id string) (io.ReadCloser, error) {
-			_, body, err := e.repo.OpenArtifactContent(ctx, runID, id)
+			_, body, err := e.artifacts().OpenArtifactContent(ctx, runID, id)
 			return body, err
 		})
 		if err != nil {
@@ -654,7 +690,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	var outputs nodeOutputs = archivedWorkspaceOutputs{
 		workspaceOutputs: workspaceOutputs(sb.Workspace()),
 		save: func(id string, file io.Reader) (domain.ArtifactBlob, error) {
-			return e.repo.SaveArtifactBlob(ctx, runID, id, file)
+			return e.artifacts().SaveArtifactBlob(ctx, runID, id, file)
 		},
 	}
 	retroWorkspace := sb.Workspace()
@@ -801,7 +837,17 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	default:
 		// LOOP agents submit a terminal decision for routing.
 		requiresSubmit = true
-		agent, found := workflowAgent(e.repo, wf, node.AgentID)
+		agent, found := e.runtimeWorkflowAgent(wf, node.AgentID, current.ExecutionContext.ProjectID)
+		if e.fixedRunnerRuntime {
+			agent, found = e.runtimeAssetReader().Agent(node.AgentID)
+			found = found && domain.CatalogVisible(agent.ProjectID, agent.Shared, current.ExecutionContext.ProjectID)
+			if found {
+				runner, _ := e.executionRunnerDirectory().Runner(current.ExecutionContext.ExecutionRunnerID)
+				if err = validateFixedRunnerAgent(wf, node, agent, current.ExecutionContext, runner, false); err != nil {
+					break
+				}
+			}
+		}
 		if !found {
 			err = fmt.Errorf("agent %q not found", node.AgentID)
 			break
@@ -835,9 +881,9 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if reported != nil {
 				reported.reset()
 			}
-			current, _ := e.repo.RunProgress(runID)
+			current, _ := e.runLifecycle.RunProgress(runID)
 			if legacyRunner {
-				current, _ = e.repo.RunState(runID)
+				current, _ = e.runLifecycle.RunState(runID)
 			}
 			invocationSeq++
 			attempt := 1
@@ -854,7 +900,12 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				}
 			}
 			invocationID := fmt.Sprintf("%s-%d-%d", nodeControlKey(current, node.ID), attempt, invocationSeq)
-			rendered := renderPromptWithStore(e.repo, wf, effectiveNode, current)
+			var rendered string
+			if e.assetCatalog == nil && e.workflowCatalog == nil {
+				rendered = renderPromptWithStore(e.repo, e.artifacts(), wf, effectiveNode, current)
+			} else {
+				rendered = applyPromptPlaceholders(e.executionIssue, e.artifacts(), wf, effectiveNode, &agent, current)
+			}
 			hadCatalog := strings.Contains(rendered, "{{artifacts}}")
 			prompt := strings.ReplaceAll(rendered, "{{artifacts}}", artifactContext)
 			if !hadCatalog && artifactContext != "" {
@@ -882,11 +933,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			}
 			prompt += projectCredentialNote
 			if current.ExecutionContext.SharedScheduleID != "" {
-				version, assetErr := e.repo.SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)
+				version, assetErr := e.sharedScheduleVersions().SharedScheduleVersion(current.ExecutionContext.SharedScheduleID, current.ExecutionContext.SharedScheduleVersion)
 				if assetErr != nil {
 					return "", assetErr
 				}
-				if assetErr = e.repo.ValidateSharedScheduleAssets(version); assetErr != nil {
+				if assetErr = e.sharedScheduleVersions().ValidateSharedScheduleAssets(version); assetErr != nil {
 					return "", assetErr
 				}
 			}
@@ -1019,7 +1070,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					}
 				}
 				e.flushAllObservations()
-				resumable, _ := e.repo.RunProgress(runID)
+				resumable, _ := e.runLifecycle.RunProgress(runID)
 				sessionID := ""
 				if nr := resumable.Nodes[node.ID]; nr != nil {
 					sessionID = strings.TrimSpace(nr.SessionID)
@@ -1079,7 +1130,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			err = completeRepositoryFallback()
 		}
 		if err == nil {
-			live, _ := e.repo.RunProgress(runID)
+			live, _ := e.runLifecycle.RunProgress(runID)
 			var recovered []string
 			if reported != nil {
 				recovered = reported.takeRecovered()
@@ -1102,7 +1153,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 					continue
 				}
 				if strings.EqualFold(gate.Mode, domain.VerificationModeMR) {
-					live, _ := e.repo.RunProgress(runID)
+					live, _ := e.runLifecycle.RunProgress(runID)
 					mrErr := e.verifyRunMRs(live, gitTok, func(rc domain.RepositoryContext) (pushedWork, error) {
 						target := executionTarget{Scope: domain.ExecutionScopeRepositories, Repository: &rc}
 						out, execErr := gateExec(mrPendingCommand, target, executionTargetSink(func(event domain.TelemetryEvent) {
@@ -1254,7 +1305,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			continue
 		}
 	}
-	current, _ = e.repo.RunProgress(runID)
+	current, _ = e.runLifecycle.RunProgress(runID)
 	artifacts, err := collectArtifactsMode(outputs, current, effectiveNode, output, false, func(warning string) {
 		sink(domain.TelemetryEvent{Category: "artifact", Name: "artifact.optional.skipped", Phase: "finish", Level: "warn", Message: warning})
 	})
@@ -1288,7 +1339,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 	}
 	commitErr := e.updateRunErr(runID, commit)
-	if commitErr != nil && outcomeNode != nil && ctx.Err() == nil && !errors.Is(commitErr, repo.ErrRunLeaseLost) {
+	if commitErr != nil && outcomeNode != nil && ctx.Err() == nil && !errors.Is(commitErr, runstore.ErrRunLeaseLost) {
 		required := requiredNodeArtifacts(effectiveNode, artifacts)
 		if len(required) < len(artifacts) {
 			cause := commitErr
@@ -1305,7 +1356,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		return
 	}
 	if commitErr != nil {
-		if ctx.Err() == nil && !errors.Is(commitErr, repo.ErrRunLeaseLost) {
+		if ctx.Err() == nil && !errors.Is(commitErr, runstore.ErrRunLeaseLost) {
 			failure := fmt.Errorf("%w：%w", errNodeArtifactCommit, commitErr)
 			e.observe(runID, node.ID, domain.TelemetryEvent{
 				Category: "orchestration", Name: "node.commit.failed", Phase: "finish", Level: "error", Message: failure.Error(),
@@ -1333,7 +1384,7 @@ func (e *Engine) archivePreviewAfterBuild(runID string) {
 	if e.preview == nil {
 		return
 	}
-	current, ok := e.repo.RunState(runID)
+	current, ok := e.runLifecycle.RunState(runID)
 	if !ok || !current.WorkflowSnapshot.Preview.Static() {
 		return
 	}
@@ -1437,7 +1488,7 @@ func (e *Engine) persistCitedKnowledgeReads(runID, nodeID string, attempt int) {
 	if e.repo == nil {
 		return
 	}
-	run, ok := e.repo.RunState(runID)
+	run, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return
 	}

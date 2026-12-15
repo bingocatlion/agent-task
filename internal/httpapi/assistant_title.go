@@ -110,7 +110,7 @@ func (h *assistantHandlers) scheduleAssistantTitle(ctx context.Context, ownerID 
 			log.Printf("assistant title summary skipped session=%s: %s", sessionID, sanitizeAssistantDiagnostic(fmt.Sprint(err), user, 4096))
 			return
 		}
-		if err := h.repo.SetAssistantSessionGeneratedTitle(ownerID, sessionID, title); err != nil {
+		if err := h.historyStorage().SetAssistantSessionGeneratedTitle(ownerID, sessionID, title); err != nil {
 			log.Printf("assistant title summary write skipped session=%s: %v", sessionID, err)
 		}
 	}()

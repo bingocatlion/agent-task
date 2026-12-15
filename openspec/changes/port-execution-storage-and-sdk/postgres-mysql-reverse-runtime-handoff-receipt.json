@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "guarded runtime writer handoff and preauthorization abort in separate three-store fixtures",
+  "fixture": {
+    "original": "MySQL 8.4.13, persists super_read_only",
+    "previousRuntime": "PostgreSQL 16.15 verify-full TLS",
+    "candidate": "separate MySQL 8.4.13 server UUID",
+    "positiveRuntime": "native Darwin arm64 mantis-execution Worker and ordinary candidate runtime role"
+  },
+  "sourceManifest": "reverse-handoff-source.sha256",
+  "sourceManifestSHA256": "9b7e9cb042ec105e6a135b1d770c9eeeedfc4cc775e516d7f3987468399b412a",
+  "raceTestExecutableSHA256": "82330b745338e6ca50a3eea8b5d502f1e249e8757d0ad4b747a111a8d1de3c38",
+  "nativeProductSHA256": "ba289f9997a95e0fac43089fc20ec0b5831c8a7960d31db04854b37f7558aaf2",
+  "offlineTests": {
+    "log": "reverse-handoff-offline-race.log",
+    "passed": [
+      "TestMySQLReverseCandidateGrants (0.00s)",
+      "TestMySQLReverseHandoffDecisionReplay (0.00s)",
+      "TestMySQLReverseRuntimeGrant (0.00s)",
+      "TestMySQLReverseHandoffOperatorGrant (0.00s)"
+    ]
+  },
+  "decisions": {
+    "authorize": {
+      "outcome": "authorized",
+      "receiptSHA256": "ac3ede3f90b994edf60c2a89d1ae1ef4a9f351839cee36d89747e78bc4d95be1",
+      "testLog": "three-store-reverse-authorize-cli-race.log",
+      "cleanupLog": "three-store-reverse-authorize-cleanup.log"
+    },
+    "abort": {
+      "outcome": "aborted",
+      "receiptSHA256": "4197510beaa2b07afea9c24d1aa2d804202dc9f798a17ca1255ae1f8953c695d",
+      "testLog": "three-store-reverse-abort-cli-race.log",
+      "cleanupLog": "three-store-reverse-abort-cleanup.log"
+    }
+  },
+  "verified": [
+    "Candidate data drift refuses a new decision before writing its journal",
+    "Exact authorized and aborted decisions replay without either source connection",
+    "Marked candidate startup refuses ordinary fallback and wrong authorization",
+    "Authorized candidate admits the native Worker and an ordinary runtime project write",
+    "Original MySQL remains fenced and previous PostgreSQL runtime cannot connect after authorization",
+    "Preauthorization abort keeps MySQL candidates and original writers fenced while prior PostgreSQL runtime writes",
+    "Abort after authorization is terminally refused"
+  ],
+  "remaining": [
+    "Selected deployment topology promotion and separate reconciliation if an authorized writer has accepted new data.",
+    "Additional backend migrations and release acceptance under the original OpenSpec."
+  ],
+  "rawLogs": {
+    "reverse-handoff-abort-wrapper-result.log": "07b6728d1f76e8cfd2f022a24345f07124d4c7f1dca4dda0c51afe0bd8c0ca89",
+    "reverse-handoff-authorize-wrapper-result.log": "9c341fbbf9b20259d19350a0e4fdc3613e06c6e2572fa86e0f32c596266eaf8d",
+    "reverse-handoff-native-product.log": "d8dde7d17f9f6313f0c7cfcfefd5b37b27a3025556e6257aaf4cc7661596acae",
+    "reverse-handoff-offline-race.log": "34c507bf512ce7c9031b9646b459af374ec171b4f313eb0b4887af7e1d98b211",
+    "reverse-handoff-race-capture.log": "c25c304593253d0b7cbe145b98f96d6fae45c6af0c3fe907cfe93efe10b3a619",
+    "reverse-handoff-source.sha256": "9b7e9cb042ec105e6a135b1d770c9eeeedfc4cc775e516d7f3987468399b412a",
+    "three-store-reverse-abort-cleanup.log": "45758afffb11361c4f4163e14fff675331569437f7efa961dcf23cde84609c35",
+    "three-store-reverse-abort-cli-race.log": "5f71f8726f6a0a49ffa5cdfe180b9f77675f6855e16ad11c53b20d80a19fd31c",
+    "three-store-reverse-abort-mysql-candidate-fixture.log": "e13b28ce0b1d2443c28d80636eb169aeabac1342d0090c513c61314ca1a0752a",
+    "three-store-reverse-abort-mysql-fixture.log": "51011b41052cc5e226b9c1d483c8e703a4300dc49957f37e0bca659825984676",
+    "three-store-reverse-abort-postgres-fixture.log": "684787bd81644a2ac8eec3290eec0b3a37ce1acd008ab0d26ace3274d1cf95ae",
+    "three-store-reverse-authorize-cleanup.log": "fdd0eea3d311b8a35d17c5b12f2aa7ee1ad222d6fcd1add271ad6ea96c02368d",
+    "three-store-reverse-authorize-cli-race.log": "74561b64ae90f55ed12523aff4ff6abed3dbbb78a8c5f1e246bea8df4052c250",
+    "three-store-reverse-authorize-mysql-candidate-fixture.log": "dde0218e1c8c088cf5d3ff479db39602e444fe28e47942a37c57d404eba47928",
+    "three-store-reverse-authorize-mysql-fixture.log": "2e4ecfbc01fb1172890e178d022aed40f7e19d39faa837787b424dd4273682c8",
+    "three-store-reverse-authorize-postgres-fixture.log": "ce0e03246ae3ac9ccd92bb9de18245976f3dcc6881f50651be1cd8f870824702"
+  }
+}

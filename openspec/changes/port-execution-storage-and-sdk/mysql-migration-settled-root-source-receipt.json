@@ -1,0 +1,58 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_settled_root_read_only_projection_verified",
+  "sourceSetSHA256": "effafee2f7eed5203722159449e67dcb7bfb69cc1df0e6b4eb360031861fa586",
+  "mysql": {
+    "version": "8.4.13",
+    "architecture": "linux/arm64",
+    "isolatedLoopbackSchemas": 2,
+    "guestTmpfsMiB": 512
+  },
+  "priorEvidence": "mysql-migration-run-evidence-receipt.json",
+  "scope": "one explicitly selected settled independent root in a single read-only sanitized MySQL snapshot; no raw payload from public evidence CLI",
+  "verified": [
+    "project-scoped source checks and original dispatch key/run/fingerprint",
+    "raw frozen graph/node approval and source event/telemetry IDs",
+    "bounded exact artifact bytes, digests and closed callback lifetime",
+    "unrelated project ignored; same-project active work and dependencies rejected",
+    "portable text/JSON fail closed for invalid values, including actual decoded NUL"
+  ],
+  "fixtureCorrection": "Initial test used a binary expression for MySQL JSON NUL. Fixed fixture uses native JSON string and independently verifies decoded source bytes.",
+  "checks": {
+    "race": true,
+    "tests": [
+      "TestMySQLMigrationSourceEvidence/settled_root",
+      "TestMySQLDispatchMigrationAudit",
+      "TestDispatchMigrationAuditRequiresMySQLAndExplicitProject",
+      "TestMySQLMigrationPortableValues"
+    ],
+    "logs": [
+      {
+        "file": "mysql-stage-proof-fix-cli-race.log",
+        "sha256": "161f3eb861c7ccfeb03c93c87246df477f4d70ac169f8671a11497795bf027ee"
+      },
+      {
+        "file": "mysql-stage-proof-fix-fixture.log",
+        "sha256": "c966cf4f5cf93d736d6c619202eec064ad11fc7a70025a172cb8cfccf8eb4c6f"
+      },
+      {
+        "file": "mysql-stage-proof-fix-fixture-cleanup.log",
+        "sha256": "164347f221fd44bf6d2508baec017a5682ebca917f28ff67665b4fb05bb92f67"
+      },
+      {
+        "file": "mysql-stage-evidence-portable-values-race.log",
+        "sha256": "ab33173dcb5eb01eb6f41fef3eb0d7cff74b0e9f06631f65745548a782549c8c"
+      },
+      {
+        "file": "mysql-stage-evidence-cli-race.log",
+        "sha256": "66a4e23fef0e69ea263d3391b567295d7d30ec7d1f5c0b7a33c85284363a1dbf"
+      }
+    ]
+  },
+  "remaining": [
+    "Support the log/cursor and ancillary dependency closures.",
+    "Exercise staged target writes, target identity, actual legacy dataset, activation, and rollback."
+  ]
+}

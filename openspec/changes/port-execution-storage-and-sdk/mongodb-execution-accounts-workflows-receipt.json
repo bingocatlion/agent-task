@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 8,
+    "manifest": "008_accounts_workflows.json",
+    "sha256": "0da468e9991d02139430ccb40fcf13f61a85c7321e975328c52b1243b0edf77b",
+    "actualCLIAdministrationRaceRuns": 3,
+    "actualCLIAdministrationSeconds": 14.962
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "focusedCases": 7,
+    "focusedRaceRuns": 3,
+    "focusedPackageSeconds": 28.993,
+    "packageCorpusRaceRuns": 1,
+    "packageCorpusSeconds": 44.684,
+    "packageCorpusPassingCases": 59,
+    "packageCorpusSkippedOptIns": 4,
+    "fixtureStorage": "2 GiB temporary volume on clean run; earlier 768 MiB test volume exhausted",
+    "verified": [
+      "concurrent local account registration issues a single initial administrator",
+      "canonical login uniqueness and profile refresh preserve security state",
+      "hashed API token ownership, expiry, revocation and last-use refresh",
+      "normal and generic workflow concurrent edits, versioned publish and restore",
+      "same-name legacy workflow collision and scoped stale delete/recreate behavior",
+      "real database rejection rolls back workflow revision publication",
+      "update and restore accept an original SQLite workflow revision ID"
+    ]
+  },
+  "http": {
+    "tests": [
+      "TestMongoExecutionHTTPAccountsTokensAndRunnerOwnership",
+      "TestMongoProjectRunHTTPAuthorizationTracksRoster",
+      "TestMongoWorkflowHTTPCatalogPermissionsAndHistory"
+    ],
+    "raceRuns": 3,
+    "packageSeconds": 19.504,
+    "scope": "production HTTP authentication, token, project, Runner and workflow handlers; accounts, tokens, project, workflow and Runner storage use MongoDB; the workflow fixture uses SQLite only for existing asset lookups"
+  },
+  "relational": {
+    "sqliteAccountAndWorkflowContracts": "passed",
+    "postgresTLSAccountAndWorkflowContracts": "passed on isolated PostgreSQL 16.15 with certificate verification",
+    "mysqlAccountAndWorkflowContracts": "skipped because no isolated MySQL fixture was available",
+    "packageSeconds": 1.304
+  },
+  "verification": {
+    "goAffectedPackages": "cmd/agentflow, internal/repo and internal/engine passed",
+    "html": "account and workflow evidence row visible in Chromium with zero page errors",
+    "localLogDirectory": "/tmp/midentity.DXfKZZ"
+  },
+  "remaining": [
+    "production MongoDB runtime composition, asset and notification catalog, OAuth credential vault and platform account management",
+    "execution domain storage and automatic/child scheduling",
+    "live dashboard approval and Hub writeback using production MongoDB execution",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and full MySQL source cutover"
+  ]
+}

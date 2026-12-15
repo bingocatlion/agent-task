@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 
@@ -86,7 +87,7 @@ func mcpInstallID(marketID, scope, owner string) string {
 // a free one, so repeated installs and clones find the same row even after an
 // earlier candidate was squatted or freed. Without a key, or when every
 // candidate is taken elsewhere, the alternate is random.
-func destinationMCPInstallID(st *repo.Store, key []byte, base, scope, owner string) string {
+func destinationMCPInstallID(st assetstore.MCP, key []byte, base, scope, owner string) string {
 	id := mcpInstallID(base, scope, owner)
 	existing, found := st.MCPServer(id)
 	if found && mcpInDestination(existing, scope, owner) {
@@ -178,8 +179,8 @@ func installMarketMCP(st *repo.Store, marketID, projectID string) (domain.MCPSer
 		URL: item.URL, AuthType: item.AuthType, CredentialKind: item.CredentialKind, Scope: "project", ProjectID: projectID,
 		TimeoutSec: 60, UpdatedAt: time.Now().UTC(),
 	}
-	saved, err := st.SaveMCPServers(repo.MCPServerChange{Definition: server})
-	if errors.Is(err, repo.ErrMCPServerChanged) {
+	saved, err := st.SaveMCPServers(assetstore.MCPServerChange{Definition: server})
+	if errors.Is(err, assetstore.ErrMCPServerChanged) {
 		if existing, ok := st.MCPServer(server.ID); ok && existing.Scope == "project" && existing.ProjectID == projectID && sameMarketItem(existing.MarketID, item.ID) {
 			return existing, false, nil
 		}
@@ -365,8 +366,8 @@ func (h *marketHandlers) mcpCustomInstall(c *gin.Context) {
 		return
 	}
 	server.ID = destinationMCPInstallID(h.repo, h.mcpInstallIDKey(), "custom-"+baseID, server.Scope, ownerKey)
-	saved, err := h.repo.SaveMCPServers(repo.MCPServerChange{Definition: server})
-	if errors.Is(err, repo.ErrMCPServerChanged) {
+	saved, err := h.repo.SaveMCPServers(assetstore.MCPServerChange{Definition: server})
+	if errors.Is(err, assetstore.ErrMCPServerChanged) {
 		c.JSON(http.StatusConflict, map[string]string{"error": "当前范围已经存在相同标识的自定义 MCP"})
 		return
 	}

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { embeddedExecution, executionStorageScope } from "./desktop";
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link,
   MenuItem, Paper, Stack, TextField, Typography,
 } from "@mui/material";
 import type { Project } from "@mantis/sdk";
 import { DataTable, LoadFeedback, useShell } from "../Shell";
-import { canWrite, client } from "./api";
+import { canWrite } from "./api";
 import type { Session } from "./api";
+import { connectionsJson } from "./admin/connections-api";
+import { object, text } from "./admin/types";
+import type { Row } from "./admin/types";
 import { routeHref } from "./navigation";
 import { errorText, useQuery } from "./query";
 import { StartRun } from "./Runs";
@@ -19,7 +23,9 @@ import type { Node, Workflow } from "./workflow-api";
 const normalize = (flow: Workflow): Workflow => ({ ...flow, nodes: flow.nodes ?? [], edges: flow.edges ?? [] });
 const hasCurrentPublication = (flow: Workflow) => flow.status === "published" &&
   (flow.publishedRevision ?? flow.revision) === flow.revision;
-const draftKey = (actor: number | undefined, flow: Workflow) => `mantis.loop.draft:${actor ?? "local"}:${flow.id}`;
+const draftKey = (actor: number | undefined, flow: Workflow) => embeddedExecution
+  ? `mantis.loop.draft:${JSON.stringify([executionStorageScope(), actor, flow.projectId, flow.id])}`
+  : `mantis.loop.draft:${actor ?? "local"}:${flow.id}`;
 
 function savedDraft(actor: number | undefined, flow: Workflow): { base: Workflow; draft: Workflow } {
   try {
@@ -42,7 +48,7 @@ export function Workflows({ id, project, projects, session }: {
   const [creation, setCreation] = useState<Workflow | "new">();
   const writable = projects.filter(item => canWrite(session, item));
   const scope = writable.some(item => item.id === project) ? project : "";
-  const query = useQuery(useCallback((signal: AbortSignal) => workflows.list(project, signal), [project]), id ? 0 : 5000);
+  const query = useQuery(useCallback((signal: AbortSignal) => workflows.list(project, { signal }), [project]), id ? 0 : 5000);
   const detail = useQuery(useCallback((signal: AbortSignal) => id ? workflows.get(id, signal) : Promise.resolve(null), [id]), id ? 5000 : 0);
   const flows = query.value ?? [];
   const start = (flow: Workflow) => {
@@ -54,7 +60,8 @@ export function Workflows({ id, project, projects, session }: {
     return <Stack spacing={2}>
       <Link href={routeHref("workflows", "", project)}>{t("返回 LOOP 列表", "Back to LOOPs")}</Link>
       <LoadFeedback loading={detail.loading} error={errorText(detail.error)} retry={detail.refresh} />
-      {detail.value && <WorkflowEditor key={detail.value.id} server={detail.value} session={session} list={flows} projects={projects}
+      {embeddedExecution && detail.value && detail.value.projectId !== project && <LoadFeedback error={t("LOOP 不属于当前项目。", "This LOOP belongs to a different project.")} />}
+      {detail.value && (!embeddedExecution || detail.value.projectId === project) && <WorkflowEditor key={detail.value.id} server={detail.value} session={session} list={flows} projects={projects}
         scope={project} onCopy={() => setCreation(detail.value!)} />}
       {creation && <WorkflowCopy source={creation === "new" ? undefined : creation} projects={writable} scope={scope}
         close={() => setCreation(undefined)} done={start} />}
@@ -147,11 +154,18 @@ function WorkflowEditor({ server, session, list, projects, scope, onCopy }: {
   const matchingProject = writable.find(project => project.id === (scope || base.projectId));
   const dirty = JSON.stringify(draft) !== JSON.stringify(base);
   const conflict = (server.revision ?? 0) > (base.revision ?? 0);
+  const notificationProject = session.notificationsEnabled && !base.generic ? base.projectId : undefined;
+  const notificationBots = useQuery(useCallback((signal: AbortSignal) => notificationProject ?
+    connectionsJson<Row[]>({ action: "listBots", projectId: notificationProject }, signal) : Promise.resolve([]), [notificationProject]));
+  const legacyBindings = draft.nodes.flatMap(node => node.notifications ?? []);
+  const notificationBot = draft.notifications?.[0]?.botId ??
+    (legacyBindings.find(binding => binding.scope === "run") ?? legacyBindings[0])?.botId ?? "";
+  const availableBots = notificationBots.value?.filter(bot => bot.enabled === true && object(bot.target).verifiedAt) ?? [];
   const key = draftKey(session.user?.id, base);
   const selected = draft.nodes.find(node => node.id === active) ?? draft.nodes[0];
   const catalogProject = base.projectId || scope || undefined;
   const roles = useQuery(useCallback((signal: AbortSignal) => base.generic
-    ? client.http.json<{ id: string; name: string }[]>(`/api/workflows/${encodeURIComponent(base.id)}/agents`, { signal })
+    ? workflows.templateAgents(base.id, signal)
     : workflows.resources("agents", catalogProject, signal), [base.id, base.generic, catalogProject]));
   const sandboxes = useQuery(useCallback((signal: AbortSignal) => workflows.resources("sandboxes", catalogProject, signal), [catalogProject]));
 
@@ -265,6 +279,24 @@ function WorkflowEditor({ server, session, list, projects, scope, onCopy }: {
             {(sandboxes.value ?? []).map(item => <MenuItem value={item.id} key={item.id}>{item.name}</MenuItem>)}
           </TextField>
         </Stack>
+        {notificationProject && <>
+          <LoadFeedback loading={notificationBots.loading} error={errorText(notificationBots.error)} retry={notificationBots.refresh} />
+          <TextField select size="small" label={t("工作流通知", "Workflow notification")} value={notificationBot}
+            disabled={!canEdit || !notificationBots.value} sx={{ width: { xs: "100%", sm: 320 } }}
+            onChange={e => {
+              const id = e.target.value;
+              setDraft(current => ({
+                ...current,
+                notifications: id ? [{ botId: id, events: ["succeeded"], scope: "run" }] : [],
+                nodes: current.nodes.map(node => node.notifications?.length ? { ...node, notifications: [] } : node),
+              }));
+            }}>
+            <MenuItem value="">{t("关闭通知", "Notifications off")}</MenuItem>
+            {notificationBot && !availableBots.some(bot => bot.id === notificationBot) &&
+              <MenuItem value={notificationBot} disabled>{t("已绑定的机器人不可用", "Bound bot unavailable")}</MenuItem>}
+            {availableBots.map(bot => <MenuItem key={text(bot.id)} value={text(bot.id)}>{text(bot.name)}</MenuItem>)}
+          </TextField>
+        </>}
       </Stack>
     </Paper>
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0,1fr)", md: "minmax(0,1fr) 325px" }, gap: 2 }}>
@@ -288,9 +320,9 @@ function WorkflowEditor({ server, session, list, projects, scope, onCopy }: {
     </Box>
     {history && <WorkflowHistory flow={base} allowRestore={canEdit && !dirty} close={() => setHistory(false)}
       restore={revision => { setHistory(false); void mutate(async () => { await requireCurrentRevision(); return workflows.restore(base.id, revision); }, true); }} />}
-    {matchingProject && startRun && <StartRun projects={[matchingProject]} project={matchingProject.id} workflowId={base.id}
+    {matchingProject && startRun && <StartRun projects={[matchingProject]} project={matchingProject.id} workflowId={base.id} session={session}
       close={() => setStartRun(false)} started={run => { location.hash = routeHref("runs", run.id, matchingProject.id); }} />}
-    {assistant && catalogProject && <WorkflowAssistant flow={draft} projectId={catalogProject}
+    {assistant && catalogProject && <WorkflowAssistant flow={draft} projectId={catalogProject} editable={canEdit}
       close={() => setAssistant(false)} apply={next => { setDraft(next); setAssistant(false); }} />}
     {advanced && <WorkflowAdvanced draft={draft} close={() => setAdvanced(false)} change={next => { setDraft(next); setAdvanced(false); }} />}
   </Stack>;

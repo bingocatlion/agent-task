@@ -776,8 +776,8 @@ func TestSecurityHeadersAndSameOriginCORS(t *testing.T) {
 			if !strings.Contains(policy, "sandbox allow-scripts;") || strings.Contains(policy, "allow-same-origin") || !strings.Contains(policy, "connect-src 'none'") || !strings.Contains(policy, "script-src 'unsafe-inline'") {
 				t.Fatalf("HTML preview must execute scripts in an isolated origin: %s", policy)
 			}
-		} else if !strings.Contains(policy, "script-src 'self';") {
-			t.Fatalf("chat application must retain its strict script policy: %s", policy)
+		} else if !strings.Contains(policy, "script-src 'self' 'wasm-unsafe-eval';") {
+			t.Fatalf("chat scripts must be same-origin and allow Rust WASM without inline JavaScript or JavaScript eval: %s", policy)
 		}
 	}
 

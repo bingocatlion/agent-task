@@ -1,0 +1,25 @@
+{
+  "kind": "mantis-mcp-compound-configuration-live-verification",
+  "passed": true,
+  "targetPatchSHA256": "7eea695b644dea5e7f1ac04d0a7a891dbb58a222a0643fa17caf34ce2c8f2631",
+  "results": {
+    "mongo": {
+      "durationSeconds": 2.96,
+      "database": "7.0.34 local single-node replica set",
+      "log": "mcp-fixed-r3.MhucqY/mcp-mongo-live-race.log"
+    },
+    "scylla": {
+      "durationSeconds": 7.3,
+      "database": "ScyllaDB 2025.1.17 local RF1 development fixture",
+      "log": "mcp-fixed-r4.PgiKOm/scylla-mcp-live-race.log"
+    }
+  },
+  "behavior": "Compound project/global CRUD and imported market records, internal file bytes, missing files, unauthorized actors and invalid scopes checked through each real selected backend.",
+  "previousAttempts": "R1 missing Docker path, R2 blocked on OpenSpec-only SHA divergence, R3 Scylla readiness missing rg. R4 used the same frozen compiler inputs and archived race executable with absolute grep; R3 Mongo was already green.",
+  "reusedRaceArchiveSHA256": "bf9ffd395cab440fcb01c8ddf96b91ff5ca095feab9f92fdacf628f96d4235a2",
+  "minimumPhysicalAvailableBytes": 6603808768,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned Docker containers/networks stopped/removed and both RAM mounts ejected.",
+  "rawEvidenceFiles": 100,
+  "rawEvidenceManifestSHA256": "44af1d1c17e76b35c1569ab55299f91e2c125da73a4891e66d676ac801dc6083"
+}

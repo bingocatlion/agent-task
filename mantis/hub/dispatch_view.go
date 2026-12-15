@@ -38,6 +38,60 @@ type ProjectDispatchView struct {
 	SpecKey string `json:"spec_key"`
 }
 
+// DispatchLink is the project-scoped reference to a specific dispatch attempt.
+type DispatchLink struct {
+	DispatchView
+	TaskID string `json:"task_id"`
+}
+
+func (s *Store) dispatchLink(ctx context.Context, actor Actor, project, request string) (DispatchLink, error) {
+	if err := projectAccess(actor, project); err != nil {
+		return DispatchLink{}, err
+	}
+	if !validID(request) {
+		return DispatchLink{}, fault("VALIDATION", "A request ID is required.")
+	}
+	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (DispatchLink, error) {
+		d, err := getDispatch(ctx, tx, project, request)
+		if errors.Is(err, sql.ErrNoRows) {
+			return DispatchLink{}, fault("NOT_FOUND", "Dispatch not found.")
+		}
+		if err != nil {
+			return DispatchLink{}, err
+		}
+		return DispatchLink{DispatchView: runtimeDispatchView(request, d.Dispatch), TaskID: d.TaskID}, nil
+	})
+}
+
+// ExecutionProject identifies the workbench project behind an enabled dispatch binding.
+type ExecutionProject struct {
+	BaseURL         string `json:"base_url"`
+	PlatformProject string `json:"platform_project"`
+}
+
+func workbenchProjects(targets []DispatchBinding) []ExecutionProject {
+	projects := make([]ExecutionProject, 0, len(targets))
+	seen := make(map[ExecutionProject]struct{}, len(targets))
+	for _, target := range targets {
+		project := ExecutionProject{BaseURL: target.BaseURL, PlatformProject: target.PlatformProject}
+		if _, exists := seen[project]; !exists {
+			projects = append(projects, project)
+			seen[project] = struct{}{}
+		}
+	}
+	return projects
+}
+
+func (s *Store) executionProjects(ctx context.Context, actor Actor, project string) ([]ExecutionProject, error) {
+	if err := projectAccess(actor, project); err != nil {
+		return nil, err
+	}
+	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) ([]ExecutionProject, error) {
+		targets, err := sqlite.ListEnabledRunnerBindings(ctx, tx, project)
+		return workbenchProjects(targets), err
+	})
+}
+
 // ProjectDispatches lists the latest execution for each task in the project.
 // The full execution history remains available through the platform itself.
 func (s *Store) ProjectDispatches(ctx context.Context, actor Actor, project string) ([]ProjectDispatchView, error) {

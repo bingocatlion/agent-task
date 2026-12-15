@@ -1,0 +1,215 @@
+{
+  "archiveSHA256": "f1c5c4f265f3115703abd1e4a2c4bec3206171daa8df41741fb653e908116eef",
+  "stages": [
+    {
+      "stage": "candidate-on-legacy",
+      "web": "current",
+      "version": "1.0.0",
+      "specSHA256": "3a947726344262e36d1590ee2fed135a28755fda2fd798b92ce08f2ac2e05778",
+      "run": "run-1797116163708135000",
+      "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+      "hubTask": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+      "existingCookie": true,
+      "assets": {
+        "previous": 200,
+        "candidate": 200
+      },
+      "approval": {
+        "run": "run-1797116164006153000",
+        "code": 200,
+        "node": "gate",
+        "expected": {
+          "status": "waiting_approval",
+          "attempt": 1,
+          "reworkCount": 0
+        },
+        "reviewer": null,
+        "decisionSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915"
+      }
+    },
+    {
+      "stage": "legacy-on-candidate",
+      "web": "previous",
+      "version": "1.0.0",
+      "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+      "run": "run-1797116163708135000",
+      "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+      "hubTask": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+      "existingCookie": true,
+      "assets": {
+        "previous": 200,
+        "candidate": 200
+      },
+      "approval": {
+        "run": "run-1797116164006153000",
+        "code": 200,
+        "node": "gate",
+        "expected": {
+          "status": "waiting_approval",
+          "attempt": 1,
+          "reworkCount": 0
+        },
+        "reviewer": "portal-execution-user",
+        "decisionSHA256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+      }
+    },
+    {
+      "stage": "canary",
+      "web": "current",
+      "version": "1.0.0",
+      "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+      "run": "run-1797116163708135000",
+      "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+      "hubTask": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+      "existingCookie": true,
+      "assets": {
+        "previous": 200,
+        "candidate": 200
+      },
+      "standalone": {
+        "explicitPath": 200,
+        "defaultPath": 200,
+        "run": "run-1797116163708135000",
+        "explicitUi": "MUI",
+        "defaultBodySHA256": "354db58b172bc365815aa1a4ba124688a8c9a507f48836295ddd3661a531021b",
+        "defaultUrl": "/"
+      }
+    },
+    {
+      "stage": "rollback",
+      "web": "previous",
+      "version": "1.0.0",
+      "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+      "run": "run-1797116163708135000",
+      "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+      "hubTask": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+      "existingCookie": true,
+      "assets": {
+        "previous": 200,
+        "candidate": 200
+      },
+      "standalone": {
+        "explicitPath": 200,
+        "defaultPath": 200,
+        "run": "run-1797116163708135000",
+        "explicitUi": "MUI",
+        "defaultBodySHA256": "d7eb9d8d08dc7d760a0cf42f6d7adf13ef73f7f92fee958abc312826048de047",
+        "defaultUrl": "/"
+      }
+    },
+    {
+      "stage": "restore-candidate",
+      "web": "current",
+      "version": "1.0.0",
+      "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+      "run": "run-1797116163708135000",
+      "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+      "hubTask": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+      "existingCookie": true,
+      "assets": {
+        "previous": 200,
+        "candidate": 200
+      }
+    }
+  ],
+  "historicalRun": {
+    "run": "run-1797116163708135000",
+    "event": "obs-1797116163725489000",
+    "artifact": "artifact-1797116163725487000-1",
+    "sha256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915"
+  },
+  "project": "portal-first",
+  "hubTaskId": "t_26fbc229a42c36104f9b9b5e676a567fa494a6f9184f41dfc08fcbbb8147ba91",
+  "previousWebEntry": "assets/index-1Qchih2e.js",
+  "currentWebEntry": "assets/index-tRCcW2QB.js",
+  "previousExecutionSHA256": "89c1b010bf030e37f342ce98298b2af00884425cf5a458419a6f63600ab4b904",
+  "candidateExecutionSHA256": "0b934619ea2e365ff5a7b2d57f74416b89c0e67d672ab880a2c72234e239094b",
+  "previousPortalSHA256": "8afc92397566b71600cf4340f4ae2892719b307f186de913e93ac52c926446f1",
+  "candidatePortalSHA256": "da267df14360c93ebe5c04c92b7374db2a4c20887702b4faa963f4e5f2c2e047",
+  "executionBackend": "MySQL 8.4.13; historical source and upgraded isolated clone",
+  "hubBackend": "SQLite",
+  "sameOriginMount": "/team/mantis",
+  "protocolPreflight": {
+    "supported": 1,
+    "rejected": [
+      "missing",
+      2
+    ],
+    "businessRequestsWhileBlocked": 0,
+    "retry": "signed-in"
+  },
+  "recordedAt": "2026-12-12T22:57:38.992566+00:00",
+  "nativeTlsPreflight": {
+    "accepted": [
+      "previous portal v1",
+      "candidate portal v1"
+    ],
+    "rejected": [
+      "untrusted CA",
+      "hostname mismatch",
+      "protocol 2"
+    ]
+  },
+  "archiveFilesVerified": 95,
+  "previousArchiveSHA256": "80164ec197bab0161c05d94c5a9d3f13962b1274861ba191ac9a64753be13ce3",
+  "permissions": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1797116329290356000",
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-Df7pIKPB.wasm"
+    ],
+    "dispatchLinks": {
+      "task": "t_e7788ff82c0624364af90d8ce6607d70d02ea693967901196e533238685a14f3",
+      "runner": "runner-5O8p73V9K_LS_3iH",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797116330167957000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797116331104698000",
+      "webTask": "t_50ee4c7f3c811bcc74a49d8f9dc69036e897eb0afcf3b03dcfb4f37e88b020fc"
+    },
+    "browserDispatch": {
+      "task": "t_50ee4c7f3c811bcc74a49d8f9dc69036e897eb0afcf3b03dcfb4f37e88b020fc",
+      "run": "run-1797116334696516000",
+      "request": "runner-dispatch-ffc00acdac299387a7a6994e2ee16dcf",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+      "streamCursors": {
+        "after": "11",
+        "logsAfter": "11"
+      },
+      "binaryArtifact": {
+        "bytes": 8388608,
+        "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+        "contentRange": "bytes 4194300-4194307/8388608"
+      },
+      "revocation": {
+        "closed": true,
+        "reconnect": 403,
+        "range": 403,
+        "approval": {
+          "run": "run-1797116331104698000",
+          "viewer": 403,
+          "revoked": 403,
+          "refreshedDeepLinkDenied": true
+        }
+      }
+    }
+  }
+}

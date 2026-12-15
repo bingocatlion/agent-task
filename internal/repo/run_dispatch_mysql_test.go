@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
@@ -47,14 +47,14 @@ func TestMySQLMantisDispatchMigrationPreservesExistingRun(t *testing.T) {
 	}
 	var previousModels []any
 	for _, model := range allModels() {
-		if _, dispatch := model.(RunDispatch); !dispatch {
+		if _, dispatch := model.(runDispatchRow); !dispatch {
 			previousModels = append(previousModels, model)
 		}
 	}
 	if err := db.AutoMigrate(previousModels...); err != nil {
 		t.Fatal(err)
 	}
-	if db.Migrator().HasTable(&RunDispatch{}) {
+	if db.Migrator().HasTable(&runDispatchRow{}) {
 		t.Fatal("dispatch table already exists in the previous schema")
 	}
 	old := domain.Run{ID: "run-before-050", WorkflowID: "existing-flow", Status: "succeeded", Input: "existing input"}
@@ -81,10 +81,10 @@ func TestMySQLMantisDispatchMigrationPreservesExistingRun(t *testing.T) {
 	if got, err := upgraded.RunWithNodes(old.ID); err != nil || got.Input != old.Input || got.Status != old.Status || got.WorkflowID != old.WorkflowID {
 		t.Fatalf("old run after migration 050: %+v (%v)", got, err)
 	}
-	if _, err := upgraded.RunForDispatch("project", "d_existing", ""); !errors.Is(err, ErrRunDispatchNotFound) {
+	if _, err := upgraded.RunForDispatch("project", "d_existing", ""); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
 		t.Fatalf("migration must leave old runs unkeyed, got %v", err)
 	}
-	dispatch := RunDispatch{ProjectID: "project", DispatchKey: "d_new", Fingerprint: strings.Repeat("a", 64), CreatedAt: time.Now().UTC()}
+	dispatch := runstore.Dispatch{ProjectID: "project", DispatchKey: "d_new", Fingerprint: strings.Repeat("a", 64)}
 	newRun := domain.Run{ID: "run-after-050", WorkflowID: old.WorkflowID, Status: "queued", Input: "new input"}
 	if run, created, err := upgraded.CreateDispatchedRun(newRun, dispatch); err != nil || !created || run.ID != newRun.ID {
 		t.Fatalf("insert keyed run: id=%s created=%v error=%v", run.ID, created, err)

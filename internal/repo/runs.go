@@ -14,7 +14,9 @@ import (
 	"unicode/utf8"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/observability"
+	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
 )
@@ -115,11 +117,78 @@ func (r *RunsRepo) Runs() []domain.Run {
 	return out
 }
 
+// RunsForRecovery lists only live run headers. The recovery loop opens the
+// graph for a candidate after checking its run kind and current status.
+func (r *RunsRepo) RunsForRecovery() ([]domain.Run, error) {
+	var rows []runRow
+	query := r.DB.Where("status IN ? AND (kind IS NULL OR kind <> ?)", []string{"running", "waiting"}, domain.RunKindWorkspace).
+		Order("created_at DESC, id")
+	if err := query.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	runs := make([]domain.Run, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, runFromRow(row))
+	}
+	return runs, nil
+}
+
 // RunSummaries returns list-safe Run data. The database removes large node
 // output and workflow snapshots before transfer instead of loading them just to
 // discard them in the HTTP layer.
 func (r *RunsRepo) RunSummaries() ([]domain.Run, error) {
 	return r.RunSummariesFor(domain.AnalyticsFilter{}, "")
+}
+
+var _ runstore.ProjectArchiveRunReader = (*RunsRepo)(nil)
+
+// ProjectArchiveRunCandidates needs only status and the stored scope, never
+// the workflow, inputs, or child rows. Legacy issue ownership is left to the
+// separately selected issue store.
+func (r *RunsRepo) ProjectArchiveRunCandidates(projectID string) ([]domain.Run, error) {
+	return r.projectArchiveRunCandidates(r.DB, projectID)
+}
+
+func (r *RunsRepo) projectArchiveRunCandidates(db *gorm.DB, projectID string) ([]domain.Run, error) {
+	project := r.sqlExecutionContextJSONText("projectId")
+	issue := r.sqlExecutionContextJSONText("issueId")
+	purpose := r.sqlExecutionContextJSONText("purpose")
+	status := "TRIM(status)"
+	if r.isMySQL() {
+		// The domain recognizes exact status values even under a MySQL
+		// case-insensitive collation.
+		status = "CAST(" + status + " AS BINARY)"
+	}
+	var rows []struct {
+		ID        string
+		ProjectID string
+		IssueID   string
+		Purpose   string
+		Status    string
+	}
+	q := r.runProjectCandidates(db.Table("runs"), []string{projectID})
+	err := q.Select("id, COALESCE("+project+", '') AS project_id, COALESCE("+issue+", '') AS issue_id, "+
+		"COALESCE("+purpose+", '') AS purpose, COALESCE(status, '') AS status").
+		Where("("+status+" NOT IN ? OR status IS NULL)", []string{"succeeded", "failed", "cancelled"}).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]domain.Run, 0, len(rows))
+	for _, row := range rows {
+		ec := domain.TelemetryContext{ProjectID: row.ProjectID, IssueID: row.IssueID, Purpose: row.Purpose}
+		if !ec.IsEvolutionReplay() && !domain.TerminalRunStatus(row.Status) {
+			runs = append(runs, domain.Run{ID: row.ID, Status: row.Status, ExecutionContext: ec})
+		}
+	}
+	return runs, nil
+}
+
+// runProjectCandidates retains unstamped legacy runs for later issue-scope
+// resolution. This is only candidate filtering and does not resolve ownership.
+func (r *RunsRepo) runProjectCandidates(q *gorm.DB, projectIDs []string) *gorm.DB {
+	project := r.sqlExecutionContextJSONText("projectId")
+	return q.Where(project+" IN ? OR "+project+" IS NULL OR "+project+" = ''", projectIDs)
 }
 
 // RunSummariesFor filters headers before loading child rows. Project fallback
@@ -143,8 +212,7 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 	}
 	q := r.DB
 	if filter.ProjectIDs != nil {
-		expr := r.sqlExecutionContextJSONText("projectId")
-		q = q.Where(expr+" IN ? OR "+expr+" IS NULL OR "+expr+" = ''", filter.ProjectIDs)
+		q = r.runProjectCandidates(q, filter.ProjectIDs)
 	}
 	if filter.WorkflowID != "" {
 		q = q.Where("workflow_id = ?", filter.WorkflowID)
@@ -178,6 +246,9 @@ func (r *RunsRepo) runSummariesFor(filter domain.AnalyticsFilter, issueID string
 		snapshotExpr = `JSON_OBJECT('id', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.id')), 'name', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.name')),
 			'collaborationMode', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.collaborationMode')), 'status', JSON_UNQUOTE(JSON_EXTRACT(snapshot, '$.status')),
 			'version', JSON_EXTRACT(snapshot, '$.version'), 'publishedRevision', JSON_EXTRACT(snapshot, '$.publishedRevision')) AS snapshot`
+	}
+	if r.isPostgres() {
+		snapshotExpr = r.postgresJSONProjection("snapshot", "id", "name", "collaborationMode", "status", "version", "publishedRevision") + " AS snapshot"
 	}
 	if err := q.Select("id", "kind", "workflow_id", "status", "admission_state", "queue_entered_at", "quota_exempt", "cancel_requested", "pause_requested", "human_context", "revision", "SUBSTR(input, 1, 500) AS input", "repository", "repositories", snapshotExpr, "execution_context", "usage_json", "tool_calls", "telemetry_sequence", "log_sequence", "owner_instance_id", "lease_until", "execution_generation", "workspace_host", "workspace_root", "workspace_cleaned_at", "created_at", "updated_at").
 		Order("created_at DESC, id DESC").
@@ -303,18 +374,20 @@ func (r *RunsRepo) RunsWithActiveNodes() map[string]bool {
 }
 
 func (r *RunsRepo) Run(id string) (domain.Run, bool) {
-	row, ok := takeRun(r.DB, id)
-	if !ok {
+	run, err := r.ReadEvaluationRun(id)
+	if err != nil {
 		return domain.Run{}, false
 	}
-	run := runFromRow(row)
-	if err := r.loadRunNodes(&run); err != nil {
-		return domain.Run{}, false
+	return run, run.ID != ""
+}
+
+func (r *RunsRepo) ReadEvaluationRun(id string) (domain.Run, error) {
+	run, err := r.RunWithNodes(id)
+	if err != nil || run.ID == "" {
+		return run, err
 	}
-	if err := r.loadRunHeavy(&run); err != nil {
-		return domain.Run{}, false
-	}
-	return run, true
+	err = r.loadRunHeavy(&run)
+	return run, err
 }
 
 // RunHeader reads identity, execution scope and workspace binding without loading the snapshot,
@@ -332,10 +405,7 @@ func (r *RunsRepo) RunHeader(id string) (domain.Run, error) {
 // RunWorkflowProjectID reads the frozen project association without loading
 // the workflow graph or execution data.
 func (r *RunsRepo) RunWorkflowProjectID(id string) (string, error) {
-	project := "JSON_EXTRACT(snapshot, '$.projectId')"
-	if r.isMySQL() {
-		project = "JSON_UNQUOTE(" + project + ")"
-	}
+	project := r.sqlColumnJSONText("snapshot", "projectId")
 	var row struct{ ProjectID string }
 	err := r.DB.Table("runs").Select(project+" AS project_id").Where("id = ?", id).Scan(&row).Error
 	return strings.TrimSpace(row.ProjectID), err
@@ -555,10 +625,7 @@ func (r *RunsRepo) LiveSandboxRunIDs() []string {
 // own a workspace. Their images must outlive catalog edits: once an idle
 // container is discarded, the retry recreates it from the same image.
 func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
-	expr := "json_extract(snapshot, '$.sandboxSnapshot.dockerfile')"
-	if r.isMySQL() {
-		expr = "JSON_EXTRACT(snapshot, '$.sandboxSnapshot.dockerfile')"
-	}
+	expr := r.sqlColumnJSONValue("snapshot", "sandboxSnapshot.dockerfile")
 	var raws []string
 	if err := r.DB.Model(&runRow{}).Where("workspace_cleaned_at IS NULL").
 		Where(expr+" IS NOT NULL").Pluck(expr, &raws).Error; err != nil {
@@ -635,23 +702,6 @@ func (r *RunsRepo) topLevelSOPCleanupRuns(query *gorm.DB) []domain.Run {
 	return runs
 }
 
-// RunsAwaitingBuiltPreview returns runs whose static-site build already
-// succeeded and whose workspace is still on disk, but which have no preview
-// row yet. The run may still be waiting on a later gate.
-func (r *RunsRepo) RunsAwaitingBuiltPreview() []string {
-	var ids []string
-	err := r.DB.Model(&runRow{}).
-		Select("DISTINCT runs.id").
-		Joins("JOIN run_nodes ON run_nodes.run_id = runs.id AND run_nodes.node_id = ? AND run_nodes.status = ?", domain.PreviewBuildNodeID, "succeeded").
-		Joins("LEFT JOIN run_previews ON run_previews.run_id = runs.id").
-		Where("runs.workspace_cleaned_at IS NULL AND runs.status <> ? AND run_previews.id IS NULL", "cancelled").
-		Pluck("runs.id", &ids).Error
-	if err != nil {
-		return nil
-	}
-	return ids
-}
-
 // ClaimRunWorkspaceCleanup atomically makes an expired terminal workspace
 // unavailable before cleanup starts. This prevents a concurrent retry from
 // reusing a directory while a local deletion or durable Runner cleanup is in
@@ -687,10 +737,19 @@ func (r *RunsRepo) loadRunNodes(run *domain.Run) error {
 // Engine state reads retain the complete payload through loadRunNodes.
 func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 	parts := []string{"payload"}
+	postgres := "payload::jsonb"
 	for _, field := range []struct {
 		name  string
 		limit int
 	}{{"output", 2501}, {"error", 1201}, {"feedback", 801}, {"activity", 301}} {
+		if r.isPostgres() {
+			value := r.sqlColumnJSONValue("payload", field.name)
+			scalar := r.sqlPayloadJSONText(field.name)
+			postgres = fmt.Sprintf("jsonb_set(%s, '{%s}', CASE WHEN json_typeof(%s) = 'string' "+
+				"THEN to_jsonb(SUBSTR(%s, 1, %d)) ELSE COALESCE(%s::jsonb, 'null'::jsonb) END)",
+				postgres, field.name, value, scalar, field.limit, value)
+			continue
+		}
 		path := "'$." + field.name + "'"
 		extract := "JSON_EXTRACT(payload, " + path + ")"
 		text := extract
@@ -701,6 +760,9 @@ func (r *RunsRepo) runViewNodesQuery() *gorm.DB {
 		if !r.isMySQL() {
 			parts[len(parts)-1] = fmt.Sprintf("CASE WHEN JSON_TYPE(payload, %s) = 'text' THEN SUBSTR(%s, 1, %d) ELSE %s END", path, text, field.limit, extract)
 		}
+	}
+	if r.isPostgres() {
+		return r.DB.Select("run_id, node_id, " + postgres + " AS payload")
 	}
 	return r.DB.Select("run_id, node_id, JSON_SET(" + strings.Join(parts, ", ") + ") AS payload")
 }
@@ -734,15 +796,17 @@ func (r *RunsRepo) runNodeSummaries(ids []string) (map[string]map[string]*domain
 		'toolCalls', JSON_EXTRACT(payload, '$.toolCalls'),
 		'startedAt', JSON_EXTRACT(payload, '$.startedAt'),
 		'finishedAt', JSON_EXTRACT(payload, '$.finishedAt'),
-		'error', SUBSTR(%s, 1, 160)) AS payload`
-	errorExpr := "json_extract(payload, '$.error')"
-	if r.isMySQL() {
-		errorExpr = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.error'))"
+		'error', SUBSTR(%s, 1, 160))`
+	errorExpr := r.sqlPayloadJSONText("error")
+	projection = fmt.Sprintf(projection, errorExpr)
+	if r.isPostgres() {
+		fields := r.postgresJSONProjection("payload", "reworkCount", "provider", "model", "childRunId", "usage", "toolCalls", "startedAt", "finishedAt")
+		projection = fields + "::jsonb || jsonb_build_object('error', SUBSTR(" + errorExpr + ", 1, 160))"
 	}
 	for start := 0; start < len(ids); start += 500 {
 		batch := ids[start:min(start+500, len(ids))]
 		var rows []runNodeRow
-		if err := r.DB.Select("run_id, node_id, status, attempt, "+fmt.Sprintf(projection, errorExpr)).Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
+		if err := r.DB.Select("run_id, node_id, status, attempt, "+projection+" AS payload").Where("run_id IN ?", batch).Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
@@ -880,27 +944,6 @@ func (r *RunsRepo) runTimingEvents(ids []string) (map[string][]domain.RunEvent, 
 	return out, nil
 }
 
-// RunProjectIDs batches authorization metadata without loading run snapshots,
-// nodes, events or artifact content. Missing runs are absent from the map.
-func (r *RunsRepo) RunProjectIDs(ids []string) (map[string]string, error) {
-	out := make(map[string]string, len(ids))
-	project := r.sqlExecutionContextJSONText("projectId")
-	for start := 0; start < len(ids); start += 500 {
-		var rows []struct {
-			ID        string
-			ProjectID string
-		}
-		if err := r.DB.Table("runs").Select("id, "+project+" AS project_id").
-			Where("id IN ?", ids[start:min(start+500, len(ids))]).Scan(&rows).Error; err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			out[row.ID] = row.ProjectID
-		}
-	}
-	return out, nil
-}
-
 // RunExists performs a primary-key lookup without loading nodes or snapshots.
 func (r *RunsRepo) RunExists(id string) bool {
 	var row runRow
@@ -915,13 +958,12 @@ func (r *RunsRepo) TelemetryEventExists(runID, eventID string) bool {
 	if runID == "" || eventID == "" {
 		return false
 	}
-	expr := "json_extract(payload, '$.id')"
-	if r.isMySQL() {
-		expr = "JSON_UNQUOTE(JSON_EXTRACT(payload, '$.id'))"
+	expr := r.sqlPayloadJSONText("id")
+	if r.DB.Dialector.Name() == "sqlite" {
+		expr = "json_extract(" + sqliteTimelineJSON + ", '$.id')"
 	}
-	var count int64
-	err := r.DB.Table("run_telemetry").Where("run_id = ? AND "+expr+" = ?", runID, eventID).Limit(1).Count(&count).Error
-	return err == nil && count > 0
+	var record runTelemetryRow
+	return r.DB.Select("seq").Where("run_id = ? AND "+expr+" = ?", runID, eventID).Take(&record).Error == nil
 }
 
 func artifactFromRow(row runArtifactRow, withContent bool) domain.Artifact {
@@ -969,19 +1011,30 @@ func (r *RunsRepo) hydrateArtifact(art *domain.Artifact) error {
 	return nil
 }
 
-func (r *RunsRepo) OpenArtifactContent(ctx context.Context, runID, artifactID string) (domain.Artifact, io.ReadCloser, error) {
+type inlineArtifactReader struct{ *strings.Reader }
+
+func (r inlineArtifactReader) Close() error { return nil }
+
+func (r *RunsRepo) OpenArtifactContent(ctx context.Context, runID, artifactID string) (domain.Artifact, io.ReadSeekCloser, error) {
 	var row runArtifactRow
 	if err := r.DB.WithContext(ctx).Where("run_id = ? AND id = ?", runID, artifactID).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.Artifact{}, nil, runstore.ErrArtifactNotFound
+		}
 		return domain.Artifact{}, nil, err
 	}
 	art := artifactFromRow(row, false)
 	if art.BlobID != "" {
-		blob, body, err := r.OpenArtifactBlob(ctx, runID, art.BlobID)
+		blob, body, err := r.openArtifactBlob(ctx, runID, art.BlobID)
+		if err != nil {
+			return art, nil, err
+		}
 		art.Size = blob.Size
-		return art, body, err
+		art.SHA256 = blob.SHA256
+		return art, body, nil
 	}
 	art.Size = int64(len(row.Content))
-	return art, io.NopCloser(strings.NewReader(row.Content)), nil
+	return art, inlineArtifactReader{strings.NewReader(row.Content)}, nil
 }
 
 // FilterRunsByProject keeps runs stamped with projectID, or legacy runs whose
@@ -1092,7 +1145,7 @@ func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
 	return r.writeRunWithDispatch(run, nil, expectedRevision...)
 }
 
-func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *RunDispatch, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *runDispatchRow, expectedRevision ...int) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
 		err := r.writeRunOnce(run, lockKey, dispatch, expectedRevision...)
@@ -1105,19 +1158,30 @@ func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *RunDispatch, e
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDispatch, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDispatchRow, expectedRevision ...int) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
 	// Under MySQL REPEATABLE READ, a missing run ID takes a gap lock.
 	// A dispatch waiting on the workspace owner could then block the holder's
 	// insert. READ COMMITTED lets the owner row serialize these dispatches.
-	if lockKey != "" || workspaceAdmission || dispatch != nil {
+	if lockKey != "" || workspaceAdmission || dispatch != nil || hasIssueDispatchTask(run) || run.IssueDispatchGeneration != 0 {
 		opts = r.admissionTxOptions()
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		if lockKey != "" {
 			if err := lockAdmissionGate(r.deps, tx, lockKey); err != nil {
+				return err
+			}
+		}
+		var dispatchTask domain.Task
+		if run.IssueDispatchGeneration != 0 {
+			if dispatch != nil {
+				return inconsistentIssueDispatchRun()
+			}
+			var err error
+			dispatchTask, err = r.lockInitialIssueDispatch(tx, run)
+			if err != nil {
 				return err
 			}
 		}
@@ -1131,6 +1195,9 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDis
 		}
 		current, err := r.takeRunForUpdate(tx, run.ID)
 		if err == nil {
+			if run.IssueDispatchGeneration != 0 {
+				return inconsistentIssueDispatchRun()
+			}
 			if dispatch != nil {
 				return fmt.Errorf("new dispatch run ID %q already exists", run.ID)
 			}
@@ -1139,9 +1206,17 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDis
 					return err
 				}
 			}
-			if len(expectedRevision) > 0 && current.Revision != expectedRevision[0] {
-				return ErrRunDecisionStale
+			if len(expectedRevision) > 0 {
+				if current.Revision != expectedRevision[0] {
+					return ErrRunDecisionStale
+				}
+				if current.CancelRequested && (current.Status == "running" || current.Status == "waiting") {
+					return runstore.ErrRunCancelPending
+				}
 			}
+			// Even an unguarded worker write must advance from the persisted
+			// revision. A stale snapshot cannot recreate a previous version.
+			run.Revision = max(run.Revision, current.Revision+1)
 			if run.Generation != current.Generation {
 				return ErrRunLeaseLost
 			}
@@ -1158,8 +1233,17 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDis
 			if run.IsWorkspace() {
 				keepConversationRunFields(&run, current)
 			}
-		} else if err != gorm.ErrRecordNotFound {
-			return err
+		} else {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			// A missing Run does not hold a row lock at READ COMMITTED.
+			// Lock the legacy reservation before creating any Run state.
+			if run.IssueDispatchGeneration == 0 && hasIssueDispatchTask(run) {
+				if _, err := r.lockInitialIssueDispatch(tx, run); err != nil {
+					return err
+				}
+			}
 		}
 		if workspaceAdmission && current.Status != "running" && current.Status != "queued" {
 			if err := r.checkConversationWorkspaceForSOP(tx, run, current.ID == ""); err != nil {
@@ -1171,7 +1255,10 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDis
 				return ErrRunDecisionStale
 			}
 			if run.Status == "running" || (!run.PauseRequested && !run.CancelRequested) {
-				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{"cancel_requested": false, "pause_requested": false}).Error; err != nil {
+				if err := tx.Model(&runRow{}).Where("id = ?", run.ID).Updates(map[string]any{
+					"cancel_requested": false, "pause_requested": false,
+					"workspace_editor_id": 0, "workspace_edit_until": nil,
+				}).Error; err != nil {
 					return err
 				}
 			}
@@ -1184,11 +1271,62 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *RunDis
 				return err
 			}
 		}
-		return r.persistRun(tx, run, current)
+		return r.persistRun(tx, run, current, dispatchTask)
 	}, opts...)
 }
 
-func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error {
+// lockRunProjectEntry fences a new attempt or a Run entering a different
+// project. Updating or settling a Run already in that project stays allowed.
+func (r *RunsRepo) lockRunProjectEntry(tx *gorm.DB, run domain.Run, current runRow) error {
+	if domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() {
+		return nil
+	}
+	projectID := domain.RunProjectID(run, "")
+	issueID := run.ExecutionContext.IssueID
+	if current.ID != "" && !domain.TerminalRunStatus(current.Status) {
+		old := runFromRow(current)
+		oldProject := domain.RunProjectID(old, "")
+		if oldProject == projectID && (projectID != "" || old.ExecutionContext.IssueID == issueID) {
+			return nil
+		}
+		// Admission can stamp a legacy Run. Stamping its existing Issue
+		// project does not move the Run or acquire new work.
+		if oldProject == "" && projectID != "" && issueID != "" && old.ExecutionContext.IssueID == issueID {
+			scopes, err := r.issues.issueProjectIDs(tx, []string{issueID})
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(scopes[issueID]) == projectID {
+				return nil
+			}
+		}
+	}
+	if projectID != "" || issueID == "" {
+		return r.lockProjectForWork(tx, projectID)
+	}
+	scopes, err := r.issues.issueProjectIDs(tx, []string{issueID})
+	if err != nil {
+		return err
+	}
+	projectID = strings.TrimSpace(scopes[issueID])
+	if err := r.lockProjectForWork(tx, projectID); err != nil {
+		return err
+	}
+	currentProject, err := r.issues.lockIssueProjectScope(tx, issueID)
+	_, snapshotFound := scopes[issueID]
+	if !snapshotFound && errors.Is(err, issuestore.ErrIssueNotFound) {
+		return nil // A historical dangling link has no project authority.
+	}
+	if errors.Is(err, issuestore.ErrIssueNotFound) || (err == nil && (!snapshotFound || currentProject != projectID)) {
+		return issuestore.ErrIssueScopeChanged
+	}
+	return err
+}
+
+func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow, dispatchTask domain.Task) error {
+	if err := r.lockRunProjectEntry(tx, run, current); err != nil {
+		return err
+	}
 	var cur struct {
 		logs      int64
 		telemetry int64
@@ -1222,6 +1360,11 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow) error
 	}
 	if err != nil {
 		return fmt.Errorf("write run %s: %w", run.ID, err)
+	}
+	if dispatchTask.ID != "" {
+		if err := r.issues.startIssueDispatchAttempt(tx, dispatchTask, run); err != nil {
+			return err
+		}
 	}
 	// Nodes: upsert every node of the run.
 	for id, node := range run.Nodes {
@@ -1360,6 +1503,30 @@ func (r *RunsRepo) takeRunForUpdate(tx *gorm.DB, id string) (runRow, error) {
 	return row, err
 }
 
+func runLeaseFromRow(row runRow) runstore.Lease {
+	lease := runstore.Lease{Owner: row.OwnerInstanceID, Generation: row.Generation}
+	if row.LeaseUntil != nil {
+		lease.Until = *row.LeaseUntil
+	}
+	return lease
+}
+
+// takeOwnedRun locks the row before checking the deadline. A blocked writer
+// must not use the time at which it began waiting for the lock.
+func (r *RunsRepo) takeOwnedRun(tx *gorm.DB, runID, instanceID string, generation int) (runRow, error) {
+	row, err := r.takeRunForUpdate(tx, runID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return runRow{}, ErrRunLeaseLost
+	}
+	if err != nil {
+		return runRow{}, err
+	}
+	if !runLeaseFromRow(row).HeldBy(instanceID, generation, time.Now().UTC()) {
+		return runRow{}, ErrRunLeaseLost
+	}
+	return row, nil
+}
+
 func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
 	if strings.TrimSpace(instanceID) == "" || ttl <= 0 {
 		return ErrRunLeaseLost
@@ -1372,46 +1539,26 @@ func (r *RunsRepo) TryAcquireRunLease(runID, instanceID string, generation int, 
 			}
 			return err
 		}
-		if current.Status != "running" && current.Status != "waiting" && current.Status != "failed" && current.Status != "cancelled" && current.Status != "succeeded" {
-			return fmt.Errorf("run cannot be leased")
-		}
-		now := time.Now().UTC()
-		if current.OwnerInstanceID != "" && current.OwnerInstanceID != instanceID && current.LeaseUntil != nil && current.LeaseUntil.After(now) {
-			return ErrRunLeaseHeld
-		}
-		if generation != current.Generation && !(current.Generation == 0 && generation == 1) {
-			return ErrRunLeaseLost
-		}
-		newGeneration := current.Generation
-		if current.OwnerInstanceID == instanceID {
-			if generation != current.Generation {
-				return ErrRunLeaseLost
-			}
-			if current.Status != "running" {
-				newGeneration++
-			}
-		} else if current.Generation == 0 {
-			newGeneration = 1
-		} else {
-			newGeneration++
+		next, err := runLeaseFromRow(current).Acquire(current.Status, instanceID, generation, time.Now().UTC(), ttl)
+		if err != nil {
+			return err
 		}
 		return tx.Model(&runRow{}).Where("id = ?", runID).Updates(map[string]any{
-			"owner_instance_id": instanceID, "lease_until": now.Add(ttl), "execution_generation": newGeneration,
+			"owner_instance_id": next.Owner, "lease_until": next.Until, "execution_generation": next.Generation,
 		}).Error
 	})
 }
 
 func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl time.Duration) error {
-	res := r.DB.Model(&runRow{}).
-		Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
-		Update("lease_until", time.Now().UTC().Add(ttl))
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
+	if ttl <= 0 {
 		return ErrRunLeaseLost
 	}
-	return nil
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := r.takeOwnedRun(tx, runID, instanceID, generation); err != nil {
+			return err
+		}
+		return tx.Model(&runRow{}).Where("id = ?", runID).Update("lease_until", time.Now().UTC().Add(ttl)).Error
+	})
 }
 
 func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) error {
@@ -1430,15 +1577,9 @@ func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) err
 func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, host, root string) (bool, error) {
 	var bound bool
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		current, err := r.takeRunForUpdate(tx, runID)
+		current, err := r.takeOwnedRun(tx, runID, instanceID, generation)
 		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return ErrRunLeaseLost
-			}
 			return err
-		}
-		if current.OwnerInstanceID != instanceID || current.Generation != generation {
-			return ErrRunLeaseLost
 		}
 		if strings.TrimSpace(current.WorkspaceRoot) != "" {
 			if current.WorkspaceHost == host && current.WorkspaceRoot == root {
@@ -1460,19 +1601,23 @@ func (r *RunsRepo) BindRunWorkspace(runID, instanceID string, generation int, ho
 // bound host is gone and the checkout has to be rebuilt elsewhere.
 func (r *RunsRepo) RebindRunWorkspace(runID, instanceID string, generation int, host, root string) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		current, err := r.takeRunForUpdate(tx, runID)
-		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return ErrRunLeaseLost
-			}
+		if _, err := r.takeOwnedRun(tx, runID, instanceID, generation); err != nil {
 			return err
-		}
-		if current.OwnerInstanceID != instanceID || current.Generation != generation {
-			return ErrRunLeaseLost
 		}
 		return tx.Model(&runRow{}).Where("id = ?", runID).Updates(map[string]any{
 			"workspace_host": host, "workspace_root": root,
 		}).Error
+	})
+}
+
+// ActivateRunWorkspace reopens a checkout after it has been rebuilt locally.
+// An old holder cannot clear a cleanup marker after its execution lease ends.
+func (r *RunsRepo) ActivateRunWorkspace(runID, instanceID string, generation int) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := r.takeOwnedRun(tx, runID, instanceID, generation); err != nil {
+			return err
+		}
+		return tx.Model(&runRow{}).Where("id = ?", runID).Update("workspace_cleaned_at", nil).Error
 	})
 }
 
@@ -1805,21 +1950,10 @@ func repositoriesJSONValue(repositories []domain.RepositoryContext) any {
 const defaultLogPageSize = 100
 const maxLogPageSize = 200
 
-type LogPage struct {
-	Logs       []domain.LogRecord `json:"logs"`
-	Sequence   int64              `json:"sequence"`
-	NextAfter  int64              `json:"nextAfter"`
-	NextBefore int64              `json:"nextBefore"`
-	HasMore    bool               `json:"hasMore"`
-}
+var _ runstore.Timeline = (*RunsRepo)(nil)
 
-type TelemetryPage struct {
-	Events     []domain.TelemetryEvent `json:"events"`
-	Sequence   int64                   `json:"sequence"`
-	NextAfter  int64                   `json:"nextAfter"`
-	NextBefore int64                   `json:"nextBefore"`
-	HasMore    bool                    `json:"hasMore"`
-}
+type LogPage = runstore.LogPage
+type TelemetryPage = runstore.TelemetryPage
 
 // ---------- Log pages ----------
 
@@ -1829,28 +1963,20 @@ func (r *RunsRepo) QueryRunLogs(runID, nodeID string, after, before int64, after
 	if err := r.DB.Select("log_sequence").Where("id = ?", runID).Take(&row).Error; err != nil {
 		return LogPage{}, fmt.Errorf("run not found")
 	}
-	if r.isMySQL() {
-		// The generated `level` column plus a JSON path filter keep this a
-		// single indexed query in production.
-		nodeWhere, nodeArgs := r.nodeIDFilter("$.context.nodeId", nodeID)
-		raws, hasMore, err := r.queryJSONSeqPage("run_logs", runID, nodeWhere, nodeArgs, sqlFilter{}, after, before, afterSet, beforeSet, limit)
-		if err != nil {
-			return LogPage{}, err
-		}
-		out := make([]domain.LogRecord, 0, len(raws))
-		for _, raw := range raws {
-			var rec domain.LogRecord
-			if json.Unmarshal(raw, &rec) == nil {
-				out = append(out, rec)
-			}
-		}
-		return finishLogPage(out, row.LogSequence, hasMore), nil
-	}
-	logs, err := r.loadRunLogsAll(runID)
+	// Bound the page before transferring log payloads, including on desktop.
+	nodeWhere, nodeArgs := r.nodeIDFilter("$.context.nodeId", nodeID)
+	raws, hasMore, err := r.queryJSONSeqPage("run_logs", runID, nodeWhere, nodeArgs, sqlFilter{}, after, before, afterSet, beforeSet, limit)
 	if err != nil {
 		return LogPage{}, err
 	}
-	return buildLogPage(logs, row.LogSequence, nodeID, after, before, afterSet, beforeSet, limit), nil
+	out := make([]domain.LogRecord, 0, len(raws))
+	for _, raw := range raws {
+		var rec domain.LogRecord
+		if json.Unmarshal(raw, &rec) == nil {
+			out = append(out, rec)
+		}
+	}
+	return finishLogPage(out, row.LogSequence, hasMore), nil
 }
 
 const maxLogDump = 20000
@@ -1886,35 +2012,47 @@ func (r *RunsRepo) QueryRunTelemetry(runID, nodeID, adapter string, after, befor
 	if err := r.DB.Select("telemetry_sequence").Where("id = ?", runID).Take(&row).Error; err != nil {
 		return TelemetryPage{}, fmt.Errorf("run not found")
 	}
-	if r.isMySQL() {
-		nodeWhere, nodeArgs := r.nodeIDFilter("$.nodeId", nodeID)
-		adapterFilter := adapterSQLFilter(adapter)
-		raws, hasMore, err := r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, adapterFilter, after, before, afterSet, beforeSet, limit)
-		if err != nil {
-			return TelemetryPage{}, err
-		}
-		out := make([]domain.TelemetryEvent, 0, len(raws))
-		for _, raw := range raws {
-			var rec domain.TelemetryEvent
-			if json.Unmarshal(raw, &rec) == nil {
-				out = append(out, rec)
-			}
-		}
-		return finishTelemetryPage(out, row.TelemetrySequence, hasMore), nil
+	nodeWhere, nodeArgs := r.nodeIDFilter("$.nodeId", nodeID)
+	column := "adapter"
+	switch r.DB.Dialector.Name() {
+	case "postgres":
+		column = "COALESCE(NULLIF(" + r.sqlPayloadJSONText("source.adapter") + ", ''), 'unknown')"
+		adapter = strings.TrimSpace(adapter)
+	case "sqlite":
+		// Older events may have no adapter. They still belong to the live view.
+		column = "COALESCE(json_extract(" + sqliteTimelineJSON + ", '$.source.adapter'), '')"
+	default:
+		adapter = strings.TrimSpace(adapter)
 	}
-	events, err := r.loadRunTelemetryAll(runID)
+	adapterFilter := adapterSQLFilter(adapter, column)
+	raws, hasMore, err := r.queryJSONSeqPage("run_telemetry", runID, nodeWhere, nodeArgs, adapterFilter, after, before, afterSet, beforeSet, limit)
 	if err != nil {
 		return TelemetryPage{}, err
 	}
-	return buildTelemetryPage(events, row.TelemetrySequence, nodeID, adapter, after, before, afterSet, beforeSet, limit), nil
+	out := make([]domain.TelemetryEvent, 0, len(raws))
+	for _, raw := range raws {
+		var rec domain.TelemetryEvent
+		if json.Unmarshal(raw, &rec) == nil {
+			out = append(out, rec)
+		}
+	}
+	return finishTelemetryPage(out, row.TelemetrySequence, hasMore), nil
 }
+
+// Old SQLite files can contain damaged payloads. JSON predicates must skip
+// them just as the former in-memory decoder did. Cast historic BLOB data to
+// text so both payload encodings use the same JSON paths.
+const sqliteTimelineJSON = "CASE WHEN json_valid(CAST(payload AS TEXT)) THEN CAST(payload AS TEXT) END"
 
 // nodeIDFilter renders the JSON path filter for the current dialect.
 func (r *RunsRepo) nodeIDFilter(path, nodeID string) (string, []any) {
 	if nodeID == "" {
 		return "", nil
 	}
-	return r.sqlJSONText(path) + " = ?", []any{path, nodeID}
+	if r.DB.Dialector.Name() == "sqlite" {
+		return "json_extract(" + sqliteTimelineJSON + ", ?) = ?", []any{path, nodeID}
+	}
+	return r.sqlJSONText() + " = ?", []any{path, nodeID}
 }
 
 type sqlFilter struct {
@@ -1922,19 +2060,19 @@ type sqlFilter struct {
 	args   []any
 }
 
-// adapterSQLFilter filters on the MySQL generated `adapter` column.
-func adapterSQLFilter(adapter string) sqlFilter {
+// column is a repository-controlled adapter expression.
+func adapterSQLFilter(adapter, column string) sqlFilter {
 	switch strings.TrimSpace(adapter) {
 	case "", "all":
 		return sqlFilter{}
 	case "hooks":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
+		return sqlFilter{clause: " AND " + column + " IN (?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks}}
 	case "otel":
-		return sqlFilter{clause: " AND adapter IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + column + " IN (?, ?)", args: []any{observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	case "live":
-		return sqlFilter{clause: " AND adapter NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
+		return sqlFilter{clause: " AND " + column + " NOT IN (?, ?, ?, ?)", args: []any{observability.AdapterHooks, observability.AdapterLegacyHooks, observability.AdapterOTEL, observability.AdapterLegacyOTEL}}
 	default:
-		return sqlFilter{clause: " AND adapter=?", args: []any{strings.TrimSpace(adapter)}}
+		return sqlFilter{clause: " AND " + column + "=?", args: []any{adapter}}
 	}
 }
 
@@ -1942,6 +2080,9 @@ func (r *RunsRepo) queryJSONSeqPage(table, runID, nodeWhere string, nodeArgs []a
 	var b strings.Builder
 	fmt.Fprintf(&b, "SELECT payload FROM %s WHERE run_id=?", table)
 	args := []any{runID}
+	if r.DB.Dialector.Name() == "sqlite" {
+		b.WriteString(" AND json_type(" + sqliteTimelineJSON + ") = 'object'")
+	}
 	if nodeWhere != "" {
 		b.WriteString(" AND ")
 		b.WriteString(nodeWhere)
@@ -2022,84 +2163,6 @@ func clampPageLimit(limit int) int {
 	return limit
 }
 
-func buildLogPage(logs []domain.LogRecord, seq int64, nodeID string, after, before int64, afterSet, beforeSet bool, limit int) LogPage {
-	filtered := make([]domain.LogRecord, 0, len(logs))
-	for _, rec := range logs {
-		if nodeID != "" && rec.Context.NodeID != nodeID {
-			continue
-		}
-		filtered = append(filtered, rec)
-	}
-	sortSliceStable(filtered, func(a, b domain.LogRecord) bool { return a.Sequence < b.Sequence })
-	page, hasMore := pageByCursor(len(filtered), after, before, afterSet, beforeSet, limit, func(i int) int64 { return filtered[i].Sequence })
-	out := make([]domain.LogRecord, 0, len(page))
-	for _, i := range page {
-		out = append(out, filtered[i])
-	}
-	return finishLogPage(out, seq, hasMore)
-}
-
-func buildTelemetryPage(events []domain.TelemetryEvent, seq int64, nodeID, adapter string, after, before int64, afterSet, beforeSet bool, limit int) TelemetryPage {
-	filtered := make([]domain.TelemetryEvent, 0, len(events))
-	for _, rec := range events {
-		if nodeID != "" && rec.NodeID != nodeID {
-			continue
-		}
-		if !observability.MatchAdapter(rec, adapter) {
-			continue
-		}
-		filtered = append(filtered, rec)
-	}
-	sortSliceStable(filtered, func(a, b domain.TelemetryEvent) bool { return a.Sequence < b.Sequence })
-	page, hasMore := pageByCursor(len(filtered), after, before, afterSet, beforeSet, limit, func(i int) int64 { return filtered[i].Sequence })
-	out := make([]domain.TelemetryEvent, 0, len(page))
-	for _, i := range page {
-		out = append(out, filtered[i])
-	}
-	return finishTelemetryPage(out, seq, hasMore)
-}
-
-func pageByCursor(n int, after, before int64, afterSet, beforeSet bool, limit int, seqAt func(int) int64) ([]int, bool) {
-	if n == 0 {
-		return nil, false
-	}
-	if afterSet {
-		idx := make([]int, 0, limit+1)
-		for i := 0; i < n; i++ {
-			if seqAt(i) <= after {
-				continue
-			}
-			idx = append(idx, i)
-			if len(idx) == limit+1 {
-				break
-			}
-		}
-		hasMore := len(idx) > limit
-		if hasMore {
-			idx = idx[:limit]
-		}
-		return idx, hasMore
-	}
-	idx := make([]int, 0, limit+1)
-	for i := n - 1; i >= 0; i-- {
-		if beforeSet && before > 0 && seqAt(i) >= before {
-			continue
-		}
-		idx = append(idx, i)
-		if len(idx) == limit+1 {
-			break
-		}
-	}
-	hasMore := len(idx) > limit
-	if hasMore {
-		idx = idx[:limit]
-	}
-	for i, j := 0, len(idx)-1; i < j; i, j = i+1, j-1 {
-		idx[i], idx[j] = idx[j], idx[i]
-	}
-	return idx, hasMore
-}
-
 func finishLogPage(logs []domain.LogRecord, seq int64, hasMore bool) LogPage {
 	page := LogPage{Logs: logs, Sequence: seq, HasMore: hasMore}
 	if len(logs) > 0 {
@@ -2162,8 +2225,12 @@ func (r *RunsRepo) ClearRunControl(id string) error {
 
 func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested bool) (domain.Run, error) {
 	now := time.Now().UTC()
-	allowed := "status IN ('running', 'waiting')"
-	res := r.DB.Model(&runRow{}).Where("id = ? AND "+allowed, id).Updates(map[string]any{
+	query := r.DB.Model(&runRow{}).Where("id = ? AND status IN ('running', 'waiting')", id)
+	if pauseRequested {
+		// A pause arriving after cancellation was committed cannot replace it.
+		query = query.Where("COALESCE(cancel_requested, ?) = ?", false, false)
+	}
+	res := query.Updates(map[string]any{
 		"cancel_requested": cancelRequested,
 		"pause_requested":  pauseRequested,
 		"revision":         gorm.Expr("revision + 1"),
@@ -2173,8 +2240,12 @@ func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested 
 		return domain.Run{}, fmt.Errorf("request run control: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		if _, ok := takeRun(r.DB, id); !ok {
+		row, ok := takeRun(r.DB, id)
+		if !ok {
 			return domain.Run{}, fmt.Errorf("run not found")
+		}
+		if pauseRequested && row.CancelRequested && (row.Status == "running" || row.Status == "waiting") {
+			return domain.Run{}, runstore.ErrRunCancelPending
 		}
 		return domain.Run{}, fmt.Errorf("run is not active")
 	}
@@ -2183,14 +2254,6 @@ func (r *RunsRepo) requestRunControl(id string, cancelRequested, pauseRequested 
 		return domain.Run{}, fmt.Errorf("run not found")
 	}
 	return runFromRow(row), nil
-}
-
-func sortSliceStable[T any](values []T, less func(a, b T) bool) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && less(values[j], values[j-1]); j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
 }
 
 // PutRunAtRevision fences a chat-card decision against concurrent API/worker

@@ -1,0 +1,410 @@
+{
+  "task": "deliver-mantis-execution-desktop-web/6.6",
+  "recordedAt": "2026-12-12T23:16:34.569133+00:00",
+  "localDesktop": {
+    "artifact": "Mantis-0.1.0-macos-arm64-20261213-adhoc.dmg",
+    "sha256": "154b9accc16cb3cd177884d30bfea8fc72d90d5ff2fa3957a1187279c12c3cd9",
+    "applicationVersion": "0.1.0",
+    "topology": "two independent SQLite databases",
+    "hubSqlVersion": 62,
+    "executionSqlVersion": 1,
+    "executionInstance": "bundled loopback sidecar",
+    "installedRelease": {
+      "fresh_schema": 62,
+      "upgraded_from": 9,
+      "upgraded_to": 62,
+      "old_migrations_preserved": 9,
+      "restart_ledger_unchanged": true,
+      "package_served_web_assets": true,
+      "unauthenticated_access_rejected": true,
+      "checksum_mismatch_rejected": true,
+      "keychain_upgrade": true,
+      "restart_data_preserved": true,
+      "installed_webview_selected_migrated_project": true,
+      "relocated_after_dmg_install": true,
+      "image_sha256": "154b9accc16cb3cd177884d30bfea8fc72d90d5ff2fa3957a1187279c12c3cd9",
+      "docker_available": false,
+      "runner": {
+        "task": "t_f5770f06db534cb509d51267a124e528be7a34b5acf08b7119d99adabd0b884b",
+        "run": "run-1797114447854415000",
+        "runner": "runner-0Ewb4IULCE2u5Qjy",
+        "checklist": "synced",
+        "executor": "terminal",
+        "crash_recovery_pids": {},
+        "restart": "same-runner-port-and-records",
+        "schema_versions": [
+          62,
+          1
+        ],
+        "migration_recovery": "uncommitted-ddl-rolled-back",
+        "startup_conflicts": [
+          "directory-lock",
+          "port",
+          "read-only"
+        ]
+      }
+    },
+    "codexWKWebView": {
+      "project": "wk-desktop-proof",
+      "task": "t_d13a6839bbc38446fc2ff94ba0ae5c1e23c636a7d90497610288a0ccc1c0a5f3",
+      "run": "run-1797114466408730000",
+      "runner": "runner-KADbWiV1hCxQ9McG",
+      "dispatch_request": "runner-dispatch-0e50c824e1146e55172c5db517ac6301",
+      "task_status": "done",
+      "asset_uploads": [
+        {
+          "kind": "skill",
+          "bytes": 8388608,
+          "sha256": "43b6c2301287a499282aa9583ab5c5b847ddcba87626412b04846ef84fe7e3e3"
+        },
+        {
+          "kind": "mcp",
+          "bytes": 786432,
+          "sha256": "c02bcca86b47ca2a9c6be58d9c6ba1da318bf090b430bd9efe1851a182669348"
+        }
+      ],
+      "local_workflow": {
+        "workflow": "local-codex-d9e697d46b3d09e3f165e191",
+        "sandbox": "local-codex-d9e697d46b3d09e3f165e191-native",
+        "role": "local-codex-d9e697d46b3d09e3f165e191-agent",
+        "revision": 2
+      },
+      "loop_designer": {
+        "workflow": "local-codex-d9e697d46b3d09e3f165e191",
+        "version": 3,
+        "revision": 6,
+        "clone": "loop-c836043a87a7a0d45939fc95",
+        "restoredFrom": 1,
+        "run": "run-1797114466408730000"
+      },
+      "checklist_sha256": "738a2273762466474269b77066660b9080cebd297ed561d8dab649112da3a8ec",
+      "reopened": [
+        "project",
+        "settings",
+        "connection",
+        "binding",
+        "run",
+        "node_approval",
+        "hub_review"
+      ]
+    },
+    "node": "review",
+    "recoveredExecutionSession": "wk-test",
+    "nodeStatus": "succeeded",
+    "fixtureAccountUsesActualNativeIPC": true
+  },
+  "teamRelease": {
+    "artifact": "Mantis-0.1.0-team-darwin-arm64-20261213-candidate.tar.gz",
+    "sha256": "1dff213209339075ce48ac7ddc688c3d0b1e97be52652fa1d2ce1b660530b9df",
+    "manifest": {
+      "sourceRevision": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+      "sourceModified": true,
+      "os": "darwin",
+      "architecture": "arm64"
+    },
+    "verifiedFiles": 95,
+    "version": {
+      "portalProtocol": 1,
+      "executionOpenAPI": "1.0.0"
+    },
+    "topology": "PostgreSQL 16.15 verify-full Hub SQL 059, separate SQLite execution SQL 001",
+    "hubInstance": "portal-codex-team",
+    "web": {
+      "executionInstance": "http://127.0.0.1:51365",
+      "business": {
+        "project": "portal-first",
+        "task": "task_a07d9b0c9c29eb8cc52d3ce8a4c78a706ee6b953ccb5d8faf722873ba1412750",
+        "run": "run-1797117278319983000",
+        "runner": "runner-bX0JFHEJghoY1Wcg",
+        "request": "runner-dispatch-64209d5befa0b94942f59155e52a95c2",
+        "reviewer": "a_06e25dc163d3b536cdf490b222656fe46ddc3cab323d319973a75428723a7f6a",
+        "adminUser": 2,
+        "node": "gate",
+        "worker": "codex",
+        "result": 42,
+        "runStatus": "succeeded",
+        "hubStatus": "done",
+        "nodeApproval": {
+          "userId": 2,
+          "login": "portal-codex-admin",
+          "attempt": 1,
+          "reworkCount": 0
+        },
+        "hubReviewReplay": "review-032b197b8509ae92aa0b7e93c2743073",
+        "roles": {
+          "member": "dispatch granted, Hub review denied",
+          "viewer": "read granted, dispatch and both reviews denied",
+          "foreignHubStatus": 403,
+          "foreignRunStatus": 403,
+          "admin": "node approval and Hub review granted"
+        },
+        "writeback": {
+          "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+          "path": "openspec/changes/team-codex/tasks.md",
+          "before": "cd9b0ed71a838e2ce8fc254a7331cc332576abb441171d55d1a96743b8e5ffe0",
+          "after": "9041afb82de51c2609b204fcdea46f16f40ab65e4bf524a532ba2087462a301b",
+          "client": "rust"
+        }
+      }
+    },
+    "desktop": {
+      "executionInstance": "http://127.0.0.1:50241",
+      "portal": "https://127.0.0.1:50273/team/mantis/",
+      "trustFixture": "isolated test-only hostname and certificate validation",
+      "business": {
+        "project": "portal-first",
+        "task": "task_1d10ed54cccbe9128888b10d020d5a3fb8e621bad15df2aadb67401ae0319255",
+        "run": "run-1797117203925134000",
+        "runner": "runner-Kv6OahainUKtFg-C",
+        "request": "runner-dispatch-7e1ed1c45273af508c576e30262b7a54",
+        "reviewer": "a_d46d323d627fefeb313eaada66f61b70037b50d23dfe9a97a28f7048d79ca286",
+        "adminUser": 2,
+        "node": "gate",
+        "worker": "codex",
+        "result": 42,
+        "runStatus": "succeeded",
+        "hubStatus": "done",
+        "remoteDesktop": [
+          "Mantis WKWebView acceptance: open-run verified",
+          "Mantis WKWebView acceptance: viewer verified",
+          "Mantis WKWebView acceptance: viewer-revoked verified",
+          "Mantis WKWebView acceptance: admin-ready verified",
+          "Mantis WKWebView acceptance: open-other verified",
+          "Mantis WKWebView acceptance: isolated verified",
+          "Mantis WKWebView acceptance: open-return verified",
+          "Mantis WKWebView acceptance: restored verified",
+          "Mantis WKWebView acceptance: expired verified",
+          "Mantis WKWebView acceptance: renewed verified",
+          "Mantis WKWebView acceptance: approve verified",
+          "Mantis WKWebView acceptance: desktop-logout verified",
+          "Mantis WKWebView acceptance: desktop-dispatch verified"
+        ],
+        "desktopDispatch": {
+          "task": "task_0275f90626d66491b36e04bf38f7d18c8785dda7031e6bf605f27d12f02b3d5c",
+          "run": "run-1797117233489843000",
+          "request": "runner-dispatch-353c0b56e79718b754ab71abfd2c0d4c",
+          "runner": "runner-Kv6OahainUKtFg-C",
+          "status": "waiting_approval"
+        },
+        "nodeApproval": {
+          "userId": 2,
+          "login": "portal-codex-admin",
+          "attempt": 1,
+          "reworkCount": 0
+        },
+        "hubReviewReplay": "review-60f7d0bc487f15de9abc05242deb7a51",
+        "roles": {
+          "member": "dispatch granted, Hub review denied",
+          "viewer": "read granted, dispatch and both reviews denied",
+          "foreignHubStatus": 403,
+          "foreignRunStatus": 403,
+          "admin": "node approval and Hub review granted"
+        },
+        "writeback": {
+          "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+          "path": "openspec/changes/team-codex/tasks.md",
+          "before": "cd9b0ed71a838e2ce8fc254a7331cc332576abb441171d55d1a96743b8e5ffe0",
+          "after": "9041afb82de51c2609b204fcdea46f16f40ab65e4bf524a532ba2087462a301b",
+          "client": "rust"
+        }
+      }
+    },
+    "permissionRegression": {
+      "mount": "/team/mantis/",
+      "login": "cookie",
+      "logout": "cleared",
+      "oauthReturn": "run-1797117313407845000",
+      "protocolPreflight": {
+        "supported": 1,
+        "rejected": [
+          "missing",
+          2
+        ],
+        "businessRequestsWhileBlocked": 0,
+        "retry": "signed-in"
+      },
+      "rejectedCallbackReplay": true,
+      "viewerWrite": 403,
+      "crossProjectWrite": 403,
+      "revokedProject": 403,
+      "revokedHubCredential": 403,
+      "rustWasmAssets": [
+        "/team/mantis/assets/mantis_execution_bg-Df7pIKPB.wasm"
+      ],
+      "dispatchLinks": {
+        "task": "t_2eea80d2954217c1914b4f36233149213ab1f2a37fee2df3c4d7479a36312876",
+        "runner": "runner-KV6kdTZnkF9K4L2o",
+        "original": "portal-receipt-original",
+        "originalRun": "run-1797117314548620000",
+        "latest": "portal-receipt-replacement",
+        "latestRun": "run-1797117315480904000",
+        "webTask": "t_05324f944aff2ce06689b61814759107950fed407fef1106ee739596d91d6bbe"
+      },
+      "browserDispatch": {
+        "task": "t_05324f944aff2ce06689b61814759107950fed407fef1106ee739596d91d6bbe",
+        "run": "run-1797117319054726000",
+        "request": "runner-dispatch-d78ed19a8773934f638091f3312953d1",
+        "originalAttempt": 1,
+        "taskStatus": "review",
+        "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5",
+        "streamCursors": {
+          "after": "11",
+          "logsAfter": "11"
+        },
+        "binaryArtifact": {
+          "bytes": 8388608,
+          "sha256": "45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4",
+          "contentRange": "bytes 4194300-4194307/8388608"
+        },
+        "revocation": {
+          "closed": true,
+          "reconnect": 403,
+          "range": 403,
+          "approval": {
+            "run": "run-1797117315480904000",
+            "viewer": 403,
+            "revoked": 403,
+            "refreshedDeepLinkDenied": true
+          }
+        }
+      }
+    },
+    "releaseCompatibility": {
+      "archiveSHA256": "1dff213209339075ce48ac7ddc688c3d0b1e97be52652fa1d2ce1b660530b9df",
+      "stages": [
+        {
+          "stage": "candidate-on-legacy",
+          "web": "current",
+          "version": "1.0.0",
+          "specSHA256": "3a947726344262e36d1590ee2fed135a28755fda2fd798b92ce08f2ac2e05778",
+          "run": "run-1797117253955480000",
+          "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+          "hubTask": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+          "existingCookie": true,
+          "assets": {
+            "previous": 200,
+            "candidate": 200
+          },
+          "approval": {
+            "run": "run-1797117254256301000",
+            "code": 200,
+            "node": "gate",
+            "expected": {
+              "status": "waiting_approval",
+              "attempt": 1,
+              "reworkCount": 0
+            },
+            "reviewer": null,
+            "decisionSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915"
+          }
+        },
+        {
+          "stage": "legacy-on-candidate",
+          "web": "previous",
+          "version": "1.0.0",
+          "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+          "run": "run-1797117253955480000",
+          "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+          "hubTask": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+          "existingCookie": true,
+          "assets": {
+            "previous": 200,
+            "candidate": 200
+          },
+          "approval": {
+            "run": "run-1797117254256301000",
+            "code": 200,
+            "node": "gate",
+            "expected": {
+              "status": "waiting_approval",
+              "attempt": 1,
+              "reworkCount": 0
+            },
+            "reviewer": "portal-execution-user",
+            "decisionSHA256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887"
+          }
+        },
+        {
+          "stage": "canary",
+          "web": "current",
+          "version": "1.0.0",
+          "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+          "run": "run-1797117253955480000",
+          "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+          "hubTask": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+          "existingCookie": true,
+          "assets": {
+            "previous": 200,
+            "candidate": 200
+          },
+          "standalone": {
+            "explicitPath": 200,
+            "defaultPath": 200,
+            "run": "run-1797117253955480000",
+            "explicitUi": "MUI",
+            "defaultBodySHA256": "354db58b172bc365815aa1a4ba124688a8c9a507f48836295ddd3661a531021b",
+            "defaultUrl": "/"
+          }
+        },
+        {
+          "stage": "rollback",
+          "web": "previous",
+          "version": "1.0.0",
+          "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+          "run": "run-1797117253955480000",
+          "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+          "hubTask": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+          "existingCookie": true,
+          "assets": {
+            "previous": 200,
+            "candidate": 200
+          },
+          "standalone": {
+            "explicitPath": 200,
+            "defaultPath": 200,
+            "run": "run-1797117253955480000",
+            "explicitUi": "MUI",
+            "defaultBodySHA256": "d7eb9d8d08dc7d760a0cf42f6d7adf13ef73f7f92fee958abc312826048de047",
+            "defaultUrl": "/"
+          }
+        },
+        {
+          "stage": "restore-candidate",
+          "web": "current",
+          "version": "1.0.0",
+          "specSHA256": "32985cac912b6135b82b2a49295a0df74416f1ff2a70eefa34e4b6319bc46b09",
+          "run": "run-1797117253955480000",
+          "artifactSHA256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915",
+          "hubTask": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+          "existingCookie": true,
+          "assets": {
+            "previous": 200,
+            "candidate": 200
+          }
+        }
+      ],
+      "historicalRun": {
+        "run": "run-1797117253955480000",
+        "event": "obs-1797117253974247000",
+        "artifact": "artifact-1797117253974245000-1",
+        "sha256": "98fef50e2a0cc7028fb07091435bb6dd622f27cb3591b3be149a573134499915"
+      },
+      "project": "portal-first",
+      "hubTaskId": "t_b097953f50f5291d8800719a72dd404ab9194388472566111a61b4e3c9b818e7",
+      "previousWebEntry": "assets/index-1Qchih2e.js",
+      "currentWebEntry": "assets/index-tRCcW2QB.js",
+      "previousExecutionSHA256": "89c1b010bf030e37f342ce98298b2af00884425cf5a458419a6f63600ab4b904",
+      "candidateExecutionSHA256": "0b934619ea2e365ff5a7b2d57f74416b89c0e67d672ab880a2c72234e239094b",
+      "previousPortalSHA256": "8afc92397566b71600cf4340f4ae2892719b307f186de913e93ac52c926446f1",
+      "candidatePortalSHA256": "be45447a39535f9a2011500b8421e2d5c215405d33d2d06ed11d76e633057584",
+      "executionBackend": "MySQL 8.4.13; historical source and upgraded isolated clone",
+      "hubBackend": "SQLite",
+      "sameOriginMount": "/team/mantis"
+    }
+  },
+  "scope": {
+    "desktopIPC": "real Tauri native IPC with a DOM acceptance driver",
+    "browserOAuth": "local fixture identity provider, same-origin callbacks use the real Go portal",
+    "runner": "actual Codex CLI for the recorded release flows; mock IPC is excluded from these receipts"
+  }
+}

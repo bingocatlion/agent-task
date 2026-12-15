@@ -1,0 +1,74 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mongodb_reverse_source_fence_post_write_verified",
+  "previousEvidence": {
+    "file": "mysql-mongodb-guarded-worker-handoff-receipt.json",
+    "sha256": "99056fbfc3c74d36a1346629ed5f649f4d807705127bb1b7a16b241f15071332"
+  },
+  "scope": "Fresh MySQL 8.4.13 source and authenticated MongoDB 7.0.34 single-member isolated candidate after an authorized real Worker and a candidate project write.",
+  "operations": [
+    "migration-mongodb-reverse-fence",
+    "migration-mongodb-reverse-fence-verify"
+  ],
+  "tests": {
+    "live": "TestMySQLMongoReverseSourceFenceCLI",
+    "race": true,
+    "elapsedSeconds": 8.59,
+    "exit": 0,
+    "cleanupExit": 0
+  },
+  "verified": [
+    "Source MySQL stayed frozen.",
+    "Seal checks exact authorization, replica-set identity, runtime state, open transactions, account and project scope, and TTL.",
+    "Independent verify detects BSON drift.",
+    "Exact replay preserves the original bytes.",
+    "A restored former runtime credential cannot start the Worker with old authorization."
+  ],
+  "adjustments": [
+    "Only the operation inventory uses a primary local read. Majority and snapshot data verification are unchanged.",
+    "R1 raw live logs were overwritten by a filename reuse error. R1 outcomes remain in tool history and separate R2 logs were saved; see log provenance."
+  ],
+  "sourceSHA256": {
+    "cmd/agentflow/execution_migration_mongodb.go": "6249742ce2aa12cac5220397208053020fcef9ae33874fd27347abb6b613e576",
+    "cmd/agentflow/execution_migration_mongodb_reverse.go": "a7fec84374b0b8f5259159a78db953f473585aafa2c70873466edac06961a217",
+    "cmd/agentflow/execution_migration_mongodb_reverse_fence_test.go": "bcac35ff44fbeb497a849d9a40483d76a40f6cac8b912b7b6cbc4e51320de822",
+    "internal/runstore/mongodb/mysql_migration_candidate.go": "cf0f74ea0cc20266672b66c57cef314221baba92f1ff9e57ca91954326d04a20",
+    "internal/runstore/mongodb/mysql_migration_reverse_fence.go": "63513305085d2e51cd343a1b35bea0377d648f6b8e7eb462ebaa492cd77ab29b",
+    "internal/runstore/mongodb/mysql_migration_reverse_isolation.go": "983832a9243b6b6f87ffc55c8a77b7a9ba76935d35c1bd9d4425adf31f9c8bfb",
+    "internal/runstore/mongodb/mysql_migration_runtime.go": "001d64e3c822f4cc0a8c303018c4e70de65c592acaa8bf15e7b5f466d7b04397",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-mysql-reverse-source-fence.md": "9a4858b604d9159691bc0557d495394bcc391429b6ed73b959e8dd45297b9a58"
+  },
+  "rawEvidenceSHA256": {
+    "base.sha256": "122b095d632c40e3ff50dd6873e1af2856183072c9e09e764bcfd4867d7d3023",
+    "disk-headroom.log": "a29bdd63532130426c1a813a8f1a7b0e6866d146d1bcd4ad582d9059d99d1e1d",
+    "mongo-reverse-current-op-local.patch": "9726db9dad5ca25c09a84e405f77280a43b6a3cc21d857be110f18375b92cede",
+    "mongo-reverse-fence.patch": "5df34396b08c550d2d2ecf392f3bf0f8aafeef267b52fcb5d4998747434d3de9",
+    "mongodb-reverse-fence-build.log": "ae9e8dd31bb9692ed45fb7d60b1b419f9041c9d00599d5427bcefbfc75507f4f",
+    "mongodb-reverse-fence-cleanup.log": "7342cfb0fff8d72b4e73f9fc2a21ef45c09b440bf0ab17dd249dbc6890df7e8e",
+    "mongodb-reverse-fence-live.log": "cae6646726374db588834c5f795e11ff9764f163df1a42c27a6d40ff6658b5fa",
+    "mongodb-reverse-fence-log-provenance.txt": "c99a930f0f8a6d67efc467f7b2c711fbbd1e35dcc5e9854bd9a32f5842da37a6",
+    "mongodb-reverse-fence-mongo-fixture.log": "08677054cd311c39e856b20753e433dc5eeee3ef2224a396a9cb7e9733ce30bc",
+    "mongodb-reverse-fence-mysql-fixture.log": "0c5a959f86f34a5f8ca2aaf6aba372b06987ade1fd374f293d2a695b7a43f141",
+    "mongodb-reverse-fence-r2-build.log": "94e104ceefafb24d3fc0a83b4f2fed94379f622f37b169f53daf17bf90afe1d7",
+    "mongodb-reverse-fence-r2-cleanup.log": "7342cfb0fff8d72b4e73f9fc2a21ef45c09b440bf0ab17dd249dbc6890df7e8e",
+    "mongodb-reverse-fence-r2-live.log": "cae6646726374db588834c5f795e11ff9764f163df1a42c27a6d40ff6658b5fa",
+    "mongodb-reverse-fence-r2-mongo-fixture.log": "08677054cd311c39e856b20753e433dc5eeee3ef2224a396a9cb7e9733ce30bc",
+    "mongodb-reverse-fence-r2-mysql-fixture.log": "0c5a959f86f34a5f8ca2aaf6aba372b06987ade1fd374f293d2a695b7a43f141",
+    "mongodb-reverse-fence-r2-ram-cleanup.log": "5a3dc9155dee70d01926f537599713747e2493c52c1fbc2835a5d848572f7b25",
+    "mongodb-reverse-fence-r2-source-after.log": "4c69c87a87deeea8a51afc83e1b60aaca0124b4e9955a971d41d65b75ed28fcd",
+    "mongodb-reverse-fence-r2-source-before.log": "daaa63c868edf8ab4600a9f602c0c7c294133697cd8c2b2f2cd24f09f2c24d95",
+    "mongodb-reverse-fence-ram-cleanup.log": "482f170b1473259f06b2867d447a7d6a90fe4935d4e6e3cea7311b9868193064",
+    "mongodb-reverse-fence-source-after.log": "a159fa6efaae090c6df99b6596d8117b3a8838d9d02e2c57277bd14f7bd2dae8",
+    "mongodb-reverse-fence-source-before.log": "7ed9d8d02227d40759c5e07029205b6e0acc083cd38705d48be068e3d2c207fe",
+    "mongodb-reverse-fence-storage-recovery.log": "3bbf92f70480dd7eef974f8475e85892db6d7c26e201c33f1e71968a869a8e31",
+    "result-r2.sha256": "01b421c0bac71c5760057980ec199d559fdeede7fddc1144c91ebe44de37da9e",
+    "result.sha256": "485963ff185dfd0c5773e9f0e1d39a4d6b6334913e11766b081aa6f46945d359"
+  },
+  "remaining": [
+    "MongoDB post-write to MySQL row codec",
+    "Transactional reverse import and independent reconciliation",
+    "Target writer authorization and complete rollback"
+  ]
+}

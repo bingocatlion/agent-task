@@ -1,0 +1,60 @@
+{
+  "version": 6,
+  "collections": [
+    "execution_projects",
+    "execution_project_join_requests",
+    "execution_project_counters",
+    "execution_business_domains",
+    "execution_project_business_domain_history"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_projects",
+      "name": "project_live_names",
+      "fields": ["archived_at_ns", "name", "_id"]
+    },
+    {
+      "collection": "execution_projects",
+      "name": "project_live_owners",
+      "fields": ["archived_at_ns", "owner_user_id", "member_count", "_id"]
+    },
+    {
+      "collection": "execution_projects",
+      "name": "project_live_members",
+      "fields": ["archived_at_ns", "members.user_id", "_id"]
+    },
+    {
+      "collection": "execution_project_join_requests",
+      "name": "project_pending_join_applicant",
+      "fields": ["project_id", "user_id"],
+      "unique": true,
+      "partialStringEquals": {"field": "status", "value": "pending"}
+    },
+    {
+      "collection": "execution_project_join_requests",
+      "name": "project_join_project",
+      "fields": ["project_id", "_id"]
+    },
+    {
+      "collection": "execution_project_join_requests",
+      "name": "project_join_requester",
+      "fields": ["user_id", "_id"]
+    },
+    {
+      "collection": "execution_project_join_requests",
+      "name": "project_join_status",
+      "fields": ["status", "_id"]
+    },
+    {
+      "collection": "execution_business_domains",
+      "name": "business_domain_name",
+      "fields": ["name"],
+      "unique": true
+    },
+    {
+      "collection": "execution_project_business_domain_history",
+      "name": "project_business_assignment_history",
+      "fields": ["project_id", "_id"]
+    }
+  ]
+}

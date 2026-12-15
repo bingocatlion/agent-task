@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strconv"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 
@@ -20,7 +20,7 @@ import (
 
 type httpsHostTrustHandlers struct {
 	*deps
-	hosts    *repo.HTTPSHostTrustRepo
+	hosts    gitcredentialstore.HTTPSHosts
 	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 }
 
@@ -52,8 +52,8 @@ func (h *httpsHostTrustHandlers) choices(c *gin.Context) {
 	c.JSON(http.StatusOK, hosts)
 }
 
-func readGitHTTPSHost(c *gin.Context) (repo.PlatformGitHTTPSHost, bool) {
-	var entry repo.PlatformGitHTTPSHost
+func readGitHTTPSHost(c *gin.Context) (gitcredentialstore.HTTPSHost, bool) {
+	var entry gitcredentialstore.HTTPSHost
 	if !decodeLimit(c, &entry, 16<<10) {
 		return entry, false
 	}
@@ -72,26 +72,6 @@ func readGitHTTPSHost(c *gin.Context) (repo.PlatformGitHTTPSHost, bool) {
 	}
 	entry.Host, entry.Platform, entry.Revision = host, platform, ""
 	return entry, true
-}
-
-func approvedGitHTTPSAddresses(host string, addresses []netip.Addr) ([]netip.Addr, error) {
-	if len(addresses) == 0 {
-		return nil, errors.New("请确认该 Git 主机允许连接的 IP 地址")
-	}
-	for i, address := range addresses {
-		ip := address.Unmap()
-		if !ip.IsGlobalUnicast() || ip.Zone() != "" {
-			return nil, errors.New("Git HTTPS 主机授权需要可路由的单播 IP 地址")
-		}
-		addresses[i] = ip
-	}
-	slices.SortFunc(addresses, netip.Addr.Compare)
-	addresses = slices.Compact(addresses)
-	if literal, err := netip.ParseAddr((&url.URL{Host: host}).Hostname()); err == nil &&
-		(len(addresses) != 1 || addresses[0] != literal) {
-		return nil, errors.New("IPv6 主机只能授权其自身地址")
-	}
-	return addresses, nil
 }
 
 func (h *httpsHostTrustHandlers) preview(c *gin.Context) {
@@ -116,7 +96,7 @@ func (h *httpsHostTrustHandlers) preview(c *gin.Context) {
 		}
 	}
 	if err == nil {
-		entry.Addresses, err = approvedGitHTTPSAddresses(entry.Host, entry.Addresses)
+		entry.Addresses, err = gitcredentialstore.ApprovedHTTPSAddresses(entry.Host, entry.Addresses)
 	}
 	if err != nil {
 		message := err.Error()
@@ -138,7 +118,7 @@ func (h *httpsHostTrustHandlers) save(c *gin.Context) {
 	if !ok {
 		return
 	}
-	addresses, err := approvedGitHTTPSAddresses(entry.Host, entry.Addresses)
+	addresses, err := gitcredentialstore.ApprovedHTTPSAddresses(entry.Host, entry.Addresses)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -186,14 +166,56 @@ func (h *httpsHostTrustHandlers) remove(c *gin.Context) {
 
 func respondGitHTTPSHostWriteError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, gorm.ErrDuplicatedKey):
+	case errors.Is(err, gorm.ErrDuplicatedKey), errors.Is(err, gitcredentialstore.ErrHostExists):
 		c.JSON(http.StatusConflict, gin.H{"error": "该 HTTPS 主机已登记，请更新现有授权"})
-	case errors.Is(err, repo.ErrGitHTTPSHostChanged):
+	case errors.Is(err, repo.ErrGitHTTPSHostChanged), errors.Is(err, gitcredentialstore.ErrHostChanged):
 		c.JSON(http.StatusPreconditionFailed, gin.H{
 			"code":  "https_host_trust_changed",
 			"error": "主机授权已变更，请刷新后重试",
 		})
+	case errors.Is(err, gitcredentialstore.ErrStoreUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 	default:
 		respond(c, err)
 	}
+}
+
+type sqlHTTPSHostStorage struct {
+	*repo.HTTPSHostTrustRepo
+}
+
+func (r sqlHTTPSHostStorage) ListPlatformGitHTTPSHosts(ctx context.Context) ([]gitcredentialstore.HTTPSHost, error) {
+	rows, err := r.HTTPSHostTrustRepo.ListPlatformGitHTTPSHosts(ctx)
+	out := make([]gitcredentialstore.HTTPSHost, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gitcredentialstore.HTTPSHost(row))
+	}
+	return out, err
+}
+
+func (r sqlHTTPSHostStorage) GitHTTPSHostChoices(ctx context.Context) ([]gitcredentialstore.HTTPSHostChoice, error) {
+	rows, err := r.HTTPSHostTrustRepo.GitHTTPSHostChoices(ctx)
+	out := make([]gitcredentialstore.HTTPSHostChoice, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gitcredentialstore.HTTPSHostChoice(row))
+	}
+	return out, err
+}
+
+func (r sqlHTTPSHostStorage) CreatePlatformGitHTTPSHost(ctx context.Context, entry *gitcredentialstore.HTTPSHost) error {
+	legacy := repo.PlatformGitHTTPSHost(*entry)
+	if err := r.HTTPSHostTrustRepo.CreatePlatformGitHTTPSHost(ctx, &legacy); err != nil {
+		return err
+	}
+	entry.Revision = legacy.Revision
+	return nil
+}
+
+func (r sqlHTTPSHostStorage) UpdatePlatformGitHTTPSHost(ctx context.Context, entry *gitcredentialstore.HTTPSHost, expected string) error {
+	legacy := repo.PlatformGitHTTPSHost(*entry)
+	if err := r.HTTPSHostTrustRepo.UpdatePlatformGitHTTPSHost(ctx, &legacy, expected); err != nil {
+		return err
+	}
+	entry.Revision = legacy.Revision
+	return nil
 }

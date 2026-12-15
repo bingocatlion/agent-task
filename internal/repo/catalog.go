@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/workflowstore"
 
 	"gorm.io/gorm"
 )
@@ -100,6 +104,16 @@ func (r *CatalogRepo) Agent(id string) (domain.AgentDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutAgent(v domain.AgentDefinition) error {
+	return r.catalogWrite(func(tx *CatalogRepo) error {
+		old, _, err := lockedAsset[domain.AgentDefinition](tx, "agents", v.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.writeAgent(v, old, false)
+	})
+}
+
+func (r *CatalogRepo) writeAgent(v, old domain.AgentDefinition, create bool) error {
 	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
 		return errors.New("agent id and name are required")
 	}
@@ -158,15 +172,19 @@ func (r *CatalogRepo) PutAgent(v domain.AgentDefinition) error {
 	v.UpdatedAt = time.Now().UTC()
 	v.Rules = normalizeRefs(v.Rules, "rules/")
 	v.Skills = normalizeRefs(v.Skills, "skills/")
-	if old, ok := r.Agent(v.ID); ok {
+	if old.ID != "" {
 		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
 		if err := r.snapshotRevision("agent", old.ID, old.Name, old.Version, 0, old); err != nil {
 			return err
 		}
 	}
-	return upsert(r.DB, "agents", map[string]any{
+	values := map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),
-	})
+	}
+	if create {
+		return createCatalogAsset(r.DB, "agents", values)
+	}
+	return upsert(r.DB, "agents", values)
 }
 
 // ---------- Rules / Skills / MCP servers ----------
@@ -182,10 +200,14 @@ func (r *CatalogRepo) Rule(id string) (domain.RuleDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutRule(v domain.RuleDefinition) error {
+	return upsert(r.DB, "rules", ruleValues(v))
+}
+
+func ruleValues(v domain.RuleDefinition) map[string]any {
 	v.UpdatedAt = time.Now().UTC()
-	return upsert(r.DB, "rules", map[string]any{
+	return map[string]any{
 		"id": v.ID, "name": v.Name, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt),
-	})
+	}
 }
 
 func (r *CatalogRepo) DeleteRule(id string) error {
@@ -211,14 +233,18 @@ func (r *CatalogRepo) PutSkill(v domain.SkillDefinition) error {
 }
 
 func (r *CatalogRepo) DeleteSkill(id string) error {
-	if _, ok := r.Skill(id); !ok {
-		return fmt.Errorf("skill not found")
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("skill_id = ?", id).Delete(&skillFileRow{}).Error; err != nil {
+	return r.catalogWrite(func(tx *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.SkillDefinition](tx, "skills", id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("skill not found")
+		}
+		if err != nil {
 			return err
 		}
-		return tx.Table("skills").Where("id = ?", id).Delete(nil).Error
+		if err := tx.DeleteSkillFiles(canonical); err != nil {
+			return err
+		}
+		return tx.DB.Table("skills").Where("id = ?", canonical).Delete(nil).Error
 	})
 }
 
@@ -237,20 +263,25 @@ func (r *CatalogRepo) MCPServer(id string) (domain.MCPServerDefinition, bool) {
 }
 
 func (r *CatalogRepo) PutMCPServer(v domain.MCPServerDefinition) error {
-	v.Scope = strings.TrimSpace(v.Scope)
-	// Uploaded contents and their manifest are owned by the mcp_files API.
-	// Definition-only updates (including JSON import) must not orphan existing
-	// rows merely because fileRefs was omitted by an older client.
-	if v.FileRefs == nil {
-		if existing, ok := r.MCPServer(v.ID); ok {
-			v.FileRefs = existing.FileRefs
+	// Import and definition-only writes preserve existing attachment metadata.
+	return r.catalogWrite(func(tx *CatalogRepo) error {
+		v.Scope = strings.TrimSpace(v.Scope)
+		current, canonical, err := lockedAsset[domain.MCPServerDefinition](tx, "mcp_servers", v.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
 		}
-	}
-	if err := domain.ValidateMCPServer(v); err != nil {
-		return err
-	}
-	row := mcpDefinitionRow(&v)
-	return upsert(r.DB, "mcp_servers", map[string]any{"id": row.ID, "name": row.Name, "payload": row.Payload, "updated_at": row.Updated})
+		if canonical != "" {
+			v.ID = canonical
+			if v.FileRefs == nil {
+				v.FileRefs = current.FileRefs
+			}
+		}
+		if err := domain.ValidateMCPServer(v); err != nil {
+			return err
+		}
+		row := mcpDefinitionRow(&v)
+		return upsert(tx.DB, "mcp_servers", map[string]any{"id": row.ID, "name": row.Name, "payload": row.Payload, "updated_at": row.Updated})
+	})
 }
 
 func mcpDefinitionRow(v *domain.MCPServerDefinition) mcpServerRow {
@@ -258,31 +289,21 @@ func mcpDefinitionRow(v *domain.MCPServerDefinition) mcpServerRow {
 	return mcpServerRow{ID: v.ID, Name: v.Name, Payload: mustJSON(*v), Updated: timePtr(v.UpdatedAt)}
 }
 
-var ErrMCPServerChanged = errors.New("MCP 已被创建或更改，请刷新后重试")
+var ErrMCPServerChanged = assetstore.ErrMCPServerChanged
+var ErrMCPImportDuplicateID = assetstore.ErrMCPImportDuplicateID
 
-// ErrMCPImportDuplicateID is returned when a batch import contains two entries
-// that resolve to the same stored row (identical or collation-equivalent IDs).
-var ErrMCPImportDuplicateID = errors.New("导入批次中存在重复的 MCP id，请检查 id 大小写后重试")
-
-// MCPServerChange carries the stored definition used to authorize the write.
-// An empty Previous means the ID must be unused.
-type MCPServerChange struct {
-	Definition domain.MCPServerDefinition
-	Previous   domain.MCPServerDefinition
-}
+type MCPServerChange = assetstore.MCPServerChange
 
 // SaveMCPServers checks the authorized scope and owner under the write lock.
 // An import either saves every definition or leaves the catalog untouched.
 func (r *CatalogRepo) SaveMCPServers(changes ...MCPServerChange) ([]domain.MCPServerDefinition, error) {
-	saved := make([]domain.MCPServerDefinition, 0, len(changes))
-	// writtenIDs tracks the canonical row IDs written so far in this transaction.
-	// A later entry whose DB lookup resolves to an already-written row is a
-	// duplicate regardless of how the application-level IDs compare textually
-	// (e.g. collation-equivalent non-ASCII strings like "Straße" / "STRASSE").
-	writtenIDs := make(map[string]struct{}, len(changes))
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
+	var saved []domain.MCPServerDefinition
+	err := r.catalogWrite(func(tx *CatalogRepo) error {
+		// A retried transaction starts with an empty result and ID set.
+		saved = make([]domain.MCPServerDefinition, 0, len(changes))
+		writtenIDs := make(map[string]struct{}, len(changes))
 		for _, change := range changes {
-			v, err := r.saveMCPServer(tx, change, writtenIDs)
+			v, err := tx.saveMCPServer(tx.DB, change, writtenIDs)
 			if err != nil {
 				return err
 			}
@@ -330,9 +351,9 @@ func (r *CatalogRepo) saveMCPServer(tx *gorm.DB, change MCPServerChange, written
 		if v.Scope == current.Scope && v.ProjectID == current.ProjectID && v.OwnerUserID == current.OwnerUserID {
 			domain.RestoreMaskedMCPSecrets(&v, current)
 		}
-		if v.FileRefs == nil {
-			v.FileRefs = current.FileRefs
-		}
+		// The attachment API owns the manifest. A definition sent by an
+		// older editor may carry a file list that predates a completed upload.
+		v.FileRefs = current.FileRefs
 	}
 	if err := domain.ValidateMCPServer(v); err != nil {
 		return v, err
@@ -352,14 +373,18 @@ func (r *CatalogRepo) saveMCPServer(tx *gorm.DB, change MCPServerChange, written
 }
 
 func (r *CatalogRepo) DeleteMCPServer(id string) error {
-	if _, ok := r.MCPServer(id); !ok {
-		return fmt.Errorf("MCP not found")
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("mcp_id = ?", id).Delete(&mcpFileRow{}).Error; err != nil {
+	return r.catalogWrite(func(tx *CatalogRepo) error {
+		_, canonical, err := lockedAsset[domain.MCPServerDefinition](tx, "mcp_servers", id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.New("MCP not found")
+		}
+		if err != nil {
 			return err
 		}
-		return tx.Table("mcp_servers").Where("id = ?", id).Delete(nil).Error
+		if err := tx.DB.Where("mcp_id = ?", canonical).Delete(&mcpFileRow{}).Error; err != nil {
+			return err
+		}
+		return tx.DB.Table("mcp_servers").Where("id = ?", canonical).Delete(nil).Error
 	})
 }
 
@@ -447,6 +472,13 @@ func (r *CatalogRepo) Sandboxes() []domain.SandboxProfile {
 }
 
 func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
+	profile, found, _ := r.LookupWorkflowSandbox(context.Background(), id)
+	return profile, found
+}
+
+// LookupWorkflowSandbox distinguishes an unknown profile from a failed
+// catalog read when another workflow storage backend validates references.
+func (r *CatalogRepo) LookupWorkflowSandbox(ctx context.Context, id string) (domain.SandboxProfile, bool, error) {
 	isDefault := isDefaultSandboxID(id)
 	if isDefault {
 		id = DefaultSandboxProfileID
@@ -456,28 +488,33 @@ func (r *CatalogRepo) Sandbox(id string) (domain.SandboxProfile, bool) {
 		Payload         []byte
 		PlatformDefault bool
 	}
-	err := r.DB.Table("sandboxes").Select("payload, id = ? AS platform_default", DefaultSandboxProfileID).
+	err := r.DB.WithContext(ctx).Table("sandboxes").Select("payload, id = ? AS platform_default", DefaultSandboxProfileID).
 		Where("id = ?", id).Take(&row).Error
 	// A missing row may use the built-in default. Database failures or invalid
 	// stored configuration must not silently switch a run's execution policy.
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if reserved, err := r.IsReservedSandboxID(id); err == nil && reserved {
-			return GenericDockerSandbox(), true
+		if reserved, err := r.IsReservedSandboxID(id); err != nil {
+			return domain.SandboxProfile{}, false, err
+		} else if reserved {
+			return GenericDockerSandbox(), true, nil
 		}
-		return domain.SandboxProfile{}, false
+		return domain.SandboxProfile{}, false, nil
 	}
-	if err != nil || json.Unmarshal(row.Payload, &profile) != nil {
-		return domain.SandboxProfile{}, false
+	if err != nil {
+		return domain.SandboxProfile{}, false, err
+	}
+	if err := json.Unmarshal(row.Payload, &profile); err != nil {
+		return domain.SandboxProfile{}, false, err
 	}
 	if isDefault || row.PlatformDefault {
 		if !platformSandboxOwner(profile.ProjectID) {
 			// A project profile on an installation awaiting migration cannot
 			// replace the platform-wide default.
-			return GenericDockerSandbox(), true
+			return GenericDockerSandbox(), true, nil
 		}
 		profile.ID = DefaultSandboxProfileID
 	}
-	return platformSandboxProfile(profile), true
+	return platformSandboxProfile(profile), true, nil
 }
 
 func isDefaultSandboxID(id string) bool {
@@ -578,7 +615,7 @@ func (r *CatalogRepo) Workflows() []domain.WorkflowDefinition {
 	stored := payloadList[domain.WorkflowDefinition](r.DB, "workflows", "")
 	out := make([]domain.WorkflowDefinition, 0, len(stored)+len(generic))
 	for _, workflow := range stored {
-		workflow = normalizeWorkflowDefinition(workflow)
+		workflow = workflowstore.NormalizeDefinition(workflow)
 		if reserved[workflow.ID] {
 			continue
 		}
@@ -598,7 +635,7 @@ func (r *CatalogRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {
 	if !ok {
 		return domain.WorkflowDefinition{}, false
 	}
-	return normalizeWorkflowDefinition(workflow), ok
+	return workflowstore.NormalizeDefinition(workflow), ok
 }
 
 // storedWorkflow reads only the physical workflows table, ignoring the
@@ -609,143 +646,7 @@ func (r *CatalogRepo) storedWorkflow(id string) (domain.WorkflowDefinition, bool
 	if !ok {
 		return domain.WorkflowDefinition{}, false
 	}
-	return normalizeWorkflowDefinition(workflow), ok
-}
-
-func (r *CatalogRepo) PutWorkflow(v domain.WorkflowDefinition) error {
-	return r.putWorkflow(v, false)
-}
-
-func workflowContent(v domain.WorkflowDefinition) string {
-	v.Revision, v.PublishedRevision = 0, 0
-	v.CreatedAt, v.UpdatedAt = time.Time{}, time.Time{}
-	return string(mustJSON(v))
-}
-
-func workflowPublishedRevision(v domain.WorkflowDefinition) int {
-	if v.PublishedRevision == 0 && v.Status == "published" {
-		return v.Revision // Legacy published definitions predate this marker.
-	}
-	return v.PublishedRevision
-}
-
-func workflowNeedsPublish(v domain.WorkflowDefinition) bool {
-	return v.Status != "published" || workflowPublishedRevision(v) != v.Revision
-}
-
-func nextWorkflowVersion(v domain.WorkflowDefinition) int {
-	// Older evaluation copies can carry the source version before their first publication.
-	if v.Version < 1 || workflowPublishedRevision(v) == 0 {
-		return 1
-	}
-	return v.Version + 1
-}
-
-// PublishWorkflow is idempotent until the saved definition changes.
-func (r *CatalogRepo) PublishWorkflow(id string) (domain.WorkflowDefinition, error) {
-	var published domain.WorkflowDefinition
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var row struct{ ID string }
-		if err := r.locking(tx.Table("workflows")).Select("id").Where("id = ?", id).Take(&row).Error; err != nil {
-			return err
-		}
-		catalog := *r
-		catalog.deps = &deps{DB: tx}
-		var err error
-		published, err = catalog.publishStoredWorkflow(id)
-		return err
-	})
-	return published, err
-}
-
-func (r *CatalogRepo) publishStoredWorkflow(id string) (domain.WorkflowDefinition, error) {
-	v, ok := r.storedWorkflow(id)
-	if !ok {
-		return domain.WorkflowDefinition{}, errors.New("workflow not found")
-	}
-	if !workflowNeedsPublish(v) {
-		return v, nil
-	}
-	v.Version = nextWorkflowVersion(v)
-	v.Status = "published"
-	if err := r.putWorkflow(v, true); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	stored, _ := r.storedWorkflow(id)
-	return stored, nil
-}
-
-func (r *CatalogRepo) putWorkflow(v domain.WorkflowDefinition, publishing bool) error {
-	if strings.TrimSpace(v.ID) == "" || strings.TrimSpace(v.Name) == "" {
-		return errors.New("workflow id and name are required")
-	}
-	if err := domain.ValidateWorkflowPreparation(v); err != nil {
-		return err
-	}
-	if err := domain.ValidateWorkflowKnowledge(v); err != nil {
-		return err
-	}
-	if err := domain.ValidateWorkflowMetricStages(v); err != nil {
-		return err
-	}
-	v = normalizeWorkflowDefinition(v)
-	if !v.AutoSelectSandbox {
-		if _, ok := r.Sandbox(v.SandboxProfileID); !ok {
-			return fmt.Errorf("sandbox profile %q not found", v.SandboxProfileID)
-		}
-	}
-	now := time.Now().UTC()
-	old, ok := r.storedWorkflow(v.ID)
-	if ok {
-		v.ProjectID = domain.KeepCatalogProjectID(v.ProjectID, old.ProjectID)
-		if v.Revision != old.Revision {
-			return fmt.Errorf("workflow revision conflict: current revision is %d", old.Revision)
-		}
-		if !publishing && workflowContent(v) == workflowContent(old) {
-			return nil
-		}
-		v.PublishedRevision = workflowPublishedRevision(old)
-		v.Revision = old.Revision + 1
-		v.CreatedAt = old.CreatedAt
-		if v.Version == 0 {
-			v.Version = old.Version
-		}
-	} else {
-		v.PublishedRevision = 0
-		v.Revision = 1
-		v.CreatedAt = now
-		if v.Version == 0 {
-			v.Version = 1
-		}
-	}
-	if err := r.validateWorkflowNotifications(v); err != nil {
-		return err
-	}
-	if v.Status == "" {
-		v.Status = "draft"
-	}
-	if publishing {
-		v.PublishedRevision = v.Revision
-	}
-	v.UpdatedAt = now
-	if ok {
-		if err := r.snapshotRevision("workflow", old.ID, old.Name, old.Version, old.Revision, old); err != nil {
-			return err
-		}
-	}
-	return upsert(r.DB, "workflows", map[string]any{
-		"id": v.ID, "name": v.Name, "version": v.Version, "revision": v.Revision, "status": v.Status,
-		"payload": mustJSON(v), "created_at": timePtr(v.CreatedAt), "updated_at": timePtr(v.UpdatedAt),
-	})
-}
-
-// DeleteWorkflow removes a LOOP definition. Historical runs keep their own
-// WorkflowSnapshot, so already-finished runs stay fully readable afterwards.
-func (r *CatalogRepo) DeleteWorkflow(id string) error {
-	if _, ok := r.storedWorkflow(id); !ok {
-		return fmt.Errorf("workflow not found")
-	}
-	return r.DB.Table("workflows").Where("id = ?", id).Delete(nil).Error
+	return workflowstore.NormalizeDefinition(workflow), ok
 }
 
 // ---------- Repositories ----------
@@ -825,138 +726,6 @@ func (r *CatalogRepo) PutSyncConfig(cfg domain.SyncConfig) error {
 	})
 }
 
-func (r *CatalogRepo) ScheduleJobs() []domain.ScheduleJob {
-	out := payloadList[domain.ScheduleJob](r.DB, "schedule_jobs", "")
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
-func (r *CatalogRepo) ScheduleJob(id string) (domain.ScheduleJob, bool) {
-	return payloadOne[domain.ScheduleJob](r.DB, "schedule_jobs", id)
-}
-
-func (r *CatalogRepo) PutScheduleJob(v domain.ScheduleJob) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		var row scheduleJobRow
-		var old domain.ScheduleJob
-		err := r.locking(tx).Where("id = ?", v.ID).First(&row).Error
-		if err == nil {
-			if err := json.Unmarshal(row.Payload, &old); err != nil {
-				return err
-			}
-		} else if err != gorm.ErrRecordNotFound {
-			return err
-		}
-		if !(old.LastStatus == "running" && v.LastStatus != "running") {
-			if err := r.notifications.validateNotificationBindings(tx, v.ProjectID, v.Notifications, true); err != nil {
-				return err
-			}
-		}
-		now := time.Now().UTC()
-		if old.ID != "" {
-			v.CreatedAt = old.CreatedAt
-		} else {
-			v.CreatedAt = now
-		}
-		v.UpdatedAt = now
-		if strings.TrimSpace(v.Cron) == "" && v.IntervalSec < 30 {
-			v.IntervalSec = 30
-		}
-		v.NotificationSnapshot = domain.CloneNotificationBindings(old.NotificationSnapshot)
-		if v.LastStatus == "running" && (old.LastStatus != "running" || old.LastRunAt.UnixMilli() != v.LastRunAt.UnixMilli()) {
-			v.NotificationSnapshot = domain.CloneNotificationBindings(v.Notifications)
-		}
-		enabled := 0
-		if v.Enabled {
-			enabled = 1
-		}
-		if err := upsert(tx, "schedule_jobs", map[string]any{"id": v.ID, "name": v.Name, "enabled": enabled, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt)}); err != nil {
-			return err
-		}
-		trigger := map[string]string{"success": "succeeded", "failed": "failed"}[v.LastStatus]
-		if old.ID != "" && old.LastStatus == "running" && trigger != "" && !v.LastRunAt.IsZero() {
-			result := v.NotificationResult
-			if result == "" {
-				result = v.LastAssistantMessage
-			}
-			return r.notifications.enqueueTaskNotifications(tx, "schedule_job", v.ID, v.ProjectID, v.Name, trigger, v.LastRunAt, old.NotificationSnapshot, result, v.LastError)
-		}
-		return nil
-	})
-}
-
-// SetScheduleJobEnabled flips only a job's enabled flag, leaving its
-// configuration and the outcome of a run in progress untouched.
-func (r *CatalogRepo) SetScheduleJobEnabled(id string, enabled bool) (domain.ScheduleJob, error) {
-	var out domain.ScheduleJob
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var row scheduleJobRow
-		if err := r.locking(tx).Where("id = ?", id).First(&row).Error; err != nil {
-			return err
-		}
-		if err := json.Unmarshal(row.Payload, &out); err != nil {
-			return err
-		}
-		out.Enabled = enabled
-		out.UpdatedAt = time.Now().UTC()
-		flag := 0
-		if enabled {
-			flag = 1
-		}
-		return tx.Model(&row).Updates(map[string]any{"enabled": flag, "payload": mustJSON(out), "updated_at": timePtr(out.UpdatedAt)}).Error
-	})
-	return out, err
-}
-
-// ErrScheduleJobChanged reports that the stored job no longer matches what
-// the caller checked, e.g. it was edited or moved to another project.
-var ErrScheduleJobChanged = errors.New("任务已被其他人修改或移动，请刷新后重试")
-
-// DisableScheduleJob turns the job off only if unchanged accepts the row as
-// it is stored now, checked under the row lock, and returns the stored job.
-// Nothing else in the row is touched.
-func (r *CatalogRepo) DisableScheduleJob(id string, unchanged func(current domain.ScheduleJob) bool) (domain.ScheduleJob, error) {
-	var current domain.ScheduleJob
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		var row scheduleJobRow
-		err := r.locking(tx).Where("id = ?", id).First(&row).Error
-		if err == gorm.ErrRecordNotFound {
-			return ErrScheduleJobChanged
-		}
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(row.Payload, &current); err != nil {
-			return err
-		}
-		if !unchanged(current) {
-			return ErrScheduleJobChanged
-		}
-		current.Enabled = false
-		current.UpdatedAt = time.Now().UTC()
-		return tx.Model(&row).Updates(map[string]any{"enabled": 0, "payload": mustJSON(current), "updated_at": timePtr(current.UpdatedAt)}).Error
-	})
-	if err != nil {
-		return domain.ScheduleJob{}, err
-	}
-	return current, nil
-}
-
-func (r *CatalogRepo) DeleteScheduleJob(id string) error {
-	if _, ok := r.ScheduleJob(id); !ok {
-		return fmt.Errorf("schedule job not found")
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("schedule_job_executions").Where("job_id = ?", id).Delete(nil).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("job_id = ?", id).Delete(&scheduleJobExecutionStatRow{}).Error; err != nil {
-			return err
-		}
-		return tx.Table("schedule_jobs").Where("id = ?", id).Delete(nil).Error
-	})
-}
-
 // ---------- Definition revisions ----------
 
 const maxRevisionsPerEntity = 20
@@ -1023,27 +792,6 @@ func (r *CatalogRepo) Revision(id string) (domain.DefinitionRevision, bool) {
 	return payloadOne[domain.DefinitionRevision](r.DB, "definition_revisions", id)
 }
 
-func (r *CatalogRepo) RestoreWorkflowRevision(id string) (domain.WorkflowDefinition, error) {
-	rev, ok := r.Revision(id)
-	if !ok || rev.Kind != "workflow" {
-		return domain.WorkflowDefinition{}, fmt.Errorf("revision not found")
-	}
-	var wf domain.WorkflowDefinition
-	if err := json.Unmarshal(rev.Payload, &wf); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	current, found := r.Workflow(wf.ID)
-	if !found {
-		return domain.WorkflowDefinition{}, fmt.Errorf("workflow %s not found", wf.ID)
-	}
-	wf.Revision = current.Revision
-	// Version numbers the published releases. The restored content is a new
-	// draft on top of the latest release, so publishing it must not reuse a
-	// version number that already names different content.
-	wf.Version = max(wf.Version, current.Version)
-	return wf, r.PutWorkflow(wf)
-}
-
 func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, error) {
 	rev, ok := r.Revision(id)
 	if !ok || rev.Kind != "agent" {
@@ -1062,61 +810,13 @@ func (r *CatalogRepo) RestoreAgentRevision(id string) (domain.AgentDefinition, e
 // ---------- Production LOOP ids ----------
 
 const (
-	issueFixWorkflowID    = "issue-fix-production"
-	requirementWorkflowID = "requirement-development-production"
+	issueFixWorkflowID    = issuestore.IssueFixWorkflowID
+	requirementWorkflowID = issuestore.RequirementWorkflowID
 )
 
 // DefaultWorkflowID returns the production LOOP to bind when an issue has none.
-// Gongfeng issues use the repair loop; TAPD / local requirements use delivery.
 func DefaultWorkflowID(source, kind string) string {
-	if source == "gongfeng" || kind == "issue" {
-		return issueFixWorkflowID
-	}
-	return requirementWorkflowID
-}
-
-// isRequirement reports whether an issue is a requirement (delivery) rather than
-// a defect/repair item.
-func isRequirement(source, kind string) bool {
-	return source != "gongfeng" && kind != "issue"
-}
-
-// bindDefaultWorkflow assigns the LOOP an issue should run when it has none yet.
-func bindDefaultWorkflow(v *domain.Issue, projectWorkflowID, projectIssueWorkflowID string) {
-	if v.Source == "gongfeng" && v.Kind == "" {
-		v.Kind = "issue"
-	}
-	if v.WorkflowID != "" {
-		return
-	}
-	if isRequirement(v.Source, v.Kind) {
-		if wf := strings.TrimSpace(projectWorkflowID); wf != "" {
-			v.WorkflowID = wf
-			return
-		}
-	} else if wf := strings.TrimSpace(projectIssueWorkflowID); wf != "" {
-		v.WorkflowID = wf
-		return
-	} else if wf := strings.TrimSpace(projectWorkflowID); wf != "" && isGenericWorkflowID(wf) {
-		// Projects defaulting to a built-in generic template (e.g. the
-		// LoopForge backend delivery LOOP a new project starts with) run their
-		// synced Gongfeng issues on it too; projects bound to a production LOOP
-		// keep the production default below.
-		v.WorkflowID = wf
-		return
-	}
-	v.WorkflowID = DefaultWorkflowID(v.Source, v.Kind)
-}
-
-// isGenericWorkflowID reports whether the id is one of the platform generic
-// templates stored in generic_templates.
-func isGenericWorkflowID(id string) bool {
-	switch strings.TrimSpace(id) {
-	case GenericBackendDeliveryWorkflowID, GenericProductDeliveryWorkflowID, GenericFrontendDeliveryWorkflowID:
-		return true
-	default:
-		return false
-	}
+	return issuestore.DefaultWorkflowID(source, kind)
 }
 
 // ProjectIssueWorkflowID is the conventional per-project defect LOOP id.
@@ -1145,31 +845,4 @@ func normalizeSandboxProfile(profile domain.SandboxProfile) domain.SandboxProfil
 		profile.ReadOnlyRootFS = false
 	}
 	return profile
-}
-
-func normalizeWorkflowDefinition(workflow domain.WorkflowDefinition) domain.WorkflowDefinition {
-	if workflow.Edges == nil {
-		workflow.Edges = []domain.WorkflowEdge{}
-	}
-	if workflow.AutoSelectSandbox {
-		workflow.SandboxProfileID = ""
-	} else if strings.TrimSpace(workflow.SandboxProfileID) == "" {
-		workflow.SandboxProfileID = DefaultSandboxProfileID
-	}
-	for index := range workflow.Nodes {
-		node := &workflow.Nodes[index]
-		if node.Type == "command" {
-			node.Type = "script"
-			if strings.TrimSpace(node.Script) == "" {
-				node.Script = node.Command
-			}
-		}
-		if node.Type == "script" {
-			if strings.TrimSpace(node.ScriptLanguage) == "" {
-				node.ScriptLanguage = "shell"
-			}
-			node.Command = ""
-		}
-	}
-	return workflow
 }

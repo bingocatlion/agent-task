@@ -34,7 +34,7 @@ func (h *projectsHandlers) createJoinRequest(c *gin.Context) {
 	if !ok {
 		return
 	}
-	p, found := h.repo.Project(c.Param("id"))
+	p, found := h.store.Project(c.Param("id"))
 	if !found || p.ArchivedAt != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在或已删除"})
 		return
@@ -60,7 +60,7 @@ func (h *projectsHandlers) createJoinRequest(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "申请理由不能超过 500 字"})
 		return
 	}
-	v, err := h.repo.CreateProjectJoinRequest(p.ID, uid, role, reason)
+	v, err := h.store.CreateProjectJoinRequest(p.ID, uid, role, reason)
 	if err != nil {
 		respond(c, err)
 		return
@@ -80,7 +80,7 @@ func (h *projectsHandlers) joinRequests(c *gin.Context) {
 		projectIDs = []string{id}
 	}
 	status := strings.TrimSpace(c.Query("status"))
-	all, err := h.repo.ProjectJoinRequests(projectIDs, 0, status)
+	all, err := h.store.ProjectJoinRequests(projectIDs, 0, status)
 	if err != nil {
 		respond(c, err)
 		return
@@ -91,7 +91,7 @@ func (h *projectsHandlers) joinRequests(c *gin.Context) {
 	for _, v := range all {
 		allowed, seen := reviews[v.ProjectID]
 		if !seen {
-			p, found := h.repo.Project(v.ProjectID)
+			p, found := h.store.Project(v.ProjectID)
 			allowed = admin || found && domain.CanReviewProjectJoin(p, uid)
 			reviews[v.ProjectID] = allowed
 		}
@@ -108,12 +108,12 @@ func (h *projectsHandlers) reviewJoinRequest(c *gin.Context, approve bool) {
 		return
 	}
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	v, found := h.repo.ProjectJoinRequest(id)
+	v, found := h.store.ProjectJoinRequest(id)
 	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "申请不存在"})
 		return
 	}
-	p, found := h.repo.Project(v.ProjectID)
+	p, found := h.store.Project(v.ProjectID)
 	admin := h.isPlatformAdmin(c.Request)
 	if !found || !admin && !domain.CanReviewProjectJoin(p, uid) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner、维护者或平台管理员可以审批加入申请"})
@@ -137,7 +137,7 @@ func (h *projectsHandlers) reviewJoinRequest(c *gin.Context, approve bool) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner 或平台管理员可以授予维护者角色"})
 		return
 	}
-	v, err := h.repo.ReviewProjectJoinRequest(id, uid, admin, approve, role)
+	v, err := h.store.ReviewProjectJoinRequest(id, uid, admin, approve, role)
 	if err != nil {
 		respond(c, err)
 		return
@@ -155,7 +155,7 @@ func (h *projectsHandlers) withdrawJoinRequest(c *gin.Context) {
 		return
 	}
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
-	v, err := h.repo.WithdrawProjectJoinRequest(id, uid)
+	v, err := h.store.WithdrawProjectJoinRequest(id, uid)
 	if err != nil {
 		respond(c, err)
 		return

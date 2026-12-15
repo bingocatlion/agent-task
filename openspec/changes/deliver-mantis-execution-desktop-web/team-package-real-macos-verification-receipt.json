@@ -1,0 +1,79 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "macos_arm64_actual_team_archive_built_and_verified",
+  "scope": "Actual macOS arm64 team archive from exact modified development source. Build and archive integrity only.",
+  "previousEvidence": {
+    "file": "team-package-go-cache-ram-smoke-receipt.json",
+    "sha256": "1f06c24d9134ecc2266630309ec7217b2f439959368697a6334810fb7f58a1d4"
+  },
+  "archive": {
+    "file": "team-package-real-ram-v2.85eJPW/mantis-team.tar.gz",
+    "bytes": 121955925,
+    "sha256": "dcdf91fcfc61aa46d2c46a538ce8cbfe33bbdbcab2dc145f6aef836ad1d02467",
+    "regularFiles": 146,
+    "sha256SumsEntries": 145,
+    "nativeExecutables": 5,
+    "webFilesPerTree": 8,
+    "markdownRunbooks": 7,
+    "mongoReverseGuides": 4,
+    "jsonReceipts": 35
+  },
+  "source": {
+    "revision": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+    "modified": true,
+    "manifestSHA256": "7423d2153d8c3a451dd062d1e91faf114ef77947ee034dd752d7365ca4d2b193",
+    "entries": 6582,
+    "unchangedAfterBuild": true
+  },
+  "tests": {
+    "portalGo": "passed",
+    "packageFixturesPassed": 3,
+    "chatbotTestsPassed": 589,
+    "chatbotTestFiles": 66,
+    "openspecStrict": "both changes passed"
+  },
+  "resource": {
+    "minimumObservedPhysicalFreeBytes": 7419035648,
+    "afterCleanupPhysicalFreeBytes": 7419035648,
+    "ownedRAMRemoved": true
+  },
+  "resolved": [
+    "Pinned YAML tarball seeded into offline npm RAM cache after checking lock SRI.",
+    "A repo-specific Git ignore exception includes the Portal Go entry point.",
+    "Release subprocesses use umask 022 inside the private RAM build root."
+  ],
+  "rawEvidenceSHA256": {
+    "team-package-real-ram-v2.85eJPW/archive-evidence.log": "ff5410b1500be5240b777d24e00c7ab24cb291b207d9ab0035307c58b9546368",
+    "team-package-real-ram-v2.85eJPW/archive-members.txt": "c9c646515be36494e2eee47b34aab57e7b3612a58fb3ea649bbb1caaa5461b5c",
+    "team-package-real-ram-v2.85eJPW/archive-reopen.log": "0387795e8a4896bef2c223040cd975c0ecef9debee005c0cb2cf8432d6354cdb",
+    "team-package-real-ram-v2.85eJPW/archive-retention.log": "8af90dcd299e7b308925b0d9c6dab9a344585c7e5aacd438a548b9ad91cbbee3",
+    "team-package-real-ram-v2.85eJPW/archive-sha256sums.log": "0fd10593afa011573f2992bd499e8edda78d705530be1092f88905c36eee045f",
+    "team-package-real-ram-v2.85eJPW/archive-verify.log": "136dd5d16180b55cb84f3385659ed5f7125a91c3e8269e2d57438e1dc64f27de",
+    "team-package-real-ram-v2.85eJPW/archive.sha256": "d55c24facf74831c13e75dbfd4283374559b946b02d8a1beb91c34ea57604f58",
+    "team-package-real-ram-v2.85eJPW/cleanup.log": "b0412ccb41595a669d203bff3b46ddf8974934d9021b7b03bd0d9d0b6ae0b44b",
+    "team-package-real-ram-v2.85eJPW/deliver-mantis-execution-desktop-web.log": "0aaa7405c8b3f5af691d60bb96f43cb04e8b11bed5c8abb2e676d8114a0c4515",
+    "team-package-real-ram-v2.85eJPW/dependency-setup.log": "471d9e016a39e304877ee6ca558b30110ac109b88b9699f8c3d4d35dc5524bb5",
+    "team-package-real-ram-v2.85eJPW/independent-archive-audit.log": "8b9553102539fa85bd3cd0ccac77bc5155a2479b15d9e9f37d6462af4b6e8d08",
+    "team-package-real-ram-v2.85eJPW/input-checksums.log": "c5edc2f860ccb5b6506c3a4ba9541f6c220a51262f38d5f7043df2bc3e18f271",
+    "team-package-real-ram-v2.85eJPW/make.log": "981b877eacba38ae948d6a217ce08fdb248be2b5893be19b257391317dce3051",
+    "team-package-real-ram-v2.85eJPW/mantis-portal-preflight.log": "910668631ff4bab623555e5e33a2c859c0449377a7955c38570d467f78417ee8",
+    "team-package-real-ram-v2.85eJPW/node22-fetch.log": "5fe7f1ae47683aec2f688bded87768af4a3fe22bd347dcbacda1fca2d22b7075",
+    "team-package-real-ram-v2.85eJPW/node22.sha256": "648e1a64067c733685432f31f64f413038bc3bf0e207f28573a16bbddbd67163",
+    "team-package-real-ram-v2.85eJPW/package-guide-preflight.log": "917d2cb2e4b8a890606e7fce032244110ca0dacbb7c9a41359962671435370bd",
+    "team-package-real-ram-v2.85eJPW/port-execution-storage-and-sdk.log": "e3d545c197fbe9795803fc4a10af844f6186b834affa274f448bc2e828c3c884",
+    "team-package-real-ram-v2.85eJPW/ram-mount.log": "ba4d50d45ab15df60ed34c92957d485df7b6583b7c22a914c9eddd8e882a5aae",
+    "team-package-real-ram-v2.85eJPW/resource-monitor.log": "d5080b01a835836dcbaf6b2eb6ab6251785330fdee753a4ea275ca2c1696181f",
+    "team-package-real-ram-v2.85eJPW/source-manifest.json": "7423d2153d8c3a451dd062d1e91faf114ef77947ee034dd752d7365ca4d2b193",
+    "team-package-real-ram-v2.85eJPW/source-provenance.log": "7041813c8271a19a2dbfa460f2b03dc8cb08fbd7980243589c9cd9fe0564fafc",
+    "team-package-real-ram-v2.85eJPW/summary.txt": "f6c46616c9984be7707e213ae9eadbe6ea7d8e6d1402034e62bfaeb9e0db1d46",
+    "team-package-real-ram-v2.85eJPW/toolchain.log": "9ac0660799850ecd91a23ec1e080dfdbeceac42f8a1a113159127c69f397a143",
+    "team-package-real-ram-v2.85eJPW/verify-real-ram.py": "8b6ce7b961687041bfa4438951447deb4d016fd6c7c262e1d8041267d74b9de3"
+  },
+  "remaining": [
+    "Final release installation checks for both release paths",
+    "Remote 7.5 Hub/PostgreSQL server handling capacity",
+    "Release provenance from a committed candidate"
+  ]
+}

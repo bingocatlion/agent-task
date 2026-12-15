@@ -1,0 +1,32 @@
+# MongoDB 到 MySQL 的隔离候选暂存
+
+使用 [MongoDB 封存及类型化反向预检](mongodb-mysql-reverse-stage-input.md) 的精确围栏和 `sourceSha256`。目标使用与原 MySQL 不同 UUID 的隔离 MySQL 8.4 实例，按执行库正常流程初始化空发布目录。暂存行的时间列需支持 `DATETIME(6)`，调整精度时保留现有的列可空性、默认值和索引。候选库使用 MongoDB 专用账本。
+
+```sql
+CREATE TABLE execution_mongodb_reverse_migration_batches (
+  slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1),
+  receipt JSON NOT NULL
+) ENGINE=InnoDB;
+```
+
+准备单独的暂存和核验账号。两者需要 `SHOW DATABASES`、执行目录的读取权限、`performance_schema.threads` 和 `performance_schema.replication_connection_configuration` 的读取权限，以及只读 `mysql.user` 的 `User`、`Host`、`account_locked`、`Super_priv`、`Create_user_priv`、`Grant_priv` 列。暂存账号额外获得清单关系和上述候选库账本的逐表 `INSERT` 权限。暂存期间锁定其他普通账号并清退连接，关闭事件与复制，确保 InnoDB 及已启用的二进制日志每次提交持久化。复核前锁定暂存账号并解锁独立核验账号。
+
+沿用 MongoDB 反向预检的所有项目、批次、连接候选身份和回执绑定参数，并为下列命令补充目标参数。暂存账号连接串使用 `MANTIS_EXECUTION_MYSQL_REVERSE_STAGING_DSN`，核验账号使用 `MANTIS_EXECUTION_MYSQL_REVERSE_VERIFY_DSN`。首次暂存保留原 MySQL 和 MongoDB 只读连接配置。原 MySQL 仍需保持持久 `super_read_only`，MongoDB 继续使用原封存的独立核验账号。
+
+```sh
+set -- "$@" \
+  -db-mongodb-reverse-fence-sha256="$REVERSE_FENCE_SHA256" \
+  -db-mongodb-reverse-source-sha256="$REVERSE_PLAN_SOURCE_SHA256" \
+  -db-mongodb-reverse-mysql-server-uuid="$CANDIDATE_UUID" \
+  -db-mongodb-reverse-mysql-database="$CANDIDATE_DATABASE" \
+  -db-mongodb-reverse-mysql-writer-account="$CANDIDATE_WRITER_ACCOUNT" \
+  -db-mongodb-reverse-mysql-reader-account="$CANDIDATE_READER_ACCOUNT"
+
+mantis-execution -db-action=migration-mongodb-reverse-stage "$@" > mongodb-mysql-reverse-stage.json
+mantis-execution -db-action=migration-mongodb-reverse-verify "$@" > mongodb-mysql-reverse-stage-verified.json
+cmp mongodb-mysql-reverse-stage.json mongodb-mysql-reverse-stage-verified.json
+```
+
+事务先写入业务行和暂存回执，再读回全部列重算摘要。提交前再次校验 MongoDB 的封存快照、账户与复制集边界，以及仍持有全局读锁的原 MySQL 维护状态。非空目标、异源回执、闭包外的记录、行内容或来源状态漂移均会阻断。暂存应答丢失后可用同一参数重试，已提交的精确回执重放与独立核验均只需候选库连接。
+
+候选标记保持执行进程处于离线暂存状态。后续运行账号授权、流量交接、生产回退及 4.4 的完整验收继续开放。

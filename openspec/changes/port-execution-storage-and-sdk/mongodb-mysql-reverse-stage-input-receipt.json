@@ -1,0 +1,107 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mongodb_to_mysql_reverse_plan_and_typed_source_rows_verified",
+  "previousEvidence": {
+    "file": "mongodb-mysql-reverse-source-fence-receipt.json",
+    "sha256": "1b87e058ef2942a7a996b59cb792346e2798cb16264d92de0651dc9715c6bfbb"
+  },
+  "scope": "Four isolated real MySQL 8.4.13 and authenticated MongoDB 7.0.34 replica-set fixtures; frozen source baseline plus post-handoff native settled Run and project change.",
+  "operation": "migration-mongodb-reverse-plan",
+  "tests": {
+    "live": "TestMySQLMongoReverseStageInputCLI",
+    "race": true,
+    "elapsedSecondsByScenario": {
+      "rows": 7.43,
+      "unknown": 3.04,
+      "deleted": 2.99,
+      "precision": 2.83
+    },
+    "allCleanupExit": 0
+  },
+  "plan": {
+    "file": "mongodb-mysql-reverse-plan.json",
+    "sha256": "954edb73afa393bf7c9135b97f300579459a1de58aac6821850dc9154aa5a894",
+    "typedSourceSha256": "ce8f3780dc33435a799d03519855628dbfdb5e083cf7d803b79012f975c779b1",
+    "counts": {
+      "definition_revisions": 1,
+      "generic_templates": 0,
+      "issues": 1,
+      "project_members": 1,
+      "projects": 1,
+      "run_artifact_blob_chunks": 3,
+      "run_artifact_blobs": 2,
+      "run_artifacts": 3,
+      "run_dispatch_keys": 4,
+      "run_events": 4,
+      "run_logs": 2,
+      "run_nodes": 2,
+      "run_telemetry": 2,
+      "runs": 2,
+      "tasks": 0,
+      "users": 1,
+      "workflows": 1
+    }
+  },
+  "verified": [
+    "Replayed native CLI report originally byte-for-byte and retained two normalized copies.",
+    "Typed historical rows preserve 0/2/6 event sequence, SQL NULL and JSON null.",
+    "Typed added Run preserves original identity, approval state, log/telemetry cursors and artifact bytes.",
+    "Unsupported native data, dangling dispatch links and sub-microsecond timestamp values are refused.",
+    "Original MySQL remains frozen and use of an incorrect fence or source digest is refused."
+  ],
+  "sourceSHA256": {
+    "cmd/agentflow/execution_migration_mongodb.go": "5de970cd4200ad0b757610fd44b9ad301f0cc41cf9e71463d7a587d589dbf479",
+    "cmd/agentflow/execution_migration_mongodb_reverse.go": "830b62b5f6524a3a12ca97a40e35430520f8164a66589b408dfa69c98c94034e",
+    "cmd/agentflow/execution_migration_mongodb_reverse_export_test.go": "a80183719a210dd04b7b36ca0962df7a2c5174e10a525886bbdb68780956c13b",
+    "internal/executionstorage/mysql_migration_reverse_stage_rows.go": "4c4422b576f7d3e7c4497eb5963f58af086dd05a6f0720b2b412fa6318dc8573",
+    "internal/executionstorage/mysql_mongodb_handoff_source.go": "50af9d1e0cd12cccc4c9541fb001179e4eab4a8facb0a3dc80c9ce3749cecd98",
+    "internal/executionstorage/postgres_migration_reverse_stage_input.go": "84e4255f4b3847f39bdb002d307dadd1735df1793fe7dd6063ba983427878c23",
+    "internal/runstore/mongodb/mysql_migration_reverse_export.go": "6c6e1d3a8c41a469d07699ad3957c4a8659c9a1c2105f52cf97d8ecc0b27ec68",
+    "internal/runstore/mongodb/mysql_migration_reverse_fence.go": "a29a9cdc8d120a6729186eb73f78c9a7fce2ca0de01b281a0027481512786534",
+    "internal/runstore/mongodb/mysql_migration_reverse_runs.go": "363c502328c706e95d71bd3277a9e0eda4a7ceedc9ff4358f811fa0e0055bbf4",
+    "internal/runstore/mongodb/mysql_migration_reverse_timeline.go": "0346af40b740a72473afcfb8a2f16a2d53ce9f8811fe3cccb9528154fd38ac1f",
+    "openspec/changes/port-execution-storage-and-sdk/mongodb-mysql-reverse-stage-input.md": "3a893f93a6f26491ff62d42c497a23abd64d8a104dd35c79be8b817be1431d0e"
+  },
+  "rawEvidenceSHA256": {
+    "base.absent": "07fa6c57b2a52afc466a3ee6ddb58fecb81d4c871d8dadbc87976a8ffaeeae74",
+    "base.sha256": "b99390cb50642597f1f7aa26f46d13fce1c892c5d1b24c13a5553dac86f050db",
+    "result.sha256": "b97ac41698cbcc4b34908fd1b93ac9a94505661dfb86d94f7319c035b1cf942a",
+    "mongo-mysql-reverse-stage-input.patch": "cf39e0896b76387ded4af8d09e931aa7e9978558658d02e5fc45d42c976e4822",
+    "mongodb-reverse-export-build.log": "e3450564c47efa53a1448bbbbc73c9ce60eeec58bc322f7813dfa302e5cf088f",
+    "mongodb-reverse-export-deleted-cleanup.log": "d8db33d5a87d2ada7d673bffedd4f64b06ba79d47848a9c54fb962f40e87f679",
+    "mongodb-reverse-export-deleted-live.log": "6646b18d44c912c827be7a3a157cbdd4fbea24b9f76106a24ed1caa42200937f",
+    "mongodb-reverse-export-deleted-mongo-fixture.log": "57ceec90adf312fcd275f8c215ebf11065da700af49c647781d76d9d68abc90b",
+    "mongodb-reverse-export-deleted-mysql-fixture.log": "d1cae3b03c127952a6c5808c5829cbbb4866acd55d4d5022fc91b8b4817a7cb7",
+    "mongodb-reverse-export-fixture-config.log": "0aab063a54443e11c698cd3f65e4075f13cb07eda06e3bf4356052534d121a4b",
+    "mongodb-reverse-export-precision-cleanup.log": "14de2fdecd4433bb94aaa8cb1de5087869970285db378a149927b50fb4e9059c",
+    "mongodb-reverse-export-precision-live.log": "82d2a1c4c12ee8f0b104e05d6e8d2d6633652bfd7a777bf4e71f614630aa75cd",
+    "mongodb-reverse-export-precision-mongo-fixture.log": "2c52de46692a787138943bca308dba50e2cda20033aaf9d453a24c0b6dd4cda7",
+    "mongodb-reverse-export-precision-mysql-fixture.log": "9ee6c4bb01b8d0e3d778f82512c1d8b1a330292fd32b7d0cf6260be59d417b0c",
+    "mongodb-reverse-export-ram-cleanup.log": "e3b2e22a4630b11f805d11e6d948c6b8188bee4b5727696d5208bab1fe35ce2f",
+    "mongodb-reverse-export-regression.log": "8e80b5689eb8ccd6c720009b5c6ca3b2818096059b0fb3d5508e3aea824e2f09",
+    "mongodb-reverse-export-rows-cleanup.log": "8f7c78df875453e1ff7070e032dab3a32418b9d81c8c1ea53aaad9527df6b881",
+    "mongodb-reverse-export-rows-live.log": "d9e6c0949cbd32af8d3aa0b35822d0e5a6be97fca541901daafa12edc4dda95e",
+    "mongodb-reverse-export-rows-mongo-fixture.log": "3eadc51bfd3da45109407bc0b70208a9db0d7fa99af7a1325c6bbf99eb4ade82",
+    "mongodb-reverse-export-rows-mysql-fixture.log": "f4d5b406b81f539c4dda8cc9d91b6cfa6f06261b51b84fe44397526d751d39ec",
+    "mongodb-reverse-export-source-after.log": "1c2b5e9309c3aee0ce2891261624e46567469bf93d8195b0d402f4bea6cd20dd",
+    "mongodb-reverse-export-source-before.log": "0ec4c6e021e488bffb4d38ec1af77630822d31f3d084f32f4e8004097db3afdc",
+    "mongodb-reverse-export-unknown-cleanup.log": "b39f59f78c0ec9a75925153f2d046c9bcd20c7df32aed95400aaffeae08524e8",
+    "mongodb-reverse-export-unknown-live.log": "1970a1d9f945f5d8a2078d36a4d472f2187b73f7c006b3c6b70c6c770641fe6f",
+    "mongodb-reverse-export-unknown-mongo-fixture.log": "0cb57d07e591f9687677963cf4d620c00f00fdc1453605fc190a7889cc0df729",
+    "mongodb-reverse-export-unknown-mysql-fixture.log": "8a8a1352a7d5710f971e5fda511c688f1f45e7f799bb32df4902ea5cf36c0c18",
+    "mongodb-reverse-export-provenance.txt": "e7c31b96f7fc4e9c0633a831773b3b63457e653fe3dbbd0708301b8317cc2532",
+    "mongodb-reverse-export-rows-plan.ndjson": "f615a7dccd841c3189d0422bdeeaa926765355d7a2d67df9262b2cc5256fd742",
+    "mongodb-mysql-reverse-plan.json": "954edb73afa393bf7c9135b97f300579459a1de58aac6821850dc9154aa5a894",
+    "fixture.zsh": "7a1005d0f8ffcd7877acfd221f1a9eee0427b65a6f867660b987a18b6c410c33",
+    "mongodb-reverse-export-harness.zsh": "587fbe72163c6b511114340232b123fda58ae6abbe90455df3c7918e18c3692b",
+    "record-plan": "8f262f484220487cf49a729e4077620595fd3e1c24d695756b9a65036c4ea070",
+    "evidence.sha256": "09b2ab013c0fbfdf9dacbc92ef45c70390d35b1125c92a157b72317f6cf7d8e1"
+  },
+  "remaining": [
+    "Transactional insert into independent MySQL candidate",
+    "Candidate query/readback and reconciliation",
+    "Runtime handoff and complete rollback"
+  ]
+}

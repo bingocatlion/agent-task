@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+const (
+	GenericBackendDeliveryWorkflowID  = "generic-backend-delivery"
+	GenericProductDeliveryWorkflowID  = "generic-product-delivery"
+	GenericFrontendDeliveryWorkflowID = "generic-frontend-delivery"
+)
+
 type Issue struct {
 	ID             string `json:"id"`
 	ProjectID      string `json:"projectId"`

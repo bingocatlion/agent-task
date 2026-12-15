@@ -17,6 +17,10 @@ import (
 // KeyedDispatchPrefix marks dispatches whose platform supports retry-safe creation.
 const KeyedDispatchPrefix = "d1_"
 
+// ProjectAutoRunnerTarget authorizes a queue scoped to the platform project
+// instead of naming one concrete Runner in a dispatch binding.
+const ProjectAutoRunnerTarget = "project-auto"
+
 // NewRunnerDispatchKey matches the execution platform's lowercase dispatch key contract.
 func NewRunnerDispatchKey() string {
 	var key [32]byte

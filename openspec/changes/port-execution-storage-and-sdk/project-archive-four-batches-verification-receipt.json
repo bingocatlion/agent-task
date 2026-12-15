@@ -1,0 +1,22 @@
+{
+  "kind": "project-archive-four-batches-race-verification",
+  "passed": false,
+  "goExit": 1,
+  "repoFailure": "Compilation fails because existing analytics tests call the missing IssuesRepo.writeIssue method.",
+  "httpTestsPassed": [
+    "TestIssueDispatchCreatesTaskAndRun",
+    "TestIssueDispatchSecondLaneKeepsDefaultSOP",
+    "TestProjectArchiveHTTPSerializesNewWork",
+    "TestProjectArchiveHTTPKeepsIssueFirstRunAfterRestore",
+    "TestProjectArchiveUsesSelectedRunAndIssueScopes",
+    "TestProjectDeleteArchivesAndRestores",
+    "TestDispatchRun_ReplaysOriginal_WhenRunnerGoesOffline",
+    "TestDispatchRun_PreservesLegacyCreation_WhenNoKeyIsSent",
+    "TestScheduleJobsRequireProjectAccess"
+  ],
+  "httpPackageSeconds": 16.558,
+  "combinedAffectedManifestSHA256": "cc4cdda06ecd08714425b7f6ecde051c8e4e4db8cc6c31326d5202e7e303bef1",
+  "minimumPhysicalAvailableBytes": 6945513472,
+  "cleanup": "Owned RAM ejected. No fixture containers started.",
+  "rawEvidenceManifestSHA256": "b0deea0f3e0f6d1765a5ee029c5f3cf0e0cebf00d992a1918b28b6afa3e9ba10"
+}

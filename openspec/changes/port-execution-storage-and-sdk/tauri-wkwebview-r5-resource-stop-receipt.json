@@ -1,0 +1,21 @@
+{
+  "kind": "mantis-v21-tauri-wkwebview-r5-resource-stop-verification",
+  "passed": false,
+  "instrumentedAppBuildPassed": true,
+  "actualWKWebViewTestExecuted": false,
+  "nativeIPCPreviouslyPassed": true,
+  "failure": "The physical-disk guard stopped the Go warm compile before MongoDB startup at the 5.5 GiB admission buffer.",
+  "app": {
+    "appArchiveSHA256": "e95b6efaa2c990dc5d41b3d7c5aa28e4e3cff6b632679459f929f303d3ba8836",
+    "appExecutableSHA256": "b701e7f70074307f438e156cca68c307c75c08746e37b11647212b3dbe34fda1",
+    "tauriSourceManifestSHA256": "17c3ae926ac30befc1ce73136842167a22114d4dcec50e93f7ee4cd308716217",
+    "tauriCompilerTestInputsSHA256": "69d751d5be6d6db7b70cdb4697429026b548b03c28900cc83b860b898129be0a",
+    "modalDriverPatchSHA256": "b75d4a274e25ed441a81f4b4a62a5e09c25ee9e6c1881d860e4b03cb2ec10653",
+    "comboboxPatchSHA256": "a0dd6f2adbb7bf805a5e6c57a107ee1e5eccad00a1057eecc719055d01a66beb"
+  },
+  "minimumPhysicalAvailableBytes": 5766803456,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Private RAM and read-only DMG mounts released; no MongoDB container or network started.",
+  "evidenceFiles": 71,
+  "evidenceManifestSHA256": "5e310b4611fa9b3f7e308c8e52847309c42a121152bb9b03f6163f3fe1e58c93"
+}

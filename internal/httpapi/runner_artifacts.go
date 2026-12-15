@@ -7,15 +7,17 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
-func (h *runnersHandlers) artifactTransferTask(c *gin.Context, runnerID string) (domain.RunnerTask, bool) {
-	task, ok := h.repo.RunnerTask(c.Param("id"))
-	if !ok || task.LeaseOwner != runnerID || task.LeaseUntil == nil || !task.LeaseUntil.After(time.Now().UTC()) {
-		c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
+func (h *runnersHandlers) artifactTransferTask(c *gin.Context, runnerID string, onLeaseLost func() bool) (domain.RunnerTask, bool) {
+	task, ok := h.taskStore.RunnerTask(c.Param("id"))
+	if !ok || !task.HasLiveLease(runnerID, runnerTaskAttempt(c), time.Now().UTC()) {
+		if onLeaseLost == nil || !onLeaseLost() {
+			c.JSON(http.StatusConflict, gin.H{"error": "task lease lost"})
+		}
 		return domain.RunnerTask{}, false
 	}
 	if task.RunID == "" || task.Invocation == nil || !task.Invocation.ArtifactTransfer {
@@ -30,7 +32,7 @@ func (h *runnersHandlers) runnerTaskOutputFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	task, ok := h.artifactTransferTask(c, runner.ID)
+	task, ok := h.artifactTransferTask(c, runner.ID, nil)
 	if !ok {
 		return
 	}
@@ -43,7 +45,7 @@ func (h *runnersHandlers) runnerTaskOutputFile(c *gin.Context) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": domain.ErrArtifactTooLarge.Error()})
 		return
 	}
-	blob, err := h.repo.SaveArtifactBlob(c.Request.Context(), task.RunID, domain.RunnerOutputBlobID(task.ID, path), c.Request.Body)
+	blob, err := h.artifactStorage().SaveArtifactBlob(c.Request.Context(), task.RunID, domain.RunnerOutputBlobID(task.ID, path, task.Attempt), c.Request.Body)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, domain.ErrArtifactTooLarge) {
@@ -60,7 +62,7 @@ func (h *runnersHandlers) runnerTaskInputFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	task, ok := h.artifactTransferTask(c, runner.ID)
+	task, ok := h.artifactTransferTask(c, runner.ID, nil)
 	if !ok {
 		return
 	}
@@ -69,7 +71,7 @@ func (h *runnersHandlers) runnerTaskInputFile(c *gin.Context) {
 		if input.Path != path || input.ArtifactID == "" {
 			continue
 		}
-		art, body, err := h.repo.OpenArtifactContent(c.Request.Context(), task.RunID, input.ArtifactID)
+		art, body, err := h.artifactStorage().OpenArtifactContent(c.Request.Context(), task.RunID, input.ArtifactID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "read task input artifact: " + err.Error()})
 			return
@@ -81,8 +83,8 @@ func (h *runnersHandlers) runnerTaskInputFile(c *gin.Context) {
 	c.JSON(http.StatusNotFound, gin.H{"error": "file is not an input of this task"})
 }
 
-func (h *runnersHandlers) validateRunnerOutputTransfer(c *gin.Context, runnerID string, outputs *domain.RunnerTaskOutputs) bool {
-	task, ok := h.artifactTransferTask(c, runnerID)
+func (h *runnersHandlers) validateRunnerOutputTransfer(c *gin.Context, runnerID string, outputs *domain.RunnerTaskOutputs, onLeaseLost func() bool) bool {
+	task, ok := h.artifactTransferTask(c, runnerID, onLeaseLost)
 	if !ok {
 		return false
 	}
@@ -93,13 +95,13 @@ func (h *runnersHandlers) validateRunnerOutputTransfer(c *gin.Context, runnerID 
 		}
 	}
 	for path, claimed := range outputs.FileBlobs {
-		id := domain.RunnerOutputBlobID(task.ID, path)
+		id := domain.RunnerOutputBlobID(task.ID, path, task.Attempt)
 		if !domain.SafeWorkspaceRelPath(path) || !slices.Contains(task.Invocation.OutputFiles, path) || claimed.ID != id {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid uploaded output file reference"})
 			return false
 		}
-		stored, err := h.repo.ArtifactBlob(c.Request.Context(), task.RunID, id)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		stored, err := h.artifactStorage().ArtifactBlob(c.Request.Context(), task.RunID, id)
+		if err != nil && !errors.Is(err, runstore.ErrArtifactNotFound) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "verify uploaded output file: " + err.Error()})
 			return false
 		}

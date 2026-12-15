@@ -147,7 +147,7 @@ func (e *Engine) forceTerminate(runID, status, msg string) {
 	})
 	if status == "succeeded" || status == "cancelled" {
 		if status == "succeeded" && e.preview != nil {
-			if current, ok := e.repo.RunState(runID); ok && e.preview.BeginFinalization(current) {
+			if current, ok := e.runLifecycle.RunState(runID); ok && e.preview.BeginFinalization(current) {
 				return
 			}
 		}
@@ -170,7 +170,7 @@ func (e *Engine) deliveryMRsFromRun(run domain.Run) []domain.DeliveryMR {
 		if artifact.Content != "" || domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
 			continue
 		}
-		if stored, ok := e.repo.Artifact(run.ID, artifact.ID); ok {
+		if stored, ok := e.artifacts().Artifact(run.ID, artifact.ID); ok {
 			run.Artifacts[i] = stored
 		}
 	}

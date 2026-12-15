@@ -10,7 +10,7 @@ import (
 // preparation scripts and browser. The caller also owns the durable workspace
 // lease; this local fence excludes scheduler execution and terminal takeover.
 func (e *Engine) AcquireConversationCLI(ctx context.Context, id, root string) (runtime.Sandbox, func(), error) {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return nil, nil, fmt.Errorf("工作区不存在")
 	}

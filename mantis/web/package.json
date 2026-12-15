@@ -5,10 +5,14 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
+    "predev": "npm run build:wasm && node scripts/stage-desktop-chat.mjs",
     "dev": "vite",
+    "pretypecheck": "npm run build:wasm",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build",
-    "build:execution": "npm run typecheck && vite build --mode execution",
+    "build:wasm": "node scripts/build-execution-wasm.mjs",
+    "build": "npm run typecheck && node scripts/stage-desktop-chat.mjs && vite build",
+    "build:portal": "npm run typecheck && vite build --mode portal",
+    "build:execution": "npm run typecheck && vite build --mode execution && vite build --mode legacy-execution",
     "desktop": "tauri"
   },
   "dependencies": {

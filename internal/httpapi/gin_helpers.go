@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/engine"
+	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -48,6 +49,10 @@ func respond(c *gin.Context, err error) {
 	}
 	if errors.Is(err, engine.ErrExecutionDisabled) {
 		c.JSON(http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	if errors.Is(err, repo.ErrRunLeaseHeld) || errors.Is(err, repo.ErrRunLeaseLost) {
+		c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -133,6 +138,7 @@ func securityHeaders() gin.HandlerFunc {
 		frameOptions := "DENY"
 		csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src 'self' blob:"
 		if path == "/execution/" {
+			csp = strings.Replace(csp, "script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';", 1)
 			if hub := configuredHubWeb(); hub != nil {
 				csp += " " + hub.Scheme + "://" + hub.Host
 			}
@@ -140,6 +146,9 @@ func securityHeaders() gin.HandlerFunc {
 		if strings.HasPrefix(path, "/chatbot/") {
 			frameOptions = "SAMEORIGIN"
 			csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; frame-src 'self' blob:; form-action 'self'"
+			if path == "/chatbot/" || path == "/chatbot/index.html" {
+				csp = strings.Replace(csp, "script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';", 1)
+			}
 		}
 		if path == "/chatbot/preview.html" {
 			// srcdoc inherits the app's strict CSP and blocks generated scripts.

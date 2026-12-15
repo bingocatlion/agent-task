@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/runstore/scylladb"
+)
+
+const executionScyllaEnv = "MANTIS_EXECUTION_SCYLLADB_"
+
+func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
+	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
+	if action != "status" && action != "init" && action != "upgrade" {
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, or upgrade")
+	}
+	config, err := executionScyllaConfig(action != "status")
+	if err != nil {
+		return status, err
+	}
+	session, err := scylladb.OpenConnection(ctx, config)
+	if err != nil {
+		return status, err
+	}
+	defer session.Close()
+	if action == "status" {
+		return scylladb.AuditCatalog(ctx, session, config.Keyspace)
+	}
+	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
+}
+
+func executionScyllaConfig(migration bool) (scylladb.ConnectionConfig, error) {
+	setting := func(name string) string { return strings.TrimSpace(os.Getenv(executionScyllaEnv + name)) }
+	port, err := strconv.Atoi(executionSetting("", executionScyllaEnv+"PORT", "9042"))
+	if err != nil || port < 1 || port > 65535 {
+		return scylladb.ConnectionConfig{}, errors.New("MANTIS_EXECUTION_SCYLLADB_PORT must be between 1 and 65535")
+	}
+	development, err := strconv.ParseBool(executionSetting("", executionScyllaEnv+"DEVELOPMENT", "false"))
+	if err != nil {
+		return scylladb.ConnectionConfig{}, errors.New("MANTIS_EXECUTION_SCYLLADB_DEVELOPMENT must be true or false")
+	}
+	keyspace := setting("KEYSPACE")
+	if keyspace == "" {
+		return scylladb.ConnectionConfig{}, errors.New("set MANTIS_EXECUTION_SCYLLADB_KEYSPACE to a dedicated execution keyspace")
+	}
+	if strings.EqualFold(keyspace, executionSetting("", "MANTIS_SCYLLADB_KEYSPACE", "mantis")) {
+		return scylladb.ConnectionConfig{}, errors.New("execution and Hub require distinct ScyllaDB keyspaces")
+	}
+	hosts := strings.Split(setting("HOSTS"), ",")
+	for index := range hosts {
+		hosts[index] = strings.TrimSpace(hosts[index])
+	}
+	credentials := executionScyllaEnv
+	if migration {
+		credentials += "MIGRATION_"
+	}
+	return scylladb.ConnectionConfig{
+		Hosts: hosts, Port: port, DataCenter: setting("DATACENTER"), Keyspace: keyspace,
+		Development: development, Username: strings.TrimSpace(os.Getenv(credentials + "USERNAME")), Password: os.Getenv(credentials + "PASSWORD"),
+		ServerName: setting("TLS_SERVER_NAME"), CAFile: setting("CA_FILE"),
+	}, nil
+}

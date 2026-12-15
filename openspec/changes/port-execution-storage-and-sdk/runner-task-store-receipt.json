@@ -1,0 +1,212 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "status": "verified subset",
+  "interfaces": [
+    "runnertaskstore.RunQueue",
+    "runnertaskstore.Store"
+  ],
+  "backends": {
+    "sqlite": "execution release SQL in a disposable file",
+    "postgres": "PostgreSQL 16.15, loopback TLS verify-full, empty fixture per suite",
+    "mysql": "MySQL 8.4.13, loopback, utf8mb4_unicode_ci, empty fixture per suite"
+  },
+  "beforeFix": {
+    "database": "MySQL 8.4.13",
+    "transactionError": 1213,
+    "httpStatus": 500
+  },
+  "contention": {
+    "engine": "MySQL 8.4.13",
+    "rounds": 20,
+    "responses": [
+      {
+        "round": 1,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 2,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 3,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 4,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 5,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 6,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 7,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 8,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 9,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 10,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 11,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 12,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 13,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 14,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 15,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 16,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 17,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 18,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 19,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      },
+      {
+        "round": 20,
+        "concurrentClaimStatuses": [
+          200,
+          204
+        ]
+      }
+    ]
+  },
+  "requiredScenarios": [
+    "only one delivery per concurrent claim",
+    "stale attempts rejected",
+    "reclaimed events deduplicated with a separate cursor",
+    "attempt-bound artifact references",
+    "terminal credentials removed",
+    "queued cancellation rolled back if payload cannot be read"
+  ],
+  "relationalTestsPassed": [
+    "TestMySQLMantisDispatchMigrationPreservesExistingRun",
+    "TestQueuedRunnerCancellationRollsBackIfPayloadCannotBeRead",
+    "TestMySQLRunnerTaskClaimWithLargePayload",
+    "TestSQLiteRunStoreContract",
+    "TestPostgresRunStoreContract",
+    "TestMySQLRunStoreContract",
+    "TestDispatchLookup_ScopesTheRun_ToAuthorizedProjectReaders",
+    "TestDispatchRun_OneRun_WhenTwoPlatformInstancesSubmitSameKey",
+    "TestPostgresConcurrentPlatformDispatch",
+    "TestWorkbenchDecisionRejectsStaleAttempt",
+    "TestPostgresWorkbenchDecisionRejectsStaleAttempt",
+    "TestRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestMySQLRunnerRejectsExpiredAndPriorLeaseWrites",
+    "TestPostgresRunnerRejectsExpiredAndPriorLeaseWrites"
+  ],
+  "selectedRegressionTestsPassed": 104,
+  "shellRunnerPortal": {
+    "database": "SQLite",
+    "mount": "/team/mantis/",
+    "dispatchLinks": {
+      "task": "t_5fc83daa5a8ba274f5f67a665baca3df5306293115e0fdd37f5618ee9f85baea",
+      "runner": "runner-_uXpA_C0SQ48YlOc",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797144742741399000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797144743390765000",
+      "webTask": "t_7e8368fad81aa45052e16712a26d40bb4ec3b88ae6e9f98c37468b9af2461d41"
+    },
+    "browserDispatch": {
+      "task": "t_7e8368fad81aa45052e16712a26d40bb4ec3b88ae6e9f98c37468b9af2461d41",
+      "run": "run-1797144747424080000",
+      "request": "runner-dispatch-3ad2537137727ae7530c34b5b6c6e064",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+    }
+  }
+}

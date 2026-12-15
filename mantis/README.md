@@ -754,6 +754,8 @@ Owner 可用 `POST /api/hub/v1/reviewers` 或 `create_reviewer` 签发项目专�
 
 `review_task` 和批量 `review_tasks` 都读取具体的提交轮次。REST 批量入口为 `POST /api/hub/v1/tasks/review-batch`，提交 `project` 和 `items`。每项包含 `task_id`、`verdict`、`expected_submission_revision`、`review_request_id`，打回时附 `note`。结果按输入顺序返回已提交决定或该项的错误。CLI `review` 默认读取 `submission_revision`。若需跨进程恢复原决定，使用首次请求的 `-expected-submission-revision`、`-review-request-id` 和原审核参数。
 
+本地 Tauri 的 Owner 可在获批任务详情点击「回写 tasks.md」，输入原工作区文件的绝对路径。桌面原生 SDK 读取当前获批版本并确认回执。对于仓库绑定的计划，写入前校验 Git 远端、文件相对路径和任务指纹。操作只勾选当前任务，文件内容冲突会保留源文件并记录到 Hub。
+
 ```sh
 mantis-hub sync -project demo -change add-search -file openspec/changes/add-search/tasks.md -dry-run
 ```

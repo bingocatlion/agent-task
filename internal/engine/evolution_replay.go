@@ -126,7 +126,7 @@ func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.R
 			}
 		}
 	}
-	run, err := e.startWorkflowDefinitionSeeded(context.Background(), wf, source.Input, repositories, exec, false, seed, nil)
+	run, err := e.startWorkflowDefinitionSeeded(context.Background(), wf, source.Input, repositories, exec, false, seed, nil, nil)
 	if err != nil {
 		return domain.Run{}, nil, err
 	}
@@ -273,7 +273,7 @@ func applyReplayAssets(st *repo.Store, bundle *domain.AgentAssetBundle, run doma
 }
 
 func (e *Engine) resolveRunScriptMCPAssets(run domain.Run) domain.AgentAssetBundle {
-	if run.ExecutionContext.IsEvolutionReplay() {
+	if e.fixedRunnerRuntime || run.ExecutionContext.IsEvolutionReplay() {
 		return domain.AgentAssetBundle{}
 	}
 	return e.resolveScriptMCPAssets(run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID)

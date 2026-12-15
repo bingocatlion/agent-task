@@ -162,6 +162,9 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 				return workspaceBusyResponse("workspace is still in use")
 			}
 			defer gate.Unlock()
+			if request.Operation == domain.RunnerWorkspaceOperationCheckpointExport && request.BoundCheckpointIdentity != "" {
+				return d.exportBoundRunnerCheckpoint(ctx, root, request)
+			}
 			if request.Operation == domain.RunnerWorkspaceOperationCheckpointCommit {
 				if hasContent, err := runtime.WorkspaceDirHasContent(root); err == nil && !hasContent {
 					d.closeRunSandboxes(ctx, request.RunID)
@@ -388,6 +391,34 @@ func (d *Daemon) readRunnerWorkspace(ctx context.Context, request domain.RunnerW
 	default:
 		return domain.RunnerWorkspaceResponse{Error: "unsupported workspace operation", Status: http.StatusBadRequest}
 	}
+}
+
+func (d *Daemon) exportBoundRunnerCheckpoint(ctx context.Context, root string, request domain.RunnerWorkspaceRequest) domain.RunnerWorkspaceResponse {
+	verify := func() error {
+		if request.WorkspaceLayout != domain.RunnerWorkspaceLayoutShared || request.WorkspaceRunID != "" ||
+			!domain.ValidRunnerWorkspaceIdentity(request.BoundCheckpointIdentity) {
+			return errBoundWorkspaceIdentity
+		}
+		return verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, request.RunID, request.BoundCheckpointIdentity)
+	}
+	if err := verify(); err != nil {
+		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: err.Error()}
+	}
+	response := d.checkpointTransfers.Handle(ctx, root, request)
+	if response.Error != "" {
+		return response
+	}
+	var transfer domain.WorkspaceCheckpointTransfer
+	if err := json.Unmarshal(response.Payload, &transfer); err != nil {
+		return domain.RunnerWorkspaceResponse{Status: http.StatusBadGateway, Error: "invalid checkpoint transfer"}
+	}
+	if err := verify(); err != nil {
+		request.Operation, request.CheckpointTransfer = domain.RunnerWorkspaceOperationCheckpointClose, &transfer
+		d.checkpointTransfers.Handle(context.WithoutCancel(ctx), root, request)
+		return domain.RunnerWorkspaceResponse{Status: http.StatusConflict, Error: err.Error()}
+	}
+	transfer.WorkspaceIdentity = request.BoundCheckpointIdentity
+	return runnerWorkspacePayload(transfer)
 }
 
 func (d *Daemon) runnerWorkspaceRoot(request domain.RunnerWorkspaceRequest) (string, error) {

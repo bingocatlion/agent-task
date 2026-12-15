@@ -9,10 +9,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// ErrAssistantReplyNotFound: the conversation, as its owner holds it, has no
-// reply to mark read.
-var ErrAssistantReplyNotFound = errors.New("对话不存在或还没有回复")
-
 // assistantSessionReadRow is the latest reply a reader has seen in a
 // conversation. The history list marks a reply that completed after it as
 // unread until the reader opens the conversation, on any device.

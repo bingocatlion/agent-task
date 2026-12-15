@@ -1,0 +1,201 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 14,
+    "manifest": "014_execution_asset_catalog.cql",
+    "sha256": "a57286f232076d412910c2d724d3ebc99fd577edaa9a2e5ff7a0b43ab1ade6ad",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+      "10": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d",
+      "11": "331fd1b10bc91c6c9e2cfce03ca2c7d7a3354cc1613563e2a0f8768042a10c6a",
+      "12": "651424877cc1e7ebef631683449bd403ecdf3ad345e108e82aa00a8e04ef1221",
+      "13": "d6f0d47862f2090d75a17241e27d9f0750c4473db1cd64c4b8e694b07d9ab003"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, one node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "statusVersions": [
+      13,
+      14
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 13,
+    "oldAnchorRowsUnchanged": 60,
+    "priorNativeCleanupBytesPreserved": true,
+    "newEmptyCatalogTables": [
+      "mantis_execution_asset_catalog",
+      "mantis_execution_asset_files"
+    ],
+    "canonicalAnchorSHA256": "c7539d7cb44f9faa31a900419e8855245725b5ee605257f579fff4761ce35d2d",
+    "listenerObserved": false,
+    "preUpgradeWorkerReadinessRejected": true,
+    "v14SHA256": "a57286f232076d412910c2d724d3ebc99fd577edaa9a2e5ff7a0b43ab1ade6ad",
+    "executionSHA256": "3401d4ab098d5f776c1da476d4e437f6ac7392f0b71e271feb5eab474155d49c",
+    "fixtureAnchors": {
+      "previousV13MigrationFixture": 55,
+      "newV13IssueContentAndIndexAnchors": 4,
+      "newV13SyntheticHistoricalHeartbeat": 1
+    },
+    "log": "final/scylla-v14-cli-migration.log",
+    "firstAttempt": {
+      "log": "scylla-v14-final-pipeline.log",
+      "result": "The final fixture had no seed file at its new directory path. The retry generated the inputs for a fresh keyspace and reused the exact binary."
+    }
+  },
+  "storageContract": {
+    "scope": "Assets, original native Shell Runner timeline, artifacts and Runner load. Two independent client sessions on one real ScyllaDB keyspace.",
+    "verified": [
+      "Role, prior revision and eligible Rule or Skill sharing are one decision. Other-project private assets and personal MCP access are unchanged.",
+      "Recreated roles and a moved role cannot expose earlier history under the new project. Competing exact role snapshots see one winner.",
+      "Skill package and MCP package files are chunked and verified against the published manifest. Stale scope and tampered bytes are rejected.",
+      "Skill marketplace replacement preserves the requested exact source. MCP batch errors leave no partially published metadata and secret mask restoration respects scope.",
+      "Original Runner event cursor drives log and telemetry seek. The authoritative run scopes observations and the exact terminal attempt preserves the original artifact bytes.",
+      "Runner load distinguishes pending reservation, running work, terminal work awaiting release and FIFO queued work."
+    ],
+    "directedRace": {
+      "log": "scylla-v14-directed-race.log",
+      "passed": 21,
+      "skipped": 0,
+      "packageSeconds": 91.85,
+      "tests": [
+        "TestScyllaExecutionAssetMCPBatchAndPackageScope",
+        "TestScyllaExecutionAssetSkillPackagePublishesAndFencesSnapshots",
+        "TestScyllaExecutionAssetSkillMarketReplacesExactSource",
+        "TestScyllaExecutionAssetRoleSharesOwnedDependenciesAndKeepsHistoryScoped",
+        "TestScyllaExecutionAssetRoleCatalogRollbackAndExactSnapshotRace",
+        "TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline",
+        "TestScyllaExecutionFixedRunnerLoadsDistinguishesReservationAndRunningState"
+      ]
+    }
+  },
+  "authorization": {
+    "scope": "Production Gin agent revision GET handlers mounted in an isolated authenticated HTTP fixture with genuine ScyllaDB account, token, project and asset repositories.",
+    "verified": [
+      "Project A viewer can read its own revision. An unrelated viewer is denied.",
+      "A real second connection moves the role to project B after initial authorization. The in-flight read returns 409 with only an error and future A reads return 403.",
+      "Project B cannot query the previous A revision by ID and reads only B history."
+    ],
+    "race": {
+      "log": "scylla-v14-role-history-http.log",
+      "passed": 3,
+      "skipped": 0,
+      "packageSeconds": 18.013,
+      "tests": [
+        "TestScyllaExecutionAgentHistoryHTTPFencesMoveAfterAuthorization"
+      ]
+    }
+  },
+  "regression": {
+    "priorHTTPRace": {
+      "log": "scylla-v14-http-prior-race.log",
+      "passed": 5,
+      "skipped": 0,
+      "packageSeconds": 58.065,
+      "tests": [
+        "TestScyllaExecutionIssueContentHTTPScopesListAndMoves",
+        "TestScyllaExecutionRunHTTPReadScopeAndRevocation",
+        "TestScyllaExecutionNativeWorkspaceCleanupAndReleaseRecovery",
+        "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+        "TestScyllaExecutionWorkflowHTTPPermissionsAndHistory"
+      ]
+    },
+    "fullStoreRace": {
+      "log": "scylla-v14-full-store-race.log",
+      "sourceScope": "Catalog v14 asset and run read implementation. The subsequent independent stream position change was verified in separately captured final targeted runs.",
+      "passed": 94,
+      "skipped": 0,
+      "packageSeconds": 403.056
+    },
+    "preStreamMigration": {
+      "log": "canonical/scylla-v14-cli-migration.log",
+      "executionSHA256": "3932b4ff93caea4ea4970c5749122144f3a56b201bdea53baa827deec237d3cc",
+      "oldAnchorRowsUnchanged": 60
+    },
+    "finalBinaryRace": {
+      "log": "scylla-v14-final-binary-regression.log",
+      "scope": "Final production execution CLI and genuine native Runner, isolated production Runner HTTP handlers and authenticated role history over live ScyllaDB.",
+      "passed": 2,
+      "skipped": 0,
+      "seconds": 29.835,
+      "tests": [
+        "TestScyllaExecutionAgentHistoryHTTPFencesMoveAfterAuthorization",
+        "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO"
+      ]
+    }
+  },
+  "remaining": [
+    "Official fixed execution API and all-in-one service roles remain gated.",
+    "Approval, issue lifecycle and shared workspace/checkpoint operations still need the ScyllaDB production integration.",
+    "Safe reclamation of retired asset file snapshots, multi-node recovery, full database port and server-side capacity remain open."
+  ],
+  "verificationLogDirectory": "/tmp/mscv14.igCo2W",
+  "streamContract": {
+    "behavior": "Subscribers detect persisted log or observation progress at the existing graph revision. The next comparison uses the published snapshot, retaining data appended after the probe.",
+    "engineAndHTTPRace": {
+      "log": "scylla-v14-engine-sse-race.log",
+      "skipped": 0,
+      "packages": [
+        {
+          "package": "agentflow/internal/engine",
+          "passed": 6,
+          "seconds": 13.988
+        },
+        {
+          "package": "agentflow/internal/httpapi",
+          "passed": 3,
+          "seconds": 7.687
+        }
+      ]
+    },
+    "observationRegression": {
+      "log": "scylla-v14-engine-observation-regression.log",
+      "passed": 1,
+      "skipped": 0,
+      "seconds": 2.446
+    },
+    "finalGenuineScyllaRace": {
+      "log": "scylla-v14-timeline-final-race.log",
+      "test": "TestScyllaExecutionRunHTTPProjectsOriginalRunnerTimeline",
+      "passed": 3,
+      "skipped": 0,
+      "seconds": 21.101
+    }
+  },
+  "documentVerification": {
+    "openSpecStrictPassed": [
+      "port-execution-storage-and-sdk",
+      "deliver-mantis-execution-desktop-web"
+    ],
+    "chromium": {
+      "log": "scylla-v14-doc-browser-final.log",
+      "renderedRow": "ScyllaDB 资产目录与运行读取 · 4.2",
+      "resolvedLocalJSON": true,
+      "visibleDesktopWebProgress": "39/41",
+      "verifiedFinalEvidence": [
+        "94 storage regression cases",
+        "new output at unchanged run revision",
+        "final executable and migration anchor hashes"
+      ]
+    }
+  },
+  "fixtureCleanup": {
+    "log": "fixture-cleanup.log",
+    "diskWatchLog": "disk-watch.log",
+    "minimumAvailableKiB": 10316684,
+    "diskFloorGiB": 5,
+    "testScyllaAndRelayRemoved": true,
+    "logsRetained": true
+  }
+}

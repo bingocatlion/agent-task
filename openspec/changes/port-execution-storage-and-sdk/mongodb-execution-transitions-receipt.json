@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "serverVersion": "7.0.34",
+  "topologies": ["one local member for concurrency", "three members on one host for failover"],
+  "runsWithGoRaceDetector": 3,
+  "migration": {
+    "previous": 1,
+    "applied": 2,
+    "manifest": "002_run_transitions.json",
+    "sha256": "97f97f000f61d8a3ea162888a2d4de7d4f4d5ea676aac36314d6ad0babac29b5",
+    "verified": [
+      "version 1 records trigger pending version 2 audit",
+      "explicit upgrade preserves version 1 timestamp and checksum",
+      "original run and command still replay",
+      "legacy runs and queue rows remain usable with version 2"
+    ]
+  },
+  "decisions": {
+    "concurrentRequestsPerRound": 12,
+    "committedPerRound": 1,
+    "verified": [
+      "the winning reviewer, node attempt, event, observation and inline decision file match",
+      "late artifact rejection rolls back prior writes and leaves the same revision",
+      "pending cancellation cannot be replaced by pause or cleared by approval",
+      "expired and previous lease owners cannot update or settle the run",
+      "a stale worker snapshot cannot replace a committed approval"
+    ]
+  },
+  "primaryChange": {
+    "previous": "local-member-0",
+    "next": "local-member-1",
+    "verified": "an approval interrupted after the node update and before the event write remained invisible and committed exactly once after re-election"
+  },
+  "recovery": {
+    "verified": [
+      "scan returns only live run headers",
+      "success releases a held quota",
+      "settled run deletion removes projections while keeping the original dispatch receipt",
+      "terminal dispatch cannot restart on the original key"
+    ]
+  },
+  "fixedRunnerQueue": {
+    "concurrentPromotersPerRound": 8,
+    "promotedPerRound": 1,
+    "promotionCancelRacesPerRound": 4,
+    "verified": [
+      "a full bucket claims no additional slot",
+      "the queued run from version 1 retains its place ahead of a newer run",
+      "promotion publishes the resulting event in the same transaction",
+      "cancellation and promotion competing for the queue head do not overclaim capacity"
+    ]
+  },
+  "tests": [
+    "TestMongoExecutionV1UpgradePreservesRun",
+    "TestMongoExecutionConcurrentDecisions",
+    "TestMongoExecutionDecisionRollbackAndCancellation",
+    "TestMongoExecutionDecisionSurvivesPrimaryChange",
+    "TestMongoExecutionRunRecoveryAndSettlement",
+    "TestMongoExecutionPromotesOldestQueuedDispatchOnce",
+    "TestMongoExecutionQueuePromotionRacesCancellation"
+  ],
+  "remaining": [
+    "selectable full MongoDB execution service",
+    "project-auto and nested execution",
+    "Runner task and execution-domain integration",
+    "chunked artifacts and public timeline reads",
+    "real Runner web approval and Hub result end-to-end",
+    "server-side capacity gate and MySQL source cutover"
+  ]
+}

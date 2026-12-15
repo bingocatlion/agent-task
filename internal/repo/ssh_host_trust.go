@@ -8,9 +8,11 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/gitcredentialstore"
 	"agentflow/internal/gitwork"
 
 	"golang.org/x/crypto/ssh/knownhosts"
+	"gorm.io/gorm"
 )
 
 // SSHHostTrustRepo owns the platform-wide Git SSH host key registry.
@@ -18,11 +20,16 @@ type SSHHostTrustRepo struct {
 	*deps
 }
 
-var ErrPlatformGitSSHHostChanged = errors.New("platform Git SSH host trust changed")
+var ErrPlatformGitSSHHostChanged = gitcredentialstore.ErrSSHHostChanged
 
 // Use the primary-key lookup and compare both strings byte-for-byte, even
 // when the database collation considers distinct legacy values equivalent.
-const platformGitHostRevisionWhere = "host = ? AND HEX(host) = HEX(?) AND HEX(revision) = HEX(?)"
+func platformGitHostRevisionWhere(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return "host = ? AND convert_to(host, 'UTF8') = convert_to(?::text, 'UTF8') AND convert_to(revision, 'UTF8') = convert_to(?::text, 'UTF8')"
+	}
+	return "host = ? AND HEX(host) = HEX(?) AND HEX(revision) = HEX(?)"
+}
 
 type PlatformGitSSHHost struct {
 	Host       string `json:"host" gorm:"type:varchar(260);primaryKey"`
@@ -46,7 +53,7 @@ func (r *SSHHostTrustRepo) CreatePlatformGitSSHHost(ctx context.Context, entry *
 func (r *SSHHostTrustRepo) UpdatePlatformGitSSHHost(ctx context.Context, entry *PlatformGitSSHHost, expectedRevision string) error {
 	nextRevision := rand.Text()
 	result := r.DB.WithContext(ctx).Model(&PlatformGitSSHHost{}).
-		Where(platformGitHostRevisionWhere, entry.Host, entry.Host, expectedRevision).
+		Where(platformGitHostRevisionWhere(r.DB), entry.Host, entry.Host, expectedRevision).
 		Updates(map[string]any{"public_keys": entry.PublicKeys, "revision": nextRevision})
 	if result.Error != nil {
 		return result.Error
@@ -60,7 +67,7 @@ func (r *SSHHostTrustRepo) UpdatePlatformGitSSHHost(ctx context.Context, entry *
 
 func (r *SSHHostTrustRepo) DeletePlatformGitSSHHost(ctx context.Context, host, expectedRevision string) error {
 	result := r.DB.WithContext(ctx).
-		Where(platformGitHostRevisionWhere, host, host, expectedRevision).
+		Where(platformGitHostRevisionWhere(r.DB), host, host, expectedRevision).
 		Delete(&PlatformGitSSHHost{})
 	if result.Error != nil {
 		return result.Error
@@ -95,4 +102,43 @@ func (r *SSHHostTrustRepo) PlatformSSHKnownHosts(ctx context.Context, scopes []s
 		}
 	}
 	return []byte(knownHosts.String()), nil
+}
+
+// SSHHostStorage exposes host trust without making callers depend on SQL rows.
+func (r *SSHHostTrustRepo) SSHHostStorage() gitcredentialstore.SSHHosts {
+	return sqlSSHHostStorage{r}
+}
+
+type sqlSSHHostStorage struct{ *SSHHostTrustRepo }
+
+var _ gitcredentialstore.SSHHosts = sqlSSHHostStorage{}
+
+func (r sqlSSHHostStorage) ListPlatformGitSSHHosts(ctx context.Context) ([]gitcredentialstore.SSHHost, error) {
+	rows, err := r.SSHHostTrustRepo.ListPlatformGitSSHHosts(ctx)
+	entries := make([]gitcredentialstore.SSHHost, len(rows))
+	for i, row := range rows {
+		entries[i] = gitcredentialstore.SSHHost(row)
+	}
+	return entries, err
+}
+
+func (r sqlSSHHostStorage) CreatePlatformGitSSHHost(ctx context.Context, entry *gitcredentialstore.SSHHost) error {
+	row := PlatformGitSSHHost(*entry)
+	err := r.SSHHostTrustRepo.CreatePlatformGitSSHHost(ctx, &row)
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return gitcredentialstore.ErrSSHHostExists
+	}
+	if err == nil {
+		entry.Revision = row.Revision
+	}
+	return err
+}
+
+func (r sqlSSHHostStorage) UpdatePlatformGitSSHHost(ctx context.Context, entry *gitcredentialstore.SSHHost, expected string) error {
+	row := PlatformGitSSHHost(*entry)
+	if err := r.SSHHostTrustRepo.UpdatePlatformGitSSHHost(ctx, &row, expected); err != nil {
+		return err
+	}
+	entry.Revision = row.Revision
+	return nil
 }

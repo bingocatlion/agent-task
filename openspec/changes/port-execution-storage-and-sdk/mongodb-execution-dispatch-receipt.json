@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "engine": {
+    "serverVersion": "7.0.34",
+    "driverVersion": "2.5.0",
+    "topologies": ["one local member", "three members on one host"],
+    "runner": "Docker Desktop on macOS arm64",
+    "imageId": "sha256:f7be895df85631e56b9f0e1852858049a2796c9505c1f82abd5bd1470695ca73"
+  },
+  "schema": {
+    "version": 1,
+    "manifest": "001_dispatch.json",
+    "sha256": "18956c3a49f6e03a113aecb3ec6a30c212edb7af4b633588f5a3e2a79f6e3bf7",
+    "verified": [
+      "audit of an empty catalog performs no DDL",
+      "three concurrent installs record one migration",
+      "repeated install preserves version, checksum and application timestamp",
+      "reject an unexpected partial index, changed checksum and unknown version",
+      "refuse to adopt unversioned collections containing execution data"
+    ]
+  },
+  "dispatch": {
+    "concurrentRequests": 24,
+    "created": 1,
+    "replayed": 23,
+    "sealCreateRaces": 16,
+    "fixedRunnerQuota": 2,
+    "fixedRunnerRequests": 12,
+    "queued": 10,
+    "verified": [
+      "fixed-target quota and FIFO admission",
+      "same key in another project creates independently",
+      "changed fingerprint is refused",
+      "transaction failure after command insertion leaves no durable key",
+      "the original key remains reusable after rollback",
+      "deleted run cannot be recreated by replaying an existing key",
+      "dispatch lookup remains available during derived index rebuild",
+      "truncated run timeline is rejected",
+      "commit connection interruption retried without reapplying the command"
+    ]
+  },
+  "lease": {
+    "parallelTakeoverCandidates": 16,
+    "committedSuccessors": 1,
+    "verified": [
+      "renew current owner and reject concurrent foreign owner",
+      "reject old owner renewal, release, rebind and activation after takeover",
+      "reject expired owner renewal and workspace writes",
+      "read replacement owner, generation and workspace from the original dispatch"
+    ]
+  },
+  "election": {
+    "oldPrimary": "local-member-0",
+    "newPrimary": "local-member-1",
+    "inFlightAttempts": 2,
+    "storedRuns": 2,
+    "storedCommands": 2,
+    "storedKeys": 2,
+    "verified": "read original committed run after failover and reapply interrupted dispatch once"
+  },
+  "tests": [
+    "MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 go test -race -count=3 ./internal/runstore/mongodb",
+    "MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=1 go test -race -run TestMongoExecutionDispatchSurvivesPrimaryChange -count=1 ./internal/runstore/mongodb",
+    "GIT_CONFIG_GLOBAL=/dev/null go test ./internal/runstore/... ./internal/repo ./internal/engine ./internal/httpapi",
+    "go test ./cmd/agentflow ./internal/executionstorage ./internal/runstore/... with short TMPDIR for macOS unixgram"
+  ],
+  "remaining": [
+    "MongoDB execution service and startup wiring",
+    "node decision revisions and remaining run state transitions",
+    "recovery scans, queue promotion and remaining execution domain repositories",
+    "deployment topology, real Runner end-to-end, server-side capacity and MySQL cutover",
+    "ScyllaDB execution adapter"
+  ]
+}

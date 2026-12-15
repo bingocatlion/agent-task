@@ -41,9 +41,9 @@ export function clearPendingRunnerControl(scope: ReviewScope, pending: PendingRu
   clearEntry(storageKey("control", scope, pending.project, pending.taskId), pending);
 }
 
-export function readPendingRunnerDispatch(scope: ReviewScope, project: string, task: string): PendingRunnerDispatch | undefined {
+export function readPendingRunnerDispatch(scope: ReviewScope, project: string, task: string, durable = false): PendingRunnerDispatch | undefined {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(storageKey("dispatch", scope, project, task)) ?? "null") as PendingRunnerDispatch | null;
+    const saved = JSON.parse((durable ? localStorage : sessionStorage).getItem(storageKey("dispatch", scope, project, task)) ?? "null") as PendingRunnerDispatch | null;
     const target = saved?.target;
     if (saved?.project === project && saved.taskId === task &&
       typeof saved.requestId === "string" && /^runner-dispatch-[a-f0-9]{32}$/.test(saved.requestId) &&
@@ -53,22 +53,22 @@ export function readPendingRunnerDispatch(scope: ReviewScope, project: string, t
   } catch { /* The current view can still retain the original request in memory. */ }
 }
 
-export function storePendingRunnerDispatch(scope: ReviewScope, pending: PendingRunnerDispatch) {
-  storeEntry(storageKey("dispatch", scope, pending.project, pending.taskId), pending);
+export function storePendingRunnerDispatch(scope: ReviewScope, pending: PendingRunnerDispatch, durable = false) {
+  storeEntry(storageKey("dispatch", scope, pending.project, pending.taskId), pending, durable ? localStorage : sessionStorage);
 }
 
-export function clearPendingRunnerDispatch(scope: ReviewScope, pending: PendingRunnerDispatch) {
-  clearEntry(storageKey("dispatch", scope, pending.project, pending.taskId), pending);
+export function clearPendingRunnerDispatch(scope: ReviewScope, pending: PendingRunnerDispatch, durable = false) {
+  clearEntry(storageKey("dispatch", scope, pending.project, pending.taskId), pending, durable ? localStorage : sessionStorage);
 }
 
-function storeEntry(key: string, pending: PendingRunnerDispatch | PendingRunnerControl) {
+function storeEntry(key: string, pending: PendingRunnerDispatch | PendingRunnerControl, storage = sessionStorage) {
   try {
-    sessionStorage.setItem(key, JSON.stringify(pending));
+    storage.setItem(key, JSON.stringify(pending));
   } catch { /* The current view can still retain the original request in memory. */ }
 }
 
-function clearEntry(key: string, pending: PendingRunnerDispatch | PendingRunnerControl) {
+function clearEntry(key: string, pending: PendingRunnerDispatch | PendingRunnerControl, storage = sessionStorage) {
   try {
-    if (sessionStorage.getItem(key) === JSON.stringify(pending)) sessionStorage.removeItem(key);
+    if (storage.getItem(key) === JSON.stringify(pending)) storage.removeItem(key);
   } catch { /* The current view still has the result in memory. */ }
 }

@@ -1,0 +1,29 @@
+{
+  "version": 14,
+  "collections": [
+    "execution_notification_deliveries",
+    "execution_notification_actions"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_notification_targets",
+      "name": "notification_recipient_project_bot_name",
+      "fields": ["project_id", "_id.bot_id", "name", "_id"]
+    },
+    {
+      "collection": "execution_notification_deliveries",
+      "name": "notification_delivery_due",
+      "fields": ["state", "next_attempt_at", "_id"]
+    },
+    {
+      "collection": "execution_notification_deliveries",
+      "name": "notification_delivery_lease",
+      "fields": ["state", "lease_until", "_id"]
+    },
+    {
+      "collection": "execution_notification_deliveries",
+      "name": "notification_delivery_project_history",
+      "fields": ["project_id", "created_at", "_id"]
+    }
+  ]
+}

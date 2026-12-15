@@ -1,0 +1,229 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "status": "verified subset",
+  "fixture": "MongoDB 7.0.34 native ARM64 in one isolated replica-set node with transactions, two independent execution APIs, a separate Worker and the real native Runner on local loopback.",
+  "migration": {
+    "newMigration": false,
+    "existingCatalogAuditedByCompiledAPIAndWorker": true
+  },
+  "initialDeployedProof": {
+    "log": "mongo-portable-binary-first.log",
+    "test": "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI",
+    "executionSHA256": "081fc1c09c7aa94361a7685c4c953768a1f754044d301f7801dba75e6eae7e66",
+    "runnerSHA256": "8acd7f10c95f9fba7f7cd6da64d5e52e01336e36d955b454dfafb3755e9e7406",
+    "packageSeconds": 13.39,
+    "caseSeconds": 9.83,
+    "runID": "run-1797223214718838000",
+    "checkpointSHA256": "3ca15ac3a437d65dfdec3a83cff0b3f44fdee6939f518a75b307842fbf4ff6d9",
+    "largeFileSHA256": "9c3aabcfac1c800bad1f007150332ff2fc07625d3d6f59ad281b54176af9fcd6",
+    "verified": [
+      "The real Runner created the source workspace and 6 MiB fixture under the original shared run path.",
+      "The synchronous workspace call captured a complete multi-chunk archive through the actual Runner and published it to MongoDB.",
+      "Normal terminal cleanup removed the original physical workspace before recovery.",
+      "API B accepted async restore while the Runner remained connected to API A. API A polled the durable restore outcome.",
+      "API B read the original file through the configured peer. Both physical restored files matched their original SHA-256 digests.",
+      "A viewer was refused restore, an unrelated project user was refused the file and the acknowledgement omitted the storage identifier."
+    ]
+  },
+  "initialRegressions": {
+    "mongoWorkspaceStore": {
+      "log": "mongo-portable-store-baseline.log",
+      "passed": 3,
+      "skipped": 0,
+      "packageSeconds": 4.69,
+      "tests": [
+        "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+        "TestMongoWorkspaceMaintenanceFencesCleanupAndDeletion",
+        "TestMongoWorkspaceConsumersExplicitUpgradeFromV11"
+      ]
+    },
+    "sqliteWorkspaceHTTP": {
+      "log": "mongo-portable-sqlite-first.log",
+      "passed": 5,
+      "skipped": 0,
+      "packageSeconds": 7.248,
+      "tests": [
+        "TestQueuedActivationLeavesWorkspaceArchivedUntilAdmission",
+        "TestRetryAsyncRestoreSurvivesDisconnectAndReusesBackgroundOperation",
+        "TestWorkspaceRestoreEligibilityUsesWorkspaceEditAccess",
+        "TestSOPWorkspaceRestoresConversationCheckpoint",
+        "TestWorkspaceCheckpointAccessRejectsForeignOrNoncanonicalOwner"
+      ]
+    },
+    "httpAndRelayRace": {
+      "log": "mongo-portable-http-focused-race.log",
+      "passed": 21,
+      "skipped": 0,
+      "packageSeconds": 25.15,
+      "tests": [
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+        "TestRunnerWorkspaceTrustedPeerRoutesOnlyCurrentWorkspaceAndLease",
+        "TestRunnerWorkspaceTrustedPeerNeverReplaysSentOperationOrFollowsRedirect",
+        "TestRunnerWorkspaceRelayOverHTTP",
+        "TestRunnerWorkspaceRelaysImageBuildProgressBeforeReturning",
+        "TestRetryAsyncRestoreSurvivesDisconnectAndReusesBackgroundOperation",
+        "TestWorkspaceCheckpointAccessRejectsForeignOrNoncanonicalOwner"
+      ]
+    }
+  },
+  "outstanding": [
+    "Socket routing uses one configured trusted peer to reach the known Runner owner. Dynamic socket discovery remains open.",
+    "Portable file editing, terminal operations, and verified preparation for repository-bound workspaces remain open.",
+    "Fresh MySQL HTTP parity, remaining 2.1 contracts, ScyllaDB checkpoint storage and multi-node capacity await separate completion."
+  ],
+  "verificationLogDirectory": "/tmp/mmportable.kEYzDC",
+  "physicalAndRetentionRace": {
+    "log": "mongo-portable-binary-final-race.log",
+    "passed": 6,
+    "skipped": 0,
+    "packageSeconds": 34.162,
+    "tests": [
+      "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+      "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI"
+    ],
+    "executionSHA256": "05bcdb99494b2ff370f4fee1c748cdd6d7316fe1566aa728cc8e9c797c19696b",
+    "sourceScope": "Compiled after restored workspace retention and fixed Engine lease checks, before the final Git preparation route safeguard.",
+    "runs": [
+      {
+        "runID": "run-1797223382407432000",
+        "checkpointSHA256": "310eb2d6a7b975ffb52ccd41bb8ac3d6370b9e0119778518b3c45d2ad8d7d33b",
+        "chunks": 7,
+        "smallFileSHA256": "9c3aabcfac1c800bad1f007150332ff2fc07625d3d6f59ad281b54176af9fcd6",
+        "largeFileSHA256": "a90b5bc14ec6237278739c8e289e28dcd358c402d63b363a51ad2102061229c4"
+      },
+      {
+        "runID": "run-1797223390887424000",
+        "checkpointSHA256": "d4335c65bc2d6ec91908a7b69b8116f0859c9a8648332d98a1250ead1e13d157",
+        "chunks": 7,
+        "smallFileSHA256": "9c3aabcfac1c800bad1f007150332ff2fc07625d3d6f59ad281b54176af9fcd6",
+        "largeFileSHA256": "1ef0959615a0aa9bea46904053ebe6353312a7987fe55291365b1fc8f1c75f9c"
+      },
+      {
+        "runID": "run-1797223400345921000",
+        "checkpointSHA256": "14ef3e66506da62cd3019008bc7c542581d4348ac9693b77038ad198230a8b91",
+        "chunks": 7,
+        "smallFileSHA256": "9c3aabcfac1c800bad1f007150332ff2fc07625d3d6f59ad281b54176af9fcd6",
+        "largeFileSHA256": "65e98046b11c4f7d2306ff170d66720b9d73313ae65f897543300a269d6f4ee4"
+      }
+    ]
+  },
+  "durableState": {
+    "regression": {
+      "log": "mongo-portable-store-final-race.log",
+      "passed": 12,
+      "skipped": 0,
+      "packageSeconds": 12.067,
+      "tests": [
+        "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+        "TestMongoWorkspaceMaintenanceFencesCleanupAndDeletion",
+        "TestMongoWorkspaceConsumersExplicitUpgradeFromV11",
+        "TestMongoRestoredWorkspaceRetentionDoesNotDelayFirstTerminalCleanup"
+      ]
+    },
+    "verified": [
+      "A restored workspace stays available during its follow-up idle window.",
+      "Explicit release and idle expiry allow reclamation.",
+      "An ordinary captured workspace still receives its initial terminal cleanup.",
+      "Obsolete operations cannot publish a replacement checkpoint."
+    ]
+  },
+  "engine": {
+    "regression": {
+      "log": "mongo-portable-engine-final-race.log",
+      "passed": 9,
+      "skipped": 0,
+      "packageSeconds": 8.883,
+      "tests": [
+        "TestMongoEngineWorkspaceBindsAndFencesWorkerTakeover",
+        "TestFixedWorkspaceRestoreRequiresConfirmedRemoteResult",
+        "TestFixedWorkspaceRestoreChecksLeaseBeforeLocalOrServiceRPC"
+      ]
+    },
+    "verified": [
+      "The fixed runtime validates the current workspace lease before local transport and service forwarding.",
+      "Malformed or unconfirmed Runner acknowledgements cannot publish ready.",
+      "MongoDB prevents stale Worker changes after takeover."
+    ],
+    "sharedAndLostReplyRegression": {
+      "log": "mongo-portable-engine-shared-regression.log",
+      "passed": 2,
+      "skipped": [
+        "TestConversationWorkspaceRetryAfterLostRestoreReply/mysql",
+        "TestBackgroundWorkspaceRestoreSharesLeaseAcrossAPIInstances/mysql"
+      ],
+      "packageSeconds": 2.501,
+      "tests": [
+        "TestConversationWorkspaceRetryAfterLostRestoreReply",
+        "TestBackgroundWorkspaceRestoreSharesLeaseAcrossAPIInstances"
+      ]
+    }
+  },
+  "finalDeployedProof": {
+    "executionSHA256": "403daa066996aaad8b21dcd7eb246018b11f73d465482bf48efba822f21874be",
+    "runID": "run-1797223494379534000",
+    "checkpointSHA256": "80547fe1446d096da36e78a6489a8e76bed083a87ff4463bb716698d89a48011",
+    "chunks": 7,
+    "smallFileSHA256": "9c3aabcfac1c800bad1f007150332ff2fc07625d3d6f59ad281b54176af9fcd6",
+    "largeFileSHA256": "f2da2cdf5ed2ba0a9bbbcf4fea0ccf6a981715f0f1de784d321d6fbbdf684815",
+    "httpRace": {
+      "log": "mongo-portable-git-guard-http.log",
+      "passed": 4,
+      "skipped": [],
+      "packageSeconds": 19.258,
+      "tests": [
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+        "TestMongoExecutionBinaryRestoresRunnerCheckpointThroughPeerAPI",
+        "TestRunStreamDeliversLiveSnapshots",
+        "TestWorkspaceCheckpointAccessRejectsForeignOrNoncanonicalOwner"
+      ]
+    },
+    "physicalCaseSeconds": 7.48,
+    "verified": [
+      "Original Runner capture and ordinary cleanup acknowledgement precede async restore.",
+      "Second API restores and reads the original bytes single-hop through the actual Runner's API.",
+      "Both APIs can observe durable restore status.",
+      "The stored lease is closed after the acknowledged restore and a terminal cleanup claim cannot remove the just-restored workspace.",
+      "Repository-bound preparation is refused before the legacy Git checkout runs."
+    ]
+  },
+  "documentVerification": {
+    "openSpecStrictPassed": [
+      "port-execution-storage-and-sdk",
+      "deliver-mantis-execution-desktop-web"
+    ],
+    "chromium": {
+      "log": "mongo-portable-doc-browser-final.log",
+      "renderedRow": "MongoDB 工作区跨 API 恢复 · 2.1",
+      "resolvedReceipt": true,
+      "visibleDesktopWebProgress": "39/41",
+      "verifiedFinalEvidence": [
+        "6 MiB restored file",
+        "one-hour idle retention",
+        "final run and execution binary SHA-256 in linked receipt"
+      ]
+    }
+  },
+  "wideMongoRegression": {
+    "log": "mongo-portable-wide-store-race.log",
+    "passed": 97,
+    "skipped": [
+      "TestMongoAssets64MiBSkillPackage",
+      "TestMongoExecutionDispatchRetriesLostCommitReply",
+      "TestMongoExecutionDispatchSurvivesPrimaryChange",
+      "TestMongoExecutionDecisionSurvivesPrimaryChange",
+      "TestMongoRunnerTaskCompletionSurvivesPrimaryChange",
+      "TestMongoRunnerTaskFullSkillBudget"
+    ],
+    "packageSeconds": 83.05,
+    "scope": "True local one-member MongoDB replica set with the default integration opt-ins. Skips cover large Skill packages, test failpoint injection and multi-member primary changes."
+  },
+  "fixtureCleanup": {
+    "log": "fixture-cleanup.log",
+    "minimumAvailableKiB": 8702980,
+    "diskFloorGiB": 5,
+    "isolatedMongoAndListenerRemoved": true,
+    "logsRetained": true
+  }
+}

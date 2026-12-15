@@ -1,0 +1,108 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-15",
+  "status": "mysql_mongodb_offline_real_cli_and_make_stage_verify_passed",
+  "previousEvidence": "mysql-mongodb-offline-project-stage-receipt.json",
+  "scope": {
+    "source": "MySQL 8.4.13",
+    "target": "MongoDB 7.0.34 authenticated RF1",
+    "settledProjectRunCount": 1,
+    "runtimeWriteAuthorized": false
+  },
+  "cliInvoked": [
+    "migration-mongodb-plan",
+    "migration-mongodb-identity",
+    "migration-mongodb-stage",
+    "migration-mongodb-verify"
+  ],
+  "makeLive": [
+    "mantis-execution-db-mongodb-stage",
+    "mantis-execution-db-mongodb-verify"
+  ],
+  "makeTargetsDryChecked": 4,
+  "verified": [
+    "Separate staging and verification logins",
+    "Late receipt failure rolls back target data",
+    "Competing stage batches leave one original receipt",
+    "Unset or malformed MySQL source DSN is ignored on exact replay",
+    "CLI stage and verification and both live Make invocations return byte-identical JSON",
+    "Read-only verification rejects same-size artifact tamper"
+  ],
+  "tests": {
+    "commandGuardGroups": 3,
+    "commandGuardSubcases": 39,
+    "storagePrecisionGrantSubcases": 9,
+    "liveRaceCases": 1,
+    "liveDurationSeconds": 14.83,
+    "skips": 0,
+    "cleanupExit": 0
+  },
+  "binaries": {
+    "agentflow.test": "80790483e1c3b7155b7b65a5c27f178802ea8201b2a357423bf2bb0ca2fe5a4b",
+    "mantis-execution": "f9ebee810efccc66c6bd79708e7af7ba00c118d15a8b0735f5f70cd1100da6a6"
+  },
+  "sourceFiles": 8,
+  "rawEvidence": [
+    {
+      "name": "disk-headroom.log",
+      "sha256": "e8da01d7c95ca2c8791013541b6107e22df0fd147ab1f6de45321decc1d4002c"
+    },
+    {
+      "name": "mysql-mongodb-cli-source.sha256",
+      "sha256": "f04b689a1431f3c3e8a1df7faf4255ca6656a13e76658e2720a592da4f3956bd"
+    },
+    {
+      "name": "mysql-mongodb-cli-source-check.log",
+      "sha256": "50a8eb6bbf20c6ca61439746eb994953b504e9b7773dd7820419d5f0fa90cdf0"
+    },
+    {
+      "name": "mysql-mongodb-cli-capture.log",
+      "sha256": "59dfba260258c845b6d61fea6647bbe51d0532e24b07e6db59a5ab2dd7d5eb54"
+    },
+    {
+      "name": "mysql-mongodb-cli-race-executable.log",
+      "sha256": "4495b6f1a5f27188a9d25fedca204bfd6046432f0a3d9c3fbdc8269d9a74b25e"
+    },
+    {
+      "name": "mysql-mongodb-cli-guards-offline-race.log",
+      "sha256": "f0329932c5c10fbfac73fad98cebb073c56ba9e7e33c7083c5da1d8cb7b733ed"
+    },
+    {
+      "name": "mysql-mongodb-cli-mongo-offline-race.log",
+      "sha256": "2d2b3ff7ed973ec048ba7dc25d2314139825665633fb0c410c6fa19fd6baf895"
+    },
+    {
+      "name": "mysql-mongodb-cli-native-product.log",
+      "sha256": "7ad45dd2776dfac5ed2b352aeaa4aff21de4a75f2d22aeec0200a2e77650552e"
+    },
+    {
+      "name": "mysql-mongodb-cli-make-dry.log",
+      "sha256": "c1efdb8c90f47528d72f894839d3f00fec1ac24d8959661869f75e7ad2285bbb"
+    },
+    {
+      "name": "mysql-mongodb-cli-mysql-fixture.log",
+      "sha256": "c130eaeacb37934a4ff0867db86a2959abd4a6572b00ad3d89e6900a3008a4f3"
+    },
+    {
+      "name": "mysql-mongodb-cli-mongo-fixture.log",
+      "sha256": "1a76d9a0bb65366289a65b675bf0d5e20c01a76e8096ba73b2b2473d3f5017c3"
+    },
+    {
+      "name": "mysql-mongodb-cli-live-race.log",
+      "sha256": "5b9166834ee2aa1981abac67398ab236cf142806e38731cae7b915c8463f5b4c"
+    },
+    {
+      "name": "mysql-mongodb-cli-cleanup.log",
+      "sha256": "f9a0629b93cabd3def3f2ecceafcf3467388f9e584d91d4e39a1b32e91fa1583"
+    },
+    {
+      "name": "mysql-mongodb-cli-live-launch.log",
+      "sha256": "e27dd9233b2ab022d3827e40b7816b72237d4adabe2f54ee2d59098de95befe2"
+    }
+  ],
+  "remaining": [
+    "MongoDB runtime writer handoff and operational rollback",
+    "ScyllaDB import and target-topology migration acceptance"
+  ]
+}

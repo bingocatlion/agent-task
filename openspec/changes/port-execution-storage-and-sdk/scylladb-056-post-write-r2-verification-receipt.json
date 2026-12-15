@@ -1,0 +1,40 @@
+{
+  "kind": "scylladb-mysql-056-post-write-audit-live-verification",
+  "goAcceptancePassed": true,
+  "evidenceCollectorPassed": false,
+  "modes": {
+    "authorize": {
+      "goRaceExit": 0,
+      "targetSeconds": 53.58,
+      "postWriteAuditSubtestSeconds": 8.63,
+      "workerPID": 35596,
+      "rawAuditDenialsRetained": 8,
+      "goRaceLog": "authorize/scylladb-rows-authorize-live-race.log"
+    },
+    "abort": {
+      "goRaceExit": 0,
+      "targetSeconds": 41.51,
+      "postWriteAuditSubtestSeconds": 0.93,
+      "workerPID": null,
+      "rawAuditDenialsRetained": 5,
+      "goRaceLog": "abort/scylladb-rows-abort-live-race.log"
+    }
+  },
+  "productPatchSHA256": "594a8188fd8b34de212e73b752c05affab0ad842c2705bca1298cb45eee035fa",
+  "fencePrivilegesPatchSHA256": "f9dcace5c299863fa1134538b9aec139967e0c6e2993d0e779b522f0d6820a96",
+  "privateFullSourceManifestSHA256": "c6225852132c0090d892a2352db770fab8401a0db6e79302a81e457647d8cae1",
+  "isolatedProductBinarySHA256": "1af5f1341af1570fe6041abd4c758f3974b9ab563af212bf88c9297daf1cc896",
+  "collectorLimitation": "The collector checked outdated denial strings/counts after the Go target exited 0 in both modes. It retained native audit refusal stderr and SQL readback. The positive audit reports remained in fixture-only scratch and were removed with that scratch.",
+  "assertionsCoveredByGoSubtest": [
+    "authorize stores the allowed project name change",
+    "independent audit replays exactly with original source fence and frozen candidate",
+    "separates expired Worker heartbeat evidence from candidate business data digest",
+    "ordinary login, missing SELECT, candidate/source fence, invalid receipt, live heartbeat and out-of-scope drift rejected",
+    "aborted receipt refused"
+  ],
+  "minimumPhysicalAvailableBytes": 6556598272,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Both fresh sets of containers and networks removed and owned RAM ejected.",
+  "rawEvidenceFiles": 69,
+  "rawEvidenceManifestSHA256": "27698043d7965a99b7f8b72ca6251a86e801ef6e15d4b1150e7bca47371de1fb"
+}

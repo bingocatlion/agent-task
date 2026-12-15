@@ -3,10 +3,11 @@ package repo
 import (
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
-	"sync/atomic"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -38,6 +39,9 @@ func (d *deps) dbNowUSSQL() string {
 	if d.isMySQL() {
 		return mysqlNowUS
 	}
+	if d.isPostgres() {
+		return "CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS BIGINT)"
+	}
 	return sqliteNowUS
 }
 
@@ -63,18 +67,23 @@ func retryBotDeadlock(transaction func() error) error {
 	return RetryDeadlock(transaction)
 }
 
-// RetryDeadlock reruns a write that MySQL rolled back as a deadlock victim
-// (error 1213), up to six attempts with 5–160ms backoff. Other errors return
-// immediately.
+// RetryDeadlock reruns a write aborted by the database deadlock detector.
+// Both drivers report this only after the transaction was rolled back.
 func RetryDeadlock(transaction func() error) error {
 	var err error
 	for attempt := 0; attempt < 6; attempt++ {
 		err = transaction()
-		var sqlErr *mysqldriver.MySQLError
-		if !errors.As(err, &sqlErr) || sqlErr.Number != 1213 || attempt == 5 {
+		if !databaseDeadlock(err) || attempt == 5 {
 			return err
 		}
 		time.Sleep(time.Duration(1<<attempt) * 5 * time.Millisecond)
 	}
 	return err
+}
+
+func databaseDeadlock(err error) bool {
+	var mysqlErr *mysqldriver.MySQLError
+	var pgErr *pgconn.PgError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1213 ||
+		errors.As(err, &pgErr) && pgErr.Code == "40P01"
 }

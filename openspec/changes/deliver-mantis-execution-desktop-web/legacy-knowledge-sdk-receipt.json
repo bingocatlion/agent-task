@@ -1,0 +1,40 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "knowledge": {
+    "configured": true,
+    "credentialMasked": true,
+    "roleChecks": true,
+    "isolatedProjectReads": true,
+    "encodedDocumentPath": "guides/验收 +100% #1.md",
+    "line": 2,
+    "run": "run-1797137933019305000",
+    "artifact": "artifact-1797137933307520000-2",
+    "submission": "kbs-V_8PBahUgDQE9V_Y",
+    "writeback": "fixture-reviewed-revision",
+    "publishedConflict": 409,
+    "rejectionAndDelete": true,
+    "cleared": true
+  },
+  "writebackTarget": "isolated loopback MCP provider",
+  "upstreamWrites": 1,
+  "personalConnectorRegression": true,
+  "inventory": {
+    "callForms": 476,
+    "openApiOperations": 336,
+    "rustRoutes": 336,
+    "unmatchedApiCallForms": 22
+  },
+  "checks": {
+    "rustUnitTests": 90,
+    "ignoredRustLiveTests": 4,
+    "goTargetedTests": true,
+    "goVet": true,
+    "wasmBuild": true,
+    "tauriCargoCheck": true,
+    "legacyBrowser": true,
+    "frontendGuardMutationsRejected": 3,
+    "strictOpenSpecValidation": true
+  }
+}

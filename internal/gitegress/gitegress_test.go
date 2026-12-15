@@ -8,7 +8,28 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"testing"
+
+	"agentflow/internal/domain"
 )
+
+func TestResolveCheckoutHTTPSFiltersDNSAddressesThroughOriginPolicy(t *testing.T) {
+	t.Setenv(AllowCIDRsEnv, "")
+	endpoint, err := domain.ParseGitHTTPEndpoint("https://localhost:9443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveCheckoutHTTPS(context.Background(), endpoint, nil); !errors.Is(err, ErrNonPublicAddress) {
+		t.Fatalf("default policy admitted a private DNS result: %v", err)
+	}
+	t.Setenv(AllowCIDRsEnv, "127.0.0.1/32, ::1/128")
+	if _, err := ResolveCheckoutHTTPS(context.Background(), endpoint, []string{"192.0.2.51"}); !errors.Is(err, ErrHTTPSAddressChanged) {
+		t.Fatalf("general allow list overrode an explicit origin: %v", err)
+	}
+	addresses, err := ResolveCheckoutHTTPS(context.Background(), endpoint, []string{"127.0.0.1"})
+	if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("127.0.0.1") {
+		t.Fatalf("pinned DNS results do not match the approved IPv4 address: %v %v", addresses, err)
+	}
+}
 
 func TestClientRefusesNonPublicAddressesUnlessAllowed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

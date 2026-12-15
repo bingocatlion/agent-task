@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"agentflow/internal/domain"
+
+	"github.com/gocql/gocql"
+)
+
+func (c *FixedAdmissionCoordinator) enqueueSubmittedRun(ctx context.Context, run domain.Run, created bool) (FixedAdmissionTicket, error) {
+	if !created {
+		return c.enqueueFixedRun(ctx, run)
+	}
+	// The batch returns the immutable initial queue receipt. Attaching it is
+	// idempotent even if recovery already attached or advanced the same run.
+	return c.coalescer.enqueue(ctx, run.ExecutionContext.ExecutionRunnerID,
+		fixedAdmissionEnqueueEntry{runID: run.ID, op: admissionOperation(run.ID, 0, "enqueue")})
+}
+
+func (c *FixedAdmissionCoordinator) enqueueFixedRun(ctx context.Context, run domain.Run) (FixedAdmissionTicket, error) {
+	if err := c.runs.requireIssueDispatchPublication(ctx, run); err != nil {
+		return FixedAdmissionTicket{}, err
+	}
+	runnerID := run.ExecutionContext.ExecutionRunnerID
+	if _, err := c.queue.Enqueue(ctx, runnerID, run.ID, admissionOperation(run.ID, 0, "enqueue")); err != nil {
+		return FixedAdmissionTicket{}, err
+	}
+	ticket, found, err := c.queue.ReadTicket(ctx, runnerID, run.ID)
+	if err == nil && !found {
+		err = ErrFixedAdmissionConflict
+	}
+	return ticket, err
+}
+
+// A crash after the run commits and before Enqueue leaves a Runner-scoped
+// candidate. The list checks that the canonical run is still awaiting its
+// ticket. The queue assigns its durable order when Enqueue eventually commits.
+func (c *FixedAdmissionCoordinator) recoverPreparedRuns(ctx context.Context, runnerID string) error {
+	if !validRunnerID(runnerID) {
+		return ErrFixedAdmissionConflict
+	}
+	partitions := addRunIndexPartitions(nil, runIndexFixedSubmitPrefix+runnerID, runIndexProjectShards)
+	runs, err := c.runs.listRunIndex(ctx, partitions, 0)
+	if err != nil {
+		return err
+	}
+	for _, run := range slices.Backward(runs) {
+		ticket, err := c.enqueueFixedRun(ctx, run)
+		if errors.Is(err, errIssueDispatchProjectionPending) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if ticket.State == FixedAdmissionQueued {
+			if _, err := c.attachFixedTicket(ctx, ticket); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *FixedAdmissionCoordinator) attachFixedTicket(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, error) {
+	run, err := c.runs.AttachFixedRunTicket(ctx, ticket)
+	if err != nil {
+		return run, err
+	}
+	address, err := commandAddress(run.ID)
+	if err != nil {
+		return run, err
+	}
+	shard, valid := runIndexShard(address, runIndexProjectShards)
+	ns, dated := runCreatedAtNS(run)
+	if !valid || !dated {
+		return run, ErrFixedAdmissionConflict
+	}
+	stmt := "DELETE FROM " + c.runs.index + " WHERE scope=? AND shard=? AND month=? AND created_at_ns=? AND command_id=?"
+	err = c.runs.query(ctx, stmt, runIndexFixedSubmitPrefix+ticket.RunnerID, shard, runIndexMonth(ns), ns, address).
+		Consistency(gocql.LocalQuorum).Idempotent(true).Exec()
+	return run, err
+}

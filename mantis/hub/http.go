@@ -26,6 +26,8 @@ type actorContext struct{}
 type taskCreationTimingContext struct{}
 type taskCreationTimingRequest struct {
 	started                 time.Time
+	requestBody             *timedHubRequestBody
+	authentication          time.Duration
 	samples                 <-chan scylladb.TaskCreationTiming
 	mongoBackoff            map[storage.WriteConflictPhase]mongoWriteBackoff
 	mongoQueue              *mongoProjectQueueTiming
@@ -34,6 +36,21 @@ type taskCreationTimingRequest struct {
 	postgresPool            *storage.PostgresPoolTiming
 	heartbeatAuthentication time.Duration
 }
+
+// Body reads may wait for the client to upload the request. Keep them visible
+// without charging request transport time to the Hub processing SLO.
+type timedHubRequestBody struct {
+	io.ReadCloser
+	elapsed time.Duration
+}
+
+func (b *timedHubRequestBody) Read(p []byte) (int, error) {
+	start := time.Now()
+	n, err := b.ReadCloser.Read(p)
+	b.elapsed += time.Since(start)
+	return n, err
+}
+
 type mongoProjectQueueTiming struct {
 	gather, queued time.Duration
 	width          int
@@ -123,7 +140,8 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		if measureWrites && channel == accessREST && r.Method == http.MethodPost {
 			switch r.URL.Path {
 			case APIPrefix + "/tasks/claim", APIPrefix + "/tasks/heartbeat", APIPrefix + "/tasks/snapshot", APIPrefix + "/tasks/handoff":
-				writeTiming = &taskCreationTimingRequest{started: start}
+				body := &timedHubRequestBody{ReadCloser: r.Body}
+				writeTiming = &taskCreationTimingRequest{started: start, requestBody: body}
 				if measurePostgresPool {
 					writeTiming.postgresPool = &storage.PostgresPoolTiming{}
 					ctx = storage.WithPostgresPoolTiming(ctx, writeTiming.postgresPool)
@@ -139,7 +157,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		authStarted := time.Now()
 		actor, err := authenticate(ctx, token)
 		var authElapsed time.Duration
-		if measureAuth || measurePostgresHeartbeat || measurePostgresClaim {
+		if measureAuth || writeTiming != nil {
 			authElapsed = time.Since(authStarted)
 		}
 		if r.Context().Err() != nil {
@@ -159,6 +177,7 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 			ctx = context.WithValue(ctx, taskCreationTimingContext{}, taskCreationTimingRequest{started: start, samples: samples})
 		}
 		if timing := writeTiming; timing != nil {
+			timing.authentication = authElapsed
 			if measurePostgresHeartbeat && r.URL.Path == APIPrefix+"/tasks/heartbeat" {
 				timing.postgresHeartbeat = &storage.PostgresHeartbeatTiming{}
 				timing.heartbeatAuthentication = authElapsed
@@ -193,6 +212,9 @@ func withHubActor(channel string, next http.Handler, authenticate func(context.C
 		}
 		actor.accessChannel = channel
 		r = r.WithContext(context.WithValue(ctx, actorContext{}, actor))
+		if writeTiming != nil {
+			r.Body = writeTiming.requestBody
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -242,8 +264,14 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/tasks/{task}/dispatch", read(func(ctx context.Context, actor Actor, r *http.Request) (TaskDispatchView, error) {
 		return s.TaskDispatch(ctx, actor, r.PathValue("project"), r.PathValue("task"))
 	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/execution-projects", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ExecutionProject, error) {
+		return s.executionProjects(ctx, actor, r.PathValue("project"))
+	}))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches", read(func(ctx context.Context, actor Actor, r *http.Request) ([]ProjectDispatchView, error) {
 		return s.ProjectDispatches(ctx, actor, r.PathValue("project"))
+	}))
+	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatches/{request}", read(func(ctx context.Context, actor Actor, r *http.Request) (DispatchLink, error) {
+		return s.dispatchLink(ctx, actor, r.PathValue("project"), r.PathValue("request"))
 	}))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/next", action(s.claimNextWithRules))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/claim", credentialAction("claim_task", s.ClaimTask))
@@ -410,7 +438,10 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 			return
 		}
 		if timing, ok := r.Context().Value(taskCreationTimingContext{}).(taskCreationTimingRequest); ok {
-			w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			if timing.requestBody == nil {
+				// ScyllaDB task-creation diagnostics retain their existing boundary.
+				w.Header().Add("Server-Timing", hubTiming("hub_system", time.Since(timing.started)))
+			}
 			if pool := timing.postgresPool; pool != nil {
 				duration, count := pool.Sample()
 				if count > 0 {
@@ -470,6 +501,10 @@ func readResponse[T any](fn func(context.Context, Actor, *http.Request) (T, erro
 				}
 			default:
 			}
+			if timing.requestBody != nil {
+				writeTimedHubJSON(w, res, timing)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, res)
 	}
@@ -517,12 +552,16 @@ func decodeActionBody(body io.Reader, limit int64, input any) error {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	setJSONHeaders(w.Header())
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		slog.Debug("hub response closed", "status", status)
 	}
+}
+
+func setJSONHeaders(headers http.Header) {
+	headers.Set("Content-Type", "application/json")
+	headers.Set("Cache-Control", "no-store")
 }
 
 func writeFault(w http.ResponseWriter, err error) {

@@ -94,7 +94,7 @@ func (e *Engine) loadHandoffText(run *domain.Run, wf domain.WorkflowDefinition, 
 		if !handoff && !(artifact.Name == "repository-patch" && direct[artifact.NodeID]) {
 			continue
 		}
-		if stored, ok := e.repo.Artifact(run.ID, artifact.ID); ok {
+		if stored, ok := e.artifacts().Artifact(run.ID, artifact.ID); ok {
 			run.Artifacts[i].Content = stored.Content
 		}
 	}
@@ -212,7 +212,7 @@ func removeUntrackedHostLeak(host, path string) {
 }
 
 func (e *Engine) freezeAvailableArtifacts(runID string, node domain.WorkflowNode, workspace string, reported *reportedOutputs, output string) []domain.Artifact {
-	current, ok := e.repo.RunProgress(runID)
+	current, ok := e.runLifecycle.RunProgress(runID)
 	if !ok {
 		return nil
 	}

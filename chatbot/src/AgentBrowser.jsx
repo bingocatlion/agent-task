@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import HarnessIcon from "./HarnessIcon";
 import { api } from "./api";
+import { openRunBrowserStream } from "./assistant-sdk.js";
+import { desktopChat } from "./chat-location.js";
 import { devServerAddress, devServerLabel, devServerOrigin, devServerTarget, devServerURL } from "./agent-browser-links.js";
 import { elementLabel, elementReference, inspectionReference } from "./element-context.js";
 import "./agent-browser.css";
@@ -11,6 +13,12 @@ const keyText = { Enter: "\r", Tab: "\t" };
 const buttonName = (b) => (b === 1 ? "middle" : b === 2 ? "right" : "left");
 const deniedError = "无权操作";
 const startingText = "正在启动 Agent 浏览器…";
+
+function runBrowserRequest(runId, body, signal) {
+  return api(`/api/runs/${encodeURIComponent(runId)}/browser`, {
+    method: "POST", body: JSON.stringify(body), signal,
+  });
+}
 
 // AgentBrowser is the side panel's 浏览器 tab. Dev server addresses
 // (http://localhost:PORT) and workspace files (file:///workspace/…) open
@@ -451,10 +459,7 @@ function useScreencastPicker(runId, stageRef, screenRef) {
 
   const inspect = useCallback(
     async (point, detail) => {
-      const state = await api(`/api/runs/${encodeURIComponent(runId)}/browser`, {
-        method: "POST",
-        body: JSON.stringify({ operation: "inspect", point, detail }),
-      });
+      const state = await runBrowserRequest(runId, { operation: "inspect", point, detail });
       return state?.inspect || null;
     },
     [runId],
@@ -621,11 +626,11 @@ function ScreencastBrowser({
     const stage = stageRef.current;
     const screen = screenRef.current;
     const ime = imeRef.current;
-    const endpoint = `/api/runs/${encodeURIComponent(runId)}/browser`;
-    const call = (body) => api(endpoint, { method: "POST", body: JSON.stringify(body) });
+    const scope = new AbortController();
+    const call = (body) => runBrowserRequest(runId, body, scope.signal);
     let alive = true;
     let seq = 0, state = null, queue = [], sending = false, lastInput = 0;
-    let moveTimer = 0, pendingMove = null, ws = null, wsFails = 0, frameURL = "";
+    let moveTimer = 0, pendingMove = null, ws = null, wsFails = 0, frameURL = "", connecting = false;
     let starting = 0, ready = false, readOnly = false, polling = false;
     let pendingNavigate = "", noticeTimer = 0, reconnectTimer = 0, sizeTimer = 0, sentSize = "";
     // A hidden page stops streaming; the browser keeps running on the executor.
@@ -749,12 +754,26 @@ function ScreencastBrowser({
       };
       screen.src = url;
     }
-    function connect() {
-      if (!live() || ws) return;
+    async function connect() {
+      if (!live() || ws || connecting) return;
+      connecting = true;
+      let socket;
+      try {
+        socket = await openRunBrowserStream(runId);
+      } catch {
+        if (live()) {
+          wsFails = 2;
+          void loop();
+        }
+        return;
+      } finally {
+        connecting = false;
+      }
+      if (!live()) {
+        socket.close();
+        return;
+      }
       let opened = false;
-      const socket = new WebSocket(
-        `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${endpoint}/stream`,
-      );
       socket.binaryType = "blob";
       ws = socket;
       socket.onopen = () => {
@@ -825,7 +844,7 @@ function ScreencastBrowser({
         ws?.close();
         return;
       }
-      if (typeof WebSocket !== "function" || wsFails >= 2) loop();
+      if (desktopChat || typeof WebSocket !== "function" || wsFails >= 2) loop();
       else connect();
     };
 
@@ -1020,10 +1039,10 @@ function ScreencastBrowser({
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
     observer?.observe(stage);
     controller.current = { command, navigate, start: () => startBrowser() };
-    if (typeof WebSocket === "function") connect();
-    else loop();
+    resume();
     return () => {
       alive = false;
+      scope.abort();
       controller.current = null;
       for (const [target, type, fn, options] of listeners) target.removeEventListener(type, fn, options);
       observer?.disconnect();

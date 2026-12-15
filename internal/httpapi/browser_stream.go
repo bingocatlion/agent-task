@@ -100,7 +100,7 @@ func (s *browserStream) read(cancel context.CancelFunc, commands chan<- domain.B
 		}
 		_ = s.ws.SetReadDeadline(time.Now().Add(browserStreamPongWait))
 		var req domain.BrowserRequest
-		if kind != websocket.TextMessage || json.Unmarshal(raw, &req) != nil || browserReadOperations[req.Operation] {
+		if kind != websocket.TextMessage || json.Unmarshal(raw, &req) != nil || browserRequestIsReadOnly(req) {
 			continue
 		}
 		commands <- req

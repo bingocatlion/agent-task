@@ -1,0 +1,1557 @@
+# 执行工作台存储与 Rust SDK 交付计划
+
+执行平台沿用 Go 服务和 Runner 协议。Hub 与执行平台独立选择存储、维护 schema、审计和备份。平台前端由共享 Rust SDK 提供业务 API，通过 Tauri 原生绑定和 Web WASM 接入。[执行平台双端验收](../deliver-mantis-execution-desktop-web/verification.md) 记录 SQLite 实包和团队 MySQL、PostgreSQL 安装结果。通用存储合同和 SDK 调用迁移按下表验收。
+
+## MVP 0 兼容清单
+
+| 编号 | 交付物 | 验收 |
+| --- | --- | --- |
+| 1.1 | 基于现有 MySQL 数据库的结构及脱敏旧数据夹具。盘点项目、权限、工作流版本、Runner、租约、运行、审批、事件和产物引用。 | 在原 Go 服务和新版兼容适配器上执行相同夹具。核对历史 ID、分页排序、重复派发、节点修改和 Runner 接力。 |
+| 1.2 | 以 MUI 工作台、聊天、管理及仍发布的旧版界面为入口，盘点调用者、请求方式、会话、分页和功能开关。 | 用静态清单对照浏览器业务请求，逐项登记遗漏。每项操作关联页面、方法、路由和替换批次。 |
+| 1.3 | 补齐 Go OpenAPI 的操作 ID、错误码和流式传输契约。分别标识会话回跳、SSE、上传、下载及预览所需能力。 | 1.2 清单中的每个业务调用均可定位类型化操作或明确的浏览器会话引导协议。保证操作 ID 唯一，记录生成输入版本。 |
+
+### MySQL 兼容合同与旧数据夹具
+
+1.1 已在真实 MySQL 8.4.13.1 arm64、InnoDB 和 `utf8mb4_unicode_ci` 上通过。基线服务来自提交 `5a8fe29039686aa5b9631a0c459713775ef373d0`。基线从空的隔离数据库建立旧 schema，并用正常 HTTP 写入项目、成员、带版本的 LOOP、需求及已审批运行。目标为 2026-12-13 的团队归档。两套服务依次使用同一个执行库。Hub 使用另一个 SQLite 文件。夹具完全由测试生成。
+
+| 存储合同 | 旧库表 | 对照结果 |
+| --- | --- | --- |
+| 项目权限与分页 | `projects`、`project_members`、`issues` | 保留项目负责人、成员授权和两页需求顺序。团队只读和跨项目写入返回 403。 |
+| LOOP 与既有运行 | `workflows`、`definition_revisions`、`runs`、`run_nodes` | 同一 LOOP 版本、运行 ID、节点状态和尝试次数在新版可读。六项仓储合同测试分别在基线和新版通过，包括并发发布。 |
+| 派发和接力 | `run_dispatch_keys`、`runners`、`runner_tasks`、`runner_task_events` | 重放键 `legacy-mysql-dispatch` 返回同一运行 `run-1797092481061264000`。新版实测过期旧租约、尝试切换、日志重放及旧产物引用拒绝。大负载领单、授权撤销和凭证清理在基线及新版均通过。 |
+| 审批和产物 | `run_telemetry`、`run_logs`、`run_artifacts`、`run_artifact_blobs`、`run_artifact_blob_chunks` | 原审批遥测 `obs-1797092481350328000` 和附件 `artifact-1797092481350326000-2` 在新版可读。下载 SHA-256 仍为 `d1e76a1467ef5575266727f0d608ca714a6e047b8e85fe1af09b4618a7be2b96`。 |
+
+发行包内的执行服务与真实 Shell Runner 完成浏览器派发和两节点审批。Hub 原任务进入 `review`。同一 MySQL 实例内用 `mysqldump --single-transaction` 恢复到新库，逐行核对主键、节点载荷摘要、派发关联及事件顺序。完整运行 ID 和包摘要见 [双端验收记录](../deliver-mantis-execution-desktop-web/verification.md#2026-12-13-团队归档连接旧-mysql-执行库)。
+
+首轮缺少原版 SQL 001 时，基线和新版都读到运行数，却缺少按日志级别及来源的统计。应用 `001_run_obs_generated_columns.sql` 和 `042_run_artifacts_content_mediumtext.sql` 后仓储合同通过。当前安装器同时核对这两个脚本的效果和 SQL 历史。团队 PostgreSQL 执行库验收见下方 2.3。
+
+### 执行会话与运行契约
+
+执行服务的 [OpenAPI](../../../docs/api/openapi.yaml) 已登记查询会话、密码登录、退出、初始化状态和注册的操作 ID。登录与登记由浏览器的同源请求建立 HttpOnly 会话。会话查询在凭证过期后返回访客，访问受保护接口返回 401。登录和注册的请求预算由服务端共用。门户的会话发现、项目映射与 OAuth 引导由门户服务负责。
+
+执行批准请求可携带节点状态、尝试次数和重做次数。服务端在同一状态写入中记录审批人和节点版本。SSE 的事件 ID 是运行版本，日志与遥测使用各自的查询游标恢复。Rust 绑定接入时可从该契约生成对应操作。聊天、管理、兼容入口和传输清单仍按 1.2 与 1.3 全量核对。
+
+### 第一方前端调用盘点
+
+[前端 API 清单](frontend-api-inventory.json) 由现有生产入口生成，覆盖 MUI 源码、聊天、嵌入的旧 Studio、独立登录及 IDE 工作区扩展。登记了 406 种调用形态、475 处调用、222 项 OpenAPI 合同和 158 项生成的 Rust 操作。每项合同记录方法、路径、请求和成功响应媒体类型、会话认证及 Cookie 更新。动态表达式、网关自身的会话路径和缺少 OpenAPI 操作的请求保留原调用位置，便于逐页补齐。
+
+平台 CI 执行 `npm --prefix packages/mantis-sdk run check:execution`。检查生成的 Rust 路由与 OpenAPI 一致，同时拒绝 MUI 执行目录的裸请求和直接传输别名。桌面聊天的旧通用转发已移除。旧页面和聊天新增的未登记调用也会使检查失败。更新清单前需核对操作和当前绑定，正常迁移后由 `node packages/mantis-sdk/scripts/check-execution-frontend.mjs --write` 重新生成。该检查识别调用语法，动态拼接和跨模块传递的路由继续按 1.2、1.3 和 3.5 核对。
+
+2026-12-13 已登记按键派发 `dispatchRun`、回执查询 `getRunByDispatchKey` 和封存 `sealRunDispatchKey`。三项共用派发键约束，查询和封存回执包含 `dispatchSettled`。使用当前本地 OpenAPI 生成类型并核对这三个操作。Go 合同测试逐项检查 HTTP 操作的 ID 是否存在且唯一。对应接口复验覆盖原请求重放、不同入参冲突和未创建运行时封存。1.2 与 1.3 待补齐浏览器调用清单和其余业务操作契约。
+
+## MVP 1 与 MVP 2 关系数据库
+
+| 编号 | 开始条件 | 交付物 | 验收 |
+| --- | --- | --- | --- |
+| 2.1 | 1.1 | 在已有领域仓库边界定义持久化命令和读取契约。把事务、锁和查询方言放进各自的 adapter，保留 MySQL 基线实现。 | 使用同一测试套件执行鉴权、幂等键、租约 fencing、版本冲突和审批收敛。与基线对比 API 响应及已有数据。 |
+| 2.2 | 2.1 契约稳定 | 扩展现有执行库迁移清单及 Makefile。每个库单独记录编号、摘要、状态、批次与时间。启动审计在服务就绪前结束。 | 空库初始化、重复运行和并发升级只应用各版本一次。更改历史脚本摘要、发现未知新版本或中断升级时，核对拒绝就绪和恢复路径。 |
+| 2.3 | 2.1–2.2 | 将已有 SQLite 交付纳入共享合同，补齐 PostgreSQL adapter、部署选项与备份恢复。 | 用独立 SQLite 文件、既有 MySQL 和真实 PostgreSQL 运行相同业务合同。SQLite 验证并发事务和启停。PostgreSQL 验证并发、独立迁移角色与恢复。 |
+| 2.4 | 本地 SQLite、双端变更 6.1 | 复用真实 WKWebView 与本机 Codex 的本地验收。 | 两套 SQLite、实际窗口和审批回写的证据已登记。发布包升级后按双端变更 7.1–7.2 复跑。 |
+
+### 数据库边界
+
+- Go 执行服务按配置打开自己的连接。项目授权、运行状态、任务租约、审批、幂等回执由领域命令约束，每个 adapter 实现对应的原子更新和读取一致性。
+- 启动统一执行只读版本审计。本地启动器先调用独立迁移命令应用发布批准的兼容 SQLite 脚本。团队模式通过显式升级命令执行已审阅迁移，执行服务在就绪前重新核对。
+- 同引擎升级与跨引擎切换各用独立演练。跨引擎先冻结源写入，再导出、导入并校验；目标才接受写入。回退时先确定唯一写入方。目标已有新写入时，按演练确认的对账或逆向迁移恢复，保存源、目标和回执的证据。
+
+### 2.2 执行库迁移审计
+
+SQLite 和 MySQL 共享 `make mantis-execution-db-init`、`mantis-execution-db-status` 与 `mantis-execution-db-upgrade`。各引擎使用自己的发布 SQL 和历史账本。MySQL 发布 SQL 1 对应历史脚本 001 的生成列，SQL 2 对应历史脚本 042 的产物列。账本保留每个批次的文件摘要、开始时间、状态和完成时间。启动读取账本并检查当前模型要求的表列和索引。
+
+在 MySQL 8.4.13.1 上，两个初始化命令返回同一份历史。使用数据库锁在第一条 DDL 提交后阻塞第二条，并终止实际升级进程。服务拒绝就绪，后续两个并行升级只产生一份成功历史。重复升级保留批次和时间。修改 SHA-256、写入未知版本和删除索引均被拒绝。原有 `TEXT` 产物列恢复到 `MEDIUMTEXT`。对旧库再执行一次门户联验，核对历史审批摘要、同一派发键和真实 Runner 新任务回写。
+
+SQLite 的发布测试验证了空库预检、并行初始化、未知版本、摘要检测及自动回滚。团队发布脚本的 73 项测试通过，包含安装前登记 SQL 以及审计失败时禁止启动。PostgreSQL 发行清单已接入相同命令。MongoDB 和 ScyllaDB 使用各自未来的发行清单。
+
+### 2.1 与 2.3 PostgreSQL 执行仓储复验
+
+2026-12-13 在本机原生 PostgreSQL 16.15 上，以 `sslmode=verify-full` 连接独立的执行测试库。`pg_stat_ssl` 确认连接启用 TLS。各测试使用独立的空库，执行平台连接 PostgreSQL，派发联验中的 Hub 使用另一份 SQLite 文件。
+
+| 验收项目 | 实测结果 |
+| --- | --- |
+| 同键并发派发 | 两个执行控制面实例同时提交，收到同一运行 ID。数据库中只保留一条运行。 |
+| 租约与掉线接力 | 关闭 Runner 的 HTTP 连接后，按其原租约到期时间触发服务端扫描。同一个 Runner 在第 2 次尝试读取原工作区的标记文件并写入新输出。继续校验过期和前次尝试的写入被拒、事件游标可查询、产物引用与尝试匹配。 |
+| 审批与 Hub 回写 | Hub 派发给真实 Shell Runner。运行 `run-1797095413391087000` 成功，输出回写到原 Hub 任务 `t_ef2b1cfd67081ccf5bce795f64ee13b37b4fef69e55f92463e4af9a54038186f` 并进入待审核。通过 Hub CLI 提交审批后，原任务变为 `done`，保留运行 ID 和证据。执行平台拒绝旧审批尝试的行为另行验证。 |
+| 日志和遥测 | 在数据库侧按游标和节点查询 250 条日志，核对分页边界。遥测按来源筛选，返回对应来源的事件。 |
+| 仓库合入锁 | 两个独立连接池使用同一仓库锁。验证第二个连接即时拒绝及数据库等待超时。不同仓库可以并行，原事务回滚后同一仓库可重新加锁。 |
+| 聊天历史兼容 | 复验旧会话参与者、分支、定时会话改名、使用量与历史列表投影。列表只读元数据。补写聊天记录时校验版本，拒绝覆盖较新的记录。 |
+
+首批执行 8 个 PostgreSQL 顶层用例和 9 个 SQLite 对照用例。随后以发行 SQL 建立执行库并复跑上述 PostgreSQL 业务合同。新增的运营看板测试核对交付分类、工具成功与失败、日志级别和遥测来源统计。2.1 的领域接口抽取及完整后端合同仍开放。
+
+### 2.3 PostgreSQL 发布库初始化、恢复与团队联验
+
+2.3 通过。团队服务可选择 `-db-driver postgres`，连接独立的 `mantis_execution` schema。三个发布 SQL 文件覆盖 109 张业务表及独立账本，初始化与升级由迁移账号执行。运行账号与备份账号单独授权。SQL 与版本、摘要、批次和时间在同一事务提交。服务启动执行只读审计，核对表、列类型、主键、索引和运行角色授权。
+
+- 原生 PostgreSQL 16.15 `verify-full` 真库通过并行初始化、重复升级、回滚、修改摘要和未知版本。锁持有期间其他安装等待。验证故障注入后 catalog 和账本一起回滚。使用独立运行账号验证正常业务写入，修改账本与创建表均被拒绝。撤除索引后服务拒绝打开。
+- 备份账号将执行 schema 导出为 `pg_dump` 自定义归档。迁移账号恢复到新库并重新应用角色授权。逐表对照账本、原运行、节点、派发键、Runner 任务和事件、产物元数据、文件及分块。恢复后的执行 API 按原派发键读回 `run-1797096093206247000`，状态为 `succeeded`。
+- macOS arm64 团队归档解包后由 Chromium 复验。Hub 使用独立 SQLite。执行数据由分权运行账号写入 PostgreSQL。浏览器派发、下载产物和两节点审批均通过，原 Hub 任务进入 `review`。完整标识和归档指纹在 [团队部署记录](../deliver-mantis-execution-desktop-web/verification.md#2026-12-13-团队归档连接-postgresql-执行库)。
+- 发布环境变量、角色脚本和恢复命令见 [团队部署说明](../../../docs/mantis/team-deployment.md#postgresql-执行库)。从 MySQL 导入不同数据库、真实拓扑的容量回归和生产回退按相关 OpenSpec 继续验收。
+
+### 2.1 派发登记与运行状态持久化接口
+
+执行 API 的派发查询和封存使用 `runstore.DispatchRegistry`。执行引擎经 `runstore.Lifecycle` 创建带派发键的运行、读写运行快照、续租并提交带版本的审批。两条路径都注入原有关系库实现。派发请求类型与 GORM 行模型分离，原表主键和索引保持一致。租约状态转换使用同一份业务规则，锁和原子提交仍由数据库适配器负责。
+
+SQLite 独立文件、MySQL 8.4.13 和 PostgreSQL 16.15 使用同一组合同。每库通过重复请求只创建一条运行、失败事务不留下派发键、封存与派发并发只有一个结果、旧持有者不能续租或覆写和旧审批版本被拒绝的核验。PostgreSQL 使用 `verify-full` TLS。另复跑 MySQL 历史表升级、PostgreSQL 两实例派发与审批、MySQL 和 PostgreSQL 拒绝旧 Runner 写入，以及 SQLite 的项目级读取权限。
+
+2.1 的其余领域接口仍开放。MongoDB 和 ScyllaDB 的固定 Runner 接入进度见本计划的专项交付。见 [执行存储接口三库验收回执](run-store-contract-receipt.json)。
+
+普通 `GET /api/runs` 通过选定执行存储的摘要接口读取列表。没有项目字段的历史运行只按实际关联的需求 ID 批量查询归属，已有项目字段仍优先。保持项目授权、个人工作区隔离、历史无归属的负责人回退及返回顺序。需求归属查询出错时返回 503。普通路由的 SQLite 竞态用例通过存储注入、跨项目隔离、需求去重、故障及空列表。2.1 的 MySQL 和其余领域合同继续复验。
+
+### 2.1 Runner 任务持久化与并发领单
+
+执行引擎和 Runner API 通过存储接口访问任务队列、租约、事件游标和完成回执。过期接力及终态凭证清理共用同一份规则。WebSocket 重连只读取控制字段。排队取消若无法读取待清理的载荷，数据库回滚该次取消。
+
+并发用例在 MySQL 8.4.13 复现 1213 死锁。修复将领单事务设为 `READ COMMITTED`，仅重试数据库明确回滚的死锁事务。MySQL 的 20 个独立测试库均返回一次 HTTP 200 和一次 HTTP 204。SQLite 发布库、MySQL 和 PostgreSQL 验证旧尝试不能续租、写事件、上传或完成。新尝试保留独立事件序号和产物引用。MySQL 另复验 2 MiB 任务载荷的列表与领单。
+
+真实 Shell Runner 和团队门户通过 SQLite 完成派发、取消回执、替换派发、运行审批和原 Hub 任务回写。原任务进入待审核，产物摘要已核对。Runner 机器注册及产物分块继续由现有仓库负责。2.1 的其余领域仍开放。见 [Runner 任务存储验收回执](runner-task-store-receipt.json)。
+
+### 2.1 项目和成员持久化接口
+
+执行平台项目管理通过 `projectstore.Store` 读取项目、更新成员、归档和恢复、审批入组申请及管理业务域归属。关系库适配器负责事务、行锁和查询。业务域归属的冲突、权限和资源不存在通过领域错误返回。
+
+成员版本沿用旧版摘要。替换名单时在同一事务中校验版本并提交项目和成员。仅保存项目设置时直接保留成员记录。入组批准和新增成员一起提交。聊天与运行下载的权限元数据查询在一个 SQL 语句中读取负责人和成员 ID，不读取项目设置或凭据。
+
+SQLite 发布库、MySQL 8.4.13 和 PostgreSQL 16.15 各通过 12 轮并发替换。每轮一个更新提交，另一个返回冲突。三库也通过入组后拒绝旧名单、只修改设置时保留成员版本，以及归档和恢复后保留名单。自带的 SQLite 与 PostgreSQL 测试使用版本化发布脚本，PostgreSQL 连接验证 TLS 证书。项目写入时的需求责任人回填继续由关系库事务保证。
+
+带部署前缀的团队门户用实际 Chromium 复验。通过 Rust WASM 保存项目说明时请求省略成员，随后用旧版本保存成员得到 409。真实 Shell Runner 通过网页审批，Hub 原任务进入待审核。撤销项目成员后，旧流关闭，重新连接和范围下载返回 403。见 [项目持久化验收回执](project-store-contract-receipt.json)。
+
+HTTP 和仓储全量回归通过。成员查询故障时，共享聊天列表返回 500 并停止读取。故障测试已随查询切换到合并后的语句。
+
+### 2.1 LOOP 定义、发布与历史存储
+
+执行工作台通过 `workflowstore.Store` 读取和更新普通 LOOP、通用模板及其历史。保存时先锁定当前定义，再校验提交版本。旧定义快照和新定义同事务提交。普通 LOOP 的同时创建由主键约束处理。已经删除的 LOOP 不能从旧编辑器重新创建。存储层以领域错误返回版本冲突，工作台保存沿用 HTTP 409，复制入口沿用原有响应。
+
+通用模板的工作流保存、角色编辑与发布共用同一行锁。恢复版本保留已经更新的角色、规则与 Skills。通用模板历史过滤同 ID 的旧项目快照。恢复通用模板要求平台管理员。通知绑定验证使用当前保存事务的连接，SQLite 单连接配置也能保存和发布带通知的 LOOP。
+
+SQLite 发布库、MySQL 8.4.13 和 PostgreSQL 16.15 TLS 各有八个并发请求提交相同版本，普通 LOOP 的创建、编辑与通用模板编辑均仅一个写入成功。普通及通用 LOOP 的八个并发发布请求各自返回同一版本。三库还验证写入失败时历史回滚、恢复原定义、通知绑定及隔离旧项目同名快照。
+
+团队 Web 通过实际 Chromium 及 Rust WASM 保存、读取历史、恢复、发布和复制。旧版本保存返回 409。真实 Runner 执行发布的修订 6，网页审批后 Hub 原任务进入待审核。见 [LOOP 存储验收回执](workflow-store-contract-receipt.json)。
+
+HTTP、仓储、服务启动和执行引擎回归通过。工作区恢复测试使用其配套的本机 Chromium 夹具，另行核对旧运行仍解析到 Docker 沙箱。通用 LOOP 执行器测试使用正常构造流程注入运行存储。执行引擎复跑时仅在测试进程内屏蔽了本机 Git 全局忽略规则，保证夹具中的 `main.go` 会被提交。
+
+### 2.1 角色、规则、Skills 与 MCP 资源
+
+资产管理入口使用 `assetstore` 保存角色、规则、Skills、SkillHub 安装包和自定义 MCP。角色定义、历史快照以及其绑定的规则和技能共享变更一次提交。规则与角色保存核对授权时读取的项目归属。
+
+技能元数据保存从写事务读取当前文件清单和安装来源。SkillHub 版本更新在同一个事务中核对安装来源并替换文件和清单，同时保留最新的名称与共享状态。Skills 和 MCP 的附件上传、删除及定义编辑按同一个资源行锁串行提交。MCP 批量导入核对每个条目的作用域和归属，任一条失败时整批回滚。
+
+MCP 定义编辑保留数据库中的当前附件清单。三库并发验证刻意向编辑提交旧清单，保存仍保留刚上传的文件和清单。
+
+SQLite 发布库、MySQL 8.4.13 与 PostgreSQL 16.15 TLS 使用相同验收用例。三库均通过角色共享失败回滚、技能包与元数据并发更新、旧技能来源拒写、MCP 定义与文件并发变更、批量失败回滚及附件清理。同一 MCP 标识的六个并发创建请求均只提交一次。
+
+真实 Chromium 经团队门户和 Rust WASM 上传并下载 8 MiB 的 Skills 附件及 768 KiB 的 MCP 附件。核对文件与子目录内容的 SHA-256，删除后返回 404。取消 Skills 上传后原文件仍可读取。只读账号上传两类附件都返回 403。真实 Runner 完成网页审批后，Hub 原任务进入待审核。见 [资产存储验收回执](asset-store-contract-receipt.json)。
+
+### 2.1 项目、需求与运行授权查询
+
+执行 API 通过领域接口读取当前项目成员角色和可见项目。聊天、执行任务、运行和附件复用这些查询。适配器只返回授权所需字段，读取失败时拒绝访问。运行仅保存需求 ID 的历史记录从该需求恢复项目归属。个人工作区使用责任人校验。受项目限制的账户无法从任务列表或详情读取同时指向两个不同项目的记录。
+
+SQLite 发布库、MySQL 8.4.13 和 PostgreSQL 16.15 TLS 均使用同一组合同验证成员撤销、归档列表、旧项目和运行归属。MySQL 额外验证大小写不同的项目标识仍服从实际成员角色。HTTP 与仓储全量回归通过。
+
+带部署前缀的团队门户用 Chromium 和真实 Shell Runner 验证派发及审核。撤销执行平台项目成员后，旧日志流关闭，重连、产物范围下载和旧审批页面写入返回 403，刷新深链后仍拒绝访问。Hub 原任务进入待审核。见 [授权查询验收回执](access-store-contract-receipt.json)。
+
+### 2.1 需求、评论、图片与派发预约
+
+需求 API 和派发入口注入 `issuestore.Store`。需求、评论、图片、派发预约与删除判定使用普通 Go 类型。GORM 行定义、查询和事务由关系库 adapter 管理。图片缺失由 adapter 转成领域错误，HTTP 保留原 404 响应。既有图片表主键、元数据和二进制内容保持兼容。
+
+评论提交与派发预约共用需求行锁，删除在同一个需求锁下清理附件、评论和任务。需求先删除时，迟到评论返回领域的未找到错误，API 映射为 404。需求和图片创建共享事务，图片写入失败时不会留下需求或部分图片。
+
+SQLite 发布库、MySQL 8.4.13 与 PostgreSQL 16.15 使用相同合同。每种数据库以两个独立连接池验证图片顺序及回滚、派发预约重放、进行中任务阻止关闭及强制删除、历史任务要求强制确认。每库 12 轮评论与删除并发，删除后残留评论为 0。PostgreSQL 两个连接均使用独立运行账号与 `verify-full` TLS。真实 Chromium 与 Shell Runner 复跑需求创建、编辑、派发和审批。Go 仓储和 HTTP API 全量回归通过。见 [需求存储三库验收回执](issue-store-contract-receipt.json)。
+
+### 2.1 运行评测存储与并发隔离
+
+运行评测及进化页面的评测读取使用 `runstore.Evaluations`。启动时在同一事务校验运行已结束、检查现有评测并插入新尝试。过期尝试先落账为中断。事实与终态只更新作用域内已存在的运行中评测，运行删除与评测更新使用同一父运行锁。有效的评分和失败回执均保留已采集的事实。
+
+评测 SSE 重连先读持久化结果。超过期限的评测在事务中标为中断，已提交的终态优先。建议结果按建议 ID 合并，已应用的回执保持原值。该合同覆盖结果持久化。建议触发的外部资产写入有自己的生命周期。
+
+SQLite 发布库、MySQL 8.4.13 和 PostgreSQL 16.15 各用两个独立连接池提交 8 个并发启动请求，每库只提交一个新评测。三库均验证旧尝试拒写、事实保留、不同建议回执并发合并和运行删除后拒写。MySQL 另通过 10 轮 8 路启动竞态。Chromium 复验从另一实例持久化状态恢复评测结果，真实 Codex CLI 通过隔离模型端点复验实际评分与解析。见 [运行评测三库验收回执](run-eval-store-contract-receipt.json)。
+
+复验命令为 `go test ./internal/repo -run '^Test(SQLite|MySQL|Postgres)RunEvalStoreContract$' -count=1 -v`。SQLite 自动初始化临时发布库。MySQL 和 PostgreSQL 分别通过 `MANTIS_EXECUTION_TEST_MYSQL_RUNEVAL_DSN` 和 `MANTIS_EXECUTION_TEST_POSTGRES_RUNEVAL_DSN` 连接本机 `mantis_test_*` 测试库。PostgreSQL 先按团队部署手册初始化，再用运行角色执行合同。
+
+### 2.1 执行账号 API Token 与 Runner 注册
+
+执行服务的 Bearer 身份验证及个人 Token 写入、查询和撤销通过 `tokenstore.Store` 注入。Runner 的机器读取、注册、会话查找、心跳、离线与注销通过 `runnerstore.Registry` 注入。关系库 adapter 保留原表和原状态更新规则。
+
+SQLite 发布库、PostgreSQL 16 TLS 真库及 MySQL 8.4.13 通过同一合同。跨账号撤销和跨归属续签被拒绝，Token 到期与撤销后不能再鉴权，仍可查原审计记录。Runner 断开时保留原会话，换新会话或注销后原会话失效。另运行原 HTTP 的 REST、MCP、Runner 绑定、领单及退出回归。MySQL 独立空库复验覆盖 Token 生命周期、Runner 属主与会话、项目成员及历史运行归属。其余领域接口仍按 2.1 验收。
+
+Runner 属主调整并发上限的 HTTP 入口使用选定存储的 `runnerstore.OwnedRunLimitWriter`。关系库在原入队锁事务内核对当前属主，并以属主限定更新。SQLite 发布库、经 `verify-full` TLS 校验的 PostgreSQL 16.15、MySQL 8.4.13 和 HTTP 竞态测试覆盖旧属主写入被拒、移除后返回 404、默认上限、零值不限和选定存储返回的错误。该合同已通过三库复验，2.1 的其余领域仍保持开放。见 [Runner 并发上限与存储权限验收回执](execution-owner-run-limit-and-access-contract-receipt.json)。
+
+### 2.1 聊天生成和工具审批存储
+
+聊天生成的启动、运行快照、心跳、可见状态、诊断、取消、引导、回复提交及工具审批通过 `assistantstore.Generations` 注入。关系库继续在事务内核对会话归属和当前生成 ID。回收超时生成时，只有确认提交中断状态的调用才返回关联工作区租约。模拟事务回滚时，原生成和租约保持可用，重试后正常收敛。
+
+SQLite 通过生成生命周期、回滚故障注入、SSE、工具审批和诊断 HTTP 回归。PostgreSQL 16.15 经 `verify-full` 校验并发引导只接受一次、取消后的回复被拒以及旧生成无法覆盖新回复。MySQL 8.4.13 在两个隔离空库中复跑并发引导、取消及替换后的旧回复拒写。两个连接池还核对工具审批可跨 API 读取、生成快照不会覆盖已提交决定、取消后撤销原审批资格。2.1 的其余领域合同保持开放。见 [MySQL 聊天生成和工具审批回执](mysql-assistant-generation-approval-parity-receipt.json)。
+
+复验并发引导和回复写入可用 `go test ./internal/repo -run '^TestAssistantGeneration(CoordinatesSteering|ReplyRejectsCancelledAndReplacedWriters)$' -count=1 -v`。PostgreSQL 子项分别使用 `MANTIS_EXECUTION_TEST_POSTGRES_GENERATION_STEER_DSN` 和 `MANTIS_EXECUTION_TEST_POSTGRES_GENERATION_REPLY_DSN` 指向独立空库。若需复验回滚路径，可单跑 `TestReapAssistantGenerationRetainsLeaseWhenCommitFails`。
+
+团队候选归档校验 95 个文件。解包后用 Chromium 和真实 Codex Runner `runner-wLaztvwDA8T8OhdJ` 完成生成 `afdnjmbavo6xdk`，刷新恢复原回复，切换项目隔离会话，退出后原会话失效。该归档为当前源码树的 macOS arm64 候选包。见[聊天生成存储验收回执](execution-generation-storage-receipt.json)。
+
+### 2.1 聊天会话历史存储
+
+聊天会话详情、历史尾部、摘要、共享会话、分支、改名和删除通过 `assistantstore.History` 接入现有 SQL 仓储。会话或分支的旧版本提交继续按原规则拒绝。运行绑定会话的共享权限和普通项目会话的链接只读规则保留。生成租约和生成提交沿用已有 `assistantstore.Generations` 合同。此次改动无需迁移数据库。
+
+SQLite、MySQL 8.4.13 与 PostgreSQL 16.15 各用两个连接验证旧会话字段、原作者、共享根会话、过期回执、分支版本和隔离删除。PostgreSQL 使用版本 5 的发布库，运行账号通过 `verify-full` 与 TLS 1.3 连接。实际 HTTP 路由验证读和改名均命中注入的仓储，私聊对其他账号返回 404，普通项目链接只读访问通过，越权改名返回 403。三库、路由及 15 项兼容回归均通过。完整 2.1 仍开放。[聊天历史三库验收回执](assistant-history-sql-contract-receipt.json)
+
+### 2.1 聊天定时任务存储
+
+手动执行和后台定时扫描共用选定的任务仓储。仓储在数据库中核对当前任务并提交唯一认领，结果与通知待发记录在一个事务中保存。旧尝试无法覆盖新认领或清理新会话。旧格式的运行中记录沿用 4 分钟接管规则。新认领使用原 JSON 字段保存 31 分钟租约，覆盖 30 分钟执行超时，无需迁移。已发出的外部调用仍可能自行完成。
+
+SQLite、MySQL 8.4.13 及校验 TLS 主机名的 PostgreSQL 16.15 通过同一竞态合同。HTTP 通过手动与定时仓储注入、旧结果拒绝、任务读回与到期判断、旧计划任务清理。首轮有两个旧清理调用未找到方法，恢复兼容入口后完成三库与四项 HTTP 复验。完整 2.1 仍开放。[聊天定时任务三库验收回执](assistant-scheduled-task-store-receipt.json)。
+
+### 2.1 会话 MR 交付存储
+
+聊天结束后的合并请求查询、认领和需求写回通过执行存储接口调用。关系库在同一事务内保留原归属和首位登记者，更新需求交付列表。SQLite、MySQL 8.4.13、TLS PostgreSQL 16.15 各通过旧记录和项目范围、并发唯一认领以及写入失败回滚三项合同。首次 HTTP 测试发现已绑定需求的共享会话返回 409，修复后继续核对数据库中的当前关联，拒绝迟到的旧会话写入。真实 HTTP 路由的成员请求返回 200，跨项目账号返回 403。选定存储接收变更，主连接保持原数据。11 项 HTTP 回归与 17 项交付回归通过。 其余执行领域继续按 2.1 验收。[三库与 HTTP 验收回执](conversation-mr-storage-contract-receipt.json)。
+
+### 2.1 工作区租约、检查点与恢复
+
+执行引擎与 HTTP 入口共同注入 `runstore.Workspaces`。前台租约、后台保存和异步恢复使用同一存储接口。关系库 adapter 保留原表和写入规则。检查点元数据与归档流分开读取，HTTP 响应隐藏租约令牌和存储标识。
+
+恢复、准备状态、工作区详情、文件与目录读取已通过领域接口接入 MongoDB 独立固定执行 API。SQL 与 MongoDB 共用这些 HTTP 路由。固定执行工作区的文件编辑、终端及带仓库的准备后续接入。MySQL 的这批 HTTP 路由仍需对照既有迁移库复验。ScyllaDB 的工作区检查点 adapter 在 4.2 继续交付。
+
+本机两个真实 API、独立 Worker 和 Runner 通过一个 MongoDB 副本集恢复工作区。Runner 连接 API A，并在原运行审批前保存由真实文件生成的检查点。原终态工作区清理成功后，API B 通过配置的对端向同一个 Runner 发起异步恢复。API A 查询到已就绪，API B 读回原文件。小文件与 6 MiB 文件的 SHA-256 和原始内容一致。只读成员可以读取，恢复需要项目写权限。跨项目请求被拒绝，恢复响应隐藏存储标识。
+
+对端在发出恢复请求前核对 Runner 会话、原运行绑定和当前租约。发送后的响应不确定时，保留原操作的边界。成功恢复的工作区按空闲保留期回收。普通运行完成后的首次清理沿用原路径。版本库使用原 MongoDB 目录和审计历史。见 [MongoDB 工作区 HTTP 验收回执](mongo-workspace-http-portability-receipt.json)。
+
+双 API、独立 Worker 和真实 Runner 的端到端竞态复验连续三轮通过，最终二进制也重新通过。最终档案通过七个 MongoDB 分块写入。工作区仓储的保留期、释放、租约及历史数据定向用例通过三轮。单节点 MongoDB 仓储回归通过 97 项，大文件技能包、提交响应故障和多成员主节点切换共 6 项选测留待对应环境。SQLite 的工作区权限、异步恢复重连和运行订阅复验通过。
+
+SQLite 定向复验覆盖租约冲突、过期恢复后拒绝旧完成请求、回收和 HTTP 权限。SQLite 与 PostgreSQL 16.15 使用同一归档合同。大归档分块读回成功，中断保存保留旧归档，旧令牌不能写入，损坏分块能被检测，重新发布及删除运行会清理旧分块。PostgreSQL 使用 `verify-full` TLS 和实际发布迁移。
+
+macOS arm64 团队候选归档校验 95 个文件。Chromium 和实际 Runner 在站点根路径及团队前缀复验文件读写、Git 历史、终端、只读权限、版本冲突和关闭后释放。MySQL 8.4.13 隔离实例补验分块归档与跨连接退避。2.1 的其余领域验收保持开放。见 [工作区存储验收回执](workspace-store-contract-receipt.json)。
+
+复验可用 `go test ./internal/repo -run '^Test(PostgresWorkspaceCheckpointChunks|WorkspaceCheckpointChunksAtomicRoundTrip)$' -count=1 -v`。PostgreSQL 子项通过 `MANTIS_EXECUTION_TEST_POSTGRES_WORKSPACE_DSN` 指向独立空库。
+
+### 2.1 运行产物和 Runner 文件传输
+
+执行引擎的节点输入、工作区恢复和提示词读取，以及 HTTP 的 Runner 文件传输和浏览器下载，统一使用 `runstore.Artifacts`。兼容知识库读取使用同一产物读取合同。关系库继续按运行 ID 隔离文件，上传完成后提交不可变清单。重传以原清单应答，客户端无法用重放覆盖已提交文件。旧版内联产物和跨分块的字节范围继续可用。
+
+SQLite 发布库和 PostgreSQL 16.15 通过同一合同。中断上传没有留下已提交清单，随后可用同一 ID 重传。测试读取二进制内容、跨分块范围及旧内联数据，拒绝跨运行读取。MySQL 8.4.13 隔离实例通过相同产物合同，并验收旧产物列兼容和提交回滚。定向 HTTP 用例通过，HTTP 全量回归在 240 秒超时前完成了 1,492 个顶层用例。
+
+校验 macOS arm64 团队候选包 95 个文件。解包后从旧工作台复验审批、产物预览和下载，下载的 SHA-256 与服务端一致。只读成员写入返回 403，退出后访问接口返回 401。见 [运行产物存储验收回执](run-artifact-storage-receipt.json)。
+
+### 2.1 运行日志、遥测和事件游标
+
+引擎订阅、遥测事件 ID 去重、运行页的日志和遥测查询、日志导出与 SOP 建议读取共用 `runstore.Timeline`。运行状态与新增观测仍一起交给原运行事务提交。保留原有 API 字段、SSE 帧、数据表和版本化迁移。SQLite 在数据库内按序号分页和筛选，无需把整个运行历史读入 Go 进程。
+
+SQLite 发布库、PostgreSQL 16.15 和 MySQL 8.4.13 验证 250 条日志的正向和反向游标、只读 80 条的订阅快照、观测 ID 的运行范围，以及旧版和当前 Hooks、OTLP 来源。SQLite 另验缺少来源的旧记录和损坏行。真实 Chromium 复验 Rust WASM 同时恢复日志与遥测游标、过滤重复帧和撤销权限。HTTP 全回归拆为 8 个进程，1,506 个顶层用例通过，26 个按用例条件跳过。
+
+本机 Apple M4 Pro 上对 8,000 条日志读取 100 条。3 轮各 12 次的每轮平均耗时中位数为 91.1 ms 和 2.5 ms，对应此前的全量加载和当前数据库分页。这份测量用于比较本地仓储实现。团队服务端容量门槛按 7.5 单独验收。见 [日志与遥测存储验收回执](run-timeline-storage-receipt.json)。
+
+### 2.1 运行控制决定与实例注册
+
+运行暂停、取消及队列取消进入运行生命周期存储接口。审批、继续、打回和重试提交时核对读取到的运行版本。运行快照、决定、产物引用和控制标记在同一事务提交。旧版调用未传节点预期时同样核对运行版本。旧 Worker 写回不能回退版本。已经提交的取消优先于后到的暂停和继续请求。
+
+执行实例注册通过独立接口读写心跳和控制地址。过期实例及仅提供 API 的进程不会接收 Worker 唤醒。SQLite 发布库、PostgreSQL 16.15 TLS 与 MySQL 8.4.13 验证旧版本拒写、取消保持、实例过期和租约接手。SQLite 故障注入确认审批回滚时保留暂停标记及旧工作区编辑记录，重试后一次提交。HTTP 复验在取消等待期间返回 409。
+
+校验 macOS arm64 团队候选包 95 个文件。Chromium 中成员从 Hub 派发，真实 Codex Runner 产出 42，管理员完成执行节点审批和 Hub 审核，原任务变为 `done` 并回写原 `tasks.md`。只读与跨团队权限复验通过。见 [运行控制与接力验收回执](run-control-store-receipt.json)。
+
+### 2.1 名额预留、恢复扫描和工作区绑定
+
+执行引擎的名额预留、等候队列、自动分配和释放名额，以及控制面的 Runner 负载读取，使用独立的存储合同。工作区编辑、首次绑定、迁移绑定和清理使用同一工作区合同。恢复扫描只列出可恢复状态的运行头，需要判断或恢复节点时再读运行图。
+
+SQLite 发布库、PostgreSQL 16.15 和 MySQL 8.4.13 各用两个独立连接池竞争单个名额。释放名额后只有队首任务进入运行，其余保留排队。MySQL 另通过跨目标自动分配和工作区编辑写入串行化复验。
+
+运行租约到期后，续租、迁移绑定和清理标记复位一并拒写。同一实例必须重新取得新一代租约，旧一代仍不能改写。执行服务确认真实 Runner 后，从已校验的 macOS arm64 候选包复验站点根路径和团队前缀下的工作区读写、权限、旧保存冲突和关闭释放。见 [运行名额与工作区绑定验收回执](admission-workspace-store-receipt.json)。
+
+### 2.1 预览归档与访问会话存储
+
+预览服务显式注入 `previewstore.Store` 和运行读取接口。数据库 adapter 管理归档记录、内容寻址对象、工作区保留和访问会话。HTTP 的预览查询复用同一服务和存储接口。
+
+本地归档在一个事务内取得租约及对应快照。发布、失败和跳过按原租约及令牌验证当前持有者。接手后旧 Worker 无法覆盖新归档。Runner 上传开始后发生令牌轮换时，迟到请求也无法发布。发布只更新归档字段，并发保存的后端地址保持原值。
+
+SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 各用两个连接池同时提出 8 个归档请求，每库只取得一份租约。三库验证租约到期接力、旧令牌拒绝、归档内容读回和删除预览后清理会话。Chromium 使用既有归档夹具复验同源会话和 ZIP 下载，原生引擎复验删除运行后撤销会话。Docker 路径曾出现守护进程超时，原生路径在没有 Docker CLI 的进程环境完成。见 [预览归档三库验收回执](preview-store-contract-receipt.json)。
+
+复验命令为 `go test ./internal/repo -run '^Test(SQLite|MySQL|Postgres)PreviewStoreContract$' -count=1 -v`。MySQL 和 PostgreSQL 分别通过 `MANTIS_EXECUTION_TEST_MYSQL_PREVIEWSTORE_DSN` 和 `MANTIS_EXECUTION_TEST_POSTGRES_PREVIEWSTORE_DSN` 连接本机隔离测试库。
+
+#### 共享归档的发布和回收
+
+内置数据库归档发布在同一事务中更新预览引用与内容对象。回收时先锁定摘要对应的对象，再核对当前有效引用。回收先提交时，仍有效的发布请求会在同一事务补回对象；发布先提交时，回收保留对象。过期和删除从数据库读回实际脱离的摘要。只记录内容摘要的历史行也参与引用检查。
+
+三库各复验 12 轮同摘要发布与回收并发、共享对象保留、最后引用移除和失败回滚。服务层复验替换一项预览后另一项仍可读取。旧租约发布及对象写入失败均未留下半成品。会话创建与回收锁定同一预览，删除后的迟到请求无法创建会话。Chromium 在无 Docker 的原生环境核对 ZIP 内容和摘要。历史孤儿对象的批量清扫和混合服务版本并发仍需单独复验。见 [共享归档回收验收回执](preview-blob-gc-receipt.json)。
+
+### 2.1 Git 主机信任存储接口
+
+执行 API 通过 Git 主机信任接口读写 SSH 信任和明文 HTTP 授权。Runner 按主机与端口读取同一信任存储的 `known_hosts`。原 SQL 记录、管理员权限和修订号格式沿用既有合同。PostgreSQL 16.15 真库在修正前返回 `42883`。新谓词按 UTF-8 字节对照主机和修订号，SQLite 与 MySQL 沿用原比较。见 [PostgreSQL 字节函数](https://www.postgresql.org/docs/16/functions-binarystring.html)。
+
+SQLite、MySQL 8.4.13 和 TLS PostgreSQL 16.15 通过 SSH、HTTP、HTTPS 九种组合。两套连接竞争同一修订号时只有一次提交。旧 SSH 修订号、明文 HTTP 授权端口和 Runner 作用域保留。HTTP、Runner 和 Engine 定向回归共 15 项通过。 更改无需新增执行目录版本。见 [三库验收回执](git-host-trust-storage-contract-receipt.json)。
+
+## MVP 3 Rust SDK 与双端绑定
+
+| 编号 | 开始条件 | 交付物 | 验收 |
+| --- | --- | --- | --- |
+| 3.1 | 1.2–1.3 | 扩展 `sdk/rust` 的 `PlatformClient`，从固定的 OpenAPI 输入生成类型化操作。共用标识、分页、命令 ID 和错误模型。 | Cargo 合同测试用同一夹具验证请求体、路由和响应解码。重复生成结果一致。生成差异可由 CI 检出。 |
+| 3.2 | 3.1 基础操作 | Tauri 原生会话和 Web WASM 传输。覆盖取消、SSE 恢复、重连、流终止及二进制上传下载。 | 原生侧使用系统安全存储。Web 使用同源 HttpOnly 会话，保留前缀及写请求防护。两端核对相同操作的响应与错误。 |
+| 3.3 | 3.1–3.2，双端变更 3.5、4.2 | 把第一方 MUI 的运行闭环和管理操作逐批接到两个 Rust 绑定。React 保留 UI 状态和交互。 | 真实 WKWebView 和浏览器分别走项目、LOOP 发布、派发、审批、日志与产物。再核对管理页权限和操作清单。 |
+| 3.4 | 3.1–3.2 | 迁移聊天及仍在支持范围内的旧入口。接续既有 OAuth 会话与助理事件。 | 打开已有会话并启动实际对话。模型加载、事件流、取消及旧书签均通过。用同一退出动作核对两端的会话失效。 |
+| 3.5 | 3.3–3.4 | CI 比较业务调用清单与 Rust 绑定，隔离显式的传输层和会话引导入口。 | 用新增直调及漏掉生成操作的改动验证 CI 会失败。对照桌面原生、Web WASM 和受支持旧入口的真实合同用例。 |
+
+### 2026-12-13 首批运行与审批接入
+
+从 `docs/api/openapi.yaml` 生成 17 项执行操作的 HTTP 方法和路径。包括按项目列出运行、启动、详情、节点审批与打回、暂停与恢复、工作区恢复查询，以及带幂等键的派发、查询和封存。审批保留节点状态、尝试次数和重做次数。原生调用复用当前 Tauri 会话，浏览器由 Rust WASM 同源发起请求，继续使用 HttpOnly Cookie。
+
+团队门户在真实 Chromium 加载 `/team/mantis/assets/mantis_execution_bg-CdG6gySp.wasm`。执行库使用 PostgreSQL 16.15 和 `verify-full`，Hub 使用独立 SQLite。真实 Shell Runner `runner-xax5NgWnThVEVuC5` 执行网页派发 `runner-dispatch-9f316bd247ebeff61497b30378979be5`。下载产物并审批两个节点后，原运行 `run-1797097451960288000` 的 Hub 任务 `t_7ff251c8d9950fba328ad216e0b711b8868946f3a20f0ef14eb3eee79622f630` 进入 `review`。同轮核对登录退出、OAuth 回跳重放、只读写入、跨项目写入和撤权。产物 SHA-256 为 `9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5`。
+
+本地自签 macOS WKWebView 使用两套 SQLite 与当前工作树构建的 sidecar。通过 Tauri 原生 Rust 绑定读运行并批准节点。真实 Codex Runner `runner-Xp0o04Yo9sAlR6V6` 返回 42，Hub 原任务 `t_668553e81139ec4097e8ad38c9d84f0fba441d45e819cfe5c625f3cf13267ab4` 审核至 `done`。运行 `run-1797098318825801000` 和节点 `review` 重启后可恢复，`tasks.md` 回写摘要为 `738a2273762466474269b77066660b9080cebd297ed561d8dab649112da3a8ec`。
+
+清单保留 3.1–3.5 的完整验收条件。二进制上传、聊天、管理及旧入口待继续迁移。
+
+### 2026-12-13 执行身份与项目设置
+
+已生成 25 项操作，新增执行身份查询、密码登录、注册、退出及项目列表、详情、创建和更新。网页通过 WASM 使用原会话 Cookie；本地 Tauri 通过同一操作表构建登录和注册请求，原生进程继续管理本机会话。项目设置请求沿用已有字段，省略成员名单时保留原名单。明确提交空名单和 `membersVersion` 才会尝试清空名单。
+
+- 团队 Chromium 在 `/team/mantis/` 通过 WASM 登录和退出，核对 HttpOnly Cookie 的作用范围。成功保存 `portal-first` 的项目描述，成员名单保持一致，使用旧成员版本的请求返回 409。原任务 `t_268a7224474b98621fcbb33449a91ad6fc5eed4dc1ff736ed76c658771a82067` 由真实 Shell Runner 执行，网页批准两个节点后进入 `review`，运行 `run-1797098931127703000`。
+- 独立 `/execution/` 使用 Chromium 从 MUI 创建项目 `project-45750d2b8d7d38689d4b8ed690f356dc`。请求携带对话框生命周期内稳定的项目 ID。创建成功并跳转到详情，刷新后读回原 ID。
+- 真实 WKWebView 使用原生 Rust 操作注册本机账号、创建同名项目、读取详情和保存项目描述。Codex Runner `runner-tHlJJDpHOMZYNnTd` 执行 `run-1797099361185424000`，节点经桌面审核，Hub 任务 `t_27222e60de81622fd435f67e22ec57efc82187b0de695e2ceddda8c507c0e425` 进入 `done` 并回写原清单。关闭窗口重开后，原账号、描述、绑定、运行和审批均可核对。复验包在锁屏环境启用验收用 `backgroundThrottling: disabled`。正式构建沿用系统默认策略。
+
+### 2026-12-13 Hub 派发、审核与清单回写
+
+Tauri 原生绑定和 Web WASM 共用九项 Hub 操作，覆盖派发、恢复、对账、派发回执读取及审核。桌面的派发 Token 保存在原生凭证存储，绑定当前项目及 Agent，只能读取任务派发、提交和恢复。网页团队入口用同源 Cookie，并通过原项目路径访问 Hub。单项及批量审核保留原提交版本和审核请求编号。
+
+- Chromium 向 Hub 派发后丢弃已提交响应。重试携带同一请求和绑定，`runner-dispatch-58f7dd69e4d75c28a5fa03bb58c8961b` 只产生 `run-1797099954607636000`。原任务进入 `review`，历史尝试和新尝试仍指向各自回执。
+- PostgreSQL 16.15 Hub 使用验证 TLS 的团队复验中，真实 Codex Runner `runner-Lo3lHYamrmyYuGHa` 返回 42。管理员批准节点，再对运行 `run-1797099953098589000` 的原任务审核。丢弃已提交审核响应后，浏览器重试 `review-750458b2ee5d005fc15a82b1391b1b6b`，仅留一条批准记录。只读和跨团队的相应写请求仍被拒绝。
+- Rust `HubClient` 读取待回写条目，保留仓库、路径、指纹和提交版本，并校验确认编号、文件摘要及条目数量。团队验收用 Rust 测试驱动更新隔离 Git 仓库中的 `openspec/changes/team-codex/tasks.md`，只勾选 1.1。用同一确认向真实 Hub 提交两次，回执一致，待回写列表清空。桌面复验使用现有 Go `mantis-hub sync` 写入文件。
+
+### 2026-12-13 Hub 看板启动和任务详情
+
+原生 Rust、团队 WASM 共用身份、项目列表与创建、看板聚合启动、任务详情五项 Hub 操作。原有聚合启动保留一次请求返回身份、项目和首屏的行为，兼容旧 Hub 的分步请求路径继续可用。任务详情根据当前连接的项目范围构建路径，委托执行凭证的授权范围保持限定。
+
+团队 Chromium 复验登录 401、撤权 403、成员冲突 409、派发超时提示和原请求重试。浏览器在原节点审批后可打开同一 Hub 任务，具有工作区权限的 Rust SDK 进程确认原清单回写。原生 WKWebView 在该轮使用既有 CLI 写入本地清单。见[首批团队 SDK 验收记录](../deliver-mantis-execution-desktop-web/verification.md#52-团队-web-首批-rust-sdk-验收)。
+
+后续本地 Tauri 回写通过 SDK 查询当前获批条目，调用原有文件校验与原子写入，再确认仓库相对路径、提交版本和文件摘要。确认响应丢失时，SDK 用同一确认编号重试。见[原生 SDK 验收记录](../deliver-mantis-execution-desktop-web/verification.md#51-本地-tauri-首批-rust-sdk-验收)。
+
+### 2026-12-13 运行日志、SSE 和产物下载
+
+OpenAPI 路由新增日志分页、遥测分页、运行 SSE、完整日志导出和产物读取五项。SSE 使用独立的遥测与日志游标。MUI 按序号合并事件，收到截断的增量时通过分页补齐缺口。Web WASM 同源读取。桌面通过三条原生操作打开、读取和关闭流，每次最多返回 128 KiB。取消、退出和切换执行会话会关闭本地流并中断上游读取。
+
+产物接口按 HTTP 范围读取。数据库中的产物按存储分块定位，避免从文件开头读取到请求偏移。旧内联产物也支持范围读取。浏览器保存文件使用原生下载能力，Rust SDK 生成相同部署前缀下的路径。
+
+- Chromium 第一次运行 SSE 请求被中止，使用原 `after=11` 和 `logsAfter=11` 重连。真实 Runner `runner-1ErL-eJQlJ7XLyhx` 的运行 `run-1797100926825502000` 写出 8 MiB 文件，SHA-256 为 `45ed7ee7c7cb0955ad4f3392129b2e71fa9b67e95fcd0b69f95319780adc2ab4`。WASM 请求跨 4 MiB 存储块的 `bytes=4194300-4194307`，服务返回 `206` 和精确的原字节。
+- 真实 WKWebView 读取 Codex 运行 `run-1797100668896850000` 的首个 SSE 事件并取消。服务日志确认该流先于节点审批结束。随后完成 Hub 审核、清单回写和重启恢复。验收使用锁屏环境的测试用 Tauri 配置。
+- 真实 WKWebView 的第二次运行 `run-1797101124175981000` 也完成 8 MiB 产物的全文摘要和跨分块读取校验。审批完成后，Hub 原任务为 `done`，重启恢复该运行的审批入口。
+- 执行服务对已打开的运行 SSE 与产物传输定期重新校验会话和项目权限。存储按块查询，客户端停顿时及时归还数据库连接，SQLite 单连接配置下仍可写入成员变更。产物保留精确字节范围与长度，并禁止缓存，客户端可识别因撤权中断的文件。
+- 团队 Web 撤销只读成员之后，运行 `run-1797101794698344000` 的旧流结束，WASM 重连和范围下载均返回 `403`。实际 HTTP 测试覆盖进行中的下载中断，以及 API Token 撤销后的流关闭和 `401` 重连。
+- 自签 WKWebView 切换至同一版执行服务后复验真实 Codex 运行 `run-1797101870991783000`。流取消、全文 SHA-256、范围下载、Hub 回写和重启恢复通过。
+- `uploadSkillFiles` 和 `uploadMcpFiles` 统一使用 OpenAPI 生成的 Rust 路由。WASM 发送同源 multipart，Tauri 通过受会话约束的二进制 IPC 分块写入原生 multipart。关闭当前执行连接时取消该连接的上传。
+- 真实 Chromium 和 WKWebView 均写入并读回 8 MiB 的 Skills 附件与 768 KiB 的 MCP 附件。双端的文件长度、SHA-256 和零字节文件清单一致。桌面中途取消上传后原文件摘要保持一致。团队 Web 只读账号上传两类附件均为 `403`。参见 [双端上传验收记录](../deliver-mantis-execution-desktop-web/verification.md#skills-和-mcp-附件上传)。
+- 两个运行游标分别前进。客户端过滤已交付序号，旧运行版本不能覆盖较新的状态。Web 退出及原生执行连接变更都会终止旧传输。双端传输用例已通过 5.4，范围见 [重放与身份切换验收](../deliver-mantis-execution-desktop-web/verification.md#54-断线重放和身份切换)。各发布入口的绑定覆盖继续在 3.3–3.5 验收。
+
+### 2026-12-13 LOOP 设计器迁移
+
+Rust 新增基于 OpenAPI 的 11 个操作。列表和详情使用 `listWorkflows`、`getWorkflow`。保存、复制、发布使用 `upsertWorkflow`、`cloneWorkflow`、`publishWorkflow`。修订历史使用 `listWorkflowRevisions`、`getWorkflowRevision`、`restoreWorkflowRevision`。角色和沙箱使用 `listAgents`、`listSandboxProfiles`、`listWorkflowTemplateAgents`。
+
+设计器、运行和需求的 LOOP 选择器、本机绑定及调度表单共用这组操作。Rust 保留定义的附加字段、节点脚本、画布位置及连线参数。团队 Web 实测旧修订保存返回 `409`。真实 Runner 和本地 Codex Runner 均执行了从设计器发布的修订 6。见 [LOOP 设计器双端验收](../deliver-mantis-execution-desktop-web/verification.md#53-loop-设计器)。
+
+### 2026-12-13 聊天工作台 SDK 迁移
+
+聊天工作台通过 OpenAPI 生成的 12 个 Rust 操作加载模型、读写会话并管理生成。SSE 与轮询使用同一生成资源，分别保留事件订阅和消息游标。发起生成保留原客户端请求 ID、模型及执行机器参数、会话上下文和消息附件引用。保存会话保留原来提交的字段。
+
+独立执行服务的 Chromium 验收覆盖真实 Codex 回复、页面刷新后恢复和第二轮取消。团队门户使用同一组 Rust WASM 操作，带前缀的 Chromium 验收覆盖真实回复、刷新恢复、项目隔离和注销。Tauri 主窗口复用聊天渲染器，经现有执行连接调用 Rust 原生绑定，真实 WKWebView 完成回复和原会话链接恢复。见 [聊天工作台验收](../deliver-mantis-execution-desktop-web/verification.md#53-团队门户内的聊天工作台)。
+
+聊天附件新增 OpenAPI 上传和读取操作。WASM 使用浏览器 multipart，Tauri 复用现有二进制上传和预览传输。桌面下载通过 Rust 写入临时文件，成功后以无覆盖方式保存。Chromium 和 WKWebView 实测上传、图片和文本预览、下载后的文件内容。见 [聊天附件验收](../deliver-mantis-execution-desktop-web/verification.md#53-聊天附件)。
+
+嵌入的 LOOP 助手从共享 Rust 模型接口读取项目默认执行机器和可用模型，复用会话、生成与 SSE 绑定。两个客户端均由真实 Codex 生成建议，在用户确认后保存画布。团队门户已验证发布及跨 LOOP 会话拒绝。3.4 继续覆盖其余旧入口与共享 OAuth 会话验证。见 [LOOP 编排助手验收](../deliver-mantis-execution-desktop-web/verification.md#53-嵌入的-loop-编排助手)。
+
+旧工作台身份、项目、LOOP、运行、审批、模型、日志和产物操作已复用 Web WASM。Chromium 使用真实执行服务验证旧书签和发布开关回退，并比对审批后读取的产物字节。网络失败测试校验已迁移的审批操作只提交一次。运行流复用了 MUI 的续读和去重，评测流实测可从已持久化的运行中记录恢复到完成结果。平台 CI 已配置复验。部分上传下载、高级管理操作及独立协议页面继续按 3.4 验证。见 [兼容工作台验收](../deliver-mantis-execution-desktop-web/verification.md#53-兼容工作台的共享-rust-sdk)。
+
+### 2026-12-13 兼容工作台 Runner 与资产文件
+
+兼容工作台沿用共享 Rust WASM 的执行机器和资产调用。原有个人筛选、带提供方的维护状态、部分运行时更新及项目默认模式都进入 Rust 请求合同。账号模型的探测和保存在 OpenAPI 中登记，生成路由覆盖响应权限。Skills 和 MCP 的文件正文沿用原附件服务，浏览器通过 Rust 绑定构建 multipart、预览和下载路径。
+
+真实浏览器验收记录 Runner 并发与角色权限、含中文和特殊字符的附件路径、零字节文件、取消替换及旧书签回退。静态检查拒绝兼容资产页新增裸调用和传输别名。其余仍发布的旧入口继续按 3.4、3.5 验收。见[兼容工作台验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-兼容工作台的-runner-与资产文件)。
+
+### 2026-12-13 聊天引用与运行工作区
+
+共享 SDK 使用同一查询合同读取需求引用、分段遥测、工作区概要及文件差异。团队和独立聊天的 WASM 与本地 Tauri 的原生调用均实测读取项目引用。兼容工作台通过真实 Git 工作区验证完整及单文件差异。前端清单记录从 URL 构造函数解析出的三个工作区调用形态，并限制已迁移聊天页面的直接浏览器传输。见[聊天运行上下文验收](../deliver-mantis-execution-desktop-web/verification.md#53-聊天引用运行遥测与工作区差异)。
+
+### 2026-12-13 聊天启动和兼容登录
+
+聊天的启动读取使用共享原生和 WASM 绑定。项目及 Runner 的作用域沿用会话上下文。兼容登录页通过同一版本化 WASM 读取注册状态并办理密码登录与注册，旧源构建可走既有浏览器传输。CI 以真实 Runner 核对启动读取、团队项目切换、刷新和独立聊天。见[聊天启动与兼容登录复验](../deliver-mantis-execution-desktop-web/verification.md#53-聊天启动和兼容登录页)。
+
+### 2026-12-13 项目目录、仓库和快速接入
+
+新增 13 个生成路由，覆盖仓库维护、Git 主机选项、项目加入与审核及项目归档。旧项目目录及聊天快速接入共用 Rust 绑定，保留原有所有者、只读权限、项目成员版本及 HTTP 状态。聊天快速接入的补建流程经原生沙箱、默认角色和 LOOP 的既有类型化绑定执行。
+
+前端清单现在跟踪聊天的 `write` 包装调用，并展开嵌入路径的条件分支。共 454 种调用形态、231 份操作合同与 177 个 Rust 路由。浏览器和静态回归见[项目目录与快速接入](../deliver-mantis-execution-desktop-web/verification.md#53-项目目录和聊天快速接入)。这批证据用于 1.2、1.3、3.4 和 3.5 的覆盖率复查。
+
+### 2026-12-13 兼容资产进化与 RSI
+
+预算、策略、问题、回放、灰度、资产版本、样本和反馈按同一 Rust 请求类型接入。补齐原有 OpenAPI 未登记的十一项 RSI 操作。结构化产物的读取沿用已有二进制操作，保留超时、大小限制和旧结果隔离。清单共 455 种调用形态、245 份操作合同、211 个生成路由。见[浏览器验收与权限回执](../deliver-mantis-execution-desktop-web/verification.md#53-兼容资产进化与-rsi-工作台)。
+
+### 2026-12-13 技能市场与共享计划任务
+
+兼容工作台及独立聊天复用计划任务的 Rust 绑定，技能市场新增列表、分类、详情、版本、安全评测、文件预览和安装更新的绑定。前端清单现含 455 种调用形态、246 份操作合同及 224 个 Rust 路由。三个兼容市场与计划任务模块加入 CI 检查，浏览器合同与权限结果见[技能市场与共享计划任务验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-技能市场与共享计划任务)。
+
+### 2026-12-13 角色、执行任务与模型目录
+
+兼容入口接入角色详情、修订、复制、任务列表与详情、模型目录。聊天角色和 LOOP 预览使用相同的 Rust 绑定。项目私有角色的可见性由 Go 服务统一执行。CI 清单含 455 种调用形态、248 份操作合同及 230 个生成的 Rust 路由。见[角色与执行任务验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-角色定义执行任务与模型目录)。
+
+### 2026-12-13 需求澄清与断线接回
+
+既有需求的模型、澄清、接回、停止和保存统一绑定到 Rust SDK。清单含 457 种调用形态、249 份操作合同及 235 个生成的 Rust 路由。验收覆盖同一任务的 JSON、SSE、断线、原连接撤权和保存，见[需求澄清验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-需求澄清与断线接回)。
+
+### 2026-12-13 外部工单导入、同步与回写
+
+需求抽屉和同步设置改用生成的 Rust 绑定。真实服务核对多仓库分支、项目权限、工单回读和评论回写，请求经本机 TAPD、工蜂替身。CI 清单共 457 种调用形态、252 份操作合同及 241 个生成路由。见[外部工单验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-外部工单导入同步与回写)。
+
+### 2026-12-13 机器人通知、确认与账号绑定
+
+兼容工作台、通知编辑器和独立 Bot 确认、身份绑定页使用共享 Rust SDK。真实浏览器核对项目权限、发送代次、人工回执重放和绑定账号隔离。CI 清单含 463 种调用形态、268 份操作合同及 263 个 Rust 路由。见[通知与机器人管理验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-机器人通知确认与账号绑定)。
+
+### 2026-12-13 批量导入 MCP、共享凭据与预览归档
+
+MCP JSON 导入、CodeBuddy 平台共享配置及运行预览走 Rust SDK。直接核对存储回读、角色权限、重复导入拒绝和 ZIP 内容。CI 清单现记录 VS Code 插件包装器调用，共 472 种调用形态、275 份操作合同及 271 个生成的 Rust 路由。见[兼容工作台验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-批量导入-mcp共享凭据与预览归档)。
+
+### 2026-12-13 VS Code 工作区编辑与终端
+
+VS Code 扩展使用当前运行限定的同源通道访问 Rust SDK。独立入口与团队网关前缀在同一 Runner 工作区复验保存、版本冲突、Git 历史、搜索、终端和退出释放。CI 清单现登记 475 种调用形态、283 份操作合同和 283 个生成路由。71 种未与清单操作匹配的 API 调用仍需逐条归属。见[VS Code 工作区验收记录](../deliver-mantis-execution-desktop-web/verification.md#53-vs-code-工作区编辑与终端)。
+
+### 2026-12-13 需求阶段与会话审批控制
+
+兼容需求页及聊天工作台新增 12 项 Rust SDK 操作。真实 Go 和 SQLite 服务在 Chromium 验证需求阶段顺序、会话项目隔离、个人引用保护、审批人范围及冲突拒绝。引导使用活跃生成样本复验。清单登记 475 种调用形态、295 项 OpenAPI 操作和 295 个 Rust 路由，58 种调用形态待核对。见[需求与会话验收回执](../deliver-mantis-execution-desktop-web/requirement-conversation-sdk-receipt.json)。
+
+### 2026-12-13 个人知识连接器与引用
+
+个人连接器表单与共用知识引用选择器迁移八项操作。Chromium 通过真实 Go 服务验证探测、保存、来源选择、独立账号隔离和局部更新。调用清单登记 475 种形态、303 项 OpenAPI 操作和 303 个 Rust 路由，仍有 51 种 API 调用形态待归属。见[个人知识连接器验收回执](../deliver-mantis-execution-desktop-web/personal-knowledge-sdk-receipt.json)。
+
+### 2026-12-13 个人 Git 凭证与快速接入
+
+共享 SDK 新增十项个人 Git 凭证与 GitHub 仓库操作。真实 Chromium、Go 与 SQLite 复验 SSH 和 HTTP 凭证管理、账号隔离及聊天快速接入。隔离 Git 接口收到两次授权读取。调用清单登记 473 种形态及 313 个 Rust 路由，仍有 44 种路径待归属。见[个人 Git 凭证验收回执](../deliver-mantis-execution-desktop-web/personal-git-credential-sdk-receipt.json)。
+
+### 2026-12-13 模型配置与 CLI 安装
+
+旧工作台模型探测和聊天 CLI 管理新增四项共享 SDK 操作。Chromium 复验模型服务范围、配置保留、审批凭证隔离和 CLI 安装恢复。安装使用隔离替身。调用清单登记 317 项生成路由，41 种 API 调用形态待核对。见[模型配置与 CLI 验收回执](../deliver-mantis-execution-desktop-web/model-configuration-sdk-receipt.json)。
+
+### 2026-12-13 运行暂停、恢复与重试
+
+共享 SDK 纳入运行控制和等待接口，兼容同步与异步继续请求。通过真实 Runner 验证暂停、继续、失败、重试和工作区文件保留。控制状态会区分远端任务仍在退出的阶段。清单登记 319 项生成路由，仍有 39 种路径待归属。见[运行控制验收回执](../deliver-mantis-execution-desktop-web/run-controls-sdk-receipt.json)。
+
+### 2026-12-13 MCP 目录与自定义上传恢复
+
+旧工作台的 MCP 市场搜索、安装和自定义配置创建纳入共享 Rust SDK。Chromium 复验项目角色和个人资产隔离。损坏的 ZIP 不影响已保存的配置，换包后在同一条记录完成上传及下载哈希校验。清单登记 322 个生成路由，36 种 API 调用形态待核对。见 [MCP 目录与上传恢复验收回执](../deliver-mantis-execution-desktop-web/mcp-market-sdk-receipt.json)。
+
+### 2026-12-13 共享知识库兼容接口与审核队列
+
+保留的共享知识库接口新增 14 项 Rust SDK 操作，覆盖连接设置、项目检索、原文、候选产物和投稿审核。Chromium 验证项目内读取、项目外拒绝和角色权限。真实运行的 `knowledge.md` 在隔离 MCP 服务完成一次写回，重复发布返回 409。调用清单登记 336 个生成路由，22 种 API 调用形态待核对。见 [共享知识库兼容接口验收回执](../deliver-mantis-execution-desktop-web/legacy-knowledge-sdk-receipt.json)。
+
+### 2026-12-13 运营概览、外部上报与通用 LOOP
+
+旧工作台的统计视图、上报凭据管理、LOOP 指标、模板角色保存以及执行器检查使用生成的 Rust SDK 绑定。Chromium 复验项目角色、上报重放与撤销、统计筛选、模板版本冲突及执行器查询的禁缓存合同。调用清单登记 342 个生成路由，15 种 API 调用形态待核对。见 [运营概览与通用 LOOP 验收回执](../deliver-mantis-execution-desktop-web/observability-workflow-sdk-receipt.json)。
+
+### 2026-12-13 团队入口、兼容登录与资产管理
+
+团队门户协议预检、会话读取和原生桌面连接使用生成的 Rust 路由。旧工作台授权码兑换改为 SDK 的 POST 操作，Runner、资产编辑和聊天 LOOP 动态查询进入调用清单。浏览器在真实网关验证协议错误阻断、会话和项目权限，本地旧页面验证规则编辑与授权码清理。清单当前登记 344 个生成路由，剩余三种调用形态涉及聊天浏览器交互和执行平台 MCP。见 [团队入口与兼容管理验收回执](../deliver-mantis-execution-desktop-web/portal-entry-sdk-receipt.json)。
+
+### 2026-12-13 聊天确认工具与运行浏览器
+
+聊天确认操作通过 Rust SDK 绑定会话和 MCP 路径，运行浏览器的 HTTP 请求及 WebSocket 地址按部署前缀生成。Chromium 复验只读权限、项目隔离、JSON-RPC 回执和原会话关联。新增四项生成路由。明确路径均已匹配操作，仍需逐条核对 50 种动态调用形态及其真实传输。见 [聊天 MCP 与运行浏览器验收回执](../deliver-mantis-execution-desktop-web/chat-interactions-sdk-receipt.json)。
+
+### 2026-12-13 旧工作台管理、定时执行与需求删除
+
+已迁移 Git 主机信任、外部地址、项目凭据、定时执行统计和强制删除。Rust 保留 `If-Match` 条件写入、项目凭据可选项以及筛选分页参数。浏览器复验角色权限和过期版本，Go 复验历史执行的删除规则。CI 解析这些页面的动态路径并拒绝裸调用。清单当前登记 363 个生成路由，30 种动态调用形态待核对。见 [旧执行工作台管理验收回执](../deliver-mantis-execution-desktop-web/legacy-admin-sdk-receipt.json)。
+
+### 2026-12-13 聊天诊断与运行文件
+
+聊天诊断报告、运行产物预览与下载使用同一套 Rust SDK。旧页面的产物地址和日志下载也复用绑定。真实 Chrome 在独立入口和带前缀的团队网关核对下载摘要、禁用缓存以及项目隔离。Tauri 复用了原生落盘，实装仍待复验。清单登记 364 个生成路由，剩余 27 种动态调用形态。见 [聊天诊断与产物验收回执](../deliver-mantis-execution-desktop-web/chat-files-sdk-receipt.json)。
+
+### 2026-12-13 前端调用清单复核
+
+个人 Git HTTP 凭据和 SSH 密钥的四处页面事件调用已从请求清单移除，底层 SDK 请求仍由原规则检查。清单保留 364 项生成操作，未归类调用从 27 处减到 23 处。旧工作台实际 Chromium 复验凭据保存、删除、跨账号拒绝和凭据脱敏。Rust 生成结果与调用清单均通过 `check:execution`。
+
+### 2026-12-13 兼容入口与聊天生成事件
+
+带执行 SDK 的发布页面统一通过 SDK 处理密码登录、注册、机器人确认与绑定、模型目录与需求澄清模型查询。不支持的请求在页面返回错误，不发送原始 HTTP 请求。独立运行且缺少 WASM 资产的旧调试模式保留兼容传输，由同一入口处理。
+
+Chromium 连接真实 Go 服务、SQLite 和本地 Runner。注册和登录验证 HttpOnly 会话；错误密码返回 401。机器人绑定仍需发送者确认，确认和权限校验使用隔离夹具。模型刷新保留 `refresh=1`。CI 拦截登录页裸请求和聊天未经过 Rust 生成地址的 EventSource。
+
+调用清单把两个动态聊天会话读取和模型刷新解析到具体操作，也记录了 Rust 生成的聊天事件流。现有 479 种调用形态及 364 项 Rust 操作。未匹配表达式从 23 种降至 17 种，包括公共传输包装器和仍需检查的旧入口。1.2、1.3、3.4 和 3.5 继续开放。见 [兼容入口验收回执](../deliver-mantis-execution-desktop-web/legacy-entry-transport-receipt.json)。
+
+### 2026-12-13 聊天操作与附件预览路由
+
+聊天通过已生成的 Rust 操作创建和派发需求、重试失败节点、探测 Runner 模型和读取工蜂授权状态。原生聊天前端移除通用路径转发，未知操作在客户端返回错误。重试保留节点版本、尝试次数和原同步语义。聊天缩略图和原图经 SDK 读取，两种尺寸保留当前会话标识，切换预览时取消旧请求。
+
+真实 Chromium 在 `/team/mantis/` 下通过实际 Codex Runner 完成对话，重开会话后核对图像原图、缩略图和附件摘要。另验证单独部署入口、跨项目会话筛选、访客可见的只读对话附件，以及未记录附件和退出后的拒绝行为。587 项聊天测试、96 项 Rust 单测、桌面前端构建与 Go 定向回归通过。桌面实装仍待复验。
+
+CI 命令拒绝聊天中的裸请求和桌面前端通用转发。477 种调用形态对应 365 项已登记 OpenAPI 操作，其中 364 项已生成 Rust 绑定。14 种动态表达式待继续核对。清单从 JSX 图片地址发现 `getEmployeePhoto` 仍需迁移。见 [聊天 SDK 路由验收回执](../deliver-mantis-execution-desktop-web/chat-strict-routing-receipt.json)。
+
+### 2026-12-13 头像接口与桌面自签包
+
+此前登记的 `getEmployeePhoto` 已接入 Rust。团队 Web 和兼容工作台使用 SDK 生成同源地址，保留部署前缀和浏览器懒加载。Tauri 聊天接入原生流式读取，按图片类型处理响应。头像失败仍显示首字。OpenAPI 记录 PNG、SVG 及其他图片响应。
+
+Chromium 通过团队网关和隔离 SSO 夹具解码头像 PNG，真实 Codex 对话、附件上传和预览同时通过。旧工作台用真实 Go 服务解码 150 规格的头像，注入 404 后验证显示首字。CI 拒绝直接写在 JSX 中的头像地址。当前清单共 478 种调用形态和 365 项 Rust 操作，余下 14 种动态表达式继续核对。
+
+macOS 构建采用自签名。本地包在独立数据目录中从 Hub 版本 9 升级到 62，执行库版本为 1。实际启动、重启与 SQL 账本审计通过。无 Docker 环境中，内置 Terminal Runner 派发、审批、回写和重启恢复通过。桌面头像的实际显示与余下双端发布验收继续开放。见 [头像 SDK 与桌面包验收回执](../deliver-mantis-execution-desktop-web/avatar-sdk-desktop-receipt.json)。
+
+### 2026-12-13 技能附件和知识库兼容入口
+
+旧工作台的技能附件上传、预览、下载、删除，及个人知识库、项目知识中心和引用选择器复用发布版 SDK。文件树和预览菜单都从 Rust 获取下载地址，保留嵌套路径与百分号编码。已打包 WASM 的服务拒绝不受支持的技能附件、MCP 附件与知识库请求。没有打包 WASM 的独立调试环境沿用共用兼容入口。
+
+Chromium 连接真实 Go 服务、SQLite 与 Runner。只读成员从文件树下载 `ref/版本 +100%.md`，确认原文件名和内容，写操作返回 403。知识库通过隔离提供方复验连接、检索、带编码的文档路径、权限和审核。个人连接器的跨账号读写返回 404，密钥响应脱敏。两类不支持的查询均在客户端拒绝，CI 拦截注入的裸调用。
+
+485 项旧 Web 测试通过。清单当前为 477 种调用形态、365 项 Rust 操作，动态表达式从 14 种降到 11 种。剩余共享兼容转发及工作区入口继续核对。见 [技能附件和知识库验收回执](../deliver-mantis-execution-desktop-web/asset-knowledge-transport-receipt.json)。
+
+### 2026-12-13 工作区与旧工作台通用请求
+
+VS Code 的 Web 扩展始终使用父页面的工作区连接。读取、保存、搜索、Git 历史和终端共用该连接。发布版父页面经 Rust WASM 发请求，保留部署前缀。未打包 WASM 的调试模式仍可使用工作区，只有父页面在统一兼容入口发 HTTP 请求。旧工作台的通用 API 包装器也在此入口拒绝发布版中没有绑定的请求。
+
+真实 Chromium 通过独立入口和团队网关读写 `上下文 +100% #1.txt`，打开历史版本、搜索当前内容和执行本地 Runner 终端。只读写入、终端打开和跨运行请求均返回 403。旧版本写入返回 409。不受支持的查询返回 503，且未到达服务端。离页释放保留 WASM keepalive 语义。另用隔离网页夹具移除 WASM 配置，核对旧调试模式仍通过父页面的连接读取文件。
+
+工作台 Chromium 回归通过，未绑定的启动查询未发起 HTTP。CI 拦截工作区页面、扩展和旧工作台中的裸调用。清单当前记录 473 种调用形态与 365 项生成操作，动态表达式从 11 种降至 7 种。剩余导航入口、事件流在缺失绑定时的行为及双端发布门禁继续按 OpenSpec 核对。见 [工作区与旧工作台传输验收回执](../deliver-mantis-execution-desktop-web/workspace-workbench-transport-receipt.json)。
+
+### 2026-12-13 旧工作台授权导航、运行事件流和产物地址
+
+个人配置通过 Rust WASM 查询工蜂授权可用性。启用时用 Rust 生成同源授权地址，由浏览器访问 Go 服务。隔离 OAuth 配置下，实际接口返回 302，回调验证通过签名校验并因缺少授权码停止。OpenAPI 登记可用性字段、授权回跳参数、重定向地址和未配置错误。
+
+运行遥测和日志分别按游标恢复，评测重连后继续读取原结果。人为移除页面的事件流资产时，运行页仍通过 Rust WASM 轮询，评测报告缺少绑定。两条路径均未创建原生 EventSource。产物预览和下载复用同一 SDK 地址，浏览器下载文件与服务端 SHA-256 一致。
+
+前端清单记录 483 种调用形态和 365 项生成操作。8 种动态行包含调试传输、Hub MCP、公共包装器和预览探测，需按实际入口复核。CI 反向检查拦截硬编码的工蜂授权链接、运行页直接建立的 EventSource 和旧编排页的裸 HTTP。真实 Chromium、Go Web 测试与 485 项旧 Web 测试均通过。见 [授权与事件流验收回执](../deliver-mantis-execution-desktop-web/legacy-navigation-stream-receipt.json)。
+
+### 2026-12-13 聊天文件与传输合同
+
+聊天识别同源附件和运行产物的绝对、相对和带部署前缀地址。Markdown 下载、缩略图、原图和文件预览进入现有 Rust 文件绑定。保留工作区文件在 Agent 浏览器中打开。无法识别的同源 API 与 MCP 链接显示为文本。公共文件读取禁止自动跟随重定向。旧工作台仅对预览会话地址做无凭证 HTTPS 探测。
+
+前端清单记录 487 种路由调用形态、115 种 MUI 类型化调用形态、366 项生成操作及 44 项传输合同。MUI 调用记载实际入口文件、函数及可选操作。传输合同记录分页游标、会话参数、上传格式、文件范围响应、SSE、WebSocket 握手、授权跳转及各响应状态的头字段。七种公共转发、调试或探测调用各有明确用途。
+
+团队单点登录入口由 Rust WASM 生成带部署前缀的导航地址。OpenAPI 记录入口 302、回调 303、作用域 Cookie 以及无效回调状态。用实际 Go 网关和隔离身份提供方验证深链恢复及回调重放拒绝。注入新的未绑定路径、改变范围下载头、替换 MUI 会话操作、写入 SSO 裸链接，均触发 CI 检查失败。
+
+团队 Chromium 和自签桌面包的复验范围见 [聊天文件和传输合同回执](../deliver-mantis-execution-desktop-web/chat-file-url-sdk-receipt.json)。
+
+### 2026-12-13 执行 API 清单与 OpenAPI 合同验收
+
+1.2 和 1.3 已通过。MUI 的 115 种类型化调用包含 128 个 SDK 选择项。CI 使用 144 个夹具实际执行 Rust 请求编译，从生成的方法和路径匹配 OpenAPI 操作。独立 Runner 与平台 Runner、各类目录资源、技能与 MCP 附件分别覆盖。18 项旧工作台兼容操作先经现有 JavaScript 请求桥解析，再用同一 Rust 编译校验。
+
+清单登记 487 种路径调用与 363 项前端及兼容桥操作。另登记团队登录回调和三项服务端派发操作，共 367 项合同，包含 44 项特殊传输合同。回调由身份提供方发起。派发、按键查询及封存由 Hub 服务端使用。清单中的入口文件可定位页面，MUI 对应 3.3，聊天与旧工作台对应 3.4。
+
+Chromium 对照旧工作台、团队门户、团队聊天和独立聊天请求，对照发现的团队 `/execution/mcp` 和 12 项旧兼容桥遗漏已登记。真实 Runner 的团队回归包含派发、审批进入 Hub 待审核、范围下载、超时恢复和权限撤销。修改平台 Runner 夹具或移除旧待办通知路由会使 CI 失败。完整运行时迁移和双端发布按 3.2、3.4、3.5、5.3 与 5.5 继续验收。见 [执行 API 清单验收回执](execution-api-inventory-receipt.json)。
+
+`PlatformClient` 的产物读取也使用生成的 Rust 操作。读取前先验证原运行属于当前项目，并核对产物列在运行结果中。HTTP 合同夹具验证部署前缀、运行和产物 ID 转义、授权头和原始下载字节。
+
+### 2026-12-13 Rust 客户端共享合同与桌面请求取消
+
+3.1 已通过。`PlatformClient` 与 Web WASM、Tauri 共用 Rust 运行查询、产物和日志请求。Rust 客户端按项目核对原运行，按日志游标分页并校验响应的运行 ID。HTTP 错误保留状态、业务错误码和请求 ID。带部署前缀的合同夹具覆盖原命令 ID、日志游标和节点过滤、文件字节及错误响应。用真实 Hub、执行服务和 Terminal Runner 复验 TypeScript 与 Rust 客户端读取同一份运行日志及归档。单独的 SQLite Hub 与临时 Git 仓库复验 Rust 清单回写和确认重放。
+
+Tauri 的 JSON 请求支持前端取消和会话切换。原生 socket 夹具在服务端发出响应头且正文未结束时触发取消，核对连接关闭、旧会话无法取消当前请求，以及切换会话释放连接。前端 IPC 夹具覆盖取消早于 Rust 注册及晚于注册的顺序。见 [Rust 共享合同与桌面取消回执](rust-platform-contract-receipt.json)。
+
+### 2026-12-13 双端会话、事件和二进制传输
+
+Chromium 通过 Rust WASM、macOS WKWebView 通过 Tauri 原生 Rust IPC，连接行为相同的本地隔离 HTTP 夹具。两端核对同一 HTTP 409 的业务错误码及请求 ID，读取带特殊字符名称的产物范围，确认 HTTP 206、范围头及原字节，并验证包含 307,200 字节原始文件的 multipart 上传。SSE 第一次断开后从遥测游标 8 和日志游标 12 续读，各自保留新序号并过滤重复事件。
+
+Tauri 的流注册后会通知前端。若取消早于注册，前端收到通知后重新发送关闭指令。两端实测 JSON 正文未完成时取消、SSE 首个响应头未返回时超时，以及 SSE 已建立后关闭。服务端观察到相应连接关闭，随后两端均能继续请求。桌面替换会话时终止旧 JSON 请求。浏览器在 `/team/mantis/` 下经同源绑定登录并写入，退出后原请求返回 401。Go 执行服务及门户测试均验证跨源请求被拒绝。
+
+无验收夹具的 Mantis 自签应用包重新构建并启动。随包 WebView 读到升级后的项目，原凭证迁入 Keychain 并可在重启后使用。禁用 Docker 后，随包 Terminal Runner 执行 `run-1797164037960577000`，Hub 审核完成，原清单回写，并在重启后恢复记录。
+
+3.2 验收通过。真实服务的中途撤权、Skills 与 MCP 大文件、Runner 产物和原生凭证轮换参见[双端断线与身份切换验收](../deliver-mantis-execution-desktop-web/verification.md#54-断线重放和身份切换)。本轮双端超时使用 650 ms 测试值。见 [双端传输验收回执](execution-transport-webview-receipt.json)。
+
+### 2026-12-13 MUI 工作台双端复验
+
+3.3 验收通过。使用最新构建分别复验本地 WKWebView 和带 `/team/mantis/` 前缀的团队 Chromium。两者使用同一 OpenAPI 生成的 Rust 操作。CI 核对了 MUI 的 115 种类型化调用和 128 个操作选择项。
+
+- 本地真实 Codex Runner `runner-TiPqFqa72Zvm3ce6` 执行设计器发布的修订 6，运行 `run-1797164325172818000`。WKWebView 实读日志、SSE 和 8 MiB 产物，校验跨存储分块的范围字节。原节点审批和 Hub 审核完成，原任务进入 `done`。Rust SDK 只勾选原清单获批条目，重启恢复运行、审批和回写。桌面采用独立的自签验收包。
+- 团队 Web 的设计器保存修订 3 后发布修订 4，重开保持原节点和新节点。独立派发用例由 Runner `runner-vWbF6j3VjEKC8Q4n` 执行 `run-1797164217805615000`，节点审批后原 Hub 任务进入 `review`。浏览器同时核对日志、流、完整产物和范围读取。撤权后原连接、下载和审批遵守现有权限。
+- 团队 MUI 管理页核对 Runner、沙箱、角色修订、规则、Skills、MCP、凭证、令牌、调度、通知和知识库等入口。以管理员、成员和只读用户验证实际读写权限，并核对同一权限下的拒绝响应。调度由真实 Runner 执行。外部知识库和 OAuth 入口用隔离配置验收。本轮记录见 [MUI 工作台双端验收回执](mui-execution-workbench-receipt.json)。
+
+### 2026-12-13 聊天、兼容入口及 CI 检查复验
+
+团队 Chromium 使用 Rust WASM 加载模型和会话，真实 Codex Runner `runner-v9ubij0lqGE_j_5i` 完成生成 `afdnjlmvduvvds`。刷新保留回复，切换项目隔离历史，退出后原生成地址失效。独立聊天入口也通过启动和来源审计。
+
+兼容工作台 Chromium 记录 1,729 次请求及 253 项操作。旧书签、兼容登录及退出 401、原审批、日志和范围下载通过。需求澄清通过独立模型协议夹具验证断线和取消。兼容页面的管理、对话关联和附件等明细已存入回执。
+
+本机运行与 CI 相同的检查命令。在隔离副本分别加入 MUI 裸请求、添加未登记的旧页请求，并删除一个生成的 Rust 操作，三种变更均以退出码 1 被拒绝。正向检查确认 487 种调用、115 种 MUI 类型化调用和 366 项生成操作。见 [聊天与入口合同回执](execution-entrypoints-receipt.json)。
+
+项目派发机器共享到当前项目后可以执行工作流。要使用机器上的 CLI 登录态发起聊天，账户还需要拥有该机器。最初在 WKWebView 读取模型和项目 Runner 均返回 200，项目派发机器没有提供聊天账号可用的 CLI 选项。
+
+独立桌面验收包为登录账号通过正式绑定码注册真实 Codex Runner `runner-DywwwmBQTqWcjW2G`，确认机器归属并设为该账号默认。原生 Rust 绑定在 WKWebView 加载模型、发送消息并接收回复。离开后通过原链接读回 `chat-d7ed3ef4ec8edb05816e87c8bdf4b013`。第二轮生成 `afdnjlytgmh2ww` 点击停止后，执行服务读回 `cancelled`。点击「退出执行账号」卸载聊天 iframe，旧原生传输再次请求被拒绝。团队 Web 用原退出入口确认 Cookie 清除。旧版授权码兑换、书签及授权回跳另见[双端验证记录](../deliver-mantis-execution-desktop-web/verification.md)。
+
+3.4 和 3.5 验收通过。旧发布配置使用相同登录继续打开原运行和审批，缺少 WASM 流资源时发布入口拒绝裸连接。兼容入口退出顺序和回退矩阵见[门户部署说明](../../../docs/mantis/team-deployment.md#门户兼容与灰度回退)。
+
+## MVP 4 后的专项数据库交付
+
+MongoDB 与 ScyllaDB 的 adapter 可以在关系库合同稳定后编写。两套引擎的真实环境验收安排在本地和团队双端主交付之后。既有 Hub adapter 的实现与压测可以作为参考，执行工作台仍用自己的数据模型和真实证据确认发布支持。
+
+| 编号 | 开始条件 | 交付物 | 验收 |
+| --- | --- | --- | --- |
+| 4.1 | 2.1、2.2 | MongoDB 命令事务、唯一索引、应用日志与持久化投影。 | 在副本集用真实写入验证重复请求、事务中断、主节点变更和投影重建。 |
+| 4.2 | 2.1、2.2 | ScyllaDB 按任务及运行访问模式建模。以条件写实现租约、版本和幂等。通过分区分布、批大小和延迟数据确定配置。 | 真库核对同一命令的并发冲突、过期租约、重复回执和单分区热点。记录批大小、分区分布、冲突重试和服务端耗时。 |
+| 4.3 | 4.1 或 4.2 对应引擎具备功能 | 按引擎登记目标拓扑、驱动与版本、可重放负载、恢复和容量证据。 | 核对实际拓扑、故障注入与业务结果。分别记录服务端指标及客户端网络往返。按适用的既有容量合同验收。 |
+| 4.4 | 对应引擎通过 4.3 | 在 MySQL 脱敏源数据上试运行导出、导入、校验和回退。 | 核对项目权限、工作流版本、运行结果、审批和产物引用。确认写入方切换顺序、原回执重放及备份恢复。 |
+
+### 4.1 MongoDB 派发与租约的真库复验
+
+MongoDB 执行仓储在同一事务内保存项目派发命令、派发索引、运行快照、节点和初始事件。封存与创建竞争同一个项目派发键。事务回滚后原键可重试。派发索引可以从已提交命令重建，重建期间回查仍能找到原运行。
+
+固定 Runner 派发按平台或个人机器名额排队。运行租约沿用关系库的代次规则。续租、释放和工作区改绑核对当前持有者和代次，续租与改绑同时核对租约到期时间。显式安装登记迁移版本和 SHA-256。连接仓储时审计历史、集合和索引。
+
+本机 MongoDB 7.0.34 单成员副本集重复执行了三轮竞态检测。每轮 24 个并发请求只创建一条运行，16 轮封存和派发竞争均只提交一种结果。12 个固定机器派发中 2 个占用名额、10 个进入队列。16 个候选实例竞争已过期租约，仅一个接手。提交连接中断后，原事务重试提交，业务命令只执行一次。
+
+同一主机上的三成员副本集执行主节点切换。已经提交的派发仍返回原运行，切换时正在执行的派发在新主节点提交一次。见 [MongoDB 派发与租约复验回执](mongodb-execution-dispatch-receipt.json)。
+
+### 4.1 MongoDB 审批、运行恢复与队首放行
+
+审批按已读取的运行版本提交。节点结果、审批人、事件、观测和内联决策文件在同一事务写入。12 个请求并发提交同一版本时，只有一个审批成功。故意让产物写入失败后，运行版本和已写入的节点及事件一起回滚。取消提交后，暂停和审批都无法清除取消标记。新一代租约接手后，旧实例无法提交节点决定或终态。 本机三成员副本集在节点更新后、事件写入前切换主节点。新主节点先读到原待审批状态，重试后只提交一份审批和决策文件。
+
+恢复扫描使用运行状态索引，只读取运行中的和等待中的运行头。固定 Runner 调度有空位时按队列时间放行队首。8 个并发调度只放行一项。另做 4 轮取消与放行竞争，每轮均只占用一个名额。已删除的运行保留原派发回执，重复请求会返回已删除状态。
+
+显式升级从 MongoDB 执行目录 v1 增至 v2，保留 v1 的登记时间和 SHA-256。原运行、派发键和事件可读，旧队列记录仍参与顺序比较。见 [MongoDB 审批与恢复复验回执](mongodb-execution-transitions-receipt.json)。
+
+### 4.1 MongoDB 执行日志与分块产物
+
+日志和观测按节点、适配器和序号查询。分页结果按正序返回，同时提供原运行的最新序号。运行流只读取最近 80 条日志与最近 80 条观测。运行耗时继续使用公共领域计算，产物正文由下载接口读取。
+
+产物使用 4 MiB 分块。上传写入暂存分块，完成时在同一事务提交清单并清除暂存标记。读取按分块核对 SHA-256，支持跨分块的 Range 下载。重复上传返回先前的清单。运行删除后，派发命令仍保留原运行 ID 的占用，避免未结束的上传写入另一次运行。
+
+MongoDB 执行目录 v3 增加运行读取索引、产物清单与分块集合。升级前停止旧版执行写入。显式迁移回填旧运行的查询字段，保留原事件正文及 v1、v2 的迁移历史。仓储打开时核对账本、集合和索引。
+
+本机 MongoDB 7.0.34 通过三轮竞态检测。207 条日志和 207 条观测验证了分页、过滤和运行流，节点执行耗时读回 2,000 ms。16 MiB 加 37 字节的文件逐块读回，仓储的跨块范围读取与完整 SHA-256 核对一致。并发上传同一标识只提交一份清单，断流、空读及上传期间删除运行均未留下可读取的不完整产物。
+
+v2 的回填故障发生时，v3 尚未登记，仓储拒绝打开。恢复原载荷后重复运行迁移，旧日志和观测可读，原载荷和 v1、v2 账本未改写。本机三成员副本集再次通过派发与审批主节点切换。见 [MongoDB 日志与产物验收回执](mongodb-execution-timeline-artifacts-receipt.json)。
+
+### 4.1 MongoDB Runner 队列与结果回执
+
+执行目录 v4 单独保存任务索引字段、载荷分块和尝试事件。领单按目标机器、执行器类型和创建时间选取最早的合格任务。续租和控制轮询读取任务头。超过 1 MiB 的载荷按块暂存。发布事务核对当前租约或队列状态，只提交任务头和载荷清单。提交结果时一并更新状态、完成时间及产物引用。原清单撤下后清理旧分块，过期扫描回收放弃的暂存载荷。
+
+Runner 每次领单获取新的尝试号。续租、事件与完成提交核对当前持有者、尝试号及截止时间。重复发送同一次尝试的事件只保存一份，迟到的新事件仍能从已返回的游标之后读到。复用已结束的任务 ID 时保留递增的尝试号，这类任务由支持尝试号的 Runner 接手。
+
+排队任务可以直接取消。已领任务在续租时收到取消请求。到达终态后，清除任务所持的临时执行凭据和仓库认证信息。因失联耗尽重试的任务保留未收到 Runner 确认的状态，以便 Hub 对账。
+
+原实现在 0.25 GiB WiredTiger 缓存的 MongoDB 7.0.34 里，用单个事务写入 18 MiB 技能文件时触发错误 -31800。回归将大载荷拆成独立暂存事务，在同一配置下复验通过。64 MiB 技能文件完整入队并领回，编码后的 89,480,063 字节分成 86 块。控制轮询只读任务头。过期暂存和已经退役的分块均可回收。
+
+Runner HTTP 用例复验了真实会话认证、领单、启动、事件重放、文件上传和完成提交。身份夹具使用独立 SQLite 库，任务和产物写入 MongoDB。错误持有者无法写入，篡改产物摘要也无法提交结果。同一主机的三成员副本集在完成事务提交前切换主节点。切换期间原租约与事件游标仍可读，重试只发布一份终态及产物回执。见 [MongoDB Runner 队列验收回执](mongodb-execution-runner-queue-receipt.json)。
+
+### 4.1 MongoDB Runner 注册、会话与注销
+
+执行目录 v5 增加 Runner 注册表及会话索引。服务保存会话的 SHA-256 摘要和有效期。注册续期核对机器归属并轮换摘要。普通断开只记录离线状态，心跳恢复在线，同时保留服务端管理的运行时禁用和凭据模式。
+
+注销先撤销会话并永久封存旧机器 ID，防止旧会话和并发请求继续领单。系统分批清理该机器的排队任务及临时凭据，清理中断时由后续扫描继续。已经领取的任务仍受原尝试号和截止时间约束。固定到旧机器的任务在失联过期后保留未确认失败，供 Hub 对账。
+
+本机 MongoDB 7.0.34 的三轮竞态测试通过归属、会话轮换和过期、心跳偏好及注销后中断恢复。HTTP 注册、领单、事件重放、产物上传和完成回执在同一个 MongoDB 测试库完成。
+
+实际 Runner 守护进程通过回环 HTTP 和 WebSocket 连接。它先注册，再领取绑定到自身 ID 的终端任务，执行固定命令并上传真实输出文件。MongoDB 中核对了输出事件、完成时间、产物字节及 SHA-256。守护进程退出后，机器保留注册并进入离线状态。该验收使用内置终端和本地测试路由。见 [MongoDB Runner 注册与终端验收回执](mongodb-execution-runner-registry-receipt.json)。
+
+### 4.1 MongoDB 执行项目、成员与入组
+
+执行目录 v6 写入项目、入组申请、业务域和归属审计。查询权限时只读取项目标识、归属人和成员角色。更新名单需要提交 `MembersVersion`，只修改设置时保留名单。归档和恢复独立更新，旧的设置请求无法恢复已归档项目。
+
+每人对同一项目同时只能有一条待审入组申请。审批在项目事务中重查评审人权限，并原子提交决定和新角色。审批与撤回并发时仅一方成功。业务域归属更新验证目标仍启用，并同事务写入审计历史。
+
+MongoDB 7.0.34 单成员副本集上的五项项目测试通过三轮竞态检测。覆盖名单竞争、归档恢复、入组决定、业务域权限及归属版本。v5 升级到 v6 保留既有账本和 Runner 注册数据。
+
+真实 HTTP 入组与评审处理器验证只读成员无法审批。Owner 审批后，申请人能读项目内原运行，仍无权审批运行。移除成员后即失去读取权限。测试账号和 Token 存于独立 SQLite 夹具，运行范围通过测试适配器从 MongoDB 派发记录读取。见 [MongoDB 项目成员验收回执](mongodb-execution-projects-receipt.json)。
+
+### 4.1 MongoDB 运行访问和团队 Runner
+
+执行目录 v7 回填既有运行的权限字段。正常授权查询只读取运行标识、项目、需求引用、类别和责任人。旧运行缺少直接归属时，在同一数据库快照读取关联需求的项目。个人工作区始终按责任人限制访问。需求的基本写入、更新和同步保存复用关系库的生命周期规则。
+
+开启认证时，没有项目归属的运行也会校验交互用户的写入权限。责任人和平台管理员可以操作，其他交互账号无法修改。旧版本测试中的单运行查询夹具已替换成 MongoDB 生产仓储接口。HTTP 权限回归在真实 MongoDB 上通过三轮竞态测试，覆盖直接归属、需求归属、缺失需求和个人工作区。
+
+项目成员只有在本人和机器归属人都拥有项目写权限时，才能将共享 Runner 选为项目默认。撤销共享时，同一事务移除受影响的项目默认值。机器注销同时撤销会话和默认选择。桌面 Hub 服务账号的成员授权与机器共享在同一事务提交。
+
+真实 MongoDB 副本集验证了归属回填中断后重试、需求移动后的运行归属、成员降级、并发撤销与选择、归档及桌面授权回滚。Runner HTTP 用生产共享与默认选择处理器复验权限。账户、Token 和平台负载使用隔离的 SQL 夹具。见 [MongoDB 运行与团队 Runner 验收回执](mongodb-execution-run-access-team-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 派发与队列授权
+
+派发和队首晋升按同一顺序锁定配额桶、项目、Runner 和运行记录。仓储在分配名额前检查责任人权限、机器共享与归属人权限。私有机器使用已保存的配额，平台机器使用服务端配置的配额和允许列表。拒绝新派发时不登记派发键、运行或配额占用。项目仍授权时，重复请求返回原派发回执。
+
+成员失去权限、项目归档或 Runner 撤销共享时，尚未开始的队首记录失败事件，再检查下一项。已经取得租约的任务按原尝试号提交结果。临时离线或权限查询错误时保留队首和原回执。测试在两个并行数据库事务中复验撤权与晋升的顺序，确保旧授权快照无法抢占名额。
+
+真实 Runner 守护进程在授权派发写入运行后领取测试显式入队的任务。它执行终端命令，经 HTTP 和 WebSocket 上传日志与文件。三轮均在 MongoDB 读回第一尝试的成功回执，核对了产物内容和摘要。
+
+### 4.1 MongoDB 执行目录操作
+
+实际 `mantis-execution` 二进制和 Makefile 已接入 MongoDB `status`、`init` 和 `upgrade`。状态命令只读。迁移使用独立连接，按已有的 v1 至 v7 清单显式初始化或升级。摘要、索引或版本不符时，保留最后通过核验的历史前缀并拒绝操作。含有 Hub 或其他应用集合的数据库会被拒绝。
+
+真实 MongoDB 7.0.34 单成员副本集复验旧目录续升、重复升级、审计失败和独立 Hub 库。见 [执行目录操作说明](../../../docs/mantis/team-deployment.md#mongodb-执行目录管理)和 [MongoDB 固定派发与目录验收回执](mongodb-execution-secure-dispatch-ops-receipt.json)。
+
+### 4.1 MongoDB 执行账户和 API Token
+
+执行目录 v8 将账户资料、本地密码哈希和 API Token 哈希存到不同集合。账户按规范化登录名保证唯一。首次注册在事务中检查引导管理员资格，两个执行实例不能同时把各自的首次注册提升为管理员。
+
+会话签名用于验证登录来源。请求仍读取账户的当前角色，拒绝会话中的账户 ID 与真实账户不一致。Token 查询按所有者、过期与撤销状态决定访问。既有项目权限、桌面服务账号和运行下载复用账户身份接口。
+
+真实 MongoDB 上，两个独立客户端发起八次并发注册，只产生一位初始管理员。HTTP 验证原会话在账户降权后立即失去管理员权限。使用个人 Token 注册 Runner 后，机器归属与发出 Token 的账户一致。此联测的账户、Token、项目和 Runner 均存于 MongoDB。
+
+### 4.1 MongoDB LOOP 定义、发布与历史
+
+执行目录 v8 将普通 LOOP 与通用模板按类型存储。同名时使用通用模板。普通定义的版本检查、历史快照和新定义在一个事务内提交。发布重放返回之前的版本。恢复时校验工作流类型、当前归属和记录代次。模板编辑继续保留绑定的角色、规则和技能。
+
+工作流读取接口已供派发 HTTP 和引擎加载定义。自定义沙箱及项目通知依赖已配置的目录。缺少该依赖时，带相应引用的定义不能保存。
+
+并发编辑和发布、历史写入故障回滚、同名模板隔离以及恢复均通过真库测试。另将 SQLite 生成的历史 ID 和快照存入 MongoDB，并用原 ID 读取和恢复。工作流 HTTP 联测的账户、Token、项目和定义使用 MongoDB，既有资产读取使用隔离 SQL 夹具。SQLite 和 PostgreSQL 16.15 TLS 通过账户与工作流回归。MySQL 合同保留待有独立测试库后复跑。见 [MongoDB 账户与工作流验收回执](mongodb-execution-accounts-workflows-receipt.json)。
+
+### 4.1 MongoDB 运行角色、规则、技能和 MCP 附件
+
+执行目录 v9 存储角色、规则、角色历史、沙箱、技能和 MCP 定义。角色共享时，同一事务更新符合归属条件的规则、技能和角色历史。角色历史按项目及记录代次核对，恢复时保留原有历史 ID 的读取入口。
+
+技能包和 MCP 附件按 1 MiB 分块写入暂存。发布时，短事务核对每个文件都写入完成，再切换清单和元数据。读取按清单逐文件校验字节数与 SHA-256。旧文件和过期暂存由后续资产写入触发有界回收。
+
+MongoDB 的附件下载按请求授权时的定义核对项目、范围和归属。引擎只装配仍与授权定义和文件清单一致的资产。单成员副本集在 0.25 GiB WiredTiger 缓存下写入并完整读回 64 MiB 技能包。见 [MongoDB 运行资产验收回执](mongodb-execution-assets-receipt.json)。
+
+引擎联测通过真实启动入口读取 MongoDB 工作流、项目角色、规则、技能、MCP 和沙箱。测试验证私有资产的项目隔离和通用模板资产优先级。修改沙箱后，既有运行仍使用先前固定的快照。缺少沙箱快照的旧运行从当前目录读取配置。该联测用 SQLite 保存运行状态。
+
+同一轮 HTTP 复验通过生产的沙箱和工作流处理器。项目所有者可保存、绑定或删除项目沙箱，只读成员可见但无法修改，其他项目成员不能接管或引用它。平台管理员可以更新保留的默认沙箱。工作流、沙箱、项目和身份均从 MongoDB 读取。
+
+两个项目并发创建同一个沙箱标识时，只提交一项。删除操作核对办理权限检查时的沙箱版本。原沙箱被删除后用同一标识新建，旧请求不能删除新配置。新增的并发归属和删除场景，以及最终沙箱 HTTP 用例，都通过三轮竞态测试。
+
+### 4.1 MongoDB 仓库配置与项目凭据
+
+执行目录 v10 增加仓库配置和项目凭据。仓库变更核对项目归属。删除或转移仓库时，同一事务清除原项目的默认引用。派发从同一快照核对默认引用和仓库记录。仓库配置对外只提供无凭据的地址。
+
+项目凭据继续使用既有 AES-GCM 密文格式和项目、凭据标识作为关联数据。配置接口只返回变量名和状态。运行时按当前权限、归档状态和所选凭据读取密文，检查停用和变量冲突，再解密给具备相应能力的 Runner。工作流只保存所选凭据的标识。
+
+真库复验并发仓库占用、转移及默认引用清理。将 SQLite 产生的原始密文导入 MongoDB 后，以原项目和凭据标识解密成功。其他项目、停用凭据和变量冲突均无法获得明文。HTTP 使用实际仓库与凭据处理器。引擎解析默认仓库和凭据时，由 MongoDB 提供配置，运行状态仍写入隔离的 SQLite 测试库。
+
+工作流保存和发布直接核验凭据引用。运行时在同一数据库快照核验责任人的当前角色及凭据状态。原有平台管理员降权后，即使用降权前获得的授权上下文，也无法读取项目凭据。
+
+### 4.1 MongoDB 工作流通知绑定
+
+执行目录 v10 保存通知配置、企业范围及接收人验证记录。配置与凭据轮换各有独立版本。接收人资格和验证回执按当前 Bot、项目和凭据版本核对。应用端无法通过提交配置伪造接收人验证状态。工作流保存和发布使用实际的 MongoDB 验证入口。
+
+真库复验同一个渠道应用的并发配置、密钥加密、企业范围校验及角色权限。撤销和重新绑定接收人都会使旧试发回执失效。试发凭据来自隔离的本地测试适配器。见 [MongoDB 仓库凭据与通知验收回执](mongodb-execution-repositories-credentials-notifications-receipt.json)。
+
+### 4.1 MongoDB 执行实例、固定派发和需求内容
+
+执行目录 v11 新增实例心跳与需求评论集合。实例注册使用数据库时间计算心跳期限。控制面在读取时过滤过期实例，数据库随后回收过期记录。工作区所属实例的查询失败时保留原绑定。旧运行的父运行标识从已保存的快照显式回填，写入历史沿用原版本，子运行查询可找到已从父节点界面移除引用的运行。
+
+固定机器派发通过实际 Go 引擎写入 MongoDB，并使用原派发键重放。联测将实际运行置为待审核后，复验审批人、决定文件、人工说明和旧版本写入保护。控制面向持有运行租约的执行实例发送已认证的暂停请求，接收者检查到请求发出前 MongoDB 已提交暂停。该用例以 SQLite 提供当前尚未迁移的历史域。
+
+Runner 注册、任务队列和事件通过同一适配器供 Go 引擎和执行 HTTP 路由使用。真实 Runner 通过正常服务路由运行内置终端任务，MongoDB 保留日志事件、结果回执、上传文件及其摘要。此用例向队列显式写入测试任务，网页派发、节点自动流转和 Hub 回写将单独验收。
+
+主机 Runner 收到会话拒绝后先回收子进程，再上报失败及会话拒绝原因。取消或丢失租约沿用各自的处理。定向回归和实际 Runner HTTP 联测均通过三轮竞态检测。
+
+需求图片沿用分块文件存储。创建需求时，正式发布在同一事务内核对附件并提交需求编号与有序引用。真实 MongoDB 验证 18 MiB 图片集合，注入异常后未留下部分需求或已占用编号。需求图片和评论读取核对实际项目，HTTP 验证编辑者写入、只读角色拒写、外部项目拒绝访问及责任人查询。
+
+见 [MongoDB 实例、固定派发与需求内容验收回执](mongodb-execution-instances-issue-content-receipt.json)。
+
+### 4.1 MongoDB 固定队列、工作区与 Hub 审核回写
+
+执行目录 v12 新增固定队列和工作区消费者索引。显式升级从原运行快照回填工作区引用。引擎启动及唤醒时从 MongoDB 查找固定机器队列。晋升和首次领取运行租约重新核对当前项目权限、Runner 会话以及租约代次。撤权的任务结束等待，短期掉线的任务保留队列位置。失败或取消的运行在清理条件成立后释放名额，释放前检查活动 Runner 任务及当前工作区租约。
+
+引擎使用同一 MongoDB 记录工作区归属、租约和检查点。检查点分块写入并校验摘要，发布时切换引用，读取中的归档继续有效。提交失败保持此前可恢复的版本。过期持有者无法完成新一代恢复、重新绑定或重置清理标记。真库场景覆盖超过 16 MiB 的归档、保存被抢占、旧代次拒写及工作区清理竞态。
+
+本机集成环境运行实际 Hub 进程、MongoDB 执行库和真实终端 Runner。Hub 从独立 SQLite 任务库导入清单，以原任务标识派发。Runner 执行脚本后自动进入人工节点。第二个 API 实例通过工作台的会话与权限入口批准，项目只读成员可读取并下载决定文件，无法审批。重复审批返回冲突。
+
+Hub 接收同一运行的执行结果，原任务转入 `review`。Hub 审核通过后执行同步，确认原文件仅勾选该条任务。证据覆盖浏览器使用的正式 HTTP 路由、服务端工作者以及 Hub 命令回写。见 [MongoDB 队列、工作区和 Hub 回写验收回执](mongodb-execution-workspaces-hub-writeback-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 正式启动与浏览器审批
+
+正式 `mantis-execution` 接受 `-db-driver mongodb`。运行连接做版本、摘要、集合及索引审计，随后装配同一数据库的账户、项目、流程、运行、工作区及 Runner 存储。未安装的数据库通过显式 `-db-action init` 初始化。测试修改已安装版本的摘要，执行进程在监听前拒绝启动，恢复原值后可启动。Hub 使用独立的任务数据库。
+
+真实执行二进制、Runner 和 Hub 分别启动。组合部署和独立 API/Worker 部署均验证从实际账户创建项目、工作流、API Token 和 Runner 绑定。Hub 派发，Runner 执行脚本，第二个执行 API 中完成审批。真实 Chrome 加载二进制内置 MUI 和 Rust SDK，项目只读成员看到原运行及待审核节点，拥有审批资格的成员经同源 SDK 请求通过关卡。Hub 只更新原 `tasks.md` 的已审核条目。
+
+工作台发起固定派发时要求选择在线且获授权的 Runner。首次创建已提交但响应丢失时，Chrome 刷新后使用原派发键重发，同一运行 ID 返回。浏览器只保存选择与输入的校验摘要和派发键。两个请求均通过 Rust SDK。
+
+MongoDB 引擎定向复验暂停、取消和工作区清理。角色与规则可以下发给报告本机登录方式的 Runner，相关模型回执由测试适配器提供。运行列表按项目授权读取。尚未移植的功能明确返回不可用，参见 [固定 Runner 正式启动验收回执](mongodb-execution-startup-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 审批退回
+
+退回请求带当前待审批节点的尝试和返工版本。写事务核对运行版本、节点、冻结工作流指定的上游目标和项目权限。原运行、派发键、Runner、工作区和名额继续使用，同一事务记录审核人、原尝试、模型及退回事件。
+
+MongoDB 7.0.34 真库竞态测试通过。两个 API 实例复验只读成员返回 403，旧尝试和重复请求返回 409，并发审批与退回只提交一项决定。原冻结前置节点恢复待执行状态。存储层另复验了工作区已清理、名额已释放和借用父运行工作区的子运行，均保持原状态。
+
+真实执行 API、独立 Worker、原生 Runner 和 Hub 启动后，Chrome 通过 MUI 和 Rust SDK 退回第 1 次尝试。原 Runner 在同一工作区读取第一次留下的文件并完成第 2 次执行。Chrome 批准新尝试后，Hub 审核并更新原 `tasks.md` 对应条目。独立 MongoDB 读取确认原运行保留、两项 Runner 任务成功且只持久化一条退回事件。见 [MongoDB 审批退回端到端回执](mongodb-fixed-gate-rejection-http-receipt.json)。
+
+### 4.1 MongoDB 需求派发存储与 v18 升级
+
+v18 增加需求派发回执、首次派发唯一约束及 Task 和 Run 身份索引。需求更新、Task、Run 和派发回执在同一个多数派事务提交。相同派发键回查原 Task 和 Run，写事务同时校验原需求内容和当前项目写权限。
+
+MongoDB 7.0.34 真库竞态测试通过，覆盖需求变化、权限撤回、提交前失败回滚和重试。显式从 v17 升级后保留旧记录、派发身份及历史。需求入口、关闭、删除和真实 Runner 全流程继续验收。见 [MongoDB v18 需求派发存储回执](mongodb-v18-issue-dispatch-storage-receipt.json)。
+
+### 4.1 MongoDB 工作台手动需求派发
+
+需求派发入口使用认证后的项目写入人和需求责任人，分别核对项目及 Runner 权限。客户端提交已选择的 Runner 和稳定派发键。需求标题或默认工作流变化后，同键同请求仍返回原 Task 和 Run。授权成员可通过原需求读取关联运行。
+
+MongoDB 7.0.34 双 API 真库竞态测试通过，同键并发只产生一组持久 Task 和 Run。只读成员不能派发，改变请求内容后的同键重放冲突。Rust 请求编解码和 MUI 类型检查通过。
+
+打包的 MUI 在真实 Chrome 通过 Rust WASM 派发。首次请求已提交，浏览器丢弃 201 响应，刷新后用原派发键、Runner 和首次派发模式重放，返回同一 Task 和 Run。只读用户可进入关联运行并返回需求。原生 Runner 完成实际脚本，独立 MongoDB 读取只查到一条派发、一条派发人审计和一次成功的脚本任务。Task 与需求的后续状态联动、关闭、删除和计划触发继续验收。见 [MongoDB 手动需求派发回执](mongodb-v18-manual-issue-dispatch-receipt.json)。
+
+### 4.1 MongoDB 运行、Task 与需求的状态联动
+
+运行图提交、排队取消和目标校验失败时，同一个 MongoDB 多数派事务更新原 Task 的当前进度。只有仍指向该 Task 且处于原项目的需求会更新状态。等待执行节点审批时需求保持进行中。运行成功结算后需求进入待审核。重放原派发键时仍返回首次提交的回执。
+
+真库竞态测试通过旧运行晚于重跑结束、移项后的旧项目写入、排队取消和撤权、最后活跃节点结束前的失败状态及事务失败回滚。HTTP 测试确认并发派发后的旧编辑返回 409，旧客户端的状态字段不会覆写新 Task 的状态，正常标题编辑及审计继续有效。打包 Chrome 从原派发回执打开同一运行，真实 Runner 完成脚本后网页审批成功。另一个 API 读回原需求为待审核，独立 MongoDB 读取同一个 Task 的当前进度为已完成，首次派发回执仍保留原始状态。终态后再次重放仍返回原 Task 与 Run。历史进度修复和手动关闭见下节。见 [MongoDB Task 与需求状态回执](mongodb-v18-issue-task-progress-receipt.json)。
+
+### 4.1 MongoDB v18 历史 Task 进度回填
+
+独立 Worker 后台按原派发记录的主键分页扫描。每页最多 32 条，受超时和取消约束。对进度缺失或与终态运行不一致的记录，先锁定原 Run，再核对原 Task、工作流和需求所属项目。需求仍指向该 Task 时才更新当前状态。原派发回执保持原样，已经缺失的 Run 保留历史回执。
+
+MongoDB 7.0.34 真库通过三项历史回填及四项既有状态联动竞态。两个 Worker 同时处理旧记录时只收敛到同一终态。需求已移项、仍有活跃节点、记录缺失和分页被取消均有对应校验。
+
+生产入口另用打包 Chrome、原生 Runner 和隔离副本集联验。原运行执行及网页审批完成后停止原 Worker，写入测试用的滞后状态。独立 API 启动后持续读到滞后状态，重启 Worker 后由该 API 读回同一需求待审核，原 Task 进度为已完成。原 Run 修订、审批和派发回执保持原值，同键仍可重放。见 [MongoDB 历史 Task 进度回填回执](mongodb-v18-issue-task-history-reconciliation-receipt.json)。
+
+### 4.1 MongoDB 需求关闭与重开
+
+关闭和派发使用同一个需求写入锁。关闭在同一个多数派事务中核对项目写权限、原 Task、关联运行及子运行。仍有执行或引用不完整时返回冲突。已经结束的执行可以在工作区清理任务等待期间关闭。关闭和重开各记录一次当前操作者。关闭后同键重放仍返回原 Task 和 Run，新派发被拒绝。重开恢复待处理和自动化资格。跟踪器已经关闭的需求遵循原跟踪器状态。
+
+三项 MongoDB 7.0.34 真库竞态验证关闭与派发的并发、旧运行重启拒绝和历史不完整时拒绝。四项 HTTP 回归同时覆盖 MongoDB 和 SQLite。打包 Chrome 通过 MUI 和 Rust SDK 派发需求，由真实 Runner 执行并网页审批。项目写入人在原需求关闭与重开均返回 200，查看者看不到操作按钮并收到 403。独立读取核对原运行、审批、派发回执及两条原需求审计。见 [需求关闭与重开回执](mongodb-v18-issue-closure-receipt.json)。
+
+### 4.1 MongoDB v19 需求删除与接续
+
+v19 在同一事务确认项目写权限，锁住原需求并登记删除命令及运行清单。存在历史执行时要求显式确认强制删除，活跃或移项后归属不一致的历史拒绝删除。已提交删除命令的需求禁止重新派发、编辑与追加内容。关联运行按子节点在前的顺序处理，清理以原 Runner 和原工作区回执为准。等待清理时返回 202，授权用户可用相同参数从另一 API 实例继续。完成后返回 204，保留受权限限制的删除和原派发身份，防止原 ID 重新创建。
+
+MongoDB 7.0.34 真库与独立 API 联验通过。使用实际 v18 Worker 时，v19 升级被拦下。正常停止旧 Worker 后显式升级成功，原需求及 18 条迁移记录保留。
+
+打包 Chrome 中的真实 Runner 已执行并通过节点审批。运行中删除及缺少强制确认的请求返回 409，只读成员返回 403。项目写入人通过 Rust SDK 确认后先收到 202，刷新并在另一个 API 实例用原参数重试得到 204。真库确认清理来自原 Runner，并保留原 Task 派发回执及终态、Run 删除记录。缺少可验证原项目的旧运行及移项后的历史仍拒绝删除。见 [MongoDB v19 需求删除回执](mongodb-v19-issue-deletion-receipt.json)。
+
+### 4.1 MongoDB v20 项目需求定时派发
+
+v20 持久化项目需求定时配置和每次触发记录。存储按原定触发时间和租约代次裁决接手。已有派发事务一并提交需求、Task、Run 和触发回执。改动配置、禁用计划、撤销当前写入人或 Runner 权限、归档项目或删除需求时，尚未提交的触发需重新通过权限和版本校验。同一个需求的后续触发保留跳过记录。项目 API 按当前项目成员权限读取计划和结果。
+
+MongoDB 7.0.34 隔离副本集通过存储与 API 竞态测试。两个正式 Worker 进程竞争同一条已到期的测试触发，真实 Runner 执行原任务并通过审批与清理，只留下一个 Task、Run 和派发回执。后续触发跳过，禁用后清理触发游标。权限撤销、需求删除、项目归档和过期租约写入均通过拒绝用例。
+
+真实 v17 目录有活跃 Worker 心跳时，升级在写入任何中间迁移前返回拒绝，原目录清单和迁移账本保持原值。另用实际 v19 Worker 和原生 CLI 复验，正常停止后显式升级到 v20，原需求和 19 条登记保留。通用调度管理界面与其他调度类型继续验收。见 [v20 项目需求定时派发回执](mongodb-v20-project-issue-calendar-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 私有 Git HTTPS 检出
+
+执行目录 v13 增加个人 HTTPS Git 凭据和平台 Git 主机授权。可从 v12 显式升级。启动审计拒绝缺失版本。管理员为具体 HTTPS 主机和端口登记可达地址，更新与删除核验授权版本。个人凭据按账户及主机端口隔离，加密保存。领取任务时才解析派发账户对该运行所需的授权和凭据。
+
+项目 Owner 可绑定默认仓库。派发将 HTTPS 地址、仓库标识和基础分支固定到运行，并生成任务内的本地工作分支。Runner 校验证书和已批准地址，下载代码后才运行工作流。队列保存检出意图，工作流进程取不到这次检出的 Token。
+
+本机真库验收使用带认证的 Git Smart HTTPS 源站，仓库默认 HEAD 与项目设置的基础分支不同。实际 Runner 下载 Git pack，提交号、本地工作分支和证据文件一致。组合进程和独立 API/Worker 各实测两轮私有仓库检出。组合模式通过打包的 MUI 与 Rust SDK 审批。Hub 原任务进入待审，审核和同步仅勾选原 `tasks.md` 条目。参见 [Git HTTPS 检出验收回执](mongodb-execution-git-checkout-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 工作流出站通知
+
+执行目录 v14 增加通知队列和人工处置回执。运行事件与通知记录同事务提交。发送者领取任务后会复查接收成员权限、已验证的绑定、企业范围和凭据版本，然后持久化本次发送意图。明确未送达可重试。网络中断或结果未知时保留该代次。已提交发送意图的任务恢复后不会自动重发。人工确认按项目、操作者和请求键记录回执。
+
+MUI 通知页使用 Rust SDK 加载送达记录，支持回到原运行。项目只读成员可查看，管理者可确认结果待核对的记录。LOOP 编辑器可选择已核验接收人的机器人。实际 Runner 进入审批时产生一条已获渠道回执的通知。浏览器审批后的完成消息由本地钉钉接口夹具模拟不明确应答，两名发送者未发送重复消息。Hub 审核后更新原 `tasks.md` 条目。见 [工作流出站通知验收回执](mongodb-execution-notification-receipt.json)。
+
+### 4.1 MongoDB 固定 Runner 通知账号绑定与试发
+
+执行目录 v15 增加接收租约、绑定挑战、接收人绑定、事件回执及试发记录。同一通知应用由一个有效租约接收事件。仅受信任的私聊发送人能够触发自身绑定。浏览器登录的项目成员认领限时链接，再由原发送人在聊天中确认。重新投递同一事件不会产生新的绑定。解绑让原接收资格失效。
+
+机器人管理页可启动绑定接收、查看接收人并试发。试发先提交发送意图，获得有效渠道回执后才验证接收人。重放同一请求键读取原回执。MUI 操作经过 Rust SDK，成员可在个人通知账号列表解除绑定。
+
+本机验收使用实际钉钉 Stream 适配器与 TLS WebSocket 测试端点，从未绑定状态开始。Chrome 登录后完成认领，其他发送人和项目外账号被拒绝。原发送人确认后，管理员从 MUI 试发，重放返回原回执。新接收人的工作流通知获得接口测试回执。真实 Runner 执行后在 Chrome 审批，Hub 审核并回写原任务清单。场景连续通过三轮，最终构建再复验一轮。参见 [账号绑定与试发验收回执](mongodb-execution-notification-binding-receipt.json)。
+
+v15 在发布前修正了两个索引参数。未绑定发送人可并行发起挑战，已发放的公开标识继续保持唯一，挑战到清理时间后可由 TTL 索引回收。旧验收回执保留当时使用的摘要，并补记发布前修正后的摘要和复验入口。
+
+### 4.1 MongoDB 项目 Runner 自动分配
+
+执行目录 v16 增加项目自动队列索引。MUI 通过 Rust SDK 提交 `assignment: "auto"` 和派发键。Hub 项目可把派发目标设为 `project-auto`。两种入口先在 MongoDB 保存同一个可重放的派发回执，等待项目内在线、授权有效且能力匹配的 Runner。
+
+独立 Worker 优先查看并发占用较少的 Runner，并合并同一台机器的自动和固定队列。运行获得首次执行租约前，丢失原 Runner 会话或授权时可重新排队，保留原顺序和派发键。首次租约确认后，运行绑定已选机器和工作区。
+
+本机实际启动两个 Runner 进程、独立 API 和可重启的 Worker。Chrome 刷新后重发首次响应丢失的自动派发，返回原运行。两个 Runner 同时满载时，Hub 任务以原键排队。重启 Worker 后，较早的固定任务优先，随后自动任务由另一台空闲 Runner 执行。执行审批保留原运行，Hub 审核仅回写原 `tasks.md` 条目。端到端通过两轮，队列并发和迁移审计通过三轮竞态测试。见 [项目自动分配验收回执](mongodb-execution-project-auto-receipt.json)。
+
+### 4.1 MongoDB 子 LOOP 调度与产物交接
+
+执行目录 v17 将子运行、父节点尝试和原共享工作区写入同一事务。固定和项目自动分配的根运行均可调用可见的子 LOOP。子运行共用根运行的 Runner 名额、工作区和沙箱快照。Worker 重启后从已保存的子运行继续。旧租约或旧节点尝试无法创建子运行或下发 Runner 任务。父节点已解除关联的待审子运行进入正常取消流程，仍关联的审批保持待审。
+
+本机以每个 Runner 一个运行名额启动实际执行 API、独立 Worker、Runner 和 Hub。浏览器从父节点进入子运行，替换 Worker 后仍可完成原审批并返回原节点。父流程的脚本核对原工作区文件及传递的产物。Hub 以同一父运行回执送审并仅勾选原 `tasks.md` 条目。引擎在真库复验两层子运行，删除已启动的共享流程定义并替换 Worker 后，父任务仍能接收原审批产物。参见 [子 LOOP 验收回执](mongodb-execution-nested-loop-receipt.json)。
+
+自动派发回归发现，审批关卡已发布与 Worker 释放租约之间会短暂返回冲突。MongoDB 现在接受原节点版本和相同租约代次的审批，并保留已释放的租约状态。运行取消、节点变更或租约换代后，旧决定仍会被拒绝。
+
+4.1 保持开放。其余工作台功能、需求完整生命周期和外部同步、通知对话执行、企业微信、模型生成报告、Git 推送和合并请求、SSH 及个人 OAuth 仍待接入。真实企业通知渠道、飞书整体验收、真实模型和跨主机工作区恢复、团队发布归档和 Tauri 整体验收、4.2 ScyllaDB、4.3 目标拓扑及容量、4.4 MySQL 切换保留原验收条件。
+
+### 4.2 ScyllaDB 执行目录与运行命令
+
+执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
+
+每个项目和派发键经长度编码后计算 SHA-256，用完整摘要生成运行标识和分区地址。创建、封存、重放和租约换代使用同一条权威记录。运行修订和命令修订分开维护。运行状态和租约单独存列，续租或释放无需重写运行图。审批校验当前运行修订和租约代次，写入响应丢失时从原分区读取操作回执。仅确认已提交的命令才返回成功。业务对象可在后续增加读取投影，条件写范围始终限于本次命令的权威分区。 [ScyllaDB 条件写](https://docs.scylladb.com/manual/stable/features/lwt.html)
+
+此适配覆盖精确键运行命令和有界运行快照。Runner 注册与队列、项目和成员授权、按项目和状态查询、日志和产物分块、运行恢复与 Web/Tauri 入口仍需接线。此阶段的 `scylladb` 正常启动会审计目录并保持服务关闭。4.2、目标环境容量和跨引擎迁移保持原验收条件。
+
+本机真实 ScyllaDB 2025.1.17 上，从空 keyspace 初始化执行目录。两个并发初始化进程均返回同一版本和迁移批次。普通启动、空库升级与误用其他业务 keyspace 均按条件退出，外部表的原记录完整保留。独立连接验证派发重放、不同请求冲突、封存、审批、续租和过期接管。真库读取 `WRITETIME` 确认续租和接管未改写运行图字段。隔离运行的整包竞态测试连续通过三轮。见 [ScyllaDB 执行目录与命令验收回执](scylladb-execution-catalog-run-commands-receipt.json)。
+
+### 4.2 ScyllaDB 账户、个人 Token 和项目权限
+
+执行目录 v2 新增账户、初始化授权、个人 Token 和项目成员记录。账户按规范化登录名定位稳定 ID，读取时核对原登录名和当前角色。首次本地管理员只有一个，以持久化的初始化记录恢复中断的注册。平台角色变更不会由旧会话或身份刷新覆盖。
+
+个人 Token 先保留唯一 ID 和归属索引，再启用哈希记录。鉴权只读可用的原哈希记录。列表和撤销都核对原用户、Token ID 和哈希记录。项目列表先按用户查项目索引，再核实项目当前 Owner 和成员名单。项目名单编辑用版本条件提交，旧名单无法恢复已经撤销的权限。
+
+已有 v1 运行和迁移批次应在显式升级后继续可用。此阶段仍需接入完整执行服务、Runner 注册与领取、业务操作和正式部署门禁。项目入组审批、业务域和仓库绑定沿用独立的后续适配任务。
+
+本机真库使用正式二进制并发将已登记的 v1 CQL 目录升级到 v2。两个升级进程返回同一批次。核对 v1 摘要、批次、应用时间和原运行的产物元数据。原运行快照字节及 CQL 的写入时间一致。两个执行连接复验注册、登录、Token 签发与撤销，以及项目成员、只读用户和撤权。存储和真实 HTTP 处理器的专项竞态分别通过三轮。见 [ScyllaDB 身份与项目权限验收回执](scylladb-execution-identity-project-authority-receipt.json)。
+
+### 4.2 ScyllaDB Runner 会话、终端任务和文件产物
+
+执行目录 v3 新增 Runner 注册、项目授权引用、固定目标队列和分块产物。会话摘要索引只用于找到原机器，心跳、断开和注销写入核对当前会话。领取按 Runner 的队列候选定位任务，在任务主记录递增尝试号。日志事件和幂等序列随当前尝试写入，租约续期只修改任务头。完成回执保留终态和属于本次尝试的文件引用。
+
+上传为每次尝试分配独立的分块版本。收到完整文件后才发布不可变清单。重试返回原清单，读回单块时校验摘要。原运行记录保留文件引用供后续读取。完整工作流服务、后台清理、其他 Runner 执行模式及目标环境容量仍按原验收条件推进。
+
+本机 ScyllaDB 2025.1.17 真库从 v2 并发升级到 v3。两次升级和后续重放共享同一批次，前两版账本和原运行、账户、项目数据及写入时间均保留。真实 Runner 用一次性绑定码注册，在 macOS 沙箱里完成终端任务。另一个 CQL 连接读取到原任务的日志、成功回执和文件产物。到期接管回到原任务，旧凭证返回 401，旧尝试提交返回 409。分块验收覆盖上传中断、跨块读取、完整性检查及跨运行访问拒绝。
+
+真库整包、HTTP 专项和最终队列专项分别通过三轮竞态测试。队列专项验证跨过 65 条失效候选后仍能领取原任务。见 [ScyllaDB Runner 和产物验收回执](scylladb-execution-runner-task-receipt.json)。
+
+### 4.2 ScyllaDB LOOP 定义、发布与历史
+
+执行目录 v4 增加 LOOP 定义和目录候选。每个 LOOP ID 使用一个分区，通用与项目定义各有当前记录。编辑时在同一个条件批次保存旧图和新版本，并用行版本判定竞争写入。发布同一版本可重试。删除后保留版本边界，防止旧编辑和历史记录进入新建的 LOOP。候选索引按桶分散，目录先定位候选，再核对当前定义及模板优先级。
+
+历史权限以当前定义及所属项目为准。网页授权读取原项目后，如果定义在查询、恢复或发布前改变归属，存储将拒绝旧请求。通用模板和项目定义保留独立历史，恢复图时保留当前模板内的角色、规则和技能。执行服务接线和后端容量继续按原门槛验收。
+
+本机真库通过 v3 到 v4 的并发升级，原运行、账户、项目、Runner 和前三版账本原样保留。两个连接复验并发保存胜者、历史恢复、发布重放、删除重建隔离和通用模板优先级。执行平台现有 HTTP 处理器核对项目成员、只读成员、其他项目成员和平台管理员。当另一个连接在授权期间转移 LOOP，历史读取和发布返回 409。见 [ScyllaDB LOOP 验收回执](scylladb-execution-workflow-receipt.json)。
+
+整包 32 个用例和 HTTP 4 个用例分别通过三轮竞态测试。HTTP 回归包含已交付的身份认证、真实 Runner、租约接管和产物回传。真库还验证了 1.5 MiB 工作流的新旧内容完整落库，以及拒绝超出 4 MiB 的写入时不改变版本或历史。
+
+### 4.2 ScyllaDB 项目加入审批与加密凭据
+
+执行目录 v5 在已有项目分区中追加加入申请、凭据元数据和凭据密文列，保留 v1 到 v4 的 CQL 和审计账本。迁移只有在登记匹配的准备回执后才允许逐列更新，重启时从已完成的合法前缀继续。项目申请与凭据定位表存放唯一标识和项目 ID，查询仍核对项目原记录。
+
+审批通过在同一项目行条件写入申请决定、成员清单和版本。凭据读写也核对当前成员和归档状态。凭据沿用已有的 AES-GCM 封装，并绑定项目和凭据 ID。列表和 LOOP 校验只投影元数据，解析运行环境变量时才读取密文。当前项目申请记录上限 4 MiB，元数据上限 256 KiB，密文列上限 4 MiB。账户级平台管理员角色通过独立账户分区读取，项目侧写入用项目版本校验成员或归档变化。
+
+真库使用正式 CLI 并发从 v4 升级到 v5，重放沿用原批次。运行、账户、项目、Runner 和 LOOP 抽样数据及原写入时间都保留。迁移部分完成后恢复成功，缺少准备回执或物理列变更顺序不符时拒绝升级。固定执行 HTTP 路由验证申请、审批、成员凭据可见性和 LOOP 绑定及发布。停用凭据阻止后续发布，授权检查期间撤销成员也会阻止凭据读取。见 [ScyllaDB 项目与凭据验收回执](scylladb-execution-project-access-receipt.json)。
+
+真库整包 40 项和 HTTP 5 项分别通过三轮竞态测试，包含旧版登录、真实 Runner 执行与接力、产物回传和 LOOP 历史回归。仓库绑定、业务域和完整执行服务接线继续按 OpenSpec 4.2 验收。
+
+### 4.2 ScyllaDB 仓库归属与项目默认绑定
+
+执行目录 v6 增加仓库目录、项目仓库定义和转移标记。仓库目录登记仓库 ID 的唯一可见归属。读取时同时核对项目定义、目录归属和本次归属标识。默认绑定更新与仓库修改共用项目条件写入。删除当前默认仓库时，同时清除默认指针。仓库地址继续复用现有校验与凭据隔离规则。
+
+跨项目移动为源项目和目标项目分别登记转移标记，先检查两边归属权限，再准备目标定义。切换时在同一个仓库分区条件写入新归属和转移回执。发布前的恢复可以撤销暂存，保留原归属。发布后的恢复清除源项目旧定义和默认指针，并释放项目标记。归属切换后，派发以目录和归属标识为准，源项目的旧绑定无法解析到已迁移仓库。
+
+正式 CLI 已在真库从 v5 并发升级到 v6，保留原账本、入组、凭据、LOOP、Runner 和运行样本及其写入时间。现有执行 HTTP 路由已验证仓库创建、默认绑定、跨项目转移、源权限失效、目标默认设置和删除清理。派发解析器复验了旧绑定拒绝和新项目默认解析。见 [ScyllaDB 仓库绑定验收回执](scylladb-execution-repository-receipt.json)。
+
+两条独立连接在发布前后制造中断。发布前由普通仓库保存重试完成恢复和重新转移，发布后由普通项目更新清除旧绑定。并发恢复与发布共用同一份回执，只有一个终态生效。部分列迁移恢复后，旧项目加入申请仍通过原 ID 读取。
+
+真库整包 48 项和 HTTP 6 项均通过三轮竞态测试，包含前序的登录、项目权限、工作流、真实 Runner、接力与产物回归。真实 Runner 的 `-h` 输出使用 Mantis 品牌。完整 Git 检出、执行服务接线、多节点故障和生产容量继续按原条件验收。
+
+### 4.2 ScyllaDB 沙箱配置与 Runner 凭据交付
+
+执行目录 v7 按沙箱 ID 存储定义、归属和版本。保存和删除使用授权时读取的同一修订。读列表时逐条核对目录候选的权威记录。删除平台管理员维护的默认覆盖后恢复内置默认配置。单条配置限制为 4 MiB。Docker 配方及限制可保存和回读。本轮执行验证覆盖 Native 终端任务。
+
+固定 Runner 的终端任务保存沙箱快照和项目凭据 ID。新字段在无凭据时省略，旧任务的编码可以按原样重放。Runner 领单时读取当前可用凭据，并将解析出的值放入禁止缓存的响应。启用了当前 Native 沙箱无法执行的网络隔离或只读根文件系统选项时，入队会被拒绝。等待中的请求重新查询和交付任务前都会复核 Runner 会话。若轮换发生在已取得租约但还未交付的窗口，任务仍沿用原租约的过期接力流程。
+
+本机真实 ScyllaDB 2025.1.17 使用正式 CLI 从 v6 并发升级到 v7。两次升级和重放共享原批次。10 条原始锚点及旧账本的内容和 CQL 写入时间一致。目录审计前后的普通启动均保持关闭。两个数据库连接复验并发修改、默认沙箱覆盖和失效候选。真实 Runner 读取派发时的环境快照和轮换后的凭据，输出脱敏，停用凭据的任务在交付前失败。已等待的旧会话在轮换后返回 401，新会话领取同一任务的第一次尝试。
+
+真库整包 54 项和 HTTP 8 项各通过三轮竞态测试。共享逻辑复验同时通过 MongoDB 真库 3 项与 SQLite 11 项。两项 OpenSpec 通过严格校验，Chrome 核对 HTML 中的记录与回执链接。
+
+ScyllaDB Docker 执行、Git 检出、正式 API 和 Worker 装配、多节点故障恢复及容量验收仍在计划内。见 [ScyllaDB 沙箱与 Runner 凭据验收回执](scylladb-execution-native-sandbox-receipt.json)。
+
+### 4.2 ScyllaDB 运行头、列表和恢复审计
+
+v8 在既有运行命令分区增加轻量运行头。创建和修改运行图时，运行头与状态、图快照一起条件写入。续租保留原有热字段更新。项目列表按项目、月份和 4 个分片查找候选，平台列表及恢复审计用各自的 32 个分片。每个候选回查原命令，核对标识、项目、创建时间与可见状态，再按创建时间及运行 ID 排序。负责人的筛选在列表达到 250 条上限前执行。
+
+显式升级按页扫描既有命令，为有效运行补齐运行头和候选，再签收迁移批次。可重跑准备中的批次，已正确写入的运行头无需更新。封存或删除的命令保留原回执并排除在列表外。恢复审计可以查看当前运行中和等待中的候选。Worker 的执行许可继续依赖后续的调度回执与租约。
+
+固定执行的列表、详情和等待接口复用权限检查。只读成员可查看授权项目，撤销成员后直接访问被拒绝。权限查询遇到尚未提交的运行时返回 404，避免该运行并发出现后被原请求读取或修改。正式 API 和 Worker 仍由现有启动门禁控制。
+
+正式 CLI 在独立的本机 ScyllaDB 2025.1.17 真库将 v7 并发升级到 v8，重放沿用同一批次。14 条样本的原始内容和 CQL 写入时间一致，旧账本完整保留。固定 HTTP 测试覆盖项目列表、运行详情、等待查询、撤权及并发创建。58 项存储测试和 10 项 HTTP 测试各通过三轮竞态检查，MongoDB 真库 3 项与 SQLite 8 项回归通过。两项 OpenSpec 严格校验和 Chrome 检查通过。见 [ScyllaDB 运行读取与恢复审计验收回执](scylladb-execution-run-index-receipt.json)。
+
+### 4.2 ScyllaDB 固定 Runner 排队和名额回执
+
+v9 以 Runner ID 为权威分区。条件批次同时记录递增排队号、队首变更、名额计数和本次操作回执。每批最多五行，所有条件写入位于同一分区。已提交的操作可以按原 ID 对账。Runner 离线时保留原顺序，永久撤销项目执行权限时结算原队首，再检查下一项。
+
+运行分区先创建带明确调度标记的原任务。另一连接可以找到已提交但尚未入队的运行，并为原 ID 补齐排队票据。名额已写入但尚未回传时，下一次推进会读取待确认回执。取消先在运行分区落库，后到的名额回执只能释放同一个未启动的名额。项目的运行 ID、派发键和指纹保持稳定。旧版活跃运行继续可读，不会得到新的调度标记。
+
+项目成员、Runner 归属、共享、会话和原生运行能力由现有仓储提供。名额确认与 Worker 首次执行授权分属两步。正式运行仍需完成首次领取时的权限与租约校验、任务回执恢复、工作区清理与名额释放的集成。
+
+真实 Native Runner 已验证原生清理命令。运行终态后，由原 Runner 删除该项运行的工作区，并保留兄弟目录。同一 Runner 进程使用排他锁清理，持有工作区读锁的任务结束后再执行。重复提交沿用原清理回执。已运行任务的名额释放仍需接入正式 Worker 的清理回执。
+
+本机真库通过 v8 到 v9 的并发升级与重跑。28 条原始样本的内容、适用的 CQL 写入时间和索引键一致。定向验证覆盖两个连接的抢占、队首撤权、离线保留队序、取消竞态，以及删除运行后的回执补确认。68 项存储和 11 项 HTTP 各通过三轮竞态检查，真实 MongoDB 5 项和 SQLite 8 项定向回归通过。旧 Runner 退出标记用例在混合运行中失败一次，独立复验连续通过三轮，原日志已保留。见 [ScyllaDB 固定 Runner 排队、名额和清理验收回执](scylladb-execution-fixed-admission-receipt.json)。
+
+### 4.2 ScyllaDB 首次 Worker 领取与授权
+
+Worker 只从原 Runner 已持有的名额发现运行。v10 升级为有效旧名额建立查找索引，保留原排队、名额、派发与任务数据。原运行仍需通过当前授权才能取得租约。
+
+首次领取先在原运行写入操作 ID、尝试代次、Worker 和数据库时钟截止。项目和 Runner 再分别登记对应的短期领取保护。项目写权限、归属、共享、会话或必需能力变化时，在原运行分区裁决该领取后再更新授权。相同会话和能力下的正常心跳可以续期。授予 Worker 时，运行分区一次条件写入授权回执和第 1 代租约。旧操作无法清除较新的保护。
+
+中断恢复只能中止已过期且尚未取得租约的领取。已授予的操作可以按原 ID 重读，同一 Worker 需要校验当前租约后才能使用。已获授的运行会被执行前取消和释放入口拒绝，后续须由正式 Worker 验证任务排空与清理回执。
+
+本机真库 CLI 并发升级和重放保留 9 条旧账本与 47 条历史样本，仅为原有效占位增加查找记录。首次领取 8 项定向测试通过三轮竞态检查，覆盖并发领取、撤权、会话轮换、健康心跳、过期准备和丢失响应恢复。整包 76 项存储与 11 项 HTTP 回归通过。通用释放拦截补齐后通过三轮独立复验。MongoDB 真库 4 项与 SQLite 6 项定向回归通过。见 [ScyllaDB 首次 Worker 领取验收回执](scylladb-execution-worker-claim-receipt.json)。
+
+### 4.2 ScyllaDB Worker 接力与原生脚本回写
+
+v11 扩展原运行分区，保存 Worker 接手和交还回执，以及原生脚本的派发与完成证据。续租使用数据库时间和上一次观察到的截止时间。接手只推进当前已过期或已交还的代次，保留首次授权、原运行和 Runner 占位。原代次无法再续租、交还或回写。
+
+Worker 在排队前持久化原生 Shell 脚本的固定输入和 Runner 任务 ID。ID 取决于原运行、节点和尝试次数。Runner 的开始与完成回执都绑定同一个任务与尝试。Worker 中断只停止自身协调，Runner 仍按自己的租约执行。新 Worker 从原任务读取结果、事件游标和产物清单，持有当前代次才能更新原运行。
+
+本机验收使用真实 ScyllaDB、一个原生 Runner、两个独立 Worker 进程和真实 HTTP Runner 接口。分别在脚本执行中、Runner 回执入库后终止第一个 Worker，核对第二个 Worker 接回同一运行与任务、脚本仅启动一次、原代次提交被拒绝、日志和产物字节可读取。两种中断时点各通过三次，六项租约与队列定向用例也各通过三轮竞态检测。CLI 并发从 v10 升级到 v11 并重跑，保留原有的十条版本账本和 52 条历史证据样本。见 [ScyllaDB Worker 接力验收回执](scylladb-execution-fixed-worker-lease-receipt.json)。
+
+完整复验通过 81 项 ScyllaDB 仓储用例与 11 项既有 Runner HTTP 用例。首轮仓储回归发现一项历史用例通过现已受限的通用入口释放测试租约，修正测试准备方式后全量通过。
+
+正式 API 和 Worker 进程装配、审批、原工作区清理与精确名额释放、跨节点故障恢复及服务端容量仍需验收。单次 Runner 尝试过期时应记录结果不确定，等待对原进程和工作区的确认。
+
+v11 时，带文件产物的完成请求先走在线租约校验。若数据库已提交结果但 HTTP 响应丢失，Worker 可以接回已落库的回执。Runner 重复确认完成请求的能力由 v12 阶段补齐。
+
+### 4.2 ScyllaDB 已执行任务的工作区清理与名额释放
+
+v12 在原运行分区增加可空的清理证据列。新建的单 Shell 任务要求 Runner 0.13.4 或更高版本。Runner 把工作区身份与实际运行目录、工作目录和受沙箱保护的随机标记绑定。清理前再次核对身份，确认删除的是同一个工作区，完成回执返回同一身份。
+
+Worker 先用原脚本的任务 ID、尝试次数和确切终态回执建立清理意图。成功清理后，运行分区持久化针对原票的释放授权，Runner 队列按固定操作 ID 只结算一次，再将同一票写回原运行。可在清理结果入库后或队列释放后重新接手。只有 v11 无工作区身份的回执、原任务租约过期而无明确结果，或清理回执缺失时，原名额仍保留。
+
+本机验收使用真实 ScyllaDB、原生 Runner 和独立 Worker 进程。核对脚本读不到身份标记，原工作目录被删除，兄弟目录和已上传产物仍可读取，后续 FIFO 任务只占用一次空出的名额。v11 到 v12 的 CLI 并发升级和重跑保留 11 条版本账本、52 条既有历史样本和两个专用于迁移的旧格式样本。见 [ScyllaDB 原生清理与释放验收回执](scylladb-execution-native-workspace-cleanup-receipt.json)。
+
+带文件产物的完成请求也通过了真实 ScyllaDB HTTP 联验。Runner 当前会话仍有效时，可以重放同一尝试的完整终态回执，服务端仅确认已提交的回执。两个相同请求并发时，只有一次提交通知。更改回执内容、使用旧尝试或失效会话均失败，直接传输文件仍要求在线租约。清理与过期场景各通过三轮，终态回执重放也通过三轮。完整 v12 存储回归共通过 83 项。
+
+旧的一次性清理意图若在物理删除后、成功回执落库前中断，仍需人工确认，名额继续保留。
+
+#### 4.2 ScyllaDB 原生 Runner 清理接力
+
+同一发行版的 API 和 Worker 为登记为 Linux 或 macOS、版本至少为 0.13.5 的原 Runner 建立最多两次尝试的清理意图。重试沿用原运行代次、任务 ID、Runner 及工作区身份。Runner 先将经过核对的原目录移入沙箱之外的私有目录并落盘记录，再删除原目录。原 Runner 重启后可接续部分清理或提交同一凭证。原目录缺失且没有记录、身份不符或出现替换目录时，原名额继续保留。
+
+隔离 ScyllaDB 2025.1.17 RF1、正式 Worker 二进制和真实 macOS arm64 Runner 完成中断测试。代理在物理删除后拦截成功回执，原清理仍显示运行中，名额保留。终止原进程后，仅将原测试租约置为过期。Worker 重新排队，同一 Runner 用第二次尝试提交原凭证。名额只释放一次，原脚本未重跑，后续 FIFO 任务完成。另有五项 Runner 竞态和四项真库竞态通过。通用工作流、需求生命周期和目标拓扑仍按 4.2 和 4.3 验收。见 [清理接力回执](scylladb-execution-native-cleanup-recovery-receipt.json)。
+
+### 4.2 ScyllaDB 独立 Worker 与需求内容存储
+
+v13 增加 Worker 心跳表和五张需求内容表。正式二进制的 `-role worker` 启动时审计目录，使用独立进程身份登记 TTL 心跳，并按已登记的 Runner 分页查找排队和占位记录。接手仍由数据库租约决定。原生脚本结果回写后，Worker 继续处理原工作区清理和名额释放。当前可执行范围为不绑定仓库的单 Shell 节点。超出范围的工作流保留原队列位置。
+
+需求列表按当前项目范围读取候选，并复核需求的实际归属。更新需求与写入评论使用同一需求分区的版本条件。图片先写入独立的不可变分块，需求记录一次发布完整清单。需求关闭、删除和派发等依赖执行历史的状态变更仍由后续生命周期适配负责。
+
+本机真实 ScyllaDB 和原生 Runner 连续三轮验证独立可执行 Worker 进程接手、原尝试回写、清理、FIFO 后续任务及超出运行范围的工作流保留。接任 Worker 正常退出后删除了自身心跳。需求 HTTP 连续三轮验证列表和分页、写权限、跨项目迁移后的权限撤回、原评论和图片保留。v12 到 v13 的真实 CLI 并发升级和重放保留 12 条版本账本与 55 条旧样本，其中 3 条合成旧证据只用于检验原始数据和写入时间的保留。见 [ScyllaDB 独立 Worker 与需求内容验收回执](scylladb-execution-worker-and-issue-content-receipt.json)。
+
+全量 ScyllaDB 仓储竞态回归通过 87 项。需求列表和图片的两项旧版 SQLite HTTP 回归通过。
+
+本轮 Runner HTTP 使用正式处理器的隔离测试服务。整套执行 API、审批、角色与资产目录、需求生命周期、团队部署及服务端容量门槛继续验收。
+
+### 4.2 ScyllaDB v17 需求历史与关闭重开
+
+v17 在目录启用前分批扫描原运行权威记录。原项目、需求、任务、运行和派发坐标按需求分区留存。已核实结算的旧运行直接记录，其余进入待核验集合。同一需求的回填写入按顺序提交，不同需求仍可并行。运行时只核对原需求分区中有限批次的待核验项。每批最多核对八条关联，条件更新与待处理项移除在同一需求分区一并提交。见 [ScyllaDB 轻量事务分区约束](https://docs.scylladb.com/manual/stable/features/lwt.html)。
+
+关闭和重开复核当前项目写权限以及需求项目归属和修订号。排队、运行未结算、澄清中或关联无法核实的需求仍保留原状态。关闭重放沿用原审计。
+
+隔离 ScyllaDB RF1 从 v16 升级到 v17 保留 16 条旧账本记录和 33 条原运行关联。升级在回填之后中断，同一批次继续。抽样原运行数据、版本、写入时间和已删除回执一致。九条排队原运行先阻止关闭，结算后按批复验并完成关闭与重开。两个正式 API 进程核对成员命令、对端读取与只读、跨项目权限。真实 Worker、Runner 和 Hub 同轮验证原运行审批及 `tasks.md` 回写。见 [v17 需求历史验收回执](scylladb-v17-issue-execution-closure-receipt.json)。
+
+### 4.2 ScyllaDB v18 原生需求派发
+
+v18 在同一需求分区登记派发请求、原 Task、原 Run 和操作审计。首次接收冻结执行人、工作流和输入，重新读取项目写权限和 Runner 共享后确认派发。恢复索引按桶分页，替换 Worker 可在请求中断后继续发布原记录。正式 Worker 核对需求派发已发布后才向 Runner 队列送入该运行。旧运行历史在升级时补录工作流占用，保留原版本和派发回执。首次选择新工作流只在原默认工作流未执行、绑定仍与预订时一致时调整默认项。
+
+隔离 ScyllaDB RF1 的四项仓储竞态用例通过，包括请求中断后的恢复、撤销权限后的拒绝、默认工作流变更和 v16 经 v17 到 v18 的历史保留。首次真实二进制测试收到空 HTTP 200。修复执行 API 的 Runner 仓库依赖后，两个 API 的并发派发均返回 HTTP 201 和同一个 Task、Run。原生 Runner 完成一次脚本并上传产物。经对端 API 审批后，替换 Worker 将需求推进到待审核并保留原 Task。另一个原生进程用例验证原 Hub 任务审批和 `tasks.md` 回写。见 [v18 需求派发验收回执](scylladb-v18-issue-dispatch-receipt.json)。
+
+该派发路径适用于显式指定 Runner、无仓库的已发布单 Shell 工作流，可配置末尾人工审批。通用工作流和完整团队部署继续按 4.2 验收。目标拓扑的恢复与容量继续按 4.3 验收。
+
+### 4.2 ScyllaDB v19 需求与已结算原生运行删除
+
+需求分区用当前修订号将删除与派发、评论、附件和范围变更互斥。权限核对沿用当前项目写权限。无运行历史的需求可以删除；有关联运行时需要显式强制，并按原关联逐项核对。已启动的原生运行须有原工作区清理和 Runner 名额结算回执。未启动的运行须证明原入队状态和未执行。审计和应用按关联游标推进；在 Run 写入墓碑后中断，替换请求按原删除标识推进 Issue 游标。
+
+真实 ScyllaDB RF1 通过四项仓储竞态用例，包含 v16 经 v17、v18 升级到 v19、派发中断恢复、无运行历史的内容删除，以及写入 Run 墓碑后恢复。两个正式 API、独立 Worker 和原生 Runner 验证运行未清理时强制删除返回 409。原清理和名额结算后，项目写入成员提交强制删除，两端返回 204。普通查询隐藏需求、原 Run 和产物入口。无关任务仍可读取，原派发、Task、Runner 尝试和名额回执保持一致。需求派发和独立 Hub 审批回写继续通过。[v19 需求删除验收回执](scylladb-v19-issue-deletion-receipt.json)。
+
+当前运行删除范围为已结算的独立原生运行。子运行族、保留的运行产物物理清扫及通用工作流继续按 4.2 验收。
+
+### 4.2 ScyllaDB v20 需求日历存储
+
+日历按计划维护权威记录和原到期实例。到期索引用于分桶扫描，索引目标需复核计划版本与操作标识。并发领取由同一计划分区的条件写裁决。租约跨进程接手时保留原到期时间、准备参数与触发身份。已过时刻按原日历语义折叠，旧代次不得写回。
+
+RF1 真库竞态测试验证两个存储会话争抢、过期接手、旧代次拒写、日历编辑后旧租约取消、已过时刻折叠、遗留索引的修复与下一页有界扫描，以及撤回 Runner 共享和跨项目操作被拒。升级到 v20 后 v16 原运行历史继续可核对。[日历存储验收回执](scylladb-v20-issue-calendar-storage-receipt.json)。
+
+### 4.2 ScyllaDB v20 原生日历定时派发
+
+项目日历将每次到期触发交给现有需求派发和 Runner 准入流程。Worker 在处理已准备的触发时复核日历代次、原需求、工作流和 Runner 授权。原派发已发布时，接任 Worker 先沿用原回执，再推进触发记录。取消的触发不会分配 Run。升级至 v20 前检查活跃实例登记，旧 Worker 在线时在任何新目录写入前拒绝。
+
+七项 ScyllaDB RF1 仓储竞态测试通过。两个正式 API 和两个初始 Worker 核对同一到期触发，Runner 离线时只持久化准备记录。停止初始 Worker 后，测试仅推进该条夹具租约至过期，原 Runner 从保存的身份重连，替换 Worker 将触发从代次 1 接至 2，完成同一 Task 和 Run。原生 Runner 执行、审批和工作区清理通过，旧代次和跨项目请求被拒。首次编译因测试有未使用的导入失败，首次原生进程复验因夹具重连漏传原初始配置失败，修正测试后通过。通用工作流调度、跨 Runner 的不同工作区接力和目标发布拓扑继续按 4.2 与 4.3 验收。[v20 原生定时派发回执](scylladb-v20-native-issue-calendar-receipt.json)。
+
+### 4.2 ScyllaDB v21 项目 Runner 自动分配
+
+项目派发允许用稳定派发键提交自动分配。Runner 未空闲时保留原 Run 和入队时间。Worker 复核项目成员、共享范围、Runner 在线会话及并发名额。较早的固定派发优先。首次执行租约前，撤回旧分配时先封存原票据并释放名额，再沿用原键和顺序重排。取得首次租约后，原运行固定到已选 Runner。v21 增加项目队列和分桶恢复索引。清理遗留索引前先对照运行分区的权威状态，延迟提交无法恢复已经封存的旧候选。
+
+ScyllaDB 2025.1.17 单成员真库的五项存储用例各通过三轮，另有 25 项定时派发、固定准入及 Worker 回归通过。独立运行的进程内辅助测试自行跳过，实际跨进程主测试通过。真实 Chrome 通过嵌入的 MUI 和 Rust SDK 丢弃首次响应，再用原键回到同一个 Run。两个真实 Runner 进程及接任 Worker 验证固定队首、自动任务释放后的接手、原产物、审批与原 Hub `tasks.md` 回写。首次原生验收的夹具把匿名访问预期写成 200，改为核对匿名 401 和登录后 200，在原二进制上通过复验。完整执行目录容量和其他工作流路径继续验收。[项目 Runner 自动分配回执](scylladb-v21-project-auto-runner-receipt.json)。
+
+### 4.2 ScyllaDB v21 自动分配的执行前取消
+
+运行协调器在 Run 分区先登记取消意图并使未确认的首次领取失效。Runner 分区随后封存尚未完成的名额操作，或释放实际发生过的原票据。协调器中断后，接任 Worker 沿用原 Run、派发键和原票据继续结算。执行租约已发放时，执行前取消返回冲突，原工作区、Runner 和清理职责继续归属原运行。旧放置撤回与取消并发时，以 Run 分区已提交的取消意图收敛。此路径在存储和协调器使用，公开 HTTP 取消入口继续沿用现有范围。
+
+四项真实 ScyllaDB 2025.1.17 单副本竞态测试各通过三轮。较广的 34 项仓储回归通过，其中跨进程主测试通过，直接单跑的辅助入口跳过。新编译的 Execution 与既有 Runner、Hub 和嵌入 MUI 资源复验三项原生场景。普通 Chrome 自动派发、审批、Hub 原任务和 `tasks.md` 回写均通过。临时容器与网络已清理。[自动分配取消验收回执](scylladb-v21-project-auto-cancellation-receipt.json)。
+
+### 4.2 ScyllaDB 资产目录与运行读取
+
+v14 新增资产目录和文件分块两张表。角色、规则、Skills 和 MCP 的元数据写入由执行 keyspace 内的目录版本裁决。保存角色、保存原版本和共享同项目依赖在一个条件提交中完成。角色历史以当前项目与角色代次为边界。Skills 与 MCP 先写入不可变文件块，再与资产定义一并发布完整清单。归属变化后旧快照失效，旧文件块的自动回收留待验证安全保留规则后实现。
+
+运行读取接口沿用真实 Runner 任务的事件分区。在当前游标范围内按序读取日志与观测事件，终态核对原任务回执版本和尝试。观测事件的运行、节点与租户取自原运行。Runner 负载以原队列名额和当前运行状态计算，保留待执行的占位和结束待清理的占位。目录单分区条件写和按类型读取时间线的服务端延迟仍待按 4.3 的负载验证。
+
+本机真实 ScyllaDB 验证 v13 到 v14 两个并发升级进程和升级重放，保留 13 条版本账本与 60 条历史证据样本的原值和写入时间。资产和运行读取七项定向用例各通过三轮竞态检测。真实账号 Token 调用正式角色历史 HTTP 处理器也通过三轮，覆盖授权后角色移动返回 `409`、旧项目后续请求返回 `403`、新项目只能读取自己的历史。真实 Runner 与独立 Worker 的接力、清理和原名额释放通过回归。见 [ScyllaDB 资产目录与运行读取回执](scylladb-execution-asset-catalog-and-run-reads-receipt.json)。
+
+完整仓储竞态回归通过 94 项，用时 6 分 43 秒。实时订阅补充读取原 Runner 的事件游标，运行图版本保持不变时也能推送增量。真库游标、两项订阅竞态测试和既有 SSE HTTP 测试各通过三轮。最终执行二进制重新验证迁移、独立 Worker 接力和角色历史授权。
+
+v14 验收时，正式 `api` 和 `all` 启动受能力门禁控制。
+
+### 4.2 ScyllaDB 原生固定 Runner 审批与 Hub 回写
+
+v15 在原运行分区增加可空的审批证据列。无仓库的原生 Shell 支持末尾接一个审批节点。脚本完成时，原 Runner 尝试、事件游标、产物引用和待审批关卡一次提交。Worker 交还自身租约，Runner 的原名额继续占用。审批校验项目写权限及关卡状态、尝试和返工版本。并发请求通过运行版本条件裁决，获胜的审批保留真实审批人和原始评语。
+
+独立 `api` 进程和 `worker` 进程使用同一个执行 keyspace。原生固定 Runner API 使用现有的账号、项目、Runner、执行资产与运行读取接口。Hub 继续用原派发键确认运行。运行通过审批后，Worker 核对真实的原工作区清理回执，再结算 Runner 名额。Hub 在结果结算后让同一任务进入待审核。Hub 审核后同步原 `tasks.md`。
+
+本机用两个实际 API 进程、独立 Worker、真实原生 Runner、独立 Hub 和 ScyllaDB 完成端到端。第二个 API 读取并批准原运行，核对只读和跨项目权限、重复审批冲突、原产物与审批评语。原名额释放后，Hub 原任务进入待审核，人工审核只勾选原 `tasks.md` 的对应项。v14 到 v15 的并发升级与重放保留 14 条版本记录、62 条旧样本及旧运行的空审批列。见 [ScyllaDB 原生审批与 Hub 回写回执](scylladb-execution-native-approval-and-hub-return-receipt.json)。
+
+真库仓储与 API 定向测试各通过三轮竞态检测。独立进程链路的三次复验分别保留了运行、派发和 Hub 任务标识。单个 API 实例的真实路由用例包含运行版本不变时的 Runner 日志、失效的审批尝试，以及 Runner 离线后的原派发重读。超出支持范围的工作流在写入前被拒，队列中没有遗留该请求的派发票据。
+
+另在待审批期间重启独立 Worker。替换进程读到原运行和同一待审批版本。审批及清理后，原 Runner 脚本的尝试号和开始时间保持一致。Hub 仍审核同一任务并回写原清单。
+
+全量 ScyllaDB 仓储竞态回归通过 97 项，用时 8 分 2 秒。既有单 Shell 原生 Runner 接力、清理与 FIFO 回归通过。SQLite 的既有运行订阅 HTTP 测试也通过。
+
+该路径适用显式指定 Runner 和已发布原生工作流的项目。通用多节点、Agent 执行、Git 检出、执行通知、`all` 角色以及多节点恢复和 100 ms 服务端容量仍有独立验收。
+
+### 4.2 ScyllaDB 原生 Runner 工作区检查点
+
+v16 将归档元数据和服务端租约保存在原运行的条件写入记录中。项目成员在末尾审批打开后保存检查点。Runner 在工作区锁内核对原执行目录身份，再分块返回归档。ScyllaDB 校验每块的 SHA-256 和整包摘要，按归档 ID 与分桶保存数据，每个分区最多存放 8 MiB 归档数据。归档完整后才提交原运行的引用，每个运行只能发布一个归档。活跃保存期间审批返回冲突，过期保存可由新租约接手或由审批结束。原租约不能提交检查点或恢复结果。
+
+通过审批并确认原 Runner 完成清理和名额释放后，项目成员可请求恢复。API 检查当前 Runner 会话、项目共享和 Runner 所有人的项目写权限。真实 Runner 核对归档大小与摘要，随恢复文件发布原归档的本地回执。相同归档在响应丢失后可以重复核对，新的归档无法覆盖该回执。Rust SDK 增加保存和状态查询，执行工作台的兼容请求通过同一 SDK 发送。`Prefer: respond-async` 返回恢复已受理，其他 API 可查询持久状态。只读成员可查询状态和浏览当前恢复文件，外部项目成员的访问被拒。
+
+本机真实 ScyllaDB 的 v15 到 v16 双并发升级与重跑保留 15 条版本记录及 64 条历史样本，原审批和清理证据的值和写入时间一致。最终构建用两个 API 进程、独立 Worker 与原生 Runner 完成三轮竞态检测，每轮恢复 10 MiB 文件并核对物理 SHA-256。第二个 API 读取异步恢复结果，原审批及已释放名额保持一致。撤销 Runner 的项目共享后文件读取被拒，项目内仍可查到原回执。见 [ScyllaDB 原生 Runner 工作区检查点回执](scylladb-execution-native-workspace-checkpoint-receipt.json)。
+
+四项真实 ScyllaDB 仓储测试各通过三轮，覆盖跨桶归档、断流重放、互斥租约和旧代次拒写。全量仓储竞态回归通过 101 项，用时 8 分 51 秒。Runner 与归档运行时测试核对目录替换、错误归档拒绝和恢复回执重放。Rust SDK、OpenAPI 与浏览器打开的 HTML 记录通过校验。
+
+当前恢复范围为无仓库单 Shell、末尾审批及原 Runner。恢复沿用原运行和名额结算记录。跨 Runner 或跨主机恢复、通用空闲清理、已完成孤立归档回收与 4.3 目标拓扑容量继续验收。
+
+#### 4.2 多 API 实例访问原 Runner
+
+多 API 实例复用已配置的固定可信 API 对端和 Runner 控制连接。本机连接可用时直接发送。只有发送前确认本机没有该 Runner 的连接时，才将操作转发给固定对端一次。接收方从原运行和当前租约读取项目、Runner、工作区身份和归档摘要。请求方只带发起账户、运行 ID、操作、当前租约坐标与操作所需的分块参数。接收方逐次核对发起账户、项目权限、Runner 会话及当前共享状态，再将标准操作发送给本地 Runner。Runner 传输句柄绑定原运行和租约代次，旧代次无法使用新句柄。已发送的操作依靠现有归档回执和租约收敛。过期租约对应的临时传输由 Runner 清理。
+
+验收使用独立 API A、API B、Worker 和真实 Runner，沿用 v16 执行目录。Runner 只连接 API A，项目成员从 API B 保存检查点、发起异步恢复并查看恢复后的文件，API A 可查询持久恢复状态。三轮跨 API 与三轮原入口均通过竞态检测，核对了 10 MiB 多桶归档、恢复前后的文件 SHA-256、原审批及名额释放回执。
+
+真库测试覆盖错误服务凭证、未知字段、已撤销的 Runner 共享、只读与项目外账户写入及旧租约拒绝。Runner 拒绝不同租约代次混用传输句柄。定向测试分别模拟本地 Runner socket 和对端 HTTP 的提交响应丢失，验证原请求只发送一次。见 [ScyllaDB 检查点跨 API 验收回执](scylladb-execution-native-workspace-peer-receipt.json)。
+
+### 4.2 ScyllaDB v25 受保护 Git HTTPS 检出
+
+派发冻结仓库和基线分支。Runner 领取时复核项目权限与主机授权，解密凭据经领取响应交付。两项仓储竞态通过，真实 API、Worker 和原生 Runner 从本地私有 TLS Git 检出指定提交及工作分支。任务入队后更改仓库默认分支，原执行与同键重放均沿用冻结分支。公开凭据接口及持久任务无明文。排队后撤销主机授权，领取拒绝检出，Git 源未收到新请求。首次复验修正夹具广播地址及管理员初始化，执行服务和 Runner 沿用同一构建。 [真实 Runner 验收回执](scylladb-v25-protected-git-https-receipt.json)。
+
+### 4.2 ScyllaDB 正式执行接线顺序
+
+1. 实现运行头、详情授权和按项目读取。项目及时间索引只负责发现候选，以同一条运行权威记录核对项目、运行 ID 和可见状态。覆盖候选先于提交、并发封存和删除后的读取。迁移保留旧命令、运行图和回执。
+2. 派发建图前从项目和派发键确定运行 ID。运行先持久化，再凭已确认的 Runner 槽位领取执行租约。按 Runner 在同一分区记录队列顺序、槽位与释放回执。分区间推进依靠可恢复的持久回执。旧版本只有运行状态、缺少调度回执的记录继续可读。恢复执行需要明确的调度授权。
+3. 按运行、节点和尝试保存固定任务 ID。Worker 重启时查询原尝试并接回结果。Worker 执行租约换代时，原 Worker 停止等待，已交付的 Runner 尝试继续由原任务回执核对。日志、事件、产物和执行状态的可见版本要能从已提交回执恢复。接力验收分别在真实 Runner 启动脚本后、提交终态回执后停止首个 Worker，再用新代次接回同一次尝试并核对产物。真实链路需覆盖部署的 API 和 Worker、脚本输出、文件产物、审批及工作区清理。
+4. 补齐固定执行路由需要的角色、规则、Skills、MCP 与需求适配。角色历史和关联资产共享需要同一提交边界。先验证存储与授权，再接入实际 Runner 能兑现的执行能力。正式启动前逐项核对启用的路由和能力。
+5. 将固定 Runner 的人工审批接入原运行分区。已完成的脚本任务、事件游标和产物继续挂在原运行，等待审批时保留原票。审批按项目授权和节点版本确认，最终清理回执落库后再释放名额。核对 Hub 通过原派发键读到同一运行与审批记录。
+6. 补齐工作区的归属、租约、检查点与共享消费者校验。工作区状态与运行代次在同一分区内裁决。先写入完整归档，再由当前租约发布可恢复的引用。清理前核对任务、工作区身份和仍在使用该工作区的运行。正式 API 启用后对 Web 和 Tauri 联验，并执行跨节点故障和服务端容量验收。
+
+已启动运行的清理和释放需要两份可恢复的回执。运行分区先核对 Runner 的原任务终态、尝试次数、回执版本和工作区身份，再持久化固定清理任务。Runner 要核对自己执行时使用的工作区身份与规范路径，防止配置目录改变后把另一个目录的清理当成成功。原尝试在租约过期后仍可能存活，需要先取得该进程已经退出的独立证据。
+
+取得同一清理任务的成功回执后，运行分区先持久化释放授权，再由 Runner 队列按原占位和固定操作 ID 释放。后继 Worker 需要能在清理回执、队列释放及运行状态回写之间的任一中断点重放。验收时核对原产物仍可读取、原工作区已清理、兄弟工作区仍在，以及后续排队运行只获得一次空出的名额。
+
+### 4.3 执行 API 的服务端容量测量
+
+执行 API 的派发、审批、运行读取和派发键查询返回 `Server-Timing`。`execution_system` 从身份认证前计时到首次写出响应，包含权限校验、数据库访问、业务处理和响应编码。请求体读取单独记录为 `execution_request_body_read`。压缩、向客户端发送响应及客户端网络往返分别留在服务端处理指标之外。
+
+`e2e/mantis/execution-capacity.mjs` 使用独立测试项目、已发布工作流、已授予项目访问的 Runner 和唯一批次标识。压测先确认派发键未使用，再按并发批次提交和重放请求，逐项核对原运行与派发回执。结果分别记录新派发、重放及读取的服务端与客户端分布。新派发与重放分别评估服务端写入 p95 是否低于 100 ms。缺失样本、业务回执异常或计时缺失时，该轮无法给出通过结论。目标部署的故障恢复、拓扑、吞吐和容量仍需独立验收。
+
+本机单节点单副本 ScyllaDB 以并发 2 派发 20 个真实运行。运行查询、幂等重放及派发键查询均返回原运行。新派发和重放的服务端 p95 分别为 29.338 ms 和 4.991 ms，对应客户端往返 p95 分别为 30.187 ms 和 5.843 ms。每条样本均保留服务端、请求体读取与客户端计时。本轮数据记录本机测量链路和写入门槛结果。见 [执行 API 本机容量验收回执](execution-capacity-rf1-smoke-receipt.json)。
+
+### 4.3 ScyllaDB 三副本故障恢复与容量诊断
+
+在一台物理主机上部署三机架三副本、启用 CQL TLS 的 ScyllaDB 2025.1.17。两个 API、独立 Worker 和真实原生 Runner 使用 v16 执行库。三节点与两节点在线时，各以并发 20 派发 100 个运行并读回原 ID。仅剩一个节点时，数据库报告 `LOCAL_QUORUM` 需要两个副本、当前仅一个副本存活。API 进程继续运行，针对读写提交返回带 `credential_lookup_unavailable` 的 HTTP 503。此前会把认证存储不可用当作凭据无效；现在只有已确认无效的凭据返回认证挑战。恢复后两个批次的 200 个原运行与派发键可查询。未受理的探针键创建一次并重放到同一个运行，随后由原生 Runner 执行成功，派发回执显示已结算。
+
+三节点在线和两节点在线时，新派发的服务端 p95 分别为 709.395 ms 和 319.469 ms，重放分别为 89.307 ms 和 38.268 ms。首轮新派发客户端往返 p95 为 712.674 ms，请求体读取 p95 为 0.019 ms。恢复三节点并复测并发 20 时，新派发服务端 p95 为 622.139 ms。Runner 排队阶段 p95 为 453.374 ms，目标校验阶段为 104.276 ms，100 次请求中 96 次以排队阶段耗时最长。最慢的一次新派发总耗时 655.707 ms，其中排队耗时 481.593 ms。并发 2 对照的排队阶段 p95 为 13.784 ms，新派发服务端 p95 为 52.684 ms。
+
+同一 Runner 的队列头版本、FIFO 记录、票据和操作回执在一个条件批次中写入。并发入队争用同一版本，条件失败时重读并重试。基线见 [ScyllaDB RF3 故障恢复与容量验收回执](scylladb-execution-rf3-capacity-recovery-receipt.json)。
+
+API 在执行运行持久化后，按 Runner 分开合并新入队请求。每个 API 进程在各 Runner 上最多等待 1 ms 凑批，单批最多三项，由 ScyllaDB 在同一 Runner 分区内分配连续 FIFO 序号。每批提交一次队列头更新和每项三条写入，最多十条语句，沿用原有一致性级别。提交被明确拒绝时，先核对操作回执，再重试仍需入队的请求。结果不明确时，逐项核对不可变回执，只确认精确匹配的项。匹配原派发键的 POST 重放若遇到已建运行但尚未绑定队列票据，会先补齐原票据，再返回原运行。客户端取消可独立结束等待，Worker 仍可从持久化提交指令恢复。
+
+以同样的一台物理主机、三机架 TLS 三副本和并发 20 测量 100 个新派发。API B 和 Worker 使用批量入队版本，原生 Runner 继续连接 API A。100 个派发、重放、运行查询和派发键查询均返回预期运行，首个运行由真实 Runner 执行成功并结算。真库竞态测试覆盖跨进程条件竞争、重复与冲突、FIFO 及重放补齐原票据。
+
+同分区合并将入队阶段 p95 从 453.374 ms 降至 17.390 ms。新派发服务端 p95 从 622.139 ms 降至 219.254 ms，客户端往返 p95 为 220.885 ms。重放服务端 p95 为 127.367 ms。新派发准备与目标校验阶段 p95 分别为 126.498 ms 和 91.995 ms，重放准备阶段为 110.387 ms。两类服务端写入均超过 100 ms，4.3 保持开放，继续测量权限、重放查询、项目、工作流和沙箱，并验收跨物理主机隔离及约定吞吐。见 [ScyllaDB 同分区入队优化回执](scylladb-execution-fixed-admission-batch-receipt.json)。
+
+### 4.3 ScyllaDB 派发授权分段复验
+
+已有项目写权限的请求在该权限分支通过后可以继续派发，需要平台管理员权限的请求仍实时核对平台角色。目标校验在两次 `LOCAL_SERIAL` Runner 权威读取之间并行核对项目权限和账户状态。相同发起人与属主只读一次账户，仍核对两次 Runner 的版本及操作 ID。真实 ScyllaDB 竞态用例通过权限拒绝、冲突与恢复，HTTP 用例通过成员、只读身份和外部用户访问边界及原运行重放。
+
+确认上一批 100 项已执行并结算后，同一拓扑、同一 Runner 按原负载以新派发键复跑。每类请求 100 项均核对成功，首个运行由真实 Runner 执行成功并结算。新派发和重放服务端 p95 分别为 350.656 ms 和 114.089 ms，客户端往返 p95 分别为 352.743 ms 和 122.005 ms。新派发的写权限、项目读取和目标校验 p95 分别为 89.137 ms、81.343 ms 和 101.618 ms。重放的准备阶段 p95 为 10.373 ms，鉴权阶段为 106.952 ms，原派发回查为 5.313 ms。两轮为独立负载，服务端容量仍未达标。后续优先减少并发读取同一账户及项目权威分区的争用，继续执行 100 ms 门槛。见 [ScyllaDB 派发授权分段回执](scylladb-execution-dispatch-authority-receipt.json)。
+
+### 4.3 ScyllaDB 账户和项目权威读取合并
+
+按账户 ID、项目成员和项目详情分别合并并发的同键读取。每个读取组最多接收八个请求，收集窗口为 1 ms，发往数据库之前关闭。新请求只能加入下一组。读取仍使用 `LOCAL_SERIAL`，每个请求单独构造用户和项目数据，账户令牌校验、权限决定和写入校验仍按原流程执行。四项读取合并竞态测试与六项真实 ScyllaDB 账户及项目测试通过，覆盖晚到请求、取消、过载回退和跨组撤权、归档。
+
+同一拓扑和 Runner 复测 100 个运行、并发 20。四类请求均核对 100 项，首个运行由原生 Runner 执行成功并结算。重放服务端 p95 为 14.612 ms，低于 100 ms。新派发服务端 p95 为 176.845 ms，客户端往返 p95 为 178.593 ms。新派发的鉴权、写权限和项目读取 p95 分别为 12.274 ms、9.845 ms 和 17.489 ms。新派发中工作流读取 p95 为 46.459 ms，目标校验为 64.594 ms，入队为 78.610 ms。全量写入门槛仍未通过，继续优化新派发并验收目标部署。见 [ScyllaDB 账户和项目读取合并回执](scylladb-execution-authority-read-cohort-receipt.json)。
+
+### 4.3 ScyllaDB 工作流与 Runner 末次校验
+
+当前工作流按 ID 合并权威读取，每个调用方独立解码工作流。派发 API 将末次 Runner 权威读取独立成组，调用方仍分别读取首次快照、检查项目和账户权限，并用原版本与操作 ID 校验末次结果。Worker 继续直接读取。真实 ScyllaDB 竞态测试覆盖发布变化、数据隔离、撤销 Runner 共享和恢复后的独立提交。
+
+上一批 100 项执行结算后，继续使用相同三副本拓扑、同一 Runner 和 100 项并发 20 的负载。四类请求均核对 100 项，首个运行由原生 Runner 执行成功并结算。工作流读取 p95 从 46.459 ms 降至 3.316 ms。重放服务端 p95 为 13.575 ms，新派发为 190.440 ms，新派发客户端往返 p95 为 193.793 ms。新派发的沙箱读取、目标校验和入队 p95 分别为 46.060 ms、80.796 ms 和 86.117 ms。最慢的十次新派发均以目标校验耗时最长。独立整轮的新派发仍超过门槛，继续验收新派发与目标部署。见 [ScyllaDB 工作流与 Runner 校验回执](scylladb-execution-workflow-runner-fence-receipt.json)。
+
+### 4.3 ScyllaDB 沙箱与 Runner 首次校验
+
+原生派发的沙箱配置和首次 Runner 权威读取各自合并同键请求。两者仍使用 `LOCAL_SERIAL`，沙箱配置逐请求解码，Runner 共享项目列表逐请求复制。两次 Runner 读取继续校验同一版本与操作 ID，权限判定独立执行。真库竞态测试核对沙箱改为私有、删除与别名变更、Runner 读组内角色差异和撤权后的重新读取。
+
+上一批 100 项结算后复测同一三副本拓扑、同一 Runner 和并发 20。新派发、重放及两类查询各核对 100 项，首个运行由真实 Runner 执行成功并结算。新派发服务端 p95 为 189.046 ms，客户端往返为 194.232 ms，重放服务端 p95 为 16.288 ms。沙箱读取 p95 从 46.060 ms 降至 4.979 ms。目标校验的首次读取、项目与账户校验、末次读取 p95 分别为 34.667 ms、54.885 ms 和 49.999 ms。最慢的十次新派发均以目标校验耗时最长。继续缩短新派发，沿用 100 ms 门槛。见 [ScyllaDB 沙箱与 Runner 首次校验回执](scylladb-execution-sandbox-runner-opening-receipt.json)。
+
+### 4.3 ScyllaDB 单机三副本写入容量通过
+
+派发目标校验在两次 Runner 权威读取之间，复用同键项目成员和账户状态的 `LOCAL_SERIAL` 读取组。请求各自校验项目写权限、Runner 共享和账户状态，并使用原版本及操作 ID 检查末次 Runner 结果。Worker 保持独立读取。真实 ScyllaDB 竞态测试覆盖同组不同身份、下一组读取前撤销项目成员或账户、以及主动触发的 Runner 版本不匹配。重试诊断只累加因版本或操作 ID 改变而被丢弃的校验耗时。
+
+单台物理主机的 TLS 三副本、三个机架及同一 Runner 完成 100 项并发 20 的测量。新派发服务端 p95 为 76.433 ms，客户端往返 p95 为 80.400 ms。重放服务端 p95 为 15.425 ms，客户端往返 p95 为 20.931 ms。两类写入均低于 100 ms，四类请求各核对 100 项，首个运行由真实 Runner 执行成功并结算。目标校验 p95 为 15.090 ms，首次读取、项目与账户校验、末次读取分别为 5.837 ms、5.623 ms、5.923 ms。100 项中均未记录丢弃的 Runner 校验。已记录本机拓扑的容量结果，继续复验同一候选和跨物理主机的目标部署。见 [ScyllaDB 项目与账户权威读取容量回执](scylladb-execution-middle-authority-capacity-receipt.json)。
+
+保持同一二进制、服务进程、Runner、项目、工作流和三副本拓扑。确认前一批 100 项均已执行结算后，以新派发键重复并发 20 的负载。新派发和重放服务端 p95 分别为 89.360 ms 和 17.015 ms，连续两轮均低于 100 ms。四类请求各核对 100 项，首个真实 Runner 运行结算且原派发键返回同一运行 ID。100 项均未记录丢弃的 Runner 校验。目标物理拓扑和其余后端的容量与故障恢复仍按 4.3 验收。见 [相同构建容量复测回执](scylladb-execution-middle-authority-capacity-repeat-receipt.json)。
+
+### 4.3 MongoDB 三副本写入容量基线
+
+单台物理主机运行 MongoDB 7.0.34 的三个有投票权的数据节点，以多数派确认写入并校验 TLS 证书与主机名。迁移与运行账户分离。执行库目录审计为 v17，两个真实 API、独立 Worker 和宿主机原生 Runner 通过正式入口装配。并发 20 提交 100 个固定 Runner 运行，100 个派发键的预检均确认未使用。新派发、重放及两类查询分别核对全部 100 个原运行身份。真实 Runner 执行首个脚本，输出、终态和原回执均验证成功；结束后确认全部 100 个原派发均已结算。
+
+新派发服务端 p95 为 414.652 ms，客户端往返 p95 为 416.986 ms，请求体读取 p95 为 0.003 ms。重放服务端 p95 为 13.435 ms，运行查询和派发键查询分别为 8.204 ms、6.998 ms。重放低于 100 ms，新派发超过门槛。下一轮记录服务端准备、运行创建和 MongoDB 事务的分段，继续验证主节点变更及失去多数派的行为。见 [MongoDB 三副本写入容量基线回执](mongodb-execution-rf3-capacity-baseline-receipt.json)。
+
+### 4.3 MongoDB 固定派发事务重试诊断
+
+固定执行入口新增认证、HTTP 准备、引擎和事务的诊断计时。MongoDB 事务每次进入新尝试时累加此前被放弃的尝试耗时，包含回滚和重试等待。计时沿用完整服务端指标判断容量。重试前的 Token 存储故障由已接入的错误接口传回认证层，真实存储测试覆盖无效、到期、撤销、更新受阻和取消。健康的真实 API 对伪造 Token 返回 HTTP 401。
+
+相同三副本和 Runner 的并发 20 复测中，四类请求各核对 100 项。新派发服务端 p95 为 759.739 ms，重放为 27.462 ms。100 次新派发中有 90 次记录到事务重试。最慢的十次请求中，重试耗时均超过对应请求服务端耗时的一半。最慢请求共耗时 956.552 ms，其中事务重试为 906.756 ms。后续对同一个 Runner 的固定派发在进入事务前有界排队，授权、名额、幂等和多数派写入仍由原事务裁决。见 [MongoDB 派发事务重试诊断回执](mongodb-execution-rf3-dispatch-retry-receipt.json)。
+
+### 4.3 MongoDB 主节点切换与多数派恢复
+
+在单机 TLS 三副本夹具中停止当前主节点，剩余两个投票节点选出新的可写主节点。API 回查此前两轮的 200 个运行及派发键。新主节点以多数派确认一项新派发，原请求重放返回相同运行 ID，修改指纹返回 HTTP 409，真实 Runner 执行并结算。
+
+再停止新的主节点后，只剩一个健康从节点，数据库要求两个投票节点且当前没有可写主节点。查询旧运行、查询新探针、重放和首次提交四类请求均返回 `503 credential_lookup_unavailable`，没有认证挑战或成功回执。重启两个节点后，三个投票节点恢复健康。再次核对原 200 个运行与派发键，先确认新探针没有受理，再提交一次并以同一请求重放。探针由原 Runner 执行成功并结算。恢复证明覆盖本机副本集；物理隔离、目标部署及写入容量仍按 4.3 复验。见 [MongoDB 主节点切换与多数派恢复回执](mongodb-execution-rf3-quorum-recovery-receipt.json)。
+
+### 4.3 MongoDB 固定 Runner 派发有界排队
+
+显式指定 Runner 的请求按准入桶在本进程排队，取得顺序后才开启 MongoDB 事务。事务原有的项目权限、Runner 共享、派发键与指纹、名额裁决和多数派写入均继续适用。等待取消时释放对应位置，达到本地队列上限时沿原事务路径处理并记录。真库双连接测试核对队列等待期间由另一连接提交原派发键仍可精确重放，并覆盖 FIFO、取消竞态、上限回退和撤权。
+
+同一 Runner 在三副本恢复健康且此前 202 项均结算后，以并发 20 再派发 100 项。四类请求各核对 100 项，全部新运行执行结算。本地队列无上限回退。有事务重试的请求从 90 项降至 10 项。新派发服务端 p95 从 759.739 ms 降至 115.717 ms，重放 p95 为 18.741 ms。事务阶段 p95 为 9.399 ms，进入事务前的等待 p95 为 87.553 ms。新派发仍超过 100 ms，下一步减少同一准入桶提交事务的次数。见 [MongoDB 固定派发有界排队回执](mongodb-execution-rf3-bounded-admission-receipt.json)。
+
+### 4.3 MongoDB 固定派发合并查询复测
+
+在同一事务快照合并按派发键和拟用运行 ID 的查询。原派发键优先，创建新运行仍先核对权限再处理已占用的运行 ID。私有 Runner 以一个查询确认固定队列或共享项目的自动队列存在。真实 MongoDB 竞态测试覆盖原键与拟用 ID 分属不同记录、拒绝未授权 Actor、运行 ID 冲突和固定与自动队列顺序。
+
+相同 Runner 和单机 TLS 三副本再次执行 100 项并发 20 的测试，四类请求均核对 100 项，首个真实运行已结算。新派发服务端 p95 为 153.500 ms，重放为 18.802 ms。事务前等待 p95 为 118.972 ms，所有十个最慢请求的等待均超过对应服务端耗时的一半。该轮 12 个请求发生事务重试，未触发本地排队上限回退。后续以小批事务减少多数派提交次数，继续执行原 100 ms 门槛。见 [MongoDB 合并查询复测回执](mongodb-execution-rf3-combined-reads-capacity-receipt.json)。
+
+### 4.3 MongoDB 固定派发小批事务
+
+同一准入桶按 FIFO 合并最多三项兼容请求。每项仍在事务内校验项目、Runner、派发键与运行 ID，多数派提交成功后才返回对应回执。已确认的业务回滚允许有效请求独立重试，提交响应丢失继续重试原提交。单副本真库竞态测试通过 40 项，另单独启用丢失提交响应的用例通过。测试覆盖提交前等待、回滚、已接纳请求取消、跨连接重放和队列顺序。
+
+在同一台物理主机的 MongoDB 7.0.34 TLS 三副本上复跑 100 项、并发 20。四类请求各核对 100 项，原生 Runner 执行首项并核对日志后，100 项均执行成功并结算。新派发与重放的服务端 p95 分别为 520.132 ms 和 171.158 ms，均超过 100 ms。92 项新派发记录了批事务耗时，等待与事务阶段 p95 分别为 279.042 ms 和 86.421 ms。运行和派发键查询的服务端 p95 同时从 10.942 ms 与 12.414 ms 升至 65.643 ms 与 129.317 ms。全部结算后的快照显示，12 个逻辑 CPU 的宿主机一分钟平均负载为 17.72，已使用交换空间约 811 MiB。六个容器的 CPU 节流计数和三个 MongoDB 节点的缓存等待超时均为零。快照采集晚于压测，该轮无法区分分组逻辑与当时资源条件各自的影响，需在可比环境下复测。目标部署容量仍保持开放。见 [MongoDB 小批事务复测回执](mongodb-execution-rf3-grouped-majority-capacity-receipt.json)。
+
+### 4.3 MongoDB 单机三副本受控写入容量通过
+
+按合并查询、小批事务、小批事务、合并查询的顺序轮换承压 API。使用同一物理主机、MongoDB 7.0.34 TLS 三投票节点、同一主节点与多数派写入。Runner 所连接的 API、独立 Worker、项目和工作流固定。每轮以 20 项预热，预热运行结算后再以并发 20 正式派发 100 项。四轮共 400 个不同的原运行 ID，四类操作逐轮各核对 100 项，全部正式和预热运行均实际成功并结算。
+
+| 候选与轮次 | 新派发服务端 p95 | 重放服务端 p95 | 按运行 ID 查询 p95 | 按派发键查询 p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 合并查询 1 | 131.190 ms | 14.040 ms | 9.266 ms | 8.878 ms |
+| 小批事务 1 | 90.089 ms | 14.067 ms | 9.786 ms | 10.767 ms |
+| 小批事务 2 | 87.378 ms | 13.856 ms | 8.624 ms | 6.919 ms |
+| 合并查询 2 | 104.980 ms | 11.814 ms | 8.811 ms | 7.523 ms |
+
+小批事务连续两轮满足新派发和重放服务端 p95 严格低于 100 ms 的门槛。四轮事务前等待 p95 依次为 100.049 ms、56.051 ms、53.358 ms、79.519 ms。每轮均留存测量期间资源采样以及数据库前后计数。单机三副本写入容量通过，跨物理主机部署及其余 4.3 验收保持开放。见 [MongoDB 受控写入容量回执](mongodb-execution-rf3-controlled-abba-receipt.json)。
+
+### 4.4 MySQL 源派发身份审计
+
+执行库管理命令新增 `dispatch-migration-audit`。以既有 `AGENTFLOW_MYSQL_DSN` 连接源库，指定 `-db-project` 后，在单个只读 `REPEATABLE READ` 快照中核对一个项目的独立顶层派发。JSON 版本 1 保留原键、运行 ID、指纹、封存与删除状态，以及能够从源运行确认的冻结工作流和负责人 ID。命令遇到活动执行、未清理租约、身份冲突、跨项目引用或不完整输出时返回错误。
+
+MySQL 8.4.13 真库竞态测试用独立的脱敏合成项目复现原键、封存、删除、高位数值账户和旧运行按需求回查项目。测试同时覆盖其他项目隔离，确认输出没有运行输入、节点输出或账号登录名。该审计检查源派发身份。完整导出、目标导入、真实旧库停写与切回仍按 4.4 验收。见 [MySQL 源派发身份审计回执](mysql-dispatch-migration-source-audit-receipt.json)。
+
+`migration-source-evidence` 使用同一个只读一致性快照，补充项目所有者、成员角色、项目绑定及历史工作流证据，同时保留原派发审计格式和状态。回执用十进制字符串保留大于 JavaScript 安全整数范围的账户 ID。版本、原修订 ID、来源字段和数据库渲染的 UTF-8 JSON SHA-256 可独立复核。归入项目的旧无归属工作流保留其历史修订和冻结运行的原归属；存在关联的已删除工作流仍保留可读取的修订。跨项目或不一致的引用会使审计失败。回执只包含核对所需的身份与摘要。
+
+两个独立的 MySQL 8.4.13 空测试库分别验证源清单和原派发审计。确认在真实数据库上保留项目角色、旧版通用工作流、版本历史和原派发，回执没有测试工作流正文、运行输入、凭据或其他项目的数据。该清单用于源端对账。真实旧库停写、完整数据导出、目标导入及回退仍属 4.4。见 [MySQL 项目与工作流源清单回执](mysql-migration-project-workflow-source-evidence-receipt.json)。
+
+### 4.4 MySQL 运行审批与产物源清单
+
+沿用同一项目的只读一致性快照，保留历史批准、拒绝及手动通过的原事件和遥测 ID。源库存在结构化记录时，附上实际审批人 ID、节点尝试和返工次数。只有旧事件记录时，沿用原来源和身份。产物清单记录原 ID、节点、尝试、字节数和 SHA-256，并按顺序校验实际分块。回执省略审批正文、账户登录名和产物内容。
+
+独立的 MySQL 8.4.13 真库竞态测试覆盖旧事件与结构化审批、空和 UTF-8 内联产物、包含任意二进制字节的多块产物，以及缺块、多块、摘要不符或孤立引用的拒绝；原派发身份审计一并通过。使用脱敏合成项目，实际旧库停写、数据导出、目标导入和恢复写入仍待专项验收。见 [MySQL 运行审批与产物源清单回执](mysql-migration-run-evidence-receipt.json)。
+
+### 4.4 MySQL 已结算根运行源读取
+
+在同一个只读一致性快照中按项目和原派发键选择独立已结算的顶层运行。核对原运行、指纹、冻结工作流和原始审批事件。按块校验并流式交付产物字节，数据只在内部回调期间可访问。发现同项目未结算工作、未清理工作区、子运行、日志及暂未覆盖的关联数据时拒绝读取。
+
+官方 MySQL 8.4.13 真库竞态测试通过，覆盖原运行及关联证据精确读取、非本项目隔离、异常状态拒绝和回调结束后的访问限制。另验证 PostgreSQL 不能接受的文本或 JSON 值，原公开源证据命令也通过回归。目标暂存、源真实数据迁移及切换回退仍在 4.4 范围。见 [MySQL 已结算根运行源读取回执](mysql-migration-settled-root-source-receipt.json)。
+
+### 4.4 MySQL 到 PostgreSQL 单运行离线暂存
+
+一个明确选定的已结算根运行可以暂存到已初始化的 PostgreSQL 执行库。先核对目标账户、项目权限、需求归属和原工作流修订，再在可序列化事务中暂存原派发与运行、节点、审批、事件、遥测、日志和产物。源端只读快照确认完成后，目标事务才提交。存在身份冲突、游标异常或暂未覆盖的关联数据时拒绝暂存。
+
+独立 MySQL 8.4.13 与 PostgreSQL 16.15 真库通过竞态测试。PostgreSQL 使用校验主机名的 TLS 和分离的迁移、运行账号。目标末块失败和源快照结束前的审计失败均使目标回滚。通过正常读取复验原派发键和指纹、结构化审批、历史事件、遥测 ID 与游标，以及分块产物的全文和跨块范围。见 [双数据库离线暂存回执](mysql-postgres-offline-stage-receipt.json)。
+
+日志在同一 MySQL 快照内逐条校验，在同一个 PostgreSQL 事务中保留原内容、序号和独立高水位。真库复测保留了旧日志序号 3、17、24 和日志高水位 31，遥测高水位仍为 13。普通双向分页、过滤和末页查询均返回预期结果。源日志范围或序号异常会拒绝暂存。源端审计和目标末块失败均无残留日志行。实际旧库整项目迁移、切换和回退继续验收。见 [日志与游标暂存回执](mysql-postgres-log-cursor-stage-receipt.json)。
+
+### 4.4 冻结项目的派发历史暂存
+
+对一个已停写的项目，可在同一个 MySQL 只读一致性快照中读取带派发键的已结算根运行、封存回执和已删除运行的回执。PostgreSQL 在同一个可序列化事务内核对预置账户、项目角色和工作流修订，保留原派发键、运行 ID、指纹、时间、日志与游标。封存和已删除回执各自保持原语义。
+
+官方 MySQL 8.4.13 与 PostgreSQL 16.15 真库通过竞态测试。两条原运行和两条历史回执保持原身份和时间。目标晚期写入失败、所有回执已经暂存后源端审计失败，两种情况下均完整回滚。目标中无关项目的历史仍可读取。此轮回执覆盖带派发键的项目历史。无派发键运行的扩展结果见下节。子运行、其他关联记录及真实旧库切换、启写后对账和回退继续验收。见 [项目派发历史暂存回执](mysql-postgres-frozen-keyed-project-stage-receipt.json)。
+
+### 4.4 无派发键的原运行暂存
+
+项目暂存支持已结算的独立旧运行。只有实际运行存在、项目由原运行或关联需求确定且原运行没有任何派发登记时，才按原 ID 写入。源运行的原负责人、时间、状态、工作流、审批、日志、遥测和产物一并保留。目标库的正常项目查询仍可读取原运行，派发登记表不为这些旧运行生成记录。
+
+MySQL 8.4.13 与 PostgreSQL 16.15 真库竞态测试覆盖原运行直接归属和从需求恢复归属两种情况。其他项目的既有派发登记、项目归属冲突、缺少可核对归属及子运行均被拒绝。第二条无键运行的日志写入失败时，前一条运行与原四条派发记录全部回滚。原责任人为空的旧运行见下节。见 [无派发键运行暂存回执](mysql-postgres-unkeyed-project-stage-receipt.json)。
+
+### 4.4 原责任人为空的项目运行暂存
+
+冻结项目中已结算、无派发登记且归属可核对的旧运行，按原样保留责任人字段缺失、JSON `null` 或数值 `0`。目标正常读取仍由原项目或关联需求及项目成员权限决定。既有项目所有者和派发登记保持原值。无主的个人工作区、格式错误或负数的账户值，以及找不到源账户的正数 ID 均拒绝暂存。
+
+MySQL 8.4.13 与校验主机名的 TLS PostgreSQL 16.15 已通过真库竞态联验。正常运行读取和日志查询均读回原 ID、状态及日志游标。最后一条无责任人旧运行的日志写入失败时，前面已暂存的运行、日志和四条派发回执均回滚。已结算子运行的后续结果见下节。见 [原责任人为空的运行暂存回执](mysql-postgres-ownerless-project-stage-receipt.json)。
+
+### 4.4 已结算的父子 LOOP 运行暂存
+
+冻结项目可暂存父、子、孙运行，以及原父节点后来改指向其他尝试的旧子运行。源端按原始父节点、运行和工作区身份核对完整关系。目标按父子依赖写入，保留原 ID、追踪标识、项目归属、审批、日志及产物。原派发键仅对应原根运行。工作区需有足以核对的释放记录，旧布局的独立工作目录需各自核对原清理回执。
+
+MySQL 8.4.13 与 TLS PostgreSQL 16.15 双库竞态通过。正常读取可反查旧子运行，原派发仍能重放，旧子运行仍受根运行派发封存约束。跨项目引用、循环、活跃任务租约或错误的工作区清理回执均阻止暂存。后置兄弟运行写入失败时整批回滚。归档角色组、悬空父子关系、保留的检查点及其他关联记录继续验收。正式切换仍需执行源端停写、目标启写对账和回退。见 [父子 LOOP 运行暂存回执](mysql-postgres-nested-run-families-stage-receipt.json)。
+
+### 4.4 MySQL 到 PostgreSQL 的只读迁移预检
+
+运维命令 `migration-plan` 接受精确项目 ID。MySQL 和 PostgreSQL 分别使用只读事务，复用冻结项目暂存的运行族、权限锚点、工作流及目标冲突检查。回执只提供范围、原始记录计数和确定性的 SHA-256。相同记录数下，改变日志正文会改变摘要。实际写入冻结与目标启写由独立步骤执行。
+
+MySQL 8.4.13 与 TLS PostgreSQL 16.15 真库竞态测试核对只读账户拒绝写入、不使用迁移账号、交叉项目引用及目标冲突拒绝、原封存和删除回执计数。重复执行输出一致，拒绝时两个库均保留原状态。旧冻结项目暂存、父子运行暂存及公开审计参数检查均通过回归。见 [跨库只读迁移预检回执](mysql-postgres-readonly-migration-plan-receipt.json)。
+
+### 4.4 PostgreSQL v4 暂存批次与独立复核
+
+运维命令 `migration-stage` 使用精确项目、批次和预检源摘要。暂存会话在 MySQL 维持全局读锁，并核对 PostgreSQL 目标库的连接隔离。业务记录和只追加的批次回执在同一 PostgreSQL 事务提交。独立命令 `migration-verify` 从目标重算当前发布目录下的暂存数据与原派发身份摘要。
+
+隔离 MySQL 8.4.13 与 TLS PostgreSQL 16.15 的真库竞态验证了残留目标会话拒绝、源摘要变化拒绝、晚期回执写入失败整批回滚，以及提交后输出失败再按原批次重试。重试期间源连接不可用，仍从目标读回原回执。保持行数或字节长度时更改日志正文、派发指纹或产物分块中的一个字节均被拒绝。恢复原数据后，同一回执可由仅有读取权限的连接独立核验。
+
+PostgreSQL 从 v3 显式升级至 v4 时保留原有迁移记录及运行账户。无责任人、嵌套运行和只读预检旧路径均通过回归。该核验适用于目标启写前。生产启写、源端重新接写和反向回退仍需演练。见 [暂存批次和独立核验回执](mysql-postgres-durable-migration-batch-receipt.json)。
+
+## Hub 阶段映射
+
+| 任务编号 | 阶段键 | 阶段 |
+| --- | --- | --- |
+| 1.1–1.3、2.1 | `mvp-0` | 部署基线 |
+| 2.2、2.4 | `mvp-1` | 本地桌面 |
+| 2.3 | `mvp-2` | 团队双入口 |
+| 3.1–3.5 | `mvp-3` | 全量 SDK |
+| 4.1–4.4 | `post-mvp-storage` | MongoDB 和 ScyllaDB 专项 |
+
+按 `port-execution-storage-and-sdk` 导入现有 [tasks.md](tasks.md)，使用 `mvp-0` 作为默认阶段，再设置任务级覆盖。复用目标 Hub 项目内已有阶段的 ID 和显示名称。给 4.1–4.4 首次设置 `post-mvp-storage` 时，Hub 将登记该阶段。两个变更的任务编号各自稳定，已有勾选和业务回执按变更 ID 和编号保留。
+
+### 4.4 PostgreSQL v5 受控启写与中止
+
+v5 暂存记录原 MySQL 实例和库的身份摘要，以及目标项目、账户、权限、需求与工作流锚点摘要。启写日志绑定批次、数据库名及 OID、运行账户及 OID。准备和启写会验证 MySQL 的实时与持久停写状态，并复核源快照、目标复制数据和权限锚点。运维在收到授权回执后才授予目标运行账户连接权限。已启写批次保留可重放回执，即使原 MySQL 已不可达。
+
+MySQL 8.4.13 和验证 TLS 的 PostgreSQL 16.15 在两套全新环境复验。隔离的真实 Worker 在已暂存、已准备、错误运行账户和错误目标数据库身份下拒绝启动。启写后授予连接权限，原运行账户的 Worker 成功登记心跳，MySQL 写入仍被拒。独立的中止演练确认目标持续封锁，原 MySQL 恢复项目写入。v4→v5 保留旧迁移账本和核验回执。已启写后的生产反向迁移和回退继续按 4.4 验收。见 [受控启写与中止回执](mysql-postgres-v5-execution-cutover-receipt.json)。
+
+### 4.4 PostgreSQL 到 MySQL 的只读反向预检
+
+命令 `migration-reverse-plan` 绑定已启写的原 PostgreSQL 数据库、运行账户和正向批次。独立只读连接在可重复读快照中核对当前运行族、项目锚点、派发回执和产物。退出该快照后在同一连接重新核对当前停写条件。输出保留版本化范围、稳定标识与内容摘要。见 [PostgreSQL 可重复读](https://www.postgresql.org/docs/16/transaction-iso.html#XACT-REPEATABLE-READ)。
+
+真实 MySQL 8.4.13 和验证 TLS 的 PostgreSQL 16.15 完成正向激活，再由原运行账号写入一个已结算的父子运行和完成的 Issue Task。撤销运行账号连接权后，独立只读登录生成反向清单，覆盖三条运行和两个产物。错误数据库身份、仍有连接权限的运行账号及未结算的租约均阻断。重复生成得到同一摘要，保持日志行数的修改改变摘要，等长的产物变更被内容校验拒绝。 MySQL 数据写回、目标复核及生产交接继续按 4.4 验收。见 [只读反向预检回执](postgres-mysql-readonly-reverse-plan-receipt.json)。
+
+### 4.4 反向暂存设计
+
+将 PostgreSQL 启写后的项目历史复制到隔离的 MySQL 候选实例。原 MySQL 继续停写，作为正向迁移批次的校验基线。暂存前核对原批次、当前 PostgreSQL 停写状态、反向清单摘要和候选实例身份。候选库须隔离普通运行账户与其他写入方。遇到未覆盖的项目关联记录、缺少原运行或无法证明归属的目标键冲突时，先阻断导入并核对数据。
+
+PostgreSQL 清单按微秒记录时间，现有 MySQL 派发键表的 `created_at` 使用 `DATETIME(3)`。较窄的时间精度可能被自动舍入。候选库须预先准备可容纳原值的列，并在写入前校验精度、长度、唯一键、排序规则及 JSON 数值。产物按原序号复制并校验每块和整包摘要，保留 SQL 空值、JSON 空值和原派发键的封存或删除状态。[MySQL 小数秒存储规则](https://dev.mysql.com/doc/refman/8.4/en/fractional-seconds.html)。
+
+业务行与暂存回执须在同一个 MySQL 事务提交。提交前用候选库回读结果重算摘要，并复核两端写入隔离。重试沿用原批次，独立核验用只读账号重算原摘要。验收需覆盖真实正向启写后的新数据、目标冲突、最后一块或回执提交失败时的整批回滚，以及提交成功后响应丢失的原批次重放。完成暂存和独立核验后，仍需另行演练候选库接管写入。
+
+### 4.4 PostgreSQL 反向暂存输入 v1
+
+暂存输入在同一 PostgreSQL 只读快照内复算审核过的反向清单摘要，再将类型化行提供给接收方。真库夹具核对 17 个关系的行数、原派发键的微秒时间、超过 JavaScript 安全整数范围的用户 ID、SQL 空值与 JSON 空值，以及两个原始产物分块。遇到摘要变化、越界时间、不支持的 JSON 小数、未纳入范围的业务记录、原运行缺失、游标或产物不一致时，在接收数据前拒绝。数据交付后再检查源端停写，期间重新授权连接会阻断后续提交。
+
+真实 MySQL 8.4.13 与验证 TLS 的 PostgreSQL 16.15 完成正向启写、运行写入、旧预检和新增暂存输入复验。首测的夹具读取池留下了空闲会话，触发停写围栏。夹具改为及时关闭连接后，真库竞态、CLI 参数和 JSON 数值测试均通过。暂存输入当前限于已结算的项目执行历史，存在需求评论、终态 Runner 清理回执或其他未纳入范围的记录时拒绝交付。MySQL 候选库导入、独立目标复核和写入接管继续开放。[反向暂存输入验收回执](postgres-mysql-reverse-stage-input-receipt.json)。
+
+### 4.4 MySQL 反向暂存行写入与回读
+
+候选行写入按原列顺序使用普通 `INSERT`，在写入前检查 InnoDB、主键、列类型、时间精度、连接字符集和严格 SQL 模式。回读按字节次序排列标识并复用 PostgreSQL v1 摘要格式。原始分块参与内容校验，SQL 空值、JSON 空值和原数值分别保留。
+
+隔离 MySQL 8.4.13 真库验收拒绝了 `DATETIME(3)`，换为 `DATETIME(6)` 后保留原微秒、整数、Unicode 标识和分块内容。目标排序规则把两个原标识判为同键时，插入失败并回滚。行数保持不变时，修改一个分块字节、空值类型或一个微秒都会改变回读摘要。该夹具验证候选行读写，正向激活批次到隔离 MySQL 的反向导入、持久暂存回执和启写继续开放。[MySQL 暂存行验收回执](mysql-reverse-stage-row-codec-receipt.json)。
+
+### 4.4 MySQL 反向候选库围栏与暂存账本
+
+候选暂存与只读复核分别校验实例、数据库和操作账户。候选行与回执使用同一事务。已提交批次可在两侧源连接不可用时按原批次重放，独立只读连接重算实际候选数据的摘要。新暂存要求原 MySQL 停写证据和原派发回执，源端未满足条件时拒绝导入。
+
+隔离 MySQL 8.4.13 验证真实管理员连接、普通运行账户未锁定、错误实例及冲突批次会被拒。初测将 MySQL 的 GTID 压缩线程视为其他前台会话。对同一实例核验线程名、空用户、空主机及 `Daemon` 命令后，候选围栏只排除此精确签名。真库复验确认该线程仍存在时账本测试可完成，真实管理员连接仍会阻断。独立夹具验证候选事务回滚、原回执重放、只读复核及目标数据变化拒绝。[MySQL GTID 存储规则](https://dev.mysql.com/doc/refman/8.4/en/replication-gtids-concepts.html) · [候选账本验收回执](mysql-reverse-candidate-journal-receipt.json)。
+
+### 4.4 PostgreSQL 到 MySQL 三库反向暂存
+
+原 MySQL 8.4.13 完成正向迁移后保持持久停写。启用 TLS 主机校验的 PostgreSQL 16.15 由原运行账户写入父子运行和 Issue Task，随后再次撤销运行账户连接权。另一个 UUID 的 MySQL 8.4.13 候选实例使用发布安装器初始化，暂存前显式准备微秒列和候选账本。三库联验通过 Go 暂存及复核入口，候选运行账户保持锁定。
+
+候选账本写入的末步故障让业务行和回执整批回滚。按批准的原摘要重试后，候选库回读匹配 3 条运行、4 条派发回执和 2 个产物。两个源连接均不可用时仍可重放同一批次。独立只读账户核对整份回执，拒绝同条数的目标日志改写，恢复原文后得到原结果。普通执行仓储读回项目归属、运行族、工作流、原日志游标和跨分块产物内容。原 MySQL 的持久停写及 PostgreSQL 连接围栏复验通过。首测因夹具复用了正向重放的无效连接字符串，传入原读连接后通过。[三库反向暂存回执](postgres-mysql-three-store-reverse-stage-receipt.json)。
+
+### 4.4 反向暂存运维命令与构建入口
+
+`migration-reverse-stage` 和 `migration-reverse-verify` 校验正向启写批次、前向和反向摘要、候选实例及操作账户。已有暂存回执时，暂存命令先核对当前候选内容，两个源连接的配置缺失或无效也可按原批次重放。独立复核只使用候选只读账号。两项命令均以 JSON 输出回执。Make 入口保留标准输出供回执解析，构建日志发送到标准错误。[运维命令与候选准备](../../../docs/mantis/team-deployment.md#独立-mysql-候选库暂存与复核)。
+
+隔离的两套 MySQL 8.4.13 与验证 TLS 的 PostgreSQL 16.15 通过真实 CLI 联验。候选账本末步故障触发整批回滚，正常暂存后回读 3 条运行、4 条派发回执和 2 个产物。缺失或无效的源连接均返回逐字节一致的原回执，独立复核识别目标变更并在恢复后返回同一回执。构建产物通过真实 Make 校验，缺少项目范围时两个目标均拒绝且标准输出为空。[运维命令验收回执](postgres-mysql-reverse-operator-cli-receipt.json)。
+
+
+### 4.4 候选 MySQL 写入交接与授权前中止
+
+交接命令用已复核的暂存回执、原正向批次、候选身份及运行账号确定操作范围。在同一候选事务内重新核对当前数据与原摘要，确认原 MySQL 持久只读、PostgreSQL 运行账号已排空并失去连接和执行 schema 访问后，写入唯一授权或中止决定。候选运行账号在授权前保持锁定。执行 API 和 Worker 启动时核对实际数据库、当前账号及授权回执摘要。重复同一决定返回原回执，授权后的返回路径需要另行对账。
+
+独立授权夹具中，目标数据变更、错误摘要和缺少授权的普通启动路径均被拒。受控启用候选运行账号后，真实 ARM64 Worker 提交心跳，候选运行账号完成项目写入，原 MySQL 与 PostgreSQL 仍维持写入隔离。另一个全新三库夹具在授权前中止，原 PostgreSQL 运行账号恢复并提交项目写入，两个 MySQL 写入端保持封锁。两轮相同决定重放、源端围栏检查和资源清理均通过。此证据覆盖已结算项目执行历史的隔离拓扑；正式部署和其他引擎的数据导入仍按 4.4 验收。[反向写入交接回执](postgres-mysql-reverse-runtime-handoff-receipt.json)。
+
+### 4.4 MySQL 到 MongoDB 离线暂存
+
+暂存绑定冻结的 MySQL 源身份、项目摘要、MongoDB 候选身份和批次。在认证隔离副本集核对项目成员、账户、Issue 归属与工作流锚点。原生运行、派发回执、产物、源数据证明和批次回执通过一次多数派事务提交。写入前确认 MySQL 的持久停写和原全局读锁，核对候选无活动 API 或 Worker，且只有登记的三个迁移账号。独立核验账号重算目标原生数据和源证明摘要。完全相同的重放可在无 MySQL 连接时返回原回执。
+
+隔离 MySQL 8.4.13 和经认证的 MongoDB 7.0.34 单成员副本集复验一个项目的单个已结算根运行、三条派发记录和两个产物。首轮因全库用户查询使用库通配权限而返回 `Unauthorized`。改用集群级 `viewUser` 元数据权限，复验拒绝另一认证库的第四个账号。故意使末步回执失败时，已写入的候选记录与凭证整批回滚。并发不同批次仅一个提交。独立只读账号拒绝同长度产物字节变化。目标启写、运行后的回退和发布拓扑验收保持开放。[MongoDB 7.0.34 权限实现](https://github.com/mongodb/mongo/blob/r7.0.34/src/mongo/db/commands/user_management_commands_common.cpp#L312-L328) · [离线暂存回执](mysql-mongodb-offline-project-stage-receipt.json)。
+
+### 4.4 MySQL 到 MongoDB 离线迁移命令
+
+`migration-mongodb-plan` 读取专用 MySQL 源账号的范围摘要。`migration-mongodb-identity` 用 MongoDB 核验账号读取候选身份。暂存与核验分别使用独立账号，并要求精确的项目、批次及源、候选摘要。已有候选回执先在目标核对，源连接未配置或无效时仍可重放原结果。四个 Make 目标沿用相同参数。构建和错误输出进入标准错误，成功时标准输出包含一份 JSON。
+
+隔离 MySQL 8.4.13 和 MongoDB 7.0.34 认证单成员副本集通过真实 ARM64 CLI 的四个入口，以及 Make 的暂存和核验。命令复验覆盖末步失败回滚、竞争批次、无效或缺失源连接的重放、同长度产物篡改拒绝。CLI 与两个实际 Make 入口读回逐字节相同的 JSON。另通过三组命令守卫和仓储精度、读写权限回归。本条覆盖离线暂存。隔离 Worker 写入交接见后续验收项。[迁移命令验收回执](mysql-mongodb-offline-operator-cli-receipt.json)。
+
+### 4.4 ScyllaDB v22 历史运行标识
+
+v22 增加历史 Run ID 映射和项目发布记录，并在原派发命令分区保留来源。原 Run ID、项目、派发键和来源摘要需要相互匹配。发布前，历史运行和产物在正常读取入口保持隐藏，原派发键也无法被普通派发占用。发布后，适配器沿用原 ID、审批图、已封存及已删除回执，拒绝对历史运行执行普通写入。
+
+ScyllaDB 2025.1.17 单成员真库通过四项竞态测试。实际从 v21 升至 v22 保留迁移历史和旧原生运行；使用隔离 CQL 夹具验证历史运行详情、审批、产物原始字节、原派发回执和访问范围，拒绝错配别名及变动的派发证据。本条覆盖存储读取基础，真实 MySQL 源复制和独立核验见 v23 真库证据。[历史运行标识验收回执](scylladb-v22-mysql-historical-identity-receipt.json)。
+
+### 4.4 MongoDB 隔离写入交接
+
+新暂存前在执行库登记启动围栏。MySQL 保存唯一的项目、批次、源摘要和候选身份绑定。授权期间保持原 MySQL 持久停写和同一全局读锁，候选在同一事务内复核独立暂存回执、原生数据及账户、项目范围，并以多数确认提交唯一终态。运维在独立核验授权后单独创建运行账号。启动核对候选身份、授权摘要和账号，允许范围限于独立 Worker。授权后的回退需要重新对账。
+
+MySQL 8.4.13 和 MongoDB 7.0.34 认证单成员副本集分别用全新夹具验证授权、中止和并发决策。实际 Worker 写入心跳，独立运行账号写入隔离项目，原 MySQL 继续拒绝写入。授权前中止后原 MySQL 恢复写入，候选继续封锁。并发授权和中止只提交一个决定。首次心跳测试因夹具漏传控制令牌失败，补齐配置后沿用同一产品二进制通过。此证据覆盖单项目、单已结算根运行的隔离 Worker 交接。通用 API、授权后回退及发布拓扑继续验收。[隔离写入交接验收回执](mysql-mongodb-guarded-worker-handoff-receipt.json)。
+
+### 4.4 MySQL 到 ScyllaDB v23 离线暂存
+
+v23 在候选库登记唯一批次，并按确定性地址写入暂存行。项目的最终记录提交前，运行、派发和产物保持隐藏。接任进程可按原批次读回已写行。写入期间核对原 MySQL 持久停写和全局读锁，并复核目标账户、目录和活跃实例。原始数据证明、原生记录、日志和产物核对一致后，才在项目分区提交发布及回执。普通执行入口继续拒绝离线候选。
+
+MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS 单成员副本集通过单项目已结算运行的真实导入。正常存储接口读回原 Run ID、派发回执、审批、日志游标、遥测和产物字节。两个并发批次只发布一次，无源连接重试读回原回执，独立核验账号无权改写证明，等长日志篡改被拒。三项仓储回归覆盖暂存续跑、历史标识及原生时间线。[离线暂存验收回执](mysql-scylladb-v23-offline-stage-receipt.json)。
+
+### 4.4 MySQL 到 ScyllaDB v23 运维命令
+
+同一份 macOS arm64 原生二进制通过真实 MySQL 8.4.13 和认证 TLS ScyllaDB 2025.1.17 联验。CLI 先执行实际暂存，随后独立复核和无源重放读回原始 JSON。四个 Make 入口使用同一预构建二进制，标准输出与各自的 CLI 回执逐字节一致。空项目范围被拒，离线候选的普通 API 和 Worker 仍拒绝启动。目标启写、启写后的回退和发布拓扑继续验收。 [运维命令验收回执](mysql-scylladb-v23-offline-operator-cli-receipt.json)。
+
+### 4.4 MySQL 到 ScyllaDB v24 隔离写入交接
+
+v24 在同一候选库写入唯一终态。决定前核对精确源批次与独立暂存回执，禁用并排空暂存登录，确认无待落库写入。MySQL 全局读锁在决定期间保留。候选专用 Worker 启动时核对角色和授权摘要，首次心跳再次确认源库的持久冻结。
+
+MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复验。授权用例通过 11.27 秒，中止用例 6.46 秒，竞争用例 6.48 秒。授权后真实 Worker 写入心跳、同项目新运行认领和 Runner 任务，退出后注销心跳。原 MySQL 在该场景保持冻结。授权前中止恢复原库写入，同一项目通过原库完成更新。两项竞争请求仅有一项成功，独立复核及精确重放读回原回执，普通 API 和 Worker 仍被候选围栏拒绝。首轮测试编译修正了未使用导入，正式执行二进制沿用原构建。通用 API、启写后的反向对账和跨物理机发布继续验收。 [MySQL 到 ScyllaDB v24 隔离写入交接回执](mysql-scylladb-v24-guarded-worker-handoff-receipt.json)。
+
+### 4.4 MongoDB 反向迁移源围栏
+
+真实 MySQL 8.4.13 与认证 MongoDB 7.0.34 单成员副本集中，已授权 Worker 先启动并由候选运行账号提交项目更新。下线 Worker、撤销运行账号后封存 MongoDB 当前数据，独立账号复核原 MySQL 停写、复制集身份与 BSON 指纹。原运行账号复建后，旧授权仍无法启动 Worker。用例验证启写后的数据漂移、活跃会话、未结束事务、项目范围和精确回执重放。MongoDB 7.0.34 的运行状态检查使用主节点本地读取，业务快照和多数派回执独立校验。双库用例在 8.59 秒内通过。MySQL 行转换、反向暂存、对账和接写继续验收。 [真实双库复核回执](mongodb-mysql-reverse-source-fence-receipt.json) · [MongoDB 7.0.34 运行状态查询实现](https://github.com/mongodb/mongo/blob/r7.0.34/src/mongo/db/pipeline/document_source_current_op.h#L62-L89)。
+
+### 4.4 合并候选 ScyllaDB v25 写入交接回归
+
+同一候选包含 ScyllaDB v25 受保护 Git 与 MongoDB 反向源围栏。5 项数据库 CLI 与配置竞态回归通过。真实 MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 RF1 再次通过授权写入和 Worker 领单。独立读取版本账本确认 v25 迁移已应用，摘要与当前 CQL 文件一致。首个夹具停在宿主机证书检查，改用 OpenSSL 3 后沿用同一组二进制，在全新夹具通过。源码清单在测试前后一致。 [合并候选验收回执](combined-execution-storage-handoff-regression-receipt.json)。
+
+### 4.4 ScyllaDB v25 反向迁移源封存
+
+真实 Worker 先在 ScyllaDB v25 写入。封存命令核对原 MySQL 持久停写、Worker 权限已撤销、登录已禁用且连接已排空，再以 LWT 记录精确快照。独立核验可识别原生任务篡改，封存回执可精确重放。仍带 TTL 的数据单元或主键行标记会阻断封存。重建旧角色后，原授权仍不能启动 Worker。MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 RF1 真库用例在 13.62 秒内通过。首轮夹具停在磁盘门槛，换用全新夹具后通过。类型化导出、事务导入与回切继续验收。 [真实双库封存回执](scylladb-mysql-reverse-source-fence-receipt.json)。
+
+### 4.4 MongoDB 到 MySQL 反向预检与类型化导出
+
+导出绑定冻结的 MySQL 基线、MongoDB 封存回执及快照摘要。新运行由 MongoDB 原生仓储写入。双库用例保留稀疏事件序号 0、2、6、SQL NULL 与 JSON null、审批状态、日志与遥测游标及二进制产物。预检两次返回逐字节相同的 JSON，核对两条运行、四条派发键和三个产物。未知原生变更、悬空派发及无法精确落入 MySQL 的时间值都被拒绝。MySQL 候选库的事务导入、目标对账与启写继续验收。 [双库类型化导出回执](mongodb-mysql-reverse-stage-input-receipt.json)。
+
+### 4.4 MongoDB 到 MySQL 反向事务暂存
+
+真实原 MySQL 8.4.13、认证 MongoDB 7.0.34 和独立候选 MySQL 8.4.13 通过三库联验。暂存提交前进行真实源复核，再注入末步拒绝，业务行与回执整批回滚。目标库实际拒绝回执写入时也完整回滚。成功后用目标 SQL 读回稀疏事件、SQL NULL 和 JSON null、游标与产物字节。首次暂存、无源重放、独立复核和还原篡改后的核验均返回逐字节相同的回执。原 MySQL 持续冻结，普通候选运行时拒绝启动。真库用例在 10.01 秒内通过。候选启写和实际回切继续验收。 [真实三库暂存回执](mongodb-mysql-reverse-candidate-verification-receipt.json)。
+
+### 4.4 MongoDB 到 MySQL 隔离启写与中止
+
+两套隔离三库夹具分别通过启写授权 14.44 秒和中止 10.90 秒。授权后真实 Worker 写入心跳并完成受限项目更新。中止保持原暂存数据及停写。每个终态的首次决策、无源重放和独立复核逐字节相同。旧 MongoDB 登录重建后仍被原生停写拦截。正式流量切换和启写后再次回退继续验收。 [真实三库验收回执](mongodb-mysql-reverse-runtime-handoff-verification-receipt.json)。
+
+### 4.4 ScyllaDB 到 MySQL 类型化反向导出
+
+在原 MySQL 8.4.13 与认证 TLS ScyllaDB v25 中，已结算场景通过 13.31 秒。两次 CLI 计划逐字节一致，API 按原摘要读回 2 条运行、4 个产物及原生 Runner 回执。审批产物 ID 与 Blob ID 分别保留 92 与 80 字符，稀疏游标、审批、二进制字节和原生纳秒事件均核对通过。未结算及错误索引分别在 6.22 秒和 7.69 秒通过拒绝复验，CLI 标准输出为空。候选暂存、对账和启写继续验收。 [真库导出验收回执](scylladb-mysql-reverse-typed-rows-verification-receipt.json)。
+
+### 4.4 ScyllaDB 到 MySQL 候选事务暂存
+
+真库使用原 MySQL 8.4.13、认证 TLS ScyllaDB v25 和独立 MySQL 8.4.13 候选实例。SQL 053 记录版本、摘要与应用时间，候选列核对 191 字符及 DATETIME(6)。业务行、102 条原生记录和 1 条回执同一事务提交。真实源末步拒绝和候选回执写入失败均让整批回滚。首次暂存、无源重放和独立无源核验回执逐字节一致。窄主键、原生归档篡改及普通运行登录启动均被拒绝。真库竞态用例通过 21.30 秒。继续对账原生执行记录及验收启写。 [真实三库暂存回执](scylladb-mysql-reverse-candidate-verification-receipt.json) · [运维手册](scylladb-mysql-reverse-candidate.md)。
+
+### 4.4 ScyllaDB 原生执行记录对账预检
+
+真库预检以已独立核验的候选暂存回执为输入，仅使用候选只读账号，在两端源连接均缺席时复核终态运行、租约代数、审批、稀疏事件游标、清理及名额释放。首次复验识别到运行 JSON 省略租约代数，改用原生列后以 21.50 秒通过。错误回执退出码为 1，标准输出为空。预检列出清理载荷读回、纳秒时间精度、Runner 历史写入、标识列宽和旧会话退役五项。核对后候选仍保留 2 条运行、102 条归档及 1 条暂存回执，三张 Runner 历史表均为空。 [真实三库只读预检回执](scylladb-mysql-reconciliation-preflight-verification-receipt.json)。
+
+### 2.1 普通项目定时调度存储
+
+普通项目调度使用选定存储完成路由、认领、执行记录及共享发布。认领与执行历史同一事务提交，完成状态、统计和通知发件箱一同写入。SQLite、MySQL 8.4.13、PostgreSQL 16.15 三库竞态合同通过。8 项 HTTP、42 项调度与 Cron、19 项仓储及 5 项引擎回归通过。另有 6 项旧 MySQL 子用例因单独连接变量未配置而跳过。 [三库及路由验收回执](project-schedule-storage-contract-verification-receipt.json)。
+
+### 4.4 ScyllaDB 反向候选 Runner 历史目录 054
+
+候选 MySQL 的独立 SQL 054 在真实三库中完成安装、审计和逐字节重放。Runner 任务及事件标识列扩至 191 字符，保留 DATETIME(6) 与精确 UTC 纳秒时间列。常规 SQL 读取通过旧日期列回退、精确时间读取与清理载荷两项竞态测试。三库用例在 23.36 秒通过，核对 DDL 中断续跑、错误回执、未锁账号和时钟列篡改拒绝。原暂存回执仍可复核，Runner 历史表仍为空。产品用例退出码为 0。Docker 首次清理短暂断连使外层脚本退出 1，随后补验容器、网络与 RAM 卷全部清理。 [054 真实三库验收回执](scylladb-mysql-runner-history-catalog-054-verification-receipt.json)。
+
+另起独立 MySQL 8.4.13 测试库补跑此前跳过的 6 项调度回归。执行统计、搜索转义、使用量、历史保留及删除、派发上限与共享版本全部通过竞态测试，总用时 15.798 秒。本次无跳过。测试容器和 RAM 卷已清理。 [MySQL 调度补验回执](project-schedule-legacy-mysql-regression-receipt.json)。
+
+### 4.4 ScyllaDB 反向候选 Runner 历史写入 055
+
+真实原 MySQL 8.4.13、认证 TLS ScyllaDB 2025.1.17 和独立 MySQL 8.4.13 候选库通过竞态用例，耗时 30.70 秒。SQL 055 在离线候选库提交一条休眠 Runner、两条终态任务、两条稀疏事件和对账回执。普通 SQL 仓储读回清理见证和纳秒时间，旧会话已退役。暂存和独立无源复核回执逐字节一致，最后一次源检查失败及回执插入失败均触发整批回滚。测试资源已清理，候选启写和切换后的回退继续验收。 [055 三库验收回执](scylladb-mysql-runner-history-055-verification-receipt.json)。
+
+### 4.1 MongoDB v21 项目定时派发
+
+当前候选新增 MongoDB 原生项目定时触发。每次触发在本项目按有界窗口检索需求，最多派发一条符合条件的待处理需求。Worker 接手沿用原触发身份，提交前复核租约、需求与工作流版本及权限。Task、Run 和触发回执在同一事务提交。v20 需求日历沿用原入口。
+
+列表、版本化保存和触发历史已接入共用 Rust SDK。MUI 调度页按执行实例能力显示原生项目调度，SQL 调度沿用现有入口。WASM 门户与 Tauri 原生绑定仍需各自核对已登录项目和权限。
+
+真实 MongoDB 7.0.34 单成员副本集通过 7 项顶层竞态用例和 12 项子用例，总耗时 15.875 秒。核对 v17 活跃库拒绝升级且账本不变、v20 至 v21 停机升级、到期接力拒绝旧租约，以及配置、权限、需求和仓库变更拒绝提交。测试夹具修正了 v17 的待应用版本断言，并通过正常入口预置同项目仓库。签名 DMG 的生产二进制保持原样。
+
+首轮签名二进制用例中，v20 需求日历通过。v21 项目触发到达审批后，第二个 API 提交返回 409。复验观察到门禁在 Run 仍运行时已可见，随后 Run 才进入等待状态并释放 Worker 租约。最终夹具等待两 API 和 MongoDB 的相同持久状态，再分别验证旧尝试和正确尝试。后续历史查询每次解码到新切片，避免旧响应中的可选 ID 污染跳过记录。 [真实副本集与首轮签名二进制回执](mongodb-v21-project-schedule-storage-verification-receipt.json)。
+
+最终用同一 macOS 自签 DMG 的执行服务和 Runner 复验，v20 双 Worker 用例通过 6.66 秒，v21 项目派发用例通过 4.04 秒。只有一条派发回执。等待中的第 10 版 Run 在两 API 与 MongoDB 一致，旧审批尝试返回 409，当前尝试返回 200。原 Run 成功结算，工作区清理并释放名额。下一次触发记为跳过，三个业务 ID 均为空。停用后不保留下一次到期时间。隔离源码 18 项哈希一致，测试退出 0。共享源码在冻结后推进 ScyllaDB 返工接口，外层脚本据此返回 1。WASM 和 Tauri 联验继续开放。 [双 Worker 最终真库回执](mongodb-v21-project-schedule-dual-worker-verification-receipt.json)。
+
+新的 Go Hub、Go Portal 和团队门户前端已从冻结源码完成 macOS arm64 候选构建。复核两份原生可执行文件与八份静态资源，包括 Rust SDK 的 WASM。首次构建在 `rust-lld` 装载本机 LLVM 动态库时中断。隔离构建通过私有启动脚本指向同一 Rust 工具链的库路径，源码保持原样。Chromium 项目定时行为与 Tauri 界面仍需分别复验。 [团队门户 WASM 构建回执](mongodb-v21-project-schedule-portal-build-verification-receipt.json)。
+
+首轮浏览器验收使用真实 MongoDB、副本集上的两套 API、实际 Worker 和 Runner。原项目运行到达相同的持久待审第 10 版。Chromium 登录后，测试等待 `GET /api/capabilities` 超时。Rust SDK 的 `SchedulerBootstrap` 实际发出 `GET /api/bootstrap`，项目调度页面从该响应读取能力。首轮在界面写入前结束，保留同一候选的构建产物供复验。
+
+修正监听路径后，Chromium 测试通过实际加载 WASM 摘要、三个调度能力标志及进入项目定时页面的断言，点击了「新建调度」。该轮停在测试定位弹窗中的名称字段，尚未提交定义。
+
+修正 MUI 必填字段定位后，用相同的门户和 WASM 候选在新的 MongoDB 副本集通过 Chromium 真实操作，耗时 12.59 秒。写入账号创建停用定义，返回版本 1，独立执行 API 读回同一记录。只读成员看到原派发和跳过历史，经已加载的 WASM 写入返回 403。请求继续使用项目调度 API。受测执行服务和 Runner 来自同一已核验自签 DMG，Tauri 窗口仍需专项复验。 [MongoDB v21 Chromium 真库回执](mongodb-v21-portal-chromium-verification-receipt.json)。
+
+Tauri 原生 IPC 合同的 1 项测试通过，核对带已认证会话的项目调度列表、保存载荷和原历史路径。独立构建的 macOS arm64 验收应用通过严格签名校验，复验可复用同一应用副本。首轮 IPC 构建缺暂存的 `dist`，补齐原签名包的前端输入后通过。团队 WKWebView 曾因 macOS 分配约 1 GiB 交换空间触发磁盘门槛，停在 Go 编译。已释放闲置构建产物并以较低并发续跑。 [Tauri 原生 IPC 阶段回执](tauri-native-ipc-r2-verification-receipt.json)。
+
+复用了已验签的 arm64 验收应用。在新的 MongoDB 副本集上使用两套 API、两个 Worker 和正式 Runner，原运行到达相同的持久待审第 10 版。团队页实际进入同一个 Tauri 窗口，管理者阶段超时，未取得保存和独立读回回执。测试驱动每轮检查背景退出控件和标题，MUI 编辑器打开时会将这些背景元素标为 `aria-hidden`，使驱动无法处理弹窗。已修正测试驱动，只在进入编辑前核对这些前置条件。独立 DOM 用例复现旧阻塞并通过新驱动的弹窗操作。等待真实 WKWebView 复验。 [Tauri 团队窗口 R3 回执](tauri-wkwebview-r3-verification-receipt.json)。
+
+R4 对修正测试驱动重新编译并验签。使用新的 MongoDB 副本集实际进入同一 Tauri 团队窗口，管理员会话、WASM 摘要和真实编辑器均已确认。真实弹窗打开后在定位已发布 LOOP 和共享 Runner 时超时，尚未保存。当前版 MUI 非原生 Select 通过 `aria-labelledby` 引用 `div` 标签，旧测试驱动只按 HTML `label` 搜索。下一轮按控件的无障碍标签关联定位。 [Tauri 团队窗口 R4 回执](tauri-wkwebview-r4-verification-receipt.json)。
+
+R5 测试驱动按 `aria-labelledby` 限定当前调度弹窗的真实控件，独立验证修复并重新编译、验签。首次预编译因磁盘余量接近 5 GiB 门槛提前停下，尚未启动库或窗口。清理四个闲置且可重建的 Runner 工具副本，物理可用空间从 6,153,011,200 字节增至 7,294,234,624 字节。复验沿用同一份已验签 R5 副本。 [R5 资源回执](tauri-wkwebview-r5-resource-stop-receipt.json)。
+
+R5 沿用同一已验签的验收应用，真实团队 WKWebView 在新 MongoDB 副本集通过，竞态用例耗时 14.55 秒。管理员保存一条停用定义，版本为 1，第二套 API 独立读回。只读成员看到原派发和跳过记录，写入经对应 WASM 返回 403。两套 API 核对同一运行的第 10 版待审状态和已释放租约。R5 为针对界面的验收构建，执行和 Runner 二进制沿用已核验签名包。 [Tauri R5 真库回执](mongodb-v21-tauri-wkwebview-schedule-verification-receipt.json)。
+
+### 4.4 ScyllaDB 到 MySQL 受控启写候选 056
+
+当前候选新增 056 决策账本、唯一候选绑定和独立源审计。决定前复核原 MySQL 持久停写、ScyllaDB 旧登录和连接排空，以及历史回执摘要。授权范围覆盖受限 Worker 仓储启动、心跳、原历史读回和项目名称更新。
+
+首轮两套真实三库在候选绑定处停止。旧快照检查拒绝新增控制记录，修复后独立校验绑定，同时保留历史摘要和旧路径的范围限制。第二轮到达末步故障注入，隔离 MySQL 账号因缺少 `PERSIST_RO_VARIABLES_ADMIN` 无法执行 `SET PERSIST_ONLY`。只补充一次性源库测试权限，继续使用同一候选二进制。 [授权与中止首轮回执](scylladb-mysql-return-056-first-validation-receipt.json) · [MySQL 8.4 系统变量权限](https://dev.mysql.com/doc/refman/8.4/en/system-variable-privileges.html)。
+
+修正后的两套真实三库授权 39.69 秒通过，中止 39.57 秒通过。撤销原库持久停写的注入触发候选事务回滚，恢复后才提交终态。首次决定、无源重放和独立复核逐字节一致。授权候选保留原历史和纳秒事件，并持久写入受限心跳与项目名称。中止候选即使解锁运行账号也拒绝写入。通用执行 API 和启写后的回退继续验收。 [056 受限启写与中止验收回执](scylladb-mysql-return-056-guarded-runtime-verification-receipt.json)。
+
+两个新建隔离 TLS 三库完成 056 正式 `mantis-execution` 进程验收。授权模式通过 42.92 秒。实际 Worker 对外报告正确角色，独立 MySQL 连接验证对应 PID 的心跳续期和 SIGTERM 退出后的删除。中止模式通过 38.52 秒。即使测试解锁候选账号，实际进程仍在监听及提交心跳前拒绝。两档均核对普通 DSN、缺失摘要和错误服务角色。授权档另核对错误回执摘要，两档清理后的心跳条目均为零。通用执行 API 和启写后的回退仍在 4.4 开放。 [056 原生 Worker 真库回执](scylladb-return-056-worker-process-verification-receipt.json)。
+
+下一候选增加 `migration-scylladb-return-post-write-audit`。Worker 停止、候选账号锁定、三个库的围栏复核后，在同一候选只读快照中核对授权项目名称的净变化、过期心跳摘要、原生资料及 055 历史。失效围栏、活心跳和授权范围外的业务变化均应导致审计失败。056 授权没有写前事务日志锚点，报告只证明审计时可见的已提交状态。
+
+授权及中止两套隔离三库的 Go 竞态验收分别通过 53.58 秒与 41.51 秒。授权档由原生 Worker 续租、优雅退出，然后独立审计复核候选 `projects.name` 的净变化并逐字节核对同一结果。越界字段、活心跳、失效围栏以及中止回执都被拒绝。首轮核验账号缺复制应用器状态的精确读取授权，补齐后通过。外层证据收集器沿用旧拒绝条目数，未保留正向 JSON 文件，Go 子测试、拒绝日志及 SQL 读回记录保留。原列值的实际迁回与恢复写入继续按 4.4 验收。 [056 写后真库回执](scylladb-056-post-write-r2-verification-receipt.json)。
+
+### 4.2 ScyllaDB 原生审批退回
+
+候选已接入原生 `/reject` 路由。无仓库的单 Shell 工作流可从末尾人工关卡退回已发布版本指定的原上游节点。同一 Run、派发键和 Runner 名额保持原身份，新的脚本尝试使用独立任务标识。运行分区条件写记录拒绝人、拒绝理由、旧任务及产物。日志游标串接旧尝试，新尝试完成后进入下一次待审批。
+
+Runner 至少为 0.13.6。准备、开始及报告阶段核对原工作区身份。带现存检查点的返工继续等待单独支持。原生多尝试历史的反向暂存和对账按 4.4 独立验收。
+
+Runner 工作区用例通过竞态测试。在原工作区写入返工意见时以文件替换旧符号链接，链接目标保持原值。原工作区缺失或被替换时，Runner 拒绝执行且未创建新目录。此用例覆盖本机文件系统，实际 ScyllaDB 双 Worker 和网页退回由独立用例验收。 [Runner 工作区验收回执](scylladb-native-rework-runner-workspace-verification-receipt.json)。
+
+两套隔离 ScyllaDB 2025.1.17 分别运行既有审批和新退回用例。既有回归用独立 API、Worker、Runner 和 Hub 通过，耗时 11.49 秒，原任务和 `tasks.md` 均收到回写。新退回用例中，两次并发退回分别返回 200 和 409，同一 Run 完成第二次 Shell 执行。测试篡改旧 Runner Task 证据后，日志接口返回 400 并拒绝读取。夹具原预期 500，首轮因此停在再次审批之前。 [真库审批及退回首轮回执](scylladb-native-approval-and-rework-r3-verification-receipt.json)。
+
+修正 HTTP 断言后，在新建隔离库中以测试挂载的 HTTP 路由和同一批生产 Worker、Runner 二进制复验通过，耗时 13.76 秒。第二个 Worker 接手同一 Run，Runner 在原工作区读取返工理由。两次尝试的日志身份、游标与产物均保留。旧审批和超过次数的退回返回 409，当前尝试批准后释放原名额。用原派发键重放返回同一已成功 Run。ScyllaDB 通用工作流、团队 Web/Tauri 的退回操作与目标拓扑继续按原合同验收。 [原生审批退回最终真库回执](scylladb-native-gate-rework-live-verification-receipt.json)。
+
+### 4.4 ScyllaDB 已结算返工历史的反向暂存
+
+当前候选将同一 Run 的各次 Shell 任务纳入类型化导出、053 暂存和 055 对账。保留任务 ID、局部稀疏事件、纳秒时间、Run 全局日志游标及各次产物。旧拒绝以冻结账号、Run 审计和返工正文摘要共同核对。最终审批、清理和 Runner 名额依原凭据核对。单尝试旧历史、迁移 053–056 的 SQL 字节和既有回执格式继续沿用。
+
+真库返工历史在三套隔离实例中通过 30.36 秒的竞态验收。普通 MySQL 读回两次 Shell 任务和一次清理任务，共三条任务、五条事件。暂存、独立核验和重放的 055 回执原字节一致。篡改旧任务版本后，独立夹具拒绝导出，耗时 8.55 秒。旧单尝试真库回归通过 28.67 秒。稀疏全局游标测试也通过。此次范围止于 055 离线对账。多尝试候选的 056 运行时与启写后回退仍按 4.4 验收。 [055 多尝试真库回执](scylladb-multi-rework-055-verification-receipt.json)。
+
+### 4.4 ScyllaDB v26 将已审计项目数据迁回
+
+候选新增独立 v26 恢复账本，将 056 后已审计的 `projects.name` 净变化迁回同一 ScyllaDB 项目的原生设置。已编写准备、条件更新和独立复核命令。项目更新比对原设置、项目版本、成员版本、操作标识和更新时间。恢复账号只具备项目表与新增账本的对应权限，旧 handoff 表不授予写权限。两端 MySQL 在此流程继续停写。隔离 ScyllaDB 的真实 CQL 竞态用例通过，4.22 秒。并发条件写只更新一次版本，原 handoff 围栏保持不变。完整三库恢复、独立端到端读回及普通 Worker 重新接管继续验收。 [ScyllaDB v26 CQL 条件写回执](mantis-scylla-v26-cas-live-verification-receipt.json)。
+
+单独的 TLS 权限组件已启动隔离 ScyllaDB，控制器在前置核验阶段拒绝，尚未进入账号授权、条件写入和独立读回。该轮保留原单机 CQL 通过记录。 [v26 TLS 权限组件首轮回执](mantis-scylla-v26-tls-cql-r1-verification-receipt.json)。
+
+R2 保留原有权限检查，定位到 Docker Desktop 挂载来源核对。认证 TLS 节点已启动，控制器在核对只读配置与证书挂载时拒绝。组件尚未授权恢复账号，三个库的回退继续开放。 [v26 TLS 权限组件 R2 回执](mantis-scylla-v26-tls-cql-r2-verification-receipt.json)。 R3 分别核对容器创建与运行两态。运行态仅为两个预期只读绑定的完整路径增加 `/host_mnt` 前缀，其余类型、目的地和只读属性不变。下一轮在受控夹具比较这两种完整路径，同时保留证书、容器身份与权限核验。 [v26 TLS 权限组件 R3 回执](mantis-scylla-v26-tls-r3-verification-receipt.json)。
+
+R4 在真实 TLS 节点通过持久目录与挂载核验，恢复阶段停在精确逐表授权的读取。对应版本的 `LIST ALL PERMISSIONS` 返回四列，其中前两列分别为 `role` 与 `username`。测试控制器改按完整列名核对主体一致与两张表各两条授权，待同一夹具复验。 [v26 TLS 权限组件 R4 回执](mantis-scylla-v26-tls-r4-verification-receipt.json)。 [2025.1.17 权限列表源码](https://github.com/scylladb/scylladb/blob/scylla-2025.1.17/cql3/statements/list_permissions_statement.cc#L80-L125)。
+
+R5 在真实单节点 ScyllaDB 的认证 TLS 组件通过，耗时 11.85 秒。保留预检、目录、应用和独立核验四份回执。恢复账号权限限定到指定两张表，原 handoff 围栏保持，角色退役后再次登录被拒绝。独立核对原项目版本及恢复账本。夹具使用预先存在的试验管理员。原 056 封存角色重新受理、完整三库迁回和原 Worker 接管继续验收。 [v26 TLS 权限组件真库回执](mantis-scylla-v26-tls-r5-verification-receipt.json)。
+
+三库回退还需解决封存后的角色启用。当前验收镜像 ScyllaDB 2025.1.17 的维护套接字拒绝 `ALTER ROLE`，该版本文档的密码恢复流程会删除已有授权数据。2026.2 手册已记载通过维护套接字修改角色密码。选择该路径时仍须用固定镜像复验角色恢复登录、维护入口退出及旧 Worker 持续拒写，再执行三库恢复。 [2025.1.17 角色管理源码](https://github.com/scylladb/scylladb/blob/scylla-2025.1.17/auth/maintenance_socket_role_manager.cc#L46-L67) · [2025.1 恢复文档](https://docs.scylladb.com/manual/branch-2025.1/troubleshooting/password-reset.html) · [2026.2 恢复文档](https://docs.scylladb.com/manual/branch-2026.2/troubleshooting/password-reset.html)。
+
+### 2.1 普通运行评测的存储选择
+
+候选已将启动、列表、详情、SSE 和应用建议接到选定的关系库领域接口。评测加载原日志与遥测，按原运行核对历史评测 ID。应用建议时核对目标归属与版本，共享对象通过项目副本修改。独立目录之间继续使用逐项回执和稳定副本标识。验收须通过双 SQLite HTTP 入口与 SQLite、MySQL、PostgreSQL 既有评测合同，核对授权隔离、版本处理和原有评测记录。
+
+普通 HTTP 的 18 项评测竞态回归通过，总耗时 12.857 秒。双独立 SQLite 用例核对了评测实际读取的账号、项目政策、日志遥测和原历史 ID，验证跨项目权限、建议目标版本冲突及重放。首次编译中的 StaffID 类型修正只涉及测试夹具。[运行评测 HTTP 回执](run-eval-selected-storage-http-verification-receipt.json)。
+
+SQLite、MySQL 8.4.13 和 TLS PostgreSQL 16.15 均通过同一仓储竞态合同，覆盖并发启动、旧 Worker 策略、结果与建议回执、运行删除后的评测拒绝。PostgreSQL 以独立运行角色核对。 [运行评测三库回执](mantis-runeval-three-relational-store-verification-receipt.json)。
+
+### 2.1 运行预览的存储选择
+
+候选将预览查询、下载、会话及后台恢复接到已选定的运行和预览领域接口。恢复候选继续使用已有的 SQL 缺失归档查询。撤销会话在一次更新中限定预览 ID 和会话 ID，避免跨预览写入。已补充双独立 SQLite 的 HTTP 和引擎回归，以及现有三库合同的撤销用例，待执行复验。
+
+首轮竞态执行中，SQLite、TLS PostgreSQL 和 MySQL 仓储合同、预览服务及选定存储的引擎恢复用例通过。双 SQLite HTTP 用例中的项目外用户读取预览返回 200，预期 403。普通 HTTP 套件退出 1。原因是夹具首次创建 Run 时缺项目归属，后续写入不能改动准入时已经固定的归属，因而触发旧的无项目预览规则。 [运行预览首轮回执](run-preview-selected-storage-first-verification-receipt.json)。
+
+修正夹具后，双 SQLite HTTP 及引擎恢复竞态通过。项目外用户查询预览和下载均返回 403。只读成员可下载，修改设置和删除被拒绝。跨运行撤销不改变另一条会话，事件与操作只写入选定存储。真实 MySQL 8.4.13 的旧版 ZIP 路由验证了完整下载和 Range 206。SQLite、MySQL 和 TLS PostgreSQL 16.15 预览合同均再次通过。 [预览最终真库回执](mantis-preview-2.1-selected-storage-live-verification-receipt.json)。
+
+### 2.1 项目归档的存储选择
+
+普通项目归档使用选定 Run 的活跃轻量投影，旧运行再经选定 Issue 查询归属。双 SQLite 的选定存储用例与历史归档恢复用例均通过竞态测试，覆盖同 ID 干扰、终态过滤、项目权限、定时任务阻止及读取故障 409。归档仍在检查后单独提交，并发启动或启用任务可能在其间写入。常规执行进程使用同一个选定关系库。拟复用库内项目事务边界，覆盖运行提交、需求首跑预留及手动和自动定时任务的开始、启用和恢复。在同一 SQLite 文件上的双执行 API 竞态试验确认，新派发、启用已有定时以及保存启用定义这三类操作均可与归档同时提交。该证据确认一致性问题，事务修复及回归继续开放。 [归档并发一致性回执](mantis-project-archive-concurrent-write-verification-receipt.json)。
+
+独立 SQL 仓储候选通过两项竞态回归。项目事务可识别持久的活跃运行、需求预留与调度记录。两个普通 SQLite 连接核对归档与启用调度的串行结果。HTTP 和普通派发入口仍待合入与验收。 [归档 SQL 仓储回执](project-archive-sql-boundary-verification-receipt.json)。
+
+叠加运行与需求首跑围栏后，四项仓储竞态回归通过。归档先提交时仍能保留原派发键和需求首跑资格。新运行或需求预留先提交时会阻止归档。已有运行继续推进和收尾。普通 HTTP 入口及旧 Issue 变更项目仍待接入。 [运行与需求预留仓储回执](project-archive-dispatch-boundary-verification-receipt.json)。
+
+普通 HTTP 入口和旧 Issue 的项目范围检查已进入同一候选。首轮 HTTP 九项竞态回归通过，包括两个 API 的归档与派发、启用调度互斥，以及恢复项目后保留首次派发资格。仓储包的六处旧分析测试依赖原夹具写入方法，组合命令以退出码 1 结束。修正测试夹具兼容后仍需组合复验。 [归档 HTTP 首轮回执](project-archive-four-batches-verification-receipt.json)。
+
+R2 增加仅供分析测试使用的既有夹具兼容方法。组合预编译因物理磁盘余量低于 5 GiB 中止。已清理闲置 Runner 缓存，将可用物理磁盘恢复到 6,832,152,576 字节。改用同一隔离缓存串行复验仓储与 HTTP。 [归档 R2 资源回执](project-archive-r2-resource-stop-receipt.json)。
+
+R3 串行执行五批补丁的组合回归。仓储 11 项、历史分析 2 项、普通 HTTP 9 项共 22 项顶层测试均通过 Go 竞态检测。双 API 共用同一个 SQLite 文件，验证归档与新派发、启用调度、保存启用定义互斥，恢复后被拒绝的首次派发仍可使用原任务标识。五批补丁合入时逐文件核对通过，清单 SHA-256 为 `c587e3fd27d1ceae77794e5b4875f0e684931d3a9dc42db88eda4b4262e1f6bd`。本轮没有运行 MySQL 或 PostgreSQL 真库并发用例。[归档 R3 回执](project-archive-r3-verification-receipt.json)。
+
+#### 中断预约的处理边界
+
+旧进程可能在已经提交 Issue 首跑预约后中断，留下无 Run 关联的排队 Task。这类历史记录会阻止归档。现有任务读接口与自动对账无法恢复这类预约。仍需在选定 SQL 库中基于持久预约代次，区分补联已经提交的 Run 和有证据的放弃预约，保留 Task 身份、首跑资格及审计记录。 [项目归档与旧 MCP 回归回执](mantis-project-archive-selected-storage-verification-receipt.json)。
+
+第一步仅补联已提交的原运行。项目 Owner 或平台管理员使用 `POST /api/issues/:id/tasks/:taskId/recover-dispatch`，服务端从原需求确定项目，在同一个关系库事务内重新核对项目归属、需求、任务和原运行。客户端不能指定目标 Run。保留原任务、原运行和历史，重复请求不得新增运行。无证据、存在歧义或状态冲突时保留现场，不得推断可以重派。正常派发迟到时须避免覆盖已补联的状态。
+
+2026-12-15 已接通普通 SQL 的 HTTP 路由。处理时先锁项目、需求和预约，按任务标识读取至多两个顶层运行 ID，只有一个候选时再锁该主键并复核归属、工作流和运行状态。子运行不参与补联。返回的任务会裁剪仓库内部字段。普通派发按主键绑定，迟到的同一运行写入返回现有记录，任务被删除后不得重建。旧数据的运行缺少直接项目字段时沿用原需求归属。查询仍可能扫描运行表，未做大数据量性能验收。
+
+双 API 和两个独立连接共享 SQLite 文件。项目 Owner 和管理员并发请求均返回 200，重放保留任务更新时间，已完成运行恢复关联后允许归档。匿名 401、越权 403、错误方法 405、无候选或多个候选 409、混合存储 501。仓储与历史分析 17 项、HTTP 15 项顶层竞态测试通过，包含 R3 的 22 项。该结果只覆盖当前 SQL 路径，不证明固定后端、真实双机或生产容量。
+
+OpenAPI 的 `recoverIssueTaskDispatch` 与 Rust `IssueCall::RecoverDispatch`、TypeScript `platform.issues.recoverDispatch(issueId, taskId)` 共用无请求体的 POST。OpenAPI 3 项、Rust 需求模块 6 项和 TypeScript 25 项通过。隔离环境补齐 Web 类型依赖和三条项目定时请求示例后，生成清单与前端检查通过，覆盖 138 个选择器和 372 个 Rust 操作。本轮跳过 4 个 MySQL 或 PostgreSQL 子用例、3 个需要在线 Hub 的 TypeScript 用例。未新增前端按钮。[中断派发补联与 SDK 验收回执](issue-dispatch-follow-up-final-verification-receipt.json)。
+
+第二步处理从未创建运行的历史预约。项目 Owner 或平台管理员使用 `POST /api/issues/:id/tasks/:taskId/abandon-dispatch`，提交 `expectedGeneration` 与 `reason`。代次 0 代表旧版预约。执行该操作前，运维先停止旧版 API 与 Worker，核对数据库无旧版写入连接，再以 `legacyWritersDrained: true` 确认。该字段记录操作人的确认，服务进程无法根据 HTTP 参数判断所有旧版实例是否已退出。对已升级的普通 SQL 写入，新版以数据库中的预约代次判定旧请求是否仍可创建运行。
+
+释放操作检查原运行缺失并保留审计回执。无运行的预约可释放，同一预约重放返回原回执，首次派发沿用原 Task ID 和创建时间。新代次在同一事务验证项目、需求、Task 和代次，再提交运行、任务关联及需求状态。若原运行已提交，释放返回冲突，使用补联入口保留原运行。预约账本由 SQLite SQL v2、PostgreSQL SQL v6、MySQL SQL 文件 057（执行审计计划 v3）创建。PostgreSQL 升级后重新应用部署角色授权脚本。账本尚未进入跨数据库迁移和反向导出清单。涉及后端切换的项目应等待账本随迁移验证通过后再使用该操作。本轮复验记录单独更新。
+
+### 4.1 与 4.2 固定执行配置的 MCP 路由
+
+当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

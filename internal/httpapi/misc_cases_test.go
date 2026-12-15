@@ -265,7 +265,7 @@ func TestMiscProjectPlaybooksPermissionsAndAssignments(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h := &projectsHandlers{deps: &deps{repo: f.s}}
+	h := &projectsHandlers{deps: &deps{repo: f.s}, store: f.s.ProjectsRepo}
 	if err := h.applyProjectPlaybook(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestMiscProjectPlaybooksPermissionsAndAssignments(t *testing.T) {
 	c.Request.Body = io.NopCloser(strings.NewReader(`{"id":"cvb-direct","name":"direct"}`))
 	c.Request.ContentLength = int64(len(`{"id":"cvb-direct","name":"direct"}`))
 	c.Request.Header.Set("Content-Type", "application/json")
-	(&projectsHandlers{deps: &deps{repo: f.s}}).projects(c)
+	(&projectsHandlers{deps: &deps{repo: f.s}, store: f.s.ProjectsRepo}).projects(c)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("direct unauthenticated project = %d: %s", rec.Code, rec.Body.String())
 	}

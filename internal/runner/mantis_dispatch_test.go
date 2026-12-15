@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-
 	"path/filepath"
 	"strings"
 	"sync"
@@ -26,10 +25,23 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 )
 
 func TestMantisHubDispatchThroughRunner(t *testing.T) {
 	testMantisHubDispatchThroughRunner(t, "success")
+}
+
+func TestMantisHubDispatchThroughPostgresExecution(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_DISPATCH_RUNNER_DSN")
+	if dsn == "" || os.Getenv("MANTIS_HUB_BIN") == "" {
+		t.Skip("set MANTIS_HUB_BIN and MANTIS_EXECUTION_TEST_POSTGRES_DISPATCH_RUNNER_DSN")
+	}
+	store, err := repo.OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testMantisHubDispatchOnExecution(t, "success", "sqlite", "", store)
 }
 
 func TestMantisHubDispatchSendsReviewNotice(t *testing.T) {
@@ -159,9 +171,14 @@ func testMantisHubDispatch(t *testing.T, scenario, postgresDSN string) {
 }
 
 func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN string) {
+	t.Helper()
+	testMantisHubDispatchOnExecution(t, scenario, driver, postgresDSN, nil)
+}
+
+func testMantisHubDispatchOnExecution(t *testing.T, scenario, driver, postgresDSN string, store *repo.Store) {
+	t.Helper()
 	managed := driver != "sqlite"
 
-	t.Helper()
 	late := scenario == "late-outcome" || scenario == "revoked-agent"
 	loseReceipt := scenario == "lost-receipt" || late
 	sameRequestRecovery := scenario == "gateway-receipt" || scenario == "timeout-receipt" || scenario == "empty-receipt"
@@ -174,9 +191,14 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		t.Skip("build mantis-hub and set MANTIS_HUB_BIN for the two-module acceptance")
 	}
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
-	platform, store, _ := newDaemonTestServer(t)
+	var platform *httptest.Server
+	if store == nil {
+		platform, store, _ = newDaemonTestServer(t)
+	} else {
+		platform, store, _ = newDaemonTestServerWithStore(t, store)
+	}
 	if err := store.PutUser(domain.User{LoginName: "mantis-acceptance"}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("create execution user: %v", err)
 	}
 	user, ok := store.UserByLoginName("mantis-acceptance")
 	if !ok {
@@ -472,7 +494,27 @@ func testMantisHubDispatchBackend(t *testing.T, scenario, driver, postgresDSN st
 		t.Fatalf("unexpected Runner binding: %+v (%v)", binding, err)
 	}
 	if scenario == "web-review" {
-		verifyPlatformWebReview(t, ctx, store, definition, platform.URL, hubURL, binary, webAccount, agent.Token, ownerKey, imported[0].ID, user)
+		if os.Getenv("MANTIS_DESKTOP_WORKBENCH") == "1" {
+			secondProject := domain.Project{ID: "second-execution", Key: "second-execution", Name: "Second execution", OwnerID: user.ID}
+			if err := store.PutProject(secondProject); err != nil {
+				t.Fatal(err)
+			}
+			secondWorkflow := definition
+			secondWorkflow.ID, secondWorkflow.ProjectID = "second-workflow", secondProject.ID
+			if err := store.PutWorkflow(secondWorkflow); err != nil {
+				t.Fatal(err)
+			}
+			runHub("", "project", "-url", hubURL, "-project", "second")
+			runHub("", "dispatch-bind", "-url", hubURL, "-project", "second", "-loopforge-url", platformURL,
+				"-loopforge-project", secondProject.ID, "-workflow", secondWorkflow.ID, "-runner", machine.ID)
+		}
+		verifyPlatformWebReview(t, ctx, store, definition, platform.URL, hubURL, binary, webAccount, agent.Token, ownerKey, imported[0].ID, user, platformToken)
+		runHub("", "sync", "-url", hubURL, "-project", "demo", "-change", "runner", "-file", checklist)
+		written, err := os.ReadFile(checklist)
+		if err != nil || string(written) != strings.Replace(content, "[ ]", "[x]", 1) {
+			t.Fatalf("approved task was not written back to tasks.md: %q (%v)", written, err)
+		}
+		t.Log("Hub review synced the original tasks.md")
 		return
 	}
 	if replay := runHub("", bindingArgs...); string(replay) != string(originalBinding) {

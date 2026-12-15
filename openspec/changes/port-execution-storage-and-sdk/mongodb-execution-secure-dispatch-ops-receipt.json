@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "targetVersion": 7,
+    "latestManifest": "007_run_access.json",
+    "sha256": "3bcd8626c9928de5aa0d031a5eae752f47dce9b94705679008a0605c5a05f3f2",
+    "newMigration": false
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "fixedTargetRaceRuns": 3,
+    "fixedTargetTestSeconds": 8.216,
+    "packageCorpusRaceRuns": 3,
+    "packageCorpusSeconds": 110.82,
+    "packageCorpusPassingCasesPerRun": 52,
+    "packageCorpusScope": "single-member replica set, excluding opt-in HA and 64 MiB stress cases",
+    "verified": [
+      "denied new dispatch leaves no command, run, or reserved quota",
+      "project-authorized replay returns the committed identity after the Runner goes offline",
+      "concurrent revocation invalidates an older promotion snapshot",
+      "revoked queue head is finalized and the next authorized run is promoted",
+      "in-flight Runner result remains fenced by the original task attempt",
+      "temporarily offline or failed authorization reads retain the queue head"
+    ]
+  },
+  "administration": {
+    "entrypoint": "mantis-execution -db-driver mongodb -db-action status|init|upgrade",
+    "verification": [
+      "actual binary and Makefile commands on temporary MongoDB databases",
+      "read-only empty status, explicit initialization and repeat upgrade",
+      "resume v6 to v7 migration and preserve applied history",
+      "refuse checksum corruption and future version without rewriting history",
+      "refuse databases containing Hub or other application collections",
+      "normal production service startup remains gated"
+    ],
+    "makeAuditVersions": [0, 7, 7, 7],
+    "finalRaceRuns": 3,
+    "cliConfigurationTestSeconds": 3.87,
+    "catalogTestSeconds": 10.923,
+    "remoteTLS": "connection configuration validation only; no remote TLS target exercised"
+  },
+  "runner": {
+    "test": "TestMongoRunnerDaemonTerminalAndOutput",
+    "raceRuns": 3,
+    "packageSeconds": 7.697,
+    "scope": "MongoDB secured dispatch creates the linked run, fixture explicitly queues its terminal task, actual daemon uses HTTP and WebSocket to register and claim, and MongoDB persists the first attempt, log and output files"
+  },
+  "verification": {
+    "localLogDirectory": "/tmp/msecure.i5EMbj"
+  },
+  "remaining": [
+    "compose the MongoDB execution adapter in the full service runtime",
+    "implement automatic and child-run scheduling and remaining execution domains",
+    "verify real approval and Hub writeback on MongoDB",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and source cutover"
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "task": "deliver-mantis-execution-desktop-web/4.1",
+  "recordedAt": "2026-12-12T23:12:14.927343+00:00",
+  "topology": {
+    "desktop": "macOS arm64, real Tauri WKWebView with test DOM driver",
+    "portal": "two distinct loopback HTTPS team addresses behind TLS termination",
+    "hubDatabase": "PostgreSQL 16.15 / verify-full / SQL 059",
+    "executionDatabase": "SQLite / SQL 001"
+  },
+  "fixture": {
+    "certificateSHA256": "7dd27ecf959421b9b04f7981ad5574f23bd239488e560acc4ce7e46c070635fc",
+    "signedFixtureBinarySHA256": "1a3369182404dff4afe8d42fec0215a31295d1129422b6dd1be063d9367276f4",
+    "trust": "isolated certificate anchor with native hostname and certificate verification in WKWebView",
+    "systemTrust": "same certificate rejected by system trust after test"
+  },
+  "portalSHA256": "be45447a39535f9a2011500b8421e2d5c215405d33d2d06ed11d76e633057584",
+  "negativePreflight": [
+    "unrecognized certificate",
+    "certificate does not match hostname",
+    "portal protocol 2"
+  ],
+  "secureHttpOnlyCookieExpiryConfirmed": true,
+  "teamAddressesIsolated": true,
+  "beforeFix": "HTTPS browser Origin failed the internal HTTP Hub origin check",
+  "afterFixScopedHTTPSDispatchStatus": 200,
+  "scopedProxyRegression": {
+    "sameHTTPSOrigin": 201,
+    "crossOrigin": 403,
+    "missingOriginWithSession": 403,
+    "duplicateOrigin": 403
+  },
+  "business": {
+    "project": "portal-first",
+    "task": "task_e9519b687b278d46e459c7bafa51729d1a5ce16f6ba190349c26e6ab31f50b24",
+    "run": "run-1797117020881421000",
+    "runner": "runner-XO5tO558Qgobed0L",
+    "request": "runner-dispatch-8d7a9cd6a57e6717eab85729207c9ed3",
+    "reviewer": "a_7f3210662bc6e627d00038c890ca4ab82d13f5741bf059534ee873faa22ce942",
+    "adminUser": 2,
+    "node": "gate",
+    "worker": "shell",
+    "result": 42,
+    "runStatus": "succeeded",
+    "hubStatus": "done",
+    "remoteDesktop": [
+      "Mantis WKWebView acceptance: open-run verified",
+      "Mantis WKWebView acceptance: viewer verified",
+      "Mantis WKWebView acceptance: viewer-revoked verified",
+      "Mantis WKWebView acceptance: admin-ready verified",
+      "Mantis WKWebView acceptance: open-other verified",
+      "Mantis WKWebView acceptance: isolated verified",
+      "Mantis WKWebView acceptance: open-return verified",
+      "Mantis WKWebView acceptance: restored verified",
+      "Mantis WKWebView acceptance: expired verified",
+      "Mantis WKWebView acceptance: renewed verified",
+      "Mantis WKWebView acceptance: approve verified",
+      "Mantis WKWebView acceptance: desktop-logout verified",
+      "Mantis WKWebView acceptance: desktop-dispatch verified"
+    ],
+    "desktopDispatch": {
+      "task": "task_0972f80b51d56ebb6b31002003a7b7f4e97200a9e5e3466d723b8a05295ff508",
+      "run": "run-1797117037293747000",
+      "request": "runner-dispatch-1666f0faf2e49e02d9d355b1f9563e75",
+      "runner": "runner-XO5tO558Qgobed0L",
+      "status": "waiting_approval"
+    },
+    "nodeApproval": {
+      "userId": 2,
+      "login": "portal-codex-admin",
+      "attempt": 1,
+      "reworkCount": 0
+    },
+    "hubReviewReplay": "review-09bf918db77b07fc5cbad1bff9922eab",
+    "roles": {
+      "member": "dispatch granted, Hub review denied",
+      "viewer": "read granted, dispatch and both reviews denied",
+      "foreignHubStatus": 403,
+      "foreignRunStatus": 403,
+      "admin": "node approval and Hub review granted"
+    },
+    "writeback": {
+      "repository": "repo_73bf2de6e5724d7b86f8a4f84679c220486388ef3569e815985fb6e08e5d2526",
+      "path": "openspec/changes/team-codex/tasks.md",
+      "before": "6909b244d48bfd2ecda5ad95524201bd914c8e6471daebbf6739ffe283a854f7",
+      "after": "67c3340c74cf0b39e52d3e8e618698b2386bb64c680ff8c6f5d383a2c46c34b1",
+      "client": "rust"
+    }
+  }
+}

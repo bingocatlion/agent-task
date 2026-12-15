@@ -73,9 +73,11 @@ func resolveGateMCPBinary(targetOS, targetArch string) (string, error) {
 		for _, name := range []string{
 			fmt.Sprintf("agentflow-gate-mcp-%s-%s", targetOS, targetArch),
 			"agentflow-gate-mcp",
+			"mantis-gate-mcp",
 		} {
+			hostTarget := targetOS == goruntime.GOOS && targetArch == goruntime.GOARCH
 			path := filepath.Join(dir, name)
-			if validExecutableFile(path) && (name != "agentflow-gate-mcp" || targetOS == goruntime.GOOS && targetArch == goruntime.GOARCH) {
+			if (strings.HasSuffix(name, "-"+targetOS+"-"+targetArch) || hostTarget) && validExecutableFile(path) {
 				return path, nil
 			}
 		}

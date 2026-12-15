@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 4,
+    "manifest": "004_execution_workflows.cql",
+    "sha256": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+    "preservedV1SHA256": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+    "preservedV2SHA256": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+    "preservedV3SHA256": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+    "fixture": "ScyllaDB 2025.1.17, native linux/arm64, single node with one shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "5676f3b5a85d5fa08697526d5b85c7eef348d8500cd6130ca7f657636f50a8fb",
+    "priorFixture": "The native CLI upgrades a provisioned v3 keyspace with exact v1 through v3 CQL, ledger rows and fixed data anchors. The Go integration test also installs v3 alone and uses the original storage writers to create its fixtures.",
+    "statusVersions": [3, 4],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "runAccountProjectRunnerBytesAndWriteTimesPreserved": true,
+    "legacyArtifactMetadataPreserved": true,
+    "listenerObserved": false
+  },
+  "workflow": {
+    "partitionKey": "workflow_id",
+    "catalogBuckets": 32,
+    "catalogReadConcurrency": 8,
+    "maximumEncodedPayloadBytes": 4194304,
+    "maximumHistoryEntriesReturned": 20,
+    "verified": [
+      "Two connections contend for the same revision. One edit wins and the previous graph is saved exactly once in the same conditional partition batch.",
+      "Repeated publication returns the same release. Restoring a historical graph creates a new revision, while the old state cannot edit or restore a deleted and recreated workflow.",
+      "An effective generic workflow shadows a regular workflow with the same ID. Generic graph changes and independent role edits preserve the current bundle assets.",
+      "Stale directory candidates cannot materialize definitions, shadow a live project workflow or make a deleted workflow reappear in the catalog.",
+      "A 1.5 MiB edit retains both the complete current graph and its complete predecessor. A payload above 4 MiB leaves both unchanged."
+    ]
+  },
+  "http": {
+    "test": "TestScyllaExecutionWorkflowHTTPPermissionsAndHistory",
+    "scope": "The fixed server's production workflow routes and authorization handlers are mounted with ScyllaDB accounts, personal tokens, project membership and workflows. The legacy asset validation fixture is SQLite-backed.",
+    "verified": [
+      "A member edits a project workflow, a viewer can inspect it but cannot edit, restore or publish it, and an unrelated project member cannot see its definition or history.",
+      "A platform administrator edits the generic definition; unrelated users can read it and retrieve its bundled agents according to the existing catalog policy.",
+      "A second ScyllaDB connection transfers a workflow specifically between the handler snapshot read and project authorization. Both a history read and a publish return HTTP 409; the old project member's fresh history request returns HTTP 403, and the destination owner can read it."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv4.32iU6B",
+    "nativeCLIMigrationLog": "scylla-v4-cli-receipt-verified.log",
+    "preUpgradeAnchorsLog": "cli-v3-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v3-anchors-after-trimmed.log",
+    "focusedStoreLog": "scylla-v4-store-retry.log",
+    "focusedStorePackageSeconds": 3.604,
+    "workflowHTTPLog": "scylla-v4-http-retry.log",
+    "workflowHTTPPackageSeconds": 3.396,
+    "fullStoreRaceLog": "scylla-v4-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 32,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 114.411,
+    "httpAndPriorRunnerRaceLog": "scylla-v4-http-prior-race.log",
+    "httpAndPriorRunnerRaceCasesPerRepetition": 4,
+    "httpAndPriorRunnerRaceRepetitions": 3,
+    "httpAndPriorRunnerRacePackageSeconds": 42.536,
+    "nativeRunnerSHA256": "49fa7deca75d5b7feea3ec850ba6ddc2b3cb8be25c82993a7ed42110e452c4e3",
+    "mongoBaselineLog": "mongo-workflow-shared-regression.log",
+    "mongoBaselineVersion": "7.0.34",
+    "mongoBaselineCases": [5, 1],
+    "mongoBaselinePackageSeconds": [6.299, 5.027],
+    "sqliteBaselineLog": "sqlite-workflow-shared-regression.log",
+    "sqliteBaselineCases": [5, 4],
+    "sqliteBaselinePackageSeconds": [0.743, 2.156]
+  },
+  "remaining": [
+    "Full execution API and Worker composition, repository bindings, business records, assets, sandbox and workspace storage required by that startup path.",
+    "Target multi-node failover, server-side capacity on each supported backend, and MySQL-to-ScyllaDB migration and rollback."
+  ]
+}

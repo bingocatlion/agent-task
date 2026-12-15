@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 )
 
@@ -70,5 +71,40 @@ func TestPutSyncedIssuePreservesCurrentLifecycle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPutSyncedIssueKeepsProjectAndLatestClarification(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	const id = "sync-stale-project-and-clarification"
+	issue := domain.Issue{ID: id, ProjectID: "platform", Source: "tapd", Title: "before"}
+	if err := s.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := s.Issue(id)
+	if _, err := s.PatchIssue(id, func(current *domain.Issue) error {
+		current.Clarification.Summary = "Saved while the tracker request was in flight"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Title = "refreshed"
+	if err := s.PutSyncedIssue(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	foreign := snapshot
+	foreign.ProjectID, foreign.Title = "another-project", "foreign refresh"
+	result, ok := apperr.As(s.PutSyncedIssue(foreign))
+	if !ok || result.Kind != apperr.Conflict {
+		t.Fatalf("expected project conflict, got %v", result)
+	}
+	stored, _ := s.Issue(id)
+	if stored.ProjectID != "platform" || stored.Title != "refreshed" ||
+		stored.Clarification.Summary != "Saved while the tracker request was in flight" {
+		t.Fatalf("sync changed a local field: %+v", stored)
 	}
 }

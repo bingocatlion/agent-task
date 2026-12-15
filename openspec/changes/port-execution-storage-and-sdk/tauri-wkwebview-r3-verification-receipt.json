@@ -1,0 +1,15 @@
+{
+  "kind": "mantis-v21-tauri-wkwebview-live-verification",
+  "passed": false,
+  "nativeIPCSeparatePassed": true,
+  "nativeIPCSeparateReceiptSHA256": "ec2097fcbc23b86b1ab65bae67c9b7de5dca2e0dc05ae1e6e02156a8d4b06ec7",
+  "freshMongoFixtureExecuted": true,
+  "reusedActivityAppArchiveSHA256": "6489b2ad0704f492ea5dfbcd4df7531d4527c30a8823f7b6779dd12f2457d7b6",
+  "candidateSourceManifestSHA256": "3403a1adbcf3dea455eac1855f62ce5581cc71206eb24c3fab23a034c7d397db",
+  "failure": "Real local team WKWebView timed out during the owner phase before the scheduling save/readback receipt. Underlying native arm64 execution and runner use the signed DMG.",
+  "minimumPhysicalAvailableBytes": 6519185408,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned actual Mongo containers/network cleared, signed input DMG detached, private RAM ejected.",
+  "rawEvidenceFiles": 52,
+  "rawEvidenceManifestSHA256": "ae76ea1dbd96dd1d50a895b58fcdc31dc65166bf109788a6a2ed2c60a3e155db"
+}

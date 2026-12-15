@@ -1,7 +1,6 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"bytes"
 	"errors"
 	"fmt"
@@ -9,6 +8,9 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 )
 
 func checkpointChunkTest(t *testing.T, s *Store) {
@@ -19,16 +21,17 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	}
 	t.Cleanup(func() { s.DeleteRun(run.ID) })
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	token, err := s.BeginWorkspaceUse(run.ID, now)
+	var workspaces runstore.Workspaces = s.RunsRepo
+	token, _, err := workspaces.BeginWorkspaceUsePreemptingSave(run.ID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Larger than one MEDIUMBLOB and the legacy RPC; every row stays <=4 MiB.
 	data := bytes.Repeat([]byte("checkpoint-content"), (20<<20)/18+1)
-	if err = s.SaveWorkspaceCheckpointStream(run.ID, token, now, bytes.NewReader(data)); err != nil {
+	if err = workspaces.SaveWorkspaceCheckpointStream(run.ID, token, now, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
-	meta, _ := s.WorkspaceCheckpoint(run.ID)
+	meta, _ := workspaces.WorkspaceCheckpoint(run.ID)
 	if meta.ArchiveID == "" || meta.ArchiveBytes != int64(len(data)) || meta.ArchiveChunks < 5 {
 		t.Fatalf("manifest %+v", meta)
 	}
@@ -37,7 +40,7 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 		t.Fatal(largeRows, err)
 	}
 	read := func() ([]byte, error) {
-		r, err := s.OpenWorkspaceCheckpointArchive(run.ID)
+		r, err := workspaces.OpenWorkspaceCheckpointArchive(run.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -48,10 +51,10 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	if err != nil || !bytes.Equal(actual, data) {
 		t.Fatal("chunk round trip failed", err)
 	}
-	if err = s.SaveWorkspaceCheckpointStream(run.ID, token, now, &checkpointFailingReader{remaining: workspaceCheckpointInlineBytes + workspaceCheckpointChunkBytes + 100}); err == nil {
+	if err = workspaces.SaveWorkspaceCheckpointStream(run.ID, token, now, &checkpointFailingReader{remaining: workspaceCheckpointInlineBytes + workspaceCheckpointChunkBytes + 100}); err == nil {
 		t.Fatal("partial save succeeded")
 	}
-	current, _ := s.WorkspaceCheckpoint(run.ID)
+	current, _ := workspaces.WorkspaceCheckpoint(run.ID)
 	if current.ArchiveID != meta.ArchiveID {
 		t.Fatal("failed save replaced previous manifest")
 	}
@@ -59,7 +62,7 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	if err != nil || !bytes.Equal(actual, data) {
 		t.Fatal("failed save corrupted previous archive", err)
 	}
-	if err = s.SaveWorkspaceCheckpointStream(run.ID, "stale-token", now, bytes.NewReader(data)); !errors.Is(err, ErrWorkspaceInUse) {
+	if err = workspaces.SaveWorkspaceCheckpointStream(run.ID, "stale-token", now, bytes.NewReader(data)); !errors.Is(err, ErrWorkspaceInUse) {
 		t.Fatal("stale writer committed", err)
 	}
 	if err = s.DB.Model(&workspaceCheckpointChunk{}).Where("run_id = ? AND sequence = ?", run.ID, 1).Update("data", bytes.Repeat([]byte("x"), workspaceCheckpointChunkBytes)).Error; err != nil {
@@ -68,7 +71,7 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	if _, err = read(); err == nil {
 		t.Fatal("corrupt chunk accepted")
 	}
-	if err = s.SaveWorkspaceCheckpointStream(run.ID, token, now, bytes.NewReader(data)); err != nil {
+	if err = workspaces.SaveWorkspaceCheckpointStream(run.ID, token, now, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
@@ -76,7 +79,7 @@ func checkpointChunkTest(t *testing.T, s *Store) {
 	if count != int64(meta.ArchiveChunks) {
 		t.Fatal("staging or obsolete chunks leaked", count)
 	}
-	if err = s.FinishWorkspaceUse(run.ID, token, now, nil, ""); err != nil {
+	if err = workspaces.FinishWorkspaceUse(run.ID, token, now, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.DeleteRun(run.ID); err != nil {
@@ -144,6 +147,19 @@ func TestWorkspaceCheckpointSmallStreamReplacesInlineArchive(t *testing.T) {
 	if got, err := s.WorkspaceCheckpointArchive(run.ID); err != nil || !bytes.Equal(got, next) {
 		t.Fatalf("small chunked archive did not round trip: %q, %v", got, err)
 	}
+}
+
+func TestPostgresWorkspaceCheckpointChunks(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_WORKSPACE_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_WORKSPACE_DSN to a fresh PostgreSQL execution fixture")
+	}
+	s, err := OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	checkpointChunkTest(t, s)
 }
 
 func TestMySQLWorkspaceCheckpointChunks(t *testing.T) {

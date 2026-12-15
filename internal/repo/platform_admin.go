@@ -70,8 +70,8 @@ func (r *UsersRepo) IsPlatformAdmin(loginName string) bool {
 	if IsAllowlistedPlatformAdmin(loginName) {
 		return true
 	}
-	user, ok := r.UserByLoginName(loginName)
-	return ok && domain.IsPlatformAdmin(user)
+	user, ok, err := r.IdentityByLogin(loginName)
+	return err == nil && ok && domain.IsPlatformAdmin(user)
 }
 
 // SetUserPlatformRole writes the platform-wide role without touching credentials.

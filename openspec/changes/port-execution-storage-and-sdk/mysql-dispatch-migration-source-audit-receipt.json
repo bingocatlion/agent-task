@@ -1,0 +1,41 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "date": "2026-12-14",
+  "status": "mysql_source_dispatch_audit_verified_on_synthetic_fixture",
+  "mysql": {
+    "version": "8.4.13",
+    "architecture": "linux/arm64",
+    "imageDigest": "sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "fixture": "third fresh disposable loopback database with a sanitized synthetic project"
+  },
+  "entryPoint": [
+    "agentflow",
+    "-db-driver",
+    "mysql",
+    "-db-action",
+    "dispatch-migration-audit",
+    "-db-project",
+    "<project-id>"
+  ],
+  "fixtureCoverage": [
+    "Exact project and run identifiers, frozen workflow and responsible identity, including a numeric ID greater than 2^53.",
+    "Stable manifest bytes with retained present, deleted and sealed dispatch dispositions and original fingerprints.",
+    "Cross-project or missing identities, outstanding leases/Runner work, duplicate run ownership and unsupported child work cause error without a manifest.",
+    "No source input, node output, login name or data from another project appears in the manifest.",
+    "Incorrect CLI arguments, storage read errors and partial output fail closed."
+  ],
+  "verification": {
+    "race": true,
+    "tests": [
+      "TestDispatchMigrationAuditRequiresMySQLAndExplicitProject",
+      "TestMySQLDispatchMigrationAudit"
+    ],
+    "log": "mysql-dispatch-audit-cli-race.log",
+    "sha256": "7de914b8eaac21057b84f2f20ccf954af575bd239df49beb19f38756576c5784"
+  },
+  "remaining": [
+    "Run source audit against a sanitized copy of the actual legacy MySQL source after controlled freeze.",
+    "Export full scoped data, verify target import with original IDs/ACL/approvals/artifacts and test write cutover and rollback."
+  ]
+}

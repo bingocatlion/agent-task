@@ -3,12 +3,13 @@ package repo
 import (
 	"time"
 
+	"agentflow/internal/runstore"
 	"gorm.io/gorm"
 )
 
 // WorkspaceRestoreInterrupted is reported for a restore whose lease expired
 // before it recorded an outcome, e.g. because its process exited.
-const WorkspaceRestoreInterrupted = "工作区恢复已中断，请重新发起重跑"
+const WorkspaceRestoreInterrupted = runstore.WorkspaceRestoreInterrupted
 
 // BeginWorkspaceRestore publishes the background operation and acquires its
 // cross-instance lease in the same run-row transaction as other workspace uses.

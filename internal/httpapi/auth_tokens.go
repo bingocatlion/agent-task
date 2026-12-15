@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/tokenstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,8 +32,38 @@ func authRequired() bool {
 	return err == nil && required
 }
 
+func (d deps) authRequired() bool { return d.fixedExecution || authRequired() }
+
 type tokenHandlers struct {
 	*deps
+}
+
+func (d deps) apiTokenStorage() tokenstore.Store {
+	if d.tokenStore != nil {
+		return d.tokenStore
+	}
+	if d.repo != nil {
+		return d.repo.TokensRepo
+	}
+	return nil
+}
+
+func (d deps) accountStorage() accountstore.Store {
+	if d.accountStore != nil {
+		return d.accountStore
+	}
+	if d.repo != nil {
+		return d.repo.UsersRepo
+	}
+	return nil
+}
+
+func (d deps) identity(id int64) (domain.User, bool) {
+	if accounts := d.accountStorage(); accounts != nil {
+		user, found, err := accounts.Identity(id)
+		return user, found && err == nil
+	}
+	return domain.User{}, false
 }
 
 // userAccessAuth protects public API and MCP calls when explicitly enabled.
@@ -48,14 +80,30 @@ func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 		// key, login-gated tools (runs_cancel, etc.) see an anonymous
 		// call and return 请先登录 even though the outer /mcp or generation
 		// request was authenticated via cookie.
-		user, ok := h.requestUser(c.Request, true)
-		if authRequired() && protectedAccessPath(c.Request.URL.Path) && !ok {
+		if service := h.desktopDispatch; service != nil {
+			if raw, present := bearerToken(c.Request); present && constantTimeEqual(raw, service.Token) {
+				user, ok := h.desktopDispatchUser(c)
+				if !ok {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "desktop dispatch credential is outside its grant"})
+					return
+				}
+				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestUserContextKey{}, user))
+				c.Next()
+				return
+			}
+		}
+		user, credentialErr := h.resolveRequestUser(c.Request, true)
+		if h.authRequired() && protectedAccessPath(c.Request.URL.Path) && user == nil {
+			if h.fixedExecution && credentialErr != nil {
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication service unavailable", "code": "credential_lookup_unavailable"})
+				return
+			}
 			c.Header("WWW-Authenticate", `Bearer realm="AgentFlow"`)
 			c.JSON(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			c.Abort()
 			return
 		}
-		if ok {
+		if user != nil {
 			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestUserContextKey{}, user))
 		}
 		c.Next()
@@ -114,40 +162,83 @@ func protectedAccessPath(path string) bool {
 // browser session or a user API token. Gateway identity headers are resolved
 // by authCurrent, which exchanges them for the signed HttpOnly browser cookie.
 func (d deps) requestUser(r *http.Request, allowBearer bool) (*auth.User, bool) {
+	user, err := d.resolveRequestUser(r, allowBearer)
+	return user, user != nil && err == nil
+}
+
+func (d deps) resolveRequestUser(r *http.Request, allowBearer bool) (*auth.User, error) {
 	if current, ok := r.Context().Value(requestUserContextKey{}).(*auth.User); ok && current != nil && !current.IsGuest {
-		return current, true
+		return current, nil
 	}
+	return d.resolveRequestCredential(r, allowBearer, true)
+}
+
+func (d deps) readRequestCredential(r *http.Request, allowBearer bool) (*auth.User, bool) {
+	user, err := d.resolveRequestCredential(r, allowBearer, true)
+	return user, user != nil && err == nil
+}
+
+func (d deps) resolveRequestCredential(r *http.Request, allowBearer, allowPreviewLogin bool) (*auth.User, error) {
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
-			sum := sha256.Sum256([]byte(raw))
-			token, valid := d.repo.ActiveAPITokenByHash(hex.EncodeToString(sum[:]), time.Now().UTC())
-			if valid {
-				if stored, exists := d.repo.User(token.UserID); exists {
-					return domainUserToAuth(stored), true
-				}
+			tokens := d.apiTokenStorage()
+			if tokens == nil {
+				return nil, nil
 			}
-			return nil, false
+			sum := sha256.Sum256([]byte(raw))
+			hash, now := hex.EncodeToString(sum[:]), time.Now().UTC()
+			var token domain.APIToken
+			var valid bool
+			var err error
+			if lookup, ok := tokens.(tokenstore.ActiveTokenLookup); ok {
+				token, valid, err = lookup.LookupActiveAPITokenByHash(r.Context(), hash, now)
+			} else {
+				token, valid = tokens.ActiveAPITokenByHash(hash, now)
+			}
+			accounts := d.accountStorage()
+			if err != nil || !valid || accounts == nil {
+				return nil, err
+			}
+			stored, found, err := accounts.Identity(token.UserID)
+			if err != nil || !found {
+				return nil, err
+			}
+			return domainUserToAuth(stored), nil
 		}
 	}
 	cookie, err := r.Cookie(authCookieName)
 	if err != nil || cookie.Value == "" {
-		return d.previewLocalAuthUser()
+		if allowPreviewLogin {
+			user, _ := d.previewLocalAuthUser()
+			return user, nil
+		}
+		return nil, nil
 	}
 	user, err := d.getAuthClient().ParseSignedUser(cookie.Value)
-	if err != nil || user == nil || user.IsGuest || strings.TrimSpace(user.LoginName) == "" {
-		return d.previewLocalAuthUser()
+	if err != nil || user == nil || user.IsGuest || strings.TrimSpace(user.LoginName) == "" || authSessionExpired(user) {
+		if allowPreviewLogin {
+			local, _ := d.previewLocalAuthUser()
+			return local, nil
+		}
+		return nil, nil
 	}
-	if authSessionExpired(user) {
-		return d.previewLocalAuthUser()
+	accounts := d.accountStorage()
+	if accounts == nil {
+		return nil, nil
 	}
-	if stored, exists := d.repo.UserByLoginName(user.LoginName); exists {
-		user.ID = stored.ID
-		user.StaffID = stored.StaffID
-		user.ChineseName = stored.ChineseName
-		user.DeptID = stored.DeptID
-		user.DeptName = stored.DeptName
+	stored, exists, err := accounts.IdentityByLogin(user.LoginName)
+	if err != nil || user.ID > 0 && (!exists || user.ID != stored.ID) || d.fixedExecution && (!exists || user.ID <= 0) {
+		return nil, err
 	}
-	return user, true
+	// Legacy signed cookies may predate a stored account. Their claims can
+	// still reach onboarding, but a stale cookie role is never authoritative.
+	user.IsPlatformAdmin = repo.IsAllowlistedPlatformAdmin(user.LoginName)
+	if exists {
+		current := domainUserToAuth(stored)
+		current.AuthTime, current.AvatarURL = user.AuthTime, user.AvatarURL
+		return current, nil
+	}
+	return user, nil
 }
 
 func bearerToken(r *http.Request) (string, bool) {
@@ -162,15 +253,16 @@ func bearerToken(r *http.Request) (string, bool) {
 // AGENTFLOW_PREVIEW_LOCAL_LOGIN=1, authentication is not required, and
 // AGENTFLOW_LOCAL_LOGIN_USER names an existing user.
 func (d deps) previewLocalAuthUser() (*auth.User, bool) {
-	if strings.TrimSpace(os.Getenv("AGENTFLOW_PREVIEW_LOCAL_LOGIN")) != "1" || authRequired() || d.repo == nil {
+	accounts := d.accountStorage()
+	if strings.TrimSpace(os.Getenv("AGENTFLOW_PREVIEW_LOCAL_LOGIN")) != "1" || d.authRequired() || accounts == nil {
 		return nil, false
 	}
 	login := strings.TrimSpace(os.Getenv("AGENTFLOW_LOCAL_LOGIN_USER"))
 	if login == "" {
 		return nil, false
 	}
-	stored, ok := d.repo.UserByLoginName(login)
-	if !ok {
+	stored, ok, err := accounts.IdentityByLogin(login)
+	if err != nil || !ok {
 		return nil, false
 	}
 	user := domainUserToAuth(stored)
@@ -198,11 +290,7 @@ func (d deps) annotateUser(user *auth.User) *auth.User {
 	if user == nil || user.IsGuest {
 		return user
 	}
-	if d.repo != nil {
-		user.IsPlatformAdmin = d.repo.IsPlatformAdmin(user.LoginName)
-		return user
-	}
-	user.IsPlatformAdmin = repo.IsAllowlistedPlatformAdmin(user.LoginName)
+	user.IsPlatformAdmin = d.currentPlatformAdmin(user.LoginName, user.ID)
 	return user
 }
 
@@ -211,10 +299,19 @@ func (d deps) isPlatformAdmin(r *http.Request) bool {
 	if !ok || user == nil {
 		return false
 	}
-	if d.repo != nil {
-		return d.repo.IsPlatformAdmin(user.LoginName)
+	return d.currentPlatformAdmin(user.LoginName, user.ID)
+}
+
+func (d deps) currentPlatformAdmin(login string, userID int64) bool {
+	if repo.IsAllowlistedPlatformAdmin(login) {
+		return true
 	}
-	return repo.IsAllowlistedPlatformAdmin(user.LoginName)
+	accounts := d.accountStorage()
+	if accounts == nil {
+		return false
+	}
+	stored, found, err := accounts.IdentityByLogin(login)
+	return err == nil && found && (userID <= 0 || userID == stored.ID) && domain.IsPlatformAdmin(stored)
 }
 
 // 路由: g.GET("/api/auth/tokens", h.authTokens)
@@ -226,19 +323,24 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理个人 Token"})
 		return
 	}
+	tokens, accounts := h.apiTokenStorage(), h.accountStorage()
+	if tokens == nil || accounts == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "账号存储不可用"})
+		return
+	}
 	if user.ID <= 0 {
-		if err := h.repo.PutUser(user.ToDomain()); err != nil {
+		stored, err := accounts.RefreshIdentity(user.ToDomain())
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": "保存登录用户失败"})
 			return
 		}
-		if stored, exists := h.repo.UserByLoginName(user.LoginName); exists {
-			user.ID = stored.ID
-		}
+		user.ID = stored.ID
 	}
 
+	c.Header("Cache-Control", "no-store")
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(http.StatusOK, h.repo.APITokens(user.ID))
+		c.JSON(http.StatusOK, tokens.APITokens(user.ID))
 	case http.MethodPost:
 		var input struct {
 			Name          string `json:"name"`
@@ -281,7 +383,7 @@ func (h *tokenHandlers) authTokens(c *gin.Context) {
 			ExpiresAt: &expires,
 			CreatedAt: now,
 		}
-		if err := h.repo.PutAPIToken(token); err != nil {
+		if err := tokens.PutAPIToken(token); err != nil {
 			c.JSON(http.StatusInternalServerError, map[string]string{"error": "保存 Token 失败"})
 			return
 		}
@@ -301,7 +403,8 @@ func (h *tokenHandlers) authToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "Token ID 不能为空"})
 		return
 	}
-	if !h.repo.RevokeAPIToken(id, user.ID, time.Now().UTC()) {
+	tokens := h.apiTokenStorage()
+	if tokens == nil || !tokens.RevokeAPIToken(id, user.ID, time.Now().UTC()) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "Token 不存在或已撤销"})
 		return
 	}

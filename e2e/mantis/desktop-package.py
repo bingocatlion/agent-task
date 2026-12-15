@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """Verify installed macOS release bundles, migration history and restart safety."""
+import argparse
 from contextlib import closing, contextmanager
 import base64
 import hashlib
@@ -10,6 +11,7 @@ from pathlib import Path
 import plistlib
 import runpy
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -203,9 +205,14 @@ def verify(application, root):
 
 
 if __name__ == "__main__":
-    if sys.platform != "darwin" or len(sys.argv) != 2:
-        sys.exit("Usage: python3 e2e/mantis/desktop-package.py /path/to/Mantis.app-or-Mantis.dmg")
-    source = Path(sys.argv[1]).resolve(strict=True)
+    if sys.platform != "darwin":
+        sys.exit("This installation test requires macOS.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--verify-runner", action="store_true",
+                        help="Run the bundled Terminal Runner with Docker unavailable.")
+    args = parser.parse_args()
+    source = args.package.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mantis-installed-package-") as scratch:
         root = Path(scratch).resolve()
         from_image = source.suffix.lower() == ".dmg"
@@ -215,4 +222,15 @@ if __name__ == "__main__":
         report["relocated_after_dmg_install"] = from_image
         if from_image:
             report["image_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if args.verify_runner:
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("AGENTFLOW_", "MANTIS_", "DOCKER_"))}
+            env.update(PATH="/usr/bin:/bin", DOCKER_HOST=f"unix://{root / 'unavailable-docker.sock'}")
+            assert shutil.which("docker", path=env["PATH"]) is None
+            proof = subprocess.check_output(
+                [sys.executable, Path(__file__).with_name("packaged_local_dispatch.py"), app],
+                env=env, text=True, timeout=135,
+            )
+            report["docker_available"] = False
+            report["runner"] = json.loads(proof)
         print(json.dumps(report, indent=2))

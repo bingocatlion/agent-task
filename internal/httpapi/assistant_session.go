@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentflow/internal/assistantstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,18 +35,28 @@ type readOnlyConversation struct {
 // assistantRecentMessages matches the chat transcript's first painted page.
 const assistantRecentMessages = 40
 
+func (d *deps) historyStorage() assistantstore.History {
+	if d.historyStore != nil {
+		return d.historyStore
+	}
+	if d.repo != nil {
+		return d.repo.AssistantRepo
+	}
+	return nil
+}
+
 func (h *assistantHandlers) listSessions(c *gin.Context) {
 	current, ok := h.requestUser(c.Request, true)
 	if !ok {
 		c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
 		return
 	}
-	items, err := listAssistantConversations(h.repo, current.ID)
+	items, err := listAssistantConversations(h.historyStorage(), current.ID)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "读取对话失败"})
 		return
 	}
-	shared, projectChats := h.repo.ListCrossUserAssistantSessions(current.ID)
+	shared, projectChats := h.historyStorage().ListCrossUserAssistantSessions(current.ID)
 	sharedIDs := make(map[string]bool, len(shared))
 	runIDs, projectIDs := []string{}, []string{}
 	seenRuns, seenProjects := map[string]bool{}, map[string]bool{}
@@ -67,12 +77,12 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 	for _, item := range projectChats {
 		addProject(item.ProjectID)
 	}
-	runProjects, err := h.repo.RunProjectIDs(runIDs)
+	runProjects, err := h.runAccessStore().RunProjectIDs(runIDs)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "读取对话失败"})
 		return
 	}
-	projects, err := h.repo.ProjectMemberships(projectIDs)
+	projects, err := h.projectAccessStore().ProjectMemberships(projectIDs)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "读取对话失败"})
 		return
@@ -90,7 +100,7 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 	for _, item := range out {
 		ids = append(ids, item.ID)
 	}
-	statuses := h.repo.AssistantGenerationStatuses(current.ID, ids)
+	statuses := h.generationStorage().AssistantGenerationStatuses(current.ID, ids)
 	for i := range out {
 		out[i].GenerationStatus = "idle"
 		out[i].GenerationID = ""
@@ -129,7 +139,7 @@ func (h *assistantHandlers) listSessions(c *gin.Context) {
 	for i := range out {
 		out[i] = sanitizeAssistantSessionForViewer(out[i], current.ID)
 	}
-	c.JSON(200, decorateRunSessions(h.repo, out))
+	c.JSON(200, h.decorateRunSessions(out))
 }
 
 // visibleAssistantConversations deduplicates candidates by ID (keeping the
@@ -151,7 +161,7 @@ func visibleAssistantConversations(candidates []assistantConversation, userID in
 				continue
 			}
 		} else if item.RunID != "" {
-			if sharedIDs[repo.RunAssistantSessionID(item.RunID)] {
+			if sharedIDs[assistantstore.RunAssistantSessionID(item.RunID)] {
 				continue
 			}
 		} else if item.UserID != userID && !allowedProjects[item.ProjectID] {
@@ -174,7 +184,7 @@ func (h *assistantHandlers) archiveSession(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	if _, ok := h.repo.SharedAssistantSession(c.Param("id")); ok {
+	if _, ok := h.historyStorage().SharedAssistantSession(c.Param("id")); ok {
 		c.JSON(403, gin.H{"error": "共享 LOOP 会话不能个人归档"})
 		return
 	}
@@ -188,7 +198,7 @@ func (h *assistantHandlers) archiveSession(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请提供归档状态"})
 		return
 	}
-	if err := h.repo.SetAssistantSessionArchived(ownerID, c.Param("id"), *body.Archived); err != nil {
+	if err := h.historyStorage().SetAssistantSessionArchived(ownerID, c.Param("id"), *body.Archived); err != nil {
 		c.JSON(404, gin.H{"error": err.Error()})
 		return
 	}
@@ -201,9 +211,9 @@ func (h *assistantHandlers) renameSession(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return
 	}
-	session, found := h.repo.AssistantSessionMetadata(c.Param("id"))
-	if !found || (!session.Shared && !repo.ProjectSharedAssistantSession(session) && session.UserID != current.ID) {
-		c.JSON(404, gin.H{"error": repo.ErrAssistantSessionNotFound.Error()})
+	session, found := h.historyStorage().AssistantSessionMetadata(c.Param("id"))
+	if !found || (!session.Shared && !assistantstore.ProjectSharedAssistantSession(session) && session.UserID != current.ID) {
+		c.JSON(404, gin.H{"error": assistantstore.ErrSessionNotFound.Error()})
 		return
 	}
 	if !h.workbenchProjectAllowed(c, session.ProjectID, current.ID) {
@@ -211,7 +221,7 @@ func (h *assistantHandlers) renameSession(c *gin.Context) {
 		return
 	}
 	if session.Shared {
-		c.JSON(403, gin.H{"error": repo.ErrAssistantSessionTitleLocked.Error()})
+		c.JSON(403, gin.H{"error": assistantstore.ErrSessionTitleLocked.Error()})
 		return
 	}
 	var body struct {
@@ -229,12 +239,12 @@ func (h *assistantHandlers) renameSession(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "会话名称最多 128 个字符"})
 		return
 	}
-	switch err := h.repo.SetAssistantSessionTitle(session.UserID, session.ID, session.ProjectID, title); {
-	case errors.Is(err, repo.ErrAssistantSessionNotFound):
+	switch err := h.historyStorage().SetAssistantSessionTitle(session.UserID, session.ID, session.ProjectID, title); {
+	case errors.Is(err, assistantstore.ErrSessionNotFound):
 		c.JSON(404, gin.H{"error": err.Error()})
-	case errors.Is(err, repo.ErrAssistantSessionTitleLocked):
+	case errors.Is(err, assistantstore.ErrSessionTitleLocked):
 		c.JSON(403, gin.H{"error": err.Error()})
-	case errors.Is(err, repo.ErrAssistantSessionProjectChanged):
+	case errors.Is(err, assistantstore.ErrSessionProjectChanged):
 		c.JSON(409, gin.H{"error": err.Error()})
 	case err != nil:
 		c.JSON(500, gin.H{"error": "保存会话名称失败"})
@@ -269,8 +279,8 @@ func (h *assistantHandlers) markSessionRead(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "请提供回复 ID"})
 		return
 	}
-	recorded, err := h.repo.MarkAssistantSessionRead(current.ID, ownerID, id, body.GenerationID)
-	if errors.Is(err, repo.ErrAssistantReplyNotFound) {
+	recorded, err := h.historyStorage().MarkAssistantSessionRead(current.ID, ownerID, id, body.GenerationID)
+	if errors.Is(err, assistantstore.ErrReplyNotFound) {
 		c.JSON(404, gin.H{"error": err.Error()})
 		return
 	}
@@ -317,27 +327,28 @@ func (h *assistantHandlers) session(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case "GET":
+		projectID := strings.TrimSpace(c.Query("projectId"))
 		mode := c.Query("view")
 		recent := mode == "recent"
 		var item assistantConversation
 		var messageTotal int
 		var err error
 		if mode == "title" {
-			session, found := h.repo.AssistantSessionMetadata(id)
-			if !found || session.UserID != ownerID {
+			session, found := h.historyStorage().AssistantSessionMetadata(id)
+			if !found || session.UserID != ownerID || (projectID != "" && session.ProjectID != projectID) {
 				c.JSON(404, gin.H{"error": "对话不存在"})
 				return
 			}
-			header := decorateRunSessionView(h.repo, session)
+			header := h.decorateRunSessionView(session)
 			c.JSON(200, gin.H{"id": header.ID, "title": header.Title, "displayTitle": header.DisplayTitle, "titleEdited": header.TitleEdited, "titleGenerated": header.TitleGenerated})
 			return
 		}
 		if recent {
-			item, messageTotal, err = loadAssistantConversationRecent(h.repo, ownerID, id, assistantRecentMessages)
+			item, messageTotal, err = loadAssistantConversationRecent(h.historyStorage(), ownerID, id, assistantRecentMessages)
 		} else {
-			item, err = loadAssistantConversation(h.repo, ownerID, id)
+			item, err = loadAssistantConversation(h.historyStorage(), ownerID, id)
 		}
-		if err != nil {
+		if err != nil || (projectID != "" && item.ProjectID != projectID) {
 			c.JSON(404, gin.H{"error": "对话不存在"})
 			return
 		}
@@ -369,11 +380,11 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		}) {
 			// Another tab can send a turn during the filesystem scan. Publish
 			// the recovered media only if we still have that exact transcript.
-			saved, err := h.repo.SetAssistantSessionMedia(ownerID, id, item.UpdatedAt, item.Messages)
+			saved, err := h.historyStorage().SetAssistantSessionMedia(ownerID, id, item.UpdatedAt, item.Messages)
 			if err != nil || !saved {
 				h.queueConversationAttachments(item)
 			}
-			item, err = loadAssistantConversation(h.repo, ownerID, id)
+			item, err = loadAssistantConversation(h.historyStorage(), ownerID, id)
 			if err != nil {
 				c.JSON(404, gin.H{"error": "对话不存在"})
 				return
@@ -396,7 +407,7 @@ func (h *assistantHandlers) session(c *gin.Context) {
 				item.IssueID = run.ExecutionContext.IssueID
 			}
 		}
-		view := decorateRunSessionView(h.repo, item)
+		view := h.decorateRunSessionView(item)
 		view.MessagesPartial = partial
 		view.MessagesOffset = offset
 		c.JSON(200, view)
@@ -405,7 +416,7 @@ func (h *assistantHandlers) session(c *gin.Context) {
 			c.JSON(409, gin.H{"error": "生成期间不能改写会话"})
 			return
 		}
-		existing, _ := loadAssistantConversation(h.repo, ownerID, id)
+		existing, _ := loadAssistantConversation(h.historyStorage(), ownerID, id)
 		var body struct {
 			assistantConversation
 			Effort          *string `json:"effort"`
@@ -448,7 +459,7 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		conv.ExecutionTargetLocked = existing.ExecutionLocked()
 		if existing.ID != "" && existing.ExecutionLocked() {
 			if conv.ExecutionTarget != nil && *conv.ExecutionTarget != existing.Execution() {
-				c.JSON(409, gin.H{"error": repo.ErrAssistantExecutionLocked.Error()})
+				c.JSON(409, gin.H{"error": assistantstore.ErrExecutionLocked.Error()})
 				return
 			}
 			conv.ExecutionTarget = existing.ExecutionTarget
@@ -574,19 +585,19 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		}
 		var saveErr error
 		if shared {
-			saveErr = h.repo.PutSharedAssistantReceipt(ownerID, conv, existing)
+			saveErr = h.historyStorage().PutSharedAssistantReceipt(ownerID, conv, existing)
 		} else {
-			saveErr = saveAssistantConversation(h.repo, ownerID, conv)
+			saveErr = saveAssistantConversation(h.historyStorage(), ownerID, conv)
 		}
 		if saveErr != nil {
-			if errors.Is(saveErr, repo.ErrAssistantExecutionLocked) || errors.Is(saveErr, repo.ErrAssistantPersonalWorkspaceProject) {
+			if errors.Is(saveErr, assistantstore.ErrExecutionLocked) || errors.Is(saveErr, assistantstore.ErrPersonalWorkspaceProject) {
 				c.JSON(409, gin.H{"error": saveErr.Error()})
 				return
 			}
 			c.JSON(500, gin.H{"error": "保存对话失败"})
 			return
 		}
-		stored, err := loadAssistantConversation(h.repo, ownerID, conv.ID)
+		stored, err := loadAssistantConversation(h.historyStorage(), ownerID, conv.ID)
 		if err != nil {
 			c.JSON(500, gin.H{"error": "保存对话失败"})
 			return
@@ -594,7 +605,7 @@ func (h *assistantHandlers) session(c *gin.Context) {
 		c.JSON(200, sanitizeAssistantSessionForViewer(stored, current.ID))
 	case "DELETE":
 		if shared {
-			_, project := h.repo.ProjectAssistantSession(id)
+			_, project := h.historyStorage().ProjectAssistantSession(id)
 			if !project {
 				c.JSON(403, gin.H{"error": "共享 LOOP 会话随运行保留，不能个人删除"})
 				return
@@ -676,7 +687,7 @@ func assistantRecordID(id string) string {
 	return id
 }
 
-func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConversation) error {
+func saveAssistantConversation(st assistantstore.History, userID int64, conv assistantConversation) error {
 	if st == nil {
 		return os.ErrInvalid
 	}
@@ -700,7 +711,7 @@ func saveAssistantConversation(st *repo.Store, userID int64, conv assistantConve
 	return st.PutAssistantSession(userID, conv)
 }
 
-func loadAssistantConversation(st *repo.Store, userID int64, id string) (assistantConversation, error) {
+func loadAssistantConversation(st assistantstore.HistoryReader, userID int64, id string) (assistantConversation, error) {
 	if st == nil {
 		return assistantConversation{}, os.ErrNotExist
 	}
@@ -711,7 +722,7 @@ func loadAssistantConversation(st *repo.Store, userID int64, id string) (assista
 	return item, nil
 }
 
-func loadAssistantConversationRecent(st *repo.Store, userID int64, id string, limit int) (assistantConversation, int, error) {
+func loadAssistantConversationRecent(st assistantstore.HistoryReader, userID int64, id string, limit int) (assistantConversation, int, error) {
 	if st == nil {
 		return assistantConversation{}, 0, os.ErrNotExist
 	}
@@ -722,14 +733,14 @@ func loadAssistantConversationRecent(st *repo.Store, userID int64, id string, li
 	return item, total, nil
 }
 
-func listAssistantConversations(st *repo.Store, userID int64) ([]assistantConversation, error) {
+func listAssistantConversations(st assistantstore.HistoryReader, userID int64) ([]assistantConversation, error) {
 	if st == nil {
 		return nil, os.ErrInvalid
 	}
 	return st.ListAssistantSessions(userID), nil
 }
 
-func deleteAssistantConversation(st *repo.Store, userID int64, id string) error {
+func deleteAssistantConversation(st assistantstore.History, userID int64, id string) error {
 	id = assistantRecordID(id)
 	if st == nil || id == "" {
 		return os.ErrNotExist
@@ -798,7 +809,7 @@ func (h *assistantHandlers) sessionKnowledge(c *gin.Context) {
 		c.JSON(403, gin.H{"error": err.Error()})
 		return
 	}
-	s, ok := h.repo.AssistantSession(owner, id)
+	s, ok := h.historyStorage().AssistantSession(owner, id)
 	if !ok || s.RunID != "" {
 		c.JSON(400, gin.H{"error": "请选择普通对话"})
 		return
@@ -821,11 +832,11 @@ func (h *assistantHandlers) sessionKnowledge(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.repo.SetAssistantSessionKnowledge(owner, id, *body.Refs); err != nil {
+	if err := h.historyStorage().SetAssistantSessionKnowledge(owner, id, *body.Refs); err != nil {
 		respond(c, err)
 		return
 	}
-	saved, _ := h.repo.AssistantSession(owner, id)
+	saved, _ := h.historyStorage().AssistantSession(owner, id)
 	c.JSON(200, saved)
 }
 

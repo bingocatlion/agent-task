@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 11,
+    "manifest": "011_execution_instances_issue_content.json",
+    "sha256": "3c297c997acaa1959dae863caefb7cf4a5350d81f788e091ebb116d94aa84ba4",
+    "actualCLIAdministrationRaceRuns": 3,
+    "actualCLIAdministrationSeconds": 13.466,
+    "legacyUpgrade": "v10 run lineage rebuilt from the original snapshot; the applied catalog history remained stable"
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "raceRuns": 3,
+    "combinedPackageSeconds": 10.212,
+    "corpusRaceRuns": 1,
+    "corpusSeconds": 62.098,
+    "corpusPassingCases": 76,
+    "corpusSkippedOptIns": 5,
+    "tests": [
+      "TestMongoEngineInstancesLivenessAndControlURLs",
+      "TestMongoRunLineageExplicitUpgradeAndDetachedChildren",
+      "TestMongoIssueContentImagesCommentsAndProjectScope",
+      "TestMongoIssueContentAttachmentPublishFailureRollsBackIssueAndNumber"
+    ],
+    "verified": [
+      "liveness uses the database clock; expired registrations and API-only processes cannot receive worker wakeups",
+      "immutable parent lookup includes detached child runs and backfills existing entries on explicit upgrade",
+      "18 MiB of issue images round-trip with their original order and bytes; project transfer rejects the previous scope",
+      "failed attachment publication leaves neither the issue nor a claimed issue number"
+    ]
+  },
+  "http": {
+    "raceRuns": 3,
+    "combinedPackageSeconds": 16.083,
+    "tests": [
+      "TestMongoIssueContentHTTPImagesCommentsAndRoles",
+      "TestMongoRunnerDaemonTerminalAndOutput",
+      "TestMongoRunnerTaskHTTPLeaseAndOutput"
+    ],
+    "scope": "issue HTTP handlers covered upload, comment, author, permissions and unsupported lifecycle operations. The production Runner router and actual terminal daemon exchanged a fixture task and stored the event timeline, authenticated output, matching artifact digest and final receipt in MongoDB. The daemon task was explicitly enqueued."
+  },
+  "engine": {
+    "raceRuns": 3,
+    "packageSeconds": 5.600,
+    "test": "TestMongoEngineRuntimeFixedDispatchDecisionAndInstanceControl",
+    "scope": "actual Go engine in API mode performs keyed dispatch and replay, then approves a fixture initialized at a review node. MongoDB retains the decision, human context, registered worker and current lease. Notification reaches the owning worker after the pause commits. Legacy supporting domains use SQLite."
+  },
+  "verification": {
+    "localLogDirectory": "/tmp/minstance.e1MC2z",
+    "focusedLog": "v11-focused-final-race.log",
+    "cliLog": "v11-cli-catalog-race.log",
+    "corpusLog": "v11-mongo-corpus.log",
+    "httpAfterRunnerFixLog": "v11-http-runner-postfix-race.log",
+    "sqlHTTPRouteRegressionSeconds": 2.733,
+    "sqlHTTPRouteRegressionLog": "v11-sql-http-routes.log",
+    "hostRunnerPackageSeconds": 109.254,
+    "hostRunnerPackageLog": "v11-runner-package-final.log",
+    "hostRunnerAuthorizationRegression": {
+      "test": "TestManagedEarlyControlFailureReapsProcessBeforeCompletion",
+      "raceRuns": 3,
+      "packageSeconds": 7.101,
+      "log": "v11-runner-early-control-final.log",
+      "result": "Runner waits for the child process and returns failed with runner session rejected after a host-path control or renewal authorization failure"
+    }
+  },
+  "remaining": [
+    "MongoDB production startup, worker workspace storage, queue promotion and nested scheduling",
+    "issue closure, deletion, dispatch and external tracker integration",
+    "browser workflow dispatch and approval with real execution and Hub writeback on the MongoDB backend",
+    "live notification delivery, personal Git and OAuth credentials",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and full MySQL cutover"
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "change": "deliver-mantis-execution-desktop-web",
+  "task": "7.6",
+  "date": "2026-12-15",
+  "status": "installed_macos_arm64_team_archive_loopback_runner_approval_verified",
+  "scope": "Existing exact dirty macOS arm64 team archive, local mounted team portal with fresh separate SQLite Hub and Execution, bundled shell Runner, Chromium.",
+  "previousEvidence": {
+    "file": "team-package-real-macos-verification-receipt.json",
+    "sha256": "272447ae4883341ef83bce114965660ee843dfef62e441134a53356db6994316"
+  },
+  "archive": {
+    "file": "team-package-real-ram-v2.85eJPW/mantis-team.tar.gz",
+    "sha256": "dcdf91fcfc61aa46d2c46a538ce8cbfe33bbdbcab2dc145f6aef836ad1d02467",
+    "sourceRevision": "5a8fe29039686aa5b9631a0c459713775ef373d0",
+    "sourceModified": true,
+    "checksumEntries": 145
+  },
+  "installedSQLite": {
+    "hubSchema": 62,
+    "executionSchema": 1,
+    "tamperedExecutionRejectedBeforeListening": true
+  },
+  "browser": {
+    "mount": "/team/mantis/",
+    "login": "cookie",
+    "logout": "cleared",
+    "oauthReturn": "run-1797289484414705000",
+    "routeAudit": {
+      "requests": 86,
+      "operations": [
+        "approveRunNode",
+        "finishTeamPortalSignIn",
+        "getExecutionSession",
+        "getRun",
+        "getTeamPortalConfig",
+        "getTeamPortalSession",
+        "invokeTeamExecutionMcp",
+        "listProjects",
+        "listRunLogs",
+        "listRunTelemetry",
+        "listRuns",
+        "signInExecutionWithPassword",
+        "signOutExecution",
+        "startTeamPortalSignIn",
+        "streamRun",
+        "streamRunBrowser"
+      ]
+    },
+    "portalBootstrap": {
+      "path": "/team/mantis/api/mantis-portal",
+      "session": "/team/mantis/api/mantis-portal/session",
+      "noStore": true,
+      "wasm": true
+    },
+    "portalChat": {
+      "mcp": "/team/mantis/execution/mcp",
+      "mcpStatus": 200,
+      "rpcId": 22,
+      "toolError": false,
+      "stream": "/team/mantis/api/runs/run-1797289484414705000/browser/stream",
+      "browserState": true
+    },
+    "protocolPreflight": {
+      "supported": 1,
+      "rejected": [
+        "missing",
+        2
+      ],
+      "businessRequestsWhileBlocked": 0,
+      "retry": "signed-in"
+    },
+    "rejectedCallbackReplay": true,
+    "viewerWrite": 403,
+    "crossProjectWrite": 403,
+    "revokedProject": 403,
+    "revokedHubCredential": 403,
+    "rustWasmAssets": [
+      "/team/mantis/assets/mantis_execution_bg-Czarr3Aw.wasm"
+    ],
+    "dispatchLinks": {
+      "task": "t_a0ecede9408851d289823ef439317347f414b430965f52395356cae4ad6242e2",
+      "runner": "runner-oIGn2YG-wDja2Ei8",
+      "original": "portal-receipt-original",
+      "originalRun": "run-1797289485618269000",
+      "latest": "portal-receipt-replacement",
+      "latestRun": "run-1797289486676409000",
+      "webTask": "t_d39cfcb8c4517ea297f600aeeaaa36c72bbd2465e78b2f5e81908f8e3386eeaa"
+    },
+    "browserDispatch": {
+      "task": "t_d39cfcb8c4517ea297f600aeeaaa36c72bbd2465e78b2f5e81908f8e3386eeaa",
+      "run": "run-1797289490365543000",
+      "request": "runner-dispatch-f86ffcd10a13d0fc9e53b70c8a58238d",
+      "originalAttempt": 1,
+      "taskStatus": "review",
+      "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+    }
+  },
+  "minimumObservedPhysicalFreeBytes": 6401953792,
+  "verified": [
+    "Independent loopback services and same-origin prefixed routes",
+    "Both installed static asset trees served with exact bytes",
+    "Real packaged Runner completed a workflow dispatched and approved from Chromium",
+    "Identity, revocation, stream, read-only, project isolation and WASM routing checks"
+  ],
+  "earlierHarnessCorrections": [
+    "Closed the auxiliary SQLite connection after reading WAL-mode ledgers",
+    "Fixed loopback browser bypass and supplied a disposable Execution session secret"
+  ],
+  "rawEvidenceSHA256": {
+    "installed-archive-loopback.NUkbVP/acceptance.log": "24b6d70f65e80259f3764a1e6c3551836e8f6dedbf2dc2737ab531efe3208b89",
+    "installed-archive-loopback.NUkbVP/archive-sha256sums.log": "0fd10593afa011573f2992bd499e8edda78d705530be1092f88905c36eee045f",
+    "installed-archive-loopback.NUkbVP/browser-harness-scope.log": "c4961bf1e19cae27038c694533cdd87d22ab1e9783ec986193a3dd0811713a69",
+    "installed-archive-loopback.NUkbVP/cleanup.log": "c47821b29693318eca6a0cde59acb5db2bd59ec5a4721be54e8b9a143d91fe56",
+    "installed-archive-loopback.NUkbVP/execution-db-status.log": "b6c1b0fa84f28a1af140f0db8baefce66bc7eeedf664f5c28c8846a69db33f61",
+    "installed-archive-loopback.NUkbVP/execution-init.log": "a3d6cc4f60372e81d6aed5576ae963a71b3fbdf7724b2148c4cecb8482e1a799",
+    "installed-archive-loopback.NUkbVP/execution-startup-negative.log": "450ab9230a9c94f895e17d7b420332c2c453f1e39b108bce48407b1b21457aba",
+    "installed-archive-loopback.NUkbVP/execution.log": "c635ff72ad6b1e74c420e231e47030cc11240a6465e449ca5545c97d9dcd6157",
+    "installed-archive-loopback.NUkbVP/extract.log": "cb7f4436ec94d8d57e56d7bfc9561a29324792e4974c1bc012e3bda5550264ae",
+    "installed-archive-loopback.NUkbVP/hub-db-status.log": "56c76f12b079a7815cc66453fd364d3106184cc17454f348f5350e961e3869d6",
+    "installed-archive-loopback.NUkbVP/hub-init.log": "ada6eb3a76bafd2012ad512786eef7a6095ad1bbd7e7898f11f61caffdba9d9a",
+    "installed-archive-loopback.NUkbVP/hub.log": "ef82478a852c9a771fe17c11fb269ab3a2005914f8f030bb594f3270e32a91b3",
+    "installed-archive-loopback.NUkbVP/mount.log": "212fa82e20e18e107a71b3e7d5bdec28ffac30dcf567c572fe5000018b807d9f",
+    "installed-archive-loopback.NUkbVP/portal.log": "7bbc69b24110c58bff077027d3c778b1556febacdd95a5676a6857dadfda2a9f",
+    "installed-archive-loopback.NUkbVP/real-browser-runner.log": "7f2e9efe33a9af622b12bd998778fa233a20dc24b91092ab724a7f6db8947009",
+    "installed-archive-loopback.NUkbVP/resources.log": "a1b9d6e99775f68f436ea57930160dabc3e584ecbe45f77ee2167361c75261e5",
+    "installed-archive-loopback.NUkbVP/verify.py": "d341cd6673c386f1f39186d42efb21e5f4cff96ce7dac34830f004bd4ad0ccc5",
+    "installed-archive-loopback.NUkbVP/version.log": "a8746cc0f95e3b572a7c4f79e1fa6cf3a6d7d641a4641ef22eae05437dcd9dc7"
+  },
+  "remaining": [
+    "Remote Hub/PostgreSQL 7.5 release-tier server processing gate",
+    "Final committed team release and desktop install paths"
+  ]
+}

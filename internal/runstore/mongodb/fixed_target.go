@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runnerstore"
+	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// FixedTargetSettings describes the platform pool from trusted server
+// configuration. API clients never supply these settings. Private Run limits
+// and all project grants are read from their MongoDB records.
+type FixedTargetSettings struct {
+	PlatformRunnerIDs []string
+	PlatformRunLimit  int
+}
+
+func (settings FixedTargetSettings) validate() error {
+	if settings.PlatformRunLimit < 0 {
+		return errors.New("invalid MongoDB platform Runner admission limit")
+	}
+	return nil
+}
+
+func (settings FixedTargetSettings) bucket(runnerID string) string {
+	if slices.Contains(settings.PlatformRunnerIDs, runnerID) {
+		return runstore.PlatformAdmissionBucketKey
+	}
+	return runstore.RunnerAdmissionBucketKey(runnerID)
+}
+
+func (r *RunsRepo) lockDispatchProject(ctx context.Context, projectID string, userID int64) (domain.Project, error) {
+	runners := RunnersRepo{db: r.db}
+	project, err := runners.lockWritableRunnerProject(ctx, projectID, userID)
+	if errors.Is(err, runnerstore.ErrProjectDenied) {
+		return domain.Project{}, runstore.ErrRunDispatchForbidden
+	}
+	return project, err
+}
+
+// fixedTargetAdmission runs under the bucket lock. Project and Runner write
+// fences prevent a committed membership or grant change from being missed by
+// a dispatch or promotion using an earlier snapshot.
+func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, settings FixedTargetSettings) (dispatchAdmission, error) {
+	var zero dispatchAdmission
+	target := run.ExecutionContext
+	if !target.ExecutionPinned || target.ExecutionMode != domain.ExecutionModeRunner || target.ExecutionRunnerID == "" ||
+		target.ExecutionRunnerID != strings.TrimSpace(target.ExecutionRunnerID) {
+		return zero, runstore.ErrRunTargetDenied
+	}
+	project, err := r.lockDispatchProject(ctx, target.ProjectID, target.ResponsibleUserID)
+	if err != nil {
+		return zero, err
+	}
+	filter := append(idFilter(target.ExecutionRunnerID), activeRunnerRegistryEntries())
+	var doc struct {
+		Runner    runnerRegistryDoc `bson:",inline"`
+		CheckedAt time.Time         `bson:"admission_checked_at"`
+	}
+	fields := bson.D{{Key: "admission_checked_at", Value: "$$NOW"}, {Key: "admission_fence", Value: bson.NewObjectID()}}
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	err = r.db.Collection(runnerRegistryEntries).FindOneAndUpdate(ctx, filter, mongo.Pipeline{setFields(fields)}, opts).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return zero, runstore.ErrRunTargetDenied
+	}
+	if err != nil {
+		return zero, err
+	}
+	runner := doc.Runner.runner()
+	policy := dispatchAdmission{Bucket: settings.bucket(runner.ID), Limit: settings.PlatformRunLimit,
+		RunnerSessionExpiresAt: runner.SessionExpiresAt, Runner: runner, CheckedAt: doc.CheckedAt.UTC()}
+	if policy.Bucket == runstore.PlatformAdmissionBucketKey {
+		if runner.OwnerUserID != 0 {
+			return zero, runstore.ErrRunTargetDenied
+		}
+	} else {
+		if !runnerstore.SharedByWritableOwner(runner, project) {
+			return zero, runstore.ErrRunTargetDenied
+		}
+		policy.Limit, policy.ConcurrencyExempt = runner.RunLimit, true
+	}
+	if runner.Status != domain.RunnerStatusOnline || runner.SessionTokenHash == "" ||
+		!policy.runnerSessionLiveAt(doc.CheckedAt) {
+		return zero, runstore.ErrRunTargetUnavailable
+	}
+	return policy, nil
+}
+
+func (policy dispatchAdmission) runnerSessionLiveAt(now time.Time) bool {
+	return policy.RunnerSessionExpiresAt == nil || policy.RunnerSessionExpiresAt.After(now)
+}

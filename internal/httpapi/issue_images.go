@@ -10,16 +10,15 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/issuestore"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 const (
-	issueImageLimit      = 10 << 20
-	issueImageTotalLimit = 20 << 20
-	issueImageCountLimit = 8
+	issueImageLimit      = issuestore.MaxIssueImageBytes
+	issueImageTotalLimit = issuestore.MaxIssueImagesBytes
+	issueImageCountLimit = issuestore.MaxIssueImages
 )
 
 type issueWriteRequest struct {
@@ -52,12 +51,12 @@ func decodeIssueWrite(c *gin.Context, req *issueWriteRequest) ([]*multipart.File
 	return r.MultipartForm.File["images"], true
 }
 
-func readIssueImages(c *gin.Context, files []*multipart.FileHeader) ([]repo.IssueImage, bool) {
+func readIssueImages(c *gin.Context, files []*multipart.FileHeader) ([]issuestore.Image, bool) {
 	if len(files) > issueImageCountLimit {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "每条需求最多添加 8 张图片"})
 		return nil, false
 	}
-	images := make([]repo.IssueImage, 0, len(files))
+	images := make([]issuestore.Image, 0, len(files))
 	var total int64
 	for _, header := range files {
 		total += header.Size
@@ -84,19 +83,26 @@ func readIssueImages(c *gin.Context, files []*multipart.FileHeader) ([]repo.Issu
 			return nil, false
 		}
 		name := []rune(strings.TrimSpace(header.Filename))
-		images = append(images, repo.IssueImage{ID: rand.Text(), Name: string(name[:min(len(name), 255)]), MediaType: mediaType, Data: data})
+		images = append(images, issuestore.Image{ID: rand.Text(), Name: string(name[:min(len(name), 255)]), MediaType: mediaType, Data: data})
 	}
 	return images, true
 }
 
 func (h issuesHandlers) issueImage(c *gin.Context, issue domain.Issue) {
-	image, err := h.repo.IssueImage(issue.ID, c.Param("imageId"))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	storage := h.issueStorage()
+	var image issuestore.Image
+	var err error
+	if scoped, ok := storage.(issuestore.ScopedContentStore); ok {
+		image, err = scoped.IssueImageForScope(c.Request.Context(), issue.ID, issue.ProjectID, c.Param("imageId"))
+	} else {
+		image, err = storage.IssueImage(issue.ID, c.Param("imageId"))
+	}
+	if errors.Is(err, issuestore.ErrImageNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "未找到需求图片"})
 		return
 	}
 	if err != nil {
-		respond(c, err)
+		respondIssueContent(c, err)
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")

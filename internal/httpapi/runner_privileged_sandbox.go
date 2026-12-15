@@ -86,6 +86,11 @@ func (h *runnersHandlers) runnerPrivilegedSandboxSetting(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if h.fixedExecution {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"allowed": false})
+		return
+	}
 	allowed, err := h.repo.RunnerPrivilegedSandbox(c.Request.Context(), runner)
 	if err != nil {
 		respond(c, err)

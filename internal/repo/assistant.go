@@ -14,14 +14,9 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-var ErrAssistantPersonalWorkspaceProject = errors.New("此会话已有个人工作区，请在项目中新建对话")
-var ErrAssistantSessionNotFound = errors.New("会话不存在")
-var ErrAssistantSessionTitleLocked = errors.New("共享流程运行会话不能重命名")
 
 func assistantRecordID(id string) string {
 	id = filepath.Base(strings.TrimSpace(id))
@@ -64,14 +59,22 @@ func (r *AssistantRepo) ListAssistantSessions(userID int64) []domain.AssistantSe
 // Remove transcripts in SQL so list and permission checks never transfer or
 // decode chat history. Retain all other metadata, including legacy fallbacks.
 func (r *AssistantRepo) assistantSessionSummaries() *gorm.DB {
+	if r.isPostgres() {
+		projection := r.sqlJSONRemoveKeys("payload", "messages") + " || jsonb_build_object('executionMessageCount', " +
+			r.assistantExecutionMessageCountSQL() + ", 'participantSummaryMessages', " + r.assistantParticipantSummarySQL() + ")"
+		return r.DB.Table("assistant_sessions").Select(assistantSessionColumns + ", " + projection + " AS payload")
+	}
 	summary := "json(" + r.assistantParticipantSummarySQL() + ")"
 	if r.DB.Dialector.Name() != "sqlite" {
 		summary = "CAST((" + r.assistantParticipantSummarySQL() + ") AS JSON)"
 	}
-	return r.DB.Table("assistant_sessions").Select("id, user_id, project_id, title, model, source, task_id, created_at, updated_at, JSON_SET(JSON_REMOVE(payload, '$.messages'), '$.executionMessageCount', " + r.assistantExecutionMessageCountSQL() + ", '$.participantSummaryMessages', " + summary + ") AS payload")
+	return r.DB.Table("assistant_sessions").Select(assistantSessionColumns + ", JSON_SET(JSON_REMOVE(payload, '$.messages'), '$.executionMessageCount', " + r.assistantExecutionMessageCountSQL() + ", '$.participantSummaryMessages', " + summary + ") AS payload")
 }
 
 func (r *AssistantRepo) assistantExecutionMessageCountSQL() string {
+	if r.isPostgres() {
+		return "jsonb_array_length(" + postgresAssistantMessages("payload") + ")"
+	}
 	if r.DB.Dialector.Name() == "sqlite" {
 		return "COALESCE(JSON_ARRAY_LENGTH(payload, '$.messages'), 0)"
 	}
@@ -90,7 +93,7 @@ var noSummaryProjection atomic.Bool
 // rows that carry large JSON payloads.
 func (r *AssistantRepo) findAssistantSessionSummaries(where string, args ...any) ([]assistantSessionRow, error) {
 	var rows []assistantSessionRow
-	if !noSummaryProjection.Load() {
+	if !r.isMySQL() || !noSummaryProjection.Load() {
 		err := r.assistantSessionSummaries().Where(where, args...).Find(&rows).Error
 		if err == nil {
 			sortAssistantSessionRows(rows)
@@ -108,7 +111,11 @@ func (r *AssistantRepo) findAssistantSessionSummaries(where string, args ...any)
 	var err error
 	fallback := func() ([]assistantSessionRow, error) {
 		var out []assistantSessionRow
-		err := r.DB.Table("assistant_sessions").Select("id, user_id, project_id, title, model, source, task_id, created_at, updated_at, JSON_SET(JSON_REMOVE(payload, '$.messages'), '$.executionMessageCount', "+r.assistantExecutionMessageCountSQL()+") AS payload").Where(where, args...).Find(&out).Error
+		projection := "JSON_SET(JSON_REMOVE(payload, '$.messages'), '$.executionMessageCount', " + r.assistantExecutionMessageCountSQL() + ")"
+		if r.isPostgres() {
+			projection = r.sqlJSONRemoveKeys("payload", "messages") + " || jsonb_build_object('executionMessageCount', " + r.assistantExecutionMessageCountSQL() + ")"
+		}
+		err := r.DB.Table("assistant_sessions").Select(assistantSessionColumns+", "+projection+" AS payload").Where(where, args...).Find(&out).Error
 		sortAssistantSessionRows(out)
 		return out, err
 	}
@@ -203,6 +210,10 @@ func (r *AssistantRepo) backfillAssistantParticipants(rows []assistantSessionRow
 	if r.DB.Dialector.Name() == "sqlite" {
 		jsonArg = "json(?)"
 	}
+	payload := "JSON_SET(payload, '$.participants', " + jsonArg + ", '$.participantsVersion', 1, '$.unknownParticipants', " + jsonArg + ")"
+	if r.isPostgres() {
+		payload = "payload::jsonb || jsonb_build_object('participants', CAST(? AS jsonb), 'participantsVersion', 1, 'unknownParticipants', CAST(? AS text)::boolean)"
+	}
 	updated := 0
 	for start := 0; start < len(ids); start += 50 {
 		end := min(start+50, len(ids))
@@ -217,7 +228,7 @@ func (r *AssistantRepo) backfillAssistantParticipants(rows []assistantSessionRow
 			if item.UnknownParticipants {
 				unknown = "true"
 			}
-			res := r.DB.Exec("UPDATE assistant_sessions SET payload = JSON_SET(payload, '$.participants', "+jsonArg+", '$.participantsVersion', 1, '$.unknownParticipants', "+jsonArg+") WHERE id = ? AND updated_at = ?",
+			res := r.DB.Exec("UPDATE assistant_sessions SET payload = "+payload+" WHERE id = ? AND updated_at = ?",
 				string(mustJSON(item.Participants)), unknown, row.ID, row.Updated)
 			if res.Error != nil {
 				log.Printf("assistant participant backfill write failed id=%s: %v", row.ID, res.Error)
@@ -240,10 +251,14 @@ func (r *AssistantRepo) SetAssistantSessionMedia(userID int64, id string, expect
 	if r.DB.Dialector.Name() == "sqlite" {
 		arg = "json(?)"
 	}
+	payload := "JSON_SET(payload, '$.messages', " + arg + ")"
+	if r.isPostgres() {
+		payload = "payload::jsonb || jsonb_build_object('messages', CAST(? AS jsonb))"
+	}
 	result := r.DB.Model(&assistantSessionRow{}).
 		Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, expected).
 		Where("NOT EXISTS (SELECT 1 FROM assistant_generations WHERE session_id = ? AND status = 'running')", id).
-		UpdateColumns(map[string]any{"payload": gorm.Expr("JSON_SET(payload, '$.messages', "+arg+")", string(mustJSON(messages))), "updated_at": updated})
+		UpdateColumns(map[string]any{"payload": gorm.Expr(payload, string(mustJSON(messages))), "updated_at": updated})
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -266,14 +281,12 @@ func (r *AssistantRepo) PutAssistantSession(userID int64, v domain.AssistantSess
 
 // retryAssistantDeadlock runs a transaction that locks a possibly missing
 // session row. Locking two missing IDs can deadlock their shared InnoDB index
-// gap. MySQL has rolled back the entire victim transaction, so retry only that
-// explicit error; unknown commit/connection failures are not replayed.
+// gap. Retry only database deadlocks, which roll back the victim transaction.
 func (r *AssistantRepo) retryAssistantDeadlock(transaction func() error) error {
 	var err error
 	for attempt := 0; attempt < 6; attempt++ {
 		err = transaction()
-		var sqlErr *mysqldriver.MySQLError
-		if !errors.As(err, &sqlErr) || sqlErr.Number != 1213 || attempt == 5 {
+		if !databaseDeadlock(err) || attempt == 5 {
 			return err
 		}
 		select {
@@ -324,7 +337,7 @@ func (r *AssistantRepo) SetAssistantSessionGeneratedTitle(userID int64, id, titl
 func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, title string) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantSessionRow
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(assistantSessionMetadataColumns).
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(r.assistantSessionMetadataColumns()).
 			Where("id = ? AND user_id = ?", assistantRecordID(id), userID).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrAssistantSessionNotFound
@@ -344,6 +357,9 @@ func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, ti
 			edited = "json('true')"
 		}
 		payload := "JSON_SET(JSON_REMOVE(payload, '$.titleGenerated'), '$.title', ?, '$.titleEdited', " + edited + ")"
+		if r.isPostgres() {
+			payload = r.sqlJSONRemoveKeys("payload", "titleGenerated") + " || jsonb_build_object('title', CAST(? AS text), 'titleEdited', true)"
+		}
 		updates := map[string]any{
 			"title":   title,
 			"payload": gorm.Expr(payload, title),
@@ -352,7 +368,11 @@ func (r *AssistantRepo) SetAssistantSessionTitle(userID int64, id, projectID, ti
 		if session.Source == "" {
 			source := inferredAssistantSessionSource(session)
 			updates["source"] = source
-			updates["payload"] = gorm.Expr("JSON_SET("+payload+", '$.source', ?)", title, source)
+			if r.isPostgres() {
+				updates["payload"] = gorm.Expr(payload+" || jsonb_build_object('source', CAST(? AS text))", title, source)
+			} else {
+				updates["payload"] = gorm.Expr("JSON_SET("+payload+", '$.source', ?)", title, source)
+			}
 		}
 		return tx.Model(&row).UpdateColumns(updates).Error
 	})
@@ -634,39 +654,63 @@ func (r *AssistantRepo) EnabledAssistantTasks() []domain.AssistantTask {
 }
 
 func (r *AssistantRepo) PutAssistantTask(userID int64, v domain.AssistantTask) error {
+	_, err := r.putAssistantTask(userID, v, false)
+	return err
+}
+
+// SaveAssistantTaskDefinition holds execution state fixed while applying an
+// owner's edits. The HTTP handler may have loaded the definition before a
+// concurrent worker claimed or finished an attempt.
+func (r *AssistantRepo) SaveAssistantTaskDefinition(userID int64, v domain.AssistantTask) (domain.AssistantTask, error) {
+	return r.putAssistantTask(userID, v, true)
+}
+
+func (r *AssistantRepo) putAssistantTask(userID int64, v domain.AssistantTask, definitionOnly bool) (domain.AssistantTask, error) {
 	if userID <= 0 {
-		return errors.New("assistant task user is required")
+		return domain.AssistantTask{}, errors.New("assistant task user is required")
 	}
 	v.ID = assistantRecordID(v.ID)
 	if v.ID == "" {
-		return errors.New("assistant task id is required")
+		return domain.AssistantTask{}, errors.New("assistant task id is required")
 	}
-	if existing, ok := r.taskByID(v.ID); ok && existing.UserID != userID {
-		return errors.New("assistant task belongs to another user")
-	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		var row assistantTaskRow
 		var prior domain.AssistantTask
-		err := r.locking(tx).Where("id = ?", v.ID).First(&row).Error
+		var leaseUntil time.Time
+		err := r.locking(tx).Where("id = ?", v.ID).Take(&row).Error
 		if err == nil {
-			prior = decodeAssistantTask(row)
+			prior, leaseUntil = decodeAssistantTaskState(row)
 			if prior.UserID != userID {
 				return errors.New("assistant task belongs to another user")
 			}
-		} else if err != gorm.ErrRecordNotFound {
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if !(prior.LastStatus == "running" && v.LastStatus != "running") {
+		now := time.Now().UTC()
+		if definitionOnly {
+			v.UpdatedAt = now
+			if prior.ID == "" {
+				prior.LastStatus, prior.LastRunAt = "idle", now
+			}
+			v.LastStatus, v.LastRunAt = prior.LastStatus, prior.LastRunAt
+			v.LastError, v.LastMessage = prior.LastError, prior.LastMessage
+			v.SessionID, v.NotificationResult = prior.SessionID, prior.NotificationResult
+		}
+		if definitionOnly || !(prior.LastStatus == "running" && v.LastStatus != "running") {
 			if err := r.notifications.validateNotificationBindings(tx, v.ProjectID, v.Notifications, true); err != nil {
 				return err
 			}
 		}
-		v = stampAssistantTask(v, prior, userID, time.Now().UTC())
+		v = stampAssistantTask(v, prior, userID, now)
+		if v.LastStatus != "running" || !v.LastRunAt.Equal(prior.LastRunAt) {
+			leaseUntil = time.Time{}
+		}
 		enabled := 0
 		if v.Enabled {
 			enabled = 1
 		}
-		if err := upsert(tx, "assistant_tasks", map[string]any{
+		values := map[string]any{
 			"id":           v.ID,
 			"user_id":      userID,
 			"project_id":   strings.TrimSpace(v.ProjectID),
@@ -674,10 +718,18 @@ func (r *AssistantRepo) PutAssistantTask(userID int64, v domain.AssistantTask) e
 			"enabled":      enabled,
 			"interval_sec": v.IntervalSec,
 			"last_run_at":  timePtr(v.LastRunAt),
-			"payload":      mustJSON(v),
+			"payload":      encodeAssistantTask(v, leaseUntil),
 			"created_at":   timePtr(v.CreatedAt),
 			"updated_at":   timePtr(v.UpdatedAt),
-		}); err != nil {
+		}
+		if row.ID == "" {
+			// A concurrent insert of the same global ID must never replace
+			// the winning owner, even when the first lookup saw no row.
+			return tx.Model(&assistantTaskRow{}).Create(values).Error
+		}
+		delete(values, "id")
+		delete(values, "user_id")
+		if err := tx.Model(&assistantTaskRow{}).Where("id = ? AND user_id = ?", v.ID, userID).Updates(values).Error; err != nil {
 			return err
 		}
 		if trigger, result, ok := assistantTaskCompletion(prior, v); ok {
@@ -685,6 +737,10 @@ func (r *AssistantRepo) PutAssistantTask(userID int64, v domain.AssistantTask) e
 		}
 		return nil
 	})
+	if err != nil {
+		return domain.AssistantTask{}, err
+	}
+	return v, nil
 }
 
 // stampAssistantTask fills the server-owned fields of a task about to be
@@ -743,14 +799,6 @@ func (r *AssistantRepo) sessionByID(id string) (domain.AssistantSession, bool) {
 		return domain.AssistantSession{}, false
 	}
 	return decodeAssistantSession(row), true
-}
-
-func (r *AssistantRepo) taskByID(id string) (domain.AssistantTask, bool) {
-	var row assistantTaskRow
-	if err := r.DB.Table("assistant_tasks").Where("id = ?", id).Take(&row).Error; err != nil {
-		return domain.AssistantTask{}, false
-	}
-	return decodeAssistantTask(row), true
 }
 
 type assistantSessionPayload struct {
@@ -909,9 +957,24 @@ func applySessionRow(item domain.AssistantSession, row assistantSessionRow, exec
 	return item
 }
 
+type assistantTaskPayload struct {
+	domain.AssistantTask
+	RunLeaseUntil time.Time `json:"runLeaseUntil,omitzero"`
+}
+
+func encodeAssistantTask(item domain.AssistantTask, leaseUntil time.Time) []byte {
+	return mustJSON(assistantTaskPayload{AssistantTask: item, RunLeaseUntil: leaseUntil})
+}
+
 func decodeAssistantTask(row assistantTaskRow) domain.AssistantTask {
-	var item domain.AssistantTask
-	_ = json.Unmarshal(row.Payload, &item)
+	item, _ := decodeAssistantTaskState(row)
+	return item
+}
+
+func decodeAssistantTaskState(row assistantTaskRow) (domain.AssistantTask, time.Time) {
+	var payload assistantTaskPayload
+	_ = json.Unmarshal(row.Payload, &payload)
+	item := payload.AssistantTask
 	item.ID = row.ID
 	item.UserID = row.UserID
 	if item.ProjectID == "" {
@@ -933,7 +996,7 @@ func decodeAssistantTask(row assistantTaskRow) domain.AssistantTask {
 	if row.Updated != nil {
 		item.UpdatedAt = row.Updated.UTC()
 	}
-	return item
+	return item, payload.RunLeaseUntil
 }
 
 func (r *AssistantRepo) AssistantTaskExists(projectID, id string) bool {

@@ -13,7 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -22,7 +22,7 @@ func borrowsConversationWorkspace(run domain.Run) bool {
 }
 
 func (e *Engine) sopConversationWorkspace(ec domain.TelemetryContext) (domain.Run, error) {
-	owner, ok := e.repo.RunState(ec.WorkspaceRunID)
+	owner, ok := e.runLifecycle.RunState(ec.WorkspaceRunID)
 	if !ok || !owner.IsWorkspace() || owner.ExecutionContext.ProjectID == "" || owner.ExecutionContext.ProjectID != ec.ProjectID {
 		return domain.Run{}, fmt.Errorf("当前项目的对话工作区不可用")
 	}
@@ -39,15 +39,15 @@ func (e *Engine) prepareBorrowedConversationWorkspace(ctx context.Context, run d
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		token, previous, err := e.repo.BeginSOPWorkspacePreparation(id, time.Now().UTC())
+		token, previous, err := e.workspaces().BeginSOPWorkspacePreparation(id, time.Now().UTC())
 		token, err = e.finishTakingWorkspaceLease(id, token, previous, err)
 		if err == nil {
 			err = e.openBorrowedConversationWorkspace(ctx, run, token)
-			if finishErr := e.repo.FinishWorkspaceUse(id, token, time.Now().UTC(), nil, ""); finishErr != nil {
+			if finishErr := e.workspaces().FinishWorkspaceUse(id, token, time.Now().UTC(), nil, ""); finishErr != nil {
 				return errors.Join(err, finishErr)
 			}
 		}
-		if !errors.Is(err, repo.ErrWorkspaceInUse) {
+		if !errors.Is(err, runstore.ErrWorkspaceInUse) {
 			return err
 		}
 		if !notified {
@@ -123,7 +123,7 @@ func (e *Engine) bindConversationCheckouts(ctx context.Context, run, owner domai
 		if err != nil {
 			return err
 		}
-		requirements, err := workflowSandboxRequirements(e.repo, run.WorkflowSnapshot)
+		requirements, err := e.workflowSandboxRequirements(run.WorkflowSnapshot, run.ExecutionContext.ProjectID)
 		if err != nil {
 			return err
 		}

@@ -88,7 +88,7 @@ func (e *Engine) ensureRunBrowser(ctx context.Context, run domain.Run) error {
 		if _, err := e.PrepareConversationWorkspace(ctx, run.ID, token); err != nil {
 			return err
 		}
-		if latest, ok := e.repo.RunState(run.ID); ok {
+		if latest, ok := e.runLifecycle.RunState(run.ID); ok {
 			run = latest
 		}
 		ctx = WithConversationWorkspaceToken(ctx, token, run.ID)

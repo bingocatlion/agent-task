@@ -208,10 +208,11 @@ func TestGongfengOAuthEntryPointsThroughAuthMiddleware(t *testing.T) {
 
 func TestGongfengOAuthReturnURLKeepsRedirectOrigin(t *testing.T) {
 	for redirect, want := range map[string]string{
-		"https://agentflow.example.com/api/auth/gongfeng/callback?x=1": "https://agentflow.example.com/gongfeng-oauth-done.html",
-		"http://127.0.0.1:8080/api/auth/gongfeng/callback":             "http://127.0.0.1:8080/gongfeng-oauth-done.html",
-		"/api/auth/gongfeng/callback":                                  "/gongfeng-oauth-done.html",
-		"::bad":                                                        "/gongfeng-oauth-done.html",
+		"https://agentflow.example.com/api/auth/gongfeng/callback?x=1":         "https://agentflow.example.com/gongfeng-oauth-done.html",
+		"http://127.0.0.1:8080/api/auth/gongfeng/callback":                     "http://127.0.0.1:8080/gongfeng-oauth-done.html",
+		"/api/auth/gongfeng/callback":                                          "/gongfeng-oauth-done.html",
+		"::bad":                                                                "/gongfeng-oauth-done.html",
+		"https://agentflow.example.com/team/mantis/api/auth/gongfeng/callback": "https://agentflow.example.com/team/mantis/gongfeng-oauth-done.html",
 	} {
 		if got := gongfengOAuthReturnURL(gongfeng.Config{RedirectURI: redirect}); got != want {
 			t.Errorf("redirect %q: got %q want %q", redirect, got, want)

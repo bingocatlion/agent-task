@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-15",
+  "task": "4.2",
+  "status": "verified subset",
+  "scope": "ScyllaDB v20 Issue calendar storage authority and bounded due/project discovery",
+  "fixture": {
+    "version": "ScyllaDB 2025.1.17",
+    "topology": "RF1 single shard loopback",
+    "architecture": "arm64"
+  },
+  "sourceManifest": "scylladb-v20-calendar-source.sha256",
+  "sourceManifestSHA256": "b19d85299c3c92d8b80bbbfb653992de541277599f7d6b9981a3373328662d5a",
+  "raceTestExecutableSHA256": "3ee79e97adb2efbddf05ee25bb66d61c03f3d4ed2c258cd6e28336dd292d645c",
+  "tests": {
+    "live": {
+      "log": "scylladb-v20-calendar-live-store-race.log",
+      "passed": [
+        "TestScyllaIssueCalendarClaimsRecoverOriginalDueAndFreezeConfiguration (4.77s)",
+        "TestScyllaIssueCalendarRepairsAbandonedHintsAndContinuesBoundedDueScan (4.94s)",
+        "TestScyllaIssueCalendarSaveChecksProjectAndRunnerScope (4.68s)",
+        "TestScyllaExecutionIssueClosureUpgradesOriginalRunHistory (4.64s)"
+      ]
+    },
+    "cleanup": "scylladb-v20-rf1-cleanup.log"
+  },
+  "verified": [
+    "Concurrent Workers claim one original due slot and a replacement retries that exact occurrence",
+    "Expired/stale generation cannot mutate or finish the current occurrence",
+    "Prepared context is frozen across claim takeover, and elapsed slots coalesce",
+    "Stale candidate hints cannot hide the next eligible due occurrence; abandoned hint repair fences the original head",
+    "Revoked Runner sharing and cross-project overwrite/read are refused",
+    "Previous Run history retained when migration reaches the current calendar schema"
+  ],
+  "remaining": [
+    "Scylla native scheduled Issue dispatch authority, Worker and management API wiring.",
+    "Offline upgrade prerequisites and real multi-process scheduler recovery/Runner acceptance."
+  ],
+  "rawLogs": {
+    "scylladb-v20-calendar-capture.log": "6f1b6ca9d122919a56d62859e4f5c8898a169c8b2128ae7f741bea4c1209a5e6",
+    "scylladb-v20-calendar-live-store-race.log": "f1a32fb84422e79309bcf9a50033560945db7c6b7551818c0cf23f9eb58e2cc6",
+    "scylladb-v20-calendar-source.sha256": "b19d85299c3c92d8b80bbbfb653992de541277599f7d6b9981a3373328662d5a",
+    "scylladb-v20-rf1-cleanup.log": "5e46fa9e3e39f7d50e33fafcdb628ac89ebaac569c719f6e42ba69dc5dac43e1",
+    "scylladb-v20-rf1-preflight.log": "3b92fd720f0b5f611e73f8f3b8bc682de618cc92248a6583d922a0974f731e21"
+  }
+}

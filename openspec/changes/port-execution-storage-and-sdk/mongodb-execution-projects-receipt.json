@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-13",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "status": "verified subset",
+  "schema": {
+    "version": 6,
+    "manifest": "006_projects.json",
+    "sha256": "2a50075f9ca2c85cccbe277ec9588dd221b2553a6387c494046ec217b9d6a668",
+    "retainedExistingRunnerAndAuditRecords": true
+  },
+  "mongo": {
+    "serverVersion": "7.0.34",
+    "replicaSetMembers": 1,
+    "wiredTigerCacheGiB": 0.25,
+    "focusedRaceRuns": 3,
+    "focusedPackageSeconds": 13.038,
+    "packageCorpusRaceRuns": 3,
+    "packageCorpusSeconds": 82.649,
+    "packageCorpusScope": "single-member replica set, with opt-in failover and 64 MiB Runner payload cases excluded",
+    "tested": [
+      "project settings, safe membership projection, archive and restore",
+      "concurrent roster replacement, stale version rejection and omitted roster retention",
+      "duplicate join requests, role escalation rejection and atomic decision versus withdrawal",
+      "business domain target validation, version conflicts and audit history",
+      "v5 to v6 upgrade preserving previous audit records and Runner session lookup"
+    ]
+  },
+  "http": {
+    "test": "TestMongoProjectRunHTTPAuthorizationTracksRoster",
+    "raceRuns": 3,
+    "packageSeconds": 7.243,
+    "authorizationRegressions": 8,
+    "verified": [
+      "production join handlers allow an owner to approve and reject a viewer's review attempt",
+      "approved viewer can read the linked run but cannot reach its approval handler",
+      "roster promotion and revocation take effect on subsequent HTTP requests"
+    ],
+    "scope": "SQLite fixture identities and bearer tokens, MongoDB projects and dispatched run, test adapter for run scope, production authentication and write guard, stub workflow approval handler"
+  },
+  "verification": {
+    "openspec": "both changes validated in strict mode",
+    "html": "project acceptance row visible in Chromium with zero page errors",
+    "localLogDirectory": "/tmp/mproj.hjFFYe"
+  },
+  "remaining": [
+    "production MongoDB startup, run access reader with legacy issue fallback, account and credential workflows",
+    "team runner sharing, issue-assignee backfill and remaining storage domains",
+    "real workflow approval and Hub writeback on the MongoDB backend",
+    "target topology, server-side 100 ms capacity, ScyllaDB execution and source cutover"
+  ]
+}

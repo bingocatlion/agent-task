@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 )
 
 func (e *Engine) saveConversationWorkspaceAfterUse(ctx context.Context, id, token string) error {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok || !run.WorkspaceCleanedAt.IsZero() || !e.conversationWorkspaceIdle(run) {
 		return nil
 	}
@@ -28,7 +28,7 @@ func (e *Engine) saveConversationWorkspaceAfterUse(ctx context.Context, id, toke
 // Foreground use can supersede this lease, even from another API instance.
 func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token string) (<-chan error, error) {
 	usedAt := time.Now().UTC()
-	saveToken, err := e.repo.HandoffWorkspaceUseToSave(id, token, usedAt)
+	saveToken, err := e.workspaces().HandoffWorkspaceUseToSave(id, token, usedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 				case <-saveCtx.Done():
 					return
 				case <-ticker.C:
-					meta, exists := e.repo.WorkspaceCheckpoint(id)
+					meta, exists := e.workspaces().WorkspaceCheckpoint(id)
 					if !exists || meta.LeaseToken != saveToken {
 						cancel()
 						return
@@ -60,12 +60,12 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 		}()
 		for {
 			err = e.saveConversationWorkspaceAfterUse(saveCtx, id, saveToken)
-			meta, exists := e.repo.WorkspaceCheckpoint(id)
+			meta, exists := e.workspaces().WorkspaceCheckpoint(id)
 			if !exists || meta.LeaseToken != saveToken {
 				err = nil // superseded: never publish an error or clear the new lease
 				break
 			}
-			if errors.Is(err, repo.ErrWorkspaceInUse) && saveCtx.Err() == nil {
+			if errors.Is(err, runstore.ErrWorkspaceInUse) && saveCtx.Err() == nil {
 				// A preceding export may still be releasing its runner gate.
 				select {
 				case <-saveCtx.Done():
@@ -77,8 +77,8 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 			if err != nil {
 				message = err.Error()
 			}
-			finishErr := e.repo.FinishWorkspaceUse(id, saveToken, usedAt, nil, message)
-			if errors.Is(finishErr, repo.ErrWorkspaceInUse) {
+			finishErr := e.workspaces().FinishWorkspaceUse(id, saveToken, usedAt, nil, message)
+			if errors.Is(finishErr, runstore.ErrWorkspaceInUse) {
 				err = nil
 			} else {
 				err = errors.Join(err, finishErr)
@@ -93,7 +93,7 @@ func (e *Engine) EndConversationWorkspaceUseAsync(ctx context.Context, id, token
 }
 
 func (e *Engine) waitForBackgroundWorkspaceSave(id string) error {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok || e.defaultExecutionRunner(run) == "" && !e.foreignWorkspaceBind(run) {
 		return nil
 	}
@@ -106,7 +106,7 @@ func (e *Engine) waitForBackgroundWorkspaceSave(id string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return repo.ErrWorkspaceInUse
+			return runstore.ErrWorkspaceInUse
 		case <-time.After(25 * time.Millisecond):
 		}
 	}

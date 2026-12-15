@@ -2,33 +2,51 @@ package repo
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"gorm.io/gorm"
 )
 
 const maxRunEvalsPerRun = 10
 
+var _ runstore.EvaluationHTTP = (*RunsRepo)(nil)
+
 func (r *RunsRepo) PutRunEval(v domain.RunEvalRecord) error {
 	return r.putRunEval(r.DB, v)
 }
 
-// StartRunEval stores v unless the run already has a running evaluation that
-// live accepts. Locking the run row makes the check and the insert one step
+// StartRunEval stores v unless the run already has a recent running evaluation.
+// Locking the run row makes the check and the insert one step
 // across API replicas. A running row that is no longer live is failed with the
 // interrupted message. It reports whether v was stored.
-func (r *RunsRepo) StartRunEval(v domain.RunEvalRecord, live func(domain.RunEvalRecord) bool, interrupted string) (bool, error) {
+func (r *RunsRepo) StartRunEval(v domain.RunEvalRecord, staleBefore time.Time, interrupted string) (bool, error) {
+	if v.ID == "" || v.RunID == "" || v.Status != domain.RunEvalRunning {
+		return false, fmt.Errorf("a running eval, id and runId are required")
+	}
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
 	started := false
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		started = false
-		if _, err := r.takeRunForUpdate(tx, v.RunID); err != nil {
+		run, err := r.takeRunForUpdate(tx, v.RunID)
+		if err != nil {
 			return err
 		}
-		if active, busy := activeRunEval(tx, v.RunID); busy {
-			if live(active) {
+		if !domain.TerminalRunStatus(run.Status) {
+			return apperr.New(apperr.Conflict, "请等 LOOP 跑完后再评测")
+		}
+		active, busy, err := findActiveRunEval(tx, v.RunID)
+		if err != nil {
+			return err
+		}
+		if busy {
+			if active.CreatedAt.After(staleBefore) {
 				return nil
 			}
 			active.Status = domain.RunEvalFailed
@@ -38,7 +56,14 @@ func (r *RunsRepo) StartRunEval(v domain.RunEvalRecord, live func(domain.RunEval
 				return err
 			}
 		}
-		if err := r.putRunEval(tx, v); err != nil {
+		values, err := runEvalValues(v)
+		if err != nil {
+			return err
+		}
+		if err := tx.Table("run_evals").Create(values).Error; err != nil {
+			return err
+		}
+		if err := r.trimRunEvals(tx, v.RunID); err != nil {
 			return err
 		}
 		started = true
@@ -54,60 +79,177 @@ func (r *RunsRepo) putRunEval(db *gorm.DB, v domain.RunEvalRecord) error {
 	if v.CreatedAt.IsZero() {
 		v.CreatedAt = time.Now().UTC()
 	}
-	payload, err := json.Marshal(v)
+	values, err := runEvalValues(v)
 	if err != nil {
 		return err
 	}
-	if err := upsert(db, "run_evals", map[string]any{
-		"id": v.ID, "run_id": v.RunID, "status": v.Status, "score": v.Score, "passed": v.Passed,
-		"model": v.Model, "created_by": v.CreatedBy, "payload": payload,
-		"created_at": timePtr(v.CreatedAt), "finished_at": timePtr(v.FinishedAt),
-	}); err != nil {
+	if err := upsert(db, "run_evals", values); err != nil {
 		return err
 	}
 	return r.trimRunEvals(db, v.RunID)
 }
 
-func (r *RunsRepo) RunEval(id string) (domain.RunEvalRecord, bool) {
-	var row runEvalRow
-	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil {
-		return domain.RunEvalRecord{}, false
+func runEvalValues(v domain.RunEvalRecord) (map[string]any, error) {
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
 	}
-	return runEvalFromRow(row)
+	return map[string]any{
+		"id": v.ID, "run_id": v.RunID, "status": v.Status, "score": v.Score, "passed": v.Passed,
+		"model": v.Model, "created_by": v.CreatedBy, "payload": payload,
+		"created_at": timePtr(v.CreatedAt), "finished_at": timePtr(v.FinishedAt),
+	}, nil
+}
+
+func (r *RunsRepo) SaveRunEvalFacts(runID, id string, facts domain.RunEvalFacts) (bool, error) {
+	_, applied, err := r.changeRunEval(runID, id, func(record *domain.RunEvalRecord) bool {
+		if record.Status != domain.RunEvalRunning {
+			return false
+		}
+		record.Facts = facts
+		return true
+	})
+	return applied, err
+}
+
+func (r *RunsRepo) FinishRunEval(runID, id string, result *domain.RunEvalResult, failure string) (domain.RunEvalRecord, bool, error) {
+	return r.changeRunEval(runID, id, func(record *domain.RunEvalRecord) bool {
+		if record.Status != domain.RunEvalRunning {
+			return false
+		}
+		record.FinishedAt = time.Now().UTC()
+		if result == nil {
+			record.Status = domain.RunEvalFailed
+			record.Error = failure
+		} else {
+			record.Status = domain.RunEvalSucceeded
+			record.Score, record.Passed, record.Result = result.Score, result.Passed, *result
+		}
+		return true
+	})
+}
+
+func (r *RunsRepo) SaveRunEvalRecommendationResults(runID, id string, recommendations []domain.RunEvalRecommendation) (domain.RunEvalRecord, error) {
+	results := make(map[string]domain.RunEvalRecommendation, len(recommendations))
+	for _, result := range recommendations {
+		results[result.ID] = result
+	}
+	record, _, err := r.changeRunEval(runID, id, func(record *domain.RunEvalRecord) bool {
+		if record.Status != domain.RunEvalSucceeded {
+			return false
+		}
+		changed := false
+		for i, item := range record.Result.Recommendations {
+			if result, ok := results[item.ID]; ok && item.Status != domain.RunEvalRecApplied {
+				record.Result.Recommendations[i] = result
+				changed = true
+			}
+		}
+		return changed
+	})
+	return record, err
+}
+
+// Lock the parent in the same order as start and deletion. Changes may only
+// update an existing evaluation, even if the worker returns after deletion.
+func (r *RunsRepo) changeRunEval(runID, id string, change func(*domain.RunEvalRecord) bool) (domain.RunEvalRecord, bool, error) {
+	var record domain.RunEvalRecord
+	applied := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := r.takeRunForUpdate(tx, runID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var row runEvalRow
+		if err := tx.Where("run_id = ? AND id = ?", runID, id).Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		record, _ = runEvalFromRow(row)
+		if !change(&record) {
+			return nil
+		}
+		values, err := runEvalValues(record)
+		if err != nil {
+			return err
+		}
+		applied = true
+		return tx.Model(&runEvalRow{}).Where("run_id = ? AND id = ?", runID, id).Updates(values).Error
+	})
+	if err != nil {
+		return domain.RunEvalRecord{}, false, err
+	}
+	return record, applied, nil
+}
+
+func (r *RunsRepo) RunEval(id string) (domain.RunEvalRecord, bool) {
+	rec, found, _ := readRunEval(r.DB.Where("id = ?", id))
+	return rec, found
+}
+
+func (r *RunsRepo) ReadRunEvalForRun(runID, id string) (domain.RunEvalRecord, bool, error) {
+	return readRunEval(r.DB.Where("run_id = ? AND id = ?", runID, id))
 }
 
 func (r *RunsRepo) LatestRunEval(runID string) (domain.RunEvalRecord, bool) {
+	rec, found, _ := r.ReadLatestRunEval(runID)
+	return rec, found
+}
+
+func (r *RunsRepo) ReadLatestRunEval(runID string) (domain.RunEvalRecord, bool, error) {
+	return readRunEval(r.DB.Where("run_id = ? AND id NOT LIKE ?", runID, sopDetectionIDPrefix+"%").Order("created_at DESC, id DESC").Limit(1))
+}
+
+func readRunEval(query *gorm.DB) (domain.RunEvalRecord, bool, error) {
 	var row runEvalRow
-	if err := r.DB.Where("run_id = ? AND id NOT LIKE ?", runID, sopDetectionIDPrefix+"%").Order("created_at DESC, id DESC").Limit(1).Take(&row).Error; err != nil {
-		return domain.RunEvalRecord{}, false
+	err := query.Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.RunEvalRecord{}, false, nil
 	}
-	return runEvalFromRow(row)
+	if err != nil {
+		return domain.RunEvalRecord{}, false, err
+	}
+	rec, found := runEvalFromRow(row)
+	return rec, found, nil
 }
 
 func (r *RunsRepo) ListRunEvals(runID string) []domain.RunEvalRecord {
+	items, _ := r.ReadRunEvals(runID)
+	return items
+}
+
+func (r *RunsRepo) ReadRunEvals(runID string) ([]domain.RunEvalRecord, error) {
 	var rows []runEvalRow
 	if err := r.DB.Where("run_id = ?", runID).Order("created_at DESC, id DESC").Limit(maxRunEvalsPerRun).Find(&rows).Error; err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]domain.RunEvalRecord, 0, len(rows))
 	for _, row := range rows {
-		if rec, ok := runEvalFromRow(row); ok {
-			out = append(out, rec)
-		}
+		rec, _ := runEvalFromRow(row)
+		out = append(out, rec)
 	}
-	return out
+	return out, nil
 }
 
 func (r *RunsRepo) ActiveRunEval(runID string) (domain.RunEvalRecord, bool) {
-	return activeRunEval(r.DB, runID)
+	record, exists, _ := findActiveRunEval(r.DB, runID)
+	return record, exists
 }
 
-func activeRunEval(db *gorm.DB, runID string) (domain.RunEvalRecord, bool) {
+func findActiveRunEval(db *gorm.DB, runID string) (domain.RunEvalRecord, bool, error) {
 	var row runEvalRow
 	if err := db.Where("run_id = ? AND status = ? AND id NOT LIKE ?", runID, domain.RunEvalRunning, sopDetectionIDPrefix+"%").Order("created_at DESC").Limit(1).Take(&row).Error; err != nil {
-		return domain.RunEvalRecord{}, false
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.RunEvalRecord{}, false, nil
+		}
+		return domain.RunEvalRecord{}, false, err
 	}
-	return runEvalFromRow(row)
+	record, exists := runEvalFromRow(row)
+	return record, exists, nil
 }
 
 func (r *RunsRepo) trimRunEvals(db *gorm.DB, runID string) error {

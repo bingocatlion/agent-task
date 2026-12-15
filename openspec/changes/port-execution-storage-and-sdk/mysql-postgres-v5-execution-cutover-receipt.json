@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "sourceMySQL": "8.4.13",
+  "targetPostgreSQL": "16.15, verified TLS",
+  "testedCatalogVersion": 5,
+  "candidateManifestSHA256": "cdfefb43ccb8ad6b10eb115b63521dd7287cd457d2cc4efdfa4aa0297bfb245b",
+  "testBinarySHA256": "d16006ca5d3041e668635b4f3f911d626ff14611ffef8fc43788c2c5350d4449",
+  "tests": {
+    "activate-2": {
+      "seconds": 23.74,
+      "log": "mysql-postgres-v5-activate-2-cli-race.log",
+      "exit": 0,
+      "receipt": {
+        "kind": "mysql-postgres-migration-cutover",
+        "version": 1,
+        "batchId": "batch-fixture-1",
+        "projectId": "batch-fixture-project",
+        "sourceSha256": "d8a3cba4bb57de740a6b6f23ea3b1d14d334f8b1927ae3c4facb9e64f8db267b",
+        "targetSha256": "a8cf90630aabdfc4cb665894a9fc1c0990f86f8cf9ae15c491781785033a247a",
+        "sourceIdentitySha256": "99b1b31d5ecacd4d2757c700aa0f04805b6e7af41013aa62771e1594e0c84963",
+        "targetAnchorsSha256": "a2363a0f1939fb90cf13a4e5e14480e3d1625c75e59cb3062e3d15a20db612a3",
+        "runtimeRole": "stage_fixture_runtime",
+        "state": "activated",
+        "preparedAt": "2026-12-14T16:37:56.349088Z",
+        "decidedAt": "2026-12-14T16:38:01.552891Z",
+        "targetWriterAuthorized": true
+      }
+    },
+    "abort-2": {
+      "seconds": 18.28,
+      "log": "mysql-postgres-v5-abort-2-cli-race.log",
+      "exit": 0,
+      "receipt": {
+        "kind": "mysql-postgres-migration-cutover",
+        "version": 1,
+        "batchId": "batch-fixture-1",
+        "projectId": "batch-fixture-project",
+        "sourceSha256": "d8a3cba4bb57de740a6b6f23ea3b1d14d334f8b1927ae3c4facb9e64f8db267b",
+        "targetSha256": "a8cf90630aabdfc4cb665894a9fc1c0990f86f8cf9ae15c491781785033a247a",
+        "sourceIdentitySha256": "0ec7779b9867830d2cc422ffe021d93933613c4f11a747c778526d4997b51793",
+        "targetAnchorsSha256": "a2363a0f1939fb90cf13a4e5e14480e3d1625c75e59cb3062e3d15a20db612a3",
+        "runtimeRole": "stage_fixture_runtime",
+        "state": "aborted",
+        "preparedAt": "2026-12-14T16:38:36.820768Z",
+        "decidedAt": "2026-12-14T16:38:41.393393Z",
+        "targetWriterAuthorized": false
+      }
+    },
+    "release-1": {
+      "seconds": 1.91,
+      "log": "mysql-postgres-v5-release-1-cli-race.log",
+      "exit": 0
+    }
+  },
+  "firstAttempt": "The isolated test launcher omitted the Worker session secret. Fresh fixture retry provided a temporary secret and retained the original failure logs.",
+  "remaining": [
+    "Production source isolation and target handoff.",
+    "Verified reverse migration after target writes."
+  ],
+  "rawLogs": {
+    "mysql-postgres-v5-abort-1-cleanup.log": "fa0ef8246280d85b4109ea3de3675ff19ec69745f23ec968059411f3cffa122f",
+    "mysql-postgres-v5-abort-1-cli-race.log": "b192b32f6fa419ceec866249d7b37ee387c432e4a78fbfff20397f1517df0690",
+    "mysql-postgres-v5-abort-1-mysql-fixture.log": "73a9546a1be77ea2eb3a00ce638b5ab99f97c802280a86e93c5716db29366308",
+    "mysql-postgres-v5-abort-1-postgres-fixture.log": "bec33736f4bf41207dbdd58f59524ecd3c978976ebdef122b14173d23442d7e1",
+    "mysql-postgres-v5-abort-2-cleanup.log": "0270c0e077e5e0265a93d3226162c1ede4f1a891df21ae4c0de69cf4d2a3ebb5",
+    "mysql-postgres-v5-abort-2-cli-race.log": "0cdf31b018d816ad39308059426c74a508ed63496702e24a3daf63d72fe73748",
+    "mysql-postgres-v5-abort-2-mysql-fixture.log": "867ff9b9bf9824adad01d01cd2871562fb27590468d4e022f177841bf0a8767b",
+    "mysql-postgres-v5-abort-2-postgres-fixture.log": "85dddbe41719f573d9e65fa50ced195c662bfecb6aeef951f4a0c34be951173d",
+    "mysql-postgres-v5-activate-1-cleanup.log": "347761bccb52e10ae4fb34bd164a121604dd277250dbc730d8993882388b8b6f",
+    "mysql-postgres-v5-activate-1-cli-race.log": "a83cca885187b02fcc2d30ef08d708899e437c3dcc338bcd16e469f6924f9b7d",
+    "mysql-postgres-v5-activate-1-mysql-fixture.log": "038ae28c5f6a48e9258717ce4281c621351ae5c4cc040279d2a795165ff25638",
+    "mysql-postgres-v5-activate-1-postgres-fixture.log": "5fe34749e9590f3f7221d106e1fd20ff370476eef5081eff37a2c6301e1f192e",
+    "mysql-postgres-v5-activate-2-cleanup.log": "aa67d4b056296499f8895534aef9b6ebd152c3cb725e83d8e2139ae3520fc081",
+    "mysql-postgres-v5-activate-2-cli-race.log": "193991c0eb1b463519dbb53490f9d00f28c53e3a3938dac3c7c11507fd941b55",
+    "mysql-postgres-v5-activate-2-mysql-fixture.log": "885c5463e3e65169da2c8d8fdcec65e9746cf5a973105ed099efe4d372da7a28",
+    "mysql-postgres-v5-activate-2-postgres-fixture.log": "0da3ea39fb2689e81584a0773d1fe244be24470b6ce9f4ccab5efd90348441c5",
+    "mysql-postgres-v5-applied-source.sha256": "cdfefb43ccb8ad6b10eb115b63521dd7287cd457d2cc4efdfa4aa0297bfb245b",
+    "mysql-postgres-v5-release-1-cleanup.log": "5a3ae6a74e278e2ccc9ebd7eda987ead06610c46d31b279ec68ffb47ef62c703",
+    "mysql-postgres-v5-release-1-cli-race.log": "e27cfd50e5757f2da14751e05f5a7a85260a88f9f533ed9718980aad7976dc6f",
+    "mysql-postgres-v5-release-1-postgres-fixture.log": "07dc925c8240f5ccb5d9ed3d270bded000230441d42242fcf1a22aeb2d56e1a3",
+    "mysql-postgres-v5-source-and-build.log": "98d8963d397e3c4d5e42eb8c6ab6acb7b6bec0c6c16ebe457897e56240ad2c67"
+  }
+}

@@ -831,8 +831,12 @@ export function createHubApi(http: HttpClient) {
       }),
     taskDispatch: (project: string, task: string, options?: CallOptions) =>
       http.json<HubTaskDispatch>(`${projectPath(project)}/tasks/${encodePathSegment(task)}/dispatch`, options),
+    executionProjects: (project: string, options?: CallOptions) =>
+      http.json<{ base_url: string; platform_project: string }[]>(`${projectPath(project)}/execution-projects`, options),
     projectDispatches: (project: string, options?: CallOptions) =>
       http.json<HubProjectDispatch[]>(`${projectPath(project)}/dispatches`, options),
+    dispatchLink: (project: string, request: string, options?: CallOptions) =>
+      http.json<HubDispatchSummary & { task_id: string }>(`${projectPath(project)}/dispatches/${encodePathSegment(request)}`, options),
     dispatchTask: (project: string, task: string, requestId: string, target: HubDispatchTarget) =>
       http.json<HubDispatchReceipt>(`${api}/dispatches/submit`, { method: "POST", json: {
         project, task_id: task, request_id: requestId, base_url: target.base_url,

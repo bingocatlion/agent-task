@@ -1,0 +1,17 @@
+{
+  "passed": true,
+  "privateFullSourceManifestSHA256": "21db65a250c81a92294afa8e2484895206b22b6d1a83b6f65c9f834c5dd22916",
+  "minimumPhysicalAvailableBytes": 6516039680,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned Scylla container/network and private scratch removed. Initial RAM eject hit the issuing shell still in the volume; follow-up verified ejection.",
+  "rawEvidenceFiles": 23,
+  "rawEvidenceManifestSHA256": "e2e021b9a7d69a9283f9272c8c52a743a349f47c846681e488f665bc516db5d3",
+  "kind": "mantis-scylla-v26-cas-live-verification",
+  "raceTestsSeconds": {
+    "TestScyllaRestoreProjectNamePreservesUnrelatedNativeJSON": 0.0,
+    "TestScyllaProjectRestoreV26CASPersistsOneVersionAndOldFence": 4.22
+  },
+  "scyllaServer": "2025.1.17 arm64, actual independent loopback RF1 catalog fixture",
+  "scope": "CAS validates opt-in v26 catalog, exactly one publication and preservation of original v25 sealed fence. Three-store restore orchestration remains separate.",
+  "scyllaV26PatchSHA256": "01c4ff6581dd1105aaf19f52c11f0192763ce5769ce39ff0247b7d365cb1add5"
+}

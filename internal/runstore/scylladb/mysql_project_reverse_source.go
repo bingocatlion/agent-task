@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
+)
+
+const (
+	mySQLReverseSourceScope   = "isolated-settled-project-worker-reverse-source"
+	mySQLReverseSourceKind    = "scylladb-mysql-reverse-source-fence"
+	mySQLReverseSourceCatalog = 25
+)
+
+type MySQLScyllaReverseSourceReceipt struct {
+	Kind                 string                   `json:"kind"`
+	Version              int                      `json:"version"`
+	Scope                string                   `json:"scope"`
+	Handoff              MySQLScyllaHandoffIntent `json:"handoff"`
+	AuthorizationSHA256  string                   `json:"authorizationSha256"`
+	Keyspace             string                   `json:"keyspace"`
+	CatalogVersion       int                      `json:"catalogVersion"`
+	Tables               int                      `json:"tables"`
+	Rows                 int                      `json:"rows"`
+	NativeSnapshotSHA256 string                   `json:"nativeSnapshotSha256"`
+	SealedAt             time.Time                `json:"sealedAt"`
+}
+
+// SealMySQLScyllaReverseSource requires the operator to stop the Worker,
+// retire and drain its credentials, and keep the DBA out of the data path.
+// Only the immutable reverse decision is written. MySQL stays frozen.
+func SealMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization string,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, "", true)
+}
+
+// VerifyMySQLScyllaReverseSource independently reproduces the native snapshot
+// with the read-only reader. The DBA session is used to check source isolation.
+func VerifyMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	if !validMySQLHistorySHA256(sealSHA256) {
+		return MySQLScyllaReverseSourceReceipt{}, errors.New("ScyllaDB reverse source verification requires the exact sealed receipt SHA-256")
+	}
+	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, sealSHA256, false)
+}
+
+func checkMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string, seal bool,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	var zero MySQLScyllaReverseSourceReceipt
+	if err := intent.validateCandidate(candidate); err != nil {
+		return zero, err
+	}
+	if mysql == nil || !validMySQLHistorySHA256(authorization) {
+		return zero, errors.New("ScyllaDB reverse source requires the original frozen MySQL and the exact authorization receipt SHA-256")
+	}
+	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, intent.Stage.TargetIdentitySHA256)
+	if err != nil {
+		return zero, err
+	}
+	defer target.close()
+	target.handoff = &mySQLScyllaHandoffRoles{runtime: intent.RuntimeRole, retiredRuntime: true}
+	var result MySQLScyllaReverseSourceReceipt
+	err = executionstorage.WithMySQLMongoHandoffSource(ctx, mysql, intent.sourceBinding(), true,
+		func(_ executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+			var err error
+			result, err = target.sealOrVerifyReverseSource(ctx, intent, authorization, sealSHA256, seal, checkSource)
+			return err
+		})
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
+
+func (target *mySQLScyllaTarget) requireReverseSourceUnsealed(ctx context.Context) error {
+	_, err := target.readReverseSourceRecord(ctx)
+	if !errors.Is(err, gocql.ErrNotFound) {
+		return errors.New("ScyllaDB candidate Worker startup is closed by its reverse source fence or an unavailable fence read")
+	}
+	return nil
+}
+
+func (target *mySQLScyllaTarget) readReverseSourceRecord(ctx context.Context) ([]byte, error) {
+	var raw []byte
+	query := "SELECT receipt FROM " + target.handoffTable() + " WHERE scope=?"
+	err := target.runs.query(ctx, query, mySQLReverseSourceScope).Consistency(gocql.LocalSerial).Scan(&raw)
+	return raw, err
+}
+
+func (target *mySQLScyllaTarget) sealOrVerifyReverseSource(ctx context.Context, intent MySQLScyllaHandoffIntent,
+	authorization, sealSHA256 string, seal bool, checkSource func(context.Context) error,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	var zero MySQLScyllaReverseSourceReceipt
+	raw, err := target.readReverseSourceRecord(ctx)
+	switch {
+	case errors.Is(err, gocql.ErrNotFound):
+		if !seal {
+			return zero, errors.New("ScyllaDB reverse source fence was not sealed")
+		}
+	case err != nil:
+		return zero, errors.New("could not read the ScyllaDB reverse source fence serially")
+	}
+	hasFence := err == nil
+	handoff, err := target.readHandoff(ctx)
+	if err != nil {
+		return zero, err
+	}
+	digest, err := hashMySQLScyllaReport(handoff)
+	if err != nil || !handoff.RuntimeWriterAuthorized || handoff.Intent != intent || digest != authorization {
+		return zero, errors.New("ScyllaDB reverse source requires the exact authorized handoff receipt")
+	}
+	if _, _, _, err := target.checkStageReceipt(ctx, intent); err != nil {
+		return zero, err
+	}
+	tables, err := reverseSourceTables()
+	if err != nil {
+		return zero, err
+	}
+	result, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, tables)
+	if err != nil {
+		return zero, err
+	}
+	result.Handoff, result.AuthorizationSHA256 = intent, authorization
+	if err := checkSource(ctx); err != nil {
+		return zero, err
+	}
+	if !hasFence {
+		result.SealedAt = time.Now().UTC().Truncate(time.Millisecond)
+		if result.SealedAt.Before(handoff.DecidedAt) {
+			return zero, errors.New("ScyllaDB reverse source fence clock predates authorization")
+		}
+		raw, err = target.insertReverseSourceRecord(ctx, result)
+		if err != nil {
+			return zero, err
+		}
+	}
+	var stored MySQLScyllaReverseSourceReceipt
+	if len(raw) > maxRunGraphBytes || json.Unmarshal(raw, &stored) != nil ||
+		stored.SealedAt.IsZero() || stored.SealedAt.Before(handoff.DecidedAt) {
+		return zero, errors.New("ScyllaDB reverse source has an invalid immutable fence record")
+	}
+	result.SealedAt = stored.SealedAt
+	if stored != result {
+		return zero, errors.New("ScyllaDB reverse source snapshot or exact fence intent changed after sealing")
+	}
+	if sealSHA256 != "" {
+		if digest, err := hashMySQLScyllaReport(stored); err != nil || digest != sealSHA256 {
+			return zero, errors.New("ScyllaDB reverse source fence receipt differs from its supplied SHA-256")
+		}
+	}
+	if !hasFence {
+		// Keep the fence even if a post-commit check fails. A retry can only
+		// verify the existing decision against the actual offline snapshot.
+		after, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, tables)
+		if err != nil {
+			return zero, err
+		}
+		if after.NativeSnapshotSHA256 != stored.NativeSnapshotSHA256 || after.Rows != stored.Rows {
+			return zero, errors.New("ScyllaDB reverse source snapshot changed during fence commit")
+		}
+	}
+	if err := checkSource(ctx); err != nil {
+		return zero, err
+	}
+	return stored, nil
+}
+
+func (target *mySQLScyllaTarget) insertReverseSourceRecord(ctx context.Context,
+	receipt MySQLScyllaReverseSourceReceipt,
+) ([]byte, error) {
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return nil, err
+	}
+	// Reuse the v24 guard table but keep the original authorization immutable.
+	// The authorized role has SELECT only on this table, so a recreated login
+	// still observes the separate, irreversible reverse fence at startup.
+	db := catalogDB{session: target.admin, keyspace: target.candidate.Administrator.Keyspace}
+	query := "INSERT INTO " + target.handoffTable() + " (scope,receipt) VALUES (?,?) IF NOT EXISTS"
+	applied, err := db.catalogLWT(ctx, query, mySQLReverseSourceScope, raw)
+	if err == nil && applied {
+		return raw, nil
+	}
+	readback, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
+	defer cancel()
+	if winner, readErr := target.readReverseSourceRecord(readback); readErr == nil {
+		return winner, nil
+	}
+	return nil, ErrRunCommitUnknown
+}

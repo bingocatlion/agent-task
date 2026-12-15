@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/runeval"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -20,7 +23,91 @@ import (
 const (
 	runEvalTimeout     = 10 * time.Minute
 	runEvalMaxInflight = 2
+	runEvalInterrupted = "评测已中断，请重新评测。"
 )
+
+func (d *deps) runEvaluations() runstore.Evaluations {
+	if d.evaluations != nil {
+		return d.evaluations
+	}
+	return d.repo.RunsRepo
+}
+
+var errEvalStoreUnavailable = HTTPError{Status: http.StatusServiceUnavailable, Message: "评测存储不可用"}
+
+func (h *runsHandlers) evaluationStore() runstore.EvaluationHTTP {
+	if h.fixedExecution {
+		return nil
+	}
+	if h.runHTTP != nil {
+		selected, _ := h.runHTTP.(runstore.EvaluationHTTP)
+		return selected
+	}
+	if h.evaluations == nil && h.repo == nil {
+		return nil
+	}
+	selected, _ := h.runEvaluations().(runstore.EvaluationHTTP)
+	return selected
+}
+
+func (h *runsHandlers) authorizedEvaluation(c *gin.Context, write bool) (runstore.EvaluationHTTP, runstore.Access, bool) {
+	var scope runstore.Access
+	store := h.evaluationStore()
+	if store == nil {
+		respond(c, errEvalStoreUnavailable)
+		return nil, scope, false
+	}
+	if cached, exists := c.Get(runAccessContextKey); exists {
+		if scope, valid := cached.(runstore.Access); valid {
+			return store, scope, true
+		}
+	}
+	scope, found, err := h.runAccessStore().RunAccess(c.Param("id"))
+	if err != nil {
+		respond(c, err)
+		return nil, scope, false
+	}
+	if !found {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return nil, scope, false
+	}
+	return store, scope, h.authorizeStoredRun(c, scope, write, false)
+}
+
+func readEvaluationRun(c *gin.Context, store runstore.EvaluationHTTP, scope runstore.Access) (domain.Run, bool) {
+	run, err := store.ReadEvaluationRun(scope.ID)
+	if err != nil {
+		respond(c, err)
+		return run, false
+	}
+	if run.ID != scope.ID {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return run, false
+	}
+	rawScope := strings.TrimSpace(run.ExecutionContext.ProjectID)
+	personal := run.Kind == domain.RunKindWorkspace && rawScope == ""
+	if personal != scope.PersonalWorkspace || rawScope != "" && rawScope != scope.ProjectID ||
+		scope.ProjectID == "" && run.ExecutionContext.ResponsibleUserID != scope.ResponsibleUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "运行的项目或访问权限已变更"})
+		return run, false
+	}
+	// Older runs may inherit the scope from their original Issue.
+	run.ExecutionContext.ProjectID = scope.ProjectID
+	return run, true
+}
+
+func (h *runsHandlers) evaluationPolicy(projectID string) (domain.RunEvalPolicy, error) {
+	var settings any = h.projectSettings
+	if settings == nil && h.repo != nil {
+		settings = h.repo.ProjectsRepo
+	}
+	policies, ok := settings.(projectstore.EvaluationPolicies)
+	if !ok {
+		return domain.RunEvalPolicy{}, errEvalStoreUnavailable
+	}
+	policy, err := policies.ReadRunEvalPolicy(projectID)
+	return domain.EffectiveRunEvalPolicy(policy), err
+}
 
 type runEvalExecFunc func(ctx context.Context, rec domain.RunEvalRecord, run domain.Run, user domain.User, emit func(string, any)) (domain.RunEvalResult, error)
 
@@ -79,10 +166,12 @@ func (h *runsHandlers) evalHub() *runEvalHub {
 }
 
 func (h *runsHandlers) startRunEval(c *gin.Context) {
-	id := c.Param("id")
-	run, ok := h.repo.Run(id)
+	store, scope, allowed := h.authorizedEvaluation(c, true)
+	if !allowed {
+		return
+	}
+	run, ok := readEvaluationRun(c, store, scope)
 	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
 		return
 	}
 	if !domain.TerminalRunStatus(run.Status) {
@@ -90,12 +179,21 @@ func (h *runsHandlers) startRunEval(c *gin.Context) {
 		return
 	}
 	current, loggedIn := h.requestUser(c.Request, true)
-	if !loggedIn {
+	if !loggedIn || current == nil {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后评测"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
-	if !ok {
+	account, supported := h.accountStorage().(accountstore.EvaluationAccounts)
+	if !supported {
+		respond(c, errEvalStoreUnavailable)
+		return
+	}
+	user, found, err := account.ReadRunEvalAccount(current.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if !found || user.ID != current.ID {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "当前用户不可用"})
 		return
 	}
@@ -110,25 +208,21 @@ func (h *runsHandlers) startRunEval(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	project, _ := h.repo.Project(run.ExecutionContext.ProjectID)
+	policy, err := h.evaluationPolicy(scope.ProjectID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	rec := domain.RunEvalRecord{
 		ID:        "eval-" + randomID(),
-		RunID:     id,
+		RunID:     run.ID,
 		Status:    domain.RunEvalRunning,
 		Model:     model,
-		Policy:    domain.EffectiveRunEvalPolicy(project.RunEval),
+		Policy:    policy,
 		CreatedBy: user.ID,
 		CreatedAt: time.Now().UTC(),
 	}
-	hub := h.evalHub()
-	started, err := h.repo.StartRunEval(rec, func(active domain.RunEvalRecord) bool {
-		hub.mu.Lock()
-		job := hub.jobs[id]
-		hub.mu.Unlock()
-		// Without a local job, a recent row may belong to another API process,
-		// as in streamRunEval. Starting again there would run a second evaluation.
-		return job != nil || time.Since(active.CreatedAt) < runEvalTimeout
-	}, "评测已中断，请重新评测。")
+	started, err := store.StartRunEval(rec, rec.CreatedAt.Add(-runEvalTimeout), runEvalInterrupted)
 	if err != nil {
 		respond(c, err)
 		return
@@ -142,48 +236,73 @@ func (h *runsHandlers) startRunEval(c *gin.Context) {
 }
 
 func (h *runsHandlers) getRunEval(c *gin.Context) {
-	id := c.Param("id")
-	if !h.repo.RunExists(id) {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
+	store, scope, allowed := h.authorizedEvaluation(c, false)
+	if !allowed {
 		return
 	}
-	if rec, ok := h.repo.LatestRunEval(id); ok {
+	rec, found, err := store.ReadLatestRunEval(scope.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if !found {
+		rec, found, err = store.ReadRunEvalForRun(scope.ID, domain.SOPDetectionEvalID(scope.ID))
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		found = found && rec.Status != domain.RunEvalRunning
+	}
+	if found {
 		c.JSON(http.StatusOK, rec)
 		return
 	}
-	if rec, ok := h.repo.RunEval(repo.SOPDetectionEvalID(id)); ok && rec.Status != domain.RunEvalRunning {
-		c.JSON(http.StatusOK, rec)
-		return
-	}
-	c.JSON(http.StatusOK, map[string]any{"runId": id, "status": ""})
+	c.JSON(http.StatusOK, gin.H{"runId": scope.ID, "status": ""})
 }
 
 func (h *runsHandlers) listRunEvals(c *gin.Context) {
-	id := c.Param("id")
-	if !h.repo.RunExists(id) {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
+	store, scope, allowed := h.authorizedEvaluation(c, false)
+	if !allowed {
 		return
 	}
-	c.JSON(http.StatusOK, h.repo.ListRunEvals(id))
+	records, err := store.ReadRunEvals(scope.ID)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, records)
 }
 
 func (h *runsHandlers) streamRunEval(c *gin.Context) {
-	id := c.Param("id")
-	if !h.repo.RunExists(id) {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
+	store, scope, allowed := h.authorizedEvaluation(c, false)
+	if !allowed {
 		return
 	}
+	id := scope.ID
 	hub := h.evalHub()
 	hub.mu.Lock()
 	job := hub.jobs[id]
 	hub.mu.Unlock()
 	if job == nil {
-		if rec, ok := h.repo.LatestRunEval(id); ok {
+		rec, found, err := store.ReadLatestRunEval(id)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if found {
 			// The job may live in another API process. A recent running
 			// record is still active even when this process has no progress.
 			if rec.Status == domain.RunEvalRunning && time.Since(rec.CreatedAt) >= runEvalTimeout {
-				rec.Status = domain.RunEvalFailed
-				rec.Error = "评测已中断，请重新评测。"
+				stored, _, err := store.FinishRunEval(id, rec.ID, nil, runEvalInterrupted)
+				if err != nil {
+					respond(c, err)
+					return
+				}
+				if stored.ID == "" {
+					c.JSON(http.StatusNotFound, map[string]string{"error": "eval not found"})
+					return
+				}
+				rec = stored
 			}
 			c.Header("Content-Type", "text/event-stream; charset=utf-8")
 			c.Status(http.StatusOK)
@@ -200,7 +319,13 @@ func (h *runsHandlers) streamRunEval(c *gin.Context) {
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
+	stillAllowed := h.runTransferAccess(c.Request, id)
+	access := time.NewTicker(runTransferAccessInterval)
+	defer access.Stop()
 	for _, ev := range replay {
+		if !stillAllowed() {
+			return
+		}
 		writeSSE(c, ev.Type, ev.Payload)
 		if ev.Type == "done" || ev.Type == "error" {
 			return
@@ -211,8 +336,12 @@ func (h *runsHandlers) streamRunEval(c *gin.Context) {
 		select {
 		case <-notify:
 			return
+		case <-access.C:
+			if !stillAllowed() {
+				return
+			}
 		case ev, ok := <-ch:
-			if !ok {
+			if !ok || !stillAllowed() {
 				return
 			}
 			writeSSE(c, ev.Type, ev.Payload)
@@ -235,12 +364,15 @@ func writeSSE(c *gin.Context, event string, payload any) {
 }
 
 func (h *runsHandlers) applyRunEval(c *gin.Context) {
-	id := c.Param("id")
-	run, ok := h.repo.Run(id)
-	if !ok {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "run not found"})
+	store, scope, allowed := h.authorizedEvaluation(c, true)
+	if !allowed {
 		return
 	}
+	run, ok := readEvaluationRun(c, store, scope)
+	if !ok {
+		return
+	}
+	id := scope.ID
 	if _, loggedIn := h.requestUser(c.Request, true); !loggedIn {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后再应用评测建议"})
 		return
@@ -252,11 +384,19 @@ func (h *runsHandlers) applyRunEval(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	rec, ok := h.repo.LatestRunEval(id)
-	if req.EvalID != "" {
-		rec, ok = h.repo.RunEval(req.EvalID)
+	var rec domain.RunEvalRecord
+	var found bool
+	var err error
+	if req.EvalID == "" {
+		rec, found, err = store.ReadLatestRunEval(id)
+	} else {
+		rec, found, err = store.ReadRunEvalForRun(id, req.EvalID)
 	}
-	if !ok || rec.RunID != id {
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if !found {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "eval not found"})
 		return
 	}
@@ -272,9 +412,9 @@ func (h *runsHandlers) applyRunEval(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, map[string]string{"error": "请选择要应用的建议"})
 		return
 	}
-	projectID := run.ExecutionContext.ProjectID
-	changed := false
-	for i, item := range rec.Result.Recommendations {
+	allowPlatform := !h.authRequired() || h.isPlatformAdmin(c.Request)
+	var results []domain.RunEvalRecommendation
+	for _, item := range rec.Result.Recommendations {
 		if !wanted[item.ID] {
 			continue
 		}
@@ -282,164 +422,35 @@ func (h *runsHandlers) applyRunEval(c *gin.Context) {
 			continue
 		}
 		if !item.Applyable() {
-			rec.Result.Recommendations[i].ApplyError = "这条建议只能查看，不能一键应用"
-			changed = true
+			item.ApplyError = "这条建议只能查看，不能一键应用"
+			results = append(results, item)
 			continue
 		}
-		applied, err := h.applyOneRecommendation(run, projectID, item)
+		applied, err := h.applyAuthorizedRecommendation(run, scope.ProjectID, allowPlatform, item)
 		if err != nil {
-			rec.Result.Recommendations[i].ApplyError = err.Error()
-			changed = true
+			item.ApplyError = err.Error()
+			results = append(results, item)
 			continue
 		}
 		now := time.Now().UTC()
 		applied.Status = domain.RunEvalRecApplied
 		applied.AppliedAt = &now
 		applied.ApplyError = ""
-		rec.Result.Recommendations[i] = applied
-		changed = true
+		results = append(results, applied)
 	}
-	if changed {
-		if err := h.repo.PutRunEval(rec); err != nil {
+	if len(results) > 0 {
+		stored, err := store.SaveRunEvalRecommendationResults(id, rec.ID, results)
+		if err != nil {
 			respond(c, err)
 			return
 		}
+		if stored.ID == "" {
+			c.JSON(http.StatusNotFound, map[string]string{"error": "eval not found"})
+			return
+		}
+		rec = stored
 	}
 	c.JSON(http.StatusOK, rec)
-}
-
-func (h *runsHandlers) applyOneRecommendation(run domain.Run, projectID string, rec domain.RunEvalRecommendation) (domain.RunEvalRecommendation, error) {
-	action := domain.NormalizeRunEvalAction(rec.Target, rec.Action)
-	switch {
-	case strings.HasPrefix(action, "workflow."):
-		// Model output can name a node instead of the SOP; use the run's SOP then.
-		workflowID := run.WorkflowID
-		if _, ok := h.repo.Workflow(strings.TrimSpace(rec.TargetID)); ok {
-			workflowID = strings.TrimSpace(rec.TargetID)
-		}
-		wf, err := h.ensureProjectWorkflow(run, projectID, workflowID)
-		if err != nil {
-			return rec, err
-		}
-		if err := runeval.ApplyRecommendation(rec, &wf, nil); err != nil {
-			return rec, err
-		}
-		if err := h.repo.PutWorkflow(wf); err != nil {
-			return rec, err
-		}
-		rec.AppliedTargetID = wf.ID
-		return rec, nil
-	case strings.HasPrefix(action, "agent."):
-		// Model output can name a node instead of the role; use the node's role then.
-		agentID := strings.TrimSpace(rec.TargetID)
-		if _, ok := h.repo.Agent(agentID); !ok {
-			agentID = firstNonEmpty(agentIDFromRun(run, rec.NodeID), agentID)
-		}
-		agent, err := h.ensureProjectAgent(run, projectID, agentID)
-		if err != nil {
-			return rec, err
-		}
-		if err := runeval.ApplyRecommendation(rec, nil, &agent); err != nil {
-			return rec, err
-		}
-		// Applying a recommendation edits the role, so it is a new version, the
-		// same as saving the role from its editor. Without the bump the previous
-		// revision and this one share a version number and cannot be told apart.
-		if agent.Version < 1 {
-			agent.Version = 1
-		} else {
-			agent.Version++
-		}
-		if err := h.repo.PutAgent(agent); err != nil {
-			return rec, err
-		}
-		rec.AppliedTargetID = agent.ID
-		return rec, nil
-	default:
-		return rec, fmt.Errorf("unsupported action")
-	}
-}
-
-func (h *runsHandlers) ensureProjectWorkflow(run domain.Run, projectID, workflowID string) (domain.WorkflowDefinition, error) {
-	wf, ok := h.repo.Workflow(workflowID)
-	if !ok {
-		if run.WorkflowSnapshot.ID != "" {
-			wf, ok = run.WorkflowSnapshot, true
-		}
-	}
-	if !ok {
-		return domain.WorkflowDefinition{}, fmt.Errorf("LOOP %q 不存在", workflowID)
-	}
-	if strings.TrimSpace(wf.Name) == "" {
-		wf.Name = firstNonEmpty(wf.ID, "workflow")
-	}
-	if !wf.Generic && (wf.ProjectID == "" || wf.ProjectID == projectID) {
-		return wf, nil
-	}
-	cloneID := runeval.CloneID(wf.ID, firstNonEmpty(projectID, "copy"))
-	if existing, exists := h.repo.Workflow(cloneID); exists {
-		return existing, nil
-	}
-	wf.ID = cloneID
-	wf.Name = strings.TrimSpace(wf.Name) + "（评测副本）"
-	wf.ProjectID = projectID
-	wf.Generic = false
-	wf.Shared = false
-	wf.Status, wf.Version, wf.Revision = "draft", 1, 0
-	wf.CreatedAt, wf.UpdatedAt = time.Time{}, time.Time{}
-	if err := h.repo.PutWorkflow(wf); err != nil {
-		return domain.WorkflowDefinition{}, err
-	}
-	stored, _ := h.repo.Workflow(cloneID)
-	return stored, nil
-}
-
-func (h *runsHandlers) ensureProjectAgent(run domain.Run, projectID, agentID string) (domain.AgentDefinition, error) {
-	agent, ok := h.repo.Agent(agentID)
-	if !ok {
-		return domain.AgentDefinition{}, fmt.Errorf("角色 %q 不存在", agentID)
-	}
-	// A platform role (no project) is used by every project, so a project's
-	// evaluation edits a project copy, as for shared roles.
-	if !agent.Shared && agent.ProjectID == projectID {
-		return agent, nil
-	}
-	cloneID := runeval.CloneID(agent.ID, firstNonEmpty(projectID, "copy"))
-	if existing, exists := h.repo.Agent(cloneID); exists {
-		return existing, nil
-	}
-	agent.ID = cloneID
-	agent.Name = strings.TrimSpace(agent.Name) + "（评测副本）"
-	agent.ProjectID = projectID
-	agent.Shared = false
-	agent.Version = 1
-	agent.UpdatedAt = time.Time{}
-	if err := h.repo.PutAgent(agent); err != nil {
-		return domain.AgentDefinition{}, err
-	}
-	if wf, err := h.ensureProjectWorkflow(run, projectID, run.WorkflowID); err == nil {
-		changed := false
-		for i, node := range wf.Nodes {
-			if node.AgentID == agentID {
-				wf.Nodes[i].AgentID = cloneID
-				changed = true
-			}
-		}
-		if changed {
-			_ = h.repo.PutWorkflow(wf)
-		}
-	}
-	stored, _ := h.repo.Agent(cloneID)
-	return stored, nil
-}
-
-func agentIDFromRun(run domain.Run, nodeID string) string {
-	for _, node := range run.WorkflowSnapshot.Nodes {
-		if node.ID == nodeID {
-			return node.AgentID
-		}
-	}
-	return ""
 }
 
 func (h *runsHandlers) launchRunEval(rec domain.RunEvalRecord, run domain.Run, user domain.User) {
@@ -478,8 +489,7 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	case hub.tokens <- struct{}{}:
 		defer func() { <-hub.tokens }()
 	case <-ctx.Done():
-		h.failRunEval(rec, "评测排队超时")
-		job.publish("error", map[string]string{"error": "评测排队超时"})
+		h.finishRunEval(job, rec, nil, "评测排队超时")
 		return
 	}
 	emitRunEvalStage(emit, "collecting", "正在整理本次 LOOP 轨迹")
@@ -489,33 +499,24 @@ func (h *runsHandlers) runEvalJob(ctx context.Context, job *runEvalJob, rec doma
 	}
 	result, err := exec(ctx, rec, run, user, emit)
 	if err != nil {
-		h.failRunEval(rec, err.Error())
-		job.publish("error", map[string]string{"error": err.Error()})
+		h.finishRunEval(job, rec, nil, err.Error())
 		return
 	}
-	if saved, ok := h.repo.RunEval(rec.ID); ok {
-		rec = saved
-	}
-	rec.Status = domain.RunEvalSucceeded
-	rec.Score = result.Score
-	rec.Passed = result.Passed
-	rec.Result = result
-	rec.FinishedAt = time.Now().UTC()
-	if err := h.repo.PutRunEval(rec); err != nil {
-		h.failRunEval(rec, err.Error())
-		job.publish("error", map[string]string{"error": err.Error()})
-		return
-	}
-	job.publish("done", rec)
+	h.finishRunEval(job, rec, &result, "")
 }
 
 func (h *runsHandlers) executeRunEval(ctx context.Context, rec domain.RunEvalRecord, run domain.Run, user domain.User, emit func(string, any)) (domain.RunEvalResult, error) {
-	catalog := runeval.BuildCatalog(run, func(id string) (domain.AgentDefinition, bool) {
-		return h.repo.Agent(id)
-	})
-	facts := runeval.BuildFacts(run, catalog)
-	rec.Facts = facts
-	_ = h.repo.PutRunEval(rec)
+	facts, err := h.evaluationFacts(run)
+	if err != nil {
+		return domain.RunEvalResult{}, err
+	}
+	saved, err := h.evaluationStore().SaveRunEvalFacts(rec.RunID, rec.ID, facts)
+	if err != nil {
+		return domain.RunEvalResult{}, err
+	}
+	if !saved {
+		return domain.RunEvalResult{}, errors.New(runEvalInterrupted)
+	}
 	system, prompt := runeval.BuildPrompt(rec.Policy, facts)
 	emitRunEvalStage(emit, "evaluating", "正在用 "+rec.Model+" 分析并评分")
 	raw, _, err := runAssistantCLI(ctx, assistantCLIRequest{Prompt: prompt, Model: rec.Model, SystemPrompt: system, UserID: user.ID, ReviewOnly: true}, user, nil)
@@ -534,12 +535,18 @@ func emitRunEvalStage(emit func(string, any), stage, text string) {
 	emit("thought", map[string]string{"kind": "thinking", "stage": stage, "text": text})
 }
 
-func (h *runsHandlers) failRunEval(rec domain.RunEvalRecord, message string) {
-	rec.Status = domain.RunEvalFailed
-	rec.Error = message
-	rec.FinishedAt = time.Now().UTC()
-	if err := h.repo.PutRunEval(rec); err != nil {
-		log.Printf("run eval persist failure %s: %v", rec.ID, err)
+func (h *runsHandlers) finishRunEval(job *runEvalJob, rec domain.RunEvalRecord, result *domain.RunEvalResult, failure string) {
+	stored, applied, err := h.evaluationStore().FinishRunEval(rec.RunID, rec.ID, result, failure)
+	switch {
+	case err != nil:
+		log.Printf("run eval persist outcome %s: %v", rec.ID, err)
+		job.publish("error", map[string]string{"error": err.Error()})
+	case stored.ID == "":
+		job.publish("error", map[string]string{"error": "评测记录已删除"})
+	case applied && result == nil:
+		job.publish("error", map[string]string{"error": failure})
+	default:
+		job.publish("done", stored)
 	}
 }
 

@@ -116,12 +116,24 @@ func (r userWithConfig) toDomain() domain.User {
 }
 
 func (r *UsersRepo) userQuery(where string, args ...any) (domain.User, bool) {
+	user, found, _ := r.readUser(where, args...)
+	return user, found
+}
+
+func (r *UsersRepo) readUser(where string, args ...any) (domain.User, bool, error) {
 	var row userWithConfig
 	q := r.DB.Raw(`SELECT `+userSelectColumns+` FROM users u LEFT JOIN user_configs c ON c.user_id=u.id WHERE `+where, args...)
 	if err := q.Scan(&row).Error; err != nil || row.ID == 0 {
-		return domain.User{}, false
+		return domain.User{}, false, err
 	}
-	return row.toDomain(), true
+	return row.toDomain(), true, nil
+}
+
+func (r *UsersRepo) ReadRunEvalAccount(id int64) (domain.User, bool, error) {
+	if id <= 0 {
+		return domain.User{}, false, nil
+	}
+	return r.readUser("u.id=?", id)
 }
 
 func (r *UsersRepo) Users() []domain.User {

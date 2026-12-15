@@ -9,10 +9,6 @@ import (
 	"strings"
 )
 
-var ErrAssistantSessionProjectChanged = errors.New("会话项目已变更，请重新打开会话")
-
-var ErrAssistantExecutionLocked = errors.New("会话执行机器已固定，不能更换；请新建对话")
-
 // SetAssistantRuntimeMode changes only the execution mode. The retained
 // workspace and execution target survive returning to platform mode.
 func (r *AssistantRepo) SetAssistantRuntimeMode(userID int64, id, projectID, mode string, generationID ...string) error {

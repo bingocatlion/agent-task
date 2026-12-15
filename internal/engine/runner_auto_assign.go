@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
 )
 
@@ -27,9 +28,9 @@ type autoAssignCandidate struct {
 
 func (c autoAssignCandidate) bucket() string {
 	if c.shared {
-		return "runner:" + c.runner.ID
+		return runstore.RunnerAdmissionBucketKey(c.runner.ID)
 	}
-	return repo.PlatformAdmissionBucketKey
+	return runstore.PlatformAdmissionBucketKey
 }
 
 func (c autoAssignCandidate) bind(ec domain.TelemetryContext) domain.TelemetryContext {
@@ -51,7 +52,7 @@ func (e *Engine) platformAutoCandidates(projectID string, includeOffline bool) [
 	serves := pool.serves(projectID)
 	var candidates []autoAssignCandidate
 	if serves {
-		for _, runner := range e.repo.Runners() {
+		for _, runner := range e.executionRunnerDirectory().Runners() {
 			if poolRunnerCapable(runner, pool.Label) && (includeOffline || runner.Status == domain.RunnerStatusOnline) {
 				candidates = append(candidates, autoAssignCandidate{runner: runner})
 			}
@@ -65,12 +66,12 @@ func (e *Engine) platformAutoCandidates(projectID string, includeOffline bool) [
 }
 
 func (e *Engine) autoAssignCandidates(ec domain.TelemetryContext, includeOffline bool) []autoAssignCandidate {
-	project, ok := e.repo.Project(ec.ProjectID)
+	project, ok := e.executionProject(ec.ProjectID)
 	if !ok || project.ArchivedAt != nil || !project.HasWritableMember(ec.ResponsibleUserID) {
 		return nil
 	}
 	candidates := e.platformAutoCandidates(ec.ProjectID, includeOffline)
-	for _, view := range e.repo.RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
+	for _, view := range e.executionRunnerDirectory().RunnersForUser(ec.ResponsibleUserID, ec.ProjectID) {
 		runner := view.Runner
 		if !view.CanUseInProject {
 			continue
@@ -137,9 +138,9 @@ func (e *Engine) candidateSupportsSandbox(c autoAssignCandidate, driver string) 
 func (e *Engine) prepareAutoAssign(ctx context.Context, wf domain.WorkflowDefinition, ec domain.TelemetryContext, repositories []domain.RepositoryContext, input string) ([]autoAssignCandidate, domain.SandboxProfile, string, error) {
 	var profile domain.SandboxProfile
 	if !wf.AutoSelectSandbox {
-		var ok bool
-		if profile, ok = e.repo.Sandbox(wf.SandboxProfileID); !ok {
-			return nil, profile, "", fmt.Errorf("sandbox profile %q not found", wf.SandboxProfileID)
+		var err error
+		if profile, err = e.lookupRuntimeSandbox(ctx, wf.SandboxProfileID, ec.ProjectID); err != nil {
+			return nil, profile, "", err
 		}
 	}
 	var candidates []autoAssignCandidate
@@ -229,13 +230,16 @@ func rankAutoAssignCandidates(candidates []autoAssignCandidate, loads map[string
 }
 
 func (e *Engine) submitAutoAssignRun(run domain.Run, candidates []autoAssignCandidate) error {
+	if _, fixed := e.runLifecycle.(runstore.FixedAdmission); fixed {
+		return runstore.ErrFlexibleAdmissionUnavailable
+	}
 	var sharedIDs []string
 	for _, candidate := range candidates {
 		if candidate.shared {
 			sharedIDs = append(sharedIDs, candidate.runner.ID)
 		}
 	}
-	loads, err := e.repo.LoadSnapshots(sharedIDs)
+	loads, err := e.admission().LoadSnapshots(sharedIDs)
 	if err != nil {
 		return err
 	}
@@ -243,34 +247,34 @@ func (e *Engine) submitAutoAssignRun(run domain.Run, candidates []autoAssignCand
 		bound := run
 		bound.ExecutionContext = candidate.bind(run.ExecutionContext)
 		bound.WorkflowSnapshot.ExecutorDefaults = candidate.executorDefaults
-		if admitted, err := e.repo.TryAdmitRunOnCandidate(bound, candidate.bucket()); err != nil || admitted {
+		if admitted, err := e.admission().TryAdmitRunOnCandidate(bound, candidate.bucket()); err != nil || admitted {
 			return err
 		}
 	}
 	run.Events = slices.DeleteFunc(run.Events, func(event domain.RunEvent) bool { return event.Type == "run.started" })
-	return e.repo.EnqueueProjectAutoRun(run)
+	return e.admission().EnqueueProjectAutoRun(run)
 }
 
-func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Runner) (repo.AutoAssignPlan, bool) {
+func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Runner) (runstore.AutoAssignPlan, bool) {
 	wf, ec := run.WorkflowSnapshot, run.ExecutionContext
 	if wf.SandboxSnapshot == nil {
-		return repo.AutoAssignPlan{}, false
+		return runstore.AutoAssignPlan{}, false
 	}
 	var candidates []autoAssignCandidate
 	message := "已自动分配至" + domain.PlatformRunnerName
 	if runner == nil {
 		candidates = e.platformAutoCandidates(ec.ProjectID, false)
-	} else if runner.DefaultSelectionBlocker() == "" && e.repo.CanUseRunner(*runner, ec.ProjectID, ec.ResponsibleUserID) {
+	} else if runner.DefaultSelectionBlocker() == "" && e.executionRunnerDirectory().CanUseRunner(*runner, ec.ProjectID, ec.ResponsibleUserID) {
 		candidates = []autoAssignCandidate{{runner: *runner, shared: true}}
 		message = "已自动分配至执行机器 " + cmp.Or(runner.Name, runner.ID)
 	}
 	for _, candidate := range candidates {
 		if candidate.bucket() == target && e.planAutoAssignCandidate(&candidate, wf, ec, run.RepositoryContexts()) == nil &&
 			e.candidateSupportsSandbox(candidate, wf.SandboxSnapshot.Profile.Driver) {
-			return repo.AutoAssignPlan{ExecutionContext: candidate.bind(ec), ExecutorDefaults: candidate.executorDefaults, EventMessage: message}, true
+			return runstore.AutoAssignPlan{ExecutionContext: candidate.bind(ec), ExecutorDefaults: candidate.executorDefaults, EventMessage: message}, true
 		}
 	}
-	return repo.AutoAssignPlan{}, false
+	return runstore.AutoAssignPlan{}, false
 }
 
 func (e *Engine) checkAutoRunReachable(run domain.Run, now time.Time) string {
@@ -319,12 +323,12 @@ func (e *Engine) validateAutoAssignBinding(run domain.Run) error {
 		}
 		return fmt.Errorf("LOOP 正在等待自动分配执行机器")
 	}
-	runner, ok := e.repo.Runner(id)
+	runner, ok := e.executionRunnerDirectory().Runner(id)
 	if !ok || runner.Status != domain.RunnerStatusOnline {
 		return fmt.Errorf("无法重连原执行环境：执行机器 %s 暂不可用", id)
 	}
 	if run.ConcurrencyExempt {
-		if !e.repo.CanUseRunner(runner, run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID) {
+		if !e.executionRunnerDirectory().CanUseRunner(runner, run.ExecutionContext.ProjectID, run.ExecutionContext.ResponsibleUserID) {
 			return repo.ErrRunnerProjectDenied
 		}
 	} else if runner.OwnerUserID != 0 {
@@ -333,8 +337,8 @@ func (e *Engine) validateAutoAssignBinding(run domain.Run) error {
 	return nil
 }
 
-func (e *Engine) autoAssignEvaluator() *repo.AutoAssignEvaluator {
-	return &repo.AutoAssignEvaluator{
+func (e *Engine) autoAssignEvaluator() *runstore.AutoAssignEvaluator {
+	return &runstore.AutoAssignEvaluator{
 		EvaluateAutoRun:       e.autoAssignPlan,
 		CheckAutoRunReachable: e.checkAutoRunReachable,
 		OnAutoRunFailed:       e.publish,
@@ -342,11 +346,59 @@ func (e *Engine) autoAssignEvaluator() *repo.AutoAssignEvaluator {
 }
 
 func (e *Engine) promoteQueuedRuns() {
-	promoted, err := e.repo.PromoteQueuedRunsWithAuto(e.autoAssignEvaluator())
+	e.promoteQueuedRunsContext(context.Background())
+}
+
+func (e *Engine) promoteQueuedRunsContext(ctx context.Context) {
+	if e.ProjectAutoRunnerAvailable() {
+		admission := e.runLifecycle.(runstore.ProjectAutoAdmission)
+		changed, err := admission.PromoteExecutionQueuedRuns(ctx, e.planProjectAutoRunner)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("promote execution queued runs: %v", err)
+		}
+		for _, id := range append(changed.Settled, changed.Promoted...) {
+			e.publish(id)
+		}
+		return
+	}
+	if fixed, ok := e.runLifecycle.(runstore.FixedAdmission); ok {
+		changed, err := fixed.PromoteFixedQueuedRuns(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("promote fixed queued runs: %v", err)
+		}
+		for _, id := range append(changed.Settled, changed.Promoted...) {
+			e.publish(id)
+		}
+		return
+	}
+	promoted, err := e.admission().PromoteQueuedRunsWithAuto(e.autoAssignEvaluator())
 	if err != nil {
 		log.Printf("promote queued runs: %v", err)
 	}
 	for _, id := range promoted {
 		e.publish(id)
 	}
+}
+
+func (e *Engine) releaseCleanedAdmission(runID, message string) (bool, error) {
+	if fixed, ok := e.runLifecycle.(runstore.FixedAdmission); ok {
+		return fixed.ReleaseCleanedRunAdmission(runID, message)
+	}
+	return e.admission().ReleaseCleanedRunAdmission(runID, message)
+}
+
+func (e *Engine) releaseIdleBorrowedAdmission(runID string, revision int, now time.Time) (bool, error) {
+	if _, fixed := e.runLifecycle.(runstore.FixedAdmission); fixed {
+		return false, runstore.ErrFlexibleAdmissionUnavailable
+	}
+	return e.admission().ReleaseIdleBorrowedSOPAdmission(runID, revision, now)
+}
+
+func (e *Engine) runWouldQueueOnAdmission(run domain.Run) (bool, error) {
+	if _, fixed := e.runLifecycle.(runstore.FixedAdmission); fixed {
+		// A retired fixed dispatch cannot reenter admission. Its only queued
+		// period is represented on the authoritative run header.
+		return run.AdmissionState == "queued", nil
+	}
+	return e.admission().RunWouldQueueOnAdmission(run)
 }

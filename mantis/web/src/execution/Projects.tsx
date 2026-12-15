@@ -2,6 +2,7 @@
 import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import type { Project } from "@mantis/sdk";
+import { newRequestID } from "../taskPresentation";
 import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { DataTable, LoadFeedback, useShell } from "../Shell";
 import { canManage, executionApi } from "./api";
@@ -96,6 +97,7 @@ function ProjectEditor({ project, onClose, onSaved }: {
   project?: Project; onClose(): void; onSaved(project: Project): void;
 }) {
   const { t } = useShell();
+  const [id] = useState(() => project?.id ?? newRequestID("project"));
   const [name, setName] = useState(project?.name ?? "");
   const [key, setKey] = useState(project?.key ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
@@ -107,7 +109,7 @@ function ProjectEditor({ project, onClose, onSaved }: {
     setPending(true);
     setError("");
     try {
-      const value = { ...project, id: project?.id ?? "", name: name.trim(), key: key.trim(), description };
+      const value = { ...project, id, name: name.trim(), key: key.trim(), description };
       if (project) delete value.members; // A basic edit does not replace the roster.
       onSaved(await executionApi.saveProject(value, !project));
     } catch (error) { setError(errorText(error) ?? ""); }

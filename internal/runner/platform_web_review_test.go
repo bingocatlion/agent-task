@@ -44,7 +44,7 @@ func setupWebReviewAccount(t *testing.T, root string) string {
 	return file
 }
 
-func verifyPlatformWebReview(t *testing.T, ctx context.Context, store *repo.Store, wf domain.WorkflowDefinition, platform, hubURL, binary, file, dispatcher, owner, task string, user domain.User) {
+func verifyPlatformWebReview(t *testing.T, ctx context.Context, store *repo.Store, wf domain.WorkflowDefinition, platform, hubURL, binary, file, dispatcher, owner, task string, user domain.User, platformToken string) {
 	t.Helper()
 	t.Setenv("MANTIS_HUB_WEB_URL", hubURL)
 	var err error
@@ -65,8 +65,30 @@ func verifyPlatformWebReview(t *testing.T, ctx context.Context, store *repo.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, "node", "../../e2e/mantis/platform-web-review.mjs")
-	cmd.Env = append(os.Environ(), "WEB_REVIEW_PLATFORM="+platform, "WEB_REVIEW_COOKIE="+cookie, "WEB_REVIEW_HUB="+hubURL, "WEB_REVIEW_TASK="+task, "WEB_REVIEW_DISPATCHER="+dispatcher, "WEB_REVIEW_OWNER="+owner)
+	script := "platform-web-review.mjs"
+	var viewerToken string
+	if os.Getenv("MANTIS_DESKTOP_WORKBENCH") == "1" {
+		script = "desktop-workbench-review.mjs"
+		if err := store.PutUser(domain.User{LoginName: "execution-workbench-viewer"}); err != nil {
+			t.Fatal(err)
+		}
+		viewer, ok := store.UserByLoginName("execution-workbench-viewer")
+		project, found := store.Project(wf.ProjectID)
+		if !ok || !found {
+			t.Fatal("desktop review fixture is incomplete")
+		}
+		project.Members = append(project.Members, domain.ProjectMember{UserID: viewer.ID, Role: domain.ProjectRoleViewer})
+		if err := store.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+		viewerToken = rand.Text() + rand.Text()
+		digest := sha256.Sum256([]byte(viewerToken))
+		if err := store.PutAPIToken(domain.APIToken{ID: "desktop-review-viewer", UserID: viewer.ID, TokenHash: fmt.Sprintf("%x", digest)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "node", "../../e2e/mantis/"+script)
+	cmd.Env = append(os.Environ(), "WEB_REVIEW_PLATFORM="+platform, "WEB_REVIEW_COOKIE="+cookie, "WEB_REVIEW_HUB="+hubURL, "WEB_REVIEW_TASK="+task, "WEB_REVIEW_DISPATCHER="+dispatcher, "WEB_REVIEW_OWNER="+owner, "WEB_REVIEW_PLATFORM_TOKEN="+platformToken, "WEB_REVIEW_VIEWER="+viewerToken)
 	cmd.Stderr = os.Stderr
 	output, err := cmd.Output()
 	if err != nil {

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentflow/internal/runstore"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"agentflow/internal/engine"
-	"agentflow/internal/repo"
 )
 
 var errAssistantTurnClosed = errors.New("本轮对话已结束")
@@ -179,7 +179,7 @@ func (t *assistantWorkspaceTurn) renew() error {
 		t.mu.Unlock()
 		return nil
 	}
-	if !errors.Is(err, repo.ErrWorkspaceInUse) && time.Since(t.renewedAt) < assistantWorkspaceRenewGrace {
+	if !errors.Is(err, runstore.ErrWorkspaceInUse) && time.Since(t.renewedAt) < assistantWorkspaceRenewGrace {
 		log.Printf("assistant workspace %s: lease renewal failed, retrying: %v", t.runID, err)
 		t.mu.Unlock()
 		return nil

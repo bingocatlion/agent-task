@@ -92,6 +92,21 @@ type ScheduleJobExecutionRun struct {
 	RunID      string `json:"runId,omitempty"`
 }
 
+// NewScheduleJobExecution describes the claimed occurrence saved to history.
+func NewScheduleJobExecution(job ScheduleJob, triggerOrigin string) ScheduleJobExecution {
+	return ScheduleJobExecution{
+		ID:            ScheduleJobExecutionID(job.LastTraceID),
+		JobID:         job.ID,
+		JobName:       job.Name,
+		JobKind:       ScheduleJobKind(job),
+		ProjectID:     job.ProjectID,
+		TraceID:       job.LastTraceID,
+		TriggerOrigin: triggerOrigin,
+		Status:        "running",
+		StartedAt:     job.LastRunAt,
+	}
+}
+
 // ScheduleJobExecutionID derives the execution primary key from its trace.
 func ScheduleJobExecutionID(traceID string) string {
 	return "sjx-" + traceID

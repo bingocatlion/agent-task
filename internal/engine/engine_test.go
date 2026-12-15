@@ -2006,11 +2006,11 @@ func TestRenderPromptAppendsIssueIdentityFromStore(t *testing.T) {
 	wf := domain.WorkflowDefinition{ID: "generic-product-delivery", Nodes: []domain.WorkflowNode{{ID: "tapd", AgentID: "product-tapd"}}}
 	node := domain.WorkflowNode{ID: "tapd", AgentID: "product-tapd"}
 	run := domain.Run{Input: "在soul广场页面新增一个banner", ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}}
-	got := renderPromptWithStore(s, wf, node, run)
+	got := renderPromptWithStore(s, s.RunsRepo, wf, node, run)
 	if !strings.Contains(got, "外部 ID：1010000000100001887") || strings.Contains(got, "回写") {
 		t.Fatalf("old run prompt must receive live TAPD identity:\n%s", got)
 	}
-	dup := renderPromptWithStore(s, wf, node, domain.Run{Input: issue.IdentityBlock(), ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}})
+	dup := renderPromptWithStore(s, s.RunsRepo, wf, node, domain.Run{Input: issue.IdentityBlock(), ExecutionContext: domain.TelemetryContext{IssueID: issue.ID}})
 	if strings.Count(dup, "需求身份（平台权威，禁止忽略）") != 1 {
 		t.Fatalf("identity block must not be appended twice:\n%s", dup)
 	}
@@ -2053,7 +2053,7 @@ func TestGenericRequirementPlaybookIncludesIssueInput(t *testing.T) {
 	if node.ID == "" {
 		t.Fatal("requirement node missing")
 	}
-	got := renderPromptWithStore(s, wf, node, domain.Run{Input: "超时告警\n\n连接池打满后 droplet 无响应"})
+	got := renderPromptWithStore(s, s.RunsRepo, wf, node, domain.Run{Input: "超时告警\n\n连接池打满后 droplet 无响应"})
 	if !strings.Contains(got, "超时告警") || !strings.Contains(got, "连接池打满后 droplet 无响应") {
 		t.Fatalf("generic requirement playbook dropped issue body:\n%s", got)
 	}
@@ -2165,13 +2165,13 @@ func TestRolePromptCompilesTaskbook(t *testing.T) {
 		Verification: []domain.VerificationGate{{Name: "单测门禁"}},
 	}
 	run := domain.Run{Input: "每分钟最多 10 次", Repository: domain.RepositoryContext{RepositoryID: "repo", Name: "service", GongfengProjectID: "team/service", BaseBranch: "main"}, Nodes: map[string]*domain.NodeRun{"build": {Feedback: "补充边界用例"}}}
-	got := applyPromptPlaceholders(nil, domain.WorkflowDefinition{}, node, role, run)
+	got := applyPromptPlaceholders(nil, nil, domain.WorkflowDefinition{}, node, role, run)
 	for _, want := range []string{"# 节点任务书", "## 执行角色\n\n开发工程师", "## 任务说明\n\n实现登录限流", "每分钟最多 10 次", "service (team/service), 最新远端基线 main, 本次工作分支", "先修改实现", "change-report.json", "单测门禁必须通过", "仅修复失败项", "补充边界用例"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("compiled taskbook does not contain %q:\n%s", want, got)
 		}
 	}
-	if got := applyPromptPlaceholders(nil, domain.WorkflowDefinition{}, node, &domain.AgentDefinition{Name: "开发工程师"}, run); strings.Contains(got, "# 节点任务书") {
+	if got := applyPromptPlaceholders(nil, nil, domain.WorkflowDefinition{}, node, &domain.AgentDefinition{Name: "开发工程师"}, run); strings.Contains(got, "# 节点任务书") {
 		t.Fatalf("a role without a prompt must not get an empty taskbook:\n%s", got)
 	}
 }

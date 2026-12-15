@@ -1,0 +1,44 @@
+{
+  "environment": {
+    "browser": "Chromium",
+    "executionDatabase": "SQLite",
+    "transport": "Rust WASM"
+  },
+  "runnerRegression": {
+    "id": "runner-kWo5SFuv_7v2TpdG",
+    "run": "run-1797125889007884000",
+    "approval": true
+  },
+  "clarification": {
+    "issue": "issue-1797125902339470000",
+    "model": "local Codex protocol fixture",
+    "reopenedStream": true,
+    "cursorForwarded": true,
+    "jsonResponse": true,
+    "cancelledServerJob": true,
+    "browserAbortedStream": true,
+    "revokedReaderStatus": 403,
+    "revokedReaderReceivedCompletion": false,
+    "viewerDeniedWrites": 403,
+    "savedStatus": "ready",
+    "trackerWriteBack": "skipped",
+    "dispatched": false
+  },
+  "apiInventory": {
+    "callPatterns": 457,
+    "openapiContracts": 249,
+    "generatedRustOperations": 235
+  },
+  "tests": {
+    "rustUnit": 69,
+    "targetedLegacyWeb": 12,
+    "goTargetedPackages": [
+      "docs/api",
+      "internal/httpapi",
+      "web"
+    ],
+    "guardRejectsRawStart": true,
+    "guardRejectsRawAttach": true,
+    "guardRejectsEventSourceBypass": true
+  }
+}

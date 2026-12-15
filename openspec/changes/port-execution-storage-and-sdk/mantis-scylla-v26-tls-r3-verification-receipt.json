@@ -1,0 +1,14 @@
+{
+  "kind": "mantis-scylla-v26-authenticated-tls-component-verification",
+  "passed": false,
+  "goExit": 1,
+  "completeTestPatchSHA256": "68dc525d41fc2a28c4712dcde4b51c5ab4e6e5f68d6b027c5b5f5acacc5a8842",
+  "combinedSourceManifestSHA256": "8a875b4bd1279bfd245854dcf636715f43401cfed8dc4f4b0cac989d33d7c26f",
+  "mountMetadataSHA256": "99d3abdde72bd0d16429d2e8df2c211876df21c8b51f496975ad5a6dfb21b008",
+  "failure": "Preflight rejected the TLS directory source. For the running container, Docker Desktop reported both actual read-only binds with an exact /host_mnt prefix before the macOS path. No catalog, apply or verify ran.",
+  "minimumPhysicalAvailableBytes": 7049773056,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned container, volume, network, scratch and RAM removed.",
+  "rawEvidenceFiles": 30,
+  "rawEvidenceManifestSHA256": "96b994845ab1fee4d796bb7bba508a9c6fb52d119a4a351735cec8b9501e0f3f"
+}

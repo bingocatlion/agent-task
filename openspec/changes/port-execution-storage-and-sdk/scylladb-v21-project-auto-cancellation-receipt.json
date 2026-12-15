@@ -1,0 +1,99 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "date": "2026-12-15",
+  "status": "scylladb_v21_auto_prelease_cancellation_and_ordinary_packaged_flows_verified",
+  "previousEvidence": "scylladb-v21-project-auto-runner-receipt.json",
+  "backend": {
+    "catalogVersion": 21,
+    "engineVersion": "2025.1.17",
+    "replicaMembers": 1
+  },
+  "sourceFiles": 28,
+  "binaries": {
+    "agentflow": "fa7d59374bd63c66f16b08d911e8f5e54685c2689c582e176b3fc06bb89eb575",
+    "httpapi.test": "00e4736bbbea217ca48e277e846b7e77b0015775e4a3d68bdf81a32d55e4ad10",
+    "agentflow-runner": "a0c7fd5b60c32c7e529209b291bdfdce304e3513f4a8b2f741cf79ee5d5d68a3",
+    "mantis-hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff"
+  },
+  "verified": [
+    "Pending reservation is fenced before it can claim a slot",
+    "Original committed queue reservation is released once, with evidence retained after worker interruption",
+    "Terminal pending queue proof reconciles to the original run",
+    "Prepared first claim cannot overwrite a committed cancellation, and an issued first lease forbids pre-start cancellation"
+  ],
+  "tests": {
+    "cancellationRaceInvocations": 12,
+    "storageRegressionParentCases": 34,
+    "processPeerHelperSkippedDirectInvocation": 1,
+    "crossProcessParentPassed": true,
+    "ordinaryLivePackagedCases": 3,
+    "cleanupExit": 0
+  },
+  "browserAutoDispatch": {
+    "run": "run-sc-c3f6tc3ewv4nc3bfsj7iad4flvitupeaylfhcdo4xya4m377mmkq",
+    "dispatchKey": "web_dec6d7c81dfa531cc32114a68ef611cb",
+    "sdkRequest": true
+  },
+  "hubDispatch": {
+    "task": "t_b9029dff5314bb8c76442cd03eb2682d077667931bcf281c2603ccecfbbd634c",
+    "run": "run-sc-aolapp7bh64svn5vcz26fhvb2wwdyxqtnj2lzefgyc4bjvdyilzq",
+    "dispatchKey": "d1_0ee616baa952ff70c35d6d2168bd029645001cc3b067be197ba8f37a2431018a",
+    "tasksMDWriteback": true
+  },
+  "frontend": "Existing embedded MUI bundle, Runner and Hub binaries were reused; Execution and HTTP test binaries were freshly built.",
+  "remaining": [
+    "This slice exposes no new HTTP cancel endpoint. Cancellation verified in the storage and coordinator contract.",
+    "Broader backend capabilities and multi-host release gates remain open."
+  ],
+  "rawEvidence": [
+    {
+      "name": "disk-headroom.log",
+      "sha256": "6e74b895d5aa1b13611b017a778b9d080128f81f2c2e8a693dc2b88a224358b7"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-build-execution.log",
+      "sha256": "86959208a64ce6e3936849eb02390af4c3f8edfd865a90ed9b55d386b55524ee"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-capture-http-race.log",
+      "sha256": "597a93441d7d66be3fc5e84cd6e8a09bfadd11336a4526600dba077cc5adc2ed"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-native-binaries.log",
+      "sha256": "d5211056f5cbf67767735789704873467b1d5e4c4ed4d105266317c82cbe4469"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-packaged-inputs.log",
+      "sha256": "68d45fa1feefae02a1531487dda9efd6f63d35b442ade909694b382bdde235b9"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-packaged-panel-race.log",
+      "sha256": "0bc3b6f5608d331a66b31a906b221da93ec8a9242d62b1a61bfad6767e9e38a2"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-regression-store-race.log",
+      "sha256": "dc25c33de4e90b405ae37e513a44d43a0d087bbe4ffa67058143ced091b83a30"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-repeated-store-race.log",
+      "sha256": "e4b58956945832f4f670115b9e51b7f2816c0f21e817d4db22c72e992f468b3d"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-rf1-cleanup.log",
+      "sha256": "67b8931992ad0ad25391e32e9484caa17fa28d0ecd7d367755ef4ff408f208b6"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-rf1-preflight.log",
+      "sha256": "be7c850a5b3baa3aafa7902f7ee825c226641fe21e4d076d82e38025c36b11ca"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-source-check.log",
+      "sha256": "8d25cefdf627a755c8df8229c51bdd0db39f9f05d56cae73c6f36fe9f3acd882"
+    },
+    {
+      "name": "scylladb-v21-auto-cancel-source.sha256",
+      "sha256": "b9fe344dd9d03620bdc4465073393396c3f0834899f76a4d036b87c43a49953c"
+    }
+  ]
+}

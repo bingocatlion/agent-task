@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Alert,
   Box,
@@ -26,6 +25,16 @@ import {
 } from "@mui/material";
 import { createMantisClient, MantisSdkError } from "@mantis/sdk";
 import { TaskDispatchPanel } from "./TaskDispatchPanel";
+import { DesktopDispatchCredential, desktopDispatchApi } from "./DesktopDispatchCredential";
+import { DesktopChecklistWriteback } from "./DesktopChecklistWriteback";
+import { hubWorkbench } from "./hubWorkbench";
+import { DesktopExecution } from "./DesktopExecution";
+import { PortalExecution } from "./PortalExecution";
+import { PortalSession } from "./PortalSession";
+import type { TeamWorkspaceContext } from "./PortalSession";
+import { teamPortal, webBase } from "./portal";
+import { embeddedExecution as desktop } from "./execution/desktop";
+import { muiRunHref, parseRoute, workbenchHref } from "./execution/navigation";
 import { ExecutionOverview } from "./ExecutionOverview";
 import { TeamWorkspace } from "./TeamWorkspace";
 import { LocalConnectionSettings } from "./LocalConnectionSettings";
@@ -54,19 +63,29 @@ import type {
   HubProject,
   HubProjectSnapshot,
   HubProjectDispatch,
+  HubDispatchSummary,
   HubTask,
   HubTaskDetail,
 } from "@mantis/sdk";
 
-const desktop = isTauri() && getCurrentWindow().label === "main";
-function clientFor(token: string) {
-  if (!desktop) {
-    return createMantisClient({
-      baseUrl: window.location.origin,
-      credentials: { mode: "bearer", getToken: () => token },
-    }).hub;
+const combinedExecution = desktop || teamPortal;
+function clientFor(token: string, teamProject?: string) {
+  if (teamProject) {
+    const base = webBase + "/api/mantis-portal/hub/" + encodeURIComponent(teamProject);
+    const { hub } = createMantisClient({
+      baseUrl: base,
+      credentials: { mode: "session" },
+    });
+    return { ...hub, ...hubWorkbench({ base, scope: teamProject }) };
   }
-  return createMantisClient({
+  if (!desktop) {
+    const { hub } = createMantisClient({
+      baseUrl: webBase,
+      credentials: { mode: "bearer", getToken: () => token },
+    });
+    return { ...hub, ...hubWorkbench({ base: webBase, bearer: token }) };
+  }
+  const { hub } = createMantisClient({
     baseUrl: "http://127.0.0.1",
     credentials: { mode: "anonymous" },
     async fetch(url, init) {
@@ -84,7 +103,8 @@ function clientFor(token: string) {
         headers: { "content-type": "application/json" },
       });
     },
-  }).hub;
+  });
+  return { ...hub, ...hubWorkbench({}) };
 }
 
 type View = {
@@ -112,7 +132,15 @@ const viewRoutes = {
 type ProjectView = keyof typeof viewRoutes;
 
 function currentView(): ProjectView {
-  return (Object.keys(viewRoutes) as ProjectView[]).find((view) => viewRoutes[view] === window.location.hash) ?? "tasks";
+  const hash = window.location.hash.split("?")[0];
+  if (hash.startsWith("#/execution/")) return "execution";
+  return (Object.keys(viewRoutes) as ProjectView[]).find((view) => viewRoutes[view] === hash) ?? "tasks";
+}
+
+function viewHref(view: ProjectView, project: string) {
+  return teamPortal && project
+    ? viewRoutes[view] + "?" + new URLSearchParams({ hubProject: project })
+    : viewRoutes[view];
 }
 
 type InitialBoard = { api: HubApi; project: string; board: HubProjectSnapshot };
@@ -358,6 +386,8 @@ function TaskDialog({
   onSelect,
   onClose,
   onReview,
+  refresh,
+  openRun,
 }: {
   api: HubApi;
   project: string;
@@ -373,7 +403,11 @@ function TaskDialog({
   onSelect(id: string): void;
   onClose(): void;
   onReview(): void;
+  refresh(): void;
+  openRun?: (run: HubDispatchSummary) => void;
 }) {
+  const [dispatchAgent, setDispatchAgent] = useState<string | null>();
+  const dispatchApi = useMemo(() => dispatchAgent ? desktopDispatchApi(project, dispatchAgent) : undefined, [project, dispatchAgent]);
   const [detailState, setDetailState] = useState<{
     version: number | undefined;
     value: HubTaskDetail;
@@ -487,7 +521,13 @@ function TaskDialog({
           <TaskDependencyGraph task={task} tasks={tasks} onSelect={onSelect} />
           {task.spec_sync_status === "pending" && <Typography variant="body2">等待回写 tasks.md</Typography>}
           {task.spec_sync_status === "synced" && <Typography variant="body2">已同步 tasks.md</Typography>}
-          <TaskDispatchPanel api={api} project={project} task={task} owner={owner} canDispatch={canDispatch} scope={scope} />
+          {desktop && owner && (task.spec_sync_status === "pending" || task.spec_sync_status === "conflict") && (
+            <DesktopChecklistWriteback project={project} change={task.change} taskId={task.id} refresh={refresh} />
+          )}
+          {desktop && owner && <DesktopDispatchCredential project={project} agent={dispatchAgent} onChange={setDispatchAgent} />}
+          <TaskDispatchPanel key={dispatchAgent ?? "default"} api={api} dispatchApi={dispatchApi}
+            dispatchScope={dispatchAgent ? [scope[0], dispatchAgent] : scope}
+            project={project} task={task} owner={owner} canDispatch={canDispatch || Boolean(dispatchApi)} scope={scope} openRun={openRun} />
           {detail?.documents?.some((doc) => doc.task_id === task.id) && (
             <Stack spacing={1}>
               <Typography variant="subtitle2">任务文档</Typography>
@@ -674,7 +714,9 @@ function MemoryPanel({ api, project }: { api: HubApi; project: string }) {
   );
 }
 
-function App() {
+function App({ team }: { team?: TeamWorkspaceContext } = {}) {
+  const teamContext = useRef(team);
+  teamContext.current = team;
   const { t } = useShell();
   const [token, setToken] = useState("");
   const [api, setApi] = useState<HubApi | null>(null);
@@ -726,18 +768,21 @@ function App() {
     setConnecting(true);
     setError("");
     try {
-      const next = clientFor(secret);
+      const context = teamContext.current;
+      const next = clientFor(secret, context?.project);
       initialBoard.current = undefined;
       if (!desktop) {
         try {
-          const { identity, projects: visible, board } = await next.boardBootstrap();
-          const first = visible[0]?.id ?? "";
+          const { identity, projects: audience, board } = await next.boardBootstrap();
+          const visible = context?.projects ?? audience;
+          const first = audience[0]?.id ?? "";
           if (first && board) initialBoard.current = { api: next, project: first, board };
           setWho(identity);
           setProjects(visible);
-          setProject(first);
+          const linked = teamPortal ? parseRoute(location.hash).hubProject : "";
+          setProject(context?.project ?? visible.find(item => item.id === linked)?.id ?? first);
           setSelected("");
-          const writes = loadBoardWrites(next, window.location.origin, identity, visible);
+          const writes = loadBoardWrites(next, webBase, identity, visible);
           setBoardWrites(writes);
           setPendingProject(identity.owner ? readPendingProjectCreation(writes.scope) : undefined);
           setApi(next);
@@ -747,20 +792,22 @@ function App() {
           if (!(err instanceof MantisSdkError) || err.status !== 404) throw err;
         }
       }
-      let hubScope = window.location.origin;
+      let hubScope = webBase;
       if (desktop) {
         const info = await invoke<{ address: string; data_dir: string }>("local_connection_info");
         setEndpoint(info.address);
         hubScope = `desktop:${info.data_dir}`;
       }
-      const [identity, visible, savedProject] = await Promise.all([
+      const [identity, audience, savedProject] = await Promise.all([
         next.whoami(),
         next.projects(),
         desktop ? invoke<string | null>("desktop_selected_project").catch(() => null) : null,
       ]);
+      const visible = context?.projects ?? audience;
       setWho(identity);
       setProjects(visible);
-      setProject(visible.find((item) => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
+      const linked = combinedExecution ? parseRoute(location.hash).hubProject : "";
+      setProject(context?.project ?? visible.find(item => item.id === linked)?.id ?? visible.find(item => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
       setSelected("");
       const writes = loadBoardWrites(next, hubScope, identity, visible);
       setBoardWrites(writes);
@@ -774,8 +821,21 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (desktop) void connect("");
-  }, [connect]);
+    if (desktop || team?.project) void connect("");
+  }, [connect, team?.project]);
+
+  useEffect(() => {
+    if (!teamPortal || team || !api) return;
+    const sync = () => {
+      const scoped = parseRoute(location.hash).hubProject;
+      if (scoped && scoped !== project && projects.some(item => item.id === scoped)) {
+        setProject(scoped);
+        setSelected("");
+      }
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [api, project, projects, team]);
 
   function rememberBoardWrite(command: BoardCommand, next?: PendingBoardWrite) {
     if (!boardWrites || boardWrites.api !== api) return;
@@ -837,15 +897,25 @@ function App() {
     }
   }
 
+  function openRun(run: HubDispatchSummary) {
+    if (!run.run_url || !run.run_id || !run.platform_project || !muiRunHref(run.run_url, run.run_id, run.platform_project)) return;
+    setSelected("");
+    refresh();
+    window.location.hash = workbenchHref(project, run.platform_project, "runs", run.run_id, run.request_id, run.run_url);
+  }
+
   return (
     <>
       <MantisHeader
         active={tab === "execution" ? "execution" : "hub"}
-        hubHref="#/hub/tasks"
-        executionHref="#/execution"
+        hubHref={viewHref("tasks", project)}
+        executionHref={viewHref("execution", project)}
       >
           {desktop && <TeamWorkspace />}
-          {desktop && <LocalConnectionSettings project={project || undefined} />}
+          {desktop && <LocalConnectionSettings project={project || undefined} onHubRestart={() => {
+            if (api) refresh();
+            else void connect("");
+          }} />}
           {api && (
             <>
               {endpoint && (
@@ -864,6 +934,10 @@ function App() {
                 <Button
                   disabled={creating}
                   onClick={() => {
+                    if (team) {
+                      void team.logout().catch(() => undefined);
+                      return;
+                    }
                     setApi(null);
                     setBoardWrites(undefined);
                     setPendingProject(undefined);
@@ -903,7 +977,7 @@ function App() {
                 {desktop ? "本地 Hub" : "连接 Hub"}
               </Typography>
               {error && <Alert severity="error">{error}</Alert>}
-              {desktop ? (
+              {desktop || team ? (
                 connecting ? (
                   <CircularProgress size={24} />
                 ) : (
@@ -952,8 +1026,10 @@ function App() {
                 value={project}
                 sx={{ minWidth: 155 }}
                 onChange={(event) => {
-                  setProject(event.target.value);
+                  const target = event.target.value;
+                  if (!team) setProject(target);
                   setSelected("");
+                  if (teamPortal || selectedTab === "execution") window.location.hash = viewHref(selectedTab, target);
                 }}
               >
                 {projects.map((item) => (
@@ -994,7 +1070,7 @@ function App() {
                 value={selectedTab}
                 onChange={(_event, next: ProjectView) => {
                   setTab(next);
-                  window.location.hash = viewRoutes[next];
+                  window.location.hash = viewHref(next, project);
                 }}
                 variant="scrollable"
                 scrollButtons="auto"
@@ -1034,7 +1110,7 @@ function App() {
                   )}
                   {selectedTab === "agents" && boardWrites?.api === api && (
                     <AgentPanel key={JSON.stringify([...boardWrites.scope, project])} api={api} project={project} owner={owner} agents={view.agents}
-                      session={boardWrites.scope} tasks={view.tasks} endpoint={desktop ? endpoint : window.location.origin}
+                      session={boardWrites.scope} tasks={view.tasks} endpoint={desktop ? endpoint : webBase}
                       desktop={desktop} registrationEvent={registrationEvent} refresh={refresh} />
                   )}
                   {selectedTab === "plans" && (
@@ -1074,7 +1150,14 @@ function App() {
                   {selectedTab === "rules" && <RulesPanel key={project} api={api} project={project}
                     owner={owner} ruleEvent={ruleEvent} />}
                   {selectedTab === "documents" && <DocumentsPanel key={project} api={api} project={project} plans={view.plans} tasks={view.tasks} />}
-                  {selectedTab === "execution" && <ExecutionOverview runs={view.runs} openTask={setSelected} />}
+                  {selectedTab === "execution" && (combinedExecution ? (
+                    desktop ? <DesktopExecution key={project} api={api} project={project} runs={view.runs}
+                      showBoard={() => { location.hash = viewHref("tasks", project); }}
+                      openTask={id => { location.hash = viewHref("tasks", project); setSelected(id); }} />
+                      : <PortalExecution key={project} api={api} project={project} runs={view.runs} sharedSession={Boolean(team)}
+                        showBoard={() => { location.hash = viewHref("tasks", project); }}
+                        openTask={id => { location.hash = viewHref("tasks", project); setSelected(id); }} />
+                  ) : <ExecutionOverview runs={view.runs} openTask={setSelected} />)}
                   {selectedTab === "review" && boardWrites?.api === api && (
                     <ReviewQueue key={JSON.stringify([...boardWrites.scope, project])} api={api} project={project}
                       scope={boardWrites.scope} tasks={view.tasks} onSelect={setSelected} refresh={refresh} />
@@ -1105,8 +1188,10 @@ function App() {
               owner={owner}
               tasks={view.tasks}
               onSelect={setSelected}
+              openRun={combinedExecution ? openRun : undefined}
               onClose={() => setSelected("")}
               onReview={() => { setSelected((current) => current === task.id ? "" : current); refresh(); }}
+              refresh={refresh}
             />
           )}
           <Dialog
@@ -1161,6 +1246,8 @@ const root = document.getElementById("root");
 if (!root) throw new Error("Missing Mantis application root");
 createRoot(root).render(
   <MantisTheme>
-    <App />
+    {teamPortal
+      ? <PortalSession render={team => <App key={team?.project} team={team} />} />
+      : <App />}
   </MantisTheme>,
 );

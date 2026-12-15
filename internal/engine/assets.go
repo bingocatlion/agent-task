@@ -1,15 +1,56 @@
 package engine
 
 import (
+	"agentflow/internal/assetstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/knowledge"
 	"agentflow/internal/repo"
+	"agentflow/internal/workflowstore"
 	"context"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 )
+
+func (e *Engine) runtimeAssetReader() assetstore.RuntimeReader {
+	if e.assetCatalog != nil {
+		return e.assetCatalog
+	}
+	return e.repo.CatalogRepo
+}
+
+func (e *Engine) workflowBundles() workflowstore.BundleReader {
+	if e.workflowCatalog != nil {
+		bundles, _ := e.workflowCatalog.(workflowstore.BundleReader)
+		return bundles
+	}
+	if e.repo != nil {
+		return e.repo.CatalogRepo
+	}
+	return nil
+}
+
+func (e *Engine) lookupRuntimeSandbox(ctx context.Context, id, projectID string) (domain.SandboxProfile, error) {
+	var profile domain.SandboxProfile
+	var found bool
+	var err error
+	if e.assetCatalog == nil {
+		profile, found = e.repo.Sandbox(id)
+	} else {
+		profile, found, err = e.assetCatalog.LookupWorkflowSandbox(ctx, id)
+	}
+	if err != nil {
+		return domain.SandboxProfile{}, err
+	}
+	if !found {
+		return domain.SandboxProfile{}, fmt.Errorf("sandbox profile %q not found", id)
+	}
+	if e.assetCatalog != nil && !domain.CatalogVisible(profile.ProjectID, profile.Shared, projectID) {
+		return domain.SandboxProfile{}, fmt.Errorf("sandbox profile %q is outside the execution project's scope", id)
+	}
+	return profile, nil
+}
 
 // platformMCPServer materializes the reserved agentflow-platform MCP
 // definition. The token stays in memory (env-only) and travels with the run's
@@ -84,31 +125,48 @@ func (e *Engine) RoleAssets(agent domain.AgentDefinition, projectID string, user
 
 func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflowID string, userID int64) domain.AgentAssetBundle {
 	bundle := domain.AgentAssetBundle{}
+	assets := e.runtimeAssetReader()
+	var templates []workflowstore.GenericTemplate
+	var loaded bool
+	catalog := e.workflowBundles()
+	allTemplates := func() []workflowstore.GenericTemplate {
+		if !loaded && catalog != nil {
+			templates = catalog.GenericTemplates()
+		}
+		loaded = true
+		return templates
+	}
+	var preferred []workflowstore.GenericTemplate
+	if e.assetCatalog != nil && catalog != nil && workflowID != "" {
+		if template, ok := catalog.GenericTemplateByWorkflow(workflowID); ok {
+			preferred = []workflowstore.GenericTemplate{template}
+		}
+	}
 	for _, id := range agent.Rules {
-		if v, ok := e.repo.Rule(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericRuleByID(id); found {
-					bundle.Rules = append(bundle.Rules, tmpl)
-				}
-				continue
-			}
+		if rule, ok := templateRule(preferred, id); ok {
+			bundle.Rules = append(bundle.Rules, rule)
+			continue
+		}
+		if v, ok := assets.Rule(id); ok && (v.ProjectID == projectID || v.Shared) {
 			bundle.Rules = append(bundle.Rules, v)
 			continue
 		}
-		if v, ok := e.repo.GenericRuleByID(id); ok {
+		if v, ok := templateRule(allTemplates(), id); ok {
 			bundle.Rules = append(bundle.Rules, v)
 		}
 	}
 	for _, id := range agent.Skills {
-		if v, ok := e.repo.Skill(id); ok {
-			if v.ProjectID != projectID && !v.Shared {
-				if tmpl, found := e.repo.GenericSkillByID(id); found {
-					bundle.Skills = append(bundle.Skills, tmpl)
-				}
-				continue
-			}
+		if skill, ok := templateSkill(preferred, id); ok {
+			bundle.Skills = append(bundle.Skills, skill)
+			continue
+		}
+		if v, ok := assets.Skill(id); ok && (v.ProjectID == projectID || v.Shared) {
 			if len(v.FileRefs) > 0 {
-				if contents := e.repo.SkillFileContents(v.ID); len(contents) > 0 {
+				contents, err := skillFilesForRuntime(assets, v)
+				if err != nil {
+					continue
+				}
+				if len(contents) > 0 {
 					if bundle.SkillFiles == nil {
 						bundle.SkillFiles = map[string]map[string][]byte{}
 					}
@@ -118,21 +176,20 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 			bundle.Skills = append(bundle.Skills, v)
 			continue
 		}
-		if v, ok := e.repo.GenericSkillByID(id); ok {
+		if v, ok := templateSkill(allTemplates(), id); ok {
 			bundle.Skills = append(bundle.Skills, v)
 		}
 	}
 	for _, id := range agent.MCPServers {
-		if v, ok := e.repo.MCPServer(id); ok {
+		if v, ok := assets.MCPServer(id); ok {
 			if !roleMCPServerVisible(v, projectID, userID) {
 				continue
 			}
-			bundle.MCPServers = append(bundle.MCPServers, v)
-			e.loadMCPFiles(&bundle, v)
+			e.appendRuntimeMCP(&bundle, v)
 			continue
 		}
 		if v, ok := e.projectMarketMCP(id, projectID); ok {
-			bundle.MCPServers = append(bundle.MCPServers, v)
+			e.appendRuntimeMCP(&bundle, v)
 		}
 	}
 	// 平台 MCP 是角色级独立开关（不进 mcpServers 列表）：开启即注入
@@ -161,6 +218,43 @@ func (e *Engine) resolveAssets(agent domain.AgentDefinition, projectID, workflow
 	}
 	e.appendWorkflowGlobalRules(&bundle, projectID, workflowID)
 	return bundle
+}
+
+func skillFilesForRuntime(assets assetstore.RuntimeReader, skill domain.SkillDefinition) (map[string][]byte, error) {
+	if guarded, ok := assets.(assetstore.RuntimeSnapshotFiles); ok {
+		return guarded.SkillFileContentsForSnapshot(skill)
+	}
+	return assets.SkillFileContents(skill.ID), nil
+}
+
+func templateRule(templates []workflowstore.GenericTemplate, id string) (domain.RuleDefinition, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.RuleDefinition{}, false
+	}
+	for _, template := range templates {
+		for _, rule := range template.Rules {
+			if rule.ID == id {
+				return rule, true
+			}
+		}
+	}
+	return domain.RuleDefinition{}, false
+}
+
+func templateSkill(templates []workflowstore.GenericTemplate, id string) (domain.SkillDefinition, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.SkillDefinition{}, false
+	}
+	for _, template := range templates {
+		for _, skill := range template.Skills {
+			if skill.ID == id {
+				return skill, true
+			}
+		}
+	}
+	return domain.SkillDefinition{}, false
 }
 
 func (e *Engine) resolveNodeAssets(ctx context.Context, agent domain.AgentDefinition, run domain.Run, wfID string, node domain.WorkflowNode) domain.AgentAssetBundle {
@@ -313,14 +407,14 @@ func roleMCPServerVisible(server domain.MCPServerDefinition, projectID string, u
 // resolve an agent asset bundle, so they are unchanged.
 func (e *Engine) appendWorkflowGlobalRules(bundle *domain.AgentAssetBundle, projectID, workflowID string) {
 	workflowID = strings.TrimSpace(workflowID)
-	if workflowID == "" || e == nil || e.repo == nil {
+	if workflowID == "" || e == nil || (e.repo == nil && e.assetCatalog == nil) {
 		return
 	}
 	have := make(map[string]struct{}, len(bundle.Rules))
 	for _, rule := range bundle.Rules {
 		have[rule.ID] = struct{}{}
 	}
-	for _, rule := range e.repo.Rules() {
+	for _, rule := range e.runtimeAssetReader().Rules() {
 		if !rule.Global {
 			continue
 		}
@@ -364,19 +458,59 @@ func workflowAgent(st *repo.Store, wf domain.WorkflowDefinition, id string) (dom
 		if st.AgentShadowsTemplateOutside(agent, wf.ProjectID) {
 			return st.GenericAgentByID(id)
 		}
-		if wf.ID == BaselineAlignWorkflowID && id == BaselineAlignAgentID {
-			for _, node := range wf.Nodes {
-				if node.Type == "agent" && node.AgentID == id && node.ExecutorID != "" {
-					if agent.ExecutorID != node.ExecutorID {
-						agent.ExecutorID, agent.Model, agent.Effort = node.ExecutorID, "", ""
-					}
-					break
+		return applyBaselineRoleExecutor(wf, agent), true
+	}
+	return st.GenericAgentByID(id)
+}
+
+func (e *Engine) runtimeWorkflowAgent(wf domain.WorkflowDefinition, id, projectID string) (domain.AgentDefinition, bool) {
+	if e.assetCatalog == nil && e.workflowCatalog == nil {
+		return workflowAgent(e.repo, wf, id)
+	}
+	if domain.IsPreviewBuildAgent(id) {
+		return domain.PreviewBuildAgent(wf.Preview), true
+	}
+	bundles := e.workflowBundles()
+	if wf.Generic && bundles != nil {
+		if own, ok := bundles.GenericTemplateByWorkflow(wf.ID); ok {
+			for _, agent := range own.Agents {
+				if agent.ID == id {
+					return agent, true
 				}
 			}
 		}
-		return agent, true
 	}
-	return st.GenericAgentByID(id)
+	if projectID == "" {
+		projectID = wf.ProjectID
+	}
+	if agent, ok := e.runtimeAssetReader().Agent(id); ok && domain.CatalogVisible(agent.ProjectID, agent.Shared, projectID) {
+		return applyBaselineRoleExecutor(wf, agent), true
+	}
+	if bundles != nil && strings.TrimSpace(id) != "" {
+		for _, template := range bundles.GenericTemplates() {
+			for _, agent := range template.Agents {
+				if agent.ID == strings.TrimSpace(id) {
+					return agent, true
+				}
+			}
+		}
+	}
+	return domain.AgentDefinition{}, false
+}
+
+func applyBaselineRoleExecutor(wf domain.WorkflowDefinition, agent domain.AgentDefinition) domain.AgentDefinition {
+	if wf.ID != BaselineAlignWorkflowID || agent.ID != BaselineAlignAgentID {
+		return agent
+	}
+	for _, node := range wf.Nodes {
+		if node.Type == "agent" && node.AgentID == agent.ID && node.ExecutorID != "" {
+			if agent.ExecutorID != node.ExecutorID {
+				agent.ExecutorID, agent.Model, agent.Effort = node.ExecutorID, "", ""
+			}
+			break
+		}
+	}
+	return agent
 }
 
 // projectSandbox resolves a generic template's preferred sandbox without ever
@@ -409,7 +543,7 @@ func (e *Engine) projectMarketMCP(marketID, projectID string) (domain.MCPServerD
 	if marketID == "" || strings.TrimSpace(projectID) == "" {
 		return domain.MCPServerDefinition{}, false
 	}
-	for _, v := range e.repo.MCPServers() {
+	for _, v := range e.runtimeAssetReader().MCPServers() {
 		if v.Scope == "project" && v.ProjectID == projectID && projectMarketMCPMatches(v, marketID) {
 			return v, true
 		}
@@ -433,28 +567,37 @@ func projectMarketMCPMatches(server domain.MCPServerDefinition, ref string) bool
 func (e *Engine) resolveScriptMCPAssets(projectID string, userID int64) domain.AgentAssetBundle {
 	bundle := domain.AgentAssetBundle{}
 	projectID = strings.TrimSpace(projectID)
-	for _, v := range e.repo.MCPServers() {
+	for _, v := range e.runtimeAssetReader().MCPServers() {
 		if v.Scope == "project" && strings.TrimSpace(v.ProjectID) == projectID {
-			bundle.MCPServers = append(bundle.MCPServers, v)
-			e.loadMCPFiles(&bundle, v)
+			e.appendRuntimeMCP(&bundle, v)
 			continue
 		}
 		if v.Scope == "personal" && v.OwnerUserID == userID && strings.TrimSpace(v.MarketID) == "" {
-			bundle.MCPServers = append(bundle.MCPServers, v)
-			e.loadMCPFiles(&bundle, v)
+			e.appendRuntimeMCP(&bundle, v)
 		}
 	}
 	return bundle
 }
 
-func (e *Engine) loadMCPFiles(bundle *domain.AgentAssetBundle, server domain.MCPServerDefinition) {
-	if bundle == nil || len(server.FileRefs) == 0 {
-		return
-	}
-	if contents := e.repo.MCPFileContents(server.ID); len(contents) > 0 {
-		if bundle.MCPFiles == nil {
-			bundle.MCPFiles = map[string]map[string][]byte{}
+func (e *Engine) appendRuntimeMCP(bundle *domain.AgentAssetBundle, server domain.MCPServerDefinition) {
+	if len(server.FileRefs) > 0 {
+		assets := e.runtimeAssetReader()
+		var contents map[string][]byte
+		if guarded, ok := assets.(assetstore.RuntimeSnapshotFiles); ok {
+			var err error
+			contents, err = guarded.MCPFileContentsForSnapshot(server)
+			if err != nil {
+				return
+			}
+		} else {
+			contents = assets.MCPFileContents(server.ID)
 		}
-		bundle.MCPFiles[server.ID] = contents
+		if len(contents) > 0 {
+			if bundle.MCPFiles == nil {
+				bundle.MCPFiles = map[string]map[string][]byte{}
+			}
+			bundle.MCPFiles[server.ID] = contents
+		}
 	}
+	bundle.MCPServers = append(bundle.MCPServers, server)
 }

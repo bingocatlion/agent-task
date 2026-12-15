@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-15",
+  "task": "4.4",
+  "status": "verified subset",
+  "scope": "Operator reverse stage and independent read-only verify CLI with Make entry points",
+  "fixture": {
+    "original": "MySQL 8.4.13",
+    "source": "activated then offline PostgreSQL 16.15 with verify-full TLS",
+    "candidate": "independent MySQL 8.4.13 release schema",
+    "writerHandoff": false
+  },
+  "sourceManifest": "reverse-ops-source.sha256",
+  "sourceManifestSHA256": "53322c4d4b1de0ba846b7ff4834090f9fc6e214bc349e441607fe60b7f779d1a",
+  "raceTestExecutableSHA256": "a6a8c35eb5bdfb854bea01d944ec1a2c8fba6b3fdfab46fa9a380827d49b8753",
+  "nativeProductSHA256": "97e4a585b39d07f5a79eeb2852f2aeb35b9413e2c8044a5489cbb4a53c4c6ff3",
+  "stage": {
+    "batch": "batch-fixture-1",
+    "runs": 3,
+    "dispatches": 4,
+    "artifacts": 2,
+    "candidateReadbackSHA256": "6acb8b480005b48d75092e3e262e6eab07fd7d7b4679b97e122cd05829edb09c"
+  },
+  "tests": {
+    "offlineCli": "reverse-ops-offline-cli-race.log",
+    "realCli": "three-store-reverse-operator-cli-cli-race.log",
+    "makeDryRun": "reverse-ops-make-dry.log",
+    "makeInvalidScope": "reverse-ops-make-invalid-result.log",
+    "nativeProduct": "reverse-ops-make-product.log",
+    "cleanup": "three-store-reverse-operator-cli-cleanup.log"
+  },
+  "verified": [
+    "Actual subprocess CLI creates and verifies the matching scoped receipt",
+    "Late candidate receipt failure rolls back all rows",
+    "Committed stage replay is byte-identical with missing and malformed source DSNs",
+    "Independent read-only verifier succeeds even when unrelated writer/source settings are malformed",
+    "Changing candidate data invalidates verification and restoring it reproduces the receipt",
+    "Both actual Make entry points reject missing scope with stdout empty"
+  ],
+  "remaining": [
+    "Candidate runtime writer handoff and operational rollback on the selected deployment topology.",
+    "Exact remote capacity and final distribution acceptance are separate gates."
+  ],
+  "rawLogs": {
+    "reverse-ops-capture.log": "fc2573ca30f4466e61f87c5dfb43691dff604bbd8ef80ead153aeb61e9917ff7",
+    "reverse-ops-make-dry.log": "edecaf821a3b0220edd6c8ffe17841f26576239fe92cba37b83a6cd24be0229d",
+    "reverse-ops-make-invalid-result.log": "293ad073ca695e187926b999fb1c1b700c9f2a2be9446a08475d4acd154681a1",
+    "reverse-ops-make-invalid-stage.stderr.log": "a332efb41c7c4165ee744490f397718ed0ee223bf2352d02453b363e2e20d8a6",
+    "reverse-ops-make-invalid-stage.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reverse-ops-make-invalid-verify.stderr.log": "9ebd387c9b39fa3f70df2a3666316bd561d84363cd5fa8810892c4865be7b35f",
+    "reverse-ops-make-invalid-verify.stdout.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reverse-ops-make-product.log": "0fbe59dcc8627a8c92d94d28b533040f0e6bb11696d13739865d1b2ef049beb9",
+    "reverse-ops-offline-cli-race.log": "610b2ecfa9cba3760c90ee4db27aa36c7a5c3aff497050becbc50a133b326e57",
+    "reverse-ops-source.sha256": "53322c4d4b1de0ba846b7ff4834090f9fc6e214bc349e441607fe60b7f779d1a",
+    "three-store-reverse-operator-cli-cleanup.log": "a31df0e6f94582b22e99244fac4b0bd3186450ffc41cc90ae4477b572ed4c288",
+    "three-store-reverse-operator-cli-cli-race.log": "647bbdd56e9ff792ce59339d356034693ccac6af3aab30153b2b4984b4cb28e4",
+    "three-store-reverse-operator-cli-mysql-candidate-fixture.log": "e1a727303aae5cf739eb682d3396c812d9289f75d3d928fa5623cc85a05757d0",
+    "three-store-reverse-operator-cli-mysql-fixture.log": "558285c0bd9707f3f20e7c2ff43f155a66656058631f34ebe2ece3806965c1bd",
+    "three-store-reverse-operator-cli-postgres-fixture.log": "a3feb50223c261f7ee162b4594fcc132a90088654cdd0702e2140f290aa37259"
+  }
+}

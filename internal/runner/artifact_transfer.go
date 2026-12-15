@@ -40,6 +40,7 @@ func (c *Client) taskArtifactRequest(ctx context.Context, method, taskID, action
 	if err != nil {
 		return nil, err
 	}
+	setRunnerTaskAttempt(req)
 	if method == http.MethodPut {
 		req.ContentLength = size
 		req.Header.Set("Content-Type", "application/octet-stream")

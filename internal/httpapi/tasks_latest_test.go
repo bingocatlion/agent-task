@@ -11,6 +11,8 @@ func TestLatestTaskByIssue(t *testing.T) {
 	base := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	tasks := []domain.Task{
 		{ID: "orphan", CreatedAt: base.Add(time.Hour)},
+		{ID: "pending", IssueID: "issue-a", Status: "queued", CreatedAt: base.Add(time.Hour)},
+		{ID: "abandoned", IssueID: "issue-b", Status: "abandoned", CreatedAt: base.Add(time.Hour)},
 		{ID: "a-old", IssueID: "issue-a", CreatedAt: base},
 		{ID: "a-new", IssueID: "issue-a", CreatedAt: base.Add(time.Minute)},
 		{ID: "a-older", IssueID: "issue-a", CreatedAt: base.Add(-time.Minute)},
@@ -36,5 +38,17 @@ func TestLatestTaskByIssue(t *testing.T) {
 func TestLatestTaskByIssueEmpty(t *testing.T) {
 	if latest := latestTaskByIssue(nil); len(latest) != 0 {
 		t.Fatalf("latest = %+v, want empty", latest)
+	}
+}
+
+func TestLatestTaskByIssueUsesTheReclaimedAttemptTime(t *testing.T) {
+	created := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	reclaimedAt := created.Add(2 * time.Hour)
+	tasks := []domain.Task{
+		{ID: "reclaimed", IssueID: "issue", CreatedAt: created, DispatchReservedAt: &reclaimedAt, RunID: "new-run"},
+		{ID: "other-lane", IssueID: "issue", CreatedAt: created.Add(time.Hour), RunID: "older-run"},
+	}
+	if got := latestTaskByIssue(tasks)["issue"].ID; got != "reclaimed" {
+		t.Fatalf("reclaimed task was superseded by older work: %s", got)
 	}
 }

@@ -1,0 +1,168 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 12,
+    "manifest": "012_execution_native_workspace_cleanup.cql",
+    "sha256": "651424877cc1e7ebef631683449bd403ecdf3ad345e108e82aa00a8e04ef1221",
+    "predecessorSHA256": {
+      "1": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+      "2": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+      "3": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+      "4": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+      "5": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+      "6": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+      "7": "d1dbef3cb53874d4ed45b5f9b8fef73f5214721480364377355fa9faa4f39324",
+      "8": "68e2949151d1ec42b15a52dd712a68f9a56dffe30c0c1b24f97281e05a36f56b",
+      "9": "e67280e8a72bd133989e64448c1670b857a40494abd4184d7a48868f682bb299",
+      "10": "3f702f55b1ef6e66f91378e6ab479a5dcc173eaef34c6ca4aac421eb7b79967d",
+      "11": "331fd1b10bc91c6c9e2cfce03ca2c7d7a3354cc1613563e2a0f8768042a10c6a"
+    },
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, one node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "statusVersions": [
+      11,
+      12
+    ],
+    "concurrentUpgrades": 2,
+    "sameBatch": true,
+    "oldLedgerRowsUnchanged": 11,
+    "oldAnchorRowsUnchanged": 54,
+    "retainedLegacyArtifactMetadata": true,
+    "workerClaimOwnerGenerationDBClockDeadlinePreserved": true,
+    "heldDiscoveryPreserved": true,
+    "newCleanupColumnRemainsUnset": true,
+    "scriptAndTakeoverEvidencePreserved": true,
+    "listenerObserved": false,
+    "genuinePredecessorAnchors": 52,
+    "syntheticMigrationOnlyAnchors": 2,
+    "rawPredecessorAnchorLogSHA256": "94ef1470f4d56fd195b265913756ade855b50e2eb49f80d6017fe57a01af4828",
+    "executionSHA256": "a7cc5871a05a42b737b0ca2738e94baf611bd2893908c0efda4f3b10c6f0f48c",
+    "canonicalOldRowsSHA256": "7efdc05376a123cdc2e1e3169bec9c6ac5a8a4f54b56ab376b025c0d400af8ae"
+  },
+  "nativeCleanupAndRelease": {
+    "runnerMinVersion": "0.13.4",
+    "scope": "Native Runner on macOS with actual Runner HTTP handlers, fresh Worker subprocess sessions and genuine single-node ScyllaDB.",
+    "positive": "TestScyllaExecutionNativeWorkspaceCleanupAndReleaseRecovery",
+    "verified": [
+      "The native shell cannot read the identity marker above its own workspace.",
+      "The cleanup request and immutable receipt match the original Runner workspace identity and bound task.",
+      "Other directories and uploaded artifact bytes survive the exact cleanup.",
+      "Workers recover from cleanup-admitted and queue-released boundaries without changing original run or task IDs.",
+      "A release replay cannot consume the successor reservation or advance FIFO again."
+    ],
+    "initialTestLog": "scylla-v12-native-first.log",
+    "initialNativeRunnerSHA256": "56f4795eb40cd91d2203c641a86f0e335935ddf7a5c1b839c6c976a3aa29aea0",
+    "nativeRunnerSHA256": "8acd7f10c95f9fba7f7cd6da64d5e52e01336e36d955b454dfafb3755e9e7406",
+    "finalHTTPRace": {
+      "log": "scylla-v12-native-final-race.log",
+      "passed": 6,
+      "skipped": 0,
+      "packageSeconds": [
+        69.555
+      ],
+      "repetitions": 3
+    }
+  },
+  "gates": {
+    "tests": [
+      "TestScyllaExecutionNativeWorkspaceCleanupRejectsExpiredRunnerAttempt",
+      "TestScyllaExecutionNativeCleanupPreservesV11UnboundIntent",
+      "TestScyllaExecutionNativeCleanupRejectsPreCapabilityRunner"
+    ],
+    "verified": [
+      "Accepted Start followed by expiration lacks process-exit proof and retains the original held ticket.",
+      "Existing v11 unbound tasks remain readable and reconcilable. Legacy results cannot grant cleanup authority.",
+      "Pre-capability Runners cannot claim bound shell work, and a subsequent downgrade cannot start it."
+    ],
+    "expiredFirstLog": "scylla-v12-http-expired-first.log",
+    "directFirstLog": "scylla-v12-store-focused-first.log"
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv12.8VrehC",
+    "migrationLog": "canonical/scylla-v12-cli-migration.log",
+    "preUpgradeAnchorsLog": "cli-v11-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v11-anchors-after.log",
+    "runtimeFirstRaceLog": "scylla-v12-runtime-focused-first.log",
+    "diskWatchFloorKiB": 5242880,
+    "finalDirectedStoreRace": {
+      "log": "scylla-v12-store-focused-race.log",
+      "passed": 6,
+      "skipped": 0,
+      "packageSeconds": [
+        29.359
+      ],
+      "repetitions": 3
+    },
+    "finalRunnerRuntimeRace": {
+      "log": "scylla-v12-runtime-focused-race.log",
+      "passed": 15,
+      "skipped": 0,
+      "packageSeconds": [
+        3.859,
+        1.241
+      ],
+      "repetitions": 3
+    },
+    "previousNativeHTTPRace": {
+      "log": "scylla-v12-native-prior-race.log",
+      "passed": 4,
+      "skipped": 0,
+      "packageSeconds": [
+        49.92
+      ]
+    },
+    "openSpecAndChromeLog": "scylla-v12-doc-browser-final.log",
+    "initialMigrationLog": "scylla-v12-cli-migration.log",
+    "v12FullStoreRace": {
+      "log": "scylla-v12-full-store-race.log",
+      "passed": 83,
+      "skipped": 0,
+      "packageSeconds": 252.781,
+      "scope": "Full v12 storage baseline, started before the separate terminal HTTP acknowledgement implementation."
+    },
+    "previousNonprocessHTTPRace": {
+      "log": "scylla-v12-http-prior-race.log",
+      "passed": 8,
+      "skipped": 0,
+      "packageSeconds": 41.835
+    },
+    "postAcknowledgementHTTPRace": {
+      "log": "scylla-v12-http-post-ack-regression.log",
+      "passed": 4,
+      "skipped": 0,
+      "packageSeconds": 25.896
+    },
+    "postAcknowledgementRunnerTaskRace": {
+      "log": "scylla-v12-store-post-ack-regression.log",
+      "passed": 3,
+      "skipped": 0,
+      "packageSeconds": 12.82
+    },
+    "minimumObservedDiskKiB": 10698876,
+    "fixtureCleanupLog": "fixture-cleanup.log",
+    "finalAvailableDiskKiB": 13404172
+  },
+  "remaining": [
+    "Complete production API, Worker and approval wiring.",
+    "Missing cleanup acknowledgement after physical removal retains the slot for independent confirmation.",
+    "Complete multi-node recovery, server-side capacity, cross-engine migration and rollback."
+  ],
+  "artifactCompletionAcknowledgement": {
+    "log": "scylla-v12-http-exact-output-ack-race.log",
+    "passed": 3,
+    "skipped": 0,
+    "packageSeconds": 20.499,
+    "test": "TestScyllaExecutionRunnerHTTPAcknowledgesExactOutputCompletion",
+    "verified": [
+      "Exact canonical result acknowledgement for the currently authenticated Runner and original attempt",
+      "Two concurrent identical completion requests commit and notify once",
+      "Changed result fields, wrong attempts, other Runners and revoked sessions are denied",
+      "Expired Runner receipt is not accepted and file transfers still need a live lease",
+      "Published artifact bytes are unchanged"
+    ]
+  }
+}

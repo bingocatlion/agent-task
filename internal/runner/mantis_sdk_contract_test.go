@@ -91,7 +91,8 @@ func verifyMantisSDKContract(t *testing.T, ctx context.Context, path, hubURL, ow
 	)
 	commands := [][]string{
 		{"npm", "--prefix", "packages/mantis-sdk", "test"},
-		{"cargo", "test", "--locked", "--manifest-path", "sdk/rust/Cargo.toml", "--test", "http_contract", "--", "--ignored"},
+		// The checklist test runs in the portal fixture, which supplies its Git checkout.
+		{"cargo", "test", "--locked", "--manifest-path", "sdk/rust/Cargo.toml", "--test", "http_contract", "--", "--ignored", "--skip", "rust_checklist_writeback_replays_on_a_live_hub"},
 	}
 	for _, args := range commands {
 		cmd := exec.CommandContext(ctx, args[0], args[1:]...)

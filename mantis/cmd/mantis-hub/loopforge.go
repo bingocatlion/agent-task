@@ -27,6 +27,8 @@ type loopForgeRun struct {
 	ExecutionContext struct {
 		RunnerID  string `json:"executionRunnerId"`
 		ProjectID string `json:"projectId"`
+		Pool      string `json:"executionPool"`
+		Mode      string `json:"executionMode"`
 	} `json:"executionContext"`
 }
 
@@ -47,11 +49,15 @@ func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, t
 		WorkflowID  string `json:"workflowId"`
 		ProjectID   string `json:"projectId"`
 		Input       string `json:"input"`
-		RunnerID    string `json:"runnerId"`
+		RunnerID    string `json:"runnerId,omitempty"`
+		Assignment  string `json:"assignment,omitempty"`
 		DispatchKey string `json:"dispatchKey"`
 	}{
 		WorkflowID: target.WorkflowID, ProjectID: target.PlatformProject,
 		Input: task.Input, RunnerID: target.RunnerID, DispatchKey: task.Key,
+	}
+	if target.RunnerID == hub.ProjectAutoRunnerTarget {
+		payload.RunnerID, payload.Assignment = "", "auto"
 	}
 	err = callLoopForge(ctx, c, http.MethodPost, loopForgeRuns+"/dispatch", payload, http.StatusCreated, &run)
 	var receiptID string
@@ -61,7 +67,8 @@ func startLoopForgeRun(ctx context.Context, c apiClient, in hub.DispatchInput, t
 		}
 		if (run.WorkflowID != "" && run.WorkflowID != target.WorkflowID) ||
 			(run.ExecutionContext.ProjectID != "" && run.ExecutionContext.ProjectID != target.PlatformProject) ||
-			(run.ExecutionContext.RunnerID != "" && run.ExecutionContext.RunnerID != target.RunnerID) {
+			(run.ExecutionContext.RunnerID != "" && target.RunnerID != hub.ProjectAutoRunnerTarget && run.ExecutionContext.RunnerID != target.RunnerID) ||
+			(run.ExecutionContext.Pool != "" && target.RunnerID == hub.ProjectAutoRunnerTarget && run.ExecutionContext.Pool != hub.ProjectAutoRunnerTarget) {
 			return loopForgeRun{}, false, errors.New("LoopForge returned a run outside the dispatch binding")
 		}
 		receiptID = run.ID
@@ -137,6 +144,13 @@ func loopForgeRunnerReady(ctx context.Context, c apiClient, target hub.DispatchB
 	if target.BaseURL != c.base {
 		return false, errors.New("dispatch binding does not match the configured platform")
 	}
+	if target.RunnerID == hub.ProjectAutoRunnerTarget {
+		var caps struct{ RunnerAutoAssignmentEnabled bool }
+		if err := callLoopForge(ctx, c, http.MethodGet, "/api/capabilities", nil, http.StatusOK, &caps); err != nil {
+			return false, err
+		}
+		return caps.RunnerAutoAssignmentEnabled, nil
+	}
 	var runners []struct {
 		ID              string `json:"id"`
 		Status          string `json:"status"`
@@ -154,8 +168,19 @@ func loopForgeRunnerReady(ctx context.Context, c apiClient, target hub.DispatchB
 }
 
 func (r loopForgeRun) matchesDispatch(d hub.Dispatch) bool {
-	return d.Target != nil && r.ID != "" && r.WorkflowID == d.Target.WorkflowID &&
-		r.ExecutionContext.ProjectID == d.Target.PlatformProject && r.ExecutionContext.RunnerID == d.Target.RunnerID
+	if d.Target == nil || r.ID == "" || r.WorkflowID != d.Target.WorkflowID || r.ExecutionContext.ProjectID != d.Target.PlatformProject {
+		return false
+	}
+	if d.Target.RunnerID != hub.ProjectAutoRunnerTarget {
+		return r.ExecutionContext.RunnerID == d.Target.RunnerID
+	}
+	if r.ExecutionContext.Pool != hub.ProjectAutoRunnerTarget {
+		return false
+	}
+	if r.ExecutionContext.RunnerID != "" {
+		return r.ExecutionContext.Mode == "runner"
+	}
+	return r.ExecutionContext.Mode == "" && (r.Status == "queued" || r.Status == "failed" || r.Status == "cancelled")
 }
 
 // getLoopForgeRun reads the exact run previously returned by LoopForge.

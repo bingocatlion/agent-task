@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/botinteraction"
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
+	"agentflow/internal/notificationstore"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"encoding/json"
@@ -19,18 +20,44 @@ import (
 
 type notificationHandlers struct {
 	*deps
-	service *notification.Service
+	service    *notification.Service
+	catalog    notificationstore.Catalog
+	fixedStore FixedExecutionNotifications
+	bindings   notificationstore.ExecutionBindingStore
+	trial      FixedExecutionTrial
+	channels   interface {
+		Channel(domain.NotificationBot) (botinteraction.Channel, error)
+	}
+}
+
+func (h *notificationHandlers) notificationCatalog() notificationstore.Catalog {
+	if h.catalog != nil {
+		return h.catalog
+	}
+	return h.repo
+}
+
+func (h *notificationHandlers) requireNotificationWorkers(c *gin.Context) bool {
+	if h.catalog == nil {
+		return true
+	}
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "当前通知存储尚未接入通知发送服务", "code": "notification_worker_unavailable"})
+	return false
 }
 
 func (h *notificationHandlers) access(c *gin.Context, projectID string, write bool) bool {
-	project, ok := h.repo.Project(projectID)
+	project, ok, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目权限暂不可用"})
+		return false
+	}
 	if !ok {
 		c.JSON(404, gin.H{"error": "项目不存在"})
 		return false
 	}
 	user, authenticated := h.requestUser(c.Request, true)
 	if !authenticated || user == nil {
-		if !authRequired() {
+		if !h.authRequired() {
 			return true
 		}
 		c.JSON(401, gin.H{"error": "请先登录"})
@@ -51,14 +78,18 @@ func (h *notificationHandlers) managed(c *gin.Context, bot domain.NotificationBo
 	if !h.access(c, bot.ProjectID, true) {
 		return false
 	}
-	if !authRequired() || h.isPlatformAdmin(c.Request) {
+	if !h.authRequired() || h.isPlatformAdmin(c.Request) {
 		return true
 	}
 	user, ok := h.requestUser(c.Request, true)
 	if !ok || user == nil {
 		return false
 	}
-	project, _ := h.repo.Project(bot.ProjectID)
+	project, _, err := h.projectAccessStore().ProjectMembership(bot.ProjectID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "项目权限暂不可用"})
+		return false
+	}
 	if canManageNotificationBot(project, bot, user.ID) {
 		return true
 	}
@@ -79,7 +110,7 @@ func canManageNotificationBot(project domain.Project, bot domain.NotificationBot
 }
 
 func (h *notificationHandlers) find(c *gin.Context, write bool) (domain.NotificationBot, bool) {
-	bot, err := h.repo.NotificationBot(c.Param("id"))
+	bot, err := h.notificationCatalog().NotificationBot(c.Param("id"))
 	if err != nil {
 		c.JSON(404, gin.H{"error": "机器人不存在"})
 		return bot, false
@@ -96,7 +127,7 @@ func (h *notificationHandlers) bots(c *gin.Context) {
 		if !h.access(c, projectID, false) {
 			return
 		}
-		bots, err := h.repo.NotificationBots(projectID)
+		bots, err := h.notificationCatalog().NotificationBots(projectID)
 		if err != nil {
 			respond(c, err)
 			return
@@ -124,7 +155,16 @@ func (h *notificationHandlers) bot(c *gin.Context) {
 			c.JSON(503, gin.H{"error": "机器人配置维护中，请稍后再试", "code": "bot_maintenance"})
 			return
 		}
-		respond(c, h.repo.DeleteNotificationBot(bot.ID))
+		catalog := h.notificationCatalog()
+		if checked, ok := catalog.(interface{ DeleteNotificationBotChecked(string, int64) error }); ok {
+			if err := checked.DeleteNotificationBotChecked(bot.ID, bot.ConfigVersion); err != nil {
+				botSaveError(c, err)
+				return
+			}
+			respond(c, nil)
+			return
+		}
+		respond(c, catalog.DeleteNotificationBot(bot.ID))
 	default:
 		c.JSON(405, gin.H{"error": "method not allowed"})
 	}
@@ -167,6 +207,9 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	}
 	var targetSaveFingerprint string
 	if trialRequest.RequestID != "" {
+		if !h.requireNotificationWorkers(c) {
+			return
+		}
 		if old == nil || req.ConfigVersion == nil || req.Secret != "" || req.TargetID == nil ||
 			(req.PendingTargetAction != "" && req.PendingTargetAction != "cancel" && req.PendingTargetAction != "migrate") {
 			c.JSON(400, gin.H{"error": "使用请求 ID 保存接收人时需要配置版本，且不能同时修改凭据", "code": "trial_request_invalid"})
@@ -249,6 +292,10 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	if req.InteractionEnabled != nil {
 		bot.InteractionEnabled = *req.InteractionEnabled
 	}
+	if h.fixedStore != nil && (channel == domain.BotChannelWeCom || bot.InteractionEnabled && h.bindings == nil) {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "当前执行模式支持钉钉和飞书的工作流通知", "code": "fixed_execution_unsupported"})
+		return
+	}
 	if channel == domain.BotChannelDingTalk {
 		corp := ""
 		if req.TenantKey != nil {
@@ -316,7 +363,15 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 		// New channels verify the credential before anything is stored, outside
 		// the database transaction; a failure keeps the previous configuration.
 		if channel != domain.BotChannelWeCom {
-			adapter, err := h.service.Interactions.Channel(bot)
+			channels := h.channels
+			if channels == nil && h.service != nil && h.service.Interactions != nil {
+				channels = h.service.Interactions
+			}
+			if channels == nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "机器人凭据验证服务暂不可用", "code": "notification_worker_unavailable"})
+				return
+			}
+			adapter, err := channels.Channel(bot)
 			if err != nil {
 				c.JSON(409, gin.H{"error": "该渠道尚未开放", "code": "channel_not_ready"})
 				return
@@ -345,6 +400,12 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	if req.TargetID != nil {
 		if *req.TargetID == "" {
 			bot.Target = nil
+		} else if h.catalog != nil {
+			if old == nil || req.Secret != "" || req.PendingTargetAction != "" {
+				c.JSON(400, gin.H{"error": "请先保存凭据，再选择已试发验证的接收人"})
+				return
+			}
+			bot.Target = &domain.BotChat{ID: *req.TargetID}
 		} else if channel != domain.BotChannelWeCom {
 			// Feishu/DingTalk: a bound private-chat sender of this
 			// configuration, accepted only after a trial send succeeded.
@@ -434,13 +495,13 @@ func (h *notificationHandlers) save(c *gin.Context, old *domain.NotificationBot)
 	if switchAction != nil {
 		saved, err = h.repo.SaveNotificationBotWithTargetChange(bot, req.Secret, req.ConfigVersion, *switchAction)
 	} else {
-		saved, err = h.repo.SaveNotificationBotChecked(bot, req.Secret, req.ConfigVersion)
+		saved, err = h.notificationCatalog().SaveNotificationBotChecked(bot, req.Secret, req.ConfigVersion)
 	}
 	if err != nil {
 		botSaveError(c, err)
 		return
 	}
-	stored, err := h.repo.NotificationBot(saved.ID)
+	stored, err := h.notificationCatalog().NotificationBot(saved.ID)
 	if err != nil {
 		respond(c, err)
 		return
@@ -488,12 +549,20 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if h.catalog != nil && bot.ChannelKind() != domain.BotChannelWeCom {
+		c.JSON(200, gin.H{"tenantState": bot.TenantState, "candidate": bot.TenantCandidate, "tenantKey": bot.TenantKey, "configVersion": bot.ConfigVersion})
+		return
+	}
+	if h.service == nil || h.service.Interactions == nil {
+		c.JSON(409, gin.H{"error": "该渠道没有企业确认", "code": "channel_not_ready"})
+		return
+	}
 	adapter, err := h.service.Interactions.Channel(bot)
 	if err != nil || bot.ChannelKind() == domain.BotChannelWeCom {
 		c.JSON(409, gin.H{"error": "该渠道没有企业确认", "code": "channel_not_ready"})
 		return
 	}
-	secret, err := h.repo.BotCredential(bot.ID)
+	secret, err := h.notificationCatalog().BotCredential(bot.ID)
 	if err != nil {
 		c.JSON(409, gin.H{"error": "机器人凭据不可用"})
 		return
@@ -502,7 +571,7 @@ func (h *notificationHandlers) tenant(c *gin.Context) {
 	if verified, err := adapter.Verify(c.Request.Context(), bot, botinteraction.Credential{Secret: secret}); err == nil {
 		info["queried"] = gin.H{"tenantKey": verified.TenantKey, "tenantName": verified.TenantName}
 		if verified.TenantName != "" && verified.TenantName != bot.TenantName {
-			_ = h.repo.SetBotTenantName(bot.ID, verified.TenantName)
+			_ = h.notificationCatalog().SetBotTenantName(bot.ID, verified.TenantName)
 		}
 	} else {
 		info["queryError"] = err.Error()
@@ -516,7 +585,11 @@ func (h *notificationHandlers) tenantConfirm(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !botBindingSameOrigin(c) {
+	if h.fixedStore != nil {
+		if !requireWriteOrigin(c) {
+			return
+		}
+	} else if !botBindingSameOrigin(c) {
 		c.JSON(403, gin.H{"error": "请从平台页面操作"})
 		return
 	}
@@ -531,13 +604,13 @@ func (h *notificationHandlers) tenantConfirm(c *gin.Context) {
 	var saved domain.NotificationBot
 	var err error
 	if req.Rediscover {
-		saved, err = h.repo.RediscoverBotTenant(bot.ID, req.ConfigVersion)
+		saved, err = h.notificationCatalog().RediscoverBotTenant(bot.ID, req.ConfigVersion)
 	} else {
 		actor := int64(0)
 		if user, ok := h.requestUser(c.Request, true); ok && user != nil {
 			actor = user.ID
 		}
-		saved, err = h.repo.ConfirmBotTenant(bot.ID, strings.TrimSpace(req.TenantKey), req.ConfigVersion, actor)
+		saved, err = h.notificationCatalog().ConfirmBotTenant(bot.ID, strings.TrimSpace(req.TenantKey), req.ConfigVersion, actor)
 	}
 	switch {
 	case errors.Is(err, repo.ErrBotTenantCandidate):
@@ -547,7 +620,7 @@ func (h *notificationHandlers) tenantConfirm(c *gin.Context) {
 		botSaveError(c, err)
 		return
 	}
-	stored, err := h.repo.NotificationBot(saved.ID)
+	stored, err := h.notificationCatalog().NotificationBot(saved.ID)
 	if err != nil {
 		respond(c, err)
 		return
@@ -556,11 +629,22 @@ func (h *notificationHandlers) tenantConfirm(c *gin.Context) {
 }
 
 func (h *notificationHandlers) sessions(c *gin.Context) {
+	if h.fixedStore == nil && !h.requireNotificationWorkers(c) {
+		return
+	}
 	bot, ok := h.find(c, true)
 	if !ok {
 		return
 	}
-	chats, err := h.service.Sessions(c.Request.Context(), bot)
+	var chats []domain.BotChat
+	var err error
+	if h.bindings != nil {
+		chats, err = h.bindings.ListExecutionBindingRecipients(c.Request.Context(), bot.ProjectID, bot.ID)
+	} else if h.fixedStore != nil {
+		chats, err = h.fixedStore.ListVerifiedNotificationRecipients(c.Request.Context(), bot)
+	} else {
+		chats, err = h.service.Sessions(c.Request.Context(), bot)
+	}
 	if err != nil && bot.ChannelKind() != domain.BotChannelWeCom {
 		c.JSON(409, gin.H{"error": err.Error(), "code": "push_target_unavailable"})
 		return
@@ -607,6 +691,9 @@ func respondPushTrialReconciliation(c *gin.Context, err error) bool {
 }
 
 func (h *notificationHandlers) test(c *gin.Context) {
+	if !h.requireNotificationWorkers(c) {
+		return
+	}
 	bot, ok := h.find(c, true)
 	if !ok {
 		return
@@ -687,6 +774,9 @@ func (h *notificationHandlers) test(c *gin.Context) {
 // changing the notification target, so the member becomes a verified push
 // target (for example before switching an expired DingTalk reply).
 func (h *notificationHandlers) verifyTarget(c *gin.Context) {
+	if !h.requireNotificationWorkers(c) {
+		return
+	}
 	bot, ok := h.find(c, true)
 	if !ok {
 		return
@@ -735,11 +825,20 @@ func (h *notificationHandlers) providerError(c *gin.Context, err error) {
 	c.JSON(502, gin.H{"error": err.Error(), "code": code})
 }
 func (h *notificationHandlers) deliveries(c *gin.Context) {
+	if h.fixedStore == nil && !h.requireNotificationWorkers(c) {
+		return
+	}
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	if !h.access(c, projectID, false) {
 		return
 	}
-	items, err := h.repo.NotificationDeliveries(projectID)
+	var items []domain.NotificationDelivery
+	var err error
+	if h.fixedStore != nil {
+		items, err = h.fixedStore.ListExecutionDeliveries(c.Request.Context(), projectID)
+	} else {
+		items, err = h.repo.NotificationDeliveries(projectID)
+	}
 	if err != nil {
 		respond(c, err)
 		return
@@ -751,6 +850,13 @@ func (h *notificationHandlers) retry(c *gin.Context) { h.deliveryAction(c, false
 func (h *notificationHandlers) confirm(c *gin.Context) { h.deliveryAction(c, true) }
 
 func (h *notificationHandlers) deliveryAction(c *gin.Context, confirm bool) {
+	if h.fixedStore != nil {
+		h.fixedDeliveryAction(c, confirm)
+		return
+	}
+	if !h.requireNotificationWorkers(c) {
+		return
+	}
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	if !h.access(c, projectID, true) {
 		return
@@ -823,7 +929,7 @@ func (h *notificationHandlers) preview(c *gin.Context) {
 	if !h.access(c, req.ProjectID, false) {
 		return
 	}
-	project, _ := h.repo.Project(req.ProjectID)
+	project, _ := h.executionProject(req.ProjectID)
 	values := map[string]string{"project": project.Name, "workflow": "需求交付流程", "node": "实现功能", "status": "节点已完成", "issue.title": "登录校验优化", "issue.id": "示例需求", "task.name": "每日进度汇总", "input": "优化登录校验并完成验证", "error": "示例错误（仅失败时可用）"}
 	if req.Binding.Scope == "run" {
 		values["status"] = "LOOP 已完成"

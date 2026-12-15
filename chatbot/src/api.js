@@ -1,15 +1,12 @@
 import { mergeActivity } from "./activity.js";
 import { formatLineRange, parseCodeBlockMeta } from "./code-block.js";
 import { actionName } from "./platform.js";
+import { fetchAssistantOperation } from "./assistant-sdk.js";
+import { nativeChatTransport } from "./chat-location.js";
 export async function api(path, options = {}) {
-  const headers = { accept: "application/json", ...options.headers };
-  if (options.body && !(options.body instanceof FormData))
-    headers["content-type"] = "application/json";
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    ...options,
-    headers,
-  });
+  const pending = fetchAssistantOperation(path, options, nativeChatTransport());
+  if (!pending) throw new Error("当前版本不支持此聊天操作，请刷新页面后重试。");
+  const response = await pending;
   const data =
     response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok)

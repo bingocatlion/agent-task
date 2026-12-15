@@ -5,10 +5,14 @@ import { useShell } from "../../Shell";
 import { canWrite } from "../api";
 import { legacyHref, routeHref } from "../navigation";
 import { useQuery } from "../query";
-import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SelectField, SettingsCard, useRows } from "./Controls";
+import { workflows } from "../workflow-api";
+import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SelectField, SettingsCard } from "./Controls";
+import { operationsJson } from "./operations-api";
+import type { AnalyticsOrigin, Preferences, ScheduleCapabilities } from "./operations-api";
+import { ProjectSchedules } from "./ProjectSchedules";
 import { Connections } from "./Connections";
 import { PlatformSettings } from "./PlatformSettings";
-import { asRows, assetId, get, object, pathId, send, text } from "./types";
+import { asRows, assetId, object, pathId, text } from "./types";
 import type { Row, Scope } from "./types";
 
 export type OperationPage = "settings" | "bots" | "knowledge" | "collaboration" | "integrations" | "schedules" | "evolution" | "observability" | "usage" | "platform";
@@ -28,10 +32,13 @@ export function Operations({ page, scope }: { page: OperationPage; scope: Scope 
 
 const previous = (id: string) => legacyHref({ section: "admin", id, project: "" });
 
+function loadPreferences(signal: AbortSignal) {
+  return operationsJson<Preferences>({ action: "getPreferences" }, signal);
+}
+
 function Personal() {
   const { t } = useShell();
-  const path = "/api/assistant/preferences";
-  const result = useQuery(useCallback((signal: AbortSignal) => get<Row>(path, signal), []));
+  const result = useQuery(loadPreferences);
   const [editing, setEditing] = useState(false);
   return <SettingsCard title={t("对话偏好", "Conversation preferences")}>
     <LoadRows result={result} />
@@ -49,12 +56,12 @@ function Personal() {
   </SettingsCard>;
 }
 
-function PersonalEdit({ row, close, refresh }: { row: Row; close(): void; refresh(): void }) {
+function PersonalEdit({ row, close, refresh }: { row: Preferences; close(): void; refresh(): void }) {
   const { t } = useShell();
   const [draft, setDraft] = useState(row);
   const set = (key: string, value: unknown) => setDraft(current => ({ ...current, [key]: value }));
   return <AdminDialog title={t("编辑偏好", "Edit preferences")} close={close} submit={async () => {
-    await send("/api/assistant/preferences", "PUT", draft);
+    await operationsJson({ action: "savePreferences", input: draft });
     refresh();
   }}>
     <SelectField label={t("工作区驱动", "Workspace driver")} value={text(draft.workspaceDriver)}
@@ -69,17 +76,11 @@ function PersonalEdit({ row, close, refresh }: { row: Row; close(): void; refres
   </AdminDialog>;
 }
 
-function useProjectRows(path: string, project: string, key?: string) {
-  return useQuery(useCallback(async (signal: AbortSignal) => {
-    if (!project) return [];
-    const response = await get<unknown>(path, signal, { projectId: project });
-    return asRows(key ? object(response)[key] : response);
-  }, [path, project, key]));
-}
-
 function Collaboration({ scope }: { scope: Scope }) {
   const { t } = useShell();
-  const list = useProjectRows("/api/spaces", scope.project);
+  const projectId = scope.project;
+  const list = useQuery(useCallback(async (signal: AbortSignal) => projectId
+    ? asRows(await operationsJson({ action: "listSpaces", projectId }, signal)) : [], [projectId]));
   const [create, setCreate] = useState(false);
   const [name, setName] = useState("");
   const [summary, setSummary] = useState("");
@@ -92,19 +93,37 @@ function Collaboration({ scope }: { scope: Scope }) {
       ["title", t("标题", "Title")], ["summary", t("说明", "Summary")], ["updatedAt", t("更新时间", "Updated")],
     ]} actions={row => <Button href={previous("collaboration") + "/" + pathId(text(row.id))}>{t("打开空间", "Open space")}</Button>} />
     {create && <AdminDialog title={t("新建协作空间", "Create space")} close={() => setCreate(false)}
-      submit={async () => { await send("/api/spaces", "POST", { projectId: scope.project, title: name, summary }); list.refresh(); }}>
+      submit={async () => { await operationsJson({ action: "createSpace", input: { projectId, title: name, summary } }); list.refresh(); }}>
       <TextField required label={t("标题", "Title")} value={name} onChange={event => setName(event.target.value)} />
       <TextField label={t("说明", "Summary")} multiline minRows={3} value={summary} onChange={event => setSummary(event.target.value)} />
     </AdminDialog>}
   </SettingsCard>;
 }
 
-const schedules = "/api/schedule-jobs";
+async function loadSchedules(signal: AbortSignal) {
+  return asRows(await operationsJson({ action: "listSchedules" }, signal));
+}
+
+function loadSchedulerFlags(signal: AbortSignal) {
+  return operationsJson<ScheduleCapabilities>({ action: "schedulerBootstrap" }, signal);
+}
 
 function Scheduling({ scope }: { scope: Scope }) {
   const { t } = useShell();
-  const list = useRows(schedules);
-  const flags = useQuery(useCallback((signal: AbortSignal) => get<Row>("/api/bootstrap", signal), []));
+  const flags = useQuery(loadSchedulerFlags);
+  if (flags.value?.projectSchedulesEnabled === true) {
+    return <ProjectSchedules key={scope.project} scope={scope} />;
+  }
+  if (flags.loading || flags.error) return <LoadRows result={flags} />;
+  if (flags.value?.executionMode === "fixed-runner") {
+    return <Alert severity="info">{t("此执行后端未提供项目调度。", "This execution backend does not offer project schedules.")}</Alert>;
+  }
+  return <LegacyScheduling scope={scope} schedulerEnabled={flags.value?.schedulerEnabled} />;
+}
+
+function LegacyScheduling({ scope, schedulerEnabled }: { scope: Scope; schedulerEnabled?: boolean }) {
+  const { t } = useShell();
+  const list = useQuery(loadSchedules, 8000);
   const [edit, setEdit] = useState<Row>();
   const [action, setAction] = useState<{ kind: "run" | "toggle" | "delete"; row: Row }>();
   const [history, setHistory] = useState("");
@@ -113,8 +132,7 @@ function Scheduling({ scope }: { scope: Scope }) {
     scope.projects.some(project => project.id === id && canWrite(scope.session, project));
   return <Stack spacing={2}>
     <SettingsCard title={t("定时任务", "Scheduled jobs")}>
-      <LoadRows result={flags} />
-      {flags.value?.schedulerEnabled === false && <Alert severity="warning">{t("此实例的调度器已禁用。", "The scheduler is disabled on this instance.")}</Alert>}
+      {schedulerEnabled === false && <Alert severity="warning">{t("此实例的调度器已禁用。", "The scheduler is disabled on this instance.")}</Alert>}
       {scope.project && writable(scope.project) && <Button variant="contained" onClick={() => setEdit({
         id: assetId(), projectId: scope.project, skipDispatch: false, enabled: false, intervalSec: 300,
       })}>{t("新建调度", "Create schedule")}</Button>}
@@ -127,7 +145,7 @@ function Scheduling({ scope }: { scope: Scope }) {
         {writable(text(row.projectId)) && <>
           {!row.sharedTaskId && <Button onClick={() => setEdit(row)}>{t("编辑", "Edit")}</Button>}
           <Button onClick={() => setAction({ kind: "toggle", row })}>{row.enabled ? t("停用", "Disable") : t("启用", "Enable")}</Button>
-          {flags.value?.schedulerEnabled === true && <Button onClick={() => setAction({ kind: "run", row })}>{t("立即运行", "Run now")}</Button>}
+          {schedulerEnabled === true && <Button onClick={() => setAction({ kind: "run", row })}>{t("立即运行", "Run now")}</Button>}
           <Button color="error" onClick={() => setAction({ kind: "delete", row })}>{t("删除", "Delete")}</Button>
         </>}
       </Stack>} />
@@ -138,10 +156,10 @@ function Scheduling({ scope }: { scope: Scope }) {
     {action && <Confirm close={() => setAction(undefined)} title={action.kind === "run" ? t("立即运行", "Run now") :
       action.kind === "delete" ? t("删除调度", "Delete schedule") : t("更改调度状态", "Change schedule status")}
       message={text(action.row.name)} submit={async () => {
-        const path = schedules + "/" + pathId(text(action.row.id));
-        if (action.kind === "delete") await send(path, "DELETE");
-        else if (action.kind === "run") await send(path + "/run", "POST", {});
-        else await send(path + "/enabled", "POST", { enabled: action.row.enabled !== true });
+        const jobId = text(action.row.id);
+        if (action.kind === "delete") await operationsJson({ action: "deleteSchedule", jobId });
+        else if (action.kind === "run") await operationsJson({ action: "runSchedule", jobId });
+        else await operationsJson({ action: "setScheduleEnabled", jobId, enabled: action.row.enabled !== true });
         list.refresh();
       }} />}
   </Stack>;
@@ -151,9 +169,10 @@ function ScheduleEdit({ row, refresh, close }: { row: Row; refresh(): void; clos
   const { t } = useShell();
   const [draft, setDraft] = useState(row);
   const set = (key: string, value: unknown) => setDraft(current => ({ ...current, [key]: value }));
-  const workflows = useRows("/api/workflows", text(row.projectId));
+  const projectId = text(row.projectId);
+  const workflowCatalog = useQuery(useCallback((signal: AbortSignal) => workflows.list(projectId, { signal }), [projectId]));
   return <AdminDialog title={t("调度配置", "Schedule configuration")} close={close} submit={async () => {
-    await send(schedules, "PUT", draft);
+    await operationsJson({ action: "saveSchedule", input: { ...draft, id: text(draft.id), name: text(draft.name), projectId } });
     refresh();
   }}>
     <TextField label={t("名称", "Name")} value={text(draft.name)} required onChange={event => set("name", event.target.value)} />
@@ -163,12 +182,16 @@ function ScheduleEdit({ row, refresh, close }: { row: Row; refresh(): void; clos
     {draft.skipDispatch ? <>
       <TextField label={t("提示词", "Prompt")} required multiline minRows={3} value={text(draft.assistantPrompt)} onChange={event => set("assistantPrompt", event.target.value)} />
       <TextField label={t("模型", "Model")} value={text(draft.assistantModel)} onChange={event => set("assistantModel", event.target.value)} />
-    </> : <SelectField label="LOOP" value={draft.useIssueWorkflow ? "requirement" : text(draft.workflowId)}
-      options={[["", t("默认", "Default")], ["requirement", t("使用需求绑定的 LOOP", "Use the requirement LOOP")],
-        ...(workflows.value ?? []).map(workflow => [text(workflow.id), text(workflow.name)] as [string, string]),
-        ...(draft.workflowId && !workflows.value?.some(workflow => workflow.id === draft.workflowId)
-          ? [[text(draft.workflowId), text(draft.workflowId)] as [string, string]] : [])]}
-      change={value => setDraft(current => ({ ...current, useIssueWorkflow: value === "requirement", workflowId: value === "requirement" ? "" : value }))} />}
+    </> : <>
+      <SelectField label={t("默认 LOOP", "Default LOOP")} value={text(draft.workflowId)} required
+        options={[["", t("选择 LOOP", "Select LOOP")],
+          ...(workflowCatalog.value ?? []).map(workflow => [workflow.id, workflow.name] as [string, string]),
+          ...(draft.workflowId && !workflowCatalog.value?.some(workflow => workflow.id === draft.workflowId)
+            ? [[text(draft.workflowId), text(draft.workflowId)] as [string, string]] : [])]}
+        change={value => set("workflowId", value)} />
+      <FormControlLabel label={t("优先使用需求绑定的 LOOP", "Prefer the requirement's LOOP")}
+        control={<Switch checked={draft.useIssueWorkflow === true} onChange={event => set("useIssueWorkflow", event.target.checked)} />} />
+    </>}
     <TextField label="Cron" value={text(draft.cron)} onChange={event => set("cron", event.target.value)} />
     {!draft.cron && <TextField label={t("间隔（秒）", "Interval (seconds)")} type="number" value={text(draft.intervalSec)}
       slotProps={{ htmlInput: { min: 60, step: 1 } }} onChange={event => set("intervalSec", Number(event.target.value))} />}
@@ -178,9 +201,9 @@ function ScheduleEdit({ row, refresh, close }: { row: Row; refresh(): void; clos
 function ScheduleHistory({ job, project, close }: { job: string; project: string; close(): void }) {
   const { t } = useShell();
   const result = useQuery(useCallback(async (signal: AbortSignal) => {
-    const response = await get<unknown>("/api/schedule-job-executions", signal, { jobId: job, projectId: project || undefined });
+    const response = await operationsJson({ action: "scheduleHistory", jobId: job, projectId: project || undefined }, signal);
     return Array.isArray(response) ? asRows(response) : asRows(object(response).executions);
-  }, [job, project]));
+  }, [job, project]), 4000);
   return <SettingsCard title={t("调度历史", "Schedule history")}>
     <LoadRows result={result} />
     <RowTable title={t("调度历史", "Schedule history")} rows={result.value ?? []} columns={[
@@ -193,7 +216,7 @@ function ScheduleHistory({ job, project, close }: { job: string; project: string
 function Evolution({ scope }: { scope: Scope }) {
   const { t } = useShell();
   const result = useQuery(useCallback((signal: AbortSignal) => scope.project
-    ? get<Row>("/api/evolution/overview", signal, { projectId: scope.project }) : Promise.resolve(undefined), [scope.project]));
+    ? operationsJson<Row>({ action: "getEvolutionOverview", projectId: scope.project }, signal) : Promise.resolve(undefined), [scope.project]));
   if (!scope.project) return <Alert severity="info">{t("在顶部选择项目以查看进化状态。", "Select a project above to view evolution.")}</Alert>;
   return <SettingsCard title={t("进化状态", "Evolution status")}>
     <LoadRows result={result} />
@@ -213,8 +236,9 @@ function Evolution({ scope }: { scope: Scope }) {
 
 function Analytics({ scope, page }: { scope: Scope; page: "observability" | "usage" }) {
   const { t } = useShell();
-  const [origin, setOrigin] = useState("all");
-  const result = useQuery(useCallback((signal: AbortSignal) => get<Row>("/api/analytics", signal, { projectId: scope.project || undefined, origin }), [scope.project, origin]));
+  const [origin, setOrigin] = useState<AnalyticsOrigin>("all");
+  const result = useQuery(useCallback((signal: AbortSignal) =>
+    operationsJson<Row>({ action: "getAnalytics", projectId: scope.project || undefined, origin }, signal), [scope.project, origin]));
   const summary = object(result.value?.summary);
   const columns: [string, string][] = page === "usage" ? [
     ["totalTokens", t("总 Token", "Total tokens")], ["inputTokens", t("输入 Token", "Input tokens")],
@@ -229,7 +253,7 @@ function Analytics({ scope, page }: { scope: Scope; page: "observability" | "usa
   return <SettingsCard title={title}>
     <SelectField label={t("来源", "Origin")} value={origin} options={[
       ["all", t("全部", "All")], ["internal", t("内部", "Internal")], ["external", t("外部", "External")],
-    ]} change={value => setOrigin(String(value))} />
+    ]} change={value => setOrigin(value as AnalyticsOrigin)} />
     <LoadRows result={result} />
     {result.value && <RowTable title={title} rows={columns.map(([key, label]) => ({ id: key, name: label, value: summary[key] }))}
       columns={[["name", t("指标", "Metric")], ["value", t("数值", "Value")]]} />}

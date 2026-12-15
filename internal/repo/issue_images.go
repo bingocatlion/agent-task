@@ -1,23 +1,24 @@
 package repo
 
 import (
+	"errors"
+
 	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type IssueImage struct {
-	ID        string `gorm:"primaryKey;size:32" json:"id"`
-	Name      string `gorm:"size:255" json:"name"`
-	MediaType string `gorm:"size:32" json:"-"`
-	Data      []byte `gorm:"type:mediumblob" json:"-"`
-}
+type IssueImage = issuestore.Image
 
 type issueImageRow struct {
-	IssueID    string `gorm:"primaryKey;size:64"`
-	IssueImage `gorm:"embedded"`
-	Position   int
+	IssueID   string `gorm:"primaryKey;size:64"`
+	ID        string `gorm:"primaryKey;size:32"`
+	Name      string `gorm:"size:255"`
+	MediaType string `gorm:"size:32"`
+	Data      []byte `gorm:"type:mediumblob"`
+	Position  int
 }
 
 func (issueImageRow) TableName() string { return "issue_images" }
@@ -31,28 +32,35 @@ func (r *IssuesRepo) IssueImages(issueID string) ([]IssueImage, error) {
 func (r *IssuesRepo) IssueImage(issueID, imageID string) (IssueImage, error) {
 	var row issueImageRow
 	err := r.DB.Where("issue_id = ? AND id = ?", issueID, imageID).Take(&row).Error
-	return row.IssueImage, err
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return IssueImage{}, issuestore.ErrImageNotFound
+	}
+	return IssueImage{ID: row.ID, Name: row.Name, MediaType: row.MediaType, Data: row.Data}, err
 }
 
 func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueImage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
+	issue, previous, err := r.prepareIssueWrite(issue, false, false)
 	if err != nil {
 		return err
 	}
+	if previous.exists {
+		return gorm.ErrDuplicatedKey
+	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Table("issues").Create(issueValues(issue)).Error; err != nil {
+		if err := r.writeIssueInScope(tx, issue, previous); err != nil {
 			return err
 		}
 		for position, image := range images {
-			row := issueImageRow{IssueID: issue.ID, IssueImage: image, Position: position}
+			row := issueImageRow{IssueID: issue.ID, ID: image.ID, Name: image.Name,
+				MediaType: image.MediaType, Data: image.Data, Position: position}
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}, r.admissionTxOptions()...)
 }
 
 // PutIssueWithCopiedImages saves the tracker issue before its local predecessor
@@ -60,12 +68,12 @@ func (r *IssuesRepo) CreateIssueWithImages(issue domain.Issue, images []IssueIma
 func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	issue, err := r.prepareIssueForSave(issue, false, false)
+	issue, previous, err := r.prepareIssueWrite(issue, false, false)
 	if err != nil {
 		return err
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := upsert(tx, "issues", issueValues(issue)); err != nil {
+		if err := r.writeIssueInScope(tx, issue, previous); err != nil {
 			return err
 		}
 		var images []issueImageRow
@@ -79,5 +87,5 @@ func (r *IssuesRepo) PutIssueWithCopiedImages(issue domain.Issue, previousID str
 			}
 		}
 		return nil
-	})
+	}, r.admissionTxOptions()...)
 }

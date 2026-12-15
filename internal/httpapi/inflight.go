@@ -72,10 +72,13 @@ func (t *inflightTracker) Wait(ctx context.Context) error {
 // Background controls the API process's autonomous work during shutdown or
 // handover: StopClaiming → WaitInflight → Stop.
 type Background struct {
+	desktopDispatch     *DesktopDispatchOptions
+	executionStorage    ExecutionHTTPStorage
 	sopDetectionContext context.Context
 	recoveryGate        <-chan struct{}
 	scheduler           *schedule.Service
 	runnerControls      *runnerControlHub
+	stopRunnerSweeper   context.CancelFunc
 	handedOver          atomic.Bool
 	stopOnce            sync.Once
 	claimOnce           sync.Once
@@ -83,6 +86,8 @@ type Background struct {
 
 // BackgroundOptions tunes startup of a process that may be replacing another.
 type BackgroundOptions struct {
+	DesktopDispatch  *DesktopDispatchOptions
+	ExecutionStorage ExecutionHTTPStorage
 	// RecoveryGate, when set, postpones startup recovery of interrupted work
 	// (clarifications, schedule jobs) until it closes, so a successor does not
 	// reclaim work its still-draining predecessor is finishing.
@@ -136,6 +141,10 @@ func (b *Background) Stop() {
 	}
 	b.stopOnce.Do(func() {
 		b.StopClaiming()
+		if b.stopRunnerSweeper != nil {
+			b.stopRunnerSweeper()
+			b.runnerControls.closeAll()
+		}
 	})
 }
 

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "indexes": [
+    {
+      "collection": "execution_dispatch_commands",
+      "name": "dispatch_command_by_run",
+      "fields": ["run_id"]
+    },
+    {
+      "collection": "execution_run_entries",
+      "name": "run_entries_by_key",
+      "fields": ["run_id", "kind", "key"]
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_recovery_by_status",
+      "fields": ["status", "_id"]
+    },
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_admission_queue_order",
+      "fields": ["admission_bucket", "admission_state", "queue_entered_at", "_id"]
+    }
+  ]
+}

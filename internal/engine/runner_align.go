@@ -65,7 +65,7 @@ func (e *Engine) alignBaseline(repository domain.RepositoryContext, userID int64
 	if ssh {
 		task.Invocation.GitSSHUserID = userID
 	}
-	if err := e.repo.PutRunnerTask(task); err != nil {
+	if err := e.runnerTaskStore.PutRunnerTask(task); err != nil {
 		return err
 	}
 	e.notifyRunnerDispatch("terminal")

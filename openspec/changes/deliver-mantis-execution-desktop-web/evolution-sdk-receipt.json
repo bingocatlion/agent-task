@@ -1,0 +1,121 @@
+{
+  "browser": {
+    "project": "portal-first",
+    "run": "run-1797123566743914000",
+    "engine": "Chromium",
+    "database": "SQLite",
+    "transport": "Rust WASM",
+    "manualApproval": true,
+    "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+    "noRetryOnNetworkError": true,
+    "viewerStatus": 403,
+    "logoutStatus": 401,
+    "expiredRedirect": "/login.html",
+    "legacyBookmark": true,
+    "flagRollback": true,
+    "stream": {
+      "after": 9,
+      "logsAfter": 9,
+      "duplicateFramesFiltered": true,
+      "navigationCancelledStream": true,
+      "revokedStatus": 403
+    },
+    "evaluation": {
+      "run": "run-1797123566752331000",
+      "resumedPersistedResult": true
+    },
+    "requirementLifecycle": true,
+    "legacySignIn": {
+      "signupCheck": true,
+      "incorrectPassword": 401,
+      "authenticatedHttpOnly": true,
+      "registration": true
+    },
+    "administration": {
+      "runner": "runner-UQVFHQmXzpFejbbB",
+      "mine": true,
+      "runLimit": 0,
+      "defaultMode": "auto",
+      "viewerStatus": 403,
+      "modelProbeStatus": 409,
+      "artifacts": [
+        {
+          "resource": "skills",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403,
+          "replacementCancelled": true
+        },
+        {
+          "resource": "mcp-servers",
+          "relative": "reference/验收 #100%.bin",
+          "sha256": "dc2b48c50680eed5ac396a41097571705549d2ec6f9e9ef26bb1a40b5511f99b",
+          "viewerStatus": 403
+        }
+      ]
+    },
+    "projectCatalog": {
+      "project": "legacy-sdk-catalog",
+      "repository": "repo-1797123569763511000",
+      "branch": "release",
+      "viewerWriteStatus": 403,
+      "withdrawal": 1,
+      "rejection": 2,
+      "approval": 3,
+      "role": "viewer",
+      "duplicateApprovalStatus": 409,
+      "archived": true
+    },
+    "chatProjectSetup": {
+      "project": "legacy-sdk-wizard",
+      "repository": "repo-1797123571932312000",
+      "workflow": "generic-backend-delivery-legacy-sdk-wizard",
+      "publishedNodes": 7,
+      "sandboxDriver": "native"
+    },
+    "evolution": {
+      "project": "portal-second",
+      "workflow": "portal-second-gate",
+      "dailyTokenLimit": 10000,
+      "monthlyTokenLimit": 200000,
+      "memberBudgetStatus": 403,
+      "viewerWriteStatus": 403,
+      "crossProjectStatus": 403,
+      "assertionCount": 1,
+      "assetVersion": 3,
+      "memberPinnedAndRemoved": true,
+      "artifactSha256": "b0fe2cee2876e2bc0cab133a321fc4f281c50e3d8296de63d06b4df3c82d3a3f",
+      "canary": {
+        "proposal": "legacy-sdk-canary-proposal",
+        "replay": "legacy-sdk-canary-replay",
+        "comparisonRun": "run-1797123567389840000",
+        "initialPercent": 20,
+        "adjustedPercent": 35,
+        "earlyPromotionStatus": 409,
+        "stopped": true
+      }
+    },
+    "context": {
+      "references": "issue-1797123568911328000",
+      "referencePagination": true,
+      "mismatchedRunStatus": 403,
+      "expandedTelemetry": true,
+      "file": "context +100%.txt"
+    }
+  },
+  "direct_call_guard": {
+    "rejected": [
+      "raw evolution fetch",
+      "unregistered evolution operation",
+      "raw artifact fetch alias"
+    ],
+    "manifest_sha256": "32497f8a11ade443c018dc924005ad51a240f49a65ec3db1375a51df82e5a163",
+    "patterns": 455,
+    "contracts": 245,
+    "rust_operations": 211
+  },
+  "web_tests_passed": 484,
+  "rust_tests_passed": 65,
+  "tauri_cargo_check": true,
+  "execution_sha256": "4de7232f8822c5464308991e4f8e22fe2c9f3958a85a2472160f2b3a17f179dd"
+}

@@ -450,7 +450,8 @@ function editProjectCredential(host, projectID, item, onClose) {
     pcSyncFieldValidity(event.target);
   }, true);
 
-  const endpoint = projectCredentialsPath(projectID) + (item ? '/' + encodeURIComponent(item.id) : '');
+  const endpoint = projectCredentialsPath(projectID);
+  const credentialEndpoint = `${endpoint}/${encodeURIComponent(item?.id)}`;
   const submit = form.querySelector('[type=submit]');
   const showError = error => {
     errorLabel.hidden = false;
@@ -466,7 +467,7 @@ function editProjectCredential(host, projectID, item, onClose) {
     const confirmed = await afConfirm({ title: '删除凭据？', message, danger: true, confirmText: '删除' });
     if (!confirmed || !form.isConnected) return;
     try {
-      await api(endpoint, { method: 'DELETE', silent: true });
+      await api(credentialEndpoint, { method: 'DELETE', silent: true });
       if (form.isConnected) onClose();
     } catch (error) {
       showError(error);
@@ -489,7 +490,9 @@ function editProjectCredential(host, projectID, item, onClose) {
       }),
     };
     try {
-      await api(endpoint, { method: item ? 'PUT' : 'POST', body: JSON.stringify(input), silent: true });
+      const options = { body: JSON.stringify(input), silent: true };
+      if (item) await api(credentialEndpoint, { ...options, method: 'PUT' });
+      else await api(endpoint, { ...options, method: 'POST' });
       if (form.isConnected) onClose();
     } catch (error) {
       showError(error);

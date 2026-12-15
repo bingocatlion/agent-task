@@ -1,0 +1,11 @@
+{
+  "version": 16,
+  "indexes": [
+    {
+      "collection": "execution_run_snapshots",
+      "name": "run_project_auto_fifo",
+      "fields": ["queue_kind", "queue_entered_at", "_id"],
+      "partialStringEquals": {"field": "queue_kind", "value": "project-auto"}
+    }
+  ]
+}

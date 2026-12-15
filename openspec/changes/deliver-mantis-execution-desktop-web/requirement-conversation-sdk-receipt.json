@@ -1,0 +1,47 @@
+{
+  "engine": "Chromium",
+  "database": "SQLite",
+  "transport": "Rust WASM",
+  "run": "run-1797133281209895000",
+  "manualApproval": true,
+  "conversationControls": {
+    "issue": "issue-1797133294572636000",
+    "workflows": [
+      "portal-second-gate",
+      "sdk-requirement-review"
+    ],
+    "crossProjectLinkStatus": 403,
+    "viewerSopWriteStatus": 403,
+    "conversationLinkedAndDetached": true,
+    "foreignKnowledgeHidden": true,
+    "personalKnowledgeUpdatedAndCleared": true,
+    "archiveAndRestore": true,
+    "staleEditStatus": 409,
+    "proposalReplayStatus": 409,
+    "nativeApprovals": {
+      "actorScoped": true,
+      "replaysOriginalDenial": true,
+      "conflictStatus": 409
+    },
+    "steer": {
+      "generationId": "legacy-sdk-active-generation",
+      "staleStatus": 409,
+      "acceptedOnce": true
+    }
+  },
+  "inventory": {
+    "callForms": 475,
+    "openApiOperations": 295,
+    "rustRoutes": 295,
+    "unmatchedApiCallForms": 58
+  },
+  "checks": {
+    "rustUnitTests": 77,
+    "ignoredRustLiveTests": 4,
+    "chatTests": 584,
+    "goTargetedTests": true,
+    "wasmBuild": true,
+    "legacyBrowser": true,
+    "generationFixture": "persisted active generation, provider calls excluded"
+  }
+}

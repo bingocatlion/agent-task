@@ -1,0 +1,335 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.3",
+  "date": "2026-12-14",
+  "status": "sandbox_and_runner_opening_verified_replay_gate_passed_create_gate_failed",
+  "topology": {
+    "physicalHosts": 1,
+    "databaseReplicas": 3,
+    "racks": 3,
+    "dataCenter": "mantis_dc",
+    "scyllaVersion": "2025.1.17",
+    "nodeArchitecture": "linux/arm64",
+    "runnerArchitecture": "darwin/arm64",
+    "cqlTLSVerified": true,
+    "replication": 3,
+    "defaultConsistency": "LOCAL_QUORUM",
+    "serialConsistency": "LOCAL_SERIAL",
+    "executionSchema": 16,
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "runnerProcesses": 1
+  },
+  "workload": {
+    "runs": 100,
+    "concurrency": 20,
+    "request_timeout_ms": 15000
+  },
+  "preflight": {
+    "attempted": 100,
+    "verified_absent_with_timing": 100
+  },
+  "binaryEvidence": {
+    "linuxArm64CandidateApiAndWorkerSHA256": "ec8d1401577b78e7f1d855703258ac2d9c29e03ea364c7c92a59c228c37f46e4",
+    "darwinArm64NativeRunnerSHA256": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+    "runnerWebSocketApi": "unchanged API A",
+    "pressureTrafficApi": "candidate API B",
+    "workerConcurrency": 2
+  },
+  "drainedFixture": {
+    "captured_at": "2026-12-14T06:19:31.331619+00:00",
+    "same_fixture_project": "capacity-rf3-c801761794ab55fd",
+    "source_wave": "capacity-closing-workflow-c20.json",
+    "prior_wave_all_succeeded": 100,
+    "prior_wave_all_settled": 100,
+    "participating_runner_ids": [
+      "runner-7Jv4U-26-xSkpxeq"
+    ],
+    "next_wave_uses_new_dispatch_keys": true
+  },
+  "baseline": {
+    "source": "scylladb-execution-workflow-runner-fence-receipt.json",
+    "measurement": "capacity-closing-workflow-c20.json",
+    "sampling": "Independent 100@20 phases on the same local RF3 topology; IDs are not paired between phases."
+  },
+  "candidate": {
+    "source": "capacity-opening-sandbox-c20.json",
+    "sha256": "07459de972642e722ea2090e089979074e248a1014516906ec6e9ba547eff5a3",
+    "operations": {
+      "dispatch_create": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 96.262,
+          "p95_ms": 189.046,
+          "p99_ms": 195.34,
+          "max_ms": 197.359
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.003,
+          "p99_ms": 0.008,
+          "max_ms": 0.029
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 100.06358299999988,
+          "p95_ms": 194.23183399999994,
+          "p99_ms": 201.04758400000014,
+          "max_ms": 202.2165
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 4.541,
+            "p95_ms": 8.75,
+            "p99_ms": 9.122,
+            "max_ms": 9.128
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 17.865,
+            "p95_ms": 26.147,
+            "p99_ms": 67.926,
+            "max_ms": 67.931
+          },
+          "execution_dispatch_writer": {
+            "samples": 100,
+            "p50_ms": 3.461,
+            "p95_ms": 7.791,
+            "p99_ms": 10.068,
+            "max_ms": 10.078
+          },
+          "execution_dispatch_replay_lookup": {
+            "samples": 100,
+            "p50_ms": 2.114,
+            "p95_ms": 2.435,
+            "p99_ms": 4.886,
+            "max_ms": 5.301
+          },
+          "execution_dispatch_project": {
+            "samples": 100,
+            "p50_ms": 5.513,
+            "p95_ms": 13.277,
+            "p99_ms": 50.579,
+            "max_ms": 50.682
+          },
+          "execution_dispatch_workflow": {
+            "samples": 100,
+            "p50_ms": 1.969,
+            "p95_ms": 8.37,
+            "p99_ms": 8.385,
+            "max_ms": 8.396
+          },
+          "execution_dispatch_sandbox": {
+            "samples": 100,
+            "p50_ms": 2.087,
+            "p95_ms": 4.979,
+            "p99_ms": 5.017,
+            "max_ms": 5.031
+          },
+          "execution_dispatch_target": {
+            "samples": 100,
+            "p50_ms": 44.159,
+            "p95_ms": 128.431,
+            "p99_ms": 139.037,
+            "max_ms": 140.802
+          },
+          "execution_dispatch_target_opening": {
+            "samples": 100,
+            "p50_ms": 3.109,
+            "p95_ms": 34.667,
+            "p99_ms": 38.043,
+            "max_ms": 40.612
+          },
+          "execution_dispatch_target_project_accounts": {
+            "samples": 100,
+            "p50_ms": 32.009,
+            "p95_ms": 54.885,
+            "p99_ms": 60.964,
+            "max_ms": 61.42
+          },
+          "execution_dispatch_target_closing": {
+            "samples": 100,
+            "p50_ms": 7.065,
+            "p95_ms": 49.999,
+            "p99_ms": 54.912,
+            "max_ms": 57.331
+          },
+          "execution_dispatch_command": {
+            "samples": 100,
+            "p50_ms": 4.883,
+            "p95_ms": 5.807,
+            "p99_ms": 6.491,
+            "max_ms": 6.53
+          },
+          "execution_dispatch_enqueue": {
+            "samples": 100,
+            "p50_ms": 17.923,
+            "p95_ms": 43.901,
+            "p99_ms": 55.091,
+            "max_ms": 55.955
+          },
+          "execution_dispatch_attach": {
+            "samples": 100,
+            "p50_ms": 4.816,
+            "p95_ms": 6.422,
+            "p99_ms": 6.808,
+            "max_ms": 7.539
+          }
+        }
+      },
+      "read_run": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 39.181,
+          "p95_ms": 64.115,
+          "p99_ms": 73.794,
+          "max_ms": 76.341
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 41.24133400000005,
+          "p95_ms": 67.10262499999999,
+          "p99_ms": 74.982708,
+          "max_ms": 77.60362499999997
+        }
+      },
+      "dispatch_replay": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 11.98,
+          "p95_ms": 16.288,
+          "p99_ms": 16.46,
+          "max_ms": 16.736
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0.001,
+          "p95_ms": 0.004,
+          "p99_ms": 0.008,
+          "max_ms": 0.009
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 17.94637499999999,
+          "p95_ms": 24.434458000000177,
+          "p99_ms": 24.81029199999989,
+          "max_ms": 25.27579199999991
+        },
+        "native_dispatch_stages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 4.095,
+            "p95_ms": 8.789,
+            "p99_ms": 9.108,
+            "max_ms": 9.198
+          },
+          "execution_dispatch_prepare": {
+            "samples": 100,
+            "p50_ms": 7.473,
+            "p95_ms": 9.897,
+            "p99_ms": 10.285,
+            "max_ms": 10.294
+          },
+          "execution_dispatch_writer": {
+            "samples": 100,
+            "p50_ms": 4.937,
+            "p95_ms": 7.314,
+            "p99_ms": 7.583,
+            "max_ms": 7.616
+          },
+          "execution_dispatch_replay_lookup": {
+            "samples": 100,
+            "p50_ms": 2.313,
+            "p95_ms": 3.055,
+            "p99_ms": 3.59,
+            "max_ms": 3.824
+          }
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 100,
+        "verified": 100,
+        "service": {
+          "samples": 100,
+          "p50_ms": 42.691,
+          "p95_ms": 66.358,
+          "p99_ms": 71.882,
+          "max_ms": 74.158
+        },
+        "request_body_read": {
+          "samples": 100,
+          "p50_ms": 0,
+          "p95_ms": 0,
+          "p99_ms": 0,
+          "max_ms": 0
+        },
+        "client_round_trip": {
+          "samples": 100,
+          "p50_ms": 44.568416999999954,
+          "p95_ms": 68.52391699999998,
+          "p99_ms": 73.70762500000001,
+          "max_ms": 77.32329100000015
+        }
+      }
+    },
+    "writeGate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "failed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 189.046,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 16.288,
+          "passed": true
+        }
+      }
+    },
+    "errors": []
+  },
+  "longestStageInFreshDispatches": {
+    "dispatch_target": 86,
+    "dispatch_prepare": 10,
+    "dispatch_enqueue": 4
+  },
+  "longestStageInSlowestTenFreshDispatches": {
+    "dispatch_target": 10
+  },
+  "realNativeRunner": {
+    "runner_id": "runner-7Jv4U-26-xSkpxeq",
+    "dispatch_key": "execution-capacity-rf3-opening-sandbox-c20-0001",
+    "run_id": "run-sc-7v2etjtwh66ncw2sdhy6453j3tqoxajjchftdbgkald2dfuz4s2a",
+    "by_key_run_id": "run-sc-7v2etjtwh66ncw2sdhy6453j3tqoxajjchftdbgkald2dfuz4s2a",
+    "run_status": "succeeded",
+    "proof_node_status": "succeeded",
+    "dispatch_settled": true,
+    "sampling_note": "Prior and current capacity reports are independent 100@20 benchmark phases on the same local RF3 topology and are not paired per request."
+  },
+  "focusedVerification": {
+    "liveSandboxAndRunnerOpeningRace": "opening-sandbox-rf1-store-race.log",
+    "httpTimingAndAuthRace": "opening-sandbox-http-timing-race.log",
+    "nodeParser": "opening-sandbox-node-parser.log"
+  },
+  "remaining": [
+    "New dispatch p95 must be strictly below 100 ms at the accepted load.",
+    "Repeat both write operations in the target physical topology under the accepted load and failover."
+  ]
+}

@@ -1,24 +1,45 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/repo"
 	"errors"
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/projectstore"
+	"agentflow/internal/repo"
+	"agentflow/internal/repositorystore"
+	"agentflow/internal/runstore"
+
+	"github.com/gin-gonic/gin"
 )
 
-type projectsHandlers struct{ *deps }
+type projectsHandlers struct {
+	*deps
+	store   projectstore.TeamStore
+	archive projectstore.ArchiveCommand
+}
+
+func selectedSQLProjectArchive(d *deps, projects projectstore.TeamStore) projectstore.ArchiveCommand {
+	projectRepo, _ := projects.(*repo.ProjectsRepo)
+	runs, _ := d.runHTTPStorage().(*repo.RunsRepo)
+	issues, _ := d.issueStorage().(*repo.IssuesRepo)
+	schedules, _ := d.scheduleStorage().(*repo.CatalogRepo)
+	if !d.engine.UsesRelationalRunLifecycle(runs) {
+		return nil
+	}
+	archive, _ := repo.NewSQLProjectArchive(projectRepo, runs, issues, schedules)
+	return archive
+}
 
 func (h *projectsHandlers) projects(c *gin.Context) {
 	r := c.Request
 	if r.Method == http.MethodGet {
-		all := h.repo.Projects()
+		all := h.store.Projects()
 		if strings.EqualFold(strings.TrimSpace(c.Query("scope")), "all") {
 			out := make([]domain.Project, 0, len(all))
 			for _, p := range all {
@@ -47,7 +68,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		v := body.Project
-		existing, exists := h.repo.Project(v.ID)
+		existing, exists := h.store.Project(v.ID)
 		if !exists {
 			if err := domain.ValidateResourceID(v.ID); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "项目" + err.Error()})
@@ -66,7 +87,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			return
 		}
 		v.ArchivedAt, v.ArchivedBy = nil, 0
-		if authRequired() {
+		if h.authRequired() {
 			user, ok := h.requestUser(r, true)
 			if !ok {
 				c.JSON(401, gin.H{"error": "请先登录"})
@@ -87,9 +108,12 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 					}
 				}
 			}
+			if h.fixedExecution && !exists && v.OwnerID == 0 {
+				v.OwnerID = user.ID
+			}
 		}
 		isNew := true
-		if existing, ok := h.repo.Project(v.ID); ok {
+		if existing, ok := h.store.Project(v.ID); ok {
 			isNew = false
 			if v.OwnerID == 0 {
 				v.OwnerID = existing.OwnerID
@@ -108,11 +132,11 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		// A brand-new project starts with the built-in LoopForge backend
 		// delivery LOOP when none was picked, so synced and newly created
 		// requirements run out of the box (see repo.bindDefaultWorkflow).
-		if isNew && strings.TrimSpace(v.WorkflowID) == "" {
+		if isNew && !h.fixedExecution && strings.TrimSpace(v.WorkflowID) == "" {
 			v.WorkflowID = repo.GenericBackendDeliveryWorkflowID
 		}
 		if v.OwnerID > 0 {
-			if _, ok := h.repo.User(v.OwnerID); !ok {
+			if _, ok := h.identity(v.OwnerID); !ok {
 				c.JSON(400, map[string]string{"error": "project owner must reference an existing user"})
 				return
 			}
@@ -129,14 +153,14 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				c.JSON(400, map[string]string{"error": "project members must reference unique existing users"})
 				return
 			}
-			if _, ok := h.repo.User(member.UserID); !ok {
+			if _, ok := h.identity(member.UserID); !ok {
 				c.JSON(400, map[string]string{"error": "project member must reference an existing user"})
 				return
 			}
 			seenMembers[member.UserID] = true
 		}
 		if v.DefaultRepositoryID != "" {
-			repo, ok := h.repo.Repository(v.DefaultRepositoryID)
+			repo, ok := h.repositoryStorage().Repository(v.DefaultRepositoryID)
 			if !ok || repo.ProjectID != v.ID {
 				c.JSON(400, map[string]string{"error": "default repository must belong to project"})
 				return
@@ -147,7 +171,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 		}
 		v.TAPDWorkspaceID = strings.TrimSpace(v.TAPDWorkspaceID)
 		v.TAPDIterationID = strings.TrimSpace(v.TAPDIterationID)
-		if existing, ok := h.repo.Project(v.ID); ok {
+		if existing, ok := h.store.Project(v.ID); ok {
 			if body.TAPDClear {
 				v.TAPDWorkspaceID = ""
 				v.TAPDIterationID = ""
@@ -165,7 +189,7 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 				v.TAPDIterationID = ""
 			}
 		}
-		if existing, ok := h.repo.Project(v.ID); ok && v.RunEval.IsZero() {
+		if existing, ok := h.store.Project(v.ID); ok && v.RunEval.IsZero() {
 			v.RunEval = existing.RunEval
 		} else if !v.RunEval.IsZero() {
 			v.RunEval = domain.EffectiveRunEvalPolicy(v.RunEval)
@@ -174,18 +198,26 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "更新成员名单需要 membersVersion，请刷新项目后重试"})
 			return
 		}
-		if err := h.repo.PutProject(v); err != nil {
+		writeProject := h.store.PutProject
+		if scoped, ok := h.store.(interface {
+			PutProjectForRepositoryActor(domain.Project, repositorystore.Actor) error
+		}); ok {
+			writeProject = func(project domain.Project) error {
+				return scoped.PutProjectForRepositoryActor(project, h.repositoryActor(c))
+			}
+		}
+		if err := writeProject(v); err != nil {
 			respond(c, err)
 			return
 		}
-		if isNew {
+		if isNew && h.repo != nil {
 			if err := ensureDefaultProjectMCPs(h.repo, v.ID); err != nil {
 				log.Printf("ensure default MCPs for project %s: %v", v.ID, err)
 			} else {
 				h.configureSync(h.repo.SyncConfig())
 			}
 		}
-		stored, _ := h.repo.Project(v.ID)
+		stored, _ := h.store.Project(v.ID)
 		c.JSON(200, domain.PublicProject(stored))
 		return
 	}
@@ -193,6 +225,18 @@ func (h *projectsHandlers) projects(c *gin.Context) {
 
 func (h *projectsHandlers) applyProjectPlaybook(project *domain.Project) error {
 	if project == nil {
+		return nil
+	}
+	if h.fixedExecution {
+		if len(project.SOPPlaybooks) != 0 || len(project.SOPBindings) != 0 {
+			return issueLifecycleUnavailable()
+		}
+		if project.WorkflowID != "" {
+			workflow, ok := h.workflowCatalog().Workflow(project.WorkflowID)
+			if !ok || !domain.CatalogVisible(workflow.ProjectID, workflow.Shared, project.ID) {
+				return fmt.Errorf("LOOP %s 不属于当前项目", project.WorkflowID)
+			}
+		}
 		return nil
 	}
 	if project.SOPPlaybooks != nil {
@@ -227,12 +271,13 @@ func (h *projectsHandlers) applyProjectPlaybook(project *domain.Project) error {
 }
 
 func (h *projectsHandlers) project(c *gin.Context) {
-	project, ok := h.repo.Project(c.Param("id"))
+	project, ok := h.store.Project(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "project not found"})
 		return
 	}
-	if !h.requireProjectReader(c, project.ID) {
+	if !h.projectReadAllowed(c.Request, project) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"})
 		return
 	}
 	c.JSON(http.StatusOK, domain.PublicProject(project))
@@ -251,17 +296,59 @@ func (h *projectsHandlers) deleteProject(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在或已删除"})
 		return
 	}
-	if blockers := h.projectDeleteBlockers(p.ID); len(blockers) > 0 {
-		c.JSON(http.StatusConflict, gin.H{"error": "项目「" + p.Name + "」还有" + strings.Join(blockers, "、") + "，请先停止后再删除"})
-		return
-	}
 	now := time.Now().UTC()
-	if err := h.repo.SetProjectArchived(p.ID, &now, uid); err != nil {
-		respond(c, err)
-		return
+	if h.archive != nil {
+		result, err := h.archive.ArchiveProject(c.Request.Context(), projectstore.ArchiveRequest{
+			ProjectID: p.ID, ActorID: uid, At: now,
+			MayArchiveAnyProject: !h.authRequired() || h.isPlatformAdmin(c.Request),
+		})
+		if errors.Is(err, projectstore.ErrArchiveWorkUnavailable) {
+			respondProjectArchiveBlocked(c, p.Name, []string{"运行记录无法读取"})
+			return
+		}
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if result.Work.BlocksArchive() {
+			respondProjectArchiveBlocked(c, result.Project.Name, projectArchiveWorkLabels(result.Work))
+			return
+		}
+	} else {
+		// Independently injected stores retain the legacy compatibility path.
+		// Standalone relational execution selects one SQL transaction above.
+		if blockers := h.projectDeleteBlockers(p.ID); len(blockers) > 0 {
+			respondProjectArchiveBlocked(c, p.Name, blockers)
+			return
+		}
+		if err := h.store.SetProjectArchived(p.ID, &now, uid); err != nil {
+			respond(c, err)
+			return
+		}
 	}
-	stored, _ := h.repo.Project(p.ID)
+	stored, _ := h.store.Project(p.ID)
 	c.JSON(http.StatusOK, domain.PublicProject(stored))
+}
+
+func respondProjectArchiveBlocked(c *gin.Context, name string, blockers []string) {
+	c.JSON(http.StatusConflict, gin.H{"error": "项目「" + name + "」还有" + strings.Join(blockers, "、") + "，请先停止后再删除"})
+}
+
+func projectArchiveWorkLabels(work projectstore.ArchiveWork) []string {
+	var labels []string
+	if work.UnfinishedRuns != 0 {
+		labels = append(labels, strconv.Itoa(work.UnfinishedRuns)+" 个未结束的运行")
+	}
+	if work.IssueReservations != 0 {
+		labels = append(labels, strconv.FormatInt(work.IssueReservations, 10)+" 个未完成派发的需求任务")
+	}
+	if len(work.EnabledScheduleNames) != 0 {
+		labels = append(labels, "启用中的定时任务「"+strings.Join(work.EnabledScheduleNames, "」「")+"」")
+	}
+	if work.RunningSchedules != 0 {
+		labels = append(labels, strconv.FormatInt(work.RunningSchedules, 10)+" 个正在执行的定时任务")
+	}
+	return labels
 }
 
 func (h *projectsHandlers) restoreProject(c *gin.Context) {
@@ -270,22 +357,22 @@ func (h *projectsHandlers) restoreProject(c *gin.Context) {
 		return
 	}
 	if p.ArchivedAt != nil {
-		if err := h.repo.SetProjectArchived(p.ID, nil, 0); err != nil {
+		if err := h.store.SetProjectArchived(p.ID, nil, 0); err != nil {
 			respond(c, err)
 			return
 		}
 	}
-	stored, _ := h.repo.Project(p.ID)
+	stored, _ := h.store.Project(p.ID)
 	c.JSON(http.StatusOK, domain.PublicProject(stored))
 }
 
 func (h *projectsHandlers) projectForArchive(c *gin.Context) (domain.Project, int64, bool) {
-	p, ok := h.repo.Project(c.Param("id"))
+	p, ok := h.store.Project(c.Param("id"))
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在"})
 		return domain.Project{}, 0, false
 	}
-	if !authRequired() {
+	if !h.authRequired() {
 		return p, 0, true
 	}
 	user, ok := h.requestUser(c.Request, true)
@@ -302,13 +389,33 @@ func (h *projectsHandlers) projectForArchive(c *gin.Context) (domain.Project, in
 
 func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
 	var out []string
-	runs, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{ProjectIDs: []string{projectID}}, "")
+	reader, ok := h.runHTTPStorage().(runstore.ProjectArchiveRunReader)
+	if !ok {
+		return []string{"运行记录无法读取"}
+	}
+	runs, err := reader.ProjectArchiveRunCandidates(projectID)
 	if err != nil {
 		return []string{"运行记录无法读取"}
 	}
+	issueIDs := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, run := range runs {
+		id := run.ExecutionContext.IssueID
+		if domain.RunProjectID(run, "") == "" && id != "" && !seen[id] {
+			seen[id] = true
+			issueIDs = append(issueIDs, id)
+		}
+	}
+	var issueProjects map[string]string
+	if len(issueIDs) > 0 {
+		issueProjects, err = h.issueStorage().IssueProjectIDs(issueIDs)
+		if err != nil {
+			return []string{"运行记录无法读取"}
+		}
+	}
 	active := 0
-	for _, run := range h.repo.FilterRunsByProject(runs, projectID) {
-		if !domain.TerminalRunStatus(run.Status) {
+	for _, run := range runs {
+		if domain.RunProjectID(run, issueProjects[run.ExecutionContext.IssueID]) == projectID {
 			active++
 		}
 	}
@@ -316,7 +423,7 @@ func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
 		out = append(out, strconv.Itoa(active)+" 个未结束的运行")
 	}
 	var jobs []string
-	for _, job := range h.repo.ScheduleJobs() {
+	for _, job := range h.scheduleStorage().ScheduleJobs() {
 		if job.Enabled && job.ProjectID == projectID {
 			jobs = append(jobs, "「"+job.Name+"」")
 		}
@@ -328,8 +435,13 @@ func (h *projectsHandlers) projectDeleteBlockers(projectID string) []string {
 }
 
 func (h *projectsHandlers) businessDomainAssignment(c *gin.Context) {
+	domains, supported := h.store.(projectstore.BusinessDomains)
+	if !supported {
+		fixedExecutionUnavailable(c)
+		return
+	}
 	uid, admin := businessDomainIdentity(h.deps, c.Request)
-	p, ok := h.repo.Project(c.Param("id"))
+	p, ok := h.store.Project(c.Param("id"))
 	if !ok {
 		c.JSON(404, gin.H{"error": "项目不存在"})
 		return
@@ -339,7 +451,7 @@ func (h *projectsHandlers) businessDomainAssignment(c *gin.Context) {
 			c.JSON(403, gin.H{"error": "只有平台管理员和项目 Owner 可以查看归属历史"})
 			return
 		}
-		rows, err := h.repo.ProjectBusinessDomainHistory(p.ID)
+		rows, err := domains.ProjectBusinessDomainHistory(p.ID)
 		if err != nil {
 			respond(c, err)
 			return
@@ -366,21 +478,12 @@ func (h *projectsHandlers) businessDomainAssignment(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "归属调整原因不能超过 500 字"})
 		return
 	}
-	err := h.repo.SetProjectBusinessDomain(p.ID, body.ExpectedDomainID, body.BusinessDomainID, uid, body.Reason, !admin)
+	err := domains.SetProjectBusinessDomain(p.ID, body.ExpectedDomainID, body.BusinessDomainID, uid, body.Reason, !admin)
 	if err != nil {
-		switch {
-		case errors.Is(err, repo.ErrBusinessAssignmentForbidden):
-			c.JSON(403, gin.H{"error": err.Error()})
-		case errors.Is(err, repo.ErrBusinessAssignmentConflict):
-			c.JSON(409, gin.H{"error": err.Error()})
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			c.JSON(404, gin.H{"error": "项目或业务域不存在"})
-		default:
-			c.JSON(400, gin.H{"error": err.Error()})
-		}
+		respond(c, err)
 		return
 	}
-	p, ok = h.repo.Project(p.ID)
+	p, ok = h.store.Project(p.ID)
 	if !ok {
 		c.JSON(500, gin.H{"error": "业务归属已更新，但读取项目失败，请刷新后重试"})
 		return

@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 6,
+    "manifest": "006_execution_repositories.cql",
+    "sha256": "397be2dfcf5876ab41068f73c67e582fa2c763868985614ed1d55cef5cf3f5bb",
+    "preservedV1SHA256": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+    "preservedV2SHA256": "010fc2fbaf3e7e12a62340b0d58c45fed0c72868a188f1e9281352732c8319c3",
+    "preservedV3SHA256": "0f3550c878efa2134a1638f069dd50a14cfe6392d962b62fe0cad34c37fbb7d8",
+    "preservedV4SHA256": "5d1d7ae9cac32fccd2659969836b557028f777e93aa4503598a1ad5fb60c7f77",
+    "preservedV5SHA256": "c61a5bc9a29d26f1cc5c9f60ea6848680c4172ea1c921acf529037c619d40a2e",
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, single node and shard, datacenter1 RF1"
+  },
+  "migration": {
+    "executionSHA256": "8b2cedd61490d9f1df4cb35ed72277a93d0273bba9efb45720d19d824b3d6c81",
+    "statusVersions": [5, 6],
+    "concurrentUpgradeCallers": 2,
+    "sameBatch": true,
+    "upgradeReplayRetainedBatch": true,
+    "predecessorLedgerPreserved": true,
+    "existingRunAccountProjectRunnerWorkflowJoinCredentialBytesAndWriteTimesPreserved": true,
+    "legacyArtifactMetadataPreserved": true,
+    "listenerObserved": false
+  },
+  "projectRepositoryAuthority": {
+    "projectPartitionKey": "project_id",
+    "directoryPartitionKey": "repository_id",
+    "maximumEncodedProjectCatalogBytes": 4194304,
+    "scope": "Repository settings, project defaults, dispatch repository selection and resumable project reassignment. Cross-project access is validated against each authoritative project row before its transfer marker is acquired.",
+    "verified": [
+      "Two ScyllaDB connections contend for a repository ID and update an existing record. The loser cannot overwrite the winning definition or recreate a deleted scope. Reusing a deleted ID creates a new scope.",
+      "A reserved ID without a project definition is invisible. The original project can continue creation while a different project cannot claim that unresolved reservation.",
+      "Source and destination are prepared before publication. A new authorized Save request can resolve abandoned staging and move the same ID. An unauthorized request cannot retire the pending move.",
+      "After publication and before cleanup, only the destination resolves through the directory and the source default no longer resolves. A normal project edit completes the cleanup without modifying the committed receipt.",
+      "When publication races with recovery, the original move receipt settles once as committed or aborted; the visible project matches that terminal outcome."
+    ]
+  },
+  "http": {
+    "test": "TestScyllaExecutionRepositoryHTTPDefaultAndCrossProjectMove",
+    "scope": "Existing fixed repository and project HTTP routes with ScyllaDB accounts, personal tokens, project settings and repository definitions. The dispatch resolver is called with the stored project snapshot.",
+    "verified": [
+      "The source owner creates and binds the repository; a viewer can read it and cannot create it. The unrelated project owner cannot access it until the transfer.",
+      "An owner with access to only one side cannot transfer to the other project. A platform administrator transfers the same ID and preserves its creation time.",
+      "The source default is cleared and a stale source dispatch snapshot cannot resolve the transferred repository. The destination owner can set it as a default and use the authoritative dispatch resolver.",
+      "The source owner cannot delete a moved repository. Deleting it as the destination owner clears the corresponding project default."
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscv6.trsQfh",
+    "nativeCLIMigrationLog": "scylla-v6-cli-migration.log",
+    "preUpgradeAnchorsLog": "cli-v5-anchors-before.log",
+    "postUpgradeAnchorsLog": "cli-v5-anchors-after.log",
+    "repositoryHTTPLog": "scylla-v6-http-first.log",
+    "repositoryHTTPPackageSeconds": 5.902,
+    "focusedStoreLog": "scylla-v6-core-retry.log",
+    "focusedStoreCases": 8,
+    "focusedStoreRacePackageSeconds": 15.536,
+    "fullStoreRaceLog": "scylla-v6-full-store-race.log",
+    "fullStoreRaceCasesPerRepetition": 48,
+    "fullStoreRaceRepetitions": 3,
+    "fullStoreRacePackageSeconds": 229.952,
+    "httpAndPriorRunnerRaceLog": "scylla-v6-http-prior-race.log",
+    "httpAndPriorRunnerRaceCasesPerRepetition": 6,
+    "httpAndPriorRunnerRaceRepetitions": 3,
+    "httpAndPriorRunnerRacePackageSeconds": 62.071,
+    "nativeRunnerSHA256": "b3ae03c68dfa0104eb8c8f7ad2c5da4ff18e66beea1cec71b22410a04ae5fbea",
+    "mongoBaselineLog": "mongo-repository-shared-regression.log",
+    "mongoBaselineCases": [1, 1],
+    "mongoBaselinePackageSeconds": [2.694, 4.355],
+    "sqliteBaselineLog": "sqlite-repository-shared-regression.log",
+    "sqliteBaselineCases": [2, 4],
+    "sqliteBaselinePackageSeconds": [0.485, 2.727]
+  },
+  "remaining": [
+    "Git credential and network checkout integration for the ScyllaDB execution runtime, the other domain adapters, API and Worker startup.",
+    "An interrupted first creation reserves the ID for the same project's retry until the definition is published. Recovery of abandoned unpublished ID reservations across project scopes has not been verified.",
+    "Target multi-node failure recovery, server-side capacity, and cross-engine import and rollback."
+  ]
+}

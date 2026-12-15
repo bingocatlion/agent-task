@@ -1,5 +1,6 @@
 // Both the SOP editor / run modal and the conversation composer use the same selection UI.
-window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save) {
+window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save, knowledgeResponse = window.mantisEntryResponse) {
+  const translate = window.lfT ?? (zh => zh);
   const getRefId = r => String(r?.connectorId || r?.mcpServerId || '').trim();
   const parseSourceDisplay = (rawName, rawId) => {
     const text = String(rawName || rawId || '').trim();
@@ -50,12 +51,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
   dialog.showModal();
 
   const readers = [];
-  const load = async path => {
-    const sep = project ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(project) : '';
-    const response = await fetch(path + sep);
-    if (!response.ok) throw new Error('知识库列表加载失败');
-    return response.json();
-  };
+  const projectQuery = new URLSearchParams(project ? { projectId: project } : {});
 
   const refreshApplyState = () => {
     let valid = true;
@@ -71,12 +67,14 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
 
   try {
     status.textContent = '正在加载你的知识库连接器…';
-    const rawOptions = await load('/api/knowledge/reference-options');
+    const response = await knowledgeResponse(`/api/knowledge/reference-options?${projectQuery}`);
+    if (!response.ok) throw new Error('知识库列表加载失败');
+    const rawOptions = await response.json();
     const options = Array.isArray(rawOptions) ? [...rawOptions] : [];
     for (const ref of (refs || [])) {
       const rid = getRefId(ref);
       if (rid && !options.some(s => s.id === rid)) {
-        options.push({ id: rid, name: rid + lfT('（已失效或无权限）', ' (expired or unauthorized)'), missing: true });
+        options.push({ id: rid, name: rid + translate('（已失效或无权限）', ' (expired or unauthorized)'), missing: true });
       }
     }
 
@@ -137,7 +135,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
       sourcesInput.className = 'kr-control';
       sourcesInput.placeholder = '来源 ID，以逗号分隔';
       sourcesInput.dataset.i18nData = '';
-      sourcesInput.setAttribute('aria-label', lfT(`${s.name || s.id}允许的来源 ID`, `Allowed source IDs for ${s.name || s.id}`));
+      sourcesInput.setAttribute('aria-label', translate(`${s.name || s.id}允许的来源 ID`, `Allowed source IDs for ${s.name || s.id}`));
       sourcesInput.value = (previous?.sources || []).join(', ');
       adv.append(advSum, sourcesInput);
 
@@ -165,7 +163,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
             allowCount.textContent = '请选择至少一个子知识库';
             allowCount.className = 'kr-count warn';
           } else {
-            allowCount.textContent = lfT(`已选 ${ids.size} 个子知识库`, `${ids.size} ${ids.size === 1 ? 'sub-source' : 'sub-sources'} selected`);
+            allowCount.textContent = translate(`已选 ${ids.size} 个子知识库`, `${ids.size} ${ids.size === 1 ? 'sub-source' : 'sub-sources'} selected`);
             allowCount.className = 'kr-count ok';
           }
         } else {
@@ -186,7 +184,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
           loaded = true;
           choices.innerHTML = '<div class="kr-source-row"><span class="kr-source-meta">正在加载子知识库列表…</span></div>';
           try {
-            const response = await fetch(`/api/knowledge/connectors/${encodeURIComponent(s.id)}/sources`);
+            const response = await knowledgeResponse(`/api/knowledge/connectors/${encodeURIComponent(s.id)}/sources`);
             if (!response.ok) throw new Error('子知识库列表加载失败');
             const available = await response.json();
             const items = Array.isArray(available) ? available : [];
@@ -210,7 +208,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
               const meta = document.createElement('span');
               meta.className = 'kr-source-meta';
               meta.dataset.i18nData = '';
-              meta.textContent = info.space ? lfT(`空间：${info.space}`, `Space: ${info.space}`) : source.id;
+              meta.textContent = info.space ? translate(`空间：${info.space}`, `Space: ${info.space}`) : source.id;
               box.append(nm, meta);
               row.append(cb, box);
 
@@ -252,7 +250,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
         const selected = mode.value === 'allowlist' ? [...selectedSet()] : [];
         if (mode.value === 'allowlist' && !selected.length) {
           if (silent) return { error: '请选择至少一个子知识库' };
-          throw new Error(lfT(`请为「${s.name || s.id}」选择至少一个子知识库`, `Select at least one sub-source for “${s.name || s.id}”`));
+          throw new Error(translate(`请为「${s.name || s.id}」选择至少一个子知识库`, `Select at least one sub-source for “${s.name || s.id}”`));
         }
         return { connectorId: s.id, mode: mode.value, sources: selected };
       });
@@ -286,8 +284,7 @@ window.editKnowledgeRefs = async function editKnowledgeRefs(project, refs, save)
       status.textContent = '正在校验并保存…';
       try {
         const nextRefs = readers.map(read => read(false)).filter(Boolean);
-        const sep = project ? '?projectId=' + encodeURIComponent(project) : '';
-        const response = await fetch('/api/knowledge/reference-check' + sep, {
+        const response = await knowledgeResponse(`/api/knowledge/reference-check?${projectQuery}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ knowledgeRefs: nextRefs }),

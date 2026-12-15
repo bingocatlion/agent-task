@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useCallback, useId, useRef, useState } from "react";
+import { teamPortal } from "../../portal";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link,
@@ -7,30 +8,40 @@ import {
 } from "@mui/material";
 import { DataTable, LoadFeedback, useShell } from "../../Shell";
 import { parseRoute } from "../navigation";
-import { errorText, useQuery } from "../query";
-import { asRows, get, object, text } from "./types";
+import { errorText } from "../query";
+import { text } from "./types";
 import type { Row } from "./types";
 
 export type Label = [zh: string, en: string];
 
-export function AdminDialog({ title, children, submit, close, action, secret = false }: {
-  title: string; children: ReactNode; submit(): Promise<void | false>; close(): void; action?: string; secret?: boolean;
+export function AdminDialog({ title, children, submit, close, action, secret = false, cancelPending }: {
+  title: string; children: ReactNode; submit(signal: AbortSignal): Promise<void | false>; close(): void;
+  action?: string; secret?: boolean; cancelPending?: string;
 }) {
   const { t } = useShell();
   const id = useId();
-  const pending = useRef(false);
+  const pending = useRef<AbortController | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const cancellable = Boolean(cancelPending);
+  useEffect(() => () => { if (cancellable) pending.current?.abort(); }, [cancellable]);
   return <Dialog open aria-labelledby={id} fullWidth maxWidth="sm" onClose={busy ? undefined : close}>
     <Stack component="form" onSubmit={async event => {
       event.preventDefault();
       if (pending.current) return;
-      pending.current = true;
+      const request = new AbortController();
+      pending.current = request;
       setBusy(true);
       setError("");
-      try { if (await submit() !== false) close(); }
-      catch (error) { setError(secret ? t("提交失败。请检查输入或权限后重试。", "Submission failed. Check the values and your permissions.") : errorText(error) || "Request failed"); }
-      finally { setBusy(false); pending.current = false; }
+      try { if (await submit(request.signal) !== false && !request.signal.aborted) close(); }
+      catch (error) {
+        if (!request.signal.aborted) {
+          setError(secret ? t("提交失败。请检查输入或权限后重试。", "Submission failed. Check the values and your permissions.") : errorText(error) || "Request failed");
+        }
+      } finally {
+        setBusy(false);
+        pending.current = undefined;
+      }
     }} autoComplete="off">
       <DialogTitle id={id}>{title}</DialogTitle>
       <DialogContent>
@@ -42,7 +53,9 @@ export function AdminDialog({ title, children, submit, close, action, secret = f
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={close} disabled={busy}>{t("取消", "Cancel")}</Button>
+        <Button onClick={busy ? () => pending.current?.abort() : close} disabled={busy && !cancelPending}>
+          {busy && cancelPending ? cancelPending : t("取消", "Cancel")}
+        </Button>
         <Button type="submit" variant="contained" disabled={busy}>{action || t("保存", "Save")}</Button>
       </DialogActions>
     </Stack>
@@ -90,20 +103,14 @@ export function SettingsCard({ title, children }: { title: string; children: Rea
 }
 
 export function LegacyAction({ href, label }: { href: string; label: string }) {
-  const target = new URL(href, location.origin);
-  const project = parseRoute(location.hash).project;
-  if (project && target.searchParams.get("mantisLegacy") === "1" && !target.searchParams.has("projectId")) {
-    target.searchParams.set("projectId", project);
-    href = target.pathname + target.search + target.hash;
+  const route = parseRoute(location.hash);
+  const site = teamPortal ? route.site : "";
+  const target = site ? new URL(href.replace(/^\//, ""), site + "/") : new URL(href, location.origin);
+  if (route.project && target.searchParams.get("mantisLegacy") === "1" && !target.searchParams.has("projectId")) {
+    target.searchParams.set("projectId", route.project);
   }
-  return <Link href={href} variant="body2">{label}</Link>;
-}
-
-export function useRows(path: string, project = "", key?: string) {
-  return useQuery(useCallback(async (signal: AbortSignal) => {
-    const data = await get<unknown>(path, signal, { projectId: project || undefined });
-    return asRows(key ? object(data)[key] : data);
-  }, [path, project, key]));
+  return <Link href={site ? target.href : target.pathname + target.search + target.hash}
+    target={site ? "_blank" : undefined} rel={site ? "noopener" : undefined} variant="body2">{label}</Link>;
 }
 
 export function RowTable({ title, rows, columns, actions, empty }: {

@@ -1,0 +1,138 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.1",
+  "date": "2026-12-14",
+  "status": "mongo_fixed_gate_rejection_browser_native_runner_hub_verified",
+  "fixture": {
+    "backend": "MongoDB 7.0.34",
+    "replicas": 1,
+    "independentAPIs": 2
+  },
+  "verification": {
+    "race": true,
+    "exit": 0,
+    "tests": [
+      "TestMongoFixedExecutionGateRejection",
+      "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-native-reject-http-real-store-race.log",
+        "sha256": "aaf38232b2fb6ebc7610b2f7437baa38e2ebfb0419782913823962767e5a0242"
+      },
+      {
+        "file": "mongodb-native-reject-http-rf1-fixture.log",
+        "sha256": "0ef66758b14f58efdc43a0ec6a76884c1e41f457e77f05cd1cf85db54ac891db"
+      }
+    ]
+  },
+  "seen": [
+    "viewer denied at route and transaction",
+    "stale attempt and duplicate decision discarded",
+    "parallel approve and reject from separate APIs commit exactly one decision",
+    "frozen predecessor reset without changing run, Runner, workspace or dispatch identity",
+    "one authored event and immutable decision artifact"
+  ],
+  "remaining": [
+    "Other 4.1 lifecycle scenarios and deployment gates remain independently tracked."
+  ],
+  "heldRootVerification": {
+    "race": true,
+    "exit": 0,
+    "tests": [
+      "TestMongoGateRejectionRequiresOriginalHeldWorkspace",
+      "TestMongoGateRejectionDoesNotUseParentAdmission",
+      "TestMongoFixedExecutionGateRejection",
+      "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview"
+    ],
+    "deniedAtStorage": [
+      "cleaned workspace",
+      "released admission",
+      "dependent child with borrowed workspace and root admission"
+    ],
+    "logs": [
+      {
+        "file": "mongodb-native-reject-held-root-adapter-race.log",
+        "sha256": "4e6c5f223c501bced4323a129f96a11af5590072e5c77e89a49d69666facc69b"
+      },
+      {
+        "file": "mongodb-native-reject-held-root-http-race.log",
+        "sha256": "c7153c9bd164aedfa2cc8798448b031721e3aed4048713bd650c454c042527a3"
+      },
+      {
+        "file": "mongodb-native-reject-held-root-rf1-fixture.log",
+        "sha256": "aed78c5400bae0a89abb017115165c24912edbbdb222da651c5b67aab7c3f379"
+      },
+      {
+        "file": "mongodb-native-reject-held-root-cleanup-and-resources.log",
+        "sha256": "4004a4a26ffd0fe33b895cc0363e92430372c451ef1b4db832303086c47ad849"
+      }
+    ]
+  },
+  "browserRunnerHub": {
+    "test": "TestMongoExecutionBinaryBrowserRejectsAndReworks",
+    "race": true,
+    "exit": 0,
+    "packageElapsedSeconds": 15.467,
+    "topology": "MongoDB 7.0.34 RF1, two execution APIs, independent Worker, native macOS Runner, Hub SQLite and packaged Chrome MUI/Rust SDK",
+    "sourceAndBinarySHA256": {
+      "execution": "ac82852126a3541bfeb358b88b971d46dfa83a441a69306d65040d416a10e363",
+      "runner": "40bc10f0b6001f090d34cd3f9902a312074eec148dc4c8ab8debc2597142af05",
+      "hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff",
+      "browserProof": "0a5ae3d33284d205f0c3242abf4066e12c03b22ee21df9a5f3f071b3843b3017",
+      "goFixture": "88bb9649a519dea5a2cec61ddd4201a3fb55836fa4bc19db41168095d88eef9d"
+    },
+    "chromiumCalls": [
+      {
+        "run": "run-1797233642048163000",
+        "rework": 200,
+        "originalAttempt": 1,
+        "resumedAttempt": 2,
+        "viewerCanReject": false,
+        "absentCapabilityHidesAction": true,
+        "sdkRequest": true
+      },
+      {
+        "run": "run-1797233642048163000",
+        "approval": 200,
+        "viewerCanApprove": false,
+        "sdkRequest": true,
+        "directDispatchReplay": false
+      }
+    ],
+    "hubTaskID": "t_137dba651aa0ba3e9ead62d36d2f7712a9d717aac77ca4100c74949d52349b11",
+    "hubSchemaVersion": 62,
+    "hubTasksMarkdownWriteback": true,
+    "verified": [
+      "one persisted gate rejection",
+      "original-attempt artifact carries reason",
+      "two native tasks on same workspace",
+      "prior file read by second task",
+      "stale approval denied",
+      "Hub writes original tasks.md entry"
+    ],
+    "firstFixtureFailure": "Filtered run detail omitted events. The rerun checked Mongo run state and the decision artifact with identical binaries.",
+    "logs": [
+      {
+        "file": "mongodb-gate-rework-browser-proof-fix-real-store-race.log",
+        "sha256": "fdd17f849202f8efbb5dc1e391d9a52bc3fba7de71ed5fcd0f4b607cc8520fe4"
+      },
+      {
+        "file": "mongodb-gate-rework-browser-proof-fix-fingerprints.log",
+        "sha256": "07a1b5624ac6a3ff9a515c70c58e29532cfeb91059e547c50c7b2d45f57e2bec"
+      },
+      {
+        "file": "mongodb-gate-rework-browser-proof-fix-rf1-fixture.log",
+        "sha256": "887718b8a6ac9abaf17d08db5dd68f7a6a486b1b219e1cba83633a7d7328bb25"
+      },
+      {
+        "file": "mongodb-gate-rework-vite-prep.log",
+        "sha256": "c2cf683409d2128152022374a46b6c3cdc2d5d7d67b922f853c3101ae811e6c7"
+      },
+      {
+        "file": "mongodb-gate-rework-browser-real-store-race.log",
+        "sha256": "a8bd9c276aca31b53978d2c40cdd2d36fdadbe8f82e57758d7525cf040501ca1"
+      }
+    ]
+  }
+}

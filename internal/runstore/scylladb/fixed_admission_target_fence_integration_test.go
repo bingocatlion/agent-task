@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
+
+	"github.com/gocql/gocql"
+)
+
+func waitForFixedTargetCohort[K comparable, V any](t *testing.T, ctx context.Context, cohort *closedReadCohort[K, V], key K, want int) *closedReadBatch[V] {
+	t.Helper()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		cohort.mu.Lock()
+		batch := cohort.pending[key]
+		ready := batch != nil && batch.waiting == want
+		cohort.mu.Unlock()
+		if ready {
+			return batch
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			t.Fatalf("target read cohort did not collect %d submitters: %v", want, ctx.Err())
+		}
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	cohort := &f.first.submitTargetFences
+	cohort.window = time.Hour // The test controls the closing read's dispatch.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
+	defer cancel()
+	leaderCtx, cancelLeader := context.WithCancel(ctx)
+	defer cancelLeader()
+
+	type submitResult struct {
+		dispatch runstore.Dispatch
+		created  bool
+		err      error
+	}
+	submit := func(request context.Context, key string) <-chan submitResult {
+		run, dispatch := coordinatorRun(key, f.actor)
+		result := make(chan submitResult, 1)
+		go func() {
+			_, created, err := f.first.Submit(request, run, dispatch)
+			result <- submitResult{dispatch: dispatch, created: created, err: err}
+		}()
+		return result
+	}
+	leader := submit(leaderCtx, "target-fence-cancelled")
+	follower := submit(ctx, "target-fence-stale-opening")
+	first := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2)
+	cancelLeader()
+	cancelled := waitForClosedReadSignal(t, leader)
+	if !errors.Is(cancelled.err, context.Canceled) || cancelled.created {
+		t.Fatalf("a cancelled fence participant submitted a run: %+v", cancelled)
+	}
+	if remaining := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1); remaining != first || remaining.ctx.Err() != nil {
+		t.Fatal("cancelling one submitter stopped the remaining closing fence")
+	}
+
+	// Both callers passed their own opening checks before the original grant
+	// changed. The closing read must see the new Runner version and force a
+	// retry of the independent project and owner checks.
+	if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	first.ready <- struct{}{}
+	denied := waitForClosedReadSignal(t, follower)
+	if !errors.Is(denied.err, runstore.ErrRunTargetDenied) || denied.created {
+		t.Fatalf("the submitter used an obsolete Runner project grant: %+v", denied)
+	}
+	for _, result := range []submitResult{cancelled, denied} {
+		if _, err := f.peer.ReplayFixedDispatch(f.ctx, result.dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+			t.Fatalf("an unapproved submit published a run: %v", err)
+		}
+	}
+
+	if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, []string{coordinatorProject}); err != nil {
+		t.Fatal(err)
+	}
+	later := submit(ctx, "target-fence-restored-grant")
+	second := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 1)
+	if second == first {
+		t.Fatal("the later submitter joined a previously closed fence")
+	}
+	second.ready <- struct{}{}
+	if result := waitForClosedReadSignal(t, later); result.err != nil || !result.created {
+		t.Fatalf("the restored Runner grant did not authorize a fresh submit: %+v", result)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	project, found, err := f.peer.runners.projects.ReadProject(f.ctx, coordinatorProject)
+	if err != nil || !found {
+		t.Fatalf("could not read the fixture project: found=%t err=%v", found, err)
+	}
+	project.Members = []domain.ProjectMember{{UserID: f.actor, Role: domain.ProjectRoleViewer}}
+	if err := f.peer.runners.projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	opening, closing := &f.first.submitTargetOpens, &f.first.submitTargetFences
+	opening.window, closing.window = time.Hour, time.Hour
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
+	defer cancel()
+	ownerStages := make(map[string]int)
+	ownerDurations := make(map[string]time.Duration)
+	ownerCtx := WithFixedAdmissionSubmitTiming(ctx, func(stage string, elapsed time.Duration) {
+		if elapsed > 0 {
+			ownerStages[stage]++
+			ownerDurations[stage] += elapsed
+		}
+	})
+	submit := func(ctx context.Context, key string, actor int64) <-chan error {
+		proposed, dispatch := coordinatorRun(key, actor)
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := f.first.Submit(ctx, proposed, dispatch)
+			done <- err
+		}()
+		return done
+	}
+	owner := submit(ownerCtx, "target-opening-owner", f.owner)
+	viewer := submit(ctx, "target-opening-viewer", f.actor)
+	first := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 2)
+	first.ready <- struct{}{}
+	if err := waitForClosedReadSignal(t, viewer); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
+		t.Fatalf("viewer inherited the owner's authorization: %v", err)
+	}
+	firstClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	firstClose.ready <- struct{}{}
+	newOpening := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 1)
+	if newOpening == first {
+		t.Fatal("a bracket retry reused an earlier opening result")
+	}
+	newOpening.ready <- struct{}{}
+	if err := waitForClosedReadSignal(t, owner); !errors.Is(err, runstore.ErrRunTargetDenied) {
+		t.Fatalf("owner retained the revoked Runner grant across a retry: %v", err)
+	}
+	if len(ownerStages) != 5 || ownerStages["target"] != 1 || ownerStages["target_opening"] != 1 ||
+		ownerStages["target_project_accounts"] != 1 || ownerStages["target_closing"] != 1 || ownerStages["target_retry"] != 1 {
+		t.Fatalf("target retry did not aggregate stages exactly once: %v", ownerStages)
+	}
+	if retry, total := ownerDurations["target_retry"], ownerDurations["target"]; retry <= 0 || retry >= total {
+		t.Fatalf("discarded bracket time %v was not a subset of total target time %v", retry, total)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	projects, accounts := f.first.runners.projects, f.first.runners.accounts
+	inactiveActor := runnerAccount(t, f.first.runners, "fixed-admission-inactive-actor")
+	readProject := func() domain.Project {
+		t.Helper()
+		project, found, err := f.peer.runners.projects.ReadProject(f.ctx, coordinatorProject)
+		if err != nil || !found {
+			t.Fatalf("could not read fixture project: found=%t err=%v", found, err)
+		}
+		return project
+	}
+	project := readProject()
+	project.Members = append(project.Members, domain.ProjectMember{UserID: inactiveActor, Role: domain.ProjectRoleMember})
+	if err := f.peer.runners.projects.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	projects.membershipReads.window, accounts.identityReads.window = time.Hour, time.Hour
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
+	defer cancel()
+
+	type submission struct {
+		dispatch runstore.Dispatch
+		created  bool
+		err      error
+	}
+	submit := func(key string, actor int64) <-chan submission {
+		proposed, dispatch := coordinatorRun(key, actor)
+		done := make(chan submission, 1)
+		go func() {
+			_, created, err := f.first.Submit(ctx, proposed, dispatch)
+			done <- submission{dispatch: dispatch, created: created, err: err}
+		}()
+		return done
+	}
+	var previousMembership *closedReadBatch[projectRecordRead]
+	var previousAccount *closedReadBatch[accountIdentitySnapshot]
+	for _, round := range []string{"initial", "revoked"} {
+		owner := submit("target-middle-owner-"+round, f.owner)
+		member := submit("target-middle-member-"+round, f.actor)
+		inactive := submit("target-middle-inactive-"+round, inactiveActor)
+		membership := waitForFixedTargetCohort(t, f.ctx, &projects.membershipReads, coordinatorProject, 3)
+		ownerAccount := waitForFixedTargetCohort(t, f.ctx, &accounts.identityReads, f.owner, 3)
+		memberAccount := waitForFixedTargetCohort(t, f.ctx, &accounts.identityReads, f.actor, 1)
+		inactiveAccount := waitForFixedTargetCohort(t, f.ctx, &accounts.identityReads, inactiveActor, 1)
+		if membership == previousMembership || inactiveAccount == previousAccount {
+			t.Fatal("fresh submitters reused a previous project or account read")
+		}
+		previousMembership, previousAccount = membership, inactiveAccount
+		if round == "revoked" {
+			// Revoke one actor's write grant and a different actor's account
+			// after admission to the fresh cohorts but before their CQL starts.
+			project := readProject()
+			for i := range project.Members {
+				if project.Members[i].UserID == f.actor {
+					project.Members[i].Role = domain.ProjectRoleViewer
+				}
+			}
+			if err := f.peer.runners.projects.PutProject(project); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.peer.runners.accounts.query(f.ctx, "DELETE FROM "+accounts.table+" WHERE account_id=?", inactiveActor).
+				Consistency(gocql.LocalQuorum).Exec(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		membership.ready <- struct{}{}
+		ownerAccount.ready <- struct{}{}
+		memberAccount.ready <- struct{}{}
+		inactiveAccount.ready <- struct{}{}
+		if result := waitForClosedReadSignal(t, owner); result.err != nil || !result.created {
+			t.Fatalf("%s owner failed despite an active account and writable project: %+v", round, result)
+		}
+		for _, result := range []submission{waitForClosedReadSignal(t, member), waitForClosedReadSignal(t, inactive)} {
+			if round == "initial" {
+				if result.err != nil || !result.created {
+					t.Fatalf("authorized actor failed in the initial cohort: %+v", result)
+				}
+				continue
+			}
+			if !errors.Is(result.err, runstore.ErrRunDispatchForbidden) || result.created {
+				t.Fatalf("revoked actor inherited the owner's authorization: %+v", result)
+			}
+			if _, err := f.peer.ReplayFixedDispatch(f.ctx, result.dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+				t.Fatalf("revoked actor published a run: %v", err)
+			}
+		}
+	}
+}

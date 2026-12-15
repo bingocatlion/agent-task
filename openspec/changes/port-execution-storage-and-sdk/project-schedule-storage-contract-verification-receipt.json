@@ -1,0 +1,98 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "date": "2026-12-15",
+  "status": "relational_ordinary_project_schedule_store_and_routes_verified",
+  "scope": "Ordinary schedule and shared publication contracts across SQLite, MySQL 8.4.13 and PostgreSQL 16.15.",
+  "verification": {
+    "scope": "OpenSpec 2.1 ordinary project schedule storage",
+    "patch_sha256": "238a3448032ed2037f00d285034e4db732b2119bc6bf89be4953a1f60e84b664",
+    "result_manifest_sha256": "46e480d7b1ac36e4b56d684b1d68d75042f058aae9e2d9f8e84d34337308221b",
+    "source_paths_verified_before_and_after": 27,
+    "toolchain": "go1.26.11 darwin/arm64",
+    "race_tests": {
+      "project_schedule_contract": {
+        "sqlite": "pass, released schema in an isolated temporary database",
+        "mysql": "pass, MySQL 8.4.13, unique loopback tmpfs container, password and TLS required, disposable self-signed server certificate not verified",
+        "postgres": "pass, PostgreSQL 16.15, unique loopback cluster and runtime role, SCRAM and verify-full"
+      },
+      "real_router_passes": 8,
+      "new_router_subtests_passed": [
+        "Default",
+        "Injected"
+      ],
+      "schedule_and_cronexpr_passes": 42,
+      "named_repo_passes": 19,
+      "optional_named_repo_mysql_subtests_skipped": 6,
+      "optional_skip_reason": "Their separate AGENTFLOW_TEST_MYSQL_DSN was unset. The new MySQL contract ran and passed.",
+      "engine_shared_schedule_passes": 5
+    },
+    "physical_guard_floor_bytes": 5368709120,
+    "minimum_observed_available_bytes": 7405477888,
+    "cleanup": "MySQL container absent, PostgreSQL stopped, owned RAM disk ejected, and no Go compiler remains",
+    "retries": [
+      "Removed GOSUMDB=off so Go could verify the installed toolchain.",
+      "Docker Desktop retained read descriptors after the named container was removed. Force-unmounted and ejected only the owned RAM volume after confirming there was no running database."
+    ]
+  },
+  "sourceSHA256": {
+    "internal/domain/schedule_execution.go": "3ff80cd6ad211e875908bd2ba13ddbe6887be6780345bfe19709cc375f65bd0d",
+    "internal/engine/execution_configuration.go": "6689c48b81addcd19c83a75ccef7b0f97b1700999485a4923ec26e453512b7cb",
+    "internal/engine/node_execute.go": "bdfb184749b6199edf806c124979837c82fe90d44187d899115c133376614136",
+    "internal/engine/run_start.go": "05951f241914be666eeefea6c5112f0150ca82e2f5b22ac3add6353e09a74369",
+    "internal/httpapi/assistant_schedule.go": "f25359687390792664dbd29c8ecaf4d3d542e39c5424c7c4fb5b0f7f18de699f",
+    "internal/httpapi/assistant_schedule_assets.go": "1509453ec5a5e5795e0f91c0b905564ec126f0149d7b0a7fe2faba77290104b2",
+    "internal/httpapi/assistant_session_cleanup.go": "ca90fda39581f57fa9c96077c45aba0e805ad0697552f2514ce9a506d40cd582",
+    "internal/httpapi/execution_http_storage.go": "539e192d19908f9ab56c770393ae48444ac48153a3eea7644504c3c976f693ad",
+    "internal/httpapi/project_write_access.go": "b2d9e4f018f36eee653f8424be51589b86d512c760575cc14f15679f44350c08",
+    "internal/httpapi/projects.go": "68e1b136e84d2a8444f29ab693e3d6f04c4a130f7b0cd9779d4cc58971599cc1",
+    "internal/httpapi/runs.go": "0639f0e350d05aa173005b4ab5f9dad8fd380fa869b448d5852f99eb3787f84f",
+    "internal/httpapi/schedule.go": "874ac1e36bd81db1ca02ca189a0a1a4d18facfb6eb33f622528afc1965606fb3",
+    "internal/httpapi/schedule_executions.go": "17db654a4b961ea97ae7acb4202fa1fdd203a87e24e069f6d2c504c49e141e85",
+    "internal/httpapi/schedule_storage_test.go": "bd39efa637ce98016d8272e40f885cd1bcfebb4a38a3a33ab0bdd215a9829bb6",
+    "internal/httpapi/server.go": "29fb4d2b4571747fcc2c0f6e8a53f0ba92a1ffafc292c0a0c2efe5ee8c3cbcdd",
+    "internal/httpapi/shared_schedules.go": "7d5e7d91407291ec5ea7da66f2ba3d22a946806c0934cfee1549d7f5d0bac753",
+    "internal/notification/service.go": "0b5cd173612cc7a051c81e48bc9c1bef0eb8fc4c81a8fdee3c0a14dc9d9cba83",
+    "internal/repo/catalog.go": "4761bd0285674a819d1f1802680c20c3df056b5b53ccc46bdb4b58d8c2e0c329",
+    "internal/repo/schedule_job_executions.go": "9c97a66138c269b78633f3086cde01d0039caffbe48fe8e6dbb2670682b75837",
+    "internal/repo/schedule_job_results.go": "c92cd809377bf292eac5fffb9b245a2fa1f3b8e0ef6bd24eef74924ebd45d6a6",
+    "internal/repo/schedule_jobs.go": "b9376e999edd404188ef881f35526f5dce99dbbe605ae609d1a2f67fd41928ce",
+    "internal/repo/schedule_store_contract_test.go": "70ecbfbb081efbca66bab67841f36f447496dee356d23293e3a12832bd5e7a4e",
+    "internal/repo/schedule_trigger_config.go": "2a120a58f6a7f71be394b51247f9ef0bcd49e717bb7d87391bff6be77ae20b99",
+    "internal/repo/shared_schedule_assets.go": "72e8eb4896310f3f8123adb9390dce120751ab31f3646f5004505b6189eb36c9",
+    "internal/repo/shared_schedules.go": "b7ad48e769de55690fe7fcb16d45b905617d2daed768aaac58fbdeed11f8ea61",
+    "internal/schedule/service.go": "66407bf161bb5c9d136a2fcc652b36d4c0fe9cd05a7955b8606634ef9f6dec52",
+    "internal/schedulestore/store.go": "5deee83d7fd9eb050d3a20cdc6638423d12613e6ceaef8c22888df209ba36b17"
+  },
+  "rawEvidenceSHA256": {
+    "live.e2d1RA/build-cli.log": "4b1f08acbc169207d30d678f1f766e05c9d29c25d88898fd499061ee0236245d",
+    "live.e2d1RA/build-repo.log": "385b9d08b20bc9c6239fd91488107140e09945ea7ef02969c50c62bcf62aadcb",
+    "live.e2d1RA/disk-floor.log": "0b961244274bbe912f26f95aa6fc269f20b188a766a1711bdbbb9a6ef2db90a7",
+    "live.e2d1RA/engine-shared-schedule.log": "780ef9c38ba94de62f9710ed289be3c1fce4bbc2a294cc8316925adb6c515138",
+    "live.e2d1RA/evidence.sha256": "34aaaa81a6d67b3aa8af45dcca0bf78f2ae1bc238faa1f7307d63de5586e8d12",
+    "live.e2d1RA/fixtures-cleanup.log": "4294107e705bf9097a70e42b215923057d358a4ee613334f045d3e9c7bf38df3",
+    "live.e2d1RA/fixtures-setup.log": "52bb53bb2d769f22994f89c0f85186e1ba1aaae63a4842f321953b947ddadcdc",
+    "live.e2d1RA/fixtures.zsh": "e88ffb501c64bc0bfe6f762f522ee5ad6eda2e00a64c1bf83aded683840d77a0",
+    "live.e2d1RA/guard.py": "4dc7b7670e17cab0f65085a7c81bea394ffca3cbf3f4a3a76ac86f20f473085b",
+    "live.e2d1RA/httpapi.log": "50f9d16a19b02416a95621e0960478ea52db389ec8784ef3b30cd7cecbeb85d6",
+    "live.e2d1RA/initial-disk-floor.log": "aba7d3a317c79b93715d264602b700936ef58171b7a54acec3f6cf676cdb9a79",
+    "live.e2d1RA/initial-ram-cleanup.log": "e2e7e4de75aa32d2268acd6fb9074177fbb16c94025e0b863e444f72f183a2e4",
+    "live.e2d1RA/initial-remount-disk-floor.log": "0b9bc6e191be73d99dba31992cb880924fa4cdeca6bb2b9a873d3a774788e427",
+    "live.e2d1RA/initial-toolchain-check.log": "f180a3c7d431bca03bd3145c3793e9d52c8539737ae24ae6aecef524fa4ae1a5",
+    "live.e2d1RA/owned-ram-device": "0b341961fcee52077b5dea4298d9e57e43d6c47117fde935172f4d497a9e8d62",
+    "live.e2d1RA/ram-cleanup-retry.log": "8cf4d156b16709df8c83348ae57ac8226dac06746878d635d32c249532fe2008",
+    "live.e2d1RA/ram-cleanup.log": "0531e98b63fe0ee9d6b560d47576a829b2e1ba878e34a3e40474583b2e0583ac",
+    "live.e2d1RA/ram-setup.log": "9e048671644b0aafba32f62823377c6c535102f4433b31f78ca94d00bb1eab07",
+    "live.e2d1RA/repo-schedule-regression.log": "602d869c5c2552777d71ba49f430d0ce57ad05e138af69cfd15621e18366d560",
+    "live.e2d1RA/schedule-cronexpr.log": "5e9b57ceb3e6c36378c0b79da1b20bc6f65dc2b37d94758600f36fa4d84ad864",
+    "live.e2d1RA/source-after.log": "e939966a5a13b7e90bc6f3866a6d0c009b47c653ccc177feb64c84287de1fc50",
+    "live.e2d1RA/source-before.log": "7ddd365004ecd610de7b5f4d8ab2bb2f6a3c7fc4d8db66928b6fcb18d5fba870",
+    "live.e2d1RA/sql-contract.log": "98232dd5d5ae78b7fa46717ce9e36933a3acb34597e69c7b11bf78cbaae311d0",
+    "live.e2d1RA/sql-lifecycle.log": "e8fe1811e1cd917e65626a5ea42b28f80fe91d83d78e13519fd8cf9751e1ade1",
+    "live.e2d1RA/verification.json": "f44f8b16583fb7767ac6ccd7d4eb0cecd0ae22c12ae4fec11fc8bfe7c0f54e18",
+    "live.e2d1RA/verify.zsh": "3f184c1c789f1e103356cbb6954df6c725aacf9c2978a1604466423b35800469"
+  },
+  "remaining": [
+    "Remaining 2.1 domains and six optional historical MySQL regression variants"
+  ]
+}

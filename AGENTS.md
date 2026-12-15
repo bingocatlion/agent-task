@@ -7,6 +7,18 @@ Preserve the platform architecture; keep deployment-specific adapters isolated. 
 本文件面向所有在仓库内工作的 AI agent 与人类贡献者，约定 repo 层与 handler 层的结构规则。
 新增代码必须遵守；发现历史偏差时先归位再继续。
 
+## Agent 模型分配与故障升级
+
+派发子 Agent 时，显式设置 `model` 为 `gpt-6.2-sol`，按下表设置 `reasoning_effort`。同一项交付同时涉及研发和验证时，由 High 编写代码和测试用例，由 Light 执行既定验证流程。
+
+| 档位 | `reasoning_effort` | 负责的工作 |
+| --- | --- | --- |
+| Sol High | `high` | 编写功能和核心代码，设计并编写测试用例，排查复杂故障，判断生产迁移和回退方案。 |
+| Sol Light | `low` | 按既定流程执行编译、测试、打包、安装和部署。 |
+| Sol Medium | `medium` | 范围明确的小改动可选用，以节省时间。 |
+
+Light 遇到失败时，先保留执行命令、退出状态和相关日志，再按既定流程做常规重试。涉及跨模块根因、生产迁移或回退判断时，将日志、复现条件和重试结果一并交给 High。
+
 ## repo 层（internal/repo）
 
 每个领域一个 Repo，文件与方法一一归属：

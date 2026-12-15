@@ -1,0 +1,94 @@
+{
+  "date": "2026-12-15",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "previous": 16,
+    "new": 17,
+    "oldLedgerEntriesPreserved": 16,
+    "originalRunLinks": 33,
+    "queuedBeforeDrain": 9
+  },
+  "fixture": {
+    "scylla": "2025.1.17 RF1",
+    "packagedArchitecture": "darwin/arm64",
+    "apiProcesses": 2,
+    "workerProcesses": 1,
+    "nativeRunnerProcesses": 1,
+    "hubProcesses": 1
+  },
+  "orderedSourceConcatSHA256": "4f2cea7ba734a0fe2793997085ae8c7d6363da8370d8adee75a267b096a576b0",
+  "binaries": {
+    "agentflow": "478ada3bc822e77a349a692532faa530b58b8a16cc1bb87473b91e9cc86e60f8",
+    "agentflow-runner": "9c312329f5d76b360235e13779397c2836e7ea5e2211cb00db03a3b45e94964f",
+    "mantis-hub": "330f5784aa9a8d95ca052463b5dc9770b9a60de9b2267f3ea54c28e7ba4e54ff"
+  },
+  "tests": {
+    "priority-upgrade-race": {
+      "passed": [
+        "TestScyllaExecutionIssueClosureUpgradesOriginalRunHistory (2.19s)"
+      ],
+      "log": "scylladb-v17-final-priority-upgrade-race.log"
+    },
+    "native-http-race": {
+      "passed": [
+        "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput (6.93s)"
+      ],
+      "log": "scylladb-v17-final-native-http-race.log"
+    },
+    "combined-git-http-race": {
+      "passed": [
+        "TestBindWorkspaceGitCarriesHostsNotTokens (0.43s)",
+        "TestGitHTTPHostAuthorizationUsesTheInstanceAddress (0.44s)",
+        "TestPlatformGitHTTPSHostAuthorization (0.42s)",
+        "TestPlatformGitHTTPSIPv6Authorization (0.41s)",
+        "TestSOPGitCredentialsAreHydratedOnlyOnAuthenticatedRunnerClaim (0.40s)",
+        "TestRunnerWorkspaceSendsScopedPlatformSSHKnownHosts (0.38s)",
+        "TestRunnerWorkspaceRelayHydratesConversationSSHKnownHosts (0.00s)",
+        "TestPlatformGitSSHHostTrustAPI (0.43s)"
+      ],
+      "log": "scylladb-v17-final-combined-git-http-race.log"
+    },
+    "worker-lease-race": {
+      "passed": [
+        "TestScyllaExecutionFixedWorkerCoordinatorOneLeaseAndExactReplay (3.38s)",
+        "TestScyllaExecutionFixedWorkerLeaseRenewAndSurrender (2.88s)",
+        "TestScyllaExecutionFixedWorkerLeaseTakeoverAfterDatabaseExpiry (3.83s)"
+      ],
+      "log": "scylladb-v17-final-worker-lease-race.log"
+    },
+    "native-binary-race-retry": {
+      "passed": [
+        "TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask (8.95s)"
+      ],
+      "log": "scylladb-v17-final-native-binary-race-retry.log"
+    }
+  },
+  "remaining": [
+    "Native Issue dispatch and deletion.",
+    "General workflows and target-topology recovery and capacity."
+  ],
+  "rawLogs": {
+    "scylladb-rf1-cleanup.log": "540a0e245ba4a6c42a1294af2fe324e535a94230df3e4462ee77df2d86d30318",
+    "scylladb-rf1-fixture-first-error.log": "dcd3a7b646752dd74565b24aff34df4acedc0e60707468e4a9f7df23bd4c5a31",
+    "scylladb-rf1-fixture-retry.log": "a57745b04d1464156287ed23cbfa91a07afd2776082c7686ee6f0f82e08f7948",
+    "scylladb-rf1-fixture.log": "72e84af359f3ed03432555953e4f9f6d8632267f1cb1d05c31a132f055fcde95",
+    "scylladb-v17-combined-git-http-race.log": "64a23ea98120ee18e8aded33bfa3e9f4fb6d1009015ec42cf87d4580b34104de",
+    "scylladb-v17-final-binaries-sha.log": "0107a3c0a5b0d8617ebb4d82bbaa40bd7dac9fc6f6d559f78891682fc1ae7501",
+    "scylladb-v17-final-build-execution.log": "e56db72300f07e4ed10dd7e6cbcecf944d283e9e92d35735045ab27cbd775580",
+    "scylladb-v17-final-build-hub.log": "73abb850888a65cc4a14b510324d2eaf9aef850c6b362af5b9c26c59f51f0e30",
+    "scylladb-v17-final-build-runner.log": "ea9fc566b5c084910792e2e7623e184a22ca1b07592d1a41cbfc066869734805",
+    "scylladb-v17-final-combined-git-http-race.log": "4703e5f60495e740155397a2585f6b5fee8d9828a86fbd2f0ccf18948f9d514b",
+    "scylladb-v17-final-native-binary-race-retry.log": "1805b101d89bfcde74aeb43daf8da5f676b4088e4ed81ce1822124c19a876e7a",
+    "scylladb-v17-final-native-binary-race.log": "e531a4188eeda161c5a9fcea1bd499e031e827af581998615336886eaf03a41d",
+    "scylladb-v17-final-native-http-race.log": "55c73cab10916e0bbffbdca18dd2073e5f55da62b08d01847e05e185350f252e",
+    "scylladb-v17-final-ordered-source-check.log": "a7f64b91293a7d17be68f7e130bb9fe7e660b5e965bafa7e6b02337c6eaa10a4",
+    "scylladb-v17-final-ordered-source.sha256": "cfa4f2660859efd0625b9df0c63277a118551445a4496af8b2b5c5e5fe168410",
+    "scylladb-v17-final-outcomes.log": "6b200c7bdba69a979d5ee061ecaefea60aef80f9775e6f6e0ab5753d8ecfce2a",
+    "scylladb-v17-final-priority-source-check.log": "4fb17b1a642d25175cd3bc1917ea20913b8a0c4518c93e594adc056c8d13f1e5",
+    "scylladb-v17-final-priority-upgrade-race.log": "7f200ee8ac5cfb4de6081379a32db8ae48d94db61afcf0af9ff0520e7cd41e04",
+    "scylladb-v17-final-worker-lease-race.log": "15ff586327bbf96f752a0f13daa09a4526061b8caf45fc337a3d870f120dcc6d",
+    "scylladb-v17-native-http-race.log": "64c09e4085abc128fba7427106c0d3c7a4467f63001cef5d2c7e8f770f9ea13f",
+    "scylladb-v17-upgrade-race.log": "dd6e15416a325bfff1f0508f24f092de5ed05ae473ffaec4f31340bbb80d4843"
+  }
+}

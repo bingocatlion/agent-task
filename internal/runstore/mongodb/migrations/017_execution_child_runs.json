@@ -1,0 +1,17 @@
+{
+  "version": 17,
+  "collections": ["execution_run_children"],
+  "indexes": [
+    {
+      "collection": "execution_run_children",
+      "name": "run_child_unique_identity",
+      "fields": ["child_run_id"],
+      "unique": true
+    },
+    {
+      "collection": "execution_run_children",
+      "name": "run_children_by_workspace",
+      "fields": ["workspace_run_id", "child_run_id"]
+    }
+  ]
+}

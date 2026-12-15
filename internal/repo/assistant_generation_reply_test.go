@@ -2,7 +2,6 @@ package repo
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -10,23 +9,9 @@ import (
 )
 
 func TestAssistantGenerationReplyRejectsCancelledAndReplacedWriters(t *testing.T) {
-	for _, backend := range []string{"sqlite", "mysql"} {
+	for _, backend := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			var st *Store
-			var err error
-			if backend == "mysql" {
-				dsn := os.Getenv("AGENTFLOW_TEST_MYSQL_DSN")
-				if dsn == "" {
-					t.Skip("isolated local Docker MySQL required")
-				}
-				st, err = Open(dsn)
-			} else {
-				st, err = OpenTest()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(st.Close)
+			st := assistantGenerationTestStore(t, backend, "MANTIS_EXECUTION_TEST_POSTGRES_GENERATION_REPLY_DSN")
 			session, err := st.EnsureRunAssistantSession(fmt.Sprintf("reply-%d", time.Now().UnixNano()), "reply-project", "共享", 91)
 			if err != nil {
 				t.Fatal(err)

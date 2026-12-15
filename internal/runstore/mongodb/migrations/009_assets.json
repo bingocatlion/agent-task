@@ -1,0 +1,45 @@
+{
+  "version": 9,
+  "collections": [
+    "execution_skills",
+    "execution_mcp_servers",
+    "execution_asset_file_manifests",
+    "execution_asset_file_chunks",
+    "execution_agents",
+    "execution_rules",
+    "execution_sandboxes",
+    "execution_agent_revisions"
+  ],
+  "indexes": [
+    {
+      "collection": "execution_asset_file_manifests",
+      "name": "asset_file_cleanup",
+      "fields": ["cleanup_at", "_id"]
+    },
+    {
+      "collection": "execution_asset_file_chunks",
+      "name": "asset_file_parts",
+      "fields": ["_id.file_id", "_id.part"]
+    },
+    {
+      "collection": "execution_agents",
+      "name": "agent_catalog_name",
+      "fields": ["name", "_id"]
+    },
+    {
+      "collection": "execution_rules",
+      "name": "rule_catalog_priority",
+      "fields": ["priority", "_id"]
+    },
+    {
+      "collection": "execution_sandboxes",
+      "name": "sandbox_catalog_name",
+      "fields": ["name", "_id"]
+    },
+    {
+      "collection": "execution_agent_revisions",
+      "name": "agent_revision_scope",
+      "fields": ["agent_id", "project_id", "generation", "created_at_ns", "_id"]
+    }
+  ]
+}

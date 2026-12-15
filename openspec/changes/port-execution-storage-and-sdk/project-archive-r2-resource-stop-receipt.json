@@ -1,0 +1,11 @@
+{
+  "kind": "project-archive-r2-race-verification-resource-stop",
+  "passed": false,
+  "guardExit": 72,
+  "sourceVerificationPassed": true,
+  "completedRaceTestResults": 0,
+  "minimumPhysicalAvailableBytes": 5157650432,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Guard termination prevented automatic RAM ejection. Follow-up matched and ejected the owned volume.",
+  "rawEvidenceManifestSHA256": "3a9b4617b3533e1c32522dbe2d6a41eda4aab75493ad114b2d8dc67a56b4f37a"
+}

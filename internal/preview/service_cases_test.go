@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -238,6 +241,41 @@ func TestPreviewAcceptUploadBranches(t *testing.T) {
 	if err := svc.AcceptUpload(context.Background(), limited.ID, "runner", token, strings.NewReader("too large")); !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("oversized upload = %v", err)
 	}
+
+	// Change the token after the old request has passed authentication and
+	// begun streaming. Its payload must never publish under the new grant.
+	replaced := preview
+	replaced.ID, replaced.RunID = "rotating-upload", "rotating-upload"
+	if err := st.PutPreview(replaced); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	finished := make(chan error, 1)
+	go func() {
+		defer reader.Close()
+		finished <- svc.AcceptUpload(context.Background(), replaced.ID, "runner", token, reader)
+	}()
+	if _, err := writer.Write(archive.Bytes()[:1]); err != nil {
+		t.Fatal(err)
+	}
+	replaced.UploadTokenHash = hashToken("current-upload")
+	if err := st.PutPreview(replaced); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(archive.Bytes()[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; !errors.Is(err, ErrPreviewGone) {
+		t.Fatalf("rotated upload returned %v", err)
+	}
+	if current, _ := st.Preview(replaced.ID); current.Status != domain.PreviewArchiving ||
+		current.UploadTokenHash != replaced.UploadTokenHash || current.StorageKey != "" {
+		t.Fatalf("late request changed the current archive: %+v", current)
+	}
 }
 
 func TestPreviewHostFinalizationBranches(t *testing.T) {
@@ -274,7 +312,16 @@ func TestPreviewHostFinalizationBranches(t *testing.T) {
 		t.Fatalf("runner queue = %#v", host.queued)
 	}
 	pending, _ := st.PreviewByRun(runner.ID)
-	svc.OnArchiveTaskCompleted(domain.RunnerTask{RunID: runner.ID, Action: domain.RunnerTaskActionArchivePreview, Status: "failed", Error: "archive failed"})
+	stale := host.queued[0]
+	stale.UploadToken = "superseded"
+	task := domain.RunnerTask{RunID: runner.ID, Action: domain.RunnerTaskActionArchivePreview,
+		Status: "failed", Error: "archive failed", PreviewArchive: &stale}
+	svc.OnArchiveTaskCompleted(task)
+	if got, _ := st.Preview(pending.ID); got.Status != domain.PreviewArchiving {
+		t.Fatalf("stale runner failed the current archive: %+v", got)
+	}
+	task.PreviewArchive = &host.queued[0]
+	svc.OnArchiveTaskCompleted(task)
 	if got, _ := st.Preview(pending.ID); got.Status != domain.PreviewFailed {
 		t.Fatalf("failed task preview = %#v", got)
 	}
@@ -292,12 +339,22 @@ func TestPreviewBuildReplacement(t *testing.T) {
 	if err := st.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
+	content := []byte("previous archive shared by two previews")
+	digest := fmt.Sprintf("%x", sha256.Sum256(content))
 	existing := domain.RunPreview{
 		ID: repo.NewPreviewID(run.ID), RunID: run.ID, Status: domain.PreviewReady, Kind: domain.PreviewKindStatic,
-		StorageKey: "old-key", ContentSHA256: "old", CompressedSize: 9, ExpandedSize: 10, FileCount: 2,
+		StorageKey: digest, ContentSHA256: digest, CompressedSize: int64(len(content)), ExpandedSize: 50, FileCount: 2,
 		UploadTokenHash: "old-token", CreatedAt: time.Now().Add(-time.Hour), UpdatedAt: time.Now().Add(-time.Hour),
 	}
 	if err := st.PutPreview(existing); err != nil {
+		t.Fatal(err)
+	}
+	shared := existing
+	shared.ID, shared.RunID = "preview-shared-replacement", "shared-replacement"
+	if err := st.PutPreview(shared); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutPreviewBlob(digest, content); err != nil {
 		t.Fatal(err)
 	}
 	if svc.BeginFinalization(run) {
@@ -310,6 +367,15 @@ func TestPreviewBuildReplacement(t *testing.T) {
 	if got.Status != domain.PreviewArchiving || got.StorageKey != "" || got.ContentSHA256 != "" ||
 		got.CompressedSize != 0 || got.FileCount != 0 || got.UploadTokenHash == "" || len(host.queued) != 1 {
 		t.Fatalf("replacement = %#v, queued=%#v", got, host.queued)
+	}
+	if data, _, ok := st.PreviewBlob(digest); !ok || !bytes.Equal(data, content) {
+		t.Fatal("replacing one preview deleted the other preview's archive")
+	}
+	if err := svc.DeletePreview(shared); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := st.PreviewBlob(digest); ok {
+		t.Fatal("shared archive survived deletion of the last reference")
 	}
 	skippedRun := run
 	skippedRun.ID = "cvs-replace-skipped"
@@ -347,10 +413,19 @@ func TestPreviewFrontendDetectionBranches(t *testing.T) {
 	}
 	host := &cvSPreviewHost{}
 	svc.SetHost(host)
-	if !svc.skipIfNonFrontend(run, t.TempDir(), ErrMissingIndex) || len(host.released) != 1 {
+	pending := domain.RunPreview{ID: domain.PreviewID(run.ID), RunID: run.ID, Status: domain.PreviewPending}
+	if err := st.PutPreview(pending); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claim, ok, err := st.ClaimPreviewArchive(pending.ID, now, now.Add(time.Minute))
+	if err != nil || !ok {
+		t.Fatalf("claim = %+v, %t, %v", claim, ok, err)
+	}
+	if !svc.skipIfNonFrontend(claim, t.TempDir(), ErrMissingIndex) || len(host.released) != 1 {
 		t.Fatal("missing non-frontend index was not skipped")
 	}
-	if svc.skipIfNonFrontend(run, workspace, errors.New("other")) {
+	if svc.skipIfNonFrontend(claim, workspace, errors.New("other")) {
 		t.Fatal("unrelated archive error skipped preview")
 	}
 	if _, ok := st.PreviewByRun(run.ID); !ok {

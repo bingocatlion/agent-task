@@ -256,7 +256,7 @@ func (h *assistantHandlers) vetProposalDrafts(session *AgentToolSession, reply *
 			// reply, so a LOOP the user just named is only here.
 			messages = append([]assistantMessage(nil), session.turnMessages...)
 			if len(messages) == 0 {
-				if conv, ok := h.repo.AssistantSession(session.ChatOwnerID, session.ChatSessionID); ok {
+				if conv, ok := h.historyStorage().AssistantSession(session.ChatOwnerID, session.ChatSessionID); ok {
 					messages = conv.Messages
 				}
 			}
@@ -396,7 +396,7 @@ func (h *assistantHandlers) decideProposal(c *gin.Context) {
 		c.JSON(409, gin.H{"error": "请等待回复结束后再处理建议"})
 		return
 	}
-	existing, err := loadAssistantConversation(h.repo, ownerID, id)
+	existing, err := loadAssistantConversation(h.historyStorage(), ownerID, id)
 	if err != nil {
 		c.JSON(404, gin.H{"error": "对话不存在"})
 		return
@@ -434,15 +434,15 @@ func (h *assistantHandlers) decideProposal(c *gin.Context) {
 	next.TitleEdited = false
 	var saveErr error
 	if shared {
-		saveErr = h.repo.PutSharedAssistantReceipt(ownerID, next, existing)
+		saveErr = h.historyStorage().PutSharedAssistantReceipt(ownerID, next, existing)
 	} else {
-		saveErr = h.repo.PutAssistantSessionIfUnchanged(ownerID, next, existing)
+		saveErr = h.historyStorage().PutAssistantSessionIfUnchanged(ownerID, next, existing)
 	}
 	if saveErr != nil {
 		c.JSON(409, gin.H{"error": "会话已更新，请刷新后再处理"})
 		return
 	}
-	stored, err := loadAssistantConversation(h.repo, ownerID, id)
+	stored, err := loadAssistantConversation(h.historyStorage(), ownerID, id)
 	if err != nil {
 		c.JSON(500, gin.H{"error": "保存对话失败"})
 		return
@@ -508,7 +508,7 @@ func pendingStartProposal(messages []assistantMessage) (messageIndex, draftIndex
 // a card. Anything the user does first — answering it, sending a message,
 // starting another turn — leaves the conversation as it is.
 func (h *assistantHandlers) expireProposalLater(parent context.Context, g domain.AssistantGeneration, req assistantRequest, actor *auth.User) {
-	session, ok := h.repo.AssistantSession(g.UserID, g.SessionID)
+	session, ok := h.historyStorage().AssistantSession(g.UserID, g.SessionID)
 	if !ok {
 		return
 	}
@@ -532,7 +532,7 @@ func (h *assistantHandlers) expireProposalLater(parent context.Context, g domain
 // Main Bot to do the work, or returns nil when the conversation moved on —
 // including a regenerated reply whose card is not the one timed.
 func (h *assistantHandlers) expireProposal(ownerID int64, sessionID string, messageIndex, draftIndex int, deadline time.Time, actorID int64, actorName string) *domain.AssistantSteer {
-	session, ok := h.repo.AssistantSession(ownerID, sessionID)
+	session, ok := h.historyStorage().AssistantSession(ownerID, sessionID)
 	if !ok || len(session.Messages) != messageIndex+1 {
 		return nil
 	}
@@ -560,7 +560,7 @@ func (h *assistantHandlers) expireProposal(ownerID int64, sessionID string, mess
 	next.Messages = append([]assistantMessage(nil), session.Messages...)
 	next.Messages[messageIndex].Content = jsonObject(content)
 	next.Messages = append(next.Messages, assistantMessage{Role: "user", Content: steer.Content, AuthorID: actorID, AuthorName: actorName, CreatedAt: time.Now().UTC(), Trigger: steer.Trigger})
-	if err := h.repo.PutAssistantSessionIfUnchanged(ownerID, next, session); err != nil {
+	if err := h.historyStorage().PutAssistantSessionIfUnchanged(ownerID, next, session); err != nil {
 		return nil
 	}
 	return steer

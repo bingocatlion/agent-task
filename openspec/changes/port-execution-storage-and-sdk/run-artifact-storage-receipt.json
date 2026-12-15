@@ -1,0 +1,62 @@
+{
+  "scope": "port-execution-storage-and-sdk/2.1 run artifact storage",
+  "recordedAt": "2026-12-13T13:20:28+00:00",
+  "contract": {
+    "sqliteReleaseSchema": "passed",
+    "postgresql": {
+      "version": "16.15",
+      "transport": "TLS verify-full",
+      "result": "passed"
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "os": "darwin",
+      "architecture": "arm64",
+      "database": "isolated loopback MySQL",
+      "result": "passed",
+      "tests": [
+        "TestMySQLArtifactBlobInterruptedUpload",
+        "TestMySQLNodeArtifactCommit"
+      ],
+      "verifiedAt": "2026-12-13T13:27:55+00:00"
+    },
+    "cases": [
+      "interrupted upload leaves no manifest",
+      "replay returns immutable original blob",
+      "binary content and byte range across chunks",
+      "legacy inline content",
+      "artifact is scoped by run ID"
+    ]
+  },
+  "goRegression": {
+    "repository": "passed",
+    "engine": "passed with global Git ignore overridden for the test process",
+    "knowledge": "passed",
+    "httpapiTargeted": "passed",
+    "httpapiFull": {
+      "result": "timed out at the 240-second package limit",
+      "topLevelPassed": 1492,
+      "topLevelSkipped": 26,
+      "runningAtTimeout": "TestWorkspaceDeletedFileCancelledSearchAndTimeout"
+    }
+  },
+  "teamCandidate": {
+    "os": "darwin",
+    "architecture": "arm64",
+    "sourceModified": true,
+    "archiveSHA256": "34e37fc7d34fe9e20e43a35d90562b0c51c2ed3a1ce9df211935ee825b6deef5",
+    "verifiedFiles": 95,
+    "browser": {
+      "project": "portal-first",
+      "run": "run-1797167577823505000",
+      "engine": "Chromium",
+      "database": "SQLite",
+      "transport": "Rust WASM",
+      "manualApproval": true,
+      "artifactSha256": "f099b686c929ee8691d7c1a082969900a66252ce456fb6ddc8a4c8bf1dc7c887",
+      "viewerStatus": 403,
+      "logoutStatus": 401,
+      "routeAuditRequests": 1728
+    }
+  }
+}

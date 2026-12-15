@@ -18,7 +18,7 @@ func TestRunnerWebsocketControlAndWorkspace(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	runnerID, session := registerTestRunner(t, f.h)
 	hub := newRunnerControlHub()
-	handler := &runnersHandlers{deps: &deps{repo: f.s, engine: f.e}, runnerControls: hub}
+	handler := &runnersHandlers{deps: &deps{repo: f.s, engine: f.e}, taskStore: f.s.RunnersRepo, runnerControls: hub}
 	router := gin.New()
 	router.GET("/runners/ws", handler.runnerControlConnect)
 	server := httptest.NewServer(router)

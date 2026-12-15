@@ -462,7 +462,7 @@ func TestMCPImportRejectsRepeatedIDs(t *testing.T) {
 	st := cvAStore(t)
 	projectID := "cva-mcp-dup-p"
 	_ = st.PutProject(domain.Project{ID: projectID, Name: "P"})
-	h := &mcpHandlers{deps: &deps{repo: st}}
+	h := &mcpHandlers{deps: &deps{repo: st}, assetStore: st.CatalogRepo}
 	existing := domain.MCPServerDefinition{ID: "cva-dup-existing", Name: "Original", Scope: "project", ProjectID: projectID, Transport: "http", URL: "https://example.test/original"}
 	if err := st.PutMCPServer(existing); err != nil {
 		t.Fatal(err)
@@ -504,7 +504,7 @@ func TestMCPImportFilesAndServerBranches(t *testing.T) {
 	st := cvAStore(t)
 	projectID := "cva-r3-mcp-p"
 	_ = st.PutProject(domain.Project{ID: projectID, Name: "P"})
-	h := &mcpHandlers{deps: &deps{repo: st}}
+	h := &mcpHandlers{deps: &deps{repo: st}, assetStore: st.CatalogRepo}
 
 	c, rec := cvAContext(t, http.MethodPost, "/api/mcp/import", `{`, nil)
 	h.mcpImport(c)

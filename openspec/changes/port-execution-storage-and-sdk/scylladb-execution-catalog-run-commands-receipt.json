@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-14",
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.2",
+  "status": "verified subset",
+  "catalog": {
+    "schemaVersion": 1,
+    "manifest": "001_execution_run_commands.cql",
+    "sha256": "1a66ad3e7b543d9de3af2627cd56931abccf5a3d1a2f7da2db0365b3483546be",
+    "fixture": "ScyllaDB 2025.1.17 native linux/arm64, local isolated single node, datacenter1, one shard, vnode RF1, durable writes",
+    "consistency": "LOCAL_QUORUM writes and LOCAL_SERIAL Paxos within the configured write data center"
+  },
+  "cli": {
+    "build": "Native macOS binary compiled with -mod=readonly",
+    "executionSHA256": "7138f639e271d084ce618060c592dfb2503375c8bbed7927def24584f95c4789",
+    "makeTargetsVerified": ["mantis-execution-db-status", "mantis-execution-db-init", "mantis-execution-db-upgrade"],
+    "startupAuditVersions": [0, 1],
+    "concurrentInitCallers": 2,
+    "sameBatch": true,
+    "refusals": 6,
+    "listenerObserved": false,
+    "negativeCases": [
+      "ordinary boot against an empty catalog before explicit initialization",
+      "upgrade against a virgin keyspace",
+      "ordinary boot after audit while the execution service is not yet wired",
+      "status against a foreign keyspace",
+      "initialization against a foreign keyspace with its sentinel row retained",
+      "matching configured Hub and execution keyspaces"
+    ]
+  },
+  "commands": {
+    "addressing": "One authority row for the SHA-256 of a length-framed project and dispatch key. Published run ID addresses that same row.",
+    "coverage": [
+      "idempotent keyed dispatch, fingerprint conflict, sealing and terminal evidence",
+      "isolated project dispatch coordinates",
+      "lease acquisition, heartbeat renewal, release and expired lease takeover",
+      "unchanged ScyllaDB write time for the graph payload during heartbeat renewal and lease takeover",
+      "exact-revision approval and generation fencing across separate connections",
+      "reconciliation of an exact operation marker after a simulated lost acknowledgement of a real committed CQL operation"
+    ]
+  },
+  "verification": {
+    "logDirectory": "/tmp/mscylla.HTLL3A",
+    "initialCLIReceipt": "scylla-native-readonly-cli-verification.log",
+    "makeCLIReceipt": "scylla-make-cli-audits.log",
+    "initialRealCQLLog": "scylla-cql-first.log",
+    "initialRealCQLPackageSeconds": 1.915,
+    "parallelMetadataReadFailureLog": "scylla-cql-final-race.log",
+    "parallelMetadataReadScope": "One attempt stopped at a namespace metadata read before executing the lost-acknowledgement test while unrelated Go regression work was running. Catalog checks were kept fail-closed.",
+    "isolatedMetadataRegressionLog": "scylla-cql-isolated-focus-retry.log",
+    "isolatedMetadataRegressionPackageSeconds": 3.959,
+    "finalRealCQLRaceLog": "scylla-cql-isolated-full-race.log",
+    "finalRealCQLRacePackageSeconds": 5.449,
+    "finalRealCQLRaceRepetitions": 3,
+    "finalRealCQLCasesPerPass": 10,
+    "relatedGoRegressionLog": "scylla-go-related-regression.log",
+    "relatedCLIAndRepoPackageSeconds": [5.642, 25.1]
+  },
+  "remaining": [
+    "ScyllaDB project and Runner authority, scheduling, secondary projections, artifact and timeline streaming, and API/Worker integration",
+    "real production topology, multi-node failure recovery, migration, rollback, and server-side capacity"
+  ]
+}

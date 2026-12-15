@@ -23,7 +23,7 @@ func TestSharedAgentReferences(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h := &catalogHandlers{deps: &deps{repo: s}}
+	h := &catalogHandlers{deps: &deps{repo: s}, workflowStore: s.CatalogRepo, assetStore: s.CatalogRepo}
 	cases := []struct {
 		kind, id string
 		want     bool
@@ -129,7 +129,7 @@ func TestSharedScheduleReferences(t *testing.T) {
 	if _, err := s.PublishSharedSchedule(job.ID, job.ProjectID, domain.SharedScheduleVersion{Name: "Agent", Prompt: "inspect"}, 0); err != nil {
 		t.Fatal(err)
 	}
-	h := &catalogHandlers{deps: &deps{repo: s}}
+	h := &catalogHandlers{deps: &deps{repo: s}, workflowStore: s.CatalogRepo, assetStore: s.CatalogRepo}
 	if !h.sharedScheduleReferences("skill", "ssr-skill") {
 		t.Fatal("shared schedule reference was not detected")
 	}

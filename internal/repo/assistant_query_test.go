@@ -3,6 +3,7 @@ package repo
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,7 +15,49 @@ import (
 )
 
 func TestAssistantSessionListsDoNotTransferTranscripts(t *testing.T) {
-	s := queryTestStore(t)
+	testAssistantSessionListsDoNotTransferTranscripts(t, queryTestStore(t))
+}
+
+func TestPostgresExecutionAssistantSessions(t *testing.T) {
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_ASSISTANT_DSN")
+	if dsn == "" {
+		t.Skip("set MANTIS_EXECUTION_TEST_POSTGRES_ASSISTANT_DSN to a fresh PostgreSQL execution fixture")
+	}
+	s, err := OpenPostgresTest(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	t.Run("legacy-participants", func(t *testing.T) { testAssistantParticipantsLegacyProjectionAndBranches(t, s) })
+	t.Run("scheduled-title", func(t *testing.T) { testRenameAssistantSessionKeepsLegacyScheduledSource(t, s) })
+	t.Run("history-list", func(t *testing.T) { testAssistantSessionListsDoNotTransferTranscripts(t, s) })
+	t.Run("activity-usage", func(t *testing.T) { testAnalyticsActivityTokenUsageUsesReplyTimeAndExcludesInheritedHistory(t, s) })
+	t.Run("transcript-compare-and-swap", func(t *testing.T) {
+		const owner = 1
+		const id = "postgres-transcript-recovery"
+		if err := s.PutAssistantSession(owner, domain.AssistantSession{ID: id, Title: "恢复附件"}); err != nil {
+			t.Fatal(err)
+		}
+		original, ok := s.AssistantSession(owner, id)
+		if !ok {
+			t.Fatal("missing original session")
+		}
+		messages := []domain.AssistantMessage{{Role: "user", Content: "legacy media"}}
+		if changed, err := s.SetAssistantSessionMedia(owner, id, original.UpdatedAt, messages); !changed || err != nil {
+			t.Fatalf("refresh transcript: changed=%v err=%v", changed, err)
+		}
+		if changed, err := s.SetAssistantSessionMedia(owner, id, original.UpdatedAt, nil); changed || err != nil {
+			t.Fatalf("overwrite newer transcript: changed=%v err=%v", changed, err)
+		}
+		metadata, ok := s.AssistantSessionMetadata(id)
+		if !ok || metadata.Messages != nil || metadata.Title != original.Title || s.AssistantSessionMessageCounts([]string{id})[id] != 1 {
+			t.Fatalf("session metadata changed: %+v", metadata)
+		}
+	})
+}
+
+func testAssistantSessionListsDoNotTransferTranscripts(t *testing.T, s *Store) {
+	t.Helper()
 	prefix := fmt.Sprintf("session-query-%d", time.Now().UnixNano())
 	userID := time.Now().UnixNano()
 	runID := prefix + "-run"
@@ -130,8 +173,8 @@ func TestAssistantAuthorizationMetadataBatches(t *testing.T) {
 	if members := gotProjects[ids[0]].Members; len(members) != 1 || members[0].UserID != 43 {
 		t.Fatalf("project membership lost: %+v", members)
 	}
-	if len(recorder.queries) != 6 {
-		t.Fatalf("expected two batches of three metadata queries, got %d", len(recorder.queries))
+	if len(recorder.queries) != 4 {
+		t.Fatalf("expected two batches of two metadata queries, got %d", len(recorder.queries))
 	}
 	before := len(recorder.queries)
 	if empty, err := s.RunProjectIDs(nil); err != nil || len(empty) != 0 {

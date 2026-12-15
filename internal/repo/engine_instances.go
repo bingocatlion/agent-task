@@ -1,20 +1,19 @@
 package repo
 
 import (
+	"errors"
 	"strings"
 	"time"
 
+	"agentflow/internal/runstore"
+
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// EngineInstance is a live api/worker process that can receive run-control
-// interrupts. The row expires if heartbeats stop, same idea as a run lease.
-type EngineInstance struct {
-	InstanceID    string
-	Role          string
-	ControlURL    string
-	WorkspaceHost string
-}
+type EngineInstance = runstore.Instance
+
+var _ runstore.InstanceRegistry = (*EngineInstancesRepo)(nil)
 
 // EngineInstancesRepo stores advertised worker interrupt URLs.
 type EngineInstancesRepo struct {
@@ -56,16 +55,13 @@ func (r *EngineInstancesRepo) WorkspaceHostAlive(host string) bool {
 	if host == "" {
 		return false
 	}
-	var count int64
-	err := r.DB.Model(&engineInstanceRow{}).
+	var row engineInstanceRow
+	err := r.DB.Select("instance_id").
 		Where("workspace_host = ? AND lease_until > ? AND role IN ?", host, time.Now().UTC(), []string{"worker", "all"}).
-		Count(&count).Error
-	if err != nil {
-		// Unknown liveness keeps the bind: rebuilding a workspace that is
-		// still alive elsewhere would drop its uncommitted work.
-		return true
-	}
-	return count > 0
+		Take(&row).Error
+	// Unknown liveness keeps the bind. The former owner may still have
+	// uncommitted files, even while this process cannot query the store.
+	return !errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 func (r *EngineInstancesRepo) EngineInstanceControlURL(instanceID string) string {
@@ -84,11 +80,10 @@ func (r *EngineInstancesRepo) EngineInstanceControlURL(instanceID string) string
 // HasLiveWorker reports whether at least one worker (or combined) process has
 // a non-expired heartbeat in engine_instances.
 func (r *EngineInstancesRepo) HasLiveWorker() bool {
-	var count int64
-	err := r.DB.Model(&engineInstanceRow{}).
+	var row engineInstanceRow
+	return r.DB.Select("instance_id").
 		Where("lease_until > ? AND role IN ?", time.Now().UTC(), []string{"worker", "all"}).
-		Count(&count).Error
-	return err == nil && count > 0
+		Take(&row).Error == nil
 }
 
 func (r *EngineInstancesRepo) LiveWorkerControlURLs() []string {

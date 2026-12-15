@@ -84,7 +84,7 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 	}
 	userID, _ := h.rooms.roomActor(c)
 	var prior []assistantMessage
-	if saved, err := loadAssistantConversation(h.repo, userID, sessionID); err == nil {
+	if saved, err := loadAssistantConversation(h.historyStorage(), userID, sessionID); err == nil {
 		for _, m := range saved.Messages {
 			if (m.Role != "user" && m.Role != "assistant") || strings.TrimSpace(m.Content) == "" || (m.Role == "user" && (m.Trigger != "" || m.TriggerID != "")) {
 				continue
@@ -224,7 +224,7 @@ func (h *spacesHandlers) reconcileAI(room domain.ChatRoom, messages []domain.Cha
 		if m.Kind != domain.ChatKindAI || m.AIStatus != domain.AIStatusRunning {
 			continue
 		}
-		g, ok := readAssistantGeneration(h.repo, m.AIRequesterID, m.AISessionID)
+		g, ok := h.readGeneration(m.AIRequesterID, m.AISessionID)
 		switch {
 		case !ok && time.Since(m.CreatedAt) > time.Minute:
 			m.AIStatus, m.AIError = domain.AIStatusFailed, "没有找到这次 AI 回复的记录"

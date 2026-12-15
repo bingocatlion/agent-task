@@ -39,7 +39,8 @@ const api=async(path,opts={})=>{
 eval(fs.readFileSync('app/run-activation.js','utf8')+'\nglobalThis.activate=requestRunActivation;');
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve()};
 (async()=>{
- const first=activate('run','retry',{nodeId:'work',context:'human instructions'});
+ const decision={nodeId:'work',context:'human instructions'};
+ const first=activate('run','retry',decision);
  const duplicate=activate('run','retry',{nodeId:'work',context:'human instructions'});
  assert.equal(first,duplicate,'repeated clicks must share the pending operation');
  await assert.rejects(activate('run','retry',{nodeId:'other'}),/已有执行请求/,'another decision must not silently replace the pending one');
@@ -47,6 +48,7 @@ const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve()};
  assert.equal(button.disabled,true);assert.match(notice.textContent,/正在恢复工作区/);assert.equal(notice.attributes.role,'status');
  assert.equal(timers.length,1);
  viewed.nodes.work.attempt=12;
+ decision.context='new instructions typed during restoration';
  timers.shift()();await settle();assert.equal(calls.filter(c=>c.method==='POST').length,1);
  timers.shift()();await settle();assert.deepEqual(await first,{ok:true});
  const posts=calls.filter(c=>c.method==='POST');

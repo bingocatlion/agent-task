@@ -5,20 +5,21 @@ import { useShell } from "../../Shell";
 import { canWrite } from "../api";
 import { useQuery } from "../query";
 import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SecretOnce, SelectField, SettingsCard } from "./Controls";
-import { asRows, get, object, pathId, send, strings, text } from "./types";
+import { adminJson } from "./sdk";
+import type { AdminCall } from "./sdk";
+import { asRows, object, strings, text } from "./types";
 import type { Row, Scope } from "./types";
 
-const base = "/api/runners";
 type Action = { type: "bind" | "default" | "limit" | "share" | "details" | "remove" | "privileged"; row?: Row };
 
 export function RunnerAdmin({ scope }: { scope: Scope }) {
   const { t } = useShell();
   const { project, projects, session } = scope;
   const results = useQuery(useCallback(async (signal: AbortSignal) => {
-    const query = { projectId: project || undefined };
+    const projectId = project || undefined;
     const [machines, defaults] = await Promise.all([
-      get<Row[]>(base, signal, query),
-      session.user?.id ? get<Row>(base + "/default", signal, query) : Promise.resolve({} as Row),
+      adminJson<Row[]>({ action: "listRunners", projectId }, signal),
+      session.user?.id ? adminJson<Row>({ action: "getRunnerDefault", projectId }, signal) : Promise.resolve({} as Row),
     ]);
     return { machines: asRows(machines), defaults };
   }, [project, session.user?.id]), 8000);
@@ -81,7 +82,7 @@ function RunnerAction({ action, scope, machines, defaults, save, close, issued }
   const { t } = useShell();
   const { project, projects, session } = scope;
   const row = machines.find(machine => action.row?.id && machine.id === action.row.id) ?? action.row ?? {};
-  const path = base + "/" + (pathId(text(row.id)) || "platform");
+  const runnerId = text(row.id) || "platform";
   const options = projects.filter(item => canWrite(session, item));
   const [shares, setShares] = useState(() => strings(row.sharedProjectIds).filter(id => options.some(item => item.id === id)));
   const [limit, setLimit] = useState(text(row.runLimit) || "1");
@@ -94,45 +95,47 @@ function RunnerAction({ action, scope, machines, defaults, save, close, issued }
   const choices: [string, string][] = [["", t("继承默认", "Inherited default")]];
   if (project) choices.push(["mode:auto", t("自动选择", "Automatic")], ["mode:platform", t("平台 Runner", "Platform Runner")]);
   for (const machine of machines) {
-    if ((project || text(machine.ownerUserId) === String(session.user?.id)) && (machine.status === "online" || selection === "runner:" + text(machine.id))) {
+    const canAssign = project ? machine.canUseInProject === true : text(machine.ownerUserId) === String(session.user?.id);
+    if (canAssign && (machine.status === "online" || selection === "runner:" + text(machine.id))) {
       choices.push(["runner:" + text(machine.id), text(machine.name) || text(machine.id)]);
     }
   }
-  const update = async (segment: string, value: Row) => { await send(path + segment, "PUT", value); save(); };
+  const update = async (call: AdminCall) => { await adminJson(call); save(); };
   switch (action.type) {
     case "bind":
       return <AdminDialog title={t("绑定 Runner", "Bind Runner")} close={close} action={t("生成绑定码", "Generate code")} secret
-        submit={async () => { issued(await send(base + "/bind-codes", "POST", {})); save(); }}>
+        submit={async () => { issued(await adminJson({ action: "issueRunnerBindCode" })); save(); }}>
         <Typography>{t("在要绑定的机器上安装 Runner，再输入一次性绑定码。", "Install Runner on your machine and enter the one-time binding code.")}</Typography>
         <LegacyAction href="/runners/install.sh" label={t("下载 Runner 安装脚本", "Download the Runner installer")} />
       </AdminDialog>;
     case "default":
       return <AdminDialog title={t("设置默认机器", "Set default machine")} close={close} submit={async () => {
         const [kind, value] = selection.split(/:(.*)/s);
-        await send(base + "/default", "PUT", { runnerId: kind === "runner" ? value : "", mode: kind === "mode" ? value : "" }, { projectId: project || undefined });
-        save();
+        await update({ action: "setRunnerDefault", projectId: project || undefined, input: {
+          runnerId: kind === "runner" ? value : "", mode: kind === "mode" ? value : "",
+        } });
       }}>
         <SelectField label={t("执行目标", "Execution target")} value={choices.some(choice => choice[0] === selection) ? selection : ""} options={choices} change={value => setSelection(String(value))} />
       </AdminDialog>;
     case "limit":
-      return <AdminDialog title={t("并发上限", "Run limit")} close={close} submit={() => update("/run-limit", { runLimit: Number(limit) })}>
+      return <AdminDialog title={t("并发上限", "Run limit")} close={close} submit={() => update({ action: "setRunnerRunLimit", runnerId, runLimit: Number(limit) })}>
         <TextField required label={t("任务数", "Maximum runs")} type="number" helperText={t("0 表示不设上限", "0 for unlimited")} value={limit} onChange={event => setLimit(event.target.value)}
           slotProps={{ htmlInput: { min: 0, step: 1 } }} />
       </AdminDialog>;
     case "share":
-      return <AdminDialog title={t("共享项目", "Share projects")} close={close} submit={() => update("/shared-projects", {
+      return <AdminDialog title={t("共享项目", "Share projects")} close={close} submit={() => update({ action: "setRunnerSharedProjects", runnerId,
         projectIds: [...shares, ...strings(row.sharedProjectIds).filter(id => !options.some(item => item.id === id))],
       })}>
         <SelectField label={t("项目", "Projects")} value={shares} multiple options={options.map(item => [item.id, item.name])} change={value => setShares(strings(value))} />
       </AdminDialog>;
     case "privileged":
-      return <AdminDialog title={t("特权沙箱", "Privileged sandbox")} close={close} submit={() => update("/privileged-sandbox", { allowed: privileged })}>
+      return <AdminDialog title={t("特权沙箱", "Privileged sandbox")} close={close} submit={() => update({ action: "setRunnerPrivilegedSandbox", runnerId, allowed: privileged })}>
         <FormControlLabel control={<Switch checked={privileged} onChange={event => setPrivileged(event.target.checked)} />}
           label={t("允许以特权模式运行 Docker 沙箱", "Allow Docker sandboxes to run in privileged mode")} />
       </AdminDialog>;
     case "remove":
       return <Confirm title={t("解绑机器", "Remove Runner")} message={text(row.name)} close={close}
-        submit={async () => { await send(path, "DELETE"); save(); }} />;
+        submit={() => update({ action: "removeRunner", runnerId })} />;
     case "details":
       return <RunnerDetails row={row} close={close} owns={text(row.ownerUserId) === String(session.user?.id)} />;
   }
@@ -147,12 +150,11 @@ function RunnerDetails({ row, close, owns }: { row: Row; close(): void; owns: bo
   const [maintenance, setMaintenance] = useState<Row>();
   const [result, setResult] = useState<{ success: boolean; message: string }>();
   const id = text(row.id);
-  const path = base + "/" + pathId(id) + "/maintenance";
   const inspect = async () => {
     setChecking(true);
     setResult(undefined);
     try {
-      const status = await get<Row>(path, undefined, retry ? { status: "1" } : undefined);
+      const status = await adminJson<Row>({ action: "getRunnerMaintenance", runnerId: id, statusOnly: retry });
       setMaintenance(status);
     } catch {
       setResult({ success: false, message: t("暂时无法读取更新状态。", "Update status is unavailable.") });
@@ -177,7 +179,7 @@ function RunnerDetails({ row, close, owns }: { row: Row; close(): void; owns: bo
     </>}
     {edit?.maintenance === true && <Confirm title={t("更新 Runner", "Update Runner")}
       message={t("更新会在机器空闲时重启 Runner。", "Updating restarts the Runner when it is idle.")} close={() => setEdit(undefined)}
-      submit={async () => { setMaintenance(await send(path, "POST")); setRetry(true); }} />}
+      submit={async () => { setMaintenance(await adminJson<Row>({ action: "applyRunnerMaintenance", runnerId: id })); setRetry(true); }} />}
     {edit && !!edit.provider && <RuntimeEdit key={text(edit.provider)} runnerId={id} row={edit} close={() => setEdit(undefined)}
       onUpdate={setRuntimes} onProbe={success => setResult({ success, message: success ? t("检查通过", "Runtime check passed") : t("检查失败", "Runtime check failed") })} />}
     <Button onClick={close}>{t("关闭", "Close")}</Button>
@@ -194,12 +196,12 @@ function RuntimeEdit({ runnerId, row, close, onUpdate, onProbe }: {
   const [enabled, setEnabled] = useState(row.status !== "disabled");
   const [probe, setProbe] = useState(false);
   return <AdminDialog title={provider} close={close} submit={async () => {
-    const saved = await send<Row>(base + "/runtimes", "PUT", {
+    const saved = await adminJson<Row>({ action: "setRunnerRuntime", input: {
       runnerId, provider, status: enabled ? "online" : "disabled", authMode: supportsLogin ? authMode : undefined,
-    });
+    } });
     onUpdate(asRows(saved.runtimes));
     if (probe && enabled) {
-      try { await send(base + "/runtimes/test", "POST", { runnerId, provider }); onProbe(true); }
+      try { await adminJson({ action: "testRunnerRuntime", runnerId, provider }); onProbe(true); }
       catch { onProbe(false); }
     }
   }}>

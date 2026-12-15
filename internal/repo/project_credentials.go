@@ -2,26 +2,21 @@ package repo
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/projectcredentialstore"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrProjectCredentialUnavailable = errors.New("项目凭据不存在、已停用或不属于当前项目")
-	ErrProjectCredentialKey         = errors.New("请为平台配置 AGENTFLOW_PROJECT_CREDENTIAL_KEY（Base64 编码的 32 字节密钥）")
-	ErrProjectCredentialName        = errors.New("该项目已有同名凭据")
+	ErrProjectCredentialUnavailable = projectcredentialstore.ErrUnavailable
+	ErrProjectCredentialKey         = projectcredentialstore.ErrKey
+	ErrProjectCredentialName        = projectcredentialstore.ErrName
 )
 
 type ProjectCredentialsRepo struct {
@@ -70,47 +65,16 @@ func (r *ProjectCredentialsRepo) ProjectCredentials(ctx context.Context, project
 	return out, nil
 }
 
-func projectCredentialCipher() (cipher.AEAD, error) {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(os.Getenv("AGENTFLOW_PROJECT_CREDENTIAL_KEY")))
-	if err != nil || len(key) != 32 {
-		return nil, ErrProjectCredentialKey
-	}
-	block, err := aes.NewCipher(key)
-	clear(key)
-	if err != nil {
-		return nil, ErrProjectCredentialKey
-	}
-	return cipher.NewGCMWithRandomNonce(block)
-}
-
-func (row projectCredentialRow) associatedData() []byte {
-	return []byte("loopforge/project-credential/v1\x00" + row.ProjectID + "\x00" + row.ID)
-}
-
-func (row projectCredentialRow) open(box cipher.AEAD) (map[string]string, error) {
-	data, err := box.Open(nil, nil, row.Ciphertext, row.associatedData())
-	if err != nil {
-		return nil, fmt.Errorf("无法解密项目凭据，请检查平台密钥")
-	}
-	defer clear(data)
-	var values map[string]string
-	if err := json.Unmarshal(data, &values); err != nil || len(values) == 0 {
-		return nil, fmt.Errorf("项目凭据数据无效")
-	}
-	return values, nil
-}
-
 func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, projectID, id string, create bool, input domain.ProjectCredentialInput) (domain.ProjectCredential, error) {
 	if err := input.Validate(); err != nil {
 		return domain.ProjectCredential{}, err
 	}
-	box, err := projectCredentialCipher()
+	box, err := projectcredentialstore.Cipher()
 	if err != nil {
 		return domain.ProjectCredential{}, err
 	}
 	row := projectCredentialRow{ID: id, ProjectID: projectID}
 	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var previous map[string]string
 		if !create {
 			if err := r.locking(tx).Where("project_id = ? AND id = ?", projectID, id).Take(&row).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -121,43 +85,14 @@ func (r *ProjectCredentialsRepo) SaveProjectCredential(ctx context.Context, proj
 			if row.ProjectID != projectID || row.ID != id {
 				return ErrProjectCredentialUnavailable
 			}
-			// Replacing every value also lets the owner recover after a key change.
-			if slices.ContainsFunc(input.Fields, func(field domain.ProjectCredentialVariableInput) bool { return field.Value == nil }) {
-				var err error
-				previous, err = row.open(box)
-				if err != nil {
-					return err
-				}
-			}
 		}
-		values := make(map[string]string, len(input.Fields))
-		names := make([]string, 0, len(input.Fields))
-		size := 0
-		for _, field := range input.Fields {
-			oldName := field.Name
-			if field.PreviousName != "" {
-				oldName = field.PreviousName
-			}
-			value := previous[oldName]
-			if field.Value != nil {
-				value = *field.Value
-			}
-			if value == "" || strings.ContainsRune(value, 0) {
-				return fmt.Errorf("请填写有效的 %s 值", field.Name)
-			}
-			size += len(field.Name) + len(value) + 2
-			if size > domain.ProjectCredentialEnvLimit {
-				return fmt.Errorf("凭据变量合计不能超过 64 KiB")
-			}
-			names = append(names, field.Name)
-			values[field.Name] = value
+		names, ciphertext, err := projectcredentialstore.Seal(box, projectID, id, input, row.Ciphertext)
+		if err != nil {
+			return err
 		}
 		row.Name, row.Kind, row.Disabled = strings.TrimSpace(input.Name), input.Kind, input.Disabled
 		row.UpdatedAt = time.Now().UTC()
-		row.Variables = mustJSON(names)
-		plaintext := mustJSON(values)
-		row.Ciphertext = box.Seal(nil, nil, plaintext, row.associatedData())
-		clear(plaintext)
+		row.Variables, row.Ciphertext = mustJSON(names), ciphertext
 		if create {
 			return tx.Create(&row).Error
 		}
@@ -196,14 +131,11 @@ func (r *ProjectCredentialsRepo) availableProjectCredentials(ctx context.Context
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	if len(ids) > 16 {
-		return nil, fmt.Errorf("一次最多绑定 16 条项目凭据")
+	if err := projectcredentialstore.BindingIDs(ids); err != nil {
+		return nil, err
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if seen[id] {
-			return nil, fmt.Errorf("绑定的项目凭据重复")
-		}
 		seen[id] = true
 	}
 	project, ok := r.projects.Project(projectID)
@@ -250,28 +182,15 @@ func (r *ProjectCredentialsRepo) AvailableProjectCredentialMetadata(ctx context.
 
 func projectCredentialMetadata(rows []projectCredentialRow) ([]domain.ProjectCredential, []string, error) {
 	items := make([]domain.ProjectCredential, 0, len(rows))
-	names := make([]string, 0, len(rows))
-	seen := make(map[string]bool)
 	for _, row := range rows {
 		item, err := row.metadata()
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, name := range item.Variables {
-			if err := domain.ValidateProjectCredentialVariable(name); err != nil {
-				return nil, nil, err
-			}
-			key := strings.ToUpper(name)
-			if seen[key] {
-				return nil, nil, fmt.Errorf("所选凭据的环境变量 %s 冲突", name)
-			}
-			seen[key] = true
-			names = append(names, name)
-		}
 		items = append(items, item)
 	}
-	sort.Strings(names)
-	return items, names, nil
+	names, err := projectcredentialstore.VariableNames(items)
+	return items, names, err
 }
 
 // ResolveProjectCredentialEnv requires all bindings in a saved workflow.
@@ -294,36 +213,11 @@ func (r *ProjectCredentialsRepo) ResolveAvailableProjectCredentialEnv(ctx contex
 }
 
 func projectCredentialEnvironment(rows []projectCredentialRow) (map[string]string, error) {
-	if len(rows) == 0 {
-		return nil, nil
-	}
-	box, err := projectCredentialCipher()
-	if err != nil {
-		return nil, err
-	}
-	env := make(map[string]string)
-	seen := make(map[string]bool)
-	size := 0
+	sealed := make([]projectcredentialstore.SealedCredential, 0, len(rows))
 	for _, row := range rows {
-		values, err := row.open(box)
-		if err != nil {
-			return nil, err
-		}
-		for name, value := range values {
-			if err := domain.ValidateProjectCredentialVariable(name); err != nil {
-				return nil, err
-			}
-			key := strings.ToUpper(name)
-			if seen[key] {
-				return nil, fmt.Errorf("所选凭据的环境变量 %s 冲突", name)
-			}
-			seen[key] = true
-			env[name] = value
-			size += len(name) + len(value) + 2
-		}
+		sealed = append(sealed, projectcredentialstore.SealedCredential{
+			Metadata: domain.ProjectCredential{ProjectID: row.ProjectID, ID: row.ID}, Ciphertext: row.Ciphertext,
+		})
 	}
-	if size > domain.ProjectCredentialEnvLimit {
-		return nil, fmt.Errorf("凭据变量合计不能超过 64 KiB")
-	}
-	return env, nil
+	return projectcredentialstore.Environment(sealed)
 }

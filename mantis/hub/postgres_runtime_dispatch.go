@@ -16,8 +16,31 @@ type RunnerDispatchProcessor func(ctx context.Context, ref storage.RunnerDispatc
 // RunnerDispatchVerifier checks a saved terminal result against its upstream key.
 type RunnerDispatchVerifier func(context.Context, Dispatch) error
 
+type runtimeExecutionProjects interface {
+	ListRuntimeRunnerTargets(context.Context, storage.ProjectKey, string) ([]storage.DispatchBinding, error)
+}
+
 type runtimeRunnerViews interface {
 	ListRuntimeDispatches(context.Context, storage.ProjectKey, string) ([]storage.RuntimeProjectDispatch, error)
+}
+
+type runtimeDispatchLinks interface {
+	ReadRunnerDispatchLink(context.Context, storage.RunnerDispatchRef, string) (storage.Dispatch, error)
+}
+
+func (s *PostgresRuntime) dispatchLink(ctx context.Context, backend runtimeDispatchLinks, actor Actor, project, request string) (DispatchLink, error) {
+	if err := projectAccess(actor, project); err != nil {
+		return DispatchLink{}, err
+	}
+	if !validID(request) {
+		return DispatchLink{}, fault("VALIDATION", "A request ID is required.")
+	}
+	ref := storage.RunnerDispatchRef{ProjectKey: s.projectKey(project), RequestID: request}
+	d, err := backend.ReadRunnerDispatchLink(ctx, ref, actor.runtimeCredential)
+	if err != nil {
+		return DispatchLink{}, err
+	}
+	return DispatchLink{DispatchView: runtimeDispatchView(request, d), TaskID: d.TaskID}, nil
 }
 
 func (s *PostgresRuntime) runnerExecutions() storage.RunnerExecutions {

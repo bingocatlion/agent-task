@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from "@mui/material";
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from "@mui/material";
 import { useShell } from "./Shell";
 
 export function TeamWorkspace() {
@@ -44,6 +44,9 @@ export function TeamWorkspace() {
             {error && <Alert severity="error">{error}</Alert>}
             <TextField autoFocus required type="url" label={t("团队地址", "Team address")} value={address}
               disabled={busy} onChange={event => setAddress(event.target.value)} />
+            <Typography variant="body2" color="text.secondary">
+              {t("从应用菜单「工作台」可返回本地。", "Use the Workspace menu to return to your local workspace.")}
+            </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>

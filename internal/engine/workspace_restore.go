@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 )
 
 // WorkspaceRestoreStatus is durable, so a refresh or another API instance sees
@@ -17,8 +17,8 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 	// Read the lease before the run. A restore clears the run's cleanup mark
 	// before releasing its lease, so a released lease is never paired with a
 	// stale cleanup mark (which would be reported as "idle" instead of "ready").
-	meta, _ := e.repo.WorkspaceCheckpoint(id)
-	run, ok := e.repo.RunState(id)
+	meta, _ := e.workspaces().WorkspaceCheckpoint(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return domain.WorkspaceRestoreStatus{}, fmt.Errorf("run not found")
 	}
@@ -35,8 +35,8 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 	case meta.RestoreStatus == "failed":
 		state.Status, state.Error = "failed", meta.RestoreError
 	case meta.RestoreStatus == "restoring":
-		state.Status, state.Error = "failed", repo.WorkspaceRestoreInterrupted
-	case run.WorkspaceCleanedAt.IsZero() || meta.SavedAt == nil:
+		state.Status, state.Error = "failed", runstore.WorkspaceRestoreInterrupted
+	case run.WorkspaceCleanedAt.IsZero():
 		state.Status = "ready"
 	}
 	return state, nil
@@ -46,7 +46,7 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 // owns its DB lease until restoration and binding acknowledgement have finished;
 // closing an HTTP request cannot release it while the Runner is still working.
 func (e *Engine) StartWorkspaceRestore(id string) (domain.WorkspaceRestoreStatus, error) {
-	run, ok := e.repo.RunState(id)
+	run, ok := e.runLifecycle.RunState(id)
 	if !ok {
 		return domain.WorkspaceRestoreStatus{}, fmt.Errorf("run not found")
 	}
@@ -57,8 +57,8 @@ func (e *Engine) StartWorkspaceRestore(id string) (domain.WorkspaceRestoreStatus
 	if err != nil || state.Status == "restoring" || state.Status == "ready" {
 		return state, err
 	}
-	token, err := e.repo.BeginWorkspaceRestore(id, time.Now().UTC())
-	if errors.Is(err, repo.ErrWorkspaceInUse) {
+	token, err := e.workspaces().BeginWorkspaceRestore(id, time.Now().UTC())
+	if errors.Is(err, runstore.ErrWorkspaceInUse) {
 		// Another API may have claimed the restore between our read and claim.
 		state, readErr := e.WorkspaceRestoreStatus(id)
 		if readErr == nil && (state.Status == "restoring" || state.Status == "ready") {
@@ -84,7 +84,7 @@ func (e *Engine) restoreWorkspaceInBackground(id, token string) {
 	var err error
 	for {
 		err = e.EnsureConversationWorkspace(ctx, id, token)
-		if !errors.Is(err, repo.ErrWorkspaceInUse) {
+		if !errors.Is(err, runstore.ErrWorkspaceInUse) {
 			break
 		}
 		select {
@@ -99,7 +99,7 @@ func (e *Engine) restoreWorkspaceInBackground(id, token string) {
 	if err != nil {
 		message = err.Error()
 	}
-	if finishErr := e.repo.FinishWorkspaceRestore(id, token, time.Now().UTC(), message); finishErr != nil {
+	if finishErr := e.workspaces().FinishWorkspaceRestore(id, token, time.Now().UTC(), message); finishErr != nil {
 		log.Printf("finish workspace restore %s: %v", id, finishErr)
 	}
 }

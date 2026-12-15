@@ -1,0 +1,45 @@
+{
+  "kind": "mongodb-v21-tauri-wkwebview-project-schedule-live-verification",
+  "passed": true,
+  "signedInstrumentedAcceptanceBundle": {
+    "appArchiveSHA256": "e95b6efaa2c990dc5d41b3d7c5aa28e4e3cff6b632679459f929f303d3ba8836",
+    "appExecutableSHA256": "b701e7f70074307f438e156cca68c307c75c08746e37b11647212b3dbe34fda1",
+    "tauriSourceManifestSHA256": "17c3ae926ac30befc1ce73136842167a22114d4dcec50e93f7ee4cd308716217",
+    "tauriCompilerTestInputsSHA256": "69d751d5be6d6db7b70cdb4697429026b548b03c28900cc83b860b898129be0a",
+    "modalDriverPatchSHA256": "b75d4a274e25ed441a81f4b4a62a5e09c25ee9e6c1881d860e4b03cb2ec10653",
+    "comboboxPatchSHA256": "a0dd6f2adbb7bf805a5e6c57a107ee1e5eccad00a1057eecc719055d01a66beb"
+  },
+  "productionReleaseNote": "Source-frozen test-only app uses stock signed DMG frontend and native sidecars, with verified separate candidate Portal/Hub/WASM assets loaded in its team child WebView.",
+  "productionReleaseDMGSourceSHA256": "2f67ce533230f72aa06d99fdeaf95e0544589dde05a1df900163a2d25f117bc2",
+  "currentPortalGeneratedAssetManifestSHA256": "32b09d6db02ed5ecb4c5485436076387f77b76ae08a0bd28cefffaba307e250d",
+  "separateNativeIPC": {
+    "passed": true,
+    "receiptSHA256": "ec2097fcbc23b86b1ab65bae67c9b7de5dca2e0dc05ae1e6e02156a8d4b06ec7",
+    "rawLogSHA256": "87182417886e9d29725b252cd6b887db51f48b8ea6627788b5953245895d9dfa"
+  },
+  "separateChromiumReceiptSHA256": "711d4780dcfc3d4f286e30bb40435e483fc0e14d0a7e69534df3503620688329",
+  "teamWKWebViewAndIndependentPeerReceipt": {
+    "projectId": "startup-project",
+    "scheduleId": "asset-223a50429770336becd10438",
+    "scheduleName": "WKWebView schedule 1603b1aa49e3",
+    "scopedHistory": true,
+    "skipped": true,
+    "surface": "tauri-wkwebview",
+    "version": 1,
+    "viewerStatus": 403,
+    "wasmSha256": "09f9f52c98c2744cca21f8d99c8a4b2b532fb81d525b4e4876ff2b57f850a141"
+  },
+  "passedAssertions": [
+    "Team child WebView within native main window",
+    "Portal WASM loaded and verified using SHA-256",
+    "Owner saved disabled schedule and second API independently read it",
+    "Viewer could read project scoped dispatched + skipped history and received 403 writing",
+    "No push to remote or production services"
+  ],
+  "minimumPhysicalAvailableBytes": 7276826624,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Fresh local MongoDB container and network removed, signed DMG detached, owned RAM ejected.",
+  "rawEvidenceFiles": 64,
+  "rawEvidenceManifestSHA256": "ca70afd900beda3d26bd7516edbabb5c62569c3df9f4be00e7eb49613e411b2e",
+  "teamWKWebViewRaceTargetSeconds": 14.55
+}

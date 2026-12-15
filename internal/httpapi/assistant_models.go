@@ -46,9 +46,10 @@ type assistantModelCatalog struct {
 	SponsoredModel  string   `json:"sponsoredModel,omitempty"`
 	SponsoredModels []string `json:"sponsoredModels,omitempty"`
 	// Engines lists the CLIs a signed-in user can switch between.
-	Engines             []assistantEngineOption   `json:"engines,omitempty"`
-	Preferences         *domain.AssistantDefaults `json:"preferences,omitempty"`
-	CursorModelsPending bool                      `json:"cursorModelsPending,omitempty"`
+	Engines             []assistantEngineOption          `json:"engines,omitempty"`
+	Preferences         *domain.AssistantDefaults        `json:"preferences,omitempty"`
+	ExecutionTarget     *domain.AssistantExecutionTarget `json:"executionTarget,omitempty"`
+	CursorModelsPending bool                             `json:"cursorModelsPending,omitempty"`
 }
 
 func prefetchAssistantModels() {}
@@ -259,6 +260,18 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	if current, ok := h.requestUser(c.Request, true); ok {
 		user, signedIn = h.repo.User(current.ID)
 	}
+	designer := c.Query("surface") == assistantSurfaceSOPDesigner
+	projectID := strings.TrimSpace(c.Query("projectId"))
+	if designer {
+		if !signedIn {
+			c.JSON(401, gin.H{"error": "请先登录后使用 AI 助手"})
+			return
+		}
+		if projectID == "" || !h.workbenchProjectAllowed(c, projectID, user.ID) {
+			c.JSON(403, gin.H{"error": "无权访问该项目"})
+			return
+		}
+	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
 	switch {
 	case usingSharedKey:
@@ -309,8 +322,22 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		var runnerLogin map[string]bool
-		if c.Query("schedule") == "1" {
-			projectID := strings.TrimSpace(c.Query("projectId"))
+		if designer {
+			runner := h.runnerTeamAccess().ResolveConversationRunnerDefaults(user.ID, projectID).Runner
+			if runner.ID != "" {
+				catalog.ExecutionTarget = &domain.AssistantExecutionTarget{Pool: domain.ExecutionModeRunner, RunnerID: runner.ID}
+			}
+			if runner.ID != "" && runner.OwnerUserID == user.ID {
+				runnerLogin = make(map[string]bool)
+				for i := range catalog.Engines {
+					option := &catalog.Engines[i]
+					if runner.SupportsProvider(option.ID) && runnerUsesLocalLogin(runner, option.ID) {
+						runnerLogin[option.ID] = true
+						option.Configured = true
+					}
+				}
+			}
+		} else if c.Query("schedule") == "1" {
 			runnerLogin = make(map[string]bool)
 			for i := range catalog.Engines {
 				engine := catalog.Engines[i].ID

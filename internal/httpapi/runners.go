@@ -360,18 +360,20 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 }
 
 func (h *runnersHandlers) platformRunnerStatus(ctx context.Context, projectID string, canEdit bool) (domain.PlatformRunnerStatus, error) {
-	loads, err := h.admissionStorage().LoadSnapshots(nil)
+	admission := h.admissionStorage()
+	loads, err := admission.LoadSnapshots(nil)
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
-	allowed, err := h.repo.PlatformRunnerPrivilegedSandbox(ctx)
+	settings := admission.PlatformRunnerSettings()
+	allowed, err := settings.PlatformRunnerPrivilegedSandbox(ctx)
 	if err != nil {
 		return domain.PlatformRunnerStatus{}, err
 	}
 	load := loads[runstore.PlatformAdmissionBucketKey]
 	status := domain.PlatformRunnerStatus{
 		Name: domain.PlatformRunnerName, Status: domain.RunnerStatusOffline,
-		RunLimit: h.repo.PlatformRunnerRunLimit(), CanEditLimit: canEdit, Load: &load,
+		RunLimit: settings.PlatformRunnerRunLimit(), CanEditLimit: canEdit, Load: &load,
 		AllowPrivilegedSandbox: allowed,
 	}
 	if h.engine != nil {
@@ -528,8 +530,9 @@ func (h *runnersHandlers) platformRunnerRunLimitSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "runLimit 需为非负整数，0 表示不限制"})
 		return
 	}
-	previous := h.repo.PlatformRunnerRunLimit()
-	if err := h.repo.SetPlatformRunnerRunLimit(*input.RunLimit, user.ID); err != nil {
+	settings := h.admissionStorage().PlatformRunnerSettings()
+	previous := settings.PlatformRunnerRunLimit()
+	if err := settings.SetPlatformRunnerRunLimit(*input.RunLimit, user.ID); err != nil {
 		respond(c, err)
 		return
 	}

@@ -37,7 +37,7 @@ func (h *runnersHandlers) platformRunnerPrivilegedSandboxSet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.repo.SetPlatformRunnerPrivilegedSandbox(c.Request.Context(), allowed, user.ID); err != nil {
+	if err := h.admissionStorage().PlatformRunnerSettings().SetPlatformRunnerPrivilegedSandbox(c.Request.Context(), allowed, user.ID); err != nil {
 		respond(c, err)
 		return
 	}
@@ -91,7 +91,7 @@ func (h *runnersHandlers) runnerPrivilegedSandboxSetting(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"allowed": false})
 		return
 	}
-	allowed, err := h.repo.RunnerPrivilegedSandbox(c.Request.Context(), runner)
+	allowed, err := h.admissionStorage().PlatformRunnerSettings().RunnerPrivilegedSandbox(c.Request.Context(), runner)
 	if err != nil {
 		respond(c, err)
 		return

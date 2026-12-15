@@ -67,6 +67,12 @@ func (e *Engine) ConfiguredRunnerBackend() RunnerBackend {
 	return e.executionConfiguration.Runners
 }
 
+// RunnerAdmissionStorage shares the selected admission backend with the
+// ordinary HTTP server. Native fixed runtimes have no flexible admission.
+func (e *Engine) RunnerAdmissionStorage() runstore.Admission {
+	return e.admissionStore
+}
+
 // RunnerArtifactStorage shares the execution artifact store with Runner uploads.
 func (e *Engine) RunnerArtifactStorage() runstore.Artifacts {
 	return e.artifacts()

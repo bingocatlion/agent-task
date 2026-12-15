@@ -239,20 +239,21 @@ func (e *Engine) submitAutoAssignRun(run domain.Run, candidates []autoAssignCand
 			sharedIDs = append(sharedIDs, candidate.runner.ID)
 		}
 	}
-	loads, err := e.admission().LoadSnapshots(sharedIDs)
+	admission := e.admission()
+	loads, err := admission.LoadSnapshots(sharedIDs)
 	if err != nil {
 		return err
 	}
-	for _, candidate := range rankAutoAssignCandidates(candidates, loads, e.repo.PlatformRunnerRunLimit()) {
+	for _, candidate := range rankAutoAssignCandidates(candidates, loads, admission.PlatformRunnerSettings().PlatformRunnerRunLimit()) {
 		bound := run
 		bound.ExecutionContext = candidate.bind(run.ExecutionContext)
 		bound.WorkflowSnapshot.ExecutorDefaults = candidate.executorDefaults
-		if admitted, err := e.admission().TryAdmitRunOnCandidate(bound, candidate.bucket()); err != nil || admitted {
+		if admitted, err := admission.TryAdmitRunOnCandidate(bound, candidate.bucket()); err != nil || admitted {
 			return err
 		}
 	}
 	run.Events = slices.DeleteFunc(run.Events, func(event domain.RunEvent) bool { return event.Type == "run.started" })
-	return e.admission().EnqueueProjectAutoRun(run)
+	return admission.EnqueueProjectAutoRun(run)
 }
 
 func (e *Engine) autoAssignPlan(run domain.Run, target string, runner *domain.Runner) (runstore.AutoAssignPlan, bool) {

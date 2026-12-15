@@ -688,3 +688,32 @@ func TestAutoAssignOfflineCloudPoolGracePublishesFailureAndRetries(t *testing.T)
 		t.Fatalf("retried auto-assign run did not bind to recovered pool runner: %+v", got)
 	}
 }
+
+func TestAutoAssignUsesSelectedPlatformSettings(t *testing.T) {
+	primary, selected := newAutoAssignFixture(t), newAutoAssignFixture(t)
+	primary.limit("", 1)
+	selected.limit("", 0)
+	selected.fixed("already-held", "")
+	pool := selected.machine("selected-pool", 0, false)
+	if err := selected.s.SetPlatformRunnerPrivilegedSandbox(context.Background(), true, 1); err != nil {
+		t.Fatal(err)
+	}
+	e := NewWithExecutionRuntime(primary.s, runtime.NewManager(t.TempDir()), nil, nil,
+		ExecutionConfiguration{Runners: selected.s.RunnersRepo},
+		ExecutionRuntimeStores{Lifecycle: selected.s.RunsRepo, Admission: selected.s.RunsRepo, Timeline: selected.s.RunsRepo})
+	e.ConfigureExecution("auto-api", "auto-host", time.Minute, false)
+	e.ConfigureCloudRunnerPool(CloudRunnerPool{Label: "auto-pool", Projects: []string{"*"}, Required: true})
+	if allowed, err := e.platformRunnerPrivilegedSandbox(context.Background()); err != nil || !allowed {
+		t.Fatalf("selected sandbox policy = %v, err = %v", allowed, err)
+	}
+	// The primary limit would filter out the only candidate before SQL admission.
+	selected.e = e
+	run := selected.start(selected.wf.ID, selected.ec)
+	got := selected.state(run.ID, "running")
+	if got.AdmissionState != "held" || got.ExecutionContext.ExecutionRunnerID != pool.ID {
+		t.Fatalf("selected platform assignment = %s, runner = %q", got.AdmissionState, got.ExecutionContext.ExecutionRunnerID)
+	}
+	if _, found := primary.s.RunState(run.ID); found {
+		t.Fatal("auto assignment leaked into the primary store")
+	}
+}

@@ -58,10 +58,21 @@ type ProjectAutoAdmission interface {
 	PromoteExecutionQueuedRuns(context.Context, ProjectAutoPlanner) (FixedQueueChanges, error)
 }
 
+// PlatformRunnerSettings belongs to the same backend as the platform
+// admission bucket. Pool runners share its sandbox policy.
+type PlatformRunnerSettings interface {
+	PlatformRunnerRunLimit() int
+	SetPlatformRunnerRunLimit(limit int, actorUserID int64) error
+	PlatformRunnerPrivilegedSandbox(context.Context) (bool, error)
+	SetPlatformRunnerPrivilegedSandbox(ctx context.Context, allowed bool, actorUserID int64) error
+	RunnerPrivilegedSandbox(context.Context, domain.Runner) (bool, error)
+}
+
 // Admission owns the slot reservation and FIFO transitions for both fixed
 // and flexible execution targets. Load snapshots and preflight are hints.
 // Only the committed write reserves a slot or changes the queue.
 type Admission interface {
+	PlatformRunnerSettings() PlatformRunnerSettings
 	LoadSnapshots(runnerIDs []string) (map[string]domain.RunnerLoad, error)
 	RunnerLoadSnapshots(ids []string) (map[string]domain.RunnerLoad, error)
 	RunWouldQueueOnAdmission(run domain.Run) (bool, error)

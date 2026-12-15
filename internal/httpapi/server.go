@@ -230,6 +230,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	d.conversationDeliveries = s.DeliveryRepo
 	runnerTasks := runnertaskstore.Store(s.RunnersRepo)
 	if e != nil {
+		if admission := e.RunnerAdmissionStorage(); admission != nil {
+			d.admissionStore = admission
+		}
 		if backend := e.ConfiguredRunnerBackend(); backend != nil {
 			d.runnerStore, d.runnerTeamStore, runnerTasks = backend, backend, backend
 			d.artifactStore = e.RunnerArtifactStorage()

@@ -19,6 +19,10 @@ type AutoAssignEvaluator = runstore.AutoAssignEvaluator
 
 var _ runstore.Admission = (*RunsRepo)(nil)
 
+func (r *RunsRepo) PlatformRunnerSettings() runstore.PlatformRunnerSettings {
+	return r.runners
+}
+
 func validProjectAutoRun(run domain.Run) bool {
 	ec := run.ExecutionContext
 	return isTopLevelSOP(run) && ec.ProjectID != "" && ec.WorkspaceRunID == "" &&

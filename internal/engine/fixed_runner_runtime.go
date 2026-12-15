@@ -241,5 +241,5 @@ func (e *Engine) platformRunnerPrivilegedSandbox(ctx context.Context) (bool, err
 	if e.repo == nil {
 		return false, nil
 	}
-	return e.repo.PlatformRunnerPrivilegedSandbox(ctx)
+	return e.admission().PlatformRunnerSettings().PlatformRunnerPrivilegedSandbox(ctx)
 }

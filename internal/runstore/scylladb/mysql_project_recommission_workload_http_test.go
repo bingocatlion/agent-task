@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/httpapi"
+	"agentflow/internal/runstore/scylladb"
+)
+
+const recommissionRunnerFixtureEnv = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
+
+func TestScyllaRecommissionFixtureHTTP(t *testing.T) {
+	if os.Getenv(recommissionRunnerFixtureEnv+"RECOMMISSION_WORKLOAD") != "http-complete" {
+		t.Skip("requires the disposable v28 fixture and its native Runner binary")
+	}
+	binary := os.Getenv(recommissionRunnerFixtureEnv + "RECOMMISSION_RUNNER_BINARY")
+	token := os.Getenv(recommissionRunnerFixtureEnv + "RECOMMISSION_RUNNER_SESSION")
+	if !filepath.IsAbs(binary) || !strings.HasPrefix(token, "afr_") || len(token) < 40 {
+		t.Fatal("missing the isolated Runner binary or its session")
+	}
+	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "1s")
+	scylladb.DriveScyllaRecommissionFixtureHTTP(t, func(ctx context.Context, stores scylladb.MySQLScyllaRecommissionWorkerStores, run domain.Run, settled func()) {
+		verifyRecommissionRunnerDaemon(t, ctx, stores, run, binary, token, settled)
+	})
+}
+
+type recommissionObservedResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *recommissionObservedResponse) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores scylladb.MySQLScyllaRecommissionWorkerStores,
+	run domain.Run, binary, token string, settled func(),
+) {
+	t.Helper()
+	runnerID := run.ExecutionContext.ExecutionRunnerID
+	machine, ok := stores.Runners.RunnerSessionByHash(fmt.Sprintf("%x", sha256.Sum256([]byte(token))))
+	if !ok || machine.ID != runnerID || machine.SessionExpiresAt == nil || time.Until(*machine.SessionExpiresAt) <= 5*time.Minute {
+		t.Fatal("could not resume the archived Runner session")
+	}
+	root := t.TempDir()
+	workspace := filepath.Join(root, "work")
+	state, err := json.Marshal(map[string]any{"runnerId": runnerID, "sessionToken": token, "expiresAt": machine.SessionExpiresAt})
+	statePath := filepath.Join(root, "state.json")
+	if err != nil || os.WriteFile(statePath, state, 0o600) != nil {
+		t.Fatal("could not create the private Runner state file")
+	}
+	var mu sync.Mutex
+	posts := make(map[string]int)
+	handler := httpapi.NewFixedRunnerLeaseHandler(stores.Runners, stores.Tasks)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		observed := &recommissionObservedResponse{ResponseWriter: w, status: http.StatusOK}
+		handler.ServeHTTP(observed, r)
+		if r.Method == http.MethodPost && observed.status == http.StatusOK {
+			mu.Lock()
+			posts[r.URL.Path]++
+			mu.Unlock()
+		}
+	}))
+	defer server.Close()
+	checkBadRunnerSession(t, ctx, server.URL)
+
+	cmd := exec.CommandContext(ctx, binary, "-server="+server.URL, "-state="+statePath, "-workspace="+workspace,
+		"-heartbeat=1s", "-long-poll=3s", "-concurrency=1", "-auto-update=false")
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("could not start the native Runner daemon: %v", err)
+	}
+	done := make(chan struct{})
+	var exit error
+	go func() {
+		exit = cmd.Wait()
+		close(done)
+	}()
+	defer func() {
+		select {
+		case <-done:
+		default:
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		log := output.String()
+		if strings.Contains(log, token) {
+			t.Error("the Runner daemon logged a fixture session credential")
+		}
+		if t.Failed() {
+			t.Log(strings.ReplaceAll(log, token, "[redacted]"))
+		}
+	}()
+	settled()
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("could not stop the real Runner daemon: %v", err)
+	}
+	select {
+	case <-done:
+		if exit != nil || !strings.Contains(output.String(), "runner stopped") {
+			t.Fatalf("Runner daemon did not drain cleanly: %v", exit)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("Runner daemon did not exit after SIGTERM")
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "runs", run.ID)); !os.IsNotExist(err) {
+		t.Fatal("Run workspace still exists after the Runner reported cleanup")
+	}
+	present, found := stores.Runners.Runner(runnerID)
+	if !found || present.Status != domain.RunnerStatusOffline || present.SessionTokenHash != machine.SessionTokenHash ||
+		present.SessionExpiresAt == nil || !present.SessionExpiresAt.After(*machine.SessionExpiresAt) {
+		t.Fatal("Runner daemon did not renew and gracefully disconnect the original session")
+	}
+	mu.Lock()
+	requests := maps.Clone(posts)
+	mu.Unlock()
+	verifyRecommissionRunnerTaskHTTP(t, stores, run, requests)
+	fmt.Println("RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect")
+}
+
+func checkBadRunnerSession(t *testing.T, ctx context.Context, base string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/runners/tasks/claim", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer afr_invalid_fixture_runner")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Runner task route could not be reached: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("Runner task route accepted an invalid session: HTTP %d", res.StatusCode)
+	}
+}
+
+func verifyRecommissionRunnerTaskHTTP(t *testing.T, stores scylladb.MySQLScyllaRecommissionWorkerStores, run domain.Run, posts map[string]int) {
+	t.Helper()
+	if posts["/runners/heartbeat"] == 0 || posts["/runners/disconnect"] != 1 || posts["/runners/tasks/claim"] != 2 {
+		t.Fatalf("missing Runner heartbeat, two successful task claims or graceful disconnect: %v", posts)
+	}
+	var script, cleanup domain.RunnerTask
+	for _, entry := range stores.Tasks.RunnerTasks() {
+		if entry.RunID != run.ID {
+			continue
+		}
+		task, found := stores.Tasks.RunnerTask(entry.ID)
+		if !found {
+			t.Fatal("could not read the completed Runner task")
+		}
+		if task.Action == domain.RunnerTaskActionCleanupRun && cleanup.ID == "" {
+			cleanup = task
+		} else if task.Action == "" && script.ID == "" {
+			script = task
+		} else {
+			t.Fatal("unexpected Runner task in the newly settled Run")
+		}
+	}
+	for _, task := range []domain.RunnerTask{script, cleanup} {
+		if task.ID == "" || task.Status != domain.RunnerTaskSuccess || task.ExitCode == nil || *task.ExitCode != 0 || task.Attempt != 1 {
+			t.Fatal("missing successful native script or cleanup receipt")
+		}
+		path := "/runners/tasks/" + task.ID
+		if posts[path+"/start"] != 1 || posts[path+"/events"] == 0 || posts[path+"/complete"] != 1 {
+			t.Fatalf("missing ordinary HTTP calls for the %q task: %v", task.Action, posts)
+		}
+		kind, result := "stdout", "recommission-ok"
+		if task.Action == domain.RunnerTaskActionCleanupRun {
+			kind, result = "system", "run sandbox and workspace removed"
+		}
+		if strings.TrimSpace(task.Result) != result || !slices.ContainsFunc(stores.Tasks.RunnerTaskEvents(task.ID), func(event domain.RunnerTaskEvent) bool {
+			return event.Type == kind && strings.TrimSpace(event.Data) == result
+		}) {
+			t.Fatalf("missing the %q Runner diagnostic or persisted output", kind)
+		}
+	}
+}

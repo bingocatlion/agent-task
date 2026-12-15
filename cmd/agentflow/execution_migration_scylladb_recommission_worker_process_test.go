@@ -201,7 +201,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 			reject(digest, id, "", workload)
 		}
 		if complete {
-			loaded := f.invokeScyllaRecommissionWorkload(t, "complete", worker, auditorPassword, digest)
+			phase := "complete"
+			if f.recommissionRunnerSession != "" {
+				phase = "http-complete"
+			}
+			loaded := f.invokeScyllaRecommissionWorkload(t, phase, worker, auditorPassword, digest)
 			if loaded != *workload {
 				t.Fatal("Runner completion differs from the staged workload")
 			}
@@ -264,20 +268,25 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 }
 
 const scyllaRecommissionWorkloadFixtureBinaryEnv = scyllaMigrationFixturePrefix + "RECOMMISSION_WORKLOAD_BINARY"
+const scyllaRecommissionRunnerFixtureBinaryEnv = scyllaMigrationFixturePrefix + "RECOMMISSION_RUNNER_BINARY"
 
 func (f mysqlScyllaHandoffFixture) invokeScyllaRecommissionWorkload(t *testing.T, phase string, worker scylladb.ConnectionConfig,
 	auditorPassword, decisionSHA string,
 ) scylladb.MySQLScyllaRecommissionWorkload {
 	t.Helper()
 	binary := os.Getenv(scyllaRecommissionWorkloadFixtureBinaryEnv)
-	if !filepath.IsAbs(binary) || worker.Keyspace != "mantis_test_mysql_scylla_stage" || phase != "submit" && phase != "complete" {
+	if !filepath.IsAbs(binary) || worker.Keyspace != "mantis_test_mysql_scylla_stage" ||
+		phase != "submit" && phase != "complete" && phase != "http-complete" {
 		t.Fatal("invalid isolated recommission workload fixture entrypoint")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
 	defer cancel()
 	entry := "TestScyllaRecommissionFixtureSubmit"
-	if phase == "complete" {
+	switch phase {
+	case "complete":
 		entry = "TestScyllaRecommissionFixtureComplete"
+	case "http-complete":
+		entry = "TestScyllaRecommissionFixtureHTTP"
 	}
 	cmd := exec.CommandContext(ctx, binary, "-test.run=^"+entry+"$", "-test.count=1", "-test.v")
 	cmd.Env = []string{"TMPDIR=" + os.TempDir(), scyllaMigrationFixturePrefix + "RECOMMISSION_WORKLOAD=" + phase,
@@ -292,10 +301,29 @@ func (f mysqlScyllaHandoffFixture) invokeScyllaRecommissionWorkload(t *testing.T
 	} else {
 		cmd.Env = append(cmd.Env, scyllaReturnAuditorPasswordEnv+"="+auditorPassword, scyllaRecommissionWorkerPasswordEnv+"="+worker.Password)
 	}
+	if phase == "http-complete" {
+		runner := os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv)
+		if !filepath.IsAbs(runner) || f.recommissionRunnerSession == "" {
+			t.Fatal("invalid isolated Runner daemon fixture entrypoint")
+		}
+		cmd.Env = append(cmd.Env, scyllaRecommissionRunnerFixtureBinaryEnv+"="+runner,
+			scyllaMigrationFixturePrefix+"RECOMMISSION_RUNNER_SESSION="+f.recommissionRunnerSession, "PATH=/usr/bin:/bin")
+	}
 	output, err := cmd.CombinedOutput()
-	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, worker.Password))
+	secrets := append(append([]string{}, f.cli.secrets...), auditorPassword, worker.Password)
+	if f.recommissionRunnerSession != "" {
+		secrets = append(secrets, f.recommissionRunnerSession)
+	}
+	redact := reverseHandoffFixtureRedactor(secrets)
 	if err != nil || redact.Replace(string(output)) != string(output) {
 		t.Fatalf("recommission workload fixture %s failed: %v %s", phase, err, redact.Replace(string(output)))
+	}
+	if phase == "http-complete" {
+		const transportProof = "RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect"
+		if !strings.Contains(string(output), transportProof) {
+			t.Fatal("the real Runner did not report the verified transport evidence")
+		}
+		t.Log(transportProof)
 	}
 	for _, line := range strings.Split(string(output), "\n") {
 		fields := strings.Fields(line)

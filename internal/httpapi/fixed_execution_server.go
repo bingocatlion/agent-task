@@ -380,16 +380,9 @@ func registerFixedRunnerMachineRoutes(g *gin.Engine, runner *runnersHandlers, he
 	for _, prefix := range []string{"/runners", "/api/runners"} {
 		g.POST(prefix+"/register", runner.runnerRegister)
 		g.POST(prefix+"/deregister", runner.runnerDeregister)
-		g.POST(prefix+"/disconnect", runner.runnerDisconnect)
-		g.POST(prefix+"/heartbeat", runner.runnerHeartbeat)
-		g.POST(prefix+"/tasks/claim", runner.runnerTaskClaim)
-		g.POST(prefix+"/tasks/:id/start", runner.runnerTaskStart)
-		g.POST(prefix+"/tasks/:id/lease/renew", runner.runnerTaskLeaseRenew)
-		g.POST(prefix+"/tasks/:id/events", runner.runnerTaskEventsIngest)
-		g.POST(prefix+"/tasks/:id/complete", runner.runnerTaskComplete)
+		registerFixedRunnerLeaseRoutes(g, prefix, runner)
 		g.PUT(prefix+"/tasks/:id/output-file", runner.runnerTaskOutputFile)
 		g.GET(prefix+"/tasks/:id/input-file", runner.runnerTaskInputFile)
-		g.GET(prefix+"/tasks/:id/control", runner.runnerTaskControl)
 	}
 	g.GET("/runners/health", health)
 	g.GET("/runners/connect", runner.runnerControlConnect)
@@ -399,6 +392,31 @@ func registerFixedRunnerMachineRoutes(g *gin.Engine, runner *runnersHandlers, he
 	g.GET("/runners/install.sh", serveBindCLIScript)
 	g.GET("/runners/agentflow-runner", serveRunnerBinary)
 	g.GET("/runners/agentflow-gate-mcp", serveGateMCPBinary)
+}
+
+// NewFixedRunnerLeaseHandler serves the ordinary heartbeat and task lease
+// routes for an already authenticated storage deployment. Its caller supplies
+// the authorized Runner registry and task store before opening an HTTP listener.
+func NewFixedRunnerLeaseHandler(registry runnerstore.Registry, tasks runnertaskstore.Store) http.Handler {
+	controls := newRunnerControlHub()
+	runner := &runnersHandlers{deps: &deps{fixedExecution: true, runnerStore: registry},
+		taskStore: tasks, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: controls}
+	g := gin.New()
+	_ = g.SetTrustedProxies(nil)
+	g.Use(gin.Recovery(), securityHeaders())
+	registerFixedRunnerLeaseRoutes(g, "/runners", runner)
+	return g
+}
+
+func registerFixedRunnerLeaseRoutes(g *gin.Engine, prefix string, runner *runnersHandlers) {
+	g.POST(prefix+"/disconnect", runner.runnerDisconnect)
+	g.POST(prefix+"/heartbeat", runner.runnerHeartbeat)
+	g.POST(prefix+"/tasks/claim", runner.runnerTaskClaim)
+	g.POST(prefix+"/tasks/:id/start", runner.runnerTaskStart)
+	g.POST(prefix+"/tasks/:id/lease/renew", runner.runnerTaskLeaseRenew)
+	g.POST(prefix+"/tasks/:id/events", runner.runnerTaskEventsIngest)
+	g.POST(prefix+"/tasks/:id/complete", runner.runnerTaskComplete)
+	g.GET(prefix+"/tasks/:id/control", runner.runnerTaskControl)
 }
 
 func fixedExecutionUnavailable(c *gin.Context) {

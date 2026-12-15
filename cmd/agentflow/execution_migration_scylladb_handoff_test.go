@@ -35,6 +35,7 @@ type mysqlScyllaHandoffFixture struct {
 	admin                     *gocql.Session
 	sourceAdmin, sourceReader *sql.DB
 	intent                    scylladb.MySQLScyllaHandoffIntent
+	recommissionRunnerSession string
 }
 
 func TestMySQLScyllaProjectMigrationHandoff(t *testing.T) {

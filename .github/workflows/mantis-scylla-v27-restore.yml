@@ -57,14 +57,20 @@ jobs:
         run: |
           bash scripts/build-chatbot.sh
           make mantis-execution-web
+      - name: Prepare the Runner native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build the native binary and restore test
         env:
           GOFLAGS: -buildvcs=true
         run: |
           go build -ldflags="-s -w" -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -ldflags="-s -w" -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/agentflow-restore.test" ./cmd/agentflow
           go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/scylla-workload.test" ./internal/runstore/scylladb
-          (cd "$RUNNER_TEMP" && sha256sum mantis-execution agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum mantis-execution mantis-runner agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
       - name: Verify recommission CLI and mandatory heartbeat
         run: |
           "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker)' -test.count=1 -test.v \
@@ -79,6 +85,7 @@ jobs:
             | tee "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadIndexesExactQueuedAndReleased (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadTaskDiagnostics (' "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestRecommissionWorkloadPresenceTransitions (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestPinnedNativeWorkerPreservesForeignClaimGuard (' "$EVIDENCE_DIR/workload-tests.log"
       - name: Pull pinned Linux ARM64 MySQL image
         run: |
@@ -88,7 +95,7 @@ jobs:
           python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store" \
-            "$RUNNER_TEMP/scylla-workload.test"
+            "$RUNNER_TEMP/scylla-workload.test" "$RUNNER_TEMP/mantis-runner"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

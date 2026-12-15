@@ -345,7 +345,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		receipt.Rows["runners"] != 1 || receipt.Rows["runner_tasks"] != wantTasks || receipt.Rows["runner_task_events"] != wantEvents ||
 		receipt.RetiredRunnerSessions != 1 || receipt.VerifiedStageSHA256 != verifiedStage || len(receipt.RunnerHistorySHA256) != 64 ||
 		receipt.Source != intent.Source || receipt.NativeSnapshotSHA256 != plan.NativeSnapshotSHA256 || receipt.ReleaseSHA256 != release.ReleaseSHA256 ||
-		bytes.Contains(written, []byte(strings.Repeat("c", 64))) {
+		bytes.Contains(written, []byte(f.nativeRunnerSessionHash())) {
 		t.Fatalf("offline reconciliation receipt did not bind the exact retired Runner history: %+v %v", receipt, err)
 	}
 	if replay, err := invoke(migrationScyllaReconciliationStage, true); err != nil || !bytes.Equal(replay, written) {
@@ -366,7 +366,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 	}
 	run := runs[0]
 	machine, found := store.Runner(run.ExecutionContext.ExecutionRunnerID)
-	_, oldSession := store.RunnerSessionByHash(strings.Repeat("c", 64))
+	_, oldSession := store.RunnerSessionByHash(f.nativeRunnerSessionHash())
 	tasks := store.RunnerTasks()
 	t.Cleanup(store.Close)
 	if !found || machine.Status != domain.RunnerStatusOffline || machine.SessionTokenHash != "" || machine.SessionExpiresAt != nil ||

@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -224,14 +226,25 @@ func (f mysqlScyllaHandoffFixture) seedNativeHandoffWorkflow(t *testing.T, core 
 	return run
 }
 
+func (f mysqlScyllaHandoffFixture) nativeRunnerSessionHash() string {
+	if f.recommissionRunnerSession == "" {
+		return strings.Repeat("c", 64)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(f.recommissionRunnerSession)))
+}
+
 func (f mysqlScyllaHandoffFixture) prepareNativeHandoffRun(t *testing.T, core scyllaRunStores, workflow domain.WorkflowDefinition) domain.Run {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC()
 	expires := now.Add(15 * time.Minute)
 	project, runner := f.intent.Stage.ProjectID, "fixture-scylla-handoff-runner"
-	machine := domain.Runner{ID: runner, OwnerUserID: myScyllaFixtureUser, OS: "darwin", Arch: "arm64",
-		SessionTokenHash: strings.Repeat("c", 64), SessionExpiresAt: &expires,
+	os, arch := "darwin", "arm64"
+	if f.recommissionRunnerSession != "" {
+		os, arch = runtime.GOOS, runtime.GOARCH
+	}
+	machine := domain.Runner{ID: runner, OwnerUserID: myScyllaFixtureUser, OS: os, Arch: arch,
+		SessionTokenHash: f.nativeRunnerSessionHash(), SessionExpiresAt: &expires,
 		RunnerVersion: domain.RunnerVersionRecoverableWorkspaceCleanup,
 		Status:        domain.RunnerStatusOnline, LastSeenAt: &now, NativeSandboxAvailable: true,
 		Runtimes: []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}}}

@@ -6,22 +6,30 @@ umask 077
 
 scylla_smoke=0
 workload_test=''
+runner=''
 if [[ $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
   evidence=$2
-elif [[ ( $# == 3 || $# == 4 ) && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
+elif [[ $# -ge 3 && $# -le 5 && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
   execution=$1
   agentflow_test=$2
   evidence=$3
-  if [[ $# == 4 ]]; then
+  if [[ $# -ge 4 ]]; then
     if [[ $4 != /* || ! -f $4 || ! -x $4 ]]; then
       echo 'The workload test binary must be an absolute, executable file.' >&2
       exit 2
     fi
     workload_test=$4
   fi
+  if [[ $# == 5 ]]; then
+    if [[ $5 != /* || ! -f $5 || ! -x $5 ]]; then
+      echo 'The Runner binary must be an absolute, executable file.' >&2
+      exit 2
+    fi
+    runner=$5
+  fi
 else
-  echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory [/absolute/workload.test]" >&2
+  echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory [/absolute/workload.test [/absolute/mantis-runner]]" >&2
   echo "       $0 --scylla-smoke /absolute/evidence-directory" >&2
   exit 2
 fi
@@ -340,6 +348,7 @@ export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$workload_test"
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$runner"
 export TMPDIR="$scratch/test-tmp"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN="fixture:$(cat -- "$scratch/mysql-admin.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN="fixture_reader:$(cat -- "$scratch/mysql-reader.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
@@ -361,6 +370,10 @@ for phase in "${phases[@]}"; do
     exit 1
   fi
 done
+if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect' "$scratch/test.raw"; then
+  printf 'Missing verified Runner daemon transport evidence\n' >> "$scratch/test.raw"
+  exit 1
+fi
 subtests=(mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation \

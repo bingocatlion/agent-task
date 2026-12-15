@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -63,6 +64,9 @@ func TestMySQLScyllaReverseNativeIssueDispatch(t *testing.T) {
 		seedMySQLScyllaIssueDispatch(t, f)
 		f.seedScyllaReverseNativeIssueWorkflow(t)
 	})
+	if os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv) != "" {
+		f.recommissionRunnerSession = "afr_" + rand.Text() + rand.Text()
+	}
 	f.query(t, fmt.Sprintf("REVOKE MODIFY ON TABLE %s FROM %q", f.table("mysql_issue_dispatch_imports"), f.candidate.Stager))
 	f.sealStaging(t)
 	authorized, authRaw, err := f.decision(ctx, string(scylladb.AuthorizeMySQLScyllaHandoff), f.cli.source, f.intent)

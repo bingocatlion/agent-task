@@ -21,14 +21,15 @@ import (
 )
 
 const (
-	workloadFixtureEnv     = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
-	workloadFixtureProject = "mysql-scylla-original-project"
-	workloadFixtureRunner  = "fixture-scylla-handoff-runner"
-	workloadFixtureOwner   = int64(9007199254740881)
-	workloadFixtureAuditor = "fixture_scylla_return_auditor"
-	workloadFixtureWorker  = "fixture_scylla_recommission_worker"
-	workloadFixtureScript  = "printf 'recommission-ok'"
-	workloadFixtureFlow    = "fixture-scylla-recommission-flow"
+	workloadFixtureEnv         = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
+	workloadFixtureProject     = "mysql-scylla-original-project"
+	workloadFixtureRunner      = "fixture-scylla-handoff-runner"
+	workloadFixtureOwner       = int64(9007199254740881)
+	workloadFixtureAuditor     = "fixture_scylla_return_auditor"
+	workloadFixtureWorker      = "fixture_scylla_recommission_worker"
+	workloadFixtureScript      = "printf 'recommission-ok'"
+	workloadFixtureFlow        = "fixture-scylla-recommission-flow"
+	workloadFixtureDispatchKey = "fixture-recommission-native-01"
 )
 
 func workloadFixtureInputs(t *testing.T, phase string) (MySQLScyllaCandidate, string, runstore.Dispatch, string) {
@@ -48,7 +49,7 @@ func workloadFixtureInputs(t *testing.T, phase string) (MySQLScyllaCandidate, st
 		Hosts: []string{get("HOST")}, Port: port, DataCenter: get("DATACENTER"), ServerName: get("SERVER_NAME"),
 		CAFile: get("CA_FILE"), Keyspace: get("KEYSPACE"), Username: "cassandra",
 	}}
-	dispatch := runstore.Dispatch{ProjectID: workloadFixtureProject, DispatchKey: "fixture-recommission-native-01", Fingerprint: strings.Repeat("f", 64)}
+	dispatch := runstore.Dispatch{ProjectID: workloadFixtureProject, DispatchKey: workloadFixtureDispatchKey, Fingerprint: strings.Repeat("f", 64)}
 	id, err := RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
 		t.Fatal(err)
@@ -139,14 +140,28 @@ func TestScyllaRecommissionFixtureSubmit(t *testing.T) {
 }
 
 func TestScyllaRecommissionFixtureComplete(t *testing.T) {
-	candidate, digest, dispatch, id := workloadFixtureInputs(t, "complete")
+	fixture := openScyllaRecommissionFixtureWorkload(t, "complete")
+	completeScyllaRecommissionFixture(t, fixture)
+}
+
+type scyllaRecommissionFixtureWorkload struct {
+	target              *mySQLScyllaTarget
+	stores              MySQLScyllaRecommissionWorkerStores
+	ctx                 context.Context
+	run                 domain.Run
+	digest, fingerprint string
+}
+
+func openScyllaRecommissionFixtureWorkload(t *testing.T, phase string) scyllaRecommissionFixtureWorkload {
+	t.Helper()
+	candidate, digest, dispatch, id := workloadFixtureInputs(t, phase)
 	auditor := os.Getenv("MANTIS_EXECUTION_SCYLLADB_RETURN_AUDITOR_PASSWORD")
 	worker := os.Getenv("MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_WORKER_PASSWORD")
 	if auditor == "" || worker == "" || auditor == worker || os.Getenv(workloadFixtureEnv+"ADMIN_PASSWORD") != "" {
 		t.Fatal("completion requires only the separate auditor and commissioned Worker credentials")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	decision, handoff, intent, err := loadScyllaRecommissionStartup(ctx, candidate, workloadFixtureAuditor, auditor, digest)
 	if err != nil || intent.NextWorkerRole != workloadFixtureWorker {
 		t.Fatal("could not verify fixture Worker authority")
@@ -155,8 +170,8 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal("could not open the authenticated fixture Worker and observer")
 	}
-	defer target.admin.Close()
-	defer target.recommission.worker.Close()
+	t.Cleanup(target.admin.Close)
+	t.Cleanup(target.recommission.worker.Close)
 	requireWorkloadFixtureAuthority(t, ctx, target, digest, true)
 	if err := target.checkRecommissionRuntimeRoles(ctx, target.recommission.worker, workloadFixtureWorker); err != nil {
 		t.Fatal(err)
@@ -171,20 +186,19 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 		run.WorkflowSnapshot.Nodes[0].Script != workloadFixtureScript || len(run.RepositoryContexts()) != 0 {
 		t.Fatal("unexpected workload dispatch")
 	}
-	wait := func(stage string, ready func() bool) {
-		t.Helper()
-		for !ready() {
-			select {
-			case <-ctx.Done():
-				t.Fatalf("timed out waiting for %s", stage)
-			case <-time.After(100 * time.Millisecond):
-			}
-		}
-	}
+	return scyllaRecommissionFixtureWorkload{target: target, stores: stores, ctx: ctx, run: run,
+		digest: digest, fingerprint: dispatch.Fingerprint}
+}
+
+func completeScyllaRecommissionFixture(t *testing.T, fixture scyllaRecommissionFixtureWorkload) {
+	t.Helper()
+	target, stores, ctx, run := fixture.target, fixture.stores, fixture.ctx, fixture.run
+	id := run.ID
+	var err error
 	claim := func(action, taskID string) domain.RunnerTask {
 		t.Helper()
 		var task domain.RunnerTask
-		wait("Runner task "+taskID, func() bool {
+		waitScyllaRecommissionFixture(t, ctx, "Runner task "+taskID, func() bool {
 			var found bool
 			task, found, err = stores.Tasks.ClaimRunnerTask(workloadFixtureRunner, []string{"terminal"}, time.Now(), time.Minute, true)
 			if err != nil {
@@ -253,7 +267,31 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 	if err := stores.Tasks.CompleteRunnerTask(cleanup.ID, workloadFixtureRunner, cleanup.Attempt, domain.RunnerTaskSuccess, &exit, cleanupEvent.Data, "", nil, outputs, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	wait("terminal Run, cleanup and queue acknowledgement", func() bool {
+	fixture.waitForSettlement(t)
+	for taskID, want := range map[string]domain.RunnerTaskEvent{scriptID: scriptEvent, cleanup.ID: cleanupEvent} {
+		events := stores.Tasks.RunnerTaskEventsAfter(taskID, 0)
+		record, ok := stores.Tasks.RunnerTask(taskID)
+		if !ok || record.Status != domain.RunnerTaskSuccess || record.Result != want.Data || len(events) != 1 || events[0] != want {
+			t.Fatalf("terminal %s diagnostic or Runner result changed", want.Type)
+		}
+	}
+	fixture.printCompletion(t)
+}
+
+// DriveScyllaRecommissionFixtureHTTP lets the external test use the production
+// HTTP handlers over the disposable fixture's authenticated stores.
+func DriveScyllaRecommissionFixtureHTTP(t *testing.T, drive func(context.Context, MySQLScyllaRecommissionWorkerStores, domain.Run, func())) {
+	t.Helper()
+	fixture := openScyllaRecommissionFixtureWorkload(t, "http-complete")
+	drive(fixture.ctx, fixture.stores, fixture.run, func() { fixture.waitForSettlement(t) })
+	fixture.waitForSettlement(t)
+	fixture.printCompletion(t)
+}
+
+func (fixture scyllaRecommissionFixtureWorkload) waitForSettlement(t *testing.T) {
+	t.Helper()
+	target, stores, ctx, id := fixture.target, fixture.stores, fixture.ctx, fixture.run.ID
+	waitScyllaRecommissionFixture(t, ctx, "terminal Run, cleanup and queue acknowledgement", func() bool {
 		current, found, err := target.runs.ReadFixedRunAdmission(ctx, id)
 		if err != nil || !found {
 			t.Fatalf("could not read workload admission: %v", err)
@@ -263,8 +301,9 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 		}
 		run := current.Run
 		node := run.Nodes["shell"]
-		if run.Status != "succeeded" || run.WorkspaceCleanedAt.IsZero() || node == nil || node.Status != "succeeded" || node.Output != string(stdout) || len(run.Artifacts) != 0 {
-			t.Fatal("unexpected final native Run result")
+		if run.Status != "succeeded" || run.WorkspaceCleanedAt.IsZero() || node == nil || node.Status != "succeeded" ||
+			strings.TrimSuffix(node.Output, "\n") != "recommission-ok" || len(run.Artifacts) != 0 {
+			t.Fatalf("unexpected final native Run result: status=%q, cleaned=%t", run.Status, !run.WorkspaceCleanedAt.IsZero())
 		}
 		pending, err := stores.Admission.queue.Pending(ctx, workloadFixtureRunner, 1)
 		if err != nil {
@@ -279,13 +318,21 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 		}
 		return true
 	})
-	for taskID, want := range map[string]domain.RunnerTaskEvent{scriptID: scriptEvent, cleanup.ID: cleanupEvent} {
-		events := stores.Tasks.RunnerTaskEventsAfter(taskID, 0)
-		record, ok := stores.Tasks.RunnerTask(taskID)
-		if !ok || record.Status != domain.RunnerTaskSuccess || record.Result != want.Data || len(events) != 1 || events[0] != want {
-			t.Fatalf("terminal %s diagnostic or Runner result changed", want.Type)
+}
+
+func waitScyllaRecommissionFixture(t *testing.T, ctx context.Context, stage string, ready func() bool) {
+	t.Helper()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s", stage)
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	requireWorkloadFixtureAuthority(t, ctx, target, digest, true)
-	fmt.Printf("RECOMMISSION_WORKLOAD run_id=%s fingerprint=%s\n", id, dispatch.Fingerprint)
+}
+
+func (fixture scyllaRecommissionFixtureWorkload) printCompletion(t *testing.T) {
+	t.Helper()
+	requireWorkloadFixtureAuthority(t, fixture.ctx, fixture.target, fixture.digest, true)
+	fmt.Printf("RECOMMISSION_WORKLOAD run_id=%s fingerprint=%s\n", fixture.run.ID, fixture.fingerprint)
 }

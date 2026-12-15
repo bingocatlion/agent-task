@@ -24,10 +24,11 @@ func (workload MySQLScyllaRecommissionWorkload) Validate() error {
 }
 
 type scyllaRecommissionWorkloadRows struct {
-	byTable    map[string][]ScyllaMySQLReverseNativeRow
-	headBefore *ScyllaMySQLReverseNativeRow
-	headAfter  *ScyllaMySQLReverseNativeRow
-	added      int
+	byTable     map[string][]ScyllaMySQLReverseNativeRow
+	headBefore  *ScyllaMySQLReverseNativeRow
+	headAfter   *ScyllaMySQLReverseNativeRow
+	runnerAfter *ScyllaMySQLReverseNativeRow
+	added       int
 }
 
 func (target *mySQLScyllaTarget) scanWorkerActivationHistory(ctx context.Context, project string,
@@ -71,7 +72,7 @@ func (delta *scyllaRecommissionWorkloadRows) capture(scan *scyllaRecommissionSca
 		return err
 	}
 	before, existed := scan.baseline.rows[key]
-	if existed && table != fixedAdmissionQueueTable {
+	if existed && table != fixedAdmissionQueueTable && table != runnerRegistryTable {
 		_, err := scan.match(table, columns, cells)
 		return err
 	}
@@ -79,7 +80,19 @@ func (delta *scyllaRecommissionWorkloadRows) capture(scan *scyllaRecommissionSca
 	for i, cell := range cells {
 		row.Cells[i] = cell.data
 	}
-	if existed && row.number("kind") == fixedAdmissionHeadKind && !sameRecommissionCells(row, before) {
+	// A full scan can encounter presence before the Run. Hold the exact
+	// changed row for validation against the pinned command, without changing
+	// either the archived expectation or the live snapshot digest.
+	if existed && table == runnerRegistryTable && !sameRecommissionCells(row, before) {
+		if delta.runnerAfter != nil {
+			return errors.New("ScyllaDB recommissioned workload changed multiple Runner registrations")
+		}
+		after := cloneRecommissionRow(row)
+		delta.runnerAfter = &after
+		_, err := scan.match(table, columns, recommissionCells(before))
+		return err
+	}
+	if existed && table == fixedAdmissionQueueTable && row.number("kind") == fixedAdmissionHeadKind && !sameRecommissionCells(row, before) {
 		if delta.headAfter != nil {
 			return errors.New("ScyllaDB recommissioned workload changed multiple archived Runner queue heads")
 		}

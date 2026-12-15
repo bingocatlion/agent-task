@@ -57,6 +57,14 @@ func (target *mySQLScyllaTarget) validateRecommissionWorkloadRun(ctx context.Con
 		!supportsFixedAdmissionSandbox(sandbox.Profile) || !runner.SupportsNativeSandbox(sandbox.Profile.Driver) {
 		return zero, errors.New("ScyllaDB recommissioned Run requires its archived project Runner")
 	}
+	presence := archived
+	if delta.runnerAfter != nil {
+		presence = *delta.runnerAfter
+		runner, err = target.recommissionRunnerPresence(ctx, command, archived, presence)
+		if err != nil {
+			return zero, err
+		}
+	}
 	// Confirm the restored membership and both accounts with the admission
 	// reader. A completed receipt outlives the archived Runner session.
 	keyspace := target.candidate.Administrator.Keyspace
@@ -72,7 +80,7 @@ func (target *mySQLScyllaTarget) validateRecommissionWorkloadRun(ctx context.Con
 	}
 	switch run.Status {
 	case "queued":
-		expiry := archived.number("session_expires_ms")
+		expiry := presence.number("session_expires_ms")
 		if expiry != 0 && expiry <= command.serverNow.UnixMilli() || run.AdmissionState != FixedAdmissionQueued || command.version != 2 || run.Generation != 0 || !run.WorkspaceCleanedAt.IsZero() ||
 			command.workerClaim != nil || command.nativeScript != nil || command.workspaceCleanup != nil ||
 			node.Status != "pending" || node.Attempt != 0 || !node.StartedAt.IsZero() || !node.FinishedAt.IsZero() || node.Output != "" ||

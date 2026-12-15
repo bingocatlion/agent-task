@@ -62,5 +62,40 @@
       "sha256": "807bcb7c66c1d715b781c7156a2c7da2313b4f7f23572f76ae65ffc3abcad4cd",
       "exitCode": 0
     }
+  },
+  "compatibilityFollowup": {
+    "sourceCommit": "fb7dbffae98afb03e2a1f4a4db123929537e0e9c",
+    "existingSessionCapability": {
+      "runCancellationMode": "unstarted"
+    },
+    "addedSessionCapability": {
+      "activeRunCancellationEnabled": true
+    },
+    "localAcceptance": [
+      "Real browser and ScyllaDB cover queued cancellation, active controls and pending cancellation.",
+      "The live Hub and production API, Worker and Runner repeated active cancellation and settlement.",
+      "Authenticated v29 fixture compiled and cutover command scope tests passed."
+    ],
+    "localEvidenceSHA256": {
+      "active-cancel-session-compatibility-http.log": "7789a62c1d5d581e4c552860d2db87afab073ad500f6a9d5fb504c7f5ca93899",
+      "active-cancel-session-compatibility-web.log": "9dfee37603a8712dc96020c9ca3a3d960bbec0fc8180e4656285463c0fefaa44",
+      "active-cancel-session-compatibility-cutover-compile.log": "548b74b31c533a582c59005b6dd028a7ddf0d761db82cff48a1c1cac036516ca",
+      "active-cancel-session-compatibility-cleanup.log": "499debf20a4bba006a9a4a60e0b67d3c64f140795164d3ce714bd9f7e97289ef"
+    },
+    "authenticatedCutoverRun": {
+      "runId": 49587509334,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49587509334",
+      "requiredMarker": "RECOMMISSION_CUTOVER_ACTIVE_CANCEL"
+    }
+  },
+  "authenticatedCutoverRegression": {
+    "sourceCommit": "b6829f16c94a0b231b68d7f44b921a49792ebc30",
+    "runId": 49585163326,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49585163326",
+    "conclusion": "success",
+    "verified": [
+      "Native Runner approvals and durable restart using normal API and Worker roles after v29 restore.",
+      "Both MySQL fences and fixture cleanup."
+    ]
   }
 }

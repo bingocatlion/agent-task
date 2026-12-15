@@ -1,0 +1,59 @@
+{
+  "status": "authenticated_v27_project_restore_verified",
+  "sourceCommit": "c0fe84810ca84f2632f398db14aef42693b836d5",
+  "workflow": {
+    "runID": 49497036510,
+    "jobID": 152377571936,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49497036510/job/152377571936",
+    "runner": "GitHub-hosted Ubuntu 24 arm64",
+    "artifactID": 16858397419,
+    "artifactSHA256": "ba1f186831b5671e0fc2288f83201e88a8f594a6b5cb82d114984aeb34ac5331"
+  },
+  "ciAttestedBinarySHA256": {
+    "mantis-execution": "eb7aac18ed02af857cd3849542e7bcbcb3e0314204d5f77e37085c9b81e9fec8",
+    "agentflow-restore.test": "c6dcf61b601d9f9ed65696443c7b0f706c779d3c301a5908f5a80985a8cad9cd"
+  },
+  "fixture": {
+    "ScyllaDB": "2026.2.12 arm64, authenticated TLS on loopback",
+    "MySQL": "8.4.13, original and candidate have distinct server UUIDs",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "scope": "one Linux host with isolated disposable databases, real Worker process and Runner repository fixtures"
+  },
+  "seconds": {
+    "bootstrapStep": 25,
+    "fullHarnessStep": 142,
+    "v3Test": 122.25,
+    "restore": 66.02,
+    "postWriteAudit": 10.37,
+    "candidateWorkerProcess": 3.56
+  },
+  "asserted": {
+    "restoredProjectName": "Returned fixture project",
+    "projectVersionIncrement": 1,
+    "stableScyllaNodeAcrossCatalogApplyVerify": true,
+    "independentReadOnlyRestoreReceiptByteEquality": true,
+    "sealedHistoryPreserved": true,
+    "bothMySQLStoresPersistentlyFrozenBeforeAndAfterEveryTransition": true,
+    "originalAdministratorAndTemporaryRestorerDeniedAfterRetirement": true,
+    "originalScyllaWorkerRemainedFenced": true,
+    "candidateRestrictedWorkerRenewedAndRemovedItsHeartbeat": true,
+    "allOwnedFixturesRemoved": true,
+    "rawRestoreReceipt": "Verified through successful test assertions and byte equality in the tested commit"
+  },
+  "evidenceSHA256": {
+    "three-store/fixture.log": "3f57fdd87659672496aa53382036a1202f735bfcafb572665fb25557c38be4cf",
+    "three-store/test.log": "47fc9575f471b800cfcf9f1ed8b152f8da0d62c234d00ec902e7e06ab976e954",
+    "three-store/cleanup.log": "66f10a2cc2871885df2b52860887db52debe64afc13c67e0093ddd2853ec26db",
+    "candidate.txt": "6c319311d85598c1a6403b37e63ba5cf4a29be281540afd7a522324da50f36e1",
+    "binaries.sha256": "937b7a0b6d52fe38d23456440f056a0190d080ce44df833059579a10794cfe18",
+    "actions-run.json": "947885f1845468c80831bfa3d9917e7d385018ca24c5b7e276e351c9447e20c5",
+    "actions-artifact.json": "aacd3e2a80c565a87a8326958b70cb2d8a72464e5334270a3c408189ed242069",
+    "scylla-smoke/cleanup.log": "b77e974ef78b02f437a02e315f1e2292ba5cea2b56976c2e81ff5ef653dcacf3",
+    "scylla-smoke/fixture.log": "bed1367cf4e5d7f9e716530dd02653f82398de26cbfc61555eb7f3a983b85804"
+  },
+  "openScope": [
+    "ordinary execution API cutover",
+    "authorize a new single ScyllaDB writer and recommission its Worker"
+  ]
+}

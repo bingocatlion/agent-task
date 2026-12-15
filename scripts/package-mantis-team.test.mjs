@@ -31,6 +31,7 @@ const scyllaReverseReceipts = [
   "scylladb-mysql-runner-history-055-verification-receipt.json",
   "scylladb-mysql-runner-history-catalog-054-verification-receipt.json",
   "scylladb-native-issue-project-restore-v27-component-receipt.json",
+  "scylladb-native-issue-project-restore-v27-live-receipt.json",
   verifiedScyllaReturnReceipt,
 ];
 const unverifiedScyllaReceipt = "scylladb-return-056-worker-process-unverified-receipt.json";

@@ -61,6 +61,7 @@ const receiptNames = new Set([
   "scylladb-mysql-runner-history-055-verification-receipt.json",
   "scylladb-mysql-runner-history-catalog-054-verification-receipt.json",
   "scylladb-native-issue-project-restore-v27-component-receipt.json",
+  "scylladb-native-issue-project-restore-v27-live-receipt.json",
   "scylladb-return-056-worker-process-verification-receipt.json",
   "scylladb-v17-issue-execution-closure-receipt.json",
   "scylladb-v18-issue-dispatch-receipt.json",

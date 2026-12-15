@@ -136,6 +136,22 @@
       "three-store/test.log": "92960b691b75c349a0afc0c03a40098e158e000136b3ded88861b3be10050841",
       "three-store/cleanup.log": "d0bdc5026c63ae36e7949dfbb11f1baac68d04700a7b7d35c215eab71d857cb5",
       "three-store/fixture.log": "715e6648a063c7765756edc8b16486f7bb75d0dab18506926c07b52b155fbe02"
+    },
+    "runtimeReverification": {
+      "sourceCommit": "a8ea1269a647d08873e51d4a92340ba24f1bda78",
+      "workflow": {
+        "runID": 49553676176,
+        "attempt": 1,
+        "url": "https://github.com/bingocatlion/agent-task/actions/runs/49553676176",
+        "conclusion": "failure"
+      },
+      "firstFailedStep": "ordinary API refused local fixture login with HTTP 404 because the recovered history did not include an account for the original actor",
+      "schemaVersionObserved": 29,
+      "fixtureCleanupExit": 0,
+      "evidenceSHA256": {
+        "three-store/test.log": "03dedcdf915c14ea80d03b314d1e508c1926478fa88b3a9e3d4000720aee5d56",
+        "three-store/cleanup.log": "728f98584a5cd36e020b85c67795d5e11fb33da539806ce3307b1d5dea97afa5"
+      }
     }
   }
 }

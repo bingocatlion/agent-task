@@ -42,7 +42,9 @@ func WithMongoMySQLReverseHandoffSource(ctx context.Context, db *mongo.Database,
 	if err := intent.Validate(); err != nil {
 		return err
 	}
-	if db == nil || mongoReverseStageSourceProof(fence, intent.Stage.Source.FenceSHA256, intent.Stage.Source.SourceSHA256) != intent.Stage.Source {
+	source := mongoReverseStageSourceProof(fence, intent.Stage.Source.FenceSHA256, intent.Stage.Source.SourceSHA256)
+	source.Format = intent.Stage.Source.Format
+	if db == nil || source != intent.Stage.Source {
 		return errors.New("MongoDB reverse handoff requires the exact sealed candidate and typed stage proof")
 	}
 	candidate := intent.Stage.Candidate

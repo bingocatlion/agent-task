@@ -1,0 +1,53 @@
+{
+  "kind": "mantis-mongodb-mysql-issue-dispatch-roundtrip-verification",
+  "date": "2026-12-15",
+  "passed": true,
+  "scope": "Original SQL Issue dispatch history and supported additional settled ordinary Run. Distinct MySQL 8.4.13 ARM64 instances with MongoDB 7.0.34 ARM64 in an authenticated TLS replica set.",
+  "cliSHA256": "ca999448d72a54263771a4cca9fa8c133a72646d7ac9567daabc23d8c7483691",
+  "versions": {
+    "forwardProof": 2,
+    "reverseStage": 2,
+    "reverseAuthorization": 2,
+    "destinationReleaseSQL": "057"
+  },
+  "readback": {
+    "issueDispatchAttempts": 4,
+    "tasks": 2,
+    "runs": 3
+  },
+  "durationSeconds": {
+    "v2Roundtrip": 16.21,
+    "v1Roundtrip": 14.0
+  },
+  "verified": [
+    "Exact staged original Issue BSON archive and independent archive tampering refusal",
+    "Original keyed and unkeyed SQL Runs and Task relations, original attempts, plus one newly settled ordinary MongoDB Run",
+    "Atomic rollback on final source audit refusal and candidate receipt rejection",
+    "Candidate typed readback and one-nanosecond ledger tampering refusal",
+    "Exact source-free staging and authorization replay and independent read-only verification",
+    "Old MongoDB global write block and original MySQL durable freeze during authorization, followed by guarded candidate Worker heartbeat and scoped write",
+    "Separate clean v1 three-database fixture using the same CLI and confirming v1 stage and handoff"
+  ],
+  "fixtureCleanup": "Both isolated triples and the native CLI were removed after validation. Source MySQL test cleanup restored fixture-only maintenance flags.",
+  "notCovered": [
+    "Issue dispatches or Task generations first committed in MongoDB after the forward handoff",
+    "ScyllaDB Issue dispatch ledger transfer",
+    "Remote capacity gate and final Web and Tauri release acceptance"
+  ],
+  "evidenceSHA256": {
+    "mysql-mongodb-mysql-r1-build.log": "419b566753410c469b448ae8f92ee2c09dd311ff6cb5901b7658d54af96fc370",
+    "mysql-mongodb-mysql-r1-snapshot.txt": "172e5acbf6dc58bb90b3874e6077e620948ba2c57df8b9a25040acb8e589dd36",
+    "mysql-mongodb-mysql-r1-live.log": "eb7af8712acd0981f6d6555f1d38832f7d096227796dac4bfe2b74c22643fda6",
+    "mysql-mongodb-mysql-r1-focused.log": "1ce2dc14aed15ca5c83461f24aa9b405701499ccb9ae5ccb1f83854cc667479b",
+    "mysql-mongodb-mysql-r1-readback.txt": "5afe45c4200df91e8dde0f8ffde6a1b46208243fa8c13fe1868ad03cce4af86d",
+    "mysql-mongodb-mysql-reverse-fixture.txt": "bd60a9fb8360e153bf49fd30c294cd6ad6bbd6d9775a78e8a40416fd4d564f18",
+    "mysql-mongodb-mysql-v1-regression-live.log": "3fb9133c43b2ae9ed69dc0df9811756458a5fd90e4b67e941cac7125850f2963",
+    "mysql-mongodb-mysql-v1-cleanup.txt": "d21120153ac48e411b70a2bef94acd47e9197ea985b0b4e839e17c8bf3dc1d21",
+    "mysql-mongodb-mysql-r1-cleanup.txt": "69549e8dbe9ee7e80cc92c823cc99ec67060675bd5fdf1f11854c4ba50c966c2"
+  },
+  "acceptedSourceFilesMatched": 19,
+  "strictOpenSpecValidationPassed": [
+    "port-execution-storage-and-sdk",
+    "deliver-mantis-execution-desktop-web"
+  ]
+}

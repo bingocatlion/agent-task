@@ -29,7 +29,7 @@ func (codec *mongoReverseCodec) collectRunChildren(ctx context.Context) error {
 		{artifactBlobs, "_id.run_id", []string{"_id", "upload_id", "chunks", "size", "digest"}, addMongoReverseBlob},
 		{artifactChunks, "run_id", []string{"_id", "run_id", "data", "digest", "expires_at"}, addMongoReverseChunk},
 	} {
-		filter := bson.D{{Key: collection.runKey, Value: bson.D{{Key: "$ne", Value: codec.original.Plan.OriginalRunID}}}}
+		filter := reverseMongoRunFilter(collection.runKey, codec.original, false)
 		if err := walkMongoReverseDocuments(ctx, codec.db, collection.name, filter, func(raw bson.Raw) error {
 			if err := requireMongoReverseFields(raw, collection.name, collection.fields...); err != nil {
 				return err

@@ -2,6 +2,8 @@
 
 使用 [MongoDB 封存及类型化反向预检](mongodb-mysql-reverse-stage-input.md) 的精确围栏和 `sourceSha256`。目标使用与原 MySQL 不同 UUID 的隔离 MySQL 8.4 实例，按执行库正常流程初始化空发布目录。暂存行的时间列需支持 `DATETIME(6)`，调整精度时保留现有的列可空性、默认值和索引。候选库使用 MongoDB 专用账本。
 
+v2 预检的候选必须应用 SQL 057。在独立暂存账号上为 `issue_dispatch_attempts` 增加逐表 `INSERT`，核验和运行账号按原流程只读派发账本。使用相同的 CLI 命令和源摘要。候选从已封存的来源选定 v2 清单，并把版本和作用域记录在暂存回执。后续复核和启写核对该回执及完整行摘要。空账本的 v1 批次沿用原格式和逐表授权。
+
 ```sql
 CREATE TABLE execution_mongodb_reverse_migration_batches (
   slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1),

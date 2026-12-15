@@ -1132,4 +1132,8 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 
 ### 4.4 MySQL 到 MongoDB 派发账本交接
 
-真实 MySQL 8.4.13 和 MongoDB 7.0.34 认证 TLS 副本集以 v2 格式暂存 2 条 Run、4 条派发尝试和 2 条 Task，保留普通需求 Run 的原 Task 关联。篡改账本完成时间 1 ns 后，独立核验和授权均拒绝候选。修复后真实 Worker 写入心跳并完成隔离项目写入，读回原 Task，源 MySQL 持续停写。独立真库和固定执行 HTTP 回归验证原 ID 接续、新代次、并发重放和任务访问权限。MongoDB v2 反向回迁、ScyllaDB 派发账本、远程容量和正式发布验收继续开放。 [验收回执](../port-execution-storage-and-sdk/mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。
+真实 MySQL 8.4.13 和 MongoDB 7.0.34 认证 TLS 副本集以 v2 格式暂存 2 条 Run、4 条派发尝试和 2 条 Task，保留普通需求 Run 的原 Task 关联。篡改账本完成时间 1 ns 后，独立核验和授权均拒绝候选。修复后真实 Worker 写入心跳并完成隔离项目写入，读回原 Task，源 MySQL 持续停写。独立真库和固定执行 HTTP 回归验证原 ID 接续、新代次、并发重放和任务访问权限。 [验收回执](../port-execution-storage-and-sdk/mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。
+
+### 4.4 MongoDB v2 回迁原派发账本
+
+隔离三库实测回迁 4 条原派发尝试、2 条原 Task 和 3 条已结算 Run 到不同 UUID 的 MySQL 候选库。比对 BSON 归档、原生记录和 SQL 账本。核验拒绝 BSON 字节变化及账本时间 1 ns 的篡改，末步失败后整批回滚。授权后真实候选 Worker 写入心跳并进行受限项目更新，两端原写入路径保持冻结。MongoDB 接管后新增的 Issue 派发回执、ScyllaDB 派发账本、远程容量和正式发布验收继续开放。 [三库验收回执](../port-execution-storage-and-sdk/mongodb-mysql-issue-dispatch-roundtrip-verification-receipt.json)。

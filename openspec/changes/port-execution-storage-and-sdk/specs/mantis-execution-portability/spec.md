@@ -129,6 +129,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an exact retry can replay the committed receipt without the original sources, and the independent MySQL verifier rejects changed native records
 - **AND** ordinary startup remains fenced until a separate verified writer transfer
 
+#### Scenario: Return the original Issue dispatch ledger from a MongoDB v2 candidate
+
+- **WHEN** an operator seals a v2 MongoDB candidate whose original Issue history remains provable
+- **THEN** the reverse plan binds all original Run and Task identities, attempt generations and exact outcome timestamps to the frozen MySQL baseline and native MongoDB records
+- **AND** the distinct MySQL candidate uses SQL 057 and verifies the versioned ledger rows as part of the stage and writer transfer
+- **AND** changed or unaccounted Issue history blocks import, while supported settled native Run history remains part of the verified rows
+
 #### Scenario: Authorize or abort an isolated MySQL Worker after a MongoDB reverse stage
 
 - **WHEN** an operator submits a terminal decision for the exact independently verified MySQL candidate stage

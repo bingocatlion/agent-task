@@ -135,7 +135,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 		concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
 		result, err = transactionWithWriteConcern(ctx, target.execution.Client(), concern,
 			func(tx context.Context) (MySQLMongoReverseFenceReceipt, error) {
-				fence, err := snapshotMySQLMongoReverseFence(tx, target, intent, before.Collections, fenceSHA256, seal, checkSource)
+				fence, err := snapshotMySQLMongoReverseFence(tx, target, intent, original.Plan.Version, before.Collections, fenceSHA256, seal, checkSource)
 				if err != nil || consume == nil {
 					return fence, err
 				}
@@ -157,7 +157,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 			}
 			observed, err := transactionWithWriteConcern(ctx, target.execution.Client(), concern,
 				func(tx context.Context) (MySQLMongoReverseFenceReceipt, error) {
-					return snapshotMySQLMongoReverseFence(tx, target, intent, before.Collections, fenceSHA256, false, checkSource)
+					return snapshotMySQLMongoReverseFence(tx, target, intent, original.Plan.Version, before.Collections, fenceSHA256, false, checkSource)
 				})
 			if err != nil {
 				return err
@@ -169,19 +169,12 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 		})
 	}
 	if consume == nil {
-		err = executionstorage.WithMySQLMongoHandoffSource(ctx, mysql, source, true,
+		err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, mysql, source, true,
 			func(original executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 				return apply("", original, nil, checkSource)
 			})
-	} else if commit == nil {
-		err = executionstorage.WithMySQLMongoReverseBaseline(ctx, mysql, source,
-			func(original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
-				checkSource func(context.Context) error,
-			) error {
-				return apply("", original, baseline, checkSource)
-			})
 	} else {
-		err = executionstorage.WithMySQLMongoReverseBaselineIdentity(ctx, mysql, source, apply)
+		err = executionstorage.WithMySQLMongoReverseBaselineWithIssueDispatch(ctx, mysql, source, apply)
 	}
 	if err != nil {
 		return zero, err
@@ -232,7 +225,7 @@ func rejectMySQLMongoReverseFence(ctx context.Context, db *mongo.Database) error
 	return nil
 }
 
-func snapshotMySQLMongoReverseFence(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent,
+func snapshotMySQLMongoReverseFence(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent, sourceVersion int,
 	collections []mysqlMongoReverseCollection, fenceSHA256 string, seal bool, checkSource func(context.Context) error,
 ) (MySQLMongoReverseFenceReceipt, error) {
 	var zero MySQLMongoReverseFenceReceipt
@@ -243,6 +236,14 @@ func snapshotMySQLMongoReverseFence(ctx context.Context, target mongoMigrationTa
 	authorization, err := hashMySQLMongoReport(handoff)
 	if err != nil || !handoff.RuntimeWriterAuthorized || authorization != intent.AuthorizationSHA256 {
 		return zero, errors.New("MongoDB reverse source fence requires the exact authorized handoff receipt")
+	}
+	// readExactMySQLMongoHandoff validated the complete stage in this snapshot.
+	var staged struct {
+		Version int `bson:"version"`
+	}
+	projection := options.FindOne().SetProjection(bson.D{{Key: "version", Value: 1}})
+	if err := target.journal.FindOne(ctx, idFilter(mysqlMongoReceiptID), projection).Decode(&staged); err != nil || staged.Version != sourceVersion {
+		return zero, errors.New("MongoDB reverse forward stage version differs from the frozen original MySQL proof")
 	}
 	if err := checkMySQLMongoRuntimeStopped(ctx, target.execution); err != nil {
 		return zero, err

@@ -116,17 +116,8 @@ func mysqlReverseCandidateJournalGrant(grant, database, journal string, staging 
 	if mysqlReverseReadOnlyGrant(privileges, object) {
 		return true
 	}
-	if !staging {
+	if !staging || !mysqlReverseCandidateInsertGrant(privileges) {
 		return false
-	}
-	parts := strings.Split(privileges, ", ")
-	if !slices.Contains(parts, "INSERT") {
-		return false
-	}
-	for _, privilege := range parts {
-		if privilege != "INSERT" && privilege != "SELECT" {
-			return false
-		}
 	}
 	manifest := reverseManifestRelations
 	if journal == mysqlReverseJournal {
@@ -138,6 +129,19 @@ func mysqlReverseCandidateJournalGrant(grant, database, journal string, staging 
 		}
 	}
 	return object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(journal)
+}
+
+func mysqlReverseCandidateInsertGrant(privileges string) bool {
+	parts := strings.Split(privileges, ", ")
+	if !slices.Contains(parts, "INSERT") {
+		return false
+	}
+	for _, privilege := range parts {
+		if privilege != "INSERT" && privilege != "SELECT" {
+			return false
+		}
+	}
+	return true
 }
 
 func mysqlReverseGrantParts(grant string) (string, string, bool) {

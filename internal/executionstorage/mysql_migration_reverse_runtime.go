@@ -192,5 +192,18 @@ func checkMongoMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.Conn, i
 	if !heartbeat || !business {
 		return errors.New("MongoDB reverse MySQL runtime lacks the exact bounded heartbeat and project grants")
 	}
+	if stage.Source.Format == 2 {
+		steps, err := mysqlPlan()
+		if err != nil {
+			return err
+		}
+		audit, err := inspectMySQL(ctx, conn, steps)
+		if err != nil {
+			return err
+		}
+		if audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
+			return errors.New("MongoDB reverse MySQL runtime requires the complete initialized MySQL release catalog")
+		}
+	}
 	return nil
 }

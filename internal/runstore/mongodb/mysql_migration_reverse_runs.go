@@ -25,7 +25,9 @@ import (
 type mongoReverseCodec struct {
 	db         *mongo.Database
 	original   executionstorage.MySQLMongoProjectSnapshot
+	format     int
 	accounts   map[int64]bool
+	issues     map[string]bool
 	history    map[string]*mongoReverseRun
 	runs       []string
 	dispatches int
@@ -41,16 +43,23 @@ type mongoReverseRun struct {
 	key      string
 }
 
-func newMongoReverseCodec(db *mongo.Database, original executionstorage.MySQLMongoProjectSnapshot) *mongoReverseCodec {
+func newMongoReverseCodec(db *mongo.Database, original executionstorage.MySQLMongoProjectSnapshot, format int) *mongoReverseCodec {
 	accounts := make(map[int64]bool, len(original.Accounts))
 	for _, original := range original.Accounts {
 		accounts[original.ID] = original.Exists
 	}
-	return &mongoReverseCodec{db: db, original: original, accounts: accounts, history: make(map[string]*mongoReverseRun)}
+	issues := make(map[string]bool)
+	if original.IssueID != "" {
+		issues[original.IssueID] = true
+	}
+	for _, issue := range original.IssueDispatchAnchors {
+		issues[issue.ID] = issue.Exists
+	}
+	return &mongoReverseCodec{db: db, original: original, format: format, accounts: accounts, issues: issues, history: make(map[string]*mongoReverseRun)}
 }
 
 func (codec *mongoReverseCodec) add(table string, fields map[string]any) error {
-	row, err := executionstorage.NewMySQLReverseStageRow(table, fields)
+	row, err := executionstorage.NewMySQLReverseStageRowForFormat(codec.format, table, fields)
 	if err == nil {
 		codec.rows = append(codec.rows, row)
 	}
@@ -87,8 +96,9 @@ func (codec *mongoReverseCodec) checkCoverage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	protected := mysqlMongoNativeProofCollections(codec.original.Plan.Version)
 	for _, collection := range slices.Sorted(maps.Keys(known)) {
-		if collection == schemaHistory || collection == admissionGates || slices.Contains(mysqlMongoProofCollections(), collection) {
+		if collection == schemaHistory || collection == admissionGates || collection != issueDispatchReceipts && slices.Contains(protected, collection) {
 			continue
 		}
 		if err := codec.db.Collection(collection).FindOne(ctx, bson.D{},
@@ -114,8 +124,7 @@ func (codec *mongoReverseCodec) checkCoverage(ctx context.Context) error {
 }
 
 func (codec *mongoReverseCodec) collectRuns(ctx context.Context) error {
-	original := codec.original.Plan.OriginalRunID
-	filter := bson.D{{Key: "_id", Value: bson.D{{Key: "$ne", Value: original}}}}
+	filter := reverseMongoRunFilter("_id", codec.original, false)
 	return walkMongoReverseDocuments(ctx, codec.db, runSnapshots, filter, func(raw bson.Raw) error {
 		if err := requireMongoReverseFields(raw, "Run snapshot", "_id", "status", "lease", "workspace_host", "workspace_root",
 			"workspace_cleaned_at", "lease_read_at", "lease_command", "project_id", "parent_run_id", "workspace_run_id", "access",
@@ -183,7 +192,7 @@ func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run
 		run.ToolCalls < 0 || run.LogSequence < 0 || run.TelemetrySequence < 0 || !reflect.DeepEqual(snapshot.Access, accessFieldsForRun(run.Kind, ctx.IssueID, ctx.ResponsibleUserID)) {
 		return errors.New("MongoDB reverse export found inconsistent Run timestamps, revisions, access or cursors")
 	}
-	if ctx.ResponsibleUserID <= 0 || !codec.accounts[ctx.ResponsibleUserID] || ctx.IssueID != "" && ctx.IssueID != codec.original.IssueID {
+	if ctx.ResponsibleUserID <= 0 || !codec.accounts[ctx.ResponsibleUserID] || ctx.IssueID != "" && !codec.issues[ctx.IssueID] {
 		return errors.New("MongoDB reverse export has a Run outside the recorded account or Issue bindings")
 	}
 	if len(run.Nodes) != 0 || len(run.Events) != 0 || len(run.Artifacts) != 0 || len(run.Logs) != 0 || len(run.Telemetry) != 0 ||

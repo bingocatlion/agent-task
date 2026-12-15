@@ -61,7 +61,21 @@ func WithMySQLMongoReverseBaseline(ctx context.Context, source *sql.DB, intent M
 func WithMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, true, false,
+	return withMySQLMongoReverseBaselineIdentity(ctx, source, intent, false, consume)
+}
+
+// WithMySQLMongoReverseBaselineWithIssueDispatch also reads the settled SQL
+// attempt ledger when the pinned forward source proof is the v2 export.
+func WithMySQLMongoReverseBaselineWithIssueDispatch(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	return withMySQLMongoReverseBaselineIdentity(ctx, source, intent, true, consume)
+}
+
+func withMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, allowLedger bool,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, allowLedger,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			var uuid string
 			if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || !mysqlReverseServerUUID.MatchString(uuid) {
@@ -70,6 +84,17 @@ func WithMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, 
 			rows, err := readMySQLReverseBaseline(ctx, conn)
 			if err != nil {
 				return err
+			}
+			if snapshot.Plan.Version == MySQLMongoIssueDispatchExportVersion {
+				relation := mysqlReverseRelationsFor([]reverseManifestRelation{reverseIssueDispatchManifestRelation})[0]
+				attempts, err := readMySQLReverseBaselineRelation(ctx, conn, relation)
+				if err != nil {
+					return err
+				}
+				if len(attempts) != snapshot.Plan.Counts.IssueDispatchAttempts {
+					return errors.New("frozen MySQL reverse attempt rows differ from the exact forward ledger")
+				}
+				rows = append(rows, attempts...)
 			}
 			return consume(uuid, snapshot, rows, checkFence)
 		})

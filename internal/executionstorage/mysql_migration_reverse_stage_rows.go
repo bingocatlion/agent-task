@@ -32,6 +32,15 @@ func NewMySQLReverseStageRow(table string, cells map[string]any) (MySQLReverseSt
 	return newMySQLReverseStageRow(mysqlReverseRelations(), table, cells)
 }
 
+// NewMySQLReverseStageRowForFormat validates a complete row for the MongoDB reverse manifest.
+func NewMySQLReverseStageRowForFormat(format int, table string, cells map[string]any) (MySQLReverseStageRow, error) {
+	relations, err := mysqlMongoReverseRelationsForFormat(format)
+	if err != nil {
+		return MySQLReverseStageRow{}, err
+	}
+	return newMySQLReverseStageRow(relations, table, cells)
+}
+
 func newMySQLReverseStageRow(relations []mysqlReverseRelation, table string, cells map[string]any) (MySQLReverseStageRow, error) {
 	for _, relation := range relations {
 		if relation.name != table {
@@ -125,6 +134,15 @@ func decodeMySQLReverseBaselineCell(kind string, value any) (any, error) {
 // and commits their typed contents to the supplied source binding.
 func BindMySQLReverseStageRows(binding []string, rows []MySQLReverseStageRow) (string, map[string]int, []MySQLReverseStageRow, error) {
 	return bindMySQLReverseStageRows(mysqlReverseRelations(), binding, rows)
+}
+
+// BindMySQLReverseStageRowsForFormat binds the selected MongoDB reverse row manifest.
+func BindMySQLReverseStageRowsForFormat(format int, binding []string, rows []MySQLReverseStageRow) (string, map[string]int, []MySQLReverseStageRow, error) {
+	relations, err := mysqlMongoReverseRelationsForFormat(format)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return bindMySQLReverseStageRows(relations, binding, rows)
 }
 
 func bindMySQLReverseStageRows(relations []mysqlReverseRelation, binding []string, rows []MySQLReverseStageRow) (string, map[string]int, []MySQLReverseStageRow, error) {

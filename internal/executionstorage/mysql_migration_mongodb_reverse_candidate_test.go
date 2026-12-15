@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMongoMySQLReverseIssueDispatchManifest(t *testing.T) {
+	cells := map[string]any{
+		"task_id": "task-1", "generation": int64(9007199254740993), "issue_id": "issue-1", "issue_sequence": int64(17),
+		"project_id": "project-1", "workflow_id": "workflow-1", "state": "failed", "run_id": "run-1",
+		"actor_id": int64(9), "reason": "provider rejected the dispatch", "finished_at": "2026-12-15T09:30:00.012345678Z",
+		"reservation": json.RawMessage(`{"dispatchKey":"key-1"}`),
+	}
+	table := reverseIssueDispatchManifestRelation.name
+	if _, err := NewMySQLReverseStageRowForFormat(0, table, cells); err == nil {
+		t.Fatal("the legacy manifest accepted an Issue dispatch attempt")
+	}
+	row, err := NewMySQLReverseStageRowForFormat(2, table, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cells["generation"] = int64(8)
+	previous, err := NewMySQLReverseStageRowForFormat(2, table, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := MongoMySQLReverseSourceProof{Format: 2}
+	binding := proof.DigestBinding("snapshot")
+	digest, counts, ordered, err := BindMySQLReverseStageRowsForFormat(proof.Format, binding, []MySQLReverseStageRow{row, previous})
+	if err != nil || counts[table] != 2 || len(ordered) != 2 || ordered[0].Values[1] != int64(8) {
+		t.Fatalf("v2 did not bind rows in primary-key order: %v", err)
+	}
+	again, _, _, err := BindMySQLReverseStageRowsForFormat(proof.Format, binding, []MySQLReverseStageRow{previous, row})
+	if err != nil || again != digest {
+		t.Fatalf("manifest digest changed when input order changed: %v", err)
+	}
+	cells["finished_at"] = "2026-12-15T09:30:00.012345679Z"
+	changedRow, err := NewMySQLReverseStageRowForFormat(2, table, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, _, _, err := BindMySQLReverseStageRowsForFormat(proof.Format, binding, []MySQLReverseStageRow{changedRow, row})
+	if err != nil || changed == digest {
+		t.Fatalf("manifest digest did not bind the exact stored completion time: %v", err)
+	}
+	if _, _, _, err := BindMySQLReverseStageRowsForFormat(2, binding, []MySQLReverseStageRow{row, row}); err == nil {
+		t.Fatal("duplicate Issue dispatch attempt was accepted")
+	}
+}
+
+func TestMongoMySQLReverseManifestFormatReconciliation(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	proof := MongoMySQLReverseSourceProof{
+		ProjectID: "project-1", ForwardBatchID: "batch-1", OriginalMySQLIdentitySHA256: sha,
+		OriginalMySQLSHA256: sha, MongoCandidateSHA256: sha, MongoReplicaSetID: strings.Repeat("1", 24),
+		AuthorizationSHA256: sha, FenceSHA256: sha, SourceSHA256: sha,
+	}
+	legacy := MongoMySQLReverseCandidateReceipt{Kind: mongoMySQLReverseStageKind, Version: 1, Source: proof,
+		DigestFormat: MongoMySQLReverseDigestFormat}
+	encoded, err := json.Marshal(legacy)
+	if err != nil || bytes.Contains(encoded, []byte(`"format":`)) || !validMongoMySQLStageReceiptFormat(legacy) {
+		t.Fatalf("legacy stage lost its original receipt shape: %s, %v", encoded, err)
+	}
+	binding := proof.DigestBinding(sha)
+	if !slices.Equal(binding, []string{MongoMySQLReverseDigestFormat, proof.ProjectID, proof.ForwardBatchID, sha, sha, sha, sha, sha}) {
+		t.Fatalf("legacy typed manifest binding changed: %v", binding)
+	}
+	ledger := legacy
+	ledger.Source.Format = 2
+	ledger.Version = 2
+	ledger.DigestFormat = MongoMySQLReverseIssueDispatchDigestFormat
+	ledger.Counts = map[string]int{reverseIssueDispatchManifestRelation.name: 1}
+	if !validMongoMySQLStageReceiptFormat(ledger) || !ledger.Source.matchesIntent(proof) || proof.matchesIntent(ledger.Source) {
+		t.Fatal("v2 staging receipt failed exact format reconciliation")
+	}
+	legacy.Counts = ledger.Counts
+	if validMongoMySQLStageReceiptFormat(legacy) {
+		t.Fatal("v1 staging receipt accepted a v2 count")
+	}
+	ledger.Version = 1
+	if validMongoMySQLStageReceiptFormat(ledger) {
+		t.Fatal("v2 staging receipt accepted the v1 version")
+	}
+}
+
+func TestMongoMySQLReverseIssueDispatchStageGrant(t *testing.T) {
+	for _, tc := range []struct {
+		privileges, object string
+		staging            bool
+		format             int
+		allowed            bool
+	}{
+		{"INSERT", "`candidate`.`issue_dispatch_attempts`", true, 2, true},
+		{"SELECT, INSERT", "`candidate`.`issue_dispatch_attempts`", true, 2, true},
+		{"SELECT", "`candidate`.`issue_dispatch_attempts`", false, 2, true},
+		{"INSERT", "`candidate`.`issue_dispatch_attempts`", true, 0, false},
+		{"INSERT", "`candidate`.`issue_dispatch_attempts`", false, 2, false},
+		{"UPDATE", "`candidate`.`issue_dispatch_attempts`", true, 2, false},
+		{"INSERT, UPDATE", "`candidate`.`issue_dispatch_attempts`", true, 2, false},
+		{"INSERT", "`source`.`issue_dispatch_attempts`", true, 2, false},
+		{"INSERT", "`candidate`.*", true, 2, false},
+	} {
+		grant := "GRANT " + tc.privileges + " ON " + tc.object + " TO `fixture`@`%`"
+		if got := mongoMySQLCandidateStageGrant(grant, tc.privileges, tc.object, "candidate", tc.staging, tc.format); got != tc.allowed {
+			t.Errorf("grant %q with staging %v and format %d: allowed=%v, want %v", grant, tc.staging, tc.format, got, tc.allowed)
+		}
+	}
+}

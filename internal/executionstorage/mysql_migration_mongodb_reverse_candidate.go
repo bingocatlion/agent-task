@@ -17,10 +17,33 @@ import (
 )
 
 const (
-	mongoMySQLReverseCandidateJournal = "execution_mongodb_reverse_migration_batches"
-	MongoMySQLReverseDigestFormat     = "mongodb-mysql-typed-settled-history-v1"
-	mongoMySQLReverseStageKind        = "mongodb-mysql-reverse-stage"
+	mongoMySQLReverseCandidateJournal          = "execution_mongodb_reverse_migration_batches"
+	MongoMySQLReverseDigestFormat              = "mongodb-mysql-typed-settled-history-v1"
+	MongoMySQLReverseIssueDispatchDigestFormat = "mongodb-mysql-typed-settled-history-v2"
+	mongoMySQLReverseStageKind                 = "mongodb-mysql-reverse-stage"
 )
+
+func mongoMySQLReverseDigestFormat(format int) string {
+	switch format {
+	case 0:
+		return MongoMySQLReverseDigestFormat
+	case 2:
+		return MongoMySQLReverseIssueDispatchDigestFormat
+	default:
+		return ""
+	}
+}
+
+func mysqlMongoReverseRelationsForFormat(format int) ([]mysqlReverseRelation, error) {
+	switch format {
+	case 0:
+		return mysqlReverseRelations(), nil
+	case 2:
+		return mysqlReverseRelationsForDigest(postgresReverseIssueDispatchMigrationFormat)
+	default:
+		return nil, errors.New("unsupported MongoDB reverse migration digest format")
+	}
+}
 
 // MongoMySQLReverseSourceProof binds the typed input to the sealed MongoDB
 // candidate and the same frozen MySQL instance used in the forward handoff.
@@ -34,9 +57,13 @@ type MongoMySQLReverseSourceProof struct {
 	AuthorizationSHA256         string `json:"authorizationSha256"`
 	FenceSHA256                 string `json:"fenceSha256"`
 	SourceSHA256                string `json:"sourceSha256"`
+	Format                      int    `json:"format,omitempty"`
 }
 
 func (proof MongoMySQLReverseSourceProof) validate() error {
+	if mongoMySQLReverseDigestFormat(proof.Format) == "" {
+		return errors.New("unsupported MongoDB reverse migration digest format")
+	}
 	if proof.ProjectID == "" || proof.ForwardBatchID == "" || strings.TrimSpace(proof.ProjectID) != proof.ProjectID ||
 		strings.TrimSpace(proof.ForwardBatchID) != proof.ForwardBatchID || strings.ContainsAny(proof.ProjectID+proof.ForwardBatchID, "\x00\t\r\n") {
 		return errors.New("MongoDB reverse stage requires the exact authorized project and forward batch")
@@ -56,8 +83,25 @@ func (proof MongoMySQLReverseSourceProof) validate() error {
 }
 
 func (proof MongoMySQLReverseSourceProof) DigestBinding(snapshotSHA256 string) []string {
-	return []string{MongoMySQLReverseDigestFormat, proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
+	return []string{mongoMySQLReverseDigestFormat(proof.Format), proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
 		proof.OriginalMySQLSHA256, proof.AuthorizationSHA256, proof.FenceSHA256, snapshotSHA256}
+}
+
+func (proof MongoMySQLReverseSourceProof) receiptVersion() int {
+	if proof.Format == 2 {
+		return 2
+	}
+	return 1
+}
+
+// The exact source SHA-256 already binds the format. Intents created without a
+// format (including existing CLI invocations) learn it from the sealed source
+// or validate it by recomputing the corresponding candidate manifest.
+func (proof MongoMySQLReverseSourceProof) matchesIntent(expected MongoMySQLReverseSourceProof) bool {
+	if expected.Format == 0 {
+		expected.Format = proof.Format
+	}
+	return proof == expected
 }
 
 type MongoMySQLReverseCandidateIntent struct {
@@ -125,7 +169,9 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		return zero, err
 	}
 	defer release()
-	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false); err != nil {
+	// Before the source or receipt establishes the exact format, only the
+	// union of the two individually scoped writer grant sets is allowed.
+	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, 2); err != nil {
 		return zero, err
 	}
 	steps, err := mysqlPlan()
@@ -148,10 +194,6 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		return zero, err
 	}
 	defer tx.Rollback()
-	relations := mysqlReverseRelations()
-	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
-		return zero, err
-	}
 	if err := checkMySQLReverseJournalTable(ctx, tx, mongoMySQLReverseCandidateJournal); err != nil {
 		return zero, err
 	}
@@ -160,13 +202,13 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		return zero, err
 	}
 	if found {
-		if err := verifyMongoMySQLCandidateReceipt(ctx, tx, relations, intent, receipt); err != nil {
+		if err := verifyMongoMySQLCandidateReceipt(ctx, tx, intent, receipt); err != nil {
 			return zero, err
 		}
 		if err := tx.Commit(); err != nil {
 			return zero, err
 		}
-		if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false); err != nil {
+		if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, receipt.Source.Format); err != nil {
 			return zero, err
 		}
 		return receipt, nil
@@ -177,10 +219,10 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	if source == nil {
 		return zero, errors.New("a new MongoDB reverse MySQL stage requires the sealed MongoDB and frozen original MySQL sources")
 	}
-	if err := checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, true); err != nil {
+	if err := checkMySQLReverseCandidateJournalClosure(ctx, tx, nil, mongoMySQLReverseCandidateJournal, true); err != nil {
 		return zero, err
 	}
-	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, 2); err != nil {
 		return zero, err
 	}
 	committed := false
@@ -196,12 +238,15 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		if recheck == nil {
 			return errors.New("MongoDB reverse source requires a final full fence recheck")
 		}
+		if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, input.Proof.Format); err != nil {
+			return err
+		}
 		var err error
-		receipt, err = stageMongoMySQLCandidateRows(ctx, tx, relations, intent, input)
+		receipt, err = stageMongoMySQLCandidateRows(ctx, tx, intent, input)
 		if err != nil {
 			return err
 		}
-		if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+		if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, input.Proof.Format); err != nil {
 			return err
 		}
 		if err := recheck(ctx); err != nil {
@@ -222,32 +267,39 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	return receipt, nil
 }
 
-func stageMongoMySQLCandidateRows(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation,
+func stageMongoMySQLCandidateRows(ctx context.Context, tx *sql.Tx,
 	intent MongoMySQLReverseCandidateIntent, input MongoMySQLReverseCandidateInput,
 ) (MongoMySQLReverseCandidateReceipt, error) {
 	var zero MongoMySQLReverseCandidateReceipt
-	if input.Proof != intent.Source || !mysqlReverseServerUUID.MatchString(input.OriginalServerUUID) ||
+	if input.Proof.validate() != nil || !input.Proof.matchesIntent(intent.Source) || !mysqlReverseServerUUID.MatchString(input.OriginalServerUUID) ||
 		!migrationDigestPattern.MatchString(input.MongoSnapshotSHA256) {
 		return zero, errors.New("MongoDB reverse source differs from the exact stage intent")
 	}
 	if input.OriginalServerUUID == intent.Candidate.ServerUUID {
 		return zero, errors.New("MongoDB reverse MySQL candidate must be a separate server from the frozen original")
 	}
-	digest, counts, ordered, err := BindMySQLReverseStageRows(input.Proof.DigestBinding(input.MongoSnapshotSHA256), input.Rows)
+	relations, err := mysqlMongoReverseRelationsForFormat(input.Proof.Format)
 	if err != nil {
 		return zero, err
 	}
-	if digest != intent.Source.SourceSHA256 || !maps.Equal(counts, input.Counts) {
+	digest, counts, ordered, err := bindMySQLReverseStageRows(relations, input.Proof.DigestBinding(input.MongoSnapshotSHA256), input.Rows)
+	if err != nil {
+		return zero, err
+	}
+	if digest != intent.Source.SourceSHA256 || !maps.Equal(counts, input.Counts) || !validMongoMySQLReverseManifest(input.Proof, counts) {
 		return zero, errors.New("MongoDB reverse candidate received rows outside the exact typed source manifest")
+	}
+	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
+		return zero, err
 	}
 	for _, row := range ordered {
 		if err := insertMySQLReverseRow(ctx, tx, relations, row); err != nil {
 			return zero, err
 		}
 	}
-	receipt := MongoMySQLReverseCandidateReceipt{Kind: mongoMySQLReverseStageKind, Version: 1, Source: input.Proof,
+	receipt := MongoMySQLReverseCandidateReceipt{Kind: mongoMySQLReverseStageKind, Version: input.Proof.receiptVersion(), Source: input.Proof,
 		OriginalMySQLServerSHA256: mysqlReverseHash(input.OriginalServerUUID), MongoSnapshotSHA256: input.MongoSnapshotSHA256,
-		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate), DigestFormat: MongoMySQLReverseDigestFormat,
+		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate), DigestFormat: mongoMySQLReverseDigestFormat(input.Proof.Format),
 		Counts: counts, CompletedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	packed, err := json.Marshal(receipt)
 	if err != nil {
@@ -265,7 +317,7 @@ func stageMongoMySQLCandidateRows(ctx context.Context, tx *sql.Tx, relations []m
 	if err != nil || !found || !bytes.Equal(storedJSON, packed) {
 		return zero, errors.New("MongoDB reverse MySQL candidate did not preserve the exact staging receipt")
 	}
-	if err := verifyMongoMySQLCandidateReceipt(ctx, tx, relations, intent, stored); err != nil {
+	if err := verifyMongoMySQLCandidateReceipt(ctx, tx, intent, stored); err != nil {
 		return zero, err
 	}
 	return receipt, nil
@@ -291,20 +343,27 @@ func readStrictMongoMySQLReverseReceipt(ctx context.Context, conn mysqlReverseQu
 	return true, nil
 }
 
-func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation,
+func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx,
 	intent MongoMySQLReverseCandidateIntent, receipt MongoMySQLReverseCandidateReceipt,
 ) error {
-	if receipt.Kind != mongoMySQLReverseStageKind || receipt.Version != 1 || receipt.Source != intent.Source ||
-		receipt.DigestFormat != MongoMySQLReverseDigestFormat || receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
+	if !validMongoMySQLStageReceiptFormat(receipt) || !receipt.Source.matchesIntent(intent.Source) ||
+		receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
 		receipt.OriginalMySQLServerSHA256 == mysqlReverseHash(intent.Candidate.ServerUUID) ||
 		!migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) ||
 		!migrationDigestPattern.MatchString(receipt.MongoSnapshotSHA256) || receipt.CompletedAt.IsZero() {
 		return errors.New("MongoDB reverse MySQL candidate has a different immutable stage intent or invalid source provenance")
 	}
+	relations, err := mysqlMongoReverseRelationsForFormat(receipt.Source.Format)
+	if err != nil {
+		return err
+	}
+	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
+		return err
+	}
 	if err := checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, false); err != nil {
 		return err
 	}
-	digest, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations, intent.Source.DigestBinding(receipt.MongoSnapshotSHA256))
+	digest, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations, receipt.Source.DigestBinding(receipt.MongoSnapshotSHA256))
 	if err != nil {
 		return err
 	}
@@ -314,14 +373,33 @@ func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx, relations
 	return nil
 }
 
-func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool) error {
+func validMongoMySQLStageReceiptFormat(receipt MongoMySQLReverseCandidateReceipt) bool {
+	return receipt.Kind == mongoMySQLReverseStageKind && receipt.Source.validate() == nil &&
+		receipt.Version == receipt.Source.receiptVersion() && receipt.DigestFormat == mongoMySQLReverseDigestFormat(receipt.Source.Format) &&
+		validMongoMySQLReverseManifest(receipt.Source, receipt.Counts)
+}
+
+func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts map[string]int) bool {
+	count, present := counts[reverseIssueDispatchManifestRelation.name]
+	if proof.Format == 2 {
+		return present && count > 0
+	}
+	return !present
+}
+
+func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool, format int) error {
 	account := candidate.ReaderAccount
 	if staging {
 		account = candidate.WriterAccount
 	}
 	return checkMongoMySQLCandidateScope(ctx, conn, candidate, account, writing, func(grant, privileges, object string) bool {
-		return mongoMySQLCandidateGrant(grant, privileges, object, candidate.Database, staging)
+		return mongoMySQLCandidateStageGrant(grant, privileges, object, candidate.Database, staging, format)
 	})
+}
+
+func mongoMySQLCandidateStageGrant(grant, privileges, object, database string, staging bool, format int) bool {
+	return staging && format == 2 && object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) &&
+		mysqlReverseCandidateInsertGrant(privileges) || mongoMySQLCandidateGrant(grant, privileges, object, database, staging)
 }
 
 func checkMongoMySQLCandidateScope(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate,

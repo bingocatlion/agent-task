@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,14 +24,26 @@ import (
 const mongoReverseCandidateFixtureJournal = "execution_mongodb_reverse_migration_batches"
 
 func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
-	if os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE") != "1" {
+	scenario := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE")
+	if scenario == "" {
 		t.Skip("requires fresh isolated original MySQL, authorized MongoDB, and MySQL candidate fixtures")
 	}
+	if scenario != "1" && scenario != "issue-dispatch" {
+		t.Fatal("set the reverse stage test to 1 or issue-dispatch on fresh stores")
+	}
+	ledger := scenario == "issue-dispatch"
 	candidateDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN")
 	if candidateDSN == "" {
 		t.Fatal("missing the disposable isolated MySQL reverse candidate installer DSN")
 	}
-	f := prepareMySQLMongoHandoffFixture(t, "authorize")
+	forwardScenario := "authorize"
+	if ledger {
+		forwardScenario = "issue-dispatch"
+	}
+	f := prepareMySQLMongoHandoffFixture(t, forwardScenario)
+	if ledger {
+		f.checkMongoOriginalIssueArchive(t)
+	}
 	f.narrowStager(t)
 	_, authorization, err := f.decision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), f.client.source, f.intent)
 	if err != nil {
@@ -62,12 +75,29 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	if err != nil || json.Unmarshal(planRaw, &plan) != nil || plan.SourceSHA256 == "" {
 		t.Fatalf("certify the exact authorized MongoDB source rows: %v", err)
 	}
+	wantVersion := 1
+	if ledger {
+		wantVersion = 2
+		if plan.Counts["issue_dispatch_attempts"] != 4 || plan.Counts["tasks"] != 2 || plan.Counts["runs"] != 3 {
+			t.Fatalf("reverse plan omitted MongoDB-owned or original SQL history: %v", plan.Counts)
+		}
+	}
+	if plan.Version != wantVersion {
+		t.Fatalf("unexpected MongoDB reverse plan version %d", plan.Version)
+	}
 	var originalUUID string
 	if err := f.sourceReader.QueryRowContext(t.Context(), "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
 		t.Fatal("read original MySQL fixture UUID")
 	}
 	candidate := prepareMongoReverseCandidateFixture(t, candidateDSN, originalUUID)
+	if ledger {
+		candidate.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(candidate.binding.Database)+
+			".issue_dispatch_attempts TO 'reverse_e2e_writer'@'%'")
+	}
 	intent := fence.MySQLReverseCandidateIntent(candidate.binding, fenceSHA, plan.SourceSHA256)
+	if ledger {
+		intent.Source.Format = wantVersion
+	}
 	candidate.exec(t, `INSERT INTO run_artifact_blobs (run_id, id, size, digest) VALUES ('foreign-root', 'foreign-blob', 0, '')`)
 	f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseStage, true, "conflicting existing rows in run_artifact_blobs")
 	candidate.exec(t, `DELETE FROM run_artifact_blobs WHERE run_id = 'foreign-root' AND id = 'foreign-blob'`)
@@ -86,8 +116,11 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	staged, err := f.mongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseStage, false)
 	var receipt executionstorage.MongoMySQLReverseCandidateReceipt
 	if err != nil || json.Unmarshal(staged, &receipt) != nil || receipt.Kind != "mongodb-mysql-reverse-stage" ||
-		receipt.Version != 1 || receipt.Source != intent.Source || receipt.Counts["run_events"] != 4 || receipt.CompletedAt.IsZero() {
+		receipt.Version != wantVersion || receipt.Counts["run_events"] != 4 || receipt.CompletedAt.IsZero() {
 		t.Fatalf("isolated MySQL candidate did not commit its exact MongoDB reverse stage: %v", err)
+	}
+	if receipt.Source != intent.Source {
+		t.Fatal("candidate stage did not bind the supplied MongoDB reverse intent")
 	}
 	if replay, err := f.mongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseStage, true); err != nil || !bytes.Equal(replay, staged) {
 		t.Fatalf("exact stage replay required an original source or changed its receipt: %v", err)
@@ -103,6 +136,17 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 		t.Fatalf("independent MySQL verification differed from the exact committed MongoDB receipt: %v", err)
 	}
 	assertMongoReverseCandidateRows(t, candidate)
+	if ledger {
+		original := readReverseFixtureIssueDispatchHistory(t, f.sourceReader, "")
+		recovered := readReverseFixtureIssueDispatchHistory(t, candidate.admin, "")
+		if len(original.attempts) != 4 || len(original.tasks) != 2 || !slices.Equal(original.attempts, recovered.attempts) ||
+			!slices.Equal(original.tasks, recovered.tasks) {
+			t.Fatal("candidate lost an original Task, Issue dispatch generation or exact timestamp")
+		}
+		candidate.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '2026-10-03T09:18:07.654912346Z' WHERE task_id = '`+mongoDispatchRecoveryTask+`'`)
+		f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseVerify, true, "content differs from the exact typed MongoDB manifest")
+		candidate.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '`+mongoDispatchFinishedAt+`' WHERE task_id = '`+mongoDispatchRecoveryTask+`'`)
+	}
 	candidate.exec(t, `UPDATE run_artifact_blob_chunks SET data = X'00F62A00' WHERE run_id = 'reverse-fixture-native-run' AND sequence = 0`)
 	f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseVerify, true, "content differs from the exact typed MongoDB manifest")
 	candidate.exec(t, `UPDATE run_artifact_blob_chunks SET data = X'00F72A00' WHERE run_id = 'reverse-fixture-native-run' AND sequence = 0`)
@@ -123,6 +167,42 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	}
 	if mode := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_HANDOFF_MODE"); mode != "" {
 		f.testMongoMySQLReverseHandoff(t, candidate, fence, intent, staged, runtimeURI, mode)
+	}
+}
+
+func (f mysqlMongoHandoffFixture) checkMongoOriginalIssueArchive(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	id := bson.D{{Key: "_id.issue_archive", Value: mongoDispatchRecoveryIssue}}
+	var archived struct {
+		Data []byte `bson:"data"`
+	}
+	if err := f.journal.FindOne(ctx, id).Decode(&archived); err != nil || len(archived.Data) == 0 {
+		t.Fatalf("forward stage did not retain the original Issue BSON: %v", err)
+	}
+	var changed bson.D
+	if err := bson.Unmarshal(archived.Data, &changed); err != nil {
+		t.Fatal(err)
+	}
+	different, err := bson.Marshal(append(changed, bson.E{Key: "fixture_change", Value: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(raw []byte) {
+		t.Helper()
+		if changed, err := f.journal.UpdateOne(ctx, id, bson.D{{Key: "$set", Value: bson.D{{Key: "data", Value: raw}}}}); err != nil || changed.ModifiedCount != 1 {
+			t.Fatalf("update disposable archive comparison fixture: %v", err)
+		}
+	}
+	update(different)
+	if _, err := f.client.run(ctx, migrationMongoVerifyAction, f.intent.Stage, mongoMigrationInvalidFixtureSecret); err == nil ||
+		!strings.Contains(err.Error(), "original Issue archive digest differs") {
+		t.Fatalf("offline verification accepted byte-level drift in the original Issue archive: %v", err)
+	}
+	update(archived.Data)
+	verified, err := f.client.run(ctx, migrationMongoVerifyAction, f.intent.Stage, mongoMigrationInvalidFixtureSecret)
+	if err != nil || mongoReverseFixtureSHA(verified) != f.intent.VerifiedStageSHA256 {
+		t.Fatalf("restored Issue archive did not reproduce the exact independently verified stage: %v", err)
 	}
 }
 
@@ -233,7 +313,7 @@ func (f mysqlMongoHandoffFixture) rejectMongoReverseCandidate(t *testing.T, cand
 
 func assertEmptyMongoReverseCandidateFixture(t *testing.T, candidate reverseCandidateFixture) {
 	t.Helper()
-	for _, table := range append(append([]string{}, reverseCandidateFixtureRelations...), mongoReverseCandidateFixtureJournal) {
+	for _, table := range append(append([]string{}, reverseCandidateFixtureRelations...), mongoReverseCandidateFixtureJournal, "issue_dispatch_attempts") {
 		var size int
 		if err := candidate.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+quoteReverseCandidateFixtureName(table)).Scan(&size); err != nil || size != 0 {
 			t.Fatalf("atomic MongoDB reverse failure wrote candidate relation %s", table)

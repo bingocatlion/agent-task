@@ -56,6 +56,13 @@ func WithMongoMySQLReverseCandidateSource(ctx context.Context, db *mongo.Databas
 			return nil
 		}, func(originalUUID string, recheck func(context.Context) error) error {
 			proof := mongoReverseStageSourceProof(intent, fenceSHA256, sourceSHA256)
+			switch input.Plan.Version {
+			case 1:
+			case 2:
+				proof.Format = 2
+			default:
+				return errors.New("unsupported MongoDB reverse source plan version")
+			}
 			return consume(executionstorage.MongoMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: originalUUID,
 				MongoSnapshotSHA256: input.Plan.MongoSnapshotSHA256, Counts: input.Plan.Counts, Rows: input.Rows}, recheck)
 		})

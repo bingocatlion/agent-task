@@ -51,6 +51,7 @@ type MySQLMongoProjectReceipt struct {
 	RootCount                  int       `json:"rootCount,omitempty" bson:"root_count,omitempty"`
 	IssueDispatchAttemptCount  int       `json:"issueDispatchAttemptCount,omitempty" bson:"issue_dispatch_attempt_count,omitempty"`
 	IssueDispatchTaskCount     int       `json:"issueDispatchTaskCount,omitempty" bson:"issue_dispatch_task_count,omitempty"`
+	NativeIssueArchiveSHA256   string    `json:"nativeIssueArchiveSha256,omitempty" bson:"native_issue_archive_sha256,omitempty"`
 	CompletedAt                time.Time `json:"completedAt" bson:"completed_at"`
 	TargetWriteAuthorized      bool      `json:"targetWriteAuthorized" bson:"target_write_authorized"`
 }
@@ -229,6 +230,9 @@ func validateMySQLMongoProjectReceipt(ctx context.Context, target mongoMigration
 		if err := verifyMySQLMongoIssueDispatchProof(ctx, target, record.MySQLMongoProjectReceipt, proof); err != nil {
 			return MySQLMongoProjectReceipt{}, err
 		}
+		if err := verifyMySQLMongoOriginalIssueArchiveReadback(ctx, target.execution, proof.issueArchive); err != nil {
+			return MySQLMongoProjectReceipt{}, err
+		}
 	}
 	return record.MySQLMongoProjectReceipt, nil
 }
@@ -237,10 +241,11 @@ func (receipt MySQLMongoProjectReceipt) validVersionCoverage() bool {
 	switch receipt.Version {
 	case executionstorage.MySQLMongoProjectExportVersion:
 		return receipt.OriginalRunID != "" && receipt.DispatchCount > 0 && receipt.RootCount == 0 &&
-			receipt.IssueDispatchAttemptCount == 0 && receipt.IssueDispatchTaskCount == 0
+			receipt.IssueDispatchAttemptCount == 0 && receipt.IssueDispatchTaskCount == 0 && receipt.NativeIssueArchiveSHA256 == ""
 	case executionstorage.MySQLMongoIssueDispatchExportVersion:
 		return receipt.RootCount >= 0 && (receipt.RootCount == 0) == (receipt.OriginalRunID == "") &&
-			receipt.DispatchCount >= 0 && receipt.IssueDispatchAttemptCount > 0 && receipt.IssueDispatchTaskCount >= 0
+			receipt.DispatchCount >= 0 && receipt.IssueDispatchAttemptCount > 0 && receipt.IssueDispatchTaskCount >= 0 &&
+			(receipt.NativeIssueArchiveSHA256 == "" || mongoMigrationSHA(receipt.NativeIssueArchiveSHA256))
 	default:
 		return false
 	}
@@ -294,6 +299,10 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		if _, err := target.journal.InsertOne(ctx, mysqlMongoJournalProof{Index: int64(index), Kind: row.Kind, SourceID: row.ID, Data: row.Encoded}); err != nil {
 			return MySQLMongoProjectReceipt{}, classifyMySQLMongoWrite(err)
 		}
+	}
+	record.NativeIssueArchiveSHA256, err = writeMySQLMongoOriginalIssueArchive(ctx, target, source)
+	if err != nil {
+		return MySQLMongoProjectReceipt{}, err
 	}
 	proof, err := readMySQLMongoProof(ctx, target.journal, record.MySQLMongoProjectReceipt)
 	if err != nil {
@@ -423,7 +432,7 @@ func mysqlMongoRunMatchesRoot(run domain.Run, source executionstorage.MySQLMongo
 
 func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt MySQLMongoProjectReceipt) (mysqlMongoIssueDispatchProof, error) {
 	var issueProof mysqlMongoIssueDispatchProof
-	opts := options.Find().SetSort(bson.D{{Key: "_id", Value: 1}})
+	opts := options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}).SetCollation(&options.Collation{Locale: "simple"})
 	filter := bson.D{{Key: "_id", Value: bson.D{{Key: "$nin", Value: bson.A{mysqlMongoClaimID, mysqlMongoReceiptID, mysqlMongoDecisionID}}}}}
 	cursor, err := journal.Find(ctx, filter, opts)
 	if err != nil {
@@ -432,7 +441,19 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	defer cursor.Close(ctx)
 	var rows []executionstorage.MySQLMongoProofRow
 	dispatchCount := 0
+	archiveBudget := mysqlMongoIssueArchiveLimit
 	for cursor.Next(ctx) {
+		if key, ok := cursor.Current.Lookup("_id").DocumentOK(); ok {
+			var archived mysqlMongoOriginalIssueBSON
+			idFields, idErr := key.Elements()
+			if receipt.NativeIssueArchiveSHA256 == "" || cursor.Decode(&archived) != nil || idErr != nil || len(idFields) != 1 ||
+				archived.ID.IssueID == "" || archived.Kind != mysqlMongoIssueArchiveKind || len(archived.Data) == 0 || len(archived.Data) > archiveBudget {
+				return issueProof, errors.New("MongoDB migration journal has invalid original Issue BSON")
+			}
+			archiveBudget -= len(archived.Data)
+			issueProof.issueArchive = append(issueProof.issueArchive, archived)
+			continue
+		}
 		var row mysqlMongoJournalProof
 		if err := cursor.Decode(&row); err != nil || row.Index != int64(len(rows)) || len(rows) == receipt.ProofRowCount ||
 			row.Kind == "" || len(row.Data) == 0 {
@@ -468,7 +489,7 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	if err != nil || digest != receipt.SourceSHA256 {
 		return issueProof, errors.New("MongoDB migration typed source proof differs from its receipt")
 	}
-	return issueProof, nil
+	return issueProof, validateMySQLMongoOriginalIssueArchive(receipt, issueProof)
 }
 
 func mysqlMongoProofRunID(row executionstorage.MySQLMongoProofRow, version int) (string, error) {
@@ -487,11 +508,7 @@ func mysqlMongoProofRunID(row executionstorage.MySQLMongoProofRow, version int) 
 func digestMySQLMongoNative(ctx context.Context, db *mongo.Database, version int) (string, error) {
 	digest := sha256.New()
 	writer := json.NewEncoder(digest)
-	collections := mysqlMongoProofCollections()
-	if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
-		collections = append(append(collections, issueCounters, issueDispatchReceipts), mysqlMongoIssueDispatchCollections...)
-	}
-	for _, name := range collections {
+	for _, name := range mysqlMongoNativeProofCollections(version) {
 		if err := writer.Encode(name); err != nil {
 			return "", err
 		}
@@ -512,6 +529,14 @@ func digestMySQLMongoNative(ctx context.Context, db *mongo.Database, version int
 		}
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+func mysqlMongoNativeProofCollections(version int) []string {
+	collections := mysqlMongoProofCollections()
+	if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		return append(append(collections, issueCounters, issueDispatchReceipts), mysqlMongoIssueDispatchCollections...)
+	}
+	return collections
 }
 
 func mysqlMongoProofCollections() []string {

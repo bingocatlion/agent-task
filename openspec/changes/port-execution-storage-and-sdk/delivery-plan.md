@@ -1652,7 +1652,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 首轮候选 `384bd25b` 在三库夹具完成恢复、固定工作暂存和封存，并启动现有 Runner HTTP 处理器。`http-complete` 子进程在外层 55 秒截止时间到达时被终止。检查实际 Runner CLI 发现，加载已有会话之前仍要求提供非空的启动 Token，夹具遗漏了该参数。修订候选 `5eb24c38` 补齐配置，仍通过已归档的独立 Runner 会话认证，并在等候作业结算前验证首个 HTTP 心跳。若 Runner 提前退出或心跳失败，测试保留脱敏进程日志和各路由 HTTP 状态。首次验收的资源清理退出码为 0。 [首轮三库验收](https://github.com/bingocatlion/agent-task/actions/runs/49527458316) · [修订候选复验](https://github.com/bingocatlion/agent-task/actions/runs/49529773335)。
 
-`5eb24c38` 的真实 Linux ARM64 Runner 通过既有 HTTP 处理器使用原会话续期，分别完成脚本任务和清理任务的领单、续租、事件上报和结果提交。夹具核对任务终态及工作区删除，Runner 随后正常断开。验收在领单计数处退出。夹具错误地把 Runner 退出时被取消的空长轮询记为成功领单。`bdad43b4` 改为核对每个非空领单响应的 Runner ID、Run ID、任务 ID 和尝试代数，并逐个核对脚本与清理的 HTTP 调用。Worker 的写入后重启和只读规划仍待这轮验证。 [响应与任务证据](https://github.com/bingocatlion/agent-task/actions/runs/49529773335) · [任务身份复验](https://github.com/bingocatlion/agent-task/actions/runs/49531880670)。
+`5eb24c38` 和 `bdad43b4` 的真实 Linux ARM64 Runner 均通过原会话续期，分别完成脚本任务和清理任务的领单、续租、事件上报、结果提交和正常断开。夹具核对运行终态与原工作区删除。两轮随后停在领单响应断言。Runner 退出时，Gin 完成已取消的长轮询并写出默认 HTTP 200，正文没有任务。`b6fdfdab` 增加该行为的专项回归，仍逐一核对两个实际租约的 Runner ID、Run ID、任务 ID、尝试代数和 HTTP 写入。Worker 的写入后重启与只读规划的实库复验正在 CI 执行。 [首次真实任务证据](https://github.com/bingocatlion/agent-task/actions/runs/49529773335) · [任务响应复验](https://github.com/bingocatlion/agent-task/actions/runs/49531880670) · [取消长轮询回归](https://github.com/bingocatlion/agent-task/actions/runs/49534793303)。
 
 #### ScyllaDB 正式执行服务回切与重启
 
@@ -1665,7 +1665,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 已实现 `migration-scylladb-return-cutover-plan` 只读规划入口。它复用专用 Worker 的独立 v28 核验摘要与两套 MySQL 读连接，要求指定两个新角色名。回执绑定原库、回迁库、ScyllaDB、已确认快照及物理表 UUID，`runtimeWriterAuthorized` 保持为 `false`。新三库用例还会检查重复执行的回执一致性、旧角色和错误授权摘要拒绝，以及有 Worker 仍在线时拒绝输出计划。
 
-规划回执另包含专用 SQL 029 的文件名、版本和 SHA-256，以及 API 和 Worker 各自拟用的权限。两者读取同一 keyspace，API 拟获 41 张业务表的写权限，Worker 拟获 18 张。10 张目录及迁移证据表保持只读。专用目录核验区分已应用 v28、已应用 v29 和中途停留的准备记录。SQL 029 定义正式写入裁决表，准备记录不能作为运行授权。权限范围将在真实普通入口切换时复验。
+规划回执另包含专用 SQL 029 的文件名、版本和 SHA-256，以及 API 和 Worker 各自拟用的权限。两者读取同一 keyspace，API 拟获 41 张业务表的写权限，Worker 拟获 18 张。10 张目录及迁移证据表保持只读。专用目录核验区分已应用 v28、已应用 v29 和中途停留的准备记录。SQL 029 定义正式写入裁决表，准备记录不能作为运行授权。目录、权限范围和只读回执的定向单测已通过。实际角色联调将在普通入口切换时验收。 [定向单测作业](https://github.com/bingocatlion/agent-task/actions/runs/49531880670)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

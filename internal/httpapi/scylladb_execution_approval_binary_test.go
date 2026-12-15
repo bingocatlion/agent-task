@@ -219,6 +219,14 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s via dispatch key %s", run.ID, hub.taskID, receipt.Key)
 
 	t.Run("active_cancellation", func(t *testing.T) {
+		var sessionCapabilities struct {
+			RunCancellationMode          string
+			ActiveRunCancellationEnabled bool
+		}
+		call(reviewURL, http.MethodGet, "/api/auth/current", nil, reviewer, http.StatusOK, &sessionCapabilities)
+		if sessionCapabilities.RunCancellationMode != "unstarted" || !sessionCapabilities.ActiveRunCancellationEnabled {
+			t.Fatal("execution session did not preserve queued cancellation and advertise active cancellation")
+		}
 		const cancelWorkflow = "scylla-active-cancel-flow"
 		call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
 			ID: cancelWorkflow, Name: "Cancel a live Runner script", ProjectID: projectID, SandboxProfileID: sandboxID,

@@ -371,9 +371,10 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
     session.authRequired === false || session.user?.isPlatformAdmin ||
     session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace";
   const fixedRunner = session.executionMode === "fixed-runner";
-  const cancellationMode = session.runCancellationMode;
-  const checkCancel = !!cancellationMode && editable && !!run && !run.cancelRequested &&
-    (run.status === "queued" || (cancellationMode === "managed"
+  const activeCancellation = session.activeRunCancellationEnabled === true;
+  const scopedCancellation = session.runCancellationMode === "unstarted" || activeCancellation;
+  const checkCancel = scopedCancellation && editable && !!run && !run.cancelRequested &&
+    (run.status === "queued" || (activeCancellation
       ? run.status === "running" || run.status === "waiting"
       : run.status === "running" && Object.values(run.nodes ?? {}).every(node => !node?.attempt)));
   const checkRework = fixedRunner && editable && run?.status === "waiting" && run.admissionState === "held" &&
@@ -400,7 +401,7 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
     return record && (!node || node === nodeID) ? [{ nodeID, node: record, definition: definitions.find(item => item.id === nodeID) }] : [];
   });
   const active = !terminal(run.status);
-  const canCancel = active && !run.cancelRequested && (!cancellationMode ||
+  const canCancel = active && !run.cancelRequested && (!scopedCancellation ||
     (checkCancel && control.value?.runId === id && control.value.projectId === projectId &&
       control.value.allowedActions?.includes("runs_cancel")));
   const { parentRunId, parentNodeId } = run.executionContext ?? {};
@@ -430,7 +431,7 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
               {run.pauseRequested ? t("恢复运行", "Resume run") : t("暂停运行", "Pause run")}
             </Button>}
             {canCancel && <Button color="error" onClick={() => decide({ action: "cancel" })}>
-              {cancellationMode && run.status === "queued" ? t("取消排队", "Cancel queued run") : t("取消运行", "Cancel run")}
+              {scopedCancellation && run.status === "queued" ? t("取消排队", "Cancel queued run") : t("取消运行", "Cancel run")}
             </Button>}
             {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: "refresh-sop" })}>{t("刷新 LOOP 版本", "Refresh LOOP version")}</Button>}
             {!fixedRunner && !active && <Button color="error" onClick={() => decide({ action: "delete" })}>{t("删除运行", "Delete run")}</Button>}

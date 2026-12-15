@@ -34,7 +34,8 @@ export type ExecutionSession = {
   readonly appDomain?: string;
   readonly admin?: boolean;
   readonly executionMode?: "fixed-runner";
-  readonly runCancellationMode?: "unstarted" | "managed";
+  readonly runCancellationMode?: "unstarted";
+  readonly activeRunCancellationEnabled?: boolean;
   readonly runnerAutoAssignmentEnabled?: boolean;
   readonly issueDispatchEnabled?: boolean;
   readonly issueClosureEnabled?: boolean;

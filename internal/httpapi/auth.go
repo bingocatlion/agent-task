@@ -235,7 +235,8 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			payload["executionMode"] = "fixed-runner"
 			payload["runnerAutoAssignmentEnabled"] = h.fixedRunnerAuto || h.engine.ProjectAutoRunnerAvailable()
 			if h.fixedManagedCancellation {
-				payload["runCancellationMode"] = "managed"
+				payload["runCancellationMode"] = "unstarted"
+				payload["activeRunCancellationEnabled"] = true
 			}
 			payload["issueDispatchEnabled"] = h.fixedIssueDispatchAvailable()
 			payload["issueClosureEnabled"] = h.fixedIssueClosure() != nil

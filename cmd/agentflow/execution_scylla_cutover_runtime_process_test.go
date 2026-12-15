@@ -271,30 +271,37 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		return ""
 	}
 	historicalProjectName := readHistoricalProject()
-	dispatch := func(key string) domain.Run {
+	dispatch := func(workflowID, key string) domain.Run {
 		var run domain.Run
-		call(http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": project, "workflowId": workflow,
+		call(http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": project, "workflowId": workflowID,
 			"dispatchKey": key, "runnerId": runnerID}, &run, http.StatusCreated)
 		if run.ID == "" || run.ExecutionContext.ExecutionRunnerID != runnerID {
 			t.Fatal("ordinary dispatch did not pin the Runner")
 		}
 		return run
 	}
-	verifySettled := func(key, id string) {
+	verifySettled := func(key, id, status string) {
 		var receipt struct {
-			ID      string `json:"id"`
-			Settled bool   `json:"dispatchSettled"`
+			ID, Status      string
+			CancelRequested bool
+			Settled         bool `json:"dispatchSettled"`
 		}
 		awaitCutoverFixture(t, ctx, "persisted dispatch and workspace cleanup", func() bool {
 			call(http.MethodGet, "/api/runs/by-dispatch-key/"+url.PathEscape(key)+"?projectId="+project, nil, &receipt, http.StatusOK)
-			return receipt.ID == id && receipt.Settled
+			if !receipt.Settled {
+				return false
+			}
+			if receipt.ID != id || receipt.Status != status || receipt.CancelRequested {
+				t.Fatalf("unexpected settled dispatch for %s: %+v", key, receipt)
+			}
+			return true
 		})
 		if _, err := os.Stat(filepath.Join(workspace, "runs", id, "workspace")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("settled run retained its workspace: %v", err)
 		}
 	}
 	execute := func(key string) domain.Run {
-		dispatched := dispatch(key)
+		dispatched := dispatch(workflow, key)
 		var waiting domain.Run
 		awaitCutoverFixture(t, ctx, "actual Runner script followed by manual approval", func() bool {
 			runner.runningLog(t)
@@ -311,7 +318,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		gate := waiting.Nodes["gate"]
 		call(http.MethodPost, "/api/runs/"+waiting.ID+"/approve", domain.HumanDecision{NodeID: gate.NodeID, Context: "Reviewed v29 proof",
 			Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}, nil, http.StatusOK)
-		verifySettled(key, waiting.ID)
+		verifySettled(key, waiting.ID, "succeeded")
 		finished := read(waiting.ID)
 		node := finished.Nodes["gate"]
 		if finished.Status != "succeeded" || node == nil || node.Approval == nil || node.Approval.UserID != identity.User.ID {
@@ -331,6 +338,38 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	if first.ID == second.ID {
 		t.Fatal("distinct requests shared a Run")
 	}
+	const cancelWorkflow, cancelKey = "cutover-cancel-workflow", "cutover-active-cancel"
+	call(http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
+		ID: cancelWorkflow, ProjectID: project, Name: "Cutover active cancellation", SandboxProfileID: sandbox,
+		Nodes: []domain.WorkflowNode{{ID: "script", Name: "Long-running script", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+			Script: "printf started > started\nexec /bin/sleep 300"}},
+	}, nil, http.StatusOK)
+	call(http.MethodPost, "/api/workflows/"+cancelWorkflow+"/publish", nil, nil, http.StatusOK)
+	active := dispatch(cancelWorkflow, cancelKey)
+	marker := filepath.Join(workspace, "runs", active.ID, "workspace", "started")
+	awaitCutoverFixture(t, ctx, "live Runner script before cancellation", func() bool {
+		runner.runningLog(t)
+		worker.runningLog(t)
+		run := read(active.ID)
+		if domain.TerminalRunStatus(run.Status) {
+			t.Fatalf("run reached %s before active cancellation", run.Status)
+		}
+		body, err := os.ReadFile(marker)
+		return run.Status == "running" && err == nil && string(body) == "started"
+	})
+	call(http.MethodPost, "/api/runs/"+active.ID+"/cancel", nil, nil, http.StatusOK)
+	verifyCancelled := func() domain.Run {
+		t.Helper()
+		verifySettled(cancelKey, active.ID, "cancelled")
+		run := read(active.ID)
+		node := run.Nodes["script"]
+		if run.ID != active.ID || run.Status != "cancelled" || run.CancelRequested ||
+			node == nil || node.Status != "cancelled" || node.Attempt != 1 {
+			t.Fatalf("original script cancellation was not preserved: status=%s node=%+v", run.Status, node)
+		}
+		return run
+	}
+	cancelled := verifyCancelled()
 	worker.stop(t)
 	api.stop(t)
 	if len(heartbeats()) != 0 {
@@ -345,15 +384,22 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	}
 	for i, original := range []domain.Run{first, second} {
 		key := []string{"cutover-ordinary-one", "cutover-ordinary-two"}[i]
-		verifySettled(key, original.ID)
+		verifySettled(key, original.ID, original.Status)
 		if restored := read(original.ID); restored.Revision != original.Revision || restored.Status != original.Status ||
 			restored.Nodes["gate"] == nil || restored.Nodes["gate"].Approval == nil || restored.Nodes["gate"].Approval.UserID != identity.User.ID {
 			t.Fatal("restart changed the original Run revision or approval")
 		}
-		if replayed := dispatch(key); replayed.ID != original.ID {
+		if replayed := dispatch(workflow, key); replayed.ID != original.ID {
 			t.Fatal("restart changed the original idempotent dispatch result")
 		}
 	}
+	if restored := verifyCancelled(); restored.Revision != cancelled.Revision {
+		t.Fatal("restart changed the cancelled Run revision")
+	}
+	if replayed := dispatch(cancelWorkflow, cancelKey); replayed.ID != active.ID {
+		t.Fatal("restart replaced the cancelled dispatch")
+	}
+	t.Log("RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart")
 	if after := read(historicalRunID); after.Revision != historical.Revision || after.Status != historical.Status {
 		t.Fatal("ordinary writes or restart changed the original cutover history")
 	}

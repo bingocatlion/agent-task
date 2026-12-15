@@ -10006,9 +10006,13 @@ components:
           description: Reported by the current-session endpoint when using the fixed Runner runtime.
         runCancellationMode:
           type: string
-          enum: [unstarted, managed]
+          enum: [unstarted]
           readOnly: true
-          description: Unstarted limits cancellation to queued or reserved runs. Managed takes eligibility from the run control endpoint and may settle cancellation asynchronously.
+          description: Advertises queued or reserved cancellation to compatible execution clients.
+        activeRunCancellationEnabled:
+          type: boolean
+          readOnly: true
+          description: Enables managed cancellation of active runs. The run control endpoint reports eligibility and settlement can be asynchronous.
         runnerAutoAssignmentEnabled:
           type: boolean
           readOnly: true

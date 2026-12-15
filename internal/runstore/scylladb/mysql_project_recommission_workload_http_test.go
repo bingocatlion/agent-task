@@ -5,6 +5,7 @@ package scylladb_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -71,15 +72,22 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 	}
 	var mu sync.Mutex
 	posts := make(map[string]int)
+	responses := make(map[string]int)
+	ready := make(chan struct{})
+	var firstHeartbeat sync.Once
 	handler := httpapi.NewFixedRunnerLeaseHandler(stores.Runners, stores.Tasks)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		observed := &recommissionObservedResponse{ResponseWriter: w, status: http.StatusOK}
 		handler.ServeHTTP(observed, r)
+		mu.Lock()
+		responses[fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, observed.status)]++
 		if r.Method == http.MethodPost && observed.status == http.StatusOK {
-			mu.Lock()
 			posts[r.URL.Path]++
-			mu.Unlock()
+			if r.URL.Path == "/runners/heartbeat" {
+				firstHeartbeat.Do(func() { close(ready) })
+			}
 		}
+		mu.Unlock()
 	}))
 	defer server.Close()
 	checkBadRunnerSession(t, ctx, server.URL)
@@ -87,7 +95,10 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 	cmd := exec.CommandContext(ctx, binary, "-server="+server.URL, "-state="+statePath, "-workspace="+workspace,
 		"-heartbeat=1s", "-long-poll=3s", "-concurrency=1", "-auto-update=false")
 	cmd.Dir = root
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root}
+	// Runner CLI requires a nonempty bootstrap setting even for a persisted
+	// session. This fixture never registers a Runner or accepts this value.
+	unacceptedBootstrap := rand.Text()
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + root, "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + unacceptedBootstrap}
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -107,13 +118,27 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 			<-done
 		}
 		log := output.String()
-		if strings.Contains(log, token) {
+		if strings.Contains(log, token) || strings.Contains(log, unacceptedBootstrap) {
 			t.Error("the Runner daemon logged a fixture session credential")
 		}
 		if t.Failed() {
-			t.Log(strings.ReplaceAll(log, token, "[redacted]"))
+			mu.Lock()
+			t.Logf("Runner HTTP responses: %v", responses)
+			mu.Unlock()
+			t.Log(strings.NewReplacer(token, "[redacted]", unacceptedBootstrap, "[redacted]").Replace(log))
 		}
 	}()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-ready:
+	case <-done:
+		t.Fatalf("Runner daemon exited before its first HTTP heartbeat: %v", exit)
+	case <-deadline.C:
+		t.Fatal("Runner daemon did not publish an HTTP heartbeat within 10 seconds")
+	case <-ctx.Done():
+		t.Fatal("isolated Runner fixture ended before its first HTTP heartbeat")
+	}
 	settled()
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("could not stop the real Runner daemon: %v", err)

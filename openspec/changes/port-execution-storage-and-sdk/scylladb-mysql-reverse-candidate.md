@@ -9,6 +9,9 @@
 `FORWARD_MYSQL_SHA256` 与 `FORWARD_MYSQL_IDENTITY_SHA256` 分别来自正向 MySQL 导出计划的 `sourceSha256` 和 `sourceIdentitySha256`。ScyllaDB 候选身份取自正向身份命令。暂存及授权摘要使用各自已核验的完整 JSON 文件计算，保留末尾换行。
 
 ```bash
+reverse_format=()
+# v2 使用 -db-scylladb-reverse-format=2。v3 使用下列参数。
+# reverse_format=(-db-scylladb-reverse-format=3)
 source_args=(
   -db-project "$PROJECT_ID" -db-migration-batch "$FORWARD_BATCH_ID"
   -db-migration-source-sha256 "$FORWARD_MYSQL_SHA256"
@@ -19,7 +22,7 @@ source_args=(
   -db-scylladb-authorization-sha256 "$SCYLLA_AUTHORIZATION_SHA256"
 )
 ./mantis-execution -db-driver scylladb -db-action migration-scylladb-reverse-seal \
-  "${source_args[@]}" > scylla-source-fence.json
+  "${source_args[@]}" "${reverse_format[@]}" > scylla-source-fence.json
 FENCE_SHA256=$(shasum -a 256 scylla-source-fence.json | awk '{print $1}')
 fenced_args=("${source_args[@]}" -db-scylladb-reverse-fence-sha256 "$FENCE_SHA256")
 ./mantis-execution -db-driver scylladb -db-action migration-scylladb-reverse-verify \
@@ -41,9 +44,9 @@ v2 路径已通过原 MySQL 派发账本的隔离三库验收。使用 `-db-scyl
 
 ### v3 接管后产生的 Issue 派发
 
-候选安装、源封存、候选暂存和候选核验使用 `-db-scylladb-reverse-format=3`。源核验和计划命令从已验证的封存回执识别版本。候选目录查询 `execution_scylladb_return_issue_schema` 核对 SQL 059 的文件、摘要、状态和时间。059 将两个 Task 标识字段扩展到 75 字符，并将产物主键设为 `(run_id, id)`。内容相同的产物可在不同 Run 下保留各自的记录。
+源封存和候选安装使用 `-db-scylladb-reverse-format=3`。在候选命令中通过 `candidate_args` 继承同一版本，包括候选暂存、独立核验、Runner 对账、启写决定和写后审计。源核验和源计划命令从已验证的封存回执识别版本。候选目录查询 `execution_scylladb_return_issue_schema` 核对 SQL 059 的文件、摘要、状态和时间。059 将两个 Task 标识字段扩展到 75 字符，并将产物主键设为 `(run_id, id)`。内容相同的产物可在不同 Run 下保留各自的记录。
 
-v3 已通过隔离三库离线暂存和独立复核。续跑保留原 Task ID 和后续代次。ScyllaDB 新 Task 的第 0 代在 SQL 中记为第 1 代，原生代次和回执留在已有原生档案中。候选 Runner 对账和启写授权仍待验收，运行账号继续锁定。[v3 原生派发回迁验收](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)
+v3 已通过隔离三库离线暂存和独立复核。续跑保留原 Task ID 和后续代次。ScyllaDB 新 Task 的第 0 代在 SQL 中记为第 1 代，原生代次和回执留在已有原生档案中。候选运行账号一直锁定到独立核验 056 授权并准备启动受限 Worker 时。普通 API 回切和 v3 启写后的实际回迁仍按 4.4 验收。 [v3 原生派发回迁验收](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)
 
 ## 初始化并核对独立候选目录
 
@@ -53,6 +56,7 @@ v3 已通过隔离三库离线暂存和独立复核。续跑保留原 Task ID �
 
 ```bash
 ./mantis-execution -db-driver mysql -db-action migration-scylladb-reverse-candidate-init \
+  "${reverse_format[@]}" \
   -db-scylladb-reverse-candidate-server-uuid "$CANDIDATE_UUID" \
   -db-scylladb-reverse-candidate-database "$CANDIDATE_DATABASE" > mysql-candidate-catalog.json
 ```
@@ -72,6 +76,7 @@ SQL 053 包含独立提交的 DDL。中途失败时保持候选离线，核对�
 ```bash
 candidate_args=(
   "${fenced_args[@]}"
+  "${reverse_format[@]}"
   -db-scylladb-reverse-source-keyspace "$(jq -er .keyspace scylla-reverse-plan.json)"
   -db-scylladb-reverse-source-sha256 "$(jq -er .sourceSha256 scylla-reverse-plan.json)"
   -db-scylladb-reverse-native-evidence-sha256 "$(jq -er .nativeEvidenceSha256 scylla-reverse-plan.json)"
@@ -185,6 +190,8 @@ RETURN_AUTHORIZATION_SHA256=$(shasum -a 256 mysql-candidate-return-verified.json
 ```
 
 命令在同一候选只读快照内核对 055 历史、项目名称净变化和已过期心跳。存在活心跳、非授权业务变化、失效围栏或中止回执时拒绝出具报告。报告记录现有状态及摘要。056 没有写前事务日志锚点，已被覆盖的写入和已删除的心跳不在报告中。保留三个库的围栏，实际迁回和恢复写入按原回退验收执行。
+
+v3 在隔离三库通过 054/055 对账、056 授权及写后审计，耗时 55.81 秒。另一套全新三库通过 056 中止，耗时 41.09 秒。源库持久围栏和原 ScyllaDB 登录退役均在决定前复核。 [v3 三库启写与审计回执](scylladb-mysql-native-issue-return-live-verification-receipt.json)。
 
 ### 原 ScyllaDB 恢复权限验收门槛
 

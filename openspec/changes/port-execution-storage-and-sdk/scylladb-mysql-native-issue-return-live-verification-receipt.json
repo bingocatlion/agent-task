@@ -1,0 +1,89 @@
+{
+  "status": "native_issue_v3_guarded_return_authorize_abort_and_post_write_audit_verified",
+  "sourceCommit": "00d3ea955b0c25df548446ee990bc68d2dfceade",
+  "nativeBinarySHA256": "0cd4692f3de9a8f102d4f04876f64ab018e3a1bea2b2789dc84efd08bceb56a1",
+  "testBinarySHA256": "2a3043796a79d9b6091507940816e2b0c094da6d81de018baa1e69877a3abb45",
+  "binaryReadbackSHA256": "4781936a2ae767a1aeabfcac74685a3820060fbfe64cf2c415d7103b9e3adadd",
+  "fixture": {
+    "topology": "fresh sequential three-store sets on one arm64 host",
+    "originalAndCandidateMySQL": "8.4.13, independent instances with distinct server UUIDs",
+    "scyllaDB": "2025.1.17-0.20261111.ba0acfcb6d74, authenticated, verified TLS 1.3",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "process": "direct native mantis-execution, using disposable Runner repository fixtures for settled results"
+  },
+  "firstAttempt": {
+    "mySQLError": "3630 ER_PERSIST_ONLY_ACCESS_DENIED_ERROR on the original fixture",
+    "terminalReceipts": 0,
+    "reconciliationReceipts": 1,
+    "readbackSHA256": "2d14d0b32072e9f46ad328689899ddb8068f646ab33f87076a7357ec4434daff",
+    "correction": "PERSIST_RO_VARIABLES_ADMIN granted solely to the disposable original fixture admin for fail-closed injection"
+  },
+  "bothV3Modes": {
+    "catalogs": [
+      53,
+      54,
+      55,
+      56,
+      59
+    ],
+    "issueDispatchAttempts": 6,
+    "issueTasks": 3,
+    "runs": 4,
+    "retiredRunnerSessions": 1,
+    "reconciledRunnerTasks": 4,
+    "nanosecondRunnerEvents": 4,
+    "scopedDuplicateArtifactIDs": true,
+    "rejectsEnabledAndUndrainedScyllaDBA": true,
+    "lossOfOriginalPersistedFencePreventedTerminalReceipt": true,
+    "terminalReplayAndIndependentReadAreByteIdentical": true,
+    "oppositeTerminalDecisionRefused": true
+  },
+  "authorization": {
+    "seconds": 55.81,
+    "exitStatus": 0,
+    "terminalReceiptSHA256": "698878ebd5b47c1bfdf512d656cc51db09cc257d5edb3faedb4a06f071d6feb2",
+    "sourceBindingSHA256": "c79a4f662046b5d94d41928227e2e7b9c32020af445921675362f9c9adf18eaa",
+    "workerHeartbeatRenewedAndRemovedOnSIGTERM": true,
+    "repositoryReadHistoryAndWroteBoundedProjectName": true,
+    "refusedOrdinaryDSNMissingOrWrongDigestAPIAndAll": true,
+    "postWriteAudit": {
+      "seconds": 10.33,
+      "provedExactNetProjectNameChangeAndByteIdenticalReplay": true,
+      "expiredFixtureHeartbeatPreservedSeparately": true,
+      "rejectedLiveHeartbeatFenceLossAndUnrelatedBusinessWrite": true
+    },
+    "log": "scylla-return-native-r2-authorize.log",
+    "logSHA256": "35cbdda2768894f205085a670738a884d153310dab4099caf0db51a1e008ed0f",
+    "readback": "scylla-return-native-r2-authorize-readback.txt",
+    "readbackSHA256": "16b45800b1483aed579b97ed0bb4b49ae0466fe5962c8a14965f800b02e350cb"
+  },
+  "abort": {
+    "seconds": 41.09,
+    "exitStatus": 0,
+    "runtimeWriterAuthorized": false,
+    "workerRefusedBeforeListenEvenWithUnlockedTestLogin": true,
+    "engineInstanceRows": 0,
+    "log": "scylla-return-native-r2-abort.log",
+    "logSHA256": "564814cb094aa99ea83622a18132178f6fd27b787e2b644f20a4f571d2d2bebc",
+    "readback": "scylla-return-native-r2-abort-readback.txt",
+    "readbackSHA256": "789cb411bf5695ec2138ca3570b78a711904e4845dee8962c3c5133c899ade82"
+  },
+  "legacyFormat1": {
+    "test": "TestMySQLScyllaProjectReverseRows",
+    "seconds": 39.11,
+    "exitStatus": 0,
+    "terminalReceiptSHA256": "7014d3bfa2c76d94503f3e8dc67c016f61ae64e20236cca56a31dd9598d88dda",
+    "workerHeartbeatRenewedAndRemovedOnSIGTERM": true,
+    "engineInstanceRows": 0,
+    "log": "scylla-return-native-legacy-format1-authorize.log",
+    "logSHA256": "cb34544d13dfa469fb25ef7f664ebc5515a88646c2f61bd6363d0204b650fe2b",
+    "readback": "scylla-return-native-legacy-format1-authorize-readback.txt",
+    "readbackSHA256": "8c5a3ba440da8611310d9d7d5ed5b3af88db99c6454ac186c7d54cc1afddb30b"
+  },
+  "cleanupReceiptSHA256": "34beecc8b4b30e37a94fb9f66b4a826ea3e2113b9fc40a0b0eaaa53fa419595c",
+  "openScope": [
+    "ordinary execution API and runtime cutover",
+    "admit a post-056 restore role from the auditor-only ScyllaDB fence",
+    "restore the audited delta to the original ScyllaDB and recommission its Worker"
+  ]
+}

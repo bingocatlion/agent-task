@@ -1604,7 +1604,15 @@ MySQL 8.4.13、认证 TLS ScyllaDB 2025.1.17 和独立 MySQL 8.4.13 通过 v2 �
 
 隔离三库 R2 在 20.13 秒内通过 v3 原生派发回迁。测试经过正常仓储入口发起 Issue 派发。实际授权 Worker 处理两条 Run，测试夹具提交 Runner 回执、审批和工作区清理证据。未结算时拒绝封存。结算后回迁保留 6 条派发尝试、3 条 Task 和 4 条 Run。旧 Task 保留 ID 并进入第 2 代。新 Task 保留 75 字符 ID，SQL 记为第 1 代，原生证据保留第 0 代。
 
-R1 在封存前发现两条 Run 的审批产物内容相同，导致原 SQL 全局主键冲突。SQL 059 在 v3 候选使用 `(run_id, id)`，两个原 ID 均保留。独立核验拒绝被修改的原生回执。还原后，无源核验返回原暂存回执。全新三库通过 v2 兼容回归，保留原产物主键和目录，耗时 13.76 秒。候选 Runner 对账及启写继续验收，普通 API 仍受候选围栏限制。[v3 三库验收回执](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)。
+R1 在封存前发现两条 Run 的审批产物内容相同，导致原 SQL 全局主键冲突。SQL 059 在 v3 候选使用 `(run_id, id)`，两个原 ID 均保留。独立核验拒绝被修改的原生回执。还原后，无源核验返回原暂存回执。全新三库通过 v2 兼容回归，保留原产物主键和目录，耗时 13.76 秒。 [v3 离线三库验收回执](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)。
+
+#### ScyllaDB v3 Runner 对账与受限启写
+
+054/055 在候选库读回一名 Runner、四条已结算任务和四条保留原精度的事件，原 Runner 会话已退役。对账核对两个私有 Issue 派发的原生回执、Run 定位、SQL 尝试及 Task，并确认私有派发键未写入公开派发键索引。056 绑定两个已核验摘要、SQL 059 发行版及独立 ScyllaDB 只读审计账号。
+
+授权用例在隔离三库通过，耗时 55.81 秒。故障注入先撤销原 MySQL 的持久停写配置，终态决定没有写入。恢复源围栏后，独立核验逐字节复现 056 回执。实际 MySQL Worker 上线、续期并在 SIGTERM 后删除自身心跳。仓储测试核对原 Runner 历史、两个 Run 各自的产物及 `projects.name` 受限更新。写后审计核对名称净变化和过期心跳，拒绝活动心跳、失效围栏与越界写入。首轮的 3630 来自临时原库测试账号缺少 `PERSIST_RO_VARIABLES_ADMIN`。复验仅为测试故障注入补齐该权限。普通 API 回切和实际迁回 ScyllaDB 后恢复执行继续按 4.4 验收。
+
+在全新三库中，中止用例通过，耗时 41.09 秒。即使测试解锁候选账号，进程在监听或提交心跳前仍被拒绝。独立读回复现中止回执，候选的 `engine_instances` 保持空表。同一二进制在第三套隔离三库通过 v1 授权兼容回归，耗时 39.11 秒。 [v3 授权、中止与写后审计回执](scylladb-mysql-native-issue-return-live-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

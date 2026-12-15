@@ -4,21 +4,28 @@ set +x
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || $1 != /* || $2 != /* || $3 != /* || ! -f $1 || ! -x $1 || ! -f $2 || ! -x $2 ]]; then
+scylla_smoke=0
+if [[ $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
+  scylla_smoke=1
+  evidence=$2
+elif [[ $# == 3 && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
+  execution=$1
+  agentflow_test=$2
+  evidence=$3
+else
   echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --scylla-smoke /absolute/evidence-directory" >&2
   exit 2
 fi
 
-execution=$1
-agentflow_test=$2
-evidence=$3
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 controller=$script_dir/scylladb-restore-socket-fixture.py
 mysql_image=mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
 source_db=mantis_test_mysql_mongo_source
 candidate_db=mantis_test_reverse_e2e_scylla
 mkdir -p -- "$evidence"
-if [[ -n $(ls -A -- "$evidence") ]]; then
+entries=$(ls -Aq -- "$evidence")
+if [[ -n $entries ]]; then
   echo 'The evidence directory must be empty.' >&2
   exit 2
 fi
@@ -166,7 +173,7 @@ published_mysql_port() {
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-{
+prepare_mysql() {
   docker_environment=$(python3 - <<'PY'
 import os
 from pathlib import Path
@@ -188,10 +195,10 @@ PY
   image_info=$(docker_local image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$mysql_image")
   [[ $image_info =~ ^linux/arm64\ sha256:[0-9a-f]{64}$ ]]
   printf 'mysql_image=%s (%s)\n' "$mysql_image" "$image_info"
-  mkdir -- "$source_files" "$candidate_files" "$scratch/tls" "$scratch/test-tmp"
+  mkdir -- "$source_files" "$candidate_files" "$scratch/test-tmp"
   openssl rand -hex 24 > "$source_files/root.password"
   openssl rand -hex 24 > "$candidate_files/root.password"
-  for role in mysql-admin mysql-reader scylla-admin scylla-stage scylla-verify; do
+  for role in mysql-admin mysql-reader; do
     openssl rand -hex 24 > "$scratch/$role.password"
   done
   for files in "$source_files" "$candidate_files"; do
@@ -211,7 +218,13 @@ GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixt
 GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
   printf 'CREATE DATABASE %s;\n' "$candidate_db" > "$candidate_files/init.sql"
+}
 
+prepare_scylla() {
+  mkdir -- "$scratch/tls"
+  for role in scylla-admin scylla-stage scylla-verify; do
+    openssl rand -hex 24 > "$scratch/$role.password"
+  done
   cat > "$scratch/tls/ca.cnf" <<'CONF'
 [req]
 distinguished_name = distinguished_name
@@ -241,7 +254,9 @@ CONF
   certificate_san=$(openssl x509 -in "$scratch/tls/node.crt" -noout -text | awk '/Subject Alternative Name/ { getline; print }')
   [[ $certificate_san == *DNS:localhost* && $certificate_san == *'IP Address:127.0.0.1'* ]]
   printf 'certificate_san=%s\n' "$certificate_san"
+}
 
+start_mysql() {
   network_id=$(docker_local network create --driver bridge --label "mantis.test=$label" "$label-edge")
   source_id=$(create_mysql original "$source_files" 127.0.0.1)
   candidate_id=$(create_mysql candidate "$candidate_files" % --event-scheduler=OFF --innodb-flush-log-at-trx-commit=1 --sync-binlog=1)
@@ -259,9 +274,16 @@ CONF
      $event_scheduler == OFF && $flush_log == 1 && $sync_binlog == 1 && $candidate_tables == 0 ]]
   printf 'mysql_original=%s uuid=%s loopback_port=%s\n' "$source_id" "$source_uuid" "$source_port"
   printf 'mysql_candidate=%s uuid=%s loopback_port=%s\n' "$candidate_id" "$candidate_uuid" "$candidate_port"
+}
 
-  # Docker atomically assigned both MySQL ports. Scylla needs one explicit port
-  # that remains stable while the controller switches isolation modes.
+{
+  prepare_scylla
+  if (( ! scylla_smoke )); then
+    prepare_mysql
+    start_mysql
+  fi
+
+  # Keep the Scylla port stable across isolation modes and distinct from any MySQL ports.
   scylla_port=$(python3 - <<'PY'
 import socket
 
@@ -270,7 +292,9 @@ with socket.socket() as server:
     print(server.getsockname()[1])
 PY
   )
-  [[ $scylla_port != "$source_port" && $scylla_port != "$candidate_port" ]]
+  if (( ! scylla_smoke )); then
+    [[ $scylla_port != "$source_port" && $scylla_port != "$candidate_port" ]]
+  fi
   printf 'scylla_loopback_port=%s\n' "$scylla_port"
   export MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_SCRATCH="$scratch"
   export MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_PORT="$scylla_port"
@@ -290,7 +314,14 @@ PY
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_STAGE_PASSWORD
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_VERIFY_PASSWORD
   "$controller" bootstrap
+  [[ -s $scratch/state.json ]]
 } > "$scratch/fixture.raw" 2>&1
+
+if (( scylla_smoke )); then
+  # The EXIT trap runs owned cleanup and propagates any failure.
+  test_status=0
+  exit 0
+fi
 
 unset MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_MAKE_ROOT
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CLI="$execution"

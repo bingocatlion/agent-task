@@ -47,10 +47,13 @@ class TestFixtureAdmission(unittest.TestCase):
             self.controller.inspect("network", "owned", missing=True)
 
     def test_socket_admission_requires_exact_labels_volume_and_network(self):
+        inherited = {"org.opencontainers.image.version": "2025.1.17",
+                     **{f"vendor.metadata.{i}": str(i) for i in range(23)}}
+        self.controller.state["image_labels"] = inherited
         item = {
             "Name": "/" + self.controller.name,
             "Image": self.controller.state["image"],
-            "Config": {"Labels": self.controller.labels(), "Entrypoint": ["/usr/bin/scylla"],
+            "Config": {"Labels": {**inherited, **self.controller.labels()}, "Entrypoint": ["/usr/bin/scylla"],
                        "Cmd": fixture["SCYLLA"], "User": fixture["CONTAINER_USER"]},
             "HostConfig": {"Privileged": False, "SecurityOpt": ["no-new-privileges"], "IpcMode": "private",
                            "RestartPolicy": {"Name": "no"}, "NetworkMode": "none"},
@@ -64,6 +67,10 @@ class TestFixtureAdmission(unittest.TestCase):
         }
         self.controller.owned_container(item, "socket")
         for label, path, value in (
+            ("changed image label", ("Config", "Labels", "org.opencontainers.image.version"), "other"),
+            ("missing image labels", ("Config", "Labels"), self.controller.labels()),
+            ("wrong owner", ("Config", "Labels", "mantis.test"), "another-fixture"),
+            ("wrong nonce", ("Config", "Labels", "mantis.restore.socket-fixture"), "0" * 32),
             ("extra label", ("Config", "Labels", "foreign.owner"), "external"),
             ("wrong container user", ("Config", "User"), "scylla:scylla"),
             ("wrong volume", ("Mounts", 0, "Name"), "different-data"),
@@ -78,6 +85,13 @@ class TestFixtureAdmission(unittest.TestCase):
                 target[path[-1]] = value
                 with self.assertRaises(Refusal):
                     self.controller.owned_container(changed, "socket")
+
+    def test_image_labels_cannot_claim_ownership_or_extend_network_and_volume_labels(self):
+        for key, value in self.controller.labels().items():
+            with self.subTest(key=key), self.assertRaisesRegex(Refusal, "conflict"):
+                self.controller.container_labels({key: value})
+        with self.assertRaisesRegex(Refusal, "exact fixture ownership"):
+            self.controller.check_labels({**self.controller.labels(), "vendor.version": "2025.1.17"})
 
     def test_volume_must_keep_its_creation_identity_and_exclusive_holder(self):
         metadata = {"Name": self.controller.volume, "Driver": "local", "Scope": "local", "Options": None,

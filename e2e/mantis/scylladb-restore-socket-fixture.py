@@ -160,7 +160,7 @@ class Fixture:
 
     def checked(self, *args, timeout=10):
         outcome = self.docker(*args, timeout=timeout)
-        require(outcome.returncode == 0, f"fixture Docker {args[0]} {args[1]} failed")
+        require(outcome.returncode == 0, f"fixture Docker {args[0]} {args[1]} failed (exit {outcome.returncode})")
         return outcome.stdout.strip()
 
     def inspect(self, kind, name, *, missing=False):
@@ -175,7 +175,7 @@ class Fixture:
                 absent.add(f"get {resource}: no such volume")
             if message in absent:
                 return None
-        require(outcome.returncode == 0, f"could not inspect the fixture {kind}")
+        require(outcome.returncode == 0, f"could not inspect the fixture {kind} (exit {outcome.returncode})")
         items = json.loads(outcome.stdout)
         require(isinstance(items, list) and len(items) == 1, f"expected one fixture {kind}")
         return items[0]
@@ -195,6 +195,14 @@ class Fixture:
 
     def check_labels(self, labels):
         require(labels == self.labels(), "Docker resource does not have the exact fixture ownership labels")
+
+    def container_labels(self, inherited):
+        ownership = self.labels()
+        require(isinstance(inherited, dict)
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in inherited.items())
+                and ownership.keys().isdisjoint(inherited),
+                "pinned image labels are invalid or conflict with fixture ownership")
+        return {**inherited, **ownership}
 
     def tls_identity(self):
         require(self.tls.resolve(strict=True) == self.tls and self.tls.stat().st_uid == os.getuid()
@@ -257,7 +265,8 @@ client_encryption_options:
         return network["Id"]
 
     def owned_container(self, item, mode):
-        self.check_labels(item["Config"].get("Labels"))
+        require(item["Config"].get("Labels") == self.container_labels(self.state["image_labels"]),
+                "container labels differ from pinned image and fixture ownership")
         host = item["HostConfig"]
         settings = item["NetworkSettings"]
         require(item["Name"] == "/" + self.name and item["Image"] == self.state["image"]
@@ -450,10 +459,18 @@ client_encryption_options:
         require(re.fullmatch(r"sha256:" + ID, image["Id"]) and image.get("Architecture") == "arm64"
                 and image.get("Os") == "linux" and any(value in (IMAGE, "docker.io/" + IMAGE) for value in image.get("RepoDigests", [])),
                 "pinned linux/arm64 ScyllaDB image is unavailable on the local daemon")
+        # Docker inherits image labels on containers only. Pin the snapshot to
+        # the same inspected image ID used for admission and later cleanup.
+        self.state["nonce"] = secrets.token_hex(16)
+        inherited = image["Config"]["Labels"]
+        if inherited is None:
+            inherited = {}
+        self.container_labels(inherited)
         for mode in ("socket", "product"):
             with (self.root / f"{mode}.yaml").open("xb") as stream:
                 stream.write(self.config(mode))
-        self.record(phase="bootstrap-pending", nonce=secrets.token_hex(16), port=self.port, image=image["Id"], tls=tls)
+        self.record(phase="bootstrap-pending", port=self.port, image=image["Id"],
+                    image_labels=inherited, tls=tls)
         self.checked("network", "create", "--driver", "bridge", *self.label_args(), self.network)
         self.record(network=self.owned_network(set()))
         self.checked("volume", "create", "--driver", "local", *self.label_args(), self.volume)

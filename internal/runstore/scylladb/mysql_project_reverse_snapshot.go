@@ -285,7 +285,7 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	var rows [][sha256.Size]byte
 	var markerOnly map[[sha256.Size]byte]bool
 	returnSeen, returnFenceSeen := false, false
-	restoreCatalogSeen := false
+	restoreCatalogSeen, recommissionCatalogSeen := false, false
 	for iter.Scan(dest...) {
 		for _, ttl := range cells[len(columns):] {
 			if ttl.data != nil {
@@ -306,6 +306,19 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 				}
 				restoreCatalogSeen = true
 				continue
+			}
+			if state := target.recommission; state != nil {
+				extra, err := state.catalog.matchCatalogRow(columns, cells[:len(columns)])
+				if err != nil {
+					return nil, errors.Join(err, iter.Close())
+				}
+				if extra {
+					if recommissionCatalogSeen {
+						return nil, errors.Join(errors.New("ScyllaDB Worker recommission catalog row occurred more than once in the snapshot"), iter.Close())
+					}
+					recommissionCatalogSeen = true
+					continue
+				}
 			}
 		}
 		if table.name == mySQLHandoffTable {
@@ -360,6 +373,10 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	if table.name == catalogHistoryTable && target.restoreCatalog != nil &&
 		(target.restoreCatalog.record.version != 0) != restoreCatalogSeen {
 		return nil, errors.New("ScyllaDB project restore catalog row changed during the sealed snapshot read")
+	}
+	if state := target.recommission; table.name == catalogHistoryTable && state != nil &&
+		(state.catalog.record.version != 0) != recommissionCatalogSeen {
+		return nil, errors.New("ScyllaDB Worker recommission catalog row changed during the sealed snapshot read")
 	}
 	if len(markerOnly) > 0 {
 		if err := target.checkReverseRowMarkers(ctx, table.name, keys, markerOnly, cutoff); err != nil {

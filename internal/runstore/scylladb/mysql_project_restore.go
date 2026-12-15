@@ -92,34 +92,46 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		}
 		defer writer.Close()
 	}
-	err = intent.withOriginalBaseline(ctx, original, handoff,
-		func(originalUUID string, baseline []executionstorage.MySQLReverseStageRow, recheckOriginal func(context.Context) error) error {
-			return executionstorage.WithScyllaMySQLRestoreProjectEvidence(ctx, returned, intent.Return, intent.AuthorizationSHA256,
-				intent.AuditSHA256, originalUUID, baseline,
-				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckCandidate func(context.Context) error) error {
-					var err error
-					result, err = target.restoreMySQLProject(ctx, writer, intent, evidence, func(ctx context.Context) error {
-						if err := recheckOriginal(ctx); err != nil {
-							return err
-						}
-						if err := recheckCandidate(ctx); err != nil {
-							return err
-						}
-						if err := target.checkReturnAuditor(ctx); err != nil {
-							return err
-						}
-						if writer != nil {
-							return target.checkRestoreWriterGrants(ctx, writer, intent.Restorer)
-						}
-						return nil
-					})
+	err = intent.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff,
+		func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckMySQL func(context.Context) error) error {
+			var err error
+			result, err = target.restoreMySQLProject(ctx, writer, intent, evidence, func(ctx context.Context) error {
+				if err := recheckMySQL(ctx); err != nil {
 					return err
-				})
+				}
+				if err := target.checkReturnAuditor(ctx); err != nil {
+					return err
+				}
+				if writer != nil {
+					return target.checkRestoreWriterGrants(ctx, writer, intent.Restorer)
+				}
+				return nil
+			})
+			return err
 		})
 	if err != nil {
 		return zero, err
 	}
 	return result, nil
+}
+
+// Keep both MySQL writer fences pinned for the entire evidence callback.
+func (intent MySQLScyllaProjectRestoreIntent) withScyllaProjectRestoreEvidence(ctx context.Context, original, returned *sql.DB,
+	handoff MySQLScyllaHandoffIntent, consume func(executionstorage.ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
+) error {
+	return intent.withOriginalBaseline(ctx, original, handoff,
+		func(originalUUID string, baseline []executionstorage.MySQLReverseStageRow, recheckOriginal func(context.Context) error) error {
+			return executionstorage.WithScyllaMySQLRestoreProjectEvidence(ctx, returned, intent.Return, intent.AuthorizationSHA256,
+				intent.AuditSHA256, originalUUID, baseline,
+				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckCandidate func(context.Context) error) error {
+					return consume(evidence, func(ctx context.Context) error {
+						if err := recheckOriginal(ctx); err != nil {
+							return err
+						}
+						return recheckCandidate(ctx)
+					})
+				})
+		})
 }
 
 func (intent MySQLScyllaProjectRestoreIntent) withOriginalBaseline(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,

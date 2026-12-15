@@ -370,9 +370,13 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	if action == migrationScyllaRestoreApply {
 		cmd.Env = append(cmd.Env, scyllaRestorePasswordEnv+"="+os.Getenv(scyllaRestorePasswordEnv))
 	}
+	if action == migrationScyllaRecommissionAuthorize {
+		cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+os.Getenv(scyllaRecommissionDecisionPasswordEnv))
+	}
 	if sources {
 		for _, setting := range f.environment(f.cli.source) {
-			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
+			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && action != migrationScyllaRecommissionCatalog &&
+				strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
 				continue
 			}
 			if action == migrationScyllaRecommissionPlan && strings.HasPrefix(setting, scyllaOfflineVerifyPasswordEnv+"=") {
@@ -391,6 +395,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	secrets := append(append([]string{}, f.cli.secrets...), candidate.readerDSN, operatorDSN, auditorPassword, adminDSN)
 	if action == migrationScyllaRestoreApply {
 		secrets = append(secrets, os.Getenv(scyllaRestorePasswordEnv))
+	}
+	if action == migrationScyllaRecommissionAuthorize {
+		secrets = append(secrets, os.Getenv(scyllaRecommissionDecisionPasswordEnv))
 	}
 	if reverseHandoffFixtureRedactor(secrets).Replace(checked) != checked {
 		return nil, errors.New("ScyllaDB return exposed a fixture credential")

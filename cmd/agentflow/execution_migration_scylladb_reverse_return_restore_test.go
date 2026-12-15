@@ -25,6 +25,7 @@ import (
 // been independently proved, with the external listener disabled during the
 // local maintenance step. No production command launches this controller.
 const scyllaProjectRestoreControlEnv = scyllaMigrationFixturePrefix + "RESTORE_CONTROL"
+const scyllaWorkerRecommissionFixtureEnv = scyllaMigrationFixturePrefix + "RESTORE_RECOMMISSION"
 
 func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candidate reverseCandidateFixture, plan scylladb.ScyllaMySQLReversePlan,
 	intent executionstorage.ScyllaMySQLReturnIntent, decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte,
@@ -41,6 +42,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	const restorer = "fixture_scylla_post_write_restorer"
 	restorerPassword := rand.Text()
 	t.Setenv(scyllaRestorePasswordEnv, restorerPassword)
+	decisionPassword := rand.Text()
+	t.Setenv(scyllaRecommissionDecisionPasswordEnv, decisionPassword)
 	requireFrozenStores := func() {
 		t.Helper()
 		f.assertSourceFrozen(t)
@@ -52,7 +55,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			t.Fatalf("ScyllaDB restore fixture requires the candidate writer durably frozen: %v", err)
 		}
 	}
-	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword))
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword))
 	control := func(step string) {
 		t.Helper()
 		requireFrozenStores()
@@ -72,6 +75,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			}
 		}
 		cmd.Env = append(cmd.Env, "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_AUDITOR_PASSWORD="+auditorPassword)
+		if step == "recommission-authorize" || step == "recommission-verify" {
+			cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+decisionPassword)
+		}
 		output, err := cmd.CombinedOutput()
 		if message := strings.TrimSpace(redact.Replace(string(output))); message != "" {
 			t.Logf("disposable Scylla maintenance transition %s: %s", step, message)
@@ -167,6 +173,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			if raw, err := propose(f.intent.RuntimeRole, digest); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "requires a fresh role") {
 				t.Fatal("Worker planning accepted the retired role or emitted a receipt")
 			}
+			if os.Getenv(scyllaWorkerRecommissionFixtureEnv) == "1" {
+				t.Run("terminal_decision", func(t *testing.T) {
+					testScyllaWorkerRecommissionFixture(t, invoke, control, args, proof, scyllaReverseReceiptDigest(body))
+				})
+			}
 		})
 	}
 	if retired, err := scylladb.OpenConnection(ctx, cfg); err == nil {
@@ -187,4 +198,57 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		t.Fatal("the previous ordinary Scylla Worker path reopened after restoring the project")
 	}
 	requireFrozenStores()
+}
+
+func testScyllaWorkerRecommissionFixture(t *testing.T, invoke func(string, ...string) ([]byte, error), control func(string),
+	restoreArgs []string, plan scylladb.MySQLScyllaWorkerRecommissionPlan, planSHA string,
+) {
+	t.Helper()
+	const decisionRole = "fixture_scylla_recommission_decision"
+	base := func(nextRole, digest string) []string {
+		return append(append([]string{}, restoreArgs...), "-"+scyllaRecommissionRoleFlag+"="+nextRole,
+			"-"+scyllaVerifiedRestoreFlag+"="+plan.VerifiedRestoreSHA256, "-"+scyllaVerifiedRecommissionPlanFlag+"="+digest)
+	}
+	requireDenied := func(action, reason string, flags ...string) {
+		t.Helper()
+		if raw, err := invoke(action, flags...); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("%s did not reject %s without a receipt: %v", action, reason, err)
+		}
+	}
+	catalogArgs := base(plan.NextWorkerRole, planSHA)
+	control("recommission-catalog")
+	requireDenied(migrationScyllaRecommissionCatalog, "plan differs", base(plan.NextWorkerRole, strings.Repeat("c", 64))...)
+	installed, err := invoke(migrationScyllaRecommissionCatalog, catalogArgs...)
+	var catalog scylladb.MySQLScyllaWorkerRecommissionCatalogReceipt
+	if err != nil || json.Unmarshal(installed, &catalog) != nil || catalog.Version != 28 || catalog.PlanSHA256 != planSHA || catalog.JournalID == (gocql.UUID{}) {
+		t.Fatalf("could not install the dedicated v28 authority catalog: %v", err)
+	}
+	if replay, err := invoke(migrationScyllaRecommissionCatalog, catalogArgs...); err != nil || !bytes.Equal(installed, replay) {
+		t.Fatalf("v28 catalog replay changed its receipt: %v", err)
+	}
+	control("recommission-authorize")
+	decisionFlag := "-" + scyllaRecommissionDecisionRoleFlag + "=" + decisionRole
+	decisionArgs := append(append([]string{}, catalogArgs...), decisionFlag)
+	requireDenied(migrationScyllaRecommissionVerify, "role inventory", decisionArgs...)
+	body, err := invoke(migrationScyllaRecommissionAuthorize, decisionArgs...)
+	var decision scylladb.MySQLScyllaWorkerRecommissionDecision
+	if err != nil || json.Unmarshal(body, &decision) != nil || decision.Plan != plan || decision.Catalog != catalog ||
+		decision.DecisionRole != decisionRole || !decision.RuntimeWriterAuthorized {
+		t.Fatalf("could not commit the exact v28 decision: %v", err)
+	}
+	if replay, err := invoke(migrationScyllaRecommissionAuthorize, decisionArgs...); err != nil || !bytes.Equal(body, replay) {
+		t.Fatalf("terminal decision did not replay byte for byte: %v", err)
+	}
+	conflicting := plan
+	conflicting.NextWorkerRole = "fixture_scylla_conflicting_worker"
+	conflictingJSON, err := json.Marshal(conflicting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflictSHA := scyllaReverseReceiptDigest(append(conflictingJSON, '\n'))
+	requireDenied(migrationScyllaRecommissionAuthorize, "exact immutable terminal decision", append(base(conflicting.NextWorkerRole, conflictSHA), decisionFlag)...)
+	control("recommission-verify")
+	if verified, err := invoke(migrationScyllaRecommissionVerify, decisionArgs...); err != nil || !bytes.Equal(body, verified) {
+		t.Fatalf("read-only audit did not independently reproduce the v28 decision: %v", err)
+	}
 }

@@ -32,15 +32,8 @@ func PlanMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScyll
 	nextWorkerRole, verifiedRestoreSHA256 string,
 ) (MySQLScyllaWorkerRecommissionPlan, error) {
 	var zero MySQLScyllaWorkerRecommissionPlan
-	if restore.Return.Stage.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
-		!validMySQLHistorySHA256(verifiedRestoreSHA256) {
-		return zero, errors.New("ScyllaDB Worker recommission requires format 3 and the exact verified restore SHA-256")
-	}
-	if !mySQLStageRolePattern.MatchString(nextWorkerRole) || slices.Contains([]string{
-		candidate.Administrator.Username, candidate.Stager, candidate.Reader, handoff.RuntimeRole,
-		restore.Return.ScyllaAuditor, restore.Restorer,
-	}, nextWorkerRole) {
-		return zero, errors.New("ScyllaDB Worker recommission requires a fresh role distinct from all prior roles")
+	if err := validateScyllaWorkerRecommissionPlan(candidate, handoff, restore, nextWorkerRole, verifiedRestoreSHA256); err != nil {
+		return zero, err
 	}
 	// Verification pins both MySQL fences and checks the exact auditor-only
 	// role inventory. Any additional role, even a locked one, fails that check.
@@ -49,6 +42,22 @@ func PlanMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScyll
 		return zero, err
 	}
 	return bindMySQLScyllaWorkerRecommission(handoff, receipt, nextWorkerRole, verifiedRestoreSHA256)
+}
+
+func validateScyllaWorkerRecommissionPlan(candidate MySQLScyllaCandidate, handoff MySQLScyllaHandoffIntent,
+	restore MySQLScyllaProjectRestoreIntent, nextWorkerRole, verifiedRestoreSHA256 string,
+) error {
+	if restore.Return.Stage.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
+		!validMySQLHistorySHA256(verifiedRestoreSHA256) {
+		return errors.New("ScyllaDB Worker recommission requires format 3 and the exact verified restore SHA-256")
+	}
+	if !mySQLStageRolePattern.MatchString(nextWorkerRole) || slices.Contains([]string{
+		candidate.Administrator.Username, candidate.Stager, candidate.Reader, handoff.RuntimeRole,
+		restore.Return.ScyllaAuditor, restore.Restorer,
+	}, nextWorkerRole) {
+		return errors.New("ScyllaDB Worker recommission requires a fresh role distinct from all prior roles")
+	}
+	return nil
 }
 
 func bindMySQLScyllaWorkerRecommission(handoff MySQLScyllaHandoffIntent, receipt MySQLScyllaProjectRestoreReceipt,

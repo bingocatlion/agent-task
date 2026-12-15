@@ -13,15 +13,8 @@ import (
 // keyspace, inspecting login roles and inspecting offline native metadata.
 func (target *mySQLScyllaTarget) checkReturnAuditor(ctx context.Context) error {
 	auditor := target.handoff.returnAuditor
-	for name, exact := range map[string]string{
-		"maintenance_socket": `"ignore"`, "alternator_port": "0", "alternator_https_port": "0",
-		"permissions_validity_in_ms": "0",
-	} {
-		var value string
-		if err := target.admin.QueryWithContext(ctx, "SELECT value FROM system.config WHERE name=?", name).
-			Consistency(gocql.One).Scan(&value); err != nil || value != exact {
-			return errors.New("ScyllaDB reverse handoff requires the maintenance socket, alternate data APIs and permission cache disabled")
-		}
+	if err := target.checkReturnIngress(ctx); err != nil {
+		return err
 	}
 	if err := target.checkReturnClosedRoles(ctx, auditor); err != nil {
 		return err
@@ -41,6 +34,20 @@ func (target *mySQLScyllaTarget) checkReturnAuditor(ctx context.Context) error {
 		return errors.New("ScyllaDB reverse handoff cannot prove its CQL clients drained")
 	}
 	return target.checkReturnClosedRoles(ctx, auditor)
+}
+
+func (target *mySQLScyllaTarget) checkReturnIngress(ctx context.Context) error {
+	for name, exact := range map[string]string{
+		"maintenance_socket": `"ignore"`, "alternator_port": "0", "alternator_https_port": "0",
+		"permissions_validity_in_ms": "0",
+	} {
+		var value string
+		if err := target.admin.QueryWithContext(ctx, "SELECT value FROM system.config WHERE name=?", name).
+			Consistency(gocql.One).Scan(&value); err != nil || value != exact {
+			return errors.New("ScyllaDB reverse handoff requires the maintenance socket, alternate data APIs and permission cache disabled")
+		}
+	}
+	return nil
 }
 
 func (target *mySQLScyllaTarget) checkReturnClosedRoles(ctx context.Context, auditor string) error {

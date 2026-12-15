@@ -165,8 +165,18 @@ func (target *mySQLScyllaTarget) checkProjectRestoreSnapshotOffline(ctx context.
 		return errors.New("ScyllaDB project restore requires its exact catalog and immutable return binding")
 	}
 	previous := *target.restoreCatalog
-	if err := target.loadProjectRestoreCatalog(ctx, target.handoff.restoreInstalling, target.returnBinding.binding.Target.Source.Format); err != nil {
-		return err
+	if state := target.recommission; state != nil {
+		current, err := target.loadProjectRecommissionCatalog(ctx, target.handoff.restoreInstalling)
+		if err != nil || current != state.catalog {
+			return errors.New("ScyllaDB Worker recommission catalog identity changed while verifying the sealed snapshot")
+		}
+		if current.tableID != (gocql.UUID{}) {
+			tables = append(tables, scyllaProjectRecommissionTable)
+		}
+	} else {
+		if err := target.loadProjectRestoreCatalog(ctx, target.handoff.restoreInstalling, target.returnBinding.binding.Target.Source.Format); err != nil {
+			return err
+		}
 	}
 	if previous != *target.restoreCatalog {
 		return errors.New("ScyllaDB project restore catalog identity changed while verifying the sealed snapshot")

@@ -244,6 +244,39 @@ v27 在回环开发节点通过目录续跑、Issue 资料保全和普通运行�
 
 报告中的 `runtimeWriterAuthorized` 保持为 `false`。授权阶段须再次核验同一范围及围栏，写入 Worker 无法修改的独立终态记录。旧凭据保持退役。首次启写和业务写入后的重启分别验收，后者依据独立授权和允许变化的业务状态复核。普通 API 回切继续按 4.4 验收。
 
+### v28 写入接管终态记录
+
+由只读审计方独立重放预检并核对回执。两个 MySQL 保持持久停写，原 Worker 和 v27 恢复账号维持停用。通过已隔离的短时维护操作启用原绑定管理员，安装专用 v28 目录。该发行版追加独立授权表，保留 v27 恢复账本，继续使用原两套数据库的只读凭据复核。
+
+```bash
+recommission_args=(
+  "${restore_args[@]}"
+  -db-scylladb-return-recommission-role "$NEW_SCYLLA_WORKER"
+  -db-scylladb-return-verified-restore-sha256 "$(shasum -a 256 scylla-restore-project-verified.json | awk '{print $1}')"
+  -db-scylladb-return-verified-recommission-plan-sha256 "$(shasum -a 256 scylla-recommission-plan.json | awk '{print $1}')"
+)
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-recommission-catalog \
+  "${recommission_args[@]}" > scylla-recommission-catalog.json
+```
+
+再次隔离 ScyllaDB，退役管理员和管理连接，创建独立决策角色，仅授予 `mantis_execution_mysql_worker_recommission` 的 `SELECT` 和 `MODIFY`。这时拟用 Worker 角色须尚未创建。恢复受控监听后，以只读审计账号复核目录、历史、项目快照和两端 MySQL 围栏，同时通过 `MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_DECISION_PASSWORD` 注入决策角色凭据。终态采用条件写入，同一决定可重放，另一个决定被拒绝。
+
+```bash
+decision_args=("${recommission_args[@]}" -db-scylladb-return-recommission-decision-role "$SCYLLA_DECISION_ROLE")
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-recommission-authorize \
+  "${decision_args[@]}" > scylla-recommission-decision.json
+```
+
+隔离节点，删除决策角色并清退会话。恢复受控监听后，仅用原审计账号复核行内容、目录标识和两个停写围栏。独立核验应逐字节复现终态回执。
+
+```bash
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-recommission-verify \
+  "${decision_args[@]}" > scylla-recommission-decision-verified.json
+cmp scylla-recommission-decision.json scylla-recommission-decision-verified.json
+```
+
+终态回执绑定待接管角色。后续的角色启用、Worker 首次心跳和业务写入后重启需要单独的启动门禁与验收。普通 API 回切继续按 4.4 验收。 [ScyllaDB 条件写入](https://docs.scylladb.com/manual/stable/features/lwt.html) · [ScyllaDB CQL 权限](https://docs.scylladb.com/manual/stable/operating-scylla/security/authorization.html)。
+
 ### v3 三库恢复验收夹具
 
 `e2e/mantis/scylladb-restore-socket-fixture.py` 管理一次性 ScyllaDB 节点。它要求本机预缓存上述固定摘要的 arm64 镜像。分别准备绑定回环端口的原 MySQL 和候选 MySQL，确认实例 UUID 不同。原库夹具账号额外获得 `PERSIST_RO_VARIABLES_ADMIN`，供故障注入验证失去持久围栏时拒绝写入。候选只读账号使用写后审计所需权限。

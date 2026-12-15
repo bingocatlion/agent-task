@@ -34,6 +34,7 @@ type scyllaReturnFlags struct {
 	operator, runtime, history, authorization, auditor string
 	restoreAudit, restorer                             string
 	recommissionRole, verifiedRestore                  string
+	verifiedRecommissionPlan, decisionRole             string
 }
 
 func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
@@ -44,8 +45,10 @@ func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
 	fs.StringVar(&settings.auditor, scyllaReturnAuditorFlag, "", "exact dedicated ScyllaDB source read-only auditor")
 	fs.StringVar(&settings.restoreAudit, scyllaRestoreAuditFlag, "", "exact auditSha256 from the independently verified frozen MySQL post-write report")
 	fs.StringVar(&settings.restorer, scyllaRestoreRoleFlag, "", "exact dedicated ScyllaDB project restore login")
-	fs.StringVar(&settings.recommissionRole, scyllaRecommissionRoleFlag, "", "proposed new ScyllaDB Worker role for read-only recommission planning")
+	fs.StringVar(&settings.recommissionRole, scyllaRecommissionRoleFlag, "", "proposed new ScyllaDB Worker role for recommission")
 	fs.StringVar(&settings.verifiedRestore, scyllaVerifiedRestoreFlag, "", "independently verified project restore receipt SHA-256 including newline")
+	fs.StringVar(&settings.verifiedRecommissionPlan, scyllaVerifiedRecommissionPlanFlag, "", "independently verified Worker recommission plan SHA-256 including newline")
+	fs.StringVar(&settings.decisionRole, scyllaRecommissionDecisionRoleFlag, "", "exact dedicated ScyllaDB Worker recommission decision role")
 }
 
 func isScyllaReturnAction(action string) bool {
@@ -64,6 +67,10 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 	intent := executionstorage.ScyllaMySQLReturnIntent{Stage: stage, VerifiedStageSHA256: verifiedStage,
 		VerifiedReconciliationSHA256: settings.history, OperatorAccount: settings.operator, RuntimeAccount: settings.runtime, ScyllaAuditor: settings.auditor}
 	if err := intent.Validate(); err != nil {
+		return err
+	}
+	decisionPassword, err := settings.validateRecommission(action)
+	if err != nil {
 		return err
 	}
 	credential := reverseMySQLReaderEnv
@@ -92,6 +99,9 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			os.Getenv(scyllaReturnAuditorPasswordEnv), original, handoff, intent, consume)
 	}
 
+	if isScyllaRestoreAction(action) {
+		return writeScyllaRestore(ctx, action, handoff, intent, settings, decisionPassword, target, out)
+	}
 	switch action {
 	case migrationScyllaReturnInit:
 		release, err := executionstorage.ApplyScyllaMySQLReturnCatalog(ctx, target, intent)
@@ -125,8 +135,6 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			return sanitizeMySQLScyllaError(action, err)
 		}
 		return writeExecutionMigrationReport(out, action, receipt)
-	case migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify, migrationScyllaRecommissionPlan:
-		return writeScyllaRestore(ctx, action, handoff, intent, settings, target, out)
 	case migrationScyllaReturnPostWriteAudit:
 		report, err := executionstorage.AuditScyllaMySQLPostWrite(ctx, target, intent, settings.authorization, source)
 		if err != nil {

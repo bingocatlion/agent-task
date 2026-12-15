@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import copy
+import json
 import os
 from pathlib import Path
 import runpy
@@ -204,6 +205,54 @@ class TestFixtureAdmission(unittest.TestCase):
         self.controller.check_container.assert_called_once_with("socket")
         self.assertEqual(self.controller.state["phase"], "apply-pending")
         self.assertEqual(self.controller.state["mode"], "socket")
+
+    def test_recommission_refuses_replays_and_interrupted_phases_before_admission(self):
+        self.controller.ready = mock.Mock()
+        for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify"):
+            for previous in (phase, phase + "-pending", "apply"):
+                self.controller.state.update(mode="product", phase=previous)
+                with self.subTest(phase=phase, previous=previous), self.assertRaisesRegex(Refusal, "out of order"):
+                    self.controller.transition(phase)
+        self.controller.ready.assert_not_called()
+
+    def test_decision_grants_and_inheritance_exclude_restore_privileges(self):
+        role = fixture["DECISION"]
+        table = fixture["DECISION_TABLE"]
+        grants = "role | resource | permission\n" + "".join(
+            f"{role} | <table {fixture['KEYSPACE']}.{table}> | {action}\n" for action in ("MODIFY", "SELECT")
+        )
+        self.controller.cql = mock.Mock(return_value=grants)
+        self.controller.exact_grants(role, (table,))
+        self.controller.cql.return_value = grants + f"{role} | <table {fixture['KEYSPACE']}.{fixture['JOURNAL']}> | MODIFY\n"
+        with self.assertRaisesRegex(Refusal, "exact table scopes"):
+            self.controller.exact_grants(role, (table,))
+        self.controller.cql.return_value = f"role | super | login\n{role} | False | True\n{fixture['RESTORER']} | False | False\n"
+        with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
+            self.controller.roles({role: (False, True)}, of=role)
+
+    def test_recommission_evidence_pins_restore_and_terminal_decision(self):
+        scopes = sorted(fixture["JOURNAL_SCOPES"])
+        journal = f"scope | receipt\n{scopes[0]} | 0x7b7d\n{scopes[1]} | 0x7b7d\n"
+        self.controller.state.update(restore_sha256=fixture["check_journal"](journal))
+        self.controller.cql = mock.Mock(return_value=journal.replace("0x7b7d", "0x00"))
+        with self.assertRaisesRegex(Refusal, "v27 journal changed"):
+            self.controller.recommission_evidence("recommission-catalog")
+        document = {"kind": "scylladb-mysql-worker-recommission-authorized",
+                    "decisionRole": fixture["DECISION"], "runtimeWriterAuthorized": True}
+        raw = json.dumps(document).encode()
+        line = f"{fixture['DECISION_SCOPE']} | 0x{raw.hex()}\n"
+        rows = "scope | receipt\n" + line
+        self.controller.cql.side_effect = [journal, rows]
+        self.assertEqual(self.controller.recommission_evidence("recommission-verify"), fixture["sha"](raw))
+        check = fixture["check_decision"]
+        check("(0 rows)\n", committed=False)
+        for output in ("", rows):
+            with self.assertRaises(Refusal):
+                check(output, committed=False)
+        for output in ("(0 rows)", rows + line, rows.replace(fixture["DECISION_SCOPE"], "unknown"),
+                       rows.replace(raw.hex(), b"{}".hex())):
+            with self.assertRaises(Refusal):
+                check(output, committed=True)
 
     def test_journal_needs_both_exact_scopes_with_identical_blobs(self):
         scopes = sorted(fixture["JOURNAL_SCOPES"])

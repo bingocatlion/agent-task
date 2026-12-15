@@ -39,6 +39,7 @@ type mySQLScyllaTarget struct {
 	returnBinding  *mySQLScyllaReturnExpectation
 	restoreRecords map[string][]byte
 	restoreCatalog *scyllaProjectRestoreCatalog
+	recommission   *scyllaWorkerRecommission
 }
 
 func (candidate MySQLScyllaCandidate) validate() error {
@@ -211,6 +212,12 @@ func (target *mySQLScyllaTarget) checkKeyspaceInventory(ctx context.Context) err
 }
 
 func (target *mySQLScyllaTarget) checkRoleInventory(ctx context.Context) error {
+	if state := target.recommission; state != nil && !target.handoff.restoreInstalling {
+		if state.writer != nil {
+			return target.checkRecommissionRoles(ctx, state.writer, state.decisionRole, state.nextWorkerRole)
+		}
+		return target.checkRecommissionOfflineRoles(ctx, state.nextWorkerRole)
+	}
 	if target.handoff != nil && target.handoff.returnAuditor != "" {
 		return target.checkReturnAuditor(ctx)
 	}

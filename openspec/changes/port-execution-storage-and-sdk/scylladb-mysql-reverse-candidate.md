@@ -301,11 +301,11 @@ export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_AUDITOR_USERNAME="$SCYLLA_R
 ./mantis-execution -db-driver scylladb -role worker -worker-concurrency 1
 ```
 
-日志中的 `schema_version=28` 和持久心跳确认进入专用 Worker 入口。Worker 在首个心跳的启动窗口内就绪，定期核对续期窗口，发现心跳失效时停止排程。退出时清除自身心跳。新运行产生业务写入后的重启与普通 API 回切继续按 4.4 验收。
+日志中的 `schema_version=28` 和持久心跳确认进入专用 Worker 入口。Worker 在首个心跳的启动窗口内就绪，定期核对续期窗口，发现心跳失效时停止排程。退出时清除自身心跳。恢复基线的正常启动、并发拒绝和干净重启已通过三库验收。工作负载输入为空时，专用 Worker 只发布与续期心跳。
 
 ### 已暂存的单项固定 Runner 工作
 
-在隔离维护窗口中暂存固定 Runner 工作，保存提交返回的 Run ID 和派发指纹。关闭暂存会话并恢复封存的角色清单后，把两个准确值一同提供给专用 Worker。
+三库验收夹具在隔离维护窗口中通过既有接收接口暂存一项固定 Runner 工作，保存提交返回的 Run ID 和派发指纹。关闭暂存会话并恢复封存的角色清单后，把两个准确值一同提供给专用 Worker。
 
 ```bash
 export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_WORKLOAD_RUN_ID="$STAGED_RUN_ID"
@@ -313,7 +313,7 @@ export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_WORKLOAD_FINGERPRINT="$STAG
 ./mantis-execution -db-driver scylladb -role worker -worker-concurrency 1
 ```
 
-该门禁接受原有 Runner 上的一项排队工作，或同一项成功执行并清理后的持久状态。核验时对照全部原生归档行，并逐项验证该 Run 的派发、授权、任务、清理、队列和索引。多任务恢复、处理中断复原以及普通 API 回切继续按 4.3 和 4.4 验收。
+该门禁接受原有 Runner 上的一项排队工作，或同一项成功执行并清理后的持久状态。核验时对照全部原生归档行，并逐项验证该 Run 的派发、授权、任务、清理、队列和索引。隔离三库已通过固定 shell 执行、回写、工作区清理和业务写入后的重启。实际 Runner 守护进程接入、多任务恢复、处理中断复原和普通 API 回切继续按 4.3 和 4.4 验收。
 
 ### v3 三库恢复验收夹具
 

@@ -1,0 +1,46 @@
+{
+  "status": "authenticated_v28_pinned_workload_and_restart_verified",
+  "sourceCommit": "29189c81a5505e5894bdd57c68f5dbc0ca5f918f",
+  "workflow": {
+    "runID": 49521627849,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49521627849",
+    "runner": "GitHub-hosted Ubuntu 24 arm64",
+    "artifactID": 16869622461,
+    "artifactSHA256": "2df1bd3cbe0b018d8d4e585c821b720a7eeb4a886193024aceb7b766de987fc6"
+  },
+  "fixture": {
+    "ScyllaDB": "2026.2.12 arm64, authenticated TLS on loopback",
+    "MySQL": "8.4.13, independent original and candidate databases",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload",
+    "scope": "one repository-free fixed shell Run submitted by the isolated fixture, promoted by the native Worker, and executed by a test driver using the existing Runner session and native task repository"
+  },
+  "seconds": {
+    "workflow": 523,
+    "v3Test": 227.24,
+    "workerProcess": 69.84,
+    "businessWorkload": 53.29
+  },
+  "asserted": {
+    "bothMySQLWriteFencesRemainDurable": true,
+    "stagingAndSealingPreserveTheSamePhysicalScyllaNodeAndTLSIdentity": true,
+    "unapprovedWorkloadAndWrongFingerprintDeniedBeforeHeartbeat": true,
+    "workerPromotesExactlyTheStagedRunInTheFixture": true,
+    "nativeTaskLeaseCompletionAndShellOutputMatch": true,
+    "workerSettlesTheRunAndReleasesTheRunnerSlotAfterCleanup": true,
+    "cleanRestartUsesNewBootIdentityAndPreservesDurableWorkloadEvidence": true,
+    "allOwnedFixturesRemoved": true
+  },
+  "evidenceSHA256": {
+    "cli-tests.log": "e6650fa5933cfd49270eb7593767fe756f0a94eb4e8b434aa5829914b1d69489",
+    "heartbeat-tests.log": "2a8144b0bebe22e51bef514c21b580c0f59ce7ce728a84ebebf392d40d3106eb",
+    "workload-tests.log": "2ed9d8065f904ddb412eb1273467112a18e0c9722eaa011f6afc20b908e7b9ff",
+    "three-store/test.log": "ee4bdd6382d3ea838a30618143a2a4a77a9b8ac7a6a69a1576bf79a1043dba1b",
+    "three-store/cleanup.log": "5aac02ac16ae170c729f31e93925e989eb06055cc82d8a9ee31919bb648c64ec",
+    "three-store/fixture.log": "ee98f0cd6a24462ec972598059846f8059b8b1eac04bfa58817c0f0319133639"
+  },
+  "openScope": [
+    "ordinary execution API cutover and public Runner daemon transport",
+    "ongoing multi-Run operation after target write authority transfer"
+  ]
+}

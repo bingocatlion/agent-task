@@ -1,0 +1,66 @@
+{
+  "status": "real_scylladb_native_runner_cancellation_verified",
+  "sourceCommit": "b6829f16c94a0b231b68d7f44b921a49792ebc30",
+  "fixture": {
+    "database": "ScyllaDB 2025.1.17",
+    "topology": "disposable single-node loopback",
+    "runner": "0.13.7",
+    "browser": "Google Chrome"
+  },
+  "executionWebAsset": {
+    "entry": "execution-Db4IytqL.js",
+    "wasm": "mantis_execution_bg-BGpqmozh.wasm",
+    "wasmSHA256": "431475c5e11939874fd568d951d81fa0791a6e3549ef8a49b8fe19e0372f7147"
+  },
+  "verified": [
+    "Independent native API, Worker, Hub and Runner processes returned a durable cancellation to the original Hub dispatch and its blocked task after the replacement Worker verified workspace cleanup.",
+    "The same Runner task retained its identity, start time and attempt number through cancellation. The original tasks.md stayed unchanged.",
+    "Chrome showed active cancellation to a project writer and withheld it from a viewer. Chrome also showed pending cancellation before settlement and exercised baseline queued cancellation.",
+    "ScyllaDB tests cover first grant, prepared intent, queued task, claimed-before-start, active Runner, late success, expiry, pending approval, unpublished rework, late rework success an expired Runner task lease and an incompatible Runner version.",
+    "A terminal acknowledgement without a bound workspace identity retains the reservation. Zero-attempt cancellation only releases the original never-leased ticket.",
+    "The existing native approval, live log permissions, Hub review and tasks.md write-back regression passed."
+  ],
+  "acceptanceScope": "Bound native ScyllaDB workflows on one physical host. Go package tests ran with race detection. Separate production binaries used ordinary builds. Execution storage task 4.2 and the deployment, migration and capacity gates retain their wider scope.",
+  "evidence": {
+    "go_test_httpapi_race": {
+      "file": "active-cancel-final-http-race.log",
+      "sha256": "2e91ecf05b0c9d5fd79fa7ce1b0be9305a48f5fda48cf7cc7dd8039403f2bb64",
+      "exitCode": 0
+    },
+    "go_test_runstore_race": {
+      "file": "active-cancel-final-runstore-race.log",
+      "sha256": "78f51bac468c389b4c5170d2024a452ba649085ccf406d4d0de0be2deaa4db22",
+      "exitCode": 0
+    },
+    "go_test_missing_workspace_identity_race": {
+      "file": "active-cancel-final-missing-identity-race.log",
+      "sha256": "f74cd6f9fd4786cce7b8cc154b39740783eccc58a8f26370b677a1d490fe2fc6",
+      "exitCode": 0
+    },
+    "go_test_worker_and_domain": {
+      "file": "active-cancel-final-worker-domain.log",
+      "sha256": "6558fbe6b8a89889cb2585638b0c66f9c5747d2036941f737e2e5fee637f0bd9",
+      "exitCode": 0
+    },
+    "go_test_runner_cancel": {
+      "file": "active-cancel-runner-unit.log",
+      "sha256": "e78235eb9fb8a92867c3a866da6a1d800ef50c81bd6af04d26c5c20458889cd9",
+      "exitCode": 0
+    },
+    "sdk_execution_inventory": {
+      "file": "active-cancel-sdk-check.log",
+      "sha256": "2028d07e79aa75dfa9765f5c4354a732f164dd0d4a63d41b206d57ddf111473b",
+      "exitCode": 0
+    },
+    "wasm_asset": {
+      "file": "active-cancel-wasm.log",
+      "sha256": "ac18a7b27f0d75947091dd2e8e0dad45009ae85d3734176d9d1723d7de938703",
+      "exitCode": 0
+    },
+    "fixture_removed": {
+      "file": "active-cancel-final-cleanup.log",
+      "sha256": "807bcb7c66c1d715b781c7156a2c7da2313b4f7f23572f76ae65ffc3abcad4cd",
+      "exitCode": 0
+    }
+  }
+}

@@ -77,7 +77,43 @@
     }
   },
   "openScope": [
-    "ordinary execution API cutover and public Runner daemon transport",
-    "ongoing multi-Run operation after target write authority transfer"
-  ]
+    "SQL 029 journal installation, terminal authority and independent verification",
+    "ordinary execution API and Worker runtime cutover with the existing Runner HTTP routes",
+    "ongoing multi-Run operation, restart and approval after target write authority transfer"
+  ],
+  "runnerHTTPVerification": {
+    "status": "authenticated_v28_runner_http_restart_and_read_only_cutover_plan_verified",
+    "sourceCommit": "b6fdfdabe61f4108d9fc9e9d7f098085787530e4",
+    "workflow": {
+      "runID": 49534793303,
+      "attempt": 1,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49534793303",
+      "runner": "GitHub-hosted Ubuntu 24 arm64",
+      "artifactID": 16875779877,
+      "artifactSHA256": "0e178dc34504f55899bb2b3f27beddbf36025d71447894ecf707b64c3940a163"
+    },
+    "seconds": {
+      "workflow": 652,
+      "v3Test": 305.72,
+      "businessWorkload": 68.93
+    },
+    "scopeTests": [
+      "TestRecommissionWorkloadHTTPClaimDistinguishesCanceledPoll"
+    ],
+    "fixtureAssertions": [
+      "real Runner renews its archived session and uses existing HTTP handlers to claim and finish the shell and cleanup tasks",
+      "worker restarts with a new boot identity and reads back persisted run, task, cleanup and admission evidence",
+      "repeated read-only cutover plan preserves 52 physical table identities and records the SQL 029 digest and proposed role permissions",
+      "wrong predecessor digest, retired role and active v28 Worker are denied",
+      "all owned fixtures removed"
+    ],
+    "evidenceSHA256": {
+      "cli-tests.log": "63886133c1c39450250c61932c59cc6439b8a499aea4bd09b1fe9943a2a1329b",
+      "heartbeat-tests.log": "6eb95b215991f7561a18032ea4fdf3b09b08282179120121c4b1abe77cefaff0",
+      "workload-tests.log": "869b92ff3f0e28d5e5c5ef50979d15afb2f530b93471eee9778fe13db007942f",
+      "three-store/test.log": "af0baca0379be421738ca1df736a7a399f887cd5a1fc73228eb7ba7ef713690d",
+      "three-store/cleanup.log": "cd34ca68d3a28ccaf973982214ad63d1ba022bb53b4a2e7c460b5cf86ea21d3b",
+      "three-store/fixture.log": "a24ec07a12d1528688c708a9da9f5de8216a19b924e52722c2dc10466a3fde4c"
+    }
+  }
 }

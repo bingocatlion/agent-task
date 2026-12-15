@@ -1652,7 +1652,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 首轮候选 `384bd25b` 在三库夹具完成恢复、固定工作暂存和封存，并启动现有 Runner HTTP 处理器。`http-complete` 子进程在外层 55 秒截止时间到达时被终止。检查实际 Runner CLI 发现，加载已有会话之前仍要求提供非空的启动 Token，夹具遗漏了该参数。修订候选 `5eb24c38` 补齐配置，仍通过已归档的独立 Runner 会话认证，并在等候作业结算前验证首个 HTTP 心跳。若 Runner 提前退出或心跳失败，测试保留脱敏进程日志和各路由 HTTP 状态。首次验收的资源清理退出码为 0。 [首轮三库验收](https://github.com/bingocatlion/agent-task/actions/runs/49527458316) · [修订候选复验](https://github.com/bingocatlion/agent-task/actions/runs/49529773335)。
 
-`5eb24c38` 和 `bdad43b4` 的真实 Linux ARM64 Runner 均通过原会话续期，分别完成脚本任务和清理任务的领单、续租、事件上报、结果提交和正常断开。夹具核对运行终态与原工作区删除。两轮随后停在领单响应断言。Runner 退出时，Gin 完成已取消的长轮询并写出默认 HTTP 200，正文没有任务。`b6fdfdab` 增加该行为的专项回归，仍逐一核对两个实际租约的 Runner ID、Run ID、任务 ID、尝试代数和 HTTP 写入。Worker 的写入后重启与只读规划的实库复验正在 CI 执行。 [首次真实任务证据](https://github.com/bingocatlion/agent-task/actions/runs/49529773335) · [任务响应复验](https://github.com/bingocatlion/agent-task/actions/runs/49531880670) · [取消长轮询回归](https://github.com/bingocatlion/agent-task/actions/runs/49534793303)。
+`5eb24c38` 和 `bdad43b4` 的真实 Linux ARM64 Runner 均通过原会话续期，分别完成脚本任务和清理任务的领单、续租、事件上报、结果提交和正常断开。夹具核对运行终态与原工作区删除。两轮随后停在领单响应断言。Runner 退出时，Gin 完成已取消的长轮询并写出默认 HTTP 200，正文没有任务。`b6fdfdab` 增加该行为的专项回归，仍逐一核对两个实际租约的 Runner ID、Run ID、任务 ID、尝试代数和 HTTP 写入。随后 ARM64 三库 CI 复验通过，业务用例耗时 68.93 秒。真实 Runner 执行、结果回写和清理通过，Worker 重启后读回已完成的业务记录。只读计划两次执行一致，绑定 52 张原物理表、SQL 029 摘要及两种拟用角色权限。错误授权摘要、旧角色和在线 Worker 均被拒绝。测试、夹具与清理退出码均为 0。SQL 029 安装、正式裁决和普通执行入口继续按 4.4 验收。 [三库回执](scylladb-worker-workload-v28-live-receipt.json)。 [首次真实任务证据](https://github.com/bingocatlion/agent-task/actions/runs/49529773335) · [任务响应复验](https://github.com/bingocatlion/agent-task/actions/runs/49531880670) · [取消长轮询回归](https://github.com/bingocatlion/agent-task/actions/runs/49534793303)。
 
 #### ScyllaDB 正式执行服务回切与重启
 

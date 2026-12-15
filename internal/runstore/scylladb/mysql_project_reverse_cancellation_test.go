@@ -82,6 +82,55 @@ func TestScyllaReverseNeverLeasedCancellation(t *testing.T) {
 		plan.TerminalRunnerTasks != 1 || plan.RunnerEvents != 0 || plan.ReleasedQueueTickets != 1 {
 		t.Fatalf("never-leased history changed: %+v %v", plan, err)
 	}
+	t.Run("archived timestamp projection", func(t *testing.T) {
+		original := item
+		original.run.CreatedAt = time.Unix(10, 123456789).UTC()
+		original.run.QueueEnteredAt = original.run.CreatedAt
+		original.run.UpdatedAt = time.Unix(11, 0).UTC()
+		original.run.Events = append([]domain.RunEvent(nil), item.run.Events...)
+		for i := range original.run.Events {
+			original.run.Events[i].Timestamp = original.run.UpdatedAt
+		}
+		original.run.Events[0].Timestamp = original.run.CreatedAt
+		evidence.runs[id] = original
+		defer func() { evidence.runs[id] = item; evidence.tasks[task.ID] = state }()
+		evidence.runners[task.RunnerID] = domain.Runner{ID: task.RunnerID, OwnerUserID: 8, MaxConcurrency: 1, Status: domain.RunnerStatusOffline,
+			CreatedAt: node.StartedAt, UpdatedAt: node.FinishedAt}
+		projected := plan
+		projected.RunTimePrecisionGaps = map[string]int{"runs.created_at": 1, "runs.queue_entered_at": 1, "run_dispatch_keys.created_at": 1, "run_events.ts": 1}
+		if result, err := projectScyllaMySQLRunnerHistory(projected, evidence); err != nil || len(result.Rows) != 2 || result.Rows[0].Table != "runners" || result.Rows[1].Table != "runner_tasks" {
+			t.Fatalf("verified no-workspace projection did not produce exactly one dormant Runner and its task: %v", err)
+		}
+		reject := func(name string) {
+			t.Helper()
+			if result, err := projectScyllaMySQLRunnerHistory(projected, evidence); err == nil || len(result.Rows) != 0 {
+				t.Errorf("accepted %s", name)
+			}
+		}
+		projected.RunTimePrecisionGaps["runs.updated_at"] = 1
+		reject("timestamp absent from archive")
+		delete(projected.RunTimePrecisionGaps, "runs.updated_at")
+		projected.RunTimePrecisionGaps["run_events.ts"] = 2
+		reject("extra event timestamp")
+		projected.RunTimePrecisionGaps["run_events.ts"] = 1
+		projected.Source.Format = 2
+		reject("Issue format")
+		projected.Source.Format = 0
+		projected.RunnerEvents = 1
+		reject("Runner event")
+		projected.RunnerEvents = 0
+		projected.NativeCleanupReceipts = 1
+		reject("cleanup receipt")
+		projected.NativeCleanupReceipts = 0
+		claimed := state
+		claimed.attempt = 1
+		evidence.tasks[task.ID] = claimed
+		reject("claimed task")
+		evidence.tasks[task.ID] = state
+		original.neverLeased = nil
+		evidence.runs[id] = original
+		reject("missing no-workspace release")
+	})
 	t.Run("publication race", func(t *testing.T) {
 		checkScyllaReverseCancellationHints(t, item, state)
 	})

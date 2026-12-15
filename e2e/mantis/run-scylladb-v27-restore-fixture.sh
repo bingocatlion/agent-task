@@ -376,8 +376,11 @@ test_status=0
 if (( test_status != 0 )); then exit "$test_status"; fi
 if (( cancelled_unclaimed )); then
   if ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
-     ! grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' "$scratch/test.raw"; then
-    printf 'Missing verified ScyllaDB cancellation and offline MySQL replay evidence\n' >> "$scratch/test.raw"
+     ! grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' "$scratch/test.raw" ||
+     ! grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback' "$scratch/test.raw" ||
+     ! grep -Fq -- "--- PASS: $test_name/mysql_return_worker_process (" "$scratch/test.raw" ||
+     ! grep -Fq -- "--- PASS: $test_name/mysql_return_repository (" "$scratch/test.raw"; then
+    printf 'Missing verified ScyllaDB cancellation, SQL 055 history or guarded 056 Worker evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   exit 0

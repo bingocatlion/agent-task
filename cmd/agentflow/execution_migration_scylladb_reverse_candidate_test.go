@@ -337,7 +337,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		t.Fatal(err)
 	}
 	wantTasks, wantEvents := 2*len(runs), 2*len(runs)
-	if reworked {
+	neverLeased := len(runs) == 1 && runs[0].Status == "cancelled" && runs[0].WorkspaceCleanedAt.IsZero()
+	if neverLeased {
+		wantTasks, wantEvents = 1, 0
+	} else if reworked {
 		wantTasks, wantEvents = 3, 5
 	}
 	var receipt executionstorage.ScyllaMySQLReconciliationReceipt
@@ -383,6 +386,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 			t.Fatalf("ordinary MySQL read found active Runner work for settled Run %s: %v", expected.ID, err)
 		}
 		assertScyllaReturnFixtureRunHistory(t, store, expected)
+		if neverLeased {
+			continue
+		}
 		if !slices.ContainsFunc(tasks, func(task domain.RunnerTask) bool {
 			return task.Action == domain.RunnerTaskActionCleanupRun && task.RunID == expected.ID &&
 				task.ExpectedWorkspaceIdentity == strings.Repeat("b", 64) &&
@@ -438,11 +444,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 	}
 	store.Close()
 
-	mysqlExecFixture(t, candidate.admin, "UPDATE runner_task_events SET data=CONCAT(data,' drift') WHERE task_id=? AND seq=3", scriptID)
+	if neverLeased {
+		mysqlExecFixture(t, candidate.admin, "UPDATE runner_tasks SET attempt=1 WHERE id=?", scriptID)
+	} else {
+		mysqlExecFixture(t, candidate.admin, "UPDATE runner_task_events SET data=CONCAT(data,' drift') WHERE task_id=? AND seq=3", scriptID)
+	}
 	if body, err := invoke(migrationScyllaReconciliationVerify, true); err == nil || len(body) != 0 || !strings.Contains(err.Error(), "immutable Runner history") {
 		t.Fatalf("independent reconciliation verification accepted drift in the original durable Runner attempt: %v", err)
 	}
-	mysqlExecFixture(t, candidate.admin, "UPDATE runner_task_events SET data=LEFT(data,CHAR_LENGTH(data)-6) WHERE task_id=? AND seq=3", scriptID)
+	if neverLeased {
+		mysqlExecFixture(t, candidate.admin, "UPDATE runner_tasks SET attempt=0 WHERE id=?", scriptID)
+	} else {
+		mysqlExecFixture(t, candidate.admin, "UPDATE runner_task_events SET data=LEFT(data,CHAR_LENGTH(data)-6) WHERE task_id=? AND seq=3", scriptID)
+	}
 	if verified, err := invoke(migrationScyllaReconciliationVerify, true); err != nil || !bytes.Equal(verified, written) {
 		t.Fatalf("restoring fixture data did not restore exact proof: %v", err)
 	}

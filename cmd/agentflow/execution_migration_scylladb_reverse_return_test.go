@@ -299,6 +299,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, 
 
 func assertScyllaReturnFixtureRunHistory(t *testing.T, store *repo.Store, run domain.Run) {
 	t.Helper()
+	if run.Status == "cancelled" && run.WorkspaceCleanedAt.IsZero() {
+		assertScyllaNeverLeasedHistory(t, store, run)
+		return
+	}
 	restored, ok := store.RunProgress(run.ID)
 	task, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
 	if err != nil {

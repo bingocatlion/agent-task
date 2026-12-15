@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
 
 	"github.com/gocql/gocql"
@@ -51,6 +53,8 @@ func TestMySQLScyllaProjectReverseCancelledUnclaimed(t *testing.T) {
 		}
 		return run
 	}
+	var settled domain.Run
+	var originalTask domain.RunnerTask
 	settle := func(ctx context.Context, stores scyllaRunStores, run domain.Run) {
 		id, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
 		if err != nil {
@@ -77,6 +81,7 @@ func TestMySQLScyllaProjectReverseCancelledUnclaimed(t *testing.T) {
 			if err != nil && !errors.Is(err, gocql.ErrNotFound) {
 				t.Fatal(err)
 			}
+			settled = current
 			return errors.Is(err, gocql.ErrNotFound)
 		})
 		task, found := stores.tasks.RunnerTask(id)
@@ -84,6 +89,7 @@ func TestMySQLScyllaProjectReverseCancelledUnclaimed(t *testing.T) {
 			task.Attempt != 0 || task.StartedAt != nil || task.CompletedAt == nil {
 			t.Fatal("original never-leased script was not cancelled")
 		}
+		originalTask = task
 		if _, err := repo.ProjectScyllaMySQLTerminalTask(task); err != nil {
 			t.Fatal(err)
 		}
@@ -145,4 +151,66 @@ func TestMySQLScyllaProjectReverseCancelledUnclaimed(t *testing.T) {
 	}
 	f.assertSourceFrozen(t)
 	t.Log("REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate")
+
+	const writer = "'reverse_e2e_writer'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
+	intent, err := f.intent.ReverseCandidateIntent(candidate.binding, plan.Keyspace, plan.AuthorizationSHA256, plan.FenceSHA256, plan.SourceSHA256, plan.NativeEvidenceSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.testScyllaRunnerHistoryCatalog(t, candidate, plan, staged, reader)
+	f.testScyllaRunnerHistoryMaterialization(t, candidate, intent, plan, staged, writer, reader, false, settled)
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	store, err := repo.OpenMySQLExecution(ctx, candidate.readerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, found := store.RunnerTask(originalTask.ID)
+	store.Close()
+	want, sourceErr := json.Marshal(originalTask)
+	got, targetErr := json.Marshal(archived)
+	if !found || sourceErr != nil || targetErr != nil || !bytes.Equal(got, want) {
+		t.Fatal("055 SQL readback differs from the original cancelled Runner task")
+	}
+	f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, "authorize", settled)
+	if !t.Failed() {
+		t.Log("REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback")
+	}
+}
+
+func assertScyllaNeverLeasedHistory(t *testing.T, store *repo.Store, run domain.Run) {
+	t.Helper()
+	id, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := store.RunnerTasks()
+	if len(tasks) != 1 || tasks[0].ID != id || tasks[0].RunID != run.ID || tasks[0].RunnerID != run.ExecutionContext.ExecutionRunnerID ||
+		tasks[0].Status != domain.RunnerTaskCanceled || tasks[0].Attempt != 0 || tasks[0].StartedAt != nil || tasks[0].CompletedAt == nil ||
+		tasks[0].Action != "" || tasks[0].LeaseOwner != "" || tasks[0].LeaseUntil != nil || len(store.RunnerTaskEvents(id)) != 0 {
+		t.Fatal("MySQL lost the original never-leased script or fabricated cleanup, a lease or Runner events")
+	}
+	if _, err := repo.ProjectScyllaMySQLTerminalTask(tasks[0]); err != nil {
+		t.Fatal(err)
+	}
+	progress, found := store.RunProgress(run.ID)
+	if !found || len(progress.Events) != len(run.Events) || len(progress.Artifacts) != 0 || progress.LogSequence != 0 || progress.TelemetrySequence != 0 {
+		t.Fatal("MySQL changed the cancellation audit trail or fabricated execution output")
+	}
+	for i, event := range run.Events {
+		if got := progress.Events[i]; got.ID != event.ID || got.Type != event.Type || !got.Timestamp.Equal(event.Timestamp) {
+			t.Fatalf("cancellation event %d lost its original identity or exact timestamp", i)
+		}
+	}
+	const key = "new-native-after-handoff"
+	replay, err := store.RunForDispatch(myScyllaFixtureProject, key, strings.Repeat("e", 64))
+	if err != nil || replay.ID != run.ID || replay.Status != "cancelled" || replay.AdmissionState != scylladb.FixedAdmissionReleased ||
+		!replay.WorkspaceCleanedAt.IsZero() || replay.CancelRequested || replay.Nodes["shell"] == nil || replay.Nodes["shell"].Status != "cancelled" ||
+		!replay.CreatedAt.Equal(run.CreatedAt.Truncate(time.Microsecond)) || !replay.QueueEnteredAt.Equal(run.QueueEnteredAt.Truncate(time.Microsecond)) ||
+		!replay.UpdatedAt.Equal(run.UpdatedAt.Truncate(time.Microsecond)) {
+		t.Fatalf("MySQL changed the original cancelled dispatch or its SQL clock projection: %v", err)
+	}
+	if _, err := store.RunForDispatch(myScyllaFixtureProject, key, strings.Repeat("f", 64)); !errors.Is(err, runstore.ErrRunDispatchConflict) {
+		t.Fatalf("different dispatch fingerprint was not rejected: %v", err)
+	}
 }

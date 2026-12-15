@@ -30,9 +30,10 @@ func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent
 
 func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive scyllaReconciliationEvidence) (executionstorage.ScyllaMySQLReconciliationHistory, error) {
 	var result executionstorage.ScyllaMySQLReconciliationHistory
-	// The verified v3 stage pins the exact Run archive and the SQL projection.
-	// This operation writes only Runner history.
-	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	// This operation writes only Runner history. The verified stage binds
+	// both the exact Run archive and its SQL projection.
+	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
+		!archive.exactCancellationProjection(plan) {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
 	}
 	if len(plan.NarrowTargetColumns) != 0 || plan.RunnerEventDataOverflow != 0 {
@@ -68,4 +69,32 @@ func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive
 		return result, errors.New("ScyllaDB reconciliation could not materialize the complete proved Runner history")
 	}
 	return result, nil
+}
+
+// exactCancellationProjection is only called after bindRunnerEvidence and
+// verifyScyllaReconciliationSQL. The latter checks each SQL instant against
+// its archived counterpart. Reproduce the complete DATETIME(6) difference
+// report from the v1 no-workspace releases, excluding all other histories.
+func (e scyllaReconciliationEvidence) exactCancellationProjection(plan ScyllaMySQLReconciliationPlan) bool {
+	n := len(e.runs)
+	if plan.Source.Format != 0 || n == 0 || n != plan.NeverLeasedCancellations || n != plan.TerminalRunnerTasks ||
+		n != plan.ReleasedQueueTickets || n != len(e.tasks) || n != len(plan.TerminalRunIDs) || plan.NativeCleanupReceipts != 0 || plan.RunnerEvents != 0 || len(e.events) != 0 {
+		return false
+	}
+	codec := scyllaReverseCodec{projection: make(map[string]int)}
+	for id, item := range e.runs {
+		run := item.run
+		if item.neverLeased == nil || *item.neverLeased != e.tickets[id] || item.issue != nil || item.cleanup.Receipt != nil ||
+			!e.tasks[item.script.TaskID].neverLeasedCancellation() || run.Status != "cancelled" || !run.WorkspaceCleanedAt.IsZero() {
+			return false
+		}
+		codec.date("runs.created_at", run.CreatedAt)
+		codec.date("runs.updated_at", run.UpdatedAt)
+		codec.date("runs.queue_entered_at", run.QueueEnteredAt)
+		codec.date("run_dispatch_keys.created_at", run.CreatedAt)
+		for _, event := range run.Events {
+			codec.date("run_events.ts", event.Timestamp)
+		}
+	}
+	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
 }

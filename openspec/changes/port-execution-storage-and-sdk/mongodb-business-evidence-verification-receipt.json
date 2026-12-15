@@ -12,7 +12,7 @@
     "Mongo Run details and live stream use the same batch timing reader. The fixture verifies multiple ID batches, long timing histories, equal-timestamp retries, scope isolation and correct errors.",
     "Five storage tests and one HTTP test passed without skips. The disposable container and its two volumes were removed."
   ],
-  "acceptanceScope": "MongoDB issue listing, Run detail and issue history timing, and compact project-scoped input for the future business-domain report. The full report remains open.",
+  "acceptanceScope": "MongoDB issue listing and timing plus compact project-scoped run and MR evidence. Full report, live provider polling and delivery reconciliation remain open.",
   "evidenceSHA256": {
     "mongo-business-evidence-runstore-race.log": "c8e6f21ea8f1e4e4723d29ab273619d916c2bc4c09d177a442470f9a05a7ec34",
     "mongo-business-evidence-http-race.log": "d5c190f6cd9bc7052c17e4648c14385affbda19bce23b48b56147cb3644bfc0f",
@@ -63,5 +63,73 @@
       "mongodb-v23-business-run-evidence-cleanup.log": "22dec2d5dac280e9ebe5aef11133561f23da854ab5d6b213194b01802b30de3b"
     },
     "remaining": "Complete business-domain report assembly, authoritative merge-request state, and re-run full authenticated migration cutover on v23."
+  },
+  "mergeRequestHistory": {
+    "sourceCommit": "38b6bb7a9e28017137151f0d0e530ea2394fae7a",
+    "fixture": "MongoDB 7.0.34 ARM64 local single-member replica set",
+    "revision": 24,
+    "projection": "execution_mr_delivery_states",
+    "validated": [
+      "A transaction registers a host MR and updates its linked issue. Independent clients concurrently claimed the same MR across projects and observed one winner, and a rejected batch rolled back all changes.",
+      "Registration and retry preserve the original actor and prior host observations. Multiple MRs retain distinct native nanosecond merge times. Late observations cannot overwrite newer reopen state.",
+      "Project evidence follows the current issue scope. An empty project selection returns no rows.",
+      "v23 to v24 upgrade preserves the applied catalog prefix. A reverse exporter rejects an MR ledger with unsupported rows before staging.",
+      "Twelve targeted cases passed without skips. The owned container and both anonymous volumes were removed."
+    ],
+    "topLevelTests": [
+      "TestMongoBusinessRunEvidenceEmptyScope",
+      "TestMongoBusinessRunEvidenceReplicaSet",
+      "TestMongoBusinessRunEvidenceV22Upgrade",
+      "TestMongoExecutionCatalogAdministration",
+      "TestMongoExecutionCatalogAdministrationResumesV6Upgrade",
+      "TestMongoExecutionCatalogAdministrationRejectsHubNamespace",
+      "TestMongoConversationMRHostEvidence",
+      "TestMongoConversationMRConcurrentClaimsAndRollback",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage",
+      "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+      "TestMySQLMongoIssueDispatchStageReplicaSet",
+      "TestMySQLMongoLegacyGuardedCatalogReplicaSet"
+    ],
+    "evidenceSHA256": {
+      "mongodb-v24-mr-evidence-fixture.log": "3510b09b8142fd64115b1cd7c1504e06f865a4a9dff6cf1e9d352682be77b8cb",
+      "mongodb-v24-mr-evidence-test.log": "a3b445015777a9ed12e929135c5b46995825ab796c18d4007eca7cc1427ec740",
+      "mongodb-v24-mr-evidence-cleanup.log": "38af0e4efbe6a1ef7d47b61e51a5080c1c485772732b3155206b01151fdf4868"
+    },
+    "remaining": "Connect tracker refresh, delivery reconciliation and business-domain report HTTP routing. Extend reverse migration for persisted MR ledger data.",
+    "packageRaceRun": {
+      "sourceCommit": "38b6bb7a9e28017137151f0d0e530ea2394fae7a",
+      "passed": 153,
+      "failed": [
+        "TestMongoExecutionRunIssueFallbackSharesSnapshot"
+      ],
+      "skipped": [
+        "TestMongoAssets64MiBSkillPackage",
+        "TestMongoExecutionDispatchRetriesLostCommitReply",
+        "TestMongoExecutionDispatchSurvivesPrimaryChange",
+        "TestMongoExecutionDecisionSurvivesPrimaryChange",
+        "TestMongoRunnerTaskCompletionSurvivesPrimaryChange",
+        "TestMongoRunnerTaskFullSkillBudget"
+      ],
+      "raceWarnings": 0,
+      "exitCode": 1,
+      "finding": "The pre-existing test expected an ordinary run write to replace a frozen issue binding. The runtime intentionally retains the original issue, task and project.",
+      "regressionR2": {
+        "sourceCommit": "011dc0c1c82898bae474c3605706c1340a0db927",
+        "passed": [
+          "TestMongoExecutionRunIssueFallbackSharesSnapshot",
+          "TestMongoExecutionRunIssueFallbackFirstBinding"
+        ],
+        "exitCode": 0,
+        "scope": "Existing binding remains immutable, the original snapshot barrier still holds, first binding refreshes access, and a closed issue rejects first binding."
+      },
+      "evidenceSHA256": {
+        "mongodb-v24-full-race-fixture.log": "6a9a3748cd4c23ef472fef65455c2f95ffa48d0f47f9db00175ef488b108e54a",
+        "mongodb-v24-full-race-test.log": "c5f312dd68bb675e7e47599e734ab53ce38f115983896b6922590f45df935255",
+        "mongodb-v24-full-race-cleanup.log": "8460d41bab5cb1fe28561e943358f8e2994c8d674507479446d854bf2caa0eb3",
+        "mongodb-v24-access-contract-r2-fixture.log": "c8a2b34fcd1365d328e2b5ed039554446d263d50c302996cfefccf04f79f044d",
+        "mongodb-v24-access-contract-r2-test.log": "9b59c58e75b6e139fcc9a54d8fb4218e682191fb8df5ee4117a2781f73559a41",
+        "mongodb-v24-access-contract-r2-cleanup.log": "9556e4bed99253191d4050636e79477b2a4b2bf546204b141fd0c55b0a45003b"
+      }
+    }
   }
 }

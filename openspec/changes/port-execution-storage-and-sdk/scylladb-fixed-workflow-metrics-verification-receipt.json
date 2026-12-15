@@ -1,0 +1,37 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "tasks": [
+    "2.1",
+    "4.2"
+  ],
+  "sourceCommit": "77d1dbc2628a7c54e3467ea2d1303a49dc5b5bdd",
+  "fixture": "ScyllaDB 2025.1.17 local single-node CQL and normal fixed execution HTTP routes",
+  "status": "fixed_scylladb_workflow_metrics_verified",
+  "validated": [
+    "Mounted GET /api/workflow-metrics returns the SQL-compatible aggregation of each authorized project. Across two projects sharing one workflow, tokens and recent runs stay inside the request scope.",
+    "A reader denied the other project receives HTTP 403. A reader with no project scope gets an empty shared workflow aggregate. Authorized history survives removal of the workflow definition.",
+    "A completed approval contributes its terminal run duration. Common reporting tests verify retries, recent-run ordering, zero metrics, and missing catalog names. SQLite compatibility tests passed.",
+    "The underlying CQL index ignores stale and uncommitted candidates. The test container and owned volume were removed."
+  ],
+  "fixedHTTPMetricsCaseSeconds": 0.15,
+  "topLevelTests": [
+    "TestWorkflowMetricsHistoryAndTiming",
+    "TestAccumulateNodeMetricsAppendsNamedNodes",
+    "TestAccumulateNodeMetricsUpdatesExistingInPlace",
+    "TestWorkflowMetricsFallsBackToIssueProject",
+    "TestWorkflowMetricsSummarizeClosureReworkAndNodes",
+    "TestScyllaExecutionRunIndexHeadersAndProjectViews",
+    "TestScyllaExecutionRunIndexSkipsUncommittedAndStaleCandidates",
+    "TestScyllaExecutionRunIndexUpdatesOnlyWithGraphCAS",
+    "TestClosedRepositoryErrorResponses",
+    "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+    "TestProjectContentReadsRequireMembership",
+    "TestWorkflowMetricsSelectedStoreProjectScope"
+  ],
+  "evidenceSHA256": {
+    "scylla-fixed-workflow-metrics-fixture.log": "d4e464d74e32fa8352eef9f61b9fcd0260b765440089c094aaf99e94e96e7c6d",
+    "scylla-fixed-workflow-metrics-test.log": "1e79b61cc4216b44f89d4bb1943b0f5251aececb2a57c472841b6f4a064a04eb",
+    "scylla-fixed-workflow-metrics-cleanup.log": "425a064e2bf070b562f10899ce0b445c5293819877e09bf4a326e56d81d6a8b2"
+  },
+  "remaining": "Equivalent production topology and write latency under concurrent reports are outside this focused verification."
+}

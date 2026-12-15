@@ -875,6 +875,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a timing projection reads the complete selected Run event history in durable position order without loading raw output or unrelated Runs
 - **AND** the timeline and future report calculations use the same timing evidence for retries, pauses, and terminal events
 
+#### Scenario: Preserve MongoDB merge request observations for business reporting
+
+- **WHEN** the tracker records an observation from the configured code host for a registered delivery in MongoDB
+- **THEN** MongoDB retains the host identity, original issue link, first registrant, and exact host merge time
+- **AND** an older observation cannot replace a newer state, and a repeated merged observation without a time preserves the known host time
+- **AND** business reporting resolves observations through the currently authorized issue projects, and a migration either verifies these rows are represented or rejects the export
+
 #### Scenario: Stage a settled ScyllaDB cancellation with no Runner attempt in MySQL
 
 - **WHEN** a fixed Run has been cancelled after its Worker grant and before a Runner ever received its script task

@@ -69,6 +69,8 @@ const receiptNames = new Set([
   "scylladb-v20-native-issue-calendar-receipt.json",
   "scylladb-v21-project-auto-runner-receipt.json",
   "scylladb-v25-protected-git-https-receipt.json",
+  "scylladb-worker-process-v28-live-receipt.json",
+  "scylladb-worker-workload-v28-live-receipt.json",
 ]);
 const checkoutReferences = new Set([
   ".github/workflows/mantis-team-release-capacity.yml",

@@ -1140,6 +1140,10 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 
 团队 Chromium 与 macOS Tauri 实际 WKWebView 均通过隔离 MongoDB 的项目调度用例。Tauri 进入同一主窗口，保存后由第二套执行 API 读回版本 1。只读成员查阅已有派发与跳过历史，通过相同 WASM 尝试写入返回 403。Rust 原生 IPC 另有独立合同回执。当前记录对应作用域与签名验收构建，远程容量及最终制品继续按 7.5 和 7.6 验收。 [双端回执](../port-execution-storage-and-sdk/mongodb-v21-tauri-wkwebview-schedule-verification-receipt.json)。
 
+### 7.6 ScyllaDB v28 Worker 与固定任务回执归档
+
+团队包的反向对账指南可从解包目录打开 v28 Worker 进程与固定任务两份三库回执。Node v26.7.0 的四项打包回归通过，核对相对链接、回执原始字节、`SHA256SUMS` 和异常输入。用例使用现行指南及真实 CI 回执，二进制和页面资源使用小型夹具。最终提交的团队制品构建及安装仍按 7.6 验收。 [Worker 进程回执](../port-execution-storage-and-sdk/scylladb-worker-process-v28-live-receipt.json) · [固定任务回执](../port-execution-storage-and-sdk/scylladb-worker-workload-v28-live-receipt.json)。
+
 ### 7.6 ScyllaDB v26 真库回执的归档校验
 
 新增已验收的 v26 单库 TLS 权限组件回执后，团队打包器四项回归通过，核对了文件白名单、归档相对链接及 SHA256SUMS。此轮使用真实指南和证据，归档中的可执行文件沿用受控测试夹具。 [归档校验回执](../port-execution-storage-and-sdk/project-archive-dispatch-boundary-verification-receipt.json)。

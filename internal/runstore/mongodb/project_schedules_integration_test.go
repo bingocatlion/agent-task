@@ -273,7 +273,7 @@ func TestMongoProjectScheduleRequiresV21OfflineUpgrade(t *testing.T) {
 	if err != nil || len(before) != prior {
 		t.Fatalf("invalid prior MongoDB schedule catalog: %+v %v", before, err)
 	}
-	if _, audit, err := OpenExecutionStores(ctx, db, nil); err == nil || audit.Version != prior || len(audit.Pending) != 1 {
+	if _, audit, err := OpenExecutionStores(ctx, db, nil); err == nil || audit.Version != prior || len(audit.Pending) != schemaVersion-prior {
 		t.Fatalf("runtime accepted pre-project-schedule storage: %+v %v", audit, err)
 	}
 	instances := EngineInstancesRepo{db: db}

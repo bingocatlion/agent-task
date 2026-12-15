@@ -1,0 +1,50 @@
+{
+  "kind": "mantis-mysql-mongodb-issue-dispatch-handoff-verification",
+  "date": "2026-12-15",
+  "passed": true,
+  "topology": {
+    "source": "MySQL 8.4.13 ARM64, isolated instance with durable super_read_only during handoff",
+    "destination": "MongoDB 7.0.34 ARM64 authenticated single-member replica set with verified TLS",
+    "catalog": 22
+  },
+  "cliSHA256": "7ab06a60bbd5e61c76d4f422ca538fcb3c12b7108533f863c02715272d0d71b6",
+  "results": {
+    "v1OfflineSeconds": 4.76,
+    "v2HandoffSeconds": 5.37,
+    "fixedExecutionHTTPSeconds": 1.36,
+    "rootRuns": 2,
+    "issueDispatchAttempts": 4,
+    "issueDispatchTasks": 2
+  },
+  "checked": [
+    "Explicit v2 source proof, original keyed and unkeyed Runs, exact current Task linkage and deleted Issue history",
+    "Independent verification and authorization refuse a one-nanosecond change to the imported attempt",
+    "Exact v2 handoff starts the real Worker, writes a heartbeat and isolated project change, and reads original Tasks while MySQL remains frozen",
+    "Candidate runtime principal cannot mutate imported SQL attempts",
+    "Separate live MongoDB repository tests cover original ID and creation time reuse, next generation, stale draft, concurrent replay, and failed primary history",
+    "Live HTTP checks read-only access to native Tasks, outsider denial, and calendar dispatch alongside a manual Task",
+    "Final native v1 CLI retains offline rollback and exact replay. A separate live catalog test covers v21 guarded v1 compatibility",
+    "Final live reverse source inventory accepts exactly v21 audited collections and rejects a partially installed v22 collection."
+  ],
+  "fixtureCorrections": [
+    "First v2 handoff fixture had an unnecessary REPLICATION CLIENT grant and was rejected. Fresh fixtures used the exact source reader grants.",
+    "The initial HTTP test expected a single visible Task. Its calendar subtest had created another Task in the same project. The membership assertion was corrected and rerun."
+  ],
+  "pending": [
+    "MongoDB v2 ledger reverse transfer and reconciliation",
+    "ScyllaDB Issue dispatch ledger transfer",
+    "Execution backend release capacity and final Web and Tauri release acceptance"
+  ],
+  "evidenceSHA256": {
+    "mysql-mongodb-dispatch-executionstorage-test.log": "e2c6242e4ced3fcbab50ba1e54935e1eb0236b8db4796e425d18de518bab0792",
+    "mysql-mongodb-dispatch-current-scoped-r2.log": "432ebaa56e4af3126abcca618cdb6f1d69acb00f18422ae5897939c1dd1e139a",
+    "mysql-mongodb-dispatch-native-final-build.log": "3e1908f10887d8a999c3f58a8438ab0c7de0f4928f99413340891ba1fa7a9203",
+    "mysql-mongodb-dispatch-native-v1-final.log": "73713934f2ca71d0d62a50200aa6bace6f5837a218e6a85c0d75545876ff8b02",
+    "mysql-mongodb-dispatch-native-v2-final.log": "dbab15cb309c9f555c7988572990a0042f867140520fb74e38d6bbd5ce313481",
+    "mysql-mongodb-dispatch-http-live-r2.log": "2b991c5c72716630fce41b350bb5b7020e75e2cd234e4fdc38320af475d0f60e",
+    "mysql-mongodb-dispatch-v2-final-fixture.txt": "17f9c206a99ed74d3931b3e541ce10650e5e62277cb92abf5b3aa4080350c987",
+    "mysql-mongodb-dispatch-cleanup.txt": "f51ff786a5ec462a0ad11bb2132b758dc719cc00c06e6f69bde0a04c9e86077b",
+    "mysql-mongodb-v21-final-live.log": "3675eb29ba36c87a5b763e919498f698d073d496820a5b0b0416b9d0ec41d707"
+  },
+  "cliVerificationScope": "Forward v1/v2 CLI evidence uses the recorded binary. The later change to legacy reverse inventory was verified by the final live MongoDB tests."
+}

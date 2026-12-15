@@ -240,6 +240,11 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	if issues.fixedIssueDispatchAvailable() {
 		g.POST("/api/issues/:id/dispatch", issues.dispatchFixedIssue)
 		g.GET("/api/issues/:id/runs", issues.fixedIssueRuns)
+		if _, ok := issues.fixedIssueDispatchCommands().(issuestore.DispatchTaskReader); ok {
+			tasks := &tasksHandlers{deps: d}
+			g.GET("/api/tasks", tasks.tasks)
+			g.GET("/api/tasks/:id", tasks.task)
+		}
 	}
 	if d.issueCalendar != nil {
 		registerFixedIssueCalendarRoutes(g, d)

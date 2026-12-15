@@ -327,7 +327,9 @@ AGENTFLOW_GATE_MCP_BINARY="$PWD/mantis-gate-mcp" ./mantis-runner -server http://
 
 ### MySQL 到 MongoDB 离线暂存
 
-在启用认证的专用 MongoDB 副本集准备执行库和独立账本数据库。执行库通过发布版 MongoDB `init` 初始化。账本数据库预先创建普通集合 `execution_mysql_migration_v1`。项目权限、操作人员、关联 Issue 归属、工作流及原修订须预置并匹配 MySQL。当前范围是单个项目内一个已结算且有派发键的根运行，以及该项目原有的封存和删除派发回执。
+在启用认证的专用 MongoDB 副本集准备执行库和独立账本数据库。执行库通过发布版 MongoDB `init` 初始化。账本数据库预先创建普通集合 `execution_mysql_migration_v1`。项目权限、操作人员、关联 Issue 归属、工作流及原修订须预置并匹配 MySQL。空派发账本沿用 v1 范围，覆盖单个项目内一个已结算且有派发键的根运行，以及该项目原有的封存和删除派发回执。
+
+含需求派发账本的项目使用 v2 证明。候选执行库须应用 MongoDB 目录 022。源账号需要读取 `issue_dispatch_attempts` 和 `tasks`。把有关 Issue 的业务数据、当前 Task 指针和项目编号计数预置到候选。暂存账号对 `execution_issue_dispatch_attempts` 和 `execution_issue_dispatch_tasks` 增加逐集合插入权限。结算或放弃活动预约后再执行计划。v2 可保留同一项目的多个独立根运行，包括没有派发键的普通需求 Run。存在子运行、外部执行依赖、其他项目数据或超出原有 Run 时间精度时，迁移预检会阻止交接。
 
 DBA、暂存和核验使用三个独立登录。暂停 API 和 Worker，并保持副本集无其他应用数据库或登录。暂存和核验账号只读执行和账本数据库中的数据，并核对集合与索引。定义在 `admin` 的自定义角色须在 `{ cluster: true }` 上具备 `getCmdLineOpts`、`listDatabases` 及全库 `usersInfo` 所需的 `viewUser`。该用户清单查询关闭凭据和自定义数据返回。暂存账号另外只能插入两个派发集合、运行快照与条目、产物及分块，以及独立账本集合。MongoDB 连接沿用执行库的 TLS 校验规则。[MongoDB 7.0.34 全库用户查询的授权源码](https://github.com/mongodb/mongo/blob/r7.0.34/src/mongo/db/commands/user_management_commands_common.cpp#L312-L328)
 
@@ -358,7 +360,7 @@ Make 对应目标为 `mantis-execution-db-mongodb-plan`、`mantis-execution-db-m
 
 ### MongoDB 隔离 Worker 写入交接
 
-本流程覆盖专用 MySQL 实例中的单项目和一个已结算根运行。候选只启用独立 Worker。原库 DBA 在冻结写入前建立 `execution_mongodb_handoff_source_v1`，填入唯一 `slot=1` 记录，绑定 `project_id`、`batch_id`、`source_identity_sha256`、`export_sha256` 和 `candidate_sha256`。只读源账号需能读取原记录、核对数据库名称并取得全局读锁。授权期间原库保持持久 `super_read_only`。其他项目、组织或业务域的数据需要独立迁移。
+本流程覆盖专用 MySQL 实例中已通过 v1 或 v2 范围核对的单项目。候选启动使用独立 Worker。原库 DBA 在冻结写入前建立 `execution_mongodb_handoff_source_v1`，填入唯一 `slot=1` 记录，绑定 `project_id`、`batch_id`、`source_identity_sha256`、`export_sha256` 和 `candidate_sha256`。只读源账号需能读取原记录、核对数据库名称并取得全局读锁。授权期间原库保持持久 `super_read_only`。其他项目、组织或业务域的数据需要独立迁移。
 
 以独立核验返回的整行暂存 JSON（含末尾换行）计算 SHA-256。DBA 将暂存账号缩减为必要的只读权限和独立账本集合的插入权限。用 `MANTIS_EXECUTION_MONGODB_HANDOFF_URI` 提供该登录，交接核验只用 `MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI`。沿用前节的 `mongo_args`，并传入待授权的运行账号与暂存摘要。
 
@@ -376,6 +378,8 @@ handoff_args=("${mongo_args[@]}"
 授权前可用相同参数执行 `migration-mongodb-abort`。独立核验读到中止终态后，原 MySQL 可以恢复写入，MongoDB 候选仍受启动围栏限制。发生超时先用原批次重放或独立核验。登记授权后的回退需要重新对账。较早未安装启动围栏的候选保持原迁移账号隔离，安装围栏后才进入交接。[隔离写入交接验收回执](../../openspec/changes/port-execution-storage-and-sdk/mysql-mongodb-guarded-worker-handoff-receipt.json)。
 
 ### MongoDB 到 MySQL 隔离反向迁移
+
+现有反向流程以 v1 原暂存回执为输入。v2 派发账本仍需完成反向清单、候选对账和启写验收。运行账号仅可读取导入的派发历史，接续产生的新代次记录在 MongoDB 原生回执中。
 
 此流程适用于已有正向授权的单项目。原 MySQL 保持持久 `super_read_only`。准备 UUID 与原库不同的隔离 MySQL 8.4 候选实例，从团队包的解压目录按顺序执行。
 

@@ -104,6 +104,11 @@ func (r *RunsRepo) issueHasDeletionHistory(ctx context.Context, issue domain.Iss
 	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return err == nil, err
 	}
+	if exists, err := hasImportedIssueDispatchDocument(ctx, r.db.Collection(issueDispatchTasks), bson.D{
+		{Key: "issue_id", Value: issue.ID}, {Key: "project_id", Value: issue.ProjectID},
+	}); exists || err != nil {
+		return exists, err
+	}
 	err = r.db.Collection(runSnapshots).FindOne(ctx, bson.D{{Key: "access.issue_id", Value: issue.ID}}, opts).Err()
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil

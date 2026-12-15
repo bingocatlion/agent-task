@@ -10,16 +10,19 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"agentflow/internal/domain"
 )
 
 const (
-	MySQLMongoProjectExportVersion = 1
-	mySQLMongoProjectScope         = "one-settled-keyed-project-root"
-	mysqlMongoMaxSnapshotBytes     = 32 << 20
-	mysqlMongoMaxProofBytes        = 8 << 20
+	MySQLMongoProjectExportVersion       = 1
+	MySQLMongoIssueDispatchExportVersion = 2
+	mySQLMongoProjectScope               = "one-settled-keyed-project-root"
+	mySQLMongoIssueDispatchScope         = "settled-project-roots-and-issue-dispatch"
+	mysqlMongoMaxSnapshotBytes           = 32 << 20
+	mysqlMongoMaxProofBytes              = 8 << 20
 )
 
 type MySQLMongoProjectExportPlan struct {
@@ -34,33 +37,57 @@ type MySQLMongoProjectExportPlan struct {
 }
 
 type MySQLMongoProjectCounts struct {
-	ProjectMembers    int `json:"projectMembers"`
-	WorkflowIDs       int `json:"workflowIds"`
-	WorkflowRevisions int `json:"workflowRevisions"`
-	PresentDispatches int `json:"presentDispatches"`
-	SealedDispatches  int `json:"sealedDispatches"`
-	DeletedDispatches int `json:"deletedDispatches"`
-	Nodes             int `json:"nodes"`
-	Events            int `json:"events"`
-	Logs              int `json:"logs"`
-	Telemetry         int `json:"telemetry"`
-	Artifacts         int `json:"artifacts"`
+	RootRuns              int `json:"rootRuns,omitempty"`
+	IssueDispatchAttempts int `json:"issueDispatchAttempts,omitempty"`
+	IssueDispatchTasks    int `json:"issueDispatchTasks,omitempty"`
+	ProjectMembers        int `json:"projectMembers"`
+	WorkflowIDs           int `json:"workflowIds"`
+	WorkflowRevisions     int `json:"workflowRevisions"`
+	PresentDispatches     int `json:"presentDispatches"`
+	SealedDispatches      int `json:"sealedDispatches"`
+	DeletedDispatches     int `json:"deletedDispatches"`
+	Nodes                 int `json:"nodes"`
+	Events                int `json:"events"`
+	Logs                  int `json:"logs"`
+	Telemetry             int `json:"telemetry"`
+	Artifacts             int `json:"artifacts"`
 }
 
 // MySQLMongoProjectSnapshot is a bounded transfer input for an isolated
 // MongoDB candidate. Use PlanMySQLMongoProjectExport for public evidence.
 type MySQLMongoProjectSnapshot struct {
-	Plan              MySQLMongoProjectExportPlan
-	Project           MySQLMigrationProjectEvidence `json:"-"`
-	ProjectReferences []byte                        `json:"-"`
-	Accounts          []MySQLMongoAccountAnchor     `json:"-"`
-	Workflows         []MySQLMongoWorkflowAnchor    `json:"-"`
-	IssueID           string                        `json:"-"`
-	Root              *MySQLSettledMigrationRoot    `json:"-"`
-	Logs              []MySQLMigrationRootLog       `json:"-"`
-	Artifacts         []MySQLMongoArtifact          `json:"-"`
-	Dispatches        []MySQLMongoDispatch          `json:"-"`
-	ProofRows         []MySQLMongoProofRow          `json:"-"`
+	Plan                 MySQLMongoProjectExportPlan
+	Project              MySQLMigrationProjectEvidence `json:"-"`
+	ProjectReferences    []byte                        `json:"-"`
+	Accounts             []MySQLMongoAccountAnchor     `json:"-"`
+	Workflows            []MySQLMongoWorkflowAnchor    `json:"-"`
+	IssueID              string                        `json:"-"`
+	Root                 *MySQLSettledMigrationRoot    `json:"-"`
+	Logs                 []MySQLMigrationRootLog       `json:"-"`
+	Artifacts            []MySQLMongoArtifact          `json:"-"`
+	Dispatches           []MySQLMongoDispatch          `json:"-"`
+	ProofRows            []MySQLMongoProofRow          `json:"-"`
+	Roots                []MySQLMongoProjectRoot       `json:"-"`
+	IssueDispatch        MySQLIssueDispatchLedger      `json:"-"`
+	IssueDispatchAnchors []MySQLIssueDispatchAnchor    `json:"-"`
+}
+
+type MySQLIssueDispatchLedger = issueDispatchMigrationLedger
+type MySQLIssueDispatchAttempt = issueDispatchMigrationAttempt
+type MySQLIssueDispatchTask = issueDispatchMigrationTask
+
+type MySQLIssueDispatchAnchor struct {
+	ID            string
+	Exists        bool
+	IssueSequence int64
+	LatestTaskID  string
+	Payload       json.RawMessage
+}
+
+type MySQLMongoProjectRoot struct {
+	Root      *MySQLSettledMigrationRoot
+	Logs      []MySQLMigrationRootLog
+	Artifacts []MySQLMongoArtifact
 }
 
 type MySQLMongoAccountAnchor struct {
@@ -105,6 +132,16 @@ type MySQLMongoProofRow struct {
 }
 
 func PlanMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID string) (MySQLMongoProjectExportPlan, error) {
+	return planMySQLMongoProjectExport(ctx, source, projectID, false)
+}
+
+// PlanMySQLMongoProjectExportWithIssueDispatch includes the settled SQL
+// reservation ledger when exporting to a backend that can publish it natively.
+func PlanMySQLMongoProjectExportWithIssueDispatch(ctx context.Context, source *sql.DB, projectID string) (MySQLMongoProjectExportPlan, error) {
+	return planMySQLMongoProjectExport(ctx, source, projectID, true)
+}
+
+func planMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID string, allowLedger bool) (MySQLMongoProjectExportPlan, error) {
 	if source == nil {
 		return MySQLMongoProjectExportPlan{}, errors.New("MongoDB migration export requires a MySQL source")
 	}
@@ -113,7 +150,7 @@ func PlanMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID 
 		return MySQLMongoProjectExportPlan{}, errors.New("could not open the MySQL export source")
 	}
 	defer conn.Close()
-	snapshot, err := readMySQLMongoProjectSnapshot(ctx, conn, projectID)
+	snapshot, err := readMySQLMongoProjectSnapshot(ctx, conn, projectID, allowLedger)
 	return snapshot.Plan, err
 }
 
@@ -121,6 +158,18 @@ func PlanMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID 
 // read-only fence and its pinned global read lock through candidate commit.
 // The consumer rechecks the source fence immediately before each commit attempt.
 func WithFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, false, consume)
+}
+
+func WithFrozenMySQLMongoProjectExportWithIssueDispatch(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, true, consume)
+}
+
+func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string, allowLedger bool,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
 	if consume == nil || !migrationDigestPattern.MatchString(sourceIdentity) || !migrationDigestPattern.MatchString(sourceSHA) {
@@ -131,7 +180,7 @@ func WithFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, proj
 		return err
 	}
 	defer unlockMySQLMigrationSource(pinned)
-	snapshot, err := readMySQLMongoProjectSnapshot(ctx, pinned, projectID)
+	snapshot, err := readMySQLMongoProjectSnapshot(ctx, pinned, projectID, allowLedger)
 	if err != nil {
 		return err
 	}
@@ -160,7 +209,7 @@ func pinMySQLMongoSource(ctx context.Context, source *sql.DB, sourceIdentity str
 	return pinned, checkFence, nil
 }
 
-func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projectID string) (MySQLMongoProjectSnapshot, error) {
+func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projectID string, allowLedger bool) (MySQLMongoProjectSnapshot, error) {
 	identity, err := identifyMySQLMigrationSource(ctx, source)
 	if err != nil {
 		return MySQLMongoProjectSnapshot{}, err
@@ -172,14 +221,20 @@ func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projec
 	builder := mysqlMongoProjectExportBuilder{snapshot: &snapshot}
 	err = withMySQLFrozenMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject) error {
 		if !project.issueDispatch.empty() {
-			return errDispatchLedgerMigrationUnsupported
+			if !allowLedger {
+				return errDispatchLedgerMigrationUnsupported
+			}
+			snapshot.Plan.Version = MySQLMongoIssueDispatchExportVersion
+			snapshot.Plan.Scope = mySQLMongoIssueDispatchScope
+			snapshot.IssueDispatch = project.issueDispatch
+			return builder.collectWithIssueDispatch(ctx, project)
 		}
 		return builder.collect(ctx, project)
 	})
 	if err != nil {
 		return MySQLMongoProjectSnapshot{}, err
 	}
-	digest, err := HashMySQLMongoProjectRows(snapshot.ProofRows)
+	digest, err := HashMySQLMongoProjectRowsForVersion(snapshot.Plan.Version, snapshot.ProofRows)
 	if err != nil {
 		return MySQLMongoProjectSnapshot{}, err
 	}
@@ -190,9 +245,22 @@ func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projec
 // HashMySQLMongoProjectRows is shared by the frozen source and by the
 // independent destination reader, which reads the stored typed proof rows.
 func HashMySQLMongoProjectRows(rows []MySQLMongoProofRow) (string, error) {
+	return HashMySQLMongoProjectRowsForVersion(MySQLMongoProjectExportVersion, rows)
+}
+
+func HashMySQLMongoProjectRowsForVersion(version int, rows []MySQLMongoProofRow) (string, error) {
+	var scope string
+	switch version {
+	case MySQLMongoProjectExportVersion:
+		scope = mySQLMongoProjectScope
+	case MySQLMongoIssueDispatchExportVersion:
+		scope = mySQLMongoIssueDispatchScope
+	default:
+		return "", errors.New("unknown MySQL MongoDB project export proof version")
+	}
 	sha := sha256.New()
 	writer := json.NewEncoder(sha)
-	if err := writer.Encode([]any{"mysql-mongodb-project-export", MySQLMongoProjectExportVersion, mySQLMongoProjectScope}); err != nil {
+	if err := writer.Encode([]any{"mysql-mongodb-project-export", version, scope}); err != nil {
 		return "", err
 	}
 	for _, row := range rows {
@@ -206,6 +274,7 @@ func HashMySQLMongoProjectRows(rows []MySQLMongoProofRow) (string, error) {
 type mysqlMongoProjectExportBuilder struct {
 	snapshot *MySQLMongoProjectSnapshot
 	bytes    int
+	rootID   string
 }
 
 func (b *mysqlMongoProjectExportBuilder) addBytes(n int) error {
@@ -217,6 +286,10 @@ func (b *mysqlMongoProjectExportBuilder) addBytes(n int) error {
 }
 
 func (b *mysqlMongoProjectExportBuilder) row(kind, id string, fields ...any) error {
+	if b.rootID != "" {
+		id = strconv.Itoa(len(b.rootID)) + ":" + b.rootID + id
+		fields = append([]any{b.rootID}, fields...)
+	}
 	data, err := json.Marshal(fields)
 	if err != nil || len(data) > mysqlMongoMaxProofBytes {
 		return errors.New("MySQL project contains an unrepresentable MongoDB migration proof row")
@@ -266,7 +339,12 @@ func (b *mysqlMongoProjectExportBuilder) collect(ctx context.Context, project *m
 	if err := b.collectAnchors(ctx, project); err != nil {
 		return err
 	}
-	return b.collectRun(ctx, b.snapshot.Root)
+	root := MySQLMongoProjectRoot{Root: b.snapshot.Root}
+	if err := b.collectRun(ctx, &root); err != nil {
+		return err
+	}
+	b.snapshot.Logs, b.snapshot.Artifacts = root.Logs, root.Artifacts
+	return nil
 }
 
 func (b *mysqlMongoProjectExportBuilder) collectAnchors(ctx context.Context, project *mysqlFrozenMigrationProject) error {
@@ -288,6 +366,9 @@ func (b *mysqlMongoProjectExportBuilder) collectAnchors(ctx context.Context, pro
 		if err := b.collectWorkflow(ctx, project, project.workflows[id]); err != nil {
 			return err
 		}
+	}
+	if s.Plan.Version == MySQLMongoIssueDispatchExportVersion {
+		return nil
 	}
 	var scope domain.TelemetryContext
 	if err := json.Unmarshal(s.Root.Run.ExecutionContext, &scope); err != nil || scope.ProjectID != project.project.ID {
@@ -315,20 +396,38 @@ func (b *mysqlMongoProjectExportBuilder) collectAccounts(ctx context.Context, pr
 	for _, member := range project.project.Members {
 		required[member.UserID] = true
 	}
-	root := b.snapshot.Root
-	if id := root.originalRun.ResponsibleUserID; id > 0 {
-		required[id] = true
+	roots := b.snapshot.Roots
+	if b.snapshot.Plan.Version == MySQLMongoProjectExportVersion {
+		roots = []MySQLMongoProjectRoot{{Root: b.snapshot.Root}}
 	}
-	for _, raw := range root.Nodes {
-		var node domain.NodeRun
-		if err := json.Unmarshal(raw.Payload, &node); err != nil {
-			return errors.New("invalid MySQL approval during MongoDB export")
+	for _, root := range roots {
+		if id := root.Root.originalRun.ResponsibleUserID; id > 0 {
+			required[id] = true
 		}
-		if node.Approval != nil && node.Approval.UserID > 0 {
-			id := node.Approval.UserID
-			if _, exists := required[id]; !exists {
-				required[id] = false
+		for _, raw := range root.Root.Nodes {
+			var node domain.NodeRun
+			if err := json.Unmarshal(raw.Payload, &node); err != nil {
+				return errors.New("invalid MySQL approval during MongoDB export")
 			}
+			if node.Approval != nil && node.Approval.UserID > 0 {
+				addMySQLMongoHistoricalAccount(required, node.Approval.UserID)
+			}
+		}
+	}
+	for _, attempt := range b.snapshot.IssueDispatch.Attempts {
+		addMySQLMongoHistoricalAccount(required, attempt.ActorID)
+	}
+	for _, anchor := range b.snapshot.IssueDispatchAnchors {
+		if !anchor.Exists {
+			continue
+		}
+		var issue domain.Issue
+		if err := json.Unmarshal(anchor.Payload, &issue); err != nil {
+			return errors.New("invalid MySQL Issue account evidence during MongoDB export")
+		}
+		addMySQLMongoHistoricalAccount(required, issue.AssigneeUserID)
+		for _, operation := range issue.Operations {
+			addMySQLMongoHistoricalAccount(required, operation.ActorUserID)
 		}
 	}
 	ids := make([]int64, 0, len(required))
@@ -354,6 +453,12 @@ func (b *mysqlMongoProjectExportBuilder) collectAccounts(ctx context.Context, pr
 		b.snapshot.Accounts = append(b.snapshot.Accounts, row)
 	}
 	return nil
+}
+
+func addMySQLMongoHistoricalAccount(required map[int64]bool, id int64) {
+	if _, exists := required[id]; id > 0 && !exists {
+		required[id] = false
+	}
 }
 
 func (b *mysqlMongoProjectExportBuilder) collectWorkflow(ctx context.Context, project *mysqlFrozenMigrationProject, evidence MySQLMigrationWorkflowEvidence) error {
@@ -394,9 +499,12 @@ func (b *mysqlMongoProjectExportBuilder) collectWorkflow(ctx context.Context, pr
 	return nil
 }
 
-func (b *mysqlMongoProjectExportBuilder) collectRun(ctx context.Context, root *MySQLSettledMigrationRoot) error {
+func (b *mysqlMongoProjectExportBuilder) collectRun(ctx context.Context, record *MySQLMongoProjectRoot) error {
+	root := record.Root
 	r := root.Run
-	b.snapshot.Plan.OriginalRunID = r.ID
+	if b.snapshot.Plan.OriginalRunID == "" {
+		b.snapshot.Plan.OriginalRunID = r.ID
+	}
 	if err := b.row("run", r.ID, r.Kind, r.WorkflowID, r.Status, r.QuotaBucket, r.QuotaProjectID, r.QuotaParentRunID,
 		r.QuotaExempt, r.AdmissionState, mysqlMigrationPlanTime(r.QueueEnteredAt), r.Revision, r.Input, r.HumanContext,
 		r.CancelRequested, r.PauseRequested, r.SandboxID, r.Repositories, r.Repository, r.Snapshot, r.ExecutionContext,
@@ -419,7 +527,7 @@ func (b *mysqlMongoProjectExportBuilder) collectRun(ctx context.Context, root *M
 		if err := b.row("log", r.ID, log.Sequence, log.Payload); err != nil {
 			return err
 		}
-		b.snapshot.Logs = append(b.snapshot.Logs, log)
+		record.Logs = append(record.Logs, log)
 		return nil
 	}); err != nil {
 		return err
@@ -430,18 +538,21 @@ func (b *mysqlMongoProjectExportBuilder) collectRun(ctx context.Context, root *M
 		}
 	}
 	for _, artifact := range root.Artifacts {
-		if err := b.collectArtifact(ctx, root, artifact); err != nil {
+		if err := b.collectArtifact(ctx, record, artifact); err != nil {
 			return err
 		}
 	}
 	counts := &b.snapshot.Plan.Counts
-	counts.Nodes, counts.Events, counts.Logs, counts.Telemetry, counts.Artifacts =
-		len(root.Nodes), len(root.Events), root.LogCount, len(root.Telemetry), len(root.Artifacts)
+	counts.Nodes += len(root.Nodes)
+	counts.Events += len(root.Events)
+	counts.Logs += root.LogCount
+	counts.Telemetry += len(root.Telemetry)
+	counts.Artifacts += len(root.Artifacts)
 	root.tx = nil
 	return nil
 }
 
-func (b *mysqlMongoProjectExportBuilder) collectArtifact(ctx context.Context, root *MySQLSettledMigrationRoot, header MySQLMigrationRootArtifact) error {
+func (b *mysqlMongoProjectExportBuilder) collectArtifact(ctx context.Context, record *MySQLMongoProjectRoot, header MySQLMigrationRootArtifact) error {
 	proof := header.Verified
 	if err := b.row("artifact", proof.ID, proof, header.NodeID, header.Attempt, header.BlobID, header.Name, header.Path,
 		header.MediaType, header.RepositoryDir, header.StoredSize, header.StoredSHA256, header.InlineSQLNull,
@@ -449,7 +560,7 @@ func (b *mysqlMongoProjectExportBuilder) collectArtifact(ctx context.Context, ro
 		return err
 	}
 	artifact := MySQLMongoArtifact{Header: header}
-	err := root.WalkArtifactBody(ctx, proof.ID, func(sequence int64, data []byte) error {
+	err := record.Root.WalkArtifactBody(ctx, proof.ID, func(sequence int64, data []byte) error {
 		if err := b.addBytes(len(data)); err != nil {
 			return err
 		}
@@ -461,7 +572,7 @@ func (b *mysqlMongoProjectExportBuilder) collectArtifact(ctx context.Context, ro
 		return nil
 	})
 	if err == nil {
-		b.snapshot.Artifacts = append(b.snapshot.Artifacts, artifact)
+		record.Artifacts = append(record.Artifacts, artifact)
 	}
 	return err
 }

@@ -67,8 +67,9 @@ func (d notificationDeliveryDoc) delivery() (domain.NotificationDelivery, error)
 }
 
 func notificationServerNow(ctx context.Context, db *mongo.Database) (time.Time, error) {
+	const outboxCatalogVersion = 14
 	pipe := mongo.Pipeline{
-		{{Key: "$match", Value: idFilter(schemaVersion)}},
+		{{Key: "$match", Value: idFilter(outboxCatalogVersion)}},
 		{{Key: "$project", Value: bson.D{{Key: "clock", Value: "$$NOW"}}}},
 	}
 	rows, err := db.Collection(schemaHistory).Aggregate(ctx, pipe)

@@ -349,7 +349,7 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 		return err
 	}
 	defer source.Close()
-	plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, source, db.migrationProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, source, db.migrationProject)
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(migrationMongoPlanAction, err)
 	}

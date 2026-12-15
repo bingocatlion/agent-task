@@ -207,7 +207,16 @@ func (r *RunsRepo) checkIssueExecutionHistory(ctx context.Context, issue domain.
 		return false, err
 	}
 	if !latestVerified && !hasLegacyIssueTask(runs, issue.LatestTaskID) {
-		return true, nil
+		task, err := r.importedIssueTaskAtScope(ctx, issue, issue.LatestTaskID)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if task.RunID != "" || !settledIssueTask(task.Status) && !issuestore.IsAbandonedDispatch(task) {
+			return true, nil
+		}
 	}
 	return r.issueClosureRunsBusy(ctx, runs, visit)
 }

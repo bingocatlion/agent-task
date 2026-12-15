@@ -30,7 +30,16 @@ type MySQLMongoHandoffSource struct {
 func WithMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, authorize,
+	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, false,
+		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			return consume(snapshot, checkFence)
+		})
+}
+
+func WithMySQLMongoHandoffSourceWithIssueDispatch(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
+	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, true,
 		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			return consume(snapshot, checkFence)
 		})
@@ -52,7 +61,7 @@ func WithMySQLMongoReverseBaseline(ctx context.Context, source *sql.DB, intent M
 func WithMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, true,
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, false,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			var uuid string
 			if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || !mysqlReverseServerUUID.MatchString(uuid) {
@@ -66,7 +75,7 @@ func WithMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, 
 		})
 }
 
-func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
+func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize, allowLedger bool,
 	consume func(*sql.Conn, MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
 	conn, checkFence, err := pinMySQLMongoSource(ctx, source, intent.IdentitySHA256)
@@ -82,7 +91,7 @@ func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MyS
 	}
 	var snapshot MySQLMongoProjectSnapshot
 	if authorize {
-		snapshot, err = readMySQLMongoProjectSnapshot(ctx, conn, intent.ProjectID)
+		snapshot, err = readMySQLMongoProjectSnapshot(ctx, conn, intent.ProjectID, allowLedger)
 		if err != nil {
 			return err
 		}
@@ -188,13 +197,31 @@ func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot M
 	if snapshot.IssueID != "" {
 		covered["issues"] = 1
 	}
+	var artifacts [][]MySQLMongoArtifact
+	if snapshot.Plan.Version == MySQLMongoIssueDispatchExportVersion {
+		covered["runs"] = counts.RootRuns
+		covered["issue_dispatch_attempts"] = counts.IssueDispatchAttempts
+		covered["tasks"] = counts.IssueDispatchTasks
+		for _, anchor := range snapshot.IssueDispatchAnchors {
+			if anchor.Exists {
+				covered["issues"]++
+			}
+		}
+		for _, root := range snapshot.Roots {
+			artifacts = append(artifacts, root.Artifacts)
+		}
+	} else {
+		artifacts = [][]MySQLMongoArtifact{snapshot.Artifacts}
+	}
 	blobIDs := make(map[string]bool)
-	for _, artifact := range snapshot.Artifacts {
-		id := artifact.Header.BlobID.String
-		if id != "" && !blobIDs[id] {
-			blobIDs[id] = true
-			covered["run_artifact_blobs"]++
-			covered["run_artifact_blob_chunks"] += len(artifact.Chunks)
+	for _, rootArtifacts := range artifacts {
+		for _, artifact := range rootArtifacts {
+			id := artifact.Header.BlobID.String
+			if id != "" && !blobIDs[id] {
+				blobIDs[id] = true
+				covered["run_artifact_blobs"]++
+				covered["run_artifact_blob_chunks"] += len(artifact.Chunks)
+			}
 		}
 	}
 	rows, err := conn.QueryContext(ctx, `SELECT TABLE_NAME, TABLE_TYPE, COALESCE(ENGINE, '') FROM information_schema.TABLES
@@ -242,10 +269,11 @@ func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot M
 			'$.sopBindings', '$.sopPlaybooks')), -1) <> 0)
 		OR EXISTS (SELECT 1 FROM users WHERE COALESCE(staff_id, 0) <> 0 OR COALESCE(dept_id, 0) <> 0
 			OR COALESCE(chinese_name, '') <> '' OR COALESCE(dept_name, '') <> '')
-		OR EXISTS (SELECT 1 FROM issues WHERE COALESCE(title, '') <> '' OR COALESCE(status, '') <> ''
+		OR (? AND EXISTS (SELECT 1 FROM issues WHERE COALESCE(title, '') <> '' OR COALESCE(status, '') <> ''
 			OR COALESCE(kind, '') <> '' OR COALESCE(source, '') <> '' OR COALESCE(workflow_id, '') <> ''
 			OR COALESCE(assignee_user_id, 0) <> 0 OR COALESCE(external_id, '') <> '' OR COALESCE(number, 0) <> 0
-			OR COALESCE(JSON_LENGTH(JSON_REMOVE(payload, '$.id', '$.projectId')), -1) <> 0)`).Scan(&unsupported); err != nil || unsupported {
+			OR COALESCE(JSON_LENGTH(JSON_REMOVE(payload, '$.id', '$.projectId')), -1) <> 0))`,
+		snapshot.Plan.Version == MySQLMongoProjectExportVersion).Scan(&unsupported); err != nil || unsupported {
 		return errors.New("MongoDB handoff source contains unsupported project, account or Issue business data")
 	}
 	return nil

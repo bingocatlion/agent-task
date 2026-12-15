@@ -79,6 +79,16 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** exact retries recover the original receipt without a source connection, and independent read-only verification rejects changes to stored evidence or native data
 - **AND** runtime write authorization requires a separate verified handoff
 
+#### Scenario: Preserve a settled Issue dispatch ledger in a MongoDB candidate
+
+- **WHEN** the scoped MySQL project holds settled Issue dispatch attempts and current Tasks
+- **THEN** the v2 source proof and MongoDB v22 native records retain their exact project, Issue, workflow, original Task and Run identities, generations, timestamps, and outcomes
+- **AND** MongoDB stages the attempts, Tasks, keyed or ordinary root Runs, and their proof in the same transaction as the candidate receipt
+- **AND** independent verification and handoff reject modified history, and a runtime identity cannot amend the imported attempts
+- **WHEN** the transactional MongoDB dispatch path publishes a new primary for an eligible abandoned or released Task
+- **THEN** it reuses the Task ID at the next generation, preserves the old attempt, and replays the same Run and Task for an exact request retry
+- **AND** completed or failed history still occupies its primary workflow lane
+
 #### Scenario: Operate offline MongoDB staging from the execution CLI
 
 - **WHEN** an operator asks the execution CLI for the scoped MySQL export plan or the MongoDB candidate identity

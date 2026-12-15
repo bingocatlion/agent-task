@@ -19,26 +19,84 @@ import (
 )
 
 type mysqlMongoNativeProject struct {
-	run        runSnapshot
-	entries    []runEntry
-	dispatches []dispatchCommand
-	blobs      []artifactManifest
-	chunks     []artifactChunk
+	runs          []runSnapshot
+	entries       []runEntry
+	dispatches    []dispatchCommand
+	blobs         []artifactManifest
+	chunks        []artifactChunk
+	issueDispatch mysqlMongoNativeIssueDispatch
 }
 
 func projectMySQLMongoSnapshot(source executionstorage.MySQLMongoProjectSnapshot) (mysqlMongoNativeProject, error) {
-	if source.Root == nil || source.Plan.OriginalRunID != source.Root.Run.ID {
-		return mysqlMongoNativeProject{}, errors.New("MongoDB migration has no verified original Run")
+	var native mysqlMongoNativeProject
+	roots, err := mysqlMongoProjectRoots(source)
+	if err != nil {
+		return native, err
 	}
-	run, err := decodeMySQLMongoRun(source.Root.Run)
+	byID := make(map[string]domain.Run, len(roots))
+	for _, sourceRoot := range roots {
+		run, err := native.projectRoot(sourceRoot)
+		if err != nil {
+			return mysqlMongoNativeProject{}, err
+		}
+		if _, exists := byID[run.ID]; exists || run.ExecutionContext.ProjectID != source.Plan.ProjectID {
+			return mysqlMongoNativeProject{}, errors.New("MongoDB migration has a repeated or out-of-scope original Run")
+		}
+		byID[run.ID] = run
+	}
+	for _, dispatch := range source.Dispatches {
+		if !exactMongoDate(dispatch.CreatedAt) {
+			return mysqlMongoNativeProject{}, errors.New("original MySQL dispatch timestamp exceeds MongoDB time precision")
+		}
+		native.dispatches = append(native.dispatches, dispatchCommand{ID: dispatchID{ProjectID: source.Plan.ProjectID, Key: dispatch.Key},
+			Fingerprint: dispatch.Fingerprint, RunID: dispatch.RunID, AppliedAt: dispatch.CreatedAt})
+	}
+	native.issueDispatch, err = projectMySQLMongoIssueDispatch(source.Plan.ProjectID, source.IssueDispatch)
 	if err != nil {
 		return mysqlMongoNativeProject{}, err
 	}
+	for _, task := range native.issueDispatch.tasks {
+		if task.RunID != "" && !task.matchesRun(byID[task.RunID]) {
+			return mysqlMongoNativeProject{}, errors.New("MongoDB migration Issue dispatch Task is missing its exact original Run")
+		}
+	}
+	return native, nil
+}
+
+func mysqlMongoProjectRoots(source executionstorage.MySQLMongoProjectSnapshot) ([]executionstorage.MySQLMongoProjectRoot, error) {
+	if source.Plan.Version == executionstorage.MySQLMongoProjectExportVersion {
+		if source.Root == nil || source.Plan.OriginalRunID == "" || source.Plan.OriginalRunID != source.Root.Run.ID ||
+			len(source.IssueDispatch.Attempts) != 0 || len(source.IssueDispatch.Tasks) != 0 || len(source.IssueDispatchAnchors) != 0 {
+			return nil, errors.New("MongoDB migration v1 requires its verified original Run and an empty Issue dispatch ledger")
+		}
+		return []executionstorage.MySQLMongoProjectRoot{{Root: source.Root, Logs: source.Logs, Artifacts: source.Artifacts}}, nil
+	}
+	if source.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || len(source.Roots) != source.Plan.Counts.RootRuns ||
+		len(source.Roots) == 0 && source.Plan.OriginalRunID != "" || len(source.IssueDispatch.Attempts) == 0 {
+		return nil, errors.New("MongoDB migration has inconsistent original Run or Issue dispatch coverage")
+	}
+	for i, sourceRoot := range source.Roots {
+		if sourceRoot.Root == nil || sourceRoot.Root.Run.ID == "" || i == 0 && sourceRoot.Root.Run.ID != source.Plan.OriginalRunID {
+			return nil, errors.New("MongoDB migration lacks an exact original Run in its verified source roster")
+		}
+	}
+	return source.Roots, nil
+}
+
+func (native *mysqlMongoNativeProject) projectRoot(source executionstorage.MySQLMongoProjectRoot) (domain.Run, error) {
+	run, err := decodeMySQLMongoRun(source.Root.Run)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.ParentNodeID != "" ||
+		run.ExecutionContext.WorkspaceRunID != "" || source.Root.Run.QuotaParentRunID.String != "" || isNestedRunID(run.ID) {
+		return domain.Run{}, errors.New("MongoDB migration requires settled roots with no parent or workspace linkage")
+	}
 	payload, err := encodeRunHeader(run)
 	if err != nil {
-		return mysqlMongoNativeProject{}, errors.New("could not project the original Run header")
+		return domain.Run{}, errors.New("could not project the original Run header")
 	}
-	native := mysqlMongoNativeProject{run: runSnapshot{
+	native.runs = append(native.runs, runSnapshot{
 		ID: run.ID, ProjectID: run.ExecutionContext.ProjectID, AdmissionBucket: source.Root.Run.QuotaBucket.String,
 		AdmissionState: run.AdmissionState, Access: accessFieldsForRun(run.Kind, run.ExecutionContext.IssueID, run.ExecutionContext.ResponsibleUserID),
 		LeaseState: runLeaseState{Status: run.Status, Lease: persistedLease{Generation: run.Generation},
@@ -47,21 +105,14 @@ func projectMySQLMongoSnapshot(source executionstorage.MySQLMongoProjectSnapshot
 		NodeCount: len(source.Root.Nodes), EventCount: len(source.Root.Events), ArtifactCount: len(source.Artifacts),
 		WriteRevision: run.Revision, Control: &runControl{Cancel: run.CancelRequested, Pause: run.PauseRequested},
 		QueueEnteredAt: run.QueueEnteredAt, Timeline: timelineCountersFor(run),
-	}}
-	for _, dispatch := range source.Dispatches {
-		if !exactMongoDate(dispatch.CreatedAt) {
-			return mysqlMongoNativeProject{}, errors.New("original MySQL dispatch timestamp exceeds MongoDB time precision")
-		}
-		native.dispatches = append(native.dispatches, dispatchCommand{ID: dispatchID{ProjectID: source.Plan.ProjectID, Key: dispatch.Key},
-			Fingerprint: dispatch.Fingerprint, RunID: dispatch.RunID, AppliedAt: dispatch.CreatedAt})
-	}
+	})
 	if err := native.projectTimeline(source); err != nil {
-		return mysqlMongoNativeProject{}, err
+		return domain.Run{}, err
 	}
 	if err := native.projectArtifacts(run.ID, source.Artifacts); err != nil {
-		return mysqlMongoNativeProject{}, err
+		return domain.Run{}, err
 	}
-	return native, nil
+	return run, nil
 }
 
 func exactMongoDate(value time.Time) bool {
@@ -100,7 +151,7 @@ func decodeMySQLMongoRun(raw executionstorage.MySQLMigrationRootRun) (domain.Run
 	return run, nil
 }
 
-func (native *mysqlMongoNativeProject) projectTimeline(snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+func (native *mysqlMongoNativeProject) projectTimeline(snapshot executionstorage.MySQLMongoProjectRoot) error {
 	run := snapshot.Root.Run.ID
 	for index, node := range snapshot.Root.Nodes {
 		var value domain.NodeRun
@@ -221,7 +272,7 @@ func verifyMySQLMongoAnchors(ctx context.Context, db *mongo.Database, source exe
 	if err := verifyMySQLMongoWorkflowAnchors(ctx, db, source.Workflows); err != nil {
 		return err
 	}
-	if source.IssueID == "" {
+	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion || source.IssueID == "" {
 		return nil
 	}
 	var issue issueDoc

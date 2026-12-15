@@ -1129,3 +1129,7 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 ### 7.6 ScyllaDB v26 真库回执的归档校验
 
 新增已验收的 v26 单库 TLS 权限组件回执后，团队打包器四项回归通过，核对了文件白名单、归档相对链接及 SHA256SUMS。此轮使用真实指南和证据，归档中的可执行文件沿用受控测试夹具。 [归档校验回执](../port-execution-storage-and-sdk/project-archive-dispatch-boundary-verification-receipt.json)。
+
+### 4.4 MySQL 到 MongoDB 派发账本交接
+
+真实 MySQL 8.4.13 和 MongoDB 7.0.34 认证 TLS 副本集以 v2 格式暂存 2 条 Run、4 条派发尝试和 2 条 Task，保留普通需求 Run 的原 Task 关联。篡改账本完成时间 1 ns 后，独立核验和授权均拒绝候选。修复后真实 Worker 写入心跳并完成隔离项目写入，读回原 Task，源 MySQL 持续停写。独立真库和固定执行 HTTP 回归验证原 ID 接续、新代次、并发重放和任务访问权限。MongoDB v2 反向回迁、ScyllaDB 派发账本、远程容量和正式发布验收继续开放。 [验收回执](../port-execution-storage-and-sdk/mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。

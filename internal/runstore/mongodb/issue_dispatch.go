@@ -42,17 +42,18 @@ type issueDispatchID struct {
 }
 
 type issueDispatchReceipt struct {
-	ID          issueDispatchID    `bson:"_id"`
-	ProjectID   string             `bson:"project_id"`
-	Fingerprint string             `bson:"fingerprint"`
-	ActorID     int64              `bson:"actor_id"`
-	WorkflowID  string             `bson:"workflow_id"`
-	Lane        string             `bson:"lane"`
-	TaskID      string             `bson:"task_id"`
-	RunID       string             `bson:"run_id"`
-	AppliedAt   time.Time          `bson:"applied_at"`
-	Task        domain.Task        `bson:"task"`
-	Progress    *issueTaskProgress `bson:"progress,omitempty"`
+	ID           issueDispatchID         `bson:"_id"`
+	ProjectID    string                  `bson:"project_id"`
+	Fingerprint  string                  `bson:"fingerprint"`
+	ActorID      int64                   `bson:"actor_id"`
+	WorkflowID   string                  `bson:"workflow_id"`
+	Lane         string                  `bson:"lane"`
+	TaskID       string                  `bson:"task_id"`
+	RunID        string                  `bson:"run_id"`
+	AppliedAt    time.Time               `bson:"applied_at"`
+	Task         domain.Task             `bson:"task"`
+	Progress     *issueTaskProgress      `bson:"progress,omitempty"`
+	ImportedFrom *issueDispatchAttemptID `bson:"imported_from,omitempty"`
 }
 
 func issueDispatchIdentity(intent IssueDispatchIntent) issueDispatchID {
@@ -152,7 +153,7 @@ func (r *FixedTargetLifecycle) CreateIssueDispatchedRun(ctx context.Context, com
 
 		target := run.ExecutionContext
 		if command.SourceDigest == "" || run.ID == "" || isNestedRunID(run.ID) || run.WorkflowID == "" ||
-			target.IssueID != intent.IssueID || target.TaskID != intent.TaskID(run.WorkflowID) ||
+			target.IssueID != intent.IssueID || target.TaskID != intent.TaskID(run.WorkflowID) || run.IssueDispatchGeneration != 0 ||
 			target.ScheduleJobID != "" || target.SharedScheduleID != "" || run.WorkflowSnapshot.ID != run.WorkflowID ||
 			!target.ExecutionPinned || target.ExecutionMode != domain.ExecutionModeRunner ||
 			target.ExecutionRunnerID == "" || strings.TrimSpace(target.ExecutionRunnerID) != target.ExecutionRunnerID ||
@@ -215,8 +216,18 @@ func (r *FixedTargetLifecycle) CreateIssueDispatchedRun(ctx context.Context, com
 		if err := r.checkIssueDispatchLane(ctx, intent, run.WorkflowID); err != nil {
 			return zero, err
 		}
+		// Driver retries reuse the caller's draft. Apply any historical Task
+		// identity to a transaction-local copy after checking the original ID.
+		prepared := run
+		imported, err := r.issueDispatchPredecessor(ctx, intent, run.WorkflowID)
+		if err != nil {
+			return zero, err
+		}
+		if imported.ID != "" {
+			prepared.ExecutionContext.TaskID = imported.ID
+		}
 		bucketLocked := true
-		request := fixedDispatchRequest{run: run, dispatch: dispatch, settings: r.settings, entry: newDispatchCommand(run, dispatch)}
+		request := fixedDispatchRequest{run: prepared, dispatch: dispatch, settings: r.settings, entry: newDispatchCommand(prepared, dispatch)}
 		authorize, prepare := r.dispatchActions(&request, &bucketLocked)
 		stored, err := r.applyDispatchInTransaction(ctx, request.entry, authorize, prepare)
 		if err != nil {
@@ -225,7 +236,7 @@ func (r *FixedTargetLifecycle) CreateIssueDispatchedRun(ctx context.Context, com
 		if !stored.created {
 			return zero, errors.New("MongoDB issue dispatch is missing its task receipt")
 		}
-		result, err := r.publishIssueDispatch(ctx, &issues, doc, issue, command, stored.run)
+		result, err := r.publishIssueDispatch(ctx, &issues, doc, issue, command, stored.run, imported)
 		if err != nil {
 			return zero, err
 		}
@@ -272,15 +283,19 @@ func (r *RunsRepo) resolveIssueDispatch(ctx context.Context, intent IssueDispatc
 		receipt.Fingerprint != intent.Fingerprint || receipt.Task.DispatchMode != intent.Mode {
 		return zero, runstore.ErrRunDispatchConflict
 	}
-	if receipt.ID != issueDispatchIdentity(intent) || receipt.TaskID != intent.TaskID(receipt.WorkflowID) ||
+	if receipt.ID != issueDispatchIdentity(intent) ||
 		receipt.Task.ID != receipt.TaskID || receipt.Task.RunID != receipt.RunID || receipt.Task.IssueID != intent.IssueID ||
 		receipt.Task.WorkflowID != receipt.WorkflowID || receipt.RunID == "" {
 		return zero, errors.New("inconsistent MongoDB issue dispatch receipt")
 	}
+	task, err := r.issueDispatchReceiptTask(ctx, receipt)
+	if err != nil {
+		return zero, err
+	}
 	dispatch := issueRunDispatch(intent)
 	key := dispatchID{ProjectID: intent.ProjectID, Key: dispatch.DispatchKey}
 	var stored dispatchCommand
-	err := r.db.Collection(dispatchCommands).FindOne(ctx, idFilter(key)).Decode(&stored)
+	err = r.db.Collection(dispatchCommands).FindOne(ctx, idFilter(key)).Decode(&stored)
 	if errors.Is(err, mongo.ErrNoDocuments) || err == nil && (stored.RunID != receipt.RunID || stored.Fingerprint != intent.Fingerprint) {
 		return zero, errors.New("MongoDB issue dispatch receipt does not match its Run command")
 	}
@@ -294,7 +309,7 @@ func (r *RunsRepo) resolveIssueDispatch(ctx context.Context, intent IssueDispatc
 	if run.ExecutionContext.IssueID != receipt.ID.IssueID || run.ExecutionContext.TaskID != receipt.TaskID || run.WorkflowID != receipt.WorkflowID {
 		return zero, errors.New("MongoDB issue dispatch receipt does not match its Run")
 	}
-	return IssueDispatchResult{Task: receipt.Task, Run: run}, nil
+	return IssueDispatchResult{Task: task, Run: run}, nil
 }
 
 func (r *RunsRepo) checkIssueDispatchLane(ctx context.Context, intent IssueDispatchIntent, workflowID string) error {
@@ -324,6 +339,10 @@ func (r *RunsRepo) issueDispatchHistory(ctx context.Context, issueID, workflowID
 	err := r.db.Collection(issueDispatchReceipts).FindOne(ctx, filter, opts).Err()
 	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return err == nil, err
+	}
+	historical, err := r.importedIssueDispatchHistory(ctx, issueID, workflowID)
+	if err != nil || historical {
+		return historical, err
 	}
 
 	// v17 could already hold issue-linked Runs without an issue task receipt.
@@ -363,7 +382,7 @@ func (r *RunsRepo) issueDispatchHistory(ctx context.Context, issueID, workflowID
 }
 
 func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo, doc issueDoc, issue domain.Issue,
-	command IssueDispatchCommand, run domain.Run,
+	command IssueDispatchCommand, run domain.Run, imported domain.Task,
 ) (IssueDispatchResult, error) {
 	status := "running"
 	if run.Status == "queued" {
@@ -381,6 +400,13 @@ func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo,
 		ID: run.ExecutionContext.TaskID, IssueID: issue.ID, WorkflowID: run.WorkflowID, RunID: run.ID, AgentID: issue.AssigneeID,
 		Status: status, DispatchMode: intent.Mode, ScheduleJobID: command.ScheduleJobID, TriggerOrigin: origin, Repository: run.Repository,
 		CreatedAt: run.UpdatedAt, UpdatedAt: run.UpdatedAt,
+	}
+	var importedFrom *issueDispatchAttemptID
+	if imported.ID != "" {
+		importedFrom = &issueDispatchAttemptID{TaskID: imported.ID, Generation: imported.DispatchGeneration}
+		task.CreatedAt = imported.CreatedAt
+		task.DispatchGeneration = imported.DispatchGeneration + 1
+		task.DispatchReservedAt = &run.UpdatedAt
 	}
 	issue.LatestTaskID, issue.Status = task.ID, "in_progress"
 	if issue.WithoutSOP() {
@@ -417,8 +443,8 @@ func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo,
 		lane = "rerun"
 	}
 	receipt := issueDispatchReceipt{ID: issueDispatchIdentity(intent), ProjectID: intent.ProjectID, Fingerprint: intent.Fingerprint, ActorID: intent.ActorID,
-		WorkflowID: run.WorkflowID, Lane: lane, TaskID: task.ID, RunID: run.ID, AppliedAt: task.CreatedAt, Task: task,
-		Progress: &issueTaskProgress{Status: task.Status, RunRevision: run.Revision, UpdatedAt: task.UpdatedAt}}
+		WorkflowID: run.WorkflowID, Lane: lane, TaskID: task.ID, RunID: run.ID, AppliedAt: run.UpdatedAt, Task: task,
+		Progress: &issueTaskProgress{Status: task.Status, RunRevision: run.Revision, UpdatedAt: task.UpdatedAt}, ImportedFrom: importedFrom}
 	if _, err := r.db.Collection(issueDispatchReceipts).InsertOne(ctx, receipt); err != nil {
 		// The issue document already serializes its keys and lanes. An
 		// unmatched unique collision cannot be treated as a successful retry.

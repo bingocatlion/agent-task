@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -315,6 +316,20 @@ func TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing(t *testin
 	call(second, http.MethodGet, path+"/runs", nil, viewerHeaders, http.StatusOK, &linked)
 	if len(linked) != 1 || linked[0].ID != original.RunID {
 		t.Fatalf("authorized issue history did not return the single original run: %+v", linked)
+	}
+	var visibleTask domain.Task
+	var visibleTasks []domain.Task
+	call(second, http.MethodGet, "/api/tasks/"+original.ID, nil, viewerHeaders, http.StatusOK, &visibleTask)
+	call(second, http.MethodGet, "/api/tasks", nil, viewerHeaders, http.StatusOK, &visibleTasks)
+	if visibleTask.ID != original.ID || visibleTask.RunID != original.RunID || !slices.ContainsFunc(visibleTasks, func(task domain.Task) bool {
+		return task.ID == original.ID && task.RunID == original.RunID
+	}) {
+		t.Fatalf("native Task read lost the Issue dispatch links: %+v %+v", visibleTask, visibleTasks)
+	}
+	call(second, http.MethodGet, "/api/tasks/"+original.ID, nil, outsiderHeaders, http.StatusForbidden, nil)
+	call(second, http.MethodGet, "/api/tasks", nil, outsiderHeaders, http.StatusOK, &visibleTasks)
+	if len(visibleTasks) != 0 {
+		t.Fatalf("unrelated user saw native Issue tasks: %+v", visibleTasks)
 	}
 
 	var edited domain.Issue

@@ -1558,7 +1558,7 @@ MySQL 8.4.13 arm64 的 R3 真库回归通过。普通 SQL 的历史预约释放�
 
 #### 派发账本的跨库迁移
 
-MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。MongoDB、ScyllaDB 和单运行暂存遇到账本会拒绝，避免产生缺少预约记录的目标库。PostgreSQL 到 MySQL 的全项目反向迁移使用下节的账本清单。
+MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。单运行暂存与 ScyllaDB 暂存会拒绝有账本的来源。MongoDB 前向交接使用下文的 v2 证明。
 
 MySQL 8.4.13 到 PostgreSQL 16.15 的隔离双库 R3 实测提交 4 条派发尝试与 2 条原 Task。目标表插入时修改任务时间、拒绝批次回执这两类故障均整批回滚。提交后模拟丢失响应，源库不可用时重放与只读核验返回相同回执。更改释放原因、任务时间或需求 Task 指针会被目标核验拒绝。R3 的 Worker 在读取启动围栏前因测试会话密钥缺失退出，暂存回执仍可独立核验。[双库暂存回执](postgres-forward-issue-dispatch-staged-receipt.json)。
 
@@ -1570,7 +1570,15 @@ MySQL 8.4.13 到 PostgreSQL 16.15 的隔离双库 R3 实测提交 4 条派发尝
 
 空账本继续沿用 v1。含账本时使用 v2 清单，追加完整的预约表列。预检拒绝未结算预约和不一致的 Task、Issue 或 Run。暂存与启写授权都会从原 MySQL 的冻结快照重新核对不可变尝试，保留 PostgreSQL 后续新增的合法代次。MySQL 候选库把账本、Task、运行历史和暂存回执写入同一事务，提交前独立读回核对。授权之前继续锁定候选运行账号，授权时核对 PostgreSQL 原账号已撤销 LOGIN、CONNECT 和执行 schema USAGE。
 
-三库真库竞态验收通过。原 MySQL 与候选 MySQL 均为 8.4.13 arm64，使用不同服务器 UUID。PostgreSQL 16.15 使用验证 TLS 登录。回迁暂存独立读回 5 条派发尝试与 3 条 Task，拒绝篡改候选账本，晚期失败完整回滚。切换授权后，真实候选 Worker 持久化心跳并执行项目写入，旧释放回执可重放，原 Task ID 继续预约到第 3 代。候选库读回 6 条尝试与 3 条 Task，PostgreSQL 旧运行账号无法连接。两份 OpenSpec 严格校验通过，三套隔离实例均已清理。MongoDB 和 ScyllaDB 的账本迁移仍开放。[三库回迁验收](issue-dispatch-roundtrip-verification-receipt.json)。
+三库真库竞态验收通过。原 MySQL 与候选 MySQL 均为 8.4.13 arm64，使用不同服务器 UUID。PostgreSQL 16.15 使用验证 TLS 登录。回迁暂存独立读回 5 条派发尝试与 3 条 Task，拒绝篡改候选账本，晚期失败完整回滚。切换授权后，真实候选 Worker 持久化心跳并执行项目写入，旧释放回执可重放，原 Task ID 继续预约到第 3 代。候选库读回 6 条尝试与 3 条 Task，PostgreSQL 旧运行账号无法连接。两份 OpenSpec 严格校验通过，三套隔离实例均已清理。[三库回迁验收](issue-dispatch-roundtrip-verification-receipt.json)。
+
+#### MySQL 到 MongoDB 的派发账本与 Worker 交接
+
+MySQL 8.4.13 与 MongoDB 7.0.34 认证 TLS 副本集使用 v2 证明和 MongoDB 目录 022 暂存。真库验收核对同一项目的 2 条独立根运行、4 条派发尝试、2 条当前 Task，涵盖没有派发键的需求 Run 和已删除需求的历史。独立核验及授权均拒绝 1 ns 的历史篡改。还原后授权的真实 Worker 上线并完成受限写入，运行账号读回任务且无法改写导入账本。源 MySQL 保持停写。
+
+独立 MongoDB 副本集验证已释放和已放弃的首发接续，保留原 Task ID 和创建时间，并递增代次。重复请求只提交一条 Run，旧代次和错误项目无法覆盖结果。兼容测试覆盖 v1 离线暂存及 v21 候选的既有围栏。v2 的 MongoDB 到 MySQL 回迁、ScyllaDB 派发账本迁移，以及发布容量和双路径验收继续开放。[MongoDB 派发账本验收](mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。
+
+MongoDB v2 回迁先扩展原 MySQL 冻结基线和候选行清单，按全量 Run ID 核对原始流程与账本，再验收接管后新增的回执。原 Issue 在运行后可能更新状态和审计轨迹，须保留可精确核验其原 BSON 的依据。全新 MongoDB Task ID 长度为 75，MySQL 当前两处 Task 标识列宽为 64。原生 `issue:` 派发键、代次 0 与纳秒时间也需要可审计的 SQL 表示。候选应能复验这些值与原生回执的绑定；超出表示范围的记录在验收前保持拒绝交接。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

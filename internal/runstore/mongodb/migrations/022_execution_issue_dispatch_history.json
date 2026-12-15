@@ -1,0 +1,28 @@
+{
+  "version": 22,
+  "collections": ["execution_issue_dispatch_attempts", "execution_issue_dispatch_tasks"],
+  "indexes": [
+    {
+      "collection": "execution_issue_dispatch_attempts",
+      "name": "issue_dispatch_attempt_scope",
+      "fields": ["issue_id", "project_id", "workflow_id", "state", "issue_sequence"]
+    },
+    {
+      "collection": "execution_issue_dispatch_attempts",
+      "name": "issue_dispatch_attempt_sequence",
+      "fields": ["issue_id", "issue_sequence"]
+    },
+    {
+      "collection": "execution_issue_dispatch_tasks",
+      "name": "issue_dispatch_task_scope",
+      "fields": ["issue_id", "project_id", "workflow_id", "status", "issue_sequence"]
+    },
+    {
+      "collection": "execution_issue_dispatch_tasks",
+      "name": "issue_dispatch_task_unique_run",
+      "fields": ["run_id"],
+      "unique": true,
+      "partialNonEmptyString": "run_id"
+    }
+  ]
+}

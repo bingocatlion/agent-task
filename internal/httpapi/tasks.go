@@ -22,6 +22,22 @@ type tasksHandlers struct {
 }
 
 func (h *tasksHandlers) tasks(c *gin.Context) {
+	if reader, ok := h.fixedIssueDispatchCommands().(issuestore.DispatchTaskReader); ok {
+		tasks, err := reader.IssueDispatchTasks(c.Request.Context())
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
+		visible := make([]domain.Task, 0, len(tasks))
+		for _, task := range tasks {
+			if !restricted || allowedProjects[task.ProjectID] {
+				visible = append(visible, publicTask(task.Task))
+			}
+		}
+		c.JSON(http.StatusOK, visible)
+		return
+	}
 	h.syncTasks()
 	tasks := h.repo.Tasks()
 	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
@@ -74,6 +90,21 @@ func (h *tasksHandlers) tasks(c *gin.Context) {
 }
 
 func (h *tasksHandlers) task(c *gin.Context) {
+	if reader, ok := h.fixedIssueDispatchCommands().(issuestore.DispatchTaskReader); ok {
+		task, found, err := reader.IssueDispatchTask(c.Request.Context(), c.Param("id"))
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
+			return
+		}
+		if h.requireRunProjectAccess(c, task.ProjectID, false) {
+			c.JSON(http.StatusOK, publicTask(task.Task))
+		}
+		return
+	}
 	h.syncTasks()
 	task, ok := h.repo.Task(c.Param("id"))
 	if !ok {

@@ -11,12 +11,18 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/executionstorage"
+
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-const mysqlMongoJournal = "execution_mysql_migration_v1"
+const (
+	mysqlMongoJournal                     = "execution_mysql_migration_v1"
+	mysqlMongoLegacyCatalogVersion        = 21
+	mysqlMongoIssueDispatchCatalogVersion = 22
+)
 
 var mysqlMongoNativeCollections = []string{dispatchCommands, dispatchKeys, runSnapshots, runEntries, artifactBlobs, artifactChunks}
 
@@ -38,8 +44,9 @@ type MySQLMongoCandidate struct {
 }
 
 type mongoMigrationTarget struct {
-	execution *mongo.Database
-	journal   *mongo.Collection
+	execution      *mongo.Database
+	journal        *mongo.Collection
+	catalogVersion int
 }
 
 type mongoMigrationPrivilege struct {
@@ -160,7 +167,7 @@ func openMySQLMongoCandidateWithAccount(ctx context.Context, db *mongo.Database,
 		return mongoMigrationTarget{}, errors.New("MongoDB migration candidate identity differs from its intent")
 	}
 	audit, err := administerCatalog(ctx, db, false, false, true)
-	if err != nil || audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
+	if err != nil || len(audit.Pending) != 0 && !mySQLMongoLegacyCatalog(ctx, db, audit) {
 		return mongoMigrationTarget{}, errors.New("MongoDB migration requires the complete audited execution catalog")
 	}
 	journalDB := executionDatabase(db.Client().Database(candidate.JournalDatabase))
@@ -168,7 +175,22 @@ func openMySQLMongoCandidateWithAccount(ctx context.Context, db *mongo.Database,
 	if err != nil || !slices.Equal(names, []string{mysqlMongoJournal}) {
 		return mongoMigrationTarget{}, errors.New("MongoDB migration requires a dedicated preinstalled journal database")
 	}
-	return mongoMigrationTarget{execution: db, journal: journalDB.Collection(mysqlMongoJournal)}, nil
+	return mongoMigrationTarget{execution: db, journal: journalDB.Collection(mysqlMongoJournal), catalogVersion: audit.Version}, nil
+}
+
+func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit executionstorage.Audit) bool {
+	if audit.Version != mysqlMongoLegacyCatalogVersion || audit.TargetVersion != mysqlMongoIssueDispatchCatalogVersion ||
+		len(audit.Pending) != 1 || audit.Pending[0].Version != mysqlMongoIssueDispatchCatalogVersion {
+		return false
+	}
+	plans, err := readMigrations()
+	if err != nil {
+		return false
+	}
+	// A guarded v21 deployment already has a valid namespace and migration
+	// history. Refuse a partially installed v22 catalog on that path.
+	_, err = executionCatalogNamespaces(ctx, db, plans[:mysqlMongoLegacyCatalogVersion], true)
+	return err == nil
 }
 
 func checkMySQLMongoAccount(ctx context.Context, db *mongo.Database, expected MongoMigrationAccount, allowed func(bson.Raw, string) bool) error {
@@ -211,7 +233,7 @@ func allowedMySQLMongoPrivilege(candidate MySQLMongoCandidate, resource bson.Raw
 	case "find", "listCollections", "listIndexes":
 		return true
 	case "insert":
-		return write && (db == candidate.Database && slices.Contains(mysqlMongoNativeCollections, collection) ||
+		return write && (db == candidate.Database && (slices.Contains(mysqlMongoNativeCollections, collection) || mysqlMongoIssueDispatchCollection(collection)) ||
 			db == candidate.JournalDatabase && collection == mysqlMongoJournal)
 	default:
 		return false

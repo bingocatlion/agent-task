@@ -33,6 +33,18 @@ type Dispatches interface {
 	IssueDispatchRuns(ctx context.Context, issueID, projectID string) ([]domain.Run, error)
 }
 
+// DispatchTaskReader exposes current issue Tasks and their frozen project
+// scope independently of keyed dispatch acknowledgements.
+type DispatchTaskReader interface {
+	IssueDispatchTask(ctx context.Context, taskID string) (ScopedTask, bool, error)
+	IssueDispatchTasks(ctx context.Context) ([]ScopedTask, error)
+}
+
+type ScopedTask struct {
+	Task      domain.Task
+	ProjectID string
+}
+
 // DispatchIntent identifies an authenticated request independently of mutable
 // issue, repository and workflow defaults.
 type DispatchIntent struct {

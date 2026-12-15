@@ -197,6 +197,9 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	f.journal = journal.Collection(myMongoFixtureJournal)
 	seedMySQLMongoProjectFixture(t, f.sourceAdmin, admin)
+	if scenario == "issue-dispatch" {
+		seedMySQLMongoIssueDispatch(t, f.sourceAdmin, admin)
+	}
 	if scenario != "abort" {
 		mysqlExecFixture(t, f.sourceAdmin, "DELETE FROM projects WHERE id = 'unrelated-sql-project'")
 	}
@@ -210,12 +213,19 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	if f.client == nil {
 		t.Fatal("the handoff fixture requires the native mantis-execution binary")
 	}
-	plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, f.sourceReader, myMongoFixtureProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, f.sourceReader, myMongoFixtureProject)
 	if err != nil {
 		t.Fatal(err)
 	}
 	intent := executionmongo.MySQLMongoProjectMigration{BatchID: "mongo-handoff-fixture", ProjectID: plan.ProjectID,
 		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: identity}
+	if scenario == "issue-dispatch" {
+		if plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || plan.Counts.RootRuns != 2 ||
+			plan.Counts.IssueDispatchAttempts != 4 || plan.Counts.IssueDispatchTasks != 2 {
+			t.Fatalf("the v2 plan omitted original Run, attempt, or Task rows: %+v", plan)
+		}
+		f.client.planAndIdentity(t, plan, intent)
+	}
 	installMySQLMongoFixtureRuntimeFence(t, admin, candidate)
 	mysqlExecFixture(t, f.sourceAdmin, `CREATE TABLE execution_mongodb_handoff_source_v1 (
 		slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1), project_id VARCHAR(128) NOT NULL,

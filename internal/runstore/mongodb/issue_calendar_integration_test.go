@@ -255,7 +255,7 @@ func TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	unchangedCatalog := func(audit executionstorage.Audit) bool {
-		expected := []int{18, 19, 20, 21}
+		expected := []int{18, 19, 20, 21, 22}
 		if audit.Version != prior || audit.TargetVersion != expected[len(expected)-1] || len(audit.Pending) != len(expected) {
 			return false
 		}

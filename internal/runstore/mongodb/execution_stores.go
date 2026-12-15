@@ -39,8 +39,10 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if len(candidate) > 1 {
 		return nil, executionstorage.Audit{}, errors.New("MongoDB execution accepts a single candidate runtime intent")
 	}
+	var stageVersion int
 	if len(candidate) == 1 {
-		if err := checkMySQLMongoRuntimeStartup(ctx, db, candidate[0]); err != nil {
+		var err error
+		if stageVersion, err = checkMySQLMongoRuntimeStartup(ctx, db, candidate[0]); err != nil {
 			return nil, executionstorage.Audit{}, err
 		}
 	}
@@ -48,7 +50,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if err != nil {
 		return nil, audit, err
 	}
-	if len(audit.Pending) != 0 {
+	if len(audit.Pending) != 0 && (stageVersion != executionstorage.MySQLMongoProjectExportVersion || !mySQLMongoLegacyCatalog(ctx, db, audit)) {
 		action := "upgrade"
 		if audit.Version == 0 {
 			action = "init"

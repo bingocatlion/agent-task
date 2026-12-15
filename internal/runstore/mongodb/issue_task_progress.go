@@ -55,6 +55,11 @@ func (r *RunsRepo) storeIssueTaskProgress(ctx context.Context, receipt issueDisp
 		receipt.Task.RunID != run.ID || receipt.Task.WorkflowID != run.WorkflowID {
 		return false, fmt.Errorf("%w: issue dispatch lifecycle linkage", errIssueTaskProgressMismatch)
 	}
+	if receipt.ImportedFrom != nil || receipt.Task.DispatchGeneration != 0 {
+		if _, err := r.issueDispatchReceiptTask(ctx, receipt); err != nil {
+			return false, fmt.Errorf("%w: %w", errIssueTaskProgressMismatch, err)
+		}
+	}
 	status := issuestore.TaskStatusFromRun(run.Status)
 	if status == "" {
 		return false, nil

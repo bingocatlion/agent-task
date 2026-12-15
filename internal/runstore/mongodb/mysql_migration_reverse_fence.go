@@ -127,7 +127,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 	apply := func(originalUUID string, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
 		checkSource func(context.Context) error,
 	) error {
-		before, err := inspectMySQLMongoReverseIsolation(ctx, target.execution, intent, seal)
+		before, err := inspectMySQLMongoReverseIsolation(ctx, target, intent, seal)
 		if err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 			return err
 		}
 		validate := func(ctx context.Context) error {
-			return checkMySQLMongoReverseSnapshotBoundary(ctx, target.execution, intent, seal, before,
+			return checkMySQLMongoReverseSnapshotBoundary(ctx, target, intent, seal, before,
 				func() error { return checkMySQLMongoAccount(ctx, target.execution, account, allowed) }, checkSource)
 		}
 		if err := validate(ctx); err != nil || commit == nil {
@@ -189,10 +189,10 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 	return result, nil
 }
 
-func checkMySQLMongoReverseSnapshotBoundary(ctx context.Context, db *mongo.Database, intent MySQLMongoReverseFenceIntent,
+func checkMySQLMongoReverseSnapshotBoundary(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent,
 	seal bool, before mysqlMongoReverseIsolation, checkAccount func() error, checkSource func(context.Context) error,
 ) error {
-	after, err := inspectMySQLMongoReverseIsolation(ctx, db, intent, seal)
+	after, err := inspectMySQLMongoReverseIsolation(ctx, target, intent, seal)
 	if err != nil {
 		return err
 	}

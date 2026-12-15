@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -133,7 +134,7 @@ func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQ
 		ExportSHA256: intent.Stage.SourceSHA256, CandidateSHA256: intent.Stage.TargetIdentitySHA256,
 	}
 	var result MySQLMongoHandoffReceipt
-	err = executionstorage.WithMySQLMongoHandoffSource(ctx, source, sourceIntent, state == "authorized",
+	err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, sourceIntent, state == "authorized",
 		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 			journal := true
 			concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
@@ -161,7 +162,7 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 		return zero, err
 	}
 	authorize := state == "authorized"
-	if err := verifyMySQLMongoHandoffStage(tx, target, intent, authorize); err != nil {
+	if _, err := verifyMySQLMongoHandoffStage(tx, target, intent, authorize); err != nil {
 		return zero, err
 	}
 	if authorize {
@@ -256,7 +257,7 @@ func readExactMySQLMongoHandoff(ctx context.Context, target mongoMigrationTarget
 	if state != "" && receipt.State != state {
 		return zero, errors.New("MongoDB candidate handoff was aborted")
 	}
-	if err := verifyMySQLMongoHandoffStage(ctx, target, intent, false); err != nil {
+	if _, err := verifyMySQLMongoHandoffStage(ctx, target, intent, false); err != nil {
 		return zero, err
 	}
 	return receipt, nil
@@ -276,19 +277,21 @@ func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQ
 	return record.MySQLMongoHandoffReceipt, nil
 }
 
-func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent, checkNative bool) error {
+func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
+	checkNative bool,
+) (MySQLMongoProjectReceipt, error) {
 	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent.Stage, checkNative)
 	if err != nil {
-		return err
+		return MySQLMongoProjectReceipt{}, err
 	}
 	if stage.Kind == "" {
-		return errors.New("MongoDB handoff requires the exact committed project stage")
+		return MySQLMongoProjectReceipt{}, errors.New("MongoDB handoff requires the exact committed project stage")
 	}
 	digest, err := hashMySQLMongoReport(stage)
 	if err != nil || intent.VerifiedStageSHA256 != digest {
-		return errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")
+		return MySQLMongoProjectReceipt{}, errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")
 	}
-	return nil
+	return stage, nil
 }
 
 func hashMySQLMongoReport(receipt any) (string, error) {
@@ -328,7 +331,21 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 			anchors[accountEntries]++
 		}
 	}
-	if snapshot.IssueID != "" {
+	if snapshot.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		for _, issue := range snapshot.IssueDispatchAnchors {
+			if !issue.Exists {
+				continue
+			}
+			anchors[issueEntries]++
+			var source domain.Issue
+			if json.Unmarshal(issue.Payload, &source) != nil {
+				return errors.New("MongoDB handoff source contains an invalid Issue anchor")
+			}
+			if source.Number > 0 {
+				anchors[issueCounters] = 1
+			}
+		}
+	} else if snapshot.IssueID != "" {
 		anchors[issueEntries] = 1
 	}
 	collections, err := mysqlMongoCatalogCollections()
@@ -336,7 +353,7 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 		return errors.New("could not read the bounded MongoDB handoff execution catalog")
 	}
 	for name := range collections {
-		if name == schemaHistory || slices.Contains(mysqlMongoNativeCollections, name) {
+		if name == schemaHistory || slices.Contains(mysqlMongoNativeCollections, name) || mysqlMongoIssueDispatchCollection(name) {
 			continue
 		}
 		want := anchors[name]

@@ -39,10 +39,11 @@ type mysqlMongoReverseIsolation struct {
 	Collections []mysqlMongoReverseCollection
 }
 
-func inspectMySQLMongoReverseIsolation(ctx context.Context, db *mongo.Database, intent MySQLMongoReverseFenceIntent,
+func inspectMySQLMongoReverseIsolation(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent,
 	seal bool,
 ) (mysqlMongoReverseIsolation, error) {
 	var zero mysqlMongoReverseIsolation
+	db := target.execution
 	candidate := intent.Handoff.Candidate
 	admin := executionDatabase(db.Client().Database("admin"))
 	primary, err := checkMySQLMongoReversePrimary(ctx, admin, intent.ReplicaSetID)
@@ -82,7 +83,7 @@ func inspectMySQLMongoReverseIsolation(ctx context.Context, db *mongo.Database, 
 	if err := checkMySQLMongoReverseDrain(ctx, admin); err != nil {
 		return zero, err
 	}
-	collections, err := inventoryMySQLMongoReverseCollections(ctx, db)
+	collections, err := inventoryMySQLMongoReverseCollections(ctx, db, target.catalogVersion)
 	if err != nil {
 		return zero, err
 	}
@@ -189,14 +190,17 @@ func checkMySQLMongoReverseDrain(ctx context.Context, admin *mongo.Database) err
 	return nil
 }
 
-func inventoryMySQLMongoReverseCollections(ctx context.Context, db *mongo.Database) ([]mysqlMongoReverseCollection, error) {
+func inventoryMySQLMongoReverseCollections(ctx context.Context, db *mongo.Database, version int) ([]mysqlMongoReverseCollection, error) {
 	plans, err := readMigrations()
 	if err != nil {
 		return nil, err
 	}
+	if version != mysqlMongoLegacyCatalogVersion && version != len(plans) || version > len(plans) {
+		return nil, errors.New("MongoDB reverse source requires a supported audited execution catalog")
+	}
 	known := map[string]bool{mysqlMongoRuntimeFence: true}
 	ttl := make(map[string]catalogIndex)
-	for _, plan := range plans {
+	for _, plan := range plans[:version] {
 		for _, name := range plan.Collections {
 			known[name] = true
 		}

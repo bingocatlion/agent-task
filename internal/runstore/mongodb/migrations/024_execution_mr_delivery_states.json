@@ -1,0 +1,11 @@
+{
+  "version": 24,
+  "collections": ["execution_mr_delivery_states"],
+  "indexes": [
+    {
+      "collection": "execution_mr_delivery_states",
+      "name": "execution_mr_delivery_issue",
+      "fields": ["issue_id", "_id"]
+    }
+  ]
+}

@@ -26,6 +26,7 @@ type ExecutionStores struct {
 	Assets             *AssetsRepo
 	Workflows          *WorkflowsRepo
 	Issues             *IssuesRepo
+	Deliveries         *DeliveryRepo
 	Repositories       *RepositoriesRepo
 	ProjectCredentials *ProjectCredentialsRepo
 	GitHTTPS           *GitHTTPSRepo
@@ -40,19 +41,18 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if len(candidate) > 1 {
 		return nil, executionstorage.Audit{}, errors.New("MongoDB execution accepts a single candidate runtime intent")
 	}
-	var stageVersion int
-	if len(candidate) == 1 {
-		var err error
-		if stageVersion, err = checkMySQLMongoRuntimeStartup(ctx, db, candidate[0]); err != nil {
-			return nil, executionstorage.Audit{}, err
-		}
-	}
 	audit, err := administerCatalog(ctx, db, false, false, len(candidate) == 1)
 	if err != nil {
 		return nil, audit, err
 	}
+	var stageVersion int
+	if len(candidate) == 1 {
+		if stageVersion, err = checkMySQLMongoRuntimeStartup(ctx, db, candidate[0], audit.Version); err != nil {
+			return nil, executionstorage.Audit{}, err
+		}
+	}
 	guardedStage := stageVersion == executionstorage.MySQLMongoProjectExportVersion ||
-		audit.Version == mysqlMongoIssueDispatchCatalogVersion && stageVersion == executionstorage.MySQLMongoIssueDispatchExportVersion
+		audit.Version >= mysqlMongoIssueDispatchCatalogVersion && stageVersion == executionstorage.MySQLMongoIssueDispatchExportVersion
 	if len(audit.Pending) != 0 && (!guardedStage || !mySQLMongoLegacyCatalog(ctx, db, audit)) {
 		action := "upgrade"
 		if audit.Version == 0 {
@@ -71,6 +71,9 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 		BusinessDomains:  &BusinessDomainsRepo{db: db},
 		Notifications:    &NotificationsRepo{db: db, keys: keys},
 		ProjectSchedules: &ProjectSchedulesRepo{db: db},
+	}
+	if audit.Version >= 24 {
+		stores.Deliveries = &DeliveryRepo{db: db}
 	}
 	stores.Workflows = &WorkflowsRepo{db: db, lookups: WorkflowLookups{
 		Sandbox:             stores.Assets.LookupWorkflowSandbox,

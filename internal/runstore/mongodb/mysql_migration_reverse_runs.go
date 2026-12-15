@@ -68,8 +68,8 @@ func (codec *mongoReverseCodec) add(table string, fields map[string]any) error {
 	return err
 }
 
-func (codec *mongoReverseCodec) collect(ctx context.Context) error {
-	if err := codec.checkCoverage(ctx); err != nil {
+func (codec *mongoReverseCodec) collect(ctx context.Context, catalogVersion int) error {
+	if err := codec.checkCoverage(ctx, catalogVersion); err != nil {
 		return err
 	}
 	if err := codec.collectRuns(ctx); err != nil {
@@ -96,8 +96,8 @@ func (codec *mongoReverseCodec) collect(ctx context.Context) error {
 	return nil
 }
 
-func (codec *mongoReverseCodec) checkCoverage(ctx context.Context) error {
-	known, err := mysqlMongoCatalogCollections()
+func (codec *mongoReverseCodec) checkCoverage(ctx context.Context, catalogVersion int) error {
+	known, err := mysqlMongoCatalogCollections(catalogVersion)
 	if err != nil {
 		return err
 	}

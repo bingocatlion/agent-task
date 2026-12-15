@@ -195,7 +195,7 @@ func inventoryMySQLMongoReverseCollections(ctx context.Context, db *mongo.Databa
 	if err != nil {
 		return nil, err
 	}
-	if version != mysqlMongoLegacyCatalogVersion && version != mysqlMongoIssueDispatchCatalogVersion && version != len(plans) || version > len(plans) {
+	if version < mysqlMongoLegacyCatalogVersion || version > mysqlMongoRunHistoryCatalogVersion && version != len(plans) || version > len(plans) {
 		return nil, errors.New("MongoDB reverse source requires a supported audited execution catalog")
 	}
 	known := map[string]bool{mysqlMongoRuntimeFence: true}

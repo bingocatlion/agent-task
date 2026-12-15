@@ -137,7 +137,7 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 	}
 	codec := newMongoReverseCodec(target.execution, original, format)
 	codec.issueHistory = nativeIssues
-	if err := codec.collect(ctx); err != nil {
+	if err := codec.collect(ctx, target.catalogVersion); err != nil {
 		return zero, err
 	}
 	if nativeIssues != nil {

@@ -27,7 +27,7 @@ func (intent MySQLMongoRuntimeIntent) Validate() error {
 	return nil
 }
 
-func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, intent MySQLMongoRuntimeIntent) (int, error) {
+func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, intent MySQLMongoRuntimeIntent, catalogVersion int) (int, error) {
 	if err := intent.Validate(); err != nil {
 		return 0, err
 	}
@@ -78,7 +78,7 @@ func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, inte
 	if err != nil {
 		return 0, err
 	}
-	collections, err := mysqlMongoCatalogCollections()
+	collections, err := mysqlMongoCatalogCollections(catalogVersion)
 	if err != nil {
 		return 0, errors.New("could not verify the MongoDB candidate runtime execution catalog")
 	}

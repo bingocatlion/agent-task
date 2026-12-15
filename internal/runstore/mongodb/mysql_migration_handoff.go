@@ -172,7 +172,7 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 		if err := checkMySQLMongoDispatchReadback(tx, target.execution, snapshot); err != nil {
 			return zero, err
 		}
-		if err := checkMySQLMongoHandoffTargetScope(tx, target.execution, snapshot); err != nil {
+		if err := checkMySQLMongoHandoffTargetScope(tx, target.execution, snapshot, target.catalogVersion); err != nil {
 			return zero, err
 		}
 	}
@@ -322,7 +322,7 @@ func checkMySQLMongoRuntimeFence(ctx context.Context, db *mongo.Database, identi
 	return nil
 }
 
-func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, snapshot executionstorage.MySQLMongoProjectSnapshot, catalogVersion int) error {
 	counts := snapshot.Plan.Counts
 	anchors := map[string]int64{projectEntries: 1, workflowEntries: int64(counts.WorkflowIDs),
 		workflowRevisions: int64(counts.WorkflowRevisions), accountEntries: 0, issueEntries: 0}
@@ -348,7 +348,7 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 	} else if snapshot.IssueID != "" {
 		anchors[issueEntries] = 1
 	}
-	collections, err := mysqlMongoCatalogCollections()
+	collections, err := mysqlMongoCatalogCollections(catalogVersion)
 	if err != nil {
 		return errors.New("could not read the bounded MongoDB handoff execution catalog")
 	}
@@ -365,13 +365,16 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 	return nil
 }
 
-func mysqlMongoCatalogCollections() (map[string]bool, error) {
+func mysqlMongoCatalogCollections(version int) (map[string]bool, error) {
 	plans, err := readMigrations()
 	if err != nil {
 		return nil, err
 	}
 	collections := make(map[string]bool)
-	for _, plan := range plans {
+	if version < mysqlMongoLegacyCatalogVersion || version > len(plans) {
+		return nil, errors.New("unsupported MongoDB migration catalog version")
+	}
+	for _, plan := range plans[:version] {
 		for _, name := range plan.Collections {
 			collections[name] = true
 		}

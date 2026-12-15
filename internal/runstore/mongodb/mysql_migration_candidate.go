@@ -22,6 +22,7 @@ const (
 	mysqlMongoJournal                     = "execution_mysql_migration_v1"
 	mysqlMongoLegacyCatalogVersion        = 21
 	mysqlMongoIssueDispatchCatalogVersion = 22
+	mysqlMongoRunHistoryCatalogVersion    = 23
 )
 
 var mysqlMongoNativeCollections = []string{dispatchCommands, dispatchKeys, runSnapshots, runEntries, artifactBlobs, artifactChunks}
@@ -179,10 +180,10 @@ func openMySQLMongoCandidateWithAccount(ctx context.Context, db *mongo.Database,
 }
 
 func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit executionstorage.Audit) bool {
-	// Only already staged v21/v22 deployments can keep their original audited
+	// Only already staged v21/v22/v23 deployments can keep their original audited
 	// prefix. A new stage still requires the entire current catalog.
-	if (audit.Version != mysqlMongoLegacyCatalogVersion && audit.Version != mysqlMongoIssueDispatchCatalogVersion) ||
-		audit.TargetVersion != 23 || len(audit.Pending) != audit.TargetVersion-audit.Version {
+	if (audit.Version < mysqlMongoLegacyCatalogVersion || audit.Version > mysqlMongoRunHistoryCatalogVersion) ||
+		audit.TargetVersion != 24 || len(audit.Pending) != audit.TargetVersion-audit.Version {
 		return false
 	}
 	plans, err := readMigrations()
@@ -197,6 +198,9 @@ func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit exec
 	}
 	if _, err := executionCatalogNamespaces(ctx, db, plans[:audit.Version], true); err != nil {
 		return false
+	}
+	if audit.Version == mysqlMongoRunHistoryCatalogVersion {
+		return true
 	}
 	// v23 adds no collection. Reject an unrecorded installation of its index.
 	indexes, err := db.Collection(runSnapshots).Indexes().ListSpecifications(ctx)

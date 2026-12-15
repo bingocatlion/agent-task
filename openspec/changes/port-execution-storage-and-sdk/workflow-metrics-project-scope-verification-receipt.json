@@ -1,0 +1,37 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "2.1",
+  "candidate": "0c798bf2c2873f1efb66add5555fe2d5212bdc72",
+  "recordedAt": "2026-12-15T17:02:52+00:00",
+  "status": "targeted_sql_http_and_repository_verified",
+  "topology": "Local SQLite HTTP and repository test fixtures",
+  "command": "go test -p 1 -count=1 -v ./internal/httpapi ./internal/repo -run '^Test(WorkflowMetrics|ProjectContentReadsRequireMembership|ClosedRepositoryErrorResponses|AnalyticsWeekHour)'",
+  "initialRun": {
+    "exitCode": 1,
+    "finding": "The pre-existing closed-repository fixture queried the cookie account after closing its database, so token auth returned 401 before the intended storage failure.",
+    "correction": "Resolve the real signed cookie before closing the test store and pass middleware-authenticated user context to the token case. Retain production authentication and the expected 500."
+  },
+  "verifiedRun": {
+    "exitCode": 0,
+    "passed": [
+      "TestAnalyticsWeekHourHonorsTimeZoneParam",
+      "TestClosedRepositoryErrorResponses",
+      "TestProjectContentReadsRequireMembership",
+      "TestWorkflowMetricsSelectedStoreProjectScope",
+      "TestWorkflowMetricsFallsBackToIssueProject",
+      "TestAnalyticsWeekHourBucketsByTimeZone",
+      "TestWorkflowMetricsSummarizeClosureReworkAndNodes"
+    ]
+  },
+  "checks": {
+    "diffCheckExitCode": 0,
+    "strictOpenSpecExitCode": 0
+  },
+  "logsSHA256": {
+    "workflow-metrics-project-scope-validation.log": "2e022bd3a9d0cc86c0e7ac5358afc4a42357e46ff5642ad21e62b48f59ff4020",
+    "workflow-metrics-project-scope-validation-r2.log": "4ebaaffe4fdd62a62d745d10ac170504cd6d1caba3bbe0991da4613226cacdd4",
+    "workflow-metrics-project-scope-diff-check.log": "724214dd0dc55f09aca532ad98b48749307cab8c647d0472a213b7cc8a0af4f1",
+    "workflow-metrics-project-scope-openspec.log": "c1d01026af829e01231e3056e2218c92a978692f222b968d384399b8e5d7bc8f"
+  },
+  "remaining": "Other storage ports and independent MySQL, PostgreSQL and fixed-backend workflow metrics verification."
+}

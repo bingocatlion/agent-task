@@ -11,6 +11,12 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a competing claim cannot redirect an already linked request, and a failed issue write rolls back the delivery registration
 - **AND** synchronous shared generation preserves the authorized current issue binding, and the repository rejects a concurrently changed binding
 
+#### Scenario: Aggregate workflow metrics within the selected project scope
+
+- **WHEN** a reader opens metrics for a shared workflow with runs in multiple projects
+- **THEN** the selected run store applies the authorized project scope before calculating totals, timing, token usage, and recent runs
+- **AND** a reader without project access sees no run samples, and a workflow removed from the catalog contributes only its authorized historical runs
+
 #### Scenario: Serialize project archival and new work on one SQL store
 
 - **WHEN** two execution APIs concurrently archive a project and reserve an issue dispatch, start a run or enable a schedule

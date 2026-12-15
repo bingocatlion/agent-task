@@ -1,0 +1,60 @@
+{
+  "status": "authenticated_source_free_reverse_staging_verified",
+  "sourceCommit": "c0ea6ec9517fe3035c5fb730e82cef9864dd2fd9",
+  "ci": {
+    "runID": 49594266919,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49594266919",
+    "requiredMarker": "REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate",
+    "runAttempt": 1,
+    "jobID": 152719835570,
+    "conclusion": "success",
+    "artifact": "mantis-scylla-v27-restore-49594266919-1",
+    "case": "TestMySQLScyllaProjectReverseCancelledUnclaimed",
+    "elapsedSeconds": 10.71
+  },
+  "localTests": [
+    "ScyllaDB reverse proof tests reject invalid cancellation, altered task evidence and contradictory indexes, and accept missing matching hints for a proved prepublication cancellation.",
+    "MySQL Runner task projection preserves an exact terminal zero-attempt task and rejects unbound, started and unproved variants.",
+    "Compiled the authenticated reverse-candidate test before executing it in isolated three-store CI."
+  ],
+  "localEvidenceSHA256": {
+    "scylla-zero-attempt-reverse-runstore.log": "7af0eb68aab4aba6b3a0f3cc56ecf92ca70ff08f34757550260d132185fb2b15",
+    "scylla-zero-attempt-reverse-repo-final.log": "c60c93b13a976ce65a01ae5d5176cdcea1c1f78d759114621f16826869131b81",
+    "scylla-zero-attempt-reverse-cmd-final.log": "7fb0e1298de2ff95080078aeaedbc9b7c0c5b44f9b98be0f7ad3f342eaf0d4e5",
+    "scylla-zero-attempt-reverse-shell.log": "4b10dc95fa680c1acbc235011e997cfe875cd6eea86d821ddf557c171584f595"
+  },
+  "verifiedLive": {
+    "topology": "GitHub Actions Linux ARM64, authenticated TLS ScyllaDB catalog v25 with independent original and candidate MySQL",
+    "originalDispatchAndRunPersisted": true,
+    "neverLeasedRunnerTasks": 1,
+    "workspaceCleanupReceipts": 0,
+    "releasedQueueTickets": 1,
+    "sourceFreeCandidateReceiptByteIdentical": true,
+    "sourceFreeReconciliationPassed": true,
+    "originalMySQLStayedFenced": true,
+    "testExitCode": 0,
+    "harnessExitCode": 0,
+    "cleanupExitCode": 0,
+    "remainingOwnedMySQLContainersAndNetworks": 0
+  },
+  "ciEvidenceSHA256": {
+    "SHA256SUMS": "9f62b27e8e409a3735f11f8f5cefc247f397891ea290f8e96eefa681e520469b",
+    "artifacts.json": "89b2504df066739ff5be6c750ed832d2fe3c808c2ba43c5808b8c0d2259ea57d",
+    "binaries.sha256": "9b049b283fe4038a0275f915d33d8ae8ca1e07319b5743365f512aa68b898181",
+    "candidate.txt": "774054c3c69a6dbe659a028462e5721a36a30477a4f6a4a71798239aba13c609",
+    "cli-tests.log": "5cfebb3eb0713cfd3dfe631ab570294a7c38bdb5fd87a7820d78cce7281dec97",
+    "heartbeat-tests.log": "c8c5088b5408128e861bd5e84010b04d2bdb645f23641c330d32c0f04b7e0206",
+    "job-steps.txt": "0d7fa8791f6dfcd9c597a4a73117c4f06924e4ab3b0f25f98146cb881f987cde",
+    "reverse-unclaimed/cleanup.log": "da4c8d67db7f5b2aaa1c811fcdb98f78840b4c91f71b193506aad7cba0a8d042",
+    "reverse-unclaimed/fixture.log": "f60d1bbc362e3c35a27e508022cacaf0383bb2101cdbd80289dc3a9f9363d51d",
+    "reverse-unclaimed/test.log": "ea6e92fa70f3da54ad25123f62325e7433e98a6e61fcffcbfe85b96bd3bebdda",
+    "run.json": "66e770afd01b9b1b3baa54b27e7144413d6bdd57a6d193064d333b701517c3ff",
+    "scylla-smoke/cleanup.log": "b77e974ef78b02f437a02e315f1e2292ba5cea2b56976c2e81ff5ef653dcacf3",
+    "scylla-smoke/fixture.log": "982a46e7fcb366668ff3b126aa583b51afd776f775e8fee395083b7540e834a1",
+    "three-store/cleanup.log": "7cc23e8770d77add22f83ac50b6e272e8db5a593fca06caee2e4ae357cd3088c",
+    "three-store/fixture.log": "4a695c120cefa2804b85e5e4ea51907644c828c16a97571fe42f327a1532ff40",
+    "three-store/test.log": "063e96d13ee2af91decc24880494d7e18eb38cf1d1aa9828ad1b08fa8fbc03e4",
+    "workload-tests.log": "e8e6d3b984157d437fcdaadd658c130db9faa531018c8da23de6173921e03858"
+  },
+  "remaining": "Reconciliation and write activation for this recovered workload, post-activation recovery and target physical topology."
+}

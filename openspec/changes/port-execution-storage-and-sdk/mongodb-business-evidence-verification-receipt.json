@@ -17,5 +17,18 @@
     "mongo-business-evidence-runstore-race.log": "c8e6f21ea8f1e4e4723d29ab273619d916c2bc4c09d177a442470f9a05a7ec34",
     "mongo-business-evidence-http-race.log": "d5c190f6cd9bc7052c17e4648c14385affbda19bce23b48b56147cb3644bfc0f",
     "mongo-business-evidence-cleanup.log": "451af24c86babe224466d15adcf4abddb270789fe6493b9d4499277605f0657e"
+  },
+  "issueRunHistory": {
+    "sourceCommit": "5c8f9eb28c8e54f66b5c4fae00222754bd043911",
+    "verified": [
+      "The authorized issue history API now computes timing from complete ordered Run events in the issue transaction.",
+      "When legacy evidence has no effective starts, the reader uses only compact node timestamps. The raw timing events, nodes, logs and artifacts stay out of the history list.",
+      "Real MongoDB storage and mounted HTTP races passed for exact ordering, retry timing and visibility, with no skips and complete fixture cleanup."
+    ],
+    "evidenceSHA256": {
+      "mongo-issue-history-timing-runstore-race.log": "cfcfa85cffad137241dcd5209f5a7a460c99465c45d55d84d217edfa0fd01709",
+      "mongo-issue-history-timing-http-race.log": "4c6170b5aa83b41a6f545b5dc7eacaa4163e4eeabde2f36ff9095f28e2dbb6a0",
+      "mongo-issue-history-timing-cleanup.log": "402e925d25c9f8e9d3eb625f9cb574a8e912f0e26cd6865ce32b5938f71bb30d"
+    }
   }
 }

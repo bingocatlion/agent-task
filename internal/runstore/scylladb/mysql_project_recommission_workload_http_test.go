@@ -25,6 +25,8 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/httpapi"
 	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gin-gonic/gin"
 )
 
 const recommissionRunnerFixtureEnv = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
@@ -65,6 +67,52 @@ func (w *recommissionObservedResponse) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+func recommissionClaimIdentity(ctx context.Context, body []byte, runID, runnerID string) (string, bool) {
+	if len(body) == 0 && ctx.Err() != nil {
+		// Gin can flush its default 200 when a canceled long poll returns.
+		// Only the task-bearing response acknowledges an actual lease.
+		return "", true
+	}
+	var reply struct {
+		Task domain.RunnerTask `json:"task"`
+	}
+	valid := json.Unmarshal(body, &reply) == nil && reply.Task.ID != "" && reply.Task.RunID == runID &&
+		reply.Task.RunnerID == runnerID && reply.Task.Attempt == 1
+	return reply.Task.ID, valid
+}
+
+func TestRecommissionWorkloadHTTPClaimDistinguishesCanceledPoll(t *testing.T) {
+	g := gin.New()
+	g.POST("/runners/tasks/claim", func(c *gin.Context) { <-c.Request.Context().Done() })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/runners/tasks/claim", nil)
+	w := &recommissionObservedResponse{ResponseWriter: httptest.NewRecorder(), claimBody: &bytes.Buffer{}}
+	g.ServeHTTP(w, req)
+	if w.status != http.StatusOK || w.claimBody.Len() != 0 {
+		t.Fatalf("expected Gin's empty 200 response on canceled poll, got %d with %d bytes", w.status, w.claimBody.Len())
+	}
+	if id, valid := recommissionClaimIdentity(req.Context(), w.claimBody.Bytes(), "run", "runner"); !valid || id != "" {
+		t.Fatal("a canceled long poll was counted as a lease or rejected as malformed")
+	}
+	if _, valid := recommissionClaimIdentity(t.Context(), nil, "run", "runner"); valid {
+		t.Fatal("an unexpected live empty claim response was accepted")
+	}
+	for _, task := range []domain.RunnerTask{
+		{ID: "script", RunID: "run", RunnerID: "runner", Attempt: 1},
+		{ID: "other", RunID: "unapproved", RunnerID: "runner", Attempt: 1},
+	} {
+		payload, err := json.Marshal(map[string]any{"task": task})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, valid := recommissionClaimIdentity(t.Context(), payload, "run", "runner")
+		if valid != (task.ID == "script") || valid && id != task.ID {
+			t.Fatalf("unexpected claim classification for %q: %t", id, valid)
+		}
+	}
+}
+
 func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores scylladb.MySQLScyllaRecommissionWorkerStores,
 	run domain.Run, binary, token string, settled func(),
 ) {
@@ -100,14 +148,11 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 		if r.Method == http.MethodPost && observed.status == http.StatusOK {
 			posts[r.URL.Path]++
 			if observed.claimBody != nil {
-				var reply struct {
-					Task domain.RunnerTask `json:"task"`
-				}
-				if json.Unmarshal(observed.claimBody.Bytes(), &reply) != nil || reply.Task.ID == "" ||
-					reply.Task.RunID != run.ID || reply.Task.RunnerID != runnerID || reply.Task.Attempt != 1 {
+				id, valid := recommissionClaimIdentity(r.Context(), observed.claimBody.Bytes(), run.ID, runnerID)
+				if !valid {
 					invalidClaims++
-				} else {
-					claims[reply.Task.ID]++
+				} else if id != "" {
+					claims[id]++
 				}
 			}
 			if r.URL.Path == "/runners/heartbeat" {

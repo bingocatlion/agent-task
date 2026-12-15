@@ -87,6 +87,7 @@ jobs:
           grep -Fq -- '--- PASS: TestRecommissionWorkloadIndexesExactQueuedAndReleased (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadTaskDiagnostics (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadPresenceTransitions (' "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestRecommissionWorkloadHTTPClaimDistinguishesCanceledPoll (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestScyllaCutoverPlanIsReadOnlyAndReproducible (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestPinnedNativeWorkerPreservesForeignClaimGuard (' "$EVIDENCE_DIR/workload-tests.log"
       - name: Pull pinned Linux ARM64 MySQL image

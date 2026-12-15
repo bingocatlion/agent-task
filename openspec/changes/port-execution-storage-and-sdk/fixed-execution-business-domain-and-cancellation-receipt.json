@@ -1,0 +1,55 @@
+{
+  "status": "real_browser_and_database_contracts_verified",
+  "sourceCommit": "5b791815f8eac7465471ace6258c162bc1facf60",
+  "fixture": {
+    "browser": "Google Chrome",
+    "runtime": "embedded Mantis MUI and compiled Rust WASM",
+    "scyllaDB": "ScyllaDB 2025.1.17, isolated loopback single-node RF1",
+    "mongoDB": "MongoDB 7.0.34, isolated loopback single-member replica set",
+    "goRaceDetector": true
+  },
+  "tests": {
+    "scyllaHTTPAndBrowser": {
+      "name": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+      "seconds": 14.37
+    },
+    "mongoHTTPAndBrowser": {
+      "name": "TestMongoFixedExecutionBusinessDomains",
+      "seconds": 7.02
+    },
+    "storageContractTestsPassed": 6,
+    "rustRequestContract": "business_domains_preserve_create_only_rosters_and_expected_assignment"
+  },
+  "verified": [
+    "ScyllaDB fixed and project-auto runs in queued and reserved states cancel using the existing REST and SDK contract",
+    "same-key replay returns the original settled cancellation and a granted or expired Worker lease fences cancellation",
+    "MUI reads authoritative cancellation controls, exposes queue cancellation to a writer and withholds it from a viewer",
+    "MongoDB business domain creation and project assignment through MUI and compiled WASM is readable from an independent MongoDB client",
+    "MongoDB role restrictions, assignment history and exactly one concurrent reassignment are enforced in the existing document transaction",
+    "both disposable database fixtures and owned volumes were removed"
+  ],
+  "wasmSHA256": "431475c5e11939874fd568d951d81fa0791a6e3549ef8a49b8fe19e0372f7147",
+  "evidenceSHA256": {
+    "mantis-fixed-execution-chrome-contract-retest.log": "1536bc7d990a2651699fc733c478375ddd20c555b508dc8d9c55ca0c0f1a983b",
+    "mantis-fixed-storage-mongo-scylla-contract-retest.log": "2839614d5fd7a10ad43c3b014faaff7c633d3e7a2531b7ae3c3309d37be006eb",
+    "mantis-fixed-http-mongo-scylla-contract.log": "f2d63f2e63d81668e0115b2f6932ac851b45ee6c7bd792ef9cd7f68e36e9fdc6",
+    "mantis-fixed-execution-web-build-retest.log": "3ee747f4f718950d2058345940d3342964dd3472cca53c1d4fc0bcd5e7dcaec4",
+    "mantis-fixed-execution-fixtures-cleanup.log": "b65161c2a590202c2ed53709a6acf8d3ee4816dc81adaec85a30520f9c2b0f57"
+  },
+  "acceptanceScope": "Fixed execution workbench on local disposable database topologies",
+  "wasmAsset": "mantis_execution_bg-BGpqmozh.wasm",
+  "scyllaCutoverRegression": {
+    "runID": 49573827389,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49573827389",
+    "conclusion": "success",
+    "jobSeconds": 784,
+    "ordinaryRuntimeSeconds": 61.61,
+    "overgrantRefusalSeconds": 27.34,
+    "evidenceSHA256": {
+      "candidate.txt": "fcae47142cf63b6a811b68cbc85075be6a1581a94b63dfead1ff0ff063a1934e",
+      "three-store/test.log": "7f56a7f6c46d23edea74e16cd9bb560a6cea1799204abd152ed9c7c9f56b9972",
+      "three-store/cleanup.log": "cecc63b69ec55c2e68b4ac975efff0359a8999d57c7790fd249a7f5589968939",
+      "binaries.sha256": "33dc897ff824f46e14fb6ea811fabecb7344ba98c7016f4f50132ee4ad586e31"
+    }
+  }
+}

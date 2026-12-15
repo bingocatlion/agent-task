@@ -34,6 +34,7 @@ const scyllaReverseReceipts = [
   "scylladb-native-issue-project-restore-v27-live-receipt.json",
   "scylladb-worker-process-v28-live-receipt.json",
   "scylladb-worker-workload-v28-live-receipt.json",
+  "scylladb-zero-attempt-reverse-verification-receipt.json",
   verifiedScyllaReturnReceipt,
 ];
 const unverifiedScyllaReceipt = "scylladb-return-056-worker-process-unverified-receipt.json";

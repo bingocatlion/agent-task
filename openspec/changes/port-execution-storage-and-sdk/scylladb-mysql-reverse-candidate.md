@@ -111,6 +111,14 @@ VERIFIED_CANDIDATE_SHA256=$(shasum -a 256 mysql-candidate-stage-verified.json | 
 
 保留预检的 `planSha256` 和 `blockedBy`。按报告核对 Runner 标识宽度、事件时间、历史、清理载荷和旧会话。预检期间候选保持离线。 [只读对账预检验收回执](scylladb-mysql-reconciliation-preflight-verification-receipt.json)
 
+### Runner 首次领取前取消的运行
+
+[首次领取前取消的反向暂存验收回执](scylladb-zero-attempt-reverse-verification-receipt.json)记录了 CI `49594266919` 在启用 TLS 认证的 ScyllaDB v25、原 MySQL 和独立候选 MySQL 上的验证。封存源库并暂存后，锁定暂存账号，断开两端源连接。仅用候选只读账号复核，确认回执与暂存回执逐字节一致，再执行上述对账预检。原 MySQL 全程保持停写。
+
+核对原派发键仍指向同一运行，运行状态为 `cancelled`，准入状态为 `released`，`workspace_cleaned_at` 为 `NULL`。该用例只有一条已取消的 Runner 任务，领取次数为零，无 Runner 事件和工作区清理回执。按原运行确定的唯一队列票据已释放。
+
+此场景到预检为止，候选库保持离线。对账写入、启写及启写后恢复留待 4.4 验收，跳过下文的写入和接管步骤。
+
 ## 安装候选库 Runner 历史目录 054
 
 锁定暂存、核验和运行账号，排空连接。使用候选库独立安装账号，通过 `MANTIS_EXECUTION_MYSQL_SCYLLADB_REVERSE_CANDIDATE_ADMIN_DSN` 接入。保留之前独立核验的暂存回执及其摘要。

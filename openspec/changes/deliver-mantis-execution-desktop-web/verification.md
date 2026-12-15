@@ -1152,6 +1152,10 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 
 反向对账指南补齐 SQL 029 只读规划、目录安装、签发、独立复核、分角色启动与写入后回退的操作顺序。团队打包回归通过 4 项，核对包内指南及回执链接、文件内容和归档校验和。指南的四段 v29 命令通过 Bash 语法检查。最终发行制品与两条部署路径继续按 7.6 验收。 [反向对账指南](../port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md) · [三库授权回执](../port-execution-storage-and-sdk/scylladb-worker-workload-v28-live-receipt.json)。
 
+### 7.6 ScyllaDB 首次领单前取消的归档回执
+
+团队包的反向对账手册附上三库验收回执。手册说明如何核对原派发键、零尝试取消、释放票据和 SQL `NULL` 清理时间，并把该场景的操作范围限定到候选库离线预检。四项打包回归通过，核对手册链接、回执原始字节及 `SHA256SUMS`，并拒绝路径穿越、未审计回执和符号链接。最终发布制品的实际构建与双路径部署继续验收。 [离线对账手册](../port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md) · [零尝试取消三库回执](../port-execution-storage-and-sdk/scylladb-zero-attempt-reverse-verification-receipt.json)。
+
 ### 4.4 MySQL 到 MongoDB 派发账本交接
 
 真实 MySQL 8.4.13 和 MongoDB 7.0.34 认证 TLS 副本集以 v2 格式暂存 2 条 Run、4 条派发尝试和 2 条 Task，保留普通需求 Run 的原 Task 关联。篡改账本完成时间 1 ns 后，独立核验和授权均拒绝候选。修复后真实 Worker 写入心跳并完成隔离项目写入，读回原 Task，源 MySQL 持续停写。独立真库和固定执行 HTTP 回归验证原 ID 接续、新代次、并发重放和任务访问权限。 [验收回执](../port-execution-storage-and-sdk/mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。

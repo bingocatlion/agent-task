@@ -176,19 +176,32 @@ func (r *RunnerTasksRepo) ExpireRunnerTasks(_ time.Time) ([]domain.RunnerTask, e
 }
 
 func (r *RunnerTasksRepo) ExpireRunnerTasksContext(ctx context.Context) ([]domain.RunnerTask, error) {
-	return r.expireRunnerTasks(ctx, nil)
+	return r.expireRunnerTasks(ctx, nil, "")
 }
 
 // ExpireBoundedNativeTasks keeps stale lease recovery available to a guarded
 // Worker without publishing, expiring or cleaning unrelated queue entries.
 func (r *RunnerTasksRepo) ExpireBoundedNativeTasks(ctx context.Context, runs *RunsRepo) ([]domain.RunnerTask, error) {
+	return r.expireBoundedNativeTasks(ctx, runs, "")
+}
+
+// ExpirePinnedNativeTasks restricts recovery to the commissioned Run, even
+// when another native task has an expired lease on the same Runner.
+func (r *RunnerTasksRepo) ExpirePinnedNativeTasks(ctx context.Context, runs *RunsRepo, runID string) ([]domain.RunnerTask, error) {
+	if _, err := commandAddress(runID); err != nil {
+		return nil, ErrFixedRunAdmissionConflict
+	}
+	return r.expireBoundedNativeTasks(ctx, runs, runID)
+}
+
+func (r *RunnerTasksRepo) expireBoundedNativeTasks(ctx context.Context, runs *RunsRepo, pinnedRunID string) ([]domain.RunnerTask, error) {
 	if runs == nil || !runs.fixedAdmission || !runs.nativeScripts || runs.validateNativeCleanupTasks(r) != nil {
 		return nil, ErrFixedRunAdmissionConflict
 	}
-	return r.expireRunnerTasks(ctx, runs)
+	return r.expireRunnerTasks(ctx, runs, pinnedRunID)
 }
 
-func (r *RunnerTasksRepo) expireRunnerTasks(ctx context.Context, bounded *RunsRepo) ([]domain.RunnerTask, error) {
+func (r *RunnerTasksRepo) expireRunnerTasks(ctx context.Context, bounded *RunsRepo, pinnedRunID string) ([]domain.RunnerTask, error) {
 	// Each round advances one bounded page in each active bucket. No
 	// heartbeat or terminal history rewrites the expiration directory.
 	r.reaper.Lock()
@@ -211,7 +224,7 @@ func (r *RunnerTasksRepo) expireRunnerTasks(ctx context.Context, bounded *RunsRe
 			return recovered, err
 		}
 		for _, id := range ids {
-			task, err := r.recoverTask(ctx, id, bounded)
+			task, err := r.recoverTask(ctx, id, bounded, pinnedRunID)
 			if err != nil {
 				return recovered, err
 			}
@@ -247,10 +260,10 @@ func boundedNativeTaskMatches(command runCommand, row scyllaTaskRow) bool {
 	return false
 }
 
-func (r *RunnerTasksRepo) recoverTask(ctx context.Context, id string, bounded *RunsRepo) (domain.RunnerTask, error) {
+func (r *RunnerTasksRepo) recoverTask(ctx context.Context, id string, bounded *RunsRepo, pinnedRunID string) (domain.RunnerTask, error) {
 	for range taskMutationLimit {
 		row, err := r.readTask(ctx, id, bounded != nil)
-		if err != nil || row.version == 0 {
+		if err != nil || row.version == 0 || pinnedRunID != "" && row.run != pinnedRunID {
 			return domain.RunnerTask{}, err
 		}
 		if !row.terminal() && row.status != taskPreparing && (!row.leased() || row.lease > row.now.UnixMilli()) {

@@ -20,6 +20,7 @@ type MySQLScyllaRecommissionWorkerStores struct {
 	Runners          *RunnersRepo
 	Instances        *EngineInstancesRepo
 	FirstHeartbeatAt time.Time
+	PinnedRunID      string
 	session          *gocql.Session
 }
 

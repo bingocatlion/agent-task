@@ -83,9 +83,10 @@ func (a workerClaimAuthority) projectColumns() projectColumns {
 // WorkerClaimGuards coordinates the project and Runner authority rows with the
 // already prepared run command. The run stores the grant/abort decision.
 type WorkerClaimGuards struct {
-	projects *ProjectsRepo
-	runners  *RunnersRepo
-	runs     *RunsRepo
+	projects    *ProjectsRepo
+	runners     *RunnersRepo
+	runs        *RunsRepo
+	pinnedRunID string
 }
 
 func OpenWorkerClaimGuards(projects *ProjectsRepo, runners *RunnersRepo, runs *RunsRepo) (*WorkerClaimGuards, error) {
@@ -234,6 +235,9 @@ func (g *WorkerClaimGuards) recoverDecidedGuard(ctx context.Context, row workerC
 	prior, err := decodeWorkerClaimGuard(raw)
 	if err != nil {
 		return false, err
+	}
+	if g.pinnedRunID != "" && prior.RunID != g.pinnedRunID {
+		return false, nil
 	}
 	current, found, err := g.runs.ReadCurrentFixedWorkerClaim(ctx, prior.RunID)
 	if err != nil || !found {

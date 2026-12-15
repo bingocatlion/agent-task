@@ -71,12 +71,15 @@ jobs:
             | tee "$EVIDENCE_DIR/cli-tests.log"
           grep -Fq -- '--- PASS: TestMySQLScyllaRecommissionRequiredInputs (' "$EVIDENCE_DIR/cli-tests.log"
           grep -Fq -- '--- PASS: TestScyllaRecommissionWorkerCredentials (' "$EVIDENCE_DIR/cli-tests.log"
-          go test -count=1 -v ./internal/scyllaworker -run '^Test(RequiredHeartbeat|LegacyFixedWorkerHeartbeat)' \
+          go test -count=1 -v ./internal/scyllaworker -run '^Test(RequiredHeartbeat|LegacyFixedWorkerHeartbeat|CommissionedWorker)' \
             | tee "$EVIDENCE_DIR/heartbeat-tests.log"
           grep -Fq -- '--- PASS: TestRequiredHeartbeatCancelsWorkerOnFirstFailure (' "$EVIDENCE_DIR/heartbeat-tests.log"
-          "$RUNNER_TEMP/scylla-workload.test" -test.run '^TestRecommissionWorkload' -test.count=1 -test.v \
+          grep -Fq -- '--- PASS: TestCommissionedWorkerOnlyReconcilesPinnedRun (' "$EVIDENCE_DIR/heartbeat-tests.log"
+          "$RUNNER_TEMP/scylla-workload.test" -test.run '^Test(RecommissionWorkload|PinnedNativeWorker)' -test.count=1 -test.v \
             | tee "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadIndexesExactQueuedAndReleased (' "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestRecommissionWorkloadTaskDiagnostics (' "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestPinnedNativeWorkerPreservesForeignClaimGuard (' "$EVIDENCE_DIR/workload-tests.log"
       - name: Pull pinned Linux ARM64 MySQL image
         run: |
           docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a

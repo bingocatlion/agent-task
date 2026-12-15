@@ -6,8 +6,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
+
+	"github.com/gocql/gocql"
 )
 
 func TestBoundedNativeAdmissionAndTaskRecovery(t *testing.T) {
@@ -75,5 +78,65 @@ func TestBoundedNativeAdmissionAndTaskRecovery(t *testing.T) {
 	command.workspaceCleanup.RecoveryGeneration++
 	if boundedNativeTaskMatches(command, row) {
 		t.Fatal("bounded reaper accepted an earlier cleanup generation")
+	}
+}
+
+func TestPinnedNativeWorkerRejectsMissingOrInvalidRunID(t *testing.T) {
+	for _, id := range []string{"", "not-a-run-id"} {
+		if _, err := (&FixedAdmissionCoordinator{}).PromotePinnedNativeRunner(t.Context(), coordinatorRunner, id); !errors.Is(err, ErrFixedRunAdmissionConflict) {
+			t.Fatalf("promotion accepted invalid pin %q: %v", id, err)
+		}
+		runs := &RunsRepo{fixedAdmission: true, nativeScripts: true, table: runCommandTable}
+		tasks := &RunnerTasksRepo{authority: taskAuthorityTable}
+		if _, err := tasks.ExpirePinnedNativeTasks(t.Context(), runs, id); !errors.Is(err, ErrFixedRunAdmissionConflict) {
+			t.Fatalf("reaper accepted invalid pin %q: %v", id, err)
+		}
+	}
+}
+
+func TestPinnedNativeWorkerPreservesForeignClaimGuard(t *testing.T) {
+	pin, err := RunIDForDispatch("guard-project", "admitted-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := RunIDForDispatch("guard-project", "other-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := encodeWorkerClaimGuard(WorkerClaimGuard{RunID: other, OperationID: gocql.TimeUUID(), Epoch: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A foreign marker must remain untouched, even before the decision lookup.
+	scope := &WorkerClaimGuards{pinnedRunID: pin}
+	if recovered, err := scope.recoverDecidedGuard(t.Context(), workerClaimGuardRow{}, guard); recovered || err != nil {
+		t.Fatalf("recovered a foreign claim guard: %t, %v", recovered, err)
+	}
+}
+
+func TestScyllaExecutionPinnedReaperLeavesOtherExpiredNativeTask(t *testing.T) {
+	f := testFixedNativeScript(t, "pinned-reaper", nil)
+	prepared, err := f.first.runs.PrepareFixedNativeScript(f.ctx, f.fence, f.task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.firstTasks.PutRunnerTask(prepared.Task); err != nil {
+		t.Fatal(err)
+	}
+	task, ok, err := f.firstTasks.ClaimRunnerTask(coordinatorRunner, []string{"terminal"}, time.Now(), 2500*time.Millisecond, true)
+	if err != nil || !ok || task.ID != prepared.Task.ID {
+		t.Fatalf("claim native task: %t %v", ok, err)
+	}
+	awaitScyllaTaskExpiry(t, f.ctx, f.peerTasks, task.ID)
+	other, err := RunIDForDispatch(coordinatorProject, "another-pin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := f.peerTasks.ExpirePinnedNativeTasks(f.ctx, f.peer.runs, other); err != nil || len(recovered) != 0 {
+		t.Fatalf("foreign pin recovered %d tasks: %v", len(recovered), err)
+	}
+	recovered, err := f.peerTasks.ExpirePinnedNativeTasks(f.ctx, f.peer.runs, task.RunID)
+	if err != nil || len(recovered) != 1 || recovered[0].ID != task.ID {
+		t.Fatalf("matching pin lost native expiry: recovered=%d err=%v", len(recovered), err)
 	}
 }

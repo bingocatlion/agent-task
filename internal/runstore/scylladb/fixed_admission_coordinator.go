@@ -96,19 +96,28 @@ func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.
 // PromoteRunner reconciles unacknowledged decisions before advancing the
 // oldest queued task. Permanent denials are recorded without taking a slot.
 func (c *FixedAdmissionCoordinator) PromoteRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
-	return c.promoteRunner(ctx, runnerID, promoteAllFixed)
+	return c.promoteRunner(ctx, runnerID, promoteAllFixed, "")
 }
 
 // PromoteNativeRunner preserves FIFO when the next run needs a workflow shape
 // outside the native script Worker's execution scope.
 func (c *FixedAdmissionCoordinator) PromoteNativeRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
-	return c.promoteRunner(ctx, runnerID, promoteNative)
+	return c.promoteRunner(ctx, runnerID, promoteNative, "")
 }
 
 // PromoteBoundedNativeRunner only reconciles repository-free, explicitly
 // pinned native runs. A foreign FIFO head remains in place for its owner.
 func (c *FixedAdmissionCoordinator) PromoteBoundedNativeRunner(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
-	return c.promoteRunner(ctx, runnerID, promoteBoundedNative)
+	return c.promoteRunner(ctx, runnerID, promoteBoundedNative, "")
+}
+
+// PromotePinnedNativeRunner leaves every other Run to its owner, including
+// otherwise eligible native work ahead of this Run in the same FIFO.
+func (c *FixedAdmissionCoordinator) PromotePinnedNativeRunner(ctx context.Context, runnerID, runID string) (runstore.FixedQueueChanges, error) {
+	if !validFixedAdmissionScope(runnerID, runID) {
+		return runstore.FixedQueueChanges{}, ErrFixedRunAdmissionConflict
+	}
+	return c.promoteRunner(ctx, runnerID, promoteBoundedNative, runID)
 }
 
 type fixedPromotionScope uint8
@@ -154,10 +163,10 @@ func unsupportedNativeAdmission(err error) bool {
 	return errors.Is(err, ErrFixedNativeScriptUnsupported) || errors.Is(err, ErrRunnerTaskUnsupported)
 }
 
-func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID string, scope fixedPromotionScope) (runstore.FixedQueueChanges, error) {
+func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID string, scope fixedPromotionScope, pinnedRunID string) (runstore.FixedQueueChanges, error) {
 	nativeOnly := scope != promoteAllFixed
 	var changes runstore.FixedQueueChanges
-	if err := c.recoverPreparedRunsInScope(ctx, runnerID, scope); err != nil {
+	if err := c.recoverPreparedRunsInScope(ctx, runnerID, scope, pinnedRunID); err != nil {
 		return changes, err
 	}
 	pending, err := c.queue.Pending(ctx, runnerID, fixedAdmissionRecoveryLimit)
@@ -165,6 +174,9 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		return changes, err
 	}
 	for _, ticket := range pending {
+		if pinnedRunID != "" && ticket.RunID != pinnedRunID {
+			return changes, nil
+		}
 		_, changed, err := c.applyFixedAdmissionTicketInScope(ctx, ticket, scope)
 		if errors.Is(err, runstore.ErrRunTargetUnavailable) || scope == promoteBoundedNative && unsupportedNativeAdmission(err) {
 			return changes, nil
@@ -186,6 +198,9 @@ func (c *FixedAdmissionCoordinator) promoteRunner(ctx context.Context, runnerID 
 		head, found, err := c.queue.Head(ctx, runnerID)
 		if err != nil || !found {
 			return changes, err
+		}
+		if pinnedRunID != "" && head.RunID != pinnedRunID {
+			return changes, nil
 		}
 		if scope == promoteBoundedNative {
 			// decideFixedAdmissionHead attaches the ticket before validation.

@@ -479,3 +479,58 @@ func TestScyllaExecutionBoundedAdmissionLeavesForeignWorkUntouched(t *testing.T)
 		t.Fatalf("general scheduler lost pending work: %+v %v", changes, err)
 	}
 }
+
+func TestScyllaExecutionPinnedAdmissionPreservesOtherNativeWork(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	proposed, dispatch := projectAutoProposal("other-native", f.actor, false)
+	other, created, err := f.first.runs.CreateFixedAdmissionRun(f.ctx, proposed, dispatch)
+	if err != nil || !created {
+		t.Fatalf("prepare native run: %t %v", created, err)
+	}
+	_, pinnedDispatch := projectAutoProposal("pinned-native", f.actor, false)
+	pin, err := RunIDForDispatch(pinnedDispatch.ProjectID, pinnedDispatch.DispatchKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged := func() {
+		t.Helper()
+		changes, err := f.peer.PromotePinnedNativeRunner(f.ctx, coordinatorRunner, pin)
+		if err != nil || len(changes.Promoted)+len(changes.Settled) != 0 {
+			t.Fatalf("pinned Worker advanced shared queue: %+v %v", changes, err)
+		}
+	}
+	unchanged()
+	if _, found, err := f.peer.queue.ReadTicket(f.ctx, coordinatorRunner, other.ID); err != nil || found {
+		t.Fatalf("unrelated preparation enqueued: found=%t %v", found, err)
+	}
+	head, err := f.first.enqueueFixedRun(f.ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail, _ := projectAutoSubmit(t, f, "pinned-native", false)
+	if tail.ID != pin {
+		t.Fatal("submitted Run differs from pin")
+	}
+	unchanged()
+	f.state(t, other.ID, FixedRunAwaitingTicket, "queued")
+	f.ticket(t, tail, FixedAdmissionQueued)
+	if _, err := f.first.attachFixedTicket(f.ctx, head); err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.first.queue.Reserve(f.ctx, head, 1, admissionOperation(other.ID, head.Epoch, "reserve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged()
+	f.state(t, other.ID, FixedAdmissionQueued, "queued")
+	pending, err := f.peer.queue.Pending(f.ctx, coordinatorRunner, 8)
+	if err != nil || len(pending) != 1 || pending[0] != held {
+		t.Fatalf("foreign pending receipt changed: %+v %v", pending, err)
+	}
+	changes, err := f.peer.PromotePinnedNativeRunner(f.ctx, coordinatorRunner, other.ID)
+	if err != nil || !slices.Equal(changes.Promoted, []string{other.ID}) {
+		t.Fatalf("matching pin lost recovery: %+v %v", changes, err)
+	}
+	f.state(t, other.ID, FixedAdmissionHeld, "running")
+	f.ticket(t, tail, FixedAdmissionQueued)
+}

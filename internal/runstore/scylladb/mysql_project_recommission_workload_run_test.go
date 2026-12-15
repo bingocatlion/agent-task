@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -66,6 +67,12 @@ func TestRecommissionWorkloadTaskOutput(t *testing.T) {
 		}
 	}
 	check(true)
+	task.Outputs.Facts = &domain.RunnerWorkspaceFacts{FrontendEvidence: "no frontend"}
+	check(true)
+	task.Action = domain.RunnerTaskActionCleanupRun
+	check(false)
+	task.Action = ""
+	task.Outputs.Facts = nil
 	task.Outputs.WorkspaceIdentity = "other"
 	check(false)
 	task.Outputs.WorkspaceIdentity = "workspace"
@@ -103,5 +110,84 @@ func TestRecommissionWorkloadRunLifecycle(t *testing.T) {
 	cmd.run.Events[2].NodeID = "other"
 	if validRecommissionRunEvents(cmd) {
 		t.Fatal("accepted foreign script event")
+	}
+}
+
+func TestRecommissionWorkloadTaskDiagnostics(t *testing.T) {
+	at := time.Unix(100, 123).UTC()
+	events := []domain.RunnerTaskEvent{
+		{Seq: 1, Type: "stdout", Data: "first", Ts: at},
+		{Seq: 2, Type: "stdout", Data: "second", Ts: at.Add(time.Millisecond)},
+	}
+	script := domain.RunnerTask{ID: "script", Result: "first\nsecond"}
+	state := scyllaTaskRow{id: script.ID, attempt: 1, eventCursor: 2, version: 6}
+	capture := func(id string, events []domain.RunnerTaskEvent) []ScyllaMySQLReverseNativeRow {
+		t.Helper()
+		var rows []ScyllaMySQLReverseNativeRow
+		for _, event := range events {
+			body, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, cursor := range []int64{-event.Seq, event.Seq} {
+				row := ScyllaMySQLReverseNativeRow{Table: taskAuthorityTable,
+					Columns: []string{strconv.Quote("cursor"), strconv.Quote("task_id"), strconv.Quote("event_payload"), strconv.Quote("run_id")},
+					Cells:   [][]byte{binary.BigEndian.AppendUint64(nil, uint64(cursor)), []byte(id), nil, nil}}
+				if cursor > 0 {
+					row.Cells[2] = body
+				}
+				rows = append(rows, row)
+			}
+		}
+		return rows
+	}
+	rows := capture(script.ID, events)
+	if !matchesRecommissionTaskEvents(state, script, rows, events) {
+		t.Fatal("rejected paired script diagnostics")
+	}
+	reject := func(label string, change func([]ScyllaMySQLReverseNativeRow)) {
+		t.Helper()
+		rows := capture(script.ID, events)
+		change(rows)
+		if matchesRecommissionTaskEvents(state, script, rows, events) {
+			t.Fatalf("accepted %s", label)
+		}
+	}
+	reject("duplicate marker", func(rows []ScyllaMySQLReverseNativeRow) { rows[2] = rows[0] })
+	reject("missing event", func(rows []ScyllaMySQLReverseNativeRow) { rows[1].Cells[2] = nil })
+	reject("foreign partition", func(rows []ScyllaMySQLReverseNativeRow) { rows[1].Cells[1] = []byte("cleanup") })
+	reject("empty marker payload", func(rows []ScyllaMySQLReverseNativeRow) { rows[0].Cells[2] = []byte{} })
+	reject("event with header field", func(rows []ScyllaMySQLReverseNativeRow) { rows[1].Cells[3] = []byte("run") })
+	reject("wrong event sequence", func(rows []ScyllaMySQLReverseNativeRow) { rows[3].Cells[2] = rows[1].Cells[2] })
+	reject("out-of-range marker", func(rows []ScyllaMySQLReverseNativeRow) { rows[0].Cells[0] = binary.BigEndian.AppendUint64(nil, 3) })
+	changed := append([]domain.RunnerTaskEvent(nil), events...)
+	changed[1].Data = "other"
+	if matchesRecommissionTaskEvents(state, script, rows, changed) ||
+		matchesRecommissionTaskEvents(state, script, capture(script.ID, changed), changed) ||
+		matchesRecommissionTaskEvents(state, script, rows[:2], events[:1]) {
+		t.Fatal("accepted changed serial events, detached stdout or incorrect header cursor")
+	}
+
+	cleanup := domain.RunnerTask{ID: "cleanup", Action: domain.RunnerTaskActionCleanupRun}
+	state = scyllaTaskRow{id: cleanup.ID, attempt: 1, version: 5}
+	if !matchesRecommissionTaskEvents(state, cleanup, nil, nil) {
+		t.Fatal("lost support for legacy no-event cleanup")
+	}
+	cleanup.Result = "run sandbox and workspace removed"
+	if matchesRecommissionTaskEvents(state, cleanup, nil, nil) {
+		t.Fatal("accepted a cleanup diagnostic without its event")
+	}
+	state.eventCursor, state.version = 1, 6
+	events = []domain.RunnerTaskEvent{{Seq: 1, Type: "system", Data: cleanup.Result, Ts: at}}
+	if !matchesRecommissionTaskEvents(state, cleanup, capture(cleanup.ID, events), events) {
+		t.Fatal("rejected standard cleanup result and event")
+	}
+	events[0].Type = "stdout"
+	if matchesRecommissionTaskEvents(state, cleanup, capture(cleanup.ID, events), events) {
+		t.Fatal("accepted a non-system cleanup event")
+	}
+	events[0].Type, events[0].Data, cleanup.Result = "system", "unrelated", "unrelated"
+	if matchesRecommissionTaskEvents(state, cleanup, capture(cleanup.ID, events), events) {
+		t.Fatal("accepted a foreign cleanup result and event")
 	}
 }

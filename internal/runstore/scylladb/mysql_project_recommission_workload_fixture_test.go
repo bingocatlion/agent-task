@@ -218,9 +218,20 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 	if err != nil || string(stdout) != "recommission-ok" {
 		t.Fatal("fixture script did not produce its expected result")
 	}
+	send := func(task domain.RunnerTask, kind, data string) domain.RunnerTaskEvent {
+		t.Helper()
+		event := domain.RunnerTaskEvent{Seq: 1, Type: kind, Data: data, Ts: time.Now().UTC()}
+		if n, err := stores.Tasks.AppendLeasedRunnerTaskEvents(task.ID, task.RunnerID, task.Attempt, event.Ts, []domain.RunnerTaskEvent{event}); err != nil || n != 1 {
+			t.Fatalf("could not append %s Runner diagnostic: %v", kind, err)
+		}
+		return event
+	}
+	scriptEvent := send(task, "stdout", string(stdout))
+	frontend, evidence := domain.DetectFrontendProject(shell.Dir)
+	facts := &domain.RunnerWorkspaceFacts{Frontend: frontend, FrontendEvidence: evidence}
 	exit := 0
 	if err := stores.Tasks.CompleteRunnerTask(task.ID, workloadFixtureRunner, task.Attempt, domain.RunnerTaskSuccess, &exit, string(stdout), "", nil,
-		&domain.RunnerTaskOutputs{WorkspaceIdentity: identity}, time.Now()); err != nil {
+		&domain.RunnerTaskOutputs{WorkspaceIdentity: identity, Facts: facts}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	held, found, err := target.runs.ReadFixedRunAdmission(ctx, id)
@@ -237,8 +248,9 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 	if err := os.Remove(shell.Dir); err != nil {
 		t.Fatal("fixture workspace was not empty after execution")
 	}
+	cleanupEvent := send(cleanup, "system", "run sandbox and workspace removed")
 	outputs := &domain.RunnerTaskOutputs{WorkspaceIdentity: identity, WorkspaceCleanupWitness: strings.Repeat("c", 64)}
-	if err := stores.Tasks.CompleteRunnerTask(cleanup.ID, workloadFixtureRunner, cleanup.Attempt, domain.RunnerTaskSuccess, &exit, "", "", nil, outputs, time.Now()); err != nil {
+	if err := stores.Tasks.CompleteRunnerTask(cleanup.ID, workloadFixtureRunner, cleanup.Attempt, domain.RunnerTaskSuccess, &exit, cleanupEvent.Data, "", nil, outputs, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	wait("terminal Run, cleanup and queue acknowledgement", func() bool {
@@ -267,6 +279,13 @@ func TestScyllaRecommissionFixtureComplete(t *testing.T) {
 		}
 		return true
 	})
+	for taskID, want := range map[string]domain.RunnerTaskEvent{scriptID: scriptEvent, cleanup.ID: cleanupEvent} {
+		events := stores.Tasks.RunnerTaskEventsAfter(taskID, 0)
+		record, ok := stores.Tasks.RunnerTask(taskID)
+		if !ok || record.Status != domain.RunnerTaskSuccess || record.Result != want.Data || len(events) != 1 || events[0] != want {
+			t.Fatalf("terminal %s diagnostic or Runner result changed", want.Type)
+		}
+	}
 	requireWorkloadFixtureAuthority(t, ctx, target, digest, true)
 	fmt.Printf("RECOMMISSION_WORKLOAD run_id=%s fingerprint=%s\n", id, dispatch.Fingerprint)
 }

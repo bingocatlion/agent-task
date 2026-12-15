@@ -41,10 +41,10 @@ func (c *FixedAdmissionCoordinator) enqueueFixedRun(ctx context.Context, run dom
 // candidate. The list checks that the canonical run is still awaiting its
 // ticket. The queue assigns its durable order when Enqueue eventually commits.
 func (c *FixedAdmissionCoordinator) recoverPreparedRuns(ctx context.Context, runnerID string) error {
-	return c.recoverPreparedRunsInScope(ctx, runnerID, promoteAllFixed)
+	return c.recoverPreparedRunsInScope(ctx, runnerID, promoteAllFixed, "")
 }
 
-func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Context, runnerID string, scope fixedPromotionScope) error {
+func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Context, runnerID string, scope fixedPromotionScope, pinnedRunID string) error {
 	if !validRunnerID(runnerID) {
 		return ErrFixedAdmissionConflict
 	}
@@ -54,6 +54,9 @@ func (c *FixedAdmissionCoordinator) recoverPreparedRunsInScope(ctx context.Conte
 		return err
 	}
 	for _, run := range slices.Backward(runs) {
+		if pinnedRunID != "" && run.ID != pinnedRunID {
+			break
+		}
 		if scope == promoteBoundedNative {
 			// The submission index returns headers, not the frozen workflow.
 			command, err := c.readBoundedAdmission(ctx, runnerID, run.ID)

@@ -29,6 +29,8 @@ func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLSc
 		if err := workload.Validate(); err != nil {
 			return zero, err
 		}
+		approved := *workload
+		workload = &approved
 	}
 	if candidate.Administrator.Password != "" || instance.Role != "worker" || instance.ControlURL != "" ||
 		!validWorkerClaimOwner(instance.InstanceID) || heartbeatTTL <= 0 {
@@ -65,6 +67,10 @@ func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLSc
 			}
 			attemptedHeartbeat = true
 			stores.FirstHeartbeatAt = time.Now()
+			if workload != nil {
+				stores.PinnedRunID = workload.RunID
+				stores.Claims.guards.pinnedRunID = workload.RunID
+			}
 			return stores.Instances.HeartbeatInstance(ctx, instance, heartbeatTTL)
 		})
 	if err != nil {

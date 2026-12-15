@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"agentflow/internal/domain"
@@ -80,7 +81,7 @@ func (target *mySQLScyllaTarget) validateRecommissionWorkloadRun(ctx context.Con
 		}
 	case "succeeded":
 		item, err := readScyllaReconciliationRun(project, row, nil)
-		if err != nil || len(item.spans) != 1 || item.cursor != 0 || item.approval != nil ||
+		if err != nil || len(item.spans) != 1 || item.approval != nil ||
 			run.Generation != 1 || command.workerClaim == nil || command.workerClaim.Guard.Epoch != 1 || command.workerClaim.State != FixedWorkerClaimGranted ||
 			item.script.Result.WorkerID != command.workerClaim.WorkerID || item.cleanup.RunRevision != run.Revision-1 ||
 			runner.SupportsRecoverableWorkspaceCleanup() != (item.cleanup.RecoveryGeneration != 0) ||
@@ -133,8 +134,8 @@ func matchesRecommissionEvidence[T any](raw []byte, evidence *T) bool {
 	return err == nil && bytes.Equal(encoded, raw)
 }
 
-// Native Run lifecycle events are part of the graph. Runner event rows are
-// separate and are excluded by the zero task cursor and exact header count.
+// Native Run lifecycle events are part of the graph. Runner diagnostics
+// have their own task-local cursors and are checked against their headers.
 func validRecommissionRunEvents(command runCommand) bool {
 	run, admission := command.run, command.fixedAdmission
 	if admission == nil || admission.Queued == nil {
@@ -171,20 +172,31 @@ func validRecommissionRunEvents(command runCommand) bool {
 }
 
 func (tasks *RunnerTasksRepo) validateRecommissionTasks(ctx context.Context, item scyllaReconciliationRun, delta scyllaRecommissionWorkloadRows) error {
-	rows := delta.byTable[taskAuthorityTable]
-	if len(rows) != 2 {
+	var headers []ScyllaMySQLReverseNativeRow
+	events := make(map[string][]ScyllaMySQLReverseNativeRow)
+	for _, row := range delta.byTable[taskAuthorityTable] {
+		id := row.text("task_id")
+		if id != item.script.TaskID && id != item.cleanup.TaskID || len(row.cell("cursor")) != 8 {
+			return ErrFixedNativeScriptConflict
+		}
+		if row.number("cursor") == 0 {
+			headers = append(headers, row)
+		} else {
+			events[id] = append(events[id], row)
+		}
+	}
+	if len(headers) != 2 {
 		return errors.New("ScyllaDB recommission requires exactly the script and cleanup task headers")
 	}
 	states := make(map[string]scyllaTaskRow, 2)
 	// Preparation, publication, claim, start and completion each write a
 	// version. Lease renewals may add more before the receipt is sealed.
-	for _, row := range rows {
+	for _, row := range headers {
 		state, err := readScyllaReconciliationTask(row)
-		if err != nil || row.number("cursor") != 0 || row.cell("event_payload") != nil || state.eventCursor != 0 ||
+		if err != nil || row.cell("event_payload") != nil ||
 			row.number("lease_until_ms") != 0 || state.desired != "" || state.status != domain.RunnerTaskSuccess ||
 			state.attempt != 1 || state.version < 5 || state.started <= 0 || state.updated < state.completed ||
-			state.run != item.run.ID || state.runner != item.script.RunnerID || states[state.id].id != "" ||
-			state.id != item.script.TaskID && state.id != item.cleanup.TaskID {
+			state.run != item.run.ID || state.runner != item.script.RunnerID || states[state.id].id != "" {
 			return ErrFixedNativeScriptConflict
 		}
 		live, err := tasks.readTask(ctx, state.id, true)
@@ -199,7 +211,7 @@ func (tasks *RunnerTasksRepo) validateRecommissionTasks(ctx context.Context, ite
 		if err != nil || !validRecommissionTaskResult(state, task, item.cleanup.WorkspaceIdentity) {
 			return ErrFixedNativeScriptConflict
 		}
-		if state.id == item.cleanup.TaskID && (state.created != item.cleanup.PreparedMS || task.Result != "") {
+		if state.id == item.cleanup.TaskID && state.created != item.cleanup.PreparedMS {
 			return ErrFixedAdmissionCleanupRequired
 		}
 		if state.id == item.script.TaskID {
@@ -207,6 +219,16 @@ func (tasks *RunnerTasksRepo) validateRecommissionTasks(ctx context.Context, ite
 				task.Outputs.WorkspaceCleanupWitness != "" || item.run.Nodes[state.node].Output != boundedNativeResult(task.Result, 8<<10) {
 				return ErrFixedNativeScriptConflict
 			}
+		}
+		if state.eventCursor > int64(len(events[state.id])/2) {
+			return ErrFixedNativeScriptConflict
+		}
+		var ordered []domain.RunnerTaskEvent
+		if state.eventCursor > 0 {
+			ordered = tasks.RunnerTaskEventsAfter(state.id, 0)
+		}
+		if !matchesRecommissionTaskEvents(state, task, events[state.id], ordered) {
+			return errors.New("ScyllaDB recommissioned Runner diagnostics differ from their task receipt")
 		}
 		states[state.id] = state
 	}
@@ -220,11 +242,74 @@ func (tasks *RunnerTasksRepo) validateRecommissionTasks(ctx context.Context, ite
 func validRecommissionTaskResult(state scyllaTaskRow, task domain.RunnerTask, identity string) bool {
 	out := task.Outputs
 	if task.ExitCode == nil || *task.ExitCode != 0 || task.Error != "" || len(task.Artifacts) != 0 || out == nil ||
-		out.WorkspaceIdentity != identity || out.Facts != nil || len(out.Files)+len(out.TooLarge)+len(out.FileBlobs)+len(out.FileErrors)+len(out.Patches)+len(out.Recovered) != 0 {
+		out.WorkspaceIdentity != identity || len(out.Files)+len(out.TooLarge)+len(out.FileBlobs)+len(out.FileErrors)+len(out.Patches)+len(out.Recovered) != 0 {
+		return false
+	}
+	// A native shell reports workspace detection even for an empty checkout.
+	if facts := out.Facts; facts != nil && (task.Action != "" || facts.Frontend || len(facts.FrontendEvidence) > 512) {
 		return false
 	}
 	encoded, err := encodeRunnerTaskCompletion(task.ExitCode, task.Result, task.Error, task.Artifacts, out)
 	return err == nil && bytes.Equal(encoded, state.result)
+}
+
+const recommissionCleanupDiagnostic = "run sandbox and workspace removed"
+
+// The first Runner attempt emits consecutive sequences. Its immutable positive
+// events must have matching negative idempotency markers in the same partition.
+// Compare by cursor because the captured full-table scan has no ordering contract.
+func matchesRecommissionTaskEvents(state scyllaTaskRow, task domain.RunnerTask, rows []ScyllaMySQLReverseNativeRow,
+	ordered []domain.RunnerTaskEvent,
+) bool {
+	if task.ID != state.id || state.attempt != 1 || state.eventCursor != int64(len(ordered)) ||
+		len(rows) != 2*len(ordered) || state.version < 5+int64((len(ordered)+3)/4) {
+		return false
+	}
+	payloads := make(map[int64][]byte, len(rows))
+	for _, row := range rows {
+		cursor := row.number("cursor")
+		_, seen := payloads[cursor]
+		if seen || row.text("task_id") != state.id || len(row.cell("cursor")) != 8 ||
+			cursor == 0 || cursor < -state.eventCursor || cursor > state.eventCursor {
+			return false
+		}
+		for i, column := range row.Columns {
+			if column != `"cursor"` && column != `"task_id"` && !(cursor > 0 && column == `"event_payload"`) && row.Cells[i] != nil {
+				return false
+			}
+		}
+		payloads[cursor] = row.cell("event_payload")
+	}
+	var stdout []string
+	for i, event := range ordered {
+		seq := int64(i + 1)
+		body := payloads[seq]
+		decoded, err := decodeScyllaReverseTaskEvent(seq, body)
+		if err != nil || decoded != event || !matchesRecommissionEvidence(body, &event) ||
+			len(event.Data) > 64<<10 || event.Data == "" || i > 0 && event.Ts.Before(ordered[i-1].Ts) {
+			return false
+		}
+		if task.Action == domain.RunnerTaskActionCleanupRun {
+			if event.Type != "system" || event.Data != recommissionCleanupDiagnostic {
+				return false
+			}
+			continue
+		}
+		timeline := nativeRunTimeline{task: state.id, node: state.node, attempt: state.attempt}
+		if _, log := nativeRunnerLog(timeline, event); !log {
+			if _, observation := nativeRunnerObservation(timeline, event); !observation {
+				return false
+			}
+		}
+		if event.Type == "stdout" {
+			stdout = append(stdout, event.Data)
+		}
+	}
+	if task.Action == domain.RunnerTaskActionCleanupRun {
+		return len(ordered) == 0 && task.Result == "" || len(ordered) == 1 && task.Result == recommissionCleanupDiagnostic
+	}
+	output := strings.Join(stdout, "\n")
+	return len(ordered) == 0 || task.Result == output || task.Result == output+"\n"
 }
 
 func matchesRecommissionTaskIndexes(delta scyllaRecommissionWorkloadRows, states map[string]scyllaTaskRow) bool {

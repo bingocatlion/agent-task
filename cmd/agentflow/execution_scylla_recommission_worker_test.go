@@ -80,16 +80,21 @@ func TestScyllaRecommissionWorkerCredentials(t *testing.T) {
 }
 
 func TestScyllaRecommissionWorkerServiceScope(t *testing.T) {
+	pin, err := scylladb.RunIDForDispatch("fixture", "pinned-service")
+	if err != nil {
+		t.Fatal(err)
+	}
 	stores := scylladb.MySQLScyllaRecommissionWorkerStores{
 		Runs: &scylladb.RunsRepo{}, Tasks: &scylladb.RunnerTasksRepo{}, Artifacts: &scylladb.ArtifactsRepo{},
 		Admission: &scylladb.FixedAdmissionCoordinator{}, Claims: &scylladb.FixedWorkerClaims{},
 		Runners: &scylladb.RunnersRepo{}, Instances: &scylladb.EngineInstancesRepo{},
+		PinnedRunID: pin,
 	}
 	worker := scyllaRecommissionService(stores)
 	if !worker.FixedRunnerOnly || !worker.RequireHeartbeat || worker.Issues != nil || worker.RunCalendar != nil ||
 		worker.Runs != stores.Runs || worker.Tasks != stores.Tasks || worker.Artifacts != stores.Artifacts ||
 		worker.Admission != stores.Admission || worker.Claims != stores.Claims || worker.Runners != stores.Runners ||
-		worker.Instances != stores.Instances {
+		worker.Instances != stores.Instances || worker.PinnedRunID != pin {
 		t.Fatal("recommissioned Worker must use only the pinned fixed Runner stores and require heartbeat renewal")
 	}
 }

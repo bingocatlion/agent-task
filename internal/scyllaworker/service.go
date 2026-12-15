@@ -48,6 +48,9 @@ type Service struct {
 	RequireHeartbeat bool
 	// FirstHeartbeatAt is the local time immediately before initial publication.
 	FirstHeartbeatAt time.Time
+	// PinnedRunID is the sole admitted Run for a commissioned Worker.
+	// With RequireHeartbeat and no pin the service only renews its heartbeat.
+	PinnedRunID string
 }
 
 // CheckStartupHeartbeat leaves room for both the first tick and its write.
@@ -63,6 +66,10 @@ func (w Service) CheckStartupHeartbeat() error {
 func (w Service) Run(ctx context.Context) error {
 	if err := w.CheckStartupHeartbeat(); err != nil {
 		return err
+	}
+	if w.RequireHeartbeat && (!w.FixedRunnerOnly || w.Issues != nil || w.RunCalendar != nil) ||
+		!w.RequireHeartbeat && w.PinnedRunID != "" {
+		return errors.New("invalid ScyllaDB execution Worker Run scope")
 	}
 	if w.Runs == nil || w.Tasks == nil || w.Artifacts == nil || w.Admission == nil || w.Claims == nil ||
 		w.Runners == nil || w.Instances == nil || w.Instance.InstanceID == "" ||
@@ -81,6 +88,10 @@ func (w Service) Run(ctx context.Context) error {
 			return w.Instances.HeartbeatInstance(ctx, w.Instance, ServiceHeartbeatTTL)
 		})
 	})
+	if w.RequireHeartbeat && w.PinnedRunID == "" {
+		<-ctx.Done()
+		return w.shutdownError(ctx)
+	}
 	if w.Issues != nil {
 		processes.Go(func() {
 			var cursor scylladb.IssueDispatchRecoveryCursor
@@ -105,6 +116,10 @@ func (w Service) Run(ctx context.Context) error {
 			if !guard.live(ctx) {
 				return nil
 			}
+			if w.RequireHeartbeat {
+				_, err := w.Tasks.ExpirePinnedNativeTasks(ctx, w.Runs, w.PinnedRunID)
+				return err
+			}
 			if w.FixedRunnerOnly {
 				_, err := w.Tasks.ExpireBoundedNativeTasks(ctx, w.Runs)
 				return err
@@ -126,16 +141,20 @@ func (w Service) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			if cause := context.Cause(ctx); w.RequireHeartbeat && errors.Is(cause, errHeartbeatFailed) {
-				return cause
-			}
-			return nil
+			return w.shutdownError(ctx)
 		case id := <-loop.done:
 			delete(loop.active, id)
 		case <-ticks.C:
 			w.schedule(ctx, &loop)
 		}
 	}
+}
+
+func (w Service) shutdownError(ctx context.Context) error {
+	if cause := context.Cause(ctx); w.RequireHeartbeat && errors.Is(cause, errHeartbeatFailed) {
+		return cause
+	}
+	return nil
 }
 
 var errHeartbeatFailed = errors.New("ScyllaDB execution Worker heartbeat renewal failed")
@@ -217,7 +236,7 @@ type workerScan struct {
 }
 
 func (w Service) schedule(ctx context.Context, scan *workerScan) {
-	if !scan.heartbeat.live(ctx) {
+	if !scan.heartbeat.live(ctx) || w.RequireHeartbeat && w.PinnedRunID == "" {
 		return
 	}
 	runnerIDs, next, err := w.Runners.ReadSchedulingRunnerIDs(ctx, scan.runners)
@@ -229,7 +248,11 @@ func (w Service) schedule(ctx context.Context, scan *workerScan) {
 	// occupied. Queue receipts may need to be reconciled independently.
 	scan.runners = next
 	promote := w.Admission.PromoteNativeRunner
-	if w.FixedRunnerOnly {
+	if w.RequireHeartbeat {
+		promote = func(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
+			return w.Admission.PromotePinnedNativeRunner(ctx, runnerID, w.PinnedRunID)
+		}
+	} else if w.FixedRunnerOnly {
 		promote = w.Admission.PromoteBoundedNativeRunner
 	}
 	for _, runnerID := range runnerIDs {
@@ -262,7 +285,7 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 			return
 		}
 		scan.held[runnerID] = ticket.Sequence
-		if scan.active[ticket.RunID] {
+		if !w.allowsRun(ticket.RunID) || scan.active[ticket.RunID] {
 			continue
 		}
 		scan.active[ticket.RunID] = true
@@ -282,7 +305,14 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 	}
 }
 
+func (w Service) allowsRun(runID string) bool {
+	return !w.RequireHeartbeat || w.PinnedRunID != "" && runID == w.PinnedRunID
+}
+
 func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTicket) error {
+	if !w.allowsRun(ticket.RunID) {
+		return nil
+	}
 	current, found, err := w.Runs.ReadFixedRunAdmission(ctx, ticket.RunID)
 	if err != nil || !found || current.State != scylladb.FixedAdmissionHeld || current.Ticket != ticket {
 		return err

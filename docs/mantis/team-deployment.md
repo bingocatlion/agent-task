@@ -20,7 +20,7 @@ Hub 与执行服务各自管理连接、迁移历史和恢复。MySQL 和 Postgr
 | 团队 Web | SQLite Hub 与 MySQL 执行库 | 原生单实例 MySQL 8.4.13，执行 SQL 002 | 旧版项目、运行、审批、派发、Runner 租约及产物。历史备份升级、DDL 中断后续跑、逻辑恢复和迁移审计。 |
 | 团队 Web | SQLite Hub 与 PostgreSQL 执行库 | 原生单实例 PostgreSQL 16.15，TLS `verify-full`，执行 SQL 003 | 初始化与并发写入、Runner 接力、网页审批、产物和 Hub 回写。迁移、运行与备份角色分离。历史备份在空目标重放并核对原运行。 |
 | 专项执行库 | MongoDB 执行库 | MongoDB 7.0.34。单机 TLS 三投票节点验证 v17 写入容量，隔离副本集验证 v18 至 v21 目录升级。 | 真实 Runner 审批退回、Hub 回写、需求删除及固定 Runner 定时派发联验通过。v21 项目触发通过两个 API 的审批和双 Worker 去重。两轮各 100 项、并发 20 的新派发服务端 p95 为 90.089 ms 和 87.378 ms，重放均低于 100 ms。跨物理机容量与 v21 双端管理页面继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-execution-rf3-controlled-abba-receipt.json) · [退回回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-fixed-gate-rejection-http-receipt.json) · [v19 删除回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v19-issue-deletion-receipt.json) · [v20 定时派发回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v20-project-issue-calendar-receipt.json) |
-| 专项执行库 | ScyllaDB 执行库 | ScyllaDB 2025.1.17。容量实测使用 v16 目录和单机 TLS 三副本。反向对账使用 v25 目录、冻结的原 MySQL 和独立离线 MySQL 候选。 | 两轮各 100 项、并发 20 的新派发服务端 p95 为 76.433 ms 和 89.360 ms，重放均低于 100 ms。v25 已验证受保护 Git 检出和离线反向对账。056 通过受限 Worker 授权、中止和真实进程复验。跨物理机容量、通用执行切换和切换后的回退继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-receipt.json) · [容量复测](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-repeat-receipt.json) |
+| 专项执行库 | ScyllaDB 执行库 | ScyllaDB 2025.1.17 的容量样本使用 v16 目录及单机 TLS 三副本。正式回切专项使用 ScyllaDB 2026.2.12 TLS 单节点、专用 v29 目录及两套独立 MySQL 8.4.13。 | 两轮各 100 项、并发 20 的新派发服务端 p95 为 76.433 ms 和 89.360 ms，重放均低于 100 ms。v29 已验证两套 MySQL 保持停写时由普通 API 与 Worker 接管，真实 Runner 执行、审批、双进程重启和原历史查询通过。跨物理机容量和通用工作流继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-receipt.json) · [容量复测](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-repeat-receipt.json) · [三库回切回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-worker-workload-v28-live-receipt.json) |
 
 团队发布容量按 OpenSpec 7.5 使用同一候选团队归档的 Hub 与 PostgreSQL 单独验收。执行库切换和跨引擎迁移按各自的写入冻结与对账流程执行。
 
@@ -311,7 +311,7 @@ ScyllaDB 的 `all` 角色仍受执行能力门禁控制。通用工作流、跨 
 
 #### ScyllaDB 到 MySQL 离线反向暂存与对账
 
-从 ScyllaDB v25 源封存开始，依次执行类型化导出、SQL 053 候选暂存、只读预检，以及 SQL 054 和 055 的 Runner 历史安装、写入与独立复核。SQL 056 绑定独立候选并记录授权或中止。授权仅支持受限 Worker。真实进程已核对启动、续租与退出，中止进程在监听前被拒绝。通用执行切换和启写后的数据回退继续验收。 [隔离反向暂存与受限启写指南](../../openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md) · [056 真库回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-return-056-worker-process-verification-receipt.json)
+从 ScyllaDB v25 源封存开始，依次执行类型化导出、SQL 053 候选暂存、只读预检，以及 SQL 054 和 055 的 Runner 历史安装、写入与独立复核。SQL 056 绑定独立候选并记录受限 Worker 的授权或中止。回到 ScyllaDB 时，按同一指南执行 v27 恢复、v28 受限 Worker 接管和专用 v29 正式回切。v29 的三库专项验证普通 API 与 Worker、真实 Runner 和历史重读。实际操作前核对指南列出的发行目录、角色和停写条件。 [反向暂存、受限启写与回切指南](../../openspec/changes/port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md) · [056 真库回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-return-056-worker-process-verification-receipt.json)
 
 ### Runner 接入
 

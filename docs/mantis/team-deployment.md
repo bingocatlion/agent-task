@@ -132,6 +132,8 @@ PGSERVICE=mantis_execution_restore pg_restore --single-transaction \
 
 升级已有目录时，在停写后用候选包的 `status` 保存升级前回执，再用迁移连接执行 `upgrade`。最后换回运行连接，以 `status` 核对待应用清单已清空、实际版本等于目标版本、原清单的摘要与登记时间一致。v23 新增 `execution_project_run_history` 索引，无需重写运行记录。已签发的离线迁移回执绑定原目录，沿该批次的专用迁移指南核对后再决定升级时机。 [v23 实库证据](../../openspec/changes/port-execution-storage-and-sdk/mongodb-business-evidence-verification-receipt.json)
 
+MongoDB v25 可通过 `/api/insights/v1/sources` 管理项目外部执行数据源，并用来源凭证向 `/api/insights/v1/ingest` 提交终态执行统计。创建返回的来源凭证只在创建响应展示。撤销阻止后续提交，既有历史仍供项目统计。先核对反向迁移覆盖范围，现有 MySQL 逆向导出遇到非空的外部来源或执行集合会拒绝继续。 [v25 实库证据](../../openspec/changes/port-execution-storage-and-sdk/mongodb-business-evidence-verification-receipt.json)
+
 目录通过审计后，可用运行连接和 `AGENTFLOW_SESSION_SECRET` 启动固定 Runner 模式。服务在绑定监听端口前核对副本集、迁移记录和索引。缺少版本时根据日志使用迁移连接运行 `init` 或 `upgrade`。执行状态、账户、工作区和 Runner 任务使用选定的 MongoDB 数据库。
 
 ```sh

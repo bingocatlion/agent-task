@@ -885,6 +885,12 @@ MongoDB 7.0.34 副本集通过十二项定向测试，无跳过。测试核对�
 
 MongoDB 7.0.34 和 SQLite 的定向竞态回归通过 17 项顶层用例，另跳过 1 个未配置 MySQL 连接的子用例。实际 SQL 报表 HTTP 另通过 7 项，覆盖授权读取、拒绝越权和未认证请求、筛选参数错误。MongoDB 固定执行的完整报表还需接入外部用量、计价及交互证据、目标分支分类和交付状态对账。 [报表组装回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB v25 外部执行用量来源
+
+`775d0b23` 抽取外部执行用量的存储接口。固定 MongoDB 执行平台沿用 `/api/insights/v1/sources` 和 `/api/insights/v1/ingest`，项目管理员创建或撤销上报来源，来源凭证只授权提交所属项目的执行事实。导入与来源撤销使用同一事务边界，系统从已存来源确认项目和用户映射。同一来源的记录 ID 和执行 ID 都参与幂等检查。查询依照授权项目、映射用户和时间范围读取，撤销来源后历史事实仍可用于统计。
+
+MongoDB 7.0.34 副本集加 SQLite 对照通过 13 项竞态回归，无跳过。实际 HTTP 路由覆盖来源管理权限、跨项目限制、重复导入、冲突及撤销。真库升级验证 v24 到 v25 保留历史目录，旧有已审计批次按原前缀识别。反向导出会拒绝暂未覆盖的非空来源或执行集合。CLI 已编译，依赖双库隔离连接的反向用例仍待验收。外部事实可通过已授权范围读取，继续接入完整业务域报表的计价、交互趋势和交付对账。 [v25 真库回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)

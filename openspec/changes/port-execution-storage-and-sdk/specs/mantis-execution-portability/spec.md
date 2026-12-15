@@ -882,6 +882,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an older observation cannot replace a newer state, and a repeated merged observation without a time preserves the known host time
 - **AND** business reporting resolves observations through the currently authorized issue projects, and a migration either verifies these rows are represented or rejects the export
 
+#### Scenario: Ingest an execution observation with a project source credential
+
+- **WHEN** a reporting client submits a completed external execution to a configured data source
+- **THEN** the selected backend validates the data source inside the write transaction and records the project and user from its persisted mapping
+- **AND** the source credential can submit observations only, and revocation or expiration fences further submissions
+- **AND** an exact replay returns its original identity, conflicting record or execution identifiers return HTTP 409, and authorized analytics can still read historical observations after source revocation
+
 #### Scenario: Stage a settled ScyllaDB cancellation with no Runner attempt in MySQL
 
 - **WHEN** a fixed Run has been cancelled after its Worker grant and before a Runner ever received its script task

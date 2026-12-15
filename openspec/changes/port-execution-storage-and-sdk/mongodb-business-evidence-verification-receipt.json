@@ -175,5 +175,42 @@
       "business-report-sql-http-regression.log": "1a89c6346714a18033203a0e155321f9c43d647e644f009a70ae5334c74e3513"
     },
     "remaining": "Independent MySQL report regression, external InsightExecution ingestion and analytics, native price and interaction facts, full delivery classification and the fixed report route."
+  },
+  "externalInsights": {
+    "sourceCommit": "775d0b23087a4012202259102063d5994e6f7c54",
+    "fixture": "MongoDB 7.0.34 disposable single-member replica set and normal fixed execution HTTP router",
+    "revision": 25,
+    "nativeCollections": [
+      "execution_insight_sources",
+      "execution_insight_executions"
+    ],
+    "verification": [
+      "Fixed HTTP source creation and revocation retain project role checks. The credential can write completed external execution observations for its own source only.",
+      "MongoDB serializes commits with source revocation and applies the persisted project and user mapping. Both record and external execution identifiers preserve exact replay and reject conflicting content.",
+      "The authenticated lifecycle, race, project/time scope, v24 upgrade and earlier catalog guard tests passed. An unrepresented nonempty v25 collection blocks reverse export.",
+      "Thirteen targeted cases passed under race detection without skips. The CLI compiled, and the standalone reverse CLI case skipped because its source credentials were unavailable."
+    ],
+    "topLevelTests": [
+      "TestInsightIdempotencyAndAnalytics",
+      "TestInsightsValidationAndHTTP",
+      "TestInsightIngressPermissionsAndValidation",
+      "TestInsightUsageContract",
+      "TestMongoFixedExecutionBusinessDomains",
+      "TestMongoFixedExecutionInsights",
+      "TestMongoBusinessRunEvidenceV22Upgrade",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage",
+      "TestMongoInsightExecutionScopeAndReplay",
+      "TestMongoInsightIngestFence",
+      "TestMongoInsightCatalogV24Upgrade",
+      "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+      "TestMySQLMongoLegacyGuardedCatalogReplicaSet"
+    ],
+    "evidenceSHA256": {
+      "mongodb-v25-insights-fixture.log": "a63903ce92c895232fc0090485cc163d33112b329892ca3eb9a5b7109767600f",
+      "mongodb-v25-insights-test.log": "ce9cc9b277612a3c8f93ce30a8ad9db9c706a63ff435367fe97654bf8b3f4f9c",
+      "mongodb-v25-insights-cleanup.log": "c837464ef3d19f32e69c518f99dc3d82b41ba76f4bb6aa471fbdfeca72cbc4f3",
+      "mongodb-v25-insights-cli.log": "751942f03a3bc33cc41de333edf7d79daaa54baf039517737a8da071552b8720"
+    },
+    "nextIntegration": "Consume imported external observations in the native full business-domain overview with shared pricing, activity and reconciliation."
   }
 }

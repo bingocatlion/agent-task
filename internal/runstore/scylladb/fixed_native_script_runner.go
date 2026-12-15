@@ -59,9 +59,15 @@ func (r *RunsRepo) authorizeFixedNativeScriptInput(ctx context.Context, runID, t
 }
 
 func matchesFixedNativeTaskInput(command runCommand, taskID, runnerID, nodeID string, maxAttempts int, payload []byte) bool {
+	return !command.run.CancelRequested && matchesNativeDispatch(command, taskID, runnerID, nodeID, maxAttempts, payload)
+}
+
+// A late success can acknowledge a previously authorized process even
+// after cancellation. It cannot authorize publication, claim or Start.
+func matchesNativeDispatch(command runCommand, taskID, runnerID, nodeID string, maxAttempts int, payload []byte) bool {
 	intent := command.nativeScript
 	return intent != nil && command.state == commandActive && command.run.Status == "running" &&
-		!command.run.CancelRequested && !command.run.PauseRequested && command.fixedAdmission.Settled == nil &&
+		!command.run.PauseRequested && command.fixedAdmission != nil && command.fixedAdmission.Settled == nil &&
 		intent.Result == nil && intent.TaskID == taskID && intent.RunnerID == runnerID && intent.NodeID == nodeID &&
 		maxAttempts == fixedNativeScriptAttempt && bytes.Equal(intent.Input, payload)
 }

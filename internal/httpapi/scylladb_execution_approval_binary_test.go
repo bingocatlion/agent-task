@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +217,105 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 		t.Fatalf("dispatch settled before cleanup of the original workspace: %v", err)
 	}
 	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s via dispatch key %s", run.ID, hub.taskID, receipt.Key)
+
+	t.Run("active_cancellation", func(t *testing.T) {
+		const cancelWorkflow = "scylla-active-cancel-flow"
+		call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{
+			ID: cancelWorkflow, Name: "Cancel a live Runner script", ProjectID: projectID, SandboxProfileID: sandboxID,
+			Nodes: []domain.WorkflowNode{{ID: "script", Name: "Long-running script", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+				Script: "printf 'started\n' > started\nwhile [ ! -f allow-success ]; do /bin/sleep 0.05; done\n"}},
+		}, owner, http.StatusOK, nil)
+		call(base, http.MethodPost, "/api/workflows/"+cancelWorkflow+"/publish", nil, owner, http.StatusOK, nil)
+		cancelHub := launchMongoWorkbenchHub(t, ctx, hubBin, base, projectID, cancelWorkflow, runnerID, platformToken.Token)
+		var linked mongoWorkbenchHubDispatch
+		awaitMongoWorkbench(t, ctx, "second Hub task creates its own bound execution", func() bool {
+			linked = cancelHub.submit()
+			return linked.RunID != "" && linked.TaskID == cancelHub.taskID && linked.Key != ""
+		})
+		activePath := "/api/runs/" + linked.RunID
+		activeWorkspace := filepath.Join(filepath.Dir(runner.logPath), "workspace", "runs", linked.RunID, "workspace")
+		activeTaskID, err := scylladb.FixedNativeScriptTaskID(linked.RunID, "script", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var started domain.RunnerTask
+		awaitMongoWorkbench(t, ctx, "original Runner process writes its startup marker", func() bool {
+			worker.requireRunning(t)
+			runner.requireRunning(t)
+			var found bool
+			started, found = tasks.RunnerTask(activeTaskID)
+			body, err := os.ReadFile(filepath.Join(activeWorkspace, "started"))
+			return found && started.Status == domain.RunnerTaskRunning && started.Attempt == 1 &&
+				started.StartedAt != nil && err == nil && string(body) == "started\n"
+		})
+		var writerControls, viewerControls struct{ AllowedActions []string }
+		call(reviewURL, http.MethodGet, activePath+"/control", nil, reviewer, http.StatusOK, &writerControls)
+		call(reviewURL, http.MethodGet, activePath+"/control", nil, viewer, http.StatusOK, &viewerControls)
+		if !slices.Contains(writerControls.AllowedActions, "runs_cancel") || slices.Contains(viewerControls.AllowedActions, "runs_cancel") {
+			t.Fatalf("active cancellation controls disagree with project permissions: writer=%v viewer=%v", writerControls.AllowedActions, viewerControls.AllowedActions)
+		}
+		call(reviewURL, http.MethodPost, activePath+"/cancel", nil, viewer, http.StatusForbidden, nil)
+		browserAccounts := map[string]string{"OWNER": reviewer.Value, "VIEWER": viewer.Value}
+		if os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") != "" {
+			verifyFixedExecutionBrowserControls(t, ctx, reviewURL, "active-cancel-controls", projectID, linked.RunID, browserAccounts)
+		}
+		worker.stop()
+		cancelHub.command("dispatch-reconcile", "-url", cancelHub.url, "-project", "demo",
+			"-request-id", "mongo-workbench-dispatch", "-action", "cancel", "-control-request-id", "cancel-original-live-run")
+		activeLookup := "/api/runs/by-dispatch-key/" + url.PathEscape(linked.Key) + "?projectId=" + url.QueryEscape(projectID)
+		type cancelSnapshot struct {
+			ID              string `json:"id"`
+			Status          string `json:"status"`
+			CancelRequested bool   `json:"cancelRequested"`
+			Settled         bool   `json:"dispatchSettled"`
+		}
+		var observed cancelSnapshot
+		awaitMongoWorkbench(t, ctx, "Hub cancellation remains unsettled while no Worker can reconcile", func() bool {
+			call(reviewURL, http.MethodGet, activeLookup, nil, viewer, http.StatusOK, &observed)
+			return observed.ID == linked.RunID && observed.Status == "running" && observed.CancelRequested && !observed.Settled
+		})
+		if during := cancelHub.submit(); during.RunID != linked.RunID || during.Key != linked.Key || during.Status != "running" {
+			t.Fatalf("Hub released or retargeted the execution before settlement: %+v", during)
+		}
+		if _, err := os.Stat(activeWorkspace); err != nil {
+			t.Fatalf("original workspace disappeared before the Worker confirmed cleanup: %v", err)
+		}
+		if os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") != "" {
+			verifyFixedExecutionBrowserControls(t, ctx, reviewURL, "active-cancel-pending", projectID, linked.RunID, browserAccounts)
+		}
+		worker = startMongoFixtureProcess(t, root, "scylla-cancel-successor", executionBin, env,
+			"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
+		awaitMongoWorkbench(t, ctx, "replacement Worker projects original Runner stop and cleans its workspace", func() bool {
+			worker.requireRunning(t)
+			runner.requireRunning(t)
+			call(reviewURL, http.MethodGet, activeLookup, nil, viewer, http.StatusOK, &observed)
+			return observed.Status == "cancelled" && observed.Settled
+		})
+		stopped, found := tasks.RunnerTask(activeTaskID)
+		if observed.ID != linked.RunID || observed.CancelRequested || !found ||
+			stopped.Status != domain.RunnerTaskCanceled || stopped.Attempt != 1 ||
+			stopped.StartedAt == nil || !stopped.StartedAt.Equal(*started.StartedAt) || stopped.CompletedAt == nil ||
+			stopped.Outputs == nil || !domain.ValidRunnerWorkspaceIdentity(stopped.Outputs.WorkspaceIdentity) {
+			t.Fatal("settled run did not preserve the original Runner stop and workspace receipt")
+		}
+		if _, err := os.Stat(activeWorkspace); !os.IsNotExist(err) {
+			t.Fatalf("cancelled run settled before the original workspace was removed: %v", err)
+		}
+		call(reviewURL, http.MethodPost, activePath+"/cancel", nil, reviewer, http.StatusOK, nil)
+		awaitMongoWorkbench(t, ctx, "settled cancellation returns to the original Hub task", func() bool {
+			result := cancelHub.submit()
+			return result.Status == "cancelled" && result.RunID == linked.RunID && result.Key == linked.Key && result.TaskID == cancelHub.taskID
+		})
+		var hubTask struct{ Status string }
+		cancelHub.request(http.MethodGet, "/projects/demo/tasks/"+cancelHub.taskID, cancelHub.ownerToken, nil, &hubTask)
+		if hubTask.Status != "blocked" {
+			t.Fatalf("Hub task status after Runner cancellation = %q, want blocked", hubTask.Status)
+		}
+		if body, err := os.ReadFile(cancelHub.checklist); err != nil || string(body) != mongoWorkbenchChecklist {
+			t.Fatalf("cancelled execution modified the original tasks.md: %v", err)
+		}
+		t.Logf("true Runner cancellation retained %s for Hub task %s and remained unsettled until its replacement Worker cleaned the workspace", linked.RunID, cancelHub.taskID)
+	})
 }
 
 func verifyScyllaBinaryIssueClosure(t *testing.T, ctx context.Context, base, peer, projectID string,

@@ -7428,7 +7428,7 @@ paths:
     post:
       tags: [Runs]
       operationId: cancelRun
-      description: Cancels a run using the configured execution backend. ScyllaDB cancels queued or reserved runs before the first Worker lease and safely replays cancellation of the same run.
+      description: Accepts a cancellation for the original run. ScyllaDB settles an active run after the Runner receipt and any required workspace cleanup. The run control endpoint reports current eligibility.
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -7441,7 +7441,7 @@ paths:
         "404":
           description: Run not found
         "409":
-          description: The run has already started or reached a different terminal state.
+          description: The current run state is ineligible for cancellation.
         "503":
           description: The cancellation or its durable settlement could not be confirmed.
   /api/runs/{runId}/pause:
@@ -10006,9 +10006,9 @@ components:
           description: Reported by the current-session endpoint when using the fixed Runner runtime.
         runCancellationMode:
           type: string
-          enum: [unstarted]
+          enum: [unstarted, managed]
           readOnly: true
-          description: Reported when the runtime permits cancellation only before the first Worker lease.
+          description: Unstarted limits cancellation to queued or reserved runs. Managed takes eligibility from the run control endpoint and may settle cancellation asynchronously.
         runnerAutoAssignmentEnabled:
           type: boolean
           readOnly: true

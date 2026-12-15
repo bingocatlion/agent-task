@@ -49,8 +49,8 @@ func (h *runsHandlers) runControl(c *gin.Context) {
 	}
 	canCancel := false
 	if commands, ok := h.native.(*scyllaFixedRunCommands); ok && userID > 0 &&
-		(run.Status == "queued" || run.Status == "running") && h.projectWriterAllowed(c, projectID, userID) {
-		canCancel, err = commands.CanCancelUnstarted(c.Request.Context(), run.ID)
+		(!run.CancelRequested && (run.Status == "queued" || run.Status == "running" || run.Status == "waiting")) && h.projectWriterAllowed(c, projectID, userID) {
+		canCancel, err = commands.CanCancel(c.Request.Context(), run.ID)
 		if err != nil {
 			respondDispatchRun(c, err)
 			return
@@ -98,7 +98,10 @@ func (h *runsHandlers) runControlPayload(run domain.Run, runnerStopping, canCanc
 		if rework {
 			actions = append(actions, "runs_reject")
 		}
-		if run.PauseRequested {
+		if run.CancelRequested {
+			actions = actions[:0]
+			reason = "正在取消运行"
+		} else if run.PauseRequested {
 			actions = actions[:0]
 			switch {
 			case runnerStopping || run.Status == "running":

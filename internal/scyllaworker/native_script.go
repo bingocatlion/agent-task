@@ -53,6 +53,9 @@ func (w NativeScript) Dispatch(ctx context.Context, fence scylladb.FixedWorkerLe
 	if err := ctx.Err(); err != nil {
 		return scylladb.FixedNativeScript{}, err
 	}
+	if intent.CancelRequested {
+		return intent, nil
+	}
 	if err := w.Tasks.PutRunnerTask(intent.Task); err != nil {
 		return scylladb.FixedNativeScript{}, err
 	}

@@ -168,7 +168,7 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPost, "/api/runners/bind-codes", nil, owner, http.StatusOK, &bind)
 	var machine struct{ RunnerID, SessionToken string }
 	request(http.MethodPost, "/runners/register", map[string]any{
-		"name": "native-http-fixture", "os": "darwin", "arch": "arm64", "version": domain.RunnerVersionBoundWorkspaceIdentity,
+		"name": "native-http-fixture", "os": "darwin", "arch": "arm64", "version": domain.RunnerVersionBoundScriptCancellation,
 		"nativeSandboxAvailable": true, "runtimes": []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
 	}, map[string]string{"Authorization": "Bearer " + bind.Code}, http.StatusOK, &machine)
 	request(http.MethodPut, "/api/runners/"+machine.RunnerID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
@@ -213,7 +213,7 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 		request(http.MethodPost, path, nil, nil, http.StatusUnauthorized, nil)
 		request(http.MethodPost, path, nil, viewer, http.StatusForbidden, nil)
 		request(http.MethodPost, path+"?projectId="+otherID, map[string]string{"projectId": otherID}, outsider, http.StatusForbidden, nil)
-		if err := actions.CancelUnstarted(ctx, queued.ID, otherID); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
+		if err := actions.Cancel(ctx, queued.ID, otherID); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
 			t.Fatalf("%s accepted a different project: %v", key, err)
 		}
 		writer, retry := member, owner
@@ -291,11 +291,10 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	request(http.MethodPost, runPath+"/cancel", nil, owner, http.StatusConflict, nil)
 	var acquiredControl struct{ AllowedActions []string }
 	request(http.MethodGet, runPath+"/control", nil, owner, http.StatusOK, &acquiredControl)
-	if slices.Contains(acquiredControl.AllowedActions, "runs_cancel") {
-		t.Fatal("run controls advertised cancellation after the first Worker lease")
+	if !slices.Contains(acquiredControl.AllowedActions, "runs_cancel") {
+		t.Fatal("run controls did not advertise cancellation while the Worker held the first lease")
 	}
 	fence := scylladb.FixedWorkerLeaseFence{FirstClaim: guard, WorkerID: grant.WorkerID, Generation: grant.Generation}
 	script, err := scylladb.BuildFixedNativeScriptTask(held.Run)

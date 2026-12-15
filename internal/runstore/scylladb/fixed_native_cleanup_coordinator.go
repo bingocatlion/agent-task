@@ -72,6 +72,20 @@ func (c *FixedAdmissionCoordinator) ReleaseNativeWorkspaceReservation(ctx contex
 
 func (r *RunsRepo) settleNativeCleanupRelease(ctx context.Context, ticket FixedAdmissionTicket) (domain.Run, error) {
 	return r.changeFixedRun(ctx, ticket, func(command runCommand, evidence fixedRunAdmissionEvidence) (runMutation, error) {
+		if cancelledWithoutWorkspace(command) && ticket.OperationID == noWorkspaceRelease(*evidence.Held) {
+			if evidence.Settled != nil && *evidence.Settled == ticket {
+				return runMutation{run: command.run, unchanged: true}, nil
+			}
+			if evidence.Settled != nil {
+				return runMutation{}, ErrFixedRunAdmissionConflict
+			}
+			evidence.Settled = &ticket
+			if !validSettledRunTicket(evidence, command.run) {
+				return runMutation{}, ErrFixedRunAdmissionConflict
+			}
+			command.run.AdmissionState = FixedAdmissionReleased
+			return fixedRunAdmissionEvent(command, evidence, ticket, "run.admission_released", "脚本未被领取，已释放运行名额"), nil
+		}
 		cleanup := command.workspaceCleanup
 		if cleanup == nil || !cleanup.authorizesReleased(ticket) || !fixedRunDrained(command) {
 			return runMutation{}, ErrFixedAdmissionCleanupRequired

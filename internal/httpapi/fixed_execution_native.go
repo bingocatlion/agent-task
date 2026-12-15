@@ -23,7 +23,7 @@ type NativeFixedRunCommands interface {
 	ProjectAutoAvailable() bool
 	ReplayDispatch(context.Context, runstore.Dispatch) (domain.Run, error)
 	Submit(context.Context, domain.Run, runstore.Dispatch) (domain.Run, error)
-	CancelUnstarted(context.Context, string, string) error
+	Cancel(context.Context, string, string) error
 	Approve(context.Context, string, string, domain.HumanDecision, domain.User) error
 	DispatchSettled(context.Context, domain.Run) (bool, error)
 }
@@ -64,12 +64,12 @@ func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dis
 	return stored, err
 }
 
-func (a *scyllaFixedRunCommands) CanCancelUnstarted(ctx context.Context, runID string) (bool, error) {
-	return a.coordinator.CanCancelUnstarted(ctx, runID)
+func (a *scyllaFixedRunCommands) CanCancel(ctx context.Context, runID string) (bool, error) {
+	return a.coordinator.CanCancel(ctx, runID)
 }
 
-func (a *scyllaFixedRunCommands) CancelUnstarted(ctx context.Context, runID, projectID string) error {
-	return a.coordinator.CancelUnstartedForProject(ctx, runID, projectID)
+func (a *scyllaFixedRunCommands) Cancel(ctx context.Context, runID, projectID string) error {
+	return a.coordinator.CancelForProject(ctx, runID, projectID)
 }
 
 func (a *scyllaFixedRunCommands) Approve(ctx context.Context, runID, projectID string, decision domain.HumanDecision, actor domain.User) error {
@@ -355,13 +355,13 @@ func (h *runsHandlers) nativeCancel(c *gin.Context) {
 	if !h.requireRunProjectAccess(c, access.ProjectID, true) {
 		return
 	}
-	err = h.native.CancelUnstarted(c.Request.Context(), runID, access.ProjectID)
+	err = h.native.Cancel(c.Request.Context(), runID, access.ProjectID)
 	switch {
 	case err == nil:
 		respond(c, nil)
 	case errors.Is(err, scylladb.ErrFixedRunAdmissionConflict), errors.Is(err, scylladb.ErrFixedAdmissionConflict),
 		errors.Is(err, scylladb.ErrFixedAdmissionCleanupRequired):
-		c.JSON(http.StatusConflict, gin.H{"error": "运行状态已变化，无法在执行前取消", "code": "run_cancel_conflict"})
+		c.JSON(http.StatusConflict, gin.H{"error": "当前运行状态无法取消，请刷新详情", "code": "run_cancel_conflict"})
 	default:
 		respondDispatchRun(c, err)
 	}

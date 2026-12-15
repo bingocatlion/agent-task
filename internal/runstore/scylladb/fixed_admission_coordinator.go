@@ -284,6 +284,10 @@ func (c *FixedAdmissionCoordinator) CanCancelUnstarted(ctx context.Context, runI
 	if err != nil || !found {
 		return false, err
 	}
+	return c.canCancelUnstarted(ctx, runID, command)
+}
+
+func (c *FixedAdmissionCoordinator) canCancelUnstarted(ctx context.Context, runID string, command runCommand) (bool, error) {
 	run, evidence := command.run, command.fixedAdmission
 	if command.state != commandActive || run.ID != runID || run.ExecutionContext.ProjectID == "" ||
 		run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" || evidence.Settled != nil ||
@@ -439,7 +443,7 @@ func (c *FixedAdmissionCoordinator) applyFixedAdmissionTicketInScope(ctx context
 	}
 	switch actual.State {
 	case FixedAdmissionHeld:
-		heldUntilCleanup := fixedRunEverStarted(run) && domain.TerminalRunStatus(run.Status)
+		heldUntilCleanup := fixedRunEverStarted(run) && (domain.TerminalRunStatus(run.Status) || run.CancelRequested)
 		if previous == FixedAdmissionHeld && (heldUntilCleanup || !domain.TerminalRunStatus(run.Status) && !run.CancelRequested) {
 			if previousTicket != actual {
 				return domain.Run{}, FixedAdmissionTicket{}, ErrFixedAdmissionConflict

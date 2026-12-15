@@ -51,6 +51,15 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 		if err != nil {
 			return domain.Run{}, err
 		}
+		if command.run.CancelRequested && !row.terminal() {
+			if err := tasks.cancelNativeTask(ctx, command, row); err != nil {
+				return domain.Run{}, err
+			}
+			row, err = tasks.readTask(ctx, intent.TaskID, true)
+			if err != nil {
+				return domain.Run{}, err
+			}
+		}
 		if row.version == 0 || !row.terminal() {
 			return domain.Run{}, ErrFixedNativeScriptPending
 		}
@@ -111,11 +120,24 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 		row.attempt != fixedNativeScriptAttempt || row.started <= 0 || task.ExitCode == nil || *task.ExitCode != 0) {
 		return domain.Run{}, ErrFixedNativeScriptConflict
 	}
-	reported, missing, err := collectFixedNativeArtifacts(ctx, artifacts, run.ID, definition, task, intent.nodeAttempt())
-	if err != nil {
-		return domain.Run{}, err
+	var reported []domain.Artifact
+	var state, message string
+	if run.CancelRequested {
+		if row.leaseExpired {
+			return domain.Run{}, ErrFixedAdmissionCleanupRequired
+		}
+		if row.attempt == 0 && (task.Status != domain.RunnerTaskCanceled || row.started != 0 || row.eventCursor != 0) {
+			return domain.Run{}, ErrFixedNativeScriptConflict
+		}
+		state, message = "cancelled", "运行已按请求取消"
+	} else {
+		var missing string
+		reported, missing, err = collectFixedNativeArtifacts(ctx, artifacts, run.ID, definition, task, intent.nodeAttempt())
+		if err != nil {
+			return domain.Run{}, err
+		}
+		state, message = fixedNativeResultStatus(task, missing)
 	}
-	state, message := fixedNativeResultStatus(task, missing)
 	if approval.ID != "" && state == "succeeded" && (task.Invocation == nil || !task.Invocation.RequireWorkspaceIdentity ||
 		task.Outputs == nil || !domain.ValidRunnerWorkspaceIdentity(task.Outputs.WorkspaceIdentity) ||
 		len(intent.Reworks) != 0 && task.Outputs.WorkspaceIdentity != intent.Reworks[len(intent.Reworks)-1].Decision.WorkspaceIdentity) {

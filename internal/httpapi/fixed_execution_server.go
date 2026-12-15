@@ -130,9 +130,9 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		runner.nativeGitCheckout = gitCheckout
 	}
 	autoRunner := native != nil && native.ProjectAutoAvailable()
-	_, unstartedCancellation := native.(*scyllaFixedRunCommands)
+	_, managedCancellation := native.(*scyllaFixedRunCommands)
 	accounts := &authHandlers{deps: d, fixedRunnerAuto: autoRunner, fixedNotifications: storage.Notifications != nil,
-		fixedNotificationBindings: storage.NotificationBindings != nil, fixedUnstartedCancellation: unstartedCancellation,
+		fixedNotificationBindings: storage.NotificationBindings != nil, fixedManagedCancellation: managedCancellation,
 		fixedBusinessDomains: storage.BusinessDomains != nil}
 	tokens := &tokenHandlers{deps: d}
 	projects := &projectsHandlers{deps: d, store: storage.Projects}

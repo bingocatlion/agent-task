@@ -327,9 +327,9 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 		}
 	}
 	if domain.TerminalRunStatus(current.Run.Status) {
-		return w.reconcileCleanup(ctx, current.Run.ID)
+		return w.reconcileCleanup(ctx, current.Run)
 	}
-	if current.Run.Status != "running" || current.Run.CancelRequested || current.Run.PauseRequested {
+	if current.Run.Status != "running" || current.Run.PauseRequested {
 		return nil
 	}
 	if !w.FixedRunnerOnly {
@@ -349,7 +349,7 @@ func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTi
 		return err
 	}
 	if domain.TerminalRunStatus(run.Status) {
-		return w.reconcileCleanup(ctx, run.ID)
+		return w.reconcileCleanup(ctx, run)
 	}
 	return nil
 }
@@ -417,7 +417,13 @@ func (w Service) firstClaim(ctx context.Context, ticket scylladb.FixedAdmissionT
 	return lease, err == nil, err
 }
 
-func (w Service) reconcileCleanup(ctx context.Context, runID string) error {
+func (w Service) reconcileCleanup(ctx context.Context, run domain.Run) error {
+	runID := run.ID
+	if run.Status == "cancelled" {
+		if released, err := w.Admission.ReleaseNeverLeasedCancellation(ctx, runID); err != nil || released {
+			return err
+		}
+	}
 	if _, err := w.Admission.PrepareNativeWorkspaceCleanup(ctx, runID, w.Tasks); err != nil {
 		return err
 	}

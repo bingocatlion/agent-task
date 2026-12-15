@@ -39,6 +39,7 @@ func (r *RunsRepo) ReadFixedNativeScript(ctx context.Context, runID string) (Fix
 		return FixedNativeScript{}, false, err
 	}
 	script, err := command.nativeScript.snapshot(runID)
+	script.CancelRequested = command.run.CancelRequested
 	return script, err == nil, err
 }
 
@@ -78,14 +79,16 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 			if !bytes.Equal(payload, planned.Input) {
 				return FixedNativeScript{}, ErrFixedNativeScriptConflict
 			}
-			return planned.snapshot(proposed.RunID)
+			script, err := planned.snapshot(proposed.RunID)
+			script.CancelRequested = command.run.CancelRequested
+			return script, err
 		}
 		if r.nativeCleanup && (proposed.Invocation == nil || !proposed.Invocation.RequireWorkspaceIdentity) {
 			return FixedNativeScript{}, ErrFixedNativeScriptConflict
 		}
 		run := command.run
 		node := run.Nodes[proposed.NodeID]
-		if proposed.Action != "" || run.Status != "running" || run.CancelRequested || run.PauseRequested || node.Status != "pending" || node.Attempt != 0 ||
+		if proposed.Action != "" || run.Status != "running" || run.PauseRequested || node.Status != "pending" || node.Attempt != 0 ||
 			node.ReworkCount != 0 || !node.StartedAt.IsZero() || !node.FinishedAt.IsZero() || node.ChildRunID != "" {
 			return FixedNativeScript{}, ErrFixedNativeScriptConflict
 		}
@@ -93,11 +96,17 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 			PreparedMS: command.serverNow.UnixMilli(), Input: payload}
 		node.Status, node.Attempt, node.StartedAt = "running", fixedNativeScriptAttempt, command.serverNow
 		node.Provider = "terminal"
-		appendFixedNativeScriptEvent(&run, intent, command.serverNow, "node.started", "脚本已排入执行机器")
+		if run.CancelRequested {
+			appendFixedNativeScriptEvent(&run, intent, command.serverNow, "node.cancelling", "正在取消尚未发布的脚本")
+		} else {
+			appendFixedNativeScriptEvent(&run, intent, command.serverNow, "node.started", "脚本已排入执行机器")
+		}
 		if applied, err := r.writeFixedNativeScript(ctx, command, intent, &run, nil, liveLease); err != nil {
 			return FixedNativeScript{}, err
 		} else if applied {
-			return intent.snapshot(run.ID)
+			script, err := intent.snapshot(run.ID)
+			script.CancelRequested = run.CancelRequested
+			return script, err
 		}
 	}
 	return FixedNativeScript{}, ErrFixedNativeScriptConflict

@@ -70,6 +70,9 @@ func decodeFixedNativeApproval(data []byte, command runCommand) (*fixedNativeApp
 		return nil, ErrFixedNativeScriptConflict
 	}
 	if e.Decision == nil {
+		if command.run.Status == "cancelled" {
+			return &e, nil
+		}
 		if command.state != commandActive || command.run.Status != "waiting" || command.fixedAdmission.Settled != nil {
 			return nil, ErrFixedNativeScriptConflict
 		}
@@ -105,7 +108,10 @@ func validateFixedNativeApproval(command runCommand, graph bool) error {
 		return ErrFixedNativeScriptConflict
 	}
 	if e.Decision == nil {
-		if node.Status != "waiting_approval" || !node.FinishedAt.IsZero() || node.Approval != nil {
+		if command.run.Status == "cancelled" && node.Status == "cancelled" && !node.FinishedAt.Before(node.StartedAt) && node.Approval == nil {
+			return nil
+		}
+		if command.run.Status != "waiting" || node.Status != "waiting_approval" || !node.FinishedAt.IsZero() || node.Approval != nil {
 			return ErrFixedNativeScriptConflict
 		}
 		return nil
@@ -194,7 +200,7 @@ func (r *RunsRepo) ApproveFixedNativeRun(ctx context.Context, runID, projectID s
 			return domain.Run{}, err
 		}
 		pending := command.nativeApproval
-		if pending == nil || pending.Decision != nil || pending.NodeID != decision.NodeID ||
+		if command.run.Status != "waiting" || pending == nil || pending.Decision != nil || pending.NodeID != decision.NodeID ||
 			decision.Expected.Status != "waiting_approval" || decision.Expected.Attempt != command.nativeScript.nodeAttempt() ||
 			decision.Expected.ReworkCount != 0 {
 			return domain.Run{}, runstore.ErrRunDecisionStale

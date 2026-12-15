@@ -41,6 +41,7 @@ type FixedNativeScript struct {
 	EventCursor        int64
 	Completed          bool
 	RunnerLeaseExpired bool
+	CancelRequested    bool
 }
 
 type fixedNativeScriptEvidence struct {

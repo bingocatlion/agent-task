@@ -71,6 +71,24 @@ try {
       assert.ok(observed.some(([method, path, status]) => method === "POST" && path === "/api/runs/" + runID + "/cancel" && status === 200));
       break;
     }
+    case "active-cancel-controls": {
+      const runID = encodeURIComponent(env.MANTIS_TEST_CONTROLS_RUN);
+      const runPath = "runs/" + runID + "?project=" + project;
+      const viewer = await open("VIEWER", runPath);
+      await viewer.getByRole("heading", { name: "Cancel a live Runner script", exact: true }).waitFor();
+      assert.equal(await viewer.getByRole("button", { name: "Cancel run", exact: true }).count(), 0);
+      const member = await open("OWNER", runPath);
+      await member.getByRole("button", { name: "Cancel run", exact: true }).waitFor();
+      assert.ok(observed.some(([method, path, status]) => method === "GET" && path === "/api/runs/" + runID + "/control" && status === 200));
+      break;
+    }
+    case "active-cancel-pending": {
+      const runID = encodeURIComponent(env.MANTIS_TEST_CONTROLS_RUN);
+      const member = await open("OWNER", "runs/" + runID + "?project=" + project);
+      await member.getByText("Cancellation requested", { exact: true }).waitFor();
+      assert.equal(await member.getByRole("button", { name: "Cancel run", exact: true }).count(), 0);
+      break;
+    }
     default:
       throw new Error("Missing fixed execution browser case");
   }

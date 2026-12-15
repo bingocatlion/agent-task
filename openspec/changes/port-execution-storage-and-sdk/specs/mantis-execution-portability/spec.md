@@ -510,6 +510,19 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** the next eligible run can reserve that slot using its original queue order
 - **AND** a run that started execution requires confirmed cleanup before releasing its slot
 
+#### Scenario: Cancel an admitted ScyllaDB native run
+
+- **WHEN** an authorized project writer cancels a native run after its first Worker grant
+- **THEN** the Run command durably records the cancellation before it can change the exact Runner task
+- **AND** a replacement Worker reconciles the same task identity and the same reservation under its current generation
+- **AND** an active Runner must support reporting the bound workspace on cancellation
+- **AND** the stop outcome requires the original Runner terminal receipt and verified workspace cleanup when a Runner held a task lease
+- **AND** a terminal zero-attempt task can release the reservation after fencing delayed task publication
+- **AND** expiry alone does not complete the cancellation or release the reservation
+- **AND** an approval that arrives after cancellation cannot supersede the cancelled gate
+- **AND** project viewers can read the original outcome and cannot request cancellation
+- **AND** Hub dispatch lookup reports settlement only once the original reservation release is durable
+
 #### Scenario: Grant exactly one first Worker lease on a held ScyllaDB run
 
 - **WHEN** two Worker claim operations contend for the same committed Runner reservation

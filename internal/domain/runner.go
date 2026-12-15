@@ -200,6 +200,14 @@ func (r Runner) SupportsBoundScriptRework() bool {
 	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionBoundScriptRework)
 }
 
+// RunnerVersionBoundScriptCancellation includes workspace identity in terminal
+// receipts after cancellation so the control plane can confirm cleanup.
+const RunnerVersionBoundScriptCancellation = "0.13.7"
+
+func (r Runner) SupportsBoundScriptCancellation() bool {
+	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionBoundScriptCancellation)
+}
+
 func (r Runner) SupportsBoundWorkspaceIdentity() bool {
 	return versionAtLeast(r.RunnerVersion, RunnerVersionBoundWorkspaceIdentity)
 }

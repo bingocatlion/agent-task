@@ -340,8 +340,18 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 				exitCode == nil || *exitCode != 0 || outputs == nil || outputs.WorkspaceIdentity != task.ExpectedWorkspaceIdentity {
 				return false, runnertaskstore.ErrLeaseLost
 			}
-			if err := r.authorizeQueuedNativeTask(ctx, row); err != nil {
+			if r.nativeRuns == nil {
+				return false, errNativeTaskNotEligible
+			}
+			if err := r.authorizeBoundWorkspaceRunner(ctx, task); err != nil {
 				return false, err
+			}
+			command, err := r.nativeRuns.readFixedNativeScriptCommand(ctx, row.run)
+			if err != nil {
+				return false, err
+			}
+			if !matchesNativeDispatch(command, row.id, row.runner, row.node, row.maxAttempts, row.input) || command.nativeScript.StartedAttempt != row.attempt {
+				return false, errNativeTaskNotEligible
 			}
 		}
 		finishTaskRow(&row, status)

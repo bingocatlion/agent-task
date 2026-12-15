@@ -34,11 +34,11 @@ func authSessionExpired(user *auth.User) bool {
 
 type authHandlers struct {
 	*deps
-	fixedRunnerAuto            bool
-	fixedNotifications         bool
-	fixedNotificationBindings  bool
-	fixedUnstartedCancellation bool
-	fixedBusinessDomains       bool
+	fixedRunnerAuto           bool
+	fixedNotifications        bool
+	fixedNotificationBindings bool
+	fixedManagedCancellation  bool
+	fixedBusinessDomains      bool
 }
 
 func trustGatewayIdentityHeaders() bool {
@@ -234,8 +234,8 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 		if h.fixedExecution {
 			payload["executionMode"] = "fixed-runner"
 			payload["runnerAutoAssignmentEnabled"] = h.fixedRunnerAuto || h.engine.ProjectAutoRunnerAvailable()
-			if h.fixedUnstartedCancellation {
-				payload["runCancellationMode"] = "unstarted"
+			if h.fixedManagedCancellation {
+				payload["runCancellationMode"] = "managed"
 			}
 			payload["issueDispatchEnabled"] = h.fixedIssueDispatchAvailable()
 			payload["issueClosureEnabled"] = h.fixedIssueClosure() != nil

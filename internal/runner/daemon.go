@@ -827,7 +827,12 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("bind Runner workspace: %v", err)}
 		}
 		defer func() {
-			if ctx.Err() != nil || result.status != domain.RunnerTaskSuccess && result.status != domain.RunnerTaskFailed {
+			// Cancellation can stop the execution context before the process
+			// exits. The workspace identity still supports cleanup after Exec
+			// has returned and released the sandbox.
+			switch result.status {
+			case domain.RunnerTaskSuccess, domain.RunnerTaskFailed, domain.RunnerTaskCanceled:
+			default:
 				return
 			}
 			if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity); err != nil {
@@ -895,7 +900,9 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 	} else {
 		result = d.executeProcess(ctx, task, command.Argv, runtime.CommandEnvironment(command))
 	}
-	result.outputs = collectTaskOutputs(workspace, task.Invocation)
+	if !boundWorkspace || result.status != domain.RunnerTaskCanceled && ctx.Err() == nil {
+		result.outputs = collectTaskOutputs(workspace, task.Invocation)
+	}
 	return result
 }
 
@@ -1542,7 +1549,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionBoundScriptRework
+var runnerVersion = domain.RunnerVersionBoundScriptCancellation
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

@@ -28,6 +28,11 @@ func testFixedNativeScript(t *testing.T, key string, existing *domain.Artifact) 
 
 func testFixedNativeWorkflow(t *testing.T, key string, existing *domain.Artifact, approvalID string) fixedNativeScriptFixture {
 	t.Helper()
+	return testFixedNativeWorkflowWithRework(t, key, existing, approvalID, false)
+}
+
+func testFixedNativeWorkflowWithRework(t *testing.T, key string, existing *domain.Artifact, approvalID string, rework bool) fixedNativeScriptFixture {
+	t.Helper()
 	f, claims, _ := testFixedWorkerCoordinator(t)
 	proposed, dispatch := coordinatorRun(key, f.actor)
 	proposed.ExecutionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
@@ -39,6 +44,9 @@ func testFixedNativeWorkflow(t *testing.T, key string, existing *domain.Artifact
 	proposed.WorkflowSnapshot.Edges = nil
 	if approvalID != "" {
 		proposed.WorkflowSnapshot.Nodes = append(proposed.WorkflowSnapshot.Nodes, domain.WorkflowNode{ID: approvalID, Type: "approval", Name: "Terminal review"})
+		if rework {
+			proposed.WorkflowSnapshot.Nodes[1].RejectTo = node.ID
+		}
 		proposed.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{ID: "review-report", Source: node.ID, Target: approvalID, When: "success"}}
 		proposed.Nodes[approvalID] = &domain.NodeRun{NodeID: approvalID, Status: "pending"}
 	}

@@ -365,7 +365,7 @@ test_status=0
 if (( test_status != 0 )); then exit "$test_status"; fi
 phases=(catalog apply verify recommission-catalog recommission-authorize recommission-verify recommission-worker-check)
 if [[ -n $workload_test ]]; then phases+=(recommission-stage-work recommission-seal-work); fi
-if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify cutover-runtime); fi
+if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify cutover-overgrant cutover-runtime); fi
 for phase in "${phases[@]}"; do
   if ! grep -Fq "restore socket fixture $phase verified owned Docker resources" "$scratch/test.raw"; then
     printf 'Missing successful Scylla maintenance transition %s\n' "$phase" >> "$scratch/test.raw"
@@ -384,6 +384,10 @@ if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_AUTHORITY verified v29 i
   printf 'Missing verified ordinary runtime cutover authority evidence\n' >> "$scratch/test.raw"
   exit 1
 fi
+if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_OVERGRANT verified API refusal before serving or heartbeat with excess v29 journal MODIFY' "$scratch/test.raw"; then
+  printf 'Missing verified API overgrant refusal evidence\n' >> "$scratch/test.raw"
+  exit 1
+fi
 if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences' "$scratch/test.raw"; then
   printf 'Missing verified ordinary API and Worker run, approval and restart evidence\n' >> "$scratch/test.raw"
   exit 1
@@ -397,7 +401,7 @@ if [[ -n $workload_test ]]; then
 fi
 if [[ -n $runner ]]; then
   cutover_subtest=mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority
-  subtests+=("$cutover_subtest" "$cutover_subtest/ordinary_runtime")
+  subtests+=("$cutover_subtest" "$cutover_subtest/overgrant_refusal" "$cutover_subtest/ordinary_runtime")
 fi
 for subtest in "${subtests[@]}"; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then

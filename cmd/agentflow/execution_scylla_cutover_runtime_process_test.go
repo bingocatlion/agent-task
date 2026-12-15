@@ -31,7 +31,7 @@ const (
 )
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
-	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string,
+	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string, overgrant bool,
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -90,6 +90,18 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			strings.Contains(string(output), " listening on ") || strings.Contains(string(output), " Worker ready ") || len(heartbeats()) != 0 {
 			t.Fatalf("expected cutover refusal %q before serving or heartbeat, got %v: %s", expected, err, redact.Replace(string(output)))
 		}
+	}
+	if overgrant {
+		// The controller has read back both grant sets. Only the API has
+		// an extra journal permission. Use the normal bound process and
+		// its real terminal digest without issuing any journal mutation.
+		if len(heartbeats()) != 0 {
+			t.Fatal("overgrant refusal requires an idle runtime")
+		}
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr),
+			"ScyllaDB runtime cutover failed during candidate identity, roles and immutable journals")
+		t.Log("RECOMMISSION_CUTOVER_OVERGRANT verified API refusal before serving or heartbeat with excess v29 journal MODIFY")
+		return
 	}
 	reject(command("api", cutoverFixtureAPIRole, apiPassword, strings.Repeat("0", 64), addr), "SHA-256")
 	reject(command("worker", f.intent.RuntimeRole, workerPassword, authorization, addr), "exact terminal authorization for this service")

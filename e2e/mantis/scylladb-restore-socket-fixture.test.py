@@ -215,7 +215,7 @@ class TestFixtureAdmission(unittest.TestCase):
     def test_recommission_refuses_replays_and_interrupted_phases_before_admission(self):
         self.controller.ready = mock.Mock()
         for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify", "recommission-worker-check",
-                      "cutover-catalog", "cutover-authorize", "cutover-verify", "cutover-runtime"):
+                      "cutover-catalog", "cutover-authorize", "cutover-verify", "cutover-overgrant", "cutover-runtime"):
             for previous in (phase, phase + "-pending", "apply"):
                 self.controller.state.update(mode="product", phase=previous)
                 with self.subTest(phase=phase, previous=previous), self.assertRaisesRegex(Refusal, "out of order"):
@@ -438,22 +438,26 @@ class TestFixtureAdmission(unittest.TestCase):
             self.assertEqual(c.cutover_evidence.call_count, 9)
 
             tables = fixture["runtime_tables"](runtime_plan_grants())
+            api = fixture["CUTOVER_API"]
+            excessive = {**tables, api: [*tables[api], fixture["CUTOVER_TABLE"]]}
             c.cutover_evidence.return_value = {"runtime_tables": tables}
+            with self.assertRaisesRegex(Refusal, "out of order"):
+                c.transition("cutover-runtime")
             os.environ[fixture["CUTOVER_API_PASSWORD"]] = "E" * 26
             os.environ[fixture["CUTOVER_WORKER_PASSWORD"]] = "E" * 26
             with self.assertRaisesRegex(Refusal, "independent"):
-                c.transition("cutover-runtime")
+                c.transition("cutover-overgrant")
             os.environ[fixture["CUTOVER_WORKER_PASSWORD"]] = "F" * 26
             with self.assertRaisesRegex(Refusal, "node identity"):
-                c.transition("cutover-runtime")
+                c.transition("cutover-overgrant")
             c.state["host_id"] = "original"
-            c.transition("cutover-runtime")
-            self.assertEqual(c.state["phase"], "cutover-runtime")
+            c.transition("cutover-overgrant")
+            self.assertEqual(c.state["phase"], "cutover-overgrant")
             self.assertEqual(c.state["mode"], "product")
             self.assertEqual(c.cutover_evidence.call_count, 12)
             self.assertEqual(denied[-4:], [fixture["ADMIN"], fixture["RESTORER"], fixture["WORKER"], role])
             self.assertEqual(len(writes), 5)
-            for statement, (name, scoped), secret in zip(writes[3:], tables.items(), ("E", "F")):
+            for statement, (name, scoped), secret in zip(writes[3:], excessive.items(), ("E", "F")):
                 self.assertTrue(statement.startswith(f"CREATE ROLE {name} WITH LOGIN=true AND SUPERUSER=false"))
                 self.assertEqual(statement.splitlines()[1:], [f"GRANT SELECT ON KEYSPACE {fixture['KEYSPACE']} TO {name};"] +
                                  [f"GRANT MODIFY ON TABLE {fixture['KEYSPACE']}.{table} TO {name};" for table in scoped])
@@ -463,6 +467,20 @@ class TestFixtureAdmission(unittest.TestCase):
                 c.exact_grants.assert_any_call(name, scoped, credentials=credentials)
                 c.roles.assert_any_call({name: (False, True)}, credentials, of=name)
             c.roles.assert_any_call({**final, **dict.fromkeys(tables, (False, True))}, (fixture["AUDITOR"], "A" * 26))
+
+            self.assertEqual(c.state["runtime_tables"], fixture["runtime_tables"](runtime_plan_grants()))
+            c.exact_grants.reset_mock()
+            c.transition("cutover-runtime")
+            self.assertEqual(writes[5:], [f"REVOKE MODIFY ON TABLE {fixture['KEYSPACE']}.{table} FROM {api};"])
+            self.assertEqual(c.state["phase"], "cutover-runtime")
+            self.assertEqual(c.state["mode"], "product")
+            self.assertEqual(c.cutover_evidence.call_count, 15)
+            self.assertEqual(denied[-4:], [fixture["ADMIN"], fixture["RESTORER"], fixture["WORKER"], role])
+            self.assertEqual(c.exact_grants.call_args_list,
+                             [mock.call(name, scoped) for name, scoped in excessive.items()] +
+                             [mock.call(name, scoped) for name, scoped in tables.items()] +
+                             [mock.call(name, scoped, credentials=(name, secret * 26))
+                              for (name, scoped), secret in zip(tables.items(), ("E", "F"))])
 
     def test_journal_needs_both_exact_scopes_with_identical_blobs(self):
         scopes = sorted(fixture["JOURNAL_SCOPES"])

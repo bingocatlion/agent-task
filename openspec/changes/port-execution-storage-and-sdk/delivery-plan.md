@@ -1667,6 +1667,10 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 规划回执另包含专用 SQL 029 的文件名、版本和 SHA-256，以及 API 和 Worker 各自拟用的权限。两者读取同一 keyspace，API 拟获 41 张业务表的写权限，Worker 拟获 18 张。10 张目录及迁移证据表保持只读。专用目录核验区分已应用 v28、已应用 v29 和中途停留的准备记录。SQL 029 定义正式写入裁决表，准备记录不能作为运行授权。目录、权限范围和只读回执的定向单测已通过。实际角色联调将在普通入口切换时验收。 [定向单测作业](https://github.com/bingocatlion/agent-task/actions/runs/49531880670)。
 
+`e78f2e83` 的 ARM64 三库复验再次通过真实 Runner 与只读规划。SQL 029 安装子用例在旧离线清单处提前拒绝，因为该清单要求所有管理账号停用，安装阶段需要已指定的 DBA。SQL 029 未验收通过，夹具清理退出码为 0。 [安装首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49539531818)。
+
+`1a566082` 令外层与嵌套重读使用同一个阶段角色清单。真实三库复验通过 SQL 029 安装、签发、签发者停用后的独立重放，以及两个 MySQL 停写配置的反向检查。普通 API 和 Worker 带精确权限启动并各自发布心跳。流程停在首个登录请求，测试客户端遗漏同源 `Origin`，API 返回 403。修订夹具用已迁移的原账号经回环登录入口建立会话。4.4 仍待通过普通 HTTP 派发、真实 Runner、审批、持久重启与幂等重放。 [普通运行时首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49544849007)。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

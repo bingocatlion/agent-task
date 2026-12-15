@@ -27,7 +27,6 @@ import (
 const (
 	cutoverFixtureAPIPasswordEnv    = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_API_PASSWORD"
 	cutoverFixtureWorkerPasswordEnv = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_WORKER_PASSWORD"
-	cutoverFixtureLogin             = "cutover-fixture-operator"
 )
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
@@ -37,7 +36,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
-	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true", "AGENTFLOW_PLATFORM_ADMINS=" + cutoverFixtureLogin}
+	env := []string{
+		"AGENTFLOW_AUTH_REQUIRED=true",
+		"AGENTFLOW_LOCAL_LOGIN_USER=" + myScyllaFixtureActor,
+		"AGENTFLOW_PLATFORM_ADMINS=" + myScyllaFixtureActor,
+	}
 	for _, setting := range f.environment(f.cli.source) {
 		name, _, _ := strings.Cut(setting, "=")
 		switch name {
@@ -148,6 +151,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		req.Header.Set("Origin", base)
 		if session != nil {
 			req.AddCookie(session)
 		}
@@ -168,17 +172,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		return resp.Cookies()
 	}
 	var identity struct{ User domain.User }
-	cookies := call(http.MethodPost, "/api/auth/register", map[string]string{
-		"login": cutoverFixtureLogin, "password": "cutover-fixture-only-passphrase",
-	}, &identity, http.StatusOK)
+	cookies := call(http.MethodPost, "/api/auth/local", nil, &identity, http.StatusOK)
 	for _, cookie := range cookies {
-		if cookie.Value != "" && cookie.HttpOnly {
+		if cookie.Name == "agentflow_user" && cookie.Value != "" && cookie.HttpOnly {
 			session = cookie
 			break
 		}
 	}
-	if session == nil || identity.User.ID <= 0 {
-		t.Fatal("ordinary API did not return an authenticated operator")
+	if session == nil || identity.User.ID != myScyllaFixtureUser {
+		t.Fatal("ordinary API did not authenticate the original migrated account")
 	}
 	const project, workflow, sandbox = "cutover-workbench", "cutover-workflow", "cutover-sandbox"
 	const proof = "Mantis v29 Runner proof"
@@ -362,6 +364,15 @@ func startCutoverFixtureProcess(t *testing.T, cmd *exec.Cmd, redact *strings.Rep
 		default:
 			_ = p.cmd.Process.Kill()
 			<-p.done
+		}
+		if t.Failed() {
+			body, _ := os.ReadFile(p.log)
+			sanitized := p.redact.Replace(string(body))
+			const tailLimit = 2048
+			if len(sanitized) > tailLimit {
+				sanitized = sanitized[len(sanitized)-tailLimit:]
+			}
+			t.Logf("cutover fixture %s diagnostics: %s", filepath.Base(p.cmd.Path), sanitized)
 		}
 	})
 	return p

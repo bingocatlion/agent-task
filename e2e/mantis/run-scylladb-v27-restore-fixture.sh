@@ -396,7 +396,8 @@ if [[ -n $workload_test ]]; then
   subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload)
 fi
 if [[ -n $runner ]]; then
-  subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority +    mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime)
+  cutover_subtest=mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority
+  subtests+=("$cutover_subtest" "$cutover_subtest/ordinary_runtime")
 fi
 for subtest in "${subtests[@]}"; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then

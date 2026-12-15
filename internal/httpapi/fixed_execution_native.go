@@ -23,6 +23,7 @@ type NativeFixedRunCommands interface {
 	ProjectAutoAvailable() bool
 	ReplayDispatch(context.Context, runstore.Dispatch) (domain.Run, error)
 	Submit(context.Context, domain.Run, runstore.Dispatch) (domain.Run, error)
+	CancelUnstarted(context.Context, string, string) error
 	Approve(context.Context, string, string, domain.HumanDecision, domain.User) error
 	DispatchSettled(context.Context, domain.Run) (bool, error)
 }
@@ -61,6 +62,14 @@ func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dis
 	}
 	stored, _, err := a.coordinator.Submit(ctx, run, dispatch)
 	return stored, err
+}
+
+func (a *scyllaFixedRunCommands) CanCancelUnstarted(ctx context.Context, runID string) (bool, error) {
+	return a.coordinator.CanCancelUnstarted(ctx, runID)
+}
+
+func (a *scyllaFixedRunCommands) CancelUnstarted(ctx context.Context, runID, projectID string) error {
+	return a.coordinator.CancelUnstartedForProject(ctx, runID, projectID)
 }
 
 func (a *scyllaFixedRunCommands) Approve(ctx context.Context, runID, projectID string, decision domain.HumanDecision, actor domain.User) error {
@@ -322,6 +331,37 @@ func (h *runsHandlers) nativeReject(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "run_decision_invalid"})
 	case errors.Is(err, scylladb.ErrFixedNativeApprovalScope):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "run_decision_denied"})
+	default:
+		respondDispatchRun(c, err)
+	}
+}
+
+func (h *runsHandlers) nativeCancel(c *gin.Context) {
+	actor, ok := h.requestUser(c.Request, true)
+	if !ok || actor == nil || actor.IsGuest || actor.ID <= 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return
+	}
+	runID := c.Param("id")
+	access, found, err := h.runAccessStore().RunAccess(runID)
+	if err != nil {
+		respondDispatchRun(c, err)
+		return
+	}
+	if !found || access.ID != runID || access.ProjectID == "" || access.PersonalWorkspace {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return
+	}
+	if !h.requireRunProjectAccess(c, access.ProjectID, true) {
+		return
+	}
+	err = h.native.CancelUnstarted(c.Request.Context(), runID, access.ProjectID)
+	switch {
+	case err == nil:
+		respond(c, nil)
+	case errors.Is(err, scylladb.ErrFixedRunAdmissionConflict), errors.Is(err, scylladb.ErrFixedAdmissionConflict),
+		errors.Is(err, scylladb.ErrFixedAdmissionCleanupRequired):
+		c.JSON(http.StatusConflict, gin.H{"error": "运行状态已变化，无法在执行前取消", "code": "run_cancel_conflict"})
 	default:
 		respondDispatchRun(c, err)
 	}

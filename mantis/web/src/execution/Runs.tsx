@@ -371,15 +371,18 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
     session.authRequired === false || session.user?.isPlatformAdmin ||
     session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace";
   const fixedRunner = session.executionMode === "fixed-runner";
+  const unstartedCancellation = session.runCancellationMode === "unstarted";
+  const checkCancel = unstartedCancellation && editable && !!run && !run.cancelRequested &&
+    (run.status === "queued" || (run.status === "running" && Object.values(run.nodes ?? {}).every(node => !node?.attempt)));
   const checkRework = fixedRunner && editable && run?.status === "waiting" && run.admissionState === "held" &&
     !run.pauseRequested && !run.cancelRequested &&
     run.workflowSnapshot?.nodes?.some(definition =>
       definition.type === "approval" && !!definition.rejectTo && run.nodes?.[definition.id]?.status === "waiting_approval");
   const revision = run?.revision;
   const workspaceCleanedAt = run?.workspaceCleanedAt;
-  const control = useQuery(useCallback((signal: AbortSignal) => checkRework
+  const control = useQuery(useCallback((signal: AbortSignal) => checkRework || checkCancel
     ? executionApi.runs.control(id, { signal: executionTransferSignal(signal) })
-    : Promise.resolve(undefined), [checkRework, id, revision, workspaceCleanedAt]));
+    : Promise.resolve(undefined), [checkRework, checkCancel, id, revision, workspaceCleanedAt]));
   const fixedRework = !!checkRework && control.value?.runId === id && control.value.projectId === projectId &&
     control.value.status === "waiting" && Array.isArray(control.value.allowedActions) && control.value.allowedActions.includes("runs_reject");
   if (live.scopeRejected) return <LoadFeedback error={live.scopeRejected === "project"
@@ -395,6 +398,9 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
     return record && (!node || node === nodeID) ? [{ nodeID, node: record, definition: definitions.find(item => item.id === nodeID) }] : [];
   });
   const active = !terminal(run.status);
+  const canCancel = active && !run.cancelRequested && (!unstartedCancellation ||
+    (checkCancel && control.value?.runId === id && control.value.projectId === projectId &&
+      control.value.allowedActions?.includes("runs_cancel")));
   const { parentRunId, parentNodeId } = run.executionContext ?? {};
   return (
     <Stack spacing={2}>
@@ -418,7 +424,9 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
             {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: run.pauseRequested ? "resume" : "pause" })}>
               {run.pauseRequested ? t("恢复运行", "Resume run") : t("暂停运行", "Pause run")}
             </Button>}
-            {active && !run.cancelRequested && <Button color="error" onClick={() => decide({ action: "cancel" })}>{t("取消运行", "Cancel run")}</Button>}
+            {canCancel && <Button color="error" onClick={() => decide({ action: "cancel" })}>
+              {unstartedCancellation && run.status === "queued" ? t("取消排队", "Cancel queued run") : t("取消运行", "Cancel run")}
+            </Button>}
             {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: "refresh-sop" })}>{t("刷新 LOOP 版本", "Refresh LOOP version")}</Button>}
             {!fixedRunner && !active && <Button color="error" onClick={() => decide({ action: "delete" })}>{t("删除运行", "Delete run")}</Button>}
           </Stack>}

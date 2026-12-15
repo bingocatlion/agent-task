@@ -20,6 +20,7 @@ type ExecutionStores struct {
 	Instances          *EngineInstancesRepo
 	Runners            *RunnersRepo
 	Projects           *ProjectsRepo
+	BusinessDomains    *BusinessDomainsRepo
 	Accounts           *AccountsRepo
 	Tokens             *TokensRepo
 	Assets             *AssetsRepo
@@ -65,6 +66,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 		Projects: &ProjectsRepo{db: db}, Accounts: &AccountsRepo{db: db}, Tokens: &TokensRepo{db: db},
 		Assets: &AssetsRepo{db: db}, Issues: &IssuesRepo{db: db}, Repositories: &RepositoriesRepo{db: db},
 		ProjectCredentials: &ProjectCredentialsRepo{db: db}, GitHTTPS: &GitHTTPSRepo{db: db, keys: keys},
+		BusinessDomains:  &BusinessDomainsRepo{db: db},
 		Notifications:    &NotificationsRepo{db: db, keys: keys},
 		ProjectSchedules: &ProjectSchedulesRepo{db: db},
 	}

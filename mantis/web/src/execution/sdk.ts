@@ -6,6 +6,7 @@ import type { AccessCall } from "./admin/access-api";
 import type { ConnectionsCall, NotificationCall } from "./admin/connections-api";
 import type { OperationsCall } from "./admin/operations-api";
 import type { AdminCall } from "./admin/sdk";
+import type { BusinessDomainCall } from "./business-domains-api";
 import type { WorkflowCall } from "./workflow-api";
 import {
   embeddedExecution, executionAssetUpload, executionOperation, executionSaveOpenFile, executionStreamOperation,
@@ -49,6 +50,7 @@ type WorkbenchCall =
   | { operation: "issue"; call: IssueCall }
   | { operation: "admin"; call: AdminCall }
   | { operation: "access"; call: AccessCall }
+  | { operation: "projectCatalog"; call: BusinessDomainCall }
   | { operation: "operations"; call: OperationsCall }
   | { operation: "connections"; call: ConnectionsCall }
   | { operation: "notifications"; call: NotificationCall }

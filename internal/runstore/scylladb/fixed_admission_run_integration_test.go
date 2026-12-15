@@ -332,3 +332,38 @@ func newFixedRunTestOp(t *testing.T) gocql.UUID {
 	}
 	return op
 }
+
+// An expired lease can leave a running graph with only pending nodes. Its
+// durable generation still belongs to Worker recovery, even without an owner.
+func TestScyllaExecutionCancelUnstartedAfterLeaseExpiry(t *testing.T) {
+	ctx, writer, reader, queue := openFixedAdmissionRunPair(t)
+	dispatch, initial := prepareFixedTestRun(t, ctx, writer, "expired-cancel", "expired-runner")
+	queued := enqueueFixedRunTest(t, ctx, queue, "expired-runner", initial.ID)
+	if _, err := writer.AttachFixedRunTicket(ctx, queued); err != nil {
+		t.Fatal(err)
+	}
+	held := reserveFixedRunTest(t, ctx, queue, queued)
+	if _, err := writer.ConfirmFixedRunHeld(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	coordinator := &FixedAdmissionCoordinator{runs: reader, queue: queue}
+	if allowed, err := coordinator.CanCancelUnstarted(ctx, initial.ID); err != nil || !allowed {
+		t.Fatalf("held before first claim: allowed=%t err=%v", allowed, err)
+	}
+	if _, err := writer.mutateRun(initial.ID, true, func(command runCommand) (runMutation, error) {
+		run := command.run
+		run.Generation = 1
+		return runMutation{run: run}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := coordinator.CanCancelUnstarted(ctx, initial.ID); err != nil || allowed {
+		t.Fatalf("expired first lease: allowed=%t err=%v", allowed, err)
+	}
+	if err := coordinator.CancelUnstartedForProject(ctx, initial.ID, dispatch.ProjectID); !errors.Is(err, ErrFixedRunAdmissionConflict) {
+		t.Fatalf("cancellation crossed expired first lease: %v", err)
+	}
+	if ticket, found, err := queue.ReadTicket(ctx, held.RunnerID, initial.ID); err != nil || !found || ticket != held {
+		t.Fatalf("late cancellation changed the Runner reservation: %v", err)
+	}
+}

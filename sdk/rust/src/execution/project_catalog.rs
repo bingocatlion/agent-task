@@ -12,6 +12,18 @@ use url::Url;
     rename_all_fields = "camelCase"
 )]
 pub enum ProjectCatalogCall {
+    ListBusinessDomains,
+    SaveBusinessDomain {
+        create_only: Option<bool>,
+        input: BusinessDomainInput,
+    },
+    AssignProjectBusinessDomain {
+        project_id: String,
+        input: BusinessDomainAssignmentInput,
+    },
+    GetProjectBusinessDomainHistory {
+        project_id: String,
+    },
     ListRepositories,
     GetRepository {
         repository_id: String,
@@ -47,6 +59,30 @@ pub enum ProjectCatalogCall {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BusinessDomainInput {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    active: bool,
+    // Preserve null versus [] when a manager round-trips the protected roster.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    manager_ids: Option<Vec<i64>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    viewer_ids: Option<Vec<i64>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BusinessDomainAssignmentInput {
+    business_domain_id: String,
+    expected_domain_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
@@ -76,6 +112,22 @@ pub struct JoinReviewInput {
 impl ProjectCatalogCall {
     pub(super) fn request(&self, base: &Url) -> Result<ExecutionRequest, Error> {
         let (operation, resource, body) = match self {
+            Self::ListBusinessDomains => (Operation::ListBusinessDomains, None, None),
+            Self::SaveBusinessDomain { input, .. } => (
+                Operation::SaveBusinessDomain,
+                None,
+                Some(encode_body(input)?),
+            ),
+            Self::AssignProjectBusinessDomain { project_id, input } => (
+                Operation::AssignProjectBusinessDomain,
+                Some(project_id.as_str()),
+                Some(encode_body(input)?),
+            ),
+            Self::GetProjectBusinessDomainHistory { project_id } => (
+                Operation::GetProjectBusinessDomainHistory,
+                Some(project_id.as_str()),
+                None,
+            ),
             Self::ListRepositories => (Operation::ListRepositories, None, None),
             Self::GetRepository { repository_id } => {
                 (Operation::GetRepository, Some(repository_id.as_str()), None)
@@ -123,6 +175,15 @@ impl ProjectCatalogCall {
         )?;
         request.body = body;
         match self {
+            Self::SaveBusinessDomain {
+                create_only: Some(value),
+                ..
+            } => {
+                request
+                    .url
+                    .query_pairs_mut()
+                    .append_pair("createOnly", if *value { "true" } else { "false" });
+            }
             Self::DeleteRepository { repository_id } => {
                 request
                     .url
@@ -146,6 +207,56 @@ impl ProjectCatalogCall {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn business_domains_preserve_create_only_rosters_and_expected_assignment() {
+        let compile = |call: Value| {
+            let workbench: crate::execution::WorkbenchCall =
+                serde_json::from_value(json!({"operation":"projectCatalog","call":call})).unwrap();
+            workbench
+                .request(&Url::parse("https://example.test/team/mantis/").unwrap())
+                .unwrap()
+        };
+        let list = compile(json!({"action":"listBusinessDomains"}));
+        assert_eq!(list.method, "GET");
+        assert_eq!(list.url.path(), "/team/mantis/api/business-domains");
+        assert!(list.body.is_none() && list.url.query().is_none());
+        let domain = json!({"id":"ops","name":"Operations","active":false,"managerIds":[7],"viewerIds":null});
+        let save = compile(json!({"action":"saveBusinessDomain","createOnly":true,"input":domain}));
+        assert_eq!(save.method, "PUT");
+        assert_eq!(save.url.path(), list.url.path());
+        assert_eq!(save.url.query(), Some("createOnly=true"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&save.body.unwrap()).unwrap(),
+            domain
+        );
+        let edit = compile(json!({"action":"saveBusinessDomain","input":domain}));
+        assert!(edit.url.query().is_none());
+        let change = json!({"businessDomainId":"","expectedDomainId":"ops","reason":"Clear"});
+        let assign = compile(
+            json!({"action":"assignProjectBusinessDomain","projectId":"team / test","input":change}),
+        );
+        assert_eq!(assign.method, "PUT");
+        assert_eq!(
+            assign.url.path(),
+            "/team/mantis/api/projects/team%20%2F%20test/business-domain"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&assign.body.unwrap()).unwrap(),
+            change
+        );
+        let history =
+            compile(json!({"action":"getProjectBusinessDomainHistory","projectId":"team / test"}));
+        assert_eq!(history.method, "GET");
+        assert_eq!(history.url.path(), format!("{}/history", assign.url.path()));
+        assert!(history.body.is_none() && history.url.query().is_none());
+        for invalid in [
+            json!({"action":"assignProjectBusinessDomain","projectId":"team","input":{"businessDomainId":"ops"}}),
+            json!({"action":"saveBusinessDomain","input":{"id":"ops","name":"Ops","active":true,"viewerIds":[]}}),
+        ] {
+            assert!(serde_json::from_value::<ProjectCatalogCall>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn preserves_catalog_filters_and_legacy_repository_fields() {

@@ -6,7 +6,7 @@ import "net/http"
 // Development mode intentionally grants authority when authentication is disabled.
 func businessDomainIdentity(h *deps, r *http.Request) (userID int64, canAdmin bool) {
 	user, ok := h.requestUser(r, true)
-	if !authRequired() {
+	if !h.authRequired() {
 		if ok {
 			return user.ID, true
 		}

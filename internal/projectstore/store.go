@@ -41,6 +41,14 @@ type TeamStore interface {
 	WithdrawProjectJoinRequest(id, userID int64) (domain.ProjectJoinRequest, error)
 }
 
+// BusinessDomainCatalog supplies the directory validated by project assignments.
+// A nil expected timestamp creates only. An edit compares the stored revision.
+type BusinessDomainCatalog interface {
+	BusinessDomains() ([]domain.BusinessDomain, error)
+	BusinessDomain(id string) (domain.BusinessDomain, error)
+	PutBusinessDomain(item domain.BusinessDomain, expectedUpdatedAt *time.Time) error
+}
+
 type BusinessDomains interface {
 	SetProjectBusinessDomain(projectID, expectedID, targetID string, actorID int64, reason string, ownerOnly bool) error
 	ProjectBusinessDomainHistory(projectID string) ([]domain.BusinessDomainAssignment, error)

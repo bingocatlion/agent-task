@@ -93,6 +93,11 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		storage.NotificationBindings != nil && storage.Notifications == nil {
 		return nil, nil, errors.New("fixed notification binding HTTP requires catalog, binding and trial adapters")
 	}
+	if storage.BusinessDomains != nil {
+		if _, ok := storage.Projects.(projectstore.BusinessDomains); !ok {
+			return nil, nil, errors.New("business domain catalog requires project assignment and history storage")
+		}
+	}
 	if storage.ProjectSchedules != nil {
 		_, source := storage.Issues.(issuestore.DispatchSource)
 		if e == nil || e.IssueDispatches() == nil || !source {
@@ -125,7 +130,10 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		runner.nativeGitCheckout = gitCheckout
 	}
 	autoRunner := native != nil && native.ProjectAutoAvailable()
-	accounts := &authHandlers{deps: d, fixedRunnerAuto: autoRunner, fixedNotifications: storage.Notifications != nil, fixedNotificationBindings: storage.NotificationBindings != nil}
+	_, unstartedCancellation := native.(*scyllaFixedRunCommands)
+	accounts := &authHandlers{deps: d, fixedRunnerAuto: autoRunner, fixedNotifications: storage.Notifications != nil,
+		fixedNotificationBindings: storage.NotificationBindings != nil, fixedUnstartedCancellation: unstartedCancellation,
+		fixedBusinessDomains: storage.BusinessDomains != nil}
 	tokens := &tokenHandlers{deps: d}
 	projects := &projectsHandlers{deps: d, store: storage.Projects}
 	catalog := &catalogHandlers{deps: d, workflowStore: storage.Workflows, assetStore: storage.Assets}
@@ -209,6 +217,9 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	}
 
 	registerFixedProjectRoutes(g, projects, credentials)
+	if storage.BusinessDomains != nil {
+		registerBusinessDomainRoutes(g, &businessDomainsHandlers{deps: d, catalog: storage.BusinessDomains}, projects)
+	}
 
 	registerFixedRepositoryRoutes(g, catalog)
 
@@ -274,6 +285,9 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	g.GET("/api/runs/:id/telemetry", run.run)
 	g.GET("/api/runs/:id/artifacts/:name", run.run)
 	g.POST("/api/runs/:id/approve", run.run)
+	if native != nil {
+		g.POST("/api/runs/:id/cancel", run.nativeCancel)
+	}
 	if e != nil {
 		if e.SupportsGateRejection() {
 			g.POST("/api/runs/:id/reject", run.rejectFixedApproval)
@@ -315,7 +329,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		g.POST(runnerWorkspaceRelayPath, handleRunnerWorkspaceRelay(e, controls))
 	}
 	d.api = g
-	registerFixedExecutionWeb(g, d, catalog, storage.Projects, autoRunner, storage.ProjectSchedules != nil)
+	registerFixedExecutionWeb(g, d, catalog, storage.Projects, storage.BusinessDomains, autoRunner, storage.ProjectSchedules != nil)
 
 	workerContext, cancel := context.WithCancel(ctx)
 	background := &Background{runnerControls: controls, stopRunnerSweeper: cancel}
@@ -423,7 +437,7 @@ func fixedExecutionUnavailable(c *gin.Context) {
 	c.JSON(http.StatusNotImplemented, gin.H{"error": "当前执行后端尚未接入此功能", "code": "fixed_execution_unsupported"})
 }
 
-func registerFixedExecutionWeb(g *gin.Engine, d *deps, catalog *catalogHandlers, projectCatalog projectstore.TeamStore, autoRunner, projectSchedules bool) {
+func registerFixedExecutionWeb(g *gin.Engine, d *deps, catalog *catalogHandlers, projectCatalog projectstore.TeamStore, domains projectstore.BusinessDomainCatalog, autoRunner, projectSchedules bool) {
 	g.GET("/api/capabilities", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"executionMode": "fixed-runner", "schedulerEnabled": false, "issueCalendarEnabled": d.issueCalendar != nil, "projectSchedulesEnabled": projectSchedules, "gitCheckoutEnabled": d.gitHTTPS != nil,
 			"runnerAutoAssignmentEnabled": autoRunner || d.engine.ProjectAutoRunnerAvailable(),
@@ -445,12 +459,21 @@ func registerFixedExecutionWeb(g *gin.Engine, d *deps, catalog *catalogHandlers,
 			}
 			flows = visible
 		}
-		c.JSON(http.StatusOK, gin.H{
+		payload := gin.H{
 			"executionMode": "fixed-runner", "schedulerEnabled": false, "issueCalendarEnabled": d.issueCalendar != nil, "projectSchedulesEnabled": projectSchedules,
 			"projects": domain.PublicProjects(d.filterVisibleProjects(c.Request, projects)),
 			"agents":   catalogAgents(agents), "sandboxes": sandboxes, "workflows": flows, "executors": repo.BuiltInExecutors(),
 			"repositories": catalog.publicRepositories(allowed, restricted),
-		})
+		}
+		if domains != nil {
+			items, err := domains.BusinessDomains()
+			if err != nil {
+				respond(c, err)
+				return
+			}
+			payload["businessDomains"] = items
+		}
+		c.JSON(http.StatusOK, payload)
 	})
 	static, err := fs.Sub(webassets.Files, ".")
 	if err != nil {

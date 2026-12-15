@@ -5,8 +5,11 @@ package httpapi
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
 	"agentflow/internal/workflowstore"
 
@@ -170,6 +174,82 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPut, "/api/runners/"+machine.RunnerID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
 	runnerHeaders := map[string]string{"Authorization": "Bearer " + machine.SessionToken}
 	const dispatchPath = "/api/runs/dispatch"
+	for _, tc := range []struct {
+		key        string
+		auto, held bool
+	}{
+		{"fixed-queued", false, false}, {"fixed-held", false, true},
+		{"auto-unassigned", true, false}, {"auto-held", true, true},
+	} {
+		key := "native-cancel-" + tc.key
+		payload := map[string]string{"workflowId": workflowID, "projectId": projectID, "dispatchKey": key}
+		if tc.auto {
+			payload["assignment"] = "auto"
+		} else {
+			payload["runnerId"] = machine.RunnerID
+		}
+		var queued domain.Run
+		request(http.MethodPost, dispatchPath, payload, hub, http.StatusCreated, &queued)
+		if tc.held {
+			if _, err := admission.PromoteNativeRunner(ctx, machine.RunnerID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, found, err := runs.ReadFixedRunAdmission(ctx, queued.ID)
+		if err != nil || !found || tc.held != (before.State == scylladb.FixedAdmissionHeld) ||
+			(tc.auto && !tc.held) != (before.RunnerID == "") {
+			t.Fatalf("%s precondition: state=%q runner=%q err=%v", key, before.State, before.RunnerID, err)
+		}
+		path := "/api/runs/" + queued.ID + "/cancel"
+		controlPath := "/api/runs/" + queued.ID + "/control"
+		var writerControl, viewerControl struct {
+			AllowedActions []string
+		}
+		request(http.MethodGet, controlPath, nil, member, http.StatusOK, &writerControl)
+		request(http.MethodGet, controlPath, nil, viewer, http.StatusOK, &viewerControl)
+		if !slices.Contains(writerControl.AllowedActions, "runs_cancel") || slices.Contains(viewerControl.AllowedActions, "runs_cancel") {
+			t.Fatalf("%s cancellation control disagrees with project permissions", key)
+		}
+		request(http.MethodPost, path, nil, nil, http.StatusUnauthorized, nil)
+		request(http.MethodPost, path, nil, viewer, http.StatusForbidden, nil)
+		request(http.MethodPost, path+"?projectId="+otherID, map[string]string{"projectId": otherID}, outsider, http.StatusForbidden, nil)
+		if err := actions.CancelUnstarted(ctx, queued.ID, otherID); !errors.Is(err, runstore.ErrRunDispatchForbidden) {
+			t.Fatalf("%s accepted a different project: %v", key, err)
+		}
+		writer, retry := member, owner
+		if tc.auto {
+			writer, retry = owner, hub
+		}
+		if tc.key == "fixed-queued" && os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") != "" {
+			verifyFixedExecutionBrowserControls(t, ctx, server.URL, "queued-cancel", projectID, queued.ID,
+				map[string]string{"OWNER": member["Cookie"], "VIEWER": viewer["Cookie"]})
+		}
+		var ack struct{ OK bool }
+		request(http.MethodPost, path, nil, writer, http.StatusOK, &ack)
+		after, found, err := runs.ReadFixedRunAdmission(ctx, queued.ID)
+		if !ack.OK || err != nil || !found || after.Run.Status != "cancelled" || after.Run.Generation != 0 ||
+			after.RunnerID != before.RunnerID || tc.auto && !tc.held && after.Ticket.RunID != "" {
+			t.Fatalf("%s cancellation: ack=%t state=%q status=%q err=%v", key, ack.OK, after.State, after.Run.Status, err)
+		}
+		request(http.MethodPost, path, nil, retry, http.StatusOK, nil)
+		// Embedding domain.Run would promote Run.UnmarshalJSON and discard
+		// the separate dispatchSettled field in this HTTP response.
+		var lookup struct {
+			ID       string `json:"id"`
+			Status   string `json:"status"`
+			Revision int    `json:"revision"`
+			Settled  bool   `json:"dispatchSettled"`
+		}
+		request(http.MethodGet, "/api/runs/by-dispatch-key/"+key+"?projectId="+projectID, nil, viewer, http.StatusOK, &lookup)
+		if !lookup.Settled || lookup.ID != queued.ID || lookup.Status != "cancelled" || lookup.Revision != after.Run.Revision {
+			t.Fatalf("%s lookup after retry: status=%q settled=%t revision=%d", key, lookup.Status, lookup.Settled, lookup.Revision)
+		}
+		var replay domain.Run
+		request(http.MethodPost, dispatchPath, payload, hub, http.StatusCreated, &replay)
+		if replay.ID != queued.ID || replay.Status != "cancelled" || replay.Revision != lookup.Revision {
+			t.Fatalf("%s dispatch replay changed the cancelled run", key)
+		}
+	}
 	const key = "native-http-linked-run"
 	byKey := "/api/runs/by-dispatch-key/" + key + "?projectId=" + projectID
 	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "runnerId": machine.RunnerID, "dispatchKey": key, "input": "hub input"}
@@ -186,7 +266,6 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	runPath := "/api/runs/" + run.ID
 	request(http.MethodGet, runPath, nil, viewer, http.StatusOK, nil)
 	request(http.MethodGet, runPath, nil, outsider, http.StatusForbidden, nil)
-	request(http.MethodPost, runPath+"/cancel", nil, owner, http.StatusNotImplemented, nil)
 	unsupported := stored
 	unsupported.ID, unsupported.Revision = "native-unsupported-workflow", 0
 	unsupported.Nodes = []domain.WorkflowNode{{ID: "review-only", Type: "approval"}}
@@ -211,6 +290,12 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	grant, err := claims.Claim(ctx, held.Ticket, "native-http-fixture-worker", guard, 25*time.Second, time.Minute)
 	if err != nil {
 		t.Fatal(err)
+	}
+	request(http.MethodPost, runPath+"/cancel", nil, owner, http.StatusConflict, nil)
+	var acquiredControl struct{ AllowedActions []string }
+	request(http.MethodGet, runPath+"/control", nil, owner, http.StatusOK, &acquiredControl)
+	if slices.Contains(acquiredControl.AllowedActions, "runs_cancel") {
+		t.Fatal("run controls advertised cancellation after the first Worker lease")
 	}
 	fence := scylladb.FixedWorkerLeaseFence{FirstClaim: guard, WorkerID: grant.WorkerID, Generation: grant.Generation}
 	script, err := scylladb.BuildFixedNativeScriptTask(held.Run)
@@ -298,6 +383,7 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPost, runPath+"/approve", stale, member, http.StatusConflict, nil)
 	request(http.MethodPost, runPath+"/approve", decision, member, http.StatusOK, nil)
 	request(http.MethodPost, runPath+"/approve", decision, member, http.StatusConflict, nil)
+	request(http.MethodPost, runPath+"/cancel", nil, member, http.StatusConflict, nil)
 	var lookup struct {
 		ID       string                     `json:"id"`
 		Status   string                     `json:"status"`

@@ -34,12 +34,14 @@ export type ExecutionSession = {
   readonly appDomain?: string;
   readonly admin?: boolean;
   readonly executionMode?: "fixed-runner";
+  readonly runCancellationMode?: "unstarted";
   readonly runnerAutoAssignmentEnabled?: boolean;
   readonly issueDispatchEnabled?: boolean;
   readonly issueClosureEnabled?: boolean;
   readonly issueDeletionEnabled?: boolean;
   readonly notificationsEnabled?: boolean;
   readonly notificationBindingsEnabled?: boolean;
+  readonly businessDomainsEnabled?: boolean;
 };
 export type PlatformTask = Omit<Schemas["Task"], "status"> & {
   readonly status: Schemas["Task"]["status"] | "abandoned";

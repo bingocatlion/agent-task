@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"context"
+
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
-	"context"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -31,7 +33,9 @@ func (h *runsHandlers) runControl(c *gin.Context) {
 		c.JSON(404, gin.H{"error": "任务不存在"})
 		return
 	}
-	if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
+	projectID := run.ExecutionContext.ProjectID
+	userID, ok := h.projectRunUser(c, projectID)
+	if !ok {
 		return
 	}
 	runnerStopping := false
@@ -43,11 +47,20 @@ func (h *runsHandlers) runControl(c *gin.Context) {
 		}
 		runnerStopping = len(active) > 0
 	}
+	canCancel := false
+	if commands, ok := h.native.(*scyllaFixedRunCommands); ok && userID > 0 &&
+		(run.Status == "queued" || run.Status == "running") && h.projectWriterAllowed(c, projectID, userID) {
+		canCancel, err = commands.CanCancelUnstarted(c.Request.Context(), run.ID)
+		if err != nil {
+			respondDispatchRun(c, err)
+			return
+		}
+	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, h.runControlPayload(run, runnerStopping))
+	c.JSON(200, h.runControlPayload(run, runnerStopping, canCancel))
 }
 
-func (h *runsHandlers) runControlPayload(run domain.Run, runnerStopping bool) gin.H {
+func (h *runsHandlers) runControlPayload(run domain.Run, runnerStopping, canCancel bool) gin.H {
 	mode, reason := "sop", ""
 	actions := []string{}
 	switch {
@@ -98,6 +111,9 @@ func (h *runsHandlers) runControlPayload(run domain.Run, runnerStopping bool) gi
 			}
 		}
 	}
+	if canCancel {
+		actions = append(actions, "runs_cancel")
+	}
 	return gin.H{"runId": run.ID, "projectId": run.ExecutionContext.ProjectID, "mode": mode, "status": run.Status, "pauseRequested": run.PauseRequested, "runnerStopping": runnerStopping, "waitingReason": reason, "allowedActions": actions, "acceptance": run.WorkflowSnapshot.GroupCompletion, "notice": "节点执行完成不等于测试通过或用户验收；以实际记录为准"}
 }
 func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
@@ -112,6 +128,6 @@ func (h *runsHandlers) rejectNonSOPControl(c *gin.Context, id string) bool {
 	if _, ok := h.projectRunUser(c, run.ExecutionContext.ProjectID); !ok {
 		return true
 	}
-	c.JSON(409, gin.H{"code": "NON_SOP_RUN", "error": "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行", "control": h.runControlPayload(run, false)})
+	c.JSON(409, gin.H{"code": "NON_SOP_RUN", "error": "该记录不执行 LOOP 节点，请使用普通对话工作区或新建 LOOP 运行", "control": h.runControlPayload(run, false, false)})
 	return true
 }

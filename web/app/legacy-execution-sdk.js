@@ -609,6 +609,14 @@
         if (method === "POST" && accepts()) return {operation: "createProject", input: input()};
         if (method === "PUT" && accepts()) return {operation: "updateProject", input: input()};
         return null;
+      case "/api/business-domains":
+        if (method === "GET" && accepts()) return projectCatalog("listBusinessDomains");
+        if (method === "PUT" && accepts("createOnly")) {
+          const createOnly = query.get("createOnly");
+          if (createOnly !== null && createOnly !== "true" && createOnly !== "false") return null;
+          return projectCatalog("saveBusinessDomain", {input: input(), createOnly: createOnly === null ? undefined : createOnly === "true"});
+        }
+        return null;
       case "/api/repositories":
         if (method === "GET" && accepts()) return projectCatalog("listRepositories");
         if (method === "POST" && accepts()) return projectCatalog("createRepository", {input: input()});
@@ -735,6 +743,12 @@
           if (method === "DELETE") return access("deleteProjectCredential", {projectId, credentialId});
         }
         return null;
+      }
+      if (suffix === "business-domain" && method === "PUT") {
+        return projectCatalog("assignProjectBusinessDomain", {projectId: id, input: input()});
+      }
+      if (suffix === "business-domain/history" && method === "GET") {
+        return projectCatalog("getProjectBusinessDomainHistory", {projectId: id});
       }
       if (suffix === "join-requests" && method === "POST") {
         return projectCatalog("requestJoin", {projectId: id, input: input()});

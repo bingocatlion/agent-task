@@ -38,6 +38,7 @@ const supported = new Set([
   "rollbackEvolutionAsset", "snoozeEvolutionFinding", "startEvolutionQueueItem", "suggestEvolutionSOPAssertions",
   "unpinEvolutionSample", "updateEvolutionBudget", "updateEvolutionSOPAssertions", "updateEvolutionSOPDetection",
   "updateEvolutionSOPPolicy", "wakeEvolutionSOP",
+  "listBusinessDomains", "saveBusinessDomain", "assignProjectBusinessDomain", "getProjectBusinessDomainHistory",
   "approveProjectJoinRequest", "createProjectJoinRequest", "createRepository", "deleteProject", "deleteRepository",
   "getRepository", "listGitHTTPHostChoices", "listGitHTTPSHostChoices", "listProjectJoinRequests", "listRepositories",
   "rejectProjectJoinRequest", "upsertRepository", "withdrawProjectJoinRequest",

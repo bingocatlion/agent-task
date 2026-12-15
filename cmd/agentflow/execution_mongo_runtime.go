@@ -139,6 +139,7 @@ func setupMongoExecutionHTTP(ctx context.Context, e *engine.Engine, stores *exec
 	storage := httpapi.ExecutionHTTPStorage{
 		Runs: stores.Runs, Projects: stores.Projects, Accounts: stores.Accounts, Tokens: stores.Tokens,
 		Workflows: stores.Workflows, Issues: stores.Issues, IssueCalendar: stores.Runs, Repositories: stores.Repositories,
+		BusinessDomains:    stores.BusinessDomains,
 		ProjectSchedules:   stores.ProjectSchedules,
 		ProjectCredentials: stores.ProjectCredentials, Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs,
 		GitHTTPS: stores.GitHTTPS, BasicUser: basicUser, BasicPass: basicPass,

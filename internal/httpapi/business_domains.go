@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,7 +23,15 @@ import (
 
 type businessDomainsHandlers struct {
 	*deps
+	catalog projectstore.BusinessDomainCatalog
 	reports businessReportCache
+}
+
+func registerBusinessDomainRoutes(g *gin.Engine, domains *businessDomainsHandlers, projects *projectsHandlers) {
+	g.GET("/api/business-domains", domains.domains)
+	g.PUT("/api/business-domains", domains.domains)
+	g.PUT("/api/projects/:id/business-domain", projects.businessDomainAssignment)
+	g.GET("/api/projects/:id/business-domain/history", projects.businessDomainAssignment)
 }
 
 var businessDomainIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -35,7 +45,7 @@ func (h *businessDomainsHandlers) canView(d domain.BusinessDomain, id int64, adm
 func (h *businessDomainsHandlers) domains(c *gin.Context) {
 	id, admin := businessDomainIdentity(h.deps, c.Request)
 	if c.Request.Method == http.MethodGet {
-		items, err := h.repo.BusinessDomains()
+		items, err := h.catalog.BusinessDomains()
 		if err != nil {
 			respond(c, err)
 			return
@@ -58,8 +68,8 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "标识须为 1–64 位字母、数字、下划线或短横线；名称须为 1–100 字，说明不超过 2000 字"})
 		return
 	}
-	old, err := h.repo.BusinessDomain(v.ID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	old, err := h.catalog.BusinessDomain(v.ID)
+	if missing, ok := apperr.As(err); err != nil && !(ok && missing.Kind == apperr.NotFound) && !errors.Is(err, gorm.ErrRecordNotFound) {
 		respond(c, err)
 		return
 	}
@@ -85,7 +95,12 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 				c.JSON(400, gin.H{"error": "管理员和查看者必须为不重复的有效用户"})
 				return
 			}
-			if _, ok := h.repo.User(uid); !ok {
+			_, ok, lookupErr := h.accountStorage().Identity(uid)
+			if lookupErr != nil {
+				respond(c, lookupErr)
+				return
+			}
+			if !ok {
 				c.JSON(400, gin.H{"error": "授权用户不存在"})
 				return
 			}
@@ -96,7 +111,7 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 	if err == nil && !createOnly {
 		expected = &old.UpdatedAt
 	}
-	if err := h.repo.PutBusinessDomain(v, expected); err != nil {
+	if err := h.catalog.PutBusinessDomain(v, expected); err != nil {
 		if errors.Is(err, repo.ErrBusinessDomainConflict) {
 			c.JSON(409, gin.H{"error": err.Error()})
 			return
@@ -108,7 +123,7 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 		}
 		return
 	}
-	saved, err := h.repo.BusinessDomain(v.ID)
+	saved, err := h.catalog.BusinessDomain(v.ID)
 	if err != nil {
 		respond(c, err)
 		return

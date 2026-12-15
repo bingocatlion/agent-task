@@ -277,16 +277,70 @@ func (c *FixedAdmissionCoordinator) rejectFixedAdmissionTicket(ctx context.Conte
 	return c.queue.Reject(ctx, ticket, admissionOperation(ticket.RunID, ticket.Epoch, "reject"))
 }
 
+// CanCancelUnstarted is a snapshot for controls. The run mutation still
+// arbitrates cancellation against a concurrent first Worker claim.
+func (c *FixedAdmissionCoordinator) CanCancelUnstarted(ctx context.Context, runID string) (bool, error) {
+	command, found, err := c.runs.readFixedRunCommand(ctx, runID)
+	if err != nil || !found {
+		return false, err
+	}
+	run, evidence := command.run, command.fixedAdmission
+	if command.state != commandActive || run.ID != runID || run.ExecutionContext.ProjectID == "" ||
+		run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" || evidence.Settled != nil ||
+		run.Status != "queued" && run.Status != "running" || fixedRunEverStarted(run) || !fixedRunDrained(command) {
+		return false, nil
+	}
+	if evidence.Auto != nil {
+		return !evidence.Auto.Cancelled, nil
+	}
+	if evidence.Queued != nil {
+		return true, nil
+	}
+	// A fixed dispatch may still be between enqueue and ticket attachment.
+	ticket, found, err := c.queue.ReadTicket(ctx, evidence.RunnerID, runID)
+	return found && (ticket.State == FixedAdmissionQueued || ticket.State == FixedAdmissionHeld), err
+}
+
 // CancelUnstarted commits cancellation to the run before it changes the
 // Runner ledger. A concurring reservation then has to replay into a terminal
 // run and can never make it eligible for execution.
 func (c *FixedAdmissionCoordinator) CancelUnstarted(ctx context.Context, runID string) (domain.Run, error) {
+	return c.cancelUnstarted(ctx, runID, "")
+}
+
+// CancelUnstartedForProject binds a user cancellation to the authorized project.
+// Internal recovery may return a different terminal outcome on replay, which
+// must never be acknowledged as a successful user cancellation.
+func (c *FixedAdmissionCoordinator) CancelUnstartedForProject(ctx context.Context, runID, projectID string) error {
+	if projectID == "" {
+		return runstore.ErrRunDispatchForbidden
+	}
+	run, err := c.cancelUnstarted(ctx, runID, projectID)
+	if err != nil {
+		return err
+	}
+	if run.ID != runID || run.ExecutionContext.ProjectID != projectID || run.Status != "cancelled" || fixedRunEverStarted(run) {
+		return ErrFixedRunAdmissionConflict
+	}
+	return nil
+}
+
+func (c *FixedAdmissionCoordinator) cancelUnstarted(ctx context.Context, runID, projectID string) (domain.Run, error) {
 	current, found, err := c.runs.ReadFixedRunAdmission(ctx, runID)
 	if err != nil || !found {
 		if err == nil {
 			err = runstore.ErrRunDispatchNotFound
 		}
 		return domain.Run{}, err
+	}
+	if projectID != "" {
+		run := current.Run
+		if run.ID != runID || run.ExecutionContext.ProjectID != projectID || run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" {
+			return domain.Run{}, runstore.ErrRunDispatchForbidden
+		}
+		if fixedRunEverStarted(run) || domain.TerminalRunStatus(run.Status) && run.Status != "cancelled" {
+			return domain.Run{}, ErrFixedRunAdmissionConflict
+		}
 	}
 	if current.Run.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		if current.State == FixedAdmissionReleased || current.State == FixedAdmissionRejected {

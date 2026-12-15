@@ -26,6 +26,7 @@ import (
 type ExecutionHTTPStorage struct {
 	Runs                 runstore.HTTPStore
 	Projects             projectstore.TeamStore
+	BusinessDomains      projectstore.BusinessDomainCatalog
 	Accounts             accountstore.Store
 	Tokens               tokenstore.Store
 	Workflows            workflowstore.Store

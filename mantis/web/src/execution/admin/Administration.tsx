@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { Box, ListItemButton, MenuItem, Paper, Stack, TextField } from "@mui/material";
 import { useShell } from "../../Shell";
+import { BusinessDomainCatalog, supportsBusinessDomains } from "../BusinessDomains";
 import { routeHref } from "../navigation";
 import { ModelCredentials, PlatformAccess, ProjectAccess, ProjectCredentials, Tokens } from "./AccessAdmin";
 import { CatalogAdmin, catalog } from "./CatalogAdmin";
@@ -19,6 +20,7 @@ const pages = {
   credentials: ["项目凭证", "Project credentials"],
   tokens: ["API 令牌", "API tokens"],
   access: ["项目权限", "Project access"],
+  "business-domains": ["业务域", "Business domains"],
   bots: ["机器人", "Bots"],
   knowledge: ["知识源", "Knowledge sources"],
   collaboration: ["协作", "Collaboration"],
@@ -36,7 +38,8 @@ const administratorPages = new Set<Page>(["platform-access", "platform"]);
 export function Administration({ id, scope }: { id: string; scope: Scope }) {
   const { t } = useShell();
   const all = Object.keys(pages) as Page[];
-  const available = all.filter(page => !administratorPages.has(page) || scope.session.user?.isPlatformAdmin);
+  const available = all.filter(page => page === "business-domains" ? supportsBusinessDomains(scope.session) :
+    !administratorPages.has(page) || scope.session.user?.isPlatformAdmin);
   const page = all.includes(id as Page) ? id as Page : "runners";
   const permitted = available.includes(page);
   return <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: { md: "flex-start" } }}>
@@ -53,14 +56,16 @@ export function Administration({ id, scope }: { id: string; scope: Scope }) {
     </Paper>
     <Box component="section" aria-label={t(...pages[page])} sx={{ flex: 1, minWidth: 0, width: "100%" }}>
       {permitted ? <AdminContent key={page + "/" + scope.project + "/" + scope.session.user?.id} page={page} scope={scope} />
-        : <Denied />}
+        : <Denied unavailable={page === "business-domains"} />}
     </Box>
   </Stack>;
 }
 
-function Denied() {
+function Denied({ unavailable }: { unavailable: boolean }) {
   const { t } = useShell();
-  return <Paper variant="outlined" role="alert" sx={{ p: 2 }}>{t("只有平台管理员可以访问此页面。", "Only platform administrators can access this page.")}</Paper>;
+  return <Paper variant="outlined" role="alert" sx={{ p: 2 }}>{unavailable
+    ? t("当前执行服务未提供业务域管理。", "This execution service does not provide business domain management.")
+    : t("只有平台管理员可以访问此页面。", "Only platform administrators can access this page.")}</Paper>;
 }
 
 function AdminContent({ page, scope }: { page: Page; scope: Scope }) {
@@ -71,6 +76,7 @@ function AdminContent({ page, scope }: { page: Page; scope: Scope }) {
     case "models": return <ModelCredentials scope={scope} />;
     case "tokens": return <Tokens scope={scope} />;
     case "access": return <ProjectAccess scope={scope} />;
+    case "business-domains": return <BusinessDomainCatalog />;
     case "platform-access": return <PlatformAccess />;
     default: return <Operations page={page as OperationPage} scope={scope} />;
   }

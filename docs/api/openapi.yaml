@@ -1025,7 +1025,10 @@ paths:
                   pauseRequested: {type: boolean}
                   runnerStopping: {type: boolean, description: A Run task is still active during a requested pause.}
                   waitingReason: {type: string}
-                  allowedActions: {type: array, items: {type: string}}
+                  allowedActions:
+                    type: array
+                    description: ScyllaDB includes runs_cancel while the project writer can still cancel before the first Worker lease.
+                    items: {type: string}
                   acceptance: {type: [object, "null"]}
                   notice: {type: string}
         "403":
@@ -7425,6 +7428,7 @@ paths:
     post:
       tags: [Runs]
       operationId: cancelRun
+      description: Cancels a run using the configured execution backend. ScyllaDB cancels queued or reserved runs before the first Worker lease and safely replays cancellation of the same run.
       responses:
         "200":
           $ref: "#/components/responses/Ok"
@@ -7432,6 +7436,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Run not found
+        "409":
+          description: The run has already started or reached a different terminal state.
+        "503":
+          description: The cancellation or its durable settlement could not be confirmed.
   /api/runs/{runId}/pause:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -9992,6 +10004,11 @@ components:
           enum: [fixed-runner]
           readOnly: true
           description: Reported by the current-session endpoint when using the fixed Runner runtime.
+        runCancellationMode:
+          type: string
+          enum: [unstarted]
+          readOnly: true
+          description: Reported when the runtime permits cancellation only before the first Worker lease.
         runnerAutoAssignmentEnabled:
           type: boolean
           readOnly: true
@@ -10016,6 +10033,10 @@ components:
           type: boolean
           readOnly: true
           description: Whether notification bot bindings are available in the fixed runtime.
+        businessDomainsEnabled:
+          type: boolean
+          readOnly: true
+          description: Whether the fixed runtime provides the business domain directory and project assignments.
     ExecutionIdentity:
       type: object
       required: [id, loginName, isGuest]

@@ -7,6 +7,7 @@ import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
 import { DataTable, LoadFeedback, useShell } from "../Shell";
 import { canManage, executionApi } from "./api";
 import type { Session } from "./api";
+import { ProjectBusinessDomain, supportsBusinessDomains } from "./BusinessDomains";
 import { routeHref } from "./navigation";
 import { errorText, useQuery } from "./query";
 
@@ -67,6 +68,7 @@ function ProjectDetail({ id, session, refresh }: { id: string; session: Session;
             {editable && <Button onClick={() => setEdit(true)}>{t("编辑项目", "Edit project")}</Button>}
           </Stack>
           <Typography color="text.secondary" sx={{ whiteSpace: "pre-wrap" }}>{project.description || t("暂无描述", "No description")}</Typography>
+          {supportsBusinessDomains(session) && <ProjectBusinessDomain project={project} session={session} refresh={saved} />}
           <Stack direction="row" spacing={1}>
             <Button href={routeHref("issues", "", id)}>{t("项目需求", "Project requirements")}</Button>
             <Button href={routeHref("runs", "", id)}>{t("项目运行", "Project runs")}</Button>

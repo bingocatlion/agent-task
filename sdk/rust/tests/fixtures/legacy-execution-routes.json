@@ -1,14 +1,17 @@
 [
+  ["assignProjectBusinessDomain", {"path":"/api/projects/example-project/business-domain","method":"PUT","body":{"businessDomainId":"ops","expectedDomainId":"","reason":"Initial"}}],
   ["captureRunWorkspaceCheckpoint", {"path":"/api/runs/example-run/workspace/checkpoint","method":"POST"}],
   ["createSyncConfig", {"path":"/api/sync/config","method":"POST","body":{"autoSyncEnabled":false}}],
   ["getAgentRevision", {"path":"/api/agents/example-agent/revisions/example-revision","method":"GET"}],
   ["getKnowledgeConnector", {"path":"/api/knowledge/connectors/example-connector","method":"GET"}],
+  ["getProjectBusinessDomainHistory", {"path":"/api/projects/example-project/business-domain/history","method":"GET"}],
   ["getRepository", {"path":"/api/repositories/example-repository","method":"GET"}],
   ["getRunAssetPins", {"path":"/api/runs/example-run/asset-pins","method":"GET"}],
   ["getRunControl", {"path":"/api/runs/example-run/control","method":"GET"}],
   ["getRunWorkspaceCheckpointStatus", {"path":"/api/runs/example-run/workspace/checkpoint","method":"GET"}],
   ["getSyncConfig", {"path":"/api/sync/config","method":"GET"}],
   ["listBotUserBindings", {"path":"/api/bot-bindings","method":"GET"}],
+  ["listBusinessDomains", {"path":"/api/business-domains","method":"GET"}],
   ["listEvolutionPolicies", {"path":"/api/evolution/policies?projectId=example-project","method":"GET"}],
   ["listEvolutionProposals", {"path":"/api/evolution/proposals?projectId=example-project","method":"GET"}],
   ["listEvolutionSOPs", {"path":"/api/evolution/sops?projectId=example-project","method":"GET"}],
@@ -18,5 +21,6 @@
   ["listSyncLogs", {"path":"/api/sync/logs","method":"GET"}],
   ["resetEvolutionSOPBaseline", {"path":"/api/evolution/sops/example-workflow/baseline/reset?projectId=example-project","method":"POST","body":{}}],
   ["revokeBotUserBinding", {"path":"/api/bot-bindings/example-binding","method":"DELETE"}],
+  ["saveBusinessDomain", {"path":"/api/business-domains?createOnly=true","method":"PUT","body":{"id":"ops","name":"Operations","active":true,"managerIds":[1],"viewerIds":[]}}],
   ["waitForRun", {"path":"/api/runs/example-run/wait?timeoutSec=0","method":"GET"}]
 ]

@@ -46,12 +46,23 @@ func TestScyllaRecommissionFixtureHTTP(t *testing.T) {
 
 type recommissionObservedResponse struct {
 	http.ResponseWriter
-	status int
+	status    int
+	claimBody *bytes.Buffer
 }
 
 func (w *recommissionObservedResponse) WriteHeader(status int) {
 	w.status = status
 	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *recommissionObservedResponse) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if w.claimBody != nil && w.status == http.StatusOK {
+		_, _ = w.claimBody.Write(data)
+	}
+	return w.ResponseWriter.Write(data)
 }
 
 func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores scylladb.MySQLScyllaRecommissionWorkerStores,
@@ -73,16 +84,32 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 	var mu sync.Mutex
 	posts := make(map[string]int)
 	responses := make(map[string]int)
+	claims := make(map[string]int)
+	invalidClaims := 0
 	ready := make(chan struct{})
 	var firstHeartbeat sync.Once
 	handler := httpapi.NewFixedRunnerLeaseHandler(stores.Runners, stores.Tasks)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		observed := &recommissionObservedResponse{ResponseWriter: w, status: http.StatusOK}
+		observed := &recommissionObservedResponse{ResponseWriter: w}
+		if r.Method == http.MethodPost && r.URL.Path == "/runners/tasks/claim" {
+			observed.claimBody = &bytes.Buffer{}
+		}
 		handler.ServeHTTP(observed, r)
 		mu.Lock()
 		responses[fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, observed.status)]++
 		if r.Method == http.MethodPost && observed.status == http.StatusOK {
 			posts[r.URL.Path]++
+			if observed.claimBody != nil {
+				var reply struct {
+					Task domain.RunnerTask `json:"task"`
+				}
+				if json.Unmarshal(observed.claimBody.Bytes(), &reply) != nil || reply.Task.ID == "" ||
+					reply.Task.RunID != run.ID || reply.Task.RunnerID != runnerID || reply.Task.Attempt != 1 {
+					invalidClaims++
+				} else {
+					claims[reply.Task.ID]++
+				}
+			}
 			if r.URL.Path == "/runners/heartbeat" {
 				firstHeartbeat.Do(func() { close(ready) })
 			}
@@ -161,8 +188,13 @@ func verifyRecommissionRunnerDaemon(t *testing.T, ctx context.Context, stores sc
 	}
 	mu.Lock()
 	requests := maps.Clone(posts)
+	claimed := maps.Clone(claims)
+	badClaims := invalidClaims
 	mu.Unlock()
-	verifyRecommissionRunnerTaskHTTP(t, stores, run, requests)
+	if badClaims != 0 {
+		t.Fatalf("Runner received %d invalid or out-of-scope claim responses", badClaims)
+	}
+	verifyRecommissionRunnerTaskHTTP(t, stores, run, requests, claimed)
 	fmt.Println("RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect")
 }
 
@@ -183,9 +215,9 @@ func checkBadRunnerSession(t *testing.T, ctx context.Context, base string) {
 	}
 }
 
-func verifyRecommissionRunnerTaskHTTP(t *testing.T, stores scylladb.MySQLScyllaRecommissionWorkerStores, run domain.Run, posts map[string]int) {
+func verifyRecommissionRunnerTaskHTTP(t *testing.T, stores scylladb.MySQLScyllaRecommissionWorkerStores, run domain.Run, posts, claims map[string]int) {
 	t.Helper()
-	if posts["/runners/heartbeat"] == 0 || posts["/runners/disconnect"] != 1 || posts["/runners/tasks/claim"] != 2 {
+	if posts["/runners/heartbeat"] == 0 || posts["/runners/disconnect"] != 1 || len(claims) != 2 {
 		t.Fatalf("missing Runner heartbeat, two successful task claims or graceful disconnect: %v", posts)
 	}
 	var script, cleanup domain.RunnerTask
@@ -210,7 +242,7 @@ func verifyRecommissionRunnerTaskHTTP(t *testing.T, stores scylladb.MySQLScyllaR
 			t.Fatal("missing successful native script or cleanup receipt")
 		}
 		path := "/runners/tasks/" + task.ID
-		if posts[path+"/start"] != 1 || posts[path+"/events"] == 0 || posts[path+"/complete"] != 1 {
+		if claims[task.ID] != 1 || posts[path+"/start"] != 1 || posts[path+"/events"] == 0 || posts[path+"/complete"] != 1 {
 			t.Fatalf("missing ordinary HTTP calls for the %q task: %v", task.Action, posts)
 		}
 		kind, result := "stdout", "recommission-ok"

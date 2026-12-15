@@ -41,6 +41,9 @@ type Service struct {
 	Concurrency int
 	// FixedRunnerOnly limits a guarded migration Worker to fixed Runner work.
 	FixedRunnerOnly bool
+	// RequireHeartbeat stops a commissioned Worker on its first failed renewal.
+	// The caller publishes the initial heartbeat and removes it after Run returns.
+	RequireHeartbeat bool
 }
 
 func (w Service) Run(ctx context.Context) error {
@@ -49,14 +52,14 @@ func (w Service) Run(ctx context.Context) error {
 		w.LeaseTTL < time.Second || w.Poll <= 0 || w.Concurrency < 1 {
 		return errors.New("invalid ScyllaDB execution Worker configuration")
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	var processes sync.WaitGroup
 	defer func() {
-		cancel()
+		cancel(nil)
 		processes.Wait()
 	}()
 	processes.Go(func() {
-		w.runPeriodic(ctx, ServiceHeartbeatTTL/3, "heartbeat", func(ctx context.Context) error {
+		w.runHeartbeat(ctx, cancel, func(ctx context.Context) error {
 			return w.Instances.HeartbeatInstance(ctx, w.Instance, ServiceHeartbeatTTL)
 		})
 	})
@@ -101,11 +104,48 @@ func (w Service) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			if cause := context.Cause(ctx); w.RequireHeartbeat && errors.Is(cause, errHeartbeatFailed) {
+				return cause
+			}
 			return nil
 		case id := <-loop.done:
 			delete(loop.active, id)
 		case <-ticks.C:
 			w.schedule(ctx, &loop)
+		}
+	}
+}
+
+var errHeartbeatFailed = errors.New("ScyllaDB execution Worker heartbeat renewal failed")
+
+func (w Service) runHeartbeat(ctx context.Context, stop context.CancelCauseFunc, renew func(context.Context) error) {
+	const interval = ServiceHeartbeatTTL / 3
+	if !w.RequireHeartbeat {
+		w.runPeriodic(ctx, interval, "heartbeat", renew)
+		return
+	}
+
+	ticks := time.NewTicker(interval)
+	defer ticks.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
+			if ctx.Err() != nil {
+				return
+			}
+			// Bound the write to one renewal interval to leave time to drain.
+			attempt, cancel := context.WithTimeout(ctx, interval)
+			err := renew(attempt)
+			if err == nil {
+				err = attempt.Err()
+			}
+			cancel()
+			if err != nil {
+				stop(fmt.Errorf("%w: %w", errHeartbeatFailed, err))
+				return
+			}
 		}
 	}
 }
@@ -157,7 +197,7 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 		delete(scan.held, runnerID)
 	}
 	for _, ticket := range tickets {
-		if len(scan.active) >= w.Concurrency {
+		if len(scan.active) >= w.Concurrency || w.RequireHeartbeat && ctx.Err() != nil {
 			return
 		}
 		scan.held[runnerID] = ticket.Sequence

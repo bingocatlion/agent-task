@@ -290,6 +290,19 @@ cmp scylla-recommission-decision.json scylla-recommission-decision-verified.json
 
 准入核验验证实际登录、有效权限、退役角色清单和两个 MySQL 围栏。它从 053 归档按物理表 ID 重建 v26 封存摘要，再对比恢复后的项目与原生历史。回执中的 `workerLoginVerified` 表示该角色通过首次启动前的只读核验。首次心跳、固定 Runner 执行以及新增业务记录后的重启继续按 4.4 验收。
 
+### 启动已授权的 Worker 进程
+
+在恢复后的项目仍与已验收的历史一致时，用独立验证的 v28 终态文件设置启动摘要。使用同一个审计角色、新 Worker 密码与两个 MySQL 只读连接。启动时从 ScyllaDB 终态记录和原围栏重建交接范围，核对两套 MySQL 持久停写，再在持锁期间发布第一个心跳。
+
+```bash
+export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_AUTHORIZATION_SHA256
+MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_AUTHORIZATION_SHA256="$(shasum -a 256 scylla-recommission-decision-verified.json | awk '{print $1}')"
+export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_AUDITOR_USERNAME="$SCYLLA_RETURN_AUDITOR"
+./mantis-execution -db-driver scylladb -role worker -worker-concurrency 1
+```
+
+日志中的 `schema_version=28` 和持久心跳确认进入专用 Worker 入口。Worker 运行固定 Runner 调度，心跳续期失败时停止，退出时清除自身心跳。新运行产生业务写入后的重启与普通 API 回切继续按 4.4 验收。
+
 ### v3 三库恢复验收夹具
 
 `e2e/mantis/scylladb-restore-socket-fixture.py` 管理一次性 ScyllaDB 节点。它要求本机预缓存上述固定摘要的 arm64 镜像。分别准备绑定回环端口的原 MySQL 和候选 MySQL，确认实例 UUID 不同。原库夹具账号额外获得 `PERSIST_RO_VARIABLES_ADMIN`，供故障注入验证失去持久围栏时拒绝写入。候选只读账号使用写后审计所需权限。

@@ -352,7 +352,8 @@ for phase in catalog apply verify recommission-catalog recommission-authorize re
 done
 for subtest in mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision \
-  mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation; do
+  mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation \
+  mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then
     printf 'Missing successful three-store subtest %s\n' "$subtest" >> "$scratch/test.raw"
     exit 1

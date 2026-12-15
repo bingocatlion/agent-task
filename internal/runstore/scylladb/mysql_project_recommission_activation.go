@@ -28,29 +28,54 @@ func VerifyMySQLScyllaWorkerActivation(ctx context.Context, candidate MySQLScyll
 	original, returned *sql.DB, handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent,
 	decisionRole, verifiedDecisionSHA256 string,
 ) (MySQLScyllaWorkerActivationReceipt, error) {
-	var zero, result MySQLScyllaWorkerActivationReceipt
-	if auditorPassword == "" || workerPassword == "" || auditorPassword == workerPassword || original == nil || returned == nil ||
-		!validMySQLHistorySHA256(verifiedDecisionSHA256) {
-		return zero, errors.New("ScyllaDB Worker activation requires distinct credentials, both frozen MySQL stores and the independently verified decision SHA-256")
+	if err := validateScyllaWorkerActivation(auditorPassword, workerPassword, original, returned, verifiedDecisionSHA256); err != nil {
+		return MySQLScyllaWorkerActivationReceipt{}, err
 	}
+	target, err := openScyllaWorkerActivationTarget(ctx, candidate, auditorPassword, workerPassword, handoff, intent, decisionRole)
+	if err != nil {
+		return MySQLScyllaWorkerActivationReceipt{}, err
+	}
+	defer target.admin.Close()
+	defer target.recommission.worker.Close()
+	return target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256, nil)
+}
+
+func validateScyllaWorkerActivation(auditorPassword, workerPassword string, original, returned *sql.DB, decisionSHA256 string) error {
+	if auditorPassword == "" || workerPassword == "" || auditorPassword == workerPassword || original == nil || returned == nil ||
+		!validMySQLHistorySHA256(decisionSHA256) {
+		return errors.New("ScyllaDB Worker activation requires distinct credentials, both frozen MySQL stores and the independently verified decision SHA-256")
+	}
+	return nil
+}
+
+func openScyllaWorkerActivationTarget(ctx context.Context, candidate MySQLScyllaCandidate, auditorPassword, workerPassword string,
+	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent, decisionRole string,
+) (*mySQLScyllaTarget, error) {
 	cfg := candidate.Administrator
 	cfg.Username, cfg.Password = intent.Restore.Return.ScyllaAuditor, auditorPassword
 	target, err := openWorkerRecommissionTarget(ctx, candidate, cfg, handoff, intent, false)
 	if err != nil {
-		return zero, err
+		return nil, err
 	}
-	defer target.admin.Close()
 	if err := target.checkRecommissionDecisionRoleName(decisionRole, intent.NextWorkerRole); err != nil {
-		return zero, err
+		target.admin.Close()
+		return nil, err
 	}
 	state := target.recommission
 	state.decisionRole = decisionRole
 	cfg.Username, cfg.Password = intent.NextWorkerRole, workerPassword
 	state.worker, err = OpenConnection(ctx, cfg)
 	if err != nil {
-		return zero, err
+		target.admin.Close()
+		return nil, err
 	}
-	defer state.worker.Close()
+	return target, nil
+}
+
+func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Context, original, returned *sql.DB,
+	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent, verifiedDecisionSHA256 string, publish func(context.Context) error,
+) (MySQLScyllaWorkerActivationReceipt, error) {
+	var zero, result MySQLScyllaWorkerActivationReceipt
 	baseline, err := newScyllaRecommissionBaseline()
 	if err != nil {
 		return zero, err
@@ -76,13 +101,21 @@ func VerifyMySQLScyllaWorkerActivation(ctx context.Context, candidate MySQLScyll
 					if err != nil {
 						return err
 					}
-					decision := state.decision(plan, intent.VerifiedPlanSHA256)
+					decision := target.recommission.decision(plan, intent.VerifiedPlanSHA256)
 					digest, err := hashMySQLScyllaReport(decision)
 					if err != nil || digest != verifiedDecisionSHA256 {
 						return errors.New("ScyllaDB Worker activation decision differs from the independently verified SHA-256")
 					}
 					if err := target.confirmWorkerRecommissionDecision(ctx, decision, recheck); err != nil {
 						return err
+					}
+					if publish != nil {
+						if err := publish(ctx); err != nil {
+							return err
+						}
+						if err := recheck(ctx); err != nil {
+							return err
+						}
 					}
 					result = MySQLScyllaWorkerActivationReceipt{Kind: "scylladb-mysql-worker-activation-verified", Version: 1,
 						Decision: decision, VerifiedDecisionSHA256: digest, WorkerLoginVerified: true}

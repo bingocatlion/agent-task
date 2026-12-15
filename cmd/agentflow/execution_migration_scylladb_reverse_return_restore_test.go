@@ -186,7 +186,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 						t.Run("worker_activation", func(t *testing.T) {
 							cfg := f.candidate.Administrator
 							cfg.Username, cfg.Password = nextRole, workerPassword
-							testScyllaWorkerActivationFixture(t, invoke, control, decideArgs, receipt, decision, cfg, candidate)
+							before := testScyllaWorkerActivationFixture(t, invoke, control, decideArgs, receipt, decision, cfg, candidate)
+							t.Run("worker_process", func(t *testing.T) {
+								f.testScyllaRecommissionWorkerProcess(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt)
+								verifyArgs := append(append([]string{}, decideArgs...), "-"+scyllaVerifiedRecommissionDecisionFlag+"="+scyllaReverseReceiptDigest(receipt))
+								if after, err := invoke(migrationScyllaRecommissionWorkerCheck, verifyArgs...); err != nil || !bytes.Equal(before, after) {
+									t.Fatalf("clean Worker restart changed the verified activation evidence: %v", err)
+								}
+							})
 						})
 					}
 				})
@@ -271,7 +278,7 @@ func testScyllaWorkerRecommissionFixture(t *testing.T, invoke func(string, ...st
 func testScyllaWorkerActivationFixture(t *testing.T, invoke func(string, ...string) ([]byte, error), control func(string),
 	decideArgs []string, decisionReceipt []byte, decision scylladb.MySQLScyllaWorkerRecommissionDecision,
 	cfg scylladb.ConnectionConfig, candidate reverseCandidateFixture,
-) {
+) []byte {
 	t.Helper()
 	check := func(digest string) ([]byte, error) {
 		args := append(append([]string{}, decideArgs...), "-"+scyllaVerifiedRecommissionDecisionFlag+"="+digest)
@@ -317,4 +324,5 @@ func testScyllaWorkerActivationFixture(t *testing.T, invoke func(string, ...stri
 	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(t.Context(), worker, cfg.Keyspace); err == nil {
 		t.Fatal("the ordinary runtime accepted the newly provisioned role on v28")
 	}
+	return body
 }

@@ -48,6 +48,31 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	}
 	startup, finishStartup := context.WithTimeout(ctx, time.Minute)
 	defer finishStartup()
+	host, _ := os.Hostname()
+	instance := runstore.Instance{InstanceID: workerID, Role: "worker", WorkspaceHost: host}
+	run := func(worker scyllaworker.Service, version int) error {
+		worker.Instance = instance
+		worker.LeaseTTL, worker.Poll, worker.Concurrency = leaseTTL, poll, concurrency
+		finishStartup()
+		log.Printf("ScyllaDB execution Worker ready worker_id=%s schema_version=%d keyspace=%s", workerID, version, config.Keyspace)
+		return worker.Run(ctx)
+	}
+	if scyllaRecommissionWorkerConfigured() {
+		stores, err := startScyllaRecommissionWorker(startup, config, instance)
+		if err != nil {
+			return err
+		}
+		defer stores.Close()
+		worker := scyllaRecommissionService(stores)
+		return func() (result error) {
+			defer func() {
+				if err := worker.Instances.DeleteEngineInstance(workerID); err != nil {
+					result = errors.Join(result, fmt.Errorf("remove recommissioned ScyllaDB Worker heartbeat: %w", err))
+				}
+			}()
+			return run(worker, 28)
+		}()
+	}
 	session, receipt, err := openScyllaWorkerConnection(startup, config)
 	if err != nil {
 		return err
@@ -70,11 +95,8 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	if err != nil {
 		return err
 	}
-	host, _ := os.Hostname()
-	worker.Instance = runstore.Instance{InstanceID: workerID, Role: "worker", WorkspaceHost: host}
-	worker.LeaseTTL, worker.Poll, worker.Concurrency = leaseTTL, poll, concurrency
 	heartbeat := func() error {
-		if err := worker.Instances.HeartbeatInstance(startup, worker.Instance, scyllaworker.ServiceHeartbeatTTL); err != nil {
+		if err := worker.Instances.HeartbeatInstance(startup, instance, scyllaworker.ServiceHeartbeatTTL); err != nil {
 			return fmt.Errorf("publish ScyllaDB execution Worker heartbeat: %w", err)
 		}
 		return nil
@@ -86,19 +108,19 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	} else if err := heartbeat(); err != nil {
 		return err
 	}
-	defer func() {
-		if err := worker.Instances.DeleteEngineInstance(workerID); err != nil {
-			log.Printf("ScyllaDB execution Worker remove heartbeat: %v", err)
-		}
-	}()
+	defer removeScyllaWorkerHeartbeat(worker.Instances, workerID)
 	if !bounded {
 		if err := scylladb.RequireMySQLScyllaRuntimeAllowed(startup, session, config.Keyspace); err != nil {
 			return err
 		}
 	}
-	finishStartup()
-	log.Printf("ScyllaDB execution Worker ready worker_id=%s schema_version=%d keyspace=%s", workerID, audit.Version, config.Keyspace)
-	return worker.Run(ctx)
+	return run(worker, audit.Version)
+}
+
+func removeScyllaWorkerHeartbeat(instances *scylladb.EngineInstancesRepo, workerID string) {
+	if err := instances.DeleteEngineInstance(workerID); err != nil {
+		log.Printf("ScyllaDB execution Worker remove heartbeat: %v", err)
+	}
 }
 
 func openScyllaWorkerConnection(ctx context.Context, cfg scylladb.ConnectionConfig) (*gocql.Session, scylladb.MySQLScyllaHandoffReceipt, error) {

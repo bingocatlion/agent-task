@@ -21,6 +21,7 @@ const reverseGuides = [
 ];
 const receiptNames = new Set([
   "mantis-scylla-v26-tls-r5-verification-receipt.json",
+  "mongodb-business-evidence-verification-receipt.json",
   "mongodb-execution-rf3-controlled-abba-receipt.json",
   "mongodb-fixed-gate-rejection-http-receipt.json",
   "mongodb-mysql-reverse-candidate-verification-receipt.json",
@@ -32,6 +33,7 @@ const receiptNames = new Set([
   "mongodb-v18-manual-issue-dispatch-receipt.json",
   "mongodb-v19-issue-deletion-receipt.json",
   "mongodb-v20-project-issue-calendar-receipt.json",
+  "mongodb-v21-tauri-wkwebview-schedule-verification-receipt.json",
   "mysql-mongodb-guarded-worker-handoff-receipt.json",
   "mysql-postgres-durable-migration-batch-receipt.json",
   "mysql-postgres-frozen-keyed-project-stage-receipt.json",

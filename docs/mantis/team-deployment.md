@@ -19,7 +19,7 @@ Hub 与执行服务各自管理连接、迁移历史和恢复。MySQL 和 Postgr
 | 本地 Tauri | 两个独立 SQLite 文件 | macOS arm64 安装包，Hub SQL 062、执行 SQL 001 | 无 Docker 冷启动。真实 Runner、审批、Hub 回写与重启恢复。Hub 从旧版本恢复原任务。执行 SQLite 的在线快照恢复原运行、审批事件和产物。 |
 | 团队 Web | SQLite Hub 与 MySQL 执行库 | 原生单实例 MySQL 8.4.13，执行 SQL 002 | 旧版项目、运行、审批、派发、Runner 租约及产物。历史备份升级、DDL 中断后续跑、逻辑恢复和迁移审计。 |
 | 团队 Web | SQLite Hub 与 PostgreSQL 执行库 | 原生单实例 PostgreSQL 16.15，TLS `verify-full`，执行 SQL 003 | 初始化与并发写入、Runner 接力、网页审批、产物和 Hub 回写。迁移、运行与备份角色分离。历史备份在空目标重放并核对原运行。 |
-| 专项执行库 | MongoDB 执行库 | MongoDB 7.0.34。单机 TLS 三投票节点验证 v17 写入容量，隔离副本集验证 v18 至 v21 目录升级。 | 真实 Runner 审批退回、Hub 回写、需求删除及固定 Runner 定时派发联验通过。v21 项目触发通过两个 API 的审批和双 Worker 去重。两轮各 100 项、并发 20 的新派发服务端 p95 为 90.089 ms 和 87.378 ms，重放均低于 100 ms。跨物理机容量与 v21 双端管理页面继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-execution-rf3-controlled-abba-receipt.json) · [退回回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-fixed-gate-rejection-http-receipt.json) · [v19 删除回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v19-issue-deletion-receipt.json) · [v20 定时派发回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v20-project-issue-calendar-receipt.json) |
+| 专项执行库 | MongoDB 执行库 | MongoDB 7.0.34。单机 TLS 三投票节点验证 v17 写入容量。隔离副本集验证 v22 到 v23 的审计、索引和历史读取。 | 真实 Runner 审批退回、Hub 回写、需求删除及固定 Runner 定时派发联验通过。v21 项目调度已在团队 Web 和真实 WKWebView 验证管理操作。两轮各 100 项、并发 20 的新派发服务端 p95 为 90.089 ms 和 87.378 ms，重放均低于 100 ms。跨物理机容量与完整报表继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-execution-rf3-controlled-abba-receipt.json) · [退回回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-fixed-gate-rejection-http-receipt.json) · [v19 删除回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v19-issue-deletion-receipt.json) · [v20 定时派发回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v20-project-issue-calendar-receipt.json) · [v21 双端回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-v21-tauri-wkwebview-schedule-verification-receipt.json) · [v23 读取与升级回执](../../openspec/changes/port-execution-storage-and-sdk/mongodb-business-evidence-verification-receipt.json) |
 | 专项执行库 | ScyllaDB 执行库 | ScyllaDB 2025.1.17 的容量样本使用 v16 目录及单机 TLS 三副本。正式回切专项使用 ScyllaDB 2026.2.12 TLS 单节点、专用 v29 目录及两套独立 MySQL 8.4.13。 | 两轮各 100 项、并发 20 的新派发服务端 p95 为 76.433 ms 和 89.360 ms，重放均低于 100 ms。v29 已验证两套 MySQL 保持停写时由普通 API 与 Worker 接管，真实 Runner 执行、审批、双进程重启和原历史查询通过。跨物理机容量和通用工作流继续验收。[容量回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-receipt.json) · [容量复测](../../openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-repeat-receipt.json) · [三库回切回执](../../openspec/changes/port-execution-storage-and-sdk/scylladb-worker-workload-v28-live-receipt.json) |
 
 团队发布容量按 OpenSpec 7.5 使用同一候选团队归档的 Hub 与 PostgreSQL 单独验收。执行库切换和跨引擎迁移按各自的写入冻结与对账流程执行。
@@ -129,6 +129,8 @@ PGSERVICE=mantis_execution_restore pg_restore --single-transaction \
 也可在仓库中使用 `make mantis-execution-db-status MANTIS_EXECUTION_DB_DRIVER=mongodb`。初始化和升级对应 `mantis-execution-db-init` 与 `mantis-execution-db-upgrade`，使用相同驱动参数。
 
 `init` 用于空库，`upgrade` 要求已有执行版本。状态 JSON 返回已核验的版本、目标版本、已应用和待应用的清单、SHA-256 及登记时间。中断后先核对状态，再重跑对应命令。摘要或索引审计失败时，命令返回失败并保留已核验的历史前缀。
+
+升级已有目录时，在停写后用候选包的 `status` 保存升级前回执，再用迁移连接执行 `upgrade`。最后换回运行连接，以 `status` 核对待应用清单已清空、实际版本等于目标版本、原清单的摘要与登记时间一致。v23 新增 `execution_project_run_history` 索引，无需重写运行记录。已签发的离线迁移回执绑定原目录，沿该批次的专用迁移指南核对后再决定升级时机。 [v23 实库证据](../../openspec/changes/port-execution-storage-and-sdk/mongodb-business-evidence-verification-receipt.json)
 
 目录通过审计后，可用运行连接和 `AGENTFLOW_SESSION_SECRET` 启动固定 Runner 模式。服务在绑定监听端口前核对副本集、迁移记录和索引。缺少版本时根据日志使用迁移连接运行 `init` 或 `upgrade`。执行状态、账户、工作区和 Runner 任务使用选定的 MongoDB 数据库。
 
@@ -337,7 +339,7 @@ AGENTFLOW_GATE_MCP_BINARY="$PWD/mantis-gate-mcp" ./mantis-runner -server http://
 
 在启用认证的专用 MongoDB 副本集准备执行库和独立账本数据库。执行库通过发布版 MongoDB `init` 初始化。账本数据库预先创建普通集合 `execution_mysql_migration_v1`。项目权限、操作人员、关联 Issue 归属、工作流及原修订须预置并匹配 MySQL。空派发账本沿用 v1 范围，覆盖单个项目内一个已结算且有派发键的根运行，以及该项目原有的封存和删除派发回执。
 
-含需求派发账本的项目使用 v2 证明。候选执行库须应用 MongoDB 目录 022。源账号需要读取 `issue_dispatch_attempts` 和 `tasks`。把有关 Issue 的业务数据、当前 Task 指针和项目编号计数预置到候选。暂存账号对 `execution_issue_dispatch_attempts` 和 `execution_issue_dispatch_tasks` 增加逐集合插入权限。结算或放弃活动预约后再执行计划。v2 可保留同一项目的多个独立根运行，包括没有派发键的普通需求 Run。存在子运行、外部执行依赖、其他项目数据或超出原有 Run 时间精度时，迁移预检会阻止交接。
+含需求派发账本的项目使用 v2 证明。该能力自 MongoDB 目录 022 提供，新暂存使用当前候选二进制完整审计的目录。源账号需要读取 `issue_dispatch_attempts` 和 `tasks`。把有关 Issue 的业务数据、当前 Task 指针和项目编号计数预置到候选。暂存账号对 `execution_issue_dispatch_attempts` 和 `execution_issue_dispatch_tasks` 增加逐集合插入权限。结算或放弃活动预约后再执行计划。v2 可保留同一项目的多个独立根运行，包括没有派发键的普通需求 Run。存在子运行、外部执行依赖、其他项目数据或超出原有 Run 时间精度时，迁移预检会阻止交接。
 
 DBA、暂存和核验使用三个独立登录。暂停 API 和 Worker，并保持副本集无其他应用数据库或登录。暂存和核验账号只读执行和账本数据库中的数据，并核对集合与索引。定义在 `admin` 的自定义角色须在 `{ cluster: true }` 上具备 `getCmdLineOpts`、`listDatabases` 及全库 `usersInfo` 所需的 `viewUser`。该用户清单查询关闭凭据和自定义数据返回。暂存账号另外只能插入两个派发集合、运行快照与条目、产物及分块，以及独立账本集合。MongoDB 连接沿用执行库的 TLS 校验规则。[MongoDB 7.0.34 全库用户查询的授权源码](https://github.com/mongodb/mongo/blob/r7.0.34/src/mongo/db/commands/user_management_commands_common.cpp#L312-L328)
 

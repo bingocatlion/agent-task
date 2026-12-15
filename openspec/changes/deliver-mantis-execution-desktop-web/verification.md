@@ -1156,6 +1156,10 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 
 团队包的反向对账手册附上三库验收回执。手册说明如何核对原派发键、零尝试取消、释放票据和 SQL `NULL` 清理时间，并把该场景的操作范围限定到候选库离线预检。四项打包回归通过，核对手册链接、回执原始字节及 `SHA256SUMS`，并拒绝路径穿越、未审计回执和符号链接。最终发布制品的实际构建与双路径部署继续验收。 [离线对账手册](../port-execution-storage-and-sdk/scylladb-mysql-reverse-candidate.md) · [零尝试取消三库回执](../port-execution-storage-and-sdk/scylladb-zero-attempt-reverse-verification-receipt.json)。
 
+### 7.6 MongoDB v23 升级和 v21 双端回执归档
+
+团队手册的数据库矩阵登记 MongoDB v23 目录升级与项目历史读取，以及 v21 项目调度的团队 Web 和真实 WKWebView 验收。升级步骤按候选 `status` 的实际目标版本检查已应用清单、摘要和登记时间，历史迁移批次继续使用原签发回执。四项打包夹具回归和两份 OpenSpec 严格校验通过。最终团队归档与本地安装制品继续验收。 [团队部署手册](../../../docs/mantis/team-deployment.md#mongodb-执行启动与目录管理) · [v23 真库回执](../port-execution-storage-and-sdk/mongodb-business-evidence-verification-receipt.json) · [v21 双端真库回执](../port-execution-storage-and-sdk/mongodb-v21-tauri-wkwebview-schedule-verification-receipt.json)。
+
 ### 4.4 MySQL 到 MongoDB 派发账本交接
 
 真实 MySQL 8.4.13 和 MongoDB 7.0.34 认证 TLS 副本集以 v2 格式暂存 2 条 Run、4 条派发尝试和 2 条 Task，保留普通需求 Run 的原 Task 关联。篡改账本完成时间 1 ns 后，独立核验和授权均拒绝候选。修复后真实 Worker 写入心跳并完成隔离项目写入，读回原 Task，源 MySQL 持续停写。独立真库和固定执行 HTTP 回归验证原 ID 接续、新代次、并发重放和任务访问权限。 [验收回执](../port-execution-storage-and-sdk/mysql-mongodb-issue-dispatch-handoff-verification-receipt.json)。

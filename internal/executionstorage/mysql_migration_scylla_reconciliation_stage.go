@@ -57,7 +57,7 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 	inspect ScyllaMySQLReconciliationProjector, staging bool, source ScyllaMySQLReverseCandidateSource,
 ) (ScyllaMySQLReconciliationReceipt, error) {
 	var zero ScyllaMySQLReconciliationReceipt
-	if err := intent.Validate(); err != nil {
+	if err := intent.validateLegacyReconciliation(); err != nil {
 		return zero, err
 	}
 	if db == nil || !migrationDigestPattern.MatchString(verifiedStage) || inspect == nil {

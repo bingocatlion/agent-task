@@ -29,7 +29,7 @@ type ScyllaMySQLReturnIntent struct {
 }
 
 func (intent ScyllaMySQLReturnIntent) Validate() error {
-	if err := intent.Stage.Validate(); err != nil {
+	if err := intent.Stage.validateLegacyReconciliation(); err != nil {
 		return err
 	}
 	candidate := intent.Stage.Candidate

@@ -13,12 +13,21 @@ import (
 func (intent MySQLScyllaHandoffIntent) ReverseCandidateIntent(target executionstorage.MySQLReverseCandidate,
 	keyspace, authorization, fence, typed, native string,
 ) (executionstorage.ScyllaMySQLReverseCandidateIntent, error) {
+	return intent.ReverseCandidateIntentForFormat(target, keyspace, authorization, fence, typed, native, 0)
+}
+
+// ReverseCandidateIntentForFormat binds the operator-selected typed contract
+// to the same authorization and source fence as the legacy reverse path.
+func (intent MySQLScyllaHandoffIntent) ReverseCandidateIntentForFormat(target executionstorage.MySQLReverseCandidate,
+	keyspace, authorization, fence, typed, native string, format int,
+) (executionstorage.ScyllaMySQLReverseCandidateIntent, error) {
 	var zero executionstorage.ScyllaMySQLReverseCandidateIntent
 	if err := intent.Validate(); err != nil {
 		return zero, err
 	}
 	result := executionstorage.ScyllaMySQLReverseCandidateIntent{Candidate: target,
 		Source: intentCandidateSourceProof(intent, keyspace, authorization, fence, typed, native)}
+	result.Source.Format = format
 	return result, result.Validate()
 }
 
@@ -36,11 +45,16 @@ func WithScyllaMySQLReverseCandidateSource(ctx context.Context, candidate MySQLS
 	consume func(executionstorage.ScyllaMySQLReverseCandidateInput, func(context.Context) error) error,
 ) error {
 	keyspace := candidate.Administrator.Keyspace
-	if proof != intentCandidateSourceProof(handoff, keyspace, proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256, proof.NativeEvidenceSHA256) {
+	expected := intentCandidateSourceProof(handoff, keyspace, proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256, proof.NativeEvidenceSHA256)
+	expected.Format = proof.Format
+	if proof != expected {
 		return errors.New("ScyllaDB reverse stage request does not match the original authorized handoff and source keyspace")
 	}
 	return withScyllaMySQLReverseRows(ctx, candidate, readerPassword, mysql, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
 		func(originalUUID string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
+			if proof.Format == 0 && input.Plan.Version != 1 || proof.Format != 0 && input.Plan.Version != proof.Format {
+				return errors.New("ScyllaDB reverse stage format differs from the exact typed source plan")
+			}
 			if input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {
 				return errors.New("ScyllaDB reverse stage source differs from the exact typed history or native evidence SHA-256")
 			}

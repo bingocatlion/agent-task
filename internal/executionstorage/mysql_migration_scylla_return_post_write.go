@@ -188,7 +188,7 @@ func readScyllaMySQLPostWriteEvidence(ctx context.Context, tx *sql.Tx, intent Sc
 	if err != nil || !reconciled || !scyllaMySQLReturnMatchesHistory(receipt, stage, history) {
 		return receipt, stage, history, errors.New("ScyllaDB post-write audit could not bind the immutable 055 reconciliation")
 	}
-	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, true, true, true); err != nil {
+	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, true, true, true, 0); err != nil {
 		return receipt, stage, history, err
 	}
 	if err := verifyScyllaMySQLReconciliationHistory(ctx, tx, stage, history); err != nil {

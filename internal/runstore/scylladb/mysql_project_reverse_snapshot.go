@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
@@ -26,15 +28,36 @@ type reverseSourceSnapshot struct {
 	digest string
 }
 
+// The restore codec asks for the original v25 snapshot even when its own
+// orthogonal v26 journal is installed.
 func reverseSourceTables() ([]catalogTable, error) {
+	return reverseSourceTablesForCatalog(mySQLReverseSourceCatalog)
+}
+
+func reverseSourceCatalogPlan(version int) ([]catalogMigration, error) {
 	plan, err := readCatalogPlan()
 	if err != nil || len(plan) != mySQLReverseSourceCatalog {
 		return nil, errors.New("ScyllaDB reverse source requires the exact audited v25 execution catalog")
 	}
+	switch version {
+	case mySQLReverseSourceCatalog:
+		return plan, nil
+	case catalogMySQLIssueDispatchVersion:
+		return readMySQLIssueDispatchCatalogPlan(plan)
+	default:
+		return nil, errors.New("unsupported ScyllaDB reverse source catalog version")
+	}
+}
+
+func reverseSourceTablesForCatalog(version int) ([]catalogTable, error) {
+	plan, err := reverseSourceCatalogPlan(version)
+	if err != nil {
+		return nil, err
+	}
 	var tables []catalogTable
 	for _, step := range plan {
 		for _, table := range step.tables {
-			shape := catalogTableShapes(table, plan, mySQLReverseSourceCatalog, false)[0]
+			shape := catalogTableShapes(table, plan, version, false)[0]
 			if shape.ttl != 0 {
 				return nil, errors.New("ScyllaDB reverse source cannot include a table with a default TTL")
 			}
@@ -45,7 +68,7 @@ func reverseSourceTables() ([]catalogTable, error) {
 	return tables, nil
 }
 
-func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context, project string, tables []catalogTable,
+func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context, project string, version int, tables []catalogTable,
 ) (MySQLScyllaReverseSourceReceipt, error) {
 	var zero MySQLScyllaReverseSourceReceipt
 	keyspace := target.candidate.Administrator.Keyspace
@@ -53,31 +76,49 @@ func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context,
 	for _, table := range tables {
 		names = append(names, table.name)
 	}
-	if err := target.checkReverseSnapshotOffline(ctx, project, names); err != nil {
+	if err := target.checkReverseSnapshotOffline(ctx, project, version, names); err != nil {
 		return zero, err
 	}
-	before, err := target.digestReverseSnapshot(ctx, tables, nil)
+	before, err := target.digestReverseSnapshotForCatalog(ctx, version, tables, nil)
 	if err != nil {
 		return zero, err
 	}
-	after, err := target.digestReverseSnapshot(ctx, tables, nil)
+	after, err := target.digestReverseSnapshotForCatalog(ctx, version, tables, nil)
 	if err != nil {
 		return zero, err
 	}
 	if before != after {
 		return zero, errors.New("ScyllaDB reverse source changed between independent snapshot scans")
 	}
-	if err := target.checkReverseSnapshotOffline(ctx, project, names); err != nil {
+	if err := target.checkReverseSnapshotOffline(ctx, project, version, names); err != nil {
 		return zero, err
 	}
-	return MySQLScyllaReverseSourceReceipt{Kind: mySQLReverseSourceKind, Version: 1, Scope: mySQLReverseSourceScope,
-		Keyspace: keyspace, CatalogVersion: mySQLReverseSourceCatalog, Tables: len(tables), Rows: before.rows, NativeSnapshotSHA256: before.digest}, nil
+	return MySQLScyllaReverseSourceReceipt{Kind: mySQLReverseSourceKind, Version: reverseSourceReceiptVersion(version), Scope: mySQLReverseSourceScope,
+		Keyspace: keyspace, CatalogVersion: version, Tables: len(tables), Rows: before.rows, NativeSnapshotSHA256: before.digest}, nil
 }
 
-func (target *mySQLScyllaTarget) checkReverseSnapshotOffline(ctx context.Context, project string, tables []string) error {
+func reverseSourceReceiptVersion(catalogVersion int) int {
+	switch catalogVersion {
+	case mySQLReverseSourceCatalog:
+		return executionstorage.MySQLMongoProjectExportVersion
+	case catalogMySQLIssueDispatchVersion:
+		return executionstorage.MySQLMongoIssueDispatchExportVersion
+	default:
+		return 0
+	}
+}
+
+func (target *mySQLScyllaTarget) checkReverseSnapshotOffline(ctx context.Context, project string, version int, tables []string) error {
 	audit, err := AuditCatalog(ctx, target.runs.session, target.candidate.Administrator.Keyspace)
-	if err != nil || audit.Version != mySQLReverseSourceCatalog || audit.TargetVersion != mySQLReverseSourceCatalog || len(audit.Pending) != 0 {
-		return errors.New("ScyllaDB reverse source requires the exact audited v25 execution catalog")
+	if err != nil || audit.Version != version || audit.TargetVersion != version || len(audit.Pending) != 0 || len(audit.Attempts) != 0 {
+		if version == mySQLReverseSourceCatalog {
+			return errors.New("ScyllaDB reverse source requires the exact audited v25 execution catalog")
+		}
+		return errors.New("ScyllaDB reverse source requires the exact audited v26 Issue dispatch catalog")
+	}
+	if version == catalogMySQLIssueDispatchVersion &&
+		(len(audit.History) != version || audit.History[version-1].Filename != mysqlIssueDispatchCatalogFile) {
+		return errors.New("ScyllaDB reverse source catalog is missing its exact v26 Issue dispatch release")
 	}
 	if err := target.checkHandoffOffline(ctx, "reverse source", tables); err != nil {
 		return err
@@ -86,15 +127,55 @@ func (target *mySQLScyllaTarget) checkReverseSnapshotOffline(ctx context.Context
 }
 
 func (target *mySQLScyllaTarget) digestReverseSnapshot(ctx context.Context, tables []catalogTable, capture scyllaReverseRowCapture) (reverseSourceSnapshot, error) {
+	return target.digestReverseSnapshotForCatalog(ctx, mySQLReverseSourceCatalog, tables, capture)
+}
+
+func reverseSourceSnapshotHeader(keyspace string, version int) ([]any, error) {
+	if version == mySQLReverseSourceCatalog {
+		return []any{"scylladb-reverse-native-cells-v1", keyspace, version}, nil
+	}
+	if version != catalogMySQLIssueDispatchVersion {
+		return nil, errors.New("unsupported ScyllaDB reverse source snapshot version")
+	}
+	plan, err := reverseSourceCatalogPlan(version)
+	if err != nil {
+		return nil, err
+	}
+	release := plan[version-1]
+	return []any{"scylladb-reverse-native-cells-v2", keyspace, version, release.Filename, release.SHA256}, nil
+}
+
+func reverseSourceSnapshotTable(version int, table catalogTable, id gocql.UUID, rows [][sha256.Size]byte) []any {
+	if version == mySQLReverseSourceCatalog {
+		return []any{table.name, id.String(), rows}
+	}
+	columns := make([][]any, 0, len(table.columns))
+	for _, name := range slices.Sorted(maps.Keys(table.columns)) {
+		column := table.columns[name]
+		columns = append(columns, []any{name, column.dataType, column.kind, column.order, column.position})
+	}
+	return []any{table.name, id.String(), table.comment, table.ttl, columns, rows}
+}
+
+func (target *mySQLScyllaTarget) digestReverseSnapshotForCatalog(ctx context.Context, version int, tables []catalogTable,
+	capture scyllaReverseRowCapture,
+) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
+	if version == catalogMySQLIssueDispatchVersion && (target.restoreCatalog != nil || target.returnBinding != nil) {
+		return zero, errors.New("ScyllaDB v26 Issue dispatch snapshot is limited to original-baseline reverse staging")
+	}
 	keyspace := target.candidate.Administrator.Keyspace
+	header, err := reverseSourceSnapshotHeader(keyspace, version)
+	if err != nil {
+		return zero, err
+	}
 	var cutoff time.Time
 	if err := target.admin.QueryWithContext(ctx, "SELECT toTimestamp(now()) FROM system.local WHERE key='local'").Consistency(gocql.One).Scan(&cutoff); err != nil || cutoff.IsZero() {
 		return zero, errors.New("ScyllaDB reverse source could not pin the server TTL clock")
 	}
 	digest := sha256.New()
 	manifest := json.NewEncoder(digest)
-	if err := manifest.Encode([]any{"scylladb-reverse-native-cells-v1", keyspace, mySQLReverseSourceCatalog}); err != nil {
+	if err := manifest.Encode(header); err != nil {
 		return zero, err
 	}
 	var result reverseSourceSnapshot
@@ -108,7 +189,7 @@ func (target *mySQLScyllaTarget) digestReverseSnapshot(ctx context.Context, tabl
 			return zero, err
 		}
 		result.rows += len(rows)
-		if err := manifest.Encode([]any{table.name, id.String(), rows}); err != nil {
+		if err := manifest.Encode(reverseSourceSnapshotTable(version, table, id, rows)); err != nil {
 			return zero, err
 		}
 	}

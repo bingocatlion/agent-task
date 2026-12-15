@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"agentflow/internal/executionstorage"
 )
@@ -36,6 +37,7 @@ type ScyllaMySQLReversePlan struct {
 	NativeSnapshotSHA256        string         `json:"nativeSnapshotSha256"`
 	NativeEvidenceSHA256        string         `json:"nativeEvidenceSha256"`
 	OriginalRunID               string         `json:"originalRunId"`
+	OriginalRunIDs              []string       `json:"originalRunIds,omitempty"`
 	NewRunIDs                   []string       `json:"newRunIds"`
 	SourceSHA256                string         `json:"sourceSha256"`
 	MySQLRows                   map[string]int `json:"mysqlRows"`
@@ -84,12 +86,14 @@ func (row ScyllaMySQLReverseNativeRow) number(column string) int64 {
 }
 
 type scyllaReverseArchive struct {
-	byTable map[string][]ScyllaMySQLReverseNativeRow
-	bytes   int
+	byTable       map[string][]ScyllaMySQLReverseNativeRow
+	bytes         int
+	issueDispatch bool
 }
 
 func (archive *scyllaReverseArchive) capture(table string, columns []string, cells []reverseSourceCell) error {
-	if !scyllaReverseSupportedTable(table) {
+	if !scyllaReverseSupportedTable(table) &&
+		!(archive.issueDispatch && (table == mysqlIssueDispatchImportTable || table == issueIndexTable || table == issueCounterTable)) {
 		return fmt.Errorf("ScyllaDB reverse history has unsupported records in %s", table)
 	}
 	values := make([][]byte, len(cells))
@@ -139,6 +143,154 @@ func (archive scyllaReverseArchive) ordered() ([]ScyllaMySQLReverseNativeRow, ma
 		}) < 0
 	})
 	return all, counts
+}
+
+func (codec *scyllaReverseCodec) checkOriginalIssueDispatch() error {
+	project := codec.original.Plan.ProjectID
+	anchors := make(map[string]json.RawMessage)
+	for _, anchor := range codec.original.IssueDispatchAnchors {
+		if anchor.Exists {
+			anchors[anchor.ID] = anchor.Payload
+		}
+	}
+	if err := codec.archive.checkOriginalIssueAnchors(project, anchors); err != nil {
+		return err
+	}
+	imported, err := projectMySQLScyllaIssueDispatchLedger(project, codec.original.Plan.Counts, codec.original.ProofRows)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[mysqlIssueDispatchArchiveKey]mysqlIssueDispatchArchiveRow, len(imported))
+	for _, row := range imported {
+		wanted[row.key] = row
+	}
+	for _, row := range codec.archive.byTable[mysqlIssueDispatchImportTable] {
+		key := mysqlIssueDispatchArchiveKey{issue: row.text("issue_id"), entry: row.text("entry_id"), kind: int(row.number("kind"))}
+		expected, found := wanted[key]
+		if !found || row.text("project_id") != expected.project || !bytes.Equal(row.cell("payload"), expected.payload) {
+			return errors.New("ScyllaDB reverse history has detached or changed original Issue dispatch archive rows")
+		}
+		delete(wanted, key)
+	}
+	if len(wanted) != 0 {
+		return errors.New("ScyllaDB reverse history is missing original Issue dispatch archive rows")
+	}
+	return checkScyllaReverseOriginalIssueSQLRows(codec.rows, codec.original.IssueDispatch)
+}
+
+func (archive scyllaReverseArchive) checkOriginalIssueAnchors(project string, anchors map[string]json.RawMessage) error {
+	issues := make(map[string]bool, len(anchors))
+	type issueIndexKey struct{ scope, issue string }
+	indexes := make(map[issueIndexKey]bool, 2*len(anchors))
+	var maxNumber int64
+	for _, row := range archive.byTable[issueContentTable] {
+		id := row.text("issue_id")
+		original, found := anchors[id]
+		if !found || issues[id] || row.number("kind") != 0 || row.text("entry_id") != "" || row.text("project_id") != project ||
+			row.text("deletion_state") != "" || row.text("dispatch_reservation") != "" || len(row.cell("images")) != 0 ||
+			!sameMySQLScyllaJSON(row.cell("payload"), original) || !emptyScyllaIssueExecution(row) {
+			return errors.New("ScyllaDB reverse history contains an Issue change outside the original frozen anchors")
+		}
+		var scope struct {
+			ID        string `json:"id"`
+			ProjectID string `json:"projectId"`
+			Number    int64  `json:"number"`
+		}
+		if json.Unmarshal(original, &scope) != nil || scope.ID != id || scope.ProjectID != project || scope.Number != row.number("issue_number") {
+			return errors.New("ScyllaDB reverse history has inconsistent original Issue coordinates")
+		}
+		issues[id] = true
+		maxNumber = max(maxNumber, scope.Number)
+		indexes[issueIndexKey{scope: issueIndexGlobal, issue: id}] = true
+		indexes[issueIndexKey{scope: issueProjectScope(project), issue: id}] = true
+	}
+	if len(issues) != len(anchors) {
+		return errors.New("ScyllaDB reverse history is missing original Issue anchors")
+	}
+	for _, row := range archive.byTable[issueIndexTable] {
+		key := issueIndexKey{scope: row.text("scope"), issue: row.text("issue_id")}
+		if !indexes[key] || row.number("bucket") != int64(issueCandidateBucket(key.issue)) {
+			return errors.New("ScyllaDB reverse history has a detached or mismatched original Issue index row")
+		}
+		delete(indexes, key)
+	}
+	if len(indexes) != 0 {
+		return errors.New("ScyllaDB reverse history is missing original Issue index rows")
+	}
+	counters := archive.byTable[issueCounterTable]
+	if maxNumber == 0 && len(counters) == 0 {
+		return nil
+	}
+	if maxNumber <= 0 || len(counters) != 1 || counters[0].text("project_id") != issueProjectScope(project) ||
+		counters[0].number("value") != maxNumber || len(counters[0].cell("operation_id")) != 16 ||
+		bytes.Equal(counters[0].cell("operation_id"), make([]byte, 16)) {
+		return errors.New("ScyllaDB reverse history has a detached or mismatched original Issue counter")
+	}
+	return nil
+}
+
+func emptyScyllaIssueExecution(row ScyllaMySQLReverseNativeRow) bool {
+	for _, field := range []string{"execution_links", "execution_pending"} {
+		if row.cell(field) != nil && row.number(field) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func checkScyllaReverseOriginalIssueSQLRows(rows []executionstorage.MySQLReverseStageRow, ledger executionstorage.MySQLIssueDispatchLedger) error {
+	type attemptKey struct {
+		task       string
+		generation int64
+	}
+	attempts := make(map[attemptKey]executionstorage.MySQLIssueDispatchAttempt, len(ledger.Attempts))
+	for _, attempt := range ledger.Attempts {
+		attempts[attemptKey{task: attempt.TaskID, generation: attempt.Generation}] = attempt
+	}
+	tasks := make(map[string]executionstorage.MySQLIssueDispatchTask, len(ledger.Tasks))
+	for _, task := range ledger.Tasks {
+		tasks[task.ID] = task
+	}
+	for _, row := range rows {
+		if row.Table != "issue_dispatch_attempts" && row.Table != "tasks" {
+			continue
+		}
+		if len(row.Columns) != len(row.Values) {
+			return errors.New("ScyllaDB reverse original SQL Task or attempt row is incomplete")
+		}
+		cells := make(map[string]any, len(row.Columns))
+		for i, column := range row.Columns {
+			cells[column] = row.Values[i]
+		}
+		if row.Table == "tasks" {
+			id, _ := cells["id"].(string)
+			expected, ok := tasks[id]
+			body, _ := cells["payload"].(json.RawMessage)
+			created, _ := cells["created_at"].(time.Time)
+			updated, _ := cells["updated_at"].(time.Time)
+			if !ok || cells["issue_id"] != expected.IssueID || cells["run_id"] != expected.RunID || cells["status"] != expected.Status ||
+				!created.Equal(expected.CreatedAt) || !updated.Equal(expected.UpdatedAt) || !sameMySQLScyllaJSON(body, expected.Payload) {
+				return errors.New("ScyllaDB reverse original SQL Task row differs from its exact frozen proof")
+			}
+			delete(tasks, id)
+			continue
+		}
+		task, _ := cells["task_id"].(string)
+		generation, _ := cells["generation"].(int64)
+		key := attemptKey{task: task, generation: generation}
+		expected, ok := attempts[key]
+		body, _ := cells["reservation"].(json.RawMessage)
+		if !ok || cells["issue_id"] != expected.IssueID || cells["project_id"] != expected.ProjectID || cells["workflow_id"] != expected.WorkflowID ||
+			cells["run_id"] != expected.RunID || cells["state"] != expected.State || cells["actor_id"] != expected.ActorID || cells["reason"] != expected.Reason ||
+			cells["issue_sequence"] != expected.IssueSequence || cells["finished_at"] != expected.FinishedAt || !sameMySQLScyllaJSON(body, expected.Reservation) {
+			return errors.New("ScyllaDB reverse original SQL Issue dispatch attempt differs from its exact frozen proof")
+		}
+		delete(attempts, key)
+	}
+	if len(attempts) != 0 || len(tasks) != 0 {
+		return errors.New("ScyllaDB reverse history is missing original SQL Issue dispatch rows")
+	}
+	return nil
 }
 
 func reverseGeneratedWidths(rework bool) map[string]int {
@@ -227,7 +379,7 @@ func (target *mySQLScyllaTarget) withReverseRows(ctx context.Context, mysql *sql
 	intent MySQLScyllaHandoffIntent, authorization, fenceSHA256 string,
 	consume func(string, ScyllaMySQLReverseRows, func(context.Context) error) error,
 ) error {
-	return executionstorage.WithMySQLMongoReverseBaselineIdentity(ctx, mysql, intent.sourceBinding(),
+	return executionstorage.WithMySQLMongoReverseBaselineWithIssueDispatch(ctx, mysql, intent.sourceBinding(),
 		func(uuid string, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow, checkSource func(context.Context) error) error {
 			fence, err := target.sealOrVerifyReverseSource(ctx, intent, authorization, fenceSHA256, false, checkSource)
 			if err != nil {
@@ -252,7 +404,9 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRows(ctx context.Context, f
 	if err != nil {
 		return zero, err
 	}
-	if stage.OriginalRunID != original.Plan.OriginalRunID || !slices.EqualFunc(proof, original.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
+	v2 := stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion
+	if stage.Version != original.Plan.Version || v2 != (fence.CatalogVersion == catalogMySQLIssueDispatchVersion) ||
+		stage.OriginalRunID != original.Plan.OriginalRunID || !slices.EqualFunc(proof, original.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
 		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
 	}) {
 		return zero, errors.New("ScyllaDB reverse export could not prove the exact original MySQL history")
@@ -268,12 +422,12 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRows(ctx context.Context, f
 	if err != nil || !bytes.Equal(expected, saved) {
 		return zero, errors.New("ScyllaDB reverse export found altered imported dispatch identities")
 	}
-	tables, err := reverseSourceTables()
+	tables, err := reverseSourceTablesForCatalog(fence.CatalogVersion)
 	if err != nil {
 		return zero, err
 	}
-	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow)}
-	scan, err := target.digestReverseSnapshot(ctx, tables, archive.capture)
+	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow), issueDispatch: v2}
+	scan, err := target.digestReverseSnapshotForCatalog(ctx, fence.CatalogVersion, tables, archive.capture)
 	if err != nil {
 		return zero, err
 	}
@@ -292,12 +446,21 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRows(ctx context.Context, f
 		OriginalRunID: stage.OriginalRunID, NewRunIDs: codec.runIDs, RequiredNativeRows: archiveCounts, ProjectedDateTimeCells: codec.projection, RequiredMySQLTextWidths: codec.widening,
 		ObservedIdentityWidths: codec.widths, GeneratedIdentityWidths: reverseGeneratedWidths(codec.hasRework), RequiredMySQLDateTimeScale: 6,
 		RequiresReconciliation: true}
+	if v2 {
+		plan.Version, plan.Format = executionstorage.ScyllaMySQLReverseIssueDispatchFormat, executionstorage.ScyllaMySQLReverseIssueDispatchDigestFormat
+		for _, root := range original.Roots {
+			plan.OriginalRunIDs = append(plan.OriginalRunIDs, root.Root.Run.ID)
+		}
+	}
 	plan.NativeEvidenceSHA256, err = executionstorage.HashScyllaMySQLNativeRows(scyllaReverseNativeInput(archiveRows))
 	if err != nil {
 		return zero, err
 	}
 	sourceProof := intentCandidateSourceProof(fence.Handoff, plan.Keyspace, plan.AuthorizationSHA256, fenceSHA256, "", plan.NativeEvidenceSHA256)
-	plan.SourceSHA256, plan.MySQLRows, codec.rows, err = executionstorage.BindMySQLReverseStageRows(sourceProof.DigestBinding(plan.NativeSnapshotSHA256), codec.rows)
+	if v2 {
+		sourceProof.Format = executionstorage.ScyllaMySQLReverseIssueDispatchFormat
+	}
+	plan.SourceSHA256, plan.MySQLRows, codec.rows, err = executionstorage.BindScyllaMySQLReverseStageRows(sourceProof, plan.NativeSnapshotSHA256, codec.rows)
 	if err != nil {
 		return zero, err
 	}

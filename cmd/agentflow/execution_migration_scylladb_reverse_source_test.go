@@ -159,7 +159,7 @@ func TestMySQLScyllaProjectReverseSourceFence(t *testing.T) {
 	f.rejectWorker(t, "", "", "", f.intent.RuntimeRole, password, "reserved for offline MySQL import")
 }
 
-func (f mysqlScyllaHandoffFixture) reverseSource(ctx context.Context, action, authorization, fence string) (
+func (f mysqlScyllaHandoffFixture) reverseSource(ctx context.Context, action, authorization, fence string, extraArgs ...string) (
 	scylladb.MySQLScyllaReverseSourceReceipt, []byte, error,
 ) {
 	var receipt scylladb.MySQLScyllaReverseSourceReceipt
@@ -171,7 +171,7 @@ func (f mysqlScyllaHandoffFixture) reverseSource(ctx context.Context, action, au
 	if fence != "" {
 		args = append(args, "-"+scyllaReverseFenceFlag+"="+fence)
 	}
-	cmd := exec.CommandContext(attempt, f.cli.binary, args...)
+	cmd := exec.CommandContext(attempt, f.cli.binary, append(args, extraArgs...)...)
 	cmd.Dir, cmd.Env = f.cli.workdir, f.environment(f.cli.source)
 	raw, err := cmd.Output()
 	var exit *exec.ExitError

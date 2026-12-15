@@ -33,6 +33,12 @@ cmp scylla-source-fence.json scylla-source-fence-verified.json
 
 检查计划的 `mysqlRows`、`requiredNativeRows`、`requiredMySqlTextWidths` 和 `requiredMySqlDateTimeScale`。计划报告 SQL 可表示的数据和必须保留的原生证据。出现待结算记录、错误索引坐标、源漂移或目标精度不足时，保留停写状态并核对失败项。[类型化导出验收回执](scylladb-mysql-reverse-typed-rows-verification-receipt.json)
 
+### v26 导入的原始 Issue 派发历史
+
+v2 路径已通过原 MySQL 派发账本的隔离三库验收。使用 `-db-scylladb-reverse-format=2` 显式选择封存。封存前核验完整 SQL 投影、原历史归档、Issue 头记录和索引。源计划返回 `version: 2`，列出各原始 Run 和须保留的 ScyllaDB 原生行。已有的源核验和计划命令从封存回执识别该版本。[v2 原始账本回迁验收](scylladb-issue-dispatch-baseline-reverse-verification-receipt.json)
+
+候选仍使用现有 SQL 053 和普通执行库的 SQL 057 账本。仅额外向暂存账号授予 `issue_dispatch_attempts` 的 `INSERT`，并给候选暂存及独立核验命令附加 `-db-scylladb-reverse-format=2`。该路径止于独立只读核验。ScyllaDB 新产生的 Issue 派发和候选启写继续验收。
+
 ## 初始化并核对独立候选目录
 
 为候选库使用不同于原 MySQL 的实例 UUID，仅建立一个执行数据库，并先通过普通 `-db-driver mysql -db-action init` 初始化完整空目录。在独立维护窗口关闭事件调度和复制，开启 `performance_schema`，清退其他前台连接，并锁住非当前操作的普通账号。保持 InnoDB 每次提交刷盘。若启用二进制日志，同时启用每次提交同步。

@@ -40,7 +40,7 @@ func applyScyllaMySQLRunnerHistoryCatalog(ctx context.Context, db *sql.DB, inten
 	verifiedStageSHA string,
 ) (ScyllaMySQLRunnerHistoryCatalogReceipt, error) {
 	var zero ScyllaMySQLRunnerHistoryCatalogReceipt
-	if err := intent.Validate(); err != nil {
+	if err := intent.validateLegacyReconciliation(); err != nil {
 		return zero, err
 	}
 	if db == nil || !migrationDigestPattern.MatchString(verifiedStageSHA) {

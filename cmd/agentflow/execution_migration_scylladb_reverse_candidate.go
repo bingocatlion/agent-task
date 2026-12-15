@@ -32,11 +32,13 @@ const (
 	scyllaReverseKeyspaceFlag             = "db-scylladb-reverse-source-keyspace"
 	scyllaReverseTypedSHAFlag             = "db-scylladb-reverse-source-sha256"
 	scyllaReverseArchiveSHAFlag           = "db-scylladb-reverse-native-evidence-sha256"
+	scyllaReverseFormatFlag               = "db-scylladb-reverse-format"
 )
 
 type mysqlScyllaReverseCandidateFlags struct {
 	target                                           executionstorage.MySQLReverseCandidate
 	keyspace, typedSHA, nativeSHA, verifiedCandidate string
+	format                                           int
 	returnHandoff                                    scyllaReturnFlags
 }
 
@@ -48,6 +50,7 @@ func registerScyllaReverseCandidateFlags(fs *flag.FlagSet, settings *mysqlScylla
 	fs.StringVar(&settings.keyspace, scyllaReverseKeyspaceFlag, "", "exact ScyllaDB execution source keyspace from the reverse plan")
 	fs.StringVar(&settings.typedSHA, scyllaReverseTypedSHAFlag, "", "typed source SHA-256 from migration-scylladb-reverse-plan")
 	fs.StringVar(&settings.nativeSHA, scyllaReverseArchiveSHAFlag, "", "required native evidence SHA-256 from migration-scylladb-reverse-plan")
+	fs.IntVar(&settings.format, scyllaReverseFormatFlag, 0, "reverse format 2 for offline original Issue dispatch history")
 	fs.StringVar(&settings.verifiedCandidate, scyllaReconcileVerifiedCandidateFlag, "", "independently verified MySQL offline candidate stage receipt SHA-256 including newline")
 	registerScyllaReturnFlags(fs, &settings.returnHandoff)
 }
@@ -67,6 +70,8 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 	switch name {
 	case "db-driver", "db-action", scyllaReverseCandidateUUIDFlag, scyllaReverseCandidateDBFlag:
 		return true
+	case scyllaReverseFormatFlag:
+		return action == migrationScyllaReverseCandidateStage || action == migrationScyllaReverseCandidateVerify
 	case scyllaReconcileVerifiedCandidateFlag:
 		return action == migrationScyllaReconciliationPlan || action == migrationScyllaRunnerHistoryCatalog ||
 			action == migrationScyllaReconciliationInit || action == migrationScyllaReconciliationStage ||
@@ -98,7 +103,7 @@ func writeScyllaReverseCandidate(ctx context.Context, driver, action, project, b
 	handoff := scylladb.MySQLScyllaHandoffIntent{Stage: scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: project,
 		SourceIdentitySHA256: settings.sourceIdentity, SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity},
 		VerifiedStageSHA256: settings.verifiedStage, RuntimeRole: settings.runtimeRole}
-	intent, err := handoff.ReverseCandidateIntent(cfg.target, cfg.keyspace, settings.authorization, settings.reverseFence, cfg.typedSHA, cfg.nativeSHA)
+	intent, err := handoff.ReverseCandidateIntentForFormat(cfg.target, cfg.keyspace, settings.authorization, settings.reverseFence, cfg.typedSHA, cfg.nativeSHA, cfg.format)
 	if err != nil {
 		return err
 	}

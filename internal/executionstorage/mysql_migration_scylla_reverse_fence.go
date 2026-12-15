@@ -10,12 +10,18 @@ import (
 	"strings"
 )
 
-func checkScyllaMySQLCandidateFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool) error {
-	return checkScyllaMySQLCandidateOperationFence(ctx, q, candidate, staging, writing, false)
+func checkScyllaMySQLCandidateFence(ctx context.Context, q mysqlReverseQueries, intent ScyllaMySQLReverseCandidateIntent, staging, writing bool) error {
+	return checkScyllaMySQLCandidateStageFence(ctx, q, intent.Candidate, staging, writing, false, intent.Source.Format)
 }
 
 func checkScyllaMySQLCandidateOperationFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate,
 	staging, writing, reconciling bool,
+) error {
+	return checkScyllaMySQLCandidateStageFence(ctx, q, candidate, staging, writing, reconciling, 0)
+}
+
+func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate,
+	staging, writing, reconciling bool, format int,
 ) error {
 	account := candidate.ReaderAccount
 	if staging {
@@ -31,7 +37,10 @@ func checkScyllaMySQLCandidateOperationFence(ctx context.Context, q mysqlReverse
 				}
 			}
 			if object == database+"."+quoteMySQLReverseName(scyllaMySQLReverseNativeTable) && staging {
-				return privileges == "SELECT" || privileges == "INSERT" || privileges == "SELECT, INSERT"
+				return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
+			}
+			if staging && format == ScyllaMySQLReverseIssueDispatchFormat && object == database+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) {
+				return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
 			}
 			return mysqlReverseCandidateJournalGrant(grant, candidate.Database, scyllaMySQLReverseJournal, staging)
 		}
@@ -88,14 +97,10 @@ func checkScyllaMySQLCandidateIsolation(ctx context.Context, q mysqlReverseQueri
 }
 
 func checkScyllaMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, initial bool) error {
-	return checkScyllaMySQLCandidateClosureWithRunnerHistory(ctx, tx, initial, false, false)
+	return checkScyllaMySQLCandidateRelations(ctx, tx, initial, false, false, false, 0)
 }
 
-func checkScyllaMySQLCandidateClosureWithRunnerHistory(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn bool) error {
-	return checkScyllaMySQLCandidateRelations(ctx, tx, initial, reconciled, allowReturn, false)
-}
-
-func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool) error {
+func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int) error {
 	var sideEffects bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()) OR
@@ -119,6 +124,9 @@ func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial
 		allowed[scyllaMySQLRunnerHistoryLedger] = true
 		for _, relation := range reverseManifestRelations {
 			allowed[relation.name] = true
+		}
+		if format == ScyllaMySQLReverseIssueDispatchFormat {
+			allowed[reverseIssueDispatchManifestRelation.name] = true
 		}
 	}
 	if reconciled {

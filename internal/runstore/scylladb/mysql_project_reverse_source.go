@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"agentflow/internal/executionstorage"
@@ -40,7 +41,15 @@ type MySQLScyllaReverseSourceReceipt struct {
 func SealMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
 	intent MySQLScyllaHandoffIntent, authorization string,
 ) (MySQLScyllaReverseSourceReceipt, error) {
-	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, "", true)
+	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, "", true, false)
+}
+
+// SealMySQLScyllaIssueDispatchReverseSource seals the v26 Issue dispatch
+// candidate only after its full original-baseline projection succeeds.
+func SealMySQLScyllaIssueDispatchReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization string,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, "", true, true)
 }
 
 // VerifyMySQLScyllaReverseSource independently reproduces the native snapshot
@@ -51,11 +60,11 @@ func VerifyMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCa
 	if !validMySQLHistorySHA256(sealSHA256) {
 		return MySQLScyllaReverseSourceReceipt{}, errors.New("ScyllaDB reverse source verification requires the exact sealed receipt SHA-256")
 	}
-	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, sealSHA256, false)
+	return checkMySQLScyllaReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization, sealSHA256, false, false)
 }
 
 func checkMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
-	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string, seal bool,
+	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string, seal, issueDispatch bool,
 ) (MySQLScyllaReverseSourceReceipt, error) {
 	var zero MySQLScyllaReverseSourceReceipt
 	if err := intent.validateCandidate(candidate); err != nil {
@@ -71,12 +80,37 @@ func checkMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCan
 	defer target.close()
 	target.handoff = &mySQLScyllaHandoffRoles{runtime: intent.RuntimeRole, retiredRuntime: true}
 	var result MySQLScyllaReverseSourceReceipt
-	err = executionstorage.WithMySQLMongoHandoffSource(ctx, mysql, intent.sourceBinding(), true,
-		func(_ executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-			var err error
-			result, err = target.sealOrVerifyReverseSource(ctx, intent, authorization, sealSHA256, seal, checkSource)
-			return err
-		})
+	if seal && issueDispatch {
+		err = executionstorage.WithMySQLMongoReverseBaselineWithIssueDispatch(ctx, mysql, intent.sourceBinding(),
+			func(_ string, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
+				checkSource func(context.Context) error,
+			) error {
+				if original.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion {
+					return errors.New("ScyllaDB v26 reverse source seal requires the exact original MySQL Issue dispatch export")
+				}
+				preflight := func(ctx context.Context, prospective MySQLScyllaReverseSourceReceipt) error {
+					digest, err := hashMySQLScyllaReport(prospective)
+					if err != nil {
+						return err
+					}
+					_, err = target.collectScyllaReverseRows(ctx, prospective, digest, original, baseline)
+					return err
+				}
+				var err error
+				result, err = target.sealOrVerifyReverseSourceWithPreflight(ctx, intent, authorization, sealSHA256, seal, checkSource, preflight)
+				return err
+			})
+	} else {
+		err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, mysql, intent.sourceBinding(), true,
+			func(original executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+				if seal && original.Plan.Version != executionstorage.MySQLMongoProjectExportVersion {
+					return errors.New("ScyllaDB Issue dispatch reverse source requires the explicit v26 seal")
+				}
+				var err error
+				result, err = target.sealOrVerifyReverseSource(ctx, intent, authorization, sealSHA256, seal, checkSource)
+				return err
+			})
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -101,6 +135,13 @@ func (target *mySQLScyllaTarget) readReverseSourceRecord(ctx context.Context) ([
 func (target *mySQLScyllaTarget) sealOrVerifyReverseSource(ctx context.Context, intent MySQLScyllaHandoffIntent,
 	authorization, sealSHA256 string, seal bool, checkSource func(context.Context) error,
 ) (MySQLScyllaReverseSourceReceipt, error) {
+	return target.sealOrVerifyReverseSourceWithPreflight(ctx, intent, authorization, sealSHA256, seal, checkSource, nil)
+}
+
+func (target *mySQLScyllaTarget) sealOrVerifyReverseSourceWithPreflight(ctx context.Context, intent MySQLScyllaHandoffIntent,
+	authorization, sealSHA256 string, seal bool, checkSource func(context.Context) error,
+	preflight func(context.Context, MySQLScyllaReverseSourceReceipt) error,
+) (MySQLScyllaReverseSourceReceipt, error) {
 	var zero MySQLScyllaReverseSourceReceipt
 	raw, err := target.readReverseSourceRecord(ctx)
 	switch {
@@ -120,14 +161,24 @@ func (target *mySQLScyllaTarget) sealOrVerifyReverseSource(ctx context.Context, 
 	if err != nil || !handoff.RuntimeWriterAuthorized || handoff.Intent != intent || digest != authorization {
 		return zero, errors.New("ScyllaDB reverse source requires the exact authorized handoff receipt")
 	}
-	if _, _, _, err := target.checkStageReceipt(ctx, intent); err != nil {
-		return zero, err
-	}
-	tables, err := reverseSourceTables()
+	stage, _, _, err := target.checkStageReceipt(ctx, intent)
 	if err != nil {
 		return zero, err
 	}
-	result, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, tables)
+	version := mySQLReverseSourceCatalog
+	if stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		version = catalogMySQLIssueDispatchVersion
+		if !hasFence && preflight == nil {
+			return zero, errors.New("ScyllaDB Issue dispatch reverse source requires the explicit v26 seal and validated projection")
+		}
+	} else if stage.Version != executionstorage.MySQLMongoProjectExportVersion || preflight != nil {
+		return zero, errors.New("ScyllaDB reverse source catalog does not match the original staged export version")
+	}
+	tables, err := reverseSourceTablesForCatalog(version)
+	if err != nil {
+		return zero, err
+	}
+	result, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, version, tables)
 	if err != nil {
 		return zero, err
 	}
@@ -139,6 +190,21 @@ func (target *mySQLScyllaTarget) sealOrVerifyReverseSource(ctx context.Context, 
 		result.SealedAt = time.Now().UTC().Truncate(time.Millisecond)
 		if result.SealedAt.Before(handoff.DecidedAt) {
 			return zero, errors.New("ScyllaDB reverse source fence clock predates authorization")
+		}
+		if preflight != nil {
+			if err := preflight(ctx, result); err != nil {
+				return zero, fmt.Errorf("validate ScyllaDB v26 reverse source projection before sealing: %w", err)
+			}
+			confirmed, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, version, tables)
+			if err != nil {
+				return zero, err
+			}
+			if confirmed.NativeSnapshotSHA256 != result.NativeSnapshotSHA256 || confirmed.Rows != result.Rows {
+				return zero, errors.New("ScyllaDB reverse source snapshot changed during v26 preflight")
+			}
+			if err := checkSource(ctx); err != nil {
+				return zero, err
+			}
 		}
 		raw, err = target.insertReverseSourceRecord(ctx, result)
 		if err != nil {
@@ -162,7 +228,7 @@ func (target *mySQLScyllaTarget) sealOrVerifyReverseSource(ctx context.Context, 
 	if !hasFence {
 		// Keep the fence even if a post-commit check fails. A retry can only
 		// verify the existing decision against the actual offline snapshot.
-		after, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, tables)
+		after, err := target.readOfflineReverseSnapshot(ctx, intent.Stage.ProjectID, version, tables)
 		if err != nil {
 			return zero, err
 		}

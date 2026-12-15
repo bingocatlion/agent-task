@@ -11,16 +11,20 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 const ScyllaMySQLReverseDigestFormat = "scylladb-mysql-typed-settled-history-and-native-evidence-v1"
+const ScyllaMySQLReverseIssueDispatchDigestFormat = "scylladb-mysql-typed-issue-dispatch-and-native-evidence-v2"
+const ScyllaMySQLReverseIssueDispatchFormat = 2
 const scyllaMySQLReverseStageKind = "scylladb-mysql-reverse-stage"
 
 var scyllaMySQLReverseKeyspacePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 
 type ScyllaMySQLReverseSourceProof struct {
+	Format                      int    `json:"format,omitempty"`
 	ProjectID                   string `json:"projectId"`
 	ForwardBatchID              string `json:"forwardBatchId"`
 	Keyspace                    string `json:"keyspace"`
@@ -34,11 +38,18 @@ type ScyllaMySQLReverseSourceProof struct {
 }
 
 func (proof ScyllaMySQLReverseSourceProof) DigestBinding(snapshotSHA256 string) []string {
-	return []string{ScyllaMySQLReverseDigestFormat, proof.Keyspace, proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
+	format := ScyllaMySQLReverseDigestFormat
+	if proof.Format == ScyllaMySQLReverseIssueDispatchFormat {
+		format = ScyllaMySQLReverseIssueDispatchDigestFormat
+	}
+	return []string{format, proof.Keyspace, proof.ProjectID, proof.ForwardBatchID, proof.OriginalMySQLIdentitySHA256,
 		proof.OriginalMySQLSHA256, proof.AuthorizationSHA256, proof.FenceSHA256, snapshotSHA256}
 }
 
 func (proof ScyllaMySQLReverseSourceProof) validate() error {
+	if proof.Format != 0 && proof.Format != ScyllaMySQLReverseIssueDispatchFormat {
+		return errors.New("unsupported ScyllaDB reverse source format")
+	}
 	if proof.ProjectID == "" || proof.ForwardBatchID == "" || strings.TrimSpace(proof.ProjectID) != proof.ProjectID ||
 		strings.TrimSpace(proof.ForwardBatchID) != proof.ForwardBatchID || strings.ContainsAny(proof.ProjectID+proof.ForwardBatchID, "\x00\t\r\n") ||
 		!scyllaMySQLReverseKeyspacePattern.MatchString(proof.Keyspace) || strings.HasPrefix(proof.Keyspace, "system") {
@@ -53,9 +64,51 @@ func (proof ScyllaMySQLReverseSourceProof) validate() error {
 	return nil
 }
 
+func scyllaMySQLReverseRelations(format int) []mysqlReverseRelation {
+	if format == ScyllaMySQLReverseIssueDispatchFormat {
+		return mysqlReverseRelationsFor(append(slices.Clone(reverseManifestRelations), reverseIssueDispatchManifestRelation))
+	}
+	return mysqlReverseRelations()
+}
+
+// BindScyllaMySQLReverseStageRows commits the selected SQL manifest to the
+// exact frozen source and audited ScyllaDB snapshot.
+func BindScyllaMySQLReverseStageRows(proof ScyllaMySQLReverseSourceProof, snapshotSHA256 string,
+	rows []MySQLReverseStageRow,
+) (string, map[string]int, []MySQLReverseStageRow, error) {
+	if proof.Format != 0 && proof.Format != ScyllaMySQLReverseIssueDispatchFormat {
+		return "", nil, nil, errors.New("unsupported ScyllaDB reverse source format")
+	}
+	sum, counts, ordered, err := bindMySQLReverseStageRows(scyllaMySQLReverseRelations(proof.Format), proof.DigestBinding(snapshotSHA256), rows)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if proof.Format == ScyllaMySQLReverseIssueDispatchFormat && counts[reverseIssueDispatchManifestRelation.name] == 0 {
+		return "", nil, nil, errors.New("ScyllaDB reverse Issue dispatch manifest has no original attempts")
+	}
+	return sum, counts, ordered, nil
+}
+
+func (proof ScyllaMySQLReverseSourceProof) receiptVersion() int {
+	if proof.Format == ScyllaMySQLReverseIssueDispatchFormat {
+		return ScyllaMySQLReverseIssueDispatchFormat
+	}
+	return 1
+}
+
 type ScyllaMySQLReverseCandidateIntent struct {
 	Candidate MySQLReverseCandidate
 	Source    ScyllaMySQLReverseSourceProof
+}
+
+func (intent ScyllaMySQLReverseCandidateIntent) validateLegacyReconciliation() error {
+	if err := intent.Validate(); err != nil {
+		return err
+	}
+	if intent.Source.Format != 0 {
+		return errors.New("ScyllaDB reverse Issue dispatch supports offline staging and verification only")
+	}
+	return nil
 }
 
 func (intent ScyllaMySQLReverseCandidateIntent) Validate() error {
@@ -119,7 +172,7 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 		return zero, err
 	}
 	defer release()
-	if err := checkScyllaMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false); err != nil {
+	if err := checkScyllaMySQLCandidateFence(ctx, conn, intent, staging, false); err != nil {
 		return zero, err
 	}
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
@@ -137,6 +190,12 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
 		return zero, err
 	}
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat {
+		ledger := scyllaMySQLReverseRelations(intent.Source.Format)
+		if err := checkMySQLReverseRelation(ctx, tx, ledger[len(ledger)-1]); err != nil {
+			return zero, err
+		}
+	}
 	receipt, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
 	if err != nil {
 		return zero, err
@@ -153,7 +212,7 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 				return zero, err
 			}
 		}
-		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, staging, false); err != nil {
+		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent, staging, false); err != nil {
 			return zero, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -173,7 +232,7 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 	if err := checkScyllaMySQLCandidateClosure(ctx, tx, true); err != nil {
 		return zero, err
 	}
-	if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+	if err := checkScyllaMySQLCandidateFence(ctx, tx, intent, true, true); err != nil {
 		return zero, err
 	}
 	committed := false
@@ -191,7 +250,7 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 		if err != nil {
 			return err
 		}
-		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent.Candidate, true, true); err != nil {
+		if err := checkScyllaMySQLCandidateFence(ctx, tx, intent, true, true); err != nil {
 			return err
 		}
 		if err := recheck(ctx); err != nil {
@@ -223,7 +282,7 @@ func writeScyllaMySQLCandidate(ctx context.Context, tx *sql.Tx, intent ScyllaMyS
 	if input.OriginalServerUUID == intent.Candidate.ServerUUID {
 		return zero, errors.New("ScyllaDB reverse MySQL candidate must be a separate server from the frozen original")
 	}
-	typed, counts, ordered, err := BindMySQLReverseStageRows(input.Proof.DigestBinding(input.NativeSnapshotSHA256), input.Rows)
+	typed, counts, ordered, err := BindScyllaMySQLReverseStageRows(input.Proof, input.NativeSnapshotSHA256, input.Rows)
 	if err != nil {
 		return zero, err
 	}
@@ -237,7 +296,7 @@ func writeScyllaMySQLCandidate(ctx context.Context, tx *sql.Tx, intent ScyllaMyS
 	if err := checkScyllaMySQLTextWidths(ctx, tx, ordered); err != nil {
 		return zero, err
 	}
-	relations := mysqlReverseRelations()
+	relations := scyllaMySQLReverseRelations(input.Proof.Format)
 	for _, row := range ordered {
 		if err := insertMySQLReverseRow(ctx, tx, relations, row); err != nil {
 			return zero, err
@@ -246,7 +305,7 @@ func writeScyllaMySQLCandidate(ctx context.Context, tx *sql.Tx, intent ScyllaMyS
 	if err := insertScyllaMySQLArchive(ctx, tx, input.Native); err != nil {
 		return zero, err
 	}
-	receipt := ScyllaMySQLReverseCandidateReceipt{Kind: scyllaMySQLReverseStageKind, Version: 1, Source: input.Proof,
+	receipt := ScyllaMySQLReverseCandidateReceipt{Kind: scyllaMySQLReverseStageKind, Version: input.Proof.receiptVersion(), Source: input.Proof,
 		OriginalMySQLServerSHA256: mysqlReverseHash(input.OriginalServerUUID), CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate),
 		SQLReleaseSHA256: scyllaMySQLReverseReleaseSHA(), NativeSnapshotSHA256: input.NativeSnapshotSHA256, NativeRows: len(input.Native),
 		MySQLRows: counts, RequiresReconciliation: true, CompletedAt: time.Now().UTC().Truncate(time.Microsecond)}
@@ -295,7 +354,7 @@ func verifyScyllaMySQLCandidateContent(ctx context.Context, tx *sql.Tx, intent S
 func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
 	receipt ScyllaMySQLReverseCandidateReceipt, allowReturn bool,
 ) error {
-	if receipt.Kind != scyllaMySQLReverseStageKind || receipt.Version != 1 || receipt.Source != intent.Source ||
+	if receipt.Kind != scyllaMySQLReverseStageKind || receipt.Version != intent.Source.receiptVersion() || receipt.Source != intent.Source ||
 		receipt.SQLReleaseSHA256 != scyllaMySQLReverseReleaseSHA() || receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
 		!receipt.RequiresReconciliation || receipt.CompletedAt.IsZero() || receipt.NativeRows <= 0 ||
 		!migrationDigestPattern.MatchString(receipt.NativeSnapshotSHA256) || !migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) ||
@@ -306,7 +365,11 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return err
 	}
-	if err := checkScyllaMySQLCandidateClosureWithRunnerHistory(ctx, tx, false, reconciled, allowReturn); err != nil {
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat &&
+		(reconciled || allowReturn || receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0) {
+		return errors.New("ScyllaDB reverse Issue dispatch receipt only supports verified offline staging")
+	}
+	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format); err != nil {
 		return err
 	}
 	if reconciled {
@@ -314,7 +377,7 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 			return err
 		}
 	}
-	sum, counts, err := digestMySQLReverseBoundRows(ctx, tx, mysqlReverseRelations(), intent.Source.DigestBinding(receipt.NativeSnapshotSHA256))
+	sum, counts, err := digestMySQLReverseBoundRows(ctx, tx, scyllaMySQLReverseRelations(intent.Source.Format), intent.Source.DigestBinding(receipt.NativeSnapshotSHA256))
 	if err != nil {
 		return err
 	}

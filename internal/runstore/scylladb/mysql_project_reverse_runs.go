@@ -112,15 +112,16 @@ func (codec *scyllaReverseCodec) checkAnchorShapes(imported map[string]string) e
 			return errors.New("ScyllaDB reverse history has an account outside the original binding")
 		}
 	}
-	var accounts, aliases int
+	var accounts int
 	for _, active := range codec.accounts {
 		if active {
 			accounts++
 		}
 	}
+	aliases := make(map[string]bool)
 	for _, dispatch := range codec.original.Dispatches {
 		if dispatch.RunID != "" {
-			aliases++
+			aliases[dispatch.RunID] = true
 		}
 	}
 	counts := codec.original.Plan.Counts
@@ -128,9 +129,25 @@ func (codec *scyllaReverseCodec) checkAnchorShapes(imported map[string]string) e
 	if codec.original.IssueID != "" {
 		issues++
 	}
+	if codec.archive.issueDispatch {
+		for _, root := range codec.original.Roots {
+			if root.Root == nil {
+				return errors.New("ScyllaDB reverse history has an incomplete original Run roster")
+			}
+			aliases[root.Root.Run.ID] = true
+		}
+		for _, anchor := range codec.original.IssueDispatchAnchors {
+			if anchor.Exists {
+				issues++
+			}
+		}
+		if err := codec.checkOriginalIssueDispatch(); err != nil {
+			return err
+		}
+	}
 	for table, want := range map[string]int{
 		accountsTable: accounts, workflowTable: counts.WorkflowIDs + counts.WorkflowRevisions, issueContentTable: issues,
-		mySQLStageClaimTable: 1, mySQLRunPublicationTable: 1, mySQLRunAliasTable: aliases,
+		mySQLStageClaimTable: 1, mySQLRunPublicationTable: 1, mySQLRunAliasTable: len(aliases),
 		mySQLStageRowsTable: len(codec.original.ProofRows) + counts.Logs + counts.Telemetry,
 	} {
 		if len(codec.archive.byTable[table]) != want {
@@ -152,11 +169,10 @@ func (codec *scyllaReverseCodec) collectRunCommands(ctx context.Context, importe
 		if err != nil {
 			return err
 		}
-		id, err := RunIDForDispatch(project, command.key)
-		if err != nil || command.projectID != project || id != runIDPrefix+address {
+		digest, historical := imported[address]
+		if !codec.validOriginalOrNativeCoordinates(project, address, command, digest, historical) {
 			return errors.New("ScyllaDB reverse history encountered a dispatch outside its exact project coordinates")
 		}
-		_, historical := imported[address]
 		if !historical {
 			if err := codec.collectNewRun(command, row); err != nil {
 				return err
@@ -175,10 +191,40 @@ func (codec *scyllaReverseCodec) collectRunCommands(ctx context.Context, importe
 	return codec.checkRunTimeOrdering()
 }
 
+func (codec *scyllaReverseCodec) validOriginalOrNativeCoordinates(project, address string, command runCommand, digest string, historical bool) bool {
+	if command.projectID != project {
+		return false
+	}
+	if historical && codec.archive.issueDispatch {
+		origin := command.mySQLOrigin
+		if origin == nil || mySQLDispatchIdentityDigest(command) != digest {
+			return false
+		}
+		if origin.Unkeyed {
+			return command.key == "" && command.fingerprint == "" && command.state == commandActive &&
+				command.run.ID == origin.OriginalRunID && address == mySQLUnkeyedRunAddress(project, origin.OriginalRunID)
+		}
+	}
+	id, err := RunIDForDispatch(project, command.key)
+	return err == nil && id == runIDPrefix+address
+}
+
+func (codec *scyllaReverseCodec) originalRoots() []executionstorage.MySQLMongoProjectRoot {
+	if codec.archive.issueDispatch {
+		return codec.original.Roots
+	}
+	return []executionstorage.MySQLMongoProjectRoot{{Root: codec.original.Root, Artifacts: codec.original.Artifacts}}
+}
+
 func (codec *scyllaReverseCodec) checkRunTimeOrdering() error {
 	projected := make(map[time.Time]time.Time)
-	original := codec.original.Root.Run.CreatedAt.Time.UTC()
-	projected[original.Truncate(time.Microsecond)] = original
+	for _, root := range codec.originalRoots() {
+		if root.Root == nil {
+			return errors.New("ScyllaDB reverse history has an incomplete original Run roster")
+		}
+		original := root.Root.Run.CreatedAt.Time.UTC()
+		projected[original.Truncate(time.Microsecond)] = original
+	}
 	for _, command := range codec.runs {
 		created := command.run.CreatedAt.UTC()
 		at := created.Truncate(time.Microsecond)

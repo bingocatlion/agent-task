@@ -33,32 +33,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	if err := f.sourceReader.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
 		t.Fatal(err)
 	}
-	candidate := prepareReverseCandidateFixture(t, dsn, originalUUID)
-	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	candidate := prepareScyllaReverseCandidateFixture(t, dsn, originalUUID, 0)
 	const writer = "'reverse_e2e_writer'@'%'"
 	const reader = "'reverse_e2e_reader'@'%'"
-	candidate.exec(t, "REVOKE INSERT ON "+database+"."+reverseCandidateFixtureJournal+" FROM "+writer)
-	candidate.exec(t, "DROP TABLE "+reverseCandidateFixtureJournal)
-	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
-	// Exercise the new release's timestamp change even though the shared
-	// fixture prepares the legacy reverse manifest's other date columns.
-	candidate.exec(t, "ALTER TABLE run_dispatch_keys MODIFY created_at DATETIME(3) NOT NULL")
-	awaitReverseCandidateFixtureClients(t, candidate.admin)
-	if digest, err := executionstorage.ApplyScyllaMySQLReverseCatalog(ctx, candidate.admin,
-		candidate.binding.ServerUUID, candidate.binding.Database); err != nil || len(digest) != 64 {
-		t.Fatalf("ScyllaDB reverse MySQL candidate release did not become auditable: %v", err)
-	}
-	awaitReverseCandidateFixtureClients(t, candidate.admin)
-	if _, err := executionstorage.ApplyScyllaMySQLReverseCatalog(ctx, candidate.admin, candidate.binding.ServerUUID, candidate.binding.Database); err != nil {
-		t.Fatalf("could not replay the audited candidate release: %v", err)
-	}
-	for _, account := range []string{writer, reader} {
-		candidate.exec(t, "GRANT SHOW DATABASES ON *.* TO "+account)
-	}
-	for _, table := range []string{scyllaReverseFixtureJournal, scyllaReverseFixtureArchive} {
-		candidate.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
-	}
-	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
 	intent, err := f.intent.ReverseCandidateIntent(candidate.binding, plan.Keyspace, plan.AuthorizationSHA256, plan.FenceSHA256, plan.SourceSHA256, plan.NativeEvidenceSHA256)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +154,42 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	if mode := os.Getenv(scyllaReturnFixtureModeEnv); mode != "" {
 		f.testScyllaReverseReturn(t, candidate, intent, plan, staged, run, reader, mode)
 	}
+}
+
+func prepareScyllaReverseCandidateFixture(t *testing.T, dsn, originalUUID string, format int) reverseCandidateFixture {
+	t.Helper()
+	ctx := t.Context()
+	candidate := prepareReverseCandidateFixture(t, dsn, originalUUID)
+	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	const writer = "'reverse_e2e_writer'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
+	candidate.exec(t, "REVOKE INSERT ON "+database+"."+reverseCandidateFixtureJournal+" FROM "+writer)
+	candidate.exec(t, "DROP TABLE "+reverseCandidateFixtureJournal)
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	// Exercise the new release's timestamp change even though the shared
+	// fixture prepares the legacy reverse manifest's other date columns.
+	candidate.exec(t, "ALTER TABLE run_dispatch_keys MODIFY created_at DATETIME(3) NOT NULL")
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	if digest, err := executionstorage.ApplyScyllaMySQLReverseCatalog(ctx, candidate.admin,
+		candidate.binding.ServerUUID, candidate.binding.Database); err != nil || len(digest) != 64 {
+		t.Fatalf("ScyllaDB reverse MySQL candidate release did not become auditable: %v", err)
+	}
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	if _, err := executionstorage.ApplyScyllaMySQLReverseCatalog(ctx, candidate.admin, candidate.binding.ServerUUID, candidate.binding.Database); err != nil {
+		t.Fatalf("could not replay the audited candidate release: %v", err)
+	}
+	for _, account := range []string{writer, reader} {
+		candidate.exec(t, "GRANT SHOW DATABASES ON *.* TO "+account)
+	}
+	tables := []string{scyllaReverseFixtureJournal, scyllaReverseFixtureArchive}
+	if format == executionstorage.ScyllaMySQLReverseIssueDispatchFormat {
+		tables = append(tables, "issue_dispatch_attempts")
+	}
+	for _, table := range tables {
+		candidate.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
+	}
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	return candidate
 }
 
 func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryCatalog(t *testing.T, candidate reverseCandidateFixture,

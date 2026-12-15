@@ -16,6 +16,9 @@ type scyllaMySQLCandidateInspector func(context.Context, *sql.Tx, ScyllaMySQLRev
 func InspectScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent ScyllaMySQLReverseCandidateIntent,
 	verifiedStageSHA256 string, inspect func(context.Context, *sql.Tx, ScyllaMySQLReverseCandidateReceipt, []ScyllaMySQLNativeRow) error,
 ) error {
+	if err := intent.validateLegacyReconciliation(); err != nil {
+		return err
+	}
 	if !migrationDigestPattern.MatchString(verifiedStageSHA256) || inspect == nil {
 		return errors.New("ScyllaDB reverse reconciliation preflight requires the exact independently verified stage receipt SHA-256")
 	}

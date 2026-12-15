@@ -1,0 +1,34 @@
+{
+  "kind": "scylladb-issue-dispatch-original-baseline-reverse-live-verification",
+  "passed": true,
+  "baseCommit": "db1b3e487f275c56646524b6d5d97f6e4b6b709f",
+  "test": "TestMySQLScyllaReverseIssueDispatchBaseline",
+  "testSeconds": 15.42,
+  "nativeLogSHA256": "c91537fa7e4be1042e055266a403cc24af3bfa49041c9a7414edce9d814fccaa",
+  "readbackSHA256": "35c2fd22336b13d7c68542ab3ee4fd38ba02650a813cfca6032afc79ee80eaf9",
+  "cleanupEvidenceSHA256": "4130b806f14a3240b8fcc5257d51b9e85dbe3a692de41c2f454b5412d6d2f2d0",
+  "topology": {
+    "mysqlSource": "MySQL 8.4.13",
+    "scyllaSource": "ScyllaDB 2025.1.17 authenticated TLS 1.3, optional Issue dispatch catalog v26",
+    "mysqlCandidate": "MySQL 8.4.13, independent server UUID"
+  },
+  "format": 2,
+  "counts": { "attempts": 4, "tasks": 2, "runs": 2, "sqlDispatchKeys": 3, "nativeIssueArchiveRows": 6, "nativeRows": 100 },
+  "verified": [
+    "The explicit v2 seal refuses an enabled Worker or an incomplete Issue index before it records a fence",
+    "Independent source verification and typed plan replay reproduce their exact JSON bytes",
+    "Legacy staging rejects the v2 source format",
+    "A late journal constraint failure rolls back the SQL rows and native evidence",
+    "The independent verifier detects a one-nanosecond change to the candidate SQL attempt",
+    "Stage replay and final independent verification need no source connections",
+    "The SQL readback preserves exact original attempts and Tasks without inventing a key for the unkeyed Run"
+  ],
+  "legacyRegression": {
+    "test": "TestMySQLScyllaProjectReverseRows",
+    "scenario": "settled",
+    "passed": true,
+    "testSeconds": 30.24,
+    "nativeLogSHA256": "191375c1b16ab4e0076033efbd9fd5a3b172390a2692e4da21fdcbe2a2d48427"
+  },
+  "scope": "Original imported baseline and offline MySQL candidate verification. Scylla-native Issue dispatch and candidate writer return remain open."
+}

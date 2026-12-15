@@ -1594,7 +1594,11 @@ MySQL 8.4.13、认证 TLS MongoDB 7.0.34 和不同 UUID 的候选 MySQL 8.4.13 �
 
 R3 的只读取证发现账本和 Run 已暂存，发布记录为零。v2 证明在日志和遥测的原始元组中增加了 Run ID。修正后，暂存和复核同时检查元组内 Run ID 与外层坐标，并保留 v1 格式。
 
-R4 在真实 MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 上通过，耗时 13.47 秒。两条历史 Run 分别有键和无键，保留 4 条派发尝试和 2 条 Task。两个 Run 的日志与遥测序号重叠，各自的内容和游标仍准确。篡改 1 ns 时，复核、授权和 Worker 启动均拒绝。还原证据后，实际 Worker 上线并领取 Runner Task。运行角色能读回原任务和运行，账本写入被拒绝，源 MySQL 保持停写。同一二进制在全新双库上通过 v1 授权交接，耗时 9.09 秒。v2 回迁、普通 API 回切与生产切换继续验收。[认证 TLS 双库交接回执](mysql-scylladb-issue-dispatch-handoff-live-verification-receipt.json)。
+R4 在真实 MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 上通过，耗时 13.47 秒。两条历史 Run 分别有键和无键，保留 4 条派发尝试和 2 条 Task。两个 Run 的日志与遥测序号重叠，各自的内容和游标仍准确。篡改 1 ns 时，复核、授权和 Worker 启动均拒绝。还原证据后，实际 Worker 上线并领取 Runner Task。运行角色能读回原任务和运行，账本写入被拒绝，源 MySQL 保持停写。同一二进制在全新双库上通过 v1 授权交接，耗时 9.09 秒。原始账本回迁见下节。普通 API 回切与生产切换继续验收。[认证 TLS 双库交接回执](mysql-scylladb-issue-dispatch-handoff-live-verification-receipt.json)。
+
+#### ScyllaDB v26 原始派发账本回迁
+
+MySQL 8.4.13、认证 TLS ScyllaDB 2025.1.17 和独立 MySQL 8.4.13 通过 v2 原始账本联验，耗时 15.42 秒。封存前会拒绝未退役的 Worker 和残缺的 Issue 索引。候选保留 4 条原派发尝试、2 条 Task、2 条 Run 和 6 条原生账本行。无键 Run 保留原 ID，候选未新增对应派发键。回执写入失败时整批回滚，独立核验拒绝 1 ns 的账本变更。暂存重放和只读核验可在两端源连接缺席时返回相同回执。同一二进制在全新三库通过旧版 v1 结算回迁，耗时 30.24 秒。ScyllaDB 接管后新产生的 Issue 派发和关联的需求变更仍需回迁。SQL 候选运行账号继续锁定。[v2 原始账本三库回执](scylladb-issue-dispatch-baseline-reverse-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

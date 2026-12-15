@@ -36,25 +36,30 @@ func (codec *scyllaReverseCodec) collectArtifacts(ctx context.Context) error {
 	}
 	// The frozen proof independently verified every original imported blob.
 	// Account for its exact storage identities before adding native blobs.
-	for _, item := range codec.original.Artifacts {
-		artifact := item.Header.Verified
-		run := codec.original.Plan.OriginalRunID
-		key := artifactAddress(run, artifact.BlobID)
-		if artifact.BlobID == "" {
-			key = mySQLInlineArtifactAddress(run, artifact.ID)
+	for _, root := range codec.originalRoots() {
+		if root.Root == nil {
+			return errors.New("ScyllaDB reverse history has an incomplete original Run artifact roster")
 		}
-		if _, found := manifests[key]; !found {
-			continue // shared original references were already verified above
+		run := root.Root.Run.ID
+		for _, item := range root.Artifacts {
+			artifact := item.Header.Verified
+			key := artifactAddress(run, artifact.BlobID)
+			if artifact.BlobID == "" {
+				key = mySQLInlineArtifactAddress(run, artifact.ID)
+			}
+			if _, found := manifests[key]; !found {
+				continue // shared original references were already verified above
+			}
+			manifest, err := store.manifestAt(ctx, key, run, artifact.BlobID, gocql.LocalQuorum)
+			if err != nil {
+				return err
+			}
+			if len(chunks[manifest.upload]) != manifest.chunks {
+				return errors.New("ScyllaDB reverse history found detached original artifact chunks")
+			}
+			delete(chunks, manifest.upload)
+			delete(manifests, key)
 		}
-		manifest, err := store.manifestAt(ctx, key, run, artifact.BlobID, gocql.LocalQuorum)
-		if err != nil {
-			return err
-		}
-		if len(chunks[manifest.upload]) != manifest.chunks {
-			return errors.New("ScyllaDB reverse history found detached original artifact chunks")
-		}
-		delete(chunks, manifest.upload)
-		delete(manifests, key)
 	}
 	verified := make(map[scyllaReverseArtifactRef]artifactManifest)
 	for _, id := range codec.runIDs {

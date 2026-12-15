@@ -130,6 +130,53 @@ class TestFixtureAdmission(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
             self.controller.roles({})
 
+    def test_initial_socket_readiness_requires_no_preexisting_admin(self):
+        node = self.controller
+        node.state.update(phase="bootstrap-pending", mode="socket", container="b" * 64)
+        node.identity = mock.Mock(return_value="host")
+        node.roles = mock.Mock()
+        node.check_container = mock.Mock(side_effect=Refusal("stop after initial admission"))
+        with self.assertRaisesRegex(Refusal, "stop after initial admission"):
+            node.ready("socket")
+        node.roles.assert_called_once_with({})
+
+    def test_boot_timeout_reports_only_bounded_events_after_ownership_check(self):
+        node = self.controller
+        node.state.update(phase="bootstrap-pending", mode="socket", container="b" * 64)
+        node.check_container = mock.Mock()
+        private = "CREATE ROLE secret WITH PASSWORD='never-print-this'"
+        node.docker = mock.Mock(side_effect=[
+            subprocess.CompletedProcess([], 1, "", "Connection error: No such file " + private),
+            subprocess.CompletedProcess([], 0, "", ""),
+            subprocess.CompletedProcess([], 0, ("WARN " + private + "\n") * 300, "ERROR permission denied " + private),
+        ])
+        with mock.patch("time.monotonic", side_effect=[0, 41]), self.assertRaises(Refusal) as raised:
+            node.ready("socket")
+        message = str(raised.exception)
+        node.check_container.assert_called_once_with("socket")
+        self.assertIn("last failure: fixture CQL operation failed", message)
+        self.assertIn("socket=present", message)
+        self.assertIn("connection error", message)
+        self.assertIn("permission denied", message)
+        self.assertNotRegex(message.lower(), "never-print|create role|secret|password")
+        self.assertLess(len(message), 1024)
+        self.assertEqual(node.docker.call_args.args, ("container", "logs", "--tail", "24", node.state["container"]))
+
+    def test_no_boot_diagnostics_after_provisioning_or_ownership_loss(self):
+        node = self.controller
+        node.state.update(phase="bootstrap-pending", mode="socket", container="b" * 64)
+        node.identity = mock.Mock(side_effect=OSError("private payload"))
+        node.docker = mock.Mock()
+        node.check_container = mock.Mock(side_effect=Refusal("ownership changed"))
+        with mock.patch("time.monotonic", return_value=0), self.assertRaisesRegex(Refusal, "ownership changed"):
+            node.ready("socket")
+        node.check_container.side_effect = None
+        node.state["host_id"] = "host"
+        with mock.patch("time.monotonic", side_effect=[0, 41]), self.assertRaises(Refusal) as raised:
+            node.ready("socket")
+        self.assertNotIn("private payload", str(raised.exception))
+        node.docker.assert_not_called()
+
     def test_failed_role_write_leaves_product_stopped_and_control_isolated(self):
         self.controller.state.update(mode="product", phase="catalog")
         self.controller.ready = mock.Mock()

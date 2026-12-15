@@ -43,6 +43,7 @@ JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
 SOCKET = "/tmp/mantis-cql.m"
+IDENTITY_QUERY = "SELECT host_id,cluster_name,data_center FROM system.local WHERE key='local';"
 DATA = "/var/lib/scylla"
 SETTINGS = "/mantis-scylla.yaml"
 TLS = "/mantis-tls"
@@ -73,6 +74,29 @@ cqlsh --ssl --cqlshrc="$dir/cqlshrc" --connect-timeout 4 --request-timeout 8 loc
 """
 STATEMENT_ERROR = re.compile(r"(?im)^(?:<stdin>:\d+:|(?:connection error|invalidrequest|unauthorized|syntaxexception|authenticationfailed)\b)")
 AUTH_DENIED = re.compile(r"(?i)authenticationfailed|not permitted to log in|username and/or password are incorrect")
+
+
+# Project untrusted subprocess text onto fixed terms only. Never print a
+# matching line, an exception payload, a query or a credential.
+BOOT_TERMS = (
+    "fatal", "error", "warn", "permission denied", "no such file", "not found",
+    "connection refused", "connection error", "unable to connect", "timed out",
+    "authenticationfailed", "unauthorized", "invalidrequest", "syntaxexception",
+    "operationtimedout", "unrecognized arguments", "traceback", "exception",
+    "maintenance socket", "maintenance_socket", "listening", "starting",
+    "initialization completed", "ready", "cql_server", "storage_service",
+    "auth_service", "raft", "failed", "aborting", "out of memory",
+)
+
+
+def boot_summary(result):
+    lines = []
+    for stream in (result.stdout, result.stderr):
+        for line in stream[-8192:].lower().splitlines()[-24:]:
+            terms = [term for term in BOOT_TERMS if term in line]
+            if terms:
+                lines.append("/".join(terms[:4]))
+    return f"exit={result.returncode} " + ("; ".join(lines[-6:]) or "no recognized events")
 
 
 class Refusal(Exception):
@@ -365,13 +389,15 @@ client_encryption_options:
             result = self.docker("container", "exec", "-i", container, "sh", "-c", AUTHENTICATED_CQL,
                                  source=f"{role}\n{password}\n{source}", timeout=14)
         failed = result.returncode or STATEMENT_ERROR.search(result.stderr)
+        if failed and credentials is None and self.initial_socket() and statements in (IDENTITY_QUERY, "LIST ROLES;"):
+            self.boot_cql_error = boot_summary(result)
         if allow_failure:
             return bool(failed and AUTH_DENIED.search(result.stderr))
         require(not failed, "fixture CQL operation failed")
         return result.stdout
 
     def identity(self, credentials):
-        output = self.cql("SELECT host_id,cluster_name,data_center FROM system.local WHERE key='local';", credentials=credentials)
+        output = self.cql(IDENTITY_QUERY, credentials=credentials)
         rows = table_rows(output, ("host_id", "cluster_name", "data_center"))
         require(len(rows) == 1 and rows[0][1:] == (self.cluster, "datacenter1")
                 and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", rows[0][0]),
@@ -379,6 +405,27 @@ client_encryption_options:
         host_id = rows[0][0]
         require(self.state.get("host_id", host_id) == host_id, "persisted ScyllaDB node identity changed")
         return host_id
+
+    def initial_socket(self):
+        return (self.state.get("phase") == "bootstrap-pending" and self.state.get("mode") == "socket"
+                and "host_id" not in self.state)
+
+    def boot_diagnostics(self):
+        # The caller has just rechecked the live container and all its mounts.
+        container = self.state["container"]
+        details = [f"cqlsh={getattr(self, 'boot_cql_error', 'no captured failure')}"]
+        try:
+            result = self.docker("container", "exec", container, "sh", "-c",
+                                 'test -S "$1"', "sh", SOCKET, timeout=3)
+            details.append("socket=" + {0: "present", 1: "absent"}.get(result.returncode, "unknown"))
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            details.append("socket=unknown")
+        try:
+            logs = self.docker("container", "logs", "--tail", "24", container, timeout=3)
+            details.append("boot-tail=" + boot_summary(logs))
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            details.append("boot-tail=unavailable")
+        return ", ".join(details)
 
     def ready(self, mode, credentials=None):
         self.step = f"waiting for {mode} CQL"
@@ -393,11 +440,18 @@ client_encryption_options:
                                     "published TLS listener presented another certificate")
                 host_id = self.identity(credentials)
                 if mode == "socket" and "host_id" not in self.state:
-                    self.roles({ADMIN: (True, True)})
+                    # This release creates its first administrator only after
+                    # readiness. Bootstrap checks the empty inventory again.
+                    self.roles({})
                 break
-            except (Refusal, OSError, subprocess.TimeoutExpired):
-                require(time.monotonic() < deadline, "fixture CQL did not become ready before its deadline")
+            except (Refusal, OSError, subprocess.TimeoutExpired) as error:
                 self.check_container(mode)
+                if time.monotonic() >= deadline:
+                    reason = str(error) if isinstance(error, Refusal) else type(error).__name__
+                    message = f"fixture CQL did not become ready before its deadline (last failure: {reason})"
+                    if mode == "socket" and credentials is None and self.initial_socket():
+                        message += " " + self.boot_diagnostics()
+                    raise Refusal(message) from None
                 time.sleep(1)
         self.check_container(mode)
         version = self.checked("container", "exec", self.state["container"], "scylla", "--version").split()[0]

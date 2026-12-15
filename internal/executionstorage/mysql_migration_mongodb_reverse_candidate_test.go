@@ -87,6 +87,45 @@ func TestMongoMySQLReverseManifestFormatReconciliation(t *testing.T) {
 	if validMongoMySQLStageReceiptFormat(ledger) {
 		t.Fatal("v2 staging receipt accepted the v1 version")
 	}
+	native := ledger
+	native.Version = MongoMySQLReverseNativeIssueFormat
+	native.Source.Format = MongoMySQLReverseNativeIssueFormat
+	native.DigestFormat = MongoMySQLReverseNativeIssueDigestFormat
+	native.Counts = map[string]int{reverseIssueDispatchManifestRelation.name: 2, mongoMySQLReturnIssueEvidenceTable: 4}
+	if validMongoMySQLStageReceiptFormat(native) {
+		t.Fatal("v3 staging receipt accepted missing SQL release provenance")
+	}
+	native.CatalogSHA256 = mongoMySQLReturnIssueCatalogSHA256()
+	if !validMongoMySQLStageReceiptFormat(native) || !native.Source.matchesIntent(proof) || native.Source.matchesIntent(ledger.Source) {
+		t.Fatal("v3 staging receipt failed exact SQL release reconciliation")
+	}
+}
+
+func TestMongoMySQLReverseNativeIssueEvidence(t *testing.T) {
+	format := MongoMySQLReverseNativeIssueFormat
+	cells := map[string]any{"kind": "run", "record_id": "record-1", "payload": []byte{0x05, 0, 0, 0, 0}}
+	if _, err := NewMySQLReverseStageRowForFormat(2, mongoMySQLReturnIssueEvidenceTable, cells); err == nil {
+		t.Fatal("the v2 manifest accepted a native Issue return archive record")
+	}
+	row, err := NewMySQLReverseStageRowForFormat(format, mongoMySQLReturnIssueEvidenceTable, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := MongoMySQLReverseSourceProof{Format: format}
+	binding := proof.DigestBinding("snapshot")
+	digest, counts, _, err := BindMySQLReverseStageRowsForFormat(format, binding, []MySQLReverseStageRow{row})
+	if err != nil || counts[mongoMySQLReturnIssueEvidenceTable] != 1 || binding[0] != MongoMySQLReverseNativeIssueDigestFormat {
+		t.Fatalf("v3 native archive row was not included in binding: %v", err)
+	}
+	cells["payload"] = []byte{0x05, 0, 0, 0, 0xff}
+	changed, err := NewMySQLReverseStageRowForFormat(format, mongoMySQLReturnIssueEvidenceTable, cells)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered, _, _, err := BindMySQLReverseStageRowsForFormat(format, binding, []MySQLReverseStageRow{changed})
+	if err != nil || altered == digest {
+		t.Fatalf("v3 did not commit the exact archive bytes to the manifest: %v", err)
+	}
 }
 
 func TestMongoMySQLReverseIssueDispatchStageGrant(t *testing.T) {
@@ -105,6 +144,11 @@ func TestMongoMySQLReverseIssueDispatchStageGrant(t *testing.T) {
 		{"INSERT, UPDATE", "`candidate`.`issue_dispatch_attempts`", true, 2, false},
 		{"INSERT", "`source`.`issue_dispatch_attempts`", true, 2, false},
 		{"INSERT", "`candidate`.*", true, 2, false},
+		{"INSERT", "`candidate`.`execution_mongodb_return_issue_evidence`", true, 3, true},
+		{"INSERT", "`candidate`.`execution_mongodb_return_issue_evidence`", true, 2, false},
+		{"INSERT", "`candidate`.`execution_mongodb_return_issue_evidence`", false, 3, false},
+		{"UPDATE", "`candidate`.`execution_mongodb_return_issue_evidence`", true, 3, false},
+		{"INSERT", "`candidate`.`execution_mongodb_return_issue_schema`", true, 3, false},
 	} {
 		grant := "GRANT " + tc.privileges + " ON " + tc.object + " TO `fixture`@`%`"
 		if got := mongoMySQLCandidateStageGrant(grant, tc.privileges, tc.object, "candidate", tc.staging, tc.format); got != tc.allowed {

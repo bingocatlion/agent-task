@@ -13,6 +13,27 @@ import (
 	executionmongo "agentflow/internal/runstore/mongodb"
 )
 
+func writeMongoReverseCandidateCatalog(ctx context.Context, candidate executionstorage.MySQLReverseCandidate, out io.Writer) error {
+	const action = migrationMongoReverseCandidateInit
+	dsn := strings.TrimSpace(os.Getenv(mongoReverseMySQLCandidateAdminEnv))
+	db, err := connectReverseMySQL(ctx, action, mongoReverseMySQLCandidateAdminEnv, dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	digest, err := executionstorage.ApplyMongoMySQLReverseCatalog(ctx, db, candidate.ServerUUID, candidate.Database)
+	if err != nil {
+		return sanitizeMySQLMongoCLIError(action, err)
+	}
+	return writeExecutionMigrationReport(out, action, struct {
+		Kind          string `json:"kind"`
+		Version       int    `json:"version"`
+		ServerUUID    string `json:"serverUuid"`
+		Database      string `json:"database"`
+		ReleaseSHA256 string `json:"releaseSha256"`
+	}{Kind: "mongodb-mysql-reverse-candidate-catalog", Version: 1, ServerUUID: candidate.ServerUUID, Database: candidate.Database, ReleaseSHA256: digest})
+}
+
 func (db executionDatabase) writeMySQLMongoReverseCandidate(ctx context.Context, action string, out io.Writer) error {
 	handoff, err := db.mysqlMongoHandoffIntent()
 	if err != nil {

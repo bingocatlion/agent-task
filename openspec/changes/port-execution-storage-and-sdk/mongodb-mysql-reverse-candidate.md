@@ -4,6 +4,16 @@
 
 v2 预检的候选必须应用 SQL 057。在独立暂存账号上为 `issue_dispatch_attempts` 增加逐表 `INSERT`，核验和运行账号按原流程只读派发账本。使用相同的 CLI 命令和源摘要。候选从已封存的来源选定 v2 清单，并把版本和作用域记录在暂存回执。后续复核和启写核对该回执及完整行摘要。空账本的 v1 批次沿用原格式和逐表授权。
 
+v3 需要额外应用 SQL 058。初始化空候选的常规 SQL 目录后，保持暂存、核验和运行账号锁定，以维护账号运行下面的命令。维护连接通过受保护的 `MANTIS_EXECUTION_MYSQL_MONGODB_REVERSE_CANDIDATE_ADMIN_DSN` 提供。
+
+```sh
+mantis-execution -db-driver mongodb -db-action migration-mongodb-reverse-candidate-init \
+  -db-mongodb-reverse-mysql-server-uuid "$CANDIDATE_UUID" \
+  -db-mongodb-reverse-mysql-database "$CANDIDATE_DATABASE"
+```
+
+Make 对应目标为 `mantis-execution-db-mongodb-reverse-candidate-init`。通过 `MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_SERVER_UUID` 和 `MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_DATABASE` 提供候选身份。SQL 058 扩到完整的原 Task ID 列宽，并在 `execution_mongodb_return_issue_evidence` 保存原生派发回执和 BSON 证据。只对独立暂存账号增加该表的逐表 `INSERT` 权限。发布版本、SQL 摘要和应用时间随候选保留。后续暂存、核验和启动会重新审计已安装目录及回执。
+
 ```sql
 CREATE TABLE execution_mongodb_reverse_migration_batches (
   slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1),

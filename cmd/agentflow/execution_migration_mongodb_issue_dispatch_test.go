@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
@@ -97,20 +98,22 @@ func TestMySQLMongoIssueDispatchHandoff(t *testing.T) {
 func seedMySQLMongoIssueDispatch(t *testing.T, source *sql.DB, target *mongo.Database) {
 	t.Helper()
 	my := func(query string, args ...any) { t.Helper(); mysqlExecFixture(t, source, query, args...) }
+	issueCreated := time.Date(2026, 10, 3, 8, 8, 7, 654000000, time.UTC)
 	for _, issue := range []domain.Issue{
 		{ID: myMongoFixtureIssue, ProjectID: myMongoFixtureProject, Number: 1, Title: "Previously completed SQL dispatch", Status: "todo",
 			WorkflowID: myMongoFixtureWorkflow, LatestTaskID: mongoDispatchOriginalTask},
 		{ID: mongoDispatchRecoveryIssue, ProjectID: myMongoFixtureProject, Number: 2, Title: "Continue the original Task", Status: "todo",
 			WorkflowID: myMongoFixtureWorkflow, AssigneeUserID: myMongoFixtureUser},
 	} {
+		issue.CreatedAt, issue.UpdatedAt = issueCreated, issueCreated
 		body, err := json.Marshal(issue)
 		if err != nil {
 			t.Fatal(err)
 		}
-		my(`INSERT INTO issues (id,project_id,number,title,status,workflow_id,assignee_user_id,payload) VALUES (?,?,?,?,?,?,?,?)
+		my(`INSERT INTO issues (id,project_id,number,title,status,workflow_id,assignee_user_id,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)
 			ON DUPLICATE KEY UPDATE number=VALUES(number),title=VALUES(title),status=VALUES(status),workflow_id=VALUES(workflow_id),
-			assignee_user_id=VALUES(assignee_user_id),payload=VALUES(payload)`,
-			issue.ID, issue.ProjectID, issue.Number, issue.Title, issue.Status, issue.WorkflowID, issue.AssigneeUserID, body)
+			assignee_user_id=VALUES(assignee_user_id),payload=VALUES(payload),created_at=VALUES(created_at),updated_at=VALUES(updated_at)`,
+			issue.ID, issue.ProjectID, issue.Number, issue.Title, issue.Status, issue.WorkflowID, issue.AssigneeUserID, body, issue.CreatedAt, issue.UpdatedAt)
 		if _, err := target.Collection("execution_issues").UpdateByID(t.Context(), issue.ID, bson.D{{Key: "$set", Value: bson.D{
 			{Key: "project_id", Value: issue.ProjectID}, {Key: "number", Value: issue.Number},
 			{Key: "assignee_user_id", Value: issue.AssigneeUserID}, {Key: "payload", Value: body},

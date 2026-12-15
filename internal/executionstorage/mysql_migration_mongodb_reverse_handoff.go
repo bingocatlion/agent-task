@@ -156,6 +156,15 @@ func processMongoMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, int
 		if !mongoMySQLDecisionMatchesStage(decision, staged) {
 			return zero, errors.New("MongoDB reverse MySQL handoff differs from the exact candidate stage")
 		}
+		if !readOnly && staged.Source.Format == MongoMySQLReverseNativeIssueFormat {
+			nativeCatalog, err := inspectMongoMySQLReturnIssueCatalog(ctx, tx)
+			if err != nil {
+				return zero, err
+			}
+			if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, staged.Source.Format); err != nil {
+				return zero, err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return zero, err
 		}

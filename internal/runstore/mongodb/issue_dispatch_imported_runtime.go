@@ -18,6 +18,30 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+// The caller holds the Issue write lock. The first native dispatch starts
+// after the imported SQL history. Later writes reuse the persistent counter
+// rather than ordering receipts by wall-clock timestamps.
+func (r *RunsRepo) nextIssueDispatchSequence(ctx context.Context, issue issueDoc) (int64, error) {
+	sequence := issue.DispatchSequence
+	if sequence == 0 {
+		var latest struct {
+			Sequence int64 `bson:"issue_sequence"`
+		}
+		filter := bson.D{{Key: "issue_id", Value: issue.ID}}
+		opts := options.FindOne().SetSort(bson.D{{Key: "issue_sequence", Value: -1}}).
+			SetProjection(bson.D{{Key: "issue_sequence", Value: 1}})
+		err := r.db.Collection(issueDispatchAttempts).FindOne(ctx, filter, opts).Decode(&latest)
+		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+			return 0, err
+		}
+		sequence = latest.Sequence
+	}
+	if sequence < 0 || sequence == math.MaxInt64 {
+		return 0, runstore.ErrRunDispatchConflict
+	}
+	return sequence + 1, nil
+}
+
 func (r *RunsRepo) importedIssueDispatchHistory(ctx context.Context, issueID, workflowID string) (bool, error) {
 	filter := bson.D{{Key: "issue_id", Value: issueID}, {Key: "state", Value: bson.D{{Key: "$in", Value: bson.A{"started", "failed"}}}}}
 	if workflowID != "" {

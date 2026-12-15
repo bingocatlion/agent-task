@@ -93,6 +93,15 @@ func TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun(t *testing.T) {
 	if err != nil || again.Created || again.Task.ID != later.Task.ID || again.Run.ID != later.Run.ID {
 		t.Fatalf("explicit rerun replay did not return its original task: %+v %v", again, err)
 	}
+	for _, expected := range []struct {
+		intent   IssueDispatchIntent
+		sequence int64
+	}{{intent, 1}, {rerun, 2}} {
+		stored, err := f.runs.issueDispatchReceipt(f.ctx, expected.intent)
+		if err != nil || stored.IssueSequence != expected.sequence {
+			t.Fatalf("dispatch replay or Issue edit lost receipt sequence %d: %v", expected.sequence, err)
+		}
+	}
 	requireCount(t, f.ctx, f.runs.db.Collection(issueDispatchReceipts), bson.D{}, 2)
 }
 

@@ -16,6 +16,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
+	"agentflow/internal/workflowstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -23,15 +24,16 @@ import (
 )
 
 type mongoReverseCodec struct {
-	db         *mongo.Database
-	original   executionstorage.MySQLMongoProjectSnapshot
-	format     int
-	accounts   map[int64]bool
-	issues     map[string]bool
-	history    map[string]*mongoReverseRun
-	runs       []string
-	dispatches int
-	rows       []executionstorage.MySQLReverseStageRow
+	db           *mongo.Database
+	original     executionstorage.MySQLMongoProjectSnapshot
+	format       int
+	accounts     map[int64]bool
+	issues       map[string]bool
+	issueHistory *mongoReverseIssueHistory
+	history      map[string]*mongoReverseRun
+	runs         []string
+	dispatches   int
+	rows         []executionstorage.MySQLReverseStageRow
 }
 
 type mongoReverseRun struct {
@@ -88,6 +90,9 @@ func (codec *mongoReverseCodec) collect(ctx context.Context) error {
 			return err
 		}
 	}
+	if codec.issueHistory != nil {
+		return codec.collectNativeIssueRunnerRevocations(ctx)
+	}
 	return nil
 }
 
@@ -98,6 +103,9 @@ func (codec *mongoReverseCodec) checkCoverage(ctx context.Context) error {
 	}
 	protected := mysqlMongoNativeProofCollections(codec.original.Plan.Version)
 	for _, collection := range slices.Sorted(maps.Keys(known)) {
+		if codec.issueHistory != nil && (collection == issueDispatchReceipts || collection == runnerRegistryEntries) {
+			continue
+		}
 		if collection == schemaHistory || collection == admissionGates || collection != issueDispatchReceipts && slices.Contains(protected, collection) {
 			continue
 		}
@@ -168,6 +176,11 @@ func (codec *mongoReverseCodec) collectRuns(ctx context.Context) error {
 		if err := codec.addRun(snapshot, run); err != nil {
 			return err
 		}
+		if codec.nativeIssueReceipt(run.ID) != nil {
+			if err := codec.archiveIssueEvidence("run_snapshot", run.ID, raw); err != nil {
+				return err
+			}
+		}
 		codec.history[run.ID] = &mongoReverseRun{snapshot: snapshot, run: run, chunks: make(map[bson.ObjectID][]artifactChunk)}
 		codec.runs = append(codec.runs, run.ID)
 		return nil
@@ -176,9 +189,10 @@ func (codec *mongoReverseCodec) collectRuns(ctx context.Context) error {
 
 func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run) error {
 	ctx := run.ExecutionContext
+	issueReceipt := codec.nativeIssueReceipt(run.ID)
 	if snapshot.ProjectID != codec.original.Plan.ProjectID || run.ID == "" || isNestedRunID(run.ID) ||
 		snapshot.ParentRunID != "" || snapshot.WorkspaceRunID != "" || ctx.ParentRunID != "" || ctx.ParentNodeID != "" || ctx.WorkspaceRunID != "" ||
-		run.IsWorkspace() || run.UsesConversationWorkspace() || ctx.TaskID != "" || snapshot.IssueDeletionID != "" {
+		run.IsWorkspace() || run.UsesConversationWorkspace() || (ctx.TaskID != "") != (issueReceipt != nil) || snapshot.IssueDeletionID != "" {
 		return errors.New("MongoDB reverse export has a foreign, nested, deletion-fenced or task-linked Run")
 	}
 	if !domain.TerminalRunStatus(run.Status) || run.AdmissionState != "released" || snapshot.FixedFirstClaim || snapshot.QueueKind != "" ||
@@ -206,6 +220,9 @@ func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run
 	if snapshot.AdmissionBucket != bucket || ctx.ExecutionRunnerID == "" || ctx.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return errors.New("MongoDB reverse export has an unsupported Run admission bucket or execution target")
 	}
+	if err := validateMongoReverseNativeIssueRun(run, issueReceipt); err != nil {
+		return err
+	}
 	return codec.checkRunWorkflow(run)
 }
 
@@ -220,7 +237,16 @@ func (codec *mongoReverseCodec) checkRunWorkflow(run domain.Run) error {
 		}
 		for _, raw := range definitions {
 			var definition domain.WorkflowDefinition
-			if json.Unmarshal(raw, &definition) == nil && reflect.DeepEqual(definition, run.WorkflowSnapshot) {
+			if json.Unmarshal(raw, &definition) != nil {
+				continue
+			}
+			if reflect.DeepEqual(definition, run.WorkflowSnapshot) {
+				return nil
+			}
+			// The audited workflow read path normalizes the frozen source
+			// definition before the native Issue dispatcher takes its snapshot.
+			if codec.nativeIssueReceipt(run.ID) != nil && !definition.Generic &&
+				reflect.DeepEqual(workflowstore.NormalizeDefinition(definition), run.WorkflowSnapshot) {
 				return nil
 			}
 		}
@@ -248,7 +274,7 @@ func (codec *mongoReverseCodec) addRun(snapshot runSnapshot, run domain.Run) err
 	return codec.add("runs", map[string]any{
 		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status,
 		"quota_bucket": snapshot.AdmissionBucket, "quota_project_id": snapshot.ProjectID, "quota_parent_run_id": "",
-		"quota_exempt": run.ConcurrencyExempt, "admission_state": run.AdmissionState, "queue_entered_at": mongoReverseDate(run.QueueEnteredAt),
+		"quota_exempt": run.ConcurrencyExempt, "admission_state": run.AdmissionState, "queue_entered_at": codec.nativeIssueRunTime(run.ID, run.QueueEnteredAt),
 		"revision": int64(run.Revision), "input": run.Input, "human_context": run.HumanContext,
 		"cancel_requested": run.CancelRequested, "pause_requested": run.PauseRequested, "sandbox_id": run.SandboxID,
 		"repositories": cell("repositories"), "repository": cell("repository"), "snapshot": cell("workflowSnapshot"),
@@ -256,8 +282,8 @@ func (codec *mongoReverseCodec) addRun(snapshot runSnapshot, run domain.Run) err
 		"telemetry_sequence": run.TelemetrySequence, "log_sequence": run.LogSequence,
 		"owner_instance_id": run.OwnerInstanceID, "lease_until": nil, "execution_generation": int64(run.Generation),
 		"workspace_host": run.WorkspaceHost, "workspace_root": run.WorkspaceRoot, "workspace_editor_id": run.WorkspaceEditorID,
-		"workspace_edit_until": nil, "workspace_cleaned_at": mongoReverseDate(run.WorkspaceCleanedAt), "workspace_cleanup_not_before": nil,
-		"created_at": mongoReverseDate(run.CreatedAt), "updated_at": mongoReverseDate(run.UpdatedAt),
+		"workspace_edit_until": nil, "workspace_cleaned_at": codec.nativeIssueRunTime(run.ID, run.WorkspaceCleanedAt), "workspace_cleanup_not_before": nil,
+		"created_at": codec.nativeIssueRunTime(run.ID, run.CreatedAt), "updated_at": codec.nativeIssueRunTime(run.ID, run.UpdatedAt),
 	})
 }
 
@@ -301,6 +327,18 @@ func (codec *mongoReverseCodec) collectCommands(ctx context.Context) error {
 			run.key = command.ID.Key
 		}
 		codec.dispatches++
+		if native := codec.nativeIssueReceipt(command.RunID); native != nil {
+			if command.ID.Key != native.intent.RunDispatchKey() || command.Fingerprint != native.intent.Fingerprint {
+				return errors.New("MongoDB reverse export native Issue Run does not match its exact private dispatch command")
+			}
+			if err := codec.archiveIssueEvidence("dispatch_command", command.RunID, raw); err != nil {
+				return err
+			}
+			return codec.archiveIssueEvidence("dispatch_key", command.RunID, key)
+		}
+		if codec.issueHistory != nil && strings.HasPrefix(command.ID.Key, "issue:") {
+			return errors.New("MongoDB reverse export has a private dispatch key without its native Issue receipt")
+		}
 		return codec.add("run_dispatch_keys", map[string]any{"project_id": command.ID.ProjectID, "dispatch_key": command.ID.Key,
 			"run_id": command.RunID, "fingerprint": command.Fingerprint, "created_at": command.AppliedAt.UTC()})
 	}); err != nil {

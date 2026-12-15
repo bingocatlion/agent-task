@@ -168,7 +168,7 @@ func checkMySQLReverseCandidateClosure(ctx context.Context, tx *sql.Tx, relation
 	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mysqlReverseJournal, newStage)
 }
 
-func checkMySQLReverseCandidateJournalClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, journal string, newStage bool) error {
+func checkMySQLReverseCandidateJournalClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, journal string, newStage bool, auditedMetadata ...string) error {
 	var foreignKeys bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()
@@ -198,7 +198,8 @@ func checkMySQLReverseCandidateJournalClosure(ctx context.Context, tx *sql.Tx, r
 		if kind != "BASE TABLE" || engine.String != "InnoDB" {
 			return fmt.Errorf("MySQL reverse candidate contains a view or non-InnoDB relation %s", name)
 		}
-		if name == "mantis_execution_schema_history" || name == journal || !newStage && (manifest[name] || journal == mongoMySQLReverseCandidateJournal && name == mongoMySQLReverseHandoffJournal) {
+		if name == "mantis_execution_schema_history" || name == journal || slices.Contains(auditedMetadata, name) ||
+			!newStage && (manifest[name] || journal == mongoMySQLReverseCandidateJournal && name == mongoMySQLReverseHandoffJournal) {
 			continue
 		}
 		empty = append(empty, name)

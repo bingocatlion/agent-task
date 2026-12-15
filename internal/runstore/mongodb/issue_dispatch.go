@@ -42,18 +42,19 @@ type issueDispatchID struct {
 }
 
 type issueDispatchReceipt struct {
-	ID           issueDispatchID         `bson:"_id"`
-	ProjectID    string                  `bson:"project_id"`
-	Fingerprint  string                  `bson:"fingerprint"`
-	ActorID      int64                   `bson:"actor_id"`
-	WorkflowID   string                  `bson:"workflow_id"`
-	Lane         string                  `bson:"lane"`
-	TaskID       string                  `bson:"task_id"`
-	RunID        string                  `bson:"run_id"`
-	AppliedAt    time.Time               `bson:"applied_at"`
-	Task         domain.Task             `bson:"task"`
-	Progress     *issueTaskProgress      `bson:"progress,omitempty"`
-	ImportedFrom *issueDispatchAttemptID `bson:"imported_from,omitempty"`
+	ID            issueDispatchID         `bson:"_id"`
+	ProjectID     string                  `bson:"project_id"`
+	Fingerprint   string                  `bson:"fingerprint"`
+	ActorID       int64                   `bson:"actor_id"`
+	WorkflowID    string                  `bson:"workflow_id"`
+	Lane          string                  `bson:"lane"`
+	IssueSequence int64                   `bson:"issue_sequence,omitempty"`
+	TaskID        string                  `bson:"task_id"`
+	RunID         string                  `bson:"run_id"`
+	AppliedAt     time.Time               `bson:"applied_at"`
+	Task          domain.Task             `bson:"task"`
+	Progress      *issueTaskProgress      `bson:"progress,omitempty"`
+	ImportedFrom  *issueDispatchAttemptID `bson:"imported_from,omitempty"`
 }
 
 func issueDispatchIdentity(intent IssueDispatchIntent) issueDispatchID {
@@ -435,6 +436,11 @@ func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo,
 		detail = "重新运行 LOOP"
 	}
 	issue.AppendOperation(domain.IssueOperation{At: run.UpdatedAt, ActorUserID: intent.ActorID, Action: "dispatch", Detail: detail})
+	sequence, err := r.nextIssueDispatchSequence(ctx, doc)
+	if err != nil {
+		return IssueDispatchResult{}, err
+	}
+	doc.DispatchSequence = sequence
 	if _, err := issues.saveIssue(ctx, issue, doc, true, false); err != nil {
 		return IssueDispatchResult{}, err
 	}
@@ -443,7 +449,7 @@ func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo,
 		lane = "rerun"
 	}
 	receipt := issueDispatchReceipt{ID: issueDispatchIdentity(intent), ProjectID: intent.ProjectID, Fingerprint: intent.Fingerprint, ActorID: intent.ActorID,
-		WorkflowID: run.WorkflowID, Lane: lane, TaskID: task.ID, RunID: run.ID, AppliedAt: run.UpdatedAt, Task: task,
+		WorkflowID: run.WorkflowID, Lane: lane, IssueSequence: sequence, TaskID: task.ID, RunID: run.ID, AppliedAt: run.UpdatedAt, Task: task,
 		Progress: &issueTaskProgress{Status: task.Status, RunRevision: run.Revision, UpdatedAt: task.UpdatedAt}, ImportedFrom: importedFrom}
 	if _, err := r.db.Collection(issueDispatchReceipts).InsertOne(ctx, receipt); err != nil {
 		// The issue document already serializes its keys and lanes. An

@@ -20,8 +20,14 @@ const (
 	mongoMySQLReverseCandidateJournal          = "execution_mongodb_reverse_migration_batches"
 	MongoMySQLReverseDigestFormat              = "mongodb-mysql-typed-settled-history-v1"
 	MongoMySQLReverseIssueDispatchDigestFormat = "mongodb-mysql-typed-settled-history-v2"
+	MongoMySQLReverseNativeIssueDigestFormat   = "mongodb-mysql-typed-settled-history-v3"
+	MongoMySQLReverseNativeIssueFormat         = 3
 	mongoMySQLReverseStageKind                 = "mongodb-mysql-reverse-stage"
 )
+
+var reverseMongoNativeIssueEvidenceRelation = reverseManifestRelation{
+	name: mongoMySQLReturnIssueEvidenceTable, columns: "kind:s record_id:s payload:x", order: "kind, record_id",
+}
 
 func mongoMySQLReverseDigestFormat(format int) string {
 	switch format {
@@ -29,6 +35,8 @@ func mongoMySQLReverseDigestFormat(format int) string {
 		return MongoMySQLReverseDigestFormat
 	case 2:
 		return MongoMySQLReverseIssueDispatchDigestFormat
+	case MongoMySQLReverseNativeIssueFormat:
+		return MongoMySQLReverseNativeIssueDigestFormat
 	default:
 		return ""
 	}
@@ -40,6 +48,9 @@ func mysqlMongoReverseRelationsForFormat(format int) ([]mysqlReverseRelation, er
 		return mysqlReverseRelations(), nil
 	case 2:
 		return mysqlReverseRelationsForDigest(postgresReverseIssueDispatchMigrationFormat)
+	case MongoMySQLReverseNativeIssueFormat:
+		manifest := reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
+		return mysqlReverseRelationsFor(append(manifest, reverseMongoNativeIssueEvidenceRelation)), nil
 	default:
 		return nil, errors.New("unsupported MongoDB reverse migration digest format")
 	}
@@ -88,8 +99,8 @@ func (proof MongoMySQLReverseSourceProof) DigestBinding(snapshotSHA256 string) [
 }
 
 func (proof MongoMySQLReverseSourceProof) receiptVersion() int {
-	if proof.Format == 2 {
-		return 2
+	if proof.Format != 0 {
+		return proof.Format
 	}
 	return 1
 }
@@ -126,6 +137,7 @@ type MongoMySQLReverseCandidateReceipt struct {
 	DigestFormat              string                       `json:"digestFormat"`
 	Counts                    map[string]int               `json:"counts"`
 	CompletedAt               time.Time                    `json:"completedAt"`
+	CatalogSHA256             string                       `json:"catalogSha256,omitempty"`
 }
 
 type MongoMySQLReverseCandidateInput struct {
@@ -170,8 +182,8 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	}
 	defer release()
 	// Before the source or receipt establishes the exact format, only the
-	// union of the two individually scoped writer grant sets is allowed.
-	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, 2); err != nil {
+	// union of the individually scoped writer grant sets is allowed.
+	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, MongoMySQLReverseNativeIssueFormat); err != nil {
 		return zero, err
 	}
 	steps, err := mysqlPlan()
@@ -219,10 +231,14 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	if source == nil {
 		return zero, errors.New("a new MongoDB reverse MySQL stage requires the sealed MongoDB and frozen original MySQL sources")
 	}
-	if err := checkMySQLReverseCandidateJournalClosure(ctx, tx, nil, mongoMySQLReverseCandidateJournal, true); err != nil {
+	nativeCatalog, err := inspectMongoMySQLReturnIssueCatalog(ctx, tx)
+	if err != nil {
 		return zero, err
 	}
-	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, 2); err != nil {
+	if err := checkMongoMySQLCandidateClosure(ctx, tx, nil, true, nativeCatalog); err != nil {
+		return zero, err
+	}
+	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, MongoMySQLReverseNativeIssueFormat); err != nil {
 		return zero, err
 	}
 	committed := false
@@ -237,6 +253,9 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 		}
 		if recheck == nil {
 			return errors.New("MongoDB reverse source requires a final full fence recheck")
+		}
+		if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, input.Proof.Format); err != nil {
+			return err
 		}
 		if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, input.Proof.Format); err != nil {
 			return err
@@ -301,6 +320,9 @@ func stageMongoMySQLCandidateRows(ctx context.Context, tx *sql.Tx,
 		OriginalMySQLServerSHA256: mysqlReverseHash(input.OriginalServerUUID), MongoSnapshotSHA256: input.MongoSnapshotSHA256,
 		CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate), DigestFormat: mongoMySQLReverseDigestFormat(input.Proof.Format),
 		Counts: counts, CompletedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	if input.Proof.Format == MongoMySQLReverseNativeIssueFormat {
+		receipt.CatalogSHA256 = mongoMySQLReturnIssueCatalogSHA256()
+	}
 	packed, err := json.Marshal(receipt)
 	if err != nil {
 		return zero, err
@@ -360,7 +382,14 @@ func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx,
 	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
 		return err
 	}
-	if err := checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, false); err != nil {
+	nativeCatalog, err := inspectMongoMySQLReturnIssueCatalog(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, receipt.Source.Format); err != nil {
+		return err
+	}
+	if err := checkMongoMySQLCandidateClosure(ctx, tx, relations, false, nativeCatalog); err != nil {
 		return err
 	}
 	digest, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations, receipt.Source.DigestBinding(receipt.MongoSnapshotSHA256))
@@ -374,17 +403,35 @@ func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx,
 }
 
 func validMongoMySQLStageReceiptFormat(receipt MongoMySQLReverseCandidateReceipt) bool {
+	catalogSHA := ""
+	if receipt.Source.Format == MongoMySQLReverseNativeIssueFormat {
+		catalogSHA = mongoMySQLReturnIssueCatalogSHA256()
+	}
 	return receipt.Kind == mongoMySQLReverseStageKind && receipt.Source.validate() == nil &&
 		receipt.Version == receipt.Source.receiptVersion() && receipt.DigestFormat == mongoMySQLReverseDigestFormat(receipt.Source.Format) &&
-		validMongoMySQLReverseManifest(receipt.Source, receipt.Counts)
+		receipt.CatalogSHA256 == catalogSHA && validMongoMySQLReverseManifest(receipt.Source, receipt.Counts)
 }
 
 func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts map[string]int) bool {
 	count, present := counts[reverseIssueDispatchManifestRelation.name]
-	if proof.Format == 2 {
-		return present && count > 0
+	evidence, hasEvidence := counts[mongoMySQLReturnIssueEvidenceTable]
+	switch proof.Format {
+	case MongoMySQLReverseNativeIssueFormat:
+		return present && count > 0 && hasEvidence && evidence > 0
+	case 2:
+		return present && count > 0 && !hasEvidence
+	case 0:
+		return !present && !hasEvidence
+	default:
+		return false
 	}
-	return !present
+}
+
+func checkMongoMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, newStage, nativeCatalog bool) error {
+	if nativeCatalog {
+		return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage, mongoMySQLReturnIssueSchemaTable)
+	}
+	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage)
 }
 
 func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool, format int) error {
@@ -398,8 +445,14 @@ func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries
 }
 
 func mongoMySQLCandidateStageGrant(grant, privileges, object, database string, staging bool, format int) bool {
-	return staging && format == 2 && object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) &&
-		mysqlReverseCandidateInsertGrant(privileges) || mongoMySQLCandidateGrant(grant, privileges, object, database, staging)
+	if staging && mysqlReverseCandidateInsertGrant(privileges) {
+		prefix := quoteMySQLReverseName(database) + "."
+		if (format == 2 || format == MongoMySQLReverseNativeIssueFormat) && object == prefix+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) ||
+			format == MongoMySQLReverseNativeIssueFormat && object == prefix+quoteMySQLReverseName(mongoMySQLReturnIssueEvidenceTable) {
+			return true
+		}
+	}
+	return mongoMySQLCandidateGrant(grant, privileges, object, database, staging)
 }
 
 func checkMongoMySQLCandidateScope(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate,

@@ -67,6 +67,8 @@ func TestMySQLMongoMigrationCLIRequiresExactScope(t *testing.T) {
 	}{
 		{"wrong source driver", migrationMongoPlanAction, "requires -db-driver mysql", []string{"-db-driver=mongodb"}, nil},
 		{"wrong target driver", migrationMongoStageAction, "requires -db-driver mongodb", []string{"-db-driver=mysql"}, nil},
+		{"reverse catalog needs dedicated credentials", migrationMongoReverseCandidateInit, mongoReverseMySQLCandidateAdminEnv, nil, nil},
+		{"reverse catalog rejects source options", migrationMongoReverseCandidateInit, "-db-project cannot be used", []string{"-db-project=foreign"}, nil},
 		{"missing project", migrationMongoPlanAction, "requires one exact project ID", []string{"-db-project="}, nil},
 		{"missing batch", migrationMongoStageAction, "one exact project, batch", []string{"-db-migration-batch="}, nil},
 		{"invalid source SHA", migrationMongoStageAction, "one exact project, batch", []string{"-db-migration-source-sha256=invalid"}, nil},
@@ -92,7 +94,7 @@ func TestMySQLMongoMigrationCLIRequiresExactScope(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			env := append([]string{
 				"AGENTFLOW_MYSQL_DSN=" + mongoMigrationInvalidFixtureSecret, "MANTIS_EXECUTION_MONGODB_URI=" + mongoMigrationInvalidFixtureSecret,
-				mongoMigrationSourceEnv + "=", mongoMigrationStagerEnv + "=", mongoMigrationReaderEnv + "=",
+				mongoMigrationSourceEnv + "=", mongoMigrationStagerEnv + "=", mongoMigrationReaderEnv + "=", mongoReverseMySQLCandidateAdminEnv + "=",
 			}, test.env...)
 			args := append(mysqlMongoMigrationCLIArgs(test.action, candidate, intent), test.extra...)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -110,6 +112,9 @@ func TestMySQLMongoMigrationCLIRequiresExactScope(t *testing.T) {
 
 func mysqlMongoMigrationCLIArgs(action string, candidate executionmongo.MySQLMongoCandidate, intent executionmongo.MySQLMongoProjectMigration) []string {
 	switch action {
+	case migrationMongoReverseCandidateInit:
+		return []string{"-db-action=" + action, "-db-driver=mongodb",
+			"-" + mongoReverseTargetUUIDFlag + "=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "-" + mongoReverseTargetDBFlag + "=candidate"}
 	case migrationMongoPlanAction:
 		return []string{"-db-action=" + action, "-db-driver=mysql", "-db-project=" + intent.ProjectID}
 	case migrationMongoIdentityAction:

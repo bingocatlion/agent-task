@@ -30,6 +30,7 @@ const (
 	migrationMongoReverseAuthorize     = "migration-mongodb-reverse-authorize"
 	migrationMongoReverseAbort         = "migration-mongodb-reverse-abort"
 	migrationMongoReverseHandoffVerify = "migration-mongodb-reverse-handoff-verify"
+	migrationMongoReverseCandidateInit = "migration-mongodb-reverse-candidate-init"
 	migrationMongoReverseStage         = "migration-mongodb-reverse-stage"
 	migrationMongoReverseVerify        = "migration-mongodb-reverse-verify"
 	migrationMongoReversePlan          = "migration-mongodb-reverse-plan"
@@ -40,6 +41,7 @@ const (
 	mongoMigrationReaderEnv            = "MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI"
 	mongoMigrationHandoffEnv           = "MANTIS_EXECUTION_MONGODB_HANDOFF_URI"
 	mongoMigrationFenceEnv             = "MANTIS_EXECUTION_MONGODB_REVERSE_FENCE_URI"
+	mongoReverseMySQLCandidateAdminEnv = "MANTIS_EXECUTION_MYSQL_MONGODB_REVERSE_CANDIDATE_ADMIN_DSN"
 )
 
 const (
@@ -102,7 +104,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 
 func isMySQLMongoMigrationAction(action string) bool {
 	switch action {
-	case migrationMongoPlanAction, migrationMongoIdentityAction, migrationMongoStageAction, migrationMongoVerifyAction:
+	case migrationMongoPlanAction, migrationMongoIdentityAction, migrationMongoStageAction, migrationMongoVerifyAction, migrationMongoReverseCandidateInit:
 		return true
 	default:
 		return isMySQLMongoHandoffAction(action)
@@ -142,6 +144,15 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				result = errors.New("-db-mongodb-* flags require a migration-mongodb action")
 			}
 			return
+		}
+		if action == migrationMongoReverseCandidateInit {
+			switch option.Name {
+			case "db-driver", "db-action", mongoReverseTargetUUIDFlag, mongoReverseTargetDBFlag:
+				return
+			default:
+				result = fmt.Errorf("-%s cannot be used with %s", option.Name, action)
+				return
+			}
 		}
 		switch option.Name {
 		case "db-driver", "db-action":
@@ -205,6 +216,9 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 		return fmt.Errorf("%s requires -db-driver mongodb", action)
 	}
 	settings := db.mongoOfflineMigration
+	if action == migrationMongoReverseCandidateInit {
+		return writeMongoReverseCandidateCatalog(ctx, settings.reverseTarget, out)
+	}
 	if validateExecutionMongoDatabase(settings.database) != nil || validateExecutionMongoDatabase(settings.journal) != nil ||
 		settings.database == settings.journal {
 		return fmt.Errorf("%s requires two distinct exact database names via -%s and -%s", action, mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag)

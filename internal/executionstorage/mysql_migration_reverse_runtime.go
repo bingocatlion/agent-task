@@ -39,11 +39,12 @@ func CheckMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.DB, intent *
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN ('execution_reverse_migration_batches', 'execution_reverse_handoff')),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
-			AND TABLE_NAME IN (?, ?)),
+			AND TABLE_NAME IN (?, ?, ?, ?)),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?)),
 		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only,
 		CURRENT_ROLE() = 'NONE' AND @@GLOBAL.mandatory_roles = ''`, mongoMySQLReverseCandidateJournal, mongoMySQLReverseHandoffJournal,
+		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable,
 		scyllaMySQLReverseCatalogLedger, scyllaMySQLReverseJournal, scyllaMySQLReverseNativeTable,
 		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal).
 		Scan(&uuid, &database, &account, &marked, &mongoMarked, &scyllaMarked, &writable, &noRoles)
@@ -192,7 +193,7 @@ func checkMongoMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.Conn, i
 	if !heartbeat || !business {
 		return errors.New("MongoDB reverse MySQL runtime lacks the exact bounded heartbeat and project grants")
 	}
-	if stage.Source.Format == 2 {
+	if stage.Source.Format >= 2 {
 		steps, err := mysqlPlan()
 		if err != nil {
 			return err
@@ -204,6 +205,13 @@ func checkMongoMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.Conn, i
 		if audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
 			return errors.New("MongoDB reverse MySQL runtime requires the complete initialized MySQL release catalog")
 		}
+	}
+	nativeCatalog, err := inspectMongoMySQLReturnIssueCatalog(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, stage.Source.Format); err != nil {
+		return err
 	}
 	return nil
 }

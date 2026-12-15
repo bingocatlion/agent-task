@@ -136,6 +136,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** the distinct MySQL candidate uses SQL 057 and verifies the versioned ledger rows as part of the stage and writer transfer
 - **AND** changed or unaccounted Issue history blocks import, while supported settled native Run history remains part of the verified rows
 
+#### Scenario: Return settled Issue dispatches first committed in MongoDB
+
+- **WHEN** the approved sealed source holds a settled native Issue dispatch with a verified original Issue, Task and Run binding
+- **THEN** the v3 candidate manifest preserves the exact native acknowledgement and evidence while restoring the operational MySQL Issue, Task and attempt rows
+- **AND** the target retains an existing Task ID on continuation and retains the full native Task ID on a new execution
+- **AND** the native sequence is preserved and no staged row bypasses the independently verified source, candidate or writer fences
+- **AND** unaccounted Issue edits, incomplete Run settlement and modified native evidence prevent candidate publication
+
 #### Scenario: Authorize or abort an isolated MySQL Worker after a MongoDB reverse stage
 
 - **WHEN** an operator submits a terminal decision for the exact independently verified MySQL candidate stage

@@ -105,10 +105,18 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 		return zero, errors.New("MongoDB reverse export version or original Run differs from its staged MySQL proof")
 	}
 	var originalIssues map[string][]byte
+	var nativeIssues *mongoReverseIssueHistory
 	format := 0
 	if stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
 		format = stage.Version
-		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage)
+		nativeIssues, err = readMongoReverseIssueHistory(ctx, target.execution, original)
+		if err != nil {
+			return zero, err
+		}
+		if nativeIssues != nil {
+			format = executionstorage.MongoMySQLReverseNativeIssueFormat
+		}
+		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage, nativeIssues)
 		if err != nil {
 			return zero, err
 		}
@@ -117,7 +125,7 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 	if err != nil {
 		return zero, err
 	}
-	project, metadataChanged, err := proveMongoReverseOriginalNative(ctx, target.execution, original, originalIssues, name, stage.NativeSHA256)
+	project, metadataChanged, err := proveMongoReverseOriginalNative(ctx, target.execution, original, originalIssues, nativeIssues, name, stage.NativeSHA256)
 	if err != nil {
 		return zero, err
 	}
@@ -128,18 +136,29 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 		}
 	}
 	codec := newMongoReverseCodec(target.execution, original, format)
+	codec.issueHistory = nativeIssues
 	if err := codec.collect(ctx); err != nil {
 		return zero, err
 	}
+	if nativeIssues != nil {
+		rows, err = codec.projectIssueDispatchHistory(ctx, rows, originalIssues)
+		if err != nil {
+			return zero, err
+		}
+	}
 	rows = append(rows, codec.rows...)
-	plan := MongoMySQLReversePlan{Kind: "mongodb-mysql-reverse-plan", Version: stage.Version,
+	planVersion := stage.Version
+	if nativeIssues != nil {
+		planVersion = format
+	}
+	plan := MongoMySQLReversePlan{Kind: "mongodb-mysql-reverse-plan", Version: planVersion,
 		ProjectID: original.Plan.ProjectID, ForwardBatchID: stage.BatchID,
 		OriginalMySQLIdentitySHA256: stage.SourceIdentitySHA256, OriginalMySQLSHA256: stage.SourceSHA256,
 		AuthorizationSHA256: fence.Intent.AuthorizationSHA256, FenceSHA256: fenceSHA256, MongoSnapshotSHA256: fence.SnapshotSHA256,
 		OriginalRunID: stage.OriginalRunID, NewRunIDs: slices.Clone(codec.runs), NewDispatches: codec.dispatches,
 		ProjectMetadataChanged: metadataChanged,
 	}
-	if format == executionstorage.MySQLMongoIssueDispatchExportVersion {
+	if stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
 		plan.OriginalRunIDs = reverseOriginalMongoRunIDs(original)
 	}
 	if plan.NewRunIDs == nil {
@@ -202,7 +221,7 @@ func reverseMongoRunFilter(field string, original executionstorage.MySQLMongoPro
 }
 
 func proveMongoReverseOriginalNative(ctx context.Context, db *mongo.Database, original executionstorage.MySQLMongoProjectSnapshot,
-	originalIssues map[string][]byte, originalName, want string,
+	originalIssues map[string][]byte, nativeIssues *mongoReverseIssueHistory, originalName, want string,
 ) (projectDoc, bool, error) {
 	var current projectDoc
 	var project bson.Raw
@@ -226,7 +245,7 @@ func proveMongoReverseOriginalNative(ctx context.Context, db *mongo.Database, or
 		if err := walkMongoReverseDocuments(ctx, db, name, reverseOriginalMongoFilter(name, original), func(raw bson.Raw) error {
 			if name == issueEntries && originalIssues != nil {
 				var err error
-				raw, err = mongoReverseOriginalIssue(raw, originalIssues)
+				raw, err = mongoReverseOriginalIssue(raw, originalIssues, nativeIssues)
 				if err != nil {
 					return err
 				}

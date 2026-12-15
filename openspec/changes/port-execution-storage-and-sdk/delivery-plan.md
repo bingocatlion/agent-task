@@ -1582,7 +1582,11 @@ MySQL 8.4.13 与 MongoDB 7.0.34 认证 TLS 副本集使用 v2 证明和 MongoDB 
 
 MySQL 8.4.13、认证 TLS MongoDB 7.0.34 和不同 UUID 的候选 MySQL 8.4.13 通过三库联验。反向暂存保留 4 条原派发尝试、2 条原 Task 和 3 条已结算 Run，其中一条普通运行由 MongoDB 接管后新增。前向暂存在同一事务保存原 Issue BSON 和摘要。反向核对冻结基线、原生账本和完整 Run 清单。篡改 BSON 归档、候选账本时间和产物均被拒绝。源检查末步失败和回执提交失败均整批回滚。无源重放和独立核验返回原回执。授权的候选 Worker 实际写入心跳，原 MySQL 和旧 MongoDB 运行账号继续受停写保护。[MongoDB v2 回迁验收](mongodb-mysql-issue-dispatch-roundtrip-verification-receipt.json)。
 
-下一步是把 MongoDB 接管后新增的 Issue 派发回执纳入反向迁移。全新 MongoDB Task ID 长度为 75，MySQL 当前两处 Task 标识列宽为 64。原生 `issue:` 派发键、代次 0 与纳秒时间也需要可审计的 SQL 表示。当前预检会拒绝这些未覆盖的记录。ScyllaDB 派发账本、发布容量和双路径验收继续开放。
+#### MongoDB v3 原生 Issue 派发回迁
+
+真实隔离三库验证 MongoDB 接管后发起的手动首发接续和显式重跑。两项通过执行仓储的派发、Runner 租约和 Run 结算，再进行回迁。候选读回 6 条尝试、3 条 Task 和 5 条 Run。SQL 058 审计版本、摘要与应用时间，并容纳原生的 75 字符 Task ID。接续在 MySQL 保持原 Task ID 和第 2 代。新 Task 按 SQL 第 1 代记录，BSON 回执精确保留 MongoDB 的第 0 代。独立校验逐字节核对原始 Run 与原生回执，微秒 SQL 时间列的精确纳秒可从归档读回。失败回滚、档案篡改拒绝、核验重放和真实 MySQL Worker 授权均通过。[MongoDB v3 三库回迁验收](mongodb-mysql-native-issue-roundtrip-verification-receipt.json)。
+
+当前覆盖可核验已结算的手动派发。定时账本、未结算运行、无法解释的 Issue 变更和超出原工作流证据的运行仍由预检拒绝。MySQL 隔离模式允许受限 Worker 启动。原生回执通过归档核验，完整平台 API 回切、ScyllaDB 派发账本及最终发布门禁继续验收。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

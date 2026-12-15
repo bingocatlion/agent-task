@@ -44,6 +44,16 @@ func (codec *mongoReverseCodec) collectRunChildren(ctx context.Context) error {
 			if !ok {
 				return errors.New("MongoDB reverse export has timeline or artifact data with no known native Run")
 			}
+			if codec.nativeIssueReceipt(runID) != nil {
+				id, err := raw.LookupErr("_id")
+				if err != nil {
+					return errors.New("MongoDB reverse export requires an exact native timeline identity")
+				}
+				identity := digestBytes(append([]byte{byte(id.Type)}, id.Value...))
+				if err := codec.archiveIssueEvidence(collection.name, identity, raw); err != nil {
+					return err
+				}
+			}
 			return collection.add(run, raw)
 		}); err != nil {
 			return err
@@ -185,7 +195,7 @@ func (codec *mongoReverseCodec) addTimelineEntry(run *mongoReverseRun, entry run
 			!validNode(event.NodeID) || event.Type == "" || entry.Position != int64(index) || !reflect.DeepEqual(timelineFor(event), entry.Timeline) {
 			return errors.New("MongoDB reverse export has a detached or noncontiguous native event")
 		}
-		row["event_id"], row["node_id"], row["type"], row["message"], row["ts"] = event.ID, event.NodeID, event.Type, event.Message, mongoReverseDate(event.Timestamp)
+		row["event_id"], row["node_id"], row["type"], row["message"], row["ts"] = event.ID, event.NodeID, event.Type, event.Message, codec.nativeIssueRunTime(entry.RunID, event.Timestamp)
 		return codec.add("run_events", row)
 	case logEntry:
 		var log domain.LogRecord
@@ -252,7 +262,7 @@ func (codec *mongoReverseCodec) addArtifacts(run *mongoReverseRun, entries []run
 			"node_id": artifact.NodeID, "attempt": int64(artifact.Attempt), "name": artifact.Name, "path": artifact.Path,
 			"media_type": artifact.MediaType, "size_bytes": artifact.Size, "sha256": artifact.SHA256,
 			"repository_dir": artifact.RepositoryDir, "content": artifact.Content, "blob_id": artifact.BlobID,
-			"created_at": mongoReverseDate(artifact.CreatedAt)}); err != nil {
+			"created_at": codec.nativeIssueRunTime(entry.RunID, artifact.CreatedAt)}); err != nil {
 			return err
 		}
 	}

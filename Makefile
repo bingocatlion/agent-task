@@ -134,12 +134,20 @@ mantis-execution-db-reverse-stage mantis-execution-db-reverse-verify:
 		-db-reverse-candidate-reader-account "$$MANTIS_EXECUTION_REVERSE_CANDIDATE_READER_ACCOUNT"
 
 .PHONY: mantis-execution-db-mongodb-plan mantis-execution-db-mongodb-identity \
-        mantis-execution-db-mongodb-stage mantis-execution-db-mongodb-verify
+        mantis-execution-db-mongodb-stage mantis-execution-db-mongodb-verify \
+        mantis-execution-db-mongodb-reverse-candidate-init
 export MANTIS_EXECUTION_MONGODB_OFFLINE_PROJECT_ID MANTIS_EXECUTION_MONGODB_OFFLINE_BATCH_ID
 export MANTIS_EXECUTION_MONGODB_OFFLINE_SOURCE_SHA256 MANTIS_EXECUTION_MONGODB_OFFLINE_SOURCE_IDENTITY_SHA256
 export MANTIS_EXECUTION_MONGODB_OFFLINE_CANDIDATE_DATABASE MANTIS_EXECUTION_MONGODB_OFFLINE_JOURNAL_DATABASE
 export MANTIS_EXECUTION_MONGODB_OFFLINE_CANDIDATE_IDENTITY_SHA256 MANTIS_EXECUTION_MONGODB_OFFLINE_ADMIN_ACCOUNT
 export MANTIS_EXECUTION_MONGODB_OFFLINE_STAGE_ACCOUNT MANTIS_EXECUTION_MONGODB_OFFLINE_READER_ACCOUNT
+export MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_SERVER_UUID MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_DATABASE
+
+mantis-execution-db-mongodb-reverse-candidate-init:
+	@$(MAKE) --no-print-directory mantis-execution >&2
+	@"$(MANTIS_OUT)/mantis-execution" -db-driver mongodb -db-action migration-mongodb-reverse-candidate-init \
+		-db-mongodb-reverse-mysql-server-uuid "$$MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_SERVER_UUID" \
+		-db-mongodb-reverse-mysql-database "$$MANTIS_EXECUTION_MONGODB_REVERSE_MYSQL_DATABASE"
 
 # Each command writes one JSON receipt to stdout; credentials remain in its environment.
 mantis-execution-db-mongodb-plan:

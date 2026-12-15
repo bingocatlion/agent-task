@@ -1,0 +1,47 @@
+{
+  "kind": "mantis-mongodb-mysql-native-issue-roundtrip-verification",
+  "date": "2026-12-15",
+  "passed": true,
+  "scope": "Settled manual primary continuation of an original SQL Task and explicit new native MongoDB rerun on archived original Issues. Two distinct MySQL 8.4.13 ARM64 fixtures and one MongoDB 7.0.34 authenticated TLS replica set.",
+  "nativeCliSHA256": "5d4090ad515b923f3258c080eaa9b45a38057cf81be3ddf18c0684964fc47692",
+  "sourceFilesMatched": 27,
+  "durationSeconds": 17.78,
+  "reverseVersion": 3,
+  "installedSQLVersion": 58,
+  "installedSQLSHA256": "0755d2d50f2e73d1b872d083f6f925f7a3d74028e7f65c3af5bd5f4cba7da669",
+  "readback": {
+    "issueDispatchAttempts": 6,
+    "tasks": 3,
+    "runs": 5,
+    "nativeReceipts": 2,
+    "archiveRecords": 19
+  },
+  "checked": [
+    "Actual MongoDB fixed lifecycle dispatch, leased settlement and replay for the original SQL Task at generation 2 and a native rerun with its full 75-character identity",
+    "Original sequence and native BSON acknowledgements retained byte for byte. New SQL Task starts at generation 1, native generation 0 remains in archived receipt",
+    "Indexed SQL DATETIME(6) and exact BSON nanoseconds, along with runner revocation without session state",
+    "Audited SQL 058 native installer, exact second installer receipt, scoped CLI flags and Make dry run",
+    "Manifest, independent MySQL readback, raw BSON tampering refusal, final audit and receipt-failure rollback",
+    "Source-free replay, independent guarded transfer, real candidate Worker heartbeat and scoped write, original MySQL freeze and old MongoDB write block",
+    "Focused v1/v2 typed-format and workflow regressions and both strict OpenSpec validations"
+  ],
+  "r1Correction": "R1 rejected the actual runtime workflow defaults. R2 compared the observed snapshot against the exact frozen workflow or its authoritative normalized form, and passed.",
+  "fixtureCleanup": "R1 and R2 disposable stores, connection files and test binaries removed. The original test MySQL instance restored maintenance flags before teardown.",
+  "stillOpen": [
+    "Native schedule histories, unsettled or unsupported Issue and workflow changes, and full API cutover",
+    "Fresh live v1/v2 regressions with the v3 CLI were not rerun in this disk window. Latest CLI compatibility checked in focused tests",
+    "ScyllaDB ledger migration, remote performance and final release acceptance"
+  ],
+  "evidenceSHA256": {
+    "mysql-mongodb-mysql-v3-r2-build.log": "0093e192fef8bb212cbf1838ba88e25dbc07dbc19bcf0507bb709e5adb033ed9",
+    "mysql-mongodb-mysql-v3-r2-snapshot.txt": "9c4c64484a9c4693bf27d532678f674629ea53eb353462e8ffe8185f3bbb4466",
+    "mysql-mongodb-mysql-v3-r2-live.log": "824538f88fe66ca7463daa269ad99c28266d4cf3ddceb33b97c970ab0a671918",
+    "mysql-mongodb-mysql-v3-r2-readback.txt": "f79d5cadce4cace2a39d997e6f4757339339131fa24aca3f4a6fc0e16564bf0b",
+    "mysql-mongodb-mysql-v3-r2-cleanup.txt": "15211ef29a0e0b8c83c445885e5ab9524b7e101580e9dc2d0374d60f8cdde783",
+    "mysql-mongodb-mysql-v3-r1-real-live.log": "7cc0eda799dbbc45e6521e656a4b092d7beedf41c53c8f4b834553f1ab5165ab",
+    "mysql-mongodb-mysql-v3-r1-workflow-shapes.txt": "ea3af50f0581bf2ba9db8b7bafdecf47aae706ae57bebc2bfb315946fccb19b6",
+    "mysql-mongodb-mysql-v3-final-focused.log": "2c66bae3b0763a83af16bd3ac11829db0c5a122f92cfe87b8c26e416b088db9f",
+    "mysql-mongodb-mysql-v3-final-spec.log": "673839206d6fe5384589b4e3710f8393b5788d46fb0406a2bb78b7c40c8e6c8e",
+    "mysql-mongodb-mysql-v3-dry-run-spec.log": "524c7974734d7d60f800e103d6b71e9dfc4638e83d1ca2ccdc58cf31e5e40cc5"
+  }
+}

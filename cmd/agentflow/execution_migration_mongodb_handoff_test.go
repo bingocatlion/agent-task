@@ -396,11 +396,11 @@ func (f mysqlMongoHandoffFixture) narrowStager(t *testing.T) {
 	}
 }
 
-func (f mysqlMongoHandoffFixture) installRuntime(t *testing.T) string {
+func (f mysqlMongoHandoffFixture) installRuntime(t *testing.T, writeCollections ...string) string {
 	t.Helper()
 	c := f.intent.Candidate
 	privileges := f.commonPrivileges()
-	for _, name := range []string{"execution_engine_instances", "execution_projects"} {
+	for _, name := range append([]string{"execution_engine_instances", "execution_projects"}, writeCollections...) {
 		privileges = append(privileges, mongoHandoffFixturePrivilege(c.Database, name, "insert", "update", "remove"))
 	}
 	roles := f.createRole(t, "fixture_mongo_guarded_runtime", privileges)

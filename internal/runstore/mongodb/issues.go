@@ -45,13 +45,14 @@ func OpenIssuesRepo(ctx context.Context, db *mongo.Database) (*IssuesRepo, error
 }
 
 type issueDoc struct {
-	ID             string          `bson:"_id"`
-	ProjectID      string          `bson:"project_id"`
-	Number         int             `bson:"number"`
-	AssigneeUserID int64           `bson:"assignee_user_id"`
-	Payload        []byte          `bson:"payload"`
-	Images         []issueImageDoc `bson:"images,omitempty"`
-	Deleting       bool            `bson:"deleting,omitempty"`
+	ID               string          `bson:"_id"`
+	ProjectID        string          `bson:"project_id"`
+	Number           int             `bson:"number"`
+	AssigneeUserID   int64           `bson:"assignee_user_id"`
+	Payload          []byte          `bson:"payload"`
+	Images           []issueImageDoc `bson:"images,omitempty"`
+	Deleting         bool            `bson:"deleting,omitempty"`
+	DispatchSequence int64           `bson:"dispatch_sequence,omitempty"`
 }
 
 func (doc issueDoc) issue() (domain.Issue, error) {
@@ -277,7 +278,8 @@ func (r *IssuesRepo) saveIssue(ctx context.Context, issue domain.Issue, previous
 		}
 	}
 	issue.AssigneeUserID = max(0, issue.AssigneeUserID)
-	doc := issueDoc{ID: issue.ID, ProjectID: issue.ProjectID, Number: issue.Number, AssigneeUserID: issue.AssigneeUserID, Images: previous.Images}
+	doc := issueDoc{ID: issue.ID, ProjectID: issue.ProjectID, Number: issue.Number, AssigneeUserID: issue.AssigneeUserID,
+		Images: previous.Images, DispatchSequence: previous.DispatchSequence}
 	doc.Payload, err = json.Marshal(issue)
 	if err != nil {
 		return domain.Issue{}, errors.New("cannot encode issue payload")

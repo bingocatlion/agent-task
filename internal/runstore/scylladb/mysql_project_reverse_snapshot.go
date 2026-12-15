@@ -68,7 +68,7 @@ func reverseSourceTablesForCatalog(version int) ([]catalogTable, error) {
 	return tables, nil
 }
 
-func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context, project string, version int, tables []catalogTable,
+func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context, project string, version, format int, tables []catalogTable,
 ) (MySQLScyllaReverseSourceReceipt, error) {
 	var zero MySQLScyllaReverseSourceReceipt
 	keyspace := target.candidate.Administrator.Keyspace
@@ -79,11 +79,11 @@ func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context,
 	if err := target.checkReverseSnapshotOffline(ctx, project, version, names); err != nil {
 		return zero, err
 	}
-	before, err := target.digestReverseSnapshotForCatalog(ctx, version, tables, nil)
+	before, err := target.digestReverseSnapshotForFormat(ctx, version, format, tables, nil)
 	if err != nil {
 		return zero, err
 	}
-	after, err := target.digestReverseSnapshotForCatalog(ctx, version, tables, nil)
+	after, err := target.digestReverseSnapshotForFormat(ctx, version, format, tables, nil)
 	if err != nil {
 		return zero, err
 	}
@@ -93,16 +93,16 @@ func (target *mySQLScyllaTarget) readOfflineReverseSnapshot(ctx context.Context,
 	if err := target.checkReverseSnapshotOffline(ctx, project, version, names); err != nil {
 		return zero, err
 	}
-	return MySQLScyllaReverseSourceReceipt{Kind: mySQLReverseSourceKind, Version: reverseSourceReceiptVersion(version), Scope: mySQLReverseSourceScope,
+	return MySQLScyllaReverseSourceReceipt{Kind: mySQLReverseSourceKind, Version: format, Scope: mySQLReverseSourceScope,
 		Keyspace: keyspace, CatalogVersion: version, Tables: len(tables), Rows: before.rows, NativeSnapshotSHA256: before.digest}, nil
 }
 
-func reverseSourceReceiptVersion(catalogVersion int) int {
+func defaultReverseSourceFormat(catalogVersion int) int {
 	switch catalogVersion {
 	case mySQLReverseSourceCatalog:
-		return executionstorage.MySQLMongoProjectExportVersion
+		return mySQLReverseSourceLegacyFormat
 	case catalogMySQLIssueDispatchVersion:
-		return executionstorage.MySQLMongoIssueDispatchExportVersion
+		return executionstorage.ScyllaMySQLReverseIssueDispatchFormat
 	default:
 		return 0
 	}
@@ -131,18 +131,31 @@ func (target *mySQLScyllaTarget) digestReverseSnapshot(ctx context.Context, tabl
 }
 
 func reverseSourceSnapshotHeader(keyspace string, version int) ([]any, error) {
-	if version == mySQLReverseSourceCatalog {
+	return reverseSourceSnapshotHeaderForFormat(keyspace, version, defaultReverseSourceFormat(version))
+}
+
+func reverseSourceSnapshotHeaderForFormat(keyspace string, version, format int) ([]any, error) {
+	if version == mySQLReverseSourceCatalog && format == mySQLReverseSourceLegacyFormat {
 		return []any{"scylladb-reverse-native-cells-v1", keyspace, version}, nil
 	}
 	if version != catalogMySQLIssueDispatchVersion {
-		return nil, errors.New("unsupported ScyllaDB reverse source snapshot version")
+		return nil, errors.New("unsupported ScyllaDB reverse source snapshot catalog or format")
+	}
+	var digestFormat string
+	switch format {
+	case executionstorage.ScyllaMySQLReverseIssueDispatchFormat:
+		digestFormat = "scylladb-reverse-native-cells-v2"
+	case executionstorage.ScyllaMySQLReverseNativeIssueFormat:
+		digestFormat = "scylladb-reverse-native-cells-v3"
+	default:
+		return nil, errors.New("unsupported ScyllaDB reverse source snapshot catalog or format")
 	}
 	plan, err := reverseSourceCatalogPlan(version)
 	if err != nil {
 		return nil, err
 	}
 	release := plan[version-1]
-	return []any{"scylladb-reverse-native-cells-v2", keyspace, version, release.Filename, release.SHA256}, nil
+	return []any{digestFormat, keyspace, version, release.Filename, release.SHA256}, nil
 }
 
 func reverseSourceSnapshotTable(version int, table catalogTable, id gocql.UUID, rows [][sha256.Size]byte) []any {
@@ -160,12 +173,18 @@ func reverseSourceSnapshotTable(version int, table catalogTable, id gocql.UUID, 
 func (target *mySQLScyllaTarget) digestReverseSnapshotForCatalog(ctx context.Context, version int, tables []catalogTable,
 	capture scyllaReverseRowCapture,
 ) (reverseSourceSnapshot, error) {
+	return target.digestReverseSnapshotForFormat(ctx, version, defaultReverseSourceFormat(version), tables, capture)
+}
+
+func (target *mySQLScyllaTarget) digestReverseSnapshotForFormat(ctx context.Context, version, format int, tables []catalogTable,
+	capture scyllaReverseRowCapture,
+) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
 	if version == catalogMySQLIssueDispatchVersion && (target.restoreCatalog != nil || target.returnBinding != nil) {
 		return zero, errors.New("ScyllaDB v26 Issue dispatch snapshot is limited to original-baseline reverse staging")
 	}
 	keyspace := target.candidate.Administrator.Keyspace
-	header, err := reverseSourceSnapshotHeader(keyspace, version)
+	header, err := reverseSourceSnapshotHeaderForFormat(keyspace, version, format)
 	if err != nil {
 		return zero, err
 	}

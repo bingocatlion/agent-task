@@ -44,6 +44,15 @@ func WithScyllaMySQLReverseCandidateSource(ctx context.Context, candidate MySQLS
 	handoff MySQLScyllaHandoffIntent, proof executionstorage.ScyllaMySQLReverseSourceProof,
 	consume func(executionstorage.ScyllaMySQLReverseCandidateInput, func(context.Context) error) error,
 ) error {
+	var format int
+	switch proof.Format {
+	case 0:
+		format = mySQLReverseSourceLegacyFormat
+	case executionstorage.ScyllaMySQLReverseIssueDispatchFormat, executionstorage.ScyllaMySQLReverseNativeIssueFormat:
+		format = proof.Format
+	default:
+		return errors.New("unsupported ScyllaDB reverse stage source format")
+	}
 	keyspace := candidate.Administrator.Keyspace
 	expected := intentCandidateSourceProof(handoff, keyspace, proof.AuthorizationSHA256, proof.FenceSHA256, proof.SourceSHA256, proof.NativeEvidenceSHA256)
 	expected.Format = proof.Format
@@ -52,7 +61,7 @@ func WithScyllaMySQLReverseCandidateSource(ctx context.Context, candidate MySQLS
 	}
 	return withScyllaMySQLReverseRows(ctx, candidate, readerPassword, mysql, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
 		func(originalUUID string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
-			if proof.Format == 0 && input.Plan.Version != 1 || proof.Format != 0 && input.Plan.Version != proof.Format {
+			if input.Plan.Version != format {
 				return errors.New("ScyllaDB reverse stage format differs from the exact typed source plan")
 			}
 			if input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {

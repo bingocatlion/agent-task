@@ -39,7 +39,7 @@ func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQuer
 			if object == database+"."+quoteMySQLReverseName(scyllaMySQLReverseNativeTable) && staging {
 				return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
 			}
-			if staging && format == ScyllaMySQLReverseIssueDispatchFormat && object == database+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) {
+			if staging && scyllaMySQLReverseWithIssueDispatch(format) && object == database+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) {
 				return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
 			}
 			return mysqlReverseCandidateJournalGrant(grant, candidate.Database, scyllaMySQLReverseJournal, staging)
@@ -85,9 +85,9 @@ func checkScyllaMySQLCandidateIsolation(ctx context.Context, q mysqlReverseQueri
 	var isolated, foreignMarker bool
 	if err := q.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM information_schema.SCHEMATA
 		WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys') AND SCHEMA_NAME <> DATABASE()),
-		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?, ?, ?, ?, ?))`,
+		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?))`,
 		mysqlReverseJournal, mysqlReverseHandoffJournal, mongoMySQLReverseCandidateJournal, mongoMySQLReverseHandoffJournal,
-		mysqlMongoHandoffSourceTable).Scan(&isolated, &foreignMarker); err != nil {
+		mysqlMongoHandoffSourceTable, mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable).Scan(&isolated, &foreignMarker); err != nil {
 		return err
 	}
 	if !isolated || foreignMarker {
@@ -119,13 +119,16 @@ func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial
 	}
 	defer rows.Close()
 	allowed := map[string]bool{"mantis_execution_schema_history": true, scyllaMySQLReverseCatalogLedger: true}
+	if format == ScyllaMySQLReverseNativeIssueFormat {
+		allowed[scyllaMySQLReturnIssueSchemaTable] = true
+	}
 	if !initial {
 		allowed[scyllaMySQLReverseJournal], allowed[scyllaMySQLReverseNativeTable] = true, true
 		allowed[scyllaMySQLRunnerHistoryLedger] = true
 		for _, relation := range reverseManifestRelations {
 			allowed[relation.name] = true
 		}
-		if format == ScyllaMySQLReverseIssueDispatchFormat {
+		if scyllaMySQLReverseWithIssueDispatch(format) {
 			allowed[reverseIssueDispatchManifestRelation.name] = true
 		}
 	}

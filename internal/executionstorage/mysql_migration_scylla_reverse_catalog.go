@@ -30,14 +30,18 @@ func scyllaMySQLReverseReleaseSHA() string {
 // initialized, dedicated and empty MySQL candidate. It never alters the
 // general execution catalog ledger or runs from normal startup.
 func ApplyScyllaMySQLReverseCatalog(ctx context.Context, db *sql.DB, uuid, database string) (string, error) {
+	return applyScyllaMySQLReverseCatalogRelease(ctx, db, uuid, database, false)
+}
+
+func applyScyllaMySQLReverseCatalogRelease(ctx context.Context, db *sql.DB, uuid, database string, native bool) (string, error) {
 	if db == nil || !mysqlReverseServerUUID.MatchString(uuid) || strings.TrimSpace(database) != database || database == "" {
 		return "", errors.New("ScyllaDB reverse catalog requires the exact MySQL candidate server and database")
 	}
-	digest, err := applyScyllaMySQLReverseCatalog(ctx, db, MySQLReverseCandidate{ServerUUID: uuid, Database: database})
+	digest, err := applyScyllaMySQLReverseCatalog(ctx, db, MySQLReverseCandidate{ServerUUID: uuid, Database: database}, native)
 	return digest, sanitizeMySQLReverseCandidateError(err)
 }
 
-func applyScyllaMySQLReverseCatalog(ctx context.Context, db *sql.DB, candidate MySQLReverseCandidate) (string, error) {
+func applyScyllaMySQLReverseCatalog(ctx context.Context, db *sql.DB, candidate MySQLReverseCandidate, native bool) (string, error) {
 	conn, unlock, err := lockMySQL(ctx, db, 0)
 	if err != nil {
 		return "", err
@@ -64,7 +68,14 @@ func applyScyllaMySQLReverseCatalog(ctx context.Context, db *sql.DB, candidate M
 			return "", err
 		}
 		if found {
-			err := checkScyllaMySQLCatalog(ctx, conn)
+			format := 0
+			if native {
+				format, err = inspectScyllaMySQLArtifactKeyFormat(ctx, conn)
+				if err != nil {
+					return "", err
+				}
+			}
+			err := checkScyllaMySQLCatalog(ctx, conn, format)
 			return scyllaMySQLReverseReleaseSHA(), err
 		}
 	}
@@ -86,7 +97,7 @@ func applyScyllaMySQLReverseCatalog(ctx context.Context, db *sql.DB, candidate M
 		return "", err
 	}
 	defer tx.Rollback()
-	if err := checkScyllaMySQLCatalogShape(ctx, tx); err != nil {
+	if err := checkScyllaMySQLCatalogShape(ctx, tx, 0); err != nil {
 		return "", err
 	}
 	digest := scyllaMySQLReverseReleaseSHA()
@@ -127,20 +138,24 @@ func withEmptyScyllaMySQLCandidate(ctx context.Context, conn *sql.Conn) error {
 	return tx.Commit()
 }
 
-func checkScyllaMySQLCatalog(ctx context.Context, conn *sql.Conn) error {
+func checkScyllaMySQLCatalog(ctx context.Context, conn *sql.Conn, format int) error {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
+	if err := checkScyllaMySQLInstalledCatalogForFormat(ctx, tx, format); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func checkScyllaMySQLInstalledCatalog(ctx context.Context, tx *sql.Tx) error {
-	if err := checkScyllaMySQLCatalogShape(ctx, tx); err != nil {
+	return checkScyllaMySQLInstalledCatalogForFormat(ctx, tx, 0)
+}
+
+func checkScyllaMySQLInstalledCatalogForFormat(ctx context.Context, tx *sql.Tx, format int) error {
+	if err := checkScyllaMySQLCatalogShape(ctx, tx, format); err != nil {
 		return err
 	}
 	found, err := checkScyllaMySQLCatalogLedger(ctx, tx)
@@ -174,8 +189,8 @@ func checkScyllaMySQLCatalogLedger(ctx context.Context, q mysqlReverseQueries) (
 	return true, rows.Err()
 }
 
-func checkScyllaMySQLCatalogShape(ctx context.Context, tx *sql.Tx) error {
-	if err := checkMySQLReverseRowCatalog(ctx, tx, mysqlReverseRelations()); err != nil {
+func checkScyllaMySQLCatalogShape(ctx context.Context, tx *sql.Tx, format int) error {
+	if err := checkMySQLReverseRowCatalog(ctx, tx, scyllaMySQLReverseRelations(format)); err != nil {
 		return err
 	}
 	if err := checkMySQLReverseJournalTable(ctx, tx, scyllaMySQLReverseJournal); err != nil {

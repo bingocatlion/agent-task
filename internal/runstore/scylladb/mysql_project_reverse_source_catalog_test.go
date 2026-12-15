@@ -8,6 +8,9 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
+
+	"agentflow/internal/executionstorage"
 
 	"github.com/gocql/gocql"
 )
@@ -92,5 +95,59 @@ func TestScyllaReverseSnapshotVersionedFraming(t *testing.T) {
 	changed.columns["body"] = catalogColumn{"text", "regular", "none", -1}
 	if bytes.Equal(encode(changed, id), exact) || bytes.Equal(encode(table, gocql.UUID{2}), exact) {
 		t.Fatal("v26 native snapshot digest input ignored a schema change or table replacement")
+	}
+}
+
+func TestScyllaNativeIssueReverseSourceFormatSeparation(t *testing.T) {
+	const native = executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	const baseline = executionstorage.ScyllaMySQLReverseIssueDispatchFormat
+	v2, err := reverseSourceSnapshotHeaderForFormat("fixture", catalogMySQLIssueDispatchVersion, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v3, err := reverseSourceSnapshotHeaderForFormat("fixture", catalogMySQLIssueDispatchVersion, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v3[0] != "scylladb-reverse-native-cells-v3" || v2[0] != "scylladb-reverse-native-cells-v2" ||
+		!slices.Equal(v2[1:], v3[1:]) {
+		t.Fatalf("the two proof domains must bind the same audited v26 catalog with distinct encodings: %v %v", v2, v3)
+	}
+	if _, err := reverseSourceSnapshotHeaderForFormat("fixture", mySQLReverseSourceCatalog, native); err == nil {
+		t.Fatal("the native Issue snapshot accepted a v25 source")
+	}
+	if _, err := reverseSourceCatalogForFormat(executionstorage.MySQLMongoProjectExportVersion, native); err == nil {
+		t.Fatal("the native Issue fence accepted a v1 MySQL export")
+	}
+	if catalog, err := reverseSourceCatalogForFormat(executionstorage.MySQLMongoIssueDispatchExportVersion, native); err != nil ||
+		catalog != catalogMySQLIssueDispatchVersion {
+		t.Fatalf("the native Issue fence did not bind the v26 Issue dispatch catalog: %d %v", catalog, err)
+	}
+	decided := time.Date(2026, time.October, 3, 9, 8, 7, 0, time.UTC)
+	fence := MySQLScyllaReverseSourceReceipt{
+		Kind: mySQLReverseSourceKind, Version: native, Scope: mySQLReverseSourceScope,
+		CatalogVersion: catalogMySQLIssueDispatchVersion, SealedAt: decided.Add(time.Second),
+	}
+	raw, err := json.Marshal(fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := hashMySQLScyllaReport(fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decodeReverseSourceFence(raw, decided, digest); err != nil || got != fence {
+		t.Fatalf("the exact format 3 receipt failed verification: %+v %v", got, err)
+	}
+	fence.Version = baseline
+	downgraded, err := json.Marshal(fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeReverseSourceFence(downgraded, decided, digest); err == nil {
+		t.Fatal("changing the authenticated format did not invalidate the receipt digest")
+	}
+	if _, err := decodeReverseSourceFence(append(raw, ' '), decided, digest); err == nil {
+		t.Fatal("the native Issue fence accepted altered native receipt bytes")
 	}
 }

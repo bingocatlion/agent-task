@@ -215,6 +215,18 @@ func (f mysqlScyllaHandoffFixture) seedNewNativeRun(t *testing.T, core scyllaRun
 func (f mysqlScyllaHandoffFixture) seedNativeHandoffWorkflow(t *testing.T, core scyllaRunStores, workflow domain.WorkflowDefinition) domain.Run {
 	t.Helper()
 	ctx := t.Context()
+	proposed := f.prepareNativeHandoffRun(t, core, workflow)
+	run, created, err := core.admission.Submit(ctx, proposed, runstore.Dispatch{ProjectID: f.intent.Stage.ProjectID,
+		DispatchKey: "new-native-after-handoff", Fingerprint: strings.Repeat("e", 64)})
+	if err != nil || !created {
+		t.Fatalf("could not submit the new same-project native Run after authorization: %v", err)
+	}
+	return run
+}
+
+func (f mysqlScyllaHandoffFixture) prepareNativeHandoffRun(t *testing.T, core scyllaRunStores, workflow domain.WorkflowDefinition) domain.Run {
+	t.Helper()
+	ctx := t.Context()
 	now := time.Now().UTC()
 	expires := now.Add(15 * time.Minute)
 	project, runner := f.intent.Stage.ProjectID, "fixture-scylla-handoff-runner"
@@ -241,15 +253,9 @@ func (f mysqlScyllaHandoffFixture) seedNativeHandoffWorkflow(t *testing.T, core 
 	for _, node := range workflow.Nodes {
 		nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
 	}
-	proposed := domain.Run{WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "queued",
+	return domain.Run{WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "queued",
 		ExecutionContext: domain.TelemetryContext{ProjectID: project, ResponsibleUserID: myScyllaFixtureUser,
 			ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runner, ExecutionPinned: true,
 			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared},
 		Nodes: nodes}
-	run, created, err := core.admission.Submit(ctx, proposed, runstore.Dispatch{ProjectID: project,
-		DispatchKey: "new-native-after-handoff", Fingerprint: strings.Repeat("e", 64)})
-	if err != nil || !created {
-		t.Fatalf("could not submit the new same-project native Run after authorization: %v", err)
-	}
-	return run
 }

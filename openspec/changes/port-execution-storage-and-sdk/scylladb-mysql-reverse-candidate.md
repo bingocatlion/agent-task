@@ -37,7 +37,13 @@ cmp scylla-source-fence.json scylla-source-fence-verified.json
 
 v2 路径已通过原 MySQL 派发账本的隔离三库验收。使用 `-db-scylladb-reverse-format=2` 显式选择封存。封存前核验完整 SQL 投影、原历史归档、Issue 头记录和索引。源计划返回 `version: 2`，列出各原始 Run 和须保留的 ScyllaDB 原生行。已有的源核验和计划命令从封存回执识别该版本。[v2 原始账本回迁验收](scylladb-issue-dispatch-baseline-reverse-verification-receipt.json)
 
-候选仍使用现有 SQL 053 和普通执行库的 SQL 057 账本。仅额外向暂存账号授予 `issue_dispatch_attempts` 的 `INSERT`，并给候选暂存及独立核验命令附加 `-db-scylladb-reverse-format=2`。该路径止于独立只读核验。ScyllaDB 新产生的 Issue 派发和候选启写继续验收。
+候选仍使用现有 SQL 053 和普通执行库的 SQL 057 账本。仅额外向暂存账号授予 `issue_dispatch_attempts` 的 `INSERT`，并给候选暂存及独立核验命令附加 `-db-scylladb-reverse-format=2`。该路径止于独立只读核验。ScyllaDB 新产生的 Issue 派发见下节。
+
+### v3 接管后产生的 Issue 派发
+
+候选安装、源封存、候选暂存和候选核验使用 `-db-scylladb-reverse-format=3`。源核验和计划命令从已验证的封存回执识别版本。候选目录查询 `execution_scylladb_return_issue_schema` 核对 SQL 059 的文件、摘要、状态和时间。059 将两个 Task 标识字段扩展到 75 字符，并将产物主键设为 `(run_id, id)`。内容相同的产物可在不同 Run 下保留各自的记录。
+
+v3 已通过隔离三库离线暂存和独立复核。续跑保留原 Task ID 和后续代次。ScyllaDB 新 Task 的第 0 代在 SQL 中记为第 1 代，原生代次和回执留在已有原生档案中。候选 Runner 对账和启写授权仍待验收，运行账号继续锁定。[v3 原生派发回迁验收](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)
 
 ## 初始化并核对独立候选目录
 

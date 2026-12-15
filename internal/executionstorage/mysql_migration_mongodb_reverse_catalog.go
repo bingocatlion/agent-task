@@ -56,9 +56,9 @@ func applyMongoMySQLReverseCatalog(ctx context.Context, db *sql.DB, candidate My
 	if err := conn.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM information_schema.SCHEMATA
 		WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys') AND SCHEMA_NAME <> DATABASE())
 		AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
-			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?))`, mysqlReverseJournal, mysqlReverseHandoffJournal,
+			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?, ?))`, mysqlReverseJournal, mysqlReverseHandoffJournal,
 		scyllaMySQLReverseCatalogLedger, scyllaMySQLReverseJournal, scyllaMySQLReverseNativeTable,
-		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal).Scan(&isolated); err != nil {
+		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal, scyllaMySQLReturnIssueSchemaTable).Scan(&isolated); err != nil {
 		return "", err
 	}
 	if !isolated {

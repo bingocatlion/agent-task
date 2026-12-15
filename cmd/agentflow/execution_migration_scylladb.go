@@ -168,7 +168,8 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		return fmt.Errorf("%s requires -db-driver scylladb", action)
 	}
 	if action == migrationScyllaReverseSeal && settings.reverseCandidate.format != 0 &&
-		settings.reverseCandidate.format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat {
+		settings.reverseCandidate.format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat &&
+		settings.reverseCandidate.format != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		return fmt.Errorf("unsupported ScyllaDB reverse source format %d", settings.reverseCandidate.format)
 	}
 	intent := scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: sourceProject, SourceIdentitySHA256: settings.sourceIdentity,
@@ -217,9 +218,12 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		}
 		var receipt scylladb.MySQLScyllaReverseSourceReceipt
 		if action == migrationScyllaReverseSeal {
-			if settings.reverseCandidate.format == executionstorage.ScyllaMySQLReverseIssueDispatchFormat {
+			switch settings.reverseCandidate.format {
+			case executionstorage.ScyllaMySQLReverseNativeIssueFormat:
+				receipt, err = scylladb.SealMySQLScyllaNativeIssueReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
+			case executionstorage.ScyllaMySQLReverseIssueDispatchFormat:
 				receipt, err = scylladb.SealMySQLScyllaIssueDispatchReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
-			} else {
+			default:
 				receipt, err = scylladb.SealMySQLScyllaReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
 			}
 		} else {

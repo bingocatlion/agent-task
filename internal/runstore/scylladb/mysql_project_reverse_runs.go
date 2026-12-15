@@ -21,17 +21,18 @@ import (
 )
 
 type scyllaReverseCodec struct {
-	target     *mySQLScyllaTarget
-	original   executionstorage.MySQLMongoProjectSnapshot
-	archive    scyllaReverseArchive
-	accounts   map[int64]bool
-	runs       map[string]runCommand
-	runIDs     []string
-	rows       []executionstorage.MySQLReverseStageRow
-	projection map[string]int
-	widening   map[string]int
-	widths     map[string]int
-	hasRework  bool
+	target       *mySQLScyllaTarget
+	original     executionstorage.MySQLMongoProjectSnapshot
+	archive      scyllaReverseArchive
+	accounts     map[int64]bool
+	nativeIssues *scyllaReverseNativeIssueHistory
+	runs         map[string]runCommand
+	runIDs       []string
+	rows         []executionstorage.MySQLReverseStageRow
+	projection   map[string]int
+	widening     map[string]int
+	widths       map[string]int
+	hasRework    bool
 }
 
 func newScyllaReverseCodec(target *mySQLScyllaTarget, original executionstorage.MySQLMongoProjectSnapshot, archive scyllaReverseArchive,
@@ -87,7 +88,13 @@ func (codec *scyllaReverseCodec) collect(ctx context.Context, imported map[strin
 	if err := codec.collectRunnerEvidence(ctx); err != nil {
 		return err
 	}
-	return codec.collectArtifacts(ctx)
+	if err := codec.collectArtifacts(ctx); err != nil {
+		return err
+	}
+	if codec.nativeIssues != nil {
+		return codec.collectNativeIssueSQLRows()
+	}
+	return nil
 }
 
 func (codec *scyllaReverseCodec) checkAnchorShapes(imported map[string]string) error {
@@ -145,11 +152,15 @@ func (codec *scyllaReverseCodec) checkAnchorShapes(imported map[string]string) e
 			return err
 		}
 	}
-	for table, want := range map[string]int{
+	shapes := map[string]int{
 		accountsTable: accounts, workflowTable: counts.WorkflowIDs + counts.WorkflowRevisions, issueContentTable: issues,
 		mySQLStageClaimTable: 1, mySQLRunPublicationTable: 1, mySQLRunAliasTable: len(aliases),
 		mySQLStageRowsTable: len(codec.original.ProofRows) + counts.Logs + counts.Telemetry,
-	} {
+	}
+	if codec.nativeIssues != nil {
+		delete(shapes, issueContentTable) // Native partition children were checked against every exact receipt.
+	}
+	for table, want := range shapes {
 		if len(codec.archive.byTable[table]) != want {
 			return fmt.Errorf("ScyllaDB reverse history has detached or missing original records in %s", table)
 		}
@@ -205,6 +216,10 @@ func (codec *scyllaReverseCodec) validOriginalOrNativeCoordinates(project, addre
 				command.run.ID == origin.OriginalRunID && address == mySQLUnkeyedRunAddress(project, origin.OriginalRunID)
 		}
 	}
+	if receipt, found := codec.nativeIssueReceipt(command.run.ID); !historical && found {
+		id, err := runIDForCommand(project, receipt.Intent.RunDispatchKey())
+		return err == nil && id == runIDPrefix+address && validateScyllaReverseNativeIssueRun(receipt, command)
+	}
 	id, err := RunIDForDispatch(project, command.key)
 	return err == nil && id == runIDPrefix+address
 }
@@ -250,9 +265,13 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 		return errors.New("ScyllaDB reverse history requires terminal Runs with proved Runner cleanup and released admission")
 	}
 	scope := run.ExecutionContext
+	receipt, nativeIssue := codec.nativeIssueReceipt(run.ID)
+	if nativeIssue && !validateScyllaReverseNativeIssueRun(receipt, command) {
+		return errors.New("ScyllaDB reverse history cannot bind a settled native Run to its Issue receipt")
+	}
 	if scope.RunID != run.ID || scope.ExecutionMode != domain.ExecutionModeRunner || !scope.ExecutionPinned ||
 		scope.ExecutionRunnerID != admission.RunnerID || scope.ParentRunID != "" || scope.ParentNodeID != "" || scope.WorkspaceRunID != "" ||
-		scope.TaskID != "" || !codec.accounts[scope.ResponsibleUserID] || scope.IssueID != "" && scope.IssueID != codec.original.IssueID ||
+		!nativeIssue && (scope.TaskID != "" || scope.IssueID != "" && scope.IssueID != codec.original.IssueID) || !codec.accounts[scope.ResponsibleUserID] ||
 		run.IsWorkspace() || run.UsesConversationWorkspace() || run.WorkspaceHost != "" || run.WorkspaceRoot != "" || run.WorkspaceEditorID != 0 ||
 		!run.WorkspaceEditUntil.IsZero() || !run.WorkspaceCleanupNotBefore.IsZero() || run.SandboxID != "" || len(run.RepositoryContexts()) != 0 ||
 		run.Timing != nil || run.ArtifactCount != len(run.Artifacts) || run.CreatedAt.IsZero() || run.UpdatedAt.Before(run.CreatedAt) || run.ToolCalls < 0 {
@@ -311,21 +330,24 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	}
 	// Scylla derives a native fixed dispatch's identity from its address
 	// and uses the immutable first Run creation instant for its time index.
-	if err := codec.add("run_dispatch_keys", map[string]any{"project_id": command.projectID, "dispatch_key": command.key,
-		"run_id": run.ID, "fingerprint": command.fingerprint, "created_at": codec.date("run_dispatch_keys.created_at", run.CreatedAt)}); err != nil {
-		return err
+	if !nativeIssue {
+		if err := codec.add("run_dispatch_keys", map[string]any{"project_id": command.projectID, "dispatch_key": command.key,
+			"run_id": run.ID, "fingerprint": command.fingerprint, "created_at": codec.date("run_dispatch_keys.created_at", run.CreatedAt)}); err != nil {
+			return err
+		}
+		codec.requiresTextWidth("run_dispatch_keys.run_id", run.ID, 64)
+		codec.requiresTextWidth("run_dispatch_keys.project_id", command.projectID, 64)
+		codec.requiresTextWidth("run_dispatch_keys.dispatch_key", command.key, 128)
+		codec.requiresTextWidth("run_dispatch_keys.fingerprint", command.fingerprint, 64)
 	}
 	if err := codec.addRunGraphChildren(run); err != nil {
 		return err
 	}
-	for _, table := range []string{"run_dispatch_keys", "run_nodes", "run_events"} {
+	for _, table := range []string{"run_nodes", "run_events"} {
 		codec.requiresTextWidth(table+".run_id", run.ID, 64)
 	}
 	codec.requiresTextWidth("runs.id", run.ID, 64)
 	codec.requiresTextWidth("runs.quota_project_id", scope.ProjectID, 64)
-	codec.requiresTextWidth("run_dispatch_keys.project_id", command.projectID, 64)
-	codec.requiresTextWidth("run_dispatch_keys.dispatch_key", command.key, 128)
-	codec.requiresTextWidth("run_dispatch_keys.fingerprint", command.fingerprint, 64)
 	codec.requiresTextWidth("runs.workflow_id", run.WorkflowID, 64)
 	codec.requiresTextWidth("runs.quota_bucket", bucket, 128)
 	codec.runs[run.ID] = command

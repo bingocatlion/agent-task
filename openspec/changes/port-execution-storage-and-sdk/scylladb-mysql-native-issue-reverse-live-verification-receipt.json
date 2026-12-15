@@ -1,0 +1,38 @@
+{
+  "kind": "scylladb-mysql-native-issue-reverse-v3-live-verification",
+  "passed": true,
+  "baseCommit": "c5af78df6ed39696ea959ac710f9c7586175c066",
+  "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+  "testSeconds": 20.13,
+  "topology": {
+    "mysqlSource": "MySQL 8.4.13",
+    "scyllaSource": "ScyllaDB 2025.1.17, authenticated TLS 1.3, optional Issue dispatch catalog v26",
+    "mysqlCandidate": "MySQL 8.4.13, independent server UUID"
+  },
+  "format": 3,
+  "candidateSQLVersion": 59,
+  "candidateSQLReleaseSHA256": "d688f8f6747c20102181c27c73fa54494e9276b571d448d21c1c37f360f81c38",
+  "counts": { "attempts": 6, "tasks": 3, "runs": 4, "publicDispatchKeys": 3, "artifacts": 6, "nativeArchiveRows": 169 },
+  "verified": [
+    "An unsettled native Issue dispatch prevents source sealing",
+    "A real authorized Worker settles two native Runs after fixture repository calls submit Runner results, approval and workspace cleanup evidence",
+    "One original Task keeps its identifier and continues to generation 2; the fresh native generation-0 Task keeps its 75-character identifier and becomes SQL generation 1",
+    "The candidate installs and replays SQL 059 with an audited Run-scoped artifact key",
+    "Two Runs keep the same content-based approval artifact identity without collision",
+    "The independently verified SQL rows contain the original history and settled native claims without synthetic public dispatch keys",
+    "Source-free verification rejects altered native CQL receipt bytes; restoring them reproduces the exact stage receipt",
+    "The candidate runtime remains fenced"
+  ],
+  "r1PhaseReadbackSHA256": "eeb7580dc7ad3f1330ecf808eee1ff119b158d839fdce261605039e0be7f9533",
+  "r2LogSHA256": "bf764aae3a3c83b4bf2dc15fe90e1de34f6e8f0fc5cd4cc43d5bb3a82fcb259d",
+  "r2ReadbackSHA256": "0c2f13c66a8d4c6db4e9b8ba5be8d1548fe6f42e0cca723545d4040068f8cdda",
+  "v2Regression": {
+    "test": "TestMySQLScyllaReverseIssueDispatchBaseline",
+    "passed": true,
+    "testSeconds": 13.76,
+    "nativeLogSHA256": "c6b93ed42f5fd8953e6e4644b015c28d856493908ede641d9013fbd7b6e5fcb5",
+    "readbackSHA256": "59e6215aa43b2fa96cd67a73b0deeb9aabd79af1b2b1d0a3d1023387fcaf053a"
+  },
+  "cleanupEvidenceSHA256": "b5f89edd59dfc7278e0494aef9efa7a8c0f8e41bf3e0afbf39fe9931c775e607",
+  "scope": "Settled manual native Issue dispatch in an isolated project, offline SQL candidate staging and independent readback. Candidate Runner reconciliation and authorization are still pending."
+}

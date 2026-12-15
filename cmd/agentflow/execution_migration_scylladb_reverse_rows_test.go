@@ -536,14 +536,14 @@ func (f mysqlScyllaHandoffFixture) waitForRetiredReverseRunner(t *testing.T) {
 	})
 }
 
-func (f mysqlScyllaHandoffFixture) reverseRowsPlan(ctx context.Context, auth, fence string) (scylladb.ScyllaMySQLReversePlan, []byte, error) {
+func (f mysqlScyllaHandoffFixture) reverseRowsPlan(ctx context.Context, auth, fence string, extraArgs ...string) (scylladb.ScyllaMySQLReversePlan, []byte, error) {
 	var plan scylladb.ScyllaMySQLReversePlan
 	attempt, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	args := append(mysqlScyllaFixtureArgs(migrationScyllaReversePlan, f.intent.Stage),
 		"-"+scyllaVerifiedStageFlag+"="+f.intent.VerifiedStageSHA256, "-"+scyllaRuntimeRoleFlag+"="+f.intent.RuntimeRole,
 		"-"+scyllaAuthorizationFlag+"="+auth, "-"+scyllaReverseFenceFlag+"="+fence)
-	cmd := exec.CommandContext(attempt, f.cli.binary, args...)
+	cmd := exec.CommandContext(attempt, f.cli.binary, append(args, extraArgs...)...)
 	cmd.Dir, cmd.Env = f.cli.workdir, f.environment(f.cli.source)
 	raw, err := cmd.Output()
 	var exit *exec.ExitError

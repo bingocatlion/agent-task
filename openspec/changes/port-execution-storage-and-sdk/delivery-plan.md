@@ -1600,6 +1600,12 @@ R4 在真实 MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 上通过，耗时 13
 
 MySQL 8.4.13、认证 TLS ScyllaDB 2025.1.17 和独立 MySQL 8.4.13 通过 v2 原始账本联验，耗时 15.42 秒。封存前会拒绝未退役的 Worker 和残缺的 Issue 索引。候选保留 4 条原派发尝试、2 条 Task、2 条 Run 和 6 条原生账本行。无键 Run 保留原 ID，候选未新增对应派发键。回执写入失败时整批回滚，独立核验拒绝 1 ns 的账本变更。暂存重放和只读核验可在两端源连接缺席时返回相同回执。同一二进制在全新三库通过旧版 v1 结算回迁，耗时 30.24 秒。ScyllaDB 接管后新产生的 Issue 派发和关联的需求变更仍需回迁。SQL 候选运行账号继续锁定。[v2 原始账本三库回执](scylladb-issue-dispatch-baseline-reverse-verification-receipt.json)。
 
+#### ScyllaDB v3 原生续跑与重跑回迁
+
+隔离三库 R2 在 20.13 秒内通过 v3 原生派发回迁。测试经过正常仓储入口发起 Issue 派发。实际授权 Worker 处理两条 Run，测试夹具提交 Runner 回执、审批和工作区清理证据。未结算时拒绝封存。结算后回迁保留 6 条派发尝试、3 条 Task 和 4 条 Run。旧 Task 保留 ID 并进入第 2 代。新 Task 保留 75 字符 ID，SQL 记为第 1 代，原生证据保留第 0 代。
+
+R1 在封存前发现两条 Run 的审批产物内容相同，导致原 SQL 全局主键冲突。SQL 059 在 v3 候选使用 `(run_id, id)`，两个原 ID 均保留。独立核验拒绝被修改的原生回执。还原后，无源核验返回原暂存回执。全新三库通过 v2 兼容回归，保留原产物主键和目录，耗时 13.76 秒。候选 Runner 对账及启写继续验收，普通 API 仍受候选围栏限制。[v3 三库验收回执](scylladb-mysql-native-issue-reverse-live-verification-receipt.json)。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

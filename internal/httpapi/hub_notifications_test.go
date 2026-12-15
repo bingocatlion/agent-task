@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,10 +12,18 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/notification"
+	"agentflow/internal/notificationstore"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
+
+	"github.com/gin-gonic/gin"
 )
 
-func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptional(t *testing.T) {
-	// given
+func hubEventTestPlatform(t *testing.T) (*repo.Store, func(string) http.Handler, domain.Project) {
+	t.Helper()
 	store, platform := dispatchTestPlatform(t)
 	project, ok := store.Project("platform")
 	if !ok || project.OwnerID == 0 {
@@ -48,6 +57,12 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 	if err := store.SaveNotificationBot(bot, "fixture-secret"); err != nil {
 		t.Fatal(err)
 	}
+	return store, platform, project
+}
+
+func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptional(t *testing.T) {
+	// given
+	store, platform, project := hubEventTestPlatform(t)
 	h := platform("hub-event")
 	const path = "/api/notification-bots/hub-event-bot/hub-events?projectId="
 	const event = `{"source":"test-hub","project":"agent-work","cursor":123,"kind":"task_handoff","status":"review"}`
@@ -122,5 +137,111 @@ func TestHubEventNotice_RequiresAuthorizedBotManager_WhenAuthenticationIsOptiona
 	deliveries, err := store.NotificationDeliveries(project.ID)
 	if err != nil || len(deliveries) != 1 || deliveries[0].ID != deliveryID {
 		t.Fatalf("expected one persisted delivery, got %d (%v)", len(deliveries), err)
+	}
+}
+
+type hubNoticeProbe struct {
+	queued, read int
+	err          error
+}
+
+func (p *hubNoticeProbe) EnqueueHubNotice(context.Context, string, string, domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	p.queued++
+	return domain.NotificationDelivery{}, p.err
+}
+
+func (p *hubNoticeProbe) LookupHubNoticeReceipt(context.Context, string, string, domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	p.read++
+	return domain.NotificationDelivery{}, p.err
+}
+
+func TestHubEventNoticeUsesInjectedStoreAndPreservesWorkerGate(t *testing.T) {
+	store, _, project := hubEventTestPlatform(t)
+	probe := &hubNoticeProbe{}
+	h := &notificationHandlers{deps: &deps{repo: store}, hubNotices: probe, hubProjects: store.ProjectsRepo}
+	router := gin.New()
+	router.GET("/bots/:id/hub-events", h.hubEvent)
+	router.POST("/bots/:id/hub-events", h.hubEvent)
+	path := "/bots/hub-event-bot/hub-events?projectId=" + project.ID
+	headers := map[string]string{"Authorization": "Bearer bridge-token-maintainer"}
+	const event = `{"source":"test-hub","project":"agent-work","cursor":123,"kind":"task_handoff","status":"review"}`
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{notificationstore.ErrHubNoticeConflict, http.StatusConflict, "hub_event_conflict"},
+		{notificationstore.ErrHubNoticeTarget, http.StatusConflict, "target_unavailable"},
+		{notificationstore.ErrDeliveryActionUnknown, http.StatusServiceUnavailable, "COMMIT_UNKNOWN"},
+	} {
+		probe.err = tc.err
+		rec := doJSON(t, router, http.MethodPost, path, event, headers)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("enqueue %v: %d %s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
+	probe.err = notificationstore.ErrHubNoticeNotFound
+	rec := doJSON(t, router, http.MethodGet, path+"&source=test-hub&hubProject=agent-work&cursor=123", "", headers)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "hub_receipt_not_found") {
+		t.Fatalf("receipt: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A portable catalog alone does not provide notification workers.
+	h.catalog = store
+	rec = doJSON(t, router, http.MethodPost, path, event, headers)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "notification_worker_unavailable") {
+		t.Fatalf("worker gate: %d %s", rec.Code, rec.Body.String())
+	}
+	if probe.queued != 3 || probe.read != 1 {
+		t.Fatalf("unexpected store calls: queued=%d read=%d", probe.queued, probe.read)
+	}
+}
+
+func TestHubEventNoticeKeepsPrimaryProjectAuthorityWithSelectedExecutionProjects(t *testing.T) {
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	primary, _, project := hubEventTestPlatform(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	outsider, ok := primary.UserByLoginName("bridge-outsider")
+	if !ok {
+		t.Fatal("missing primary outsider")
+	}
+	other, ok := selected.Project(project.ID)
+	if !ok {
+		t.Fatal("missing matching execution project")
+	}
+	other.OwnerID = outsider.ID
+	other.Members = []domain.ProjectMember{}
+	if err := selected.PutProject(other); err != nil {
+		t.Fatal(err)
+	}
+	en := engine.New(primary, runtime.NewManager(t.TempDir()))
+	en.ConfigureExecution("hub-mixed", "hub-mixed", 30*time.Second, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	router, bg := NewWithNotificationsAndBackground(ctx, primary, en, tracker.NewService(), "", "", notification.New(primary),
+		BackgroundOptions{ExecutionStorage: ExecutionHTTPStorage{Projects: selected.ProjectsRepo}})
+	t.Cleanup(func() {
+		cancel()
+		bg.Stop()
+	})
+
+	path := "/api/notification-bots/hub-event-bot/hub-events?projectId=" + project.ID
+	const event = `{"source":"test-hub","project":"agent-work","cursor":123,"kind":"task_handoff","status":"review"}`
+	for _, tc := range []struct {
+		role   string
+		status int
+	}{
+		{"maintainer", http.StatusOK},
+		{"outsider", http.StatusForbidden},
+	} {
+		headers := map[string]string{"Authorization": "Bearer bridge-token-" + tc.role}
+		post := doJSON(t, router, http.MethodPost, path, event, headers)
+		get := doJSON(t, router, http.MethodGet, path+"&source=test-hub&hubProject=agent-work&cursor=123", "", headers)
+		if post.Code != tc.status || get.Code != tc.status {
+			t.Fatalf("primary %s: POST %d %s, GET %d %s", tc.role, post.Code, post.Body.String(), get.Code, get.Body.String())
+		}
 	}
 }

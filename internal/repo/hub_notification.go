@@ -10,15 +10,16 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/notificationstore"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 var (
-	ErrHubNoticeEvent             = errors.New("unsupported Hub notification event")
-	ErrHubNoticeTarget            = errors.New("Hub notification target is unavailable")
-	ErrHubNoticeConflict          = errors.New("Hub notification event has different data for the same source cursor")
+	ErrHubNoticeEvent             = notificationstore.ErrHubNoticeEvent
+	ErrHubNoticeTarget            = notificationstore.ErrHubNoticeTarget
+	ErrHubNoticeConflict          = notificationstore.ErrHubNoticeConflict
 	ErrHubNoticeLease             = errors.New("Hub notification lease expired before send")
 	ErrHubNoticeReceiptSuperseded = errors.New("Hub notification receipt no longer matches the current send")
 	hubNoticeCoordinate           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -131,6 +132,26 @@ func hubNoticeDeliveryID(platformProject, botID string, notice domain.HubEventNo
 	return hexSHA256(strings.Join([]string{
 		domain.NotificationSourceHub, platformProject, botID, notice.Source, notice.Project, strconv.FormatInt(notice.Cursor, 10),
 	}, "\x00")), nil
+}
+
+// Keep the legacy methods' GORM errors for existing repository callers.
+func (r *NotificationsRepo) EnqueueHubNotice(ctx context.Context, projectID, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	delivery, err := r.QueueHubEventNotice(ctx, projectID, botID, notice)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return delivery, notificationstore.ErrHubNoticeNotFound
+	case errors.Is(err, ErrNotificationActionUnknown):
+		return delivery, notificationstore.ErrDeliveryActionUnknown
+	}
+	return delivery, err
+}
+
+func (r *NotificationsRepo) LookupHubNoticeReceipt(ctx context.Context, projectID, botID string, notice domain.HubEventNotice) (domain.NotificationDelivery, error) {
+	delivery, err := r.HubEventNoticeReceipt(ctx, projectID, botID, notice)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return delivery, notificationstore.ErrHubNoticeNotFound
+	}
+	return delivery, err
 }
 
 // HubEventNoticeReceipt reads an existing receipt, including after retention

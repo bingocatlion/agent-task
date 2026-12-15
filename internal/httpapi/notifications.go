@@ -5,6 +5,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/notification"
 	"agentflow/internal/notificationstore"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/repo"
 	"crypto/sha256"
 	"encoding/json"
@@ -20,12 +21,14 @@ import (
 
 type notificationHandlers struct {
 	*deps
-	service    *notification.Service
-	catalog    notificationstore.Catalog
-	fixedStore FixedExecutionNotifications
-	bindings   notificationstore.ExecutionBindingStore
-	trial      FixedExecutionTrial
-	channels   interface {
+	service     *notification.Service
+	catalog     notificationstore.Catalog
+	hubNotices  notificationstore.HubNotices
+	hubProjects projectstore.TeamStore
+	fixedStore  FixedExecutionNotifications
+	bindings    notificationstore.ExecutionBindingStore
+	trial       FixedExecutionTrial
+	channels    interface {
 		Channel(domain.NotificationBot) (botinteraction.Channel, error)
 	}
 }

@@ -8,10 +8,9 @@ import (
 	"strings"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/notificationstore"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 // hubEvent queues a structured event or reads its receipt for a project bot manager.
@@ -32,8 +31,12 @@ func (h *notificationHandlers) hubEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "projectId is required"})
 		return
 	}
-	project, ok := h.repo.Project(projectID)
-	bot, err := h.repo.NotificationBot(c.Param("id"))
+	if h.hubProjects == nil || h.hubNotices == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})
+		return
+	}
+	project, ok := h.hubProjects.Project(projectID)
+	bot, err := h.notificationCatalog().NotificationBot(c.Param("id"))
 	if !ok || err != nil || bot.ProjectID != projectID || bot.ID != c.Param("id") {
 		c.JSON(http.StatusNotFound, gin.H{"error": "notification bot not found in project"})
 		return
@@ -51,17 +54,17 @@ func (h *notificationHandlers) hubEvent(c *gin.Context) {
 	if !decodeLimit(c, &notice, 4096) {
 		return
 	}
-	delivery, err := h.repo.QueueHubEventNotice(c.Request.Context(), projectID, bot.ID, notice)
+	delivery, err := h.hubNotices.EnqueueHubNotice(c.Request.Context(), projectID, bot.ID, notice)
 	switch {
-	case errors.Is(err, repo.ErrHubNoticeEvent):
+	case errors.Is(err, notificationstore.ErrHubNoticeEvent):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_hub_event"})
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, notificationstore.ErrHubNoticeNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "notification bot not found in project"})
-	case errors.Is(err, repo.ErrHubNoticeConflict):
+	case errors.Is(err, notificationstore.ErrHubNoticeConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "hub_event_conflict"})
-	case errors.Is(err, repo.ErrHubNoticeTarget):
+	case errors.Is(err, notificationstore.ErrHubNoticeTarget):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "target_unavailable"})
-	case errors.Is(err, repo.ErrNotificationActionUnknown):
+	case errors.Is(err, notificationstore.ErrDeliveryActionUnknown):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Repeat the original Hub event to reconcile its delivery receipt.", "code": "COMMIT_UNKNOWN"})
 	case err != nil:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})
@@ -78,11 +81,11 @@ func (h *notificationHandlers) hubEventReceipt(c *gin.Context, projectID, botID 
 		return
 	}
 	notice := domain.HubEventNotice{Source: c.Query("source"), Project: c.Query("hubProject"), Cursor: cursor}
-	delivery, err := h.repo.HubEventNoticeReceipt(c.Request.Context(), projectID, botID, notice)
+	delivery, err := h.hubNotices.LookupHubNoticeReceipt(c.Request.Context(), projectID, botID, notice)
 	switch {
-	case errors.Is(err, repo.ErrHubNoticeEvent):
+	case errors.Is(err, notificationstore.ErrHubNoticeEvent):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_hub_event"})
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, notificationstore.ErrHubNoticeNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Hub notification receipt not found", "code": "hub_receipt_not_found"})
 	case err != nil:
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification receipt unavailable"})

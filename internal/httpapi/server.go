@@ -283,8 +283,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		e.ConfigureKnowledge(knowledgeExec)
 	}
 	api := &Server{
-		deps:            d,
-		notifications:   &notificationHandlers{deps: d, service: notifications},
+		deps: d,
+		notifications: &notificationHandlers{
+			deps: d, service: notifications,
+			// Hub bot workers and receipts belong to the primary project authority
+			// even when execution routes select a different project catalog.
+			hubNotices: s.NotificationsRepo, hubProjects: s.ProjectsRepo,
+		},
 		auth:            &authHandlers{deps: d},
 		github:          newGitHubHandlers(d),
 		users:           &usersHandlers{deps: d},

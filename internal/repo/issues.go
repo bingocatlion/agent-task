@@ -122,6 +122,10 @@ func (r *IssuesRepo) Issues() []domain.Issue {
 	return out
 }
 
+func (r *IssuesRepo) IssueTaskForRun(runID string) (string, string, bool) {
+	return r.tasks.taskLinkForRun(runID)
+}
+
 func (r *IssuesRepo) Issue(id string) (domain.Issue, bool) {
 	var row issueRow
 	if err := r.DB.Where("id = ?", id).Take(&row).Error; err != nil {

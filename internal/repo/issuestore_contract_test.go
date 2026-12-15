@@ -41,6 +41,27 @@ func testIssueStoreContract(t *testing.T, open func() (*Store, error)) {
 		t.Fatal("expected a fresh execution issue fixture")
 	}
 
+	t.Run("latest task for exact Run identity", func(t *testing.T) {
+		for i, run := range []string{"run-a", "run-a", "run-A", ""} {
+			task := domain.Task{ID: fmt.Sprintf("link-%d", i), IssueID: fmt.Sprintf("issue-%d", i), RunID: run}
+			if err := first.PutTask(task); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var links issuestore.RunTaskReader = second.IssuesRepo
+		for run, index := range map[string]int{"run-a": 1, "run-A": 2} {
+			taskID, issueID, found := links.IssueTaskForRun(run)
+			if !found || taskID != fmt.Sprintf("link-%d", index) || issueID != fmt.Sprintf("issue-%d", index) {
+				t.Fatalf("unexpected link for %q: %q / %q, found=%t", run, taskID, issueID, found)
+			}
+		}
+		for _, run := range []string{"", "RUN-A", "run-a "} {
+			if _, _, found := links.IssueTaskForRun(run); found {
+				t.Fatalf("accepted a different or empty Run ID %q", run)
+			}
+		}
+	})
+
 	t.Run("image order and rollback", func(t *testing.T) {
 		issue := domain.Issue{ID: "issue-store-images", Title: "Images"}
 		before := issuestore.Image{ID: "before", Name: "草稿 +100%.png", MediaType: "image/png", Data: []byte{0, 1, 2}}

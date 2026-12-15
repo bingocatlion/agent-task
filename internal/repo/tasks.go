@@ -20,6 +20,24 @@ func (r *TasksRepo) Tasks() []domain.Task {
 	return out
 }
 
+// Keep the newest-first order of Tasks without loading unrelated payloads.
+func (r *TasksRepo) taskLinkForRun(runID string) (string, string, bool) {
+	if runID == "" {
+		return "", "", false
+	}
+	var row taskRow
+	query := r.DB.Select("id", "issue_id", "run_id").Where("run_id = ?", runID)
+	if r.isMySQL() {
+		// Retain the indexed predicate, then discard collation aliases before LIMIT.
+		query = query.Where("CAST(run_id AS BINARY) = CAST(? AS BINARY)", runID)
+	}
+	result := query.Order("created_at DESC, id DESC").Limit(1).Find(&row)
+	if result.Error != nil || row.RunID != runID || row.ID == "" || row.IssueID == "" {
+		return "", "", false
+	}
+	return row.ID, row.IssueID, true
+}
+
 func (r *TasksRepo) Task(id string) (domain.Task, bool) {
 	return payloadOne[domain.Task](r.DB, "tasks", id)
 }

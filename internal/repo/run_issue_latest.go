@@ -1,6 +1,14 @@
 package repo
 
-import "agentflow/internal/domain"
+import (
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+)
+
+// RunIssueReader keeps legacy telemetry lookups on the selected SQL lifecycle.
+func (r *RunsRepo) RunIssueReader() issuestore.Reader {
+	return r.issues
+}
 
 // LatestIssueSOPRun returns the newest top-level LOOP run of an issue; role
 // group records and conversation workspaces are not LOOP runs.

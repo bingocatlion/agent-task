@@ -1,12 +1,14 @@
 package engine
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/observability"
 	"context"
 	"fmt"
 	"strings"
 	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
+	"agentflow/internal/observability"
 )
 
 func (e *Engine) AppendRunEvent(runID, typ, msg string) {
@@ -234,24 +236,49 @@ func (e *Engine) observationContext(run domain.Run, nodeID string, nr *domain.No
 			break
 		}
 	}
-	if e.repo == nil {
-		if issue, found := e.executionIssue(ctx.IssueID); found && issue.ProjectID == ctx.ProjectID {
-			ctx.TAPDID = issue.RequirementTAPDID()
-		}
-		return ctx
-	}
-	for _, task := range e.repo.Tasks() {
-		if task.RunID == run.ID {
-			ctx.TaskID = task.ID
-			ctx.IssueID = task.IssueID
-			if issue, ok := e.repo.Issue(task.IssueID); ok {
-				ctx.ProjectID = issue.ProjectID
-				ctx.TAPDID = issue.RequirementTAPDID()
-			}
-			break
-		}
-	}
+	e.enrichObservationIssue(run, &ctx)
 	return ctx
+}
+
+// A frozen Run is authoritative. Only recover missing links from its selected
+// execution store, and publish them together after checking the Issue scope.
+func (e *Engine) enrichObservationIssue(run domain.Run, ctx *domain.TelemetryContext) {
+	// A personal workspace has no project, even when an Issue later links to it.
+	if run.IsWorkspace() && ctx.ProjectID == "" {
+		return
+	}
+	issues := e.executionConfiguration.Issues
+	if issues == nil {
+		if source, ok := e.runLifecycle.(interface{ RunIssueReader() issuestore.Reader }); ok {
+			issues = source.RunIssueReader()
+		}
+	}
+	if issues == nil {
+		return
+	}
+	taskID, issueID := ctx.TaskID, ctx.IssueID
+	if links, ok := issues.(issuestore.RunTaskReader); ok && run.ID != "" && (taskID == "" || issueID == "") {
+		task, issue, found := links.IssueTaskForRun(run.ID)
+		if found && (taskID == "" || taskID == task) && (issueID == "" || issueID == issue) {
+			taskID, issueID = task, issue
+		}
+	}
+	if issueID == "" {
+		return
+	}
+	projectID := ctx.ProjectID
+	// A shared workflow may belong to another project.
+	if projectID == "" && !run.WorkflowSnapshot.Shared {
+		projectID = run.WorkflowSnapshot.ProjectID
+	}
+	issue, found := issues.Issue(issueID)
+	if !found || issue.ID != issueID || projectID != "" && issue.ProjectID != projectID {
+		return
+	}
+	ctx.TaskID, ctx.IssueID, ctx.ProjectID = taskID, issueID, issue.ProjectID
+	if ctx.TAPDID == "" {
+		ctx.TAPDID = issue.RequirementTAPDID()
+	}
 }
 
 const maxTelemetryProgressRunes = 24_000

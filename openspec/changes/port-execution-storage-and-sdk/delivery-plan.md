@@ -865,6 +865,10 @@ MongoDB 已有项目、业务域、需求和运行的权威记录。报表接入
 
 `5c8f9eb2` 将同一计时投影接入需求运行历史。读操作保留原项目校验和运行排序。旧运行缺少有效开始事件时才取精简节点时间。真实 MongoDB 的历史计时测试和已挂载 HTTP 的权限、派发重放与列表回归通过竞态检测。合并请求和概览数据源按 4.1 继续接入。 [实库读取回执](mongodb-business-evidence-verification-receipt.json)。
 
+`db92e4ab` 增加授权项目的报表运行历史读取。MongoDB 在同一快照取完整的尝试、精简节点和持久排序的计时事件。项目范围为空时返回空结果。没有项目标记的旧运行仅沿已获准需求回补，已标记运行按原项目读取。目录 023 通过新增项目历史索引支持两条查询，原 001 至 022 的迁移历史和校验和保持一致。
+
+MongoDB 7.0.34 副本集通过十二项定向测试，无跳过。测试核对索引提示、跨项目排除、选中记录损坏时拒绝返回部分结果，以及 v22 到 v23 的目录升级和原 v21 受控目录。普通启动需要通过 v23 审计。完整合并请求数据、报表装配和 v23 上的认证跨库接管复验仍开放。 [MongoDB v23 读取与升级回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)

@@ -12,7 +12,7 @@
     "Mongo Run details and live stream use the same batch timing reader. The fixture verifies multiple ID batches, long timing histories, equal-timestamp retries, scope isolation and correct errors.",
     "Five storage tests and one HTTP test passed without skips. The disposable container and its two volumes were removed."
   ],
-  "acceptanceScope": "Production issue listing and Run detail timing backed by MongoDB. The report needs the remaining authorized aggregate and merge-request data before activation.",
+  "acceptanceScope": "MongoDB issue listing, Run detail and issue history timing, and compact project-scoped input for the future business-domain report. The full report remains open.",
   "evidenceSHA256": {
     "mongo-business-evidence-runstore-race.log": "c8e6f21ea8f1e4e4723d29ab273619d916c2bc4c09d177a442470f9a05a7ec34",
     "mongo-business-evidence-http-race.log": "d5c190f6cd9bc7052c17e4648c14385affbda19bce23b48b56147cb3644bfc0f",
@@ -30,5 +30,38 @@
       "mongo-issue-history-timing-http-race.log": "4c6170b5aa83b41a6f545b5dc7eacaa4163e4eeabde2f36ff9095f28e2dbb6a0",
       "mongo-issue-history-timing-cleanup.log": "402e925d25c9f8e9d3eb625f9cb574a8e912f0e26cd6865ce32b5938f71bb30d"
     }
+  },
+  "reportRunHistory": {
+    "sourceCommit": "db92e4abda328a2c9e17ad5db4d480ea51af1a14",
+    "testBaseCommit": "6ee9a72b95024362e7c6d680e4d8b96eb2b3d4ef",
+    "fixture": "MongoDB 7.0.34 ARM64 local single-member replica set",
+    "revision": 23,
+    "index": "execution_project_run_history",
+    "validated": [
+      "Compact attempt histories and timing evidence share one snapshot transaction. Only explicitly authorized projects and legacy runs linked to their issues are selected.",
+      "The new index is used for guarded project and legacy reads. Corrupt selected evidence fails the read, while off-scope corruption does not affect it.",
+      "v22 to v23 upgrade preserves the entire applied catalog prefix. Ordinary startup requires the latest audited version. The targeted tests retained the existing v21/v22 guard and stage compatibility boundary.",
+      "Twelve targeted tests passed without skips. The temporary replica set and its two anonymous volumes were removed."
+    ],
+    "topLevelTests": [
+      "TestMongoBusinessRunEvidenceEmptyScope",
+      "TestMongoBusinessRunEvidenceReplicaSet",
+      "TestMongoBusinessRunEvidenceV22Upgrade",
+      "TestMongoExecutionCatalogAdministration",
+      "TestMongoExecutionCatalogAdministrationResumesV6Upgrade",
+      "TestMongoExecutionCatalogAdministrationRejectsHubNamespace",
+      "TestDispatchCatalogReplicaSet",
+      "TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites",
+      "TestMySQLMongoIssueDispatchStageReplicaSet",
+      "TestMySQLMongoLegacyGuardedCatalogReplicaSet",
+      "TestMongoExecutionTimingEmptyAndCancelled",
+      "TestMongoExecutionTimingBatchAndDetail"
+    ],
+    "evidenceSHA256": {
+      "mongodb-v23-business-run-evidence-runstore.log": "45c8c4a223d4bd18091932c566e2067619e7294008fa3fedf9c46f94142633b3",
+      "mongodb-v23-business-run-evidence-fixture.log": "a4c98fefd45c9dfcbe6ac58d7b868519dd2aee9247c37aea15cb96d4aad3a912",
+      "mongodb-v23-business-run-evidence-cleanup.log": "22dec2d5dac280e9ebe5aef11133561f23da854ab5d6b213194b01802b30de3b"
+    },
+    "remaining": "Complete business-domain report assembly, authoritative merge-request state, and re-run full authenticated migration cutover on v23."
   }
 }

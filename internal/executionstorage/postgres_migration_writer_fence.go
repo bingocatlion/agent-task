@@ -86,12 +86,13 @@ func preparePostgresMigrationBatch(ctx context.Context, target *sql.Tx, mode pos
 		// history snapshot after the locks, so it cannot miss a drained writer.
 		if _, err := target.ExecContext(ctx, `LOCK TABLE
 			mantis_execution.definition_revisions, mantis_execution.generic_templates, mantis_execution.issues,
+			mantis_execution.issue_dispatch_attempts,
 			mantis_execution.project_members, mantis_execution.projects, mantis_execution.run_artifact_blob_chunks,
 			mantis_execution.run_artifact_blobs, mantis_execution.run_artifacts, mantis_execution.run_dispatch_keys,
 			mantis_execution.run_evals, mantis_execution.run_events, mantis_execution.run_logs, mantis_execution.run_nodes,
 			mantis_execution.run_previews, mantis_execution.run_telemetry, mantis_execution.run_workspace_checkpoint_chunks,
 			mantis_execution.run_workspace_checkpoints, mantis_execution.runner_tasks, mantis_execution.runs,
-			mantis_execution.users, mantis_execution.workflows IN SHARE ROW EXCLUSIVE MODE NOWAIT`); err != nil {
+			mantis_execution.tasks, mantis_execution.users, mantis_execution.workflows IN SHARE ROW EXCLUSIVE MODE NOWAIT`); err != nil {
 			return postgresMigrationStageError("fence PostgreSQL migration business tables (drain target writers and check staging LOCK grants)", err)
 		}
 		if _, err := target.ExecContext(ctx, "SET LOCAL synchronous_commit = on"); err != nil {

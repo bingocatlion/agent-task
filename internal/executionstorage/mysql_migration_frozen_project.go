@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,14 +24,17 @@ type mysqlUnkeyedMigrationRoot struct {
 }
 
 type mysqlFrozenMigrationProject struct {
-	project    MySQLMigrationProjectEvidence
-	dispatches []mysqlMigrationDispatchReceipt
-	unkeyed    []mysqlUnkeyedMigrationRoot
-	workflows  map[string]MySQLMigrationWorkflowEvidence
-	snapshots  map[string]MySQLMigrationDispatchSnapshot
-	order      []string
-	tx         *sql.Tx
-	family     *mysqlMigrationFamilyPlan
+	project               MySQLMigrationProjectEvidence
+	dispatches            []mysqlMigrationDispatchReceipt
+	unkeyed               []mysqlUnkeyedMigrationRoot
+	workflows             map[string]MySQLMigrationWorkflowEvidence
+	snapshots             map[string]MySQLMigrationDispatchSnapshot
+	order                 []string
+	tx                    *sql.Tx
+	family                *mysqlMigrationFamilyPlan
+	issueDispatch         issueDispatchMigrationLedger
+	dispatchTasksByRoot   map[string]issueDispatchMigrationTask
+	dispatchLedgerPresent bool
 }
 
 func withMySQLFrozenMigrationProject(ctx context.Context, source mysqlMigrationSnapshotConnection, projectID string, consume func(*mysqlFrozenMigrationProject) error) error {
@@ -46,11 +50,19 @@ func withMySQLFrozenMigrationProject(ctx context.Context, source mysqlMigrationS
 	if err := consume(stage); err != nil {
 		return fmt.Errorf("consume MySQL frozen project: %w", err)
 	}
-	return commitMySQLMigrationSnapshot(ctx, tx, mysqlSettledMigrationTables)
+	tables := mysqlSettledMigrationTables
+	if stage.dispatchLedgerPresent {
+		tables = append(slices.Clone(tables), "issue_dispatch_attempts", "tasks")
+	}
+	return commitMySQLMigrationSnapshot(ctx, tx, tables)
 }
 
 func readMySQLFrozenMigrationProject(ctx context.Context, tx *sql.Tx, projectID string) (*mysqlFrozenMigrationProject, error) {
 	project, err := readMySQLMigrationProject(ctx, tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	issueDispatch, dispatchLedgerPresent, err := readMySQLIssueDispatchMigrationLedger(ctx, tx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,6 +94,17 @@ func readMySQLFrozenMigrationProject(ctx context.Context, tx *sql.Tx, projectID 
 	if err != nil {
 		return nil, err
 	}
+	dispatchTasksByRoot := make(map[string]issueDispatchMigrationTask, len(issueDispatch.Tasks))
+	for _, task := range issueDispatch.Tasks {
+		if task.RunID == "" {
+			continue
+		}
+		member := family.members[task.RunID]
+		if member == nil || member.parent != "" || dispatchTasksByRoot[task.RunID].ID != "" {
+			return nil, errors.New("MySQL Issue dispatch Task lacks a unique original project Run")
+		}
+		dispatchTasksByRoot[task.RunID] = task
+	}
 	if err := checkMySQLMigrationQuiescence(ctx, tx, projectID, true); err != nil {
 		return nil, err
 	}
@@ -90,6 +113,7 @@ func readMySQLFrozenMigrationProject(ctx context.Context, tx *sql.Tx, projectID 
 		return nil, err
 	}
 	stage := &mysqlFrozenMigrationProject{project: project, dispatches: receipts, unkeyed: unkeyed, tx: tx, family: family,
+		issueDispatch: issueDispatch, dispatchLedgerPresent: dispatchLedgerPresent, dispatchTasksByRoot: dispatchTasksByRoot,
 		workflows: make(map[string]MySQLMigrationWorkflowEvidence, len(workflows)), snapshots: make(map[string]MySQLMigrationDispatchSnapshot, len(snapshots))}
 	for _, snapshot := range snapshots {
 		stage.snapshots[snapshot.RunID] = snapshot
@@ -101,6 +125,10 @@ func readMySQLFrozenMigrationProject(ctx context.Context, tx *sql.Tx, projectID 
 	return stage, nil
 }
 
+func (stage *mysqlFrozenMigrationProject) dispatchTaskForRun(runID string) issueDispatchMigrationTask {
+	return stage.dispatchTasksByRoot[stage.family.roots[runID]]
+}
+
 func (stage *mysqlFrozenMigrationProject) readRoot(ctx context.Context, receipt mysqlMigrationDispatchReceipt) (*MySQLSettledMigrationRoot, error) {
 	key := receipt.entry
 	snapshot, foundSnapshot := stage.snapshots[key.RunID]
@@ -110,7 +138,7 @@ func (stage *mysqlFrozenMigrationProject) readRoot(ctx context.Context, receipt 
 	}
 	root := &MySQLSettledMigrationRoot{Project: stage.project, Dispatch: key, DispatchCreatedAt: receipt.createdAt,
 		FrozenWorkflow: snapshot, Workflow: workflow, tx: stage.tx, sourceRunID: key.RunID, sourceProjectID: stage.project.ID,
-		originalRun: *key.Run, sourceGraphDigest: snapshot.Definition.SHA256, family: stage.family.member(key.RunID)}
+		originalRun: *key.Run, sourceGraphDigest: snapshot.Definition.SHA256, family: stage.family.member(key.RunID), issueDispatchTask: stage.dispatchTaskForRun(key.RunID)}
 	if err := readMySQLMigrationRootBody(ctx, stage.tx, root); err != nil {
 		return nil, err
 	}
@@ -124,7 +152,7 @@ func (stage *mysqlFrozenMigrationProject) readUnkeyedRoot(ctx context.Context, u
 	}
 	root := &MySQLSettledMigrationRoot{Project: stage.project, Workflow: workflow, tx: stage.tx, sourceRunID: unkeyed.id,
 		sourceProjectID: stage.project.ID, originalRun: unkeyed.original, sourceGraphDigest: unkeyed.snapshot.definition.SHA256,
-		family: stage.family.member(unkeyed.id)}
+		family: stage.family.member(unkeyed.id), issueDispatchTask: stage.dispatchTaskForRun(unkeyed.id)}
 	if err := readMySQLMigrationRootBody(ctx, stage.tx, root); err != nil {
 		return nil, err
 	}

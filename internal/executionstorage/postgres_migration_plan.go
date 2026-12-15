@@ -29,22 +29,29 @@ type MySQLPostgresMigrationPlan struct {
 }
 
 type MySQLPostgresMigrationPlanCounts struct {
-	ProjectMembers    int `json:"projectMembers"`
-	WorkflowIDs       int `json:"workflowIds"`
-	WorkflowRevisions int `json:"workflowRevisions"`
-	PresentDispatches int `json:"presentDispatches"`
-	SealedDispatches  int `json:"sealedDispatches"`
-	DeletedDispatches int `json:"deletedDispatches"`
-	UnkeyedRoots      int `json:"unkeyedRoots"`
-	ChildRuns         int `json:"childRuns"`
-	Nodes             int `json:"nodes"`
-	Events            int `json:"events"`
-	Logs              int `json:"logs"`
-	Telemetry         int `json:"telemetry"`
-	Artifacts         int `json:"artifacts"`
+	ProjectMembers        int `json:"projectMembers"`
+	WorkflowIDs           int `json:"workflowIds"`
+	WorkflowRevisions     int `json:"workflowRevisions"`
+	PresentDispatches     int `json:"presentDispatches"`
+	SealedDispatches      int `json:"sealedDispatches"`
+	DeletedDispatches     int `json:"deletedDispatches"`
+	IssueDispatchAttempts int `json:"issueDispatchAttempts,omitempty"`
+	IssueDispatchTasks    int `json:"issueDispatchTasks,omitempty"`
+	UnkeyedRoots          int `json:"unkeyedRoots"`
+	ChildRuns             int `json:"childRuns"`
+	Nodes                 int `json:"nodes"`
+	Events                int `json:"events"`
+	Logs                  int `json:"logs"`
+	Telemetry             int `json:"telemetry"`
+	Artifacts             int `json:"artifacts"`
 }
 
 const mysqlPostgresMigrationDigestFormat = "sha256/mysql-project-plan-v1"
+const mysqlPostgresIssueDispatchMigrationDigestFormat = "sha256/mysql-project-plan-v2"
+
+func (counts MySQLPostgresMigrationPlanCounts) hasIssueDispatch() bool {
+	return counts.IssueDispatchAttempts != 0 || counts.IssueDispatchTasks != 0
+}
 
 // PlanMySQLFrozenProjectInPostgres checks the same source rows and target
 // prerequisites as staging under separate read-only snapshots. It never proves
@@ -79,7 +86,7 @@ func collectMySQLPostgresProjectPlan(ctx context.Context, source mysqlMigrationS
 	return fingerprintMySQLMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject,
 		run func(*MySQLSettledMigrationRoot) error, dispatch func(mysqlMigrationDispatchReceipt) error,
 	) error {
-		return walkPostgresProjectMigration(ctx, target, project, run, dispatch)
+		return walkPostgresProjectMigration(ctx, target, project, run, dispatch, stageRun != nil)
 	}, stageRun, stageDispatch)
 }
 
@@ -96,7 +103,15 @@ func fingerprintMySQLMigrationProject(ctx context.Context, source mysqlMigration
 	digest := sha256.New()
 	records := json.NewEncoder(digest)
 	err := withMySQLFrozenMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject) error {
+		plan.Counts.IssueDispatchAttempts = len(project.issueDispatch.Attempts)
+		plan.Counts.IssueDispatchTasks = len(project.issueDispatch.Tasks)
+		if plan.Counts.hasIssueDispatch() {
+			plan.SourceDigestFormat = mysqlPostgresIssueDispatchMigrationDigestFormat
+		}
 		if err := records.Encode([]any{plan.SourceDigestFormat, project.project}); err != nil {
+			return err
+		}
+		if err := writeIssueDispatchMigrationDigest(records, project.issueDispatch); err != nil {
 			return err
 		}
 		plan.Counts.ProjectMembers = len(project.project.Members)

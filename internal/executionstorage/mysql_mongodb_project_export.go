@@ -171,6 +171,9 @@ func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projec
 	}}
 	builder := mysqlMongoProjectExportBuilder{snapshot: &snapshot}
 	err = withMySQLFrozenMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject) error {
+		if !project.issueDispatch.empty() {
+			return errDispatchLedgerMigrationUnsupported
+		}
 		return builder.collect(ctx, project)
 	})
 	if err != nil {

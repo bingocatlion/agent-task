@@ -1,0 +1,27 @@
+{
+  "kind": "mantis-mysql-postgres-forward-dispatch-ledger-r4",
+  "passed": true,
+  "goExit": 0,
+  "activatedOnRealFixture": true,
+  "elapsedSeconds": 22.29,
+  "activationSubtestSeconds": 18.47,
+  "sourceManifestSHA256": "8872f442005bf181a9ac03bf36ff486078409661f4b187dcdb2f8c306e87efbd",
+  "sharedHead": "cb144b58138bbeb4de431d3532dfa3740def5b01",
+  "stageSHA256": "90b98730f5552f1b45c34be861b9b9a4fa51b3d430576c2c876e4fb88edb90d3",
+  "activationSHA256": "0b18c95907098a3b8420061fde9e24ac857866aebd6666f7e85717f142a03ac2",
+  "scopeFingerprintSHA256": "ffdab025b7436484f1108de7d911c3acce290c290530524ce76aac155abef206",
+  "counts": {
+    "exactAttempts": 4,
+    "exactTasks": 2
+  },
+  "checked": [
+    "stage rollback, lost acknowledgement recovery, stable replay and independent target readback",
+    "startup refused ordinary worker before cutover; activated role started native worker only with explicit CONNECT",
+    "MySQL remained fenced during target writer activation; reverse refused and replay stayed equal after first write",
+    "linked original Run replay and exact generation-safe successor on PostgreSQL"
+  ],
+  "minimumPhysicalAvailableBytes": 10253012992,
+  "physicalFloorBytes": 5368709120,
+  "resourceState": "Isolated MySQL/PG and private RAM held for separately authorized pre-ledger verification.",
+  "rawEvidenceManifestSHA256": "70258aa9648b037b13f680a32e34239effb201f033d97258642921d08286d94e"
+}

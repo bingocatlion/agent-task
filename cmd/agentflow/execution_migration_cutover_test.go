@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
 
 	"github.com/jackc/pgx/v5"
@@ -44,17 +47,18 @@ func cutoverProcess(t *testing.T, ctx context.Context, env []string, flags ...st
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMigrationCutoverProcess$")
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), migrationCutoverHelper+"="+string(args), "AGENTFLOW_SCHEDULER_ENABLED=false",
-		"AGENTFLOW_API_URL=http://127.0.0.1:1", "AGENTFLOW_DRAIN_TIMEOUT=2s", "AGENTFLOW_CREDENTIAL_KEYS=")
+		"AGENTFLOW_SESSION_SECRET="+rand.Text(), "AGENTFLOW_API_URL=http://127.0.0.1:1",
+		"AGENTFLOW_DRAIN_TIMEOUT=2s", "AGENTFLOW_CREDENTIAL_KEYS=")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }
 
 func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB, sourceDSN string,
-	plan executionDatabase, adminDSN, stageRole string,
+	plan executionDatabase, adminDSN, stageRole, envPrefix string, withIssueDispatch bool,
 ) {
 	t.Helper()
-	operatorDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_POSTGRES_CUTOVER_DSN")
-	runtimeDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_POSTGRES_RUNTIME_DSN")
+	operatorDSN := os.Getenv(envPrefix + "POSTGRES_CUTOVER_DSN")
+	runtimeDSN := os.Getenv(envPrefix + "POSTGRES_RUNTIME_DSN")
 	if operatorDSN == "" || runtimeDSN == "" || mode != "activate" && mode != "abort" {
 		t.Fatal("set explicit activate/abort fixture mode and separate PostgreSQL cutover and runtime DSNs")
 	}
@@ -124,7 +128,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 			" mantis_execution.run_evals, mantis_execution.run_events, mantis_execution.run_logs, mantis_execution.run_nodes," +
 			" mantis_execution.run_previews, mantis_execution.run_telemetry, mantis_execution.run_workspace_checkpoint_chunks," +
 			" mantis_execution.run_workspace_checkpoints, mantis_execution.runner_tasks, mantis_execution.runs," +
-			" mantis_execution.users, mantis_execution.workflows TO " + operatorName,
+			" mantis_execution.tasks, mantis_execution.issue_dispatch_attempts, mantis_execution.users, mantis_execution.workflows TO " + operatorName,
 		"REVOKE CONNECT ON DATABASE " + dbName + " FROM " + stageName + ", " + runtimeName,
 		"GRANT CONNECT ON DATABASE " + dbName + " TO " + operatorName,
 	} {
@@ -305,10 +309,54 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		t.Fatal("activation replay changed after the target worker's first write")
 	}
 	t.Logf("original runtime worker started after explicit CONNECT; MySQL remained fenced and reverse refused: %s", activated)
-	if reverseDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_POSTGRES_REVERSE_DSN"); reverseDSN != "" {
+	if withIssueDispatch {
+		assertCutoverIssueDispatch(t, runtimeDSN)
+	}
+	if reverseDSN := os.Getenv(envPrefix + "POSTGRES_REVERSE_DSN"); reverseDSN != "" && !withIssueDispatch {
 		target.Close()
 		t.Run("reverse_plan", func(t *testing.T) {
 			testPostgresMySQLReversePlan(t, plan, sourceDSN, adminDSN, runtimeDSN, reverseDSN, database, operatorRole, runtimeRole)
 		})
+	}
+}
+
+func assertCutoverIssueDispatch(t *testing.T, runtimeDSN string) {
+	t.Helper()
+	ctx := t.Context()
+	store, err := repo.OpenPostgresExecution(ctx, runtimeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	linked, ok := store.Task("batch-fixture-linked-task")
+	if !ok || linked.DispatchGeneration != 2 || linked.RunID != "batch-fixture-root" || linked.Status != "completed" {
+		t.Fatalf("runtime lost the original linked task: %+v", linked)
+	}
+	const taskID = "batch-fixture-abandoned-task"
+	const issueID = "batch-fixture-abandoned-issue"
+	const projectID = "batch-fixture-project"
+	abandoned, ok := store.Task(taskID)
+	if !ok || !issuestore.IsAbandonedDispatch(abandoned) || abandoned.DispatchGeneration != 1 {
+		t.Fatalf("runtime lost the original abandoned task: %+v", abandoned)
+	}
+	recovery, ok := repo.NewSQLIssueDispatchReservationRecovery(store.ProjectsRepo, store.IssuesRepo, store.RunsRepo)
+	if !ok {
+		t.Fatal("runtime lacks Issue dispatch recovery")
+	}
+	abandoner := recovery.(issuestore.DispatchReservationAbandoner)
+	receipt, err := abandoner.AbandonIssueDispatchReservation(ctx, issuestore.DispatchReservationAbandonRequest{
+		DispatchReservationRecoveryRequest: issuestore.DispatchReservationRecoveryRequest{
+			ProjectID: projectID, IssueID: issueID, TaskID: taskID, ActorID: 41,
+		},
+		ExpectedGeneration: 1, Reason: batchIssueDispatchReason,
+	})
+	if err != nil || receipt.TaskID != taskID || receipt.Generation != 1 || receipt.AbandonedAt.Format(time.RFC3339Nano) != batchIssueDispatchFinishedAt {
+		t.Fatalf("runtime did not replay the original abandonment receipt: %+v %v", receipt, err)
+	}
+	reserved, created, err := store.ReserveIssueDispatchAttempt(ctx, domain.Task{
+		ID: taskID, IssueID: issueID, WorkflowID: abandoned.WorkflowID, Status: "queued",
+	}, projectID)
+	if err != nil || !created || reserved.ID != abandoned.ID || reserved.DispatchGeneration != 2 || !reserved.CreatedAt.Equal(abandoned.CreatedAt) {
+		t.Fatalf("runtime did not re-reserve the original Task identity: %+v %v", reserved, err)
 	}
 }

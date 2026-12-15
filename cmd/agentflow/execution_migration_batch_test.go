@@ -50,10 +50,19 @@ func TestMigrationBatchRequiresExplicitIdentityAndStagingCredentials(t *testing.
 }
 
 func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
-	mysqlAdmin := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_ADMIN_DSN")
-	mysqlStage := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_READER_DSN")
-	pgAdmin := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_POSTGRES_ADMIN_DSN")
-	pgStage := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_POSTGRES_STAGER_DSN")
+	testMySQLPostgresMigrationBatchRecovery(t, "MANTIS_EXECUTION_TEST_BATCH_", false)
+}
+
+func TestMySQLPostgresMigrationBatchIssueDispatch(t *testing.T) {
+	testMySQLPostgresMigrationBatchRecovery(t, "MANTIS_EXECUTION_TEST_DISPATCH_BATCH_", true)
+}
+
+func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, withIssueDispatch bool) {
+	t.Helper()
+	mysqlAdmin := os.Getenv(envPrefix + "MYSQL_ADMIN_DSN")
+	mysqlStage := os.Getenv(envPrefix + "MYSQL_READER_DSN")
+	pgAdmin := os.Getenv(envPrefix + "POSTGRES_ADMIN_DSN")
+	pgStage := os.Getenv(envPrefix + "POSTGRES_STAGER_DSN")
 	if mysqlAdmin == "" || mysqlStage == "" || pgAdmin == "" || pgStage == "" {
 		t.Skip("requires separately disposable loopback MySQL and verified-TLS PostgreSQL batch fixtures")
 	}
@@ -125,11 +134,15 @@ func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
 		"GRANT INSERT ON mantis_execution.execution_migration_batches TO " + stageName,
 		"GRANT SELECT, UPDATE ON mantis_execution.definition_revisions, mantis_execution.generic_templates, mantis_execution.issues, mantis_execution.project_members, mantis_execution.projects, mantis_execution.run_evals, mantis_execution.run_previews, mantis_execution.run_workspace_checkpoint_chunks, mantis_execution.run_workspace_checkpoints, mantis_execution.runner_tasks, mantis_execution.users, mantis_execution.workflows TO " + stageName,
 		"GRANT SELECT, UPDATE, INSERT ON mantis_execution.runs, mantis_execution.run_artifacts, mantis_execution.run_artifact_blobs, mantis_execution.run_artifact_blob_chunks, mantis_execution.run_dispatch_keys, mantis_execution.run_events, mantis_execution.run_logs, mantis_execution.run_nodes, mantis_execution.run_telemetry TO " + stageName,
+		"GRANT SELECT, UPDATE, INSERT ON mantis_execution.issue_dispatch_attempts, mantis_execution.tasks TO " + stageName,
 		"GRANT CONNECT ON DATABASE " + dbName + " TO " + stageName,
 	} {
 		pgExec(statement)
 	}
 	artifactChunks := seedPostgresMigrationBatchFixture(t, myExec, target)
+	if withIssueDispatch {
+		seedPostgresMigrationBatchIssueDispatch(t, myExec, target)
+	}
 	target.Close()
 	assertBatchFixtureReaderPermissions(t, myReader, pgStage)
 
@@ -160,15 +173,32 @@ func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
 		t.Helper()
 		admin := openAdmin()
 		defer admin.Close()
-		var runs, keys, logs, artifacts, blobs, chunks, batches int
-		err := admin.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM mantis_execution.runs),
-			(SELECT count(*) FROM mantis_execution.run_dispatch_keys), (SELECT count(*) FROM mantis_execution.run_logs),
-			(SELECT count(*) FROM mantis_execution.run_artifacts), (SELECT count(*) FROM mantis_execution.run_artifact_blobs),
-			(SELECT count(*) FROM mantis_execution.run_artifact_blob_chunks), (SELECT count(*) FROM mantis_execution.execution_migration_batches)`).
-			Scan(&runs, &keys, &logs, &artifacts, &blobs, &chunks, &batches)
-		if err != nil || runs+keys+logs+artifacts+blobs+chunks+batches != 0 {
-			t.Fatalf("failed staging leaked target rows: %d/%d/%d/%d/%d/%d/%d %v", runs, keys, logs, artifacts, blobs, chunks, batches, err)
+		var rowCount int
+		err := admin.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM mantis_execution.runs)
+			+ (SELECT count(*) FROM mantis_execution.run_dispatch_keys) + (SELECT count(*) FROM mantis_execution.run_logs)
+			+ (SELECT count(*) FROM mantis_execution.run_artifacts) + (SELECT count(*) FROM mantis_execution.run_artifact_blobs)
+			+ (SELECT count(*) FROM mantis_execution.run_artifact_blob_chunks) + (SELECT count(*) FROM mantis_execution.execution_migration_batches)
+			+ (SELECT count(*) FROM mantis_execution.issue_dispatch_attempts) + (SELECT count(*) FROM mantis_execution.tasks)`).Scan(&rowCount)
+		if err != nil || rowCount != 0 {
+			t.Fatalf("failed staging leaked %d target rows: %v", rowCount, err)
 		}
+	}
+	if withIssueDispatch {
+		planConfig := config
+		planConfig.migrationBatch, planConfig.migrationSourceSHA = "", ""
+		if plan.Counts.IssueDispatchAttempts != 4 || plan.Counts.IssueDispatchTasks != 2 || plan.SourceDigestFormat != "sha256/mysql-project-plan-v2" {
+			t.Fatalf("Issue dispatch plan did not attest to the original rows: %+v", plan)
+		}
+		pgExec(`INSERT INTO mantis_execution.tasks (id) VALUES ('batch-fixture-linked-task')`)
+		reject(planConfig, migrationPlanAction, "source Issue dispatch Task ID")
+		pgExec(`DELETE FROM mantis_execution.tasks WHERE id = 'batch-fixture-linked-task'`)
+		pgExec(`UPDATE mantis_execution.issues SET payload = jsonb_set(payload, '{latestTaskId}', '"wrong-task"')
+			WHERE id = 'batch-fixture-issue'`)
+		reject(planConfig, migrationPlanAction, "mismatched Issue dispatch anchor")
+		pgExec(`UPDATE mantis_execution.issues SET payload = jsonb_set(payload, '{latestTaskId}', '"batch-fixture-linked-task"')
+			WHERE id = 'batch-fixture-issue'`)
+	} else if plan.Counts.IssueDispatchAttempts != 0 || plan.Counts.IssueDispatchTasks != 0 || plan.SourceDigestFormat != "sha256/mysql-project-plan-v1" {
+		t.Fatalf("pre-ledger migration plan changed format: %+v", plan)
 	}
 	reject(config, migrationVerifyAction, "no committed receipt")
 	reject(config, migrationStageAction, "CONNECT revoked")
@@ -205,6 +235,16 @@ func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
 	stale.migrationSourceSHA = strings.Repeat("0", 64)
 	reject(stale, migrationStageAction, "source digest changed")
 	assertUnstaged()
+	if withIssueDispatch {
+		pgExec(`CREATE FUNCTION mantis_execution.fixture_alter_task_time() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN NEW.updated_at := NEW.updated_at + interval '1 millisecond'; RETURN NEW; END; $$`)
+		pgExec(`CREATE TRIGGER fixture_alter_task_time BEFORE INSERT ON mantis_execution.tasks
+			FOR EACH ROW EXECUTE FUNCTION mantis_execution.fixture_alter_task_time()`)
+		reject(config, migrationStageAction, "Issue dispatch readback differs")
+		assertUnstaged()
+		pgExec(`DROP TRIGGER fixture_alter_task_time ON mantis_execution.tasks`)
+		pgExec(`DROP FUNCTION mantis_execution.fixture_alter_task_time()`)
+	}
 
 	// Reject the last insert, after all run and original dispatch rows have
 	// been copied and checked, to exercise rollback late in the actual batch.
@@ -236,6 +276,31 @@ func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
 		staged.CompletedAt.IsZero() || staged.Counts != plan.Counts || staged.TargetActivation != "operator-controlled" ||
 		staged != verified || replay != independent || strings.Contains(replay, "batch-private-native-proof") {
 		t.Fatalf("exact retry and read-only verification did not return the same private batch receipt: %+v", staged)
+	}
+	if withIssueDispatch {
+		if staged.SourceDigestFormat != plan.SourceDigestFormat || staged.TargetDigestFormat != "sha256/postgresql-stage-v2" ||
+			strings.Contains(replay, batchIssueDispatchReason) {
+			t.Fatalf("unexpected Issue dispatch receipt: %+v", staged)
+		}
+		assertBatchIssueDispatch(t, openAdmin)
+		pgExec(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = 'different reason'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		reject(config, migrationVerifyAction, "content differs")
+		reject(config, migrationStageAction, "content differs")
+		pgExec(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = '` + batchIssueDispatchReason + `'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		pgExec(`UPDATE mantis_execution.tasks SET updated_at = updated_at + interval '1 millisecond'
+			WHERE id = 'batch-fixture-linked-task'`)
+		reject(config, migrationVerifyAction, "content differs")
+		pgExec(`UPDATE mantis_execution.tasks SET updated_at = updated_at - interval '1 millisecond'
+			WHERE id = 'batch-fixture-linked-task'`)
+		pgExec(`UPDATE mantis_execution.issues SET payload = jsonb_set(payload, '{latestTaskId}', '"wrong-task"')
+			WHERE id = 'batch-fixture-issue'`)
+		reject(config, migrationVerifyAction, "content differs")
+		pgExec(`UPDATE mantis_execution.issues SET payload = jsonb_set(payload, '{latestTaskId}', '"batch-fixture-linked-task"')
+			WHERE id = 'batch-fixture-issue'`)
+	} else if staged.TargetDigestFormat != "sha256/postgresql-stage-v1" {
+		t.Fatalf("pre-ledger batch changed digest format: %+v", staged)
 	}
 	changed := config
 	changed.migrationBatch = "different-batch-same-project"
@@ -280,9 +345,9 @@ func TestMySQLPostgresMigrationBatchRecovery(t *testing.T) {
 		t.Fatal("SELECT-only PostgreSQL credentials must produce the same verification receipt")
 	}
 	t.Logf("staging rollback, lost acknowledgement recovery and target readback: %s", independent)
-	if mode := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_CUTOVER_MODE"); mode != "" {
+	if mode := os.Getenv(envPrefix + "CUTOVER_MODE"); mode != "" {
 		t.Run("cutover_"+mode, func(t *testing.T) {
-			testMySQLPostgresMigrationCutover(t, mode, myTarget, mysqlStage, config, pgAdmin, stageRole)
+			testMySQLPostgresMigrationCutover(t, mode, myTarget, mysqlStage, config, pgAdmin, stageRole, envPrefix, withIssueDispatch)
 		})
 	}
 }
@@ -418,4 +483,90 @@ func seedPostgresMigrationBatchFixture(t *testing.T, myExec func(string, ...any)
 	pgExec(`INSERT INTO mantis_execution.definition_revisions (id, kind, entity_id, version, revision, payload)
 		VALUES ('batch-revision', 'workflow', 'batch-workflow', 1, 1, $1::jsonb)`, revision)
 	return chunks
+}
+
+const batchIssueDispatchReason = "private abandonment receipt"
+const batchIssueDispatchFinishedAt = "2026-11-02T02:15:02.450912345Z"
+
+func seedPostgresMigrationBatchIssueDispatch(t *testing.T, myExec func(string, ...any), target *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	pgExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := target.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const linkedIssue = `{"id":"batch-fixture-issue","projectId":"batch-fixture-project","status":"done","latestTaskId":"batch-fixture-linked-task"}`
+	const abandonedIssue = `{"id":"batch-fixture-abandoned-issue","projectId":"batch-fixture-project","status":"todo"}`
+	myExec(`UPDATE issues SET status = 'done', payload = ? WHERE id = 'batch-fixture-issue'`, linkedIssue)
+	myExec(`INSERT INTO issues (id, project_id, status, payload) VALUES ('batch-fixture-abandoned-issue', 'batch-fixture-project', 'todo', ?)`, abandonedIssue)
+	myExec(`UPDATE runs SET execution_context = JSON_SET(execution_context, '$.taskId', 'batch-fixture-linked-task') WHERE id = 'batch-fixture-root'`)
+	pgExec(`UPDATE mantis_execution.issues SET status = 'done', payload = $1::jsonb WHERE id = 'batch-fixture-issue'`, linkedIssue)
+	pgExec(`INSERT INTO mantis_execution.issues (id, project_id, status, payload)
+		VALUES ('batch-fixture-abandoned-issue', 'batch-fixture-project', 'todo', $1::jsonb)`, abandonedIssue)
+
+	payload := func(taskID, issueID, status, runID string, generation int, updatedAt string) string {
+		body, err := json.Marshal(map[string]any{
+			"id": taskID, "issueId": issueID, "status": status, "runId": runID, "workflowId": "batch-workflow",
+			"dispatchGeneration": generation, "createdAt": "2026-11-02T01:10:01.123456789Z", "updatedAt": updatedAt,
+			"dispatchReservedAt": "2026-11-02T01:10:01.123456789Z", "legacyNumber": int64(9007199254740993),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	for _, row := range []struct {
+		taskID, issueID, state, runID, reason string
+		generation, sequence, actorID         int
+	}{
+		{"batch-fixture-linked-task", "batch-fixture-issue", "released", "", "", 1, 1, 0},
+		{"batch-fixture-linked-task", "batch-fixture-issue", "started", "batch-fixture-root", "", 2, 2, 0},
+		{"batch-fixture-abandoned-task", "batch-fixture-abandoned-issue", "abandoned", "", batchIssueDispatchReason, 1, 1, 41},
+		{"batch-fixture-retired-task", "batch-fixture-retired-issue", "abandoned", "", "historical deletion", 0, 0, 41},
+	} {
+		reservation := payload(row.taskID, row.issueID, "queued", "", row.generation, "2026-11-02T01:10:01.123456789Z")
+		myExec(`INSERT INTO issue_dispatch_attempts (task_id, generation, issue_id, issue_sequence, project_id, workflow_id, state,
+			run_id, actor_id, reason, finished_at, reservation) VALUES (?, ?, ?, ?, 'batch-fixture-project', 'batch-workflow', ?, ?, ?, ?, ?, ?)`,
+			row.taskID, row.generation, row.issueID, row.sequence, row.state, row.runID, row.actorID, row.reason, batchIssueDispatchFinishedAt, reservation)
+	}
+	for _, row := range []struct {
+		taskID, issueID, status, runID string
+		generation                     int
+	}{
+		{"batch-fixture-linked-task", "batch-fixture-issue", "completed", "batch-fixture-root", 2},
+		{"batch-fixture-abandoned-task", "batch-fixture-abandoned-issue", "abandoned", "", 1},
+	} {
+		body := payload(row.taskID, row.issueID, row.status, row.runID, row.generation, batchIssueDispatchFinishedAt)
+		myExec(`INSERT INTO tasks (id, issue_id, run_id, status, payload, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, '2026-11-02 01:10:01.123', '2026-11-02 02:15:02.451')`, row.taskID, row.issueID, row.runID, row.status, body)
+	}
+}
+
+func assertBatchIssueDispatch(t *testing.T, openAdmin func() *sql.DB) {
+	t.Helper()
+	admin := openAdmin()
+	defer admin.Close()
+	var preserved bool
+	err := admin.QueryRowContext(t.Context(), `SELECT
+		EXISTS (SELECT 1 FROM mantis_execution.tasks WHERE id = 'batch-fixture-linked-task' AND issue_id = 'batch-fixture-issue'
+			AND run_id = 'batch-fixture-root' AND status = 'completed' AND created_at = '2026-11-02T01:10:01.123Z'
+			AND updated_at = '2026-11-02T02:15:02.451Z' AND payload->'legacyNumber' = '9007199254740993'::jsonb
+			AND payload->>'updatedAt' = $1)
+		AND EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts WHERE task_id = 'batch-fixture-linked-task'
+			AND generation = 1 AND state = 'released' AND issue_sequence = 1 AND run_id = ''
+			AND reservation->'legacyNumber' = '9007199254740993'::jsonb)
+		AND EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts WHERE task_id = 'batch-fixture-linked-task'
+			AND generation = 2 AND state = 'started' AND issue_sequence = 2 AND run_id = 'batch-fixture-root')
+		AND EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts WHERE task_id = 'batch-fixture-abandoned-task'
+			AND generation = 1 AND state = 'abandoned' AND actor_id = 41 AND reason = $2 AND finished_at = $1)
+		AND EXISTS (SELECT 1 FROM mantis_execution.tasks WHERE id = 'batch-fixture-abandoned-task' AND status = 'abandoned' AND run_id = '')
+		AND EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts WHERE task_id = 'batch-fixture-retired-task'
+			AND generation = 0 AND state = 'abandoned' AND reason = 'historical deletion')
+		AND NOT EXISTS (SELECT 1 FROM mantis_execution.tasks WHERE id = 'batch-fixture-retired-task')`, batchIssueDispatchFinishedAt, batchIssueDispatchReason).
+		Scan(&preserved)
+	if err != nil || !preserved {
+		t.Fatalf("PostgreSQL lost original Issue dispatch identities, JSON, or timestamps: %v", err)
+	}
 }

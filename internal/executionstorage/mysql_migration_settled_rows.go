@@ -70,7 +70,7 @@ type MySQLMigrationRootObservation struct {
 	Payload  []byte `json:"-"`
 }
 
-func readMySQLMigrationRootRun(ctx context.Context, tx *sql.Tx, projectID, runID string, identity MySQLDispatchAuditRun, family *mysqlMigrationFamilyMember) (MySQLMigrationRootRun, error) {
+func readMySQLMigrationRootRun(ctx context.Context, tx *sql.Tx, projectID, runID string, identity MySQLDispatchAuditRun, family *mysqlMigrationFamilyMember, issueTask issueDispatchMigrationTask) (MySQLMigrationRootRun, error) {
 	var run MySQLMigrationRootRun
 	err := tx.QueryRowContext(ctx, `SELECT id, kind, workflow_id, status, quota_bucket, quota_project_id, quota_parent_run_id,
 		quota_exempt, admission_state, queue_entered_at, revision, input, human_context, cancel_requested, pause_requested,
@@ -130,7 +130,10 @@ func readMySQLMigrationRootRun(ctx context.Context, tx *sql.Tx, projectID, runID
 		family.workspace != execution.WorkspaceRunID) {
 		return run, errors.New("MySQL run family references disagree with the original run header")
 	}
-	if execution.TaskID != "" || execution.ScheduleJobID != "" || execution.SharedScheduleID != "" || execution.BotOriginID != "" ||
+	if !matchesMySQLMigrationIssueDispatchTask(run.ID, execution, issueTask) {
+		return run, errors.New("MySQL settled Run lacks its verified Issue dispatch Task")
+	}
+	if execution.ScheduleJobID != "" || execution.SharedScheduleID != "" || execution.BotOriginID != "" ||
 		execution.Purpose != "" || execution.EvolutionReplayID != "" || len(execution.EvolutionCanaryIDs) != 0 || workflow.Preview != nil ||
 		workflow.SOPCheckpoint != nil {
 		return run, errors.New("MySQL settled root references an external execution dependency outside this stage")
@@ -141,6 +144,14 @@ func readMySQLMigrationRootRun(ctx context.Context, tx *sql.Tx, projectID, runID
 		}
 	}
 	return run, nil
+}
+
+func matchesMySQLMigrationIssueDispatchTask(runID string, execution domain.TelemetryContext, task issueDispatchMigrationTask) bool {
+	if execution.TaskID == "" {
+		// A linked root must carry the Task ID. Descendants can omit it.
+		return task.ID == "" || task.RunID != runID
+	}
+	return execution.TaskID == task.ID && execution.IssueID == task.IssueID
 }
 
 func checkMySQLMigrationRootRunnerCleanup(ctx context.Context, tx *sql.Tx, run MySQLMigrationRootRun, runnerID string) error {

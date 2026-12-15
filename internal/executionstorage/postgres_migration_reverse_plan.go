@@ -120,6 +120,16 @@ func withPostgresReverseSnapshotCheck(ctx context.Context, source *sql.DB, inten
 	if err := checkPostgresReverseClosure(ctx, tx, staged); err != nil {
 		return err
 	}
+	if staged.Counts.hasIssueDispatch() {
+		return errDispatchLedgerMigrationUnsupported
+	}
+	hasIssueDispatch, err := postgresIssueDispatchMigrationExists(ctx, tx, staged.ProjectID)
+	if err != nil {
+		return err
+	}
+	if hasIssueDispatch {
+		return errDispatchLedgerMigrationUnsupported
+	}
 	if err := consume(tx, staged, activated); err != nil {
 		return err
 	}

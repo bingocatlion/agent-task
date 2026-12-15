@@ -35,6 +35,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** Run creation and Task binding validate the current generation and commit together, rejecting any delayed writer from an abandoned attempt
 - **AND** if Run creation commits first, abandonment fails and the original Run remains available for reconciliation
 
+#### Scenario: Carry a settled Issue dispatch ledger through a MySQL to PostgreSQL transfer
+
+- **WHEN** an operator plans and stages a frozen MySQL project with an Issue dispatch reservation ledger
+- **THEN** the plan binds every retained attempt and its current Task to the project digest, including immutable abandonment receipts, the original task identity and attempt sequence
+- **AND** the PostgreSQL stage validates the Issue and audit actor anchors, inserts the original Task and attempts with the Run history, and reads back the ledger before committing the batch receipt
+- **AND** repeat staging and independent verification detect changes to the copied Task, attempt or Issue anchor
+- **AND** active or inconsistent reservations and migration routes without a compatible ledger format are rejected before changing the target
+
 #### Scenario: Run with a supported backend
 
 - **WHEN** an operator selects a supported engine and starts execution

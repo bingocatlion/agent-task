@@ -59,6 +59,14 @@ type postgresMigrationBatchRecord struct {
 }
 
 const targetMigrationDigestFormat = "sha256/postgresql-stage-v1"
+const targetIssueDispatchMigrationDigestFormat = "sha256/postgresql-stage-v2"
+
+func (record *postgresMigrationBatchRecord) setDigestFormats() {
+	if record.Counts.hasIssueDispatch() {
+		record.SourceDigestFormat = mysqlPostgresIssueDispatchMigrationDigestFormat
+		record.TargetDigestFormat = targetIssueDispatchMigrationDigestFormat
+	}
+}
 
 // StageMySQLPostgresMigrationBatch stages one verified project and its receipt
 // atomically. openSource is called only for a new batch. A retry re-verifies
@@ -174,11 +182,13 @@ func readPostgresMigrationBatch(ctx context.Context, target *sql.Tx, batch MySQL
 			return record, false, errors.New("PostgreSQL migration batch identity conflicts with an existing batch or project receipt")
 		}
 		if json.Unmarshal(counts, &record.Counts) != nil || json.Unmarshal(runIDs, &record.runIDs) != nil ||
+			record.Counts.IssueDispatchTasks < 0 || record.Counts.IssueDispatchAttempts < record.Counts.IssueDispatchTasks ||
 			record.runIDs == nil || record.CompletedAt.IsZero() || !migrationDigestPattern.MatchString(record.TargetSHA256) ||
 			!migrationDigestPattern.MatchString(record.DispatchSHA256) || record.sourceIdentity.Valid != record.anchorSHA256.Valid ||
 			record.sourceIdentity.Valid && (!migrationDigestPattern.MatchString(record.sourceIdentity.String) || !migrationDigestPattern.MatchString(record.anchorSHA256.String)) {
 			return record, false, errors.New("invalid committed PostgreSQL migration batch receipt")
 		}
+		record.setDigestFormats()
 		record.CompletedAt = record.CompletedAt.UTC()
 		found = true
 	}
@@ -209,6 +219,7 @@ func insertPostgresMigrationBatch(ctx context.Context, target *sql.Tx, source *s
 		return record, errors.New("MySQL source digest changed since migration-plan; PostgreSQL stage was rolled back")
 	}
 	record.Counts = plan.Counts
+	record.setDigestFormats()
 	record.DispatchSHA256 = hex.EncodeToString(dispatchDigest.Sum(nil))
 	targetDigest, err := digestPostgresMigrationCopy(ctx, target, record)
 	if err != nil {

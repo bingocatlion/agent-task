@@ -399,6 +399,8 @@ handoff_args=("${mongo_args[@]}"
 
 源端需要整台 MySQL 实例的维护窗口。启用 `super_read_only` 和 `performance_schema`，停止复制应用线程，并为只读数据账号授予读取复制状态和执行 `FLUSH_TABLES` 所需的权限。命令在同一个 MySQL 会话中持有 `FLUSH TABLES WITH READ LOCK`，直至确认 PostgreSQL 事务结果或完成回滚。使用预检回执中原样的 `projectId` 和 `sourceSha256`，为该项目选定一个批次 ID。[MySQL 全局读锁](https://dev.mysql.com/doc/refman/8.4/en/flush.html) · [MySQL 只读变量](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_super_read_only)
 
+普通需求派发账本的迁移目标须应用 PostgreSQL v6。源账号需要读取 `issue_dispatch_attempts` 和 `tasks`。目标预检和核验登录也需要读取这两张表，暂存登录额外需要插入和取得表锁的权限。为账本涉及且仍存在的需求预置与源库一致的目标行，保留当前 Task 指针。仍存在预约的项目须先在源端结算或放弃预约。带账本的批次在 `counts` 中记录 `issueDispatchAttempts` 和 `issueDispatchTasks`，读回摘要涵盖原代次、处置、关联 Task 和需求锚点。现有空账本批次仍使用 v1 摘要。 含有该账本的项目暂不支持 PostgreSQL 到 MySQL 的反向导入。若计划要求双向切换，请在反向格式和验收就绪后安排启写。
+
 ```bash
 ./mantis-execution -db-driver mysql -db-action migration-stage -db-project "$PROJECT_ID" \
   -db-migration-batch "$BATCH_ID" -db-migration-source-sha256 "$SOURCE_SHA256"

@@ -1550,9 +1550,21 @@ OpenAPI 的 `recoverIssueTaskDispatch` 与 Rust `IssueCall::RecoverDispatch`、T
 
 第二步处理从未创建运行的历史预约。项目 Owner 或平台管理员使用 `POST /api/issues/:id/tasks/:taskId/abandon-dispatch`，提交 `expectedGeneration` 与 `reason`。代次 0 代表旧版预约。执行该操作前，运维先停止旧版 API 与 Worker，核对数据库无旧版写入连接，再以 `legacyWritersDrained: true` 确认。该字段记录操作人的确认，服务进程无法根据 HTTP 参数判断所有旧版实例是否已退出。对已升级的普通 SQL 写入，新版以数据库中的预约代次判定旧请求是否仍可创建运行。
 
-释放操作检查原运行缺失并保留审计回执。无运行的预约可释放，同一预约重放返回原回执，首次派发沿用原 Task ID 和创建时间。新代次在同一事务验证项目、需求、Task 和代次，再提交运行、任务关联及需求状态。若原运行已提交，释放返回冲突，使用补联入口保留原运行。预约账本由 SQLite SQL v2、PostgreSQL SQL v6、MySQL SQL 文件 057（执行审计计划 v3）创建。PostgreSQL 升级后重新应用部署角色授权脚本。账本尚未进入跨数据库迁移和反向导出清单。涉及后端切换的项目应等待账本随迁移验证通过后再使用该操作。本轮通过 17 项仓储竞态、1 项引擎、24 项 HTTP 和 13 项 OpenAPI 与数据库契约测试。SQLite v2 启动拒绝缺失的账本和索引。两套 API 同时重新派发时只生成一个 Run，另一请求收到 409。Rust 需求模块 7 项和 TypeScript 27 项通过，前端检查覆盖 138 个选择器与 373 个 Rust 操作。3 项在线 Hub 的 TypeScript 用例未运行。[SQLite、HTTP 与 SDK 回执](issue-dispatch-abandon-formal-verification-receipt.json)。
+释放操作检查原运行缺失并保留审计回执。无运行的预约可释放，同一预约重放返回原回执，首次派发沿用原 Task ID 和创建时间。新代次在同一事务验证项目、需求、Task 和代次，再提交运行、任务关联及需求状态。若原运行已提交，释放返回冲突，使用补联入口保留原运行。预约账本由 SQLite SQL v2、PostgreSQL SQL v6、MySQL SQL 文件 057（执行审计计划 v3）创建。PostgreSQL 升级后重新应用部署角色授权脚本。数据库切换按后文的账本迁移范围执行。本轮通过 17 项仓储竞态、1 项引擎、24 项 HTTP 和 13 项 OpenAPI 与数据库契约测试。SQLite v2 启动拒绝缺失的账本和索引。两套 API 同时重新派发时只生成一个 Run，另一请求收到 409。Rust 需求模块 7 项和 TypeScript 27 项通过，前端检查覆盖 138 个选择器与 373 个 Rust 操作。3 项在线 Hub 的 TypeScript 用例未运行。[SQLite、HTTP 与 SDK 回执](issue-dispatch-abandon-formal-verification-receipt.json)。
 
-PostgreSQL 16.15 在本机通过 loopback TLS 独立账号验收。使用两套独立数据库验证 v4 到 v6 升级、物理账本及权限缺失拒绝启动，以及运行角色的双连接预约释放和新代次提交。MySQL 的 SQL 057 与 v3 回归用例已更新，仍需 MySQL 真库验证。跨后端迁移和真实团队部署保持开放。[PostgreSQL 验收回执](issue-dispatch-abandon-postgres-verification-receipt.json)。
+PostgreSQL 16.15 在本机通过 loopback TLS 独立账号验收。使用两套独立数据库验证 v4 到 v6 升级、物理账本及权限缺失拒绝启动，以及运行角色的双连接预约释放和新代次提交。MySQL 和跨库结果见后续回执。真实团队部署保持开放。[PostgreSQL 验收回执](issue-dispatch-abandon-postgres-verification-receipt.json)。
+
+MySQL 8.4.13 arm64 的 R3 真库回归通过。普通 SQL 的历史预约释放、同一 Task ID 的代次接续、旧 Run 拒绝和旧释放条件再次核对通过。审计用例从 v2 恢复并真实执行 SQL 057，保留旧审计记录和原项目。旧 Task 表和新账本的排序规则可能不同，MySQL 清理旧预约时以二进制比较持久 ID，避免驱动报错和错误放行。R3 后新增的旧状态更新断言在当前 SQLite 回归通过。[MySQL R3 发布和预约验收](issue-dispatch-abandon-mysql-r3-verification-receipt.json)。
+
+#### 派发账本的跨库迁移
+
+MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。MongoDB、ScyllaDB、单运行暂存和 PostgreSQL 到 MySQL 反向迁移遇到账本会拒绝，避免产生缺少预约记录的目标库。反向迁移和其他后端的账本格式仍待实现。
+
+MySQL 8.4.13 到 PostgreSQL 16.15 的隔离双库 R3 实测提交 4 条派发尝试与 2 条原 Task。目标表插入时修改任务时间、拒绝批次回执这两类故障均整批回滚。提交后模拟丢失响应，源库不可用时重放与只读核验返回相同回执。更改释放原因、任务时间或需求 Task 指针会被目标核验拒绝。R3 的 Worker 在读取启动围栏前因测试会话密钥缺失退出，暂存回执仍可独立核验。[双库暂存回执](postgres-forward-issue-dispatch-staged-receipt.json)。
+
+修正测试进程的独立会话密钥之后，双库 R4 完整通过，包含真实 Worker 启写。核验阶段仍验证 4 条派发尝试和 2 条 Task。审批式激活与精确重放返回同一回执。PostgreSQL Worker 在显式授予 CONNECT 后启动，MySQL 持续拒绝写入。运行账号核对已关联 Task 的原 Run、已放弃预约的原回执与原 Task ID 的下一代预约。激活后的反向导入仍未验证。[最终暂存回执](postgres-forward-issue-dispatch-final-stage-receipt.json) · [激活回执](postgres-forward-issue-dispatch-activated-receipt.json)。
+
+另用一套全新双库复验没有预约账本的旧批次。源摘要与目标摘要继续使用 v1，事务回滚、提交重试和只读核验均通过。[旧批次兼容回执](pre-ledger-compatibility-final-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

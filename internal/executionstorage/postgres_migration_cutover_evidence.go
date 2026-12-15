@@ -63,8 +63,10 @@ func verifyPostgresCutoverSnapshots(ctx context.Context, target *sql.Tx, source 
 		(SELECT count(*) = 1 AND bool_and(batch_id = $1) FROM mantis_execution.execution_migration_batches)
 		AND (SELECT count(*) = 1 AND bool_and(id = $2) FROM mantis_execution.projects)
 		AND (SELECT count(*) = $3 FROM mantis_execution.runs)
-		AND (SELECT count(*) = $4 AND COALESCE(bool_and(project_id = $2), true) FROM mantis_execution.run_dispatch_keys)`,
-		staged.BatchID, staged.ProjectID, len(staged.runIDs), staged.Counts.PresentDispatches+staged.Counts.SealedDispatches+staged.Counts.DeletedDispatches).
+		AND (SELECT count(*) = $4 AND COALESCE(bool_and(project_id = $2), true) FROM mantis_execution.run_dispatch_keys)
+		AND (SELECT count(*) = $5 AND COALESCE(bool_and(project_id = $2), true) FROM mantis_execution.issue_dispatch_attempts)`,
+		staged.BatchID, staged.ProjectID, len(staged.runIDs), staged.Counts.PresentDispatches+staged.Counts.SealedDispatches+staged.Counts.DeletedDispatches,
+		staged.Counts.IssueDispatchAttempts).
 		Scan(&matches)
 	if err != nil {
 		return postgresMigrationStageError("verify exclusive PostgreSQL cutover target", err)
@@ -86,6 +88,9 @@ func verifyPostgresCutoverSnapshots(ctx context.Context, target *sql.Tx, source 
 		run func(*MySQLSettledMigrationRoot) error, dispatch func(mysqlMigrationDispatchReceipt) error,
 	) error {
 		if err := verifyPostgresFrozenProjectAnchors(ctx, target, project); err != nil {
+			return err
+		}
+		if err := verifyPostgresIssueDispatchMigrationAnchors(ctx, target, project); err != nil {
 			return err
 		}
 		return walkMySQLFrozenProject(ctx, project, func(root *MySQLSettledMigrationRoot) error {

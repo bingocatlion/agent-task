@@ -36,6 +36,7 @@ type MySQLSettledMigrationRoot struct {
 	sourceLogSequence sql.NullInt64
 	artifactProofs    map[string]MySQLMigrationArtifact
 	family            *mysqlMigrationFamilyMember
+	issueDispatchTask issueDispatchMigrationTask
 }
 
 var mysqlSettledMigrationTables = slices.Concat(mysqlDispatchAuditTables, []string{
@@ -57,6 +58,13 @@ func WithMySQLSettledMigrationRoot(ctx context.Context, db *sql.DB, projectID, d
 		return err
 	}
 	defer tx.Rollback()
+	ledger, ledgerPresent, err := readMySQLIssueDispatchMigrationLedger(ctx, tx, projectID)
+	if err != nil {
+		return err
+	}
+	if !ledger.empty() {
+		return errDispatchLedgerMigrationUnsupported
+	}
 	root, err := readMySQLSettledMigrationRoot(ctx, tx, projectID, dispatchKey)
 	if err != nil {
 		return err
@@ -65,7 +73,11 @@ func WithMySQLSettledMigrationRoot(ctx context.Context, db *sql.DB, projectID, d
 	if err := consume(root); err != nil {
 		return fmt.Errorf("consume MySQL settled root: %w", err)
 	}
-	return commitMySQLMigrationSnapshot(ctx, tx, mysqlSettledMigrationTables)
+	tables := mysqlSettledMigrationTables
+	if ledgerPresent {
+		tables = append(slices.Clone(tables), "issue_dispatch_attempts", "tasks")
+	}
+	return commitMySQLMigrationSnapshot(ctx, tx, tables)
 }
 
 func readMySQLSettledMigrationRoot(ctx context.Context, tx *sql.Tx, projectID, dispatchKey string) (*MySQLSettledMigrationRoot, error) {
@@ -98,7 +110,7 @@ func readMySQLSettledMigrationRoot(ctx context.Context, tx *sql.Tx, projectID, d
 
 func readMySQLMigrationRootBody(ctx context.Context, tx *sql.Tx, root *MySQLSettledMigrationRoot) error {
 	var err error
-	root.Run, err = readMySQLMigrationRootRun(ctx, tx, root.Project.ID, root.sourceRunID, root.originalRun, root.family)
+	root.Run, err = readMySQLMigrationRootRun(ctx, tx, root.Project.ID, root.sourceRunID, root.originalRun, root.family, root.issueDispatchTask)
 	if err != nil {
 		return err
 	}

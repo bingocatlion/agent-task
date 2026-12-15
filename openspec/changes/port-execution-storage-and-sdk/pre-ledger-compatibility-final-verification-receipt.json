@@ -1,0 +1,16 @@
+{
+  "kind": "mantis-mysql-postgres-pre-ledger-batch-compatibility-verification",
+  "passed": true,
+  "goExit": 0,
+  "cutoverRequested": false,
+  "exactProductManifestSHA256": "8872f442005bf181a9ac03bf36ff486078409661f4b187dcdb2f8c306e87efbd",
+  "stageReceiptSHA256": "45e8727a72f636250919e030699e3fdd98666896f79641ab86f44215b4a76383",
+  "currentLedgerActivatedSiblingReceiptSHA256": "d12820a53e57affe4a266f31bcf66c03e3b15679feba4f65d0d5e67369016f59",
+  "sourceDigestFormat": "sha256/mysql-project-plan-v1",
+  "targetDigestFormat": "sha256/postgresql-stage-v1",
+  "stageDurationSeconds": 2.57,
+  "minimumPhysicalAvailableBytes": 10264285184,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned RAM ejected. Released separate database fixture ownership to fixture agent for cleanup.",
+  "rawEvidenceManifestSHA256": "e07be4e8d99e39ff36695b4685256eeb1d1b58c3cb80daf6ea4b80884d85938d"
+}

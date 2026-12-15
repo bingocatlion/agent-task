@@ -43,7 +43,11 @@ GRANT SELECT, UPDATE ON mantis_execution.definition_revisions, mantis_execution.
     mantis_execution.run_evals, mantis_execution.run_events, mantis_execution.run_logs, mantis_execution.run_nodes,
     mantis_execution.run_previews, mantis_execution.run_telemetry, mantis_execution.run_workspace_checkpoint_chunks,
     mantis_execution.run_workspace_checkpoints, mantis_execution.runner_tasks, mantis_execution.runs,
-    mantis_execution.users, mantis_execution.workflows TO :"cutover_role";
+    mantis_execution.tasks, mantis_execution.users, mantis_execution.workflows TO :"cutover_role";
+SELECT to_regclass('mantis_execution.issue_dispatch_attempts') IS NOT NULL AS has_issue_dispatch_attempts \gset
+\if :has_issue_dispatch_attempts
+GRANT SELECT, UPDATE ON mantis_execution.issue_dispatch_attempts TO :"cutover_role";
+\endif
 GRANT INSERT, UPDATE (state, decided_at) ON mantis_execution.execution_migration_cutover TO :"cutover_role";
 \endif
 COMMIT;

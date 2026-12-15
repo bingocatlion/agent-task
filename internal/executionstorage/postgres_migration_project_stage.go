@@ -12,12 +12,14 @@ import (
 // PostgresProjectMigrationStageReceipt covers the supported history of a frozen
 // project staged in PostgreSQL. Unkeyed roots and children have no dispatch receipt.
 type PostgresProjectMigrationStageReceipt struct {
-	ProjectID     string
-	Roots         []PostgresMigrationStageReceipt
-	UnkeyedRunIDs []string
-	ChildRunIDs   []string
-	Sealed        int
-	Deleted       int
+	ProjectID             string
+	Roots                 []PostgresMigrationStageReceipt
+	UnkeyedRunIDs         []string
+	ChildRunIDs           []string
+	Sealed                int
+	Deleted               int
+	IssueDispatchAttempts int
+	IssueDispatchTasks    int
 }
 
 // StageMySQLFrozenProjectInPostgres stages the supported project history in a
@@ -32,6 +34,8 @@ func StageMySQLFrozenProjectInPostgres(ctx context.Context, source, destination 
 	defer target.Rollback()
 	receipt := PostgresProjectMigrationStageReceipt{ProjectID: projectID, Roots: make([]PostgresMigrationStageReceipt, 0), UnkeyedRunIDs: make([]string, 0)}
 	err = withMySQLFrozenMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject) error {
+		receipt.IssueDispatchAttempts = len(project.issueDispatch.Attempts)
+		receipt.IssueDispatchTasks = len(project.issueDispatch.Tasks)
 		return walkPostgresProjectMigration(ctx, target, project, func(root *MySQLSettledMigrationRoot) error {
 			if err := insertPostgresMigrationRoot(ctx, target, root); err != nil {
 				return err
@@ -56,7 +60,7 @@ func StageMySQLFrozenProjectInPostgres(ctx context.Context, source, destination 
 				receipt.Deleted++
 			}
 			return nil
-		})
+		}, true)
 	})
 	if err != nil {
 		return PostgresProjectMigrationStageReceipt{}, err
@@ -69,6 +73,7 @@ func StageMySQLFrozenProjectInPostgres(ctx context.Context, source, destination 
 
 func walkPostgresProjectMigration(ctx context.Context, target *sql.Tx, project *mysqlFrozenMigrationProject,
 	visitRun func(*MySQLSettledMigrationRoot) error, visitDispatch func(mysqlMigrationDispatchReceipt) error,
+	stageIssueDispatch bool,
 ) error {
 	projectID := project.project.ID
 	if err := checkPostgresFrozenProjectHistory(ctx, target, projectID); err != nil {
@@ -80,7 +85,10 @@ func walkPostgresProjectMigration(ctx context.Context, target *sql.Tx, project *
 	if err := verifyPostgresFrozenProjectAnchors(ctx, target, project); err != nil {
 		return err
 	}
-	return walkMySQLFrozenProject(ctx, project, func(root *MySQLSettledMigrationRoot) error {
+	if err := checkPostgresIssueDispatchMigrationCollisions(ctx, target, project); err != nil {
+		return err
+	}
+	if err := walkMySQLFrozenProject(ctx, project, func(root *MySQLSettledMigrationRoot) error {
 		if err := verifyPostgresMigrationRootScope(ctx, target, root, make(map[int64]bool)); err != nil {
 			return err
 		}
@@ -96,7 +104,15 @@ func walkPostgresProjectMigration(ctx context.Context, target *sql.Tx, project *
 			}
 		}
 		return visitDispatch(original)
-	})
+	}); err != nil {
+		return err
+	}
+	if stageIssueDispatch {
+		if err := stagePostgresIssueDispatchMigrationLedger(ctx, target, project); err != nil {
+			return err
+		}
+	}
+	return verifyPostgresIssueDispatchMigrationAnchors(ctx, target, project)
 }
 
 func walkMySQLFrozenProject(ctx context.Context, project *mysqlFrozenMigrationProject,

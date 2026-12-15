@@ -26,6 +26,7 @@ type mysqlMigrationFamilyMember struct {
 
 type mysqlMigrationFamilyPlan struct {
 	members  map[string]*mysqlMigrationFamilyMember
+	roots    map[string]string
 	children map[string][]mysqlUnkeyedMigrationRoot
 	ids      []string
 }
@@ -78,6 +79,7 @@ func readMySQLMigrationFamilyPlan(ctx context.Context, tx *sql.Tx, keys []MySQLD
 	if err != nil {
 		return nil, err
 	}
+	plan.roots = roots
 	for _, id := range plan.ids {
 		if root := roots[id]; root != "" && (root != id || len(plan.children[id]) != 0) {
 			if err := checkMySQLMigrationFamilyWorkspace(ctx, tx, id, root, plan.members[id], plan.members[root]); err != nil {

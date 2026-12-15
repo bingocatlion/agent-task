@@ -30,6 +30,13 @@ func digestPostgresMigrationCopy(ctx context.Context, target *sql.Tx, record pos
 	if err := verifyPostgresStageDispatches(ctx, target, record); err != nil {
 		return "", err
 	}
+	ledger, err := readPostgresIssueDispatchMigrationLedger(ctx, target, record.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if len(ledger.Attempts) != record.Counts.IssueDispatchAttempts || len(ledger.Tasks) != record.Counts.IssueDispatchTasks {
+		return "", errors.New("staged PostgreSQL Issue dispatch row counts differ from the committed batch")
+	}
 	runIDs, err := json.Marshal(record.runIDs)
 	if err != nil {
 		return "", err
@@ -51,8 +58,21 @@ func digestPostgresMigrationCopy(ctx context.Context, target *sql.Tx, record pos
 
 	digest := sha256.New()
 	records := json.NewEncoder(digest)
-	if err := records.Encode([]any{targetMigrationDigestFormat, record.ProjectID, record.DispatchSHA256}); err != nil {
+	if err := records.Encode([]any{record.TargetDigestFormat, record.ProjectID, record.DispatchSHA256}); err != nil {
 		return "", err
+	}
+	if err := writeIssueDispatchMigrationDigest(records, ledger); err != nil {
+		return "", err
+	}
+	if !ledger.empty() {
+		if err := records.Encode("issue-dispatch-anchors"); err != nil {
+			return "", err
+		}
+		if _, err := digestPostgresStageRows(ctx, target, postgresIssueDispatchScope+`SELECT encode(sha256(convert_to(to_jsonb(i)::text, 'UTF8')), 'hex')
+			FROM mantis_execution.issues i WHERE id IN (SELECT issue_id FROM scoped_attempts) ORDER BY id COLLATE "C"`,
+			records, record.ProjectID); err != nil {
+			return "", err
+		}
 	}
 	// Primary key ordering is explicit and text keys use bytewise collation.
 	// Each PostgreSQL row is hashed in the database: history and blob bodies

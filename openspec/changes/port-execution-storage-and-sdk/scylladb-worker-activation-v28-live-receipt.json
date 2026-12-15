@@ -1,0 +1,45 @@
+{
+  "status": "authenticated_v28_worker_login_and_history_verified",
+  "sourceCommit": "5fb15d8e6e54f0d01db0429e6890e930eb96ac86",
+  "workflow": {
+    "runID": 49513773738,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49513773738",
+    "runner": "GitHub-hosted Ubuntu 24 arm64",
+    "artifactID": 16865353085,
+    "artifactSHA256": "ae65749a8a732be5a1ee8bbd0c47777a99ba1583f5c740369f76397619e01196"
+  },
+  "fixture": {
+    "ScyllaDB": "2026.2.12 arm64, authenticated TLS on loopback",
+    "MySQL": "8.4.13, independent original and candidate databases",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation",
+    "scope": "three isolated databases on one hosted runner"
+  },
+  "seconds": {
+    "workflow": 498,
+    "fullHarnessStep": 227,
+    "v3Test": 208.25,
+    "workerActivation": 25.29
+  },
+  "asserted": {
+    "cliScopesFlagsAndWorkerPassword": true,
+    "provisionedWorkerAuthenticatesUnderExactV28Decision": true,
+    "reconstructedV26BaselineWithLivePhysicalTableIdentities": true,
+    "twoLiveHistoryScansMatchExpectedRestoredImage": true,
+    "beforeProvisioningWrongDigestAndLostDurableCandidateFenceDeniedWithoutReceipt": true,
+    "workerCannotModifyAuthorityJournal": true,
+    "ordinaryRuntimeStillFenced": true,
+    "activationReceiptReplaysByteForByte": true,
+    "allOwnedFixturesRemoved": true
+  },
+  "evidenceSHA256": {
+    "cli-tests.log": "3710a5ec0819ab8cbfd74cfe3400085b827cc7652a9177f1f448b235fcb21227",
+    "three-store/test.log": "5a5f998ba7277f801af035145c8af0dcb59fa4788d2dd2281010822e3369e545",
+    "three-store/cleanup.log": "b7b988bcbcce24500feb2a557aeb49682966f5568535a9f3c8194a2c159ab87f"
+  },
+  "openScope": [
+    "actual commissioned Worker process and first heartbeat",
+    "fixed Runner business writes, cleanup and post-write restart",
+    "ordinary execution API cutover"
+  ]
+}

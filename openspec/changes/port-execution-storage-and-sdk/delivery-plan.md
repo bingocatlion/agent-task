@@ -1648,6 +1648,10 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 后续提交 `26fe8ee5` 将晋升、恢复、过期回收和共享锁清理限制于已核验的 Run。无工作负载输入时，Worker 只发布与续期心跳。ARM64 CI 同一三库夹具复验通过，作业耗时 7 分 39 秒，业务用例耗时 54.44 秒。真库核对脚本输出和清理事件随任务持久化并在 Worker 重启后保持一致。定向单测验证其他 Run 的共享锁保持原状。普通执行 API、Runner 守护进程和接管后的持续运行仍按 4.4 验收。 [范围复验](https://github.com/bingocatlion/agent-task/actions/runs/49523575130)。
 
+#### ScyllaDB 真实 Runner HTTP 验收
+
+首轮候选 `384bd25b` 在三库夹具完成恢复、固定工作暂存和封存，并启动现有 Runner HTTP 处理器。`http-complete` 子进程在外层 55 秒截止时间到达时被终止。检查实际 Runner CLI 发现，加载已有会话之前仍要求提供非空的启动 Token，夹具遗漏了该参数。修订候选 `5eb24c38` 补齐配置，仍通过已归档的独立 Runner 会话认证，并在等候作业结算前验证首个 HTTP 心跳。若 Runner 提前退出或心跳失败，测试保留脱敏进程日志和各路由 HTTP 状态。首次验收的资源清理退出码为 0。 [首轮三库验收](https://github.com/bingocatlion/agent-task/actions/runs/49527458316) · [修订候选复验](https://github.com/bingocatlion/agent-task/actions/runs/49529773335)。
+
 #### ScyllaDB 正式执行服务回切与重启
 
 4.4 的最后一段由恢复后的 ScyllaDB 提供普通执行 API。当前 v28 决定授权固定 Worker，普通 API 仍会因专用目录和 `mysql_stage_claim` 拒绝启动。恢复后新增的任务和 Runner 心跳也会改变业务表，持续运行后的重启需要核验独立的正式写入授权。
@@ -1656,6 +1660,10 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 2. 普通 API 与 Worker 读取经独立核验的正式回切摘要，走显式授权入口，共用现有路由和仓储。写入角色仅具备其业务表所需权限，迁移账本和导入锁受独立维护角色保护。启动失败需要留下明确诊断，实例尚未通过核验时保持不可用。既有普通部署和未正式回切的历史 keyspace 保持各自的启动行为。
 3. 授权后重启继续核对正式裁决、目录和物理表身份、角色权限，以及两套 MySQL 的持久围栏。从持久业务记录恢复正常服务。初次回切留存的全量比对属于迁移证据，后续由实际落库的 Run、任务、索引和幂等回执证明新增业务状态一致。
 4. 验收用正常 HTTP 路由创建并执行两个 Run，核对 Runner 会话、节点结果、审批、清理、状态和幂等重放。重启执行 API 与 Worker 后读回两次运行，再派一项新任务。分别撤销每个 MySQL 的持久冻结、使用旧角色、传入错误授权摘要和模拟角色越权，核对服务拒绝发布心跳或监听。恢复后验证原 Run 与项目历史仍可查询。
+
+已实现 `migration-scylladb-return-cutover-plan` 只读规划入口。它复用专用 Worker 的独立 v28 核验摘要与两套 MySQL 读连接，要求指定两个新角色名。回执绑定原库、回迁库、ScyllaDB、已确认快照及物理表 UUID，`runtimeWriterAuthorized` 保持为 `false`。新三库用例还会检查重复执行的回执一致性、旧角色和错误授权摘要拒绝，以及有 Worker 仍在线时拒绝输出计划。
+
+规划回执另包含专用 SQL 029 的文件名、版本和 SHA-256。专用目录核验区分已应用 v28、已应用 v29 和中途停留的准备记录。SQL 029 定义正式写入裁决表，准备记录不能作为运行授权。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

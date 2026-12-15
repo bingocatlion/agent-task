@@ -93,8 +93,13 @@ func TestScyllaCutoverPlanIsReadOnlyAndReproducible(t *testing.T) {
 	digest := strings.Repeat("e", 64)
 	snapshot := reverseSourceSnapshot{digest: strings.Repeat("f", 64)}
 	tables := []MySQLScyllaCutoverTable{{projectTable, gocql.UUID{1}}}
-	plan := bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", pin, snapshot, tables)
-	if plan.RuntimeWriterAuthorized || plan.Catalog != decision.Catalog || plan.VerifiedDecisionSHA256 != digest ||
+	manifest, err := readProjectCutoverCatalogPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := manifest[len(manifest)-1].Migration
+	plan := bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", pin, snapshot, tables, release)
+	if plan.RuntimeWriterAuthorized || plan.CutoverRelease != release || plan.Catalog != decision.Catalog || plan.VerifiedDecisionSHA256 != digest ||
 		plan.APIRole != "api" || plan.WorkerRole != "worker" || plan.WorkloadRunID != pin.RunID || plan.WorkloadFingerprint != pin.Fingerprint ||
 		plan.OriginalMySQLIdentitySHA256 != binding.Source.OriginalMySQLIdentitySHA256 || plan.ReturnedMySQLIdentitySHA256 != binding.CandidateIdentitySHA256 ||
 		plan.ScyllaCandidateSHA256 != binding.Source.ScyllaCandidateSHA256 || plan.NativeSnapshotSHA256 != snapshot.digest || !slices.Equal(plan.Tables, tables) {
@@ -109,11 +114,16 @@ func TestScyllaCutoverPlanIsReadOnlyAndReproducible(t *testing.T) {
 		return value
 	}
 	want := hash(plan)
-	if hash(bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", pin, snapshot, tables)) != want {
+	changed := plan
+	changed.CutoverRelease.SHA256 = strings.Repeat("0", 64)
+	if hash(changed) == want {
+		t.Fatal("future release is missing from the approved plan digest")
+	}
+	if hash(bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", pin, snapshot, tables, release)) != want {
 		t.Fatal("same evidence produced a different receipt")
 	}
 	pin.RunID = "changed"
-	if hash(plan) != want || hash(bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", nil, snapshot, tables)) == want {
+	if hash(plan) != want || hash(bindMySQLScyllaCutoverPlan(decision, digest, "api", "worker", nil, snapshot, tables, release)) == want {
 		t.Fatal("cutover plan did not pin a private copy of the approved workload")
 	}
 }

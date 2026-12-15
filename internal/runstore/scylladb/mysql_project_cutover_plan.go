@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
@@ -19,6 +21,7 @@ type MySQLScyllaCutoverPlan struct {
 	Version                     int                                         `json:"version"`
 	VerifiedDecisionSHA256      string                                      `json:"verifiedDecisionSha256"`
 	Catalog                     MySQLScyllaWorkerRecommissionCatalogReceipt `json:"catalog"`
+	CutoverRelease              executionstorage.Migration                  `json:"cutoverRelease"`
 	ProjectID                   string                                      `json:"projectId"`
 	Keyspace                    string                                      `json:"keyspace"`
 	OriginalMySQLIdentitySHA256 string                                      `json:"originalMySqlIdentitySha256"`
@@ -80,6 +83,14 @@ func PlanMySQLScyllaCutover(ctx context.Context, candidate MySQLScyllaCandidate,
 			if err != nil {
 				return err
 			}
+			catalog, err := target.loadProjectCutoverCatalog(ctx)
+			if err != nil {
+				return err
+			}
+			release, err := catalog.plannedRelease(target.recommission.catalog)
+			if err != nil {
+				return err
+			}
 			names := make([]string, 0, len(baseline.tables))
 			for _, table := range baseline.tables {
 				names = append(names, table.name)
@@ -99,7 +110,7 @@ func PlanMySQLScyllaCutover(ctx context.Context, candidate MySQLScyllaCandidate,
 			if !slices.Equal(tables, finalTables) {
 				return errors.New("ScyllaDB cutover physical table identities changed while planning")
 			}
-			result = bindMySQLScyllaCutoverPlan(decision, verifiedDecisionSHA256, apiRole, workerRole, workload, baseline.liveSnapshot, tables)
+			result = bindMySQLScyllaCutoverPlan(decision, verifiedDecisionSHA256, apiRole, workerRole, workload, baseline.liveSnapshot, tables, release)
 			return nil
 		})
 	if err != nil {
@@ -117,12 +128,12 @@ func (target *mySQLScyllaTarget) checkCutoverRoleNames(apiRole, workerRole strin
 }
 
 func bindMySQLScyllaCutoverPlan(decision MySQLScyllaWorkerRecommissionDecision, verifiedDecisionSHA256, apiRole, workerRole string,
-	workload *MySQLScyllaRecommissionWorkload, snapshot reverseSourceSnapshot, tables []MySQLScyllaCutoverTable,
+	workload *MySQLScyllaRecommissionWorkload, snapshot reverseSourceSnapshot, tables []MySQLScyllaCutoverTable, release executionstorage.Migration,
 ) MySQLScyllaCutoverPlan {
 	binding := decision.Plan.Restore.Binding
 	result := MySQLScyllaCutoverPlan{
 		Kind: "scylladb-mysql-cutover-plan", Version: 1,
-		VerifiedDecisionSHA256: verifiedDecisionSHA256, Catalog: decision.Catalog,
+		VerifiedDecisionSHA256: verifiedDecisionSHA256, Catalog: decision.Catalog, CutoverRelease: release,
 		ProjectID: binding.Source.ProjectID, Keyspace: binding.Source.Keyspace,
 		OriginalMySQLIdentitySHA256: binding.Source.OriginalMySQLIdentitySHA256,
 		ReturnedMySQLIdentitySHA256: binding.CandidateIdentitySHA256,

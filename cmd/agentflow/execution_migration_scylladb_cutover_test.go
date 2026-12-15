@@ -73,6 +73,8 @@ func testScyllaCutoverPlanFixture(t *testing.T, digest, previousWorkerRole strin
 	if err != nil || json.Unmarshal(body, &plan) != nil || plan.Kind != "scylladb-mysql-cutover-plan" || plan.Version != 1 ||
 		plan.VerifiedDecisionSHA256 != digest || plan.APIRole != cutoverFixtureAPIRole || plan.WorkerRole != cutoverFixtureWorkerRole ||
 		plan.WorkloadRunID != workload.RunID || plan.WorkloadFingerprint != workload.Fingerprint || len(plan.NativeSnapshotSHA256) != 64 ||
+		plan.CutoverRelease.Version != 29 || plan.CutoverRelease.Filename != "029_execution_mysql_runtime_cutover.cql" ||
+		len(plan.CutoverRelease.SHA256) != 64 ||
 		plan.RuntimeWriterAuthorized || len(plan.Tables) != 52 {
 		t.Fatalf("invalid read-only ordinary runtime cutover plan: %v", err)
 	}

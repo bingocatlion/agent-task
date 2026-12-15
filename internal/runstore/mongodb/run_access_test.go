@@ -5,6 +5,7 @@ package mongodb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -172,12 +173,54 @@ func TestMongoExecutionRunIssueFallbackSharesSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A graph write cannot transfer an existing binding to a different issue.
+	originalNumber := run.ExecutionContext.IssueNumber
 	run.ExecutionContext.IssueID = "replacement-issue"
+	run.ExecutionContext.IssueNumber = originalNumber + 1
 	if err := runs.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
-	if access, found, err := runs.RunAccess("run-with-issue"); err != nil || !found || access.ProjectID != "replacement-project" {
-		t.Fatalf("run writer left access projection stale: %+v found=%t error=%v", access, found, err)
+	stored, err := runs.RunWithNodes(run.ID)
+	if err != nil || stored.ExecutionContext.IssueID != "moving-issue" || stored.ExecutionContext.IssueNumber != originalNumber {
+		t.Fatalf("graph write changed the bound issue: %+v error=%v", stored.ExecutionContext, err)
+	}
+	if access, found, err := runs.RunAccess(run.ID); err != nil || !found || access.ProjectID != "moved-project" {
+		t.Fatalf("graph write transferred access: %+v found=%t error=%v", access, found, err)
+	}
+}
+
+func TestMongoExecutionRunIssueFallbackFirstBinding(t *testing.T) {
+	ctx, runs := testRepo(t, nil)
+	issues, err := OpenIssuesRepo(ctx, runs.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range []domain.Issue{
+		{ID: "closed-issue", ProjectID: "closed-project", Status: "closed", CloseSource: "manual"},
+		{ID: "open-issue", ProjectID: "open-project", Status: "todo"},
+	} {
+		if err := issues.PutIssue(issue); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedAccessRun(t, ctx, runs, "unbound-run", "", "")
+	run, err := runs.RunWithNodes("unbound-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.ExecutionContext.IssueID = "closed-issue"
+	if err := runs.PutRun(run); !errors.Is(err, runstore.ErrRunDispatchClosed) {
+		t.Fatalf("expected closed issue guard, got %v", err)
+	}
+	if access, found, err := runs.RunAccess(run.ID); err != nil || !found || access.ProjectID != "" {
+		t.Fatalf("rejected binding changed access: %+v found=%t error=%v", access, found, err)
+	}
+	run.ExecutionContext.IssueID = "open-issue"
+	if err := runs.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	if access, found, err := runs.RunAccess(run.ID); err != nil || !found || access.ProjectID != "open-project" {
+		t.Fatalf("first binding left access projection stale: %+v found=%t error=%v", access, found, err)
 	}
 }
 

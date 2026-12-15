@@ -83,6 +83,16 @@ class TestFixtureAdmission(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
             self.controller.roles(closed)
 
+    def test_bootstrap_requires_an_explicit_empty_role_inventory(self):
+        self.controller.cql = mock.Mock(return_value="\n(0 rows)\n")
+        self.controller.roles({})
+        self.controller.cql.return_value = ""
+        with self.assertRaisesRegex(Refusal, "unexpected role inventory"):
+            self.controller.roles({})
+        self.controller.cql.return_value = "role | super | login\ncassandra | True | True\n"
+        with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
+            self.controller.roles({})
+
     def test_failed_role_write_leaves_product_stopped_and_control_isolated(self):
         self.controller.state.update(mode="product", phase="catalog")
         self.controller.ready = mock.Mock()

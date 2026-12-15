@@ -397,6 +397,8 @@ client_encryption_options:
 
     def roles(self, expected, credentials=None):
         output = self.cql("LIST ROLES;", credentials=credentials)
+        if not expected and re.fullmatch(r"\(0 rows?\)", output.strip()):
+            return
         # The role inventory can carry an additional options column. Read and
         # compare the complete set of role/super/login rows either way.
         header = next((line for line in output.splitlines() if "|" in line), "")
@@ -451,7 +453,8 @@ client_encryption_options:
         self.start("socket")
         self.record(host_id=self.ready("socket"))
         self.step = "provisioning fresh fixture login roles"
-        self.cql(f"ALTER ROLE {ADMIN} WITH PASSWORD='{admin_password}';\n"
+        self.roles({})
+        self.cql(f"CREATE ROLE {ADMIN} WITH LOGIN=true AND SUPERUSER=true AND PASSWORD='{admin_password}';\n"
                  f"CREATE ROLE {STAGER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{stage_password}';\n"
                  f"CREATE ROLE {READER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{verify_password}';\n"
                  f"CREATE KEYSPACE {KEYSPACE} WITH replication={{'class':'NetworkTopologyStrategy','datacenter1':1}} "

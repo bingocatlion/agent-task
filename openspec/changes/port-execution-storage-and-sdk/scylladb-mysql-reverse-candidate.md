@@ -234,6 +234,8 @@ v27 已在隔离的回环 ScyllaDB 开发节点通过目录续跑、封存和 Is
 
 `e2e/mantis/scylladb-restore-socket-fixture.py` 管理一次性 ScyllaDB 节点。它要求本机预缓存上述固定摘要的 arm64 镜像。分别准备绑定回环端口的原 MySQL 和候选 MySQL，确认实例 UUID 不同。原库夹具账号额外获得 `PERSIST_RO_VARIABLES_ADMIN`，供故障注入验证失去持久围栏时拒绝写入。候选只读账号使用写后审计所需权限。
 
+ScyllaDB 2026.2.12 夹具先在无网络的节点中检查角色列表为空，再通过维护 socket 创建首个测试管理员。公开仓库的 `Mantis ScyllaDB v27 restore` 工作流可通过 `codex/mantis-scylla-restore/**` 验收分支启动同一三库测试，记录被测提交、二进制摘要和脱敏日志。 [ScyllaDB 首个管理员创建文档](https://docs.scylladb.com/manual/branch-2026.2/operating-scylla/security/create-superuser.html)。
+
 在 `/private/tmp` 下创建权限为 `0700`、名称以 `mantis-scylla-restore-socket.` 开头的独立目录，通过 `MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_SCRATCH` 指定路径。其中的 `tls/ca.crt`、`tls/node.crt` 和 `tls/node.key` 供节点使用，证书必须验证 `localhost`，私钥用 `0600` 保存。`MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_PORT` 使用可用的宿主回环端口。
 
 在日常注入测试凭据的环境中设置下列选项。其余连接和密码通过现有 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_*` 夹具环境变量传入。`MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CLI` 指向从同一版本构建的原生 `mantis-execution` 可执行文件。ScyllaDB 主机用 `127.0.0.1`，端口与控制器一致，数据中心为 `datacenter1`，TLS 服务器名用 `localhost`。固定 keyspace 和登录名见下列命令。管理员、暂存和复核分别使用随机生成的独立 48 位十六进制密码。

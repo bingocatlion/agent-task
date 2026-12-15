@@ -51,7 +51,9 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if err != nil {
 		return nil, audit, err
 	}
-	if len(audit.Pending) != 0 && (stageVersion != executionstorage.MySQLMongoProjectExportVersion || !mySQLMongoLegacyCatalog(ctx, db, audit)) {
+	guardedStage := stageVersion == executionstorage.MySQLMongoProjectExportVersion ||
+		audit.Version == mysqlMongoIssueDispatchCatalogVersion && stageVersion == executionstorage.MySQLMongoIssueDispatchExportVersion
+	if len(audit.Pending) != 0 && (!guardedStage || !mySQLMongoLegacyCatalog(ctx, db, audit)) {
 		action := "upgrade"
 		if audit.Version == 0 {
 			action = "init"

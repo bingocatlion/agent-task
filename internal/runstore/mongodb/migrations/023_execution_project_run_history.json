@@ -1,0 +1,10 @@
+{
+  "version": 23,
+  "indexes": [
+    {
+      "collection": "execution_run_snapshots",
+      "name": "execution_project_run_history",
+      "fields": ["project_id", "access.issue_id", "_id"]
+    }
+  ]
+}

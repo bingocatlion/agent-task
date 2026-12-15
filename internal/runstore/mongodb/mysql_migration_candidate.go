@@ -179,18 +179,36 @@ func openMySQLMongoCandidateWithAccount(ctx context.Context, db *mongo.Database,
 }
 
 func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit executionstorage.Audit) bool {
-	if audit.Version != mysqlMongoLegacyCatalogVersion || audit.TargetVersion != mysqlMongoIssueDispatchCatalogVersion ||
-		len(audit.Pending) != 1 || audit.Pending[0].Version != mysqlMongoIssueDispatchCatalogVersion {
+	// Only already staged v21/v22 deployments can keep their original audited
+	// prefix. A new stage still requires the entire current catalog.
+	if (audit.Version != mysqlMongoLegacyCatalogVersion && audit.Version != mysqlMongoIssueDispatchCatalogVersion) ||
+		audit.TargetVersion != 23 || len(audit.Pending) != audit.TargetVersion-audit.Version {
 		return false
 	}
 	plans, err := readMigrations()
+	if err != nil || len(plans) != audit.TargetVersion {
+		return false
+	}
+	for i, pending := range audit.Pending {
+		want := plans[audit.Version+i].record
+		if pending.Version != want.Version || pending.Filename != want.Filename || pending.SHA256 != want.SHA256 {
+			return false
+		}
+	}
+	if _, err := executionCatalogNamespaces(ctx, db, plans[:audit.Version], true); err != nil {
+		return false
+	}
+	// v23 adds no collection. Reject an unrecorded installation of its index.
+	indexes, err := db.Collection(runSnapshots).Indexes().ListSpecifications(ctx)
 	if err != nil {
 		return false
 	}
-	// A guarded v21 deployment already has a valid namespace and migration
-	// history. Refuse a partially installed v22 catalog on that path.
-	_, err = executionCatalogNamespaces(ctx, db, plans[:mysqlMongoLegacyCatalogVersion], true)
-	return err == nil
+	for _, index := range indexes {
+		if index.Name == businessRunHistoryIndex {
+			return false
+		}
+	}
+	return true
 }
 
 func checkMySQLMongoAccount(ctx context.Context, db *mongo.Database, expected MongoMigrationAccount, allowed func(bson.Raw, string) bool) error {

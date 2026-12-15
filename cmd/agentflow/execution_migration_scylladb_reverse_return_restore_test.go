@@ -41,9 +41,22 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	const restorer = "fixture_scylla_post_write_restorer"
 	restorerPassword := rand.Text()
 	t.Setenv(scyllaRestorePasswordEnv, restorerPassword)
+	requireFrozenStores := func() {
+		t.Helper()
+		f.assertSourceFrozen(t)
+		var frozen, persisted bool
+		err := candidate.admin.QueryRowContext(ctx, `SELECT @@GLOBAL.super_read_only,
+			EXISTS(SELECT 1 FROM performance_schema.persisted_variables WHERE LOWER(VARIABLE_NAME)='super_read_only' AND VARIABLE_VALUE='ON')`).
+			Scan(&frozen, &persisted)
+		if err != nil || !frozen || !persisted {
+			t.Fatalf("ScyllaDB restore fixture requires the candidate writer durably frozen: %v", err)
+		}
+	}
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword))
 	control := func(step string) {
 		t.Helper()
-		bounded, stop := context.WithTimeout(ctx, time.Minute)
+		requireFrozenStores()
+		bounded, stop := context.WithTimeout(ctx, 3*time.Minute)
 		defer stop()
 		cmd := exec.CommandContext(bounded, controlPath, step)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), scyllaRestorePasswordEnv + "=" + restorerPassword,
@@ -58,9 +71,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 				cmd.Env = append(cmd.Env, setting)
 			}
 		}
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("disposable Scylla maintenance transition %s failed (%T)", step, err)
+		cmd.Env = append(cmd.Env, "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_AUDITOR_PASSWORD="+auditorPassword)
+		output, err := cmd.CombinedOutput()
+		if message := strings.TrimSpace(redact.Replace(string(output))); message != "" {
+			t.Logf("disposable Scylla maintenance transition %s: %s", step, message)
 		}
+		if err != nil {
+			t.Fatalf("disposable Scylla maintenance transition %s failed (%v)", step, err)
+		}
+		requireFrozenStores()
 	}
 	authorization := scyllaReverseReceiptDigest(terminal)
 	args := []string{"-" + scyllaReturnVerifiedAuthorizationFlag + "=" + authorization}
@@ -123,6 +142,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		retired.Close()
 		t.Fatal("the restore login still connects after the isolated fixture retires it")
 	}
+	if retired, err := scylladb.OpenConnection(ctx, f.candidate.Administrator); err == nil {
+		retired.Close()
+		t.Fatal("the original administrator still connects after the restore controller retires it")
+	}
 	cfg.Username, cfg.Password = intent.ScyllaAuditor, auditorPassword
 	auditor, err := scylladb.OpenConnection(ctx, cfg)
 	if err != nil {
@@ -132,9 +155,5 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(ctx, auditor, cfg.Keyspace); err == nil {
 		t.Fatal("the previous ordinary Scylla Worker path reopened after restoring the project")
 	}
-	var stillFrozen bool
-	if err := candidate.admin.QueryRowContext(ctx, "SELECT @@GLOBAL.super_read_only").Scan(&stillFrozen); err != nil || !stillFrozen {
-		t.Fatalf("the MySQL candidate no longer has its global write fence: %v", err)
-	}
-	f.assertSourceFrozen(t)
+	requireFrozenStores()
 }

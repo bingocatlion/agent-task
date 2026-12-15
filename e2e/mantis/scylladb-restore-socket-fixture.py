@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Own the disposable ScyllaDB node for the native Issue v27 restore test.
+
+Run bootstrap with a new private mktemp directory named
+mantis-scylla-restore-socket.XXXXXX, containing tls/ca.crt, tls/node.crt,
+and tls/node.key for localhost. Set RESTORE_CONTROLLER_SCRATCH and
+RESTORE_CONTROLLER_PORT with the MANTIS_EXECUTION_TEST_ prefix. Use the
+standard MYSQL_SCYLLADB_* fixture names for the keyspace, admin identity,
+and fresh admin, stager and reader passwords. The Go test drives catalog,
+apply and verify. The harness should trap cleanup with the same scratch/port.
+The pinned linux/arm64 image must already be available on the local daemon.
+"""
+
+from collections import Counter
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import secrets
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+
+CONTROL = "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_"
+FIXTURE = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
+IMAGE = "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e"
+VERSION = "2026.2.12"
+KEYSPACE = "mantis_test_mysql_scylla_stage"
+ADMIN, STAGER, READER = "cassandra", "fixture_stage", "fixture_verify"
+AUDITOR = "fixture_scylla_return_auditor"
+RESTORER = "fixture_scylla_post_write_restorer"
+JOURNAL = "mantis_execution_mysql_project_restore"
+JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
+TABLES = ("mantis_execution_projects", JOURNAL)
+SOCKET = "/tmp/mantis-cql.m"
+DATA = "/var/lib/scylla"
+SETTINGS = "/mantis-scylla.yaml"
+TLS = "/mantis-tls"
+PORT = "9042/tcp"
+ID = r"[0-9a-f]{64}"
+GO_SECRET = r"[A-Z2-7]{26}"
+BOOTSTRAP_SECRET = r"[0-9a-f]{48}"
+RELEASES = {
+    26: "25809e2cfc3554ae8ea97cf9eb36d3221bd73e33a8197d808d959c7785be3159",
+    27: "2db9cbb51866732ab1f39a21f1ee11e174eed16bcd95107be71f1013d1545598",
+}
+SCYLLA = ["--options-file", SETTINGS, "--smp", "1", "--memory", "1G", "--overprovisioned",
+          "--developer-mode", "1", "--reactor-backend", "epoll"]
+
+# cqlsh only receives credentials and CQL on stdin. Avoid history and put its
+# short-lived credentials file inside the container's private /tmp.
+AUTHENTICATED_CQL = r"""
+set -eu
+umask 077
+dir=$(mktemp -d /dev/shm/mantis-restore-cql.XXXXXX)
+trap 'rm -f "$dir/cqlshrc"; rmdir "$dir"' EXIT
+IFS= read -r login
+IFS= read -r password
+printf '[authentication]\nusername = %s\npassword = %s\n[ssl]\ncertfile = /mantis-tls/ca.crt\nvalidate = true\n' "$login" "$password" > "$dir/cqlshrc"
+unset login password
+export CQL_HISTORY=/dev/null
+cqlsh --ssl --cqlshrc="$dir/cqlshrc" --connect-timeout 4 --request-timeout 8 localhost 9042
+"""
+STATEMENT_ERROR = re.compile(r"(?im)^(?:<stdin>:\d+:|(?:connection error|invalidrequest|unauthorized|syntaxexception|authenticationfailed)\b)")
+AUTH_DENIED = re.compile(r"(?i)authenticationfailed|not permitted to log in|username and/or password are incorrect")
+
+
+class Refusal(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Refusal(message)
+
+
+def setting(name, pattern):
+    value = os.getenv(name, "")
+    require(re.fullmatch(pattern, value), f"missing or invalid setting {name}")
+    return value
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def private_file(path, *, secret=False):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+            and info.st_size <= 65536 and not info.st_mode & (0o077 if secret else 0o022),
+            "fixture input must be an owned regular file with private write permissions")
+    return path.read_bytes()
+
+
+def table_rows(output, columns):
+    rows = []
+    for line in output.splitlines():
+        line = line.strip()
+        if not line or re.fullmatch(r"[-+]+|\(\d+ rows?\)", line):
+            continue
+        rows.append(tuple(part.strip() for part in line.split("|")))
+    if not rows:
+        return []
+    require(rows.pop(0) == columns and all(len(row) == len(columns) for row in rows),
+            "unexpected columns in fixture CQL readback")
+    return rows
+
+
+def check_journal(output):
+    rows = table_rows(output, ("scope", "receipt"))
+    require(len(rows) == 2 and {scope for scope, _ in rows} == JOURNAL_SCOPES
+            and re.fullmatch(r"0x(?:[a-f0-9]{2})+", rows[0][1]) and rows[0][1] == rows[1][1],
+            "fixture restore prepared and committed records are absent or differ")
+
+
+class Fixture:
+    def __init__(self):
+        root = Path(os.getenv(CONTROL + "SCRATCH", "")).resolve(strict=True)
+        name = re.fullmatch(r"mantis-scylla-restore-socket\.([A-Za-z0-9]{6,24})", root.name)
+        require(name and root.parent == Path("/tmp").resolve() and root.stat().st_uid == os.getuid()
+                and stat.S_IMODE(root.stat().st_mode) == 0o700,
+                "fixture scratch must be a dedicated owned directory created with mktemp -d")
+        self.root = root
+        self.name = "mantis-scylla-restore-socket-" + name[1]
+        self.volume = self.name + "-data"
+        self.network = self.name + "-edge"
+        self.cluster = "MantisRestoreSocket-" + name[1]
+        self.port = int(setting(CONTROL + "PORT", r"[1-9][0-9]{3,4}"))
+        require(1024 <= self.port <= 65535, "invalid fixture loopback port")
+        self.state = {}
+        self.state_path = root / "state.json"
+        self.tls = root / "tls"
+        self.step = "fixture admission"
+
+        # Pin a local Unix endpoint. Ignore Docker contexts, remote endpoints,
+        # credential helpers, and all caller-managed Docker configuration.
+        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        endpoints = (home / ".docker/run/docker.sock", home / ".docker/desktop/docker.sock", Path("/var/run/docker.sock"))
+        endpoint = next((p for p in endpoints if p.exists() and stat.S_ISSOCK(p.lstat().st_mode)), None)
+        require(endpoint and endpoint.stat().st_uid in (0, os.getuid()), "local Docker Unix socket is unavailable")
+        paths = (home / ".docker/bin/docker", Path("/usr/local/bin/docker"), Path("/opt/homebrew/bin/docker"), Path("/usr/bin/docker"))
+        binary = next((p for p in paths if p.is_file() and os.access(p, os.X_OK)), None)
+        require(binary, "local Docker CLI is unavailable")
+        self.argv = [str(binary), "--config", str(root / "docker-config"), "--host", f"unix://{endpoint}"]
+
+    def docker(self, *args, source=None, timeout=10):
+        return subprocess.run([*self.argv, *args], input=source, text=True, capture_output=True, timeout=timeout,
+                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "LANG": "C"},
+                              check=False)
+
+    def checked(self, *args, timeout=10):
+        outcome = self.docker(*args, timeout=timeout)
+        require(outcome.returncode == 0, f"fixture Docker {args[0]} {args[1]} failed")
+        return outcome.stdout.strip()
+
+    def inspect(self, kind, name, *, missing=False):
+        outcome = self.docker(kind, "inspect", name)
+        if outcome.returncode and missing and re.search(r"(?i)no such (?:object|container|volume|network)", outcome.stderr):
+            return None
+        require(outcome.returncode == 0, f"could not inspect the fixture {kind}")
+        items = json.loads(outcome.stdout)
+        require(isinstance(items, list) and len(items) == 1, f"expected one fixture {kind}")
+        return items[0]
+
+    def record(self, **fields):
+        self.state.update(fields)
+        with tempfile.NamedTemporaryFile("w", dir=self.root, delete=False) as stream:
+            json.dump(self.state, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary = Path(stream.name)
+        temporary.replace(self.state_path)
+
+    def labels(self):
+        return {"mantis.test": self.name, "mantis.restore.socket-fixture": self.state["nonce"]}
+
+    def check_labels(self, labels):
+        require(labels == self.labels(), "Docker resource does not have the exact fixture ownership labels")
+
+    def tls_identity(self):
+        require(self.tls.resolve(strict=True) == self.tls and self.tls.stat().st_uid == os.getuid()
+                and not self.tls.stat().st_mode & 0o022, "TLS directory must be a private fixture input")
+        ca = private_file(self.tls / "ca.crt")
+        certificate = private_file(self.tls / "node.crt")
+        key = private_file(self.tls / "node.key", secret=True)
+        return {"ca": sha(ca), "certificate": sha(ssl.PEM_cert_to_DER_cert(certificate.decode("ascii"))), "key": sha(key)}
+
+    def config(self, mode):
+        is_socket = mode == "socket"
+        return f"""cluster_name: {self.cluster}
+endpoint_snitch: SimpleSnitch
+workdir: {DATA}
+ring_delay_ms: 1000
+listen_address: 127.0.0.1
+broadcast_address: 127.0.0.1
+rpc_address: {'127.0.0.1' if is_socket else '0.0.0.0'}
+broadcast_rpc_address: 127.0.0.1
+seed_provider:
+  - class_name: org.apache.cassandra.locator.SimpleSeedProvider
+    parameters:
+      - seeds: '127.0.0.1'
+api_address: 127.0.0.1
+start_native_transport: {'false' if is_socket else 'true'}
+native_transport_port: 9042
+maintenance_socket: {SOCKET if is_socket else 'ignore'}
+alternator_port: 0
+alternator_https_port: 0
+authenticator: PasswordAuthenticator
+authorizer: CassandraAuthorizer
+permissions_validity_in_ms: 0
+audit: none
+tablets_mode_for_new_keyspaces: disabled
+client_encryption_options:
+  enabled: true
+  certificate: {TLS}/node.crt
+  keyfile: {TLS}/node.key
+""".encode("ascii")
+
+    def owned_volume(self, holders):
+        volume = self.inspect("volume", self.volume)
+        self.check_labels(volume.get("Labels"))
+        require(volume.get("Name") == self.volume and volume.get("Driver") == "local"
+                and volume.get("Scope") == "local" and not volume.get("Options"),
+                "fixture requires a plain locally owned named data volume")
+        identity = {key: volume[key] for key in ("Name", "CreatedAt", "Mountpoint")}
+        require(self.state.get("volume", identity) == identity, "fixture data volume changed")
+        attached = self.checked("container", "ls", "--all", "--quiet", "--no-trunc", "--filter", f"volume={self.volume}")
+        require(set(attached.splitlines()) == holders, "fixture data volume has a different container attachment")
+        return identity
+
+    def owned_network(self, attached):
+        network = self.inspect("network", self.network)
+        self.check_labels(network.get("Labels"))
+        require(network.get("Name") == self.network and network.get("Driver") == "bridge"
+                and network.get("Scope") == "local" and set(network.get("Containers") or {}) == attached
+                and self.state.get("network", network["Id"]) == network["Id"],
+                "fixture bridge identity or attached containers changed")
+        return network["Id"]
+
+    def owned_container(self, item, mode):
+        self.check_labels(item["Config"].get("Labels"))
+        host = item["HostConfig"]
+        settings = item["NetworkSettings"]
+        require(item["Name"] == "/" + self.name and item["Image"] == self.state["image"]
+                and item["Config"]["Entrypoint"] == ["/usr/bin/scylla"]
+                and item["Config"]["Cmd"] == SCYLLA and not host["Privileged"]
+                and not host.get("CapAdd") and not host.get("Devices") and not host.get("DeviceRequests")
+                and host.get("SecurityOpt") == ["no-new-privileges"] and host.get("IpcMode") == "private"
+                and host["RestartPolicy"]["Name"] == "no" and not host.get("PublishAllPorts"),
+                "container image, command or isolation does not match the disposable fixture")
+        published = {key: value for key, value in (settings.get("Ports") or {}).items() if value}
+        requested = host.get("PortBindings") or {}
+        networks = settings.get("Networks") or {}
+        if mode == "socket":
+            require(host["NetworkMode"] == "none" and set(networks) <= {"none"} and not published and not requested,
+                    "socket control requires Docker network none and no published ports")
+        else:
+            loopback = {PORT: [{"HostIp": "127.0.0.1", "HostPort": str(self.port)}]}
+            require(host["NetworkMode"] == self.network and set(networks) == {self.network}
+                    and networks[self.network]["NetworkID"] == self.state["network"] and requested == loopback
+                    and (not item["State"]["Running"] or published == loopback),
+                    "product fixture requires only its owned bridge and exact loopback port")
+        mounts = {entry["Destination"]: entry for entry in item["Mounts"]}
+        require(len(mounts) == len(item["Mounts"]) == 3 and set(mounts) == {DATA, TLS, SETTINGS},
+                "unexpected fixture mount")
+        data = mounts[DATA]
+        require(data["Type"] == "volume" and data["Name"] == self.volume and data["RW"],
+                "container lost its exact named data volume")
+        source = self.state.get("volume", {}).get("Mountpoint")
+        require(source is None or data.get("Source") == source, "container data mount changed from the owned Docker volume")
+        for target, path in ((TLS, self.tls), (SETTINGS, self.root / f"{mode}.yaml")):
+            mount = mounts[target]
+            # Docker Desktop can report the VM bind prefix for a live container.
+            source = str(path)
+            require(mount["Type"] == "bind" and not mount["RW"] and mount["Source"] in (source, "/host_mnt" + source),
+                    "container bind is outside the expected private fixture inputs")
+
+    def check_container(self, mode):
+        container = self.state["container"]
+        item = self.inspect("container", container)
+        require(item["Id"] == container and item["State"]["Running"] and not item["State"]["Paused"],
+                "fixture container identity or running state changed")
+        self.owned_container(item, mode)
+        self.owned_volume({container})
+        self.owned_network(set() if mode == "socket" else {container})
+        require(self.state["tls"] == self.tls_identity() and private_file(self.root / f"{mode}.yaml") == self.config(mode),
+                "persisted fixture TLS assets or settings changed")
+
+    def start(self, mode):
+        self.step = f"starting {mode} container"
+        require(self.inspect("container", self.name, missing=True) is None, "fixture container name already exists")
+        self.owned_volume(set())
+        self.owned_network(set())
+        config = self.root / f"{mode}.yaml"
+        require(private_file(config) == self.config(mode) and self.state["tls"] == self.tls_identity(),
+                "fixture settings or TLS inputs changed before start")
+        network = ["--network", "none"] if mode == "socket" else ["--network", self.network, "--publish", f"127.0.0.1:{self.port}:9042"]
+        self.record(mode=mode)
+        container = self.checked("container", "create", "--pull", "never", "--platform", "linux/arm64",
+                                 "--name", self.name, "--hostname", self.name, *self.label_args(), *network,
+                                 "--restart", "no", "--ipc", "private", "--security-opt", "no-new-privileges",
+                                 "--ulimit", "nofile=65536:65536",
+                                 "--mount", f"type=volume,source={self.volume},target={DATA},volume-nocopy",
+                                 "--mount", f"type=bind,source={self.tls},target={TLS},readonly",
+                                 "--mount", f"type=bind,source={config},target={SETTINGS},readonly",
+                                 "--entrypoint", "/usr/bin/scylla", IMAGE, *SCYLLA)
+        require(re.fullmatch(ID, container), "Docker create did not return a complete container ID")
+        self.record(container=container)
+        self.checked("container", "start", container)
+        self.check_container(mode)
+
+    def stop(self, mode):
+        self.step = f"draining {mode} container"
+        self.check_container(mode)
+        container = self.state["container"]
+        self.checked("container", "stop", "--time", "20", container, timeout=25)
+        stopped = self.inspect("container", container)["State"]
+        require(not stopped["Running"] and stopped["ExitCode"] == 0, "fixture did not stop cleanly")
+        self.checked("container", "rm", container)
+        self.record(container=None)
+
+    def label_args(self):
+        return [part for key, value in self.labels().items() for part in ("--label", f"{key}={value}")]
+
+    def cql(self, statements, *, credentials=None, allow_failure=False):
+        container = self.state["container"]
+        source = statements + "\n"
+        if credentials is None:
+            require(self.state["mode"] == "socket", "local CQL requires isolated socket mode")
+            result = self.docker("container", "exec", "-i", container, "env", "CQL_HISTORY=/dev/null", "cqlsh",
+                                 "--connect-timeout", "4", "--request-timeout", "8", SOCKET, source=source, timeout=14)
+        else:
+            require(self.state["mode"] == "product", "authenticated CQL requires product TLS mode")
+            role, password = credentials
+            result = self.docker("container", "exec", "-i", container, "sh", "-c", AUTHENTICATED_CQL,
+                                 source=f"{role}\n{password}\n{source}", timeout=14)
+        failed = result.returncode or STATEMENT_ERROR.search(result.stderr)
+        if allow_failure:
+            return bool(failed and AUTH_DENIED.search(result.stderr))
+        require(not failed, "fixture CQL operation failed")
+        return result.stdout
+
+    def identity(self, credentials):
+        output = self.cql("SELECT host_id,cluster_name,data_center FROM system.local WHERE key='local';", credentials=credentials)
+        rows = table_rows(output, ("host_id", "cluster_name", "data_center"))
+        require(len(rows) == 1 and rows[0][1:] == (self.cluster, "datacenter1")
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", rows[0][0]),
+                "CQL did not return the expected single fixture node")
+        host_id = rows[0][0]
+        require(self.state.get("host_id", host_id) == host_id, "persisted ScyllaDB node identity changed")
+        return host_id
+
+    def ready(self, mode, credentials=None):
+        self.step = f"waiting for {mode} CQL"
+        deadline = time.monotonic() + 40
+        while True:
+            try:
+                if mode == "product":
+                    context = ssl.create_default_context(cafile=str(self.tls / "ca.crt"))
+                    with socket.create_connection(("127.0.0.1", self.port), timeout=2) as connection:
+                        with context.wrap_socket(connection, server_hostname="localhost") as channel:
+                            require(sha(channel.getpeercert(binary_form=True)) == self.state["tls"]["certificate"],
+                                    "published TLS listener presented another certificate")
+                host_id = self.identity(credentials)
+                if mode == "socket" and "host_id" not in self.state:
+                    self.roles({ADMIN: (True, True)})
+                break
+            except (Refusal, OSError, subprocess.TimeoutExpired):
+                require(time.monotonic() < deadline, "fixture CQL did not become ready before its deadline")
+                self.check_container(mode)
+                time.sleep(1)
+        self.check_container(mode)
+        version = self.checked("container", "exec", self.state["container"], "scylla", "--version").split()[0]
+        require(version == VERSION or version.startswith(VERSION + "-"), "ScyllaDB version does not match its pinned release")
+        configuration = {"authenticator": '"PasswordAuthenticator"', "authorizer": '"CassandraAuthorizer"',
+                         "maintenance_socket": f'"{SOCKET if mode == "socket" else "ignore"}"',
+                         "start_native_transport": "false" if mode == "socket" else "true",
+                         "alternator_port": "0", "alternator_https_port": "0", "permissions_validity_in_ms": "0", "audit": '"none"'}
+        selection = ",".join(f"'{name}'" for name in configuration)
+        output = self.cql(f"SELECT name,value FROM system.config WHERE name IN ({selection});", credentials=credentials)
+        require(Counter(table_rows(output, ("name", "value"))) == Counter(configuration.items()),
+                "live ScyllaDB authentication or exposure differs from the expected fixture mode")
+        return host_id
+
+    def roles(self, expected, credentials=None):
+        output = self.cql("LIST ROLES;", credentials=credentials)
+        # The role inventory can carry an additional options column. Read and
+        # compare the complete set of role/super/login rows either way.
+        header = next((line for line in output.splitlines() if "|" in line), "")
+        columns = tuple(part.strip() for part in header.split("|"))
+        require(columns in (("role", "super", "login"), ("role", "super", "login", "options")),
+                "unexpected role inventory columns")
+        rows = table_rows(output, columns)
+        wanted = Counter((name, str(superuser).lower(), str(login).lower()) for name, (superuser, login) in expected.items())
+        observed = Counter((row[0], row[1].lower(), row[2].lower()) for row in rows)
+        require(observed == wanted, "node does not have the exact permitted fixture roles and login states")
+
+    def release(self, version, credentials=None):
+        for number in range(26, version + 1):
+            output = self.cql(f"SELECT sha256,state FROM {KEYSPACE}.mantis_execution_schema_history WHERE version={number};",
+                              credentials=credentials)
+            require(table_rows(output, ("sha256", "state")) == [(RELEASES[number], "applied")],
+                    "fixture does not contain the sealed native Issue catalog release")
+
+    def exact_grants(self):
+        output = self.cql(f"LIST ALL PERMISSIONS OF {RESTORER};")
+        header = next((line for line in output.splitlines() if "|" in line), "")
+        columns = tuple(part.strip() for part in header.split("|"))
+        require(columns in (("role", "resource", "permission"), ("role", "username", "resource", "permission")),
+                "unexpected restorer grant columns")
+        rows = table_rows(output, columns)
+        require(all(all(part == RESTORER for part in row[:-2]) for row in rows), "unexpected role in restorer grants")
+        expected = Counter((f"<table {KEYSPACE}.{table}>", permission) for table in TABLES for permission in ("SELECT", "MODIFY"))
+        require(Counter(row[-2:] for row in rows) == expected, "restorer grants differ from the two exact table scopes")
+
+    def bootstrap(self):
+        require(not self.state_path.exists(), "fixture scratch was already used")
+        for kind, name in (("container", self.name), ("volume", self.volume), ("network", self.network)):
+            require(self.inspect(kind, name, missing=True) is None, "fixture Docker name already exists")
+        self.step = "validating pinned image and bootstrap inputs"
+        tls = self.tls_identity()
+        admin_password = setting(FIXTURE + "ADMIN_PASSWORD", BOOTSTRAP_SECRET)
+        stage_password = setting(FIXTURE + "STAGE_PASSWORD", BOOTSTRAP_SECRET)
+        verify_password = setting(FIXTURE + "VERIFY_PASSWORD", BOOTSTRAP_SECRET)
+        require(len({admin_password, stage_password, verify_password}) == 3, "fixture login secrets must be independent")
+        image = self.inspect("image", IMAGE)
+        require(re.fullmatch(r"sha256:" + ID, image["Id"]) and image.get("Architecture") == "arm64"
+                and image.get("Os") == "linux" and any(value in (IMAGE, "docker.io/" + IMAGE) for value in image.get("RepoDigests", [])),
+                "pinned linux/arm64 ScyllaDB image is unavailable on the local daemon")
+        for mode in ("socket", "product"):
+            with (self.root / f"{mode}.yaml").open("xb") as stream:
+                stream.write(self.config(mode))
+        self.record(phase="bootstrap-pending", nonce=secrets.token_hex(16), port=self.port, image=image["Id"], tls=tls)
+        self.checked("network", "create", "--driver", "bridge", *self.label_args(), self.network)
+        self.record(network=self.owned_network(set()))
+        self.checked("volume", "create", "--driver", "local", *self.label_args(), self.volume)
+        self.record(volume=self.owned_volume(set()))
+        self.start("socket")
+        self.record(host_id=self.ready("socket"))
+        self.step = "provisioning fresh fixture login roles"
+        self.cql(f"ALTER ROLE {ADMIN} WITH PASSWORD='{admin_password}';\n"
+                 f"CREATE ROLE {STAGER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{stage_password}';\n"
+                 f"CREATE ROLE {READER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{verify_password}';\n"
+                 f"CREATE KEYSPACE {KEYSPACE} WITH replication={{'class':'NetworkTopologyStrategy','datacenter1':1}} "
+                 "AND durable_writes=true;")
+        self.roles({ADMIN: (True, True), STAGER: (False, True), READER: (False, True)})
+        self.stop("socket")
+        self.start("product")
+        self.ready("product", (ADMIN, admin_password))
+        self.record(phase="bootstrap")
+
+    def transition(self, phase):
+        previous = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply"}
+        require(self.state["phase"] == previous[phase] and self.state["mode"] == "product",
+                "fixture maintenance phase is stale, interrupted or out of order")
+        require(os.getenv(FIXTURE + "KEYSPACE") == KEYSPACE and os.getenv(FIXTURE + "ADMIN_USERNAME") == ADMIN
+                and os.getenv("MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_AUDITOR") == AUDITOR
+                and os.getenv("MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_RESTORER") == RESTORER,
+                "Go restore phase is bound to a different fixture keyspace or role")
+        admin = (ADMIN, setting(FIXTURE + "ADMIN_PASSWORD", BOOTSTRAP_SECRET))
+        auditor = (AUDITOR, setting(CONTROL + "AUDITOR_PASSWORD", GO_SECRET))
+        restorer = (RESTORER, setting("MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD", GO_SECRET))
+        require(auditor[1] != restorer[1], "auditor and restorer credentials must be independent")
+        closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
+        catalog = dict(closed, **{ADMIN: (True, True)})
+        apply = dict(closed, **{RESTORER: (False, True)})
+        verify = dict(closed, **{RESTORER: (False, False)})
+        before, after = {"catalog": (closed, catalog), "apply": (catalog, apply), "verify": (apply, verify)}[phase]
+        release = 26 if phase == "catalog" else 27
+        self.ready("product", auditor)
+        self.step = "admitting original fixture role and catalog state"
+        self.roles(before, auditor)
+        self.release(release, auditor)
+        self.record(phase=phase + "-pending")
+        self.stop("product")
+        self.start("socket")
+        self.ready("socket")
+        self.step = "checking isolated fixture role and catalog state"
+        self.roles(before)
+        self.release(release)
+        self.check_container("socket")
+        self.step = f"performing isolated {phase} role changes"
+        if phase == "catalog":
+            self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=true;")
+        elif phase == "apply":
+            grants = "\n".join(f"GRANT {permission} ON TABLE {KEYSPACE}.{table} TO {RESTORER};"
+                               for table in TABLES for permission in ("SELECT", "MODIFY"))
+            self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=false;\n"
+                     f"CREATE ROLE {RESTORER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{restorer[1]}';\n" + grants)
+            self.exact_grants()
+        else:
+            check_journal(self.cql(f"SELECT scope,receipt FROM {KEYSPACE}.{JOURNAL};"))
+            self.cql(f"ALTER ROLE {RESTORER} WITH LOGIN=false;")
+        self.roles(after)
+        self.stop("socket")
+        self.start("product")
+        self.ready("product", auditor)
+        self.step = "verifying reopened TLS fixture roles and drained clients"
+        self.roles(after, auditor)
+        login = {"catalog": admin, "apply": restorer}.get(phase)
+        if login is not None:
+            self.identity(login)
+        for credentials in ({"catalog": [], "apply": [admin], "verify": [admin, restorer]}[phase]):
+            require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
+                    "retired fixture credential did not return an explicit authentication refusal")
+        if phase == "verify":
+            clients = self.cql("SELECT username FROM system.clients;", credentials=auditor)
+            require(all(row == (AUDITOR,) for row in table_rows(clients, ("username",))),
+                    "fixture still has an authenticated non-auditor client")
+        self.record(phase=phase)
+
+    def cleanup(self):
+        item = self.inspect("container", self.name, missing=True)
+        if item is not None:
+            require(self.state.get("container") in (None, item["Id"]), "cleanup found a different fixture container ID")
+            self.owned_container(item, self.state["mode"])
+            self.checked("container", "rm", "--force", item["Id"])
+        if self.inspect("network", self.network, missing=True) is not None:
+            self.owned_network(set())
+            self.checked("network", "rm", self.network)
+        if self.inspect("volume", self.volume, missing=True) is not None:
+            self.owned_volume(set())
+            self.checked("volume", "rm", self.volume)
+        self.record(phase="cleaned", container=None)
+
+
+def main():
+    require(len(sys.argv) == 2 and sys.argv[1] in ("bootstrap", "catalog", "apply", "verify", "cleanup"),
+            "expected bootstrap, catalog, apply, verify or cleanup")
+    phase = sys.argv[1]
+    fixture = Fixture()
+    with (fixture.root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if phase == "cleanup" and not fixture.state_path.exists():
+            return
+        if phase != "bootstrap":
+            fixture.state = json.loads(private_file(fixture.state_path, secret=True))
+            require(re.fullmatch(r"[0-9a-f]{32}", fixture.state["nonce"]) and fixture.state["port"] == fixture.port,
+                    "fixture ownership state is missing or bound to a different port")
+        try:
+            if phase == "bootstrap":
+                fixture.bootstrap()
+            elif phase == "cleanup":
+                fixture.cleanup()
+            else:
+                fixture.transition(phase)
+        except (Refusal, OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
+            # Any partial maintenance phase can only be inspected and cleaned.
+            # If an unverified product container was started, close its port.
+            if str(fixture.state.get("phase", "")).endswith("-pending") and fixture.state.get("mode") == "product":
+                try:
+                    container = fixture.inspect("container", fixture.name, missing=True)
+                    if container is not None and container["State"]["Running"] and container["Id"] == fixture.state.get("container"):
+                        fixture.owned_container(container, "product")
+                        fixture.checked("container", "stop", "--time", "20", container["Id"], timeout=25)
+                except (Refusal, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                    print("fixture could not close the pending product container", file=sys.stderr)
+            reason = str(error) if isinstance(error, Refusal) else type(error).__name__
+            raise Refusal(f"{fixture.step} failed ({reason})") from None
+        if phase == "cleanup":
+            print("restore socket fixture cleanup removed owned Docker resources")
+        else:
+            print(f"restore socket fixture {phase} verified owned Docker resources, persistent node {fixture.state['host_id']}, and loopback TLS")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Refusal, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        # Only controlled diagnostics are emitted. Docker and cqlsh output and
+        # exceptions may contain passwords or CQL and stay in captured streams.
+        message = str(error) if isinstance(error, Refusal) else type(error).__name__
+        print(f"restore socket fixture: {message}", file=sys.stderr)
+        sys.exit(1)

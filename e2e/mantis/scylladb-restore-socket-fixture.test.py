@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+import copy
+import os
+from pathlib import Path
+import runpy
+import unittest
+from unittest import mock
+
+
+fixture = runpy.run_path(str(Path(__file__).with_name("scylladb-restore-socket-fixture.py")))
+Fixture, Refusal = fixture["Fixture"], fixture["Refusal"]
+
+
+class TestFixtureAdmission(unittest.TestCase):
+    def setUp(self):
+        self.controller = object.__new__(Fixture)
+        self.controller.name = "mantis-scylla-restore-socket-example"
+        self.controller.volume = "owned-data"
+        self.controller.network = "owned-edge"
+        self.controller.port = 19042
+        self.controller.root = Path("/tmp/mantis-scylla-restore-socket.example")
+        self.controller.tls = self.controller.root / "tls"
+        self.controller.state = {"nonce": "a" * 32, "image": "sha256:" + "b" * 64, "network": "c" * 64}
+
+    def test_socket_admission_requires_exact_labels_volume_and_network(self):
+        item = {
+            "Name": "/" + self.controller.name,
+            "Image": self.controller.state["image"],
+            "Config": {"Labels": self.controller.labels(), "Entrypoint": ["/usr/bin/scylla"], "Cmd": fixture["SCYLLA"]},
+            "HostConfig": {"Privileged": False, "SecurityOpt": ["no-new-privileges"], "IpcMode": "private",
+                           "RestartPolicy": {"Name": "no"}, "NetworkMode": "none"},
+            "NetworkSettings": {"Networks": {"none": {}}, "Ports": {"9042/tcp": None}},
+            "State": {"Running": True},
+            "Mounts": [
+                {"Destination": fixture["DATA"], "Type": "volume", "Name": self.controller.volume, "RW": True},
+                {"Destination": fixture["TLS"], "Type": "bind", "Source": str(self.controller.tls), "RW": False},
+                {"Destination": fixture["SETTINGS"], "Type": "bind", "Source": str(self.controller.root / "socket.yaml"), "RW": False},
+            ],
+        }
+        self.controller.owned_container(item, "socket")
+        for label, path, value in (
+            ("extra label", ("Config", "Labels", "foreign.owner"), "external"),
+            ("wrong volume", ("Mounts", 0, "Name"), "different-data"),
+            ("wrong network", ("HostConfig", "NetworkMode"), "bridge"),
+            ("published socket phase", ("NetworkSettings", "Ports", "9042/tcp"), [{"HostIp": "127.0.0.1", "HostPort": "19042"}]),
+        ):
+            with self.subTest(label=label):
+                changed = copy.deepcopy(item)
+                target = changed
+                for part in path[:-1]:
+                    target = target[part]
+                target[path[-1]] = value
+                with self.assertRaises(Refusal):
+                    self.controller.owned_container(changed, "socket")
+
+    def test_volume_must_keep_its_creation_identity_and_exclusive_holder(self):
+        metadata = {"Name": self.controller.volume, "Driver": "local", "Scope": "local", "Options": None,
+                    "CreatedAt": "creation time", "Mountpoint": "/var/lib/docker/volumes/owned-data/_data",
+                    "Labels": self.controller.labels()}
+        self.controller.inspect = mock.Mock(return_value=metadata)
+        self.controller.checked = mock.Mock(return_value="")
+        self.controller.state["volume"] = self.controller.owned_volume(set())
+        self.controller.checked.return_value = "d" * 64
+        with self.assertRaisesRegex(Refusal, "different container attachment"):
+            self.controller.owned_volume(set())
+        metadata["CreatedAt"] = "replacement creation time"
+        with self.assertRaisesRegex(Refusal, "data volume changed"):
+            self.controller.owned_volume({"d" * 64})
+
+    def test_role_inventory_rejects_the_retired_worker_and_any_added_login(self):
+        closed = {"cassandra": (True, False), "fixture_stage": (False, False)}
+        rows = " role | super | login  | options\n-------+-------+--------+--------\n"
+        rows += " cassandra | True | False | {}\n fixture_stage | False | False | {}\n"
+        self.controller.cql = mock.Mock(return_value=rows)
+        self.controller.roles(closed)
+        self.controller.cql.return_value = rows + " fixture_scylla_handoff_worker | False | True | {}\n"
+        with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
+            self.controller.roles(closed)
+        self.controller.cql.return_value = rows.replace("fixture_stage | False | False", "fixture_stage | False | True")
+        with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
+            self.controller.roles(closed)
+
+    def test_failed_role_write_leaves_product_stopped_and_control_isolated(self):
+        self.controller.state.update(mode="product", phase="catalog")
+        self.controller.ready = mock.Mock()
+        self.controller.roles = mock.Mock()
+        self.controller.release = mock.Mock()
+        self.controller.check_container = mock.Mock()
+        self.controller.record = mock.Mock(side_effect=lambda **fields: self.controller.state.update(fields))
+        self.controller.stop = mock.Mock()
+        self.controller.start = mock.Mock(side_effect=lambda mode: self.controller.state.update(mode=mode))
+        self.controller.cql = mock.Mock(side_effect=Refusal("fixture CQL operation failed"))
+        environment = {
+            fixture["FIXTURE"] + "KEYSPACE": fixture["KEYSPACE"],
+            fixture["FIXTURE"] + "ADMIN_USERNAME": fixture["ADMIN"],
+            fixture["FIXTURE"] + "ADMIN_PASSWORD": "d" * 48,
+            fixture["CONTROL"] + "AUDITOR_PASSWORD": "A" * 26,
+            "MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_AUDITOR": fixture["AUDITOR"],
+            "MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_RESTORER": fixture["RESTORER"],
+            "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD": "B" * 26,
+        }
+        with mock.patch.dict(os.environ, environment, clear=True):
+            with self.assertRaisesRegex(Refusal, "fixture CQL operation failed"):
+                self.controller.transition("apply")
+        self.controller.stop.assert_called_once_with("product")
+        self.controller.start.assert_called_once_with("socket")
+        self.controller.check_container.assert_called_once_with("socket")
+        self.assertEqual(self.controller.state["phase"], "apply-pending")
+        self.assertEqual(self.controller.state["mode"], "socket")
+
+    def test_journal_needs_both_exact_scopes_with_identical_blobs(self):
+        scopes = sorted(fixture["JOURNAL_SCOPES"])
+        rows = f"scope | receipt\n------+--------\n{scopes[0]} | 0x7b7d\n{scopes[1]} | 0x7b7d\n"
+        fixture["check_journal"](rows)
+        for changed in (rows.rsplit("\n", 2)[0], rows.replace("0x7b7d", "0x"), rows.replace("0x7b7d", "0x00", 1)):
+            with self.subTest(changed=changed):
+                with self.assertRaisesRegex(Refusal, "records are absent or differ"):
+                    fixture["check_journal"](changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

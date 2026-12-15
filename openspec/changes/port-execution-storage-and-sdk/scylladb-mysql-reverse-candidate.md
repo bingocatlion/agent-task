@@ -229,3 +229,28 @@ v27 已在隔离的回环 ScyllaDB 开发节点通过目录续跑、封存和 Is
 - 如果部署需要保留受审计的恢复控制面，应在 056 决定前通过未来明确版本登记它。绑定库身份、允许操作、审计者、触发条件和退役条件。控制面必须从候选启写到停写读回之间持续隔离，不能替任何运行账号获取 ScyllaDB 写权限。仅在原 MySQL 与候选 MySQL 的持久停写及最后一次 056 回执复核后受理 v26。分别测试错误身份、并发或重放、授权中断、旧进程恢复和事后证明。现有 056 照常只接受当前审计账号清单。
 
 两条路径均需独立核对恢复前后的原历史、项目版本与账本，证实普通 Worker 和旧凭据仍关闭。最终运行写入接管进一步依赖单写入方的独立终态决定。
+
+### v3 三库恢复验收夹具
+
+`e2e/mantis/scylladb-restore-socket-fixture.py` 管理一次性 ScyllaDB 节点。它要求本机预缓存上述固定摘要的 arm64 镜像。分别准备绑定回环端口的原 MySQL 和候选 MySQL，确认实例 UUID 不同。原库夹具账号额外获得 `PERSIST_RO_VARIABLES_ADMIN`，供故障注入验证失去持久围栏时拒绝写入。候选只读账号使用写后审计所需权限。
+
+在 `/private/tmp` 下创建权限为 `0700`、名称以 `mantis-scylla-restore-socket.` 开头的独立目录，通过 `MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_SCRATCH` 指定路径。其中的 `tls/ca.crt`、`tls/node.crt` 和 `tls/node.key` 供节点使用，证书必须验证 `localhost`，私钥用 `0600` 保存。`MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_PORT` 使用可用的宿主回环端口。
+
+在日常注入测试凭据的环境中设置下列选项。其余连接和密码通过现有 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_*` 夹具环境变量传入。`MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CLI` 指向从同一版本构建的原生 `mantis-execution` 可执行文件。ScyllaDB 主机用 `127.0.0.1`，端口与控制器一致，数据中心为 `datacenter1`，TLS 服务器名用 `localhost`。固定 keyspace 和登录名见下列命令。管理员、暂存和复核分别使用随机生成的独立 48 位十六进制密码。
+
+```bash
+controller="$(pwd)/e2e/mantis/scylladb-restore-socket-fixture.py"
+trap '"$controller" cleanup' EXIT
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_KEYSPACE=mantis_test_mysql_scylla_stage
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_ADMIN_USERNAME=cassandra
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_STAGE_USERNAME=fixture_stage
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_VERIFY_USERNAME=fixture_verify
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_DISPATCH=1
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_RETURN=authorize
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
+"$controller" bootstrap
+go test -p 1 -ldflags='-s -w' -count=1 -timeout=9m -v ./cmd/agentflow -run '^TestMySQLScyllaReverseNativeIssueDispatch$'
+```
+
+Go 用例在每次角色切换前后复核两个 MySQL 的持久停写。控制器只操作该次验收创建的带所有权标签的容器、网桥和数据卷。控制阶段使用无网络的容器，业务 TLS 端口关闭。回到产品阶段前关闭私有 socket，保留同一数据卷和节点身份。最后逐字节核对恢复提交和独立复核回执，验证恢复账号与原管理员已退役。

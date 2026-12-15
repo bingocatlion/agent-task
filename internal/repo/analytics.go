@@ -1,12 +1,12 @@
 package repo
 
 import (
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 )
 
@@ -871,15 +871,7 @@ func analyticsWeekHourLocation(name string) *time.Location {
 }
 
 func analyticsTrendBucket(at time.Time, grain string) string {
-	switch strings.ToLower(strings.TrimSpace(grain)) {
-	case "week":
-		year, week := at.ISOWeek()
-		return fmt.Sprintf("%d-W%02d", year, week)
-	case "month", "all":
-		return at.Format("2006-01")
-	default:
-		return at.Format("2006-01-02")
-	}
+	return analyticsreport.TrendBucket(at, grain)
 }
 
 // analyticsTrendEntry 取用 bucket 对应的趋势点，缺失时新建并存回。
@@ -1441,19 +1433,7 @@ func accumulateIssueSource(values map[string]*analyticsAccumulator, source strin
 }
 
 func percentile(values []int64, pct int) int64 {
-	if len(values) == 0 {
-		return 0
-	}
-	copyValues := append([]int64(nil), values...)
-	sort.Slice(copyValues, func(i, j int) bool { return copyValues[i] < copyValues[j] })
-	index := (len(copyValues)*pct+99)/100 - 1
-	if index < 0 {
-		index = 0
-	}
-	if index >= len(copyValues) {
-		index = len(copyValues) - 1
-	}
-	return copyValues[index]
+	return analyticsreport.Percentile(values, pct)
 }
 
 func normalizeFailure(message string) string {

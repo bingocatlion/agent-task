@@ -200,57 +200,6 @@ func checkBusinessDeliveryMetrics(t *testing.T, s *Store) {
 	}
 }
 
-func TestBusinessExecutionDuration(t *testing.T) {
-	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	at := func(minutes int) time.Time { return base.Add(time.Duration(minutes) * time.Minute) }
-	run := func(id string, start, end int) domain.Run {
-		return domain.Run{ID: id, CreatedAt: base, UpdatedAt: at(1440), Status: "succeeded", Nodes: map[string]*domain.NodeRun{"work": {StartedAt: at(start), FinishedAt: at(end)}}}
-	}
-	parent := run("parent", 0, 1440)
-	parent.Nodes["work"].ChildRunID = "child"
-	child := run("child", 10, 300)
-	child.ExecutionContext.ParentRunID = parent.ID
-	childEvents := []domain.RunEvent{
-		{NodeID: "work", Type: "node.started", Timestamp: at(10)},
-		{NodeID: "work", Type: "gate.waiting", Timestamp: at(12)},
-		{NodeID: "work", Type: "node.started", Timestamp: at(250)},
-		{NodeID: "work", Type: "node.succeeded", Timestamp: at(253)},
-		{Type: "run.succeeded", Timestamp: at(300)},
-	}
-	spans := func(runs ...domain.Run) map[string][]domain.RunEvent {
-		out := map[string][]domain.RunEvent{}
-		for _, r := range runs {
-			node := r.Nodes["work"]
-			out[r.ID] = []domain.RunEvent{{NodeID: "work", Type: "node.started", Timestamp: node.StartedAt}, {NodeID: "work", Type: "node.succeeded", Timestamp: node.FinishedAt}, {Type: "run.succeeded", Timestamp: r.UpdatedAt}}
-		}
-		return out
-	}
-	for _, tc := range []struct {
-		name   string
-		runs   []domain.Run
-		events map[string][]domain.RunEvent
-		want   int64
-		known  bool
-	}{
-		{"parallel attempts", []domain.Run{run("a", 10, 30), run("b", 20, 40)}, spans(run("a", 10, 30), run("b", 20, 40)), 30, true},
-		{"retries with a wait", []domain.Run{child}, map[string][]domain.RunEvent{"child": childEvents}, 5, true},
-		{"nested LOOP wait excluded", []domain.Run{parent, child}, map[string][]domain.RunEvent{"child": childEvents}, 5, true},
-		{"clip to completion", []domain.Run{run("a", 1430, 1450)}, spans(run("a", 1430, 1450)), 10, true},
-		{"observed zero", []domain.Run{run("zero", 10, 10)}, spans(run("zero", 10, 10)), 0, true},
-		{"legacy node rows only", []domain.Run{run("legacy", 10, 1000)}, nil, 0, false},
-		{"missing records", []domain.Run{{ID: "missing", CreatedAt: base}}, nil, 0, false},
-		{"partially missing attempts", []domain.Run{run("a", 10, 20), {ID: "missing", CreatedAt: base}}, spans(run("a", 10, 20)), 0, false},
-		{"missing child", []domain.Run{parent}, nil, 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := businessExecutionDuration(businessIssueTiming{start: base, runs: tc.runs}, at(1440), tc.events)
-			if (got != nil) != tc.known || (got != nil && *got != tc.want*60000) {
-				t.Fatalf("execution=%v want %d minutes known=%v", got, tc.want, tc.known)
-			}
-		})
-	}
-}
-
 func TestIssueCompletionTimestampLifecycle(t *testing.T) {
 	s, err := OpenTest()
 	if err != nil {

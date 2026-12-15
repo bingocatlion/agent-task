@@ -861,6 +861,16 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an interrupted write leaves no visible issue with a partial image list
 - **AND** comment history is ordered by its stored timestamp and identifier, with author identity intact
 
+#### Scenario: Read business domain aggregates from the selected execution store
+
+- **WHEN** a user opens the business domain report by domain, unclassified projects, or all permitted domains
+- **THEN** the report checks the current domain and project attribution before selecting the projects used for aggregation
+- **AND** a domain manager or viewer sees only the authorized domain aggregates, while the owner of an unclassified project can see that project's aggregates
+- **AND** each backend uses the same reporting rules for issue completion, execution attempts and their events, token usage, and merge request state and timing
+- **AND** the completion window preserves earlier attempts that contribute to in-window delivery, and unavailable timing evidence follows the documented missing and estimated sample rules
+- **AND** the report uses the selected store's data sources and an empty authorized project set yields zero results
+- **AND** the report returns aggregate data with project and domain names and preserves detail permissions
+
 ### Requirement: Execution SDK coverage
 
 All first-party execution business API requests SHALL use the Rust SDK through a native binding or browser WASM. API permission and scope decisions SHALL remain on the Go services.

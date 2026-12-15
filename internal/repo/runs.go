@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/observability"
@@ -1797,27 +1798,7 @@ func runArtifactCount(run domain.Run) int {
 // ---------- duration helpers ----------
 
 func runEndedAt(run domain.Run, now time.Time) time.Time {
-	switch run.Status {
-	case "succeeded", "failed", "cancelled":
-		end := time.Time{}
-		for _, node := range run.Nodes {
-			if node == nil || node.FinishedAt.IsZero() {
-				continue
-			}
-			if end.IsZero() || node.FinishedAt.After(end) {
-				end = node.FinishedAt
-			}
-		}
-		if end.IsZero() {
-			end = run.UpdatedAt
-		}
-		if end.IsZero() {
-			return now
-		}
-		return end
-	default:
-		return now
-	}
+	return analyticsreport.RunEndedAt(run, now)
 }
 
 func runDuration(run domain.Run, now time.Time) int64 {

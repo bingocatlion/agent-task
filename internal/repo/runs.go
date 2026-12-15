@@ -1629,6 +1629,11 @@ func (r *RunsRepo) WorkflowMetrics() []domain.WorkflowMetrics {
 }
 
 func (r *RunsRepo) WorkflowMetricsFor(projectID string) []domain.WorkflowMetrics {
+	metrics, _ := r.WorkflowMetricsForFilter(domain.AnalyticsFilter{ProjectID: projectID})
+	return metrics
+}
+
+func (r *RunsRepo) WorkflowMetricsForFilter(filter domain.AnalyticsFilter) ([]domain.WorkflowMetrics, error) {
 	metrics := map[string]*domain.WorkflowMetrics{}
 	nodeDurations := map[string]map[string]int64{}
 	workflowDefs := map[string]domain.WorkflowDefinition{}
@@ -1637,7 +1642,7 @@ func (r *RunsRepo) WorkflowMetricsFor(projectID string) []domain.WorkflowMetrics
 		metrics[workflow.ID] = &domain.WorkflowMetrics{WorkflowID: workflow.ID}
 		nodeDurations[workflow.ID] = map[string]int64{}
 	}
-	runs, _ := r.RunSummariesFor(domain.AnalyticsFilter{ProjectID: projectID}, "")
+	runs, err := r.RunSummariesFor(filter, "")
 	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
 	durations := map[string]int64{}
 	terminal := map[string]int{}
@@ -1726,7 +1731,7 @@ func (r *RunsRepo) WorkflowMetricsFor(projectID string) []domain.WorkflowMetrics
 		}
 		return left.After(right)
 	})
-	return out
+	return out, err
 }
 
 // accumulateNodeMetrics folds one run's node results into m.NodeMetrics,

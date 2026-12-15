@@ -20,7 +20,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+type analyticsSnapshotReader interface {
+	Analytics(domain.AnalyticsFilter) domain.AnalyticsSnapshot
+}
+
 type runsHandlers struct {
+	analyticsReader analyticsSnapshotReader
 	*deps
 	dispatches        runstore.DispatchRegistry
 	fixedHeaderLister runstore.FixedRunHeaderLister
@@ -89,7 +94,7 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 			return
 		}
 	}
-	snap := h.repo.Analytics(filter)
+	snap := h.analyticsReader.Analytics(filter)
 	if len(snap.DataErrors) > 0 {
 		c.JSON(503, gin.H{"error": snap.DataErrors[0]})
 		return
@@ -102,8 +107,28 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	if projectID != "" && !h.requireProjectReader(c, projectID) {
 		return
 	}
-	metrics := h.repo.WorkflowMetricsFor(projectID)
-	if allowedProjects, restricted := h.visibleProjectIDSet(c.Request); restricted {
+	reader, ok := h.runHTTPStorage().(runstore.WorkflowMetricsReader)
+	if !ok {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
+		return
+	}
+	allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
+	filter := domain.AnalyticsFilter{ProjectID: projectID}
+	if restricted && projectID == "" {
+		// Shared workflows may include runs from projects outside the reader's scope.
+		filter.ProjectIDs = make([]string, 0, len(allowedProjects))
+		for id, allowed := range allowedProjects {
+			if allowed {
+				filter.ProjectIDs = append(filter.ProjectIDs, id)
+			}
+		}
+	}
+	metrics, err := reader.WorkflowMetricsForFilter(filter)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
+		return
+	}
+	if restricted {
 		visible := make([]domain.WorkflowMetrics, 0, len(metrics))
 		for _, m := range metrics {
 			if wf, ok := h.workflowCatalog().Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {

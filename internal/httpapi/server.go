@@ -310,7 +310,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv(), assetStore: s.CatalogRepo},
 		issues:          &issuesHandlers{deps: d, tasks: tasks, stream: stream},
 		tasks:           tasks,
-		runs:            &runsHandlers{deps: d, dispatches: d.runHTTPStorage(), runnerTasks: runnerTasks, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
+		runs:            &runsHandlers{deps: d, analyticsReader: s.AnalyticsRepo, dispatches: d.runHTTPStorage(), runnerTasks: runnerTasks, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
 		previews:        &previewsHandlers{deps: d},
 		browser:         &browserHandlers{deps: d, runnerControls: runnerControls},
 		stream:          stream,

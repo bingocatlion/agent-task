@@ -745,10 +745,17 @@ func TestCatalogRemainingReachableBranches(t *testing.T) {
 
 func TestClosedRepositoryErrorResponses(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
-	f.s.Close()
 	d := &deps{repo: f.s, engine: f.e}
+	// Resolve the signed cookie while account lookups still work. The token
+	// case exercises a storage failure after middleware authenticated the user.
+	req := authedRequest(t, httptest.NewRequest(http.MethodPost, "/tokens", nil), f.user)
+	owner, ok := d.requestUser(req, false)
+	if !ok || owner.ID != f.user.ID {
+		t.Fatal("expected authenticated token owner before closing the repository")
+	}
+	f.s.Close()
 	catalog := &catalogHandlers{deps: d, workflowStore: d.repo.CatalogRepo, assetStore: d.repo.CatalogRepo}
-	runs := &runsHandlers{deps: d}
+	runs := &runsHandlers{deps: d, analyticsReader: f.s.AnalyticsRepo}
 	schedules := &scheduleHandlers{deps: d}
 	runners := &runnersHandlers{deps: d, taskStore: f.s.RunnersRepo, runnerWaiters: newRunnerWaiterRegistry()}
 	tokens := &tokenHandlers{deps: d}
@@ -769,7 +776,10 @@ func TestClosedRepositoryErrorResponses(t *testing.T) {
 		{http.MethodPost, "/runner-tasks/id/cancel", nil, runners.runnerTaskCancel,
 			map[string]string{"id": "id"}, http.StatusInternalServerError},
 		{http.MethodPost, "/tokens", map[string]any{"name": "closed", "expiresInDays": 1},
-			tokens.authTokens, nil, http.StatusInternalServerError},
+			func(c *gin.Context) {
+				c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestUserContextKey{}, owner))
+				tokens.authTokens(c)
+			}, nil, http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
 		rec := cvBDirectHandlerRequest(t, f, tc.method, tc.path, tc.body, tc.handler, tc.params, true)

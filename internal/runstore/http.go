@@ -32,6 +32,12 @@ type RunSummaryReader interface {
 	RunSummariesFor(filter domain.AnalyticsFilter, issueID string) ([]domain.Run, error)
 }
 
+// WorkflowMetricsReader scopes run samples before computing totals and recent
+// runs. A nil ProjectIDs permits all projects, an empty slice permits none.
+type WorkflowMetricsReader interface {
+	WorkflowMetricsForFilter(filter domain.AnalyticsFilter) ([]domain.WorkflowMetrics, error)
+}
+
 // ProjectArchiveRunReader projects unfinished run scopes for the ordinary
 // project archive check. It includes explicitly scoped runs and legacy
 // candidates whose issue scope the caller resolves through its issue store.

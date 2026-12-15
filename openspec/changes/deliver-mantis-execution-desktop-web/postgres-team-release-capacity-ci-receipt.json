@@ -1,0 +1,92 @@
+{
+  "status": "verified",
+  "task": "7.5",
+  "commit": "4732f424c2ec5e022a6ee9707982c55f302b74d8",
+  "workflow": {
+    "id": 49494789681,
+    "jobId": 152369964084,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49494789681/job/152369964084",
+    "runner": "GitHub-hosted Ubuntu 24 x64, 4 cores",
+    "evidenceArtifactId": 16857248726,
+    "evidenceArtifactSHA256": "bcec469c50f0d2429ced9119aec08f6d816c7a700a904c72164c06c864658e29",
+    "packageArtifactId": 16857368528,
+    "packageArtifactSHA256": "b65630005c0eb8295b24ce586dcf385414c3a521681daa026273515397906940"
+  },
+  "package": {
+    "archive": "mantis-team.tar.gz",
+    "archiveSHA256": "69a99d9b297203080fcd90df410764af2d68ebb279760f11742bd1a57ae1b7ad",
+    "hubSHA256": "276706d78fe8b41782bb7f9227ce1fd687380f10a45f98f84d39cf23e5ef2676",
+    "hubBoardEntrySHA256": "5fa4d293e4c6eea46d51bebf05ea965db2ecff63d83371e13840ea5139a72425",
+    "checksumEntriesVerified": 172,
+    "sourceModified": false
+  },
+  "topology": {
+    "name": "two-hub-network-namespaces-one-host",
+    "database": "PostgreSQL 16.16",
+    "schemaVersion": 59,
+    "tls": "verify-full TLS 1.3 over direct Docker bridge",
+    "databaseRole": "mantis_runtime",
+    "synchronousCommit": "on",
+    "poolMaxConnectionsPerHub": 4
+  },
+  "tested": {
+    "tasks": 10000,
+    "agents": 20,
+    "operationsPerAgent": 64,
+    "writesAttempted": 1280,
+    "writesPassed": 1280,
+    "pairedTimingSamples": 1280,
+    "verifiedTasks": 320,
+    "handoffReceiptReplays": 320,
+    "handoffReplaysByOrigin": [
+      160,
+      160
+    ],
+    "durableEvents": {
+      "task_claimed": 320,
+      "snapshot_saved": 320,
+      "task_handoff": 320
+    },
+    "bothBoardsVerifiedPaginationAndFullSearch": true
+  },
+  "p95Ms": {
+    "server": {
+      "all": 53.989,
+      "hubs": [
+        54.251,
+        52.646
+      ],
+      "claim": 67.172,
+      "heartbeat": 43.593,
+      "snapshot": 50.121,
+      "handoff": 53.295
+    },
+    "clientRoundTrip": {
+      "all": 56.7,
+      "hubs": [
+        57.9,
+        55.8
+      ],
+      "claim": 70,
+      "heartbeat": 49.6,
+      "snapshot": 52,
+      "handoff": 55.5
+    },
+    "boardFirstRender": [
+      187,
+      173
+    ],
+    "thresholds": {
+      "serverWrite": 100,
+      "boardFirstRender": 500
+    }
+  },
+  "gate": {
+    "contract": "hub-processing-v1",
+    "fixtureExitStatus": 0,
+    "releaseTimingExitStatus": 0,
+    "independentTimingRecheckExitStatus": 0
+  },
+  "reportSHA256": "073849a84e8e9c6fe1a536438b40d7baf41a325eaec107c496a5fbfa845dbf8b"
+}

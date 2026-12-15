@@ -534,16 +534,30 @@ Chromium 通过真实 Go Portal 加载已核验的 Rust SDK WASM，使用 MongoD
 - `hub-processing-v1` 对四类租约写入记录服务端处理、鉴权、请求体读取、JSON 回执编码和客户端往返。服务端口径覆盖鉴权、业务、数据库和回执编码，扣除读取请求体耗时，在向客户端写入响应前结束。PostgreSQL 另记录连接获取、领单回执提交与续租处理。
 - Go 测试以可控时钟验证请求体读取 135 ms、响应写回 40 ms、服务端业务与回执编码 20 ms。发布门禁测试验证客户端往返 220 ms 时，服务端 99.999 ms 达标，服务端 100.000 ms 拒绝。缺原始配对样本、编码时间、提交分段、原回执或构建摘要不符也会拒绝。这些固定数值用于验证门禁逻辑。
 - 实际 PostgreSQL 16.15、TLS 1.3 和 SQL 059 的本地隔离功能夹具完成领单、续租、快照和交接各一笔。数据库启用同步提交。第二个 Hub 原样重放交接回执，项目事件仅有一次领单、快照与交接。见[功能回执](capacity-timing-contract-receipt.json)。
-- 远程 ECS 的 SSH 会话在建立阶段关闭。仍需按[发布容量步骤](../../../docs/mantis/team-deployment.md#hub-发布容量验收)在授权远程环境跑满 20 个 Agent、1,280 笔写入、320 份对端重放与双看板。7.5 保持开放。
+- 远程 ECS 的 SSH 会话在建立阶段关闭。功能复验覆盖四类单笔写入，标准远程负载由下节的 GitHub Actions 运行验收。 [发布容量步骤](../../../docs/mantis/team-deployment.md#hub-发布容量验收)。
 - 2026-12-15 复查 Server1 时无可复用 SSH 会话。一次严格主机校验连接在认证前被远端关闭，退出码为 `255`。随后通过 GitHub API 核对仓库为公开，默认分支 `main` 仍指向 `05e6b42c0b975b2372c45e00034332da5491881a`，已登记的工作流不含候选容量工作流。候选工作树的公开内容静态检查通过，扫描范围为已跟踪文件与未被忽略的未跟踪文件。本轮没有远程容量样本。
-- 单物理主机执行库的四轮派发对照属于执行服务容量证据。7.5 仍需使用同一候选团队归档的 Hub 与 PostgreSQL 完成远程 1,280 笔标准写入、320 份交接回执及双看板验收。[执行库验收范围](../../../docs/mantis/team-deployment.md#数据库支持矩阵)
-- 团队归档增加可由 Hub 直接提供的 `hub-web/`。使用既有五个 macOS arm64 二进制与新构建的两套前端进行本地归档结构验证，共 103 个成员匹配清单摘要。候选 GitHub Actions 工作流完成 YAML、七段 Shell 及 Make 入口静态检查。最终 Linux 候选归档尚待在远程运行完整负载。[候选工作流与归档预检回执](team-capacity-workflow-preflight-receipt.json)
+- 单物理主机执行库的四轮派发对照记录在执行库验收中。团队 Hub 与 PostgreSQL 的全量发布容量验收见下节。 [执行库验收范围](../../../docs/mantis/team-deployment.md#数据库支持矩阵)。
+- 团队归档增加可由 Hub 直接提供的 `hub-web/`。本地归档预检使用既有五个 macOS arm64 二进制与新构建的两套前端，103 个成员匹配清单摘要。候选 GitHub Actions 工作流完成 YAML、七段 Shell 及 Make 入口静态检查。 [候选工作流与归档预检回执](team-capacity-workflow-preflight-receipt.json)。
+
+### 7.5 Linux 团队制品远程容量验收
+
+GitHub Actions 以提交 `4732f424` 构建 Linux amd64 团队归档，校验清单内 172 个文件，由同一归档的 `mantis-hub` 和 `hub-web/` 运行容量用例。两个 Hub 位于同一 GitHub 托管 Ubuntu Runner 的独立网络命名空间，对端经 Docker 网桥直连 PostgreSQL 16.16，启用 TLS 1.3 `verify-full`、SQL 059 审计和同步提交。发布流程及独立门禁复跑均通过。 [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49494789681/job/152369964084) · [容量回执](postgres-team-release-capacity-ci-receipt.json)。
+
+20 个 Agent 在 10,000 项任务上完成 1,280 笔标准写入。领单、续租、快照和交接各 320 笔，全部保留配对计时。两个 Hub 各发起 160 份交接回执，均在对端原样重放。数据库读回核对领单、快照和交接事件各 320 条。看板均通过首屏、分页及全量搜索，首屏 p95 为 187 ms 和 173 ms。
+
+| 范围 | 服务端处理 p95 | 客户端往返 p95 |
+| --- | ---: | ---: |
+| 整体 | 53.989 ms | 56.7 ms |
+| 主 Hub | 54.251 ms | 57.9 ms |
+| 对端 Hub | 52.646 ms | 55.8 ms |
+
+整体及逐 Hub 的服务端 p95 均小于 100 ms，7.5 按约定的 Docker 网桥拓扑关闭。最终制品与本地、团队两条发布路径的复验继续按 7.6 执行。
 
 ### 7.6 留存发布产物复核
 
 - macOS arm64 本地自签 DMG 的 SHA-256 与 6.6 实装回执一致，`hdiutil verify` 通过。用独立的只读挂载点核对应用与嵌入二进制，`codesign --verify --deep --strict` 通过，签名为 ad hoc。原实装回执覆盖无 Docker 启动、两套 SQLite、旧 Hub 数据升级和原任务回写。[双端实装回执](release-e2e-receipt.json)
 - macOS arm64 团队归档的 SHA-256 与同一份 6.6 回执一致。流式核对归档内 `SHA256SUMS` 的全部 95 个文件，覆盖 Hub、执行服务、门户、Runner、审批 MCP 和静态资源。`version.json` 标记了产生该归档的工作树快照。发布复验须使用与最终源码和验收机架构对应的归档。[两条发布路径的制品回执](release-artifact-reconciliation-receipt.json)
-- 团队 Hub 按 7.5 完成相同归档的远程容量后，再核对最终候选构建、恢复入口和安装说明。7.6 保持开放。
+- 7.5 已核对 Linux 团队归档的远程容量。7.6 仍需核对最终候选源码对应的两套制品、恢复入口和安装说明，并复验本地与团队发布路径。
 
 ### 5.3 兼容资产进化与 RSI 工作台
 

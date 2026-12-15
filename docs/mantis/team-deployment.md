@@ -28,7 +28,7 @@ Hub 与执行服务各自管理连接、迁移历史和恢复。MySQL 和 Postgr
 
 使用授权的远程验收机和独立 PostgreSQL 测试库。准备同一候选团队归档的 `mantis-hub` 和 `hub-web/`，用归档内的 `SHA256SUMS` 核对二进制及页面资源。按 `version.json` 的 `sourceRevision` 检出构建修订，从源码仓库根目录运行以下命令。`sourceModified` 为 `true` 时使用原构建的源码快照。以下例子使用已约定的 Docker 网桥拓扑，两个 Hub 位于独立网络命名空间，PostgreSQL 连接使用 TLS `verify-full`。远程夹具需要 PostgreSQL 16 客户端及服务端工具、Docker、已经缓存的 `node:22-bookworm-slim`、`e2e` 依赖及 Playwright Chromium。
 
-GitHub Actions 的候选发布容量工作流支持 `codex/mantis-release-capacity/**` 分支触发。工作流从该次提交构建完整 Linux 团队包，验证归档后使用包内 Hub 与页面运行同一夹具。检查结束时保存提交、归档摘要、原始输出及生成的容量报告。手动运行入口需要工作流先登记在默认分支。[工作流](../../.github/workflows/mantis-team-release-capacity.yml) · [GitHub 分支触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) · [GitHub 手动运行说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+GitHub Actions 的候选发布容量工作流支持 `codex/mantis-release-capacity/**` 分支触发。工作流从该次提交构建完整 Linux 团队包，验证归档后使用包内 Hub 与页面运行同一夹具。检查结束时保存提交、归档摘要、脱敏输出及生成的容量报告。手动运行入口需要工作流先登记在默认分支。[工作流](../../.github/workflows/mantis-team-release-capacity.yml) · [GitHub 分支触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) · [GitHub 手动运行说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 ```sh
 export MANTIS_CAPACITY_PREBUILT_BINARY=/path/to/mantis-team/mantis-hub
@@ -44,6 +44,8 @@ bash scripts/verify-mantis-postgres-capacity.sh --postgres-docker --release-timi
 ```
 
 20 个 Agent 在 1 万任务夹具中执行 1,280 笔标准写入。报告核对所有提交、两端各 160 份交接回执在对端原样重放和两个看板。整体与每个 Hub 的服务端写入 p95 均须小于 100 ms，两端看板首屏 p95 均须小于 500 ms。
+
+Linux amd64 候选 `4732f424` 已在 PostgreSQL 16.16 Docker 网桥拓扑通过发布容量门槛。1,280 笔写入均通过，整体服务端 p95 为 53.989 ms，两个 Hub 分别为 54.251 ms 和 52.646 ms。客户端往返 p95 为 56.7 ms。 [CI 验收记录](https://github.com/bingocatlion/agent-task/actions/runs/49494789681/job/152369964084)。
 
 `hub-processing-v1` 的服务端样本覆盖鉴权、业务与数据库处理和 JSON 回执编码。读取请求体的耗时和客户端往返各自登记。服务端计时在写出响应前结束。连接获取可能发生在鉴权或数据库事务内部，各段用于定位瓶颈。物理双机、三机和 Docker 网桥各自使用对应拓扑校验。
 

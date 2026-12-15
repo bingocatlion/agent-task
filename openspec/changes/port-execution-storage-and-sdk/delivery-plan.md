@@ -1652,6 +1652,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 首轮候选 `384bd25b` 在三库夹具完成恢复、固定工作暂存和封存，并启动现有 Runner HTTP 处理器。`http-complete` 子进程在外层 55 秒截止时间到达时被终止。检查实际 Runner CLI 发现，加载已有会话之前仍要求提供非空的启动 Token，夹具遗漏了该参数。修订候选 `5eb24c38` 补齐配置，仍通过已归档的独立 Runner 会话认证，并在等候作业结算前验证首个 HTTP 心跳。若 Runner 提前退出或心跳失败，测试保留脱敏进程日志和各路由 HTTP 状态。首次验收的资源清理退出码为 0。 [首轮三库验收](https://github.com/bingocatlion/agent-task/actions/runs/49527458316) · [修订候选复验](https://github.com/bingocatlion/agent-task/actions/runs/49529773335)。
 
+`5eb24c38` 的真实 Linux ARM64 Runner 通过既有 HTTP 处理器使用原会话续期，分别完成脚本任务和清理任务的领单、续租、事件上报和结果提交。夹具核对任务终态及工作区删除，Runner 随后正常断开。验收在领单计数处退出。夹具错误地把 Runner 退出时被取消的空长轮询记为成功领单。`bdad43b4` 改为核对每个非空领单响应的 Runner ID、Run ID、任务 ID 和尝试代数，并逐个核对脚本与清理的 HTTP 调用。Worker 的写入后重启和只读规划仍待这轮验证。 [响应与任务证据](https://github.com/bingocatlion/agent-task/actions/runs/49529773335) · [任务身份复验](https://github.com/bingocatlion/agent-task/actions/runs/49531880670)。
+
 #### ScyllaDB 正式执行服务回切与重启
 
 4.4 的最后一段由恢复后的 ScyllaDB 提供普通执行 API。当前 v28 决定授权固定 Worker，普通 API 仍会因专用目录和 `mysql_stage_claim` 拒绝启动。恢复后新增的任务和 Runner 心跳也会改变业务表，持续运行后的重启需要核验独立的正式写入授权。

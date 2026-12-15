@@ -20,6 +20,7 @@ import (
 	executionmongo "agentflow/internal/runstore/mongodb"
 
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestMongoIssueContentHTTPImagesCommentsAndRoles(t *testing.T) {
@@ -183,5 +184,28 @@ func TestMongoIssueContentHTTPImagesCommentsAndRoles(t *testing.T) {
 	check(http.MethodPut, collection, edited, ownerToken, http.StatusNotImplemented)
 	if response := check(http.MethodGet, imagePath, nil, ownerToken, http.StatusOK); !bytes.Equal(response.Body.Bytes(), encoded.Bytes()) {
 		t.Fatal("unsupported lifecycle calls disturbed the issue's attachment")
+	}
+
+	// A malformed private issue must not break the outsider's projectless
+	// listing, but viewers must not receive silently incomplete results.
+	if err := issues.PutIssue(domain.Issue{ID: "unassigned-project", Title: "Projectless"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection("execution_issues").UpdateOne(ctx, bson.M{"_id": saved.ID},
+		bson.M{"$set": bson.M{"payload": []byte("invalid")}}); err != nil {
+		t.Fatal(err)
+	}
+	response = check(http.MethodGet, collection, nil, outsiderToken, http.StatusOK)
+	var listed []issueDeletionView
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed) != 1 || listed[0].ID != "unassigned-project" {
+		t.Fatalf("unexpected outsider list: %s (%v)", response.Body.String(), err)
+	}
+	response = check(http.MethodGet, collection+"?projectId="+project, nil, outsiderToken, http.StatusOK)
+	if err := json.Unmarshal(response.Body.Bytes(), &listed); err != nil || len(listed) != 0 {
+		t.Fatalf("private project list returned to outsider: %s (%v)", response.Body.String(), err)
+	}
+	response = check(http.MethodGet, collection, nil, viewerToken, http.StatusBadRequest)
+	if !bytes.Contains(response.Body.Bytes(), []byte("invalid stored issue payload")) {
+		t.Fatalf("scoped read error was lost: %s", response.Body.String())
 	}
 }

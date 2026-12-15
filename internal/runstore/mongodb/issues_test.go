@@ -3,6 +3,8 @@
 package mongodb
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +14,8 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/issuestore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestMongoExecutionIssueScopeFollowsCoreWrites(t *testing.T) {
@@ -101,5 +105,69 @@ func TestMongoExecutionIssueScopeFollowsCoreWrites(t *testing.T) {
 	}
 	if saved, ok := issues.Issue("next-destination-issue"); !ok || saved.Number != 41 {
 		t.Fatalf("issue move did not advance the destination number: %+v", saved)
+	}
+}
+
+func TestMongoExecutionIssueProjectScopedList(t *testing.T) {
+	ctx, runs := testRepo(t, nil)
+	issues, err := OpenIssuesRepo(ctx, runs.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docs []issueDoc
+	add := func(id, project string, number int) {
+		t.Helper()
+		payload, err := json.Marshal(domain.Issue{ID: id, ProjectID: project, Number: number})
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, issueDoc{ID: id, ProjectID: project, Number: number, Payload: payload, AssigneeUserID: 42, Deleting: id == "pending"})
+	}
+	add("foreign", "b", 1)
+	add("pending", "a", 1)
+	add("first", "a", 1)
+	add("projectless", "", 1)
+	// Cross MongoDB's default first batch and exercise the ID tie-breaker.
+	var ordered []string
+	for n := 110; n >= 2; n-- {
+		id := fmt.Sprintf("issue-%d", n)
+		add(id, "a", n)
+		ordered = append(ordered, id)
+	}
+	ordered = append(ordered, "first", "pending")
+	entries := runs.db.Collection(issueEntries)
+	if _, err := entries.InsertMany(ctx, docs); err != nil {
+		t.Fatal(err)
+	}
+	check := func(projects, want []string) {
+		t.Helper()
+		got, err := issues.ListIssuesForProjects(ctx, projects)
+		if err != nil || got == nil || len(got) != len(want) {
+			t.Fatalf("projects %v returned %d rows, want %d: %v", projects, len(got), len(want), err)
+		}
+		for i, issue := range got {
+			if issue.ID != want[i] || issue.AssigneeUserID != 42 {
+				t.Fatalf("projects %v row %d: got %q assignee %d, want %q assignee 42", projects, i, issue.ID, issue.AssigneeUserID, want[i])
+			}
+		}
+	}
+	check(nil, slices.Concat([]string{"projectless"}, ordered, []string{"foreign"}))
+	check([]string{}, nil)
+	check([]string{"missing"}, nil)
+	check([]string{""}, []string{"projectless"})
+	check([]string{"b", "a", "a"}, slices.Concat(ordered, []string{"foreign"}))
+	if _, err := entries.UpdateOne(ctx, idFilter("foreign"), bson.M{"$set": bson.M{"number": 2}}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"a", ""}, slices.Concat([]string{"projectless"}, ordered))
+	for _, projects := range [][]string{nil, {"a", "b"}} {
+		if got, err := issues.ListIssuesForProjects(ctx, projects); err == nil || got != nil {
+			t.Fatalf("inconsistent issue scope returned %d partial rows, err=%v", len(got), err)
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := issues.ListIssuesForProjects(canceled, []string{"a"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled issue query: %v", err)
 	}
 }

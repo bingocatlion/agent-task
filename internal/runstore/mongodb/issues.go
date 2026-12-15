@@ -25,6 +25,7 @@ const (
 	issueScopeIndex = "execution_issue_project_scope"
 )
 
+var _ issuestore.ProjectScopedLister = (*IssuesRepo)(nil)
 var _ issuestore.ContentStore = (*IssuesRepo)(nil)
 var _ issuestore.ScopedContentStore = (*IssuesRepo)(nil)
 
@@ -68,25 +69,57 @@ func (doc issueDoc) issue() (domain.Issue, error) {
 }
 
 func (r *IssuesRepo) Issues() []domain.Issue {
-	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
-	defer cancel()
-	rows, err := r.db.Collection(issueEntries).Find(ctx, bson.D{})
+	// Legacy callers have no error channel and historically skip malformed rows.
+	issues, err := r.listIssues(context.Background(), nil, true)
 	if err != nil {
 		return []domain.Issue{}
 	}
+	return issues
+}
+
+// ListIssuesForProjects keeps pending deletions visible until cleanup removes
+// the issue so the HTTP list can display its deletion state.
+func (r *IssuesRepo) ListIssuesForProjects(ctx context.Context, projects []string) ([]domain.Issue, error) {
+	return r.listIssues(ctx, projects, false)
+}
+
+func (r *IssuesRepo) listIssues(ctx context.Context, projects []string, skipMalformed bool) ([]domain.Issue, error) {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	filter := bson.D{}
+	opts := options.Find().SetProjection(bson.D{{Key: "images", Value: 0}})
+	if projects != nil {
+		if len(projects) == 0 {
+			return []domain.Issue{}, nil
+		}
+		filter = bson.D{{Key: "project_id", Value: bson.D{{Key: "$in", Value: projects}}}}
+		opts.SetHint("execution_issue_project_number")
+	}
+	rows, err := r.db.Collection(issueEntries).Find(ctx, filter, opts)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close(ctx)
-	var issues []domain.Issue
+	issues := make([]domain.Issue, 0)
 	for rows.Next(ctx) {
 		var doc issueDoc
 		if err := rows.Decode(&doc); err != nil {
-			continue
+			if skipMalformed {
+				continue
+			}
+			return nil, err
 		}
-		if issue, err := doc.issue(); err == nil {
-			issues = append(issues, issue)
+		issue, err := doc.issue()
+		if err != nil {
+			if skipMalformed {
+				continue
+			}
+			return nil, err
 		}
+		issues = append(issues, issue)
 	}
-	if rows.Err() != nil {
-		return []domain.Issue{}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(issues, func(a, b domain.Issue) int {
 		if byProject := cmp.Compare(a.ProjectID, b.ProjectID); byProject != 0 {
@@ -97,7 +130,7 @@ func (r *IssuesRepo) Issues() []domain.Issue {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	return issues
+	return issues, nil
 }
 
 func (r *IssuesRepo) Issue(id string) (domain.Issue, bool) {

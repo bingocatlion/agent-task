@@ -269,43 +269,69 @@ func (r *RunsRepo) readRunWithSelectedEvents(ctx context.Context, id string) (do
 		return domain.Run{}, err
 	}
 	collection := r.db.Collection(runEntries)
-	timingEvents, err := readRunTimingEvents(ctx, collection, id)
+	timingEvents, err := readRunTimingEventsByRun(ctx, collection, []string{id})
 	if err != nil {
 		return domain.Run{}, err
 	}
-	timing := domain.ComputeRunTiming(run, timingEvents, time.Now().UTC())
+	timing := domain.ComputeRunTiming(run, timingEvents[id], time.Now().UTC())
 	run.Timing = &timing
 	run.Events, err = streamRunEvents(ctx, collection, run)
 	return run, err
 }
 
-func readRunTimingEvents(ctx context.Context, collection *mongo.Collection, runID string) ([]domain.RunEvent, error) {
-	filter := append(runKindFilter(runID, eventEntry), bson.E{Key: "timeline.event_type", Value: bson.D{{
-		Key: "$in", Value: domain.RunTimingEventTypes,
-	}}})
-	opts := options.Find().SetSort(bson.D{{Key: "position", Value: 1}}).
-		SetProjection(bson.D{{Key: "_id", Value: 0}, {Key: "timeline", Value: 1}})
+// readRunTimingEventsByRun shares the caller's snapshot. Callers must first
+// scope runIDs to the runs they can read. Bound the ID list, never the history.
+func readRunTimingEventsByRun(ctx context.Context, collection *mongo.Collection, runIDs []string) (map[string][]domain.RunEvent, error) {
+	out := make(map[string][]domain.RunEvent)
+	ids := slices.Clone(runIDs)
+	slices.Sort(ids)
+	for batch := range slices.Chunk(slices.Compact(ids), projectReadBatchSize) {
+		if err := readTimingBatch(ctx, collection, batch, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func readTimingBatch(ctx context.Context, collection *mongo.Collection, ids []string, out map[string][]domain.RunEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	filter := bson.D{
+		{Key: "run_id", Value: bson.D{{Key: "$in", Value: ids}}},
+		{Key: "kind", Value: eventEntry},
+		{Key: "timeline.event_type", Value: bson.D{{Key: "$in", Value: domain.RunTimingEventTypes}}},
+	}
+	// Position is unique within a run and kind. Preserve it for the stable
+	// timestamp sort in ComputeRunTiming, especially across equal-time retries.
+	opts := options.Find().SetSort(bson.D{{Key: "run_id", Value: 1}, {Key: "position", Value: 1}}).
+		SetBatchSize(maxTimelinePageSize).
+		SetProjection(bson.D{
+			{Key: "_id", Value: 0}, {Key: "run_id", Value: 1},
+			{Key: "timeline.node_id", Value: 1}, {Key: "timeline.event_type", Value: 1},
+			{Key: "timeline.event_ns", Value: 1},
+		})
 	rows, err := collection.Find(ctx, filter, opts)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close(ctx)
-	var events []domain.RunEvent
 	for rows.Next(ctx) {
 		var row struct {
+			RunID    string        `bson:"run_id"`
 			Timeline entryTimeline `bson:"timeline"`
 		}
 		if err := rows.Decode(&row); err != nil {
-			return nil, err
+			return err
 		}
 		if row.Timeline.EventNS != nil {
-			events = append(events, domain.RunEvent{
-				RunID: runID, NodeID: row.Timeline.NodeID, Type: row.Timeline.EventType,
+			out[row.RunID] = append(out[row.RunID], domain.RunEvent{
+				RunID: row.RunID, NodeID: row.Timeline.NodeID, Type: row.Timeline.EventType,
 				Timestamp: time.Unix(0, *row.Timeline.EventNS).UTC(),
 			})
 		}
 	}
-	return events, rows.Err()
+	return rows.Err()
 }
 
 func streamRunEvents(ctx context.Context, collection *mongo.Collection, run domain.Run) ([]domain.RunEvent, error) {

@@ -1622,6 +1622,10 @@ ScyllaDB 2025.1.17 回环开发节点通过 v27 CQL 组件用例，耗时 4.74 �
 
 GitHub Actions 在 ARM64 Runner 用 ScyllaDB 2026.2.12 和两套独立 MySQL 8.4.13 完成认证三库用例，耗时 122.25 秒，其中 v27 恢复用时 66.02 秒。同一 ScyllaDB 节点在三次受控角色切换中保留原数据卷和 TLS 身份。两个 MySQL 在每次切换前后均通过即时和持久停写检查。项目名称按审计结果回写，项目版本增加一次，原生历史复核保持一致。独立只读核验逐字节复现恢复回执。原管理员和临时恢复账号均已退役，原 ScyllaDB Worker 仍受封存约束。普通 API 回切和原 ScyllaDB 的新写入方授权及 Worker 接管继续按 4.4 验收。 [v27 三库真库回执](scylladb-native-issue-project-restore-v27-live-receipt.json)。
 
+#### ScyllaDB v27 写入接管预检
+
+提交 `3093ac90` 在 ARM64 GitHub Actions 通过认证 ScyllaDB 2026.2.12 和两套隔离 MySQL 8.4.13 的用例。主用例耗时 113.50 秒，恢复段耗时 59.07 秒，接管预检耗时 3.59 秒。预检绑定已独立核验的恢复回执、退役角色和待建角色。重复执行逐字节复现回执，缺少末尾换行的摘要和旧 Worker 角色均被拒绝，拒绝时没有输出回执。两个 MySQL 仍持久停写，旧 Worker 启动门禁继续拒绝。夹具的测试、运行器及资源清理退出码均为 0。预检保持 `runtimeWriterAuthorized=false`。新角色的终态授权、授权后 Worker 重启和普通 API 回切仍按 4.4 验收。 [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49501908493) · [验收归档](https://github.com/bingocatlion/agent-task/actions/runs/49501908493/artifacts/16861471168)。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

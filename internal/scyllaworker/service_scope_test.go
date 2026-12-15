@@ -26,9 +26,9 @@ func TestCommissionedWorkerOnlyReconcilesPinnedRun(t *testing.T) {
 			}
 		}
 	}
-	for _, legacy := range []Service{{}, {FixedRunnerOnly: true}} {
-		if !legacy.allowsRun("other") {
-			t.Fatal("legacy Worker inherited commissioned Run scope")
+	for _, ordinary := range []Service{{}, {FixedRunnerOnly: true}, {RequireHeartbeat: true}} {
+		if !ordinary.allowsRun("other") {
+			t.Fatal("ordinary Worker inherited commissioned Run scope")
 		}
 	}
 }

@@ -98,7 +98,7 @@ func testScyllaCutoverPlanFixture(t *testing.T, digest, previousWorkerRole strin
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverAuthorityFixture(t *testing.T, candidate reverseCandidateFixture,
 	auditorRole, auditorPassword, decisionPassword, authorization string, workload scylladb.MySQLScyllaRecommissionWorkload,
 	plan []byte, control func(string),
-) {
+) []byte {
 	t.Helper()
 	if len(plan) == 0 || !strings.HasPrefix(f.candidate.Administrator.Keyspace, "mantis_test_") {
 		t.Fatal("runtime cutover fixture requires the verified offline plan and a disposable keyspace")
@@ -194,4 +194,5 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverAuthorityFixture(t *testing.
 		t.Fatalf("retiring the decision writer changed the independently verified v29 terminal receipt: %v", err)
 	}
 	t.Log("RECOMMISSION_CUTOVER_AUTHORITY verified v29 installation, both MySQL fences and independent terminal replay")
+	return terminal
 }

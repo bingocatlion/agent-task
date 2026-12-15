@@ -30,17 +30,18 @@ type MySQLScyllaCandidate struct {
 }
 
 type mySQLScyllaTarget struct {
-	candidate      MySQLScyllaCandidate
-	admin          *gocql.Session
-	runs           *RunsRepo
-	identity       string
-	write          bool
-	handoff        *mySQLScyllaHandoffRoles
-	returnBinding  *mySQLScyllaReturnExpectation
-	restoreRecords map[string][]byte
-	restoreCatalog *scyllaProjectRestoreCatalog
-	recommission   *scyllaWorkerRecommission
-	cutoverCatalog *scyllaProjectCutoverCatalog
+	candidate          MySQLScyllaCandidate
+	admin              *gocql.Session
+	runs               *RunsRepo
+	identity           string
+	write              bool
+	handoff            *mySQLScyllaHandoffRoles
+	returnBinding      *mySQLScyllaReturnExpectation
+	restoreRecords     map[string][]byte
+	restoreCatalog     *scyllaProjectRestoreCatalog
+	recommission       *scyllaWorkerRecommission
+	cutoverCatalog     *scyllaProjectCutoverCatalog
+	cutoverMaintenance *scyllaCutoverMaintenance
 }
 
 func (candidate MySQLScyllaCandidate) validate() error {
@@ -144,6 +145,10 @@ func (target *mySQLScyllaTarget) checkOffline(ctx context.Context) error {
 }
 
 func (target *mySQLScyllaTarget) checkIsolation(ctx context.Context) (string, error) {
+	return target.checkIsolationWithRoles(ctx, target.checkRoleInventory)
+}
+
+func (target *mySQLScyllaTarget) checkIsolationWithRoles(ctx context.Context, checkRoles func(context.Context) error) (string, error) {
 	cfg := target.candidate.Administrator
 	for _, setting := range []struct{ name, class string }{
 		{"authenticator", "PasswordAuthenticator"}, {"authorizer", "CassandraAuthorizer"},
@@ -174,7 +179,7 @@ func (target *mySQLScyllaTarget) checkIsolation(ctx context.Context) (string, er
 	if err := target.checkKeyspaceInventory(ctx); err != nil {
 		return "", err
 	}
-	if err := target.checkRoleInventory(ctx); err != nil {
+	if err := checkRoles(ctx); err != nil {
 		return "", err
 	}
 	var tables []string
@@ -213,6 +218,16 @@ func (target *mySQLScyllaTarget) checkKeyspaceInventory(ctx context.Context) err
 }
 
 func (target *mySQLScyllaTarget) checkRoleInventory(ctx context.Context) error {
+	// The nested handoff identity checks run throughout v29 installation,
+	// signing and verification, including before the journal exists. They
+	// must use the same phase-specific inventory as the outer maintenance pass.
+	if target.cutoverCatalog != nil || target.cutoverMaintenance != nil {
+		scope := target.cutoverMaintenance
+		if scope == nil || target.cutoverCatalog == nil {
+			return errors.New("ScyllaDB runtime cutover requires its exact maintenance scope")
+		}
+		return target.checkCutoverMaintenanceRoles(ctx, scope.phase, scope.decisionRole, scope.writer)
+	}
 	if state := target.recommission; state != nil && !target.handoff.restoreInstalling {
 		if state.worker != nil {
 			return target.checkRecommissionRuntimeRoles(ctx, state.worker, state.nextWorkerRole)

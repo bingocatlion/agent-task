@@ -14,6 +14,12 @@ fixture = runpy.run_path(str(Path(__file__).with_name("scylladb-restore-socket-f
 Fixture, Refusal = fixture["Fixture"], fixture["Refusal"]
 
 
+def runtime_plan_grants():
+    return {service + "Grants": {"selectKeyspace": fixture["KEYSPACE"],
+                                 "modifyTables": sorted("mantis_execution_" + name for name in fixture["RUNTIME_TABLES"][role])}
+            for service, role in (("api", fixture["CUTOVER_API"]), ("worker", fixture["CUTOVER_WORKER"]))}
+
+
 class TestFixtureAdmission(unittest.TestCase):
     def setUp(self):
         self.controller = object.__new__(Fixture)
@@ -209,7 +215,7 @@ class TestFixtureAdmission(unittest.TestCase):
     def test_recommission_refuses_replays_and_interrupted_phases_before_admission(self):
         self.controller.ready = mock.Mock()
         for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify", "recommission-worker-check",
-                      "cutover-catalog", "cutover-authorize", "cutover-verify"):
+                      "cutover-catalog", "cutover-authorize", "cutover-verify", "cutover-runtime"):
             for previous in (phase, phase + "-pending", "apply"):
                 self.controller.state.update(mode="product", phase=previous)
                 with self.subTest(phase=phase, previous=previous), self.assertRaisesRegex(Refusal, "out of order"):
@@ -290,6 +296,7 @@ class TestFixtureAdmission(unittest.TestCase):
         plan = {"kind": "scylladb-mysql-cutover-plan", "version": 1, "verifiedDecisionSha256": previous,
                 "keyspace": fixture["KEYSPACE"], "cutoverRelease": release, "apiRole": "fixture_scylla_cutover_api",
                 "workerRole": "fixture_scylla_cutover_worker", "runtimeWriterAuthorized": False}
+        plan.update(runtime_plan_grants())
         batch = fixture["report_digest"](plan)
         installed = {"kind": "scylladb-mysql-cutover-catalog", "version": 1, "verifiedPlanSha256": batch,
                      "release": release, "journalId": journal_id, "runtimeWriterAuthorized": False}
@@ -312,6 +319,14 @@ class TestFixtureAdmission(unittest.TestCase):
         self.controller.cql.side_effect = [empty, ledger, physical, terminal]
         result = self.controller.cutover_evidence("cutover-verify")
         self.assertEqual(result["cutover_sha256"], fixture["sha"](raw + b"\n"))
+        self.controller.state.update(cutover_sha256="f" * 64)
+        self.controller.cql.side_effect = [empty, ledger, physical, terminal]
+        with self.assertRaisesRegex(Refusal, "authorization changed"):
+            self.controller.cutover_evidence("cutover-runtime")
+        self.controller.state.update(result)
+        self.controller.cql.side_effect = [empty, ledger, physical, terminal]
+        runtime = self.controller.cutover_evidence("cutover-runtime")
+        self.assertEqual(runtime["runtime_tables"], fixture["runtime_tables"](plan))
         for phase, history, table, output in (
             ("cutover-catalog", ledger, physical, empty),
             ("cutover-authorize", ledger.replace("applied", "prepared"), physical, empty),
@@ -335,6 +350,30 @@ class TestFixtureAdmission(unittest.TestCase):
         self.controller.cql.side_effect = [empty, f"username\n{fixture['AUDITOR']}\n{fixture['WORKER']}\n"]
         with self.assertRaisesRegex(Refusal, "only auditor clients"):
             self.controller.cutover_evidence("cutover-catalog", (fixture["AUDITOR"], "fixture"))
+
+    def test_cutover_runtime_rejects_grant_plan_and_readback_drift(self):
+        plan = runtime_plan_grants()
+        tables = fixture["runtime_tables"](plan)
+        keyspace = fixture["KEYSPACE"]
+        for field, role, count in (("apiGrants", fixture["CUTOVER_API"], 41),
+                                   ("workerGrants", fixture["CUTOVER_WORKER"], 18)):
+            writes = tables[role]
+            self.assertEqual(len(set(writes)), count)
+            for drift in ({"selectKeyspace": "other"}, {"modifyTables": writes[1:]},
+                          {"modifyTables": writes + [writes[0]]}, {"modifyTables": writes + [fixture["CUTOVER_TABLE"]]},
+                          {"modifyTables": [fixture["JOURNAL"], *writes[1:]]}):
+                with self.assertRaises(Refusal):
+                    fixture["runtime_tables"]({**plan, field: {**plan[field], **drift}})
+            read = f"{role} | <keyspace {keyspace}> | SELECT\n"
+            exact = "role | resource | permission\n" + read + "".join(
+                f"{role} | <table {keyspace}.{table}> | MODIFY\n" for table in writes)
+            self.controller.cql = mock.Mock(return_value=exact)
+            self.controller.exact_grants(role, writes)
+            for changed in (exact + read, exact.replace("SELECT", "MODIFY"), exact.replace(role, fixture["WORKER"], 1),
+                            exact.replace(writes[0], fixture["CUTOVER_TABLE"]), exact.replace("MODIFY", "AUTHORIZE", 1)):
+                self.controller.cql.return_value = changed
+                with self.assertRaises(Refusal):
+                    self.controller.exact_grants(role, writes)
 
     def test_cutover_role_transitions_remain_isolated_and_retire_every_writer(self):
         c = self.controller
@@ -397,6 +436,33 @@ class TestFixtureAdmission(unittest.TestCase):
             self.assertEqual(c.state["phase"], "cutover-verify")
             self.assertEqual(c.state["mode"], "product")
             self.assertEqual(c.cutover_evidence.call_count, 9)
+
+            tables = fixture["runtime_tables"](runtime_plan_grants())
+            c.cutover_evidence.return_value = {"runtime_tables": tables}
+            os.environ[fixture["CUTOVER_API_PASSWORD"]] = "E" * 26
+            os.environ[fixture["CUTOVER_WORKER_PASSWORD"]] = "E" * 26
+            with self.assertRaisesRegex(Refusal, "independent"):
+                c.transition("cutover-runtime")
+            os.environ[fixture["CUTOVER_WORKER_PASSWORD"]] = "F" * 26
+            with self.assertRaisesRegex(Refusal, "node identity"):
+                c.transition("cutover-runtime")
+            c.state["host_id"] = "original"
+            c.transition("cutover-runtime")
+            self.assertEqual(c.state["phase"], "cutover-runtime")
+            self.assertEqual(c.state["mode"], "product")
+            self.assertEqual(c.cutover_evidence.call_count, 12)
+            self.assertEqual(denied[-4:], [fixture["ADMIN"], fixture["RESTORER"], fixture["WORKER"], role])
+            self.assertEqual(len(writes), 5)
+            for statement, (name, scoped), secret in zip(writes[3:], tables.items(), ("E", "F")):
+                self.assertTrue(statement.startswith(f"CREATE ROLE {name} WITH LOGIN=true AND SUPERUSER=false"))
+                self.assertEqual(statement.splitlines()[1:], [f"GRANT SELECT ON KEYSPACE {fixture['KEYSPACE']} TO {name};"] +
+                                 [f"GRANT MODIFY ON TABLE {fixture['KEYSPACE']}.{table} TO {name};" for table in scoped])
+                credentials = (name, secret * 26)
+                c.identity.assert_any_call(credentials)
+                c.exact_grants.assert_any_call(name, scoped)
+                c.exact_grants.assert_any_call(name, scoped, credentials=credentials)
+                c.roles.assert_any_call({name: (False, True)}, credentials, of=name)
+            c.roles.assert_any_call({**final, **dict.fromkeys(tables, (False, True))}, (fixture["AUDITOR"], "A" * 26))
 
     def test_journal_needs_both_exact_scopes_with_identical_blobs(self):
         scopes = sorted(fixture["JOURNAL_SCOPES"])

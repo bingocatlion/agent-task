@@ -15,6 +15,12 @@ import (
 	"github.com/gocql/gocql"
 )
 
+type scyllaCutoverMaintenance struct {
+	phase        scyllaCutoverRolePhase
+	decisionRole string
+	writer       *gocql.Session
+}
+
 type MySQLScyllaCutoverIntent struct {
 	VerifiedDecisionSHA256 string
 	VerifiedPlanSHA256     string
@@ -137,10 +143,8 @@ func withMySQLScyllaCutoverEvidence(ctx context.Context, candidate MySQLScyllaCa
 		}
 		defer writer.Close()
 	}
-	checkRoles := func(ctx context.Context) error {
-		return target.checkCutoverMaintenanceRoles(ctx, phase, decisionRole, writer)
-	}
-	return target.withVerifiedCutoverPlan(ctx, original, returned, handoff, activation, decision, intent, checkRoles,
+	target.cutoverMaintenance = &scyllaCutoverMaintenance{phase: phase, decisionRole: decisionRole, writer: writer}
+	return target.withVerifiedCutoverPlan(ctx, original, returned, handoff, activation, decision, intent,
 		func(ctx context.Context, plan MySQLScyllaCutoverPlan, recheck func(context.Context) error) error {
 			return apply(ctx, target, writer, plan, recheck)
 		})
@@ -148,7 +152,7 @@ func withMySQLScyllaCutoverEvidence(ctx context.Context, candidate MySQLScyllaCa
 
 func (target *mySQLScyllaTarget) withVerifiedCutoverPlan(ctx context.Context, original, returned *sql.DB, handoff MySQLScyllaHandoffIntent,
 	activation MySQLScyllaWorkerRecommissionIntent, decision MySQLScyllaWorkerRecommissionDecision, intent MySQLScyllaCutoverIntent,
-	checkRoles func(context.Context) error, apply func(context.Context, MySQLScyllaCutoverPlan, func(context.Context) error) error,
+	apply func(context.Context, MySQLScyllaCutoverPlan, func(context.Context) error) error,
 ) error {
 	baseline, err := newScyllaRecommissionBaseline()
 	if err != nil {
@@ -168,7 +172,7 @@ func (target *mySQLScyllaTarget) withVerifiedCutoverPlan(ctx context.Context, or
 					if err := recheckFences(ctx); err != nil {
 						return err
 					}
-					if err := checkRoles(ctx); err != nil {
+					if err := target.checkRoleInventory(ctx); err != nil {
 						return err
 					}
 					predecessor, err := target.readWorkerActivationPlan(ctx, handoff, activation, evidence, baseline, intent.Workload)
@@ -193,7 +197,7 @@ func (target *mySQLScyllaTarget) withVerifiedCutoverPlan(ctx context.Context, or
 						if err := recheckFences(ctx); err != nil {
 							return err
 						}
-						return target.recheckCutoverSnapshot(ctx, baseline, decision, plan, intent.Workload, checkRoles)
+						return target.recheckCutoverSnapshot(ctx, baseline, decision, plan, intent.Workload)
 					}
 					if err := recheck(ctx); err != nil {
 						return err
@@ -208,9 +212,8 @@ func (target *mySQLScyllaTarget) withVerifiedCutoverPlan(ctx context.Context, or
 
 func (target *mySQLScyllaTarget) recheckCutoverSnapshot(ctx context.Context, baseline *scyllaRecommissionBaseline,
 	decision MySQLScyllaWorkerRecommissionDecision, plan MySQLScyllaCutoverPlan, workload *MySQLScyllaRecommissionWorkload,
-	checkRoles func(context.Context) error,
 ) error {
-	if err := checkRoles(ctx); err != nil {
+	if err := target.checkRoleInventory(ctx); err != nil {
 		return err
 	}
 	names := make([]string, 0, len(baseline.tables))
@@ -242,5 +245,5 @@ func (target *mySQLScyllaTarget) recheckCutoverSnapshot(ctx context.Context, bas
 	if observed != baseline.liveSnapshot || !slices.Equal(tables, plan.Tables) {
 		return errors.New("ScyllaDB runtime cutover snapshot or table identities changed during maintenance")
 	}
-	return checkRoles(ctx)
+	return target.checkRoleInventory(ctx)
 }

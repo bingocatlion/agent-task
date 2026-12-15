@@ -365,7 +365,7 @@ test_status=0
 if (( test_status != 0 )); then exit "$test_status"; fi
 phases=(catalog apply verify recommission-catalog recommission-authorize recommission-verify recommission-worker-check)
 if [[ -n $workload_test ]]; then phases+=(recommission-stage-work recommission-seal-work); fi
-if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify); fi
+if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify cutover-runtime); fi
 for phase in "${phases[@]}"; do
   if ! grep -Fq "restore socket fixture $phase verified owned Docker resources" "$scratch/test.raw"; then
     printf 'Missing successful Scylla maintenance transition %s\n' "$phase" >> "$scratch/test.raw"
@@ -384,6 +384,10 @@ if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_AUTHORITY verified v29 i
   printf 'Missing verified ordinary runtime cutover authority evidence\n' >> "$scratch/test.raw"
   exit 1
 fi
+if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences' "$scratch/test.raw"; then
+  printf 'Missing verified ordinary API and Worker run, approval and restart evidence\n' >> "$scratch/test.raw"
+  exit 1
+fi
 subtests=(mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation \
@@ -392,7 +396,7 @@ if [[ -n $workload_test ]]; then
   subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload)
 fi
 if [[ -n $runner ]]; then
-  subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority)
+  subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority +    mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime)
 fi
 for subtest in "${subtests[@]}"; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then

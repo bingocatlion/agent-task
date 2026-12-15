@@ -47,6 +47,26 @@ WORKER = "fixture_scylla_recommission_worker"
 WORKER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_WORKER_PASSWORD"
 CUTOVER = "fixture_scylla_cutover_decision"
 CUTOVER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_CUTOVER_DECISION_PASSWORD"
+CUTOVER_API = "fixture_scylla_cutover_api"
+CUTOVER_WORKER = "fixture_scylla_cutover_worker"
+CUTOVER_API_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_API_PASSWORD"
+CUTOVER_WORKER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_WORKER_PASSWORD"
+# Independently bound the receipt before using any of its identifiers in CQL.
+SHARED_RUNTIME_TABLES = (
+    "engine_instances", "run_commands", "run_index", "run_index_buckets", "fixed_admission", "project_auto_queue",
+    "projects", "runners", "runner_tasks", "runner_task_queue", "runner_task_active", "issues",
+    "issue_dispatch_recovery", "issue_calendar", "issue_calendar_due", "issue_calendar_project",
+)
+RUNTIME_TABLES = {
+    CUTOVER_API: SHARED_RUNTIME_TABLES + (
+        "accounts", "account_bootstrap", "api_tokens", "api_token_ids", "api_tokens_by_user", "projects_by_user",
+        "project_resource_ids", "repository_directory", "runner_sessions", "runners_by_scope", "workflows",
+        "workflows_by_bucket", "sandboxes", "sandboxes_by_bucket", "asset_catalog", "asset_files",
+        "git_https_credentials", "git_https_hosts", "issue_index", "issue_counters", "issue_image_chunks",
+        "issue_comment_ids", "artifact_blobs", "artifact_chunks", "workspace_checkpoint_chunks",
+    ),
+    CUTOVER_WORKER: SHARED_RUNTIME_TABLES + ("runner_task_by_run", "runner_task_catalog"),
+}
 CUTOVER_TABLE = "mantis_execution_mysql_runtime_cutover"
 CUTOVER_SCOPE = "isolated-native-issue-runtime-cutover"
 CUTOVER_RELEASE = {"version": 29, "filename": "029_execution_mysql_runtime_cutover.cql",
@@ -63,7 +83,7 @@ PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "recommission-verify": "recommission-authorize", "recommission-worker-check": "recommission-verify",
             "recommission-stage-work": "recommission-worker-check", "recommission-seal-work": "recommission-stage-work",
             "cutover-catalog": "recommission-seal-work", "cutover-authorize": "cutover-catalog",
-            "cutover-verify": "cutover-authorize"}
+            "cutover-verify": "cutover-authorize", "cutover-runtime": "cutover-verify"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -215,11 +235,22 @@ def check_cutover(output, journal_id, batch, previous):
             "fixture v29 decision differs from its installation")
     plan = document.get("plan")
     require(isinstance(plan, dict) and plan.get("kind") == "scylladb-mysql-cutover-plan" and plan.get("version") == 1
-            and plan.get("apiRole") == "fixture_scylla_cutover_api" and plan.get("workerRole") == "fixture_scylla_cutover_worker"
+            and plan.get("apiRole") == CUTOVER_API and plan.get("workerRole") == CUTOVER_WORKER
             and plan.get("verifiedDecisionSha256") == previous and plan.get("cutoverRelease") == CUTOVER_RELEASE
             and plan.get("keyspace") == KEYSPACE and plan.get("runtimeWriterAuthorized") is False and report_digest(plan) == batch,
             "fixture v29 decision differs from the pinned Worker and cutover plan")
-    return sha(raw + b"\n")
+    return sha(raw + b"\n"), plan
+
+
+def runtime_tables(plan):
+    tables = {}
+    for service, role in (("api", CUTOVER_API), ("worker", CUTOVER_WORKER)):
+        grants = plan.get(service + "Grants")
+        expected = sorted("mantis_execution_" + name for name in RUNTIME_TABLES[role])
+        require(grants == {"selectKeyspace": KEYSPACE, "modifyTables": expected},
+                "fixture v29 runtime grants differ from the exact service scope")
+        tables[role] = grants["modifyTables"]
+    return tables
 
 
 class Fixture:
@@ -575,8 +606,9 @@ client_encryption_options:
                 "unexpected fixture grant columns")
         rows = table_rows(output, columns)
         require(all(all(part == role for part in row[:-2]) for row in rows), "unexpected role in fixture grants")
-        if role == WORKER:
-            expected = Counter((f"<table {KEYSPACE}.{table}>", "MODIFY") for table in WORKER_TABLES)
+        if role == WORKER or role in RUNTIME_TABLES:
+            writes = WORKER_TABLES if role == WORKER else tables
+            expected = Counter((f"<table {KEYSPACE}.{table}>", "MODIFY") for table in writes)
             expected[(f"<keyspace {KEYSPACE}>", "SELECT")] = 1
         else:
             expected = Counter((f"<table {KEYSPACE}.{table}>", permission)
@@ -628,7 +660,11 @@ client_encryption_options:
                     "fixture v29 decision journal is not explicitly empty")
         else:
             require(all(self.state[key] == value for key, value in evidence.items()), "fixture v29 installation changed")
-            evidence["cutover_sha256"] = check_cutover(output, journal_id, batch, previous)
+            evidence["cutover_sha256"], plan = check_cutover(output, journal_id, batch, previous)
+            if phase == "cutover-runtime":
+                require(evidence["cutover_sha256"] == self.state.get("cutover_sha256"),
+                        "fixture verified v29 authorization changed")
+                evidence["runtime_tables"] = runtime_tables(plan)
         return evidence
 
     def bootstrap(self):
@@ -698,9 +734,16 @@ client_encryption_options:
             worker = (WORKER, setting(WORKER_PASSWORD, GO_SECRET))
             require(worker[1] not in (auditor[1], restorer[1]), "Worker credentials must be independent")
         signer = None
-        if phase in ("cutover-authorize", "cutover-verify"):
+        if phase in ("cutover-authorize", "cutover-verify", "cutover-runtime"):
             signer = (CUTOVER, setting(CUTOVER_PASSWORD, GO_SECRET))
             require(signer[1] not in (auditor[1], restorer[1], worker[1]), "cutover credentials must be independent")
+        runtime = {}
+        if phase == "cutover-runtime":
+            runtime = {CUTOVER_API: setting(CUTOVER_API_PASSWORD, GO_SECRET),
+                       CUTOVER_WORKER: setting(CUTOVER_WORKER_PASSWORD, GO_SECRET)}
+            require(len({auditor[1], restorer[1], worker[1], signer[1], *runtime.values()}) == 6,
+                    "runtime credentials must be independent")
+            require(self.state.get("host_id"), "missing persisted ScyllaDB node identity")
         closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
         catalog = dict(closed, **{ADMIN: (True, True)})
         apply = dict(closed, **{RESTORER: (False, True)})
@@ -717,7 +760,8 @@ client_encryption_options:
                          "recommission-verify": (authorize, verify), "recommission-worker-check": (verify, commissioned),
                          "recommission-stage-work": (commissioned, staging), "recommission-seal-work": (staging, commissioned),
                          "cutover-catalog": (commissioned, installing), "cutover-authorize": (installing, signing),
-                         "cutover-verify": (signing, retired)}[phase]
+                         "cutover-verify": (signing, retired),
+                         "cutover-runtime": (retired, {**retired, **dict.fromkeys(runtime, (False, True))})}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -749,6 +793,14 @@ client_encryption_options:
         self.step = f"performing isolated {phase} role changes"
         if phase in ("catalog", "recommission-catalog", "recommission-stage-work"):
             self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=true;")
+        elif phase == "cutover-runtime":
+            for role, password in runtime.items():
+                tables = evidence["runtime_tables"][role]
+                grants = "\n".join(f"GRANT MODIFY ON TABLE {KEYSPACE}.{table} TO {role};" for table in tables)
+                self.cql(f"CREATE ROLE {role} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{password}';\n"
+                         f"GRANT SELECT ON KEYSPACE {KEYSPACE} TO {role};\n" + grants)
+                self.exact_grants(role, tables)
+                self.roles({role: (False, True)}, of=role)
         elif phase == "cutover-catalog":
             self.exact_grants(WORKER)
             self.roles({WORKER: (False, True)}, of=WORKER)
@@ -798,12 +850,18 @@ client_encryption_options:
         if worker and not cutover:
             self.exact_grants(WORKER, credentials=worker)
             self.roles({WORKER: (False, True)}, worker, of=WORKER)
+        for role, password in runtime.items():
+            credentials = (role, password)
+            self.identity(credentials)
+            self.exact_grants(role, evidence["runtime_tables"][role], credentials=credentials)
+            self.roles({role: (False, True)}, credentials, of=role)
         denied = {"catalog": [], "apply": [admin], "verify": [admin, restorer],
                   "recommission-catalog": [restorer], "recommission-authorize": [admin, restorer],
                   "recommission-verify": [admin, restorer, decision], "recommission-worker-check": [admin, restorer],
                   "recommission-stage-work": [restorer], "recommission-seal-work": [admin, restorer],
                   "cutover-catalog": [restorer, worker], "cutover-authorize": [admin, restorer, worker],
-                  "cutover-verify": [admin, restorer, worker, signer]}
+                  "cutover-verify": [admin, restorer, worker, signer],
+                  "cutover-runtime": [admin, restorer, worker, signer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")

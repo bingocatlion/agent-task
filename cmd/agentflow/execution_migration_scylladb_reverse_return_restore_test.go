@@ -48,6 +48,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	workerPassword := rand.Text()
 	t.Setenv(scyllaRecommissionWorkerPasswordEnv, workerPassword)
 	cutoverPassword := rand.Text()
+	cutoverAPI, cutoverWorker := rand.Text(), rand.Text()
 	requireFrozenStores := func() {
 		t.Helper()
 		f.assertSourceFrozen(t)
@@ -59,7 +60,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			t.Fatalf("ScyllaDB restore fixture requires the candidate writer durably frozen: %v", err)
 		}
 	}
-	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword, workerPassword, cutoverPassword))
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword, workerPassword, cutoverPassword, cutoverAPI, cutoverWorker))
 	control := func(step string) {
 		t.Helper()
 		requireFrozenStores()
@@ -85,8 +86,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" || strings.HasPrefix(step, "cutover-") {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
-		if step == "cutover-authorize" || step == "cutover-verify" {
+		if step == "cutover-authorize" || step == "cutover-verify" || step == "cutover-runtime" {
 			cmd.Env = append(cmd.Env, scyllaCutoverDecisionPasswordEnv+"="+cutoverPassword)
+		}
+		if step == "cutover-runtime" {
+			cmd.Env = append(cmd.Env, cutoverFixtureAPIPasswordEnv+"="+cutoverAPI, cutoverFixtureWorkerPasswordEnv+"="+cutoverWorker)
 		}
 		output, err := cmd.CombinedOutput()
 		if message := strings.TrimSpace(redact.Replace(string(output))); message != "" {
@@ -205,8 +209,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 										cutover := f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
 										if os.Getenv(scyllaCutoverAuthorityFixtureEnv) == "1" {
 											t.Run("cutover_authority", func(t *testing.T) {
-												f.testScyllaCutoverAuthorityFixture(t, candidate, intent.ScyllaAuditor, auditorPassword, cutoverPassword,
+												terminal := f.testScyllaCutoverAuthorityFixture(t, candidate, intent.ScyllaAuditor, auditorPassword, cutoverPassword,
 													scyllaReverseReceiptDigest(receipt), workload, cutover, control)
+												t.Run("ordinary_runtime", func(t *testing.T) {
+													control("cutover-runtime")
+													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
+														cutoverAPI, cutoverWorker, terminal, workload.RunID)
+												})
 											})
 										}
 									})

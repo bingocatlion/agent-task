@@ -25,6 +25,9 @@ type catalogInspection struct {
 // AuditCatalog inspects an explicitly provisioned keyspace without creating
 // a table or mutating any audit row. An empty catalog reports pending versions.
 func AuditCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok {
+		return audit, nil
+	}
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
 		return audit, err

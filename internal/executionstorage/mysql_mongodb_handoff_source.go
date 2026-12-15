@@ -75,8 +75,27 @@ func WithMySQLMongoReverseBaselineWithIssueDispatch(ctx context.Context, source 
 func withMySQLMongoReverseBaselineIdentity(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, allowLedger bool,
 	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
+	return withMySQLReverseBaselineRelease(ctx, source, intent, allowLedger, false, consume)
+}
+
+// WithScyllaCutoverOriginalBaseline requires the complete SQL release on the
+// pinned source in addition to the exact forward export and source binding.
+func WithScyllaCutoverOriginalBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	return withMySQLReverseBaselineRelease(ctx, source, intent, true, true, consume)
+}
+
+func withMySQLReverseBaselineRelease(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, allowLedger, checkRelease bool,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
 	return withMySQLMongoHandoffSource(ctx, source, intent, true, allowLedger,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			if checkRelease {
+				if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
+					return errors.New("ScyllaDB cutover requires the pinned original MySQL release")
+				}
+			}
 			var uuid string
 			if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || !mysqlReverseServerUUID.MatchString(uuid) {
 				return errors.New("could not verify the pinned original MySQL server UUID")

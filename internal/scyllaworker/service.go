@@ -43,13 +43,13 @@ type Service struct {
 	Concurrency int
 	// FixedRunnerOnly limits a guarded migration Worker to fixed Runner work.
 	FixedRunnerOnly bool
-	// RequireHeartbeat stops a commissioned Worker on its first failed renewal.
+	// RequireHeartbeat stops the Worker on its first failed renewal.
 	// The caller publishes the initial heartbeat and removes it after Run returns.
 	RequireHeartbeat bool
 	// FirstHeartbeatAt is the local time immediately before initial publication.
 	FirstHeartbeatAt time.Time
 	// PinnedRunID is the sole admitted Run for a commissioned Worker.
-	// With RequireHeartbeat and no pin the service only renews its heartbeat.
+	// A heartbeat-protected fixed Worker without a pin only renews its heartbeat.
 	PinnedRunID string
 }
 
@@ -67,8 +67,8 @@ func (w Service) Run(ctx context.Context) error {
 	if err := w.CheckStartupHeartbeat(); err != nil {
 		return err
 	}
-	if w.RequireHeartbeat && (!w.FixedRunnerOnly || w.Issues != nil || w.RunCalendar != nil) ||
-		!w.RequireHeartbeat && w.PinnedRunID != "" {
+	if w.pinnedRunsOnly() && (w.Issues != nil || w.RunCalendar != nil) ||
+		!w.pinnedRunsOnly() && w.PinnedRunID != "" {
 		return errors.New("invalid ScyllaDB execution Worker Run scope")
 	}
 	if w.Runs == nil || w.Tasks == nil || w.Artifacts == nil || w.Admission == nil || w.Claims == nil ||
@@ -88,7 +88,7 @@ func (w Service) Run(ctx context.Context) error {
 			return w.Instances.HeartbeatInstance(ctx, w.Instance, ServiceHeartbeatTTL)
 		})
 	})
-	if w.RequireHeartbeat && w.PinnedRunID == "" {
+	if w.pinnedRunsOnly() && w.PinnedRunID == "" {
 		<-ctx.Done()
 		return w.shutdownError(ctx)
 	}
@@ -116,7 +116,7 @@ func (w Service) Run(ctx context.Context) error {
 			if !guard.live(ctx) {
 				return nil
 			}
-			if w.RequireHeartbeat {
+			if w.pinnedRunsOnly() {
 				_, err := w.Tasks.ExpirePinnedNativeTasks(ctx, w.Runs, w.PinnedRunID)
 				return err
 			}
@@ -236,7 +236,7 @@ type workerScan struct {
 }
 
 func (w Service) schedule(ctx context.Context, scan *workerScan) {
-	if !scan.heartbeat.live(ctx) || w.RequireHeartbeat && w.PinnedRunID == "" {
+	if !scan.heartbeat.live(ctx) || w.pinnedRunsOnly() && w.PinnedRunID == "" {
 		return
 	}
 	runnerIDs, next, err := w.Runners.ReadSchedulingRunnerIDs(ctx, scan.runners)
@@ -248,7 +248,7 @@ func (w Service) schedule(ctx context.Context, scan *workerScan) {
 	// occupied. Queue receipts may need to be reconciled independently.
 	scan.runners = next
 	promote := w.Admission.PromoteNativeRunner
-	if w.RequireHeartbeat {
+	if w.pinnedRunsOnly() {
 		promote = func(ctx context.Context, runnerID string) (runstore.FixedQueueChanges, error) {
 			return w.Admission.PromotePinnedNativeRunner(ctx, runnerID, w.PinnedRunID)
 		}
@@ -306,7 +306,11 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 }
 
 func (w Service) allowsRun(runID string) bool {
-	return !w.RequireHeartbeat || w.PinnedRunID != "" && runID == w.PinnedRunID
+	return !w.pinnedRunsOnly() || w.PinnedRunID != "" && runID == w.PinnedRunID
+}
+
+func (w Service) pinnedRunsOnly() bool {
+	return w.FixedRunnerOnly && w.RequireHeartbeat
 }
 
 func (w Service) reconcile(ctx context.Context, ticket scylladb.FixedAdmissionTicket) error {

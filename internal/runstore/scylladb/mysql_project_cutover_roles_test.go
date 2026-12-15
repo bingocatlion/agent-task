@@ -121,3 +121,26 @@ func TestScyllaCutoverDecisionGrantsOnlyReachV29Journal(t *testing.T) {
 		}
 	}
 }
+
+func TestScyllaCutoverNestedInventoryRequiresExactMaintenanceScope(t *testing.T) {
+	// The same dispatch is reached by checkHandoffIdentity while re-reading
+	// the v27 restore. A v28 auditor-only fallback would reject the DBA or
+	// signer and would also lose the v29 session and role-name checks.
+	target := cutoverRoleFixture()
+	target.admin = &gocql.Session{}
+	target.cutoverCatalog = &scyllaProjectCutoverCatalog{}
+	if err := target.checkRoleInventory(t.Context()); err == nil || err.Error() != "ScyllaDB runtime cutover requires its exact maintenance scope" {
+		t.Fatalf("v29 catalog fell back to a predecessor inventory: %v", err)
+	}
+	for _, scope := range []scyllaCutoverMaintenance{
+		{phase: scyllaCutoverInstall, writer: &gocql.Session{}},
+		{phase: scyllaCutoverDecide, decisionRole: "decision"},
+		{phase: scyllaCutoverVerify, decisionRole: "commissioned"},
+	} {
+		target.cutoverMaintenance = &scope
+		want := target.checkCutoverMaintenanceRoles(t.Context(), scope.phase, scope.decisionRole, scope.writer)
+		if err := target.checkRoleInventory(t.Context()); want == nil || err == nil || err.Error() != want.Error() {
+			t.Fatalf("nested check lost maintenance phase %d: got %v, want %v", scope.phase, err, want)
+		}
+	}
+}

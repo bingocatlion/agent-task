@@ -43,67 +43,65 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 	}
 	startup, finishStartup := context.WithTimeout(ctx, time.Minute)
 	defer finishStartup()
-	session, err := scylladb.OpenConnection(startup, connection)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	audit, err := scylladb.AuditCatalog(startup, session, connection.Keyspace)
-	if err != nil {
-		return fmt.Errorf("ScyllaDB execution catalog audit: %w", err)
-	}
-	if audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
-		return fmt.Errorf("ScyllaDB execution catalog version %d of %d requires -db-action init or upgrade", audit.Version, audit.TargetVersion)
-	}
-	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(startup, session, connection.Keyspace); err != nil {
-		return err
-	}
-	core, err := openScyllaRunStores(startup, session, connection.Keyspace)
-	if err != nil {
-		return err
-	}
-	keys, err := credcrypt.FromEnv()
-	if err != nil {
-		return err
-	}
-	storage, err := openScyllaExecutionHTTPStorage(startup, session, connection.Keyspace, core, keys)
-	if err != nil {
-		return err
-	}
-	storage.BasicUser, storage.BasicPass = basicUser, basicPass
-	storage.RunnerWorkspacePeerURL = os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_PEER_URL")
-	storage.RunnerWorkspaceControlToken = os.Getenv("AGENTFLOW_CONTROL_TOKEN")
-	checkpoints, err := scylladb.OpenCheckpointArchivesRepo(startup, session, connection.Keyspace)
-	if err != nil {
-		return err
-	}
-	commands, err := httpapi.NewScyllaFixedRunCommands(core.runs, core.artifacts, core.admission, core.tasks, checkpoints)
-	if err != nil {
-		return err
-	}
-	instances, err := scylladb.OpenEngineInstancesRepo(startup, session, connection.Keyspace)
-	if err != nil {
-		return err
-	}
 	bootID, err := gocql.RandomUUID()
 	if err != nil {
 		return err
 	}
 	apiInstance := runstore.Instance{InstanceID: "scylla-api-" + bootID.String(), Role: "api"}
 	const heartbeatTTL = 45 * time.Second
-	if err := instances.HeartbeatInstance(startup, apiInstance, heartbeatTTL); err != nil {
-		return fmt.Errorf("publish ScyllaDB execution API heartbeat: %w", err)
-	}
-	defer func() {
-		if err := instances.DeleteEngineInstance(apiInstance.InstanceID); err != nil {
-			log.Printf("ScyllaDB execution API remove heartbeat: %v", err)
+	var resources scyllaExecutionAPIResources
+	var cleanup func()
+	prepare := func(ctx context.Context, session *gocql.Session) (func(), error) {
+		var err error
+		resources, err = openScyllaExecutionAPIResources(ctx, session, connection.Keyspace)
+		if err != nil {
+			return nil, err
 		}
-	}()
-	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(startup, session, connection.Keyspace); err != nil {
-		return err
+		cleanup = func() {
+			if err := resources.instances.DeleteEngineInstance(apiInstance.InstanceID); err != nil {
+				log.Printf("ScyllaDB execution API remove heartbeat: %v", err)
+			}
+		}
+		if err := resources.instances.HeartbeatInstance(ctx, apiInstance, heartbeatTTL); err != nil {
+			return cleanup, fmt.Errorf("publish ScyllaDB execution API heartbeat: %w", err)
+		}
+		return cleanup, nil
 	}
+	var session *gocql.Session
+	version := scyllaCutoverCatalogVersion
+	if scyllaCutoverRuntimeConfigured() {
+		session, err = openScyllaCutoverRuntime(startup, connection, "api", prepare)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		defer cleanup()
+	} else {
+		session, err = scylladb.OpenConnection(startup, connection)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		version, err = verifyOrdinaryScyllaExecutionAPI(startup, session, connection.Keyspace)
+		if err != nil {
+			return err
+		}
+		stopHeartbeat, err := prepare(startup, session)
+		if stopHeartbeat != nil {
+			defer stopHeartbeat()
+		}
+		if err != nil {
+			return err
+		}
+		if err := scylladb.RequireMySQLScyllaRuntimeAllowed(startup, session, connection.Keyspace); err != nil {
+			return err
+		}
+	}
+	resources.storage.BasicUser, resources.storage.BasicPass = basicUser, basicPass
+	resources.storage.RunnerWorkspacePeerURL = os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_PEER_URL")
+	resources.storage.RunnerWorkspaceControlToken = os.Getenv("AGENTFLOW_CONTROL_TOKEN")
 	gin.SetMode(gin.ReleaseMode)
-	handler, background, err := httpapi.NewScyllaExecutionServer(ctx, storage, scyllaRunnerHTTPStores{core.runners, core.tasks}, commands)
+	handler, background, err := httpapi.NewScyllaExecutionServer(ctx, resources.storage, resources.runners, resources.commands)
 	if err != nil {
 		return err
 	}
@@ -119,11 +117,12 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 	finishStartup()
 	server := &http.Server{Addr: listener.Addr().String(), Handler: handler, TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
+	defer server.Close()
 	protocol := "http"
 	if tlsConfig != nil {
 		protocol = "https"
 	}
-	log.Printf("ScyllaDB execution API ready schema_version=%d keyspace=%s", audit.Version, connection.Keyspace)
+	log.Printf("ScyllaDB execution API ready schema_version=%d keyspace=%s", version, connection.Keyspace)
 	log.Printf("Mantis execution api listening on %s://%s", protocol, listener.Addr())
 	served := make(chan error, 1)
 	go func() {
@@ -149,7 +148,7 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 			case <-pulseContext.Done():
 				return
 			case <-tick.C:
-				if err := instances.HeartbeatInstance(pulseContext, apiInstance, heartbeatTTL); err != nil {
+				if err := resources.instances.HeartbeatInstance(pulseContext, apiInstance, heartbeatTTL); err != nil {
 					pulseErrors <- fmt.Errorf("renew ScyllaDB execution API heartbeat: %w", err)
 					return
 				}
@@ -174,6 +173,51 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 		}
 		return shutdownErr
 	}
+}
+
+func verifyOrdinaryScyllaExecutionAPI(ctx context.Context, session *gocql.Session, keyspace string) (int, error) {
+	audit, err := scylladb.AuditCatalog(ctx, session, keyspace)
+	if err != nil {
+		return 0, fmt.Errorf("ScyllaDB execution catalog audit: %w", err)
+	}
+	if audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
+		return 0, fmt.Errorf("ScyllaDB execution catalog version %d of %d requires -db-action init or upgrade", audit.Version, audit.TargetVersion)
+	}
+	return audit.Version, scylladb.RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace)
+}
+
+type scyllaExecutionAPIResources struct {
+	storage   httpapi.ExecutionHTTPStorage
+	runners   scyllaRunnerHTTPStores
+	commands  httpapi.NativeFixedRunCommands
+	instances *scylladb.EngineInstancesRepo
+}
+
+func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session, keyspace string) (scyllaExecutionAPIResources, error) {
+	var result scyllaExecutionAPIResources
+	core, err := openScyllaRunStores(ctx, session, keyspace)
+	if err != nil {
+		return result, err
+	}
+	keys, err := credcrypt.FromEnv()
+	if err != nil {
+		return result, err
+	}
+	result.storage, err = openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, keys)
+	if err != nil {
+		return result, err
+	}
+	checkpoints, err := scylladb.OpenCheckpointArchivesRepo(ctx, session, keyspace)
+	if err != nil {
+		return result, err
+	}
+	result.commands, err = httpapi.NewScyllaFixedRunCommands(core.runs, core.artifacts, core.admission, core.tasks, checkpoints)
+	if err != nil {
+		return result, err
+	}
+	result.runners = scyllaRunnerHTTPStores{core.runners, core.tasks}
+	result.instances, err = scylladb.OpenEngineInstancesRepo(ctx, session, keyspace)
+	return result, err
 }
 
 func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session, keyspace string, core scyllaRunStores,

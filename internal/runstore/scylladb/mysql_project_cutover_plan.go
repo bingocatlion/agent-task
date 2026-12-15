@@ -152,6 +152,14 @@ func bindMySQLScyllaCutoverPlan(decision MySQLScyllaWorkerRecommissionDecision, 
 }
 
 func (target *mySQLScyllaTarget) readCutoverTables(ctx context.Context, baseline *scyllaRecommissionBaseline) ([]MySQLScyllaCutoverTable, error) {
+	current, err := target.cutoverTableInventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return baseline.matchCutoverTables(target.recommission.catalog, current)
+}
+
+func (target *mySQLScyllaTarget) cutoverTableInventory(ctx context.Context) ([]MySQLScyllaCutoverTable, error) {
 	const query = "SELECT table_name,id FROM system_schema.tables WHERE keyspace_name=?"
 	rows := target.admin.QueryWithContext(ctx, query, target.candidate.Administrator.Keyspace).Consistency(gocql.One).Iter()
 	var current []MySQLScyllaCutoverTable
@@ -173,7 +181,7 @@ func (target *mySQLScyllaTarget) readCutoverTables(ctx context.Context, baseline
 	if target.cutoverCatalog != nil && cutoverID != target.cutoverCatalog.tableID {
 		return nil, errors.New("ScyllaDB cutover could not verify the v29 journal identity")
 	}
-	return baseline.matchCutoverTables(target.recommission.catalog, current)
+	return current, nil
 }
 
 // The live v26 projection excludes both journals. Bind their independently

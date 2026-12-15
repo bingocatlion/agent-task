@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
+)
+
+const (
+	cutoverFixtureAPIPasswordEnv    = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_API_PASSWORD"
+	cutoverFixtureWorkerPasswordEnv = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_WORKER_PASSWORD"
+	cutoverFixtureLogin             = "cutover-fixture-operator"
+)
+
+func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
+	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	authorization := scyllaReverseReceiptDigest(terminal)
+	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true", "AGENTFLOW_PLATFORM_ADMINS=" + cutoverFixtureLogin}
+	for _, setting := range f.environment(f.cli.source) {
+		name, _, _ := strings.Cut(setting, "=")
+		switch name {
+		case executionScyllaEnv + "HOSTS", executionScyllaEnv + "PORT", executionScyllaEnv + "DATACENTER",
+			executionScyllaEnv + "KEYSPACE", executionScyllaEnv + "TLS_SERVER_NAME", executionScyllaEnv + "CA_FILE",
+			"AGENTFLOW_SESSION_SECRET", scyllaMigrationSourceEnv, scyllaOfflineEnv + "ADMIN_USERNAME",
+			scyllaOfflineEnv + "STAGE_USERNAME", scyllaOfflineEnv + "VERIFY_USERNAME":
+			env = append(env, setting)
+		}
+	}
+	env = append(env, scyllaCutoverRuntimeEnv+"AUDITOR_USERNAME="+auditorRole,
+		scyllaReturnAuditorPasswordEnv+"="+auditorPassword, reverseMySQLReaderEnv+"="+candidate.readerDSN)
+	command := func(role, username, password, digest, addr string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-role="+role, "-addr="+addr, "-worker-concurrency=1")
+		cmd.Dir = f.cli.workdir
+		cmd.Env = append(append([]string{}, env...), scyllaCutoverRuntimeEnv+"USERNAME="+username,
+			scyllaCutoverRuntimeEnv+"PASSWORD="+password, scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256="+digest)
+		return cmd
+	}
+	cfg := f.candidate.Administrator
+	cfg.Username, cfg.Password = auditorRole, auditorPassword
+	reader, err := scylladb.OpenConnection(ctx, cfg)
+	if err != nil {
+		t.Fatal("could not connect the independent cutover runtime observer")
+	}
+	defer reader.Close()
+	heartbeats := func() map[string]string {
+		t.Helper()
+		ret := map[string]string{}
+		rows := reader.QueryWithContext(ctx, "SELECT role,instance_id FROM "+f.table("engine_instances")).Consistency(gocql.LocalQuorum).Iter()
+		var role, id string
+		for rows.Scan(&role, &id) {
+			if (role != "api" && role != "worker") || ret[role] != "" || id == "" {
+				t.Fatal("unexpected active engine in the isolated runtime fixture")
+			}
+			ret[role] = id
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal("could not audit active cutover engines")
+		}
+		return ret
+	}
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, apiPassword, workerPassword, candidate.readerDSN))
+	const addr = "127.0.0.1:0"
+	reject := func(cmd *exec.Cmd, expected string) {
+		t.Helper()
+		output, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(output), expected) ||
+			strings.Contains(string(output), " listening on ") || strings.Contains(string(output), " Worker ready ") || len(heartbeats()) != 0 {
+			t.Fatalf("expected cutover refusal %q before serving or heartbeat, got %v: %s", expected, err, redact.Replace(string(output)))
+		}
+	}
+	reject(command("api", cutoverFixtureAPIRole, apiPassword, strings.Repeat("0", 64), addr), "SHA-256")
+	reject(command("worker", f.intent.RuntimeRole, workerPassword, authorization, addr), "exact terminal authorization for this service")
+	func() {
+		mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST_ONLY super_read_only = OFF")
+		defer mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST_ONLY super_read_only = ON")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "original MySQL baseline")
+	}()
+	func() {
+		candidate.exec(t, "SET PERSIST_ONLY super_read_only = OFF")
+		defer candidate.exec(t, "SET PERSIST_ONLY super_read_only = ON")
+		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "returned MySQL archive")
+	}()
+
+	startAPI := func(address string) (*cutoverFixtureProcess, string) {
+		t.Helper()
+		p := startCutoverFixtureProcess(t, command("api", cutoverFixtureAPIRole, apiPassword, authorization, address), redact)
+		var base string
+		awaitCutoverFixture(t, ctx, "ordinary API listener", func() bool {
+			const prefix = "Mantis execution api listening on "
+			_, trailing, found := strings.Cut(p.runningLog(t), prefix)
+			base, _, _ = strings.Cut(trailing, "\n")
+			return found && strings.HasPrefix(base, "http://127.0.0.1:")
+		})
+		return p, base
+	}
+	startWorker := func() *cutoverFixtureProcess {
+		t.Helper()
+		p := startCutoverFixtureProcess(t, command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), redact)
+		awaitCutoverFixture(t, ctx, "ordinary Worker readiness", func() bool {
+			return strings.Contains(p.runningLog(t), "ScyllaDB execution Worker ready")
+		})
+		return p
+	}
+	api, base := startAPI(addr)
+	worker := startWorker()
+	started := heartbeats()
+	if started["api"] == "" || started["worker"] == "" {
+		t.Fatal("ordinary API and Worker did not publish distinct role heartbeats")
+	}
+	var session *http.Cookie
+	call := func(method, path string, body, result any, status int) []*http.Cookie {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			var err error
+			raw, err = json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if session != nil {
+			req.AddCookie(session)
+		}
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatalf("%s %s transport: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			t.Fatalf("%s %s returned %d, want %d: %s", method, path, resp.StatusCode, status, redact.Replace(string(data)))
+		}
+		if result != nil {
+			if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+				t.Fatalf("%s %s response: %v", method, path, err)
+			}
+		}
+		return resp.Cookies()
+	}
+	var identity struct{ User domain.User }
+	cookies := call(http.MethodPost, "/api/auth/register", map[string]string{
+		"login": cutoverFixtureLogin, "password": "cutover-fixture-only-passphrase",
+	}, &identity, http.StatusOK)
+	for _, cookie := range cookies {
+		if cookie.Value != "" && cookie.HttpOnly {
+			session = cookie
+			break
+		}
+	}
+	if session == nil || identity.User.ID <= 0 {
+		t.Fatal("ordinary API did not return an authenticated operator")
+	}
+	const project, workflow, sandbox = "cutover-workbench", "cutover-workflow", "cutover-sandbox"
+	const proof = "Mantis v29 Runner proof"
+	call(http.MethodPut, "/api/projects", domain.Project{ID: project, Name: "Cutover runtime", OwnerID: identity.User.ID}, nil, http.StatusOK)
+	call(http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandbox, ProjectID: project, Name: "Native proof",
+		Driver: domain.SandboxDriverNative}, nil, http.StatusOK)
+	call(http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: workflow, ProjectID: project, Name: "Cutover with review",
+		SandboxProfileID: sandbox,
+		Nodes: []domain.WorkflowNode{
+			{ID: "proof", Type: "script", Name: "Proof", Script: "printf '%s\\n' '" + proof + "'; printf '%s' '" + proof + "' > proof.txt",
+				ArtifactOutputs: []domain.ArtifactContract{{Name: "proof", Path: "proof.txt", Required: true}}},
+			{ID: "gate", Type: "approval", Name: "Review"},
+		},
+		Edges: []domain.WorkflowEdge{{ID: "proof-gate", Source: "proof", Target: "gate", When: "success"}},
+	}, nil, http.StatusOK)
+	call(http.MethodPost, "/api/workflows/"+workflow+"/publish", nil, nil, http.StatusOK)
+	var bind struct{ Code string }
+	call(http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
+	if bind.Code == "" {
+		t.Fatal("ordinary API did not issue a Runner binding")
+	}
+	runnerRoot := t.TempDir()
+	runnerState, workspace := filepath.Join(runnerRoot, "runner.json"), filepath.Join(runnerRoot, "workspace")
+	runnerCmd := exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "v29-cutover",
+		"-state", runnerState, "-workspace", workspace, "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
+	runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
+	runner := startCutoverFixtureProcess(t, runnerCmd, reverseHandoffFixtureRedactor([]string{bind.Code}))
+	var runnerID string
+	awaitCutoverFixture(t, ctx, "actual Runner online", func() bool {
+		runner.runningLog(t)
+		var state struct{ RunnerID string }
+		data, err := os.ReadFile(runnerState)
+		if err != nil || json.Unmarshal(data, &state) != nil || state.RunnerID == "" {
+			return false
+		}
+		var listed []domain.Runner
+		call(http.MethodGet, "/api/runners?mine=1", nil, &listed, http.StatusOK)
+		for _, item := range listed {
+			if item.ID == state.RunnerID && item.Status == domain.RunnerStatusOnline && item.OwnerUserID == identity.User.ID {
+				runnerID = item.ID
+				return true
+			}
+		}
+		return false
+	})
+	call(http.MethodPut, "/api/runners/"+runnerID+"/shared-projects", map[string][]string{"projectIds": {project}}, nil, http.StatusOK)
+
+	read := func(id string) domain.Run {
+		var run domain.Run
+		call(http.MethodGet, "/api/runs/"+id, nil, &run, http.StatusOK)
+		return run
+	}
+	historical := read(historicalRunID)
+	if historical.ID != historicalRunID || historical.Status != "succeeded" {
+		t.Fatal("the ordinary API could not read the original completed run")
+	}
+	dispatch := func(key string) domain.Run {
+		var run domain.Run
+		call(http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": project, "workflowId": workflow,
+			"dispatchKey": key, "runnerId": runnerID}, &run, http.StatusCreated)
+		if run.ID == "" || run.ExecutionContext.ExecutionRunnerID != runnerID {
+			t.Fatal("ordinary dispatch did not pin the Runner")
+		}
+		return run
+	}
+	verifySettled := func(key, id string) {
+		var receipt struct {
+			ID      string `json:"id"`
+			Settled bool   `json:"dispatchSettled"`
+		}
+		awaitCutoverFixture(t, ctx, "persisted dispatch and workspace cleanup", func() bool {
+			call(http.MethodGet, "/api/runs/by-dispatch-key/"+url.PathEscape(key)+"?projectId="+project, nil, &receipt, http.StatusOK)
+			return receipt.ID == id && receipt.Settled
+		})
+		if _, err := os.Stat(filepath.Join(workspace, "runs", id, "workspace")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("settled run retained its workspace: %v", err)
+		}
+	}
+	execute := func(key string) domain.Run {
+		dispatched := dispatch(key)
+		var waiting domain.Run
+		awaitCutoverFixture(t, ctx, "actual Runner script followed by manual approval", func() bool {
+			runner.runningLog(t)
+			worker.runningLog(t)
+			waiting = read(dispatched.ID)
+			if domain.TerminalRunStatus(waiting.Status) {
+				t.Fatalf("run reached %s before approval: %+v", waiting.Status, waiting.Nodes["proof"])
+			}
+			return waiting.Status == "waiting" && waiting.Nodes["gate"] != nil && waiting.Nodes["gate"].Status == "waiting_approval"
+		})
+		if node := waiting.Nodes["proof"]; node == nil || node.Attempt != 1 || !strings.Contains(node.Output, proof) {
+			t.Fatal("original Runner output is missing from the pending review")
+		}
+		gate := waiting.Nodes["gate"]
+		call(http.MethodPost, "/api/runs/"+waiting.ID+"/approve", domain.HumanDecision{NodeID: gate.NodeID, Context: "Reviewed v29 proof",
+			Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}, nil, http.StatusOK)
+		verifySettled(key, waiting.ID)
+		finished := read(waiting.ID)
+		node := finished.Nodes["gate"]
+		if finished.Status != "succeeded" || node == nil || node.Approval == nil || node.Approval.UserID != identity.User.ID {
+			t.Fatal("original run lost its approved terminal decision")
+		}
+		var scriptArtifact, approvalArtifact bool
+		for _, artifact := range finished.Artifacts {
+			scriptArtifact = scriptArtifact || (artifact.NodeID == "proof" && artifact.Name == "proof" && artifact.ID != "")
+			approvalArtifact = approvalArtifact || (artifact.NodeID == "gate" && artifact.Name == "decision" && artifact.ID != "")
+		}
+		if !scriptArtifact || !approvalArtifact {
+			t.Fatal("original run did not retain both the Runner and approval artifacts")
+		}
+		return finished
+	}
+	first, second := execute("cutover-ordinary-one"), execute("cutover-ordinary-two")
+	if first.ID == second.ID {
+		t.Fatal("distinct requests shared a Run")
+	}
+	worker.stop(t)
+	api.stop(t)
+	if len(heartbeats()) != 0 {
+		t.Fatal("graceful cutover shutdown left active engine records")
+	}
+	api, base = startAPI(strings.TrimPrefix(base, "http://"))
+	worker = startWorker()
+	restarted := heartbeats()
+	if restarted["api"] == "" || restarted["worker"] == "" ||
+		restarted["api"] == started["api"] || restarted["worker"] == started["worker"] {
+		t.Fatal("API or Worker restart reused its prior process heartbeat")
+	}
+	for i, original := range []domain.Run{first, second} {
+		key := []string{"cutover-ordinary-one", "cutover-ordinary-two"}[i]
+		verifySettled(key, original.ID)
+		if restored := read(original.ID); restored.Revision != original.Revision || restored.Status != original.Status ||
+			restored.Nodes["gate"] == nil || restored.Nodes["gate"].Approval == nil || restored.Nodes["gate"].Approval.UserID != identity.User.ID {
+			t.Fatal("restart changed the original Run revision or approval")
+		}
+		if replayed := dispatch(key); replayed.ID != original.ID {
+			t.Fatal("restart changed the original idempotent dispatch result")
+		}
+	}
+	if after := read(historicalRunID); after.Revision != historical.Revision || after.Status != historical.Status {
+		t.Fatal("ordinary writes or restart changed the original cutover history")
+	}
+	execute("cutover-after-restart")
+	runner.stop(t)
+	worker.stop(t)
+	api.stop(t)
+	if len(heartbeats()) != 0 {
+		t.Fatal("cutover runtime processes left live heartbeat records")
+	}
+	t.Log("RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences")
+}
+
+type cutoverFixtureProcess struct {
+	cmd    *exec.Cmd
+	done   chan struct{}
+	err    error
+	log    string
+	redact *strings.Replacer
+}
+
+func startCutoverFixtureProcess(t *testing.T, cmd *exec.Cmd, redact *strings.Replacer) *cutoverFixtureProcess {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "process.log")
+	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	p := &cutoverFixtureProcess{cmd: cmd, done: make(chan struct{}), log: path, redact: redact}
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		p.err = cmd.Wait()
+		close(p.done)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-p.done:
+		default:
+			_ = p.cmd.Process.Kill()
+			<-p.done
+		}
+	})
+	return p
+}
+
+func (p *cutoverFixtureProcess) runningLog(t *testing.T) string {
+	t.Helper()
+	log, _ := os.ReadFile(p.log)
+	select {
+	case <-p.done:
+		t.Fatalf("cutover fixture process exited: %v: %s", p.err, p.redact.Replace(string(log)))
+	default:
+	}
+	return string(log)
+}
+
+func (p *cutoverFixtureProcess) stop(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.done:
+		if p.err != nil {
+			log, _ := os.ReadFile(p.log)
+			t.Fatalf("cutover fixture process shutdown: %v: %s", p.err, p.redact.Replace(string(log)))
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatal("cutover fixture process failed to stop on SIGTERM")
+	}
+}
+
+func awaitCutoverFixture(t *testing.T, ctx context.Context, label string, ready func() bool) {
+	t.Helper()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("cutover fixture timed out waiting for %s", label)
+		case <-tick.C:
+		}
+	}
+}

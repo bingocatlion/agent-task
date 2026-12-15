@@ -60,6 +60,29 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 		log.Printf("ScyllaDB execution Worker ready worker_id=%s schema_version=%d keyspace=%s", workerID, version, config.Keyspace)
 		return worker.Run(ctx)
 	}
+	if scyllaCutoverRuntimeConfigured() {
+		var worker scyllaworker.Service
+		var cleanup func()
+		session, err := openScyllaCutoverRuntime(startup, config, "worker", func(ctx context.Context, session *gocql.Session) (func(), error) {
+			var err error
+			worker, err = openScyllaExecutionWorker(ctx, session, config.Keyspace, false)
+			if err != nil {
+				return nil, err
+			}
+			cleanup = func() { removeScyllaWorkerHeartbeat(worker.Instances, workerID) }
+			worker.RequireHeartbeat, worker.FirstHeartbeatAt = true, time.Now()
+			if err := worker.Instances.HeartbeatInstance(ctx, instance, scyllaworker.ServiceHeartbeatTTL); err != nil {
+				return cleanup, fmt.Errorf("publish ScyllaDB execution Worker heartbeat: %w", err)
+			}
+			return cleanup, nil
+		})
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		defer cleanup()
+		return run(worker, scyllaCutoverCatalogVersion)
+	}
 	if scyllaRecommissionWorkerConfigured() {
 		stores, err := startScyllaRecommissionWorker(startup, config, instance)
 		if err != nil {

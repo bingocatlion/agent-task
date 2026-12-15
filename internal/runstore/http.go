@@ -38,6 +38,13 @@ type WorkflowMetricsReader interface {
 	WorkflowMetricsForFilter(filter domain.AnalyticsFilter) ([]domain.WorkflowMetrics, error)
 }
 
+// FixedWorkflowMetricsReader aggregates project-scoped execution history with
+// the same catalog snapshot the caller uses to filter workflow visibility.
+// Only nil projects grants unrestricted access. An empty slice matches none.
+type FixedWorkflowMetricsReader interface {
+	FixedWorkflowMetrics(ctx context.Context, projects []string, defs []domain.WorkflowDefinition) ([]domain.WorkflowMetrics, error)
+}
+
 // ProjectArchiveRunReader projects unfinished run scopes for the ordinary
 // project archive check. It includes explicitly scoped runs and legacy
 // candidates whose issue scope the caller resolves through its issue store.

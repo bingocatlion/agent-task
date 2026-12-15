@@ -402,4 +402,62 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	}
 	dispatch["input"] = "changed hub input"
 	request(http.MethodPost, dispatchPath, dispatch, member, http.StatusConflict, nil)
+
+	t.Run("workflow_metrics", func(t *testing.T) {
+		const path = "/api/workflow-metrics"
+		const shared = "shared-metrics"
+		def := domain.WorkflowDefinition{ID: shared, Name: "Shared report", ProjectID: projectID, Shared: true, AutoSelectSandbox: true,
+			Nodes: []domain.WorkflowNode{{ID: "gate", Name: "Gate", Type: "approval"}}}
+		if err := workflows.PutWorkflow(def); err != nil {
+			t.Fatal(err)
+		}
+		seed := func(project string, user int64, tokens int64) string {
+			t.Helper()
+			proposal := domain.Run{WorkflowID: shared, WorkflowSnapshot: def, Status: "running",
+				ExecutionContext: domain.TelemetryContext{ProjectID: project, ResponsibleUserID: user, ExecutionRunnerID: machine.RunnerID, ExecutionMode: domain.ExecutionModeRunner, ExecutionPinned: true},
+				Usage:            domain.TokenUsage{TotalTokens: tokens}, Nodes: map[string]*domain.NodeRun{"gate": {NodeID: "gate", Status: "pending"}}}
+			saved, created, err := runs.CreateDispatchedRunContext(ctx, proposal, runstore.Dispatch{ProjectID: project, DispatchKey: "metrics-" + project, Fingerprint: strings.Repeat("e", 64)})
+			if err != nil || !created {
+				t.Fatalf("seed metrics: created=%v err=%v", created, err)
+			}
+			return saved.ID
+		}
+		a, b := seed(projectID, memberID, 17), seed(otherID, outsiderID, 29)
+		read := func(headers map[string]string, query string) map[string]domain.WorkflowMetrics {
+			t.Helper()
+			var rows []domain.WorkflowMetrics
+			request(http.MethodGet, path+query, nil, headers, http.StatusOK, &rows)
+			result := map[string]domain.WorkflowMetrics{}
+			for _, m := range rows {
+				result[m.WorkflowID] = m
+			}
+			return result
+		}
+		request(http.MethodGet, path+"?projectId="+otherID, nil, viewer, http.StatusForbidden, nil)
+		for _, query := range []string{"", "?projectId=" + projectID} {
+			rows := read(viewer, query)
+			m := rows[shared]
+			if m.TotalRuns != 1 || m.TotalTokens != 17 || len(m.RecentRuns) != 1 || m.RecentRuns[0].ID != a || len(m.NodeMetrics) != 1 || m.NodeMetrics[0].Name != "Gate" {
+				t.Fatalf("project scope %q: %+v", query, m)
+			}
+			approved := rows[workflowID]
+			if approved.SucceededRuns != 1 || approved.AverageDuration != lookup.Nodes["review"].FinishedAt.Sub(run.CreatedAt).Milliseconds() {
+				t.Fatalf("approved metrics: %+v", approved)
+			}
+		}
+		other := read(outsider, "")
+		if m := other[shared]; m.TotalRuns != 1 || m.TotalTokens != 29 || len(m.RecentRuns) != 1 || m.RecentRuns[0].ID != b || other[workflowID].WorkflowID != "" {
+			t.Fatalf("other project metrics: %+v", other)
+		}
+		_, empty := register("native-metrics-empty")
+		if m := read(empty, "")[shared]; m.WorkflowID != shared || m.TotalRuns != 0 || m.LastRunAt != nil || len(m.RecentRuns) != 0 {
+			t.Fatalf("empty project set: %+v", m)
+		}
+		if err := workflows.DeleteWorkflow(shared); err != nil {
+			t.Fatal(err)
+		}
+		if m := read(viewer, "")[shared]; m.TotalRuns != 1 || len(m.NodeMetrics) != 1 || m.NodeMetrics[0].Name != "gate" {
+			t.Fatalf("retired workflow metrics: %+v", m)
+		}
+	})
 }

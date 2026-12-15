@@ -271,6 +271,11 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		g.POST("/api/issues/:id/reopen", issues.changeFixedIssueClosure(true))
 	}
 
+	if _, ok := storage.Runs.(runstore.FixedWorkflowMetricsReader); ok {
+		if _, ok := storage.Workflows.(workflowMetricsCatalog); ok {
+			g.GET("/api/workflow-metrics", run.workflowMetrics)
+		}
+	}
 	g.GET("/api/runs", run.runs)
 	g.POST("/api/runs", run.runs)
 	g.POST("/api/runs/dispatch", run.runs)

@@ -1,4 +1,4 @@
-package repo
+package analyticsreport
 
 import (
 	"testing"

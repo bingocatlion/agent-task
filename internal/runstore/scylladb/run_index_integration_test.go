@@ -198,6 +198,19 @@ func TestScyllaExecutionRunIndexSkipsUncommittedAndStaleCandidates(t *testing.T)
 	list, err = first.ListExecutionRunHeaders(ctx, []string{"not-the-original-scope"}, 0)
 	checkListRunIDs(t, list, err)
 
+	metrics := &ExecutionRunHTTPRepo{RunsRepo: peer}
+	for _, projects := range [][]string{nil, {project, project}} {
+		rows, err := metrics.FixedWorkflowMetrics(ctx, projects, nil)
+		if err != nil || len(rows) != 1 || rows[0].TotalRuns != 3 || len(rows[0].RecentRuns) != 3 ||
+			rows[0].RecentRuns[0].ID != current.ID || rows[0].RecentRuns[1].ID != pair[1] || rows[0].RecentRuns[2].ID != pair[0] {
+			t.Fatalf("metrics included stale candidates or lost history: %+v err=%v", rows, err)
+		}
+	}
+	for _, projects := range [][]string{{}, {"not-the-original-scope"}} {
+		if rows, err := metrics.FixedWorkflowMetrics(ctx, projects, nil); err != nil || len(rows) != 0 {
+			t.Fatalf("scope %v: %+v err=%v", projects, rows, err)
+		}
+	}
 	filtered, err := first.readRunIndexMonth(ctx, []*runIndexPartition{&wrong[0]}, 42, 1)
 	checkListRunIDs(t, filtered, err, current.ID)
 	if access, found, err := first.RunAccess(orphanID); err != nil || found || access.ID != "" {

@@ -231,7 +231,11 @@ func (r *WorkflowsRepo) workflowCandidates(ctx context.Context, genericOnly bool
 }
 
 func (r *WorkflowsRepo) workflowCatalog(genericOnly bool) ([]workflowRow, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), workflowTimeout)
+	return r.workflowCatalogContext(context.Background(), genericOnly)
+}
+
+func (r *WorkflowsRepo) workflowCatalogContext(ctx context.Context, genericOnly bool) ([]workflowRow, error) {
+	ctx, cancel := context.WithTimeout(ctx, workflowTimeout)
 	defer cancel()
 	candidates, err := r.workflowCandidates(ctx, genericOnly)
 	if err != nil {
@@ -273,9 +277,19 @@ func (r *WorkflowsRepo) workflowCatalog(genericOnly bool) ([]workflowRow, error)
 }
 
 func (r *WorkflowsRepo) Workflows() []domain.WorkflowDefinition {
-	rows, err := r.workflowCatalog(false)
+	defs, err := r.WorkflowsContext(context.Background())
 	if err != nil {
 		return []domain.WorkflowDefinition{}
+	}
+	return defs
+}
+
+// WorkflowsContext distinguishes an unavailable catalog from a genuinely
+// empty one when deciding which workflows are visible in execution reports.
+func (r *WorkflowsRepo) WorkflowsContext(ctx context.Context) ([]domain.WorkflowDefinition, error) {
+	rows, err := r.workflowCatalogContext(ctx, false)
+	if err != nil {
+		return nil, err
 	}
 	var ordinary, generic []domain.WorkflowDefinition
 	for _, row := range rows {
@@ -284,7 +298,7 @@ func (r *WorkflowsRepo) Workflows() []domain.WorkflowDefinition {
 		}
 		wf, err := row.definition()
 		if err != nil {
-			return []domain.WorkflowDefinition{}
+			return nil, err
 		}
 		if row.generic {
 			generic = append(generic, wf)
@@ -296,7 +310,7 @@ func (r *WorkflowsRepo) Workflows() []domain.WorkflowDefinition {
 		return cmp.Or(b.UpdatedAt.Compare(a.UpdatedAt), cmp.Compare(b.ID, a.ID))
 	})
 	slices.SortFunc(generic, func(a, b domain.WorkflowDefinition) int { return cmp.Compare(a.ID, b.ID) })
-	return append(append([]domain.WorkflowDefinition{}, ordinary...), generic...)
+	return append(append([]domain.WorkflowDefinition{}, ordinary...), generic...), nil
 }
 
 func (r *WorkflowsRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {

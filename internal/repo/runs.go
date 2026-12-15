@@ -1634,143 +1634,13 @@ func (r *RunsRepo) WorkflowMetricsFor(projectID string) []domain.WorkflowMetrics
 }
 
 func (r *RunsRepo) WorkflowMetricsForFilter(filter domain.AnalyticsFilter) ([]domain.WorkflowMetrics, error) {
-	metrics := map[string]*domain.WorkflowMetrics{}
-	nodeDurations := map[string]map[string]int64{}
-	workflowDefs := map[string]domain.WorkflowDefinition{}
-	for _, workflow := range r.catalog.Workflows() {
-		workflowDefs[workflow.ID] = workflow
-		metrics[workflow.ID] = &domain.WorkflowMetrics{WorkflowID: workflow.ID}
-		nodeDurations[workflow.ID] = map[string]int64{}
-	}
+	defs := r.catalog.Workflows()
 	runs, err := r.RunSummariesFor(filter, "")
-	sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt.After(runs[j].CreatedAt) })
-	durations := map[string]int64{}
-	terminal := map[string]int{}
+	a := analyticsreport.NewWorkflowAccumulator(defs, time.Now().UTC())
 	for _, run := range runs {
-		m := metrics[run.WorkflowID]
-		if m == nil {
-			m = &domain.WorkflowMetrics{WorkflowID: run.WorkflowID}
-			metrics[run.WorkflowID] = m
-			nodeDurations[run.WorkflowID] = map[string]int64{}
-		}
-		m.TotalRuns++
-		m.TotalTokens += run.Usage.TotalTokens
-		m.TotalToolCalls += run.ToolCalls
-		m.TotalArtifacts += runArtifactCount(run)
-		switch run.Status {
-		case "running":
-			// 超过 4 分钟没有任何进度的 running 视为中断残留，不计入「进行中」。
-			if run.UpdatedAt.IsZero() || time.Since(run.UpdatedAt) > 4*time.Minute {
-				break
-			}
-			m.ActiveRuns++
-		case "waiting":
-			m.WaitingRuns++
-		case "succeeded":
-			m.SucceededRuns++
-			terminal[run.WorkflowID]++
-		case "failed":
-			m.FailedRuns++
-			terminal[run.WorkflowID]++
-		case "cancelled":
-			m.CancelledRuns++
-		}
-		reworks := 0
-		for _, node := range run.Nodes {
-			reworks += node.ReworkCount
-		}
-		if reworks > 0 {
-			m.ReworkedRuns++
-		}
-		duration := runDuration(run, time.Now().UTC())
-		if duration > 0 && (run.Status == "succeeded" || run.Status == "failed") {
-			durations[run.WorkflowID] += duration
-		}
-		if len(m.RecentRuns) < 5 {
-			m.RecentRuns = append(m.RecentRuns, domain.RunSummary{ID: run.ID, Status: run.Status, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, DurationMs: duration, ReworkCount: reworks, TotalTokens: run.Usage.TotalTokens, ToolCalls: run.ToolCalls, Artifacts: runArtifactCount(run)})
-		}
-		if m.LastRunAt == nil {
-			createdAt := run.CreatedAt
-			m.LastRunAt = &createdAt
-			m.LastRunStatus = run.Status
-		}
-		accumulateNodeMetrics(m, run, workflowDefs[run.WorkflowID], nodeDurations[run.WorkflowID])
+		a.Add(run)
 	}
-	out := make([]domain.WorkflowMetrics, 0, len(metrics))
-	for id, m := range metrics {
-		if m.TotalRuns > 0 {
-			m.ClosureRate = float64(m.SucceededRuns) * 100 / float64(m.TotalRuns)
-			m.ReworkRate = float64(m.ReworkedRuns) * 100 / float64(m.TotalRuns)
-		}
-		if terminal[id] > 0 {
-			m.SuccessRate = float64(m.SucceededRuns) * 100 / float64(terminal[id])
-			m.AverageDuration = durations[id] / int64(terminal[id])
-		}
-		for i := range m.NodeMetrics {
-			nm := &m.NodeMetrics[i]
-			completed := nm.Succeeded + nm.Failed
-			if completed > 0 {
-				nm.SuccessRate = float64(nm.Succeeded) * 100 / float64(completed)
-				nm.AverageDuration = nodeDurations[id][nm.NodeID] / int64(completed)
-			}
-		}
-		item := *m
-		if item.TotalRuns == 0 {
-			item.LastRunAt = nil
-			item.LastRunStatus = ""
-		}
-		out = append(out, item)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		var left, right time.Time
-		if out[i].LastRunAt != nil {
-			left = *out[i].LastRunAt
-		}
-		if out[j].LastRunAt != nil {
-			right = *out[j].LastRunAt
-		}
-		return left.After(right)
-	})
-	return out, err
-}
-
-// accumulateNodeMetrics folds one run's node results into m.NodeMetrics,
-// appending a metric (named from def, falling back to the node ID) for nodes
-// not seen before, and adds finished node durations to durations by node ID.
-func accumulateNodeMetrics(m *domain.WorkflowMetrics, run domain.Run, def domain.WorkflowDefinition, durations map[string]int64) {
-	index := map[string]int{}
-	for i := range m.NodeMetrics {
-		index[m.NodeMetrics[i].NodeID] = i + 1
-	}
-	for nodeID, node := range run.Nodes {
-		pos := index[nodeID] - 1
-		if pos < 0 {
-			name := nodeID
-			for _, definition := range def.Nodes {
-				if definition.ID == nodeID {
-					name = definition.Name
-				}
-			}
-			m.NodeMetrics = append(m.NodeMetrics, domain.WorkflowNodeMetric{NodeID: nodeID, Name: name})
-			pos = len(m.NodeMetrics) - 1
-		}
-		nm := &m.NodeMetrics[pos]
-		if node.Attempt > 0 {
-			nm.Executions += node.Attempt
-		}
-		switch node.Status {
-		case "succeeded":
-			nm.Succeeded++
-		case "failed":
-			nm.Failed++
-		case "waiting_approval":
-			nm.Waiting++
-		}
-		nm.Reworks += node.ReworkCount
-		if !node.StartedAt.IsZero() && !node.FinishedAt.IsZero() {
-			durations[nodeID] += node.FinishedAt.Sub(node.StartedAt).Milliseconds()
-		}
-	}
+	return a.Metrics(), err
 }
 
 // parallel waits for a set of concurrent loads and returns the first error.
@@ -1794,10 +1664,7 @@ func parallel(fns ...func() error) error {
 }
 
 func runArtifactCount(run domain.Run) int {
-	if run.ArtifactCount > 0 {
-		return run.ArtifactCount
-	}
-	return len(run.Artifacts)
+	return analyticsreport.RunArtifactCount(run)
 }
 
 // ---------- duration helpers ----------
@@ -1807,11 +1674,7 @@ func runEndedAt(run domain.Run, now time.Time) time.Time {
 }
 
 func runDuration(run domain.Run, now time.Time) int64 {
-	end := runEndedAt(run, now)
-	if run.CreatedAt.IsZero() || end.Before(run.CreatedAt) {
-		return 0
-	}
-	return end.Sub(run.CreatedAt).Milliseconds()
+	return analyticsreport.RunDuration(run, now)
 }
 
 // runExecutionDuration 统计 LOOP 节点真实执行耗时之和：Σ(节点 FinishedAt − StartedAt)。

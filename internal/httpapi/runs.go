@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -102,14 +103,13 @@ func (h *runsHandlers) analytics(c *gin.Context) {
 	c.JSON(200, snap)
 }
 
+type workflowMetricsCatalog interface {
+	WorkflowsContext(context.Context) ([]domain.WorkflowDefinition, error)
+}
+
 func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	if projectID != "" && !h.requireProjectReader(c, projectID) {
-		return
-	}
-	reader, ok := h.runHTTPStorage().(runstore.WorkflowMetricsReader)
-	if !ok {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
 		return
 	}
 	allowedProjects, restricted := h.visibleProjectIDSet(c.Request)
@@ -123,7 +123,38 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 			}
 		}
 	}
-	metrics, err := reader.WorkflowMetricsForFilter(filter)
+	var metrics []domain.WorkflowMetrics
+	var err error
+	var lookup func(string) (domain.WorkflowDefinition, bool)
+	if reader, ok := h.runHTTPStorage().(runstore.FixedWorkflowMetricsReader); ok {
+		catalog, ok := h.workflowCatalog().(workflowMetricsCatalog)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
+			return
+		}
+		defs, loadErr := catalog.WorkflowsContext(c.Request.Context())
+		if loadErr != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
+			return
+		}
+		byID := make(map[string]domain.WorkflowDefinition, len(defs))
+		for _, def := range defs {
+			byID[def.ID] = def
+		}
+		lookup = func(id string) (domain.WorkflowDefinition, bool) { wf, ok := byID[id]; return wf, ok }
+		projects := filter.ProjectIDs
+		if projectID != "" {
+			projects = []string{projectID}
+		}
+		metrics, err = reader.FixedWorkflowMetrics(c.Request.Context(), projects, defs)
+	} else if reader, ok := h.runHTTPStorage().(runstore.WorkflowMetricsReader); ok {
+		metrics, err = reader.WorkflowMetricsForFilter(filter)
+		if restricted {
+			lookup = h.workflowCatalog().Workflow
+		}
+	} else {
+		err = errors.New("workflow metrics are unavailable")
+	}
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "workflow metrics are unavailable"})
 		return
@@ -131,7 +162,7 @@ func (h *runsHandlers) workflowMetrics(c *gin.Context) {
 	if restricted {
 		visible := make([]domain.WorkflowMetrics, 0, len(metrics))
 		for _, m := range metrics {
-			if wf, ok := h.workflowCatalog().Workflow(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
+			if wf, ok := lookup(m.WorkflowID); ok && !h.workflowVisible(wf, allowedProjects, true) {
 				continue
 			}
 			visible = append(visible, m)

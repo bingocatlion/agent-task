@@ -257,11 +257,26 @@ func (rows *runIndexMerge) Pop() any {
 func (r *RunsRepo) readRunIndexMonth(ctx context.Context, partitions []*runIndexPartition, responsibleID int64,
 	limit int,
 ) (result []domain.Run, err error) {
+	err = r.walkRunIndexMonth(ctx, partitions, limit, func(batch []runIndexCandidate) (int, error) {
+		verified, err := r.readIndexedRuns(ctx, batch, responsibleID, r.readCommandHeader)
+		result = append(result, verified...)
+		return limit - len(result), err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// walkRunIndexMonth merges bounded CQL pages. The consumer returns the next
+// batch budget, or zero when it has all the rows it needs.
+func (r *RunsRepo) walkRunIndexMonth(ctx context.Context, partitions []*runIndexPartition, budget int,
+	consume func([]runIndexCandidate) (int, error),
+) (err error) {
 	readers := make([]*runIndexReader, len(partitions))
 	defer func() {
 		for _, reader := range readers {
 			if reader != nil && reader.iter.Close() != nil {
-				result = nil
 				err = errors.Join(err, catalogFailure(ctx, "could not read ScyllaDB run index candidates"))
 			}
 		}
@@ -289,10 +304,10 @@ func (r *RunsRepo) readRunIndexMonth(ctx context.Context, partitions []*runIndex
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	var merge runIndexMerge
 	for _, reader := range readers {
@@ -300,8 +315,8 @@ func (r *RunsRepo) readRunIndexMonth(ctx context.Context, partitions []*runIndex
 			heap.Push(&merge, reader)
 		}
 	}
-	for merge.Len() != 0 && len(result) < limit {
-		batchSize := min(2*runReadParallelism, limit-len(result))
+	for merge.Len() != 0 && budget > 0 {
+		batchSize := min(2*runReadParallelism, budget)
 		batch := make([]runIndexCandidate, 0, batchSize)
 		for len(batch) < batchSize && merge.Len() != 0 {
 			reader := heap.Pop(&merge).(*runIndexReader)
@@ -310,17 +325,18 @@ func (r *RunsRepo) readRunIndexMonth(ctx context.Context, partitions []*runIndex
 				heap.Push(&merge, reader)
 			}
 		}
-		verified, err := r.readIndexedRunHeaders(ctx, batch, responsibleID)
+		budget, err = consume(batch)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		result = append(result, verified...)
 	}
-	return result, nil
+	return ctx.Err()
 }
 
-func (r *RunsRepo) readIndexedRunHeaders(ctx context.Context, candidates []runIndexCandidate,
-	responsibleID int64,
+type indexedRunProjection func(context.Context, string) (runCommand, error)
+
+func (r *RunsRepo) readIndexedRuns(ctx context.Context, candidates []runIndexCandidate,
+	responsibleID int64, read indexedRunProjection,
 ) ([]domain.Run, error) {
 	verified := make([]domain.Run, len(candidates))
 	group, reads := errgroup.WithContext(ctx)
@@ -328,7 +344,7 @@ func (r *RunsRepo) readIndexedRunHeaders(ctx context.Context, candidates []runIn
 	for i, candidate := range candidates {
 		group.Go(func() error {
 			var err error
-			verified[i], err = r.readIndexedRunHeader(reads, candidate, responsibleID)
+			verified[i], err = r.readIndexedRun(reads, candidate, responsibleID, read)
 			return err
 		})
 	}
@@ -344,8 +360,8 @@ func (r *RunsRepo) readIndexedRunHeaders(ctx context.Context, candidates []runIn
 	return out, nil
 }
 
-func (r *RunsRepo) readIndexedRunHeader(ctx context.Context, candidate runIndexCandidate,
-	responsibleID int64,
+func (r *RunsRepo) readIndexedRun(ctx context.Context, candidate runIndexCandidate,
+	responsibleID int64, read indexedRunProjection,
 ) (domain.Run, error) {
 	partition := candidate.partition
 	shards := runIndexGlobalShards
@@ -356,7 +372,7 @@ func (r *RunsRepo) readIndexedRunHeader(ctx context.Context, candidate runIndexC
 	if !valid || shard != partition.shard || candidate.created <= 0 || runIndexMonth(candidate.created) != partition.month {
 		return domain.Run{}, nil
 	}
-	command, err := r.readCommandHeader(ctx, candidate.address)
+	command, err := read(ctx, candidate.address)
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.state != commandActive {
 		return domain.Run{}, nil
 	}

@@ -27,6 +27,7 @@ import (
 const (
 	cutoverFixtureAPIPasswordEnv    = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_API_PASSWORD"
 	cutoverFixtureWorkerPasswordEnv = "MANTIS_EXECUTION_SCYLLADB_TEST_CUTOVER_WORKER_PASSWORD"
+	cutoverFixtureLogin             = "cutover-fixture-operator"
 )
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
@@ -36,11 +37,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
-	env := []string{
-		"AGENTFLOW_AUTH_REQUIRED=true",
-		"AGENTFLOW_LOCAL_LOGIN_USER=" + myScyllaFixtureActor,
-		"AGENTFLOW_PLATFORM_ADMINS=" + myScyllaFixtureActor,
-	}
+	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true"}
 	for _, setting := range f.environment(f.cli.source) {
 		name, _, _ := strings.Cut(setting, "=")
 		switch name {
@@ -172,15 +169,27 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		return resp.Cookies()
 	}
 	var identity struct{ User domain.User }
-	cookies := call(http.MethodPost, "/api/auth/local", nil, &identity, http.StatusOK)
+	cookies := call(http.MethodPost, "/api/auth/register", map[string]string{
+		"login": cutoverFixtureLogin, "password": "isolated-cutover-operator-passphrase",
+	}, &identity, http.StatusOK)
 	for _, cookie := range cookies {
 		if cookie.Name == "agentflow_user" && cookie.Value != "" && cookie.HttpOnly {
 			session = cookie
 			break
 		}
 	}
-	if session == nil || identity.User.ID != myScyllaFixtureUser {
-		t.Fatal("ordinary API did not authenticate the original migrated account")
+	if session == nil || identity.User.ID <= 0 {
+		t.Fatal("ordinary API did not authenticate the new operator")
+	}
+	// Historical actor identifiers are archived separately from login accounts.
+	// Give the new operator access to the restored project with the documented
+	// platform-admin allowlist after the ordinary registration has committed.
+	api.stop(t)
+	env = append(env, "AGENTFLOW_PLATFORM_ADMINS="+cutoverFixtureLogin)
+	api, base = startAPI(strings.TrimPrefix(base, "http://"))
+	started = heartbeats()
+	if started["api"] == "" || started["worker"] == "" {
+		t.Fatal("the restarted inspection API or the existing Worker lost its heartbeat")
 	}
 	const project, workflow, sandbox = "cutover-workbench", "cutover-workflow", "cutover-sandbox"
 	const proof = "Mantis v29 Runner proof"
@@ -237,6 +246,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	if historical.ID != historicalRunID || historical.Status != "succeeded" {
 		t.Fatal("the ordinary API could not read the original completed run")
 	}
+	readHistoricalProject := func() string {
+		t.Helper()
+		var projects []domain.Project
+		call(http.MethodGet, "/api/projects", nil, &projects, http.StatusOK)
+		for _, item := range projects {
+			if item.ID == myScyllaFixtureProject && item.Name != "" {
+				return item.Name
+			}
+		}
+		t.Fatal("the ordinary API omitted the restored project")
+		return ""
+	}
+	historicalProjectName := readHistoricalProject()
 	dispatch := func(key string) domain.Run {
 		var run domain.Run
 		call(http.MethodPost, "/api/runs/dispatch", map[string]string{"projectId": project, "workflowId": workflow,
@@ -322,6 +344,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	}
 	if after := read(historicalRunID); after.Revision != historical.Revision || after.Status != historical.Status {
 		t.Fatal("ordinary writes or restart changed the original cutover history")
+	}
+	if readHistoricalProject() != historicalProjectName {
+		t.Fatal("ordinary writes or restart changed the restored project name")
 	}
 	execute("cutover-after-restart")
 	runner.stop(t)

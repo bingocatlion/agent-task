@@ -1669,7 +1669,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 `e78f2e83` 的 ARM64 三库复验再次通过真实 Runner 与只读规划。SQL 029 安装子用例在旧离线清单处提前拒绝，因为该清单要求所有管理账号停用，安装阶段需要已指定的 DBA。SQL 029 未验收通过，夹具清理退出码为 0。 [安装首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49539531818)。
 
-`1a566082` 令外层与嵌套重读使用同一个阶段角色清单。真实三库复验通过 SQL 029 安装、签发、签发者停用后的独立重放，以及两个 MySQL 停写配置的反向检查。普通 API 和 Worker 带精确权限启动并各自发布心跳。流程停在首个登录请求，测试客户端遗漏同源 `Origin`，API 返回 403。修订夹具用已迁移的原账号经回环登录入口建立会话。4.4 仍待通过普通 HTTP 派发、真实 Runner、审批、持久重启与幂等重放。 [普通运行时首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49544849007)。
+`1a566082` 令外层与嵌套重读使用同一个阶段角色清单。真实三库复验通过 SQL 029 安装、签发、签发者停用后的独立重放，以及两个 MySQL 停写配置的反向检查。普通 API 和 Worker 带精确权限启动并各自发布心跳。首轮登录请求遗漏同源 `Origin`，API 返回 403。第二轮验证通过同源检查后，回环登录返回 404。用于历史数据的原操作者标识仍可对账，该夹具的普通账号目录没有对应登录记录。修订夹具使用公开注册入口创建测试操作者，再通过环境白名单授权其读取恢复项目。4.4 仍待通过普通 HTTP 派发、真实 Runner、审批、持久重启与幂等重放。 [普通运行时首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49544849007) · [历史账号诊断](https://github.com/bingocatlion/agent-task/actions/runs/49553676176)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

@@ -301,7 +301,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		platformSetting: &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
 		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.HTTPHostStorage()},
 		catalog:         &catalogHandlers{deps: d, workflowStore: workflowCatalog, assetStore: s.CatalogRepo},
-		businessDomains: &businessDomainsHandlers{deps: d, catalog: s.BusinessDomainsRepo},
+		businessDomains: &businessDomainsHandlers{deps: d, catalog: s.BusinessDomainsRepo, reportProjects: s.ProjectsRepo, reportReader: s.AnalyticsRepo},
 		insights:        &insightsHandlers{deps: d},
 		projects:        &projectsHandlers{deps: d, store: projectCatalog, archive: selectedSQLProjectArchive(d, projectCatalog)},
 		credentials:     &projectCredentialsHandlers{deps: d},
@@ -546,7 +546,6 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/openapi.yaml", api.openAPI)
 	g.GET("/api/bootstrap", api.bootstrap)
 	registerBusinessDomainRoutes(g, api.businessDomains, api.projects)
-	g.GET("/api/business-domain-report", api.businessDomains.report)
 	g.GET("/api/projects", api.projects.projects)
 	g.PUT("/api/projects", api.projects.projects)
 	g.POST("/api/projects", api.projects.projects)

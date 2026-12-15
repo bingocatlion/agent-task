@@ -21,13 +21,27 @@ import (
 	"time"
 )
 
+type businessReportProjects interface {
+	Projects() []domain.Project
+}
+
+type businessReportReader interface {
+	// ProjectIDs is the authorized scope. An empty slice permits no projects.
+	BusinessDomainReport(filter domain.AnalyticsFilter, projects []domain.Project, domains []domain.BusinessDomain) (domain.BusinessDomainReport, error)
+}
+
 type businessDomainsHandlers struct {
 	*deps
-	catalog projectstore.BusinessDomainCatalog
-	reports businessReportCache
+	catalog        projectstore.BusinessDomainCatalog
+	reportProjects businessReportProjects
+	reportReader   businessReportReader
+	reports        businessReportCache
 }
 
 func registerBusinessDomainRoutes(g *gin.Engine, domains *businessDomainsHandlers, projects *projectsHandlers) {
+	if domains.reportProjects != nil && domains.reportReader != nil {
+		g.GET("/api/business-domain-report", domains.report)
+	}
 	g.GET("/api/business-domains", domains.domains)
 	g.PUT("/api/business-domains", domains.domains)
 	g.PUT("/api/projects/:id/business-domain", projects.businessDomainAssignment)
@@ -132,7 +146,7 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 }
 func (h *businessDomainsHandlers) report(c *gin.Context) {
 	uid, admin := businessDomainIdentity(h.deps, c.Request)
-	domains, err := h.repo.BusinessDomains()
+	domains, err := h.catalog.BusinessDomains()
 	if err != nil {
 		respond(c, err)
 		return
@@ -142,9 +156,11 @@ func (h *businessDomainsHandlers) report(c *gin.Context) {
 		requested = "all"
 	}
 	visible := map[string]bool{}
+	var reportDomains []domain.BusinessDomain
 	for _, d := range domains {
 		if h.canView(d, uid, admin) {
 			visible[d.ID] = true
+			reportDomains = append(reportDomains, d)
 		}
 	}
 	if requested != "all" && requested != "unclassified" {
@@ -168,16 +184,17 @@ func (h *businessDomainsHandlers) report(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	projects := h.repo.Projects()
-	for _, p := range projects {
+	var projects []domain.Project
+	for _, p := range h.reportProjects.Projects() {
 		selected := requested == "all" || requested == p.BusinessDomainID || (requested == "unclassified" && p.BusinessDomainID == "")
 		allowed := admin || visible[p.BusinessDomainID] || (p.BusinessDomainID == "" && uid > 0 && p.OwnerID == uid)
 		if selected && allowed {
+			projects = append(projects, p)
 			filter.ProjectIDs = append(filter.ProjectIDs, p.ID)
 		}
 	}
-	result, err := h.cachedBusinessReport(businessReportCacheKey(requested, filter, projects, domains), func() (domain.BusinessDomainReport, error) {
-		return h.repo.BusinessDomainReport(filter, projects, domains)
+	result, err := h.cachedBusinessReport(businessReportCacheKey(requested, filter, projects, reportDomains), func() (domain.BusinessDomainReport, error) {
+		return h.reportReader.BusinessDomainReport(filter, projects, reportDomains)
 	})
 	if err != nil {
 		respond(c, err)

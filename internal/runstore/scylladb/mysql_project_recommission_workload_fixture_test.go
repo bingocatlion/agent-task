@@ -160,7 +160,7 @@ func openScyllaRecommissionFixtureWorkload(t *testing.T, phase string) scyllaRec
 	if auditor == "" || worker == "" || auditor == worker || os.Getenv(workloadFixtureEnv+"ADMIN_PASSWORD") != "" {
 		t.Fatal("completion requires only the separate auditor and commissioned Worker credentials")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
 	decision, handoff, intent, err := loadScyllaRecommissionStartup(ctx, candidate, workloadFixtureAuditor, auditor, digest)
 	if err != nil || intent.NextWorkerRole != workloadFixtureWorker {

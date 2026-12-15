@@ -73,19 +73,21 @@ jobs:
           (cd "$RUNNER_TEMP" && sha256sum mantis-execution mantis-runner agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
       - name: Verify recommission CLI and mandatory heartbeat
         run: |
-          "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker)' -test.count=1 -test.v \
+          "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker|MySQLScyllaCutover)' -test.count=1 -test.v \
             | tee "$EVIDENCE_DIR/cli-tests.log"
           grep -Fq -- '--- PASS: TestMySQLScyllaRecommissionRequiredInputs (' "$EVIDENCE_DIR/cli-tests.log"
           grep -Fq -- '--- PASS: TestScyllaRecommissionWorkerCredentials (' "$EVIDENCE_DIR/cli-tests.log"
+          grep -Fq -- '--- PASS: TestMySQLScyllaCutoverCommandScope (' "$EVIDENCE_DIR/cli-tests.log"
           go test -count=1 -v ./internal/scyllaworker -run '^Test(RequiredHeartbeat|LegacyFixedWorkerHeartbeat|CommissionedWorker)' \
             | tee "$EVIDENCE_DIR/heartbeat-tests.log"
           grep -Fq -- '--- PASS: TestRequiredHeartbeatCancelsWorkerOnFirstFailure (' "$EVIDENCE_DIR/heartbeat-tests.log"
           grep -Fq -- '--- PASS: TestCommissionedWorkerOnlyReconcilesPinnedRun (' "$EVIDENCE_DIR/heartbeat-tests.log"
-          "$RUNNER_TEMP/scylla-workload.test" -test.run '^Test(RecommissionWorkload|PinnedNativeWorker)' -test.count=1 -test.v \
+          "$RUNNER_TEMP/scylla-workload.test" -test.run '^Test(RecommissionWorkload|PinnedNativeWorker|ScyllaCutover)' -test.count=1 -test.v \
             | tee "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadIndexesExactQueuedAndReleased (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadTaskDiagnostics (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestRecommissionWorkloadPresenceTransitions (' "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestScyllaCutoverPlanIsReadOnlyAndReproducible (' "$EVIDENCE_DIR/workload-tests.log"
           grep -Fq -- '--- PASS: TestPinnedNativeWorkerPreservesForeignClaimGuard (' "$EVIDENCE_DIR/workload-tests.log"
       - name: Pull pinned Linux ARM64 MySQL image
         run: |

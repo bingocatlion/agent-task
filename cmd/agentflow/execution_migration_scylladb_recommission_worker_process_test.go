@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,6 +104,25 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 			}
 		}
 		return cmd
+	}
+	cutoverPlan := func(authorization, apiRole, workerRole string) ([]byte, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+		defer cancel()
+		awaitReverseCandidateFixtureClients(t, candidate.admin)
+		cmd := command(ctx, authorization, workload)
+		cmd.Args = []string{f.cli.binary, "-db-driver=scylladb", "-db-action=" + migrationScyllaCutoverPlan,
+			"-" + scyllaCutoverAPIRoleFlag + "=" + apiRole, "-" + scyllaCutoverWorkerRoleFlag + "=" + workerRole}
+		var diagnostics bytes.Buffer
+		cmd.Stderr = &diagnostics
+		out, err := cmd.Output()
+		if err != nil {
+			return out, fmt.Errorf("%w: %s", err, redact.Replace(diagnostics.String()))
+		}
+		if diagnostics.Len() != 0 || redact.Replace(string(out)) != string(out) {
+			t.Fatal("read-only cutover plan produced unexpected diagnostics or exposed a credential")
+		}
+		return out, nil
 	}
 
 	type child struct {
@@ -212,6 +232,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 			if active, _ := heartbeat(); active != id {
 				t.Fatal("Runner completion changed the active Worker identity")
 			}
+			if phase == "http-complete" {
+				body, err := cutoverPlan(digest, cutoverFixtureAPIRole, cutoverFixtureWorkerRole)
+				if err == nil || len(body) != 0 || !strings.Contains(err.Error(), "registered worker is still active") {
+					t.Fatalf("cutover planning did not reject the live Worker before producing a receipt: %v", err)
+				}
+			}
 		}
 		if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Fatal("could not stop the live recommissioned Worker")
@@ -264,6 +290,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 	}
 	if !bytes.Equal(before, commandEvidence()) {
 		t.Fatal("Worker restart changed the committed workload evidence")
+	}
+	if workload != nil && f.recommissionRunnerSession != "" {
+		testScyllaCutoverPlanFixture(t, digest, worker.Username, workload, cutoverPlan)
+		if remaining, _ := heartbeat(); remaining != "" || !bytes.Equal(before, commandEvidence()) {
+			t.Fatal("read-only cutover planning published a heartbeat or changed native workload evidence")
+		}
 	}
 }
 

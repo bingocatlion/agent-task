@@ -374,6 +374,10 @@ if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_RUNNER_HTTP verified archived Ru
   printf 'Missing verified Runner daemon transport evidence\n' >> "$scratch/test.raw"
   exit 1
 fi
+if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_PLAN verified a read-only plan, stable replay, live Worker refusal and exact authorization' "$scratch/test.raw"; then
+  printf 'Missing read-only ordinary cutover planning evidence\n' >> "$scratch/test.raw"
+  exit 1
+fi
 subtests=(mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation \

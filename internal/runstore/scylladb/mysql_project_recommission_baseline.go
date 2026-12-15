@@ -24,6 +24,10 @@ type scyllaRecommissionBaseline struct {
 	rows   map[recommissionCoordinate]ScyllaMySQLReverseNativeRow
 	bytes  int
 	sealed bool
+
+	// Set only after the two live scans agree and the closing offline check passes.
+	tableIDs     map[string]gocql.UUID
+	liveSnapshot reverseSourceSnapshot
 }
 
 type recommissionRowShape struct {

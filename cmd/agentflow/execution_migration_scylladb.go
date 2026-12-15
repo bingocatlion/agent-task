@@ -44,6 +44,7 @@ type mysqlScyllaMigrationFlags struct {
 	sourceIdentity, candidateIdentity string
 	verifiedStage, runtimeRole        string
 	authorization, reverseFence       string
+	cutoverAPI, cutoverWorker         string
 	reverseCandidate                  mysqlScyllaReverseCandidateFlags
 }
 
@@ -55,13 +56,15 @@ func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFl
 	fs.StringVar(&settings.runtimeRole, scyllaRuntimeRoleFlag, "", "exact dedicated ScyllaDB handoff Worker role")
 	fs.StringVar(&settings.authorization, scyllaAuthorizationFlag, "", "exact ScyllaDB handoff authorization receipt SHA-256 including newline")
 	fs.StringVar(&settings.reverseFence, scyllaReverseFenceFlag, "", "exact ScyllaDB reverse source fence receipt SHA-256 including newline")
+	fs.StringVar(&settings.cutoverAPI, scyllaCutoverAPIRoleFlag, "", "prospective distinct ScyllaDB execution API role for the offline cutover plan")
+	fs.StringVar(&settings.cutoverWorker, scyllaCutoverWorkerRoleFlag, "", "prospective distinct ScyllaDB execution Worker role for the offline cutover plan")
 	registerScyllaReverseCandidateFlags(fs, &settings.reverseCandidate)
 	return &settings
 }
 
 func isMySQLScyllaMigrationAction(action string) bool {
 	switch action {
-	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction:
+	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction, migrationScyllaCutoverPlan:
 		return true
 	default:
 		return isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) || isScyllaReverseCandidateAction(action)
@@ -102,11 +105,15 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 		switch option.Name {
 		case "db-driver", "db-action":
 			return
+		case scyllaCutoverAPIRoleFlag, scyllaCutoverWorkerRoleFlag:
+			if action == migrationScyllaCutoverPlan {
+				return
+			}
 		case "mysql-dsn":
 			err = fmt.Errorf("%s uses role-specific environment credentials; remove -mysql-dsn", action)
 			return
 		case "db-project":
-			if action != migrationScyllaIdentityAction {
+			if action != migrationScyllaIdentityAction && action != migrationScyllaCutoverPlan {
 				return
 			}
 		case "db-migration-batch", "db-migration-source-sha256", scyllaSourceIdentityFlag, scyllaCandidateIdentityFlag:
@@ -145,6 +152,9 @@ type mysqlScyllaCandidateIdentityReport struct {
 func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourceProject, batch, sourceSHA string,
 	settings *mysqlScyllaMigrationFlags, out io.Writer,
 ) error {
+	if action == migrationScyllaCutoverPlan {
+		return writeMySQLScyllaCutoverPlan(ctx, driver, settings.cutoverAPI, settings.cutoverWorker, out)
+	}
 	if isScyllaReverseCandidateAction(action) {
 		return writeScyllaReverseCandidate(ctx, driver, action, sourceProject, batch, sourceSHA, settings, out)
 	}

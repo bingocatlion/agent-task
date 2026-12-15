@@ -74,7 +74,7 @@ func openScyllaWorkerActivationTarget(ctx context.Context, candidate MySQLScylla
 
 func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Context, original, returned *sql.DB,
 	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent, verifiedDecisionSHA256 string,
-	workload *MySQLScyllaRecommissionWorkload, publish func(context.Context) error,
+	workload *MySQLScyllaRecommissionWorkload, publish func(context.Context, *scyllaRecommissionBaseline) error,
 ) (MySQLScyllaWorkerActivationReceipt, error) {
 	var zero, result MySQLScyllaWorkerActivationReceipt
 	baseline, err := newScyllaRecommissionBaseline()
@@ -111,7 +111,7 @@ func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Contex
 						return err
 					}
 					if publish != nil {
-						if err := publish(ctx); err != nil {
+						if err := publish(ctx, baseline); err != nil {
 							return err
 						}
 						if err := recheck(ctx); err != nil {
@@ -201,5 +201,9 @@ func (target *mySQLScyllaTarget) verifyWorkerActivationBaseline(ctx context.Cont
 		}
 		previous = current
 	}
-	return target.checkProjectRestoreSnapshotOffline(ctx, project, names)
+	if err := target.checkProjectRestoreSnapshotOffline(ctx, project, names); err != nil {
+		return err
+	}
+	baseline.tableIDs, baseline.liveSnapshot = ids, previous
+	return nil
 }

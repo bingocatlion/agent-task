@@ -59,7 +59,7 @@ func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLSc
 	}()
 	attemptedHeartbeat := false
 	_, err = target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256, workload,
-		func(ctx context.Context) error {
+		func(ctx context.Context, _ *scyllaRecommissionBaseline) error {
 			var err error
 			stores, err = target.newRecommissionWorkerStores()
 			if err != nil {

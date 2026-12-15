@@ -309,18 +309,22 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		t.Fatal("activation replay changed after the target worker's first write")
 	}
 	t.Logf("original runtime worker started after explicit CONNECT; MySQL remained fenced and reverse refused: %s", activated)
+	reverseDSN := os.Getenv(envPrefix + "POSTGRES_REVERSE_DSN")
+	var postgresAbandonment *issuestore.DispatchReservationAbandonReceipt
 	if withIssueDispatch {
-		assertCutoverIssueDispatch(t, runtimeDSN)
+		postgresAbandonment = assertCutoverIssueDispatch(t, runtimeDSN, reverseDSN != "")
 	}
-	if reverseDSN := os.Getenv(envPrefix + "POSTGRES_REVERSE_DSN"); reverseDSN != "" && !withIssueDispatch {
+	if reverseDSN != "" {
 		target.Close()
 		t.Run("reverse_plan", func(t *testing.T) {
-			testPostgresMySQLReversePlan(t, plan, sourceDSN, adminDSN, runtimeDSN, reverseDSN, database, operatorRole, runtimeRole)
+			testPostgresMySQLReversePlan(t, plan, sourceDSN, adminDSN, runtimeDSN, reverseDSN, database, operatorRole, runtimeRole, envPrefix, postgresAbandonment)
 		})
 	}
 }
 
-func assertCutoverIssueDispatch(t *testing.T, runtimeDSN string) {
+const batchPostgresIssueDispatchReason = "private post-activation abandonment"
+
+func assertCutoverIssueDispatch(t *testing.T, runtimeDSN string, settleForReverse bool) *issuestore.DispatchReservationAbandonReceipt {
 	t.Helper()
 	ctx := t.Context()
 	store, err := repo.OpenPostgresExecution(ctx, runtimeDSN)
@@ -344,12 +348,13 @@ func assertCutoverIssueDispatch(t *testing.T, runtimeDSN string) {
 		t.Fatal("runtime lacks Issue dispatch recovery")
 	}
 	abandoner := recovery.(issuestore.DispatchReservationAbandoner)
-	receipt, err := abandoner.AbandonIssueDispatchReservation(ctx, issuestore.DispatchReservationAbandonRequest{
+	request := issuestore.DispatchReservationAbandonRequest{
 		DispatchReservationRecoveryRequest: issuestore.DispatchReservationRecoveryRequest{
 			ProjectID: projectID, IssueID: issueID, TaskID: taskID, ActorID: 41,
 		},
 		ExpectedGeneration: 1, Reason: batchIssueDispatchReason,
-	})
+	}
+	receipt, err := abandoner.AbandonIssueDispatchReservation(ctx, request)
 	if err != nil || receipt.TaskID != taskID || receipt.Generation != 1 || receipt.AbandonedAt.Format(time.RFC3339Nano) != batchIssueDispatchFinishedAt {
 		t.Fatalf("runtime did not replay the original abandonment receipt: %+v %v", receipt, err)
 	}
@@ -359,4 +364,13 @@ func assertCutoverIssueDispatch(t *testing.T, runtimeDSN string) {
 	if err != nil || !created || reserved.ID != abandoned.ID || reserved.DispatchGeneration != 2 || !reserved.CreatedAt.Equal(abandoned.CreatedAt) {
 		t.Fatalf("runtime did not re-reserve the original Task identity: %+v %v", reserved, err)
 	}
+	if !settleForReverse {
+		return nil
+	}
+	request.ExpectedGeneration, request.Reason = reserved.DispatchGeneration, batchPostgresIssueDispatchReason
+	settled, err := abandoner.AbandonIssueDispatchReservation(ctx, request)
+	if err != nil || settled.TaskID != reserved.ID || settled.Generation != reserved.DispatchGeneration || settled.AbandonedAt.IsZero() {
+		t.Fatalf("activated PostgreSQL runtime could not settle its new Issue dispatch attempt: %+v %v", settled, err)
+	}
+	return &settled
 }

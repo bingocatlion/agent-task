@@ -35,6 +35,14 @@ func mysqlReverseRelations() []mysqlReverseRelation {
 	return mysqlReverseRelationsFor(reverseManifestRelations)
 }
 
+func mysqlReverseRelationsForDigest(format string) ([]mysqlReverseRelation, error) {
+	manifest := reverseManifestRelationsForFormat(format)
+	if manifest == nil {
+		return nil, errors.New("unsupported PostgreSQL reverse migration digest format")
+	}
+	return mysqlReverseRelationsFor(manifest), nil
+}
+
 func mysqlReverseRelationsFor(manifest []reverseManifestRelation) []mysqlReverseRelation {
 	relations := make([]mysqlReverseRelation, 0, len(manifest))
 	for _, source := range manifest {
@@ -234,7 +242,7 @@ func insertMySQLReverseRow(ctx context.Context, tx *sql.Tx, relations []mysqlRev
 // digestMySQLReverseRows reads the whole dedicated candidate. Definition
 // history is deliberately unfiltered here, so an extra row is detectable.
 func digestMySQLReverseRows(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, plan PostgresMySQLReversePlan) (string, map[string]int, error) {
-	return digestMySQLReverseBoundRows(ctx, tx, relations, []string{postgresReverseMigrationFormat, plan.ProjectID, plan.BatchID,
+	return digestMySQLReverseBoundRows(ctx, tx, relations, []string{plan.DigestFormat, plan.ProjectID, plan.BatchID,
 		plan.OriginalSourceSHA256, plan.ForwardStagedTargetSHA256})
 }
 

@@ -128,7 +128,11 @@ func mysqlReverseCandidateJournalGrant(grant, database, journal string, staging 
 			return false
 		}
 	}
-	for _, relation := range reverseManifestRelations {
+	manifest := reverseManifestRelations
+	if journal == mysqlReverseJournal {
+		manifest = reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
+	}
+	for _, relation := range manifest {
 		if object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(relation.name) {
 			return true
 		}

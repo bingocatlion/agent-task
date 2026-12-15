@@ -29,6 +29,7 @@ func checkPostgresReverseClosure(ctx context.Context, tx *sql.Tx, staged postgre
 		(SELECT count(*) = 1 AND bool_and(id = $1) FROM mantis_execution.projects)
 		AND (SELECT count(*) = 1 FROM mantis_execution.execution_migration_batches)
 		AND NOT EXISTS (SELECT 1 FROM mantis_execution.run_dispatch_keys WHERE project_id <> $1)
+		AND NOT EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts WHERE project_id IS DISTINCT FROM $1)
 		AND NOT EXISTS (SELECT 1 FROM mantis_execution.issues
 			WHERE (COALESCE(NULLIF(project_id, ''), NULLIF(payload->>'projectId', ''), '') <> $1)
 				OR COALESCE(NULLIF(payload->>'projectId', ''), $1) <> $1),
@@ -120,7 +121,33 @@ func readPostgresReverseRuns(ctx context.Context, tx *sql.Tx, projectID string) 
 	return runs, nil
 }
 
-func verifyPostgresReverseTasks(ctx context.Context, tx *sql.Tx, runs map[string]*postgresReverseRun) error {
+func validatePostgresReverseIssueDispatch(staged postgresMigrationBatchRecord, ledger issueDispatchMigrationLedger) error {
+	if len(ledger.Attempts) < staged.Counts.IssueDispatchAttempts {
+		return errors.New("PostgreSQL reverse source lost original Issue dispatch attempts from the forward batch")
+	}
+	if err := validateIssueDispatchMigrationLedger(staged.ProjectID, ledger); err != nil {
+		return err
+	}
+	for _, attempt := range ledger.Attempts {
+		var task domain.Task
+		if err := json.Unmarshal(attempt.Reservation, &task); err != nil || task.ScheduleJobID != "" || task.DispatchMode == "scheduled" || task.TriggerOrigin == "timer" {
+			return errors.New("PostgreSQL reverse Issue dispatch reservation has an unsupported schedule dependency")
+		}
+	}
+	return nil
+}
+
+func verifyPostgresReverseTasks(ctx context.Context, tx *sql.Tx, projectID string, runs map[string]*postgresReverseRun, ledger issueDispatchMigrationLedger) error {
+	for _, attempt := range ledger.Attempts {
+		if run := runs[attempt.RunID]; run != nil && (run.ParentRunID != "" || run.TaskID != attempt.TaskID ||
+			run.IssueID != attempt.IssueID || run.WorkflowID != attempt.WorkflowID || run.execution.ProjectID != projectID) {
+			return errors.New("PostgreSQL reverse Issue dispatch attempt does not identify its original committed Run")
+		}
+	}
+	managedTasks := make(map[string]issueDispatchMigrationTask, len(ledger.Tasks))
+	for _, task := range ledger.Tasks {
+		managedTasks[task.ID] = task
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id, COALESCE(t.issue_id,''), COALESCE(t.run_id,''), COALESCE(t.status,''), t.payload,
 		i.id IS NOT NULL FROM mantis_execution.tasks t LEFT JOIN mantis_execution.issues i ON i.id = t.issue_id`)
 	if err != nil {
@@ -135,11 +162,12 @@ func verifyPostgresReverseTasks(ctx context.Context, tx *sql.Tx, runs map[string
 		if err := rows.Scan(&id, &issueID, &runID, &status, &payload, &issueExists); err != nil {
 			return postgresMigrationStageError("decode PostgreSQL reverse Task links", err)
 		}
-		run := runs[runID]
 		var task domain.Task
-		if id == "" || issueID == "" || run == nil || !issueExists || run.ParentRunID != "" || run.TaskID != id || run.IssueID != issueID ||
-			status != issuestore.TaskStatusFromRun(run.Status) || json.Unmarshal(payload, &task) != nil || task.ID != id || task.RunID != runID ||
-			task.IssueID != issueID || task.Status != status || task.WorkflowID != run.WorkflowID || task.ScheduleJobID != "" || task.DispatchMode == "scheduled" {
+		_, managed := managedTasks[id]
+		if id == "" || issueID == "" || !issueExists || json.Unmarshal(payload, &task) != nil ||
+			task.ID != id || task.RunID != runID || task.IssueID != issueID || task.Status != status ||
+			task.ScheduleJobID != "" || task.DispatchMode == "scheduled" ||
+			!validPostgresReverseTaskRun(projectID, task, runs[runID], managed) {
 			return errors.New("PostgreSQL reverse Task lacks an exact settled Issue, Run, workflow and state link")
 		}
 		seen[id] = true
@@ -152,18 +180,41 @@ func verifyPostgresReverseTasks(ctx context.Context, tx *sql.Tx, runs map[string
 		if run.TaskID != "" && !seen[run.TaskID] {
 			return errors.New("PostgreSQL reverse run references a missing Task")
 		}
+		if task, managed := managedTasks[run.TaskID]; managed && task.RunID != run.RootRunID {
+			return errors.New("PostgreSQL reverse Issue dispatch Task has an unexpected original Run")
+		}
 	}
-	var unlinkedLatest bool
+	var unlinkedLatest, missingCurrent bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mantis_execution.issues i
 		WHERE COALESCE(i.payload->>'latestTaskId','') <> '' AND NOT EXISTS (SELECT 1 FROM mantis_execution.tasks t
-			WHERE t.id = i.payload->>'latestTaskId' AND t.issue_id = i.id))`).Scan(&unlinkedLatest)
+			WHERE t.id = i.payload->>'latestTaskId' AND t.issue_id = i.id)),
+		EXISTS (SELECT 1 FROM mantis_execution.issue_dispatch_attempts a JOIN mantis_execution.issues i ON i.id = a.issue_id
+			WHERE NOT EXISTS (SELECT 1 FROM mantis_execution.tasks t WHERE t.id = a.task_id AND t.issue_id = a.issue_id))`).
+		Scan(&unlinkedLatest, &missingCurrent)
 	if err != nil {
 		return postgresMigrationStageError("verify PostgreSQL reverse Issue latest Task anchors", err)
 	}
 	if unlinkedLatest {
 		return errors.New("PostgreSQL reverse Issue references an unavailable latest Task")
 	}
+	if missingCurrent {
+		return errors.New("PostgreSQL reverse Issue dispatch ledger is missing the current Task for a live Issue")
+	}
 	return nil
+}
+
+// Ledger validation already checks that the latest attempt matches the Task.
+// Keep the original settled Run requirement for every generationless Task.
+func validPostgresReverseTaskRun(projectID string, task domain.Task, run *postgresReverseRun, managed bool) bool {
+	if managed && task.TriggerOrigin == "timer" {
+		return false
+	}
+	if task.RunID == "" {
+		return managed && (task.Status == issuestore.TaskStatusDispatchAbandoned || task.Status == "failed")
+	}
+	return run != nil && run.ParentRunID == "" && run.TaskID == task.ID && run.IssueID == task.IssueID &&
+		task.Status == issuestore.TaskStatusFromRun(run.Status) && task.WorkflowID == run.WorkflowID &&
+		(!managed || run.execution.ProjectID == projectID)
 }
 
 func readPostgresReverseDispatches(ctx context.Context, tx *sql.Tx, projectID string, runs map[string]*postgresReverseRun) ([]PostgresReverseKey, error) {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/issuestore"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
@@ -39,23 +40,20 @@ const (
 
 func testPostgresMySQLReverseHandoff(t *testing.T, originalAdmin *sql.DB, originalDSN, pgReaderDSN, pgRuntimeDSN string,
 	pgExecAdmin func(string, ...any), fixture reverseCandidateFixture, intent executionstorage.MySQLReverseCandidateIntent,
-	verified []byte,
+	verified []byte, mode, binary string, postgresAbandonment *issuestore.DispatchReservationAbandonReceipt,
 ) {
 	t.Helper()
-	mode := os.Getenv("MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_MODE")
-	if mode == "" {
-		return
-	}
 	if mode != "authorize" && mode != "abort" {
-		t.Fatal("set MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_MODE to authorize or abort on fresh disposable stores")
+		t.Fatal("set reverse handoff fixture mode to authorize or abort on fresh disposable stores")
 	}
-	binary := os.Getenv("MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_BINARY")
-	if !filepath.IsAbs(binary) || filepath.Base(binary) != "mantis-execution" {
-		t.Fatal("set MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_BINARY to the absolute path of the native mantis-execution build")
-	}
-	info, err := os.Stat(binary)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		t.Fatal("requires an executable mantis-execution release binary")
+	if binary != "" || postgresAbandonment == nil {
+		if !filepath.IsAbs(binary) || filepath.Base(binary) != "mantis-execution" {
+			t.Fatal("set reverse handoff fixture binary to the absolute path of the native mantis-execution build")
+		}
+		info, err := os.Stat(binary)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatal("requires an executable mantis-execution release binary")
+		}
 	}
 
 	ctx := t.Context()
@@ -85,7 +83,19 @@ func testPostgresMySQLReverseHandoff(t *testing.T, originalAdmin *sql.DB, origin
 	sessionSecret := rand.Text()
 	command := func(ctx context.Context, env []string, flags ...string) *exec.Cmd {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, binary, flags...)
+		var cmd *exec.Cmd
+		if binary == "" {
+			// Exercise the same compiled main in a separate process for CLI and
+			// Worker, including the real runtime authorization gate and signal handling.
+			args, err := json.Marshal(flags)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd = exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMigrationCutoverProcess$")
+			env = append(env, migrationCutoverHelper+"="+string(args))
+		} else {
+			cmd = exec.CommandContext(ctx, binary, flags...)
+		}
 		cmd.Dir = workingDir
 		cmd.WaitDelay = 2 * time.Second
 		cmd.Env = append([]string{"AGENTFLOW_SESSION_SECRET=" + sessionSecret, "AGENTFLOW_SCHEDULER_ENABLED=false", "AGENTFLOW_API_URL=http://127.0.0.1:1",
@@ -161,6 +171,9 @@ func testPostgresMySQLReverseHandoff(t *testing.T, originalAdmin *sql.DB, origin
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		checkOutput(out, stderr.Bytes())
+		if postgresAbandonment != nil {
+			assertReverseIssueDispatchReceiptPrivacy(t, out)
+		}
 		if attempt.Err() != nil {
 			t.Fatalf("%s did not complete within the isolated fixture deadline", action)
 		}
@@ -216,6 +229,13 @@ func testPostgresMySQLReverseHandoff(t *testing.T, originalAdmin *sql.DB, origin
 	fixture.exec(t, "UPDATE run_logs SET payload = JSON_SET(payload, '$.message', 'drift before handoff') WHERE run_id = 'batch-fixture-root'")
 	rejectDecision(handoffFixtureAuthorize, operatorDSN, originalDSN, pgReaderDSN, "")
 	fixture.exec(t, "UPDATE run_logs SET payload = JSON_SET(payload, '$.message', 'batch-private-native-proof') WHERE run_id = 'batch-fixture-root'")
+	if postgresAbandonment != nil {
+		fixture.exec(t, `UPDATE issue_dispatch_attempts SET reason = 'changed before handoff'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		rejectDecision(handoffFixtureAuthorize, operatorDSN, originalDSN, pgReaderDSN, "")
+		fixture.exec(t, `UPDATE issue_dispatch_attempts SET reason = '`+batchIssueDispatchReason+`'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+	}
 
 	var count int
 	if err := fixture.admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+handoffFixtureJournal).Scan(&count); err != nil || count != 0 {
@@ -264,6 +284,9 @@ func testPostgresMySQLReverseHandoff(t *testing.T, originalAdmin *sql.DB, origin
 		assertReverseHandoffPostgresFenced(t, pgReaderDSN, pgRuntimeDSN, intent.Forward.RuntimeRole, true)
 		assertReverseOriginalStillFrozen(t, originalAdmin, projectID)
 	})
+	if postgresAbandonment != nil {
+		assertReverseRuntimeIssueDispatch(t, fixture.runtimeDSN, *postgresAbandonment)
+	}
 
 	fixture.exec(t, "ALTER USER 'reverse_e2e_runtime'@'%' ACCOUNT LOCK")
 	fixture.exec(t, "ALTER USER 'reverse_e2e_handoff'@'%' ACCOUNT UNLOCK")

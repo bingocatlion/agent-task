@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,10 @@ func TestMySQLReverseCandidateGrants(t *testing.T) {
 		{"GRANT SELECT ON `candidate`.* TO `fixture`@`%`", false, true},
 		{"GRANT SELECT (User, Host, account_locked) ON `mysql`.`user` TO `fixture`@`%`", false, true},
 		{"GRANT SELECT, INSERT ON `candidate`.`runs` TO `fixture`@`%`", true, true},
+		{"GRANT SELECT, INSERT ON `candidate`.`issue_dispatch_attempts` TO `fixture`@`%`", true, true},
+		{"GRANT INSERT ON `candidate`.`issue_dispatch_attempts` TO `fixture`@`%`", false, false},
+		{"GRANT UPDATE ON `candidate`.`issue_dispatch_attempts` TO `fixture`@`%`", true, false},
+		{"GRANT INSERT ON `other`.`issue_dispatch_attempts` TO `fixture`@`%`", true, false},
 		{"GRANT INSERT ON `candidate`.`execution_reverse_migration_batches` TO `fixture`@`%`", true, true},
 		{"GRANT INSERT ON `candidate`.`runs` TO `fixture`@`%`", false, false},
 		{"GRANT INSERT ON `candidate`.* TO `fixture`@`%`", true, false},
@@ -37,6 +42,29 @@ func TestMySQLReverseCandidateGrants(t *testing.T) {
 		if actual := mysqlReverseCandidateGrant(tc.grant, "candidate", tc.writer); actual != tc.allowed {
 			t.Errorf("allow %q (writer %v) = %v, want %v", tc.grant, tc.writer, actual, tc.allowed)
 		}
+	}
+}
+
+func TestMySQLReverseCandidateIssueDispatchFormat(t *testing.T) {
+	legacy, err := mysqlReverseRelationsForDigest(postgresReverseMigrationFormat)
+	if err != nil || len(legacy) != len(mysqlReverseRelations()) {
+		t.Fatalf("unexpected v1 relation count: %d, %v", len(legacy), err)
+	}
+	ledger, err := mysqlReverseRelationsForDigest(postgresReverseIssueDispatchMigrationFormat)
+	if err != nil || len(ledger) != len(legacy)+1 {
+		t.Fatalf("unexpected v2 relation count: %d, %v", len(ledger), err)
+	}
+	last := ledger[len(ledger)-1]
+	if last.name != "issue_dispatch_attempts" || !slices.Equal(last.key, []string{"task_id", "generation"}) ||
+		len(last.columns) != 12 || !strings.Contains(last.selectRows, "ORDER BY CAST(`task_id` AS BINARY), `generation`") {
+		t.Fatalf("unexpected exact Issue ledger projection: %+v", last)
+	}
+	if _, err := mysqlReverseRelationsForDigest("unknown"); err == nil {
+		t.Fatal("unrecognized reverse projection was accepted")
+	}
+	grant := "GRANT INSERT ON `candidate`.`issue_dispatch_attempts` TO `fixture`@`%`"
+	if mysqlReverseCandidateJournalGrant(grant, "candidate", mongoMySQLReverseCandidateJournal, true) {
+		t.Fatal("PostgreSQL-specific Issue dispatch grant leaked into the MongoDB lane")
 	}
 }
 
@@ -199,7 +227,7 @@ func TestMySQLReverseCandidateJournalLive(t *testing.T) {
 		ForwardDispatchSHA256: strings.Repeat("f", 64), CandidateIdentitySHA256: mysqlReverseCandidateIdentity(intent.Candidate),
 		DigestFormat: postgresReverseMigrationFormat, ReverseSHA256: intent.ReverseSHA256,
 	}
-	plan := PostgresMySQLReversePlan{ProjectID: receipt.ProjectID, BatchID: receipt.BatchID,
+	plan := PostgresMySQLReversePlan{ProjectID: receipt.ProjectID, BatchID: receipt.BatchID, DigestFormat: receipt.DigestFormat,
 		OriginalSourceSHA256: receipt.OriginalSourceSHA256, ForwardStagedTargetSHA256: receipt.ForwardStagedTargetSHA256}
 	for _, commit := range []bool{false, true} {
 		tx, err := writer.BeginTx(ctx, nil)

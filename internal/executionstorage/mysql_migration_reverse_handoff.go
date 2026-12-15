@@ -139,10 +139,6 @@ func applyMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, action MyS
 	if err := checkMySQLReverseHandoffMaintenance(ctx, tx, intent); err != nil {
 		return zero, err
 	}
-	relations := mysqlReverseRelations()
-	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
-		return zero, err
-	}
 	if err := checkMySQLReverseJournal(ctx, tx); err != nil {
 		return zero, err
 	}
@@ -160,7 +156,7 @@ func applyMySQLReverseHandoff(ctx context.Context, candidate *sql.DB, action MyS
 	if verifiedSHA != intent.VerifiedStageSHA256 {
 		return zero, errors.New("MySQL reverse handoff receipt differs from the verified candidate stage")
 	}
-	if err := verifyMySQLReverseCandidateReceipt(ctx, tx, relations, intent.Stage, staged); err != nil {
+	if err := verifyMySQLReverseCandidateReceipt(ctx, tx, intent.Stage, staged); err != nil {
 		return zero, err
 	}
 	original, err := openOriginal(ctx)
@@ -361,9 +357,6 @@ func verifyMySQLReverseHandoffSource(ctx context.Context, postgres *sql.DB, orig
 			if err := checkRuntimeFenced(tx); err != nil {
 				return err
 			}
-			if err := checkPostgresReverseStageCoverage(ctx, tx); err != nil {
-				return err
-			}
 			if err := checkPostgresReverseStageCursors(ctx, tx, batch.ProjectID); err != nil {
 				return err
 			}
@@ -371,7 +364,7 @@ func verifyMySQLReverseHandoffSource(ctx context.Context, postgres *sql.DB, orig
 			if err != nil {
 				return err
 			}
-			if plan.SourceSHA256 != staged.ReverseSHA256 || len(plan.MissingOriginalRunIDs) != 0 ||
+			if plan.DigestFormat != staged.DigestFormat || plan.SourceSHA256 != staged.ReverseSHA256 || len(plan.MissingOriginalRunIDs) != 0 ||
 				activated.SourceIdentitySHA256 != staged.OriginalMySQLIdentitySHA256 {
 				return errors.New("PostgreSQL reverse source no longer matches the verified candidate stage")
 			}

@@ -63,6 +63,13 @@ func testMySQLPostgresMigrationBatchRecovery(t *testing.T, envPrefix string, wit
 	mysqlStage := os.Getenv(envPrefix + "MYSQL_READER_DSN")
 	pgAdmin := os.Getenv(envPrefix + "POSTGRES_ADMIN_DSN")
 	pgStage := os.Getenv(envPrefix + "POSTGRES_STAGER_DSN")
+	if withIssueDispatch && os.Getenv(envPrefix+"REVERSE_HANDOFF_MODE") != "" {
+		if mysqlAdmin == "" || mysqlStage == "" || pgAdmin == "" || pgStage == "" ||
+			os.Getenv(envPrefix+"CUTOVER_MODE") != "activate" || os.Getenv(envPrefix+"POSTGRES_REVERSE_DSN") == "" ||
+			os.Getenv(envPrefix+"MYSQL_REVERSE_CANDIDATE_DSN") == "" {
+			t.Fatal("Issue dispatch reverse handoff requires the isolated batch, an activation, PostgreSQL export and MySQL candidate credentials")
+		}
+	}
 	if mysqlAdmin == "" || mysqlStage == "" || pgAdmin == "" || pgStage == "" {
 		t.Skip("requires separately disposable loopback MySQL and verified-TLS PostgreSQL batch fixtures")
 	}

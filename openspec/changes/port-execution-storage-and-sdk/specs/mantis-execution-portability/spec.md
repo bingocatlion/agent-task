@@ -251,6 +251,15 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an interrupted or repeated request resolves by its original batch, and an independent read-only verification recomputes the destination proof
 - **AND** enabling runtime writers is a separate handoff after verified target reconciliation
 
+#### Scenario: Reverse a settled Issue dispatch ledger into a separate MySQL candidate
+
+- **WHEN** the authorized PostgreSQL execution writer is offline and a project with retained Issue dispatch attempts is planned for reverse migration
+- **THEN** the v2 manifest carries the settled ledger, original Task identities, attempt generations, and receipts together with the settled Run history
+- **AND** the dedicated MySQL candidate writes the rows and the stage receipt in one transaction and verifies the stored data against the exact manifest before commit
+- **AND** stage and write authorization recheck the original frozen MySQL attempts without dropping or changing their immutable outcomes, while retaining valid PostgreSQL attempts added after activation
+- **AND** a missing original attempt, an active reservation or a mismatched project, Issue or Run prevents publication
+- **AND** an empty ledger preserves the v1 manifest and an exact retry returns the original durable receipt
+
 #### Scenario: Stage or verify a PostgreSQL reverse migration from the operations CLI
 
 - **WHEN** an operator invokes reverse staging or verification with exact project, batch, source evidence and candidate identity

@@ -111,3 +111,27 @@ func TestIssueDispatchMigrationChecksOriginalRunTask(t *testing.T) {
 		})
 	}
 }
+
+func TestIssueDispatchMigrationPreservesOriginalAttemptsOnReverse(t *testing.T) {
+	original := issueDispatchMigrationAttempt{
+		TaskID: "task-1", IssueID: "issue-1", ProjectID: "project-1", WorkflowID: "flow-1",
+		State: "abandoned", ActorID: 42, Reason: "Operator recovery", FinishedAt: "2026-12-15T00:00:01.123456789Z",
+		Reservation: json.RawMessage(`{"id":"task-1","label":"sample","ext":1.200}`),
+	}
+	reencoded := original
+	reencoded.Reservation = json.RawMessage(`{"ext":1.2,"label":"sample","id":"task-1"}`)
+	next := original
+	next.Generation, next.IssueSequence = 1, 1
+	prior := issueDispatchMigrationLedger{Attempts: []issueDispatchMigrationAttempt{original}}
+	current := issueDispatchMigrationLedger{Attempts: []issueDispatchMigrationAttempt{reencoded, next}}
+	if err := checkOriginalIssueDispatchAttempts(prior, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkOriginalIssueDispatchAttempts(prior, issueDispatchMigrationLedger{Attempts: []issueDispatchMigrationAttempt{next}}); err == nil {
+		t.Fatal("missing original Issue attempt was accepted")
+	}
+	current.Attempts[0].Reason = "changed"
+	if err := checkOriginalIssueDispatchAttempts(prior, current); err == nil {
+		t.Fatal("modified original Issue attempt was accepted")
+	}
+}

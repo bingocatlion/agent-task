@@ -1558,13 +1558,19 @@ MySQL 8.4.13 arm64 的 R3 真库回归通过。普通 SQL 的历史预约释放�
 
 #### 派发账本的跨库迁移
 
-MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。MongoDB、ScyllaDB、单运行暂存和 PostgreSQL 到 MySQL 反向迁移遇到账本会拒绝，避免产生缺少预约记录的目标库。反向迁移和其他后端的账本格式仍待实现。
+MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。MongoDB、ScyllaDB 和单运行暂存遇到账本会拒绝，避免产生缺少预约记录的目标库。PostgreSQL 到 MySQL 的全项目反向迁移使用下节的账本清单。
 
 MySQL 8.4.13 到 PostgreSQL 16.15 的隔离双库 R3 实测提交 4 条派发尝试与 2 条原 Task。目标表插入时修改任务时间、拒绝批次回执这两类故障均整批回滚。提交后模拟丢失响应，源库不可用时重放与只读核验返回相同回执。更改释放原因、任务时间或需求 Task 指针会被目标核验拒绝。R3 的 Worker 在读取启动围栏前因测试会话密钥缺失退出，暂存回执仍可独立核验。[双库暂存回执](postgres-forward-issue-dispatch-staged-receipt.json)。
 
-修正测试进程的独立会话密钥之后，双库 R4 完整通过，包含真实 Worker 启写。核验阶段仍验证 4 条派发尝试和 2 条 Task。审批式激活与精确重放返回同一回执。PostgreSQL Worker 在显式授予 CONNECT 后启动，MySQL 持续拒绝写入。运行账号核对已关联 Task 的原 Run、已放弃预约的原回执与原 Task ID 的下一代预约。激活后的反向导入仍未验证。[最终暂存回执](postgres-forward-issue-dispatch-final-stage-receipt.json) · [激活回执](postgres-forward-issue-dispatch-activated-receipt.json)。
+修正测试进程的独立会话密钥之后，双库 R4 完整通过，包含真实 Worker 启写。核验阶段仍验证 4 条派发尝试和 2 条 Task。审批式激活与精确重放返回同一回执。PostgreSQL Worker 在显式授予 CONNECT 后启动，MySQL 持续拒绝写入。运行账号核对已关联 Task 的原 Run、已放弃预约的原回执与原 Task ID 的下一代预约。激活后的反向导入在后续三库单独验收。[最终暂存回执](postgres-forward-issue-dispatch-final-stage-receipt.json) · [激活回执](postgres-forward-issue-dispatch-activated-receipt.json)。
 
 另用一套全新双库复验没有预约账本的旧批次。源摘要与目标摘要继续使用 v1，事务回滚、提交重试和只读核验均通过。[旧批次兼容回执](pre-ledger-compatibility-final-verification-receipt.json)。
+
+#### PostgreSQL 到独立 MySQL 候选库的回迁
+
+空账本继续沿用 v1。含账本时使用 v2 清单，追加完整的预约表列。预检拒绝未结算预约和不一致的 Task、Issue 或 Run。暂存与启写授权都会从原 MySQL 的冻结快照重新核对不可变尝试，保留 PostgreSQL 后续新增的合法代次。MySQL 候选库把账本、Task、运行历史和暂存回执写入同一事务，提交前独立读回核对。授权之前继续锁定候选运行账号，授权时核对 PostgreSQL 原账号已撤销 LOGIN、CONNECT 和执行 schema USAGE。
+
+三库真库竞态验收通过。原 MySQL 与候选 MySQL 均为 8.4.13 arm64，使用不同服务器 UUID。PostgreSQL 16.15 使用验证 TLS 登录。回迁暂存独立读回 5 条派发尝试与 3 条 Task，拒绝篡改候选账本，晚期失败完整回滚。切换授权后，真实候选 Worker 持久化心跳并执行项目写入，旧释放回执可重放，原 Task ID 继续预约到第 3 代。候选库读回 6 条尝试与 3 条 Task，PostgreSQL 旧运行账号无法连接。两份 OpenSpec 严格校验通过，三套隔离实例均已清理。MongoDB 和 ScyllaDB 的账本迁移仍开放。[三库回迁验收](issue-dispatch-roundtrip-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

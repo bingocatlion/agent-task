@@ -11,6 +11,7 @@ import (
 )
 
 const postgresReverseMigrationFormat = "sha256/sql-settled-history-manifest-v1"
+const postgresReverseIssueDispatchMigrationFormat = "sha256/sql-settled-history-manifest-v2"
 
 // PostgresMySQLReversePlan inventories the current authoritative source. It
 // contains identifiers and digests, not raw execution data or write authority.
@@ -30,6 +31,7 @@ type PostgresMySQLReversePlan struct {
 	Dispatches                []PostgresReverseKey `json:"dispatches"`
 	MissingOriginalRunIDs     []string             `json:"missingOriginalRunIds"`
 	Counts                    map[string]int       `json:"counts"`
+	issueDispatch             issueDispatchMigrationLedger
 }
 
 type PostgresReverseRun struct {
@@ -120,16 +122,6 @@ func withPostgresReverseSnapshotCheck(ctx context.Context, source *sql.DB, inten
 	if err := checkPostgresReverseClosure(ctx, tx, staged); err != nil {
 		return err
 	}
-	if staged.Counts.hasIssueDispatch() {
-		return errDispatchLedgerMigrationUnsupported
-	}
-	hasIssueDispatch, err := postgresIssueDispatchMigrationExists(ctx, tx, staged.ProjectID)
-	if err != nil {
-		return err
-	}
-	if hasIssueDispatch {
-		return errDispatchLedgerMigrationUnsupported
-	}
 	if err := consume(tx, staged, activated); err != nil {
 		return err
 	}
@@ -185,6 +177,22 @@ func collectPostgresReversePlan(ctx context.Context, tx *sql.Tx, staged postgres
 		OriginalSourceSHA256: staged.SourceSHA256, ForwardStagedTargetSHA256: staged.TargetSHA256,
 		DigestFormat: postgresReverseMigrationFormat, Counts: make(map[string]int), MissingOriginalRunIDs: []string{},
 	}
+	ledger, err := readPostgresIssueDispatchMigrationLedger(ctx, tx, staged.ProjectID)
+	if err != nil {
+		return plan, err
+	}
+	if err := validatePostgresReverseIssueDispatch(staged, ledger); err != nil {
+		return plan, err
+	}
+	plan.issueDispatch = ledger
+	if !ledger.empty() {
+		plan.DigestFormat = postgresReverseIssueDispatchMigrationFormat
+	}
+	if stage {
+		if err := checkPostgresReverseStageCoverage(ctx, tx, plan.DigestFormat); err != nil {
+			return plan, err
+		}
+	}
 	runs, err := readPostgresReverseRuns(ctx, tx, staged.ProjectID)
 	if err != nil {
 		return plan, err
@@ -192,7 +200,7 @@ func collectPostgresReversePlan(ctx context.Context, tx *sql.Tx, staged postgres
 	if err := verifyPostgresReverseFamilies(ctx, tx, runs); err != nil {
 		return plan, err
 	}
-	if err := verifyPostgresReverseTasks(ctx, tx, runs); err != nil {
+	if err := verifyPostgresReverseTasks(ctx, tx, staged.ProjectID, runs, ledger); err != nil {
 		return plan, err
 	}
 	stagedIDs := make(map[string]bool, len(staged.runIDs))

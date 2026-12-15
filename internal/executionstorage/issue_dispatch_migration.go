@@ -223,6 +223,44 @@ func validateIssueDispatchMigrationLedger(projectID string, ledger issueDispatch
 	return nil
 }
 
+// A reverse stage can extend the ledger, but must carry every entry from
+// the frozen original MySQL snapshot with the exact same outcome and payload.
+func checkOriginalIssueDispatchAttempts(original, current issueDispatchMigrationLedger) error {
+	type key struct {
+		task       string
+		generation int64
+	}
+	byKey := make(map[key]issueDispatchMigrationAttempt, len(current.Attempts))
+	for _, attempt := range current.Attempts {
+		identity := key{attempt.TaskID, attempt.Generation}
+		if _, found := byKey[identity]; found {
+			return errors.New("PostgreSQL reverse source duplicated an Issue dispatch attempt")
+		}
+		byKey[identity] = attempt
+	}
+	digest := func(attempt issueDispatchMigrationAttempt) (string, error) {
+		return digestIssueDispatchMigrationLedger(issueDispatchMigrationLedger{Attempts: []issueDispatchMigrationAttempt{attempt}})
+	}
+	for _, attempt := range original.Attempts {
+		replacement, found := byKey[key{attempt.TaskID, attempt.Generation}]
+		if !found {
+			return errors.New("PostgreSQL reverse source omitted an original MySQL Issue dispatch attempt")
+		}
+		before, err := digest(attempt)
+		if err != nil {
+			return err
+		}
+		after, err := digest(replacement)
+		if err != nil {
+			return err
+		}
+		if before != after {
+			return errors.New("PostgreSQL reverse source changed an original MySQL Issue dispatch attempt")
+		}
+	}
+	return nil
+}
+
 func checkedIssueDispatchMigrationTask(raw json.RawMessage, id, issueID, runID, status string) (domain.Task, error) {
 	var t domain.Task
 	if err := checkMySQLMigrationJSON("Issue dispatch Task", raw, '{', true); err != nil {

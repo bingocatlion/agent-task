@@ -1,0 +1,49 @@
+{
+  "kind": "mantis-issue-dispatch-real-roundtrip-verification",
+  "passed": true,
+  "stages": {
+    "roundtrip-unit": {
+      "topLevelPass": 9,
+      "subtestPass": 12,
+      "skips": [
+        "TestMySQLReverseCandidateJournalLive"
+      ]
+    },
+    "roundtrip-live": {
+      "topLevelPass": 1,
+      "subtestPass": 4,
+      "skips": []
+    },
+    "terminal-guards": {
+      "topLevelPass": 2,
+      "subtestPass": 11,
+      "skips": []
+    }
+  },
+  "liveManifestSHA256": "84777b6b490d5a2788e6c859716694203c423e4c0ecb7627c2dcb3ba0a81df93",
+  "terminalNoFixtureGuardManifestSHA256": "c4235bb82e23f87e5d93424eb4de1939f28465f6355ca1f4c8f266c6749064a7",
+  "terminalGuardSourceScope": "Same checked production files. Two test-only updates covered by focused guard execution, no second DB run.",
+  "roundtripElapsedSeconds": 89.71,
+  "forwardStageSHA256": "00dcbf77068718f8d588de6fa562c19e788c3e1ed830f8865fa1161fee495d8c",
+  "forwardActivationSHA256": "8a420a8fa3611eb883a6983f9b354caf741d90e4e8f1eef1107b7703477ea359",
+  "reversePlanDigestSHA256": "5ee412c4d97d8ccf9ad57556d4223a3d1b7b889531d029acda04c16e3056503f",
+  "reverseStageDigestSHA256": "70427a066dc876e6422eb478f6a174be6dac62540aa3485af3afdaa5282b3c94",
+  "reverseAuthorizationReceiptSHA256": "2a675ac71de4c39796db6c62980fbe0db58aee6fa1160bfcb03a48a408059ecc",
+  "checked": [
+    "MySQL\u2192PostgreSQL stage recovery and activated writer",
+    "read-only reverse plan, distinct MySQL candidate stage, verified source fencing",
+    "actual native worker heartbeat and candidate project write, replay held and abort remained terminal"
+  ],
+  "fixtureEvidenceSHA256": {
+    "mysql-postgresql-roundtrip-fixture.txt": "6bebc99e2a622b8c7579401b49268e8cb126904b1e099969e442191ed2ffe5aa",
+    "mysql-postgresql-roundtrip-final.txt": "9cc56bb7ab038b373c0963ae8ccf3bc18557e4fadf2d4201607526a3f729ecd0",
+    "mysql-postgresql-roundtrip-cleanup.txt": "68f3e0776c92e4d0b0b3caf697734bdd659347a9c263f59bb5dc432687dc66bb"
+  },
+  "strictOpenSpecPassed": 2,
+  "gitDiffCheckPassed": true,
+  "minimumPhysicalAvailableBytes": 10078478336,
+  "physicalFloorBytes": 5368709120,
+  "cleanup": "Owned RAM ejected; fixture agent independently stopped two owned MySQL containers and dedicated PostgreSQL, removed exact private directory, and verified MySQL maintenance restored.",
+  "rawEvidenceManifestSHA256": "fd42f4c5c3f9c3fb41f284c89765b9a8c977239cce10fdc88792bac476e97a02",
+  "rawEvidenceFiles": 40
+}

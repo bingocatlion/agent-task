@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 
@@ -41,12 +42,13 @@ type reverseCandidateFixture struct {
 	runtimeDSN string
 }
 
-func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, pgRuntimeDSN, candidateDSN string,
+func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, pgRuntimeDSN, candidateDSN, envPrefix string,
 	forward executionstorage.MySQLPostgresCutover, plan executionstorage.PostgresMySQLReversePlan, pgExecAdmin func(string, ...any),
+	readPlan func() (executionstorage.PostgresMySQLReversePlan, string), postgresAbandonment *issuestore.DispatchReservationAbandonReceipt,
 ) {
 	t.Helper()
 	ctx := t.Context()
-	originalAdmin := guardedBatchMySQL(t, os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_ADMIN_DSN"))
+	originalAdmin := guardedBatchMySQL(t, os.Getenv(envPrefix+"MYSQL_ADMIN_DSN"))
 	originalAdmin.SetMaxIdleConns(0)
 	defer originalAdmin.Close()
 	var originalUUID, originalDB string
@@ -63,6 +65,11 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 	assertReverseOriginalStillFrozen(t, originalAdmin, forward.ProjectID)
 
 	fixture := prepareReverseCandidateFixture(t, candidateDSN, originalUUID)
+	withIssueDispatch := postgresAbandonment != nil
+	if withIssueDispatch {
+		fixture.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(fixture.binding.Database)+
+			".issue_dispatch_attempts TO 'reverse_e2e_writer'@'%'")
+	}
 	intent := executionstorage.MySQLReverseCandidateIntent{
 		Candidate: fixture.binding, Forward: forward, ReverseSHA256: plan.SourceSHA256,
 	}
@@ -95,7 +102,46 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 				t.Fatal("reverse candidate CLI printed a fixture credential")
 			}
 		}
+		if withIssueDispatch {
+			assertReverseIssueDispatchReceiptPrivacy(t, out)
+		}
 		return out, stderr.String(), err
+	}
+	assertRollback := func() {
+		t.Helper()
+		writer := openReverseCandidateFixture(t, fixture.writerDSN)
+		defer writer.Close()
+		assertEmptyReverseCandidateFixture(t, writer)
+		if withIssueDispatch {
+			var count int
+			if err := writer.QueryRowContext(ctx, "SELECT COUNT(*) FROM issue_dispatch_attempts").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("failed candidate stage left %d Issue dispatch attempts: %v", count, err)
+			}
+		}
+		assertReverseOriginalStillFrozen(t, originalAdmin, forward.ProjectID)
+	}
+	var postgresHistory reverseFixtureIssueDispatchHistory
+	if withIssueDispatch {
+		// The PostgreSQL source can describe its current state, but the candidate
+		// must still reconcile its original attempts with the pinned frozen MySQL source.
+		pgExecAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = 'modified forward evidence'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		alteredPlan, _ := readPlan()
+		changed := intent
+		changed.ReverseSHA256 = alteredPlan.SourceSHA256
+		if changed.ReverseSHA256 == intent.ReverseSHA256 {
+			t.Fatal("original attempt drift did not change the reverse plan")
+		}
+		out, detail, err := command(migrationReverseStageAction, changed, originalDSN, pgReaderDSN)
+		pgExecAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = $1
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`, batchIssueDispatchReason)
+		if err == nil || len(out) != 0 || !strings.Contains(detail, "Issue dispatch") {
+			t.Fatalf("candidate accepted a changed original Issue dispatch attempt: %v %s", err, detail)
+		}
+		assertRollback()
+		reader := guardedPostgresReleaseConnection(t, pgReaderDSN)
+		postgresHistory = readReverseFixtureIssueDispatchHistory(t, reader, "mantis_execution.")
+		reader.Close()
 	}
 
 	fixture.exec(t, `CREATE TRIGGER reverse_fixture_fail_receipt BEFORE INSERT ON execution_reverse_migration_batches
@@ -104,17 +150,12 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 	if err == nil || len(out) != 0 || !strings.Contains(detail, "error 1644") {
 		t.Fatalf("candidate did not reach its injected late journal failure: %v %s", err, detail)
 	}
-	writer := openReverseCandidateFixture(t, fixture.writerDSN)
-	assertEmptyReverseCandidateFixture(t, writer)
-	if err := writer.Close(); err != nil {
-		t.Fatal("close candidate writer readback after rollback")
-	}
-	assertReverseOriginalStillFrozen(t, originalAdmin, forward.ProjectID)
+	assertRollback()
 	fixture.exec(t, "DROP TRIGGER reverse_fixture_fail_receipt")
 
 	stagedOutput, detail, err := command(migrationReverseStageAction, intent, originalDSN, pgReaderDSN)
 	var staged executionstorage.MySQLReverseCandidateReceipt
-	if err != nil || json.Unmarshal(stagedOutput, &staged) != nil || staged.ReverseSHA256 != plan.SourceSHA256 ||
+	if err != nil || json.Unmarshal(stagedOutput, &staged) != nil || staged.ReverseSHA256 != plan.SourceSHA256 || staged.DigestFormat != plan.DigestFormat ||
 		!maps.Equal(staged.Counts, plan.Counts) || staged.CompletedAt.IsZero() {
 		t.Fatalf("real candidate CLI stage diverged from its source plan: %v %s", err, detail)
 	}
@@ -143,6 +184,22 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 		t.Fatalf("independent candidate CLI verifier accepted changed log content: %v %s", err, detail)
 	}
 	fixture.exec(t, "UPDATE run_logs SET payload = JSON_SET(payload, '$.message', 'batch-private-native-proof') WHERE run_id = 'batch-fixture-root'")
+	if withIssueDispatch {
+		fixture.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '2026-11-02T02:15:02.450912346Z'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		out, detail, err = command(migrationReverseVerifyAction, intent, unavailableSource, unavailableSource)
+		if err == nil || len(out) != 0 || !strings.Contains(detail, "exact PostgreSQL manifest") {
+			t.Fatalf("independent verifier accepted changed Issue dispatch receipt time: %v %s", err, detail)
+		}
+		fixture.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '`+batchIssueDispatchFinishedAt+`'
+			WHERE task_id = 'batch-fixture-abandoned-task' AND generation = 1`)
+		fixture.exec(t, `UPDATE tasks SET payload = JSON_SET(payload, '$.legacyNumber', 9007199254740992) WHERE id = 'batch-fixture-linked-task'`)
+		out, detail, err = command(migrationReverseVerifyAction, intent, unavailableSource, unavailableSource)
+		if err == nil || len(out) != 0 || !strings.Contains(detail, "exact PostgreSQL manifest") {
+			t.Fatalf("independent verifier accepted changed Issue dispatch Task payload: %v %s", err, detail)
+		}
+		fixture.exec(t, `UPDATE tasks SET payload = JSON_SET(payload, '$.legacyNumber', 9007199254740993) WHERE id = 'batch-fixture-linked-task'`)
+	}
 	out, detail, err = command(migrationReverseVerifyAction, intent, unavailableSource, unavailableSource)
 	if err != nil || !bytes.Equal(stagedOutput, out) {
 		t.Fatalf("restored candidate CLI did not recover its original verification: %v %s", err, detail)
@@ -153,6 +210,9 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 		t.Fatal("candidate verifier unexpectedly had journal write permissions")
 	}
 	assertReverseCandidateNativeRows(t, reader)
+	if withIssueDispatch {
+		assertReverseFixtureIssueDispatchHistory(t, postgresHistory, readReverseFixtureIssueDispatchHistory(t, reader, ""), *postgresAbandonment)
+	}
 	if err := reader.Close(); err != nil {
 		t.Fatal("close independent verifier before repository readback")
 	}
@@ -172,9 +232,14 @@ func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, p
 	}
 	t.Logf("three-store reverse stage verified: batch=%s runs=%d dispatches=%d artifacts=%d digest=%s",
 		staged.BatchID, staged.Counts["runs"], staged.Counts["run_dispatch_keys"], staged.Counts["run_artifacts"], staged.ReverseSHA256)
-	if mode := os.Getenv("MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_MODE"); mode != "" {
+	handoffEnv := "MANTIS_EXECUTION_TEST_REVERSE_HANDOFF_"
+	if withIssueDispatch {
+		handoffEnv = envPrefix + "REVERSE_HANDOFF_"
+	}
+	if mode := os.Getenv(handoffEnv + "MODE"); mode != "" {
 		t.Run("reverse_handoff_"+mode, func(t *testing.T) {
-			testPostgresMySQLReverseHandoff(t, originalAdmin, originalDSN, pgReaderDSN, pgRuntimeDSN, pgExecAdmin, fixture, intent, out)
+			testPostgresMySQLReverseHandoff(t, originalAdmin, originalDSN, pgReaderDSN, pgRuntimeDSN, pgExecAdmin, fixture, intent, out,
+				mode, os.Getenv(handoffEnv+"BINARY"), postgresAbandonment)
 		})
 	}
 }

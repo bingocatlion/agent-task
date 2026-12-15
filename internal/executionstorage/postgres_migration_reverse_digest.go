@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -41,7 +42,27 @@ var reverseManifestRelations = []reverseManifestRelation{
 	{"run_artifact_blob_chunks", "run_id:s blob_id:s sequence:i data:x", `run_id COLLATE "C", blob_id COLLATE "C", sequence`, ""},
 }
 
+var reverseIssueDispatchManifestRelation = reverseManifestRelation{
+	"issue_dispatch_attempts", "task_id:s generation:i issue_id:s issue_sequence:i project_id:s workflow_id:s state:s run_id:s actor_id:i reason:s finished_at:s reservation:j",
+	`task_id COLLATE "C", generation`, "",
+}
+
+func reverseManifestRelationsForFormat(format string) []reverseManifestRelation {
+	switch format {
+	case postgresReverseMigrationFormat:
+		return reverseManifestRelations
+	case postgresReverseIssueDispatchMigrationFormat:
+		return append(slices.Clone(reverseManifestRelations), reverseIssueDispatchManifestRelation)
+	default:
+		return nil
+	}
+}
+
 func hashPostgresReverseRows(ctx context.Context, tx *sql.Tx, plan *PostgresMySQLReversePlan, stage bool) (string, error) {
+	relations := reverseManifestRelationsForFormat(plan.DigestFormat)
+	if relations == nil {
+		return "", errors.New("unsupported PostgreSQL reverse manifest digest format")
+	}
 	if err := normalizePostgresMigrationEvidence(ctx, tx); err != nil {
 		return "", err
 	}
@@ -53,10 +74,10 @@ func hashPostgresReverseRows(ctx context.Context, tx *sql.Tx, plan *PostgresMySQ
 	}
 	digest := sha256.New()
 	records := json.NewEncoder(digest)
-	if err := records.Encode([]any{postgresReverseMigrationFormat, plan.ProjectID, plan.BatchID, plan.OriginalSourceSHA256, plan.ForwardStagedTargetSHA256}); err != nil {
+	if err := records.Encode([]any{plan.DigestFormat, plan.ProjectID, plan.BatchID, plan.OriginalSourceSHA256, plan.ForwardStagedTargetSHA256}); err != nil {
 		return "", err
 	}
-	for _, relation := range reverseManifestRelations {
+	for _, relation := range relations {
 		columns := strings.Fields(relation.columns)
 		if err := records.Encode([]any{relation.name, columns}); err != nil {
 			return "", err

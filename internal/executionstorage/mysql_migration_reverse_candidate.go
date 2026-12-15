@@ -151,10 +151,6 @@ func processMySQLReverseCandidate(ctx context.Context, candidate, postgres *sql.
 		return zero, err
 	}
 	defer tx.Rollback()
-	relations := mysqlReverseRelations()
-	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
-		return zero, err
-	}
 	if err := checkMySQLReverseJournal(ctx, tx); err != nil {
 		return zero, err
 	}
@@ -163,7 +159,7 @@ func processMySQLReverseCandidate(ctx context.Context, candidate, postgres *sql.
 		return zero, err
 	}
 	if found {
-		if err := verifyMySQLReverseCandidateReceipt(ctx, tx, relations, intent, receipt); err != nil {
+		if err := verifyMySQLReverseCandidateReceipt(ctx, tx, intent, receipt); err != nil {
 			return zero, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -180,7 +176,7 @@ func processMySQLReverseCandidate(ctx context.Context, candidate, postgres *sql.
 	if (postgres == nil && openPostgres == nil) || openOriginal == nil || checkPostgresCatalog == nil {
 		return zero, errors.New("a new MySQL reverse stage requires the fenced original MySQL and PostgreSQL source connections")
 	}
-	if err := checkMySQLReverseCandidateClosure(ctx, tx, relations, true); err != nil {
+	if err := checkMySQLReverseCandidateClosure(ctx, tx, nil, true); err != nil {
 		return zero, err
 	}
 	if postgres == nil {
@@ -220,6 +216,13 @@ func processMySQLReverseCandidate(ctx context.Context, candidate, postgres *sql.
 	err = WithPostgresMySQLReverseStageInput(ctx, postgres, intent.Forward, intent.ReverseSHA256, checkPostgresCatalog,
 		func(input PostgresMySQLReverseStageInput) (func(PostgresMySQLReverseStageRow) error, error) {
 			plan := input.Plan
+			relations, err := mysqlReverseRelationsForDigest(plan.DigestFormat)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
+				return nil, err
+			}
 			originalDispatches, err := verifyOriginalMySQLReverseCandidateSource(ctx, fence, originalUUID, input)
 			if err != nil {
 				return nil, err
@@ -325,6 +328,9 @@ func verifyOriginalMySQLReverseCandidateSource(ctx context.Context, original *sq
 	dispatches := make(map[string]mysqlMigrationDispatchReceipt)
 	baseline, err := fingerprintMySQLMigrationProject(ctx, original, input.Plan.ProjectID,
 		func(project *mysqlFrozenMigrationProject, run func(*MySQLSettledMigrationRoot) error, dispatch func(mysqlMigrationDispatchReceipt) error) error {
+			if err := checkOriginalIssueDispatchAttempts(project.issueDispatch, input.Plan.issueDispatch); err != nil {
+				return err
+			}
 			return walkMySQLFrozenProject(ctx, project, run, dispatch)
 		}, nil, func(dispatch mysqlMigrationDispatchReceipt) error {
 			dispatches[dispatch.entry.Key] = dispatch
@@ -415,20 +421,28 @@ func readMySQLReverseJournalReceipt(ctx context.Context, db mysqlReverseQueries,
 	return true, rows.Err()
 }
 
-func verifyMySQLReverseCandidateReceipt(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation,
-	intent MySQLReverseCandidateIntent, receipt MySQLReverseCandidateReceipt,
-) error {
+func verifyMySQLReverseCandidateReceipt(ctx context.Context, tx *sql.Tx, intent MySQLReverseCandidateIntent, receipt MySQLReverseCandidateReceipt) error {
+	relations, err := mysqlReverseRelationsForDigest(receipt.DigestFormat)
+	if err != nil {
+		return err
+	}
+	if receipt.DigestFormat == postgresReverseIssueDispatchMigrationFormat && receipt.Counts["issue_dispatch_attempts"] <= 0 {
+		return errors.New("MySQL reverse candidate receipt is missing its Issue dispatch ledger")
+	}
 	if receipt.Kind != "postgres-mysql-reverse-stage" || receipt.Version != mysqlReverseCandidateVersion ||
 		receipt.ProjectID != intent.Forward.ProjectID || receipt.BatchID != intent.Forward.BatchID ||
 		receipt.PostgresRuntimeRole != intent.Forward.RuntimeRole || receipt.OriginalSourceSHA256 != intent.Forward.SourceSHA256 ||
 		receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
 		receipt.OriginalMySQLServerSHA256 == mysqlReverseHash(intent.Candidate.ServerUUID) ||
-		receipt.DigestFormat != postgresReverseMigrationFormat || receipt.ReverseSHA256 != intent.ReverseSHA256 ||
+		receipt.ReverseSHA256 != intent.ReverseSHA256 ||
 		!migrationDigestPattern.MatchString(receipt.OriginalMySQLIdentitySHA256) ||
 		!migrationDigestPattern.MatchString(receipt.OriginalMySQLServerSHA256) ||
 		!migrationDigestPattern.MatchString(receipt.ForwardStagedTargetSHA256) ||
 		!migrationDigestPattern.MatchString(receipt.ForwardDispatchSHA256) || receipt.CompletedAt.IsZero() {
 		return errors.New("MySQL reverse candidate is already bound to a different staging batch or has invalid receipt provenance")
+	}
+	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
+		return err
 	}
 	return checkMySQLReverseCandidateContent(ctx, tx, relations, receipt)
 }
@@ -437,7 +451,7 @@ func checkMySQLReverseCandidateContent(ctx context.Context, tx *sql.Tx, relation
 	if err := checkMySQLReverseCandidateClosure(ctx, tx, relations, false); err != nil {
 		return err
 	}
-	plan := PostgresMySQLReversePlan{ProjectID: receipt.ProjectID, BatchID: receipt.BatchID,
+	plan := PostgresMySQLReversePlan{ProjectID: receipt.ProjectID, BatchID: receipt.BatchID, DigestFormat: receipt.DigestFormat,
 		OriginalSourceSHA256: receipt.OriginalSourceSHA256, ForwardStagedTargetSHA256: receipt.ForwardStagedTargetSHA256}
 	digest, counts, err := digestMySQLReverseRows(ctx, tx, relations, plan)
 	if err != nil {

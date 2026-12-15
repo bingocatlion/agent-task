@@ -18,6 +18,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore"
 
@@ -51,7 +52,9 @@ func TestPostgresMySQLReversePlanCLIRequiresDedicatedSource(t *testing.T) {
 	}
 }
 
-func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, originalDSN, adminDSN, runtimeDSN, readerDSN, database, cutoverRole, runtimeRole string) {
+func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, originalDSN, adminDSN, runtimeDSN, readerDSN, database, cutoverRole, runtimeRole, envPrefix string,
+	postgresAbandonment *issuestore.DispatchReservationAbandonReceipt,
+) {
 	t.Helper()
 	ctx := t.Context()
 	execAdmin := func(query string, args ...any) {
@@ -183,9 +186,16 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	execAdmin(`UPDATE mantis_execution.runs SET owner_instance_id = NULL, lease_until = NULL WHERE id = $1`, rootID)
 
 	original, encoded := read()
+	wantFormat, wantTasks, wantAttempts := "sha256/sql-settled-history-manifest-v1", 1, 0
+	if postgresAbandonment != nil {
+		wantFormat, wantTasks, wantAttempts = "sha256/sql-settled-history-manifest-v2", 3, 5
+		assertReverseIssueDispatchReceiptPrivacy(t, []byte(encoded))
+	}
+	attemptCount, hasAttempts := original.Counts["issue_dispatch_attempts"]
 	if !original.ReadOnly || original.ProjectID != plan.migrationProject || original.BatchID != plan.migrationBatch ||
 		original.OriginalSourceSHA256 != plan.migrationSourceSHA || len(original.SourceSHA256) != 64 ||
-		original.Counts["runs"] != 3 || original.Counts["tasks"] != 1 || original.Counts["run_dispatch_keys"] != 4 ||
+		original.DigestFormat != wantFormat || hasAttempts != (postgresAbandonment != nil) || attemptCount != wantAttempts ||
+		original.Counts["runs"] != 3 || original.Counts["tasks"] != wantTasks || original.Counts["run_dispatch_keys"] != 4 ||
 		original.Counts["run_artifact_blob_chunks"] != 2 || strings.Contains(encoded, root.Input) || strings.Contains(encoded, "postgres_origin") ||
 		strings.Contains(encoded, readerDSN) {
 		t.Fatalf("reverse plan did not report the complete nonsecret original and post-cutover settled history: %+v", original)
@@ -200,6 +210,22 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	}
 	if _, repeated := read(); repeated != encoded {
 		t.Fatal("unchanged reverse source did not return the same manifest")
+	}
+	if postgresAbandonment != nil {
+		execAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET state = 'reserved', actor_id = 0, reason = '', finished_at = ''
+			WHERE task_id = $1 AND generation = $2`, postgresAbandonment.TaskID, postgresAbandonment.Generation)
+		reject(readerDSN, runtimeRole, "every source reservation to settle or be abandoned")
+		execAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET state = 'abandoned', actor_id = $3, reason = $4, finished_at = $5
+			WHERE task_id = $1 AND generation = $2`, postgresAbandonment.TaskID, postgresAbandonment.Generation,
+			postgresAbandonment.ActorID, postgresAbandonment.Reason, postgresAbandonment.AbandonedAt.Format(time.RFC3339Nano))
+		execAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = 'same-count PostgreSQL attempt drift'
+			WHERE task_id = $1 AND generation = $2`, postgresAbandonment.TaskID, postgresAbandonment.Generation)
+		changed, _ := read()
+		if changed.SourceSHA256 == original.SourceSHA256 || !maps.Equal(changed.Counts, original.Counts) {
+			t.Fatal("same-count Issue dispatch attempt change did not change the portable digest")
+		}
+		execAdmin(`UPDATE mantis_execution.issue_dispatch_attempts SET reason = $3 WHERE task_id = $1 AND generation = $2`,
+			postgresAbandonment.TaskID, postgresAbandonment.Generation, postgresAbandonment.Reason)
 	}
 	execAdmin(`UPDATE mantis_execution.run_logs SET payload = jsonb_set(payload, '{message}', '"same-count drift"') WHERE run_id = 'batch-fixture-root'`)
 	changed, _ := read()
@@ -243,10 +269,10 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	execAdmin(`INSERT INTO mantis_execution.users (id, login_name) VALUES (9007199254740993, 'reverse-large-id')`)
 	testPostgresMySQLReverseStageInput(t, source, intent, execAdmin, read,
 		"GRANT CONNECT ON DATABASE "+dbName+" TO "+operator, "REVOKE CONNECT ON DATABASE "+dbName+" FROM "+operator)
-	if candidateDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN"); candidateDSN != "" {
+	if candidateDSN := os.Getenv(envPrefix + "MYSQL_REVERSE_CANDIDATE_DSN"); candidateDSN != "" {
 		expected, originalEncoding := read()
 		t.Run("reverse_candidate", func(t *testing.T) {
-			testPostgresMySQLReverseCandidate(t, originalDSN, readerDSN, runtimeDSN, candidateDSN, intent, expected, execAdmin)
+			testPostgresMySQLReverseCandidate(t, originalDSN, readerDSN, runtimeDSN, candidateDSN, envPrefix, intent, expected, execAdmin, read, postgresAbandonment)
 		})
 		if _, current := read(); current != originalEncoding {
 			t.Fatal("candidate staging changed the PostgreSQL source manifest")
@@ -271,7 +297,7 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 		reencoded, err := json.Marshal(input.Plan)
 		if err != nil || string(reencoded) != strings.TrimSpace(encoded) || input.Version != executionstorage.PostgresMySQLReverseStageInputVersion ||
 			len(input.OriginalMySQLIdentitySHA256) != 64 || len(input.ForwardDispatchSHA256) != 64 {
-			t.Fatal("stage input does not match the independently generated v1 reverse plan and its forward provenance")
+			t.Fatal("stage input does not match the independently generated reverse plan and its forward provenance")
 		}
 		return func(row executionstorage.PostgresMySQLReverseStageRow) error {
 			seen[row.Table]++
@@ -302,7 +328,7 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 					sqlNull = value("usage_json") == nil
 				}
 			case "tasks":
-				task = value("id") == "pg-reverse-task" && value("run_id") == "pg-reverse-root" &&
+				task = task || value("id") == "pg-reverse-task" && value("run_id") == "pg-reverse-root" &&
 					value("issue_id") == "batch-fixture-issue" && value("status") == "completed"
 			case "run_artifact_blob_chunks":
 				if value("run_id") != "batch-fixture-root" || value("blob_id") != "batch-fixture-blob" {

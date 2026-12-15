@@ -133,7 +133,7 @@ func TestMySQLReverseManifestRowsLive(t *testing.T) {
 	insert("run_dispatch_keys", map[string]any{"project_id": "codec", "dispatch_key": "original_key", "run_id": "Z", "fingerprint": strings.Repeat("f", 64), "created_at": instant})
 	insert("run_artifact_blob_chunks", map[string]any{"run_id": "Z", "blob_id": "blob", "sequence": int64(0), "data": chunk})
 
-	plan := PostgresMySQLReversePlan{ProjectID: "codec", BatchID: "test", OriginalSourceSHA256: strings.Repeat("a", 64), ForwardStagedTargetSHA256: strings.Repeat("b", 64)}
+	plan := PostgresMySQLReversePlan{ProjectID: "codec", BatchID: "test", DigestFormat: postgresReverseMigrationFormat, OriginalSourceSHA256: strings.Repeat("a", 64), ForwardStagedTargetSHA256: strings.Repeat("b", 64)}
 	sum := sha256.Sum256(chunk)
 	utc := "2026-12-15T10:07:08.123456Z"
 	expected := map[string][]map[string]any{

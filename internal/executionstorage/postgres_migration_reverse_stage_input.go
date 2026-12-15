@@ -51,9 +51,6 @@ func WithPostgresMySQLReverseStageInput(ctx context.Context, source *sql.DB, int
 	}
 	return withPostgresReverseSnapshot(ctx, source, intent, checkUnfilteredCatalog,
 		func(tx *sql.Tx, staged postgresMigrationBatchRecord, activated postgresCutoverRecord) error {
-			if err := checkPostgresReverseStageCoverage(ctx, tx); err != nil {
-				return err
-			}
 			if err := checkPostgresReverseStageCursors(ctx, tx, staged.ProjectID); err != nil {
 				return err
 			}
@@ -79,14 +76,18 @@ func WithPostgresMySQLReverseStageInput(ctx context.Context, source *sql.DB, int
 			if visit == nil {
 				return errors.New("PostgreSQL reverse stage requires a row visitor")
 			}
-			return walkPostgresReverseStageRows(ctx, tx, visit)
+			return walkPostgresReverseStageRows(ctx, tx, plan.DigestFormat, visit)
 		})
 }
 
-func checkPostgresReverseStageCoverage(ctx context.Context, tx *sql.Tx) error {
+func checkPostgresReverseStageCoverage(ctx context.Context, tx *sql.Tx, format string) error {
 	types := map[string]string{"s": "text", "i": "int8", "b": "bool", "d": "timestamptz", "j": "jsonb", "x": "bytea"}
-	supported := make(map[string]map[string]string, len(reverseManifestRelations))
-	for _, relation := range reverseManifestRelations {
+	relations := reverseManifestRelationsForFormat(format)
+	if relations == nil {
+		return errors.New("unsupported PostgreSQL reverse stage digest format")
+	}
+	supported := make(map[string]map[string]string, len(relations))
+	for _, relation := range relations {
 		fields := strings.Fields(relation.columns)
 		columns := make(map[string]string, len(fields))
 		for _, field := range fields {
@@ -228,8 +229,12 @@ func postgresReverseStageJSONNumbers(value any) bool {
 	return true
 }
 
-func walkPostgresReverseStageRows(ctx context.Context, tx *sql.Tx, visit func(PostgresMySQLReverseStageRow) error) error {
-	for _, relation := range reverseManifestRelations {
+func walkPostgresReverseStageRows(ctx context.Context, tx *sql.Tx, format string, visit func(PostgresMySQLReverseStageRow) error) error {
+	relations := reverseManifestRelationsForFormat(format)
+	if relations == nil {
+		return errors.New("unsupported PostgreSQL reverse stage digest format")
+	}
+	for _, relation := range relations {
 		fields := strings.Fields(relation.columns)
 		_, err := walkPostgresReverseRelation(ctx, tx, relation, fields, true, true, func(values []any, body []byte) error {
 			row, err := decodePostgresReverseStageRow(relation.name, fields, values, body)

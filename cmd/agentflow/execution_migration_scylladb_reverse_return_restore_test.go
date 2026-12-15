@@ -81,7 +81,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-authorize" || step == "recommission-verify" {
 			cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+decisionPassword)
 		}
-		if step == "recommission-worker-check" {
+		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
 		output, err := cmd.CombinedOutput()
@@ -192,6 +192,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 								verifyArgs := append(append([]string{}, decideArgs...), "-"+scyllaVerifiedRecommissionDecisionFlag+"="+scyllaReverseReceiptDigest(receipt))
 								if after, err := invoke(migrationScyllaRecommissionWorkerCheck, verifyArgs...); err != nil || !bytes.Equal(before, after) {
 									t.Fatalf("clean Worker restart changed the verified activation evidence: %v", err)
+								}
+								if os.Getenv(scyllaRecommissionWorkloadFixtureBinaryEnv) != "" {
+									t.Run("business_workload", func(t *testing.T) {
+										control("recommission-stage-work")
+										workload := f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
+										control("recommission-seal-work")
+										f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
+									})
 								}
 							})
 						})

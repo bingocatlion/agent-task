@@ -37,7 +37,7 @@ func VerifyMySQLScyllaWorkerActivation(ctx context.Context, candidate MySQLScyll
 	}
 	defer target.admin.Close()
 	defer target.recommission.worker.Close()
-	return target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256, nil)
+	return target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256, nil, nil)
 }
 
 func validateScyllaWorkerActivation(auditorPassword, workerPassword string, original, returned *sql.DB, decisionSHA256 string) error {
@@ -73,7 +73,8 @@ func openScyllaWorkerActivationTarget(ctx context.Context, candidate MySQLScylla
 }
 
 func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Context, original, returned *sql.DB,
-	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent, verifiedDecisionSHA256 string, publish func(context.Context) error,
+	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent, verifiedDecisionSHA256 string,
+	workload *MySQLScyllaRecommissionWorkload, publish func(context.Context) error,
 ) (MySQLScyllaWorkerActivationReceipt, error) {
 	var zero, result MySQLScyllaWorkerActivationReceipt
 	baseline, err := newScyllaRecommissionBaseline()
@@ -97,7 +98,7 @@ func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Contex
 					if err := target.checkRoleInventory(ctx); err != nil {
 						return err
 					}
-					plan, err := target.readWorkerActivationPlan(ctx, handoff, intent, evidence, baseline)
+					plan, err := target.readWorkerActivationPlan(ctx, handoff, intent, evidence, baseline, workload)
 					if err != nil {
 						return err
 					}
@@ -129,7 +130,8 @@ func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Contex
 }
 
 func (target *mySQLScyllaTarget) readWorkerActivationPlan(ctx context.Context, handoff MySQLScyllaHandoffIntent,
-	intent MySQLScyllaWorkerRecommissionIntent, evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, baseline *scyllaRecommissionBaseline,
+	intent MySQLScyllaWorkerRecommissionIntent, evidence executionstorage.ScyllaMySQLRestoreProjectEvidence,
+	baseline *scyllaRecommissionBaseline, workload *MySQLScyllaRecommissionWorkload,
 ) (MySQLScyllaWorkerRecommissionPlan, error) {
 	var zero MySQLScyllaWorkerRecommissionPlan
 	if err := target.checkRestoreBinding(intent.Restore, evidence.Audit); err != nil {
@@ -161,14 +163,14 @@ func (target *mySQLScyllaTarget) readWorkerActivationPlan(ctx context.Context, h
 		return zero, errors.New("ScyllaDB Worker activation plan differs from the independently verified SHA-256")
 	}
 	target.restoreRecords = map[string][]byte{scyllaRestorePrepareScope: prepared, scyllaRestoreCommitScope: committed}
-	if err := target.verifyWorkerActivationBaseline(ctx, baseline, handoff.Stage.ProjectID, receipt.NativeSnapshotSHA256, image); err != nil {
+	if err := target.verifyWorkerActivationBaseline(ctx, baseline, handoff.Stage.ProjectID, receipt.NativeSnapshotSHA256, image, workload); err != nil {
 		return zero, err
 	}
 	return plan, nil
 }
 
 func (target *mySQLScyllaTarget) verifyWorkerActivationBaseline(ctx context.Context, baseline *scyllaRecommissionBaseline,
-	project, snapshot string, image scyllaRestoreProjectImage,
+	project, snapshot string, image scyllaRestoreProjectImage, workload *MySQLScyllaRecommissionWorkload,
 ) error {
 	tables := baseline.tables
 	names := make([]string, 0, len(tables))
@@ -188,25 +190,16 @@ func (target *mySQLScyllaTarget) verifyWorkerActivationBaseline(ctx context.Cont
 	if err := target.checkProjectRestoreSnapshotOffline(ctx, project, names); err != nil {
 		return err
 	}
-	for range 2 {
-		scan := baseline.scan()
-		_, err := target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, executionstorage.ScyllaMySQLReverseNativeIssueFormat,
-			tables, func(table string, columns []string, cells []reverseSourceCell) error {
-				known, err := scan.match(table, columns, cells)
-				if err != nil {
-					return err
-				}
-				if !known {
-					return errors.New("ScyllaDB Worker activation found an unexpected native row before first startup")
-				}
-				return nil
-			})
+	var previous reverseSourceSnapshot
+	for i := range 2 {
+		current, err := target.scanWorkerActivationHistory(ctx, project, baseline, workload)
 		if err != nil {
 			return err
 		}
-		if err := scan.finish(); err != nil {
-			return err
+		if i != 0 && previous != current {
+			return errors.New("ScyllaDB Worker activation history changed between readback scans")
 		}
+		previous = current
 	}
 	return target.checkProjectRestoreSnapshotOffline(ctx, project, names)
 }

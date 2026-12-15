@@ -20,7 +20,21 @@ const scyllaRecommissionWorkerEnv = executionScyllaEnv + "RECOMMISSION_WORKER_"
 func scyllaRecommissionWorkerConfigured() bool {
 	return os.Getenv(scyllaRecommissionWorkerEnv+"AUTHORIZATION_SHA256") != "" ||
 		os.Getenv(scyllaRecommissionWorkerEnv+"AUDITOR_USERNAME") != "" ||
+		os.Getenv(scyllaRecommissionWorkerEnv+"WORKLOAD_RUN_ID") != "" ||
+		os.Getenv(scyllaRecommissionWorkerEnv+"WORKLOAD_FINGERPRINT") != "" ||
 		os.Getenv(scyllaRecommissionWorkerPasswordEnv) != ""
+}
+
+func scyllaRecommissionWorkerWorkload() (*scylladb.MySQLScyllaRecommissionWorkload, error) {
+	id, fingerprint := os.Getenv(scyllaRecommissionWorkerEnv+"WORKLOAD_RUN_ID"), os.Getenv(scyllaRecommissionWorkerEnv+"WORKLOAD_FINGERPRINT")
+	if id == "" && fingerprint == "" {
+		return nil, nil
+	}
+	workload := &scylladb.MySQLScyllaRecommissionWorkload{RunID: id, Fingerprint: fingerprint}
+	if err := workload.Validate(); err != nil {
+		return nil, err
+	}
+	return workload, nil
 }
 
 func validateScyllaRecommissionWorker(cfg scylladb.ConnectionConfig) error {
@@ -60,6 +74,10 @@ func startScyllaRecommissionWorker(ctx context.Context, cfg scylladb.ConnectionC
 	if err := validateScyllaRecommissionWorker(cfg); err != nil {
 		return zero, err
 	}
+	workload, err := scyllaRecommissionWorkerWorkload()
+	if err != nil {
+		return zero, err
+	}
 	original, err := openMySQLScyllaSource(ctx)
 	if err != nil {
 		return zero, err
@@ -75,7 +93,7 @@ func startScyllaRecommissionWorker(ctx context.Context, cfg scylladb.ConnectionC
 	stores, err := scylladb.StartMySQLScyllaRecommissionedWorker(ctx, mysqlScyllaCandidateWithoutPassword(cfg),
 		os.Getenv(scyllaRecommissionWorkerEnv+"AUDITOR_USERNAME"), os.Getenv(scyllaReturnAuditorPasswordEnv),
 		os.Getenv(scyllaRecommissionWorkerPasswordEnv), original, returned, os.Getenv(scyllaRecommissionWorkerEnv+"AUTHORIZATION_SHA256"),
-		instance, scyllaworker.ServiceHeartbeatTTL)
+		instance, scyllaworker.ServiceHeartbeatTTL, workload)
 	if err != nil {
 		return zero, sanitizeMySQLScyllaError(action, err)
 	}

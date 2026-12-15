@@ -19,11 +19,16 @@ import (
 // The caller owns the returned stores and removes its heartbeat on shutdown.
 func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, workerPassword string, original, returned *sql.DB, verifiedDecisionSHA256 string,
-	instance runstore.Instance, heartbeatTTL time.Duration,
+	instance runstore.Instance, heartbeatTTL time.Duration, workload *MySQLScyllaRecommissionWorkload,
 ) (MySQLScyllaRecommissionWorkerStores, error) {
 	var zero, stores MySQLScyllaRecommissionWorkerStores
 	if err := validateScyllaWorkerActivation(auditorPassword, workerPassword, original, returned, verifiedDecisionSHA256); err != nil {
 		return zero, err
+	}
+	if workload != nil {
+		if err := workload.Validate(); err != nil {
+			return zero, err
+		}
 	}
 	if candidate.Administrator.Password != "" || instance.Role != "worker" || instance.ControlURL != "" ||
 		!validWorkerClaimOwner(instance.InstanceID) || heartbeatTTL <= 0 {
@@ -51,7 +56,7 @@ func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLSc
 		}
 	}()
 	attemptedHeartbeat := false
-	_, err = target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256,
+	_, err = target.verifyScyllaWorkerActivation(ctx, original, returned, handoff, intent, verifiedDecisionSHA256, workload,
 		func(ctx context.Context) error {
 			var err error
 			stores, err = target.newRecommissionWorkerStores()

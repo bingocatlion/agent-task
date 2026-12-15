@@ -5,8 +5,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,6 +26,12 @@ import (
 // new business writes. The read-only observer never provisions or seeds work.
 func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testing.T, candidate reverseCandidateFixture,
 	worker scylladb.ConnectionConfig, auditorRole, auditorPassword string, verified []byte,
+) {
+	f.testScyllaRecommissionWorkerRuntime(t, candidate, worker, auditorRole, auditorPassword, verified, nil)
+}
+
+func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testing.T, candidate reverseCandidateFixture,
+	worker scylladb.ConnectionConfig, auditorRole, auditorPassword string, verified []byte, workload *scylladb.MySQLScyllaRecommissionWorkload,
 ) {
 	t.Helper()
 	const prefix = "fixture-recommission"
@@ -66,7 +75,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 
 	// Empty authorization is the negative ordinary Worker path. Never
 	// inherit ambient migration credentials or mix the two login modes.
-	command := func(ctx context.Context, authorization string) *exec.Cmd {
+	command := func(ctx context.Context, authorization string, scope *scylladb.MySQLScyllaRecommissionWorkload) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-role=worker", "-worker-concurrency=1")
 		cmd.Dir = f.cli.workdir
 		cmd.Env = []string{"AGENTFLOW_INSTANCE_ID=" + prefix}
@@ -88,6 +97,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerEnv+"AUTHORIZATION_SHA256="+authorization,
 				scyllaRecommissionWorkerEnv+"AUDITOR_USERNAME="+auditorRole, scyllaReturnAuditorPasswordEnv+"="+auditorPassword,
 				scyllaRecommissionWorkerPasswordEnv+"="+worker.Password, reverseMySQLReaderEnv+"="+candidate.readerDSN)
+			if scope != nil {
+				cmd.Env = append(cmd.Env, scyllaRecommissionWorkerEnv+"WORKLOAD_RUN_ID="+scope.RunID,
+					scyllaRecommissionWorkerEnv+"WORKLOAD_FINGERPRINT="+scope.Fingerprint)
+			}
 		}
 		return cmd
 	}
@@ -98,10 +111,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 		done chan struct{}
 		err  error
 	}
-	start := func(ctx context.Context, authorization string) *child {
+	start := func(ctx context.Context, authorization string, scope *scylladb.MySQLScyllaRecommissionWorkload) *child {
 		t.Helper()
 		awaitReverseCandidateFixtureClients(t, candidate.admin)
-		p := &child{cmd: command(ctx, authorization), done: make(chan struct{})}
+		p := &child{cmd: command(ctx, authorization, scope), done: make(chan struct{})}
 		p.cmd.Stdout, p.cmd.Stderr = &p.log, &p.log
 		if err := p.cmd.Start(); err != nil {
 			t.Fatalf("start native ScyllaDB Worker binary: %v", err)
@@ -125,11 +138,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 			t.Error("the recommissioned Worker exposed a fixture credential")
 		}
 	}
-	reject := func(authorization, expectedID, reason string) {
+	reject := func(authorization, expectedID, reason string, scope *scylladb.MySQLScyllaRecommissionWorkload) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		p := start(ctx, authorization)
+		p := start(ctx, authorization, scope)
 		defer drain(p)
 		ticks := time.NewTicker(100 * time.Millisecond)
 		defer ticks.Stop()
@@ -152,11 +165,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 			}
 		}
 	}
-	run := func(compete bool) string {
+	run := func(compete, complete bool) string {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		p := start(ctx, digest)
+		p := start(ctx, digest, workload)
 		defer drain(p)
 		deadline := time.NewTimer(time.Minute)
 		defer deadline.Stop()
@@ -185,7 +198,16 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 			}
 		}
 		if compete {
-			reject(digest, id, "")
+			reject(digest, id, "", workload)
+		}
+		if complete {
+			loaded := f.invokeScyllaRecommissionWorkload(t, "complete", worker, auditorPassword, digest)
+			if loaded != *workload {
+				t.Fatal("Runner completion differs from the staged workload")
+			}
+			if active, _ := heartbeat(); active != id {
+				t.Fatal("Runner completion changed the active Worker identity")
+			}
 		}
 		if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Fatal("could not stop the live recommissioned Worker")
@@ -203,10 +225,90 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 		}
 		return id
 	}
-	reject("", "", "ScyllaDB execution catalog audit")
-	reject(scyllaReverseReceiptDigest(bytes.TrimSuffix(verified, []byte("\n"))), "", "authorization differs from the independently verified SHA-256")
-	first := run(true)
-	if restarted := run(false); restarted == first {
-		t.Fatal("clean Worker restart reused the previous boot identity")
+	if workload == nil {
+		reject("", "", "ScyllaDB execution catalog audit", nil)
+		reject(scyllaReverseReceiptDigest(bytes.TrimSuffix(verified, []byte("\n"))), "", "authorization differs from the independently verified SHA-256", nil)
+	} else {
+		reject(digest, "", "", nil)
+		wrong := *workload
+		wrong.Fingerprint = strings.Repeat("0", 64)
+		reject(digest, "", "differs from its pinned dispatch", &wrong)
 	}
+	first := run(workload == nil, workload != nil)
+	commandEvidence := func() []byte {
+		t.Helper()
+		if workload == nil {
+			return nil
+		}
+		var run, script, workspace, admission []byte
+		var generation int64
+		q := "SELECT run_payload,native_script,native_cleanup,fixed_admission,lease_generation FROM " + f.table("run_commands") + " WHERE command_id=?"
+		if err := reader.QueryWithContext(t.Context(), q, strings.TrimPrefix(workload.RunID, "run-sc-")).
+			Consistency(gocql.LocalSerial).Scan(&run, &script, &workspace, &admission, &generation); err != nil ||
+			generation != 1 || len(script) == 0 || len(workspace) == 0 || len(admission) == 0 {
+			t.Fatalf("could not read the completed native workload evidence: %v", err)
+		}
+		raw, err := json.Marshal([][]byte{run, script, workspace, admission})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	before := commandEvidence()
+	if restarted := run(false, false); restarted == first {
+		t.Fatal("Worker restart reused the previous boot identity")
+	}
+	if !bytes.Equal(before, commandEvidence()) {
+		t.Fatal("Worker restart changed the committed workload evidence")
+	}
+}
+
+const scyllaRecommissionWorkloadFixtureBinaryEnv = scyllaMigrationFixturePrefix + "RECOMMISSION_WORKLOAD_BINARY"
+
+func (f mysqlScyllaHandoffFixture) invokeScyllaRecommissionWorkload(t *testing.T, phase string, worker scylladb.ConnectionConfig,
+	auditorPassword, decisionSHA string,
+) scylladb.MySQLScyllaRecommissionWorkload {
+	t.Helper()
+	binary := os.Getenv(scyllaRecommissionWorkloadFixtureBinaryEnv)
+	if !filepath.IsAbs(binary) || worker.Keyspace != "mantis_test_mysql_scylla_stage" || phase != "submit" && phase != "complete" {
+		t.Fatal("invalid isolated recommission workload fixture entrypoint")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
+	defer cancel()
+	entry := "TestScyllaRecommissionFixtureSubmit"
+	if phase == "complete" {
+		entry = "TestScyllaRecommissionFixtureComplete"
+	}
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^"+entry+"$", "-test.count=1", "-test.v")
+	cmd.Env = []string{"TMPDIR=" + os.TempDir(), scyllaMigrationFixturePrefix + "RECOMMISSION_WORKLOAD=" + phase,
+		scyllaMigrationFixturePrefix + "RECOMMISSION_DECISION_SHA256=" + decisionSHA}
+	for _, name := range []string{"HOST", "PORT", "DATACENTER", "SERVER_NAME", "CA_FILE", "KEYSPACE"} {
+		cmd.Env = append(cmd.Env, scyllaMigrationFixturePrefix+name+"="+f.cli.config[name])
+	}
+	if phase == "submit" {
+		for _, name := range []string{"ADMIN_USERNAME", "ADMIN_PASSWORD"} {
+			cmd.Env = append(cmd.Env, scyllaMigrationFixturePrefix+name+"="+f.cli.config[name])
+		}
+	} else {
+		cmd.Env = append(cmd.Env, scyllaReturnAuditorPasswordEnv+"="+auditorPassword, scyllaRecommissionWorkerPasswordEnv+"="+worker.Password)
+	}
+	output, err := cmd.CombinedOutput()
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, worker.Password))
+	if err != nil || redact.Replace(string(output)) != string(output) {
+		t.Fatalf("recommission workload fixture %s failed: %v %s", phase, err, redact.Replace(string(output)))
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 || fields[0] != "RECOMMISSION_WORKLOAD" {
+			continue
+		}
+		id, okID := strings.CutPrefix(fields[1], "run_id=")
+		fingerprint, okFingerprint := strings.CutPrefix(fields[2], "fingerprint=")
+		result := scylladb.MySQLScyllaRecommissionWorkload{RunID: id, Fingerprint: fingerprint}
+		if okID && okFingerprint && result.Validate() == nil {
+			return result
+		}
+	}
+	t.Fatal("isolated workload fixture did not return the exact Run and fingerprint")
+	return scylladb.MySQLScyllaRecommissionWorkload{}
 }

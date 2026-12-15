@@ -93,3 +93,24 @@ func TestScyllaRecommissionWorkerServiceScope(t *testing.T) {
 		t.Fatal("recommissioned Worker must use only the pinned fixed Runner stores and require heartbeat renewal")
 	}
 }
+
+func TestScyllaRecommissionWorkerWorkloadRequiresBothPins(t *testing.T) {
+	t.Setenv(scyllaRecommissionWorkerEnv+"WORKLOAD_RUN_ID", "")
+	t.Setenv(scyllaRecommissionWorkerEnv+"WORKLOAD_FINGERPRINT", "")
+	if workload, err := scyllaRecommissionWorkerWorkload(); workload != nil || err != nil {
+		t.Fatal("the initial restored Worker unexpectedly requires a staged workload")
+	}
+	id, err := scylladb.RunIDForDispatch("fixture", "pinned-workload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(scyllaRecommissionWorkerEnv+"WORKLOAD_RUN_ID", id)
+	if workload, err := scyllaRecommissionWorkerWorkload(); workload != nil || err == nil {
+		t.Fatal("an unpinned workload was accepted")
+	}
+	digest := strings.Repeat("a", 64)
+	t.Setenv(scyllaRecommissionWorkerEnv+"WORKLOAD_FINGERPRINT", digest)
+	if workload, err := scyllaRecommissionWorkerWorkload(); err != nil || workload == nil || workload.RunID != id || workload.Fingerprint != digest {
+		t.Fatalf("exact workload scope was not parsed: %v", err)
+	}
+}

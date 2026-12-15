@@ -63,7 +63,8 @@ jobs:
         run: |
           go build -ldflags="-s -w" -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
           go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/agentflow-restore.test" ./cmd/agentflow
-          (cd "$RUNNER_TEMP" && sha256sum mantis-execution agentflow-restore.test) > "$EVIDENCE_DIR/binaries.sha256"
+          go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/scylla-workload.test" ./internal/runstore/scylladb
+          (cd "$RUNNER_TEMP" && sha256sum mantis-execution agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
       - name: Verify recommission CLI and mandatory heartbeat
         run: |
           "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker)' -test.count=1 -test.v \
@@ -73,6 +74,9 @@ jobs:
           go test -count=1 -v ./internal/scyllaworker -run '^Test(RequiredHeartbeat|LegacyFixedWorkerHeartbeat)' \
             | tee "$EVIDENCE_DIR/heartbeat-tests.log"
           grep -Fq -- '--- PASS: TestRequiredHeartbeatCancelsWorkerOnFirstFailure (' "$EVIDENCE_DIR/heartbeat-tests.log"
+          "$RUNNER_TEMP/scylla-workload.test" -test.run '^TestRecommissionWorkload' -test.count=1 -test.v \
+            | tee "$EVIDENCE_DIR/workload-tests.log"
+          grep -Fq -- '--- PASS: TestRecommissionWorkloadIndexesExactQueuedAndReleased (' "$EVIDENCE_DIR/workload-tests.log"
       - name: Pull pinned Linux ARM64 MySQL image
         run: |
           docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
@@ -80,7 +84,8 @@ jobs:
         run: |
           python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
-            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store"
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store" \
+            "$RUNNER_TEMP/scylla-workload.test"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

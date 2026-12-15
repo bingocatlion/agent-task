@@ -54,7 +54,8 @@ WORKER_TABLES = (
 )
 PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "recommission-catalog": "verify", "recommission-authorize": "recommission-catalog",
-            "recommission-verify": "recommission-authorize", "recommission-worker-check": "recommission-verify"}
+            "recommission-verify": "recommission-authorize", "recommission-worker-check": "recommission-verify",
+            "recommission-stage-work": "recommission-worker-check", "recommission-seal-work": "recommission-stage-work"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -550,8 +551,8 @@ client_encryption_options:
         require(check_journal(journal) == self.state["restore_sha256"], "sealed fixture v27 journal changed")
         if phase != "recommission-catalog":
             output = self.cql(f"SELECT scope,receipt FROM {KEYSPACE}.{DECISION_TABLE};", credentials=credentials)
-            digest = check_decision(output, committed=phase in ("recommission-verify", "recommission-worker-check"))
-            if phase == "recommission-worker-check":
+            digest = check_decision(output, committed=phase != "recommission-authorize")
+            if phase not in ("recommission-authorize", "recommission-verify"):
                 require(digest == self.state["decision_sha256"], "verified fixture v28 decision changed")
             return digest
 
@@ -617,7 +618,7 @@ client_encryption_options:
             decision = (DECISION, setting(DECISION_PASSWORD, GO_SECRET))
             require(decision[1] not in (auditor[1], restorer[1]), "decision credentials must be independent")
         worker = None
-        if phase == "recommission-worker-check":
+        if phase in ("recommission-worker-check", "recommission-stage-work", "recommission-seal-work"):
             worker = (WORKER, setting(WORKER_PASSWORD, GO_SECRET))
             require(worker[1] not in (auditor[1], restorer[1]), "Worker credentials must be independent")
         closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
@@ -627,15 +628,20 @@ client_encryption_options:
         install = dict(verify, **{ADMIN: (True, True)})
         authorize = dict(verify, **{DECISION: (False, True)})
         commissioned = dict(verify, **{WORKER: (False, True)})
+        staging = dict(commissioned, **{ADMIN: (True, True)})
         before, after = {"catalog": (closed, catalog), "apply": (catalog, apply), "verify": (apply, verify),
                          "recommission-catalog": (verify, install), "recommission-authorize": (install, authorize),
-                         "recommission-verify": (authorize, verify),
-                         "recommission-worker-check": (verify, commissioned)}[phase]
+                         "recommission-verify": (authorize, verify), "recommission-worker-check": (verify, commissioned),
+                         "recommission-stage-work": (commissioned, staging), "recommission-seal-work": (staging, commissioned)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
         self.roles(before, auditor)
         self.release(release, auditor)
+        if phase in ("recommission-stage-work", "recommission-seal-work"):
+            output = self.cql(f"SELECT instance_id FROM {KEYSPACE}.mantis_execution_engine_instances LIMIT 1;", credentials=auditor)
+            require(not table_rows(output, ("instance_id",)) and re.search(r"(?m)^\s*\(0 rows?\)\s*$", output),
+                    "fixture workload maintenance requires all execution processes offline")
         evidence = {}
         if recommission:
             digest = self.recommission_evidence(phase, auditor)
@@ -652,7 +658,7 @@ client_encryption_options:
             require(self.recommission_evidence(phase) == digest, "fixture decision changed before isolated maintenance")
         self.check_container("socket")
         self.step = f"performing isolated {phase} role changes"
-        if phase in ("catalog", "recommission-catalog"):
+        if phase in ("catalog", "recommission-catalog", "recommission-stage-work"):
             self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=true;")
         elif phase in ("apply", "recommission-authorize"):
             (role, password), tables = (decision, (DECISION_TABLE,)) if decision else (restorer, TABLES)
@@ -672,6 +678,8 @@ client_encryption_options:
                      f"GRANT SELECT ON KEYSPACE {KEYSPACE} TO {WORKER};\n" + grants)
             self.exact_grants(WORKER)
             self.roles({WORKER: (False, True)}, of=WORKER)
+        elif phase == "recommission-seal-work":
+            self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=false;")
         else:
             self.exact_grants(DECISION, (DECISION_TABLE,))
             self.roles({DECISION: (False, True)}, of=DECISION)
@@ -685,7 +693,8 @@ client_encryption_options:
         if recommission:
             require(self.recommission_evidence(phase, auditor) == digest, "fixture decision changed across maintenance")
         login = {"catalog": admin, "apply": restorer, "recommission-catalog": admin,
-                 "recommission-authorize": decision, "recommission-worker-check": worker}.get(phase)
+                 "recommission-authorize": decision, "recommission-worker-check": worker,
+                 "recommission-stage-work": admin}.get(phase)
         if login is not None:
             self.identity(login)
         if worker:
@@ -693,11 +702,12 @@ client_encryption_options:
             self.roles({WORKER: (False, True)}, worker, of=WORKER)
         denied = {"catalog": [], "apply": [admin], "verify": [admin, restorer],
                   "recommission-catalog": [restorer], "recommission-authorize": [admin, restorer],
-                  "recommission-verify": [admin, restorer, decision], "recommission-worker-check": [admin, restorer]}
+                  "recommission-verify": [admin, restorer, decision], "recommission-worker-check": [admin, restorer],
+                  "recommission-stage-work": [restorer], "recommission-seal-work": [admin, restorer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")
-        if phase in ("verify", "recommission-verify", "recommission-worker-check"):
+        if phase in ("verify", "recommission-verify", "recommission-worker-check", "recommission-seal-work"):
             clients = self.cql("SELECT username FROM system.clients;", credentials=auditor)
             require(all(row == (AUDITOR,) for row in table_rows(clients, ("username",))),
                     "fixture still has an authenticated non-auditor client")

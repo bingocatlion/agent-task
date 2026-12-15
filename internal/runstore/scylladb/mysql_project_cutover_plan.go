@@ -29,6 +29,8 @@ type MySQLScyllaCutoverPlan struct {
 	ScyllaCandidateSHA256       string                                      `json:"scyllaCandidateSha256"`
 	APIRole                     string                                      `json:"apiRole"`
 	WorkerRole                  string                                      `json:"workerRole"`
+	APIGrants                   MySQLScyllaCutoverRoleGrants                `json:"apiGrants"`
+	WorkerGrants                MySQLScyllaCutoverRoleGrants                `json:"workerGrants"`
 	WorkloadRunID               string                                      `json:"workloadRunId,omitempty"`
 	WorkloadFingerprint         string                                      `json:"workloadFingerprint,omitempty"`
 	NativeSnapshotSHA256        string                                      `json:"nativeSnapshotSha256"`
@@ -131,6 +133,7 @@ func bindMySQLScyllaCutoverPlan(decision MySQLScyllaWorkerRecommissionDecision, 
 	workload *MySQLScyllaRecommissionWorkload, snapshot reverseSourceSnapshot, tables []MySQLScyllaCutoverTable, release executionstorage.Migration,
 ) MySQLScyllaCutoverPlan {
 	binding := decision.Plan.Restore.Binding
+	apiGrants, workerGrants := mysqlScyllaCutoverGrants(binding.Source.Keyspace)
 	result := MySQLScyllaCutoverPlan{
 		Kind: "scylladb-mysql-cutover-plan", Version: 1,
 		VerifiedDecisionSHA256: verifiedDecisionSHA256, Catalog: decision.Catalog, CutoverRelease: release,
@@ -138,7 +141,7 @@ func bindMySQLScyllaCutoverPlan(decision MySQLScyllaWorkerRecommissionDecision, 
 		OriginalMySQLIdentitySHA256: binding.Source.OriginalMySQLIdentitySHA256,
 		ReturnedMySQLIdentitySHA256: binding.CandidateIdentitySHA256,
 		ScyllaCandidateSHA256:       binding.Source.ScyllaCandidateSHA256,
-		APIRole:                     apiRole, WorkerRole: workerRole,
+		APIRole:                     apiRole, WorkerRole: workerRole, APIGrants: apiGrants, WorkerGrants: workerGrants,
 		NativeSnapshotSHA256: snapshot.digest, Tables: tables,
 		RuntimeWriterAuthorized: false,
 	}

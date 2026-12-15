@@ -1,0 +1,43 @@
+{
+  "status": "authenticated_v28_worker_process_and_clean_restart_verified",
+  "sourceCommit": "24fc9a340cc4335904d1d1da863d90a2133f4b1e",
+  "workflow": {
+    "runID": 49517173872,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49517173872",
+    "runner": "GitHub-hosted Ubuntu 24 arm64",
+    "artifactID": 16868621140,
+    "artifactSHA256": "2087d097d3aae1df3f35b62ce45e18d0915e35778a5d44c08bf77270d72a7245"
+  },
+  "fixture": {
+    "ScyllaDB": "2026.2.12 arm64, authenticated TLS on loopback",
+    "MySQL": "8.4.13, independent original and candidate databases",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process",
+    "scope": "two successive native Worker processes on the restored baseline in one isolated hosted runner"
+  },
+  "seconds": {
+    "workflow": 546,
+    "v3Test": 232.03,
+    "workerProcess": 18.45
+  },
+  "asserted": {
+    "ordinaryStartAndWrongDecisionDigestDeniedWithoutHeartbeat": true,
+    "dedicatedProcessPublishesAndRenewsOneV28Heartbeat": true,
+    "secondConcurrentProcessDeniedWithoutDisplacement": true,
+    "sigtermRemovesOwnHeartbeatBeforeTTLExpiry": true,
+    "cleanRestartPublishesDistinctBootIdentityWithSameDecision": true,
+    "activationEvidenceIdenticalAfterCleanRestart": true,
+    "allOwnedFixturesRemoved": true
+  },
+  "evidenceSHA256": {
+    "cli-tests.log": "dc9a58ba59011929447066cfc86750101e044185153f7b88237d983cc0a5358d",
+    "heartbeat-tests.log": "cff6f8e3ad444aa365c2a10276ec829a6c445d4811b8b1fb556109d98f649a6d",
+    "three-store/test.log": "0aaaf4734a3c21d14d21d84e0df43bc58736abd9b75853fc711c9925ffa7ba84",
+    "three-store/cleanup.log": "7da705a66ff9502c660ce19a38fc4d9eedcc39a1faafded12b98b74d7e15bc66"
+  },
+  "openScope": [
+    "fixed Runner business writes and cleanup with the recommissioned Worker",
+    "restart after durable new business writes",
+    "ordinary execution API cutover"
+  ]
+}

@@ -33,7 +33,7 @@ func (r *IssuesRepo) insertIssueDispatchRow(batch *gocql.Batch, row scyllaIssueR
 }
 
 func (r *IssuesRepo) beginIssueDispatch(ctx context.Context, row scyllaIssueRecord, receipt scyllaIssueDispatchReceipt) (bool, error) {
-	if row.dispatchKey != "" || row.revision != receipt.HeadRevision || row.revision == math.MaxInt64 || row.executionLinks == math.MaxInt64 {
+	if !receipt.valid() || row.dispatchKey != "" || row.revision != receipt.HeadRevision || row.revision == math.MaxInt64 || row.executionLinks == math.MaxInt64 {
 		return false, errIssueContentInvalid
 	}
 	op, err := gocql.RandomUUID()
@@ -178,7 +178,8 @@ func (r *RunsRepo) allocateIssueDispatch(ctx context.Context, issues *IssuesRepo
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if !found || receipt.Intent != expected.Intent || receipt.HeadRevision != expected.HeadRevision {
+	if !found || receipt.Intent != expected.Intent || receipt.HeadRevision != expected.HeadRevision ||
+		receipt.Task.ID != expected.Task.ID || receipt.Task.DispatchGeneration != expected.Task.DispatchGeneration {
 		return domain.Run{}, errIssueContentInvalid
 	}
 	if err := r.requireIssueCalendarAuthorization(ctx, receipt); err != nil {
@@ -234,6 +235,9 @@ func (r *RunsRepo) requireIssueDispatchPublication(ctx context.Context, run doma
 }
 
 func (r *IssuesRepo) settleIssueDispatchProgress(ctx context.Context, row scyllaIssueRecord, issue domain.Issue, receipt scyllaIssueDispatchReceipt, run domain.Run) (bool, error) {
+	if receipt.State != issueDispatchPublished || !receipt.matchesRun(run) || row.id != receipt.Intent.IssueID || row.project != receipt.Intent.ProjectID {
+		return false, errIssueContentInvalid
+	}
 	link, pending, err := r.readIssueExecutionLink(ctx, row.id, issueExecutionPendingKind, run.ID)
 	if err != nil {
 		return false, err

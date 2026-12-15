@@ -18,11 +18,12 @@ import (
 var errMySQLScyllaAnchors = errors.New("ScyllaDB project permissions or history anchors differ from the frozen MySQL proof")
 
 type mySQLScyllaAnchors struct {
-	project    executionstorage.MySQLMigrationProjectEvidence
-	references []byte
-	accounts   []executionstorage.MySQLMongoAccountAnchor
-	workflows  map[string]executionstorage.MySQLMongoWorkflowAnchor
-	issueID    string
+	project       executionstorage.MySQLMigrationProjectEvidence
+	references    []byte
+	accounts      []executionstorage.MySQLMongoAccountAnchor
+	workflows     map[string]executionstorage.MySQLMongoWorkflowAnchor
+	issueID       string
+	issueDispatch []executionstorage.MySQLIssueDispatchAnchor
 }
 
 func mySQLTuple(raw []byte, fields ...any) error {
@@ -40,6 +41,7 @@ func mySQLTuple(raw []byte, fields ...any) error {
 
 func readMySQLScyllaAnchors(rows []executionstorage.MySQLMongoProofRow) (mySQLScyllaAnchors, error) {
 	a := mySQLScyllaAnchors{workflows: make(map[string]executionstorage.MySQLMongoWorkflowAnchor)}
+	seenIssues := make(map[string]bool)
 	for _, row := range rows {
 		switch row.Kind {
 		case "project":
@@ -75,6 +77,17 @@ func readMySQLScyllaAnchors(rows []executionstorage.MySQLMongoProofRow) (mySQLSc
 			workflow.Revisions = append(workflow.Revisions, executionstorage.MySQLMongoWorkflowRevision{
 				ID: row.ID, Definition: payload.Payload, CreatedAt: created})
 			a.workflows[workflowID] = workflow
+		case "issue_dispatch_anchor":
+			var anchor executionstorage.MySQLIssueDispatchAnchor
+			var raw []byte
+			if mySQLTuple(row.Encoded, &anchor, &raw) != nil || !validProjectID(row.ID) || anchor.ID != row.ID ||
+				seenIssues[row.ID] || anchor.IssueSequence < 0 || anchor.Exists && !sameMySQLScyllaJSON(anchor.Payload, raw) ||
+				!anchor.Exists && (len(raw) != 0 || len(anchor.Payload) != 0 && string(anchor.Payload) != "null" || anchor.LatestTaskID != "") {
+				return mySQLScyllaAnchors{}, errMySQLRunImportInvalid
+			}
+			seenIssues[row.ID] = true
+			anchor.Payload = raw
+			a.issueDispatch = append(a.issueDispatch, anchor)
 		case "issue_scope":
 			var project string
 			if a.issueID != "" || row.ID == "" || mySQLTuple(row.Encoded, &project) != nil || project != a.project.ID {
@@ -83,7 +96,7 @@ func readMySQLScyllaAnchors(rows []executionstorage.MySQLMongoProofRow) (mySQLSc
 			a.issueID = row.ID
 		}
 	}
-	if a.project.ID == "" || len(a.workflows) == 0 {
+	if a.project.ID == "" || len(a.workflows) == 0 && len(a.issueDispatch) == 0 {
 		return mySQLScyllaAnchors{}, errMySQLRunImportInvalid
 	}
 	return a, nil
@@ -139,6 +152,12 @@ func (target *mySQLScyllaTarget) verifyAnchors(ctx context.Context, projectID st
 			return err
 		}
 	}
+	if len(anchors.issueDispatch) > 0 {
+		if anchors.issueID != "" {
+			return errMySQLScyllaAnchors
+		}
+		return target.verifyMySQLIssueDispatchAnchors(ctx, projectID, anchors.issueDispatch)
+	}
 	if anchors.issueID != "" {
 		issues := IssuesRepo{session: session, authority: qualifiedTable(keyspace, issueContentTable), deletionEnabled: true}
 		issue, found, err := issues.issueRecord(ctx, anchors.issueID, issuePayload)
@@ -148,6 +167,53 @@ func (target *mySQLScyllaTarget) verifyAnchors(ctx context.Context, projectID st
 		if _, err := issue.issue(); err != nil {
 			return errMySQLScyllaAnchors
 		}
+	}
+	return nil
+}
+
+func (target *mySQLScyllaTarget) verifyMySQLIssueDispatchAnchors(ctx context.Context, projectID string,
+	anchors []executionstorage.MySQLIssueDispatchAnchor,
+) error {
+	keyspace := target.candidate.Administrator.Keyspace
+	issues := IssuesRepo{session: target.runs.session, authority: qualifiedTable(keyspace, issueContentTable),
+		index: qualifiedTable(keyspace, issueIndexTable), counters: qualifiedTable(keyspace, issueCounterTable), deletionEnabled: true}
+	maxNumber := 0
+	for _, anchor := range anchors {
+		row, found, err := issues.issueRecord(ctx, anchor.ID, issuePayload|issueImages|issueExecution|issueDispatch)
+		if err != nil || found != anchor.Exists {
+			return errMySQLScyllaAnchors
+		}
+		if !found {
+			continue
+		}
+		issue, err := row.issue()
+		var original domain.Issue
+		if err != nil || row.project != projectID || row.deletionState != "" || len(row.images) != 0 ||
+			row.executionLinks != 0 || row.executionPending != 0 || row.dispatchKey != "" ||
+			json.Unmarshal(anchor.Payload, &original) != nil || original.ID != anchor.ID || original.ProjectID != projectID ||
+			issue.LatestTaskID != anchor.LatestTaskID || issue.AssigneeUserID != original.AssigneeUserID ||
+			!sameMySQLScyllaJSON(row.payload, anchor.Payload) {
+			return errMySQLScyllaAnchors
+		}
+		for _, scope := range []string{issueIndexGlobal, issueProjectScope(projectID)} {
+			var indexed string
+			query := "SELECT issue_id FROM " + issues.index + " WHERE scope=? AND bucket=? AND issue_id=?"
+			if err := issues.query(ctx, query, scope, issueCandidateBucket(anchor.ID), anchor.ID).
+				Consistency(gocql.LocalQuorum).Scan(&indexed); err != nil || indexed != anchor.ID {
+				return errMySQLScyllaAnchors
+			}
+		}
+		maxNumber = max(maxNumber, issue.Number)
+	}
+	var value int64
+	var operation gocql.UUID
+	query := "SELECT value,operation_id FROM " + issues.counters + " WHERE project_id=?"
+	err := issues.query(ctx, query, issueProjectScope(projectID)).Consistency(gocql.LocalSerial).Scan(&value, &operation)
+	if maxNumber == 0 && errors.Is(err, gocql.ErrNotFound) {
+		return nil
+	}
+	if err != nil || maxNumber == 0 || value != int64(maxNumber) || operation == (gocql.UUID{}) {
+		return errMySQLScyllaAnchors
 	}
 	return nil
 }

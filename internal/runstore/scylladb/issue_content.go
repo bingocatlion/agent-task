@@ -38,6 +38,7 @@ type IssuesRepo struct {
 	projects                                            *ProjectsRepo
 	accounts                                            *AccountsRepo
 	authority, index, imageChunks, counters, commentIDs string
+	dispatchImports, dispatchImportPublication          string
 	deletionEnabled                                     bool
 }
 
@@ -55,10 +56,15 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 	if audit.Version != audit.TargetVersion || audit.Version < catalogWorkerRuntimeVersion {
 		return nil, errors.New("ScyllaDB execution issues require a current catalog")
 	}
-	return &IssuesRepo{session: session, projects: projects, accounts: accounts,
+	repo := &IssuesRepo{session: session, projects: projects, accounts: accounts,
 		authority: qualifiedTable(keyspace, issueContentTable), index: qualifiedTable(keyspace, issueIndexTable),
 		imageChunks: qualifiedTable(keyspace, issueImageTable), counters: qualifiedTable(keyspace, issueCounterTable),
-		commentIDs: qualifiedTable(keyspace, issueCommentIDTable), deletionEnabled: audit.Version >= catalogIssueDeletionVersion}, nil
+		commentIDs: qualifiedTable(keyspace, issueCommentIDTable), deletionEnabled: audit.Version >= catalogIssueDeletionVersion}
+	if audit.Version >= catalogMySQLIssueDispatchVersion {
+		repo.dispatchImports = qualifiedTable(keyspace, mysqlIssueDispatchImportTable)
+		repo.dispatchImportPublication = qualifiedTable(keyspace, mySQLRunPublicationTable)
+	}
+	return repo, nil
 }
 
 type scyllaIssueRecord struct {

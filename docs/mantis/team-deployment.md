@@ -272,6 +272,12 @@ scylladb_offline stage
 
 独立确认终态为中止后可按原运维流程恢复 MySQL。在授权后恢复原写入需要先对账目标新增业务数据。该发布路径仍待端到端验证。[真实双库交接回执](../../openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v24-guarded-worker-handoff-receipt.json)。
 
+#### ScyllaDB 导入 MySQL Issue 派发账本
+
+预检返回 v2 导出时，在专用候选库停运 Worker 后先执行 `make mantis-execution-db-upgrade-scylladb-issue-dispatch`。该命令使用现有迁移凭据，为 Issue 账本写入独立的 v26 目录记录。用 `-db-action status` 核对版本、文件名、摘要与应用时间，再向暂存角色授予 `mantis_execution_mysql_issue_dispatch_imports` 的 MODIFY 权限。复核角色和授权后的 Worker 通过既有 keyspace SELECT 读取账本。
+
+暂存前需准备与冻结源匹配的 Issue 原始记录和索引。授权前撤销暂存角色对账本及其他暂存表的写权限。v26 派发账本导入与 v26 项目恢复各使用独立目录，同一候选库只能选择其中一项。v2 的生产前向交接仍需真库验收，反向回迁继续使用既有范围。
+
 新建的无仓库单 Shell 任务需要 Runner 0.13.4 或更高版本。独立执行 Worker 使用 `mantis-execution -db-driver scylladb -role worker`，共享执行目录和原有 Runner 队列。进程启动时审计目录并发布 TTL 心跳，然后轮询队列。常用配置中的 `AGENTFLOW_INSTANCE_ID` 作为实例前缀，每次启动生成唯一的执行身份。
 
 升级至 v24 前停止旧 API 和 Worker，并确认没有旧执行服务继续写入。写入迁移前会核对实例登记，有活跃登记时拒绝升级。v16 API 没有实例心跳，需核查 API 进程或部署状态。从较旧目录补应用 v17 和 v18 时，迁移账户需要读取原 Run、Runner 任务与需求历史，并写入需求分区的历史凭证和已使用工作流记录。用同一升级命令恢复未结算的迁移批次。用运行账户执行 `status`，确认当前构建的目标版已应用、历史账本保留且待应用清单为空，再使用同一发行构建启动 API 和 Worker。各进程使用同一执行 keyspace，多 API 实例使用同一会话密钥。

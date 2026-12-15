@@ -280,7 +280,8 @@ func (r *RunsRepo) readCommandProjectionWithNative(ctx context.Context, address,
 		if command.mySQLOrigin != nil && !domain.TerminalRunStatus(status) {
 			return runCommand{}, errMySQLRunImportInvalid
 		}
-		if command.fingerprint == "" || !validRunStatus(status) || command.state == commandDeleted && !domain.TerminalRunStatus(status) {
+		if command.fingerprint == "" && (command.mySQLOrigin == nil || !command.mySQLOrigin.Unkeyed) ||
+			!validRunStatus(status) || command.state == commandDeleted && !domain.TerminalRunStatus(status) {
 			return runCommand{}, errors.New("invalid ScyllaDB authoritative run snapshot")
 		}
 		if projection == "run_payload" || projection == "run_header" && command.state == commandActive {

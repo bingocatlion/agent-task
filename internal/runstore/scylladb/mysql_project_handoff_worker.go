@@ -117,7 +117,7 @@ func WithMySQLScyllaWorkerSource(ctx context.Context, source *sql.DB, receipt My
 	if !receipt.RuntimeWriterAuthorized || receipt.Intent.Validate() != nil || source == nil {
 		return errors.New("ScyllaDB candidate Worker needs the authorized handoff and original frozen MySQL source")
 	}
-	return executionstorage.WithMySQLMongoHandoffSource(ctx, source, receipt.Intent.sourceBinding(), false,
+	return executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, receipt.Intent.sourceBinding(), false,
 		func(_ executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 			if err := checkSource(ctx); err != nil {
 				return err

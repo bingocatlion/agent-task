@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
@@ -28,6 +30,10 @@ func (target *mySQLScyllaTarget) rowTable() string {
 }
 
 func (target *mySQLScyllaTarget) stageProofRows(ctx context.Context, batch gocql.UUID, rows []executionstorage.MySQLMongoProofRow) error {
+	return target.stageVersionedProofRows(ctx, batch, executionstorage.MySQLMongoProjectExportVersion, rows)
+}
+
+func (target *mySQLScyllaTarget) stageVersionedProofRows(ctx context.Context, batch gocql.UUID, version int, rows []executionstorage.MySQLMongoProofRow) error {
 	for i, row := range rows {
 		coordinate, err := json.Marshal([2]string{row.Kind, row.ID})
 		if err != nil {
@@ -42,12 +48,39 @@ func (target *mySQLScyllaTarget) stageProofRows(ctx context.Context, batch gocql
 			if mySQLTuple(row.Encoded, &position, &payload) != nil || position <= 0 || len(payload) == 0 {
 				return errMySQLRunImportInvalid
 			}
-			if err := target.stageRow(ctx, batch, row.Kind, position, row.ID, payload); err != nil {
+			runID := row.ID
+			if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+				var suffix string
+				var valid bool
+				runID, suffix, valid = mySQLProofRunCoordinate(row.ID)
+				if !valid || suffix != runID {
+					return errMySQLRunImportInvalid
+				}
+			}
+			kind := mySQLTimelineKind(version, row.Kind, runID)
+			if err := target.stageRow(ctx, batch, kind, position, runID, payload); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// Version 2 export proof frames the original Run ID before row-local IDs.
+func mySQLProofRunCoordinate(id string) (string, string, bool) {
+	length, value, ok := strings.Cut(id, ":")
+	n, err := strconv.Atoi(length)
+	if !ok || err != nil || n <= 0 || n > len(value) || strconv.Itoa(n) != length || !validMySQLRunID(value[:n]) {
+		return "", "", false
+	}
+	return value[:n], value[n:], true
+}
+
+func mySQLTimelineKind(version int, kind, runID string) string {
+	if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		return kind + ":" + runID
+	}
+	return kind
 }
 
 func (target *mySQLScyllaTarget) stageRow(ctx context.Context, batch gocql.UUID, kind string, position int64,
@@ -93,7 +126,7 @@ func (target *mySQLScyllaTarget) readProofRows(ctx context.Context, batch gocql.
 	return out, nil
 }
 
-func (target *mySQLScyllaTarget) verifyTimelineRows(ctx context.Context, batch gocql.UUID, run domain.Run,
+func (target *mySQLScyllaTarget) verifyTimelineRows(ctx context.Context, batch gocql.UUID, version int, run domain.Run,
 	proof []executionstorage.MySQLMongoProofRow,
 ) error {
 	for _, kind := range []string{"log", "telemetry"} {
@@ -104,14 +137,22 @@ func (target *mySQLScyllaTarget) verifyTimelineRows(ctx context.Context, batch g
 			}
 			var position int64
 			var payload []byte
-			if row.ID != run.ID || mySQLTuple(row.Encoded, &position, &payload) != nil || expected[position] != nil ||
+			id := row.ID
+			if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+				_, suffix, valid := mySQLProofRunCoordinate(id)
+				if !valid {
+					return errMySQLRunImportInvalid
+				}
+				id = suffix
+			}
+			if id != run.ID || mySQLTuple(row.Encoded, &position, &payload) != nil || expected[position] != nil ||
 				!validMySQLTimelinePayload(kind, run, position, payload) {
 				return errMySQLRunImportInvalid
 			}
 			expected[position] = payload
 		}
 		query := "SELECT position,source_id,data,digest FROM " + target.rowTable() + " WHERE batch_id=? AND kind=? LIMIT ?"
-		rows := target.runs.query(ctx, query, batch, kind, len(expected)+1).Consistency(gocql.LocalQuorum).PageSize(32).Iter()
+		rows := target.runs.query(ctx, query, batch, mySQLTimelineKind(version, kind, run.ID), len(expected)+1).Consistency(gocql.LocalQuorum).PageSize(32).Iter()
 		var position int64
 		var sourceID, digest string
 		var data []byte

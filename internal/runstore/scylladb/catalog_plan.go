@@ -17,27 +17,28 @@ import (
 )
 
 const (
-	catalogHistoryTable             = "mantis_execution_schema_history"
-	catalogCommandsTable            = "mantis_execution_run_commands"
-	catalogRunIndexVersion          = 8
-	catalogFixedAdmissionVersion    = 9
-	catalogWorkerClaimVersion       = 10
-	catalogFixedWorkerLeaseVersion  = 11
-	catalogNativeCleanupVersion     = 12
-	catalogWorkerRuntimeVersion     = 13
-	catalogAssetStoreVersion        = 14
-	catalogNativeApprovalVersion    = 15
-	catalogNativeCheckpointVersion  = 16
-	catalogIssueExecutionVersion    = 17
-	catalogIssueDispatchVersion     = 18
-	catalogIssueDeletionVersion     = 19
-	catalogIssueCalendarVersion     = 20
-	catalogProjectAutoVersion       = 21
-	catalogMySQLRunHistoryVersion   = 22
-	catalogMySQLProjectStageVersion = 23
-	catalogMySQLHandoffVersion      = 24
-	catalogPrepared                 = "prepared"
-	catalogApplied                  = "applied"
+	catalogHistoryTable              = "mantis_execution_schema_history"
+	catalogCommandsTable             = "mantis_execution_run_commands"
+	catalogRunIndexVersion           = 8
+	catalogFixedAdmissionVersion     = 9
+	catalogWorkerClaimVersion        = 10
+	catalogFixedWorkerLeaseVersion   = 11
+	catalogNativeCleanupVersion      = 12
+	catalogWorkerRuntimeVersion      = 13
+	catalogAssetStoreVersion         = 14
+	catalogNativeApprovalVersion     = 15
+	catalogNativeCheckpointVersion   = 16
+	catalogIssueExecutionVersion     = 17
+	catalogIssueDispatchVersion      = 18
+	catalogIssueDeletionVersion      = 19
+	catalogIssueCalendarVersion      = 20
+	catalogProjectAutoVersion        = 21
+	catalogMySQLRunHistoryVersion    = 22
+	catalogMySQLProjectStageVersion  = 23
+	catalogMySQLHandoffVersion       = 24
+	catalogMySQLIssueDispatchVersion = 26
+	catalogPrepared                  = "prepared"
+	catalogApplied                   = "applied"
 )
 
 //go:embed migrations/*.cql

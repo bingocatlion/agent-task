@@ -153,7 +153,7 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 			return err
 		}
 		defer source.Close()
-		plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, source, sourceProject)
+		plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, source, sourceProject)
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)
 		}

@@ -32,12 +32,27 @@ type MySQLScyllaProjectReceipt struct {
 	Kind    string `json:"kind"`
 	Version int    `json:"version"`
 	MySQLScyllaProjectMigration
-	OriginalRunID         string                                   `json:"originalRunId"`
-	Counts                executionstorage.MySQLMongoProjectCounts `json:"counts"`
-	ProofRowCount         int                                      `json:"proofRowCount"`
-	NativeSHA256          string                                   `json:"nativeSha256"`
-	CompletedAt           time.Time                                `json:"completedAt"`
-	TargetWriteAuthorized bool                                     `json:"targetWriteAuthorized"`
+	OriginalRunID             string                                   `json:"originalRunId"`
+	Counts                    executionstorage.MySQLMongoProjectCounts `json:"counts"`
+	ProofRowCount             int                                      `json:"proofRowCount"`
+	NativeSHA256              string                                   `json:"nativeSha256"`
+	NativeIssueDispatchSHA256 string                                   `json:"nativeIssueDispatchSha256,omitempty"`
+	CompletedAt               time.Time                                `json:"completedAt"`
+	TargetWriteAuthorized     bool                                     `json:"targetWriteAuthorized"`
+}
+
+func (receipt MySQLScyllaProjectReceipt) validExportVersion() bool {
+	switch receipt.Version {
+	case executionstorage.MySQLMongoProjectExportVersion:
+		return validMySQLRunID(receipt.OriginalRunID) && receipt.NativeIssueDispatchSHA256 == "" &&
+			receipt.Counts.RootRuns == 0 && receipt.Counts.IssueDispatchAttempts == 0 && receipt.Counts.IssueDispatchTasks == 0
+	case executionstorage.MySQLMongoIssueDispatchExportVersion:
+		return validMySQLHistorySHA256(receipt.NativeIssueDispatchSHA256) && receipt.Counts.RootRuns >= 0 &&
+			receipt.Counts.IssueDispatchAttempts > 0 && receipt.Counts.IssueDispatchTasks >= 0 &&
+			(receipt.Counts.RootRuns == 0 && receipt.OriginalRunID == "" || receipt.Counts.RootRuns > 0 && validMySQLRunID(receipt.OriginalRunID))
+	default:
+		return false
+	}
 }
 
 var errMySQLStageConflict = errors.New("ScyllaDB candidate already has a conflicting MySQL import identity or data row")
@@ -83,7 +98,7 @@ func StageMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandidate
 	}
 	defer source.Close()
 	var receipt MySQLScyllaProjectReceipt
-	err = executionstorage.WithFrozenMySQLMongoProjectExport(ctx, source, intent.ProjectID,
+	err = executionstorage.WithFrozenMySQLMongoProjectExportWithIssueDispatch(ctx, source, intent.ProjectID,
 		intent.SourceIdentitySHA256, intent.SourceSHA256, func(snapshot executionstorage.MySQLMongoProjectSnapshot,
 			checkSource func(context.Context) error,
 		) error {
@@ -120,6 +135,12 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
+	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		audit, err := AuditCatalog(ctx, target.runs.session, target.candidate.Administrator.Keyspace)
+		if err != nil || audit.Version != audit.TargetVersion || audit.Version < catalogMySQLIssueDispatchVersion {
+			return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB Issue dispatch staging requires the audited v26 execution catalog")
+		}
+	}
 	if err := target.verifyAnchors(ctx, intent.ProjectID, source.ProofRows); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
@@ -141,26 +162,38 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	if err := checkSource(ctx); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
+	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		if err := target.writeMySQLIssueDispatchLedger(ctx, source, intent); err != nil {
+			return MySQLScyllaProjectReceipt{}, err
+		}
+	}
 	if err := target.writeProjection(ctx, projection); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
 	batch := intent.batchUUID()
-	if err := target.stageProofRows(ctx, batch, source.ProofRows); err != nil {
+	if err := target.stageVersionedProofRows(ctx, batch, source.Plan.Version, source.ProofRows); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
 	proof, err := target.readProofRows(ctx, batch, len(source.ProofRows))
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
-	digest, err := executionstorage.HashMySQLMongoProjectRows(proof)
+	digest, err := executionstorage.HashMySQLMongoProjectRowsForVersion(source.Plan.Version, proof)
 	if err != nil || digest != intent.SourceSHA256 {
 		return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB staged source proof differs from the approved MySQL digest")
 	}
 	if err := target.verifyAnchors(ctx, intent.ProjectID, proof); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
-	receipt := MySQLScyllaProjectReceipt{Kind: mySQLScyllaStageKind, Version: 1, MySQLScyllaProjectMigration: intent,
+	receipt := MySQLScyllaProjectReceipt{Kind: mySQLScyllaStageKind, Version: source.Plan.Version, MySQLScyllaProjectMigration: intent,
 		OriginalRunID: projection.root.ID, Counts: source.Plan.Counts, ProofRowCount: len(proof)}
+	receipt.NativeIssueDispatchSHA256, err = target.verifyMySQLIssueDispatchLedger(ctx, receipt, proof)
+	if err != nil {
+		return MySQLScyllaProjectReceipt{}, err
+	}
+	if !receipt.validExportVersion() {
+		return MySQLScyllaProjectReceipt{}, errMySQLRunImportInvalid
+	}
 	manifest, nativeDigest, err := target.digestNative(ctx, receipt, proof)
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, err
@@ -276,8 +309,8 @@ func (target *mySQLScyllaTarget) readPublishedProof(ctx context.Context, intent 
 	var receipt MySQLScyllaProjectReceipt
 	if err != nil || batch != intent.batchUUID() || sourceIdentity != intent.SourceIdentitySHA256 || sourceDigest != intent.SourceSHA256 ||
 		len(raw) > maxRunGraphBytes || len(storedManifest) > maxRunGraphBytes || json.Unmarshal(raw, &receipt) != nil ||
-		receipt.Kind != mySQLScyllaStageKind || receipt.Version != 1 || receipt.MySQLScyllaProjectMigration != intent ||
-		!validMySQLRunID(receipt.OriginalRunID) || receipt.TargetWriteAuthorized || receipt.CompletedAt.IsZero() ||
+		receipt.Kind != mySQLScyllaStageKind || !receipt.validExportVersion() || receipt.MySQLScyllaProjectMigration != intent ||
+		receipt.TargetWriteAuthorized || receipt.CompletedAt.IsZero() ||
 		!validMySQLHistorySHA256(receipt.NativeSHA256) || receipt.ProofRowCount <= 0 || receipt.ProofRowCount > mySQLStageMaxRows {
 		return MySQLScyllaProjectReceipt{}, nil, nil, errMySQLStageConflict
 	}
@@ -289,7 +322,7 @@ func (target *mySQLScyllaTarget) readPublishedProof(ctx context.Context, intent 
 	if err != nil {
 		return MySQLScyllaProjectReceipt{}, nil, nil, err
 	}
-	proofSHA, err := executionstorage.HashMySQLMongoProjectRows(proof)
+	proofSHA, err := executionstorage.HashMySQLMongoProjectRowsForVersion(receipt.Version, proof)
 	if err != nil || proofSHA != intent.SourceSHA256 {
 		return MySQLScyllaProjectReceipt{}, nil, nil, errors.New("ScyllaDB MySQL source proof changed after staging")
 	}
@@ -302,6 +335,9 @@ func (target *mySQLScyllaTarget) verifyPublished(ctx context.Context, intent MyS
 		return receipt, err
 	}
 	if err := target.verifyAnchors(ctx, intent.ProjectID, proof); err != nil {
+		return MySQLScyllaProjectReceipt{}, err
+	}
+	if err := target.verifyStageIssueDispatch(ctx, receipt, proof); err != nil {
 		return MySQLScyllaProjectReceipt{}, err
 	}
 	manifest, nativeDigest, err := target.digestNative(ctx, receipt, proof)
@@ -333,7 +369,7 @@ func (target *mySQLScyllaTarget) writeProjection(ctx context.Context, projection
 		}
 	}
 	for _, item := range projection.artifacts {
-		if err := target.stageArtifact(ctx, projection.root.ID, item); err != nil {
+		if err := target.stageArtifact(ctx, item.RunID, item); err != nil {
 			return err
 		}
 	}

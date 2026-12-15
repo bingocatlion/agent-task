@@ -5,9 +5,11 @@ package scylladb
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 
 	"github.com/gocql/gocql"
@@ -45,7 +47,7 @@ func (target *mySQLScyllaTarget) verifyHandoffProjection(ctx context.Context, in
 	counts := snapshot.Plan.Counts
 	expected := map[string]int{
 		projectTable: 1, accountsTable: 0, workflowTable: counts.WorkflowIDs + counts.WorkflowRevisions,
-		runCommandTable: len(projection.commands), runIndexTable: 2, runIndexBucketsTable: 2,
+		runCommandTable:      len(projection.commands),
 		mySQLStageClaimTable: 1, mySQLRunPublicationTable: 1,
 		mySQLStageRowsTable: len(snapshot.ProofRows) + counts.Logs + counts.Telemetry,
 		artifactBlobTable:   len(projection.artifacts), artifactChunkTable: 0,
@@ -58,11 +60,39 @@ func (target *mySQLScyllaTarget) verifyHandoffProjection(ctx context.Context, in
 	if snapshot.IssueID != "" {
 		expected[issueContentTable] = 1
 	}
+	if snapshot.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		for _, anchor := range snapshot.IssueDispatchAnchors {
+			if anchor.Exists {
+				var issue domain.Issue
+				if err := json.Unmarshal(anchor.Payload, &issue); err != nil {
+					return errMySQLRunImportInvalid
+				}
+				expected[issueContentTable]++
+				expected[issueIndexTable] += 2
+				if issue.Number > 0 {
+					expected[issueCounterTable] = 1
+				}
+			}
+		}
+	}
+	buckets := make(map[runIndexPartition]bool)
 	for _, command := range projection.commands {
 		if command.mySQLOrigin.OriginalRunID != "" {
 			expected[mySQLRunAliasTable]++
 		}
+		if command.state == commandActive {
+			shard, valid := runIndexShard(command.address, runIndexGlobalShards)
+			ns, dated := runCreatedAtNS(command.run)
+			if !valid || !dated {
+				return errMySQLRunImportInvalid
+			}
+			month := runIndexMonth(ns)
+			expected[runIndexTable] += 2
+			buckets[runIndexPartition{scope: runIndexGlobal, shard: shard, month: month}] = true
+			buckets[runIndexPartition{scope: runIndexProjectPrefix + intent.ProjectID, shard: shard % runIndexProjectShards, month: month}] = true
+		}
 	}
+	expected[runIndexBucketsTable] = len(buckets)
 	for _, artifact := range projection.artifacts {
 		expected[artifactChunkTable] += len(artifact.Chunks)
 	}

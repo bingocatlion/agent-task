@@ -140,7 +140,7 @@ func ApplyMySQLScyllaHandoff(ctx context.Context, candidate MySQLScyllaCandidate
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB handoff source opener returned no MySQL connection")
 	}
 	defer source.Close()
-	err = executionstorage.WithMySQLMongoHandoffSource(ctx, source, intent.sourceBinding(), true,
+	err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, intent.sourceBinding(), true,
 		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 			receipt, err = target.commitHandoff(ctx, intent, state, snapshot, checkSource)
 			return err
@@ -276,6 +276,9 @@ func (target *mySQLScyllaTarget) checkStageReceipt(ctx context.Context, intent M
 	if err != nil || stage.Kind == "" || digest != intent.VerifiedStageSHA256 {
 		return MySQLScyllaProjectReceipt{}, nil, nil, errors.New("ScyllaDB handoff stage differs from the independently verified receipt SHA-256")
 	}
+	if err := target.verifyStageIssueDispatch(ctx, stage, proof); err != nil {
+		return MySQLScyllaProjectReceipt{}, nil, nil, err
+	}
 	return stage, proof, manifest, nil
 }
 
@@ -291,7 +294,11 @@ func (target *mySQLScyllaTarget) checkHandoffIdentity(ctx context.Context) error
 }
 
 func (target *mySQLScyllaTarget) checkDecisionOffline(ctx context.Context) error {
-	return target.checkHandoffOffline(ctx, "MySQL project handoff", mySQLScyllaStageTables())
+	tables, err := target.scyllaStageTables(ctx)
+	if err != nil {
+		return err
+	}
+	return target.checkHandoffOffline(ctx, "MySQL project handoff", tables)
 }
 
 func (target *mySQLScyllaTarget) checkHandoffOffline(ctx context.Context, feature string, tables []string) error {
@@ -374,7 +381,7 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	}
 	if !slices.EqualFunc(proof, snapshot.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
 		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
-	}) || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
+	}) || stage.Version != snapshot.Plan.Version || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
 		return zero, errors.New("ScyllaDB staged proof differs from the original frozen export")
 	}
 	if err := target.verifyAnchors(ctx, intent.Stage.ProjectID, proof); err != nil {

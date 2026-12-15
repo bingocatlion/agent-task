@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -19,6 +20,7 @@ const (
 	mySQLRunAliasTable          = "mantis_execution_mysql_run_aliases"
 	mySQLRunPublicationTable    = "mantis_execution_mysql_run_publications"
 	mySQLDispatchOriginVersion  = 1
+	mySQLProjectOriginVersion   = 2
 	maxMySQLDispatchOriginBytes = 1024
 )
 
@@ -36,6 +38,7 @@ type mySQLDispatchOrigin struct {
 	BatchID              gocql.UUID `json:"batchId"`
 	SourceIdentitySHA256 string     `json:"sourceIdentitySha256"`
 	SourceSHA256         string     `json:"sourceSha256"`
+	Unkeyed              bool       `json:"unkeyed,omitempty"`
 }
 
 func validMySQLRunID(id string) bool {
@@ -50,9 +53,20 @@ func validMySQLHistorySHA256(digest string) bool {
 func decodeMySQLDispatchOrigin(raw []byte, command runCommand) (*mySQLDispatchOrigin, error) {
 	var origin mySQLDispatchOrigin
 	if len(raw) > maxMySQLDispatchOriginBytes || json.Unmarshal(raw, &origin) != nil ||
-		origin.Version != mySQLDispatchOriginVersion || origin.BatchID == (gocql.UUID{}) || origin.CreatedAtNS <= 0 ||
+		(origin.Version != mySQLDispatchOriginVersion && origin.Version != mySQLProjectOriginVersion) || origin.BatchID == (gocql.UUID{}) || origin.CreatedAtNS <= 0 ||
 		!validMySQLHistorySHA256(origin.SourceIdentitySHA256) || !validMySQLHistorySHA256(origin.SourceSHA256) ||
-		!dispatchKeyPattern.MatchString(command.key) || command.version != 1 {
+		command.version != 1 {
+		return nil, errMySQLRunImportInvalid
+	}
+	if origin.Unkeyed {
+		if origin.Version != mySQLProjectOriginVersion || !validProjectID(command.projectID) ||
+			!validMySQLRunID(origin.OriginalRunID) || command.state != commandActive || command.key != "" || command.fingerprint != "" ||
+			command.address != mySQLUnkeyedRunAddress(command.projectID, origin.OriginalRunID) {
+			return nil, errMySQLRunImportInvalid
+		}
+		return &origin, nil
+	}
+	if !dispatchKeyPattern.MatchString(command.key) {
 		return nil, errMySQLRunImportInvalid
 	}
 	switch command.state {
@@ -70,7 +84,18 @@ func decodeMySQLDispatchOrigin(raw []byte, command runCommand) (*mySQLDispatchOr
 	return &origin, nil
 }
 
+// An unkeyed SQL Run occupies a private address domain. The native dispatch
+// hash starts with a four-byte project length, while this frame starts with '['.
+func mySQLUnkeyedRunAddress(project, originalRunID string) string {
+	frame, _ := json.Marshal([]string{"mysql-scylla-unkeyed-run-v2", project, originalRunID})
+	sum := sha256.Sum256(frame)
+	return commandDigest.EncodeToString(sum[:])
+}
+
 func (command runCommand) publicRunID() (string, error) {
+	if command.mySQLOrigin != nil && command.mySQLOrigin.Unkeyed {
+		return command.mySQLOrigin.OriginalRunID, nil
+	}
 	id, err := runIDForCommand(command.projectID, command.key)
 	if err != nil || id != runIDPrefix+command.address {
 		return "", errors.New("invalid ScyllaDB run command coordinates")
@@ -113,10 +138,14 @@ func (alias mySQLRunAlias) matches(command runCommand, id string) bool {
 
 func mySQLDispatchIdentityDigest(command runCommand) string {
 	origin := command.mySQLOrigin
-	identity, _ := json.Marshal([]any{"mysql-dispatch-origin", origin.Version, command.projectID, command.key,
+	fields := []any{"mysql-dispatch-origin", origin.Version, command.projectID, command.key,
 		command.address, command.state, command.fingerprint, command.operation.String(), origin.OriginalRunID,
 		origin.CreatedAtNS, origin.BatchID.String(), origin.SourceIdentitySHA256, origin.SourceSHA256,
-		command.run.Status, command.run.Generation})
+		command.run.Status, command.run.Generation}
+	if origin.Version == mySQLProjectOriginVersion {
+		fields = append(fields, origin.Unkeyed)
+	}
+	identity, _ := json.Marshal(fields)
 	return artifactDigest(identity)
 }
 

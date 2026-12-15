@@ -117,7 +117,13 @@ func (r *issueExecutionClosure) readyToChangeClosure(ctx context.Context, row sc
 			return nil, err
 		}
 		if !found || link.TaskID != issue.LatestTaskID || link.ProjectID != row.project {
-			return nil, issuestore.ErrIssueCloseBusy
+			imports, err := r.issues.readImportedIssueHistory(ctx, row.id, row.project)
+			if err != nil {
+				return nil, err
+			}
+			if found || imports.tasks[issue.LatestTaskID].task.ID == "" {
+				return nil, issuestore.ErrIssueCloseBusy
+			}
 		}
 	}
 	pending, err := r.issues.pendingIssueExecution(ctx, row)

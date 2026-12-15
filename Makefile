@@ -97,7 +97,7 @@ mantis-hub:
 	mkdir -p "$(MANTIS_OUT)"
 	out="$$(cd "$(MANTIS_OUT)" && pwd)" && cd mantis && go build -trimpath -o "$$out/mantis-hub" ./cmd/mantis-hub
 
-.PHONY: mantis-execution mantis-execution-db-status mantis-execution-db-init mantis-execution-db-upgrade
+.PHONY: mantis-execution mantis-execution-db-status mantis-execution-db-init mantis-execution-db-upgrade mantis-execution-db-upgrade-scylladb-issue-dispatch
 mantis-execution:
 	mkdir -p "$(MANTIS_OUT)"
 	go build -trimpath -o "$(MANTIS_OUT)/mantis-execution" ./cmd/agentflow
@@ -111,6 +111,9 @@ mantis-execution-db-init: mantis-execution
 
 mantis-execution-db-upgrade: mantis-execution
 	"$(MANTIS_OUT)/mantis-execution" $(MANTIS_EXECUTION_DB_FLAGS) -db-action upgrade
+
+mantis-execution-db-upgrade-scylladb-issue-dispatch: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-issue-dispatch
 
 .PHONY: mantis-execution-db-reverse-stage mantis-execution-db-reverse-verify
 export MANTIS_EXECUTION_REVERSE_PROJECT_ID MANTIS_EXECUTION_REVERSE_FORWARD_BATCH_ID

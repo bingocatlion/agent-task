@@ -30,7 +30,8 @@ func readMySQLRunTimelinePage[T any](ctx context.Context, repo *RunsRepo, timeli
 	}
 	query := "SELECT position,source_id,data,digest FROM " + repo.mySQLStageRows +
 		" WHERE batch_id=? AND kind=? AND position>? AND position<=? ORDER BY position " + order
-	rows := repo.query(ctx, query, timeline.historicalBatch, kind, lower, upper).Consistency(gocql.LocalQuorum).PageSize(64).Iter()
+	partition := mySQLTimelineKind(timeline.historicalVersion, kind, timeline.run.ID)
+	rows := repo.query(ctx, query, timeline.historicalBatch, partition, lower, upper).Consistency(gocql.LocalQuorum).PageSize(64).Iter()
 	var pos int64
 	var sourceID, digest string
 	var data []byte

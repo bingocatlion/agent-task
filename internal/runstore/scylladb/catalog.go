@@ -37,9 +37,25 @@ func AuditCatalog(ctx context.Context, session *gocql.Session, keyspace string) 
 // creating the marked ledger in an empty keyspace. Every other DDL statement
 // requires a durable prepared receipt for the embedded CQL that owns it.
 func ApplyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, initialize, false)
+}
+
+// ApplyCatalogWithMySQLIssueDispatch advances an existing dedicated candidate
+// to the Issue dispatch import catalog while the execution Worker is offline.
+func ApplyCatalogWithMySQLIssueDispatch(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, true)
+}
+
+func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize, issueDispatchImport bool) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
 		return audit, err
+	}
+	if issueDispatchImport && len(plan) < catalogMySQLIssueDispatchVersion {
+		plan, err = readMySQLIssueDispatchCatalogPlan(plan)
+		if err != nil {
+			return audit, err
+		}
 	}
 	state, err := db.inspect(ctx, plan)
 	if err != nil {
@@ -73,6 +89,8 @@ func ApplyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "project automatic assignment"
 		case catalogMySQLRunHistoryVersion, catalogMySQLProjectStageVersion, catalogMySQLHandoffVersion:
 			exclusiveUpgrade = "historical MySQL dispatch identities"
+		case catalogMySQLIssueDispatchVersion:
+			exclusiveUpgrade = "historical MySQL Issue dispatch ledger"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -177,7 +195,22 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 	if session == nil {
 		return db, plan, audit, errors.New("ScyllaDB execution catalog requires a connected session")
 	}
-	return db, plan, audit, db.checkKeyspace(ctx)
+	if err := db.checkKeyspace(ctx); err != nil {
+		return db, plan, audit, err
+	}
+	hasHistory, err := db.checkTable(ctx, plan[0].tables[0])
+	if err != nil || !hasHistory {
+		return db, plan, audit, err
+	}
+	filename, err := db.optionalReleaseFilename(ctx, catalogMySQLIssueDispatchVersion)
+	if err != nil || filename != mysqlIssueDispatchCatalogFile {
+		return db, plan, audit, err
+	}
+	extended, err := readMySQLIssueDispatchCatalogPlan(plan)
+	if err != nil {
+		return db, plan, audit, err
+	}
+	return db, extended, newCatalogAudit(extended), nil
 }
 
 func (db catalogDB) inspect(ctx context.Context, plan []catalogMigration) (catalogInspection, error) {

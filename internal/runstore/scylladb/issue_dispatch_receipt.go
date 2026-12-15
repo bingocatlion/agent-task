@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -31,16 +32,17 @@ const (
 var errIssueDispatchProjectionPending = errors.New("ScyllaDB Issue dispatch publication is still pending")
 
 type scyllaIssueDispatchReceipt struct {
-	Intent       issuestore.DispatchIntent  `json:"intent"`
-	HeadRevision int64                      `json:"headRevision"`
-	SourceDigest string                     `json:"sourceDigest"`
-	State        string                     `json:"state"`
-	Denial       string                     `json:"denial,omitempty"`
-	Task         domain.Task                `json:"task"`
-	Draft        json.RawMessage            `json:"draft,omitempty"`
-	Binding      issueDispatchBinding       `json:"binding"`
-	Calendar     *issueCalendarDispatchLink `json:"calendar,omitempty"`
-	operation    gocql.UUID
+	Intent             issuestore.DispatchIntent  `json:"intent"`
+	HeadRevision       int64                      `json:"headRevision"`
+	SourceDigest       string                     `json:"sourceDigest"`
+	State              string                     `json:"state"`
+	Denial             string                     `json:"denial,omitempty"`
+	Task               domain.Task                `json:"task"`
+	ImportedGeneration *int64                     `json:"importedGeneration,omitempty"`
+	Draft              json.RawMessage            `json:"draft,omitempty"`
+	Binding            issueDispatchBinding       `json:"binding"`
+	Calendar           *issueCalendarDispatchLink `json:"calendar,omitempty"`
+	operation          gocql.UUID
 }
 
 type issueDispatchBinding struct {
@@ -78,7 +80,11 @@ func (r *IssuesRepo) freezeIssueDispatchBinding(ctx context.Context, issue domai
 	if found && lane.ProjectID != issue.ProjectID {
 		return issueDispatchBinding{}, errIssueContentInvalid
 	}
-	binding.Rebind = !found
+	imports, err := r.readImportedIssueHistory(ctx, issue.ID, issue.ProjectID)
+	if err != nil {
+		return issueDispatchBinding{}, err
+	}
+	binding.Rebind = !found && !imports.started[issue.WorkflowID]
 	return binding, nil
 }
 
@@ -137,8 +143,8 @@ func (receipt scyllaIssueDispatchReceipt) valid() bool {
 		!validIssueDispatchDigest(receipt.SourceDigest) || !validIssueDispatchDigest(receipt.Binding.Fingerprint) ||
 		receipt.Binding.WorkflowID != "" && !validProjectID(receipt.Binding.WorkflowID) ||
 		receipt.Task.IssueID != receipt.Intent.IssueID || !validProjectID(receipt.Task.WorkflowID) ||
-		receipt.Task.ID != receipt.Intent.TaskID(receipt.Task.WorkflowID) || receipt.Task.DispatchMode != receipt.Intent.Mode ||
-		receipt.Task.Status != "queued" || receipt.Task.CreatedAt.IsZero() || !receipt.Task.UpdatedAt.Equal(receipt.Task.CreatedAt) {
+		receipt.Task.DispatchMode != receipt.Intent.Mode || receipt.Task.Status != "queued" || receipt.Task.CreatedAt.IsZero() ||
+		!receipt.validTaskIdentity() {
 		return false
 	}
 	if receipt.Intent.Mode == "scheduled" {
@@ -158,6 +164,17 @@ func (receipt scyllaIssueDispatchReceipt) valid() bool {
 		return issueDispatchDenial(receipt.Denial) != nil && len(receipt.Draft) == 0
 	}
 	return false
+}
+
+func (receipt scyllaIssueDispatchReceipt) validTaskIdentity() bool {
+	task := receipt.Task
+	if receipt.ImportedGeneration == nil {
+		return task.ID == receipt.Intent.TaskID(task.WorkflowID) && task.DispatchGeneration == 0 && task.DispatchReservedAt == nil && task.UpdatedAt.Equal(task.CreatedAt)
+	}
+	generation := *receipt.ImportedGeneration
+	return receipt.Intent.Mode == "primary" && task.ID != "" && generation >= 0 && generation < math.MaxInt64 &&
+		task.DispatchGeneration == generation+1 && task.DispatchReservedAt != nil && task.DispatchReservedAt.Equal(task.UpdatedAt) &&
+		!task.UpdatedAt.Before(task.CreatedAt)
 }
 
 func issueDispatchDenial(reason string) error {
@@ -213,13 +230,30 @@ func (r *IssuesRepo) readIssueDispatch(ctx context.Context, issueID, key string)
 	if err != nil {
 		return scyllaIssueDispatchReceipt{}, false, err
 	}
+	receipt, err := decodeScyllaIssueDispatchReceipt(issueID, key, raw, op)
+	if err != nil {
+		return scyllaIssueDispatchReceipt{}, false, err
+	}
+	if receipt.ImportedGeneration != nil {
+		history, err := r.readImportedIssueHistory(ctx, issueID, receipt.Intent.ProjectID)
+		if err != nil {
+			return scyllaIssueDispatchReceipt{}, false, err
+		}
+		if err := history.verifyReceipt(receipt); err != nil {
+			return scyllaIssueDispatchReceipt{}, false, err
+		}
+	}
+	return receipt, true, nil
+}
+
+func decodeScyllaIssueDispatchReceipt(issueID, key string, raw []byte, op gocql.UUID) (scyllaIssueDispatchReceipt, error) {
 	var receipt scyllaIssueDispatchReceipt
 	if op == (gocql.UUID{}) || len(raw) > maxRunGraphBytes+16*1024 || json.Unmarshal(raw, &receipt) != nil || !receipt.valid() ||
 		receipt.Intent.IssueID != issueID || receipt.Intent.Key != key {
-		return scyllaIssueDispatchReceipt{}, false, errIssueContentInvalid
+		return scyllaIssueDispatchReceipt{}, errIssueContentInvalid
 	}
 	receipt.operation = op
-	return receipt, true, nil
+	return receipt, nil
 }
 
 func (r *IssuesRepo) readIssueDispatchLane(ctx context.Context, issueID, workflowID string) (issueExecutionLink, bool, error) {

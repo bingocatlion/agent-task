@@ -49,13 +49,14 @@ func OpenExecutionRunHTTPRepo(runs *RunsRepo, artifacts *ArtifactsRepo, tasks *R
 }
 
 type nativeRunTimeline struct {
-	run             domain.Run
-	task, node      string
-	cursor          int64
-	attempt         int
-	offset          int64
-	spans           []nativeRunTimelineSpan
-	historicalBatch gocql.UUID
+	run               domain.Run
+	task, node        string
+	cursor            int64
+	attempt           int
+	offset            int64
+	spans             []nativeRunTimelineSpan
+	historicalBatch   gocql.UUID
+	historicalVersion int
 }
 
 type nativeRunTimelineSpan struct {
@@ -82,6 +83,7 @@ func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string
 	timeline := nativeRunTimeline{run: run}
 	if command.mySQLOrigin != nil && r.mySQLStageRows != "" {
 		timeline.historicalBatch = command.mySQLOrigin.BatchID
+		timeline.historicalVersion = command.mySQLOrigin.Version
 	}
 	script := command.nativeScript
 	if script == nil {

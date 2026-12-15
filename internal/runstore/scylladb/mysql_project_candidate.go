@@ -247,7 +247,11 @@ func (target *mySQLScyllaTarget) checkRoleInventory(ctx context.Context) error {
 		return err
 	}
 	if target.handoff == nil {
-		if err := target.checkRolePermissions(ctx, candidate.Stager, true, mySQLScyllaStageTables()); err != nil {
+		tables, err := target.scyllaStageTables(ctx)
+		if err != nil {
+			return err
+		}
+		if err := target.checkRolePermissions(ctx, candidate.Stager, true, tables); err != nil {
 			return err
 		}
 	} else if err := target.checkRolePermissions(ctx, candidate.Stager, false, nil); err != nil {
@@ -282,6 +286,18 @@ func (target *mySQLScyllaTarget) checkRoleInventory(ctx context.Context) error {
 func mySQLScyllaStageTables() []string {
 	return []string{mySQLStageClaimTable, mySQLStageRowsTable, runCommandTable, mySQLRunAliasTable,
 		mySQLRunPublicationTable, runIndexTable, runIndexBucketsTable, artifactBlobTable, artifactChunkTable}
+}
+
+func (target *mySQLScyllaTarget) scyllaStageTables(ctx context.Context) ([]string, error) {
+	_, available, err := target.mysqlIssueDispatchTableID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tables := mySQLScyllaStageTables()
+	if available {
+		tables = append(tables, mysqlIssueDispatchImportTable)
+	}
+	return tables, nil
 }
 
 func (target *mySQLScyllaTarget) checkRolePermissions(ctx context.Context, role string, read bool, tables []string) error {

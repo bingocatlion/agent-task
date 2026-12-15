@@ -152,6 +152,14 @@ func (r *IssueDispatches) reconcileIssueDispatch(ctx context.Context, candidate 
 	if err != nil || !settled {
 		return false, err
 	}
+	if receipt.State != issueDispatchPublished {
+		published, found, err := r.issues.readIssueDispatch(ctx, receipt.Intent.IssueID, receipt.Intent.Key)
+		if err != nil || !found || published.Intent != receipt.Intent || published.HeadRevision != receipt.HeadRevision ||
+			published.Task.ID != receipt.Task.ID || published.Task.DispatchGeneration != receipt.Task.DispatchGeneration {
+			return false, errors.Join(errIssueContentInvalid, err)
+		}
+		receipt = published
+	}
 	row, issue, err := r.dispatchIssue(ctx, receipt.Intent)
 	if err != nil {
 		return false, err

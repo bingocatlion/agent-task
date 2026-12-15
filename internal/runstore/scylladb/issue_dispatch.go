@@ -163,12 +163,26 @@ func (r *IssueDispatches) CreateIssueDispatchedRun(ctx context.Context, command 
 		if proposed.ExecutionContext.ResponsibleUserID != issuestore.DispatchPrincipal(issue, proposed.WorkflowID, project.ownerID) {
 			return issuestore.DispatchResult{}, issuestore.ErrDispatchPrincipal
 		}
-		if err := r.verifyWorkflowLane(ctx, intent, proposed.WorkflowID); err != nil {
+		imports, err := r.issues.readImportedIssueHistory(ctx, issue.ID, issue.ProjectID)
+		if err != nil {
+			return issuestore.DispatchResult{}, err
+		}
+		if timer != nil && len(imports.started) != 0 {
+			return issuestore.DispatchResult{}, issuestore.ErrDispatchAlreadyStarted
+		}
+		if err := r.verifyWorkflowLane(ctx, intent, proposed.WorkflowID, imports); err != nil {
 			return issuestore.DispatchResult{}, err
 		}
 		draft, err := prepareScyllaIssueDispatchRun(intent, proposed)
 		if err != nil {
 			return issuestore.DispatchResult{}, err
+		}
+		prior, err := imports.predecessor(intent, draft.WorkflowID)
+		if err != nil {
+			return issuestore.DispatchResult{}, err
+		}
+		if prior.ID != "" {
+			draft.ExecutionContext.TaskID = prior.ID
 		}
 		if _, err := r.admission.targetLimit(ctx, draft); err != nil {
 			return issuestore.DispatchResult{}, err
@@ -190,6 +204,12 @@ func (r *IssueDispatches) CreateIssueDispatchedRun(ctx context.Context, command 
 		}
 		receipt := scyllaIssueDispatchReceipt{Intent: intent, HeadRevision: row.revision, SourceDigest: command.SourceDigest, State: issueDispatchReserved,
 			Task: issueDispatchTask(issue, intent, draft, row.now), Draft: encoded, Binding: binding, Calendar: timer}
+		if prior.ID != "" {
+			receipt.ImportedGeneration = &prior.DispatchGeneration
+			receipt.Task.CreatedAt = prior.CreatedAt
+			receipt.Task.DispatchGeneration = prior.DispatchGeneration + 1
+			receipt.Task.DispatchReservedAt = &row.now
+		}
 		if timer != nil {
 			receipt.Task.TriggerOrigin, receipt.Task.ScheduleJobID = "timer", timer.ID.ScheduleID
 			if _, _, err := r.calendar.currentLease(ctx, *command.Calendar); err != nil {
@@ -220,7 +240,7 @@ func (r *IssueDispatches) CreateIssueDispatchedRun(ctx context.Context, command 
 func prepareScyllaIssueDispatchRun(intent issuestore.DispatchIntent, run domain.Run) (domain.Run, error) {
 	if run.WorkflowSnapshot.Status != "published" || run.WorkflowSnapshot.Generic || run.WorkflowSnapshot.AutoSelectSandbox ||
 		!run.WorkflowSnapshot.Shared && run.WorkflowSnapshot.ProjectID != intent.ProjectID ||
-		run.Status != "queued" || run.ExecutionContext.IssueID != intent.IssueID || run.ExecutionContext.TaskID != intent.TaskID(run.WorkflowID) ||
+		run.Status != "queued" || run.ExecutionContext.IssueID != intent.IssueID || run.ExecutionContext.TaskID != intent.TaskID(run.WorkflowID) || run.IssueDispatchGeneration != 0 ||
 		run.ExecutionContext.ScheduleJobID != "" || run.ExecutionContext.SharedScheduleID != "" {
 		return domain.Run{}, runstore.ErrRunDispatchRequired
 	}
@@ -235,7 +255,7 @@ func prepareScyllaIssueDispatchRun(intent issuestore.DispatchIntent, run domain.
 	return run, ValidateFixedNativeWorkflow(run)
 }
 
-func (r *IssueDispatches) verifyWorkflowLane(ctx context.Context, intent issuestore.DispatchIntent, workflowID string) error {
+func (r *IssueDispatches) verifyWorkflowLane(ctx context.Context, intent issuestore.DispatchIntent, workflowID string, imports scyllaImportedIssueHistory) error {
 	lane, found, err := r.issues.readIssueDispatchLane(ctx, intent.IssueID, workflowID)
 	if err != nil {
 		return err
@@ -243,6 +263,7 @@ func (r *IssueDispatches) verifyWorkflowLane(ctx context.Context, intent issuest
 	if found && lane.ProjectID != intent.ProjectID {
 		return errIssueContentInvalid
 	}
+	found = found || imports.started[workflowID]
 	if intent.Mode == "rerun" && !found {
 		return issuestore.ErrDispatchRerunMissing
 	}
@@ -406,6 +427,7 @@ func (r *IssueDispatches) IssueDispatchRuns(ctx context.Context, issueID, projec
 	query := "SELECT entry_id,payload FROM " + r.issues.authority + " WHERE issue_id=? AND kind=?"
 	rows := r.issues.query(ctx, query, issueID, issueExecutionHistoryKind).Consistency(gocql.LocalQuorum).PageSize(64).Iter()
 	runs := make([]domain.Run, 0)
+	seenRuns := make(map[string]bool)
 	var id string
 	var payload []byte
 	for rows.Scan(&id, &payload) {
@@ -437,9 +459,28 @@ func (r *IssueDispatches) IssueDispatchRuns(ctx context.Context, issueID, projec
 			return nil, errors.Join(errIssueContentInvalid, rows.Close())
 		}
 		runs = append(runs, stored.run)
+		seenRuns[stored.run.ID] = true
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
+	}
+	imports, err := r.issues.readImportedIssueHistory(ctx, issueID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range imports.tasks {
+		if item.attempt.State != "started" || seenRuns[item.task.RunID] {
+			continue
+		}
+		run, err := r.admission.runs.readRunHeader(ctx, item.task.RunID)
+		if err != nil {
+			return nil, err
+		}
+		if !matchesImportedIssueRun(item, run) {
+			return nil, errIssueContentInvalid
+		}
+		runs = append(runs, run)
+		seenRuns[run.ID] = true
 	}
 	if _, _, err := r.dispatchIssue(ctx, intent); err != nil {
 		return nil, err
@@ -451,4 +492,11 @@ func (r *IssueDispatches) IssueDispatchRuns(ctx context.Context, issueID, projec
 		return cmp.Compare(b.ID, a.ID)
 	})
 	return runs, nil
+}
+
+func matchesImportedIssueRun(item scyllaImportedIssueTask, run domain.Run) bool {
+	target := run.ExecutionContext
+	return run.ID == item.task.RunID && run.WorkflowID == item.task.WorkflowID && domain.TerminalRunStatus(run.Status) &&
+		target.IssueID == item.task.IssueID && target.ProjectID == item.attempt.ProjectID && target.TaskID == item.task.ID &&
+		target.ParentRunID == "" && !run.IsWorkspace()
 }

@@ -19,10 +19,21 @@ type scyllaIssueDispatchFixture struct {
 
 func testScyllaIssueDispatches(t *testing.T) scyllaIssueDispatchFixture {
 	t.Helper()
+	return testScyllaIssueDispatchesWithCatalog(t, false)
+}
+
+func testScyllaIssueDispatchesWithCatalog(t *testing.T, withImports bool) scyllaIssueDispatchFixture {
+	t.Helper()
 	f := testFixedAdmissionCoordinator(t)
+	keyspace := strings.Trim(strings.TrimSuffix(f.first.runs.table, "."+runCommandTable), `"`)
+	if withImports {
+		upgraded, err := ApplyCatalogWithMySQLIssueDispatch(f.ctx, f.first.runs.session, keyspace)
+		if err != nil || upgraded.Version != catalogMySQLIssueDispatchVersion {
+			t.Fatalf("install optional Issue dispatch import catalog: %+v %v", upgraded, err)
+		}
+	}
 	open := func(coordinator *FixedAdmissionCoordinator) *IssueDispatches {
 		t.Helper()
-		keyspace := strings.Trim(strings.TrimSuffix(coordinator.runs.table, "."+runCommandTable), `"`)
 		issues, err := OpenIssuesRepo(f.ctx, coordinator.runs.session, keyspace, coordinator.runners.projects, coordinator.runners.accounts)
 		if err != nil {
 			t.Fatal(err)

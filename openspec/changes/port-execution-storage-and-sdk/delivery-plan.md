@@ -1550,7 +1550,9 @@ OpenAPI 的 `recoverIssueTaskDispatch` 与 Rust `IssueCall::RecoverDispatch`、T
 
 第二步处理从未创建运行的历史预约。项目 Owner 或平台管理员使用 `POST /api/issues/:id/tasks/:taskId/abandon-dispatch`，提交 `expectedGeneration` 与 `reason`。代次 0 代表旧版预约。执行该操作前，运维先停止旧版 API 与 Worker，核对数据库无旧版写入连接，再以 `legacyWritersDrained: true` 确认。该字段记录操作人的确认，服务进程无法根据 HTTP 参数判断所有旧版实例是否已退出。对已升级的普通 SQL 写入，新版以数据库中的预约代次判定旧请求是否仍可创建运行。
 
-释放操作检查原运行缺失并保留审计回执。无运行的预约可释放，同一预约重放返回原回执，首次派发沿用原 Task ID 和创建时间。新代次在同一事务验证项目、需求、Task 和代次，再提交运行、任务关联及需求状态。若原运行已提交，释放返回冲突，使用补联入口保留原运行。预约账本由 SQLite SQL v2、PostgreSQL SQL v6、MySQL SQL 文件 057（执行审计计划 v3）创建。PostgreSQL 升级后重新应用部署角色授权脚本。账本尚未进入跨数据库迁移和反向导出清单。涉及后端切换的项目应等待账本随迁移验证通过后再使用该操作。本轮复验记录单独更新。
+释放操作检查原运行缺失并保留审计回执。无运行的预约可释放，同一预约重放返回原回执，首次派发沿用原 Task ID 和创建时间。新代次在同一事务验证项目、需求、Task 和代次，再提交运行、任务关联及需求状态。若原运行已提交，释放返回冲突，使用补联入口保留原运行。预约账本由 SQLite SQL v2、PostgreSQL SQL v6、MySQL SQL 文件 057（执行审计计划 v3）创建。PostgreSQL 升级后重新应用部署角色授权脚本。账本尚未进入跨数据库迁移和反向导出清单。涉及后端切换的项目应等待账本随迁移验证通过后再使用该操作。本轮通过 17 项仓储竞态、1 项引擎、24 项 HTTP 和 13 项 OpenAPI 与数据库契约测试。SQLite v2 启动拒绝缺失的账本和索引。两套 API 同时重新派发时只生成一个 Run，另一请求收到 409。Rust 需求模块 7 项和 TypeScript 27 项通过，前端检查覆盖 138 个选择器与 373 个 Rust 操作。3 项在线 Hub 的 TypeScript 用例未运行。[SQLite、HTTP 与 SDK 回执](issue-dispatch-abandon-formal-verification-receipt.json)。
+
+PostgreSQL 16.15 在本机通过 loopback TLS 独立账号验收。使用两套独立数据库验证 v4 到 v6 升级、物理账本及权限缺失拒绝启动，以及运行角色的双连接预约释放和新代次提交。MySQL 的 SQL 057 与 v3 回归用例已更新，仍需 MySQL 真库验证。跨后端迁移和真实团队部署保持开放。[PostgreSQL 验收回执](issue-dispatch-abandon-postgres-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

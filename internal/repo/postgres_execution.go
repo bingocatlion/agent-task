@@ -76,7 +76,8 @@ func CheckPostgresExecutionRuntime(ctx context.Context, tx *sql.Tx) error {
 		JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'mantis_execution'
 		AND ((c.relkind IN ('r','p') AND c.relname NOT IN ('mantis_execution_schema_history','execution_migration_batches','execution_migration_cutover') AND NOT (
 			has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT') AND
-			has_table_privilege(c.oid, 'UPDATE') AND has_table_privilege(c.oid, 'DELETE')))
+			has_table_privilege(c.oid, 'UPDATE') AND
+			(c.relname = 'issue_dispatch_attempts' OR has_table_privilege(c.oid, 'DELETE'))))
 		OR (c.relkind = 'S' AND NOT has_sequence_privilege(c.oid, 'USAGE'))) ORDER BY c.relname LIMIT 1), '')`).Scan(&inaccessible); err != nil {
 		return err
 	}
@@ -99,10 +100,11 @@ func CheckPostgresExecutionCatalog(ctx context.Context, tx *sql.Tx) error {
 		ColumnName string
 		TypeName   string
 		Identity   bool
+		NotNull    bool `gorm:"column:not_null"`
 	}
 	var columns []column
 	if err := db.WithContext(ctx).Raw(`SELECT c.relname AS table_name, a.attname AS column_name,
-		t.typname AS type_name, a.attidentity <> '' AS identity
+		t.typname AS type_name, a.attidentity <> '' AS identity, a.attnotnull AS not_null
 		FROM pg_namespace n JOIN pg_class c ON c.relnamespace = n.oid
 		JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid
 		WHERE n.nspname = 'mantis_execution' AND c.relkind IN ('r','p') AND a.attnum > 0 AND NOT a.attisdropped`).Scan(&columns).Error; err != nil {
@@ -174,6 +176,7 @@ func CheckPostgresExecutionCatalog(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || !gate {
 		return errors.New("execution PostgreSQL cutover catalog requires the restricted runtime gate")
 	}
+	const dispatchAttempts = "issue_dispatch_attempts"
 	for _, model := range allModels() {
 		stmt := &gorm.Statement{DB: db}
 		if err := stmt.Parse(model); err != nil {
@@ -190,6 +193,9 @@ func CheckPostgresExecutionCatalog(ctx context.Context, tx *sql.Tx) error {
 			}
 			if !compatiblePostgresType(col.TypeName, field) || field.TagSettings["AUTOINCREMENT"] != "" && field.AutoIncrement && !col.Identity {
 				return fmt.Errorf("execution PostgreSQL catalog has an incompatible %s.%s type or identity (%s)", table, field.DBName, col.TypeName)
+			}
+			if table == dispatchAttempts && !col.NotNull {
+				return fmt.Errorf("execution PostgreSQL catalog requires %s.%s to be NOT NULL", table, field.DBName)
 			}
 		}
 		if len(stmt.Schema.PrimaryFieldDBNames) > 0 && indexed[indexKey{table, "PRIMARY"}].Columns != strings.Join(stmt.Schema.PrimaryFieldDBNames, ",") {

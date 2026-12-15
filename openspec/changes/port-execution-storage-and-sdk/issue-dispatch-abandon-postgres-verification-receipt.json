@@ -1,0 +1,21 @@
+{
+  "kind": "mantis-issue-dispatch-abandon-real-postgres-verification",
+  "passed": [
+    "SQLite schema lifecycle and missing dispatch attempt ledger table/index",
+    "TLS PostgreSQL CLI lifecycle on distinct database",
+    "Production init via private race test on empty PostgreSQL, version 6 and no pending migrations",
+    "PostgreSQL abandon ledger via runtime role"
+  ],
+  "formalVerificationSHA256": "c696670702d998546b395f04fd5630f78bc47f39b9def905b181881e2bde2f8b",
+  "finalPGSourceRefreshSHA256": "e5fff6515fd005a4af28d9d447ff212a20e5d48bab16b256dc418eb6d496a4c7",
+  "localTLSFixtureEvidenceSHA256": "d5ee63225e5e434c31fd7fb465b5c63b9fc36e149e8fe2792ec27de82c77fa03",
+  "previousAttempts": [
+    "Initial PostgreSQL lifecycle was skipped because the fixture export script emitted no DSNs. Corrected fixture export and real rerun passed.",
+    "Non-race CLI build was stopped by 5.5 GiB preventive buffer at 5,810,585,600 bytes. Reused warm race build and production migration entrypoint."
+  ],
+  "physicalFloorBytes": 5368709120,
+  "mySQLLiveRun": false,
+  "cleanup": "Owned RAM ejected. PostgreSQL fixture is independently owned and has been released to its fixture agent.",
+  "rawEvidenceFiles": 63,
+  "rawEvidenceManifestSHA256": "83e619d65889188838f6a3f9da76a7db794226cf49e536cc6eceebf178168836"
+}

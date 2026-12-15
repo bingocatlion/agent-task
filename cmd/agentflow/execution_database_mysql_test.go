@@ -15,6 +15,7 @@ import (
 )
 
 func TestMySQLExecutionReleaseLifecycle(t *testing.T) {
+	const releaseVersion = 3
 	dsn := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN")
 	if dsn == "" {
 		t.Skip("set MANTIS_EXECUTION_TEST_MYSQL_AUDIT_DSN to a new MySQL fixture")
@@ -64,7 +65,7 @@ func TestMySQLExecutionReleaseLifecycle(t *testing.T) {
 		}
 	}
 	empty, err := admin("status")
-	if err != nil || empty.Version != 0 || len(empty.Pending) != 2 {
+	if err != nil || empty.Version != 0 || empty.TargetVersion != releaseVersion || len(empty.Pending) != releaseVersion {
 		t.Fatalf("expected pending releases on the empty database: %+v (%v)", empty, err)
 	}
 	rejectStartup("schema version 0")
@@ -93,10 +94,14 @@ func TestMySQLExecutionReleaseLifecycle(t *testing.T) {
 	if first.err != nil || second.err != nil {
 		t.Fatalf("concurrent database installs failed: %v and %v", first.err, second.err)
 	}
-	if first.audit.Version != 2 || len(first.audit.History) != 2 ||
-		!reflect.DeepEqual(first.audit, second.audit) || len(first.audit.Attempts) != 2 ||
-		first.audit.History[0].BatchID == "" || first.audit.History[0].BatchID != first.audit.History[1].BatchID {
+	if first.audit.Version != releaseVersion || len(first.audit.History) != releaseVersion ||
+		!reflect.DeepEqual(first.audit, second.audit) || len(first.audit.Attempts) != releaseVersion {
 		t.Fatalf("installers disagreed or duplicated migration batches: %+v, %+v", first, second)
+	}
+	for _, step := range first.audit.History {
+		if step.BatchID == "" || step.BatchID != first.audit.History[0].BatchID || step.Applied == "" {
+			t.Fatalf("missing MySQL release batch evidence: %+v", step)
+		}
 	}
 	store, err := db.open(ctx)
 	if err != nil {
@@ -113,12 +118,18 @@ func TestMySQLExecutionReleaseLifecycle(t *testing.T) {
 		t.Fatal("upgrade accepted a mutated checksum")
 	}
 	execute("UPDATE mantis_execution_schema_history SET sha256 = ? WHERE version = 1", first.audit.History[0].SHA256)
-	execute("UPDATE mantis_execution_schema_history SET version = 99 WHERE version = 2")
+	execute("UPDATE mantis_execution_schema_history SET version = 99 WHERE version = ?", releaseVersion)
 	rejectStartup("schema audit mismatch at SQL version 99")
-	execute("UPDATE mantis_execution_schema_history SET version = 2 WHERE version = 99")
+	execute("UPDATE mantis_execution_schema_history SET version = ? WHERE version = 99", releaseVersion)
 	execute("ALTER TABLE run_artifacts MODIFY COLUMN content TEXT")
 	rejectStartup("did not produce its expected catalog")
 	execute("ALTER TABLE run_artifacts MODIFY COLUMN content MEDIUMTEXT")
+	execute("RENAME TABLE issue_dispatch_attempts TO hidden_issue_dispatch_attempts")
+	rejectStartup("SQL version 3 (057_mantis_issue_dispatch_attempts.sql) did not produce its expected catalog")
+	execute("RENAME TABLE hidden_issue_dispatch_attempts TO issue_dispatch_attempts")
+	execute("ALTER TABLE issue_dispatch_attempts DROP INDEX idx_issue_dispatch_attempts_issue_sequence")
+	rejectStartup("issue dispatch attempt ledger differs from the release definition")
+	execute("ALTER TABLE issue_dispatch_attempts ADD INDEX idx_issue_dispatch_attempts_issue_sequence (issue_id, issue_sequence)")
 	execute("ALTER TABLE runs DROP INDEX idx_runs_workflow_updated")
 	rejectStartup("missing index idx_runs_workflow_updated")
 	if _, err := admin("status"); err == nil || !strings.Contains(err.Error(), "missing index idx_runs_workflow_updated") {

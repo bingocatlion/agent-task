@@ -1,0 +1,82 @@
+{
+  "kind": "mantis-sql-issue-dispatch-abandon-formal-verification",
+  "passed": true,
+  "scopedTo": "SQLite and no-fixture tests in this phase. PostgreSQL local TLS verification is separate.",
+  "suites": {
+    "go-repo": {
+      "exit": 0,
+      "passedTopLevel": 17,
+      "passedSubtests": 36,
+      "skipped": [
+        "TestSQLIssueDispatchAbandonLedger/postgres",
+        "TestDeleteIssue/mysql",
+        "TestProjectScheduleSQLContract/MySQL",
+        "TestProjectScheduleSQLContract/PostgreSQL"
+      ]
+    },
+    "go-engine": {
+      "exit": 0,
+      "passedTopLevel": 1,
+      "passedSubtests": 0,
+      "skipped": []
+    },
+    "go-httpapi": {
+      "exit": 0,
+      "passedTopLevel": 24,
+      "passedSubtests": 8,
+      "skipped": []
+    },
+    "go-contracts": {
+      "exit": 0,
+      "passedTopLevel": 13,
+      "passedSubtests": 11,
+      "skipped": [
+        "TestMySQLReverseCandidateJournalLive",
+        "TestMySQLReverseManifestRowsLive"
+      ],
+      "packagesWithoutTestFiles": [
+        "agentflow/migrations"
+      ]
+    },
+    "rust-issues": {
+      "exit": 0,
+      "passedTopLevel": 7,
+      "passedSubtests": 0,
+      "skipped": [],
+      "filteredOut": 99
+    },
+    "sdk-npm-test": {
+      "exit": 0,
+      "passedTopLevel": 27,
+      "passedSubtests": 0,
+      "skipped": [
+        "TypeScript SDK recovers committed Hub writes after lost responses",
+        "TypeScript SDK reads the original workspace sync receipt after losing the committed reply",
+        "TypeScript client matches the live Mantis HTTP contract"
+      ]
+    },
+    "sdk-execution-gate": {
+      "exit": 0,
+      "passedTopLevel": 0,
+      "passedSubtests": 0,
+      "skipped": []
+    },
+    "openspec-storage": {
+      "exit": 0,
+      "passedTopLevel": 0,
+      "passedSubtests": 0,
+      "skipped": []
+    },
+    "openspec-desktop": {
+      "exit": 0,
+      "passedTopLevel": 0,
+      "passedSubtests": 0,
+      "skipped": []
+    }
+  },
+  "sourceManifestSHA256": "905892ce2a1c1300df24c21d9b71cdb1b599693c881aeff4e28aaab96ae315f2",
+  "minimumPhysicalAvailableBytes": 6694957056,
+  "physicalFloorBytes": 5368709120,
+  "resourceState": "No test process running. Owned RAM retained temporarily for authorized local PostgreSQL follow-up.",
+  "rawEvidenceManifestSHA256": "78f00f2cd1f39f559b32948cfd5774a8075dec8c779afc3a27d40c386a9a0f84"
+}

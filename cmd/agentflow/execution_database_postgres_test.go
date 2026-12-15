@@ -19,6 +19,7 @@ import (
 )
 
 func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
+	const releaseVersion = 6
 	db := executionDatabase{driver: "postgres",
 		postgres:          os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_RUNTIME_DSN"),
 		postgresMigration: os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_MIGRATOR_DSN"),
@@ -77,7 +78,7 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	}
 	ledgerAbsent()
 	status, err := admin("status")
-	if err != nil || status.Driver != "postgres" || status.Version != 0 || len(status.Pending) != status.TargetVersion || status.TargetVersion < 3 {
+	if err != nil || status.Driver != "postgres" || status.Version != 0 || len(status.Pending) != releaseVersion || status.TargetVersion != releaseVersion {
 		t.Fatalf("invalid empty schema audit: %+v (%v)", status, err)
 	}
 	rejectStartup(db, "schema version 0")
@@ -161,30 +162,51 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	if recovered, err := admin("status"); err != nil || !reflect.DeepEqual(recovered, first.audit) {
 		t.Fatalf("restored schema did not match release history: %+v (%v)", recovered, err)
 	}
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts RENAME TO hidden_issue_dispatch_attempts`)
+	rejectStartup(db, "missing issue_dispatch_attempts.task_id")
+	execute(`ALTER TABLE mantis_execution.hidden_issue_dispatch_attempts RENAME TO issue_dispatch_attempts`)
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts ALTER COLUMN reservation TYPE text USING reservation::text`)
+	rejectStartup(db, "incompatible issue_dispatch_attempts.reservation type")
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts ALTER COLUMN reservation TYPE jsonb USING reservation::jsonb`)
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts ALTER COLUMN reason DROP NOT NULL`)
+	rejectStartup(db, "requires issue_dispatch_attempts.reason to be NOT NULL")
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts ALTER COLUMN reason SET NOT NULL`)
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts DROP CONSTRAINT issue_dispatch_attempts_pkey, ADD PRIMARY KEY (generation, task_id)`)
+	rejectStartup(db, "incompatible primary key for issue_dispatch_attempts")
+	execute(`ALTER TABLE mantis_execution.issue_dispatch_attempts DROP CONSTRAINT issue_dispatch_attempts_pkey, ADD PRIMARY KEY (task_id, generation)`)
+	execute(`DROP INDEX mantis_execution.idx_issue_dispatch_attempts_issue_sequence`)
+	rejectStartup(db, "incompatible index idx_issue_dispatch_attempts_issue_sequence")
+	execute(`CREATE INDEX idx_issue_dispatch_attempts_issue_sequence ON mantis_execution.issue_dispatch_attempts (issue_id, issue_sequence)`)
+	execute(`REVOKE UPDATE ON mantis_execution.issue_dispatch_attempts FROM ` + role)
+	rejectStartup(db, "runtime grants are incomplete for issue_dispatch_attempts")
+	execute(`GRANT UPDATE ON mantis_execution.issue_dispatch_attempts TO ` + role)
 
 	// Reconstruct the released v4 catalog and insert a v4-format receipt.
 	// The explicit upgrade must retain it with absent source provenance.
 	execute(`BEGIN;
 		DROP FUNCTION mantis_execution.execution_migration_runtime_allowed();
 		DROP TABLE mantis_execution.execution_migration_cutover;
+		DROP TABLE mantis_execution.issue_dispatch_attempts;
 		ALTER TABLE mantis_execution.execution_migration_batches
 			DROP COLUMN source_identity_sha256, DROP COLUMN anchor_sha256;
-		DELETE FROM mantis_execution.mantis_execution_schema_history WHERE version = 5;
+		DELETE FROM mantis_execution.mantis_execution_schema_history WHERE version >= 5;
 		INSERT INTO mantis_execution.execution_migration_batches
 			(batch_id, project_id, source_sha256, target_sha256, dispatch_sha256, counts, run_ids, completed_at)
 			VALUES ('v4-preserve-batch','v4-preserve-project', repeat('a', 64), repeat('b', 64), repeat('c', 64),
 			'{}', '[]', '2026-12-01 09:00:00+00');
 		COMMIT;`)
 	old, err := admin("status")
-	if err != nil || old.Version != 4 || old.TargetVersion != 5 || len(old.Pending) != 1 ||
-		old.Pending[0].Filename != "005_execution_migration_cutover.sql" || !reflect.DeepEqual(old.History, first.audit.History[:4]) {
-		t.Fatalf("expected the audited v4 catalog and one explicit upgrade step: %+v (%v)", old, err)
+	if err != nil || old.Version != 4 || old.TargetVersion != releaseVersion || len(old.Pending) != 2 ||
+		old.Pending[0].Filename != "005_execution_migration_cutover.sql" || old.Pending[1].Filename != "006_issue_dispatch_attempts.sql" ||
+		!reflect.DeepEqual(old.History, first.audit.History[:4]) {
+		t.Fatalf("expected the audited v4 catalog and both explicit upgrade steps: %+v (%v)", old, err)
 	}
-	rejectStartup(db, "schema version 4, need 5")
+	rejectStartup(db, "schema version 4, need 6")
 	upgraded, err := admin("upgrade")
-	if err != nil || upgraded.Version != 5 || len(upgraded.Pending) != 0 || len(upgraded.History) != 5 ||
-		!reflect.DeepEqual(upgraded.History[:4], old.History) || upgraded.History[4].BatchID == old.History[3].BatchID {
-		t.Fatalf("v4 to v5 upgrade changed old history or lost the new release receipt: %+v (%v)", upgraded, err)
+	if err != nil || upgraded.Version != releaseVersion || len(upgraded.Pending) != 0 || len(upgraded.History) != releaseVersion ||
+		!reflect.DeepEqual(upgraded.History[:4], old.History) || upgraded.History[4].BatchID == old.History[3].BatchID ||
+		upgraded.History[5].BatchID != upgraded.History[4].BatchID {
+		t.Fatalf("v4 to v6 upgrade changed old history or lost the new release receipts: %+v (%v)", upgraded, err)
 	}
 	var oldReceiptPreserved bool
 	if err := owner.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mantis_execution.execution_migration_batches
@@ -197,7 +219,7 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	var accountID int64
 	if err := runtime.QueryRowContext(ctx, `SELECT id FROM mantis_execution.users WHERE id = $1 AND login_name = 'release-owner'`, account.ID).
 		Scan(&accountID); err != nil || accountID != account.ID {
-		t.Fatalf("v4 runtime account was changed by the v5 release: %v", err)
+		t.Fatalf("v4 runtime account was changed by the v6 release: %v", err)
 	}
 	var hasReceiptAccess bool
 	if err := runtime.QueryRowContext(ctx, `SELECT has_table_privilege('mantis_execution.execution_migration_batches',
@@ -207,6 +229,8 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	execute(`GRANT EXECUTE ON FUNCTION mantis_execution.execution_migration_runtime_allowed() TO ` + role)
 	rejectStartup(db, "runtime is fenced pending an authorized migration cutover")
 	execute(`DELETE FROM mantis_execution.execution_migration_batches WHERE batch_id = 'v4-preserve-batch'`)
+	rejectStartup(db, "runtime grants are incomplete for issue_dispatch_attempts")
+	execute(`GRANT SELECT, INSERT, UPDATE ON mantis_execution.issue_dispatch_attempts TO ` + role)
 	store, err = db.open(ctx)
 	if err != nil {
 		t.Fatal(err)

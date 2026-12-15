@@ -4,6 +4,7 @@ package repo
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -12,10 +13,12 @@ import (
 )
 
 func TestSQLiteReleaseSchemaLifecycle(t *testing.T) {
+	const releaseVersion = 2
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "execution #1?.sqlite")
 	before, err := executionstorage.AuditSQLite(ctx, path)
-	if err != nil || before.Version != 0 || before.TargetVersion < 1 || len(before.Pending) != before.TargetVersion {
+	if err != nil || before.Version != 0 || before.TargetVersion != releaseVersion || len(before.Pending) != releaseVersion ||
+		before.Pending[1].Filename != "002_issue_dispatch_attempts.sql" {
 		t.Fatalf("unexpected empty audit: %+v (%v)", before, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -99,5 +102,35 @@ func TestSQLiteReleaseSchemaLifecycle(t *testing.T) {
 	}
 	if _, err := executionstorage.MigrateSQLite(ctx, future); err == nil {
 		t.Fatal("upgrade accepted an unknown future schema version")
+	}
+}
+
+func TestSQLiteReleaseRejectsMissingDispatchAttemptLedger(t *testing.T) {
+	for _, test := range []struct{ name, statement, failure string }{
+		{"table", "DROP TABLE issue_dispatch_attempts", "issue_dispatch_attempts"},
+		{"index", "DROP INDEX idx_issue_dispatch_attempts_issue_sequence", "index idx_issue_dispatch_attempts_issue_sequence"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, path := t.Context(), filepath.Join(t.TempDir(), "execution.sqlite")
+			if _, err := executionstorage.MigrateSQLite(ctx, path); err != nil {
+				t.Fatal(err)
+			}
+			store, err := OpenSQLite(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = store.DB.Exec(test.statement).Error
+			store.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			corrupt, err := OpenSQLite(ctx, path)
+			if corrupt != nil {
+				corrupt.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), test.failure) {
+				t.Fatalf("expected startup refusal for missing %s, got %v", test.failure, err)
+			}
+		})
 	}
 }

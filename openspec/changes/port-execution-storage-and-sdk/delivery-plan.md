@@ -1671,6 +1671,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 `1a566082` 令外层与嵌套重读使用同一个阶段角色清单。真实三库复验通过 SQL 029 安装、签发、签发者停用后的独立重放，以及两个 MySQL 停写配置的反向检查。普通 API 和 Worker 带精确权限启动并各自发布心跳。首轮登录请求遗漏同源 `Origin`，API 返回 403。第二轮验证通过同源检查后，回环登录返回 404。用于历史数据的原操作者标识仍可对账，该夹具的普通账号目录没有对应登录记录。修订夹具使用公开注册入口创建测试操作者，再通过环境白名单授权其读取恢复项目。4.4 仍待通过普通 HTTP 派发、真实 Runner、审批、持久重启与幂等重放。 [普通运行时首轮日志](https://github.com/bingocatlion/agent-task/actions/runs/49544849007) · [历史账号诊断](https://github.com/bingocatlion/agent-task/actions/runs/49553676176)。
 
+`e67cc321` 的认证三库 CI 通过。普通运行时子用例耗时 65.35 秒。真实 Runner 通过已有 HTTP 路由执行两个派发，保留脚本输出、审批结果、产物及清理回执。API 与 Worker 停止后清除心跳，重启获得新进程身份，两条派发按原键读回及重放一致，并完成第三条派发。原项目名称和原运行状态与版本保持一致。错误裁决摘要、退役登录和分别撤除各 MySQL 的持久停写均在就绪前拒绝。测试、夹具和清理退出码均为 0。4.4 保持开放，真实节点的过度授权拒绝正在独立复验。 [三库通过作业](https://github.com/bingocatlion/agent-task/actions/runs/49556930021) · [授权和运行回执](scylladb-worker-workload-v28-live-receipt.json) · [过度授权复验](https://github.com/bingocatlion/agent-task/actions/runs/49562081963)。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

@@ -77,8 +77,7 @@
     }
   },
   "openScope": [
-    "ordinary execution API and Worker workload through the existing Runner HTTP routes",
-    "ongoing multi-Run operation, restart and approval after target write authority transfer"
+    "live rejection of a runtime role with an extra grant on the v29 journal"
   ],
   "runnerHTTPVerification": {
     "status": "authenticated_v28_runner_http_restart_and_read_only_cutover_plan_verified",
@@ -152,6 +151,37 @@
         "three-store/test.log": "03dedcdf915c14ea80d03b314d1e508c1926478fa88b3a9e3d4000720aee5d56",
         "three-store/cleanup.log": "728f98584a5cd36e020b85c67795d5e11fb33da539806ce3307b1d5dea97afa5"
       }
+    }
+  },
+  "cutoverRuntimeVerification": {
+    "status": "authenticated_v29_ordinary_api_worker_runner_review_restart_verified",
+    "sourceCommit": "e67cc321e107b6bf5c6ed08e3b383a0d5d15406d",
+    "workflow": {
+      "runID": 49556930021,
+      "attempt": 1,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49556930021",
+      "conclusion": "success",
+      "runner": "GitHub-hosted Ubuntu 24 arm64"
+    },
+    "seconds": {
+      "job": 803,
+      "ordinaryRuntime": 65.35,
+      "cutoverAuthorityAndRuntime": 159.55
+    },
+    "fixtureAssertions": [
+      "ordinary startup refused a different verified digest, a retired login and each missing durable MySQL write fence",
+      "ordinary API and Worker publish distinct instance identities and retire them on shutdown",
+      "the isolated operator can read the original restored project and Run before and after new writes",
+      "a real Runner executes two new uniquely keyed Runs and preserves script output, approval artifacts, review decisions and workspace cleanup",
+      "both new Runs and their dispatch keys survive a clean API and Worker restart and the Runner executes another approved Run after restart",
+      "all owned fixtures removed"
+    ],
+    "evidenceSHA256": {
+      "candidate.txt": "663ed34882da46f41af6c219816f3df56fb7f65c09cd36c00ecb1b8c6f8f1a7f",
+      "binaries.sha256": "8a2937e1e823efbe8ce9500db41f0e7c3e9e452106414a477a752bc58daa04cd",
+      "three-store/test.log": "0d0d31fbd28d236f373d7af686a0b50d962e8be4c64f27f4b16c9bc548ba8c50",
+      "three-store/cleanup.log": "9c301cd91fba4fc9897e155e89109bac92cc5e6f358cac5527d5f9758cf28007",
+      "three-store/fixture.log": "09256099c4bc9acc714a940333c62750501f2ad9c645385f6b6c408b2d9f8615"
     }
   }
 }

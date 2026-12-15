@@ -330,6 +330,7 @@ export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_RETURN=authoriz
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
+export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
 export TMPDIR="$scratch/test-tmp"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN="fixture:$(cat -- "$scratch/mysql-admin.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN="fixture_reader:$(cat -- "$scratch/mysql-reader.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
@@ -343,14 +344,15 @@ test_name=TestMySQLScyllaReverseNativeIssueDispatch
 test_status=0
 "$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout=12m > "$scratch/test.raw" 2>&1 || test_status=$?
 if (( test_status != 0 )); then exit "$test_status"; fi
-for phase in catalog apply verify recommission-catalog recommission-authorize recommission-verify; do
+for phase in catalog apply verify recommission-catalog recommission-authorize recommission-verify recommission-worker-check; do
   if ! grep -Fq "restore socket fixture $phase verified owned Docker resources" "$scratch/test.raw"; then
     printf 'Missing successful Scylla maintenance transition %s\n' "$phase" >> "$scratch/test.raw"
     exit 1
   fi
 done
 for subtest in mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
-  mysql_return_restore_project/worker_recommission_plan/terminal_decision; do
+  mysql_return_restore_project/worker_recommission_plan/terminal_decision \
+  mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then
     printf 'Missing successful three-store subtest %s\n' "$subtest" >> "$scratch/test.raw"
     exit 1

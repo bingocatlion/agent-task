@@ -43,6 +43,7 @@ type MySQLScyllaWorkerRecommissionDecision struct {
 type scyllaWorkerRecommission struct {
 	catalog        scyllaProjectRecommissionCatalog
 	writer         *gocql.Session
+	worker         *gocql.Session
 	decisionRole   string
 	nextWorkerRole string
 }
@@ -126,11 +127,7 @@ func DecideMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScy
 			if err != nil {
 				return err
 			}
-			decision := MySQLScyllaWorkerRecommissionDecision{
-				Kind: "scylladb-mysql-worker-recommission-authorized", Version: 1,
-				Catalog: state.catalog.recommissionReceipt(intent.VerifiedPlanSHA256), Plan: plan,
-				DecisionRole: decisionRole, RuntimeWriterAuthorized: true,
-			}
+			decision := state.decision(plan, intent.VerifiedPlanSHA256)
 			if err := target.confirmWorkerRecommissionDecision(ctx, decision, recheck); err != nil {
 				return err
 			}
@@ -141,6 +138,14 @@ func DecideMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScy
 		return zero, err
 	}
 	return result, nil
+}
+
+func (state *scyllaWorkerRecommission) decision(plan MySQLScyllaWorkerRecommissionPlan, planSHA string) MySQLScyllaWorkerRecommissionDecision {
+	return MySQLScyllaWorkerRecommissionDecision{
+		Kind: "scylladb-mysql-worker-recommission-authorized", Version: 1,
+		Catalog: state.catalog.recommissionReceipt(planSHA), Plan: plan,
+		DecisionRole: state.decisionRole, RuntimeWriterAuthorized: true,
+	}
 }
 
 func openWorkerRecommissionTarget(ctx context.Context, candidate MySQLScyllaCandidate, cfg ConnectionConfig,

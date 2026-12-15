@@ -259,8 +259,14 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 }
 
 func mysqlScyllaCandidateConfig(cfg scylladb.ConnectionConfig) scylladb.MySQLScyllaCandidate {
+	candidate := mysqlScyllaCandidateWithoutPassword(cfg)
+	candidate.Administrator.Password = os.Getenv(scyllaOfflineEnv + "ADMIN_PASSWORD")
+	return candidate
+}
+
+func mysqlScyllaCandidateWithoutPassword(cfg scylladb.ConnectionConfig) scylladb.MySQLScyllaCandidate {
 	cfg.Username = strings.TrimSpace(os.Getenv(scyllaOfflineEnv + "ADMIN_USERNAME"))
-	cfg.Password = os.Getenv(scyllaOfflineEnv + "ADMIN_PASSWORD")
+	cfg.Password = ""
 	return scylladb.MySQLScyllaCandidate{Administrator: cfg,
 		Stager: strings.TrimSpace(os.Getenv(scyllaOfflineEnv + "STAGE_USERNAME")),
 		Reader: strings.TrimSpace(os.Getenv(scyllaOfflineEnv + "VERIFY_USERNAME"))}

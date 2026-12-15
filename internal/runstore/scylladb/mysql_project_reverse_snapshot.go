@@ -257,9 +257,7 @@ func reverseSourceRowDigest(cells []reverseSourceCell) [sha256.Size]byte {
 	return result
 }
 
-func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table catalogTable, cutoff time.Time, remaining int, capture scyllaReverseRowCapture,
-) ([][sha256.Size]byte, error) {
-	var keys, values []string
+func reverseSourceColumns(table catalogTable) (keys, values []string, err error) {
 	for _, name := range slices.Sorted(maps.Keys(table.columns)) {
 		switch table.columns[name].kind {
 		case "partition_key", "clustering":
@@ -267,8 +265,17 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 		case "regular":
 			values = append(values, `"`+name+`"`)
 		default:
-			return nil, errors.New("ScyllaDB reverse source encountered a column outside its native snapshot codec")
+			return nil, nil, errors.New("ScyllaDB reverse source encountered a column outside its native snapshot codec")
 		}
+	}
+	return keys, values, nil
+}
+
+func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table catalogTable, cutoff time.Time, remaining int, capture scyllaReverseRowCapture,
+) ([][sha256.Size]byte, error) {
+	keys, values, err := reverseSourceColumns(table)
+	if err != nil {
+		return nil, err
 	}
 	columns := append(slices.Clone(keys), values...)
 	selectors := slices.Clone(columns)

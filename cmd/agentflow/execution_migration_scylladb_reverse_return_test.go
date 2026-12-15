@@ -364,7 +364,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	cmd.Dir = f.cli.workdir
 	adminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
 	cmd.Env = []string{reverseMySQLReaderEnv + "=" + candidate.readerDSN}
-	if action != migrationScyllaRecommissionPlan {
+	if !isScyllaRecommissionAction(action) {
 		cmd.Env = append(cmd.Env, reverseMySQLHandoffEnv+"="+operatorDSN, scyllaReverseMySQLCandidateAdminEnv+"="+adminDSN)
 	}
 	if action == migrationScyllaRestoreApply {
@@ -373,13 +373,16 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	if action == migrationScyllaRecommissionAuthorize {
 		cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+os.Getenv(scyllaRecommissionDecisionPasswordEnv))
 	}
+	if action == migrationScyllaRecommissionWorkerCheck {
+		cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+os.Getenv(scyllaRecommissionWorkerPasswordEnv))
+	}
 	if sources {
 		for _, setting := range f.environment(f.cli.source) {
 			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && action != migrationScyllaRecommissionCatalog &&
 				strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
 				continue
 			}
-			if action == migrationScyllaRecommissionPlan && strings.HasPrefix(setting, scyllaOfflineVerifyPasswordEnv+"=") {
+			if isScyllaRecommissionAction(action) && strings.HasPrefix(setting, scyllaOfflineVerifyPasswordEnv+"=") {
 				continue
 			}
 			cmd.Env = append(cmd.Env, setting)
@@ -398,6 +401,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	}
 	if action == migrationScyllaRecommissionAuthorize {
 		secrets = append(secrets, os.Getenv(scyllaRecommissionDecisionPasswordEnv))
+	}
+	if action == migrationScyllaRecommissionWorkerCheck {
+		secrets = append(secrets, os.Getenv(scyllaRecommissionWorkerPasswordEnv))
 	}
 	if reverseHandoffFixtureRedactor(secrets).Replace(checked) != checked {
 		return nil, errors.New("ScyllaDB return exposed a fixture credential")

@@ -216,18 +216,10 @@ func (target *mySQLScyllaTarget) restoreMySQLProject(ctx context.Context, writer
 		}
 		candidateReceipt.RestoredAt = time.UnixMilli(max(now.UnixMilli(), before.number("updated_at")+1)).UTC()
 	}
-	image, err := buildScyllaRestoreProjectImage(before, projectID, audit.BaselineProjectName, *audit.CandidateProjectName,
-		audit.AuditSHA256, candidateReceipt.RestoredAt.UnixMilli())
+	result, image, err := target.buildProjectRestoreReceipt(intent, evidence, candidateReceipt.RestoredAt)
 	if err != nil {
 		return zero, err
 	}
-	result := MySQLScyllaProjectRestoreReceipt{Kind: "scylladb-mysql-post-write-project-restored", Version: 1, Binding: audit.Binding,
-		AuthorizationSHA256: audit.AuthorizationSHA256, AuditSHA256: audit.AuditSHA256, SourceBindingSHA256: audit.SourceBindingSHA256,
-		NativeSnapshotSHA256: audit.NativeSnapshotSHA256, CandidateTypedSHA256: audit.CandidateTypedSHA256, RunnerHistorySHA256: audit.RunnerHistorySHA256,
-		RestoreReleaseSHA256: target.restoreCatalog.record.digest, RestoreJournalID: target.restoreCatalog.tableID,
-		Restorer: intent.Restorer, RestoredName: *audit.CandidateProjectName, PreviousProjectSHA256: image.projectDigest(false),
-		RestoredProjectSHA256: image.projectDigest(true), PreviousProjectVersion: image.previousVersion(),
-		RestoredProjectVersion: image.previousVersion() + 1, RestoredAt: image.restoredAt()}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return zero, err
@@ -286,6 +278,28 @@ func (target *mySQLScyllaTarget) restoreMySQLProject(ctx context.Context, writer
 		return zero, errors.New("ScyllaDB project restore could not verify the project and committed receipt together")
 	}
 	return result, recheck(ctx)
+}
+
+// Callers must validate the audit with checkRestoreBinding before building the receipt.
+func (target *mySQLScyllaTarget) buildProjectRestoreReceipt(intent MySQLScyllaProjectRestoreIntent,
+	evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, restoredAt time.Time,
+) (MySQLScyllaProjectRestoreReceipt, scyllaRestoreProjectImage, error) {
+	audit := evidence.Audit
+	projectID := audit.Binding.Source.ProjectID
+	before := ScyllaMySQLReverseNativeRow(evidence.NativeProject)
+	image, err := buildScyllaRestoreProjectImage(before, projectID, audit.BaselineProjectName, *audit.CandidateProjectName,
+		audit.AuditSHA256, restoredAt.UnixMilli())
+	if err != nil {
+		return MySQLScyllaProjectRestoreReceipt{}, scyllaRestoreProjectImage{}, err
+	}
+	result := MySQLScyllaProjectRestoreReceipt{Kind: "scylladb-mysql-post-write-project-restored", Version: 1, Binding: audit.Binding,
+		AuthorizationSHA256: audit.AuthorizationSHA256, AuditSHA256: audit.AuditSHA256, SourceBindingSHA256: audit.SourceBindingSHA256,
+		NativeSnapshotSHA256: audit.NativeSnapshotSHA256, CandidateTypedSHA256: audit.CandidateTypedSHA256, RunnerHistorySHA256: audit.RunnerHistorySHA256,
+		RestoreReleaseSHA256: target.restoreCatalog.record.digest, RestoreJournalID: target.restoreCatalog.tableID,
+		Restorer: intent.Restorer, RestoredName: *audit.CandidateProjectName, PreviousProjectSHA256: image.projectDigest(false),
+		RestoredProjectSHA256: image.projectDigest(true), PreviousProjectVersion: image.previousVersion(),
+		RestoredProjectVersion: image.previousVersion() + 1, RestoredAt: image.restoredAt()}
+	return result, image, nil
 }
 
 func (target *mySQLScyllaTarget) verifyRestoreNativeSnapshot(ctx context.Context, project, snapshot string, tables []catalogTable,

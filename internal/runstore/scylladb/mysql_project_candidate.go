@@ -213,6 +213,9 @@ func (target *mySQLScyllaTarget) checkKeyspaceInventory(ctx context.Context) err
 
 func (target *mySQLScyllaTarget) checkRoleInventory(ctx context.Context) error {
 	if state := target.recommission; state != nil && !target.handoff.restoreInstalling {
+		if state.worker != nil {
+			return target.checkRecommissionRuntimeRoles(ctx, state.worker, state.nextWorkerRole)
+		}
 		if state.writer != nil {
 			return target.checkRecommissionRoles(ctx, state.writer, state.decisionRole, state.nextWorkerRole)
 		}

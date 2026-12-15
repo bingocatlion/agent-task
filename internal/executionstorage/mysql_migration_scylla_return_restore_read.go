@@ -22,6 +22,28 @@ func WithScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 	authorization, auditSHA, originalUUID string, original []MySQLReverseStageRow,
 	consume func(ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
 ) error {
+	return withScyllaMySQLRestoreProjectEvidence(ctx, candidate, intent, authorization, auditSHA, originalUUID, original, nil, consume)
+}
+
+// WithScyllaMySQLRecommissionHistoryEvidence additionally streams the 053 archive
+// in position order under the same candidate fence. The caller must keep the
+// original baseline pinned. Rows are provisional and read-only. Accumulate only
+// in memory in visit and defer external effects to consume, which runs only
+// after the complete archive digest, count and project have been verified.
+func WithScyllaMySQLRecommissionHistoryEvidence(ctx context.Context, candidate *sql.DB, intent ScyllaMySQLReturnIntent,
+	authorization, auditSHA, originalUUID string, original []MySQLReverseStageRow, visit func(ScyllaMySQLNativeRow) error,
+	consume func(ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
+) error {
+	if visit == nil {
+		return errors.New("ScyllaDB Worker recommission requires a native history visitor")
+	}
+	return withScyllaMySQLRestoreProjectEvidence(ctx, candidate, intent, authorization, auditSHA, originalUUID, original, visit, consume)
+}
+
+func withScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.DB, intent ScyllaMySQLReturnIntent,
+	authorization, auditSHA, originalUUID string, original []MySQLReverseStageRow, visit func(ScyllaMySQLNativeRow) error,
+	consume func(ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
+) error {
 	if err := intent.Validate(); err != nil {
 		return err
 	}
@@ -50,7 +72,7 @@ func WithScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 		return sanitizeMySQLReverseCandidateError(err)
 	}
 	defer tx.Rollback()
-	evidence, err := readScyllaMySQLRestoreProjectEvidence(ctx, tx, intent, authorization, auditSHA, originalUUID, original)
+	evidence, err := readScyllaMySQLRestoreProjectEvidence(ctx, tx, intent, authorization, auditSHA, originalUUID, original, visit)
 	if err != nil {
 		return sanitizeMySQLReverseCandidateError(err)
 	}
@@ -67,7 +89,7 @@ func WithScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 }
 
 func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReturnIntent,
-	authorization, auditSHA, originalUUID string, original []MySQLReverseStageRow,
+	authorization, auditSHA, originalUUID string, original []MySQLReverseStageRow, visit func(ScyllaMySQLNativeRow) error,
 ) (ScyllaMySQLRestoreProjectEvidence, error) {
 	var evidence ScyllaMySQLRestoreProjectEvidence
 	receipt, stage, history, err := readScyllaMySQLPostWriteEvidence(ctx, tx, intent, authorization)
@@ -90,23 +112,48 @@ func readScyllaMySQLRestoreProjectEvidence(ctx context.Context, tx *sql.Tx, inte
 	if evidence.Audit.AuditSHA256 != auditSHA || !evidence.Audit.ProjectNameChanged || evidence.Audit.CandidateProjectName == nil {
 		return evidence, errors.New("ScyllaDB project restore requires the exact independently audited non-NULL project name delta")
 	}
+	evidence.NativeProject, err = readScyllaMySQLRestoreNativeProject(ctx, tx, stage, visit)
+	return evidence, err
+}
+
+func readScyllaMySQLRestoreNativeProject(ctx context.Context, tx *sql.Tx, stage ScyllaMySQLReverseCandidateReceipt,
+	visit func(ScyllaMySQLNativeRow) error,
+) (ScyllaMySQLNativeRow, error) {
+	var project ScyllaMySQLNativeRow
+	var visitErr error
 	digest, count, err := visitScyllaMySQLArchive(ctx, tx, func(row ScyllaMySQLNativeRow) error {
 		if row.Table == "mantis_execution_projects" {
-			if evidence.NativeProject.Table != "" {
+			if project.Table != "" {
 				return errors.New("ScyllaDB project restore archive contains more than one project")
 			}
 			column := slices.Index(row.Columns, `"project_id"`)
 			if column < 0 || string(row.Cells[column]) != stage.Source.ProjectID {
 				return errors.New("ScyllaDB project restore archive contains a project outside the exact baseline scope")
 			}
-			evidence.NativeProject = row
+			project = row
+			if visit != nil && visitErr == nil {
+				// Preserve the verified before-image independently of visitor buffers.
+				project.Columns = slices.Clone(row.Columns)
+				project.Cells = slices.Clone(row.Cells)
+				for i := range project.Cells {
+					project.Cells[i] = slices.Clone(row.Cells[i])
+				}
+			}
+		}
+		// Complete verification even on rejection. Only report a visitor's
+		// diagnosis when it describes the exact committed archive.
+		if visit != nil && visitErr == nil {
+			visitErr = visit(row)
 		}
 		return nil
 	})
-	if err != nil || digest != stage.Source.NativeEvidenceSHA256 || count != stage.NativeRows || evidence.NativeProject.Table == "" {
-		return evidence, errors.New("ScyllaDB project restore lacks the exact committed native project backup")
+	if err != nil || digest != stage.Source.NativeEvidenceSHA256 || count != stage.NativeRows || project.Table == "" {
+		return ScyllaMySQLNativeRow{}, errors.New("ScyllaDB project restore lacks the exact committed native project backup")
 	}
-	return evidence, nil
+	if visitErr != nil {
+		return ScyllaMySQLNativeRow{}, visitErr
+	}
+	return project, nil
 }
 
 func reconstructScyllaMySQLRestoreBaseline(source ScyllaMySQLReverseSourceProof, original []MySQLReverseStageRow,

@@ -208,7 +208,7 @@ class TestFixtureAdmission(unittest.TestCase):
 
     def test_recommission_refuses_replays_and_interrupted_phases_before_admission(self):
         self.controller.ready = mock.Mock()
-        for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify"):
+        for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify", "recommission-worker-check"):
             for previous in (phase, phase + "-pending", "apply"):
                 self.controller.state.update(mode="product", phase=previous)
                 with self.subTest(phase=phase, previous=previous), self.assertRaisesRegex(Refusal, "out of order"):
@@ -230,6 +230,25 @@ class TestFixtureAdmission(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "exact permitted fixture roles"):
             self.controller.roles({role: (False, True)}, of=role)
 
+    def test_worker_grants_require_scoped_reads_and_bounded_writes(self):
+        role, keyspace = fixture["WORKER"], fixture["KEYSPACE"]
+        tables = fixture["WORKER_TABLES"]
+        self.assertEqual(len(set(tables)), 11)
+        self.assertIn("mantis_execution_engine_instances", tables)
+        header = "role | resource | permission\n"
+        read = f"{role} | <keyspace {keyspace}> | SELECT\n"
+        writes = "".join(f"{role} | <table {keyspace}.{table}> | MODIFY\n" for table in tables)
+        exact = header + read + writes
+        self.controller.cql = mock.Mock(return_value=exact)
+        self.controller.exact_grants(role)
+        for output in (header + writes, exact.replace("SELECT", "MODIFY"), exact + read,
+                       exact.replace("mantis_execution_engine_instances", fixture["DECISION_TABLE"]),
+                       exact + f"{role} | <table {keyspace}.{fixture['JOURNAL']}> | MODIFY\n",
+                       exact.replace(role, fixture["DECISION"], 1)):
+            self.controller.cql.return_value = output
+            with self.assertRaises(Refusal):
+                self.controller.exact_grants(role)
+
     def test_recommission_evidence_pins_restore_and_terminal_decision(self):
         scopes = sorted(fixture["JOURNAL_SCOPES"])
         journal = f"scope | receipt\n{scopes[0]} | 0x7b7d\n{scopes[1]} | 0x7b7d\n"
@@ -238,13 +257,23 @@ class TestFixtureAdmission(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "v27 journal changed"):
             self.controller.recommission_evidence("recommission-catalog")
         document = {"kind": "scylladb-mysql-worker-recommission-authorized",
-                    "decisionRole": fixture["DECISION"], "runtimeWriterAuthorized": True}
+                    "decisionRole": fixture["DECISION"], "runtimeWriterAuthorized": True,
+                    "plan": {"nextWorkerRole": fixture["WORKER"]}}
         raw = json.dumps(document).encode()
         line = f"{fixture['DECISION_SCOPE']} | 0x{raw.hex()}\n"
         rows = "scope | receipt\n" + line
         self.controller.cql.side_effect = [journal, rows]
         self.assertEqual(self.controller.recommission_evidence("recommission-verify"), fixture["sha"](raw))
+        self.controller.state.update(decision_sha256=fixture["sha"](raw))
+        self.controller.cql.side_effect = [journal, rows]
+        self.assertEqual(self.controller.recommission_evidence("recommission-worker-check"), fixture["sha"](raw))
+        self.controller.cql.side_effect = [journal, rows.replace(raw.hex(), (raw + b" ").hex())]
+        with self.assertRaisesRegex(Refusal, "v28 decision changed"):
+            self.controller.recommission_evidence("recommission-worker-check")
         check = fixture["check_decision"]
+        other = raw.replace(fixture["WORKER"].encode(), b"unapproved_worker")
+        with self.assertRaisesRegex(Refusal, "planned Worker"):
+            check(rows.replace(raw.hex(), other.hex()), committed=True)
         check("(0 rows)\n", committed=False)
         for output in ("", rows):
             with self.assertRaises(Refusal):

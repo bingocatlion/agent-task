@@ -35,6 +35,7 @@ type scyllaReturnFlags struct {
 	restoreAudit, restorer                             string
 	recommissionRole, verifiedRestore                  string
 	verifiedRecommissionPlan, decisionRole             string
+	verifiedRecommissionDecision                       string
 }
 
 func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
@@ -48,6 +49,7 @@ func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
 	fs.StringVar(&settings.recommissionRole, scyllaRecommissionRoleFlag, "", "proposed new ScyllaDB Worker role for recommission")
 	fs.StringVar(&settings.verifiedRestore, scyllaVerifiedRestoreFlag, "", "independently verified project restore receipt SHA-256 including newline")
 	fs.StringVar(&settings.verifiedRecommissionPlan, scyllaVerifiedRecommissionPlanFlag, "", "independently verified Worker recommission plan SHA-256 including newline")
+	fs.StringVar(&settings.verifiedRecommissionDecision, scyllaVerifiedRecommissionDecisionFlag, "", "independently verified Worker recommission decision SHA-256 including newline")
 	fs.StringVar(&settings.decisionRole, scyllaRecommissionDecisionRoleFlag, "", "exact dedicated ScyllaDB Worker recommission decision role")
 }
 
@@ -69,7 +71,7 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 	if err := intent.Validate(); err != nil {
 		return err
 	}
-	decisionPassword, err := settings.validateRecommission(action)
+	recommissionPassword, err := settings.validateRecommission(action)
 	if err != nil {
 		return err
 	}
@@ -100,7 +102,7 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 	}
 
 	if isScyllaRestoreAction(action) {
-		return writeScyllaRestore(ctx, action, handoff, intent, settings, decisionPassword, target, out)
+		return writeScyllaRestore(ctx, action, handoff, intent, settings, recommissionPassword, target, out)
 	}
 	switch action {
 	case migrationScyllaReturnInit:

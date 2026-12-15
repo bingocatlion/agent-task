@@ -43,9 +43,18 @@ DECISION = "fixture_scylla_recommission_decision"
 DECISION_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_DECISION_PASSWORD"
 DECISION_TABLE = "mantis_execution_mysql_worker_recommission"
 DECISION_SCOPE = "isolated-native-issue-worker-recommission"
+WORKER = "fixture_scylla_recommission_worker"
+WORKER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_WORKER_PASSWORD"
+# Mirror MySQLScyllaWorkerGrantTables, independently checked by Go admission.
+WORKER_TABLES = (
+    "mantis_execution_engine_instances", "mantis_execution_run_commands", "mantis_execution_run_index",
+    "mantis_execution_projects", "mantis_execution_runners", "mantis_execution_fixed_admission",
+    "mantis_execution_runner_tasks", "mantis_execution_runner_task_queue", "mantis_execution_runner_task_by_run",
+    "mantis_execution_runner_task_catalog", "mantis_execution_runner_task_active",
+)
 PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "recommission-catalog": "verify", "recommission-authorize": "recommission-catalog",
-            "recommission-verify": "recommission-authorize"}
+            "recommission-verify": "recommission-authorize", "recommission-worker-check": "recommission-verify"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -169,6 +178,9 @@ def check_decision(output, *, committed):
     require(isinstance(document, dict) and document.get("kind") == "scylladb-mysql-worker-recommission-authorized"
             and document.get("decisionRole") == DECISION and document.get("runtimeWriterAuthorized") is True,
             "fixture decision differs from the expected authorization")
+    plan = document.get("plan")
+    require(isinstance(plan, dict) and plan.get("nextWorkerRole") == WORKER,
+            "fixture decision is not bound to the planned Worker")
     return sha(raw)
 
 
@@ -517,15 +529,20 @@ client_encryption_options:
             require(table_rows(output, ("sha256", "state")) == [(RELEASES[number], "applied")],
                     "fixture does not contain the sealed native Issue catalog release")
 
-    def exact_grants(self, role=RESTORER, tables=TABLES):
-        output = self.cql(f"LIST ALL PERMISSIONS OF {role};")
+    def exact_grants(self, role=RESTORER, tables=TABLES, *, credentials=None):
+        output = self.cql(f"LIST ALL PERMISSIONS OF {role};", credentials=credentials)
         header = next((line for line in output.splitlines() if "|" in line), "")
         columns = tuple(part.strip() for part in header.split("|"))
         require(columns in (("role", "resource", "permission"), ("role", "username", "resource", "permission")),
                 "unexpected fixture grant columns")
         rows = table_rows(output, columns)
         require(all(all(part == role for part in row[:-2]) for row in rows), "unexpected role in fixture grants")
-        expected = Counter((f"<table {KEYSPACE}.{table}>", permission) for table in tables for permission in ("SELECT", "MODIFY"))
+        if role == WORKER:
+            expected = Counter((f"<table {KEYSPACE}.{table}>", "MODIFY") for table in WORKER_TABLES)
+            expected[(f"<keyspace {KEYSPACE}>", "SELECT")] = 1
+        else:
+            expected = Counter((f"<table {KEYSPACE}.{table}>", permission)
+                               for table in tables for permission in ("SELECT", "MODIFY"))
         require(Counter(row[-2:] for row in rows) == expected, "fixture grants differ from the exact table scopes")
 
     def recommission_evidence(self, phase, credentials=None):
@@ -533,7 +550,10 @@ client_encryption_options:
         require(check_journal(journal) == self.state["restore_sha256"], "sealed fixture v27 journal changed")
         if phase != "recommission-catalog":
             output = self.cql(f"SELECT scope,receipt FROM {KEYSPACE}.{DECISION_TABLE};", credentials=credentials)
-            return check_decision(output, committed=phase == "recommission-verify")
+            digest = check_decision(output, committed=phase in ("recommission-verify", "recommission-worker-check"))
+            if phase == "recommission-worker-check":
+                require(digest == self.state["decision_sha256"], "verified fixture v28 decision changed")
+            return digest
 
     def bootstrap(self):
         require(not self.state_path.exists(), "fixture scratch was already used")
@@ -596,16 +616,22 @@ client_encryption_options:
         if phase in ("recommission-authorize", "recommission-verify"):
             decision = (DECISION, setting(DECISION_PASSWORD, GO_SECRET))
             require(decision[1] not in (auditor[1], restorer[1]), "decision credentials must be independent")
+        worker = None
+        if phase == "recommission-worker-check":
+            worker = (WORKER, setting(WORKER_PASSWORD, GO_SECRET))
+            require(worker[1] not in (auditor[1], restorer[1]), "Worker credentials must be independent")
         closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
         catalog = dict(closed, **{ADMIN: (True, True)})
         apply = dict(closed, **{RESTORER: (False, True)})
         verify = dict(closed, **{RESTORER: (False, False)})
         install = dict(verify, **{ADMIN: (True, True)})
         authorize = dict(verify, **{DECISION: (False, True)})
+        commissioned = dict(verify, **{WORKER: (False, True)})
         before, after = {"catalog": (closed, catalog), "apply": (catalog, apply), "verify": (apply, verify),
                          "recommission-catalog": (verify, install), "recommission-authorize": (install, authorize),
-                         "recommission-verify": (authorize, verify)}[phase]
-        release = 28 if decision else (26 if phase == "catalog" else 27)
+                         "recommission-verify": (authorize, verify),
+                         "recommission-worker-check": (verify, commissioned)}[phase]
+        release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
         self.roles(before, auditor)
@@ -640,6 +666,12 @@ client_encryption_options:
         elif phase == "verify":
             evidence["restore_sha256"] = check_journal(self.cql(f"SELECT scope,receipt FROM {KEYSPACE}.{JOURNAL};"))
             self.cql(f"ALTER ROLE {RESTORER} WITH LOGIN=false;")
+        elif phase == "recommission-worker-check":
+            grants = "\n".join(f"GRANT MODIFY ON TABLE {KEYSPACE}.{table} TO {WORKER};" for table in WORKER_TABLES)
+            self.cql(f"CREATE ROLE {WORKER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{worker[1]}';\n"
+                     f"GRANT SELECT ON KEYSPACE {KEYSPACE} TO {WORKER};\n" + grants)
+            self.exact_grants(WORKER)
+            self.roles({WORKER: (False, True)}, of=WORKER)
         else:
             self.exact_grants(DECISION, (DECISION_TABLE,))
             self.roles({DECISION: (False, True)}, of=DECISION)
@@ -653,16 +685,19 @@ client_encryption_options:
         if recommission:
             require(self.recommission_evidence(phase, auditor) == digest, "fixture decision changed across maintenance")
         login = {"catalog": admin, "apply": restorer, "recommission-catalog": admin,
-                 "recommission-authorize": decision}.get(phase)
+                 "recommission-authorize": decision, "recommission-worker-check": worker}.get(phase)
         if login is not None:
             self.identity(login)
+        if worker:
+            self.exact_grants(WORKER, credentials=worker)
+            self.roles({WORKER: (False, True)}, worker, of=WORKER)
         denied = {"catalog": [], "apply": [admin], "verify": [admin, restorer],
                   "recommission-catalog": [restorer], "recommission-authorize": [admin, restorer],
-                  "recommission-verify": [admin, restorer, decision]}
+                  "recommission-verify": [admin, restorer, decision], "recommission-worker-check": [admin, restorer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")
-        if phase in ("verify", "recommission-verify"):
+        if phase in ("verify", "recommission-verify", "recommission-worker-check"):
             clients = self.cql("SELECT username FROM system.clients;", credentials=auditor)
             require(all(row == (AUDITOR,) for row in table_rows(clients, ("username",))),
                     "fixture still has an authenticated non-auditor client")

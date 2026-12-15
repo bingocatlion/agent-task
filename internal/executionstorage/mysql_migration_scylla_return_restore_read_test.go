@@ -3,7 +3,9 @@
 package executionstorage
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -102,5 +104,63 @@ func TestScyllaMySQLRestoreBaselineRejectsMalformedProjectRows(t *testing.T) {
 				t.Fatal("accepted a malformed candidate project row")
 			}
 		})
+	}
+}
+
+func TestScyllaMySQLRestoreNativeProjectHistoryVisitor(t *testing.T) {
+	// Exercise the ordered archive reader only. The outer MySQL locks require
+	// the live return fixture.
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE "+scyllaMySQLReverseNativeTable+" (position INTEGER PRIMARY KEY, payload BLOB NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	rows := []ScyllaMySQLNativeRow{
+		{Table: "mantis_execution_projects", Columns: []string{`"project_id"`}, Cells: [][]byte{[]byte("p")}},
+		{Table: "mantis_execution_runs", Columns: []string{`"run_id"`}, Cells: [][]byte{[]byte("r")}},
+	}
+	if err := insertScyllaMySQLArchive(ctx, tx, rows); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := HashScyllaMySQLNativeRows(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := ScyllaMySQLReverseCandidateReceipt{NativeRows: len(rows),
+		Source: ScyllaMySQLReverseSourceProof{ProjectID: "p", NativeEvidenceSHA256: digest}}
+	var seen []string
+	project, err := readScyllaMySQLRestoreNativeProject(ctx, tx, stage, func(row ScyllaMySQLNativeRow) error {
+		seen = append(seen, row.Table)
+		row.Columns[0] = "changed"
+		row.Cells[0][0] = 'x'
+		return nil
+	})
+	if err != nil || !slices.Equal(seen, []string{rows[0].Table, rows[1].Table}) ||
+		project.Columns[0] != rows[0].Columns[0] || string(project.Cells[0]) != "p" {
+		t.Fatalf("ordered history visit lost the independent project before-image: %v %v", seen, err)
+	}
+	rejected := errors.New("history mismatch")
+	calls := 0
+	reject := func(ScyllaMySQLNativeRow) error { calls++; return rejected }
+	if _, err := readScyllaMySQLRestoreNativeProject(ctx, tx, stage, reject); !errors.Is(err, rejected) || calls != 1 {
+		t.Fatalf("visitor rejection lost or repeated: %d %v", calls, err)
+	}
+	badDigest, badCount := stage, stage
+	badDigest.Source.NativeEvidenceSHA256 = strings.Repeat("0", 64)
+	badCount.NativeRows++
+	for _, invalid := range []ScyllaMySQLReverseCandidateReceipt{badDigest, badCount} {
+		if project, err := readScyllaMySQLRestoreNativeProject(ctx, tx, invalid, reject); err == nil ||
+			!strings.Contains(err.Error(), "exact committed native project backup") || project.Table != "" {
+			t.Fatalf("unverified archive exposed a project or a provisional diagnosis: %v", err)
+		}
 	}
 }

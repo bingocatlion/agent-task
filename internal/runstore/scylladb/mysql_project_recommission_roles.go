@@ -45,13 +45,23 @@ func (target *mySQLScyllaTarget) checkRecommissionRoles(ctx context.Context, wri
 	if writer == nil || writer == target.admin {
 		return errors.New("ScyllaDB Worker recommission requires an independent decision session")
 	}
+	return target.checkRecommissionActiveRole(ctx, writer, decisionRole, "decision", target.validRecommissionGrants,
+		"ScyllaDB Worker recommission requires only SELECT and MODIFY on the decision table")
+}
+
+// The temporary decision writer and the commissioned Worker are mutually
+// exclusive. Both require the same sealed inventory and client isolation,
+// but their self-reported grants are checked against different allowlists.
+func (target *mySQLScyllaTarget) checkRecommissionActiveRole(ctx context.Context, writer *gocql.Session,
+	activeRole, kind string, validGrants func([]map[string]any, string) bool, grantError string,
+) error {
 	if err := target.checkReturnIngress(ctx); err != nil {
 		return err
 	}
 	checkInventory := func() error {
 		rows, err := target.admin.QueryWithContext(ctx, "LIST ROLES").Iter().SliceMap()
-		if err != nil || !target.validRecommissionInventory(rows, decisionRole) {
-			return errors.New("ScyllaDB Worker recommission requires the sealed inventory with only auditor and decision logins active")
+		if err != nil || !target.validRecommissionInventory(rows, activeRole) {
+			return errors.New("ScyllaDB Worker recommission requires the sealed inventory with only auditor and " + kind + " logins active")
 		}
 		return nil
 	}
@@ -64,20 +74,20 @@ func (target *mySQLScyllaTarget) checkRecommissionRoles(ctx context.Context, wri
 	}
 	// DESCRIBE on all roles is sufficient for inventory. Ask the writer for
 	// its own grants, without adding permission-inspection rights to either login.
-	quoted := `"` + decisionRole + `"`
+	quoted := `"` + activeRole + `"`
 	memberships, err := writer.QueryWithContext(ctx, "LIST ROLES OF "+quoted).Iter().SliceMap()
-	if err != nil || len(memberships) > 1 || len(memberships) == 1 && memberships[0]["role"] != decisionRole {
-		return errors.New("ScyllaDB Worker recommission cannot verify a decision role without inheritance")
+	if err != nil || len(memberships) > 1 || len(memberships) == 1 && memberships[0]["role"] != activeRole {
+		return errors.New("ScyllaDB Worker recommission cannot verify a " + kind + " role without inheritance")
 	}
 	grants, err := writer.QueryWithContext(ctx, "LIST ALL PERMISSIONS OF "+quoted).Iter().SliceMap()
-	if err != nil || !target.validRecommissionGrants(grants, decisionRole) {
-		return errors.New("ScyllaDB Worker recommission requires only SELECT and MODIFY on the decision table")
+	if err != nil || !validGrants(grants, activeRole) {
+		return errors.New(grantError)
 	}
 
 	clients := target.admin.QueryWithContext(ctx, "SELECT username FROM system.clients").Consistency(gocql.One).Iter()
 	var username string
 	for clients.Scan(&username) {
-		if username != auditor && username != decisionRole {
+		if username != auditor && username != activeRole {
 			return errors.Join(errors.New("ScyllaDB Worker recommission requires every unrelated CQL client to drain"), clients.Close())
 		}
 	}
@@ -87,14 +97,14 @@ func (target *mySQLScyllaTarget) checkRecommissionRoles(ctx context.Context, wri
 	return checkInventory()
 }
 
-func (target *mySQLScyllaTarget) validRecommissionInventory(rows []map[string]any, decisionRole string) bool {
+func (target *mySQLScyllaTarget) validRecommissionInventory(rows []map[string]any, activeRole string) bool {
 	h := target.handoff
 	type flags struct{ super, login bool }
 	want := map[string]flags{
 		target.candidate.Administrator.Username: {true, false},
 		target.candidate.Stager:                 {}, target.candidate.Reader: {},
 		h.runtime: {}, h.returnRestorer: {},
-		h.returnAuditor: {false, true}, decisionRole: {false, true},
+		h.returnAuditor: {false, true}, activeRole: {false, true},
 	}
 	for _, row := range rows {
 		name, _ := row["role"].(string)

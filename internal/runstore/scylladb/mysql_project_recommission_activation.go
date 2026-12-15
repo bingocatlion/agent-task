@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
+)
+
+type MySQLScyllaWorkerActivationReceipt struct {
+	Kind                   string                                `json:"kind"`
+	Version                int                                   `json:"version"`
+	Decision               MySQLScyllaWorkerRecommissionDecision `json:"decision"`
+	VerifiedDecisionSHA256 string                                `json:"verifiedDecisionSha256"`
+	WorkerLoginVerified    bool                                  `json:"workerLoginVerified"`
+}
+
+// VerifyMySQLScyllaWorkerActivation verifies the initial Worker admission
+// while the restored project and both MySQL writer fences are pinned.
+func VerifyMySQLScyllaWorkerActivation(ctx context.Context, candidate MySQLScyllaCandidate, auditorPassword, workerPassword string,
+	original, returned *sql.DB, handoff MySQLScyllaHandoffIntent, intent MySQLScyllaWorkerRecommissionIntent,
+	decisionRole, verifiedDecisionSHA256 string,
+) (MySQLScyllaWorkerActivationReceipt, error) {
+	var zero, result MySQLScyllaWorkerActivationReceipt
+	if auditorPassword == "" || workerPassword == "" || auditorPassword == workerPassword || original == nil || returned == nil ||
+		!validMySQLHistorySHA256(verifiedDecisionSHA256) {
+		return zero, errors.New("ScyllaDB Worker activation requires distinct credentials, both frozen MySQL stores and the independently verified decision SHA-256")
+	}
+	cfg := candidate.Administrator
+	cfg.Username, cfg.Password = intent.Restore.Return.ScyllaAuditor, auditorPassword
+	target, err := openWorkerRecommissionTarget(ctx, candidate, cfg, handoff, intent, false)
+	if err != nil {
+		return zero, err
+	}
+	defer target.admin.Close()
+	if err := target.checkRecommissionDecisionRoleName(decisionRole, intent.NextWorkerRole); err != nil {
+		return zero, err
+	}
+	state := target.recommission
+	state.decisionRole = decisionRole
+	cfg.Username, cfg.Password = intent.NextWorkerRole, workerPassword
+	state.worker, err = OpenConnection(ctx, cfg)
+	if err != nil {
+		return zero, err
+	}
+	defer state.worker.Close()
+	baseline, err := newScyllaRecommissionBaseline()
+	if err != nil {
+		return zero, err
+	}
+	err = intent.Restore.withOriginalBaseline(ctx, original, handoff,
+		func(originalUUID string, source []executionstorage.MySQLReverseStageRow, recheckSource func(context.Context) error) error {
+			return executionstorage.WithScyllaMySQLRecommissionHistoryEvidence(ctx, returned, intent.Restore.Return,
+				intent.Restore.AuthorizationSHA256, intent.Restore.AuditSHA256, originalUUID, source, baseline.capture,
+				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckReturned func(context.Context) error) error {
+					recheck := func(ctx context.Context) error {
+						if err := recheckSource(ctx); err != nil {
+							return err
+						}
+						return recheckReturned(ctx)
+					}
+					if err := recheck(ctx); err != nil {
+						return err
+					}
+					if err := target.checkRoleInventory(ctx); err != nil {
+						return err
+					}
+					plan, err := target.readWorkerActivationPlan(ctx, handoff, intent, evidence, baseline)
+					if err != nil {
+						return err
+					}
+					decision := state.decision(plan, intent.VerifiedPlanSHA256)
+					digest, err := hashMySQLScyllaReport(decision)
+					if err != nil || digest != verifiedDecisionSHA256 {
+						return errors.New("ScyllaDB Worker activation decision differs from the independently verified SHA-256")
+					}
+					if err := target.confirmWorkerRecommissionDecision(ctx, decision, recheck); err != nil {
+						return err
+					}
+					result = MySQLScyllaWorkerActivationReceipt{Kind: "scylladb-mysql-worker-activation-verified", Version: 1,
+						Decision: decision, VerifiedDecisionSHA256: digest, WorkerLoginVerified: true}
+					return nil
+				})
+		})
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
+
+func (target *mySQLScyllaTarget) readWorkerActivationPlan(ctx context.Context, handoff MySQLScyllaHandoffIntent,
+	intent MySQLScyllaWorkerRecommissionIntent, evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, baseline *scyllaRecommissionBaseline,
+) (MySQLScyllaWorkerRecommissionPlan, error) {
+	var zero MySQLScyllaWorkerRecommissionPlan
+	if err := target.checkRestoreBinding(intent.Restore, evidence.Audit); err != nil {
+		return zero, err
+	}
+	prepared, err := target.readRestoreRecord(ctx, scyllaRestorePrepareScope)
+	if err != nil {
+		return zero, err
+	}
+	committed, err := target.readRestoreRecord(ctx, scyllaRestoreCommitScope)
+	var stored MySQLScyllaProjectRestoreReceipt
+	if err != nil || !bytes.Equal(prepared, committed) || json.Unmarshal(committed, &stored) != nil || stored.RestoredAt.IsZero() {
+		return zero, errors.New("ScyllaDB Worker activation requires the exact prepared and committed restore record")
+	}
+	receipt, image, err := target.buildProjectRestoreReceipt(intent.Restore, evidence, stored.RestoredAt)
+	if err != nil {
+		return zero, err
+	}
+	raw, err := json.Marshal(receipt)
+	if err != nil || !bytes.Equal(raw, committed) {
+		return zero, errors.New("ScyllaDB Worker activation restore evidence differs from its committed record")
+	}
+	plan, err := bindMySQLScyllaWorkerRecommission(handoff, receipt, intent.NextWorkerRole, intent.VerifiedRestoreSHA256)
+	if err != nil {
+		return zero, err
+	}
+	digest, err := hashMySQLScyllaReport(plan)
+	if err != nil || digest != intent.VerifiedPlanSHA256 {
+		return zero, errors.New("ScyllaDB Worker activation plan differs from the independently verified SHA-256")
+	}
+	target.restoreRecords = map[string][]byte{scyllaRestorePrepareScope: prepared, scyllaRestoreCommitScope: committed}
+	if err := target.verifyWorkerActivationBaseline(ctx, baseline, handoff.Stage.ProjectID, receipt.NativeSnapshotSHA256, image); err != nil {
+		return zero, err
+	}
+	return plan, nil
+}
+
+func (target *mySQLScyllaTarget) verifyWorkerActivationBaseline(ctx context.Context, baseline *scyllaRecommissionBaseline,
+	project, snapshot string, image scyllaRestoreProjectImage,
+) error {
+	tables := baseline.tables
+	names := make([]string, 0, len(tables))
+	ids := make(map[string]gocql.UUID, len(tables))
+	keyspace := target.candidate.Administrator.Keyspace
+	for _, table := range tables {
+		id, err := target.handoffTableID(ctx, keyspace, table.name)
+		if err != nil {
+			return err
+		}
+		ids[table.name] = id
+		names = append(names, table.name)
+	}
+	if err := baseline.seal(keyspace, ids, snapshot, image); err != nil {
+		return err
+	}
+	if err := target.checkProjectRestoreSnapshotOffline(ctx, project, names); err != nil {
+		return err
+	}
+	for range 2 {
+		scan := baseline.scan()
+		_, err := target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, executionstorage.ScyllaMySQLReverseNativeIssueFormat,
+			tables, func(table string, columns []string, cells []reverseSourceCell) error {
+				known, err := scan.match(table, columns, cells)
+				if err != nil {
+					return err
+				}
+				if !known {
+					return errors.New("ScyllaDB Worker activation found an unexpected native row before first startup")
+				}
+				return nil
+			})
+		if err != nil {
+			return err
+		}
+		if err := scan.finish(); err != nil {
+			return err
+		}
+	}
+	return target.checkProjectRestoreSnapshotOffline(ctx, project, names)
+}

@@ -26,6 +26,7 @@ import (
 // local maintenance step. No production command launches this controller.
 const scyllaProjectRestoreControlEnv = scyllaMigrationFixturePrefix + "RESTORE_CONTROL"
 const scyllaWorkerRecommissionFixtureEnv = scyllaMigrationFixturePrefix + "RESTORE_RECOMMISSION"
+const scyllaWorkerActivationFixtureEnv = scyllaMigrationFixturePrefix + "RESTORE_WORKER_ACTIVATION"
 
 func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candidate reverseCandidateFixture, plan scylladb.ScyllaMySQLReversePlan,
 	intent executionstorage.ScyllaMySQLReturnIntent, decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte,
@@ -44,6 +45,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	t.Setenv(scyllaRestorePasswordEnv, restorerPassword)
 	decisionPassword := rand.Text()
 	t.Setenv(scyllaRecommissionDecisionPasswordEnv, decisionPassword)
+	workerPassword := rand.Text()
+	t.Setenv(scyllaRecommissionWorkerPasswordEnv, workerPassword)
 	requireFrozenStores := func() {
 		t.Helper()
 		f.assertSourceFrozen(t)
@@ -55,7 +58,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			t.Fatalf("ScyllaDB restore fixture requires the candidate writer durably frozen: %v", err)
 		}
 	}
-	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword))
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword, workerPassword))
 	control := func(step string) {
 		t.Helper()
 		requireFrozenStores()
@@ -77,6 +80,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		cmd.Env = append(cmd.Env, "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_AUDITOR_PASSWORD="+auditorPassword)
 		if step == "recommission-authorize" || step == "recommission-verify" {
 			cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+decisionPassword)
+		}
+		if step == "recommission-worker-check" {
+			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
 		output, err := cmd.CombinedOutput()
 		if message := strings.TrimSpace(redact.Replace(string(output))); message != "" {
@@ -175,7 +181,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			}
 			if os.Getenv(scyllaWorkerRecommissionFixtureEnv) == "1" {
 				t.Run("terminal_decision", func(t *testing.T) {
-					testScyllaWorkerRecommissionFixture(t, invoke, control, args, proof, scyllaReverseReceiptDigest(body))
+					decideArgs, receipt, decision := testScyllaWorkerRecommissionFixture(t, invoke, control, args, proof, scyllaReverseReceiptDigest(body))
+					if os.Getenv(scyllaWorkerActivationFixtureEnv) == "1" {
+						t.Run("worker_activation", func(t *testing.T) {
+							cfg := f.candidate.Administrator
+							cfg.Username, cfg.Password = nextRole, workerPassword
+							testScyllaWorkerActivationFixture(t, invoke, control, decideArgs, receipt, decision, cfg, candidate)
+						})
+					}
 				})
 			}
 		})
@@ -202,7 +215,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 
 func testScyllaWorkerRecommissionFixture(t *testing.T, invoke func(string, ...string) ([]byte, error), control func(string),
 	restoreArgs []string, plan scylladb.MySQLScyllaWorkerRecommissionPlan, planSHA string,
-) {
+) ([]string, []byte, scylladb.MySQLScyllaWorkerRecommissionDecision) {
 	t.Helper()
 	const decisionRole = "fixture_scylla_recommission_decision"
 	base := func(nextRole, digest string) []string {
@@ -248,7 +261,60 @@ func testScyllaWorkerRecommissionFixture(t *testing.T, invoke func(string, ...st
 	conflictSHA := scyllaReverseReceiptDigest(append(conflictingJSON, '\n'))
 	requireDenied(migrationScyllaRecommissionAuthorize, "exact immutable terminal decision", append(base(conflicting.NextWorkerRole, conflictSHA), decisionFlag)...)
 	control("recommission-verify")
-	if verified, err := invoke(migrationScyllaRecommissionVerify, decisionArgs...); err != nil || !bytes.Equal(body, verified) {
+	verified, err := invoke(migrationScyllaRecommissionVerify, decisionArgs...)
+	if err != nil || !bytes.Equal(body, verified) {
 		t.Fatalf("read-only audit did not independently reproduce the v28 decision: %v", err)
+	}
+	return decisionArgs, verified, decision
+}
+
+func testScyllaWorkerActivationFixture(t *testing.T, invoke func(string, ...string) ([]byte, error), control func(string),
+	decideArgs []string, decisionReceipt []byte, decision scylladb.MySQLScyllaWorkerRecommissionDecision,
+	cfg scylladb.ConnectionConfig, candidate reverseCandidateFixture,
+) {
+	t.Helper()
+	check := func(digest string) ([]byte, error) {
+		args := append(append([]string{}, decideArgs...), "-"+scyllaVerifiedRecommissionDecisionFlag+"="+digest)
+		return invoke(migrationScyllaRecommissionWorkerCheck, args...)
+	}
+	digest := scyllaReverseReceiptDigest(decisionReceipt)
+	if raw, err := check(digest); err == nil || len(raw) != 0 {
+		t.Fatal("the activation check accepted the new role before it was provisioned")
+	}
+	control("recommission-worker-check")
+	wrong := scyllaReverseReceiptDigest(bytes.TrimSuffix(decisionReceipt, []byte("\n")))
+	if raw, err := check(wrong); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "decision differs from the independently verified SHA-256") {
+		t.Fatalf("the activation check accepted a different decision digest or returned a receipt: %v", err)
+	}
+	func() {
+		candidate.exec(t, "SET PERSIST_ONLY super_read_only = OFF")
+		defer candidate.exec(t, "SET PERSIST_ONLY super_read_only = ON")
+		if raw, err := check(digest); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "candidate fence") {
+			t.Fatalf("the activation check accepted a lost durable candidate fence or returned a receipt: %v", err)
+		}
+	}()
+	body, err := check(digest)
+	var activation scylladb.MySQLScyllaWorkerActivationReceipt
+	if err != nil || json.Unmarshal(body, &activation) != nil || activation.Decision != decision ||
+		activation.VerifiedDecisionSHA256 != digest || !activation.WorkerLoginVerified {
+		t.Fatalf("the fresh Worker login did not verify against the exact v28 decision: %v", err)
+	}
+	if replay, err := check(digest); err != nil || !bytes.Equal(body, replay) {
+		t.Fatalf("the activation check did not replay its exact receipt: %v", err)
+	}
+	worker, err := scylladb.OpenConnection(t.Context(), cfg)
+	if err != nil {
+		t.Fatal("the verified Worker fixture login could not authenticate")
+	}
+	defer worker.Close()
+	// A missing row exercises the same table permission without touching the
+	// verified decision or mutating any resource if the fixture grants regress.
+	query := "DELETE FROM " + cfg.Keyspace + ".mantis_execution_mysql_worker_recommission WHERE scope=?"
+	err = worker.QueryWithContext(t.Context(), query, "fixture-worker-forbidden-sentinel").Exec()
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "permission") {
+		t.Fatal("the Worker fixture login did not prove its inability to modify the v28 authority journal")
+	}
+	if err := scylladb.RequireMySQLScyllaRuntimeAllowed(t.Context(), worker, cfg.Keyspace); err == nil {
+		t.Fatal("the ordinary runtime accepted the newly provisioned role on v28")
 	}
 }

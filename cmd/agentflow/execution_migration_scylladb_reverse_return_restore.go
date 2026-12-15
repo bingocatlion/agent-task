@@ -15,21 +15,24 @@ import (
 )
 
 const (
-	migrationScyllaRestoreCatalog         = "migration-scylladb-return-restore-catalog"
-	migrationScyllaRestoreApply           = "migration-scylladb-return-restore-project"
-	migrationScyllaRestoreVerify          = "migration-scylladb-return-restore-verify"
-	migrationScyllaRecommissionPlan       = "migration-scylladb-return-recommission-plan"
-	migrationScyllaRecommissionCatalog    = "migration-scylladb-return-recommission-catalog"
-	migrationScyllaRecommissionAuthorize  = "migration-scylladb-return-recommission-authorize"
-	migrationScyllaRecommissionVerify     = "migration-scylladb-return-recommission-verify"
-	scyllaVerifiedRecommissionPlanFlag    = "db-scylladb-return-verified-recommission-plan-sha256"
-	scyllaRecommissionDecisionRoleFlag    = "db-scylladb-return-recommission-decision-role"
-	scyllaRecommissionDecisionPasswordEnv = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_DECISION_PASSWORD"
-	scyllaRecommissionRoleFlag            = "db-scylladb-return-recommission-role"
-	scyllaVerifiedRestoreFlag             = "db-scylladb-return-verified-restore-sha256"
-	scyllaRestoreRoleFlag                 = "db-scylladb-return-restorer"
-	scyllaRestoreAuditFlag                = "db-scylladb-return-post-write-audit-sha256"
-	scyllaRestorePasswordEnv              = "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD"
+	migrationScyllaRestoreCatalog          = "migration-scylladb-return-restore-catalog"
+	migrationScyllaRestoreApply            = "migration-scylladb-return-restore-project"
+	migrationScyllaRestoreVerify           = "migration-scylladb-return-restore-verify"
+	migrationScyllaRecommissionPlan        = "migration-scylladb-return-recommission-plan"
+	migrationScyllaRecommissionCatalog     = "migration-scylladb-return-recommission-catalog"
+	migrationScyllaRecommissionAuthorize   = "migration-scylladb-return-recommission-authorize"
+	migrationScyllaRecommissionVerify      = "migration-scylladb-return-recommission-verify"
+	migrationScyllaRecommissionWorkerCheck = "migration-scylladb-return-recommission-worker-check"
+	scyllaVerifiedRecommissionDecisionFlag = "db-scylladb-return-verified-recommission-decision-sha256"
+	scyllaRecommissionWorkerPasswordEnv    = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_WORKER_PASSWORD"
+	scyllaVerifiedRecommissionPlanFlag     = "db-scylladb-return-verified-recommission-plan-sha256"
+	scyllaRecommissionDecisionRoleFlag     = "db-scylladb-return-recommission-decision-role"
+	scyllaRecommissionDecisionPasswordEnv  = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_DECISION_PASSWORD"
+	scyllaRecommissionRoleFlag             = "db-scylladb-return-recommission-role"
+	scyllaVerifiedRestoreFlag              = "db-scylladb-return-verified-restore-sha256"
+	scyllaRestoreRoleFlag                  = "db-scylladb-return-restorer"
+	scyllaRestoreAuditFlag                 = "db-scylladb-return-post-write-audit-sha256"
+	scyllaRestorePasswordEnv               = "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD"
 )
 
 func isScyllaRestoreAction(action string) bool {
@@ -43,15 +46,16 @@ func isScyllaRestoreAction(action string) bool {
 
 func isScyllaRecommissionAction(action string) bool {
 	switch action {
-	case migrationScyllaRecommissionPlan, migrationScyllaRecommissionCatalog, migrationScyllaRecommissionAuthorize, migrationScyllaRecommissionVerify:
+	case migrationScyllaRecommissionPlan, migrationScyllaRecommissionCatalog, migrationScyllaRecommissionAuthorize,
+		migrationScyllaRecommissionVerify, migrationScyllaRecommissionWorkerCheck:
 		return true
 	default:
 		return false
 	}
 }
 
-// Only authorize may supply a password. An empty password selects verification
-// in the storage API, so never let a missing authorize credential fall through.
+// Only authorize reads the decision password. Worker checks authenticate as
+// the new Worker and never supply credentials to the decision writer.
 func (settings scyllaReturnFlags) validateRecommission(action string) (string, error) {
 	if !isScyllaRecommissionAction(action) {
 		return "", nil
@@ -71,18 +75,27 @@ func (settings scyllaReturnFlags) validateRecommission(action string) (string, e
 	if strings.TrimSpace(settings.decisionRole) == "" {
 		return "", fmt.Errorf("%s requires -%s", action, scyllaRecommissionDecisionRoleFlag)
 	}
-	if action != migrationScyllaRecommissionAuthorize {
+	var credential string
+	switch action {
+	case migrationScyllaRecommissionAuthorize:
+		credential = scyllaRecommissionDecisionPasswordEnv
+	case migrationScyllaRecommissionWorkerCheck:
+		if strings.TrimSpace(settings.verifiedRecommissionDecision) == "" {
+			return "", fmt.Errorf("%s requires -%s", action, scyllaVerifiedRecommissionDecisionFlag)
+		}
+		credential = scyllaRecommissionWorkerPasswordEnv
+	default:
 		return "", nil
 	}
-	password := os.Getenv(scyllaRecommissionDecisionPasswordEnv)
+	password := os.Getenv(credential)
 	if password == "" {
-		return "", fmt.Errorf("%s requires %s", action, scyllaRecommissionDecisionPasswordEnv)
+		return "", fmt.Errorf("%s requires %s", action, credential)
 	}
 	return password, nil
 }
 
 func writeScyllaRestore(ctx context.Context, action string, handoff scylladb.MySQLScyllaHandoffIntent,
-	ret executionstorage.ScyllaMySQLReturnIntent, settings scyllaReturnFlags, decisionPassword string, target *sql.DB, out io.Writer,
+	ret executionstorage.ScyllaMySQLReturnIntent, settings scyllaReturnFlags, recommissionPassword string, target *sql.DB, out io.Writer,
 ) error {
 	intent := scylladb.MySQLScyllaProjectRestoreIntent{Return: ret, AuthorizationSHA256: settings.authorization,
 		AuditSHA256: settings.restoreAudit, Restorer: settings.restorer}
@@ -96,20 +109,28 @@ func writeScyllaRestore(ctx context.Context, action string, handoff scylladb.MyS
 	}
 	defer original.Close()
 	switch action {
-	case migrationScyllaRecommissionCatalog, migrationScyllaRecommissionAuthorize, migrationScyllaRecommissionVerify:
+	case migrationScyllaRecommissionCatalog, migrationScyllaRecommissionAuthorize,
+		migrationScyllaRecommissionVerify, migrationScyllaRecommissionWorkerCheck:
 		recommission := scylladb.MySQLScyllaWorkerRecommissionIntent{Restore: intent, NextWorkerRole: settings.recommissionRole,
 			VerifiedRestoreSHA256: settings.verifiedRestore, VerifiedPlanSHA256: settings.verifiedRecommissionPlan}
-		candidate := mysqlScyllaCandidateConfig(cfg)
 		if action == migrationScyllaRecommissionCatalog {
-			receipt, err := scylladb.InstallMySQLScyllaWorkerRecommissionCatalog(ctx, candidate, original, target, handoff, recommission)
+			receipt, err := scylladb.InstallMySQLScyllaWorkerRecommissionCatalog(ctx, mysqlScyllaCandidateConfig(cfg), original, target, handoff, recommission)
 			if err != nil {
 				return sanitizeMySQLScyllaError(action, err)
 			}
 			return writeExecutionMigrationReport(out, action, receipt)
 		}
-		candidate.Administrator.Password = ""
+		candidate := mysqlScyllaCandidateWithoutPassword(cfg)
+		if action == migrationScyllaRecommissionWorkerCheck {
+			receipt, err := scylladb.VerifyMySQLScyllaWorkerActivation(ctx, candidate, os.Getenv(scyllaReturnAuditorPasswordEnv),
+				recommissionPassword, original, target, handoff, recommission, settings.decisionRole, settings.verifiedRecommissionDecision)
+			if err != nil {
+				return sanitizeMySQLScyllaError(action, err)
+			}
+			return writeExecutionMigrationReport(out, action, receipt)
+		}
 		receipt, err := scylladb.DecideMySQLScyllaWorkerRecommission(ctx, candidate, os.Getenv(scyllaReturnAuditorPasswordEnv),
-			original, target, handoff, recommission, settings.decisionRole, decisionPassword)
+			original, target, handoff, recommission, settings.decisionRole, recommissionPassword)
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)
 		}

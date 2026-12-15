@@ -165,8 +165,16 @@ class Fixture:
 
     def inspect(self, kind, name, *, missing=False):
         outcome = self.docker(kind, "inspect", name)
-        if outcome.returncode and missing and re.search(r"(?i)no such (?:object|container|volume|network)", outcome.stderr):
-            return None
+        if outcome.returncode and missing:
+            message = outcome.stderr.strip().removeprefix("Error response from daemon: ").lower()
+            resource = name.lower()
+            absent = {f"no such object: {resource}", f"no such {kind}: {resource}"}
+            if kind == "network":
+                absent.add(f"network {resource} not found")
+            if kind == "volume":
+                absent.add(f"get {resource}: no such volume")
+            if message in absent:
+                return None
         require(outcome.returncode == 0, f"could not inspect the fixture {kind}")
         items = json.loads(outcome.stdout)
         require(isinstance(items, list) and len(items) == 1, f"expected one fixture {kind}")

@@ -4,6 +4,7 @@ import copy
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import unittest
 from unittest import mock
 
@@ -22,6 +23,28 @@ class TestFixtureAdmission(unittest.TestCase):
         self.controller.root = Path("/tmp/mantis-scylla-restore-socket.example")
         self.controller.tls = self.controller.root / "tls"
         self.controller.state = {"nonce": "a" * 32, "image": "sha256:" + "b" * 64, "network": "c" * 64}
+
+    def test_accepts_only_exact_resource_absence_from_docker(self):
+        self.controller.docker = mock.Mock()
+        for kind, detail in (
+            ("container", "No such container: owned"),
+            ("volume", "get owned: no such volume"),
+            ("network", "network owned not found"),
+        ):
+            with self.subTest(kind=kind):
+                self.controller.docker.return_value = subprocess.CompletedProcess(
+                    [], 1, "[]", "Error response from daemon: " + detail,
+                )
+                self.assertIsNone(self.controller.inspect(kind, "owned", missing=True))
+                with self.assertRaises(Refusal):
+                    self.controller.inspect(kind, "different", missing=True)
+                with self.assertRaises(Refusal):
+                    self.controller.inspect(kind, "owned")
+        self.controller.docker.return_value = subprocess.CompletedProcess(
+            [], 1, "", "Cannot connect to the Docker daemon",
+        )
+        with self.assertRaises(Refusal):
+            self.controller.inspect("network", "owned", missing=True)
 
     def test_socket_admission_requires_exact_labels_volume_and_network(self):
         item = {

@@ -16,14 +16,18 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      BUILD_DIR: ${{ runner.temp }}/mantis-team-build
-      UNPACK_DIR: ${{ runner.temp }}/mantis-team-unpack
-      EVIDENCE_DIR: ${{ runner.temp }}/mantis-release-evidence
-      MANTIS_CAPACITY_REPORT: ${{ runner.temp }}/mantis-release-evidence/capacity-report.json
     steps:
       - name: Record candidate and runner identity
         run: |
+          BUILD_DIR="$RUNNER_TEMP/mantis-team-build"
+          UNPACK_DIR="$RUNNER_TEMP/mantis-team-unpack"
+          EVIDENCE_DIR="$RUNNER_TEMP/mantis-release-evidence"
+          {
+            printf 'BUILD_DIR=%s\n' "$BUILD_DIR"
+            printf 'UNPACK_DIR=%s\n' "$UNPACK_DIR"
+            printf 'EVIDENCE_DIR=%s\n' "$EVIDENCE_DIR"
+            printf 'MANTIS_CAPACITY_REPORT=%s/capacity-report.json\n' "$EVIDENCE_DIR"
+          } >> "$GITHUB_ENV"
           mkdir -p "$EVIDENCE_DIR"
           jq -n --arg commit "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
             --arg workflowCommit "$GITHUB_WORKFLOW_SHA" --arg runId "$GITHUB_RUN_ID" \
@@ -128,9 +132,9 @@ jobs:
           trap 'rm -rf -- "$log_pipes"' EXIT
           mkfifo "$log_pipes/stdout" "$log_pipes/stderr"
           # Drain both raw streams and bound the size of each retained log.
-          tail -c 8M < "$log_pipes/stdout" > "$EVIDENCE_DIR/capacity.stdout.log" &
+          tail -c 8M < "$log_pipes/stdout" > "$log_pipes/stdout.raw" &
           stdout_pid=$!
-          tail -c 8M < "$log_pipes/stderr" > "$EVIDENCE_DIR/capacity.stderr.log" &
+          tail -c 8M < "$log_pipes/stderr" > "$log_pipes/stderr.raw" &
           stderr_pid=$!
           (
             fixture_status=0
@@ -149,6 +153,11 @@ jobs:
           ) > "$log_pipes/stdout" 2> "$log_pipes/stderr" && outcome=0 || outcome=$?
           wait "$stdout_pid"
           wait "$stderr_pid"
+          # This fixture generates 32-byte hex passwords, bearer keys and claim tokens.
+          for stream in stdout stderr; do
+            LC_ALL=C sed -E 's/[[:xdigit:]]{64}/[redacted fixture hex]/g' \
+              "$log_pipes/$stream.raw" > "$EVIDENCE_DIR/capacity.$stream.log"
+          done
           tail -c 4096 "$EVIDENCE_DIR/capacity.stdout.log"
           tail -c 8192 "$EVIDENCE_DIR/capacity.stderr.log" >&2
           exit "$outcome"
@@ -157,7 +166,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: mantis-release-capacity-evidence-${{ github.run_attempt }}
-          path: ${{ env.EVIDENCE_DIR }}
+          path: ${{ runner.temp }}/mantis-release-evidence
           if-no-files-found: error
           retention-days: 14
       - name: Upload the verified candidate archive

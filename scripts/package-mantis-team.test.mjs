@@ -21,12 +21,16 @@ const scyllaReverseGuide = "scylladb-mysql-reverse-candidate.md";
 const verifiedScyllaReturnReceipt = "scylladb-return-056-worker-process-verification-receipt.json";
 const scyllaReverseReceipts = [
   "mantis-scylla-v26-tls-r5-verification-receipt.json",
+  "scylladb-issue-dispatch-baseline-reverse-verification-receipt.json",
+  "scylladb-mysql-native-issue-return-live-verification-receipt.json",
+  "scylladb-mysql-native-issue-reverse-live-verification-receipt.json",
   "scylladb-mysql-reconciliation-preflight-verification-receipt.json",
   "scylladb-mysql-reverse-candidate-verification-receipt.json",
   "scylladb-mysql-reverse-source-fence-receipt.json",
   "scylladb-mysql-reverse-typed-rows-verification-receipt.json",
   "scylladb-mysql-runner-history-055-verification-receipt.json",
   "scylladb-mysql-runner-history-catalog-054-verification-receipt.json",
+  "scylladb-native-issue-project-restore-v27-component-receipt.json",
   verifiedScyllaReturnReceipt,
 ];
 const unverifiedScyllaReceipt = "scylladb-return-056-worker-process-unverified-receipt.json";
@@ -170,6 +174,7 @@ test("the team packager preserves the release interface and ships usable guides 
   assert.ok(readme.includes("](evidence/mongodb-mysql-reverse-candidate-verification-receipt.json)"));
   assert.ok(readme.includes("](evidence/mongodb-mysql-reverse-runtime-handoff-verification-receipt.json)"));
   assert.match(readme, /^#### ScyllaDB 到 MySQL 离线反向暂存与对账\n\n[^\n]+\]\(scylladb-mysql-reverse-candidate\.md\)/m);
+  assert.ok(readme.includes("](evidence/mysql-scylladb-issue-dispatch-handoff-live-verification-receipt.json)"));
   assert.ok(readme.includes(`](evidence/${verifiedScyllaReturnReceipt})`));
   const scyllaGuide = await assertGuideLinks(root, scyllaReverseGuide);
   assert.match(scyllaGuide, /^\.\/mantis-execution -db-driver scylladb -db-action migration-scylladb-reverse-seal /m);

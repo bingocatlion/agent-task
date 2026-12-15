@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"errors"
+	"time"
 
 	"github.com/gocql/gocql"
 )
@@ -11,14 +12,15 @@ import (
 // MySQLScyllaRecommissionWorkerStores owns the restricted Worker connection.
 // The caller runs the fixed-only scheduler and removes its heartbeat before Close.
 type MySQLScyllaRecommissionWorkerStores struct {
-	Runs      *RunsRepo
-	Tasks     *RunnerTasksRepo
-	Artifacts *ArtifactsRepo
-	Admission *FixedAdmissionCoordinator
-	Claims    *FixedWorkerClaims
-	Runners   *RunnersRepo
-	Instances *EngineInstancesRepo
-	session   *gocql.Session
+	Runs             *RunsRepo
+	Tasks            *RunnerTasksRepo
+	Artifacts        *ArtifactsRepo
+	Admission        *FixedAdmissionCoordinator
+	Claims           *FixedWorkerClaims
+	Runners          *RunnersRepo
+	Instances        *EngineInstancesRepo
+	FirstHeartbeatAt time.Time
+	session          *gocql.Session
 }
 
 func (stores MySQLScyllaRecommissionWorkerStores) Close() {

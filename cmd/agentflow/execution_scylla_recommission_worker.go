@@ -86,6 +86,6 @@ func scyllaRecommissionService(stores scylladb.MySQLScyllaRecommissionWorkerStor
 	return scyllaworker.Service{
 		NativeScript: scyllaworker.NativeScript{Runs: stores.Runs, Tasks: stores.Tasks, Artifacts: stores.Artifacts},
 		Admission:    stores.Admission, Claims: stores.Claims, Runners: stores.Runners, Instances: stores.Instances,
-		FixedRunnerOnly: true, RequireHeartbeat: true,
+		FixedRunnerOnly: true, RequireHeartbeat: true, FirstHeartbeatAt: stores.FirstHeartbeatAt,
 	}
 }

@@ -301,7 +301,7 @@ export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_AUDITOR_USERNAME="$SCYLLA_R
 ./mantis-execution -db-driver scylladb -role worker -worker-concurrency 1
 ```
 
-日志中的 `schema_version=28` 和持久心跳确认进入专用 Worker 入口。Worker 运行固定 Runner 调度，心跳续期失败时停止，退出时清除自身心跳。新运行产生业务写入后的重启与普通 API 回切继续按 4.4 验收。
+日志中的 `schema_version=28` 和持久心跳确认进入专用 Worker 入口。Worker 在首个心跳的启动窗口内就绪，定期核对续期窗口，发现心跳失效时停止排程。退出时清除自身心跳。新运行产生业务写入后的重启与普通 API 回切继续按 4.4 验收。
 
 ### v3 三库恢复验收夹具
 

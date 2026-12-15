@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentflow/internal/domain"
@@ -20,6 +21,7 @@ import (
 
 const (
 	ServiceHeartbeatTTL = 20 * time.Second
+	heartbeatInterval   = ServiceHeartbeatTTL / 3
 	firstClaimWindow    = 6 * time.Second
 	heldPollPage        = 32
 )
@@ -44,22 +46,38 @@ type Service struct {
 	// RequireHeartbeat stops a commissioned Worker on its first failed renewal.
 	// The caller publishes the initial heartbeat and removes it after Run returns.
 	RequireHeartbeat bool
+	// FirstHeartbeatAt is the local time immediately before initial publication.
+	FirstHeartbeatAt time.Time
+}
+
+// CheckStartupHeartbeat leaves room for both the first tick and its write.
+func (w Service) CheckStartupHeartbeat() error {
+	if w.RequireHeartbeat {
+		if age := time.Since(w.FirstHeartbeatAt); w.FirstHeartbeatAt.IsZero() || age < 0 || age >= heartbeatInterval {
+			return fmt.Errorf("%w: missing or stale initial publication", errHeartbeatFailed)
+		}
+	}
+	return nil
 }
 
 func (w Service) Run(ctx context.Context) error {
+	if err := w.CheckStartupHeartbeat(); err != nil {
+		return err
+	}
 	if w.Runs == nil || w.Tasks == nil || w.Artifacts == nil || w.Admission == nil || w.Claims == nil ||
 		w.Runners == nil || w.Instances == nil || w.Instance.InstanceID == "" ||
 		w.LeaseTTL < time.Second || w.Poll <= 0 || w.Concurrency < 1 {
 		return errors.New("invalid ScyllaDB execution Worker configuration")
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
+	guard := w.heartbeatGuard(cancel)
 	var processes sync.WaitGroup
 	defer func() {
 		cancel(nil)
 		processes.Wait()
 	}()
 	processes.Go(func() {
-		w.runHeartbeat(ctx, cancel, func(ctx context.Context) error {
+		w.runHeartbeat(ctx, guard, func(ctx context.Context) error {
 			return w.Instances.HeartbeatInstance(ctx, w.Instance, ServiceHeartbeatTTL)
 		})
 	})
@@ -84,6 +102,9 @@ func (w Service) Run(ctx context.Context) error {
 	}
 	processes.Go(func() {
 		w.runPeriodic(ctx, time.Second, "reap Runner tasks", func(ctx context.Context) error {
+			if !guard.live(ctx) {
+				return nil
+			}
 			if w.FixedRunnerOnly {
 				_, err := w.Tasks.ExpireBoundedNativeTasks(ctx, w.Runs)
 				return err
@@ -93,10 +114,11 @@ func (w Service) Run(ctx context.Context) error {
 		})
 	})
 	loop := workerScan{
-		held:    make(map[string]int64),
-		active:  make(map[string]bool),
-		done:    make(chan string, w.Concurrency),
-		running: &processes,
+		heartbeat: guard,
+		held:      make(map[string]int64),
+		active:    make(map[string]bool),
+		done:      make(chan string, w.Concurrency),
+		running:   &processes,
 	}
 	ticks := time.NewTicker(w.Poll)
 	defer ticks.Stop()
@@ -118,14 +140,40 @@ func (w Service) Run(ctx context.Context) error {
 
 var errHeartbeatFailed = errors.New("ScyllaDB execution Worker heartbeat renewal failed")
 
-func (w Service) runHeartbeat(ctx context.Context, stop context.CancelCauseFunc, renew func(context.Context) error) {
-	const interval = ServiceHeartbeatTTL / 3
+// One renewal goroutine publishes immutable local timestamps to the scheduler
+// and task reaper. Keep the monotonic clock reading from time.Now.
+type heartbeatGuard struct {
+	last atomic.Pointer[time.Time]
+	stop context.CancelCauseFunc
+}
+
+func (w Service) heartbeatGuard(stop context.CancelCauseFunc) *heartbeatGuard {
 	if !w.RequireHeartbeat {
-		w.runPeriodic(ctx, interval, "heartbeat", renew)
+		return nil
+	}
+	guard := &heartbeatGuard{stop: stop}
+	first := w.FirstHeartbeatAt
+	guard.last.Store(&first)
+	return guard
+}
+
+func (g *heartbeatGuard) live(ctx context.Context) bool {
+	if g == nil {
+		return true
+	}
+	if age := time.Since(*g.last.Load()); age < 0 || age >= ServiceHeartbeatTTL {
+		g.stop(fmt.Errorf("%w: last confirmed heartbeat expired", errHeartbeatFailed))
+	}
+	return ctx.Err() == nil
+}
+
+func (w Service) runHeartbeat(ctx context.Context, guard *heartbeatGuard, renew func(context.Context) error) {
+	if guard == nil {
+		w.runPeriodic(ctx, heartbeatInterval, "heartbeat", renew)
 		return
 	}
 
-	ticks := time.NewTicker(interval)
+	ticks := time.NewTicker(heartbeatInterval)
 	defer ticks.Stop()
 	for {
 		select {
@@ -135,30 +183,43 @@ func (w Service) runHeartbeat(ctx context.Context, stop context.CancelCauseFunc,
 			if ctx.Err() != nil {
 				return
 			}
-			// Bound the write to one renewal interval to leave time to drain.
-			attempt, cancel := context.WithTimeout(ctx, interval)
+			started := time.Now()
+			if age := started.Sub(*guard.last.Load()); age < 0 || age > ServiceHeartbeatTTL-heartbeatInterval {
+				guard.stop(fmt.Errorf("%w: missed renewal window", errHeartbeatFailed))
+				return
+			}
+			attempt, cancel := context.WithDeadline(ctx, started.Add(heartbeatInterval))
 			err := renew(attempt)
 			if err == nil {
 				err = attempt.Err()
 			}
 			cancel()
 			if err != nil {
-				stop(fmt.Errorf("%w: %w", errHeartbeatFailed, err))
+				guard.stop(fmt.Errorf("%w: %w", errHeartbeatFailed, err))
 				return
 			}
+			if time.Since(started) >= heartbeatInterval {
+				guard.stop(fmt.Errorf("%w: %w", errHeartbeatFailed, context.DeadlineExceeded))
+				return
+			}
+			guard.last.Store(&started)
 		}
 	}
 }
 
 type workerScan struct {
-	runners scylladb.RunnerSchedulingCursor
-	held    map[string]int64
-	active  map[string]bool
-	done    chan string
-	running *sync.WaitGroup
+	heartbeat *heartbeatGuard
+	runners   scylladb.RunnerSchedulingCursor
+	held      map[string]int64
+	active    map[string]bool
+	done      chan string
+	running   *sync.WaitGroup
 }
 
 func (w Service) schedule(ctx context.Context, scan *workerScan) {
+	if !scan.heartbeat.live(ctx) {
+		return
+	}
 	runnerIDs, next, err := w.Runners.ReadSchedulingRunnerIDs(ctx, scan.runners)
 	if err != nil {
 		logWorkerFailure("list Runner candidates", err)
@@ -172,7 +233,7 @@ func (w Service) schedule(ctx context.Context, scan *workerScan) {
 		promote = w.Admission.PromoteBoundedNativeRunner
 	}
 	for _, runnerID := range runnerIDs {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !scan.heartbeat.live(ctx) {
 			return
 		}
 		if _, err := promote(ctx, runnerID); err != nil {
@@ -197,7 +258,7 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 		delete(scan.held, runnerID)
 	}
 	for _, ticket := range tickets {
-		if len(scan.active) >= w.Concurrency || w.RequireHeartbeat && ctx.Err() != nil {
+		if len(scan.active) >= w.Concurrency || !scan.heartbeat.live(ctx) {
 			return
 		}
 		scan.held[runnerID] = ticket.Sequence
@@ -206,6 +267,9 @@ func (w Service) scheduleHeld(ctx context.Context, scan *workerScan, runnerID st
 		}
 		scan.active[ticket.RunID] = true
 		scan.running.Go(func() {
+			if !scan.heartbeat.live(ctx) {
+				return
+			}
 			logWorkerFailure("reconcile execution run "+ticket.RunID, w.reconcile(ctx, ticket))
 			select {
 			case scan.done <- ticket.RunID:

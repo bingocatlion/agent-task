@@ -53,6 +53,9 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	run := func(worker scyllaworker.Service, version int) error {
 		worker.Instance = instance
 		worker.LeaseTTL, worker.Poll, worker.Concurrency = leaseTTL, poll, concurrency
+		if err := worker.CheckStartupHeartbeat(); err != nil {
+			return err
+		}
 		finishStartup()
 		log.Printf("ScyllaDB execution Worker ready worker_id=%s schema_version=%d keyspace=%s", workerID, version, config.Keyspace)
 		return worker.Run(ctx)

@@ -59,6 +59,7 @@ func StartMySQLScyllaRecommissionedWorker(ctx context.Context, candidate MySQLSc
 				return err
 			}
 			attemptedHeartbeat = true
+			stores.FirstHeartbeatAt = time.Now()
 			return stores.Instances.HeartbeatInstance(ctx, instance, heartbeatTTL)
 		})
 	if err != nil {

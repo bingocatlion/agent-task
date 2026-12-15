@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -32,6 +33,7 @@ const (
 type scyllaReturnFlags struct {
 	operator, runtime, history, authorization, auditor string
 	restoreAudit, restorer                             string
+	recommissionRole, verifiedRestore                  string
 }
 
 func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
@@ -42,15 +44,17 @@ func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
 	fs.StringVar(&settings.auditor, scyllaReturnAuditorFlag, "", "exact dedicated ScyllaDB source read-only auditor")
 	fs.StringVar(&settings.restoreAudit, scyllaRestoreAuditFlag, "", "exact auditSha256 from the independently verified frozen MySQL post-write report")
 	fs.StringVar(&settings.restorer, scyllaRestoreRoleFlag, "", "exact dedicated ScyllaDB project restore login")
+	fs.StringVar(&settings.recommissionRole, scyllaRecommissionRoleFlag, "", "proposed new ScyllaDB Worker role for read-only recommission planning")
+	fs.StringVar(&settings.verifiedRestore, scyllaVerifiedRestoreFlag, "", "independently verified project restore receipt SHA-256 including newline")
 }
 
 func isScyllaReturnAction(action string) bool {
 	switch action {
 	case migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
-		migrationScyllaReturnPostWriteAudit, migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify:
+		migrationScyllaReturnPostWriteAudit:
 		return true
 	default:
-		return false
+		return isScyllaRestoreAction(action)
 	}
 }
 
@@ -121,7 +125,7 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			return sanitizeMySQLScyllaError(action, err)
 		}
 		return writeExecutionMigrationReport(out, action, receipt)
-	case migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify:
+	case migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify, migrationScyllaRecommissionPlan:
 		return writeScyllaRestore(ctx, action, handoff, intent, settings, target, out)
 	case migrationScyllaReturnPostWriteAudit:
 		report, err := executionstorage.AuditScyllaMySQLPostWrite(ctx, target, intent, settings.authorization, source)
@@ -129,11 +133,13 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			return sanitizeMySQLScyllaError(action, err)
 		}
 		return writeExecutionMigrationReport(out, action, report)
-	default:
+	case migrationScyllaReturnAuthorize, migrationScyllaReturnAbort:
 		receipt, err := executionstorage.DecideScyllaMySQLReturn(ctx, target, intent, action == migrationScyllaReturnAuthorize, source)
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)
 		}
 		return writeExecutionMigrationReport(out, action, receipt)
+	default:
+		return fmt.Errorf("unsupported ScyllaDB return action %q", action)
 	}
 }

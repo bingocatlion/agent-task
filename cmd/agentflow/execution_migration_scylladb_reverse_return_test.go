@@ -363,14 +363,19 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	cmd := exec.CommandContext(ctx, f.cli.binary, append(args, scyllaReverseFixtureFormatArgs(plan, extra...)...)...)
 	cmd.Dir = f.cli.workdir
 	adminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
-	cmd.Env = []string{reverseMySQLHandoffEnv + "=" + operatorDSN, reverseMySQLReaderEnv + "=" + candidate.readerDSN,
-		scyllaReverseMySQLCandidateAdminEnv + "=" + adminDSN}
+	cmd.Env = []string{reverseMySQLReaderEnv + "=" + candidate.readerDSN}
+	if action != migrationScyllaRecommissionPlan {
+		cmd.Env = append(cmd.Env, reverseMySQLHandoffEnv+"="+operatorDSN, scyllaReverseMySQLCandidateAdminEnv+"="+adminDSN)
+	}
 	if action == migrationScyllaRestoreApply {
 		cmd.Env = append(cmd.Env, scyllaRestorePasswordEnv+"="+os.Getenv(scyllaRestorePasswordEnv))
 	}
 	if sources {
 		for _, setting := range f.environment(f.cli.source) {
 			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
+				continue
+			}
+			if action == migrationScyllaRecommissionPlan && strings.HasPrefix(setting, scyllaOfflineVerifyPasswordEnv+"=") {
 				continue
 			}
 			cmd.Env = append(cmd.Env, setting)

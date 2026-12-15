@@ -230,6 +230,20 @@ v27 在回环开发节点通过目录续跑、Issue 资料保全和普通运行�
 
 两条路径均需独立核对恢复前后的原历史、项目版本与账本，证实普通 Worker 和旧凭据仍关闭。最终运行写入接管进一步依赖单写入方的独立终态决定。
 
+### v27 恢复后的 Worker 接管预检
+
+继续使用独立 ScyllaDB 审计连接和两端 MySQL 的只读连接。选择一个 ScyllaDB 上尚未创建的新角色。预检重新复核恢复后的项目、原生历史和两套 MySQL 的停写状态，并绑定已单独核验的恢复回执与新角色。
+
+```bash
+./mantis-execution -db-driver mysql -db-action migration-scylladb-return-recommission-plan \
+  "${restore_args[@]}" \
+  -db-scylladb-return-recommission-role "$NEW_SCYLLA_WORKER" \
+  -db-scylladb-return-verified-restore-sha256 "$(shasum -a 256 scylla-restore-project-verified.json | awk '{print $1}')" \
+  > scylla-recommission-plan.json
+```
+
+报告中的 `runtimeWriterAuthorized` 保持为 `false`。授权阶段须再次核验同一范围及围栏，写入 Worker 无法修改的独立终态记录。旧凭据保持退役。首次启写和业务写入后的重启分别验收，后者依据独立授权和允许变化的业务状态复核。普通 API 回切继续按 4.4 验收。
+
 ### v3 三库恢复验收夹具
 
 `e2e/mantis/scylladb-restore-socket-fixture.py` 管理一次性 ScyllaDB 节点。它要求本机预缓存上述固定摘要的 arm64 镜像。分别准备绑定回环端口的原 MySQL 和候选 MySQL，确认实例 UUID 不同。原库夹具账号额外获得 `PERSIST_RO_VARIABLES_ADMIN`，供故障注入验证失去持久围栏时拒绝写入。候选只读账号使用写后审计所需权限。

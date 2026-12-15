@@ -25,6 +25,12 @@ const scyllaReverseSourceFixtureEnv = scyllaMigrationFixturePrefix + "REVERSE_SO
 
 func TestMySQLScyllaReverseSourceFlags(t *testing.T) {
 	for _, check := range []struct{ action, option, want string }{
+		{migrationScyllaRecommissionPlan, scyllaRecommissionRoleFlag, ""},
+		{migrationScyllaRecommissionPlan, scyllaVerifiedRestoreFlag, ""},
+		{migrationScyllaRestoreVerify, scyllaRecommissionRoleFlag, "cannot be used"},
+		{migrationScyllaRestoreApply, scyllaVerifiedRestoreFlag, "cannot be used"},
+		{migrationScyllaReturnAuthorize, scyllaRecommissionRoleFlag, "cannot be used"},
+		{migrationScyllaRestoreCatalog, scyllaVerifiedRestoreFlag, "cannot be used"},
 		{migrationScyllaVerifyAction, scyllaAuthorizationFlag, "cannot be used"},
 		{migrationScyllaHandoffVerify, scyllaReverseFenceFlag, "cannot be used"},
 		{migrationScyllaReverseSeal, scyllaReverseFenceFlag, "cannot be used"},
@@ -45,7 +51,7 @@ func TestMySQLScyllaReverseSourceFlags(t *testing.T) {
 }
 
 func TestMySQLScyllaNativeRestoreFormatFlag(t *testing.T) {
-	for _, action := range []string{migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify} {
+	for _, action := range []string{migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify, migrationScyllaRecommissionPlan} {
 		t.Run(action, func(t *testing.T) {
 			fs := flag.NewFlagSet(action, flag.ContinueOnError)
 			fs.SetOutput(io.Discard)

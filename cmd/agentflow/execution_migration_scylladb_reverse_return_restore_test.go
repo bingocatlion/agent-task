@@ -135,8 +135,39 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	}
 
 	control("verify")
-	if verified, err := invoke(migrationScyllaRestoreVerify, args...); err != nil || !bytes.Equal(verified, out) {
+	verified, err := invoke(migrationScyllaRestoreVerify, args...)
+	if err != nil || !bytes.Equal(verified, out) {
 		t.Fatalf("independent read-only verification did not reproduce the project restore: %v", err)
+	}
+	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+		t.Run("worker_recommission_plan", func(t *testing.T) {
+			const nextRole = "fixture_scylla_recommission_worker"
+			digest := scyllaReverseReceiptDigest(verified)
+			propose := func(role, sha string) ([]byte, error) {
+				t.Helper()
+				flags := append(append([]string{}, args...), "-"+scyllaRecommissionRoleFlag+"="+role, "-"+scyllaVerifiedRestoreFlag+"="+sha)
+				awaitReverseCandidateFixtureClients(t, candidate.admin)
+				return f.scyllaReturnFixtureCommand(ctx, candidate, plan, intent, operatorDSN, auditorPassword, migrationScyllaRecommissionPlan, true, flags...)
+			}
+			body, err := propose(nextRole, digest)
+			var proof scylladb.MySQLScyllaWorkerRecommissionPlan
+			if err != nil || json.Unmarshal(body, &proof) != nil || proof.Kind != "scylladb-mysql-worker-recommission-plan" ||
+				proof.Version != 1 || proof.RestoreCatalogVersion != 27 || proof.ForwardVerifiedStageSHA256 != f.intent.VerifiedStageSHA256 ||
+				proof.RetiredWorkerRole != f.intent.RuntimeRole || proof.NextWorkerRole != nextRole ||
+				proof.VerifiedRestoreSHA256 != digest || proof.Restore != applied || proof.RuntimeWriterAuthorized {
+				t.Fatalf("read-only Worker plan did not bind the verified v27 restore and role transition: %v", err)
+			}
+			if replay, err := propose(nextRole, digest); err != nil || !bytes.Equal(replay, body) {
+				t.Fatalf("the same Worker plan did not replay its exact receipt: %v", err)
+			}
+			wrongDigest := scyllaReverseReceiptDigest(bytes.TrimSuffix(verified, []byte("\n")))
+			if raw, err := propose(nextRole, wrongDigest); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "differs from the verified restore") {
+				t.Fatal("Worker planning accepted a restore digest missing the final newline or emitted a receipt")
+			}
+			if raw, err := propose(f.intent.RuntimeRole, digest); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "requires a fresh role") {
+				t.Fatal("Worker planning accepted the retired role or emitted a receipt")
+			}
+		})
 	}
 	if retired, err := scylladb.OpenConnection(ctx, cfg); err == nil {
 		retired.Close()

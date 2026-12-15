@@ -348,7 +348,7 @@ for phase in catalog apply verify; do
     exit 1
   fi
 done
-for subtest in mysql_return_post_write_audit mysql_return_restore_project; do
+for subtest in mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then
     printf 'Missing successful three-store subtest %s\n' "$subtest" >> "$scratch/test.raw"
     exit 1

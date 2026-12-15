@@ -87,6 +87,8 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 		return isScyllaReturnAction(action)
 	case scyllaReturnVerifiedAuthorizationFlag:
 		return action == migrationScyllaReturnPostWriteAudit || isScyllaRestoreAction(action)
+	case scyllaRecommissionRoleFlag, scyllaVerifiedRestoreFlag:
+		return action == migrationScyllaRecommissionPlan
 	case scyllaRestoreAuditFlag, scyllaRestoreRoleFlag:
 		return isScyllaRestoreAction(action)
 	case "db-project", "db-migration-batch", "db-migration-source-sha256", scyllaSourceIdentityFlag, scyllaCandidateIdentityFlag,

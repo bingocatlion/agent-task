@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+
+	"agentflow/internal/executionstorage"
+)
+
+// MySQLScyllaWorkerRecommissionPlan records a read-only observation. A future
+// decision must recheck the fences and the absence of the proposed role.
+type MySQLScyllaWorkerRecommissionPlan struct {
+	Kind                       string                           `json:"kind"`
+	Version                    int                              `json:"version"`
+	RestoreCatalogVersion      int                              `json:"restoreCatalogVersion"`
+	ForwardVerifiedStageSHA256 string                           `json:"forwardVerifiedStageSha256"`
+	RetiredWorkerRole          string                           `json:"retiredWorkerRole"`
+	NextWorkerRole             string                           `json:"nextWorkerRole"`
+	VerifiedRestoreSHA256      string                           `json:"verifiedRestoreSha256"`
+	Restore                    MySQLScyllaProjectRestoreReceipt `json:"restore"`
+	RuntimeWriterAuthorized    bool                             `json:"runtimeWriterAuthorized"`
+}
+
+// PlanMySQLScyllaWorkerRecommission verifies the sealed v27 restore without
+// creating a login, granting privileges or reopening the retired Worker.
+func PlanMySQLScyllaWorkerRecommission(ctx context.Context, candidate MySQLScyllaCandidate, auditorPassword string,
+	original, returned *sql.DB, handoff MySQLScyllaHandoffIntent, restore MySQLScyllaProjectRestoreIntent,
+	nextWorkerRole, verifiedRestoreSHA256 string,
+) (MySQLScyllaWorkerRecommissionPlan, error) {
+	var zero MySQLScyllaWorkerRecommissionPlan
+	if restore.Return.Stage.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
+		!validMySQLHistorySHA256(verifiedRestoreSHA256) {
+		return zero, errors.New("ScyllaDB Worker recommission requires format 3 and the exact verified restore SHA-256")
+	}
+	if !mySQLStageRolePattern.MatchString(nextWorkerRole) || slices.Contains([]string{
+		candidate.Administrator.Username, candidate.Stager, candidate.Reader, handoff.RuntimeRole,
+		restore.Return.ScyllaAuditor, restore.Restorer,
+	}, nextWorkerRole) {
+		return zero, errors.New("ScyllaDB Worker recommission requires a fresh role distinct from all prior roles")
+	}
+	// Verification pins both MySQL fences and checks the exact auditor-only
+	// role inventory. Any additional role, even a locked one, fails that check.
+	receipt, err := RestoreMySQLScyllaProject(ctx, candidate, auditorPassword, "", original, returned, handoff, restore, false)
+	if err != nil {
+		return zero, err
+	}
+	return bindMySQLScyllaWorkerRecommission(handoff, receipt, nextWorkerRole, verifiedRestoreSHA256)
+}
+
+func bindMySQLScyllaWorkerRecommission(handoff MySQLScyllaHandoffIntent, receipt MySQLScyllaProjectRestoreReceipt,
+	nextWorkerRole, verifiedRestoreSHA256 string,
+) (MySQLScyllaWorkerRecommissionPlan, error) {
+	digest, err := hashMySQLScyllaReport(receipt)
+	if err != nil || digest != verifiedRestoreSHA256 {
+		return MySQLScyllaWorkerRecommissionPlan{}, errors.New("ScyllaDB Worker recommission restore differs from the verified restore SHA-256")
+	}
+	return MySQLScyllaWorkerRecommissionPlan{
+		Kind: "scylladb-mysql-worker-recommission-plan", Version: 1,
+		RestoreCatalogVersion:      scyllaNativeIssueProjectRestoreCatalogVersion,
+		ForwardVerifiedStageSHA256: handoff.VerifiedStageSHA256, RetiredWorkerRole: handoff.RuntimeRole,
+		NextWorkerRole: nextWorkerRole, VerifiedRestoreSHA256: digest, Restore: receipt,
+		RuntimeWriterAuthorized: false,
+	}, nil
+}

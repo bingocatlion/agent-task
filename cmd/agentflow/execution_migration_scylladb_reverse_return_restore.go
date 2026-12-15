@@ -13,17 +13,20 @@ import (
 )
 
 const (
-	migrationScyllaRestoreCatalog = "migration-scylladb-return-restore-catalog"
-	migrationScyllaRestoreApply   = "migration-scylladb-return-restore-project"
-	migrationScyllaRestoreVerify  = "migration-scylladb-return-restore-verify"
-	scyllaRestoreRoleFlag         = "db-scylladb-return-restorer"
-	scyllaRestoreAuditFlag        = "db-scylladb-return-post-write-audit-sha256"
-	scyllaRestorePasswordEnv      = "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD"
+	migrationScyllaRestoreCatalog   = "migration-scylladb-return-restore-catalog"
+	migrationScyllaRestoreApply     = "migration-scylladb-return-restore-project"
+	migrationScyllaRestoreVerify    = "migration-scylladb-return-restore-verify"
+	migrationScyllaRecommissionPlan = "migration-scylladb-return-recommission-plan"
+	scyllaRecommissionRoleFlag      = "db-scylladb-return-recommission-role"
+	scyllaVerifiedRestoreFlag       = "db-scylladb-return-verified-restore-sha256"
+	scyllaRestoreRoleFlag           = "db-scylladb-return-restorer"
+	scyllaRestoreAuditFlag          = "db-scylladb-return-post-write-audit-sha256"
+	scyllaRestorePasswordEnv        = "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD"
 )
 
 func isScyllaRestoreAction(action string) bool {
 	switch action {
-	case migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify:
+	case migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify, migrationScyllaRecommissionPlan:
 		return true
 	default:
 		return false
@@ -44,7 +47,15 @@ func writeScyllaRestore(ctx context.Context, action string, handoff scylladb.MyS
 		return err
 	}
 	defer original.Close()
-	if action == migrationScyllaRestoreCatalog {
+	switch action {
+	case migrationScyllaRecommissionPlan:
+		plan, err := scylladb.PlanMySQLScyllaWorkerRecommission(ctx, mysqlScyllaCandidateConfig(cfg), os.Getenv(scyllaReturnAuditorPasswordEnv),
+			original, target, handoff, intent, settings.recommissionRole, settings.verifiedRestore)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, plan)
+	case migrationScyllaRestoreCatalog:
 		receipt, err := scylladb.InstallMySQLScyllaProjectRestoreCatalog(ctx, mysqlScyllaCandidateConfig(cfg), original, target, handoff, intent)
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)

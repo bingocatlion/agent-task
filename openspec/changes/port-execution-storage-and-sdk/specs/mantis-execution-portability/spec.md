@@ -211,10 +211,25 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 #### Scenario: Restore an audited project setting to the original ScyllaDB store
 
 - **WHEN** the operator supplies the exact authorization and write audit for the sole project while both MySQL stores remain fenced
-- **THEN** the restore verifies the v26 recovery catalog, binds one project name change to the original project revision, and records an immutable receipt
+- **THEN** the restore verifies the dedicated recovery catalog for the source format, binds one project name change to the original project revision, and records an immutable receipt
 - **AND** the recovery credential can update only the project and recovery tables, and the original handoff and Runner history remain intact
 - **AND** a retry after an ambiguous result reads the original outcome, while changed source evidence or a conflicting project revision is refused
 - **AND** an independent reader can verify the restored setting after the restoration credential is disabled, and the old Worker startup fence remains in force
+
+#### Scenario: Check evidence before recommissioning a ScyllaDB Worker
+
+- **WHEN** the operator supplies the exact independently verified v27 restore digest and a prospective Worker role for the sealed native Issue project
+- **THEN** the plan independently revalidates the completed restore, both pinned MySQL writer fences and the auditor-only ScyllaDB inventory
+- **AND** it refuses a role already present, a member of the earlier migration or restore role inventory, or any mismatched receipt, catalog or project
+- **AND** identical readback produces the same plan, binding the retired role, proposed role and restore evidence while leaving runtime writes disabled
+
+#### Scenario: Transfer the write authority to a fresh ScyllaDB Worker
+
+- **WHEN** the operator issues a separate terminal decision for the exact verified project and recommission plan
+- **THEN** the decision rechecks both MySQL fences and the post-restore ScyllaDB snapshot, and commits one durable record that the approved Worker cannot modify
+- **AND** a conflicting decision or any unproved fence denies startup, while replay of the same terminal decision retains its identity
+- **AND** the earlier Worker and recovery credentials remain retired and ordinary API startup stays fenced
+- **AND** a Worker restart after new writes verifies the durable authority and its scope without requiring mutable execution rows to match the sealed snapshot
 
 #### Scenario: Resolve published historical execution identities in ScyllaDB
 

@@ -47,6 +47,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	t.Setenv(scyllaRecommissionDecisionPasswordEnv, decisionPassword)
 	workerPassword := rand.Text()
 	t.Setenv(scyllaRecommissionWorkerPasswordEnv, workerPassword)
+	cutoverPassword := rand.Text()
 	requireFrozenStores := func() {
 		t.Helper()
 		f.assertSourceFrozen(t)
@@ -58,7 +59,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 			t.Fatalf("ScyllaDB restore fixture requires the candidate writer durably frozen: %v", err)
 		}
 	}
-	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword, workerPassword))
+	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, restorerPassword, decisionPassword, workerPassword, cutoverPassword))
 	control := func(step string) {
 		t.Helper()
 		requireFrozenStores()
@@ -81,8 +82,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-authorize" || step == "recommission-verify" {
 			cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+decisionPassword)
 		}
-		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" {
+		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" || strings.HasPrefix(step, "cutover-") {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
+		}
+		if step == "cutover-authorize" || step == "cutover-verify" {
+			cmd.Env = append(cmd.Env, scyllaCutoverDecisionPasswordEnv+"="+cutoverPassword)
 		}
 		output, err := cmd.CombinedOutput()
 		if message := strings.TrimSpace(redact.Replace(string(output))); message != "" {
@@ -198,7 +202,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 										control("recommission-stage-work")
 										workload := f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
 										control("recommission-seal-work")
-										f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
+										cutover := f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
+										if os.Getenv(scyllaCutoverAuthorityFixtureEnv) == "1" {
+											t.Run("cutover_authority", func(t *testing.T) {
+												f.testScyllaCutoverAuthorityFixture(t, candidate, intent.ScyllaAuditor, auditorPassword, cutoverPassword,
+													scyllaReverseReceiptDigest(receipt), workload, cutover, control)
+											})
+										}
 									})
 								}
 							})

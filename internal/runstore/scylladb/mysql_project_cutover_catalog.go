@@ -57,6 +57,14 @@ type scyllaProjectCutoverCatalog struct {
 // Read only stable endpoints. A prepared migration, even with a table already
 // present, is neither a planning baseline nor an installed cutover journal.
 func (target *mySQLScyllaTarget) loadProjectCutoverCatalog(ctx context.Context) (scyllaProjectCutoverCatalog, error) {
+	return target.readProjectCutoverCatalog(ctx, false)
+}
+
+func (target *mySQLScyllaTarget) loadProjectCutoverCatalogForInstall(ctx context.Context) (scyllaProjectCutoverCatalog, error) {
+	return target.readProjectCutoverCatalog(ctx, true)
+}
+
+func (target *mySQLScyllaTarget) readProjectCutoverCatalog(ctx context.Context, installing bool) (scyllaProjectCutoverCatalog, error) {
 	var zero, result scyllaProjectCutoverCatalog
 	plan, err := readProjectCutoverCatalogPlan()
 	if err != nil {
@@ -74,7 +82,10 @@ func (target *mySQLScyllaTarget) loadProjectCutoverCatalog(ctx context.Context) 
 		return zero, err
 	}
 	audit := state.audit
-	if len(audit.Attempts) != 0 || audit.Version != scyllaProjectRecommissionCatalogVersion && audit.Version != scyllaProjectCutoverCatalogVersion {
+	step := plan[scyllaProjectCutoverCatalogVersion-1]
+	prepared := installing && audit.Version == scyllaProjectRecommissionCatalogVersion && len(audit.Attempts) == 1 &&
+		audit.Attempts[0].Version == step.Version && audit.Attempts[0].State == catalogPrepared
+	if !prepared && (len(audit.Attempts) != 0 || audit.Version != scyllaProjectRecommissionCatalogVersion && audit.Version != step.Version) {
 		return zero, errors.New("ScyllaDB runtime cutover requires a fully applied v28 or v29 catalog")
 	}
 	restore := &result.recommission.restore
@@ -92,16 +103,43 @@ func (target *mySQLScyllaTarget) loadProjectCutoverCatalog(ctx context.Context) 
 	if worker.tableID == restore.tableID {
 		return zero, errors.New("ScyllaDB runtime cutover requires distinct restore and Worker journals")
 	}
-	step := plan[scyllaProjectCutoverCatalogVersion-1]
 	result.release = step.Migration
-	if audit.Version == step.Version {
+	switch {
+	case prepared:
+		row, err := db.serialRecord(ctx, step.Version)
+		if err != nil {
+			return zero, err
+		}
+		attempt := audit.Attempts[0]
+		if row.version != step.Version || row.filename != step.Filename || row.digest != step.SHA256 ||
+			row.state != catalogPrepared || row.batch != attempt.BatchID || row.startedAt.IsZero() ||
+			catalogTime(row.startedAt) != attempt.StartedAt || !row.appliedAt.IsZero() {
+			return zero, errors.New("ScyllaDB runtime cutover v29 serial preparation differs from its audit")
+		}
+		result.record = row
+		present, err := db.checkTable(ctx, step.tables[0])
+		if err != nil {
+			return zero, err
+		}
+		if present {
+			result.tableID, err = target.handoffTableID(ctx, db.keyspace, scyllaProjectCutoverTable)
+			if err != nil {
+				return zero, err
+			}
+		}
+	case audit.Version == step.Version:
 		result.record, result.tableID, err = target.recommissionStep(ctx, db, audit, step)
 		if err != nil {
 			return zero, err
 		}
-		if result.tableID == restore.tableID || result.tableID == worker.tableID {
-			return zero, errors.New("ScyllaDB runtime cutover requires a distinct v29 journal")
-		}
+	default:
+		return result, nil
+	}
+	if !validMySQLHistorySHA256(result.record.batch) {
+		return zero, errCutoverInstallBatch
+	}
+	if result.tableID == restore.tableID || result.tableID == worker.tableID {
+		return zero, errors.New("ScyllaDB runtime cutover requires a distinct v29 journal")
 	}
 	return result, nil
 }
@@ -112,4 +150,119 @@ func (catalog scyllaProjectCutoverCatalog) plannedRelease(expected scyllaProject
 		return executionstorage.Migration{}, errors.New("ScyllaDB cutover planning requires the pinned v28 catalog before v29 installation")
 	}
 	return catalog.release, nil
+}
+
+func (catalog scyllaProjectCutoverCatalog) matchCatalogRow(columns []string, cells []reverseSourceCell) (bool, error) {
+	step := scyllaProjectRestoreCatalog{sourceCatalog: catalog.recommission.restore.sourceCatalog,
+		restoreVersion: scyllaProjectCutoverCatalogVersion, record: catalog.record}
+	return step.matchCatalogRow(columns, cells)
+}
+
+var (
+	errCutoverInstallBatch    = errors.New("ScyllaDB runtime cutover requires the verified plan SHA-256 as its v29 installation batch")
+	errCutoverInstallIdentity = errors.New("ScyllaDB runtime cutover catalog identity changed during installation")
+)
+
+func (target *mySQLScyllaTarget) checkEmptyCutoverJournal(ctx context.Context, catalog scyllaProjectCutoverCatalog) error {
+	if catalog.tableID == (gocql.UUID{}) {
+		return nil
+	}
+	table := qualifiedTable(target.candidate.Administrator.Keyspace, scyllaProjectCutoverTable)
+	var scope string
+	err := target.admin.QueryWithContext(ctx, "SELECT scope FROM "+table+" LIMIT 1").Consistency(gocql.LocalQuorum).Scan(&scope)
+	if !errors.Is(err, gocql.ErrNotFound) {
+		return catalogFailure(ctx, "ScyllaDB runtime cutover installation requires an empty v29 journal")
+	}
+	return nil
+}
+
+// The caller holds both maintenance locks and independently verifies the
+// original plan, offline roles and evidence at every boundary. The v29 batch
+// persists the same pin across interruption, including before CREATE TABLE.
+func (target *mySQLScyllaTarget) installProjectCutoverCatalog(ctx context.Context, initial scyllaProjectCutoverCatalog,
+	planSHA256 string, recheck func(context.Context, scyllaProjectCutoverCatalog) error,
+) (scyllaProjectCutoverCatalog, error) {
+	var zero scyllaProjectCutoverCatalog
+	if recheck == nil || target.admin == nil || target.candidate.Administrator.Password == "" {
+		return zero, errors.New("ScyllaDB runtime cutover installation requires maintenance credentials and pinned plan verification")
+	}
+	if !validMySQLHistorySHA256(planSHA256) {
+		return zero, errCutoverInstallBatch
+	}
+	plan, err := readProjectCutoverCatalogPlan()
+	if err != nil {
+		return zero, err
+	}
+	db := catalogDB{session: target.admin, keyspace: target.candidate.Administrator.Keyspace}
+	step := plan[scyllaProjectCutoverCatalogVersion-1]
+	current, err := target.loadProjectCutoverCatalogForInstall(ctx)
+	if err != nil {
+		return zero, err
+	}
+	if current != initial {
+		return zero, errCutoverInstallIdentity
+	}
+	for {
+		if current.record.version != 0 && current.record.batch != planSHA256 {
+			return zero, errCutoverInstallBatch
+		}
+		if err := target.checkEmptyCutoverJournal(ctx, current); err != nil {
+			return zero, err
+		}
+		if err := recheck(ctx, current); err != nil {
+			return zero, err
+		}
+		confirmed, err := target.loadProjectCutoverCatalogForInstall(ctx)
+		if err != nil {
+			return zero, err
+		}
+		if confirmed != current {
+			return zero, errCutoverInstallIdentity
+		}
+		if err := target.checkEmptyCutoverJournal(ctx, confirmed); err != nil {
+			return zero, err
+		}
+
+		// Permit only the single intended change, retaining all prior UUIDs,
+		// the serial preparation timestamp and the release through sealing.
+		expected := current
+		preparing := current.record.version == 0
+		creating := !preparing && current.tableID == (gocql.UUID{})
+		switch {
+		case current.record.state == catalogApplied:
+			return current, nil
+		case preparing:
+			expected.record, err = db.prepareWithBatch(ctx, step, planSHA256)
+			if err == nil && expected.record.batch != planSHA256 {
+				return zero, errCutoverInstallBatch
+			}
+			if err == nil && expected.record.state != catalogPrepared {
+				return zero, errCutoverInstallIdentity
+			}
+		case creating:
+			err = db.ensureMigrationSchema(ctx, plan, step)
+		default:
+			err = db.seal(ctx, current.record)
+		}
+		if err != nil {
+			return zero, err
+		}
+		next, err := target.loadProjectCutoverCatalogForInstall(ctx)
+		if err != nil {
+			return zero, err
+		}
+		if creating {
+			if next.tableID == (gocql.UUID{}) {
+				return zero, errCutoverInstallIdentity
+			}
+			expected.tableID = next.tableID
+		} else if !preparing {
+			expected.record.state = catalogApplied
+			expected.record.appliedAt = next.record.appliedAt
+		}
+		if next != expected {
+			return zero, errCutoverInstallIdentity
+		}
+		current = next
+	}
 }

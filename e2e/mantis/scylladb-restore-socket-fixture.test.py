@@ -208,7 +208,8 @@ class TestFixtureAdmission(unittest.TestCase):
 
     def test_recommission_refuses_replays_and_interrupted_phases_before_admission(self):
         self.controller.ready = mock.Mock()
-        for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify", "recommission-worker-check"):
+        for phase in ("recommission-catalog", "recommission-authorize", "recommission-verify", "recommission-worker-check",
+                      "cutover-catalog", "cutover-authorize", "cutover-verify"):
             for previous in (phase, phase + "-pending", "apply"):
                 self.controller.state.update(mode="product", phase=previous)
                 with self.subTest(phase=phase, previous=previous), self.assertRaisesRegex(Refusal, "out of order"):
@@ -282,6 +283,120 @@ class TestFixtureAdmission(unittest.TestCase):
                        rows.replace(raw.hex(), b"{}".hex())):
             with self.assertRaises(Refusal):
                 check(output, committed=True)
+
+    def test_cutover_requires_sealed_install_and_one_bound_permanent_decision(self):
+        release, previous = fixture["CUTOVER_RELEASE"], "c" * 64
+        journal_id = "01234567-aaaa-bbbb-cccc-0123456789ab"
+        plan = {"kind": "scylladb-mysql-cutover-plan", "version": 1, "verifiedDecisionSha256": previous,
+                "keyspace": fixture["KEYSPACE"], "cutoverRelease": release, "apiRole": "fixture_scylla_cutover_api",
+                "workerRole": "fixture_scylla_cutover_worker", "runtimeWriterAuthorized": False}
+        batch = fixture["report_digest"](plan)
+        installed = {"kind": "scylladb-mysql-cutover-catalog", "version": 1, "verifiedPlanSha256": batch,
+                     "release": release, "journalId": journal_id, "runtimeWriterAuthorized": False}
+        decision = {"kind": "scylladb-mysql-runtime-cutover-authorized", "version": 1, "decisionRole": fixture["CUTOVER"],
+                    "verifiedInstallSha256": fixture["report_digest"](installed), "installed": installed, "plan": plan,
+                    "runtimeWriterAuthorized": True}
+        raw = json.dumps(decision, separators=(",", ":")).encode()
+        row = f"{fixture['CUTOVER_SCOPE']} | 0x{raw.hex()} | null\n"
+        terminal = "scope | receipt | expires\n" + row
+        ledger = f"filename | sha256 | state | batch_id\n{release['filename']} | {release['sha256']} | applied | {batch}\n"
+        physical = f"id | comment | default_time_to_live\n{journal_id} | mantis-execution:mysql-runtime-cutover:v29 | 0\n"
+        empty = "(0 rows)\n"
+        self.controller.recommission_evidence = mock.Mock(return_value=previous)
+        self.controller.cql = mock.Mock(side_effect=[empty, empty, empty])
+        self.assertEqual(self.controller.cutover_evidence("cutover-catalog"), {})
+        self.controller.cql.side_effect = [empty, ledger, physical, empty]
+        pins = self.controller.cutover_evidence("cutover-authorize")
+        self.assertEqual(pins, {"cutover_plan_sha256": batch, "cutover_journal_id": journal_id})
+        self.controller.state.update(pins)
+        self.controller.cql.side_effect = [empty, ledger, physical, terminal]
+        result = self.controller.cutover_evidence("cutover-verify")
+        self.assertEqual(result["cutover_sha256"], fixture["sha"](raw + b"\n"))
+        for phase, history, table, output in (
+            ("cutover-catalog", ledger, physical, empty),
+            ("cutover-authorize", ledger.replace("applied", "prepared"), physical, empty),
+            ("cutover-authorize", ledger, physical.replace("| 0", "| 60"), empty),
+            ("cutover-authorize", ledger, physical, terminal),
+            ("cutover-verify", ledger, physical.replace("aaaa", "bbbb"), terminal),
+            ("cutover-verify", ledger.replace(batch, "f" * 64), physical, terminal),
+            ("cutover-verify", ledger, physical, empty),
+            ("cutover-verify", ledger, physical, terminal + row),
+            ("cutover-verify", ledger, physical, terminal.replace("null", "20")),
+            ("cutover-verify", ledger, physical, terminal.replace(fixture["CUTOVER_SCOPE"], "unknown")),
+            ("cutover-verify", ledger, physical, terminal.replace(raw.hex(), raw.replace(b"cutover_api", b"other_api").hex())),
+            ("cutover-verify", ledger, physical, terminal.replace(raw.hex(), raw.replace(b"cutover_decision", b"other_role").hex())),
+        ):
+            self.controller.cql.side_effect = [empty, history, table, output]
+            with self.subTest(phase=phase), self.assertRaises(Refusal):
+                self.controller.cutover_evidence(phase)
+        self.controller.cql.side_effect = ["instance_id\nlive\n"]
+        with self.assertRaisesRegex(Refusal, "offline"):
+            self.controller.cutover_evidence("cutover-catalog")
+        self.controller.cql.side_effect = [empty, f"username\n{fixture['AUDITOR']}\n{fixture['WORKER']}\n"]
+        with self.assertRaisesRegex(Refusal, "only auditor clients"):
+            self.controller.cutover_evidence("cutover-catalog", (fixture["AUDITOR"], "fixture"))
+
+    def test_cutover_role_transitions_remain_isolated_and_retire_every_writer(self):
+        c = self.controller
+        c.state.update(mode="product", phase="recommission-seal-work")
+        c.ready = mock.Mock()
+        c.roles = mock.Mock()
+        c.release = mock.Mock()
+        c.identity = mock.Mock()
+        c.exact_grants = mock.Mock()
+        c.check_container = mock.Mock()
+        c.record = mock.Mock(side_effect=lambda **fields: c.state.update(fields))
+        c.stop = mock.Mock()
+        c.start = mock.Mock(side_effect=lambda mode: c.state.update(mode=mode))
+        c.cutover_evidence = mock.Mock(return_value={})
+        writes, denied = [], []
+        def query(statement, *, credentials=None, allow_failure=False):
+            if credentials is None:
+                self.assertEqual(c.state["mode"], "socket")
+                writes.append(statement)
+            elif allow_failure:
+                self.assertEqual(c.state["mode"], "product")
+                denied.append(credentials[0])
+                return True
+            else:
+                self.assertEqual(statement, "SELECT username FROM system.clients;")
+                return f"username\n{fixture['AUDITOR']}\n"
+        c.cql = query
+        environment = {
+            fixture["FIXTURE"] + "KEYSPACE": fixture["KEYSPACE"],
+            fixture["FIXTURE"] + "ADMIN_USERNAME": fixture["ADMIN"],
+            fixture["FIXTURE"] + "ADMIN_PASSWORD": "d" * 48,
+            fixture["CONTROL"] + "AUDITOR_PASSWORD": "A" * 26,
+            "MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_AUDITOR": fixture["AUDITOR"],
+            "MANTIS_EXECUTION_TEST_RESTORE_SCYLLA_RESTORER": fixture["RESTORER"],
+            "MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD": "B" * 26,
+            fixture["WORKER_PASSWORD"]: "C" * 26,
+        }
+        role, table = fixture["CUTOVER"], fixture["CUTOVER_TABLE"]
+        with mock.patch.dict(os.environ, environment, clear=True):
+            c.transition("cutover-catalog")
+            self.assertEqual(writes, [f"ALTER ROLE {fixture['WORKER']} WITH LOGIN=false;\nALTER ROLE {fixture['ADMIN']} WITH LOGIN=true;"])
+            with self.assertRaisesRegex(Refusal, "missing or invalid"):
+                c.transition("cutover-authorize")
+            os.environ[fixture["CUTOVER_PASSWORD"]] = "C" * 26
+            with self.assertRaisesRegex(Refusal, "independent"):
+                c.transition("cutover-authorize")
+            os.environ[fixture["CUTOVER_PASSWORD"]] = "D" * 26
+            c.transition("cutover-authorize")
+            self.assertTrue(writes[-1].startswith(f"ALTER ROLE {fixture['ADMIN']} WITH LOGIN=false;\nCREATE ROLE {role} "))
+            self.assertEqual(writes[-1].splitlines()[2:], [f"GRANT {perm} ON TABLE {fixture['KEYSPACE']}.{table} TO {role};"
+                                                          for perm in ("SELECT", "MODIFY")])
+            c.exact_grants.assert_called_with(role, (table,))
+            c.roles.assert_any_call({role: (False, True)}, of=role)
+            c.transition("cutover-verify")
+            self.assertEqual(writes[-1], f"DROP ROLE {role};")
+            self.assertEqual(len(writes), 3)
+            self.assertEqual(denied[-4:], [fixture["ADMIN"], fixture["RESTORER"], fixture["WORKER"], role])
+            final = c.roles.call_args.args[0]
+            self.assertEqual([name for name, (_, login) in final.items() if login], [fixture["AUDITOR"]])
+            self.assertEqual(c.state["phase"], "cutover-verify")
+            self.assertEqual(c.state["mode"], "product")
+            self.assertEqual(c.cutover_evidence.call_count, 9)
 
     def test_journal_needs_both_exact_scopes_with_identical_blobs(self):
         scopes = sorted(fixture["JOURNAL_SCOPES"])

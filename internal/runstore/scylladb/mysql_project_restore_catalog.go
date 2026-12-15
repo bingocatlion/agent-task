@@ -165,7 +165,16 @@ func (target *mySQLScyllaTarget) checkProjectRestoreSnapshotOffline(ctx context.
 		return errors.New("ScyllaDB project restore requires its exact catalog and immutable return binding")
 	}
 	previous := *target.restoreCatalog
-	if state := target.recommission; state != nil {
+	if cutover := target.cutoverCatalog; cutover != nil {
+		current, err := target.loadProjectCutoverCatalogForInstall(ctx)
+		if err != nil || current != *cutover || target.recommission == nil || current.recommission != target.recommission.catalog {
+			return errors.New("ScyllaDB runtime cutover catalog changed while verifying the sealed snapshot")
+		}
+		tables = append(tables, scyllaProjectRecommissionTable)
+		if current.tableID != (gocql.UUID{}) {
+			tables = append(tables, scyllaProjectCutoverTable)
+		}
+	} else if state := target.recommission; state != nil {
 		current, err := target.loadProjectRecommissionCatalog(ctx, target.handoff.restoreInstalling)
 		if err != nil || current != state.catalog {
 			return errors.New("ScyllaDB Worker recommission catalog identity changed while verifying the sealed snapshot")

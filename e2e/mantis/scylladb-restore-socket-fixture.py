@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Own the disposable ScyllaDB node for the native Issue v27 restore and v28 decision tests.
+"""Own the disposable ScyllaDB node for the native Issue v27 restore, v28 Worker and v29 cutover tests.
 
 Run bootstrap with a new private mktemp directory named
 mantis-scylla-restore-socket.XXXXXX, containing tls/ca.crt, tls/node.crt,
@@ -8,7 +8,7 @@ and tls/node.key for localhost. Set RESTORE_CONTROLLER_SCRATCH and
 RESTORE_CONTROLLER_PORT with the MANTIS_EXECUTION_TEST_ prefix. Use the
 standard MYSQL_SCYLLADB_* fixture names for the keyspace, admin identity,
 and fresh admin, stager and reader passwords. The Go test drives catalog,
-apply, verify and the optional recommission phases. The harness should trap cleanup with the same scratch/port.
+apply, verify and the optional recommission and cutover phases. The harness should trap cleanup with the same scratch/port.
 The pinned linux/arm64 image must already be available on the local daemon.
 """
 
@@ -45,6 +45,12 @@ DECISION_TABLE = "mantis_execution_mysql_worker_recommission"
 DECISION_SCOPE = "isolated-native-issue-worker-recommission"
 WORKER = "fixture_scylla_recommission_worker"
 WORKER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_WORKER_PASSWORD"
+CUTOVER = "fixture_scylla_cutover_decision"
+CUTOVER_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_CUTOVER_DECISION_PASSWORD"
+CUTOVER_TABLE = "mantis_execution_mysql_runtime_cutover"
+CUTOVER_SCOPE = "isolated-native-issue-runtime-cutover"
+CUTOVER_RELEASE = {"version": 29, "filename": "029_execution_mysql_runtime_cutover.cql",
+                   "sha256": "316da89b8dd12d4a61d0f22aef3bf43a9862cb2e8fbfdf155e8cd3d2162bd4b5"}
 # Mirror MySQLScyllaWorkerGrantTables, independently checked by Go admission.
 WORKER_TABLES = (
     "mantis_execution_engine_instances", "mantis_execution_run_commands", "mantis_execution_run_index",
@@ -55,7 +61,9 @@ WORKER_TABLES = (
 PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "recommission-catalog": "verify", "recommission-authorize": "recommission-catalog",
             "recommission-verify": "recommission-authorize", "recommission-worker-check": "recommission-verify",
-            "recommission-stage-work": "recommission-worker-check", "recommission-seal-work": "recommission-stage-work"}
+            "recommission-stage-work": "recommission-worker-check", "recommission-seal-work": "recommission-stage-work",
+            "cutover-catalog": "recommission-seal-work", "cutover-authorize": "cutover-catalog",
+            "cutover-verify": "cutover-authorize"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -183,6 +191,35 @@ def check_decision(output, *, committed):
     require(isinstance(plan, dict) and plan.get("nextWorkerRole") == WORKER,
             "fixture decision is not bound to the planned Worker")
     return sha(raw)
+
+
+def report_digest(document):
+    # Go stores compact JSON in CQL but hashes the CLI report including its newline.
+    return sha(json.dumps(document, separators=(",", ":")).encode() + b"\n")
+
+
+def check_cutover(output, journal_id, batch, previous):
+    rows = table_rows(output, ("scope", "receipt", "expires"))
+    require(len(rows) == 1 and rows[0][0] == CUTOVER_SCOPE and rows[0][2] == "null"
+            and re.fullmatch(r"0x(?:[a-f0-9]{2})+", rows[0][1]), "fixture v29 requires a permanent decision singleton")
+    raw = bytes.fromhex(rows[0][1][2:])
+    document = json.loads(raw)
+    require(isinstance(document, dict) and document.get("kind") == "scylladb-mysql-runtime-cutover-authorized"
+            and document.get("version") == 1 and document.get("decisionRole") == CUTOVER
+            and document.get("runtimeWriterAuthorized") is True and report_digest(document) == sha(raw + b"\n"),
+            "fixture v29 decision differs from the expected authorization")
+    installed = document.get("installed")
+    require(installed == {"kind": "scylladb-mysql-cutover-catalog", "version": 1, "release": CUTOVER_RELEASE,
+                          "journalId": journal_id, "verifiedPlanSha256": batch, "runtimeWriterAuthorized": False}
+            and document.get("verifiedInstallSha256") == report_digest(installed),
+            "fixture v29 decision differs from its installation")
+    plan = document.get("plan")
+    require(isinstance(plan, dict) and plan.get("kind") == "scylladb-mysql-cutover-plan" and plan.get("version") == 1
+            and plan.get("apiRole") == "fixture_scylla_cutover_api" and plan.get("workerRole") == "fixture_scylla_cutover_worker"
+            and plan.get("verifiedDecisionSha256") == previous and plan.get("cutoverRelease") == CUTOVER_RELEASE
+            and plan.get("keyspace") == KEYSPACE and plan.get("runtimeWriterAuthorized") is False and report_digest(plan) == batch,
+            "fixture v29 decision differs from the pinned Worker and cutover plan")
+    return sha(raw + b"\n")
 
 
 class Fixture:
@@ -554,7 +591,45 @@ client_encryption_options:
             digest = check_decision(output, committed=phase != "recommission-authorize")
             if phase not in ("recommission-authorize", "recommission-verify"):
                 require(digest == self.state["decision_sha256"], "verified fixture v28 decision changed")
+            if phase.startswith("cutover-"):
+                raw = bytes.fromhex(table_rows(output, ("scope", "receipt"))[0][1][2:])
+                return sha(raw + b"\n")
             return digest
+
+    def cutover_evidence(self, phase, credentials=None):
+        previous = self.recommission_evidence(phase, credentials)
+        output = self.cql(f"SELECT instance_id FROM {KEYSPACE}.mantis_execution_engine_instances LIMIT 1;", credentials=credentials)
+        require(not table_rows(output, ("instance_id",)) and re.search(r"(?m)^\s*\(0 rows?\)\s*$", output),
+                "fixture runtime cutover requires every execution process offline")
+        if credentials:
+            clients = self.cql("SELECT username FROM system.clients;", credentials=credentials)
+            rows = table_rows(clients, ("username",))
+            require(rows and all(row == (AUDITOR,) for row in rows), "fixture cutover requires only auditor clients")
+        ledger = self.cql(f"SELECT filename,sha256,state,batch_id FROM {KEYSPACE}.mantis_execution_schema_history WHERE version=29;",
+                          credentials=credentials)
+        table = self.cql(f"SELECT id,comment,default_time_to_live FROM system_schema.tables WHERE keyspace_name='{KEYSPACE}' "
+                         f"AND table_name='{CUTOVER_TABLE}';", credentials=credentials)
+        history = table_rows(ledger, ("filename", "sha256", "state", "batch_id"))
+        physical = table_rows(table, ("id", "comment", "default_time_to_live"))
+        if phase == "cutover-catalog":
+            require(not history and not physical and all(re.search(r"(?m)^\s*\(0 rows?\)\s*$", out) for out in (ledger, table)),
+                    "fixture cutover requires v28 without a previous v29 installation")
+            return {}
+        require(len(history) == 1 and history[0][:3] == (CUTOVER_RELEASE["filename"], CUTOVER_RELEASE["sha256"], "applied")
+                and re.fullmatch(ID, history[0][3]), "fixture v29 release or installation batch is invalid")
+        require(len(physical) == 1 and physical[0][1:] == ("mantis-execution:mysql-runtime-cutover:v29", "0")
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", physical[0][0])
+                and physical[0][0] != "00000000-0000-0000-0000-000000000000", "fixture v29 physical journal differs")
+        batch, journal_id = history[0][3], physical[0][0]
+        evidence = {"cutover_plan_sha256": batch, "cutover_journal_id": journal_id}
+        output = self.cql(f"SELECT scope,receipt,ttl(receipt) AS expires FROM {KEYSPACE}.{CUTOVER_TABLE};", credentials=credentials)
+        if phase == "cutover-authorize":
+            require(not table_rows(output, ("scope", "receipt", "expires")) and re.search(r"(?m)^\s*\(0 rows?\)\s*$", output),
+                    "fixture v29 decision journal is not explicitly empty")
+        else:
+            require(all(self.state[key] == value for key, value in evidence.items()), "fixture v29 installation changed")
+            evidence["cutover_sha256"] = check_cutover(output, journal_id, batch, previous)
+        return evidence
 
     def bootstrap(self):
         require(not self.state_path.exists(), "fixture scratch was already used")
@@ -613,14 +688,19 @@ client_encryption_options:
         restorer = (RESTORER, setting("MANTIS_EXECUTION_SCYLLADB_RETURN_RESTORER_PASSWORD", GO_SECRET))
         require(auditor[1] != restorer[1], "auditor and restorer credentials must be independent")
         recommission = phase.startswith("recommission-")
+        cutover = phase.startswith("cutover-")
         decision = None
         if phase in ("recommission-authorize", "recommission-verify"):
             decision = (DECISION, setting(DECISION_PASSWORD, GO_SECRET))
             require(decision[1] not in (auditor[1], restorer[1]), "decision credentials must be independent")
         worker = None
-        if phase in ("recommission-worker-check", "recommission-stage-work", "recommission-seal-work"):
+        if cutover or phase in ("recommission-worker-check", "recommission-stage-work", "recommission-seal-work"):
             worker = (WORKER, setting(WORKER_PASSWORD, GO_SECRET))
             require(worker[1] not in (auditor[1], restorer[1]), "Worker credentials must be independent")
+        signer = None
+        if phase in ("cutover-authorize", "cutover-verify"):
+            signer = (CUTOVER, setting(CUTOVER_PASSWORD, GO_SECRET))
+            require(signer[1] not in (auditor[1], restorer[1], worker[1]), "cutover credentials must be independent")
         closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
         catalog = dict(closed, **{ADMIN: (True, True)})
         apply = dict(closed, **{RESTORER: (False, True)})
@@ -629,10 +709,15 @@ client_encryption_options:
         authorize = dict(verify, **{DECISION: (False, True)})
         commissioned = dict(verify, **{WORKER: (False, True)})
         staging = dict(commissioned, **{ADMIN: (True, True)})
+        retired = dict(verify, **{WORKER: (False, False)})
+        installing = dict(retired, **{ADMIN: (True, True)})
+        signing = dict(retired, **{CUTOVER: (False, True)})
         before, after = {"catalog": (closed, catalog), "apply": (catalog, apply), "verify": (apply, verify),
                          "recommission-catalog": (verify, install), "recommission-authorize": (install, authorize),
                          "recommission-verify": (authorize, verify), "recommission-worker-check": (verify, commissioned),
-                         "recommission-stage-work": (commissioned, staging), "recommission-seal-work": (staging, commissioned)}[phase]
+                         "recommission-stage-work": (commissioned, staging), "recommission-seal-work": (staging, commissioned),
+                         "cutover-catalog": (commissioned, installing), "cutover-authorize": (installing, signing),
+                         "cutover-verify": (signing, retired)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -647,6 +732,8 @@ client_encryption_options:
             digest = self.recommission_evidence(phase, auditor)
             if digest:
                 evidence["decision_sha256"] = digest
+        if cutover:
+            evidence = self.cutover_evidence(phase, auditor)
         self.record(phase=phase + "-pending")
         self.stop("product")
         self.start("socket")
@@ -656,19 +743,26 @@ client_encryption_options:
         self.release(release)
         if recommission:
             require(self.recommission_evidence(phase) == digest, "fixture decision changed before isolated maintenance")
+        if cutover:
+            require(self.cutover_evidence(phase) == evidence, "fixture cutover evidence changed before isolated maintenance")
         self.check_container("socket")
         self.step = f"performing isolated {phase} role changes"
         if phase in ("catalog", "recommission-catalog", "recommission-stage-work"):
             self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=true;")
-        elif phase in ("apply", "recommission-authorize"):
-            (role, password), tables = (decision, (DECISION_TABLE,)) if decision else (restorer, TABLES)
+        elif phase == "cutover-catalog":
+            self.exact_grants(WORKER)
+            self.roles({WORKER: (False, True)}, of=WORKER)
+            self.cql(f"ALTER ROLE {WORKER} WITH LOGIN=false;\nALTER ROLE {ADMIN} WITH LOGIN=true;")
+        elif phase in ("apply", "recommission-authorize", "cutover-authorize"):
+            (role, password), tables = {"apply": (restorer, TABLES), "recommission-authorize": (decision, (DECISION_TABLE,)),
+                                        "cutover-authorize": (signer, (CUTOVER_TABLE,))}[phase]
             grants = "\n".join(f"GRANT {permission} ON TABLE {KEYSPACE}.{table} TO {role};"
                                for table in tables for permission in ("SELECT", "MODIFY"))
             self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=false;\n"
                      f"CREATE ROLE {role} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{password}';\n" + grants)
             self.exact_grants(role, tables)
-            if decision:
-                self.roles({DECISION: (False, True)}, of=DECISION)
+            if decision or signer:
+                self.roles({role: (False, True)}, of=role)
         elif phase == "verify":
             evidence["restore_sha256"] = check_journal(self.cql(f"SELECT scope,receipt FROM {KEYSPACE}.{JOURNAL};"))
             self.cql(f"ALTER ROLE {RESTORER} WITH LOGIN=false;")
@@ -681,9 +775,10 @@ client_encryption_options:
         elif phase == "recommission-seal-work":
             self.cql(f"ALTER ROLE {ADMIN} WITH LOGIN=false;")
         else:
-            self.exact_grants(DECISION, (DECISION_TABLE,))
-            self.roles({DECISION: (False, True)}, of=DECISION)
-            self.cql(f"DROP ROLE {DECISION};")
+            role, table = (CUTOVER, CUTOVER_TABLE) if cutover else (DECISION, DECISION_TABLE)
+            self.exact_grants(role, (table,))
+            self.roles({role: (False, True)}, of=role)
+            self.cql(f"DROP ROLE {role};")
         self.roles(after)
         self.stop("socket")
         self.start("product")
@@ -692,22 +787,27 @@ client_encryption_options:
         self.roles(after, auditor)
         if recommission:
             require(self.recommission_evidence(phase, auditor) == digest, "fixture decision changed across maintenance")
+        if cutover:
+            self.release(release, auditor)
+            require(self.cutover_evidence(phase, auditor) == evidence, "fixture cutover evidence changed across maintenance")
         login = {"catalog": admin, "apply": restorer, "recommission-catalog": admin,
                  "recommission-authorize": decision, "recommission-worker-check": worker,
-                 "recommission-stage-work": admin}.get(phase)
+                 "recommission-stage-work": admin, "cutover-catalog": admin, "cutover-authorize": signer}.get(phase)
         if login is not None:
             self.identity(login)
-        if worker:
+        if worker and not cutover:
             self.exact_grants(WORKER, credentials=worker)
             self.roles({WORKER: (False, True)}, worker, of=WORKER)
         denied = {"catalog": [], "apply": [admin], "verify": [admin, restorer],
                   "recommission-catalog": [restorer], "recommission-authorize": [admin, restorer],
                   "recommission-verify": [admin, restorer, decision], "recommission-worker-check": [admin, restorer],
-                  "recommission-stage-work": [restorer], "recommission-seal-work": [admin, restorer]}
+                  "recommission-stage-work": [restorer], "recommission-seal-work": [admin, restorer],
+                  "cutover-catalog": [restorer, worker], "cutover-authorize": [admin, restorer, worker],
+                  "cutover-verify": [admin, restorer, worker, signer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")
-        if phase in ("verify", "recommission-verify", "recommission-worker-check", "recommission-seal-work"):
+        if cutover or phase in ("verify", "recommission-verify", "recommission-worker-check", "recommission-seal-work"):
             clients = self.cql("SELECT username FROM system.clients;", credentials=auditor)
             require(all(row == (AUDITOR,) for row in table_rows(clients, ("username",))),
                     "fixture still has an authenticated non-auditor client")
@@ -730,7 +830,7 @@ client_encryption_options:
 
 def main():
     require(len(sys.argv) == 2 and sys.argv[1] in ("bootstrap", *PREVIOUS, "cleanup"),
-            "expected a fixture bootstrap, restore, recommission or cleanup phase")
+            "expected a fixture bootstrap, restore, recommission, cutover or cleanup phase")
     phase = sys.argv[1]
     fixture = Fixture()
     with (fixture.root / "lock").open("a") as lock:

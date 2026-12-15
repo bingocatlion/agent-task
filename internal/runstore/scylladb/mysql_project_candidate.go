@@ -40,6 +40,7 @@ type mySQLScyllaTarget struct {
 	restoreRecords map[string][]byte
 	restoreCatalog *scyllaProjectRestoreCatalog
 	recommission   *scyllaWorkerRecommission
+	cutoverCatalog *scyllaProjectCutoverCatalog
 }
 
 func (candidate MySQLScyllaCandidate) validate() error {

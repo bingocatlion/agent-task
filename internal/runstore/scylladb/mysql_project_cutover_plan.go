@@ -156,11 +156,22 @@ func (target *mySQLScyllaTarget) readCutoverTables(ctx context.Context, baseline
 	rows := target.admin.QueryWithContext(ctx, query, target.candidate.Administrator.Keyspace).Consistency(gocql.One).Iter()
 	var current []MySQLScyllaCutoverTable
 	var row MySQLScyllaCutoverTable
+	var cutoverID gocql.UUID
 	for rows.Scan(&row.Name, &row.ID) {
+		if row.Name == scyllaProjectCutoverTable && target.cutoverCatalog != nil {
+			if cutoverID != (gocql.UUID{}) || row.ID == (gocql.UUID{}) || row.ID != target.cutoverCatalog.tableID {
+				return nil, errors.Join(errors.New("ScyllaDB cutover found a different v29 journal table"), rows.Close())
+			}
+			cutoverID = row.ID
+			continue
+		}
 		current = append(current, row)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, errors.New("ScyllaDB cutover could not read the physical table identities")
+	}
+	if target.cutoverCatalog != nil && cutoverID != target.cutoverCatalog.tableID {
+		return nil, errors.New("ScyllaDB cutover could not verify the v29 journal identity")
 	}
 	return baseline.matchCutoverTables(target.recommission.catalog, current)
 }

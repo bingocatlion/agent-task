@@ -208,9 +208,15 @@ func (db catalogDB) catalogLWT(ctx context.Context, query string, args ...any) (
 }
 
 func (db catalogDB) prepare(ctx context.Context, step catalogMigration) (catalogRecord, error) {
+	return db.prepareWithBatch(ctx, step, rand.Text())
+}
+
+// An existing LWT winner is returned unchanged. Callers requiring a specific
+// batch must compare the serial result with their independently verified pin.
+func (db catalogDB) prepareWithBatch(ctx context.Context, step catalogMigration, batch string) (catalogRecord, error) {
 	query := `INSERT INTO ` + db.historyTable() + ` (version, filename, sha256, batch_id, state, started_at)
 		VALUES (?, ?, ?, ?, ?, toTimestamp(now())) IF NOT EXISTS`
-	_, writeErr := db.catalogLWT(ctx, query, step.Version, step.Filename, step.SHA256, rand.Text(), catalogPrepared)
+	_, writeErr := db.catalogLWT(ctx, query, step.Version, step.Filename, step.SHA256, batch, catalogPrepared)
 	row, err := db.serialRecord(ctx, step.Version)
 	if err != nil && writeErr != nil {
 		return catalogRecord{}, catalogFailure(ctx, "ScyllaDB execution migration preparation could not be confirmed")

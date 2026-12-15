@@ -349,6 +349,7 @@ export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$workload_test"
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$runner"
+if [[ -n $runner ]]; then export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CUTOVER_AUTHORITY=1; fi
 export TMPDIR="$scratch/test-tmp"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN="fixture:$(cat -- "$scratch/mysql-admin.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN="fixture_reader:$(cat -- "$scratch/mysql-reader.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
@@ -364,6 +365,7 @@ test_status=0
 if (( test_status != 0 )); then exit "$test_status"; fi
 phases=(catalog apply verify recommission-catalog recommission-authorize recommission-verify recommission-worker-check)
 if [[ -n $workload_test ]]; then phases+=(recommission-stage-work recommission-seal-work); fi
+if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify); fi
 for phase in "${phases[@]}"; do
   if ! grep -Fq "restore socket fixture $phase verified owned Docker resources" "$scratch/test.raw"; then
     printf 'Missing successful Scylla maintenance transition %s\n' "$phase" >> "$scratch/test.raw"
@@ -378,12 +380,19 @@ if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_PLAN verified a read-onl
   printf 'Missing read-only ordinary cutover planning evidence\n' >> "$scratch/test.raw"
   exit 1
 fi
+if [[ -n $runner ]] && ! grep -Fq 'RECOMMISSION_CUTOVER_AUTHORITY verified v29 installation, both MySQL fences and independent terminal replay' "$scratch/test.raw"; then
+  printf 'Missing verified ordinary runtime cutover authority evidence\n' >> "$scratch/test.raw"
+  exit 1
+fi
 subtests=(mysql_return_post_write_audit mysql_return_restore_project mysql_return_restore_project/worker_recommission_plan \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation \
   mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process)
 if [[ -n $workload_test ]]; then
   subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload)
+fi
+if [[ -n $runner ]]; then
+  subtests+=(mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority)
 fi
 for subtest in "${subtests[@]}"; do
   if ! grep -Fq -- "--- PASS: $test_name/$subtest (" "$scratch/test.raw"; then

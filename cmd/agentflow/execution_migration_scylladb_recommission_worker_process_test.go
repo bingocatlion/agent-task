@@ -33,7 +33,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerProcess(t *testin
 
 func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testing.T, candidate reverseCandidateFixture,
 	worker scylladb.ConnectionConfig, auditorRole, auditorPassword string, verified []byte, workload *scylladb.MySQLScyllaRecommissionWorkload,
-) {
+) []byte {
 	t.Helper()
 	const prefix = "fixture-recommission"
 	const ready = "ScyllaDB execution Worker ready worker_id="
@@ -292,11 +292,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 		t.Fatal("Worker restart changed the committed workload evidence")
 	}
 	if workload != nil && f.recommissionRunnerSession != "" {
-		testScyllaCutoverPlanFixture(t, digest, worker.Username, workload, cutoverPlan)
+		plan := testScyllaCutoverPlanFixture(t, digest, worker.Username, workload, cutoverPlan)
 		if remaining, _ := heartbeat(); remaining != "" || !bytes.Equal(before, commandEvidence()) {
 			t.Fatal("read-only cutover planning published a heartbeat or changed native workload evidence")
 		}
+		return plan
 	}
+	return nil
 }
 
 const scyllaRecommissionWorkloadFixtureBinaryEnv = scyllaMigrationFixturePrefix + "RECOMMISSION_WORKLOAD_BINARY"

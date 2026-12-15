@@ -45,6 +45,8 @@ type mysqlScyllaMigrationFlags struct {
 	verifiedStage, runtimeRole        string
 	authorization, reverseFence       string
 	cutoverAPI, cutoverWorker         string
+	cutoverPlan, cutoverInstalled     string
+	cutoverDecisionRole               string
 	reverseCandidate                  mysqlScyllaReverseCandidateFlags
 }
 
@@ -58,16 +60,19 @@ func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFl
 	fs.StringVar(&settings.reverseFence, scyllaReverseFenceFlag, "", "exact ScyllaDB reverse source fence receipt SHA-256 including newline")
 	fs.StringVar(&settings.cutoverAPI, scyllaCutoverAPIRoleFlag, "", "prospective distinct ScyllaDB execution API role for the offline cutover plan")
 	fs.StringVar(&settings.cutoverWorker, scyllaCutoverWorkerRoleFlag, "", "prospective distinct ScyllaDB execution Worker role for the offline cutover plan")
+	fs.StringVar(&settings.cutoverPlan, scyllaCutoverPlanFlag, "", "independently verified ScyllaDB cutover plan SHA-256 including newline")
+	fs.StringVar(&settings.cutoverInstalled, scyllaCutoverInstalledFlag, "", "independently verified v29 installation receipt SHA-256 including newline")
+	fs.StringVar(&settings.cutoverDecisionRole, scyllaCutoverDecisionRoleFlag, "", "dedicated ScyllaDB runtime cutover decision writer")
 	registerScyllaReverseCandidateFlags(fs, &settings.reverseCandidate)
 	return &settings
 }
 
 func isMySQLScyllaMigrationAction(action string) bool {
 	switch action {
-	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction, migrationScyllaCutoverPlan:
+	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction:
 		return true
 	default:
-		return isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) || isScyllaReverseCandidateAction(action)
+		return isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) || isScyllaReverseCandidateAction(action) || isScyllaCutoverAction(action)
 	}
 }
 
@@ -96,6 +101,12 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 			return
 		}
+		if isScyllaCutoverAction(action) {
+			if !isScyllaCutoverFlag(action, option.Name) {
+				err = fmt.Errorf("-%s cannot be used with %s", option.Name, action)
+			}
+			return
+		}
 		if isScyllaReverseCandidateAction(action) {
 			if !isScyllaReverseCandidateFlag(option.Name, action) {
 				err = fmt.Errorf("-%s cannot be used with %s", option.Name, action)
@@ -105,15 +116,11 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 		switch option.Name {
 		case "db-driver", "db-action":
 			return
-		case scyllaCutoverAPIRoleFlag, scyllaCutoverWorkerRoleFlag:
-			if action == migrationScyllaCutoverPlan {
-				return
-			}
 		case "mysql-dsn":
 			err = fmt.Errorf("%s uses role-specific environment credentials; remove -mysql-dsn", action)
 			return
 		case "db-project":
-			if action != migrationScyllaIdentityAction && action != migrationScyllaCutoverPlan {
+			if action != migrationScyllaIdentityAction {
 				return
 			}
 		case "db-migration-batch", "db-migration-source-sha256", scyllaSourceIdentityFlag, scyllaCandidateIdentityFlag:
@@ -154,6 +161,9 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 ) error {
 	if action == migrationScyllaCutoverPlan {
 		return writeMySQLScyllaCutoverPlan(ctx, driver, settings.cutoverAPI, settings.cutoverWorker, out)
+	}
+	if isScyllaCutoverAction(action) {
+		return writeMySQLScyllaCutoverMaintenance(ctx, driver, action, settings, out)
 	}
 	if isScyllaReverseCandidateAction(action) {
 		return writeScyllaReverseCandidate(ctx, driver, action, sourceProject, batch, sourceSHA, settings, out)

@@ -34,6 +34,7 @@ CONTROL = "MANTIS_EXECUTION_TEST_RESTORE_CONTROLLER_"
 FIXTURE = "MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_"
 IMAGE = "scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e"
 VERSION = "2026.2.12"
+CONTAINER_USER = "0:0"
 KEYSPACE = "mantis_test_mysql_scylla_stage"
 ADMIN, STAGER, READER = "cassandra", "fixture_stage", "fixture_verify"
 AUDITOR = "fixture_scylla_return_auditor"
@@ -253,6 +254,7 @@ client_encryption_options:
         settings = item["NetworkSettings"]
         require(item["Name"] == "/" + self.name and item["Image"] == self.state["image"]
                 and item["Config"]["Entrypoint"] == ["/usr/bin/scylla"]
+                and item["Config"]["User"] == CONTAINER_USER
                 and item["Config"]["Cmd"] == SCYLLA and not host["Privileged"]
                 and not host.get("CapAdd") and not host.get("Devices") and not host.get("DeviceRequests")
                 and host.get("SecurityOpt") == ["no-new-privileges"] and host.get("IpcMode") == "private"
@@ -308,6 +310,7 @@ client_encryption_options:
         self.record(mode=mode)
         container = self.checked("container", "create", "--pull", "never", "--platform", "linux/arm64",
                                  "--name", self.name, "--hostname", self.name, *self.label_args(), *network,
+                                 "--user", CONTAINER_USER,
                                  "--restart", "no", "--ipc", "private", "--security-opt", "no-new-privileges",
                                  "--ulimit", "nofile=65536:65536",
                                  "--mount", f"type=volume,source={self.volume},target={DATA},volume-nocopy",

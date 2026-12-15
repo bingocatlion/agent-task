@@ -27,7 +27,8 @@ class TestFixtureAdmission(unittest.TestCase):
         item = {
             "Name": "/" + self.controller.name,
             "Image": self.controller.state["image"],
-            "Config": {"Labels": self.controller.labels(), "Entrypoint": ["/usr/bin/scylla"], "Cmd": fixture["SCYLLA"]},
+            "Config": {"Labels": self.controller.labels(), "Entrypoint": ["/usr/bin/scylla"],
+                       "Cmd": fixture["SCYLLA"], "User": fixture["CONTAINER_USER"]},
             "HostConfig": {"Privileged": False, "SecurityOpt": ["no-new-privileges"], "IpcMode": "private",
                            "RestartPolicy": {"Name": "no"}, "NetworkMode": "none"},
             "NetworkSettings": {"Networks": {"none": {}}, "Ports": {"9042/tcp": None}},
@@ -41,6 +42,7 @@ class TestFixtureAdmission(unittest.TestCase):
         self.controller.owned_container(item, "socket")
         for label, path, value in (
             ("extra label", ("Config", "Labels", "foreign.owner"), "external"),
+            ("wrong container user", ("Config", "User"), "scylla:scylla"),
             ("wrong volume", ("Mounts", 0, "Name"), "different-data"),
             ("wrong network", ("HostConfig", "NetworkMode"), "bridge"),
             ("published socket phase", ("NetworkSettings", "Ports", "9042/tcp"), [{"HostIp": "127.0.0.1", "HostPort": "19042"}]),

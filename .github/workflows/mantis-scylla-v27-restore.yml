@@ -1,0 +1,78 @@
+name: Mantis ScyllaDB v27 restore
+
+on:
+  push:
+    branches: ['codex/mantis-scylla-restore/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    name: Authenticated ScyllaDB and MySQL restore
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Record candidate and runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = aarch64
+          EVIDENCE_DIR="$RUNNER_TEMP/mantis-scylla-restore-evidence"
+          mkdir -p "$EVIDENCE_DIR"
+          printf 'EVIDENCE_DIR=%s\n' "$EVIDENCE_DIR" >> "$GITHUB_ENV"
+          printf 'commit=%s\nref=%s\nrun=%s\nattempt=%s\n' "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$EVIDENCE_DIR/candidate.txt"
+          df -h "$RUNNER_TEMP"
+      - name: Install the execution SDK WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tool_dir="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tool_dir"
+          cd "$tool_dir"
+          archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+          printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+          tar -xzf "$archive" --strip-components=1
+          test "$("$tool_dir/wasm-bindgen" --version)" = "wasm-bindgen 0.2.130"
+          printf '%s\n' "$tool_dir" >> "$GITHUB_PATH"
+      - name: Build the execution web assets
+        run: |
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Build the native binary and restore test
+        env:
+          GOFLAGS: -buildvcs=true
+        run: |
+          go build -ldflags="-s -w" -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/agentflow-restore.test" ./cmd/agentflow
+          (cd "$RUNNER_TEMP" && sha256sum mantis-execution agentflow-restore.test) > "$EVIDENCE_DIR/binaries.sha256"
+      - name: Pull exact Linux ARM64 database images
+        run: |
+          docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+          docker pull --platform linux/arm64 scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
+      - name: Verify private maintenance admission and the full v3 restore
+        run: |
+          python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-scylla-v27-restore-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mantis-scylla-restore-evidence
+          if-no-files-found: warn
+          retention-days: 14

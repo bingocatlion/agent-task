@@ -1,8 +1,10 @@
 package repo
 
 import (
-	"agentflow/internal/domain"
 	"errors"
+
+	"agentflow/internal/analyticsreport"
+	"agentflow/internal/domain"
 )
 
 // BusinessDomainReport reuses the underlying samples for rates and percentiles.
@@ -24,62 +26,52 @@ func (r *AnalyticsRepo) BusinessDomainReport(filter domain.AnalyticsFilter, proj
 	if len(snap.DataErrors) > 0 {
 		return domain.BusinessDomainReport{}, errors.New(snap.DataErrors[0])
 	}
-	out := domain.BusinessDomainReport{Attribution: "current", GeneratedAt: snap.Summary.GeneratedAt, From: filter.From, To: filter.To, Summary: snap.Summary, Delivery: snap.Delivery, Trend: snap.Trend, Projects: []domain.BusinessDomainProjectUsage{}, BusinessDomains: []domain.BusinessDomainUsage{}}
-	groups, order := newBusinessDomainGroups(domains)
+	projectIDs := make([]string, 0, len(projects))
+	for _, project := range projects {
+		if filter.MatchesProject(project.ID) {
+			projectIDs = append(projectIDs, project.ID)
+		}
+	}
+	data, err := r.businessDeliveryEvidence(filter, projectIDs, prefetchedRuns, prefetchedEvents)
+	if err != nil {
+		return domain.BusinessDomainReport{}, err
+	}
+	out := domain.BusinessDomainReport{GeneratedAt: snap.Summary.GeneratedAt, Summary: snap.Summary, Delivery: snap.Delivery, Trend: snap.Trend}
+	input := analyticsreport.BusinessDeliveryInput{Filter: filter, Projects: projects, Domains: domains, Evidence: data}
+	if err := input.PopulateDelivery(&out); err != nil {
+		return domain.BusinessDomainReport{}, err
+	}
+	groups := map[string]*domain.BusinessDomainUsage{}
+	for i := range out.BusinessDomains {
+		group := &out.BusinessDomains[i]
+		group.CostKnown = true
+		groups[group.ID] = group
+	}
 	usage := map[string]domain.AnalyticsProjectUsage{}
 	for _, u := range snap.ProjectUsage {
 		usage[u.ProjectID] = u
 	}
 	projectDomains := map[string]string{}
-	for _, p := range projects {
-		if !filter.MatchesProject(p.ID) {
-			continue
-		}
-		projectDomains[p.ID] = p.BusinessDomainID
-		u, ok := usage[p.ID]
+	for i := range out.Projects {
+		p := &out.Projects[i]
+		projectDomains[p.ProjectID] = p.BusinessDomainID
+		u, ok := usage[p.ProjectID]
 		if !ok {
-			u = domain.AnalyticsProjectUsage{ProjectID: p.ID, CostKnown: true}
+			u = domain.AnalyticsProjectUsage{ProjectID: p.ProjectID, CostKnown: true}
 		}
-		out.Projects = append(out.Projects, domain.BusinessDomainProjectUsage{AnalyticsProjectUsage: u, Name: p.Name, BusinessDomainID: p.BusinessDomainID})
-		g := groups[p.BusinessDomainID]
-		if g == nil {
-			continue
+		p.AnalyticsProjectUsage = u
+		if group := groups[p.BusinessDomainID]; group != nil {
+			addBusinessDomainProjectUsage(group, u)
 		}
-		addBusinessDomainProjectUsage(g, u)
 	}
 	if err := r.addBusinessDeliveryCounts(snap.Deliveries, projectDomains, groups); err != nil {
-		return domain.BusinessDomainReport{}, err
-	}
-	for _, id := range order {
-		g := groups[id]
-		if g.ProjectCount > 0 {
-			out.BusinessDomains = append(out.BusinessDomains, *g)
-		}
-	}
-	if err := r.populateBusinessDeliveryMetrics(&out, filter, prefetchedRuns, prefetchedEvents); err != nil {
 		return domain.BusinessDomainReport{}, err
 	}
 	return out, nil
 }
 
-// newBusinessDomainGroups builds one usage group per business domain in the
-// given order, followed by the "未分类" group (empty ID) for projects without a
-// domain. The returned order is the output order of the report.
-func newBusinessDomainGroups(domains []domain.BusinessDomain) (map[string]*domain.BusinessDomainUsage, []string) {
-	groups := map[string]*domain.BusinessDomainUsage{}
-	order := []string{}
-	for _, d := range domains {
-		groups[d.ID] = &domain.BusinessDomainUsage{ID: d.ID, Name: d.Name, Active: d.Active, CostKnown: true}
-		order = append(order, d.ID)
-	}
-	groups[""] = &domain.BusinessDomainUsage{ID: "", Name: "未分类", Active: true, CostKnown: true}
-	order = append(order, "")
-	return groups, order
-}
-
 // addBusinessDomainProjectUsage adds one project's usage to its business domain group.
 func addBusinessDomainProjectUsage(g *domain.BusinessDomainUsage, u domain.AnalyticsProjectUsage) {
-	g.ProjectCount++
 	g.Runs += u.Runs
 	g.Success += u.Success
 	g.Failed += u.Failed

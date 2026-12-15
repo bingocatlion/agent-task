@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"agentflow/internal/analyticsreport"
+	"agentflow/internal/domain"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// BusinessDeliveryInput reads the delivery portion of an authorized report.
+// Explicit project IDs are an upper bound even for a platform administrator.
+// Recheck current assignments and domain visibility inside the evidence snapshot.
+func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.AnalyticsFilter, userID int64, admin bool) (analyticsreport.BusinessDeliveryInput, error) {
+	var zero analyticsreport.BusinessDeliveryInput
+	ids := slices.Clone(filter.ProjectIDs)
+	for _, id := range ids {
+		if id == "" || strings.TrimSpace(id) != id {
+			return zero, errors.New("invalid business report project scope")
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if filter.ProjectID != "" {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return id != filter.ProjectID })
+	}
+	filter.ProjectIDs = ids
+	if len(ids) == 0 {
+		return analyticsreport.BusinessDeliveryInput{Filter: filter}, nil
+	}
+	return transaction(ctx, r.db.Client(), func(ctx context.Context) (analyticsreport.BusinessDeliveryInput, error) {
+		in := analyticsreport.BusinessDeliveryInput{Filter: filter}
+		projects, domains, err := r.deliveryScope(ctx, ids, userID, admin)
+		if err != nil {
+			return zero, err
+		}
+		in.Projects, in.Domains = projects, domains
+		issues, err := (&IssuesRepo{db: r.db}).ListIssuesForProjects(ctx, ids)
+		if err != nil {
+			return zero, err
+		}
+		states, err := r.readBusinessMRStates(ctx, issues)
+		if err != nil {
+			return zero, err
+		}
+		runs := RunsRepo{db: r.db}
+		history, err := runs.readBusinessRunEvidence(ctx, ids)
+		if err != nil {
+			return zero, err
+		}
+		data := analyticsreport.DeliveryEvidence{Runs: history.runs, Events: history.events, Refs: map[string][]domain.DeliveryMR{}}
+		for _, issue := range issues {
+			lifecycle := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Status: issue.Status, Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, Operations: issue.Operations}
+			lifecycle.Clarification.StartedAt = issue.Clarification.StartedAt
+			data.Issues = append(data.Issues, lifecycle)
+		}
+		for _, mr := range states {
+			if mr.State == "merged" && mr.IssueID != domain.BaselinePromoteIssueID {
+				data.States = append(data.States, domain.MRDeliveryState{MRProject: mr.MRProject, MRIID: mr.MRIID, IssueID: mr.IssueID, State: mr.State, MergedAt: mr.MergedAt})
+			}
+		}
+		for _, run := range data.MergeCandidateRuns(filter) {
+			if run.ArtifactCount == 0 {
+				continue
+			}
+			refs, err := runs.businessDeliveryRefs(ctx, run)
+			if err != nil {
+				return zero, err
+			}
+			data.Refs[run.ID] = refs
+		}
+		in.Evidence = data
+		return in, nil
+	})
+}
+
+func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID int64, admin bool) ([]domain.Project, []domain.BusinessDomain, error) {
+	var projects []domain.Project
+	var domainIDs []string
+	denied := errors.New("business report project scope changed")
+	opts := options.Find().SetProjection(bson.M{"_id": 1, "owner_user_id": 1, "business_domain_id": 1, "name": 1})
+	for batch := range slices.Chunk(ids, projectReadBatchSize) {
+		cursor, err := r.db.Collection(projectEntries).Find(ctx, bson.M{"_id": bson.M{"$in": batch}, "archived_at_ns": nil}, opts)
+		if err != nil {
+			return nil, nil, err
+		}
+		var docs []projectDoc
+		if err := cursor.All(ctx, &docs); err != nil {
+			return nil, nil, err
+		}
+		if len(docs) != len(batch) {
+			return nil, nil, denied
+		}
+		for _, doc := range docs {
+			if doc.BusinessDomainID != "" {
+				domainIDs = append(domainIDs, doc.BusinessDomainID)
+			} else if !admin && (userID <= 0 || doc.OwnerID != userID) {
+				return nil, nil, denied
+			}
+			projects = append(projects, domain.Project{ID: doc.ID, Name: doc.Name, BusinessDomainID: doc.BusinessDomainID})
+		}
+	}
+	slices.Sort(domainIDs)
+	var domains []domain.BusinessDomain
+	for batch := range slices.Chunk(slices.Compact(domainIDs), projectReadBatchSize) {
+		cursor, err := r.db.Collection(businessDomainEntries).Find(ctx, idFilter(bson.M{"$in": batch}))
+		if err != nil {
+			return nil, nil, err
+		}
+		var docs []businessDomainDoc
+		if err := cursor.All(ctx, &docs); err != nil {
+			return nil, nil, err
+		}
+		if !admin && len(docs) != len(batch) {
+			return nil, nil, denied
+		}
+		for _, doc := range docs {
+			if !admin && (userID <= 0 || !slices.Contains(doc.ViewerIDs, userID) && !slices.Contains(doc.ManagerIDs, userID)) {
+				return nil, nil, denied
+			}
+			domains = append(domains, domain.BusinessDomain{ID: doc.ID, Name: doc.Name, Active: doc.Active})
+		}
+	}
+	slices.SortFunc(projects, func(a, b domain.Project) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
+	slices.SortFunc(domains, func(a, b domain.BusinessDomain) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	return projects, domains, nil
+}
+
+// Match the SQL adapter's created_at, id ordering. Only MR-bearing artifacts
+// of the in-window candidate runs need their inline or chunked content.
+func (r *RunsRepo) businessDeliveryRefs(ctx context.Context, run domain.Run) ([]domain.DeliveryMR, error) {
+	cursor, err := r.db.Collection(runEntries).Find(ctx, runKindFilter(run.ID, artifactEntry), options.Find().SetSort(bson.D{{Key: "position", Value: 1}}))
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	count := 0
+	for cursor.Next(ctx) {
+		var entry runEntry
+		if err := cursor.Decode(&entry); err != nil {
+			return nil, err
+		}
+		if entry.Position != int64(count) {
+			return nil, errors.New("invalid business report artifact order")
+		}
+		count++
+		artifact, err := decodeArtifact(entry)
+		if err != nil {
+			return nil, err
+		}
+		if domain.MRArtifactPriority(artifact.Name, artifact.Path, artifact.NodeID) <= 0 {
+			continue
+		}
+		if err := r.hydrateArtifact(ctx, &artifact); err != nil {
+			return nil, err
+		}
+		if strings.Contains(artifact.Content, "merge_requests/") {
+			run.Artifacts = append(run.Artifacts, artifact)
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	if count != run.ArtifactCount {
+		return nil, errors.New("incomplete business report artifacts")
+	}
+	slices.SortFunc(run.Artifacts, func(a, b domain.Artifact) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	return domain.ResolveRunDeliveryMRs(run, nil), nil
+}

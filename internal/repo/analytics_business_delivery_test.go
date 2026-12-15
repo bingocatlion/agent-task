@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 )
 
@@ -128,8 +129,22 @@ func checkBusinessDeliveryMetrics(t *testing.T, s *Store) {
 	makeReport := func() domain.BusinessDomainReport {
 		return domain.BusinessDomainReport{Projects: append([]domain.BusinessDomainProjectUsage(nil), projects...), BusinessDomains: []domain.BusinessDomainUsage{{ID: prefix}}}
 	}
+	populate := func(out *domain.BusinessDomainReport, filter domain.AnalyticsFilter, runs []domain.Run, events map[string][]domain.RunEvent) error {
+		input := analyticsreport.BusinessDeliveryInput{Filter: filter, Domains: []domain.BusinessDomain{{ID: prefix}}}
+		var ids []string
+		for _, p := range out.Projects {
+			ids = append(ids, p.ProjectID)
+			input.Projects = append(input.Projects, domain.Project{ID: p.ProjectID, BusinessDomainID: p.BusinessDomainID})
+		}
+		data, err := s.businessDeliveryEvidence(filter, ids, runs, events)
+		if err != nil {
+			return err
+		}
+		input.Evidence = data
+		return input.PopulateDelivery(out)
+	}
 	out := makeReport()
-	if err := s.populateBusinessDeliveryMetrics(&out, filter, nil, nil); err != nil {
+	if err := populate(&out, filter, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	m := out.DeliveryMetrics
@@ -165,13 +180,13 @@ func checkBusinessDeliveryMetrics(t *testing.T, s *Store) {
 		t.Fatalf("trend must use reporting timezone: %+v", out.DeliveryTrend)
 	}
 	empty := domain.BusinessDomainReport{}
-	if err := s.populateBusinessDeliveryMetrics(&empty, filter, nil, nil); err != nil || empty.DeliveryMetrics.CompletedIssues != 0 || len(empty.DeliveryTrend) != 0 {
+	if err := populate(&empty, filter, nil, nil); err != nil || empty.DeliveryMetrics.CompletedIssues != 0 || len(empty.DeliveryTrend) != 0 {
 		t.Fatalf("empty authorized scope leaked data: %+v, %v", empty, err)
 	}
 	for grain, want := range map[string]string{"week": "2026-W43", "month": "2026-10"} {
 		filter.Grain = grain
 		out = makeReport()
-		if err := s.populateBusinessDeliveryMetrics(&out, filter, nil, nil); err != nil || len(out.DeliveryTrend) != 1 || out.DeliveryTrend[0].Date != want {
+		if err := populate(&out, filter, nil, nil); err != nil || len(out.DeliveryTrend) != 1 || out.DeliveryTrend[0].Date != want {
 			t.Fatalf("%s buckets: %+v, %v", grain, out.DeliveryTrend, err)
 		}
 	}
@@ -187,7 +202,7 @@ func checkBusinessDeliveryMetrics(t *testing.T, s *Store) {
 		t.Fatalf("prefetch returned no run evidence: runs=%d events=%d", len(prefetchedRuns), len(prefetchedEvents))
 	}
 	reused := makeReport()
-	if err := s.populateBusinessDeliveryMetrics(&reused, filter, prefetchedRuns, prefetchedEvents); err != nil {
+	if err := populate(&reused, filter, prefetchedRuns, prefetchedEvents); err != nil {
 		t.Fatal(err)
 	}
 	wantMetrics, gotMetrics := m, reused.DeliveryMetrics

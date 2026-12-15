@@ -169,9 +169,14 @@ func (r *RunsRepo) appendBusinessRuns(ctx context.Context, filter bson.D, out *b
 			continue
 		}
 		counts[run.ID] = doc.NodeCount
+		// Preserve only the frozen fields used to match MR artifacts to repositories.
+		var repos []domain.RepositoryContext
+		for _, rc := range run.RepositoryContexts() {
+			repos = append(repos, domain.RepositoryContext{RepositoryID: rc.RepositoryID, GongfengProjectID: rc.GongfengProjectID, AlignOnly: rc.AlignOnly})
+		}
 		wf := run.WorkflowSnapshot
 		out.runs = append(out.runs, domain.Run{
-			ID: run.ID, Kind: run.Kind, WorkflowID: run.WorkflowID, Status: run.Status, Usage: run.Usage,
+			ID: run.ID, Kind: run.Kind, Repositories: repos, WorkflowID: run.WorkflowID, Status: run.Status, Usage: run.Usage,
 			ToolCalls: run.ToolCalls, ArtifactCount: doc.ArtifactCount, TelemetrySequence: run.TelemetrySequence,
 			LogSequence: run.LogSequence, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt,
 			WorkflowSnapshot: domain.WorkflowDefinition{ID: wf.ID, Name: wf.Name, Version: wf.Version,

@@ -48,22 +48,13 @@ func (r *AnalyticsRepo) businessDeliveryIssues(projectIDs []string) ([]domain.Is
 	return issues, nil
 }
 
-// populateBusinessDeliveryMetrics 计算业务域交付指标。prefetchedRuns/prefetchedEvents
-// 可复用调用方已经取回的同一批 run 摘要与计时事件（业务域报表路径），传 nil 则
-// 自行查询，两种方式的入参与结果完全一致。
-func (r *AnalyticsRepo) populateBusinessDeliveryMetrics(out *domain.BusinessDomainReport, filter domain.AnalyticsFilter, prefetchedRuns []domain.Run, prefetchedEvents map[string][]domain.RunEvent) error {
-	projectIDs := make([]string, 0, len(out.Projects))
-	for _, p := range out.Projects {
-		if filter.MatchesProject(p.ProjectID) {
-			projectIDs = append(projectIDs, p.ProjectID)
-		}
-	}
+func (r *AnalyticsRepo) businessDeliveryEvidence(filter domain.AnalyticsFilter, projectIDs []string, prefetchedRuns []domain.Run, prefetchedEvents map[string][]domain.RunEvent) (analyticsreport.DeliveryEvidence, error) {
 	if len(projectIDs) == 0 {
-		return analyticsreport.PopulateBusinessDeliveryMetrics(out, filter, analyticsreport.DeliveryEvidence{})
+		return analyticsreport.DeliveryEvidence{}, nil
 	}
 	issues, err := r.businessDeliveryIssues(projectIDs)
 	if err != nil {
-		return err
+		return analyticsreport.DeliveryEvidence{}, err
 	}
 	// The completion window must not truncate earlier attempts or their tokens.
 	// RunSummariesFor omits heavy outputs/logs and retains legacy issue -> project
@@ -72,7 +63,7 @@ func (r *AnalyticsRepo) populateBusinessDeliveryMetrics(out *domain.BusinessDoma
 	if runs == nil {
 		runs, err = r.runs.RunSummariesFor(domain.AnalyticsFilter{ProjectIDs: projectIDs}, "")
 		if err != nil {
-			return err
+			return analyticsreport.DeliveryEvidence{}, err
 		}
 	}
 	timingEvents := prefetchedEvents
@@ -83,14 +74,14 @@ func (r *AnalyticsRepo) populateBusinessDeliveryMetrics(out *domain.BusinessDoma
 		}
 		timingEvents, err = r.runs.runTimingEvents(runIDs)
 		if err != nil {
-			return err
+			return analyticsreport.DeliveryEvidence{}, err
 		}
 	}
 	var mrs []mrDeliveryStateRow
 	q := r.DB.Table("mr_delivery_states AS mr").Select("mr.*").Joins("JOIN issues AS issue ON issue.id = mr.issue_id").
 		Where("issue.project_id IN ? AND mr.state = ? AND mr.issue_id <> ?", projectIDs, "merged", domain.BaselinePromoteIssueID)
 	if err := q.Find(&mrs).Error; err != nil {
-		return err
+		return analyticsreport.DeliveryEvidence{}, err
 	}
 
 	data := analyticsreport.DeliveryEvidence{Issues: issues, Runs: runs, Events: timingEvents, States: make([]domain.MRDeliveryState, 0, len(mrs))}
@@ -99,7 +90,7 @@ func (r *AnalyticsRepo) populateBusinessDeliveryMetrics(out *domain.BusinessDoma
 	}
 	data.Refs, err = r.businessDeliveryMRs(data.MergeCandidateRuns(filter))
 	if err != nil {
-		return err
+		return analyticsreport.DeliveryEvidence{}, err
 	}
-	return analyticsreport.PopulateBusinessDeliveryMetrics(out, filter, data)
+	return data, nil
 }

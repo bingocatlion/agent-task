@@ -254,24 +254,28 @@ func (r *DeliveryRepo) BusinessMREvidence(ctx context.Context, projectIDs []stri
 		if err != nil {
 			return nil, err
 		}
-		out := []domain.MRDeliveryState{}
-		for batch := range slices.Chunk(issues, projectReadBatchSize) {
-			ids := make([]string, len(batch))
-			for i, issue := range batch {
-				if strings.TrimSpace(issue.ID) == "" {
-					return nil, errors.New("invalid business report issue ID")
-				}
-				ids[i] = issue.ID
-			}
-			rows, err := r.readStates(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue")
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, rows...)
-		}
-		slices.SortFunc(out, func(a, b domain.MRDeliveryState) int {
-			return cmp.Or(cmp.Compare(a.IssueID, b.IssueID), cmp.Compare(a.MRProject, b.MRProject), cmp.Compare(a.MRIID, b.MRIID))
-		})
-		return out, nil
+		return r.readBusinessMRStates(ctx, issues)
 	})
+}
+
+func (r *DeliveryRepo) readBusinessMRStates(ctx context.Context, issues []domain.Issue) ([]domain.MRDeliveryState, error) {
+	out := []domain.MRDeliveryState{}
+	for batch := range slices.Chunk(issues, projectReadBatchSize) {
+		ids := make([]string, len(batch))
+		for i, issue := range batch {
+			if strings.TrimSpace(issue.ID) == "" {
+				return nil, errors.New("invalid business report issue ID")
+			}
+			ids[i] = issue.ID
+		}
+		rows, err := r.readStates(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	slices.SortFunc(out, func(a, b domain.MRDeliveryState) int {
+		return cmp.Or(cmp.Compare(a.IssueID, b.IssueID), cmp.Compare(a.MRProject, b.MRProject), cmp.Compare(a.MRIID, b.MRIID))
+	})
+	return out, nil
 }

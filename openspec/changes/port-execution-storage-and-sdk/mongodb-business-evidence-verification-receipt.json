@@ -1,0 +1,21 @@
+{
+  "status": "mongodb_live_scoped_issue_and_timing_evidence_verified",
+  "sourceCommit": "83be37d00605bd7965e08daba1d05c5d964341c8",
+  "fixture": {
+    "database": "MongoDB 7.0.34",
+    "topology": "disposable single-member writable replica set",
+    "race": true
+  },
+  "verified": [
+    "Fixed Workbench GET /api/issues selects the authorized project scope in MongoDB. Malformed documents in another project do not affect the authorized reader, and malformed evidence in scope is reported.",
+    "Mongo scoped listings preserve order and deletion-in-progress records and omit image records from the storage projection.",
+    "Mongo Run details and live stream use the same batch timing reader. The fixture verifies multiple ID batches, long timing histories, equal-timestamp retries, scope isolation and correct errors.",
+    "Five storage tests and one HTTP test passed without skips. The disposable container and its two volumes were removed."
+  ],
+  "acceptanceScope": "Production issue listing and Run detail timing backed by MongoDB. The report needs the remaining authorized aggregate and merge-request data before activation.",
+  "evidenceSHA256": {
+    "mongo-business-evidence-runstore-race.log": "c8e6f21ea8f1e4e4723d29ab273619d916c2bc4c09d177a442470f9a05a7ec34",
+    "mongo-business-evidence-http-race.log": "d5c190f6cd9bc7052c17e4648c14385affbda19bce23b48b56147cb3644bfc0f",
+    "mongo-business-evidence-cleanup.log": "451af24c86babe224466d15adcf4abddb270789fe6493b9d4499277605f0657e"
+  }
+}

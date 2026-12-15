@@ -39,6 +39,7 @@ type ScyllaMySQLReconciliationPlan struct {
 	RunnerEvents              int                                            `json:"runnerEvents"`
 	ObservedRunTimelineEvents int                                            `json:"observedRunTimelineEvents"`
 	NodeApprovals             int                                            `json:"nodeApprovals"`
+	NeverLeasedCancellations  int                                            `json:"neverLeasedCancellations,omitempty"`
 	NativeCleanupReceipts     int                                            `json:"nativeCleanupReceipts"`
 	ReleasedQueueTickets      int                                            `json:"releasedQueueTickets"`
 	RequiredTextWidths        map[string]int                                 `json:"requiredTextWidths"`
@@ -113,6 +114,7 @@ type scyllaReconciliationRun struct {
 	key         string
 	fingerprint string
 	script      fixedNativeScriptEvidence
+	neverLeased *FixedAdmissionTicket
 	cleanup     fixedNativeCleanupEvidence
 	approval    *fixedNativeApprovalEvidence
 	issue       *scyllaIssueDispatchReceipt
@@ -273,9 +275,7 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 		out.run.AdmissionState != FixedAdmissionReleased || out.run.ExecutionContext.ProjectID != project ||
 		json.Unmarshal(row.cell("fixed_admission"), &admission) != nil || admission.Auto != nil || admission.Settled == nil || !verifyRunTicket(*admission.Settled, FixedAdmissionReleased) ||
 		json.Unmarshal(row.cell("native_script"), &out.script) != nil || out.script.Result == nil || out.script.Result.RunnerLeaseExpired ||
-		json.Unmarshal(row.cell("native_cleanup"), &out.cleanup) != nil || !out.cleanup.authorizesReleased(*admission.Settled) || out.cleanup.Source != *out.script.Result ||
-		out.cleanup.Held.RunID != out.run.ID || out.script.RunnerID != out.run.ExecutionContext.ExecutionRunnerID ||
-		out.cleanup.Held.RunnerID != out.script.RunnerID || out.run.WorkspaceCleanedAt.UnixMilli() != out.cleanup.Receipt.CompletedMS {
+		out.script.RunnerID != out.run.ExecutionContext.ExecutionRunnerID {
 		return out, errors.New("ScyllaDB reverse reconciliation has an unproved terminal Run, cleanup or admission release")
 	}
 	if issue != nil && !validateScyllaReverseNativeIssueRun(*issue, runCommand{
@@ -285,6 +285,16 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 	}
 	// Generation is authoritative in the native lease columns, outside the Run graph.
 	out.run.Generation = int(generation)
+	if len(row.cell("native_cleanup")) == 0 {
+		if err := checkScyllaReverseCancellation(out.run, row); err != nil {
+			return out, err
+		}
+		out.neverLeased = admission.Settled
+	} else if out.script.Result.RunnerAttempt == 0 || json.Unmarshal(row.cell("native_cleanup"), &out.cleanup) != nil || !out.cleanup.authorizesReleased(*admission.Settled) || out.cleanup.Source != *out.script.Result ||
+		out.cleanup.Held.RunID != out.run.ID ||
+		out.cleanup.Held.RunnerID != out.script.RunnerID || out.run.WorkspaceCleanedAt.UnixMilli() != out.cleanup.Receipt.CompletedMS {
+		return out, errors.New("ScyllaDB reverse reconciliation has an unproved native cleanup receipt")
+	}
 	if raw := row.cell("native_approval"); len(raw) != 0 {
 		var approval fixedNativeApprovalEvidence
 		if err := json.Unmarshal(raw, &approval); err != nil || approval.Decision == nil || approval.TaskID != out.script.TaskID || approval.Source != *out.script.Result {
@@ -324,7 +334,8 @@ func readScyllaReconciliationTask(row ScyllaMySQLReverseNativeRow) (scyllaTaskRo
 	copy(state.operation[:], row.cell("operation_id"))
 	leaseExpired := row.cell("lease_expired")
 	if state.id == "" || state.owner != "" || row.number("lease_until_ms") > 0 || len(leaseExpired) != 1 || leaseExpired[0] != 0 || !state.terminal() ||
-		state.provider != "terminal" || state.version <= 0 || state.eventCursor < 0 || state.attempt < 1 || state.attempt > state.maxAttempts ||
+		state.provider != "terminal" || state.version <= 0 || state.eventCursor < 0 || state.attempt < 0 || state.attempt > state.maxAttempts ||
+		state.attempt == 0 && (row.number("lease_until_ms") != 0 || !state.neverLeasedCancellation()) ||
 		state.completed <= 0 || state.operation == (gocql.UUID{}) {
 		return scyllaTaskRow{}, errors.New("ScyllaDB reverse reconciliation found live or unsupported Runner task authority")
 	}
@@ -336,8 +347,15 @@ func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconc
 	for _, id := range slices.Sorted(maps.Keys(e.runs)) {
 		item := e.runs[id]
 		runner, ok := e.runners[item.script.RunnerID]
+		if !ok || runner.OwnerUserID != item.run.ExecutionContext.ResponsibleUserID && !runner.SharedWithProject(plan.Source.ProjectID) {
+			return errors.New("ScyllaDB reverse reconciliation could not bind the Runner to the project")
+		}
 		cleanup := e.tasks[item.cleanup.TaskID]
-		if !ok || !item.cleanup.authorizesReleased(e.tickets[id]) || runner.OwnerUserID != item.run.ExecutionContext.ResponsibleUserID && !runner.SharedWithProject(plan.Source.ProjectID) ||
+		if item.neverLeased != nil {
+			if *item.neverLeased != e.tickets[id] || len(item.spans) != 1 || item.cleanup.Receipt != nil {
+				return errors.New("ScyllaDB reverse reconciliation found an inconsistent never-leased release")
+			}
+		} else if !item.cleanup.authorizesReleased(e.tickets[id]) || cleanup.attempt < 1 ||
 			cleanup.run != id || cleanup.runner != runner.ID || cleanup.node != "" || cleanup.version != item.cleanup.Receipt.TaskVersion ||
 			cleanup.operation != item.cleanup.Receipt.TaskOperation || cleanup.completed != item.cleanup.Receipt.CompletedMS ||
 			seenTasks[cleanup.id] {
@@ -353,21 +371,32 @@ func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconc
 			if err != nil {
 				return err
 			}
-			if err := span.checkReworkTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
+			if item.neverLeased != nil {
+				if !state.neverLeasedCancellation() || state.created != span.script.PreparedMS {
+					return errors.New("ScyllaDB reverse reconciliation could not prove the never-leased task")
+				}
+			} else if state.attempt < 1 {
+				return errors.New("ScyllaDB reverse reconciliation found cleanup without a Runner attempt")
+			} else if err := span.checkReworkTask(item.run, state, task, item.script, item.cleanup.WorkspaceIdentity); err != nil {
 				return err
 			}
 			seenTasks[state.id] = true
 			states = append(states, state)
 		}
-		states = append(states, cleanup)
-		task, err := cleanup.task()
-		if err != nil {
-			return err
-		}
-		if task.Action != domain.RunnerTaskActionCleanupRun || task.Outputs == nil ||
-			task.ExpectedWorkspaceIdentity != item.cleanup.WorkspaceIdentity || task.WorkspaceCleanupGeneration != item.cleanup.RecoveryGeneration ||
-			!validNativeCleanupSuccess(task, task.ExitCode, task.Outputs) || task.Outputs.WorkspaceCleanupWitness != item.cleanup.Receipt.WorkspaceCleanupWitness {
-			return errors.New("ScyllaDB reverse reconciliation could not prove the exact workspace cleanup task result")
+		if item.neverLeased != nil {
+			plan.NeverLeasedCancellations++
+		} else {
+			states = append(states, cleanup)
+			task, err := cleanup.task()
+			if err != nil {
+				return err
+			}
+			if task.Action != domain.RunnerTaskActionCleanupRun || task.Outputs == nil ||
+				task.ExpectedWorkspaceIdentity != item.cleanup.WorkspaceIdentity || task.WorkspaceCleanupGeneration != item.cleanup.RecoveryGeneration ||
+				!validNativeCleanupSuccess(task, task.ExitCode, task.Outputs) || task.Outputs.WorkspaceCleanupWitness != item.cleanup.Receipt.WorkspaceCleanupWitness {
+				return errors.New("ScyllaDB reverse reconciliation could not prove the exact workspace cleanup task result")
+			}
+			plan.NativeCleanupReceipts++
 		}
 		for _, state := range states {
 			var last int64
@@ -393,7 +422,6 @@ func (e scyllaReconciliationEvidence) bindRunnerEvidence(plan *ScyllaMySQLReconc
 		seenRunners[runner.ID] = true
 		plan.observeWidth("runners.id", runner.ID)
 		plan.TerminalRunIDs = append(plan.TerminalRunIDs, id)
-		plan.NativeCleanupReceipts++
 		plan.ReleasedQueueTickets++
 		if item.approval != nil {
 			plan.NodeApprovals++
@@ -484,7 +512,19 @@ func checkScyllaReconciliationRunSQL(ctx context.Context, tx *sql.Tx, item scyll
 	if err := checkScyllaReconciliationDispatchSQL(ctx, tx, item, plan); err != nil {
 		return err
 	}
-	if err := checkScyllaReconciliationEventsAndArtifacts(ctx, tx, item.run, plan, len(item.script.Reworks) != 0); err != nil {
+	if item.neverLeased != nil {
+		var nodeStatus string
+		var attempt int
+		var payload []byte
+		node := item.run.Nodes[item.script.NodeID]
+		expected, err := json.Marshal(node)
+		if cleaned.Valid || node == nil || err != nil || tx.QueryRowContext(ctx,
+			`SELECT status,attempt,payload FROM run_nodes WHERE BINARY run_id=? AND BINARY node_id=?`, item.run.ID, item.script.NodeID).
+			Scan(&nodeStatus, &attempt, &payload) != nil || nodeStatus != node.Status || attempt != node.Attempt || !sameMySQLScyllaJSON(payload, expected) {
+			return errors.New("ScyllaDB reverse reconciliation SQL history changed a never-leased cancellation")
+		}
+	}
+	if err := checkScyllaReconciliationEventsAndArtifacts(ctx, tx, item.run, plan, item.neverLeased != nil || len(item.script.Reworks) != 0); err != nil {
 		return err
 	}
 	if item.approval != nil {
@@ -579,7 +619,7 @@ func checkScyllaReconciliationDate(plan *ScyllaMySQLReconciliationPlan, field st
 	return nil
 }
 
-func checkScyllaReconciliationEventsAndArtifacts(ctx context.Context, tx *sql.Tx, run domain.Run, plan *ScyllaMySQLReconciliationPlan, reworked bool) error {
+func checkScyllaReconciliationEventsAndArtifacts(ctx context.Context, tx *sql.Tx, run domain.Run, plan *ScyllaMySQLReconciliationPlan, verifyPayload bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT seq,event_id,ts,node_id,type,message,payload FROM run_events WHERE BINARY run_id=? ORDER BY seq`, run.ID)
 	if err != nil {
 		return err
@@ -595,12 +635,12 @@ func checkScyllaReconciliationEventsAndArtifacts(ctx context.Context, tx *sql.Tx
 		if err := rows.Scan(&seq, &id, &at, &node, &kind, &message, &payload); err != nil || count >= len(run.Events) || seq != count || id != run.Events[count].ID {
 			return errors.New("ScyllaDB reverse reconciliation SQL audit event order differs from native Run history")
 		}
-		if reworked {
+		if verifyPayload {
 			event := run.Events[count]
 			expected, err := json.Marshal(event)
 			if err != nil || !node.Valid || node.String != event.NodeID || !kind.Valid || kind.String != event.Type ||
 				!message.Valid || message.String != event.Message || !sameMySQLScyllaJSON(payload, expected) {
-				return errors.New("ScyllaDB reverse reconciliation SQL audit changed the original rework event")
+				return errors.New("ScyllaDB reverse reconciliation SQL audit changed the original native event")
 			}
 		}
 		if err := checkScyllaReconciliationDate(plan, "run_events.ts", run.Events[count].Timestamp, at); err != nil {
@@ -622,7 +662,7 @@ func checkScyllaReconciliationEventsAndArtifacts(ctx context.Context, tx *sql.Tx
 		var attempt, size sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT created_at,blob_id,node_id,attempt,sha256,size_bytes FROM run_artifacts WHERE BINARY id=? AND BINARY run_id=?`, artifact.ID, run.ID).
 			Scan(&at, &blob, &node, &attempt, &digest, &size); err != nil || artifact.BlobID != blob ||
-			reworked && (node != (sql.NullString{String: artifact.NodeID, Valid: true}) ||
+			verifyPayload && (node != (sql.NullString{String: artifact.NodeID, Valid: true}) ||
 				attempt != (sql.NullInt64{Int64: int64(artifact.Attempt), Valid: true}) ||
 				digest != (sql.NullString{String: artifact.SHA256, Valid: true}) ||
 				size != (sql.NullInt64{Int64: artifact.Size, Valid: true})) {

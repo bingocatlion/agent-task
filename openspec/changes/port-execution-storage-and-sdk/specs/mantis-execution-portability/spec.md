@@ -861,6 +861,22 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an interrupted write leaves no visible issue with a partial image list
 - **AND** comment history is ordered by its stored timestamp and identifier, with author identity intact
 
+#### Scenario: Read scoped MongoDB issue and timing evidence
+
+- **WHEN** the issue workbench or a reporting adapter requests issue evidence for permitted projects
+- **THEN** the MongoDB reader selects those projects before decoding documents, and preserves the issue ordering and lifecycle values used by the workbench
+- **AND** an empty explicit scope returns no issues, whereas a storage failure inside a permitted project is returned to the requester
+- **AND** a timing projection reads the complete selected Run event history in durable position order without loading raw output or unrelated Runs
+- **AND** the timeline and future report calculations use the same timing evidence for retries, pauses, and terminal events
+
+#### Scenario: Stage a settled ScyllaDB cancellation with no Runner attempt in MySQL
+
+- **WHEN** a fixed Run has been cancelled after its Worker grant and before a Runner ever received its script task
+- **THEN** the sealed reverse export requires the matching zero-attempt terminal task, current Run command, and exact released admission ticket
+- **AND** the offline MySQL candidate preserves the original Run and dispatch key, records the cancellation without a cleanup timestamp, and archives the terminal Runner task
+- **AND** source-free verification reproduces the original candidate receipt and reconciliation reports the cancelled task with no cleanup receipt
+- **AND** expired or claimed Runner attempts still require the corresponding terminal and workspace evidence before offline migration
+
 #### Scenario: Read business domain aggregates from the selected execution store
 
 - **WHEN** a user opens the business domain report by domain, unclassified projects, or all permitted domains

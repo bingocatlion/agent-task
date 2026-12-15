@@ -12,13 +12,25 @@ import (
 	"agentflow/internal/executionstorage"
 )
 
+// The source archive has already proved the no-workspace release. Only an
+// initial script cancelled before its first lease can have attempt zero.
+func neverLeasedScyllaScript(task domain.RunnerTask) bool {
+	inv := task.Invocation
+	return task.Attempt == 0 && task.MaxAttempts == 1 && task.Status == domain.RunnerTaskCanceled &&
+		task.Action == "" && task.Command != "" && task.NodeID != "" && task.Workspace == "runs/"+task.RunID+"/workspace" &&
+		task.ExpectedWorkspaceIdentity == "" && task.WorkspaceCleanupGeneration == 0 &&
+		inv != nil && inv.RequireWorkspaceIdentity && inv.RunID == task.RunID && inv.NodeID == task.NodeID && inv.InvocationID == task.ID &&
+		task.StartedAt == nil && task.DesiredState == "" && task.ExitCode == nil &&
+		task.Result == "" && task.Error == "" && task.Outputs == nil && len(task.Artifacts) == 0
+}
+
 // ProjectScyllaMySQLTerminalTask maps a proved terminal task through the
 // regular SQL Runner payload codec without generating new times or leases.
 func ProjectScyllaMySQLTerminalTask(task domain.RunnerTask) (executionstorage.MySQLReverseStageRow, error) {
 	var zero executionstorage.MySQLReverseStageRow
 	if task.ID == "" || task.RunID == "" || task.RunnerID == "" || task.Provider != "terminal" ||
 		task.Status != domain.RunnerTaskSuccess && task.Status != domain.RunnerTaskFailed && task.Status != domain.RunnerTaskCanceled ||
-		task.LeaseOwner != "" || task.LeaseUntil != nil || task.Attempt < 1 || task.Attempt > task.MaxAttempts ||
+		task.LeaseOwner != "" || task.LeaseUntil != nil || task.Attempt < 1 && !neverLeasedScyllaScript(task) || task.Attempt > task.MaxAttempts ||
 		task.CreatedAt.IsZero() || task.UpdatedAt.Before(task.CreatedAt) || task.CompletedAt == nil || task.CompletedAt.Before(task.CreatedAt) ||
 		task.UpdatedAt.Before(*task.CompletedAt) ||
 		task.StartedAt != nil && (task.StartedAt.Before(task.CreatedAt) || task.StartedAt.After(*task.CompletedAt)) {

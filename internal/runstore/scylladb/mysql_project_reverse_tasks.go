@@ -61,7 +61,11 @@ func (codec *scyllaReverseCodec) collectRunnerEvidence(ctx context.Context) erro
 			if err != nil {
 				return err
 			}
-			if err := span.checkReworkTask(command.run, row, task, *command.nativeScript, cleanup.WorkspaceIdentity); err != nil {
+			if cleanup == nil {
+				if !row.neverLeasedCancellation() || row.created != span.script.PreparedMS {
+					return errors.New("ScyllaDB reverse history found an unproved never-leased Runner task")
+				}
+			} else if err := span.checkReworkTask(command.run, row, task, *command.nativeScript, cleanup.WorkspaceIdentity); err != nil {
 				return err
 			}
 			scriptSpans[span.taskID] = span
@@ -74,12 +78,14 @@ func (codec *scyllaReverseCodec) collectRunnerEvidence(ctx context.Context) erro
 				return errors.New("ScyllaDB reverse history could not bind the rejection actor to the original MySQL account")
 			}
 		}
-		if _, err := readTask(cleanup.TaskID); err != nil {
-			return err
-		}
-		receipt, err := tasks.nativeWorkspaceCleanupReceipt(ctx, *cleanup)
-		if err != nil || receipt != *cleanup.Receipt {
-			return errors.New("ScyllaDB reverse history has a changed Runner workspace cleanup receipt")
+		if cleanup != nil {
+			if _, err := readTask(cleanup.TaskID); err != nil {
+				return err
+			}
+			receipt, err := tasks.nativeWorkspaceCleanupReceipt(ctx, *cleanup)
+			if err != nil || receipt != *cleanup.Receipt {
+				return errors.New("ScyllaDB reverse history has a changed Runner workspace cleanup receipt")
+			}
 		}
 		if current, found, err := queue.ReadTicket(ctx, runner, id); err != nil || !found || current != *command.fixedAdmission.Settled {
 			return errors.New("ScyllaDB reverse history has an unsettled Runner queue ticket")
@@ -252,17 +258,28 @@ func (codec *scyllaReverseCodec) checkTaskRows(authorities map[string]scyllaTask
 		}
 	}
 	for _, table := range []string{taskByRunTable, taskCatalogTable} {
-		rows := codec.archive.byTable[table]
-		if len(rows) != len(authorities) {
-			return errors.New("ScyllaDB reverse history is missing native Runner task indexes")
-		}
-		for _, row := range rows {
+		indexed := make(map[string]bool)
+		for _, row := range codec.archive.byTable[table] {
 			id := row.text("task_id")
 			task, exists := authorities[id]
-			if !exists || row.number("created_ms") != task.created ||
+			if !exists || indexed[id] || row.number("created_ms") != task.created ||
 				table == taskByRunTable && row.text("run_id") != task.run ||
 				table == taskCatalogTable && row.number("bucket") != int64(taskBucket(id)) {
 				return errors.New("ScyllaDB reverse history has detached Runner task indexes")
+			}
+			indexed[id] = true
+		}
+		for id, task := range authorities {
+			if indexed[id] {
+				continue
+			}
+			// The preparing INSERT is v1. Cancellation can win the v2 CAS
+			// before either concurrent routing hint is durable. A queued
+			// task has both hints before its publication CAS.
+			span, script := scriptSpans[id]
+			if task.version != 2 || !script || !task.neverLeasedCancellation() ||
+				!cancelledWithoutWorkspace(codec.runs[task.run]) || !span.matchesTask(task) {
+				return errors.New("ScyllaDB reverse history is missing native Runner task indexes")
 			}
 		}
 	}
@@ -287,7 +304,7 @@ func (codec *scyllaReverseCodec) addRunnerTimeline(command runCommand, task scyl
 		return err
 	}
 	codec.requiresTextWidth("runner_task_events.type", event.Type, 32)
-	if task.id == command.workspaceCleanup.TaskID {
+	if command.workspaceCleanup != nil && task.id == command.workspaceCleanup.TaskID {
 		return nil // Cleanup events belong to the mandatory native evidence.
 	}
 	if span.taskID != task.id || cursor > span.cursor {

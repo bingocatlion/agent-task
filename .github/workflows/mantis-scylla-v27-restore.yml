@@ -99,6 +99,10 @@ jobs:
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store" \
             "$RUNNER_TEMP/scylla-workload.test" "$RUNNER_TEMP/mantis-runner"
+      - name: Verify settled cancellation in an isolated MySQL candidate
+        run: |
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --cancelled-unclaimed \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/reverse-unclaimed"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

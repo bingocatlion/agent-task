@@ -5,12 +5,17 @@ set -euo pipefail
 umask 077
 
 scylla_smoke=0
+cancelled_unclaimed=0
 workload_test=''
 runner=''
-if [[ $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
+if [[ ${1:-} == --cancelled-unclaimed ]]; then
+  cancelled_unclaimed=1
+  shift
+fi
+if [[ $cancelled_unclaimed == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
   evidence=$2
-elif [[ $# -ge 3 && $# -le 5 && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
+elif [[ $# -ge 3 && $# -le 5 && ($cancelled_unclaimed == 0 || $# == 3) && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x $1 && -f $2 && -x $2 ]]; then
   execution=$1
   agentflow_test=$2
   evidence=$3
@@ -31,6 +36,7 @@ elif [[ $# -ge 3 && $# -le 5 && $1 == /* && $2 == /* && $3 == /* && -f $1 && -x 
 else
   echo "Usage: $0 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory [/absolute/workload.test [/absolute/mantis-runner]]" >&2
   echo "       $0 --scylla-smoke /absolute/evidence-directory" >&2
+  echo "       $0 --cancelled-unclaimed /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   exit 2
 fi
 
@@ -341,15 +347,21 @@ fi
 
 unset MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_MAKE_ROOT
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CLI="$execution"
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_DISPATCH=1
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_RETURN=authorize
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$workload_test"
-export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$runner"
-if [[ -n $runner ]]; then export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CUTOVER_AUTHORITY=1; fi
+if (( cancelled_unclaimed )); then
+  test_name=TestMySQLScyllaProjectReverseCancelledUnclaimed
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANCELLED_UNCLAIMED=1
+else
+  test_name=TestMySQLScyllaReverseNativeIssueDispatch
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_DISPATCH=1
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_RETURN=authorize
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$workload_test"
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$runner"
+  if [[ -n $runner ]]; then export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CUTOVER_AUTHORITY=1; fi
+fi
 export TMPDIR="$scratch/test-tmp"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN="fixture:$(cat -- "$scratch/mysql-admin.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
 MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN="fixture_reader:$(cat -- "$scratch/mysql-reader.password")@tcp(127.0.0.1:$source_port)/$source_db?parseTime=true"
@@ -359,10 +371,17 @@ export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANDIDATE_DSN
 
 cd -- "$script_dir/../../cmd/agentflow"
-test_name=TestMySQLScyllaReverseNativeIssueDispatch
 test_status=0
 "$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout=12m > "$scratch/test.raw" 2>&1 || test_status=$?
 if (( test_status != 0 )); then exit "$test_status"; fi
+if (( cancelled_unclaimed )); then
+  if ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
+     ! grep -Fq 'REVERSE_CANCELLED_UNCLAIMED verified original cancellation and source-free MySQL candidate' "$scratch/test.raw"; then
+    printf 'Missing verified ScyllaDB cancellation and offline MySQL replay evidence\n' >> "$scratch/test.raw"
+    exit 1
+  fi
+  exit 0
+fi
 phases=(catalog apply verify recommission-catalog recommission-authorize recommission-verify recommission-worker-check)
 if [[ -n $workload_test ]]; then phases+=(recommission-stage-work recommission-seal-work); fi
 if [[ -n $runner ]]; then phases+=(cutover-catalog cutover-authorize cutover-verify cutover-overgrant cutover-runtime); fi

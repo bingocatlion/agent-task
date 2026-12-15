@@ -259,10 +259,17 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	}
 	admission, cleanup, script := command.fixedAdmission, command.workspaceCleanup, command.nativeScript
 	if !domain.TerminalRunStatus(run.Status) || admission == nil || admission.Auto != nil || admission.Settled == nil ||
-		admission.Settled.State != FixedAdmissionReleased || run.AdmissionState != FixedAdmissionReleased || cleanup == nil || cleanup.Receipt == nil ||
+		admission.Settled.State != FixedAdmissionReleased || run.AdmissionState != FixedAdmissionReleased ||
 		script == nil || script.Result == nil || script.Result.RunnerLeaseExpired || run.OwnerInstanceID != "" || !run.LeaseUntil.IsZero() ||
-		run.WorkspaceCleanedAt.IsZero() || run.CancelRequested || run.PauseRequested || run.HasActiveNode() {
-		return errors.New("ScyllaDB reverse history requires terminal Runs with proved Runner cleanup and released admission")
+		run.CancelRequested || run.PauseRequested || run.HasActiveNode() {
+		return errors.New("ScyllaDB reverse history requires terminal Runs with released admission")
+	}
+	if cleanup == nil {
+		if err := checkScyllaReverseCancellation(run, row); err != nil {
+			return err
+		}
+	} else if cleanup.Receipt == nil || run.WorkspaceCleanedAt.IsZero() || script.Result.RunnerAttempt == 0 {
+		return errors.New("ScyllaDB reverse history requires proved Runner cleanup after a Runner attempt")
 	}
 	scope := run.ExecutionContext
 	receipt, nativeIssue := codec.nativeIssueReceipt(run.ID)

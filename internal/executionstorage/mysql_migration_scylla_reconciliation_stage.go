@@ -57,7 +57,7 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 	inspect ScyllaMySQLReconciliationProjector, staging bool, source ScyllaMySQLReverseCandidateSource,
 ) (ScyllaMySQLReconciliationReceipt, error) {
 	var zero ScyllaMySQLReconciliationReceipt
-	if err := intent.validateLegacyReconciliation(); err != nil {
+	if err := intent.validateReconciliation(); err != nil {
 		return zero, err
 	}
 	if db == nil || !migrationDigestPattern.MatchString(verifiedStage) || inspect == nil {
@@ -68,7 +68,7 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		return zero, err
 	}
 	defer unlock()
-	if err := checkScyllaMySQLCandidateOperationFence(ctx, conn, intent.Candidate, staging, staging, true); err != nil {
+	if err := checkScyllaMySQLCandidateStageFence(ctx, conn, intent.Candidate, staging, staging, true, intent.Source.Format); err != nil {
 		return zero, err
 	}
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
@@ -79,9 +79,6 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		return zero, err
 	}
 	defer tx.Rollback()
-	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
-		return zero, err
-	}
 	stage, err := checkScyllaMySQLRunnerHistoryStage(ctx, tx, intent, verifiedStage)
 	if err != nil {
 		return zero, err
@@ -150,7 +147,7 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		if err != nil || !bytes.Equal(got, want) {
 			return zero, errors.New("ScyllaDB reconciliation receipt differs from the archive-proved Runner history")
 		}
-		if err := checkScyllaMySQLCandidateOperationFence(ctx, tx, intent.Candidate, staging, false, true); err != nil {
+		if err := checkScyllaMySQLCandidateStageFence(ctx, tx, intent.Candidate, staging, false, true, intent.Source.Format); err != nil {
 			return zero, err
 		}
 		return receipt, tx.Commit()
@@ -203,7 +200,7 @@ func commitScyllaMySQLReconciliation(ctx context.Context, tx *sql.Tx, intent Scy
 		if err := verifyScyllaMySQLCandidateContent(ctx, tx, intent, stage); err != nil {
 			return err
 		}
-		if err := checkScyllaMySQLCandidateOperationFence(ctx, tx, intent.Candidate, true, true, true); err != nil {
+		if err := checkScyllaMySQLCandidateStageFence(ctx, tx, intent.Candidate, true, true, true, intent.Source.Format); err != nil {
 			return err
 		}
 		if err := recheck(ctx); err != nil {

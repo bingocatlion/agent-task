@@ -9,13 +9,17 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"agentflow/internal/executionstorage"
 
 	"github.com/gocql/gocql"
 )
 
-const mySQLReverseReturnScope = "isolated-settled-project-worker-return-target"
+const (
+	mySQLReverseReturnScope       = "isolated-settled-project-worker-return-target"
+	mySQLReverseReturnBindingKind = "scylladb-mysql-reverse-return-source-binding"
+)
 
 type MySQLScyllaReturnSourceBinding struct {
 	Kind                 string                                    `json:"kind"`
@@ -28,8 +32,25 @@ type MySQLScyllaReturnSourceBinding struct {
 // The exact return binding is operation-local. The old source seal and all
 // earlier reverse readers continue to reject any unexpected handoff scope.
 type mySQLScyllaReturnExpectation struct {
-	binding  MySQLScyllaReturnSourceBinding
-	required bool
+	binding     MySQLScyllaReturnSourceBinding
+	sealedFence []byte
+	required    bool
+}
+
+func scyllaReturnSnapshotVersions(proofFormat int) (format, catalog int) {
+	switch proofFormat {
+	case 0:
+		return mySQLReverseSourceLegacyFormat, mySQLReverseSourceCatalog
+	case executionstorage.ScyllaMySQLReverseNativeIssueFormat:
+		return executionstorage.ScyllaMySQLReverseNativeIssueFormat, catalogMySQLIssueDispatchVersion
+	default:
+		return 0, 0
+	}
+}
+
+func (binding MySQLScyllaReturnSourceBinding) matchesSnapshot(catalog, format int) bool {
+	wantFormat, wantCatalog := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+	return wantFormat != 0 && binding.Version == wantFormat && format == wantFormat && catalog == wantCatalog
 }
 
 func (target *mySQLScyllaTarget) expectMySQLScyllaReturnBinding(ctx context.Context, handoff MySQLScyllaHandoffIntent,
@@ -39,23 +60,38 @@ func (target *mySQLScyllaTarget) expectMySQLScyllaReturnBinding(ctx context.Cont
 	if err != nil {
 		return errors.New("ScyllaDB reverse handoff requires its exact sealed source receipt")
 	}
-	var sealed MySQLScyllaReverseSourceReceipt
-	if len(raw) > maxRunGraphBytes || json.Unmarshal(raw, &sealed) != nil || sealed.Kind != mySQLReverseSourceKind ||
-		sealed.Version != 1 || sealed.Scope != mySQLReverseSourceScope || sealed.CatalogVersion != mySQLReverseSourceCatalog ||
-		sealed.Handoff != handoff || sealed.AuthorizationSHA256 != intent.Stage.Source.AuthorizationSHA256 ||
-		sealed.Keyspace != intent.Stage.Source.Keyspace || !validMySQLHistorySHA256(sealed.NativeSnapshotSHA256) {
-		return errors.New("ScyllaDB reverse handoff source receipt is outside the exact sealed project")
+	binding, err := mySQLScyllaReturnBindingFromFence(raw, handoff, intent)
+	if err != nil {
+		return err
+	}
+	expectation := &mySQLScyllaReturnExpectation{binding: binding, required: required}
+	if binding.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+		if target.restoreCatalog != nil || target.handoff != nil && target.handoff.returnRestorer != "" {
+			return errors.New("ScyllaDB native Issue return does not authorize the separate project restore")
+		}
+		expectation.sealedFence = bytes.Clone(raw)
+	}
+	target.returnBinding = expectation
+	return nil
+}
+
+func mySQLScyllaReturnBindingFromFence(raw []byte, handoff MySQLScyllaHandoffIntent, intent executionstorage.ScyllaMySQLReturnIntent,
+) (MySQLScyllaReturnSourceBinding, error) {
+	var zero MySQLScyllaReturnSourceBinding
+	proof := intent.Stage.Source
+	format, catalog := scyllaReturnSnapshotVersions(proof.Format)
+	sealed, err := decodeReverseSourceFence(raw, time.Time{}, "")
+	if err != nil || format == 0 || sealed.Version != format || sealed.CatalogVersion != catalog ||
+		sealed.Handoff != handoff || sealed.AuthorizationSHA256 != proof.AuthorizationSHA256 ||
+		sealed.Keyspace != proof.Keyspace || !validMySQLHistorySHA256(sealed.NativeSnapshotSHA256) {
+		return zero, errors.New("ScyllaDB reverse handoff source receipt is outside the exact sealed project or format")
 	}
 	digest, err := hashMySQLScyllaReport(sealed)
-	if err != nil || digest != intent.Stage.Source.FenceSHA256 {
-		return errors.New("ScyllaDB reverse handoff source receipt differs from the approved fence SHA-256")
+	if err != nil || digest != proof.FenceSHA256 {
+		return zero, errors.New("ScyllaDB reverse handoff source receipt differs from the approved fence SHA-256")
 	}
-	target.returnBinding = &mySQLScyllaReturnExpectation{
-		binding: MySQLScyllaReturnSourceBinding{Kind: "scylladb-mysql-reverse-return-source-binding", Version: 1,
-			Scope: mySQLReverseReturnScope, Target: intent.Binding(), NativeSnapshotSHA256: sealed.NativeSnapshotSHA256},
-		required: required,
-	}
-	return nil
+	return MySQLScyllaReturnSourceBinding{Kind: mySQLReverseReturnBindingKind, Version: sealed.Version,
+		Scope: mySQLReverseReturnScope, Target: intent.Binding(), NativeSnapshotSHA256: sealed.NativeSnapshotSHA256}, nil
 }
 
 func BindMySQLScyllaReturn(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
@@ -87,7 +123,7 @@ func BindMySQLScyllaReturn(ctx context.Context, candidate MySQLScyllaCandidate, 
 				return errors.New("ScyllaDB return binding source no longer matches the independently verified typed stage")
 			}
 			result = target.returnBinding.binding
-			if input.Plan.NativeSnapshotSHA256 != result.NativeSnapshotSHA256 {
+			if !result.matchesSnapshot(input.Plan.CatalogVersion, input.Plan.Version) || input.Plan.NativeSnapshotSHA256 != result.NativeSnapshotSHA256 {
 				return errors.New("ScyllaDB return binding snapshot differs from its exact source fence")
 			}
 			if err := recheck(ctx); err != nil {
@@ -120,8 +156,11 @@ func validateMySQLScyllaReturnIntent(candidate MySQLScyllaCandidate, handoff MyS
 		return errors.New("ScyllaDB reverse handoff requires a distinct source read-only auditor")
 	}
 	proof := intent.Stage.Source
-	if proof != intentCandidateSourceProof(handoff, candidate.Administrator.Keyspace, proof.AuthorizationSHA256, proof.FenceSHA256,
-		proof.SourceSHA256, proof.NativeEvidenceSHA256) {
+	expected := intentCandidateSourceProof(handoff, candidate.Administrator.Keyspace, proof.AuthorizationSHA256, proof.FenceSHA256,
+		proof.SourceSHA256, proof.NativeEvidenceSHA256)
+	expected.Format = proof.Format
+	format, _ := scyllaReturnSnapshotVersions(proof.Format)
+	if format == 0 || proof != expected {
 		return errors.New("ScyllaDB reverse handoff does not match the sealed original project and source keyspace")
 	}
 	return nil
@@ -158,13 +197,28 @@ func (target *mySQLScyllaTarget) readMySQLScyllaReturnBinding(ctx context.Contex
 	if err := target.runs.query(ctx, query, mySQLReverseReturnScope).Consistency(gocql.LocalSerial).Scan(&raw); err != nil {
 		return MySQLScyllaReturnSourceBinding{}, errors.New("ScyllaDB reverse handoff requires its immutable bound MySQL destination")
 	}
+	return decodeMySQLScyllaReturnBinding(raw)
+}
+
+func decodeMySQLScyllaReturnBinding(raw []byte) (MySQLScyllaReturnSourceBinding, error) {
 	var binding MySQLScyllaReturnSourceBinding
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
+	invalid := errors.New("ScyllaDB reverse handoff has an invalid source binding")
 	if len(raw) > maxRunGraphBytes || decoder.Decode(&binding) != nil ||
-		binding.Kind != "scylladb-mysql-reverse-return-source-binding" || binding.Version != 1 || binding.Scope != mySQLReverseReturnScope ||
+		binding.Kind != mySQLReverseReturnBindingKind || binding.Scope != mySQLReverseReturnScope ||
 		!validMySQLHistorySHA256(binding.NativeSnapshotSHA256) {
-		return MySQLScyllaReturnSourceBinding{}, errors.New("ScyllaDB reverse handoff has an invalid source binding")
+		return MySQLScyllaReturnSourceBinding{}, invalid
+	}
+	format, _ := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+	if format == 0 || binding.Version != format {
+		return MySQLScyllaReturnSourceBinding{}, invalid
+	}
+	if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+		encoded, err := json.Marshal(binding)
+		if err != nil || !bytes.Equal(raw, encoded) {
+			return MySQLScyllaReturnSourceBinding{}, invalid
+		}
 	}
 	return binding, nil
 }
@@ -198,14 +252,15 @@ func WithMySQLScyllaReturnSource(ctx context.Context, candidate MySQLScyllaCandi
 		return err
 	}
 	proof := intent.Stage.Source
-	wantBinding := intent.Binding()
 	return target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
 		func(originalUUID string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
 			binding, err := target.readMySQLScyllaReturnBinding(ctx)
 			if err != nil {
 				return err
 			}
-			if binding.Target != wantBinding || binding.NativeSnapshotSHA256 != input.Plan.NativeSnapshotSHA256 ||
+			if binding != target.returnBinding.binding ||
+				!binding.matchesSnapshot(input.Plan.CatalogVersion, input.Plan.Version) ||
+				binding.NativeSnapshotSHA256 != input.Plan.NativeSnapshotSHA256 ||
 				input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {
 				return errors.New("ScyllaDB reverse handoff does not match its exact bound destination, snapshot and verified receipts")
 			}

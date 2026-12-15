@@ -71,7 +71,14 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 	case "db-driver", "db-action", scyllaReverseCandidateUUIDFlag, scyllaReverseCandidateDBFlag:
 		return true
 	case scyllaReverseFormatFlag:
-		return action == migrationScyllaReverseCandidateInit || action == migrationScyllaReverseCandidateStage || action == migrationScyllaReverseCandidateVerify
+		switch action {
+		case migrationScyllaReverseCandidateInit, migrationScyllaReverseCandidateStage, migrationScyllaReverseCandidateVerify,
+			migrationScyllaReconciliationPlan, migrationScyllaRunnerHistoryCatalog, migrationScyllaReconciliationInit,
+			migrationScyllaReconciliationStage, migrationScyllaReconciliationVerify:
+			return true
+		default:
+			return isScyllaReturnAction(action) && !isScyllaRestoreAction(action)
+		}
 	case scyllaReconcileVerifiedCandidateFlag:
 		return action == migrationScyllaReconciliationPlan || action == migrationScyllaRunnerHistoryCatalog ||
 			action == migrationScyllaReconciliationInit || action == migrationScyllaReconciliationStage ||

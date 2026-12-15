@@ -42,6 +42,9 @@ func checkScyllaMySQLReturnRuntime(ctx context.Context, conn *sql.Conn, intent M
 	if err != nil || digest != intent.AuthorizationSHA256 {
 		return errors.New("ScyllaDB reverse MySQL runtime authorization differs from the configured receipt SHA-256")
 	}
+	if err := checkScyllaMySQLNativeIssueCatalog(ctx, tx, receipt.Binding.Source.Format); err != nil {
+		return err
+	}
 	catalogInstalled, err := checkScyllaMySQLCatalogLedger(ctx, tx)
 	if err != nil || !catalogInstalled {
 		return errors.New("ScyllaDB reverse MySQL runtime cannot verify the audited candidate SQL release")

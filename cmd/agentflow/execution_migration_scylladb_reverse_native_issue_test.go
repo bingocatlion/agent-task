@@ -29,6 +29,7 @@ import (
 )
 
 const scyllaReverseNativeIssueFixtureEnv = scyllaMigrationFixturePrefix + "REVERSE_NATIVE_ISSUE_DISPATCH"
+const scyllaReverseNativeIssueReturnFixtureEnv = scyllaMigrationFixturePrefix + "REVERSE_NATIVE_ISSUE_RETURN"
 
 type scyllaReverseNativeIssueProof struct {
 	intent   issuestore.DispatchIntent
@@ -48,6 +49,10 @@ type scyllaReverseNativeIssueWire struct {
 func TestMySQLScyllaReverseNativeIssueDispatch(t *testing.T) {
 	if os.Getenv(scyllaReverseNativeIssueFixtureEnv) != "1" {
 		t.Skip("requires fresh isolated MySQL source, authenticated TLS ScyllaDB, a separate MySQL candidate and a native mantis-execution binary")
+	}
+	returnMode := os.Getenv(scyllaReverseNativeIssueReturnFixtureEnv)
+	if returnMode != "" && returnMode != "authorize" && returnMode != "abort" {
+		t.Fatalf("set %s to authorize or abort for a fresh fixture", scyllaReverseNativeIssueReturnFixtureEnv)
 	}
 	dsn := os.Getenv(scyllaReverseCandidateFixtureDSN)
 	if dsn == "" {
@@ -133,7 +138,7 @@ func TestMySQLScyllaReverseNativeIssueDispatch(t *testing.T) {
 	if _, got, err := f.reverseRowsPlan(ctx, auth, fence); err != nil || !bytes.Equal(planRaw, got) {
 		t.Fatalf("independent v3 plan did not reproduce the exact snapshot: %v", err)
 	}
-	f.testScyllaReverseNativeIssueCandidate(t, dsn, plan, option, []scyllaReverseNativeIssueProof{resume, rerun})
+	f.testScyllaReverseNativeIssueCandidate(t, dsn, plan, option, returnMode, []scyllaReverseNativeIssueProof{resume, rerun})
 	f.assertSourceFrozen(t)
 }
 
@@ -227,7 +232,7 @@ func (f mysqlScyllaHandoffFixture) finishScyllaReverseNativeIssue(t *testing.T, 
 }
 
 func (f mysqlScyllaHandoffFixture) testScyllaReverseNativeIssueCandidate(t *testing.T, dsn string, plan scylladb.ScyllaMySQLReversePlan,
-	option string, proofs []scyllaReverseNativeIssueProof,
+	option, returnMode string, proofs []scyllaReverseNativeIssueProof,
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -236,6 +241,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseNativeIssueCandidate(t *test
 		t.Fatal(err)
 	}
 	candidate := prepareScyllaReverseCandidateBootstrap(t, dsn, originalUUID)
+	const writer = "'reverse_e2e_writer'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
 	releaseSHA := f.installScyllaReverseNativeIssueCatalog(t, candidate, dsn, option)
 	allowScyllaReverseCandidateStaging(t, candidate, true)
 	cmd := func(action string, sourceFree bool, args ...string) ([]byte, error) {
@@ -257,8 +264,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseNativeIssueCandidate(t *test
 	if replay, err := cmd(migrationScyllaReverseCandidateStage, true, option); err != nil || !bytes.Equal(replay, staged) {
 		t.Fatalf("exact v3 stage replay required source connections: %v", err)
 	}
-	candidate.exec(t, "ALTER USER 'reverse_e2e_writer'@'%' ACCOUNT LOCK")
-	candidate.exec(t, "ALTER USER 'reverse_e2e_reader'@'%' ACCOUNT UNLOCK")
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	candidate.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
 	if checked, err := cmd(migrationScyllaReverseCandidateVerify, true, option); err != nil || !bytes.Equal(checked, staged) {
 		t.Fatalf("source-free v3 verification did not reproduce the offline receipt: %v", err)
 	}
@@ -275,11 +282,34 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseNativeIssueCandidate(t *test
 	if checked, err := cmd(migrationScyllaReverseCandidateVerify, true, option); err != nil || !bytes.Equal(checked, staged) {
 		t.Fatalf("restoring native Issue receipt bytes did not restore the exact candidate proof: %v", err)
 	}
-	reader := openReverseCandidateFixture(t, candidate.readerDSN)
-	defer reader.Close()
-	if err := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, reader, nil); err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+	conn := openReverseCandidateFixture(t, candidate.readerDSN)
+	err = executionstorage.CheckMySQLReverseRuntimeStartup(ctx, conn, nil)
+	conn.Close()
+	if err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
 		t.Fatalf("v3 offline stage did not retain the candidate runtime fence: %v", err)
 	}
+	if returnMode == "" {
+		return
+	}
+	intent, err := f.intent.ReverseCandidateIntentForFormat(candidate.binding, plan.Keyspace, plan.AuthorizationSHA256,
+		plan.FenceSHA256, plan.SourceSHA256, plan.NativeEvidenceSHA256, plan.Version)
+	if err != nil || intent.Source != receipt.Source {
+		t.Fatalf("v3 return intent did not preserve the verified stage binding: %v", err)
+	}
+	stageSHA := scyllaReverseReceiptDigest(staged)
+	preflight, err := cmd(migrationScyllaReconciliationPlan, true, option, "-"+scyllaReconcileVerifiedCandidateFlag+"="+stageSHA)
+	var report scylladb.ScyllaMySQLReconciliationPlan
+	if err != nil || json.Unmarshal(preflight, &report) != nil || report.Source != intent.Source || report.VerifiedStageSHA256 != stageSHA ||
+		!slices.Equal(report.TerminalRunIDs, plan.NewRunIDs) || report.DormantRunners != 1 || report.RunnerSessionsToRetire != 1 ||
+		report.TerminalRunnerTasks != 4 || report.RunnerEvents != 4 || report.RunnerEventPrecisionGaps != 4 ||
+		report.NodeApprovals != 2 || report.NativeCleanupReceipts != 2 || report.ReleasedQueueTickets != 2 ||
+		!slices.Contains(report.BlockedBy, "runner-history-materialization") {
+		t.Fatalf("v3 preflight did not bind both settled Runs and their exact Runner history: %+v %v", report, err)
+	}
+	runs := []domain.Run{proofs[0].run, proofs[1].run}
+	f.testScyllaRunnerHistoryCatalog(t, candidate, plan, staged, reader)
+	f.testScyllaRunnerHistoryMaterialization(t, candidate, intent, plan, staged, writer, reader, false, runs...)
+	f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, returnMode, runs...)
 }
 
 func (f mysqlScyllaHandoffFixture) installScyllaReverseNativeIssueCatalog(t *testing.T, candidate reverseCandidateFixture, dsn, option string) string {

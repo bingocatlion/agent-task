@@ -16,7 +16,7 @@ func ApplyScyllaMySQLReconciliationCatalog(ctx context.Context, db *sql.DB, inte
 }
 
 func applyScyllaMySQLReconciliationCatalog(ctx context.Context, db *sql.DB, intent ScyllaMySQLReverseCandidateIntent, verifiedStage string) (string, error) {
-	if err := intent.validateLegacyReconciliation(); err != nil {
+	if err := intent.validateReconciliation(); err != nil {
 		return "", err
 	}
 	if db == nil || !migrationDigestPattern.MatchString(verifiedStage) {

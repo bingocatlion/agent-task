@@ -150,8 +150,11 @@ func checkScyllaMySQLCatalog(ctx context.Context, conn *sql.Conn, format int) er
 	return tx.Commit()
 }
 
-func checkScyllaMySQLInstalledCatalog(ctx context.Context, tx *sql.Tx) error {
-	return checkScyllaMySQLInstalledCatalogForFormat(ctx, tx, 0)
+func checkScyllaMySQLReverseCatalogForIntent(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent) error {
+	if err := checkScyllaMySQLNativeIssueCatalog(ctx, tx, intent.Source.Format); err != nil {
+		return err
+	}
+	return checkScyllaMySQLInstalledCatalogForFormat(ctx, tx, intent.Source.Format)
 }
 
 func checkScyllaMySQLInstalledCatalogForFormat(ctx context.Context, tx *sql.Tx, format int) error {

@@ -41,13 +41,15 @@ func newScyllaReverseNativeIssueHistory() *scyllaReverseNativeIssueHistory {
 }
 
 func (codec *scyllaReverseCodec) readNativeIssueDispatches(anchors map[string]json.RawMessage) error {
-	history := codec.nativeIssues
+	return codec.nativeIssues.readArchive(codec.original.Plan.ProjectID, codec.archive.byTable[issueContentTable], anchors)
+}
+
+func (history *scyllaReverseNativeIssueHistory) readArchive(project string, rows []ScyllaMySQLReverseNativeRow, anchors map[string]json.RawMessage) error {
 	links := make(map[scyllaReverseIssueCoordinate]scyllaReverseIssueLink)
-	project := codec.original.Plan.ProjectID
-	for _, row := range codec.archive.byTable[issueContentTable] {
+	for _, row := range rows {
 		issue, entry := row.text("issue_id"), row.text("entry_id")
 		kind := int(row.number("kind"))
-		if anchors[issue] == nil || row.text("project_id") != project {
+		if anchors != nil && anchors[issue] == nil || row.text("project_id") != project {
 			return errors.New("ScyllaDB reverse native Issue history is outside the frozen project anchors")
 		}
 		if kind == 0 {

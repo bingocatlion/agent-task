@@ -40,7 +40,7 @@ func applyScyllaMySQLRunnerHistoryCatalog(ctx context.Context, db *sql.DB, inten
 	verifiedStageSHA string,
 ) (ScyllaMySQLRunnerHistoryCatalogReceipt, error) {
 	var zero ScyllaMySQLRunnerHistoryCatalogReceipt
-	if err := intent.validateLegacyReconciliation(); err != nil {
+	if err := intent.validateReconciliation(); err != nil {
 		return zero, err
 	}
 	if db == nil || !migrationDigestPattern.MatchString(verifiedStageSHA) {
@@ -115,9 +115,6 @@ func prepareScyllaMySQLRunnerHistoryCatalog(ctx context.Context, conn *sql.Conn,
 		return zero, err
 	}
 	defer tx.Rollback()
-	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
-		return zero, err
-	}
 	stage, err := checkScyllaMySQLRunnerHistoryStage(ctx, tx, intent, verifiedStageSHA)
 	if err != nil {
 		return zero, err
@@ -132,6 +129,9 @@ func prepareScyllaMySQLRunnerHistoryCatalog(ctx context.Context, conn *sql.Conn,
 func checkScyllaMySQLRunnerHistoryStage(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
 	verifiedStageSHA string,
 ) (ScyllaMySQLReverseCandidateReceipt, error) {
+	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, intent); err != nil {
+		return ScyllaMySQLReverseCandidateReceipt{}, err
+	}
 	stage, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
 	if err != nil {
 		return stage, err

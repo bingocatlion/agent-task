@@ -29,7 +29,7 @@ type ScyllaMySQLReturnIntent struct {
 }
 
 func (intent ScyllaMySQLReturnIntent) Validate() error {
-	if err := intent.Stage.validateLegacyReconciliation(); err != nil {
+	if err := intent.Stage.validateReconciliation(); err != nil {
 		return err
 	}
 	candidate := intent.Stage.Candidate
@@ -221,7 +221,7 @@ func verifyScyllaMySQLReturnTarget(ctx context.Context, tx *sql.Tx, intent Scyll
 	allowDecision bool,
 ) (ScyllaMySQLReverseCandidateReceipt, error) {
 	var zero ScyllaMySQLReverseCandidateReceipt
-	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
+	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, intent.Stage); err != nil {
 		return zero, err
 	}
 	stage, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
@@ -308,11 +308,14 @@ func scyllaMySQLReturnMatchesHistory(receipt ScyllaMySQLReturnReceipt, stage Scy
 	history ScyllaMySQLReconciliationReceipt,
 ) bool {
 	binding := receipt.Binding
+	if binding.Source.Format != 0 && binding.Source.Format != ScyllaMySQLReverseNativeIssueFormat {
+		return false
+	}
 	stageSHA, err := mysqlReverseReceiptSHA256(stage)
 	historySHA, historyErr := mysqlReverseReceiptSHA256(history)
-	return err == nil && historyErr == nil && stage.Kind == scyllaMySQLReverseStageKind && stage.Version == 1 &&
+	return err == nil && historyErr == nil && stage.Kind == scyllaMySQLReverseStageKind && stage.Version == binding.Source.receiptVersion() &&
 		history.Kind == scyllaMySQLReconciliationKind && history.Version == 1 && stage.RequiresReconciliation &&
-		stage.SQLReleaseSHA256 == scyllaMySQLReverseReleaseSHA() &&
+		stage.SQLReleaseSHA256 == scyllaMySQLReverseReleaseSHA() && scyllaMySQLCandidateNativeReleaseMatches(stage) &&
 		history.ReleaseSHA256 == mysqlReverseHash(migrations.ExecutionMySQLScyllaReconciliationRelease) &&
 		binding.VerifiedStageSHA256 == stageSHA && binding.VerifiedReconciliationSHA256 == historySHA &&
 		stage.CandidateIdentitySHA256 == binding.CandidateIdentitySHA256 && history.CandidateIdentitySHA256 == binding.CandidateIdentitySHA256 &&

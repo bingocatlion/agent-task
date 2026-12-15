@@ -215,26 +215,18 @@ func (codec *scyllaReverseCodec) nativeIssueTaskSQLRow(prior *executionstorage.M
 	if (prior != nil) != (receipt.ImportedGeneration != nil) {
 		return zero, errors.New("ScyllaDB reverse history cannot replace an original SQL Task without its exact imported generation")
 	}
-	task := receipt.Task
+	run := codec.runs[receipt.Task.RunID].run
+	task, reservation := scyllaReverseSQLIssueTask(receipt, run)
 	var createdAt any
 	if prior != nil {
 		createdAt = reverseIssueSQLCells(*prior)["created_at"]
 	} else {
-		// Fresh Scylla acknowledgements use generation zero. The archived
-		// receipt keeps that value while the SQL attempt ledger starts at one.
 		createdAt = codec.date("tasks.created_at", task.CreatedAt)
-		task.DispatchGeneration = 1
-		reserved := task.UpdatedAt
-		task.DispatchReservedAt = &reserved
 	}
-	reservation := task
-	reservation.RunID, reservation.Status = "", "queued"
 	reservedJSON, err := json.Marshal(reservation)
 	if err != nil {
 		return zero, err
 	}
-	run := codec.runs[task.RunID].run
-	task.Status, task.UpdatedAt = issuestore.TaskStatusFromRun(run.Status), run.UpdatedAt
 	currentJSON, err := json.Marshal(task)
 	if err != nil {
 		return zero, err
@@ -254,4 +246,18 @@ func (codec *scyllaReverseCodec) nativeIssueTaskSQLRow(prior *executionstorage.M
 		"id": task.ID, "issue_id": task.IssueID, "run_id": task.RunID, "status": task.Status, "payload": json.RawMessage(currentJSON),
 		"created_at": createdAt, "updated_at": codec.date("tasks.updated_at", task.UpdatedAt),
 	})
+}
+
+func scyllaReverseSQLIssueTask(receipt scyllaIssueDispatchReceipt, run domain.Run) (task, reservation domain.Task) {
+	task = receipt.Task
+	if receipt.ImportedGeneration == nil {
+		// The native receipt retains generation zero. SQL starts at one.
+		task.DispatchGeneration = 1
+		reserved := task.UpdatedAt
+		task.DispatchReservedAt = &reserved
+	}
+	reservation = task
+	reservation.RunID, reservation.Status = "", "queued"
+	task.Status, task.UpdatedAt = issuestore.TaskStatusFromRun(run.Status), run.UpdatedAt
+	return task, reservation
 }

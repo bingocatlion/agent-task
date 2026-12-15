@@ -120,11 +120,11 @@ type ScyllaMySQLReverseCandidateIntent struct {
 	Source    ScyllaMySQLReverseSourceProof
 }
 
-func (intent ScyllaMySQLReverseCandidateIntent) validateLegacyReconciliation() error {
+func (intent ScyllaMySQLReverseCandidateIntent) validateReconciliation() error {
 	if err := intent.Validate(); err != nil {
 		return err
 	}
-	if intent.Source.Format != 0 {
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat {
 		return errors.New("ScyllaDB reverse Issue dispatch supports offline staging and verification only")
 	}
 	return nil
@@ -207,10 +207,7 @@ func processScyllaMySQLReverseCandidate(ctx context.Context, db *sql.DB, intent 
 		return zero, err
 	}
 	defer tx.Rollback()
-	if err := checkScyllaMySQLNativeIssueCatalog(ctx, tx, intent.Source.Format); err != nil {
-		return zero, err
-	}
-	if err := checkScyllaMySQLInstalledCatalogForFormat(ctx, tx, intent.Source.Format); err != nil {
+	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, intent); err != nil {
 		return zero, err
 	}
 	receipt, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
@@ -385,16 +382,14 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return err
 	}
-	var nativeRelease string
-	if intent.Source.Format == ScyllaMySQLReverseNativeIssueFormat {
-		nativeRelease = scyllaMySQLNativeIssueReleaseSHA()
-	}
-	if receipt.NativeIssueSQLReleaseSHA256 != nativeRelease {
+	if !scyllaMySQLCandidateNativeReleaseMatches(receipt) {
 		return errors.New("ScyllaDB reverse candidate receipt differs from its audited native Issue SQL release")
 	}
-	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) &&
-		(reconciled || allowReturn || receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0) {
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat && (reconciled || allowReturn) {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt only supports verified offline staging")
+	}
+	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
+		return errors.New("ScyllaDB reverse Issue dispatch receipt lacks its exact typed ledger")
 	}
 	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format); err != nil {
 		return err
@@ -416,4 +411,11 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 		return errors.New("ScyllaDB reverse MySQL candidate content differs from the exact typed history or native evidence")
 	}
 	return nil
+}
+
+func scyllaMySQLCandidateNativeReleaseMatches(receipt ScyllaMySQLReverseCandidateReceipt) bool {
+	if receipt.Source.Format == ScyllaMySQLReverseNativeIssueFormat {
+		return receipt.NativeIssueSQLReleaseSHA256 == scyllaMySQLNativeIssueReleaseSHA()
+	}
+	return receipt.NativeIssueSQLReleaseSHA256 == ""
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/repo"
 	"agentflow/internal/runstore/scylladb"
+	"agentflow/migrations"
 
 	"github.com/go-sql-driver/mysql"
 )
@@ -27,7 +29,7 @@ const scyllaReturnFixtureModeEnv = scyllaMigrationFixturePrefix + "REVERSE_RETUR
 
 func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candidate reverseCandidateFixture,
 	stage executionstorage.ScyllaMySQLReverseCandidateIntent, plan scylladb.ScyllaMySQLReversePlan, staged []byte,
-	run domain.Run, reader, mode string,
+	reader, mode string, runs ...domain.Run,
 ) {
 	t.Helper()
 	if mode != "authorize" && mode != "abort" {
@@ -37,7 +39,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	stageSHA := scyllaReverseReceiptDigest(staged)
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	history, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReconciliationVerify, true,
-		"-"+scyllaReconcileVerifiedCandidateFlag+"="+stageSHA)
+		scyllaReverseFixtureFormatArgs(plan, "-"+scyllaReconcileVerifiedCandidateFlag+"="+stageSHA)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +61,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 		candidate.exec(t, "ALTER USER "+account+" ACCOUNT "+state)
 	}
 	alterAccount(reader, "LOCK")
-	if raw, err := invoke(migrationScyllaReturnInit, false); err != nil || !bytes.Contains(raw, []byte("scylladb-mysql-return-catalog")) {
+	catalog, err := invoke(migrationScyllaReturnInit, false)
+	var release struct {
+		Kind          string `json:"kind"`
+		Version       int    `json:"version"`
+		ReleaseSHA256 string `json:"releaseSha256"`
+	}
+	if err != nil || json.Unmarshal(catalog, &release) != nil || release.Kind != "scylladb-mysql-return-catalog" || release.Version != 56 ||
+		release.ReleaseSHA256 != scyllaReverseReceiptDigest([]byte(migrations.ExecutionMySQLScyllaReturnRelease)) {
 		t.Fatalf("could not audit the real reverse return decision release: %v", err)
 	}
 	db := quoteReverseCandidateFixtureName(candidate.binding.Database)
@@ -140,7 +149,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	}
 	var decision executionstorage.ScyllaMySQLReturnReceipt
 	if err := json.Unmarshal(terminal, &decision); err != nil || decision.Binding != intent.Binding() ||
-		decision.SourceBindingSHA256 != scyllaReverseReceiptDigest(bound) || decision.RuntimeWriterAuthorized != (mode == "authorize") {
+		decision.SourceBindingSHA256 != scyllaReverseReceiptDigest(bound) || decision.NativeSnapshotSHA256 != plan.NativeSnapshotSHA256 ||
+		decision.ReleaseSHA256 != release.ReleaseSHA256 || decision.RuntimeWriterAuthorized != (mode == "authorize") {
 		t.Fatalf("return did not commit the exact closed-source terminal decision: %+v %v", decision, err)
 	}
 	if replay, err := invoke(action, false); err != nil || !bytes.Equal(replay, terminal) {
@@ -164,9 +174,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 		f.testScyllaReturnWorkerProcess(t, candidate, decision, terminal)
 	})
 	t.Run("mysql_return_repository", func(t *testing.T) {
-		f.testScyllaReturnFixtureRuntime(t, candidate, decision, terminal, run)
+		f.testScyllaReturnFixtureRuntime(t, candidate, decision, terminal, runs...)
 	})
-	if os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" {
+	if os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" &&
+		(plan.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat || decision.RuntimeWriterAuthorized) {
 		t.Run("mysql_return_post_write_audit", func(t *testing.T) {
 			f.testScyllaMySQLPostWriteAudit(t, candidate, decision, terminal, reader, runtime,
 				func(action string, sources bool, flags ...string) ([]byte, error) {
@@ -175,7 +186,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 				})
 		})
 	}
-	if os.Getenv(scyllaProjectRestoreControlEnv) != "" {
+	if os.Getenv(scyllaProjectRestoreControlEnv) != "" && plan.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		t.Run("mysql_return_restore_project", func(t *testing.T) {
 			f.testScyllaProjectRestore(t, candidate, plan, intent, decision, terminal, operatorDSN, auditorPassword)
 		})
@@ -234,7 +245,7 @@ func grantScyllaReturnFixtureRuntime(t *testing.T, candidate reverseCandidateFix
 }
 
 func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, candidate reverseCandidateFixture,
-	decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte, run domain.Run,
+	decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte, runs ...domain.Run,
 ) {
 	t.Helper()
 	ctx := t.Context()
@@ -263,12 +274,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, ok := store.Run(run.ID)
-	task, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
-	events := store.RunnerTaskEvents(task)
-	if !ok || restored.Status != "succeeded" || len(events) != 2 || events[0].Seq != 3 || events[1].Seq != 9 || events[0].Ts.Nanosecond() != 456789123 {
-		store.Close()
-		t.Fatal("authorized startup could not read restored terminal Run and exact Runner events")
+	t.Cleanup(store.Close)
+	for _, run := range runs {
+		assertScyllaReturnFixtureRunHistory(t, store, run)
+	}
+	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+		assertScyllaReturnFixtureScopedArtifacts(t, store, runs)
 	}
 	if err := store.DB.Exec("UPDATE projects SET name=? WHERE id=?", "Returned fixture project", f.intent.Stage.ProjectID).Error; err != nil {
 		store.Close()
@@ -283,6 +294,51 @@ func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, 
 	if err := candidate.admin.QueryRowContext(ctx, "SELECT name FROM projects WHERE id=?", f.intent.Stage.ProjectID).Scan(&name); err != nil ||
 		name != "Returned fixture project" {
 		t.Fatalf("the newly authorized bounded write was not durable: %v", err)
+	}
+}
+
+func assertScyllaReturnFixtureRunHistory(t *testing.T, store *repo.Store, run domain.Run) {
+	t.Helper()
+	restored, ok := store.RunProgress(run.ID)
+	task, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := store.RunnerTaskEvents(task)
+	wantClock := time.Date(2026, 12, 15, 1, 2, 3, 456789123, time.UTC)
+	if !ok || restored.Status != "succeeded" || restored.AdmissionState != scylladb.FixedAdmissionReleased || restored.WorkspaceCleanedAt.IsZero() ||
+		restored.ExecutionContext.IssueID != run.ExecutionContext.IssueID || restored.ExecutionContext.TaskID != run.ExecutionContext.TaskID ||
+		len(events) != 2 || events[0].Seq != 3 || events[1].Seq != 9 || !events[0].Ts.Equal(wantClock) ||
+		!events[1].Ts.Equal(wantClock.Add(time.Nanosecond)) {
+		t.Fatalf("MySQL could not read terminal Run %s and both exact Runner events", run.ID)
+	}
+}
+
+func assertScyllaReturnFixtureScopedArtifacts(t *testing.T, store *repo.Store, runs []domain.Run) {
+	t.Helper()
+	if len(runs) != 2 {
+		t.Fatal("native Issue return artifact validation requires both settled Runs")
+	}
+	first, second := runs[0], runs[1]
+	check := func(runID string, artifact domain.Artifact) {
+		t.Helper()
+		restored, found := store.Artifact(runID, artifact.ID)
+		if !found || restored.ID != artifact.ID || restored.RunID != runID || restored.SHA256 != artifact.SHA256 ||
+			int64(len(restored.Content)) != artifact.Size || scyllaReverseReceiptDigest([]byte(restored.Content)) != artifact.SHA256 {
+			t.Fatalf("MySQL lost the shared artifact ID or exact bytes in Run %s", runID)
+		}
+	}
+	var repeated int
+	for _, artifact := range first.Artifacts {
+		i := slices.IndexFunc(second.Artifacts, func(other domain.Artifact) bool { return other.ID == artifact.ID })
+		if i >= 0 {
+			repeated++
+			check(first.ID, artifact)
+			check(second.ID, second.Artifacts[i])
+		}
+	}
+	if repeated == 0 {
+		t.Fatal("native Issue return fixture did not create a shared artifact ID")
 	}
 }
 
@@ -304,7 +360,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 		"-" + scyllaReconcileVerifiedCandidateFlag + "=" + intent.VerifiedStageSHA256,
 		"-" + scyllaReturnVerifiedHistoryFlag + "=" + intent.VerifiedReconciliationSHA256, "-" + scyllaReturnAuditorFlag + "=" + intent.ScyllaAuditor,
 		"-" + scyllaReturnOperatorFlag + "=" + intent.OperatorAccount, "-" + scyllaReturnRuntimeFlag + "=" + intent.RuntimeAccount}
-	cmd := exec.CommandContext(ctx, f.cli.binary, append(args, extra...)...)
+	cmd := exec.CommandContext(ctx, f.cli.binary, append(args, scyllaReverseFixtureFormatArgs(plan, extra...)...)...)
 	cmd.Dir = f.cli.workdir
 	adminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
 	cmd.Env = []string{reverseMySQLHandoffEnv + "=" + operatorDSN, reverseMySQLReaderEnv + "=" + candidate.readerDSN,

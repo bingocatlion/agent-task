@@ -14,12 +14,6 @@ func checkScyllaMySQLCandidateFence(ctx context.Context, q mysqlReverseQueries, 
 	return checkScyllaMySQLCandidateStageFence(ctx, q, intent.Candidate, staging, writing, false, intent.Source.Format)
 }
 
-func checkScyllaMySQLCandidateOperationFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate,
-	staging, writing, reconciling bool,
-) error {
-	return checkScyllaMySQLCandidateStageFence(ctx, q, candidate, staging, writing, reconciling, 0)
-}
-
 func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate,
 	staging, writing, reconciling bool, format int,
 ) error {

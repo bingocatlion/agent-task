@@ -177,7 +177,7 @@ func readScyllaMySQLPostWriteEvidence(ctx context.Context, tx *sql.Tx, intent Sc
 		receipt.Binding != intent.Binding() || digestErr != nil || digest != authorization {
 		return receipt, stage, history, errors.New("ScyllaDB post-write audit requires the exact committed authorized 056 receipt")
 	}
-	if err := checkScyllaMySQLInstalledCatalog(ctx, tx); err != nil {
+	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, intent.Stage); err != nil {
 		return receipt, stage, history, err
 	}
 	stage, staged, err := readScyllaMySQLCandidateReceipt(ctx, tx)
@@ -188,7 +188,7 @@ func readScyllaMySQLPostWriteEvidence(ctx context.Context, tx *sql.Tx, intent Sc
 	if err != nil || !reconciled || !scyllaMySQLReturnMatchesHistory(receipt, stage, history) {
 		return receipt, stage, history, errors.New("ScyllaDB post-write audit could not bind the immutable 055 reconciliation")
 	}
-	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, true, true, true, 0); err != nil {
+	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, true, true, true, intent.Stage.Source.Format); err != nil {
 		return receipt, stage, history, err
 	}
 	if err := verifyScyllaMySQLReconciliationHistory(ctx, tx, stage, history); err != nil {
@@ -207,7 +207,7 @@ func inspectScyllaMySQLPostWrite(ctx context.Context, tx *sql.Tx, rows []MySQLRe
 	var zero ScyllaMySQLPostWriteAudit
 	project := stage.Source.ProjectID
 	binding := stage.Source.DigestBinding(stage.NativeSnapshotSHA256)
-	typed, sourceCounts, _, err := BindMySQLReverseStageRows(binding, rows)
+	typed, sourceCounts, _, err := BindScyllaMySQLReverseStageRows(stage.Source, stage.NativeSnapshotSHA256, rows)
 	if err != nil || typed != stage.Source.SourceSHA256 || !maps.Equal(sourceCounts, stage.MySQLRows) {
 		return zero, errors.New("ScyllaDB post-write audit could not reconstruct the exact authorized baseline")
 	}
@@ -220,7 +220,7 @@ func inspectScyllaMySQLPostWrite(ctx context.Context, tx *sql.Tx, rows []MySQLRe
 		project).Scan(&after); err != nil {
 		return zero, errors.New("ScyllaDB post-write audit could not read the exact authorized candidate project")
 	}
-	relations := mysqlReverseRelations()
+	relations := scyllaMySQLReverseRelations(stage.Source.Format)
 	current, candidateCounts, err := digestMySQLReverseBoundRows(ctx, tx, relations, binding)
 	if err != nil {
 		return zero, err

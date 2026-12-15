@@ -180,8 +180,17 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForFormat(ctx context.Cont
 	capture scyllaReverseRowCapture,
 ) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
-	if version == catalogMySQLIssueDispatchVersion && (target.restoreCatalog != nil || target.returnBinding != nil) {
-		return zero, errors.New("ScyllaDB v26 Issue dispatch snapshot is limited to original-baseline reverse staging")
+	if target.restoreCatalog != nil && version != mySQLReverseSourceCatalog {
+		return zero, errors.New("ScyllaDB project restore requires the original v25 snapshot")
+	}
+	if want := target.returnBinding; want != nil {
+		if !want.binding.matchesSnapshot(version, format) {
+			return zero, errors.New("ScyllaDB reverse source snapshot does not match its exact return format")
+		}
+		if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
+			(len(want.sealedFence) == 0 || target.handoff != nil && target.handoff.returnRestorer != "") {
+			return zero, errors.New("ScyllaDB native Issue return requires its exact sealed fence and no project restore role")
+		}
 	}
 	keyspace := target.candidate.Administrator.Keyspace
 	header, err := reverseSourceSnapshotHeaderForFormat(keyspace, version, format)
@@ -268,7 +277,7 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	iter := target.runs.query(ctx, query).Consistency(gocql.LocalQuorum).PageSize(64).Iter()
 	var rows [][sha256.Size]byte
 	var markerOnly map[[sha256.Size]byte]bool
-	returnSeen := false
+	returnSeen, returnFenceSeen := false, false
 	restoreCatalogSeen := false
 	for iter.Scan(dest...) {
 		for _, ttl := range cells[len(columns):] {
@@ -292,6 +301,12 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 		if table.name == mySQLHandoffTable {
 			switch string(cells[0].data) {
 			case mySQLReverseSourceScope:
+				if want := target.returnBinding; want != nil && len(want.sealedFence) != 0 {
+					if !bytes.Equal(cells[1].data, want.sealedFence) {
+						return nil, errors.Join(errors.New("ScyllaDB native Issue return source fence changed during the snapshot read"), iter.Close())
+					}
+					returnFenceSeen = true
+				}
 				continue // the native snapshot binds the authorization, not itself
 			case mySQLHandoffScope:
 			case mySQLReverseReturnScope:
@@ -299,7 +314,7 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 					return nil, errors.Join(err, iter.Close())
 				}
 				returnSeen = true
-				continue // independent 056 metadata is not part of the sealed v25 snapshot
+				continue // the exact return binding was committed after sealing
 			default:
 				return nil, errors.Join(errors.New("ScyllaDB reverse source contains an unexpected handoff scope"), iter.Close())
 			}
@@ -324,8 +339,13 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	if err := iter.Close(); err != nil {
 		return nil, fmt.Errorf("could not read ScyllaDB reverse source table %s", table.name)
 	}
-	if table.name == mySQLHandoffTable && target.returnBinding != nil && target.returnBinding.required && !returnSeen {
-		return nil, errors.New("ScyllaDB reverse handoff requires its immutable bound MySQL destination")
+	if table.name == mySQLHandoffTable && target.returnBinding != nil {
+		if len(target.returnBinding.sealedFence) != 0 && !returnFenceSeen {
+			return nil, errors.New("ScyllaDB native Issue return requires its exact immutable source seal")
+		}
+		if target.returnBinding.required && !returnSeen {
+			return nil, errors.New("ScyllaDB reverse handoff requires its immutable bound MySQL destination")
+		}
 	}
 	if table.name == catalogHistoryTable && target.restoreCatalog != nil &&
 		(target.restoreCatalog.record.version != 0) != restoreCatalogSeen {

@@ -30,7 +30,9 @@ func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent
 
 func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive scyllaReconciliationEvidence) (executionstorage.ScyllaMySQLReconciliationHistory, error) {
 	var result executionstorage.ScyllaMySQLReconciliationHistory
-	if len(plan.RunTimePrecisionGaps) != 0 {
+	// The verified v3 stage pins the exact Run archive and the SQL projection.
+	// This operation writes only Runner history.
+	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
 	}
 	if len(plan.NarrowTargetColumns) != 0 || plan.RunnerEventDataOverflow != 0 {

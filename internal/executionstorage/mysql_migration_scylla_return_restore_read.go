@@ -25,6 +25,9 @@ func WithScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 	if err := intent.Validate(); err != nil {
 		return err
 	}
+	if intent.Stage.Source.Format != 0 {
+		return errors.New("ScyllaDB project restore requires the legacy v25 source seal")
+	}
 	if candidate == nil || consume == nil || !migrationDigestPattern.MatchString(authorization) ||
 		!migrationDigestPattern.MatchString(auditSHA) || !mysqlReverseServerUUID.MatchString(originalUUID) ||
 		intent.Stage.Candidate.ServerUUID == originalUUID {

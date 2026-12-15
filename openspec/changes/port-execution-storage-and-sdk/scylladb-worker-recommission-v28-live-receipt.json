@@ -1,0 +1,49 @@
+{
+  "status": "authenticated_v28_terminal_decision_verified",
+  "sourceCommit": "4fcf7956461f602584d81f06fda9f33ea6de83eb",
+  "workflow": {
+    "runID": 49505770395,
+    "attempt": 1,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49505770395",
+    "runner": "GitHub-hosted Ubuntu 24 arm64",
+    "artifactID": 16862602680,
+    "artifactSHA256": "89c1bdbb55a142bcde1fa118caf0f65f5db260e066ed53a0c596b83d949c7285"
+  },
+  "ciAttestedBinarySHA256": {
+    "mantis-execution": "b1fc7ded53afcd7ddc0d7c119685bceaf228a45c838e4427a203ca59014f125d",
+    "agentflow-restore.test": "8c91a0cab439f6b8651c322d1d79d7f393c416f43f85ddde828f3a3c329681af"
+  },
+  "fixture": {
+    "ScyllaDB": "2026.2.12 arm64, authenticated TLS on loopback",
+    "MySQL": "8.4.13, independent original and candidate databases",
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision",
+    "scope": "three isolated databases on one hosted runner"
+  },
+  "seconds": {
+    "bootstrapStep": 20,
+    "fullHarnessStep": 213,
+    "v3Test": 193.56,
+    "terminalDecision": 71.64
+  },
+  "asserted": {
+    "stableScyllaTLSAndDataAcrossThreeRecommissionTransitions": true,
+    "bothMySQLStoresPersistentlyFrozenBeforeAndAfterEachTransition": true,
+    "v27RestoreJournalUnchanged": true,
+    "v28CatalogAndTerminalDecisionReplayByteEquality": true,
+    "mistakenPlanDigestAndConflictingNextRoleDenied": true,
+    "independentVerificationDeniedBeforeDecisionRoleRetired": true,
+    "decisionRoleDroppedBeforeIndependentReadback": true,
+    "independentReadOnlyDecisionByteEquality": true,
+    "originalScyllaWorkerRemainedFenced": true,
+    "allOwnedFixturesRemoved": true
+  },
+  "evidenceSHA256": {
+    "three-store/test.log": "ca18108487ae5dd97c05186661018408524dca2e72c52fc5dd971635496983bd",
+    "three-store/cleanup.log": "7abac8ab515ccfa62b186138bb1d54782f492310f5f9e99989078b741647d121"
+  },
+  "openScope": [
+    "activate the scoped Worker role and run the restored ScyllaDB Worker from the verified terminal decision",
+    "verify new business writes and restart against immutable history and both MySQL writer fences",
+    "ordinary execution API cutover"
+  ]
+}

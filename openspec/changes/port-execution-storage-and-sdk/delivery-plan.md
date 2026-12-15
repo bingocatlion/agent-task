@@ -1626,6 +1626,12 @@ GitHub Actions 在 ARM64 Runner 用 ScyllaDB 2026.2.12 和两套独立 MySQL 8.4
 
 提交 `3093ac90` 在 ARM64 GitHub Actions 通过认证 ScyllaDB 2026.2.12 和两套隔离 MySQL 8.4.13 的用例。主用例耗时 113.50 秒，恢复段耗时 59.07 秒，接管预检耗时 3.59 秒。预检绑定已独立核验的恢复回执、退役角色和待建角色。重复执行逐字节复现回执，缺少末尾换行的摘要和旧 Worker 角色均被拒绝，拒绝时没有输出回执。两个 MySQL 仍持久停写，旧 Worker 启动门禁继续拒绝。夹具的测试、运行器及资源清理退出码均为 0。预检保持 `runtimeWriterAuthorized=false`。新角色的终态授权、授权后 Worker 重启和普通 API 回切仍按 4.4 验收。 [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49501908493) · [验收归档](https://github.com/bingocatlion/agent-task/actions/runs/49501908493/artifacts/16861471168)。
 
+#### ScyllaDB v28 写入接管终态授权
+
+提交 `4fcf7956` 在 ARM64 GitHub Actions 完成认证 ScyllaDB 2026.2.12 和两套独立 MySQL 8.4.13 的三库验收。主用例耗时 193.56 秒，终态授权用例耗时 71.64 秒。三个维护阶段确认同一节点与 TLS 身份，两端 MySQL 持久停写。专用决策账号只能访问 v28 授权表。目录安装和终态决定均可逐字节重放。错误方案摘要、冲突的新 Worker 角色和过早独立复核均被拒绝。删除决策账号后，只读审计逐字节复现终态回执，v27 恢复账本保持原样，原 Worker 仍受启动围栏约束。测试、夹具与清理退出码均为 0。 [v28 三库回执](scylladb-worker-recommission-v28-live-receipt.json) · [CI 作业](https://github.com/bingocatlion/agent-task/actions/runs/49505770395)。
+
+接管部署下一步由专用 Worker 启动入口读取已独立核验的 v28 决定，并校验角色、目录、项目和两套 MySQL 围栏。Worker 仅处理授权项目的固定 Runner 队列。重启时从 053 归档重建并核对原 v26 历史，单独验证新增运行、任务尝试和清理回执。业务写入后的重启、旧入口拒绝和普通 API 回切继续按 4.4 验收。
+
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。

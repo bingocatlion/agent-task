@@ -1,0 +1,30 @@
+{
+  "kind": "mantis-issue-dispatch-abandon-mysql-r3-verification",
+  "passed": true,
+  "goExit": 0,
+  "fixtures": "Two new dedicated databases in MySQL 8.4.13 arm64 loopback fixture",
+  "actualCatalogRelease": 3,
+  "lifecycleIncludesV2ToV3DDL": true,
+  "correctedPaths": {
+    "internal/repo/tasks.go": {
+      "old": "92e4843e116cee8403b8d3dd934a305d477486011e419220c759c3d04ab7a402",
+      "new": "8a755d0181502d82e648b14710bb7f9da99dd2f6a06448e9a55d5728abdf8fa8"
+    },
+    "cmd/agentflow/execution_database_mysql_test.go": {
+      "old": "dd291682c378c924e013f1ae6f84cfcd8ced4adbdafb59b9b0d6495eb2832108",
+      "new": "c0f31e7ce1cf8549cf5a0fc420d765ca34cd20e01922f088639af46e280c3bb6"
+    }
+  },
+  "priorR2FailureReceiptSHA256": "e5138de78612546a92c54a7e37e9f7405850efb13593a2bc33bb2f69cc326d14",
+  "sourceManifestSHA256": "a84f822cb674865f71a21b77ee6401a70e99962b7c83d220d6ce81cf32795068",
+  "durations": {
+    "freshInit": 0.67,
+    "ledger": 0.21,
+    "extendedReleaseLifecycle": 1.15
+  },
+  "minimumPhysicalAvailableBytes": 9494831104,
+  "physicalFloorBytes": 5368709120,
+  "scope": "Exact fixed production task write paths. Later test-only UpdateTaskStatus assertion is not covered by this snapshot.",
+  "resourceState": "Owned RAM and MySQL fixture retained for the separate authorized dual-transfer stage.",
+  "rawEvidenceManifestSHA256": "b66ec69257eb4a93cb4f09bd100dc79a30a3b2afaecea328c4284cd97214b456"
+}

@@ -39,6 +39,12 @@ func openPostgresContractFixture(t *testing.T, env string) func() (*Store, error
 
 func openMySQLContractFixture(t *testing.T, env string) func() (*Store, error) {
 	t.Helper()
+	dsn := mySQLContractFixtureDSN(t, env)
+	return func() (*Store, error) { return Open(dsn) }
+}
+
+func mySQLContractFixtureDSN(t *testing.T, env string) string {
+	t.Helper()
 	dsn := os.Getenv(env)
 	if dsn == "" {
 		t.Skipf("set %s to a fresh MySQL fixture", env)
@@ -51,5 +57,5 @@ func openMySQLContractFixture(t *testing.T, env string) func() (*Store, error) {
 	if err != nil || config.Net != "tcp" || host != "127.0.0.1" || !strings.HasPrefix(config.DBName, "mantis_test_") {
 		t.Fatal("MySQL contract fixture requires a fresh mantis_test_* database on 127.0.0.1")
 	}
-	return func() (*Store, error) { return Open(dsn) }
+	return dsn
 }

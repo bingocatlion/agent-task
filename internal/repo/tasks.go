@@ -24,10 +24,19 @@ func (r *TasksRepo) Task(id string) (domain.Task, bool) {
 	return payloadOne[domain.Task](r.DB, "tasks", id)
 }
 
+func (r *TasksRepo) hasNoManagedDispatchAttempt() string {
+	if r.isMySQL() {
+		// Legacy Task IDs and the ledger can be stored in columns with different
+		// collations. Compare the exact stored identities.
+		return "NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE CAST(task_id AS BINARY) = CAST(tasks.id AS BINARY))"
+	}
+	return "NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE task_id = tasks.id)"
+}
+
 // ReleaseTaskReservation removes an unstarted dispatch so it can be retried.
 func (r *TasksRepo) ReleaseTaskReservation(id string) error {
 	return r.DB.Where("id = ? AND status = ? AND COALESCE(run_id, '') = ''", id, "queued").
-		Where("NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE task_id = tasks.id)").Delete(&taskRow{}).Error
+		Where(r.hasNoManagedDispatchAttempt()).Delete(&taskRow{}).Error
 }
 
 func (r *TasksRepo) PutTask(v domain.Task) error {
@@ -73,7 +82,7 @@ func (r *TasksRepo) UpdateTaskStatus(v domain.Task, status string) error {
 	v.Status, v.UpdatedAt = status, time.Now().UTC()
 	query := r.DB.Model(&taskRow{}).Where("id = ? AND issue_id = ? AND COALESCE(run_id, '') = ?", v.ID, v.IssueID, v.RunID)
 	if v.RunID == "" {
-		query = query.Where("NOT EXISTS (SELECT 1 FROM issue_dispatch_attempts WHERE task_id = tasks.id)")
+		query = query.Where(r.hasNoManagedDispatchAttempt())
 	}
 	return query.Updates(map[string]any{"status": v.Status, "payload": mustJSON(v), "updated_at": timePtr(v.UpdatedAt)}).Error
 }

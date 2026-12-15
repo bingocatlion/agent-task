@@ -15,15 +15,28 @@ import (
 )
 
 func TestSQLIssueDispatchAbandonLedger(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
+	for _, backend := range []string{"sqlite", "postgres", "mysql"} {
 		t.Run(backend, func(t *testing.T) {
 			var open func() (*Store, error)
-			if backend == "postgres" {
+			switch backend {
+			case "postgres":
 				open = openPostgresContractFixture(t, "MANTIS_EXECUTION_TEST_POSTGRES_ISSUE_DISPATCH_DSN")
-			} else {
+			case "mysql":
+				dsn := mySQLContractFixtureDSN(t, "MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN")
+				open = func() (*Store, error) { return OpenMySQLExecution(t.Context(), dsn) }
+			default:
 				open = openSQLiteContractFixture(t)
 			}
 			store, peer := requireArchiveSQLStore(t, open), requireArchiveSQLStore(t, open)
+			if backend == "mysql" {
+				var used bool
+				err := store.DB.Raw(`SELECT EXISTS (SELECT 1 FROM projects) OR EXISTS (SELECT 1 FROM issues)
+					OR EXISTS (SELECT 1 FROM tasks) OR EXISTS (SELECT 1 FROM runs)
+					OR EXISTS (SELECT 1 FROM issue_dispatch_attempts)`).Scan(&used).Error
+				if err != nil || used {
+					t.Fatalf("MySQL abandonment fixture must have a fresh audited catalog: %v", err)
+				}
+			}
 			recovery, ok := NewSQLIssueDispatchReservationRecovery(peer.ProjectsRepo, peer.IssuesRepo, peer.RunsRepo)
 			if !ok {
 				t.Fatal("recovery command unavailable")
@@ -40,6 +53,11 @@ func TestSQLIssueDispatchAbandonLedger(t *testing.T) {
 					ProjectID: "abandon-project", IssueID: "abandon-issue", TaskID: "abandon-primary", ActorID: 113,
 				},
 				Reason: "The previous process stopped before submitting the Run",
+			}
+			if backend == "mysql" {
+				// Exercise free-text receipts on a MySQL database whose default
+				// charset can differ from that of the ledger table.
+				req.Reason += " 🧪"
 			}
 			must(store.PutProject(domain.Project{ID: req.ProjectID, Name: "Abandonment", OwnerID: req.ActorID}))
 			must(store.PutIssue(domain.Issue{ID: req.IssueID, Title: "Interrupted dispatch", ProjectID: req.ProjectID, Status: "in_progress", LatestTaskID: req.TaskID}))
@@ -111,11 +129,11 @@ func TestSQLIssueDispatchAbandonLedger(t *testing.T) {
 			}
 			err = store.PutTask(legacy)
 			requireIssueDispatchRecoveryError(t, err, apperr.Conflict)
-			err = store.ReleaseTaskReservation(first.ID)
-			must(err)
+			must(store.ReleaseTaskReservation(first.ID))
+			must(store.UpdateTaskStatus(legacy, "failed"))
 			current, found := store.Task(first.ID)
-			if !found || current.DispatchGeneration != first.DispatchGeneration || !store.IssueHasTask(req.IssueID) {
-				t.Fatal("a legacy release removed the current generation")
+			if !found || current.DispatchGeneration != first.DispatchGeneration || current.Status != "queued" || !store.IssueHasTask(req.IssueID) {
+				t.Fatal("a legacy release or status update changed the current generation")
 			}
 
 			must(peer.RecordIssueDispatchFailure(t.Context(), first, req.ProjectID, true))

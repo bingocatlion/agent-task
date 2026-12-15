@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"github.com/go-sql-driver/mysql"
 )
@@ -138,5 +139,39 @@ func TestMySQLExecutionReleaseLifecycle(t *testing.T) {
 	execute("ALTER TABLE runs ADD INDEX idx_runs_workflow_updated (workflow_id, updated_at)")
 	if status, err := admin("status"); err != nil || !reflect.DeepEqual(status, first.audit) {
 		t.Fatalf("restored schema did not match the original history: %+v (%v)", status, err)
+	}
+
+	// Reconstruct v2 so the upgrade actually executes SQL 057 instead of
+	// recognizing the table created by the fresh-install baseline.
+	store, err = db.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := domain.Project{ID: "mysql-release-existing-project", Name: "Preserved project"}
+	if err := store.PutProject(project); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	store.Close()
+	execute("DROP TABLE issue_dispatch_attempts")
+	execute("DELETE FROM mantis_execution_schema_history WHERE version = ?", releaseVersion)
+	prior, err := admin("status")
+	if err != nil || prior.Version != 2 || len(prior.Pending) != 1 ||
+		prior.Pending[0].Filename != "057_mantis_issue_dispatch_attempts.sql" || !reflect.DeepEqual(prior.History, first.audit.History[:2]) {
+		t.Fatalf("the v2 fixture has an unexpected audit history: %+v (%v)", prior, err)
+	}
+	rejectStartup("schema version 2, need 3")
+	upgraded, err := admin("upgrade")
+	if err != nil || upgraded.Version != releaseVersion || len(upgraded.Pending) != 0 || len(upgraded.History) != releaseVersion ||
+		!reflect.DeepEqual(upgraded.History[:2], prior.History) || upgraded.History[2].BatchID == prior.History[1].BatchID {
+		t.Fatalf("v2 to v3 upgrade changed earlier history or lost the new migration: %+v (%v)", upgraded, err)
+	}
+	store, err = db.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if existing, found := store.Project(project.ID); !found || existing.Name != project.Name {
+		t.Fatal("SQL 057 did not preserve the existing project")
 	}
 }

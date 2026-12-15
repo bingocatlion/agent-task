@@ -43,19 +43,9 @@ func (target *mySQLScyllaTarget) stageVersionedProofRows(ctx context.Context, ba
 			return err
 		}
 		if row.Kind == "log" || row.Kind == "telemetry" {
-			var position int64
-			var payload []byte
-			if mySQLTuple(row.Encoded, &position, &payload) != nil || position <= 0 || len(payload) == 0 {
-				return errMySQLRunImportInvalid
-			}
-			runID := row.ID
-			if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
-				var suffix string
-				var valid bool
-				runID, suffix, valid = mySQLProofRunCoordinate(row.ID)
-				if !valid || suffix != runID {
-					return errMySQLRunImportInvalid
-				}
+			runID, position, payload, err := decodeMySQLTimelineProof(version, row)
+			if err != nil {
+				return err
 			}
 			kind := mySQLTimelineKind(version, row.Kind, runID)
 			if err := target.stageRow(ctx, batch, kind, position, runID, payload); err != nil {
@@ -74,6 +64,30 @@ func mySQLProofRunCoordinate(id string) (string, string, bool) {
 		return "", "", false
 	}
 	return value[:n], value[n:], true
+}
+
+// decodeMySQLTimelineProof requires both v2 coordinates to name the same
+// original Run. V1 retains its original position and payload tuple.
+func decodeMySQLTimelineProof(version int, row executionstorage.MySQLMongoProofRow) (string, int64, []byte, error) {
+	runID := row.ID
+	var position int64
+	var payload []byte
+	var err error
+	if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		id, suffix, valid := mySQLProofRunCoordinate(row.ID)
+		var encodedRun string
+		err = mySQLTuple(row.Encoded, &encodedRun, &position, &payload)
+		if !valid || id != suffix || encodedRun != id {
+			return "", 0, nil, errMySQLRunImportInvalid
+		}
+		runID = id
+	} else {
+		err = mySQLTuple(row.Encoded, &position, &payload)
+	}
+	if err != nil || position <= 0 || len(payload) == 0 {
+		return "", 0, nil, errMySQLRunImportInvalid
+	}
+	return runID, position, payload, nil
 }
 
 func mySQLTimelineKind(version int, kind, runID string) string {
@@ -135,17 +149,8 @@ func (target *mySQLScyllaTarget) verifyTimelineRows(ctx context.Context, batch g
 			if row.Kind != kind {
 				continue
 			}
-			var position int64
-			var payload []byte
-			id := row.ID
-			if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
-				_, suffix, valid := mySQLProofRunCoordinate(id)
-				if !valid {
-					return errMySQLRunImportInvalid
-				}
-				id = suffix
-			}
-			if id != run.ID || mySQLTuple(row.Encoded, &position, &payload) != nil || expected[position] != nil ||
+			id, position, payload, err := decodeMySQLTimelineProof(version, row)
+			if err != nil || id != run.ID || expected[position] != nil ||
 				!validMySQLTimelinePayload(kind, run, position, payload) {
 				return errMySQLRunImportInvalid
 			}

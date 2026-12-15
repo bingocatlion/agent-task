@@ -276,7 +276,7 @@ scylladb_offline stage
 
 预检返回 v2 导出时，在专用候选库停运 Worker 后先执行 `make mantis-execution-db-upgrade-scylladb-issue-dispatch`。该命令使用现有迁移凭据，为 Issue 账本写入独立的 v26 目录记录。用 `-db-action status` 核对版本、文件名、摘要与应用时间，再向暂存角色授予 `mantis_execution_mysql_issue_dispatch_imports` 的 MODIFY 权限。复核角色和授权后的 Worker 通过既有 keyspace SELECT 读取账本。
 
-暂存前需准备与冻结源匹配的 Issue 原始记录和索引。授权前撤销暂存角色对账本及其他暂存表的写权限。v26 派发账本导入与 v26 项目恢复各使用独立目录，同一候选库只能选择其中一项。v2 的生产前向交接仍需真库验收，反向回迁继续使用既有范围。
+暂存前需准备与冻结源匹配的 Issue 原始记录和索引。授权前撤销暂存角色对账本及其他暂存表的写权限。v26 派发账本导入与 v26 项目恢复各使用独立目录，同一候选库只能选择其中一项。v2 已通过认证 TLS 隔离双库的前向核验及受限 Worker 交接。生产切换和 v2 反向回迁继续验收。[认证 TLS 双库交接回执](../../openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-issue-dispatch-handoff-live-verification-receipt.json)。
 
 新建的无仓库单 Shell 任务需要 Runner 0.13.4 或更高版本。独立执行 Worker 使用 `mantis-execution -db-driver scylladb -role worker`，共享执行目录和原有 Runner 队列。进程启动时审计目录并发布 TTL 心跳，然后轮询队列。常用配置中的 `AGENTFLOW_INSTANCE_ID` 作为实例前缀，每次启动生成唯一的执行身份。
 

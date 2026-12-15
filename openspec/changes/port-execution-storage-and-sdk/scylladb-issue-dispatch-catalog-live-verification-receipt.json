@@ -1,0 +1,18 @@
+{
+  "kind": "scylladb-issue-dispatch-catalog-live-verification",
+  "passed": true,
+  "baseCommit": "464e7e05e1e26ee0c0339e829c04ba8b8577cd6e",
+  "catalogTestSHA256": "7acaec9ad0443954802e032c57cd4c0afe1eb0e0ab0d114f520d244beee286e6",
+  "logSHA256": "55fbbff7423e238f11d83f9dead1aaf4d851014c2ecb069d606d0942185a35c8",
+  "scyllaVersion": "2025.1.17-0.20261111.ba0acfcb6d74",
+  "topology": "isolated loopback RF1 development instance",
+  "packageSeconds": 16.762,
+  "testsSeconds": {
+    "TestScyllaImportedIssueDispatchContinuesOriginalTask": 4.61,
+    "TestScyllaImportedFailedTaskConsumesOnlyItsWorkflow": 4.40,
+    "TestScyllaIssueDispatchImportCatalogPreservesV25AndResumesPreparedRelease": 3.66,
+    "TestScyllaIssueDispatchImportCatalogRejectsLegacyRestoreReceipt": 3.38
+  },
+  "scope": "Optional v26 catalog and runtime behavior on an isolated local ScyllaDB instance.",
+  "cleanup": "Removed the owned development instance and private build directory."
+}

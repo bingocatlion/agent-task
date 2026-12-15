@@ -183,12 +183,15 @@ func prepareMySQLScyllaHandoff(t *testing.T, prepare ...func(mysqlScyllaHandoffF
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, f.sourceReader, myScyllaFixtureProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, f.sourceReader, myScyllaFixtureProject)
 	if err != nil {
 		t.Fatal(err)
 	}
 	stage := scylladb.MySQLScyllaProjectMigration{BatchID: "scylla-handoff-fixture", ProjectID: plan.ProjectID,
 		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: identity}
+	if plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+		f.cli.assertPlanAndIdentity(t, plan, stage)
+	}
 	mysqlExecFixture(t, f.sourceAdmin, `CREATE TABLE execution_mongodb_handoff_source_v1 (
 		slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1), project_id VARCHAR(128) NOT NULL,
 		batch_id VARCHAR(128) NOT NULL, source_identity_sha256 CHAR(64) NOT NULL,

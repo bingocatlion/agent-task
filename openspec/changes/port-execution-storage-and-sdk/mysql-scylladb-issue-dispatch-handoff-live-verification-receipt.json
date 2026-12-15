@@ -1,0 +1,33 @@
+{
+  "kind": "mysql-scylladb-issue-dispatch-v2-handoff-live-verification",
+  "passed": true,
+  "baseCommit": "464e7e05e1e26ee0c0339e829c04ba8b8577cd6e",
+  "test": "TestMySQLScyllaIssueDispatchHandoff",
+  "testSeconds": 13.47,
+  "source": "MySQL 8.4.13 isolated loopback source",
+  "target": "ScyllaDB 2025.1.17 isolated loopback RF1 with password authentication, role authorization and verified TLS 1.3",
+  "exportVersion": 2,
+  "targetCatalogVersion": 26,
+  "roots": { "keyed": 1, "unkeyed": 1 },
+  "counts": { "attempts": 4, "tasks": 2, "logRows": 2, "telemetryRows": 2 },
+  "verified": [
+    "Read-only CLI planning and exact staging receipt replay",
+    "Separate per-Run timeline partitions preserve overlapping cursor sequences",
+    "A one-nanosecond change to an archived attempt is rejected by independent verification, authorization, and Worker startup",
+    "Authorized native Worker publishes its heartbeat and claims a Runner Task after evidence is restored",
+    "Restricted Worker can read original Tasks and Runs; writing the historical archive is denied",
+    "The original MySQL is still read-only through the authorized Worker run"
+  ],
+  "r3PhaseReadbackSHA256": "c348f11b19032f1afb5cf5dabf2b9e2abafd0f539d02fcfe44de4f8fdf34525b",
+  "r4LogSHA256": "f44e489b55e8004d94017e3c580cb2371c82609928ed9a97b271a7bd7634a4e0",
+  "r4PhaseReadbackSHA256": "24eef80915e036f77f2ee6225b6f4c94d4988e147090dccc6f778861a073a99b",
+  "legacyRegression": {
+    "test": "TestMySQLScyllaProjectMigrationHandoff",
+    "scenario": "authorize",
+    "passed": true,
+    "testSeconds": 9.09,
+    "logSHA256": "07bf30f7775aeac3f60d236412c582d4b552b182d3acb9f0f63b1e2bfcfa8dac"
+  },
+  "cleanupEvidenceSHA256": "026dd11ca38df861f0c56e3378c45959c80d8f9c42ba83f270be60dd6daef701",
+  "scope": "Dedicated project forward handoff and restricted Worker. Reverse v2 and production cutover remain open."
+}

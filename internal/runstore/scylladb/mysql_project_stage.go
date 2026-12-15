@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -172,7 +173,7 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	}
 	batch := intent.batchUUID()
 	if err := target.stageVersionedProofRows(ctx, batch, source.Plan.Version, source.ProofRows); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, fmt.Errorf("stage the original MySQL proof rows: %w", err)
 	}
 	proof, err := target.readProofRows(ctx, batch, len(source.ProofRows))
 	if err != nil {
@@ -196,7 +197,7 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	}
 	manifest, nativeDigest, err := target.digestNative(ctx, receipt, proof)
 	if err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, fmt.Errorf("verify the staged native ScyllaDB Run projection: %w", err)
 	}
 	receipt.NativeSHA256 = nativeDigest
 	if err := target.checkOffline(ctx); err != nil {

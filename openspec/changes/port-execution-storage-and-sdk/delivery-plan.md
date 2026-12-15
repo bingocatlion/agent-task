@@ -1558,7 +1558,7 @@ MySQL 8.4.13 arm64 的 R3 真库回归通过。普通 SQL 的历史预约释放�
 
 #### 派发账本的跨库迁移
 
-MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。单运行暂存与 ScyllaDB 暂存会拒绝有账本的来源。MongoDB 前向交接使用下文的 v2 证明。
+MySQL 到 PostgreSQL 的全项目已结算历史阶段候选支持把预约账本和关联 Task 一起写入目标。源端读取活动预约会拒绝暂存，匹配需求与审计人锚点后才提交批次。目标保留原任务标识、代次、时间与释放回执。带账本的数据使用 v2 摘要，已有空账本的批次保持 v1。单运行暂存拒绝有账本的来源。MongoDB 和 ScyllaDB 前向交接使用下文的 v2 证明。
 
 MySQL 8.4.13 到 PostgreSQL 16.15 的隔离双库 R3 实测提交 4 条派发尝试与 2 条原 Task。目标表插入时修改任务时间、拒绝批次回执这两类故障均整批回滚。提交后模拟丢失响应，源库不可用时重放与只读核验返回相同回执。更改释放原因、任务时间或需求 Task 指针会被目标核验拒绝。R3 的 Worker 在读取启动围栏前因测试会话密钥缺失退出，暂存回执仍可独立核验。[双库暂存回执](postgres-forward-issue-dispatch-staged-receipt.json)。
 
@@ -1587,6 +1587,14 @@ MySQL 8.4.13、认证 TLS MongoDB 7.0.34 和不同 UUID 的候选 MySQL 8.4.13 �
 真实隔离三库验证 MongoDB 接管后发起的手动首发接续和显式重跑。两项通过执行仓储的派发、Runner 租约和 Run 结算，再进行回迁。候选读回 6 条尝试、3 条 Task 和 5 条 Run。SQL 058 审计版本、摘要与应用时间，并容纳原生的 75 字符 Task ID。接续在 MySQL 保持原 Task ID 和第 2 代。新 Task 按 SQL 第 1 代记录，BSON 回执精确保留 MongoDB 的第 0 代。独立校验逐字节核对原始 Run 与原生回执，微秒 SQL 时间列的精确纳秒可从归档读回。失败回滚、档案篡改拒绝、核验重放和真实 MySQL Worker 授权均通过。[MongoDB v3 三库回迁验收](mongodb-mysql-native-issue-roundtrip-verification-receipt.json)。
 
 当前覆盖可核验已结算的手动派发。定时账本、未结算运行、无法解释的 Issue 变更和超出原工作流证据的运行仍由预检拒绝。MySQL 隔离模式允许受限 Worker 启动。原生回执通过归档核验，完整平台 API 回切、ScyllaDB 派发账本及最终发布门禁继续验收。
+
+#### MySQL 到 ScyllaDB 的派发账本与审计目录
+
+隔离 ScyllaDB 2025.1.17 通过四项真库回归，耗时 16.762 秒。v25 目录保留原历史，Worker 在线时升级被拒绝，已准备的 v26 迁移可续跑。派发账本和项目恢复的 v26 记录不能混用。已释放任务可用原 Task ID 和下一代次接续，历史失败只占用原工作流的首发资格。[目录与派发真库回执](scylladb-issue-dispatch-catalog-live-verification-receipt.json)。
+
+R3 的只读取证发现账本和 Run 已暂存，发布记录为零。v2 证明在日志和遥测的原始元组中增加了 Run ID。修正后，暂存和复核同时检查元组内 Run ID 与外层坐标，并保留 v1 格式。
+
+R4 在真实 MySQL 8.4.13 与认证 TLS ScyllaDB 2025.1.17 上通过，耗时 13.47 秒。两条历史 Run 分别有键和无键，保留 4 条派发尝试和 2 条 Task。两个 Run 的日志与遥测序号重叠，各自的内容和游标仍准确。篡改 1 ns 时，复核、授权和 Worker 启动均拒绝。还原证据后，实际 Worker 上线并领取 Runner Task。运行角色能读回原任务和运行，账本写入被拒绝，源 MySQL 保持停写。同一二进制在全新双库上通过 v1 授权交接，耗时 9.09 秒。v2 回迁、普通 API 回切与生产切换继续验收。[认证 TLS 双库交接回执](mysql-scylladb-issue-dispatch-handoff-live-verification-receipt.json)。
 
 ### 4.1 与 4.2 固定执行配置的 MCP 路由
 

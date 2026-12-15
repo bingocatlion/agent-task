@@ -32,7 +32,7 @@ const (
 	runEntries           = "execution_run_entries"
 	admissionGates       = "execution_admission_gates"
 	schemaHistory        = "execution_schema_history"
-	schemaVersion        = 24
+	schemaVersion        = 25
 	artifactBlobs        = "execution_run_artifact_blobs"
 	artifactChunks       = "execution_run_artifact_chunks"
 )

@@ -146,6 +146,9 @@ func setupMongoExecutionHTTP(ctx context.Context, e *engine.Engine, stores *exec
 		RunnerWorkspacePeerURL: strings.TrimSpace(os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_PEER_URL")),
 		Notifications:          stores.Notifications, NotificationChannels: channels, NotificationBindings: stores.Notifications,
 	}
+	if stores.Insights != nil {
+		storage.Insights = stores.Insights
+	}
 	if endpoints.Role == "worker" {
 		srv.Handler = workerHandler(e)
 	} else {

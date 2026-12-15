@@ -180,10 +180,10 @@ func openMySQLMongoCandidateWithAccount(ctx context.Context, db *mongo.Database,
 }
 
 func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit executionstorage.Audit) bool {
-	// Only already staged v21/v22/v23 deployments can keep their original audited
+	// Only already staged deployments can keep their original audited
 	// prefix. A new stage still requires the entire current catalog.
-	if (audit.Version < mysqlMongoLegacyCatalogVersion || audit.Version > mysqlMongoRunHistoryCatalogVersion) ||
-		audit.TargetVersion != 24 || len(audit.Pending) != audit.TargetVersion-audit.Version {
+	if audit.Version < mysqlMongoLegacyCatalogVersion || audit.Version >= audit.TargetVersion ||
+		audit.TargetVersion != schemaVersion || len(audit.Pending) != audit.TargetVersion-audit.Version {
 		return false
 	}
 	plans, err := readMigrations()
@@ -199,17 +199,27 @@ func mySQLMongoLegacyCatalog(ctx context.Context, db *mongo.Database, audit exec
 	if _, err := executionCatalogNamespaces(ctx, db, plans[:audit.Version], true); err != nil {
 		return false
 	}
-	if audit.Version == mysqlMongoRunHistoryCatalogVersion {
-		return true
+	// An unrecorded index on an older collection is also a partial upgrade.
+	installed := map[string]bool{}
+	for _, plan := range plans[:audit.Version] {
+		for _, name := range plan.Collections {
+			installed[name] = true
+		}
 	}
-	// v23 adds no collection. Reject an unrecorded installation of its index.
-	indexes, err := db.Collection(runSnapshots).Indexes().ListSpecifications(ctx)
-	if err != nil {
-		return false
-	}
-	for _, index := range indexes {
-		if index.Name == businessRunHistoryIndex {
-			return false
+	for _, plan := range plans[audit.Version:] {
+		for _, pending := range plan.Indexes {
+			if !installed[pending.Collection] {
+				continue
+			}
+			indexes, err := db.Collection(pending.Collection).Indexes().ListSpecifications(ctx)
+			if err != nil {
+				return false
+			}
+			for _, index := range indexes {
+				if index.Name == pending.Name {
+					return false
+				}
+			}
 		}
 	}
 	return true

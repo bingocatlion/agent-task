@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/insightstore"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
-type insightsHandlers struct{ *deps }
+type insightsHandlers struct {
+	*deps
+	store insightstore.Store
+}
 
 const insightIngestPath = "/api/insights/v1/ingest"
 
@@ -28,7 +30,7 @@ func (h *insightsHandlers) manageProject(c *gin.Context, projectID string) bool 
 		c.JSON(401, gin.H{"error": "请先登录"})
 		return false
 	}
-	project, ok := h.repo.Project(projectID)
+	project, ok := h.executionProject(projectID)
 	if !ok {
 		c.JSON(404, gin.H{"error": "项目不存在"})
 		return false
@@ -49,7 +51,7 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 		if !h.manageProject(c, c.Query("projectId")) {
 			return
 		}
-		sources, err := h.repo.InsightSources(c.Query("projectId"))
+		sources, err := h.store.InsightSources(c.Query("projectId"))
 		if err != nil {
 			respond(c, err)
 			return
@@ -74,7 +76,7 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "名称须为 1–256 字节，用户映射最多 500 项"})
 		return
 	}
-	project, _ := h.repo.Project(input.ProjectID)
+	project, _ := h.executionProject(input.ProjectID)
 	for externalID, uid := range input.UserMappings {
 		member := uid > 0 && project.OwnerID == uid
 		for _, m := range project.Members {
@@ -82,7 +84,11 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 				member = true
 			}
 		}
-		_, exists := h.repo.User(uid)
+		_, exists, err := h.accountStorage().Identity(uid)
+		if err != nil {
+			respond(c, err)
+			return
+		}
 		if strings.TrimSpace(externalID) == "" || len(externalID) > 128 || !exists || !member {
 			c.JSON(400, gin.H{"error": "外部用户须映射到本项目的现有成员或负责人"})
 			return
@@ -104,7 +110,7 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 	token = "afi_" + strings.TrimPrefix(token, "afp_")
 	now := time.Now().UTC()
 	source := domain.InsightSource{ID: "src-" + randomID(), ProjectID: input.ProjectID, Name: input.Name, UserMappings: input.UserMappings, TokenPrefix: tokenPrefix(token), CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour)}
-	if err := h.repo.CreateInsightSource(source, insightTokenHash(token)); err != nil {
+	if err := h.store.CreateInsightSource(source, insightTokenHash(token)); err != nil {
 		respond(c, err)
 		return
 	}
@@ -112,8 +118,8 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 	c.JSON(201, gin.H{"source": source, "token": token})
 }
 func (h *insightsHandlers) revokeSource(c *gin.Context) {
-	source, err := h.repo.InsightSource(c.Param("id"))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	source, err := h.store.InsightSource(c.Param("id"))
+	if errors.Is(err, insightstore.ErrNotFound) {
 		c.JSON(404, gin.H{"error": "数据源不存在"})
 		return
 	}
@@ -124,7 +130,7 @@ func (h *insightsHandlers) revokeSource(c *gin.Context) {
 	if !h.manageProject(c, source.ProjectID) {
 		return
 	}
-	if err := h.repo.RevokeInsightSource(source.ID, time.Now().UTC()); err != nil {
+	if err := h.store.RevokeInsightSource(source.ID, time.Now().UTC()); err != nil {
 		respond(c, err)
 		return
 	}
@@ -162,8 +168,8 @@ func (h *insightsHandlers) ingest(c *gin.Context) {
 		c.JSON(401, gin.H{"error": "需要数据源 Bearer Token"})
 		return
 	}
-	source, err := h.repo.ActiveInsightSource(insightTokenHash(token), time.Now().UTC())
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	source, err := h.store.ActiveInsightSource(insightTokenHash(token), time.Now().UTC())
+	if errors.Is(err, insightstore.ErrNotFound) {
 		c.JSON(401, gin.H{"error": "数据源凭据无效、已过期或撤销"})
 		return
 	}
@@ -171,7 +177,7 @@ func (h *insightsHandlers) ingest(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	if _, ok := h.repo.Project(source.ProjectID); !ok {
+	if _, ok := h.executionProject(source.ProjectID); !ok {
 		c.JSON(403, gin.H{"error": "数据源项目不存在"})
 		return
 	}
@@ -187,12 +193,12 @@ func (h *insightsHandlers) ingest(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "externalUserId 未配置用户映射；无责任人时请省略"})
 		return
 	}
-	duplicate, err := h.repo.IngestInsightExecution(source, input)
-	if errors.Is(err, repo.ErrInsightConflict) {
+	duplicate, err := h.store.CommitInsightExecution(c.Request.Context(), source.ID, insightTokenHash(token), input)
+	if errors.Is(err, insightstore.ErrConflict) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, insightstore.ErrNotFound) {
 		c.JSON(401, gin.H{"error": "数据源凭据已失效"})
 		return
 	}
@@ -282,4 +288,11 @@ func validateInsightUsageAmounts(u domain.InsightUsage) string {
 		return "costStatus 必须为 reported、estimated 或 unknown"
 	}
 	return ""
+}
+
+func registerInsightRoutes(g *gin.Engine, h *insightsHandlers) {
+	g.POST(insightIngestPath, h.ingest)
+	g.GET("/api/insights/v1/sources", h.sources)
+	g.POST("/api/insights/v1/sources", h.sources)
+	g.DELETE("/api/insights/v1/sources/:id", h.revokeSource)
 }

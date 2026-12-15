@@ -1,16 +1,19 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/insightstore"
 
 	"gorm.io/gorm"
 )
 
-var ErrInsightConflict = errors.New("record ID or execution ID already exists with different content")
+var ErrInsightConflict = insightstore.ErrConflict
+var _ insightstore.Store = (*InsightsRepo)(nil)
 
 type InsightsRepo struct{ *deps }
 
@@ -46,9 +49,15 @@ func (r *InsightsRepo) CreateInsightSource(source domain.InsightSource, tokenHas
 func (r *InsightsRepo) InsightSource(id string) (domain.InsightSource, error) {
 	var row insightSourceRow
 	if err := r.DB.First(&row, "id = ?", id).Error; err != nil {
-		return domain.InsightSource{}, err
+		return domain.InsightSource{}, insightSourceError(err)
 	}
 	return decodeInsightSource(row)
+}
+func insightSourceError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errors.Join(insightstore.ErrNotFound, err)
+	}
+	return err
 }
 func decodeInsightSource(row insightSourceRow) (domain.InsightSource, error) {
 	var source domain.InsightSource
@@ -74,7 +83,7 @@ func (r *InsightsRepo) InsightSources(projectID string) ([]domain.InsightSource,
 func (r *InsightsRepo) ActiveInsightSource(tokenHash string, now time.Time) (domain.InsightSource, error) {
 	var row insightSourceRow
 	if err := r.DB.Where("token_hash = ? AND revoked_at IS NULL AND expires_at > ?", tokenHash, now).First(&row).Error; err != nil {
-		return domain.InsightSource{}, err
+		return domain.InsightSource{}, insightSourceError(err)
 	}
 	return decodeInsightSource(row)
 }
@@ -85,20 +94,38 @@ func (r *InsightsRepo) RevokeInsightSource(id string, now time.Time) error {
 // IngestInsightExecution atomically commits an immutable completed execution.
 // Both record and execution IDs are unique within a source; retries cannot double count.
 func (r *InsightsRepo) IngestInsightExecution(source domain.InsightSource, execution domain.InsightExecution) (bool, error) {
+	return r.ingestInsightExecution(context.Background(), source.ID, nil, execution)
+}
+
+func (r *InsightsRepo) CommitInsightExecution(ctx context.Context, sourceID, tokenHash string, execution domain.InsightExecution) (bool, error) {
+	return r.ingestInsightExecution(ctx, sourceID, &tokenHash, execution)
+}
+func (r *InsightsRepo) ingestInsightExecution(ctx context.Context, sourceID string, tokenHash *string, execution domain.InsightExecution) (bool, error) {
 	payload, err := json.Marshal(execution)
 	if err != nil {
 		return false, err
 	}
-	row := insightExecutionRow{ID: hexSHA256(source.ID + "\x00" + execution.ID), ExecutionKey: hexSHA256(source.ID + "\x00" + execution.ExternalExecutionID), SourceID: source.ID, ProjectID: source.ProjectID, UserID: source.UserMappings[execution.ExternalUserID], Payload: payload, ContentHash: hexSHA256(string(payload)), FinishedAt: execution.FinishedAt, ReceivedAt: time.Now().UTC()}
+
 	// Serialize against revocation across instances. SQLite test DB has one connection.
 	duplicate := false
-	err = r.DB.Transaction(func(tx *gorm.DB) error {
+	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var credential insightSourceRow
-		if err := r.locking(tx).First(&credential, "id = ? AND revoked_at IS NULL AND expires_at > ?", source.ID, time.Now().UTC()).Error; err != nil {
+		if err := r.locking(tx).First(&credential, "id = ? AND revoked_at IS NULL AND expires_at > ?", sourceID, time.Now().UTC()).Error; err != nil {
+			return insightSourceError(err)
+		}
+		if tokenHash != nil && credential.TokenHash != *tokenHash {
+			return insightstore.ErrNotFound
+		}
+		source, err := decodeInsightSource(credential)
+		if err != nil {
 			return err
 		}
+		if source.ID != sourceID || source.ProjectID != credential.ProjectID || execution.ExternalUserID != "" && source.UserMappings[execution.ExternalUserID] <= 0 {
+			return insightstore.ErrNotFound
+		}
+		row := insightExecutionRow{ID: hexSHA256(source.ID + "\x00" + execution.ID), ExecutionKey: hexSHA256(source.ID + "\x00" + execution.ExternalExecutionID), SourceID: source.ID, ProjectID: source.ProjectID, UserID: source.UserMappings[execution.ExternalUserID], Payload: payload, ContentHash: hexSHA256(string(payload)), FinishedAt: execution.FinishedAt, ReceivedAt: time.Now().UTC()}
 		var existing insightExecutionRow
-		err := tx.Where("id = ? OR execution_key = ?", row.ID, row.ExecutionKey).First(&existing).Error
+		err = tx.Where("id = ? OR execution_key = ?", row.ID, row.ExecutionKey).First(&existing).Error
 		if err == nil {
 			if existing.ID == row.ID && existing.ContentHash == row.ContentHash {
 				duplicate = true
@@ -114,15 +141,15 @@ func (r *InsightsRepo) IngestInsightExecution(source domain.InsightSource, execu
 	return duplicate, err
 }
 
-func (r *InsightsRepo) insightExecutions(filter domain.AnalyticsFilter) ([]insightExecutionRow, error) {
+func (r *InsightsRepo) InsightExecutions(ctx context.Context, filter domain.AnalyticsFilter) ([]insightstore.Execution, error) {
 	rows := []insightExecutionRow{}
-	q := r.DB.Model(&insightExecutionRow{})
+	q := r.DB.WithContext(ctx).Model(&insightExecutionRow{})
 	if filter.ProjectID != "" {
 		q = q.Where("project_id = ?", filter.ProjectID)
 	}
 	if filter.ProjectIDs != nil {
 		if len(filter.ProjectIDs) == 0 {
-			return rows, nil
+			return []insightstore.Execution{}, nil
 		}
 		q = q.Where("project_id IN ?", filter.ProjectIDs)
 	}
@@ -136,5 +163,16 @@ func (r *InsightsRepo) insightExecutions(filter domain.AnalyticsFilter) ([]insig
 		q = q.Where("finished_at <= ?", filter.To)
 	}
 	err := q.Order("finished_at, id").Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	out := make([]insightstore.Execution, 0, len(rows))
+	for _, row := range rows {
+		item := insightstore.Execution{ID: row.ID, SourceID: row.SourceID, ProjectID: row.ProjectID, UserID: row.UserID}
+		if err := json.Unmarshal(row.Payload, &item.Value); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }

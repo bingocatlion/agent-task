@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitcredentialstore"
+	"agentflow/internal/insightstore"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/notificationstore"
 	"agentflow/internal/projectcredentialstore"
@@ -27,6 +28,7 @@ type ExecutionHTTPStorage struct {
 	Runs                 runstore.HTTPStore
 	Projects             projectstore.TeamStore
 	BusinessDomains      projectstore.BusinessDomainCatalog
+	Insights             insightstore.Store
 	Accounts             accountstore.Store
 	Tokens               tokenstore.Store
 	Workflows            workflowstore.Store

@@ -1,8 +1,9 @@
 package repo
 
 import (
+	"context"
+
 	"agentflow/internal/domain"
-	"encoding/json"
 )
 
 type insightAnalyticsExecution struct {
@@ -18,16 +19,13 @@ func (r *AnalyticsRepo) analyticsInsightRuns(filter domain.AnalyticsFilter) ([]d
 	if filter.Origin == "internal" || filter.RequirementsOnly || filter.IssueSource != "" {
 		return nil, metadata, nil
 	}
-	rows, err := r.insights.insightExecutions(filter)
+	rows, err := r.insights.InsightExecutions(context.Background(), filter)
 	if err != nil {
 		return nil, nil, err
 	}
 	runs := []domain.Run{}
 	for _, row := range rows {
-		var v domain.InsightExecution
-		if err := json.Unmarshal(row.Payload, &v); err != nil {
-			return nil, nil, err
-		}
+		v := row.Value
 		workflowID := "external:" + row.SourceID + ":" + v.Workflow.ID
 		if filter.WorkflowID != "" && filter.WorkflowID != workflowID {
 			continue

@@ -27,6 +27,7 @@ type ExecutionStores struct {
 	Workflows          *WorkflowsRepo
 	Issues             *IssuesRepo
 	Deliveries         *DeliveryRepo
+	Insights           *InsightsRepo
 	Repositories       *RepositoriesRepo
 	ProjectCredentials *ProjectCredentialsRepo
 	GitHTTPS           *GitHTTPSRepo
@@ -74,6 +75,9 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	}
 	if audit.Version >= 24 {
 		stores.Deliveries = &DeliveryRepo{db: db}
+	}
+	if audit.Version >= 25 {
+		stores.Insights = &InsightsRepo{db: db}
 	}
 	stores.Workflows = &WorkflowsRepo{db: db, lookups: WorkflowLookups{
 		Sandbox:             stores.Assets.LookupWorkflowSandbox,

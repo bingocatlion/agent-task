@@ -211,7 +211,7 @@ func TestInsightsValidationAndHTTP(t *testing.T) {
 	_ = st.PutUser(domain.User{LoginName: "owner"})
 	owner, _ := st.UserByLoginName("owner")
 	_ = st.PutProject(domain.Project{ID: "insight-p", Name: "P", OwnerID: owner.ID})
-	h := &insightsHandlers{deps: &deps{repo: st}}
+	h := &insightsHandlers{deps: &deps{repo: st}, store: st.InsightsRepo}
 	c, rec := cvAContext(t, http.MethodGet, "/api/insights/sources?projectId=insight-p", "", nil)
 	h.sources(c)
 	if rec.Code != 401 {

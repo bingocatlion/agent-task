@@ -302,7 +302,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.HTTPHostStorage()},
 		catalog:         &catalogHandlers{deps: d, workflowStore: workflowCatalog, assetStore: s.CatalogRepo},
 		businessDomains: &businessDomainsHandlers{deps: d, catalog: s.BusinessDomainsRepo, reportProjects: s.ProjectsRepo, reportReader: s.AnalyticsRepo},
-		insights:        &insightsHandlers{deps: d},
+		insights:        &insightsHandlers{deps: d, store: s.InsightsRepo},
 		projects:        &projectsHandlers{deps: d, store: projectCatalog, archive: selectedSQLProjectArchive(d, projectCatalog)},
 		credentials:     &projectCredentialsHandlers{deps: d},
 		mcp:             &mcpHandlers{deps: d, assetStore: s.CatalogRepo},
@@ -682,10 +682,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/workflows/:id/executor-requirements", api.catalog.workflow)
 	g.POST("/api/workflows/:id/clone", api.catalog.workflow)
 	g.GET("/api/workflow-metrics", api.runs.workflowMetrics)
-	g.POST(insightIngestPath, api.insights.ingest)
-	g.GET("/api/insights/v1/sources", api.insights.sources)
-	g.POST("/api/insights/v1/sources", api.insights.sources)
-	g.DELETE("/api/insights/v1/sources/:id", api.insights.revokeSource)
+	registerInsightRoutes(g, api.insights)
 	g.GET("/api/analytics", api.runs.analytics)
 	g.GET("/api/observability/spec", api.observabilitySpec)
 	g.POST("/api/otel/*path", api.otel)

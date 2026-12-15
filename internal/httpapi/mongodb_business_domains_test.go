@@ -29,37 +29,7 @@ func TestMongoFixedExecutionBusinessDomains(t *testing.T) {
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "isolated-business-domain-fixture-session")
 	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "domain-admin")
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
-	openAPI := func(db *mongo.Database) (http.Handler, *executionmongo.ExecutionStores) {
-		t.Helper()
-		stores, _, err := executionmongo.OpenExecutionStores(ctx, db, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lifecycle, err := executionmongo.NewFixedTargetLifecycle(stores.Runs, executionmongo.FixedTargetSettings{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		api, err := engine.NewFixedRunnerRuntime(runtime.NewManager(t.TempDir()), stores.Workflows, stores.Assets,
-			engine.ExecutionConfiguration{Projects: stores.Projects, Accounts: stores.Accounts, Issues: stores.Issues,
-				ProjectCredentials: stores.ProjectCredentials, Repositories: stores.Repositories, Runners: stores.Runners},
-			engine.ExecutionRuntimeStores{Lifecycle: lifecycle, Instances: stores.Instances, Workspaces: stores.Runs,
-				Artifacts: stores.Runs, Timeline: stores.Runs})
-		if err != nil {
-			t.Fatal(err)
-		}
-		api.ConfigureExecution("domain-fixture-api", "domain-fixture-host", time.Minute, false)
-		router, background, err := NewFixedExecutionServer(ctx, api, ExecutionHTTPStorage{
-			Runs: stores.Runs, Projects: stores.Projects, BusinessDomains: stores.BusinessDomains, Accounts: stores.Accounts, Tokens: stores.Tokens, Workflows: stores.Workflows,
-			Issues: stores.Issues, Repositories: stores.Repositories, ProjectCredentials: stores.ProjectCredentials,
-			Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(background.Stop)
-		return router, stores
-	}
-	first, stores := openAPI(db)
+	first, stores := openMongoAnalyticsAPI(t, ctx, db, false)
 	peer, err := mongo.Connect(options.Client().ApplyURI(os.Getenv("MANTIS_EXECUTION_TEST_MONGODB_URI")))
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +41,7 @@ func TestMongoFixedExecutionBusinessDomains(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	second, peerStores := openAPI(peer.Database(db.Name()))
+	second, peerStores := openMongoAnalyticsAPI(t, ctx, peer.Database(db.Name()), false)
 
 	identity := func(login string) (domain.User, map[string]string) {
 		t.Helper()
@@ -216,4 +186,39 @@ func TestMongoFixedExecutionBusinessDomains(t *testing.T) {
 			t.Fatalf("second MongoDB connection did not read the browser assignment: %+v", project)
 		}
 	}
+}
+
+func openMongoAnalyticsAPI(t *testing.T, ctx context.Context, db *mongo.Database, enableInsights bool) (http.Handler, *executionmongo.ExecutionStores) {
+	t.Helper()
+	stores, _, err := executionmongo.OpenExecutionStores(ctx, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle, err := executionmongo.NewFixedTargetLifecycle(stores.Runs, executionmongo.FixedTargetSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := engine.NewFixedRunnerRuntime(runtime.NewManager(t.TempDir()), stores.Workflows, stores.Assets,
+		engine.ExecutionConfiguration{Projects: stores.Projects, Accounts: stores.Accounts, Issues: stores.Issues,
+			ProjectCredentials: stores.ProjectCredentials, Repositories: stores.Repositories, Runners: stores.Runners},
+		engine.ExecutionRuntimeStores{Lifecycle: lifecycle, Instances: stores.Instances, Workspaces: stores.Runs,
+			Artifacts: stores.Runs, Timeline: stores.Runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.ConfigureExecution("domain-fixture-api", "domain-fixture-host", time.Minute, false)
+	storage := ExecutionHTTPStorage{
+		Runs: stores.Runs, Projects: stores.Projects, BusinessDomains: stores.BusinessDomains, Accounts: stores.Accounts, Tokens: stores.Tokens, Workflows: stores.Workflows,
+		Issues: stores.Issues, Repositories: stores.Repositories, ProjectCredentials: stores.ProjectCredentials,
+		Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs,
+	}
+	if enableInsights {
+		storage.Insights = stores.Insights
+	}
+	router, background, err := NewFixedExecutionServer(ctx, api, storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(background.Stop)
+	return router, stores
 }

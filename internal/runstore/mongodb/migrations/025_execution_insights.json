@@ -1,0 +1,11 @@
+{
+  "version": 25,
+  "collections": ["execution_insight_sources", "execution_insight_executions"],
+  "indexes": [
+    {"collection":"execution_insight_sources","name":"insight_source_token","fields":["token_hash"],"unique":true},
+    {"collection":"execution_insight_sources","name":"insight_source_project","fields":["project_id","_id"]},
+    {"collection":"execution_insight_executions","name":"insight_execution_key","fields":["execution_key"],"unique":true},
+    {"collection":"execution_insight_executions","name":"insight_project_finished","fields":["project_id","finished_at_ns","_id"]},
+    {"collection":"execution_insight_executions","name":"insight_user_finished","fields":["project_id","user_id","finished_at_ns","_id"]}
+  ]
+}

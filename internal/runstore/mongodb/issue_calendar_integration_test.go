@@ -255,13 +255,13 @@ func TestMongoIssueCalendarRejectsLiveV17BeforeAnyCatalogWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	unchangedCatalog := func(audit executionstorage.Audit) bool {
-		expected := []int{18, 19, 20, 21, 22, 23, 24}
-		if audit.Version != prior || audit.TargetVersion != expected[len(expected)-1] || len(audit.Pending) != len(expected) {
+		expected := plans[prior:]
+		if audit.Version != prior || audit.TargetVersion != schemaVersion || len(audit.Pending) != len(expected) {
 			return false
 		}
-		for i, version := range expected {
-			pending, existingPlan := audit.Pending[i], plans[prior+i].record
-			if pending.Version != version || pending.Filename != existingPlan.Filename || pending.SHA256 != existingPlan.SHA256 {
+		for i, plan := range expected {
+			pending, existingPlan := audit.Pending[i], plan.record
+			if pending.Version != prior+i+1 || pending.Filename != existingPlan.Filename || pending.SHA256 != existingPlan.SHA256 {
 				return false
 			}
 		}

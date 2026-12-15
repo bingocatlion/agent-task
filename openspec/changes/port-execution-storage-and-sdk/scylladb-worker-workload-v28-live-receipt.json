@@ -77,8 +77,7 @@
     }
   },
   "openScope": [
-    "SQL 029 journal installation, terminal authority and independent verification",
-    "ordinary execution API and Worker runtime cutover with the existing Runner HTTP routes",
+    "ordinary execution API and Worker workload through the existing Runner HTTP routes",
     "ongoing multi-Run operation, restart and approval after target write authority transfer"
   ],
   "runnerHTTPVerification": {
@@ -114,6 +113,29 @@
       "three-store/test.log": "af0baca0379be421738ca1df736a7a399f887cd5a1fc73228eb7ba7ef713690d",
       "three-store/cleanup.log": "cd34ca68d3a28ccaf973982214ad63d1ba022bb53b4a2e7c460b5cf86ea21d3b",
       "three-store/fixture.log": "a24ec07a12d1528688c708a9da9f5de8216a19b924e52722c2dc10466a3fde4c"
+    }
+  },
+  "cutoverAuthorityVerification": {
+    "status": "authenticated_v29_authority_accepted_with_ordinary_workload_pending",
+    "sourceCommit": "1a5660821f367f73cf25b9db564420f2c1306bdf",
+    "workflow": {
+      "runID": 49544849007,
+      "attempt": 1,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49544849007",
+      "conclusion": "failure"
+    },
+    "verified": [
+      "v29 journal installation is replayable only for the independently verified plan",
+      "both persisted MySQL write fences are required for authorization and runtime startup",
+      "the immutable terminal decision replays after the signer is retired",
+      "both new runtime roles were provisioned and ordinary API and Worker published independent heartbeats"
+    ],
+    "firstFailedStep": "ordinary API refused account registration with HTTP 403 because the fixture omitted a same-origin Origin header",
+    "fixtureCleanupExit": 0,
+    "evidenceSHA256": {
+      "three-store/test.log": "92960b691b75c349a0afc0c03a40098e158e000136b3ded88861b3be10050841",
+      "three-store/cleanup.log": "d0bdc5026c63ae36e7949dfbb11f1baac68d04700a7b7d35c215eab71d857cb5",
+      "three-store/fixture.log": "715e6648a063c7765756edc8b16486f7bb75d0dab18506926c07b52b155fbe02"
     }
   }
 }

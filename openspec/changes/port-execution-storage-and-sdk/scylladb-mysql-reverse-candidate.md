@@ -313,7 +313,65 @@ export MANTIS_EXECUTION_SCYLLADB_RECOMMISSION_WORKER_WORKLOAD_FINGERPRINT="$STAG
 ./mantis-execution -db-driver scylladb -role worker -worker-concurrency 1
 ```
 
-该门禁接受原有 Runner 上的一项排队工作，或同一项成功执行并清理后的持久状态。核验时对照全部原生归档行，并逐项验证该 Run 的派发、授权、任务、清理、队列和索引。隔离三库已通过固定 shell 执行、回写、工作区清理和业务写入后的重启。实际 Runner 守护进程接入、多任务恢复、处理中断复原和普通 API 回切继续按 4.3 和 4.4 验收。 [固定工作负载验收回执](scylladb-worker-workload-v28-live-receipt.json)。
+该门禁接受原有 Runner 上的一项排队工作，或同一项成功执行并清理后的持久状态。核验时对照全部原生归档行，并逐项验证该 Run 的派发、授权、任务、清理、队列和索引。隔离三库中，真实 Runner 通过原有会话领单，执行 shell、回写结果并清理工作区。Worker 重启后读回原结果。普通 API 回切、多任务与中断恢复按 4.3 和 4.4 继续验收。 [固定工作负载验收回执](scylladb-worker-workload-v28-live-receipt.json)。
+
+### v29 普通执行服务回切
+
+先停止 v28 Worker 并确认它的心跳已移除。原 MySQL 与回迁 MySQL 均保持持久停写。用现有 v28 审计与 Worker 凭据生成只读计划，指定两个此前未创建的角色。保留计划文件原始字节，摘要包括末尾换行。
+
+```bash
+cutover() {
+  local action="$1"
+  shift
+  ./mantis-execution -db-driver scylladb -db-action "$action" \
+    -db-scylladb-cutover-api-role "$SCYLLA_CUTOVER_API_ROLE" \
+    -db-scylladb-cutover-worker-role "$SCYLLA_CUTOVER_WORKER_ROLE" "$@"
+}
+cutover migration-scylladb-return-cutover-plan > scylla-cutover-plan.json
+cutover_plan_sha="$(shasum -a 256 scylla-cutover-plan.json | awk '{print $1}')"
+```
+
+复核报告中的两个 MySQL 身份、ScyllaDB keyspace、物理表身份和拟用角色表级权限。隔离节点并退役 v28 Worker 登录。安装阶段保留原两库只读连接、v28 授权摘要、审计账号及固定工作负载参数。通过既有密钥注入提供安装 DBA 密码，移除 v28 Worker 密码。
+
+```bash
+cutover migration-scylladb-return-cutover-catalog \
+  -db-scylladb-cutover-verified-plan-sha256 "$cutover_plan_sha" > scylla-cutover-install.json
+cutover_install_sha="$(shasum -a 256 scylla-cutover-install.json | awk '{print $1}')"
+```
+
+安装完成后清退 DBA 会话并停用登录。建立独立签发角色，只授予 `SELECT` 和 `MODIFY` 于 `mantis_execution_mysql_runtime_cutover`，不授予继承角色。通过 `MANTIS_EXECUTION_SCYLLADB_RETURN_CUTOVER_DECISION_PASSWORD` 提供签发密码。两个正式写入角色继续保持未创建。
+
+```bash
+cutover_authority() {
+  cutover "$1" \
+    -db-scylladb-cutover-verified-plan-sha256 "$cutover_plan_sha" \
+    -db-scylladb-cutover-verified-install-sha256 "$cutover_install_sha" \
+    -db-scylladb-cutover-decision-role "$SCYLLA_CUTOVER_DECISION_ROLE"
+}
+cutover_authority migration-scylladb-return-cutover-authorize > scylla-cutover-decision.json
+```
+
+签发后停用签发角色、清退其会话并移除签发密码。独立审计会话应逐字节复现终态回执。核对通过后，按回执内的 `apiGrants` 和 `workerGrants` 分别授予 keyspace 读取权限及列明的数据表写权限。两者均无迁移账本和授权表的写权限。
+
+```bash
+cutover_authority migration-scylladb-return-cutover-verify > scylla-cutover-verified.json
+cmp scylla-cutover-decision.json scylla-cutover-verified.json
+shasum -a 256 scylla-cutover-verified.json
+```
+
+API 和 Worker 各用独立进程环境。提供已有 ScyllaDB TLS 连接配置、保留的审计账号和两套只读 MySQL 连接，并按下表注入 v29 配置。
+
+| 环境变量 | 值 |
+| --- | --- |
+| `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_USERNAME` | 该进程绑定的 API 或 Worker 角色 |
+| `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_PASSWORD` | 该进程的角色密码 |
+| `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_AUTHORIZATION_SHA256` | 独立核验回执的 SHA-256 |
+| `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_AUDITOR_USERNAME` | 原 ScyllaDB 审计角色 |
+| `MANTIS_EXECUTION_SCYLLADB_RETURN_AUDITOR_PASSWORD` | 原审计角色密码 |
+| `MANTIS_EXECUTION_MYSQL_SCYLLADB_SOURCE_DSN` | 原 MySQL 只读连接 |
+| `MANTIS_EXECUTION_MYSQL_REVERSE_VERIFY_DSN` | 回迁 MySQL 只读连接 |
+
+移除该进程环境中的 v28 Worker、迁移、DBA 和通用 CQL 登录密码。分别执行 `./mantis-execution -db-driver scylladb -role api` 和 `./mantis-execution -db-driver scylladb -role worker`。检查日志中的 `schema_version=29`、两个独立的进程心跳和 API 响应。正式写入后需要回退时，先停止并清退两个运行角色，保持两套 MySQL 停写，保留新的 ScyllaDB 运行、任务及审批证据，再对账并依次验证唯一写入方。保留对应快照与核验回执。
 
 ### v3 三库恢复验收夹具
 

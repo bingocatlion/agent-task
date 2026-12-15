@@ -855,7 +855,7 @@ MongoDB 7.0.34 实际副本集通过双 API 连接的竞态测试。同一原归
 | 合并请求 | 读取所选项目需求的合并状态、实际合并时间及每一轮执行关联的 MR。区分时间缺失和先合并后完成。 |
 | 概览用量 | 对齐现有报表的运行、需求、用量、会话和外部导入数据。外部数据依照现有账户及项目归属进行筛选。 |
 
-MongoDB 已有项目、业务域、需求和运行的权威记录。报表接入还需可验证的事件和合并请求投影、完整概览数据源，以及与 SQL 回执同口径的验收。已抽取共用交付指标计算及 HTTP 存储接口。HTTP 回归通过八项，交付指标和现有统计共通过四十三项定向回归，SQL 仓储包全量测试通过。回归覆盖排除越权项目、空范围、跨日时区、历史完成时间估算、多个 MR、缺少 MR 时间和子流程重试。后续实库对照应覆盖跨域调整、未分类项目、无访问权限用户、跨时间窗口的多次执行、多个 MR 及缺时间证据。
+MongoDB 已有项目、业务域、需求和运行的权威记录。报表接入还需可验证的事件和合并请求投影、完整概览数据源，以及与 SQL 回执同口径的验收。已抽取共用交付指标计算及 HTTP 存储接口。HTTP 回归通过八项，交付指标和现有统计共通过四十三项定向回归，SQL 仓储包全量测试通过。回归覆盖排除越权项目、空范围、跨日时区、历史完成时间估算、多个 MR、缺少 MR 时间和子流程重试。后续实库对照应覆盖跨域调整、未分类项目、无访问权限用户、跨时间窗口的多次执行、多个 MR 及缺时间证据。 [报表存储和计算验收回执](business-domain-report-portability-receipt.json)。
 
 ### 4.2 ScyllaDB 执行目录与运行命令
 
@@ -1072,7 +1072,7 @@ Hub 只在名额结算后阻塞原任务，可继续追踪其派发记录与原�
 `fb7dbffa` 保留既有会话字段并通过独立能力字段启用运行中取消。真实 ScyllaDB、Chrome 和执行进程重新通过排队及运行中取消。认证 v29 回切夹具新增运行中取消、清理与重启后按原派发键重放的检查，编译与切换命令范围测试通过。
 
 
-认证三库首次回归通过普通 API 与 Worker、真实 Runner 审批、重启读回及两套 MySQL 停写。新版夹具需提供 `RECOMMISSION_CUTOVER_ACTIVE_CANCEL` 才能确认在正式角色范围下的运行中取消。 [基础回归](https://github.com/bingocatlion/agent-task/actions/runs/49585163326) · [新增取消复验](https://github.com/bingocatlion/agent-task/actions/runs/49587509334)。
+两轮认证三库回归通过。最终候选 `fb7dbffa` 的日志记录 `RECOMMISSION_CUTOVER_ACTIVE_CANCEL`，确认普通 API 在 Runner 实际开始后取消原运行，工作区清理后完成结算，重启 API 和 Worker 后原派发键与运行版本一致。归档 Runner、审批和两套 MySQL 停写继续通过，测试、夹具和清理退出码均为 0。 [基础回归](https://github.com/bingocatlion/agent-task/actions/runs/49585163326) · [新增取消复验](https://github.com/bingocatlion/agent-task/actions/runs/49587509334)。
 
 ### 4.2 ScyllaDB 资产目录与运行读取
 

@@ -85,7 +85,18 @@
     "authenticatedCutoverRun": {
       "runId": 49587509334,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49587509334",
-      "requiredMarker": "RECOMMISSION_CUTOVER_ACTIVE_CANCEL"
+      "requiredMarker": "RECOMMISSION_CUTOVER_ACTIVE_CANCEL",
+      "conclusion": "success",
+      "attempt": 1,
+      "verified": [
+        "Cancelled a running native script through the ordinary Execution API after the original Runner started.",
+        "The original run settled only after workspace removal and replayed under the same dispatch key after API and Worker restart.",
+        "Archived Runner, normal approval and both MySQL persistent write fences passed."
+      ],
+      "evidenceSHA256": {
+        "three-store/test.log": "aebd34c6ad3eac26b83e65d3a29e3a541494fe1905099fe26478bb14c5a4a81b",
+        "three-store/cleanup.log": "425f248e8071df17eacf2a8a97ebbc744d10879387d0b521ee0a65c5602d5715"
+      }
     }
   },
   "authenticatedCutoverRegression": {

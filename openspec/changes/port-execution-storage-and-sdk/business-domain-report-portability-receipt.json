@@ -1,0 +1,16 @@
+{
+  "status": "sql_report_storage_and_portable_delivery_projection_verified",
+  "projectionCommit": "61ee81a5e7b2d49b5150499f86a663b38db06deb",
+  "httpCommit": "e633570de7789badd8407b2ca4c0319c403c6bd5",
+  "scope": "Existing SQL HTTP path and database-independent delivery projection, with SQLite repository fixtures. MongoDB report activation requires the remaining report data sources.",
+  "verified": [
+    "HTTP passes scoped projects and domain inputs, preserving manager, viewer and unclassified owner visibility, empty-scope isolation and cache reuse.",
+    "The common delivery calculator preserves historical completion estimates, execution timing by events, timezone boundaries, attempts and merge cohorts.",
+    "Eight HTTP cases, forty-three targeted report and analytics tests, and the full SQL repository package passed."
+  ],
+  "evidenceSHA256": {
+    "business-report-storage-http-final.log": "84c20a0b1945fb4f93f80932da6f4a00b1cb13969e1a6b5e32c69d7dea7613f2",
+    "business-report-storage-projection.log": "20d538f76e6ecaca8c64a08272f37e4c762914ee4beabe9665d06d5d09bd1749",
+    "business-report-storage-repo-full.log": "28462cf172558f1354b0d80d751124dd63c319b0ebe20acda1e23f63a36dafb8"
+  }
+}

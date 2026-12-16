@@ -48,5 +48,26 @@
       "pg-tls.log": "1c58170961e9cde62be5ad311b03287a9ff5de0a4415463fc751808b499dda87",
       "lifecycle.log": "ccfb9c0d49fc2e0ff51bae1e504e0ee7b104a8d074d77cad362db5bf36460653"
     }
+  },
+  "selectedSOPDetectionCandidate": {
+    "candidateCommit": "ed4016e4001c237680ac365000f45cddf520c0d6",
+    "candidateBase": "aa4f3a8a72dae2a7d8400a9f2c05c543b62af045",
+    "verified": [
+      "Use the selected execution store for SOP settings, sweeps, durable claims, detection evidence and evaluation results while rechecking primary project authority before publishing findings.",
+      "Independent race run found shared dependency initialization concurrent with the SOP monitor. Moving background starts after dependency and route initialization fixed the reproduced failure.",
+      "Eight independent Go race tests passed, including HTTP budget and SOP cases and SQLite and PostgreSQL project-store contracts. PostgreSQL used SCRAM with verified TLS 1.3."
+    ],
+    "skips": 0,
+    "testExitCode": 0,
+    "postgresCleanupExitCode": 0,
+    "remaining": "Keep the candidate isolated until the MySQL compatibility run. Selected-run replay activation and legacy analysis metrics have additional storage dependencies.",
+    "firstRaceLogSHA256": "beba1ba1ca47e107dd6f7f128bcc051e64eb29ce68f937797ec4ad072ecebdcd",
+    "evidenceSHA256": {
+      "go-race.log": "58521b0648350433aba5aa9781095bdbe45bbeacdb7a70f72bce3f54d6353bc6",
+      "status.log": "0a0efa3dd72e22880dd4111f7e99a1073d58f4e5ee62028c80e269286f857925",
+      "source.txt": "f648f1a313a415724ecd4cf073af478129c485a2f625e3f0d273e1912d704329",
+      "pg-tls.log": "1c58170961e9cde62be5ad311b03287a9ff5de0a4415463fc751808b499dda87",
+      "lifecycle.log": "be967ce445003742ae0b00fbe445bb217bef36e9adec873eda5749c4766f854b"
+    }
   }
 }

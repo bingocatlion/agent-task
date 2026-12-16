@@ -1945,3 +1945,7 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 两个独立 SQLite 库的真实 HTTP 回归与既有进化测试共四项通过竞态检测，覆盖权限拒绝、原库与选定库隔离、用量过滤、故障处理、预算休眠唤醒及回滚。SOP 策略和作业数据继续使用原库。预算写入沿用原归档校验，事务内成员复核仍属于后续权限工作。 [实库回执](evolution-budget-storage-verification-receipt.json)。
 
 候选 `c592548b` 在所选项目数据库的预算事务内锁定项目并重新读取当前成员角色。HTTP 专项验证预检后被降为只读的维护者无法写入，归档项目也拒绝修改原预算。SQLite、MySQL 8.4.13 与 TLS PostgreSQL 16 的三个项目存储合同均通过，均执行当前角色与预算归属断言。2.1 仍需完成其余领域接口。 [预算授权三库回执](evolution-budget-storage-verification-receipt.json)。
+
+### 2.1 SOP 检测的选定存储
+
+候选 `ed4016e4` 将 SOP 检测配置、调度扫描、领取、证据和评测结果接到选定执行存储。问题发现写回主库时，在事务中复核当前项目角色。独立首轮竞态测试发现 SOP 监视器早于共享依赖初始化。调整启动顺序后，HTTP、SQLite 与 TLS PostgreSQL 共八项竞态测试通过，无跳过。候选留在隔离分支，等待旧 MySQL 兼容性复验。选定运行的回放启动和历史分析指标仍有存储依赖。 [SOP 检测与复测回执](evolution-budget-storage-verification-receipt.json)。

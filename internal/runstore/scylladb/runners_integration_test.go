@@ -58,6 +58,53 @@ func runnerAccount(t *testing.T, store *RunnersRepo, login string) int64 {
 	return user.ID
 }
 
+func TestScyllaExecutionRunnerLoginModelCatalogOwnerAndSession(t *testing.T) {
+	ctx, _, _, first, second := testExecutionRunners(t)
+	owner := runnerAccount(t, first, "model-catalog-owner")
+	foreign := runnerAccount(t, first, "model-catalog-foreign")
+	now := time.Now().UTC()
+	until := now.Add(time.Hour)
+	runner := domain.Runner{ID: "runner-model-catalog", OwnerUserID: owner, Status: domain.RunnerStatusOnline,
+		SessionTokenHash: strings.Repeat("e", 64), SessionExpiresAt: &until,
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex"}, {Provider: "claude-code"}}}
+	if err := first.RegisterRunner(runner, false); err != nil {
+		t.Fatal(err)
+	}
+	models := []domain.CLIModel{{ID: "owner-codex-model"}}
+	if _, err := second.SetOwnedRunnerLoginModels(ctx, runner.ID, foreign, "codex", models); !errors.Is(err, runnerstore.ErrShareForbidden) {
+		t.Fatalf("foreign user updated account models: %v", err)
+	}
+	if _, err := second.SetOwnedRunnerLoginModels(ctx, runner.ID, owner, "codex", models); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.SetOwnedRunnerLoginModels(ctx, runner.ID, owner, "claude-code", []domain.CLIModel{{ID: "owner-claude-model"}}); err != nil {
+		t.Fatal(err)
+	}
+	downgrade := runnerstore.RuntimePreference{Provider: "codex", AuthMode: domain.RuntimeAuthPersonal}
+	if _, err := first.SetOwnedRunnerRuntimePreference(ctx, runner.ID, owner, downgrade, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.SetOwnedRunnerLoginModels(ctx, runner.ID, owner, "codex", nil); !errors.Is(err, runnerstore.ErrRunnerLocalLoginRequired) {
+		t.Fatalf("personal-key runtime accepted an account model update: %v", err)
+	}
+	if err := second.RunnerHeartbeatForSession(runner.ID, runner.SessionTokenHash, runner.Runtimes, "1.2.3", false, time.Now(), until); err != nil {
+		t.Fatal(err)
+	}
+	current, found := first.Runner(runner.ID)
+	if !found || len(current.LoginModels["codex"]) != 1 || current.LoginModels["codex"][0].ID != models[0].ID ||
+		len(current.LoginModels["claude-code"]) != 1 || current.RunnerVersion != "1.2.3" {
+		t.Fatalf("catalog replacement or heartbeat changed another preference: %+v", current)
+	}
+	downgrade.AuthMode = domain.RuntimeAuthLocal
+	if _, err := first.SetOwnedRunnerRuntimePreference(ctx, runner.ID, owner, downgrade, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := second.SetOwnedRunnerLoginModels(ctx, runner.ID, owner, "codex", nil)
+	if err != nil || len(after.LoginModels["codex"]) != 0 || len(after.LoginModels["claude-code"]) != 1 {
+		t.Fatalf("clearing Codex removed or changed another provider: %+v %v", after.LoginModels, err)
+	}
+}
+
 func TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence(t *testing.T) {
 	ctx, session, keyspace, first, second := testExecutionRunners(t)
 	owner, intruder := runnerAccount(t, first, "runner-owner"), runnerAccount(t, first, "runner-intruder")

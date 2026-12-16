@@ -214,8 +214,41 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 	}
 	call(http.MethodPost, "/runners/heartbeat", map[string]string{"status": domain.RunnerStatusOnline}, bearer, http.StatusUnauthorized)
 	runnerSession := map[string]string{"X-Runner-ID": runner.ID, "Authorization": "Bearer " + runner.SessionToken}
-	call(http.MethodPost, "/runners/heartbeat", map[string]string{"status": domain.RunnerStatusOnline}, runnerSession, http.StatusOK)
+	call(http.MethodPost, "/runners/heartbeat", map[string]any{
+		"status": domain.RunnerStatusOnline,
+		"runtimes": []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline},
+			{Provider: "codex", Status: domain.RuntimeStatusOnline}},
+	}, runnerSession, http.StatusOK)
 	call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, ownerCookie, http.StatusOK)
+	t.Run("runner_model_catalog", func(t *testing.T) {
+		path := "/api/runners/" + runner.ID + "/models"
+		body := map[string]any{"provider": "codex", "models": []domain.CLIModel{{ID: "fixture-owner-model"}}}
+		call(http.MethodPut, path, body, viewerCookie, http.StatusForbidden)
+		var saved domain.Runner
+		decodeResponse(call(http.MethodPut, path, body, ownerCookie, http.StatusOK), &saved)
+		if models := saved.LoginModels["codex"]; len(models) != 1 || models[0].ID != "fixture-owner-model" {
+			t.Fatalf("wrong selected account model catalog: %+v", models)
+		}
+		probe := map[string]any{"provider": "codex", "useSaved": true}
+		call(http.MethodPost, path+"/probe", probe, viewerCookie, http.StatusForbidden)
+		var result cliModelProbeResult
+		decodeResponse(call(http.MethodPost, path+"/probe", probe, ownerCookie, http.StatusOK), &result)
+		if result.Source != "saved" || len(result.Models) != 1 || result.Models[0].ID != "fixture-owner-model" {
+			t.Fatalf("saved model catalog was not discoverable: %+v", result)
+		}
+		runtimeOptions := map[string]string{"runnerId": runner.ID, "provider": "codex", "authMode": domain.RuntimeAuthPersonal}
+		call(http.MethodPut, "/api/runners/runtimes", runtimeOptions, ownerCookie, http.StatusOK)
+		call(http.MethodPut, path, body, ownerCookie, http.StatusConflict)
+		call(http.MethodPost, path+"/probe", probe, ownerCookie, http.StatusConflict)
+		runtimeOptions["authMode"] = domain.RuntimeAuthLocal
+		call(http.MethodPut, "/api/runners/runtimes", runtimeOptions, ownerCookie, http.StatusOK)
+		body["models"] = []domain.CLIModel{}
+		decodeResponse(call(http.MethodPut, path, body, ownerCookie, http.StatusOK), &saved)
+		current, found := stores.Runners.Runner(runner.ID)
+		if !found || len(current.LoginModels["codex"]) != 0 {
+			t.Fatalf("empty catalog did not remove the selected provider's override: %+v", current.LoginModels)
+		}
+	})
 
 	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "dispatchKey": "fixed-http-review", "runnerId": runner.ID}
 	call(http.MethodPost, "/api/runs/dispatch", dispatch, viewerCookie, http.StatusForbidden)

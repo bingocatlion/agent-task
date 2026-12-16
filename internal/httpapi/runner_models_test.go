@@ -75,6 +75,63 @@ func TestRunnerModelProbeUsesOwnersSelectedMachine(t *testing.T) {
 	}
 }
 
+func TestFixedRunnerModelProbeRejectsRotatedConnection(t *testing.T) {
+	h, owner := workbenchFixture(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	runner := domain.Runner{ID: "fixed-models-runner", OwnerUserID: owner.ID, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionCLISettings, SessionTokenHash: strings.Repeat("b", 64),
+		Runtimes: []domain.RunnerRuntime{{Provider: "codex"}}}
+	if err := selected.PutRunner(runner); err != nil {
+		t.Fatal(err)
+	}
+	hub := quietRunnerHub()
+	conn := testRunnerConn(runner.ID)
+	conn.ownerUserID, conn.sessionHash = owner.ID, strings.Repeat("a", 64)
+	registerTestConn(hub, conn)
+	t.Cleanup(conn.close)
+	handlers := &runnersHandlers{deps: &deps{repo: h.repo, runnerStore: selected.RunnersRepo, fixedExecution: true}, runnerControls: hub}
+	probe := func() (*gin.Context, *httptest.ResponseRecorder) {
+		c, w := workbenchContext(owner, http.MethodPost, "/", bytes.NewBufferString(`{"provider":"codex"}`))
+		c.Params = gin.Params{{Key: "id", Value: runner.ID}}
+		return c, w
+	}
+	c, w := probe()
+	handlers.probeRunnerModels(c)
+	if w.Code != http.StatusServiceUnavailable || len(conn.send) != 0 {
+		t.Fatalf("stale connection received a model probe: HTTP %d, sends %d", w.Code, len(conn.send))
+	}
+	active := testRunnerConn(runner.ID)
+	active.ownerUserID, active.sessionHash = owner.ID, runner.SessionTokenHash
+	registerTestConn(hub, active)
+	t.Cleanup(active.close)
+	c, w = probe()
+	done := make(chan struct{})
+	go func() { handlers.probeRunnerModels(c); close(done) }()
+	select {
+	case <-done:
+		t.Fatalf("authorized probe ended before contacting the Runner: %d", w.Code)
+	case msg := <-active.send:
+		if msg.WorkspaceRequest == nil || msg.WorkspaceRequest.Operation != domain.RunnerWorkspaceOperationLoginModels {
+			t.Fatalf("unexpected model probe operation: %+v", msg)
+		}
+		runner.SessionTokenHash = strings.Repeat("c", 64)
+		if err := selected.PutRunner(runner); err != nil {
+			t.Fatal(err)
+		}
+		hub.resolveWorkspace(active, msg.RequestID, domain.RunnerWorkspaceResponse{Status: 200, Payload: []byte(`[{"id":"private-model"}]`)})
+	case <-time.After(3 * time.Second):
+		t.Fatal("authorized probe did not reach the Runner")
+	}
+	<-done
+	if w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "private-model") {
+		t.Fatalf("rotated registration returned old private catalog: HTTP %d %s", w.Code, w.Body)
+	}
+}
+
 func TestCodexAndClaudeRunnerLoginCatalogsAreIndependentOfAPIKey(t *testing.T) {
 	f := cvBNewHTTPFixture(t)
 	apiEfforts := []string{"low"}

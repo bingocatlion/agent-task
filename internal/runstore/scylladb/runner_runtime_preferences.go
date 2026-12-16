@@ -13,6 +13,26 @@ import (
 func (r *RunnersRepo) SetOwnedRunnerRuntimePreference(ctx context.Context, id string, ownerID int64,
 	preference runnerstore.RuntimePreference, now time.Time,
 ) (domain.Runner, error) {
+	return r.updateOwnedRuntimeProfile(ctx, id, ownerID, now, preference.Apply)
+}
+
+func (r *RunnersRepo) SetOwnedRunnerLoginModels(ctx context.Context, id string, ownerID int64, provider string, models []domain.CLIModel) (domain.Runner, error) {
+	normalized, err := runnerstore.NormalizeLoginModels(provider, models)
+	if err != nil {
+		return domain.Runner{}, err
+	}
+	return r.updateOwnedRuntimeProfile(ctx, id, ownerID, time.Now(), func(runner domain.Runner) (domain.Runner, error) {
+		if runner.RuntimeAuthMode(provider) != domain.RuntimeAuthLocal {
+			return domain.Runner{}, runnerstore.ErrRunnerLocalLoginRequired
+		}
+		runner.LoginModels = runnerstore.ReplaceLoginModels(runner.LoginModels, provider, normalized)
+		return runner, nil
+	})
+}
+
+func (r *RunnersRepo) updateOwnedRuntimeProfile(ctx context.Context, id string, ownerID int64, now time.Time,
+	apply func(domain.Runner) (domain.Runner, error),
+) (domain.Runner, error) {
 	if ownerID <= 0 {
 		return domain.Runner{}, runnerstore.ErrShareForbidden
 	}
@@ -35,12 +55,12 @@ func (r *RunnersRepo) SetOwnedRunnerRuntimePreference(ctx context.Context, id st
 		if current.ownerID != ownerID {
 			return domain.Runner{}, runnerstore.ErrShareForbidden
 		}
-		runner, err := preference.Apply(current.runner())
+		runner, err := apply(current.runner())
 		if err != nil {
 			return domain.Runner{}, err
 		}
 		next := current
-		next.profile.Runtimes = runner.Runtimes
+		next.profile.Runtimes, next.profile.LoginModels = runner.Runtimes, runner.LoginModels
 		if err := advanceRunnerRow(&next, now.UnixMilli()); err != nil {
 			return domain.Runner{}, err
 		}

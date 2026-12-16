@@ -160,7 +160,7 @@ func (h *assistantHandlers) resolveAssistantTurnModel(ctx context.Context, user 
 		admitted.runnerID == runner.ID && admitted.model == model && admitted.effort == effort {
 		return admitted.resolved, nil
 	}
-	_, catalog := runnerLoginModelCatalog(ctx, h.runnerControls, runner, engine, assistantEngineCustomModels(user, engine))
+	_, catalog := runnerLoginModelCatalog(ctx, h.runnerControls, runner, engine, assistantEngineCustomModels(user, engine), nil)
 	if catalog.Error != "" {
 		return "", fmt.Errorf("无法验证模型 %s 的思考强度：%s", model, catalog.Error)
 	}

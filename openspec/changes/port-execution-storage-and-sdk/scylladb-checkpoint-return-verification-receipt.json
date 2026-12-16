@@ -704,5 +704,27 @@
       "evidence/fixture.log": "099249c103b4bbe961cea19c510780593b5f848b6c6fddf3cdbf42b3f451ec7c",
       "evidence/cleanup.log": "b6fba9be7416052cca253c7aec3964a0210522fc1276eeef337d230477656efb"
     }
+  },
+  "archivedSQLResumeInitialFixture": {
+    "source": "d544e7a5d75a3a5704167cbb1231695b9bad1011",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "seconds": 163.5,
+    "ordinaryRunnerApprovalAndAuditPassed": true,
+    "version3PlannerPassed": true,
+    "resumeCLIVerificationPassed": false,
+    "physicalWriteAttempted": false,
+    "testExit": 1,
+    "harnessExit": 1,
+    "cleanupExit": 0,
+    "firstError": "The archived resume verifier refused a valid sealed legacy baseline before reaching the intended missing-preparation fence.",
+    "followupScope": "Only known sealed catalog and source-format pairs may reconstruct the approved plan; retain checksum, source proof, scope and table checks.",
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-d544e7a5.NPdBBxXE",
+    "evidenceSHA256": {
+      "source.log": "db84524a70e6d00c855caa1f56a89d09047d6c0a7aac9ececdb18947eb59c19d",
+      "binaries.sha256": "8a23a66c8ec51252547f5ef0626aa8895ae86a195c219090eeaae2c8df78cdc8",
+      "evidence/test.log": "7b13e5ecea7bdf4534ec852e13f77401e60368e86c728c044527505804fa3d39",
+      "evidence/fixture.log": "894540511a6d0d148eb812d3f1185dbd3e7206d43af7073b6b3a25cea8c10525",
+      "evidence/cleanup.log": "6f6a93b312a52cd5852a115fdf9df606f91e95a1aa3cebb056b5271128e1c050"
+    }
   }
 }

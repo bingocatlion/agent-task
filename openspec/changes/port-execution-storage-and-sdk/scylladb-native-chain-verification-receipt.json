@@ -415,5 +415,17 @@
     "diagnosis": "Both paths reach the local test relay and issuer public metadata. Both direct paths time out reaching the public ChatGPT root. This confirms a direct transport issue that is not specific to the tested Seatbelt profile. The account, issuer token exchange and effective proxy route remain unverified.",
     "evidenceFile": "/Users/mac/Documents/agent-task/output/mantis-live-codex-unauthenticated-readiness.json",
     "evidenceSHA256": "5ff3701d03213a3a93ff8e8fcc2dc2311761cd26dace12ba0c88b57c5c15888b"
+  },
+  "ownerLocalCodexRefreshObservation": {
+    "source": "730fb05af9af493833f2d03be7ad1e66602c0b90",
+    "integratedCommit": "74c6e8737278dbd95aac49891cad25934821ef3a",
+    "verifiedIntegratedFileBlobs": 6,
+    "scope": "Closed task telemetry for ready with no request, request, local guard failure, exact completed issuer HTTP status, transport failure and deadline, or successful refresh. No URLs, credential fields, response bodies or account data.",
+    "contract": "Timeout and issuer rejection keep the same opaque response; observer attaches only to bound Codex task leases and caps distinct events.",
+    "simulatedIssuerRaceRepeats": 3,
+    "testExit": 0,
+    "liveProviderCalled": false,
+    "evidenceFile": "/Users/mac/Documents/agent-task/output/mantis-codex-relay-observation-tests.log",
+    "evidenceSHA256": "ffffe282200259c44a7e60e63e498e3689c6ac99d305957bebf2583b5123350d"
   }
 }

@@ -246,6 +246,9 @@ func exerciseExecutionContinuity(t *testing.T, original, reopen func() (*repo.St
 	if !ok || committed.Revision != pending.Revision+1 || node == nil || node.Status != "succeeded" || node.Approval == nil || *node.Approval != approval {
 		t.Fatalf("wrong durable approval: node=%+v revision=%d, expected %+v at %d", node, committed.Revision, approval, pending.Revision+1)
 	}
+	t.Run("SelectedReplay", func(t *testing.T) {
+		exerciseEvolutionReplayPlanAndMonitor(t, b)
+	})
 }
 
 func exerciseExecutionHandover(t *testing.T, a, b runstore.Lifecycle, id string) {

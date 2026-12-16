@@ -27,12 +27,17 @@ func (r *replaySnapshotFixture) ReadRunSnapshot(id string) (domain.Run, error) {
 }
 
 func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
-	env := newEvoTestEnv(t)
 	selected, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(selected.Close)
+	exerciseEvolutionReplayPlanAndMonitor(t, selected)
+}
+
+func exerciseEvolutionReplayPlanAndMonitor(t *testing.T, selected *repo.Store) {
+	t.Helper()
+	env := newEvoTestEnv(t)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -42,8 +47,18 @@ func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
 	const projectID, proposalID = "evo-p", "evp-selected-lifecycle"
 	project, _ := env.store.Project(projectID)
 	must(selected.PutProject(project))
+	executor, executorFound := env.store.Executor("mock")
+	sandbox, sandboxFound := env.store.Sandbox(env.wf.SandboxProfileID)
+	if !executorFound || !sandboxFound {
+		t.Fatal("missing built-in replay executor or sandbox")
+	}
+	sandbox.ID = "selected-replay-native"
+	wf := env.wf
+	wf.SandboxProfileID = sandbox.ID
+	must(selected.PutExecutor(executor))
+	must(selected.PutSandbox(sandbox))
 	must(selected.PutAgent(env.agent))
-	must(selected.PutWorkflow(env.wf))
+	must(selected.PutWorkflow(wf))
 	worker := engine.NewWithExecutionRuntime(env.store, runtime.NewManager(t.TempDir()), selected.CatalogRepo, selected.CatalogRepo,
 		engine.ExecutionConfiguration{Projects: selected.ProjectsRepo},
 		engine.ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo, Artifacts: selected.RunsRepo, Timeline: selected.RunsRepo})
@@ -98,6 +113,7 @@ func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	var result domain.Run
 	for time.Now().Before(deadline) {
+		var err error
 		result, err = selected.ReadRunSnapshot(runID)
 		must(err)
 		if domain.TerminalRunStatus(result.Status) {
@@ -105,7 +121,8 @@ func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if result.Status != "succeeded" || result.ExecutionContext.EvolutionReplayID != replays[0].ID {
+	if result.Status != "succeeded" || result.ExecutionContext.EvolutionReplayID != replays[0].ID ||
+		result.WorkflowSnapshot.SandboxProfileID != sandbox.ID {
 		t.Fatalf("selected engine result status=%q context=%+v nodes=%+v", result.Status, result.ExecutionContext, result.Nodes)
 	}
 	foreign.ID = runID

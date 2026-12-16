@@ -37,6 +37,7 @@ docker pull --platform linux/arm64 "$image"
 docker image inspect "$image" --format '{{.Id}} {{json .RepoDigests}}' > "$evidence/image.txt"
 docker run --detach --platform linux/arm64 --cidfile "$scratch/container.id" \
   --publish 127.0.0.1::9042 "$image" \
+  --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 \
   --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1
 container=$(<"$scratch/container.id")
 mapping=$(docker port "$container" 9042/tcp)
@@ -47,13 +48,20 @@ export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
 
 ready=0
 for ((attempt = 0; attempt < 60; attempt++)); do
-  if docker exec "$container" cqlsh -e 'SELECT data_center FROM system.local;' >> "$evidence/readiness.log" 2>&1; then
+  if docker exec "$container" cqlsh -e 'SELECT data_center, rpc_address FROM system.local;' > "$scratch/readiness" 2>&1 &&
+    grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$scratch/readiness" &&
+    python3 -c 'import os,socket; socket.create_connection(("127.0.0.1", int(os.environ["MANTIS_EXECUTION_TEST_SCYLLADB_PORT"])), timeout=2).close()' >> "$scratch/readiness" 2>&1; then
+    cat "$scratch/readiness" >> "$evidence/readiness.log"
     ready=1
     break
   fi
+  cat "$scratch/readiness" >> "$evidence/readiness.log"
   sleep 2
 done
-(( ready == 1 ))
+if (( ready != 1 )); then
+  printf 'ScyllaDB fixture did not advertise and accept its loopback endpoint\n' >&2
+  exit 1
+fi
 
 redact_fixture_log() {
   sed -E 's/[[:xdigit:]]{64}/[redacted fixture hex]/g'

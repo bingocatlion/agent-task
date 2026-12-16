@@ -301,5 +301,39 @@
       "binaries.sha256": "3b7aadbab8fa5c7054888b4992615a2b323fd572a949f3cacc7aa0de1a41e514",
       "build-info.log": "d0d58e2a8da1dec5d31f673fa9463cacebdaa8949e84f7ca78744ed2bd2d50e0"
     }
+  },
+  "ownerLocalCodexAuthenticatedTrial": {
+    "source": "1fad12bde300df65acffbace19df6e985578d5bf",
+    "fixture": "Fresh Go 1.26.11 macOS/arm64 Execution and Runner, isolated ScyllaDB 2025.1.17 single node, Codex CLI 0.170.0 with authorized local file-backed login in a private fixture copy",
+    "case": "TestScyllaNativeAgentChainThroughHTTPAndProductionRunner",
+    "deterministic": {
+      "seconds": 15.4,
+      "exitCode": 0,
+      "skips": 0
+    },
+    "liveProvider": {
+      "seconds": 129.44,
+      "exitCode": 1,
+      "skips": 0,
+      "claimed": true,
+      "started": true,
+      "acceptedEventBatches": 12,
+      "acceptedLeaseRenewals": 3,
+      "artifactPutObserved": false,
+      "completionPostObserved": false,
+      "firstError": "Timed out waiting for the Agent receipt and workspace cleanup after the configured 120-second continuation window."
+    },
+    "diagnosis": "Observed progress and live lease through the Runner HTTP API. Log omitted event bodies. Provider and local child cause are not established.",
+    "cleanupVerified": true,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-live-codex-1fad12bd.VR84h9Qo",
+    "evidenceSHA256": {
+      "source.log": "0ce950fc30a9ef51690c9fe5eb361115b5c2e9a9603e577c517ff83f5b5b1102",
+      "binaries.sha256": "ee6e6126ce0161427a3bc379f55b0ca52bcd1604b8058de185b4d00449ad975a",
+      "build-info.log": "4fb6869b7839006c4fec5cac3244d547568c315710bfe470f73292356745cac0",
+      "deterministic.log": "d470f7f19dce764a49cfd47a35803d5bc8a6bd1fa15725a6e227656d0e9cbee8",
+      "live.log": "9bf968101b938b2e6528ece8d53fd2688b76e67513ec57b0cf9bfdea4008023e",
+      "cleanup.log": "4cc2c7c03e3e7e0c3532d4a527cc966c24e73139d80f8e61df34d47b88acac51",
+      "scylla.log": "6745a92a50b57bc0a8279774cbe8efbb0f62265ffeab42e7ec9fbfb903769297"
+    }
   }
 }

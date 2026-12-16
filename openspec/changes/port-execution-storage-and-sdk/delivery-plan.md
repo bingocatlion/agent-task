@@ -1228,6 +1228,8 @@ v16 将归档元数据和服务端租约保存在原运行的条件写入记录�
 
 集成提交 `3d6b829b` 使用真实 ScyllaDB 2025.1.17 和新构建的 Execution、Runner，通过 8 项 HTTP 和 4 项存储竞态测试。原 Runner 在 Shell 后续跑固定的 Codex 角色，校验归属、会话、已启动租约与原工作区，审批后保持原 Run。Shell 和私有 Git 基线也通过。Codex 使用确定性的本地 CLI 测试进程。真实模型、Linux Runner 和通用 DAG 仍待验收。 [原生链验收回执](scylladb-native-chain-verification-receipt.json)。
 
+候选 `1fad12bd` 按同一流程重新构建 Execution 与 Runner。确定性 Codex 测试 15.40 秒通过。真实 Codex 0.170.0 领单、启动、续租并提交事件，但 120 秒内未提交产物或完成回执，工作区清理也未确认。两轮使用真实 ScyllaDB，夹具已清理。运行日志保留 HTTP 状态，后续需要从结构化事件识别 CLI 进程或模型服务的失败原因。 [Agent 接续回执](scylladb-native-chain-verification-receipt.json)。
+
 ### 2.1 与 4.2 固定 ScyllaDB 工作流指标
 
 固定 ScyllaDB 执行 API 接通原 `/api/workflow-metrics`。与普通 SQL 路径共用指标计算。普通用户只读取已授权项目的运行索引，再用权威运行记录验证索引和作用域。运行历史按小批读取并汇总，响应保留最近五项，超时返回 503。已移出目录的工作流仍可按原项目查统计。
@@ -1338,6 +1340,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 同一 Linux ARM64 主机的四组对照已结束。基线六轮通过五轮，最慢 105.776 ms。候选六轮通过四轮，两轮超线分别为 101.225 和 101.338 ms。四组各有 300 项由真实 Runner 结算并在停库后找回全部原回执。十二轮重放 p95 为 29.672 至 41.508 ms。两轮超线的行准备 p95 为 0.472 和 0.425 ms，提交 p95 为 1.331 和 2.109 ms，Run 头写入 p95 为 8.498 和 14.252 ms，应用准备与引擎收尾也占用服务端时间。继续关联逐请求时间和并发写入。100 ms 门槛及目标部署拓扑继续开放。 [同机对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49785996474) · [容量回执](relational-execution-continuity-capacity-receipt.json)。
 
 两轮超线样本中，派发后读回阶段 p95 为 21.372 和 22.038 ms，提交为 1.331 和 2.109 ms。候选 `d2566426` 把当前初始运行头、节点和有序事件放到同一 SQL 语句读取。若 Worker 已接管或已有产物，继续完整读回。独立 MySQL 的真实 HTTP 派发、旧数据迁移、旧读回对照和安全回退用例通过。新同机 A/B/B/A 作业已启动，继续执行原 100 ms 服务端门槛和故障恢复检查。 [同机作业](https://github.com/bingocatlion/agent-task/actions/runs/49796127449)。
+
+同机复验全部完成。基线 `0393226b` 六轮新派发均严格低于 100 ms，最慢 94.255 ms。候选六轮过四轮，两轮超线为 100.753 和 101.176 ms。候选轻量读回命中 600 次，无回退，六对派发读回阶段 p95 均下降，但有一轮超线请求共享 33.794 ms 的持久化批次，另一轮最高两项还伴随约 20 至 26 ms 的排队。四组均恢复 300 条原回执，十二轮重放达标。保留基线批处理方案作为集成候选，严格容量门槛及目标部署拓扑继续验收。 [同机作业](https://github.com/bingocatlion/agent-task/actions/runs/49796127449) · [容量回执](relational-execution-continuity-capacity-receipt.json)。
 
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 

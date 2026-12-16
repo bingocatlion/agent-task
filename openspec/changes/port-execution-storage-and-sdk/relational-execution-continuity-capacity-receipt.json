@@ -2540,7 +2540,7 @@
     "workflowCommit": "7fa3af4269a3b946beed14c7d8e91d94fdacaf8a",
     "runID": 49796127449,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49796127449",
-    "status": "in_progress",
+    "status": "completed",
     "strictServiceP95BelowMs": 100,
     "scope": "Read the initial persisted dispatch header, nodes and events in one MySQL statement. Existing aggregate read applies after Worker takeover or artifact write. No change to receipt or durability.",
     "priorEvidence": "Previous candidate miss rounds had finalize p95 21.372/22.038ms and transaction finish p95 1.331/2.109ms. These stages do not explain every slow request.",
@@ -2549,6 +2549,136 @@
       "mantis-mysql-dispatch-finalize-evidence.json": "5be557208a1b400e0c626e221aa784497c87d33fd7b72c00803c7707d9ae157f",
       "mantis-mysql-dispatch-state-verification.log": "9901af05cdaca659a9e0083726f2f33966f2a75e9daf15631d9dfdb55a9afcb3",
       "mantis-mysql-dispatch-state-migration.log": "e13f9ade0d33587818812ae6786a244d5fab058d6674f4c7ebf5d45f712147e0"
+    },
+    "conclusion": "failure",
+    "capacityGatePassed": false,
+    "targetDeploymentTopologyVerified": false,
+    "baselineWriteGatePasses": 6,
+    "candidateWriteGatePasses": 4,
+    "replayGatePasses": 12,
+    "compactReadHits": 600,
+    "compactReadFallbacks": 0,
+    "compactFinalizeP95DecreaseRangeMs": [
+      0.177,
+      5.969
+    ],
+    "hostedEvidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-abba-dispatch-state.plIgAtBz",
+    "arms": [
+      {
+        "label": "01-A",
+        "fixtureExit": 0,
+        "dispatchCreateServiceP95Ms": [
+          77.118,
+          78.334,
+          92.959
+        ],
+        "dispatchReplayServiceP95Ms": [
+          29.469,
+          28.637,
+          37.547
+        ],
+        "writeGatePassed": [
+          true,
+          true,
+          true
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true
+      },
+      {
+        "label": "02-B",
+        "fixtureExit": 1,
+        "dispatchCreateServiceP95Ms": [
+          72.297,
+          93.054,
+          100.753
+        ],
+        "dispatchReplayServiceP95Ms": [
+          29.141,
+          48.588,
+          33.784
+        ],
+        "writeGatePassed": [
+          true,
+          true,
+          false
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true
+      },
+      {
+        "label": "03-B",
+        "fixtureExit": 1,
+        "dispatchCreateServiceP95Ms": [
+          76.45,
+          79.397,
+          101.176
+        ],
+        "dispatchReplayServiceP95Ms": [
+          31.487,
+          34.448,
+          40.967
+        ],
+        "writeGatePassed": [
+          true,
+          true,
+          false
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true
+      },
+      {
+        "label": "04-A",
+        "fixtureExit": 0,
+        "dispatchCreateServiceP95Ms": [
+          75.567,
+          89.386,
+          94.255
+        ],
+        "dispatchReplayServiceP95Ms": [
+          30.442,
+          37.28,
+          32.785
+        ],
+        "writeGatePassed": [
+          true,
+          true,
+          true
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true
+      }
+    ],
+    "hostedEvidenceSHA256": {
+      "comparison.json": "d322af35da2b17918d9c3bc028cc456a47ea1f0323ebd989970a9277029cdd6c",
+      "finalize-analysis.json": "ee0c24e245e0a142e8ba9de190ea3acd4b77af7a4e903056f54947e0e6ab39a6",
+      "host.txt": "678d480380b1c8575358aa6f9ef0e4982449e6e5f00c3981a606f501a473d36a",
+      "build-A.txt": "c91b9ffacff6f38968d26bf243dd163d2aacdd994ae85aee77b4de08832524a7",
+      "build-B.txt": "bfde66fe474acd7d0bcacd611cffe2308015b47d5f6b9bd5ddc63ad04bd6621b",
+      "01-A/summary.json": "cd2287fbca8655d0b69a9ef7525594831cd447632c399a7c6d9f51774146687b",
+      "01-A/recovery.json": "f72427a0131e85b752a5c3b1ce37060f7a8d5b9b0e40c7b6cb83bd6ac6b05f24",
+      "01-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "01-A/round-1.json": "456b4dc0dab91cc13637a9b255c0a306273b87985cd94f4ca16f85834eee6f45",
+      "01-A/round-2.json": "faa5414cb33f80eb42e19b1c46d95f9a472e85559c45f905968239ed40ffa2b6",
+      "01-A/round-3.json": "c118afdd502f7392f03de1d59e6e400fb9f85c1a8f0d76fd88992f24bae63b9d",
+      "02-B/summary.json": "6034f62381638bde9963ea717213983161c83dddab3aac6f9bbedecfc0b4833e",
+      "02-B/recovery.json": "740986c707105b3e61a7c3c76036c56e26dca050b78dd087ff56f9543b4ce047",
+      "02-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "02-B/round-1.json": "951b98f9af3aabe9fc7882c7afa512dfdc918e9df29e2fcb9dd55498f081da5d",
+      "02-B/round-2.json": "0f61b56800b86490d7462a22da854bc9e9cc3a3ca9974d31ab177fb5b2a29b01",
+      "02-B/round-3.json": "e35e2be3225608bf2f861eab6dd20d5cacea42953b1455001f29adeaabd9a79b",
+      "03-B/summary.json": "8eaf7c397e868132129d2882b33234ff35fc998670b863f66b00e2eb6dd5ea68",
+      "03-B/recovery.json": "544f6071fa2252199d18aca8fa2194de0f2743d07ee7f922ccbf20715dffbcb2",
+      "03-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "03-B/round-1.json": "8d26a1fb865f6555d505cc1c91b50f8a60acd79ac2ff7ba9fb04845cfe8a0680",
+      "03-B/round-2.json": "523499c74ff72e9c30abdd7f66ec34ea8a598cb8e83cb55d57076af7316611de",
+      "03-B/round-3.json": "84f895ffc5dd57bb7f8c96c9bda3f36dfe1753f750a178a6e08bf0f1f2d465b3",
+      "04-A/summary.json": "33951ddcbfb26aa266a80150c3db11c6ed83d8080963e15f32abedebd96ffd21",
+      "04-A/recovery.json": "31ad6794684c7c89ffa18a936ca404daa80c12587cd41dacfba45e02224eece9",
+      "04-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "04-A/round-1.json": "e87e0c629e95890747d3fb0cc3ef5209bc5e45786724b92444624c7cfa940488",
+      "04-A/round-2.json": "dda21c43efb60efbbc4ead5f8d54e1c40da6432b4dc876233cd3e5e3ba109e4a",
+      "04-A/round-3.json": "909588e454f514698570d7d6f3079f34413c93a6aa4147a2bef13c8ed849316d"
     }
   }
 }

@@ -21,7 +21,6 @@ import (
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
-	"agentflow/internal/repo"
 	"agentflow/internal/runnerstore"
 	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
@@ -644,38 +643,25 @@ func (h *runnersHandlers) runnerRuntimeStatus(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后管理执行机器"})
 		return
 	}
-	runner, found := h.runnerRegistry().Runner(input.RunnerID)
-	if !found {
+	writer, supported := h.runnerRegistry().(runnerstore.OwnedRuntimePreferenceWriter)
+	if !supported {
+		fixedExecutionUnavailable(c)
+		return
+	}
+	preference := runnerstore.RuntimePreference{Provider: input.Provider, Status: input.Status, AuthMode: input.AuthMode}
+	runner, err := writer.SetOwnedRunnerRuntimePreference(c.Request.Context(), input.RunnerID, user.ID, preference, time.Now().UTC())
+	switch {
+	case errors.Is(err, runnerstore.ErrNotFound):
 		c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
-		return
-	}
-	if runner.OwnerUserID != user.ID {
+	case errors.Is(err, runnerstore.ErrShareForbidden):
 		c.JSON(http.StatusForbidden, map[string]string{"error": "只能管理自己绑定的执行机器"})
-		return
+	case errors.Is(err, runnerstore.ErrInvalidRuntimePreference):
+		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case err != nil:
+		respond(c, err)
+	default:
+		c.JSON(http.StatusOK, domain.PublicRunner(runner))
 	}
-	now := time.Now().UTC()
-	if input.Status != "" {
-		if err := h.repo.SetRunnerRuntimeStatus(input.RunnerID, input.Provider, input.Status, now); err != nil {
-			if err == repo.ErrRunnerNotFound {
-				c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
-				return
-			}
-			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	if input.AuthMode != "" {
-		if err := h.repo.SetRunnerRuntimeAuthMode(input.RunnerID, input.Provider, input.AuthMode, now); err != nil {
-			if err == repo.ErrRunnerNotFound {
-				c.JSON(http.StatusNotFound, map[string]string{"error": "执行机器不存在"})
-				return
-			}
-			c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	runner, _ = h.runnerRegistry().Runner(input.RunnerID)
-	c.JSON(http.StatusOK, domain.PublicRunner(runner))
 }
 
 // runnerDisconnect marks a daemon offline without deleting its identity,

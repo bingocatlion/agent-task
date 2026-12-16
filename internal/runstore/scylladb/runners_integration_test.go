@@ -104,17 +104,23 @@ func TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence(t *testing.T)
 	if _, ok := second.RunnerSessionByHash(hashC); ok {
 		t.Fatal("unpublished session candidate authenticated")
 	}
-	active, err := first.readRunner(ctx, id, true)
-	if err != nil {
-		t.Fatal(err)
+	preference := runnerstore.RuntimePreference{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}
+	if _, err := second.SetOwnedRunnerRuntimePreference(ctx, id, intruder, preference, now); !errors.Is(err, runnerstore.ErrShareForbidden) {
+		t.Fatalf("foreign Runner preference write returned %v", err)
 	}
-	configured := active
-	configured.profile.Runtimes = []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}}
-	if err := advanceRunnerRow(&configured, now.UnixMilli()); err != nil {
-		t.Fatal(err)
+	invalid := preference
+	invalid.AuthMode = "invalid"
+	if _, err := second.SetOwnedRunnerRuntimePreference(ctx, id, owner, invalid, now); !errors.Is(err, runnerstore.ErrInvalidRuntimePreference) {
+		t.Fatalf("invalid combined Runner preference returned %v", err)
 	}
-	if ok, err := first.writeRunner(ctx, active, configured, "", []string{"profile"}); err != nil || !ok {
-		t.Fatalf("fixture could not store server-managed runtime options: %t %v", ok, err)
+	unchanged, ok := first.Runner(id)
+	if !ok || unchanged.Runtimes[0].Status == domain.RuntimeStatusDisabled || unchanged.Runtimes[0].AuthMode == domain.RuntimeAuthPersonal {
+		t.Fatalf("rejected preference changed runtime: %+v", unchanged.Runtimes)
+	}
+	configured, err := second.SetOwnedRunnerRuntimePreference(ctx, id, owner, preference, now)
+	if err != nil || configured.Runtimes[0].Status != domain.RuntimeStatusDisabled ||
+		configured.Runtimes[0].AuthMode != domain.RuntimeAuthPersonal {
+		t.Fatalf("owner runtime preference write failed: %+v %v", configured.Runtimes, err)
 	}
 	proposed.Name, proposed.SessionTokenHash = "Rotated", hashB
 	if err := first.RegisterRunner(proposed, true); err != nil {

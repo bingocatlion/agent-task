@@ -135,7 +135,7 @@ func TestMongoRunnerRegistryHeartbeatPreferencesAndPresence(t *testing.T) {
 		ID: "runner-presence", OwnerUserID: 53, Status: domain.RunnerStatusOnline, RunnerVersion: "1.0.0",
 		CreatedAt: created, LastSeenAt: &firstSeen, SessionTokenHash: mongoRunnerSessionHash("fixture-presence-session"),
 		SessionExpiresAt: &expires, Runtimes: []domain.RunnerRuntime{
-			{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal},
+			{Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal},
 		},
 	}
 	if err := store.RegisterRunner(runner, false); err != nil {
@@ -147,6 +147,22 @@ func TestMongoRunnerRegistryHeartbeatPreferencesAndPresence(t *testing.T) {
 		"login_models": map[string][]domain.CLIModel{"codex": {{ID: "fixture-model"}}},
 	}}); err != nil || result.MatchedCount != 1 {
 		t.Fatalf("seed owner preferences: %v", err)
+	}
+	preference := runnerstore.RuntimePreference{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}
+	if _, err := store.SetOwnedRunnerRuntimePreference(ctx, runner.ID, runner.OwnerUserID+1, preference, now); !errors.Is(err, runnerstore.ErrShareForbidden) {
+		t.Fatalf("foreign owner changed preference: %v", err)
+	}
+	invalid := preference
+	invalid.AuthMode = "invalid"
+	if _, err := store.SetOwnedRunnerRuntimePreference(ctx, runner.ID, runner.OwnerUserID, invalid, now); !errors.Is(err, runnerstore.ErrInvalidRuntimePreference) {
+		t.Fatalf("accepted invalid combined preferences: %v", err)
+	}
+	before, ok := store.Runner(runner.ID)
+	if !ok || before.Runtimes[0].Status != domain.RuntimeStatusOnline || before.Runtimes[0].AuthMode != domain.RuntimeAuthLocal {
+		t.Fatalf("rejected update changed runtime: %+v", before.Runtimes)
+	}
+	if _, err := store.SetOwnedRunnerRuntimePreference(ctx, runner.ID, runner.OwnerUserID, preference, now); err != nil {
+		t.Fatal(err)
 	}
 	heartbeatRuntimes := []domain.RunnerRuntime{{
 		Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal, Version: "2.0.0",

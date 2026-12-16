@@ -334,6 +334,8 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	g.DELETE("/api/runners/:id", runner.runnerRemove)
 	g.PUT("/api/runners/:id/shared-projects", runner.runnerSharedProjectsSet)
 	g.PUT("/api/runners/:id/run-limit", runner.runnerRunLimitSet)
+	g.PUT("/api/runners/runtimes", runner.runnerRuntimeStatus)
+	g.POST("/api/runners/runtimes", runner.runnerRuntimeStatus)
 	g.GET("/api/runners/tasks", runner.runnerTasksCollection)
 	g.GET("/api/runners/tasks/:id", runner.runnerTaskGet)
 	if e != nil {

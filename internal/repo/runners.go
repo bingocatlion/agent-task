@@ -425,123 +425,87 @@ func (r *RunnersRepo) RunnerSessionByHash(hash string) (domain.Runner, bool) {
 // server-side disabled flag survives: a CLI disabled from the 执行器 page
 // stays disabled even though the daemon keeps reporting it online.
 func (r *RunnersRepo) RunnerHeartbeat(id string, runtimes []domain.RunnerRuntime, version string, nativeSandboxAvailable bool, now, sessionExpiresAt time.Time) error {
-	current, ok := r.runnerRow(id)
-	disabled := map[string]bool{}
-	authModes := map[string]string{}
-	if ok {
-		for _, rt := range current.Runtimes {
-			if rt.Status == domain.RuntimeStatusDisabled {
-				disabled[rt.Provider] = true
-			}
-			if rt.AuthMode == domain.RuntimeAuthLocal || rt.AuthMode == domain.RuntimeAuthPersonal {
-				authModes[rt.Provider] = rt.AuthMode
-			}
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		row, err := r.lockRunner(tx, id)
+		if err != nil {
+			return err
 		}
-	}
-	for i := range runtimes {
-		if disabled[runtimes[i].Provider] {
-			runtimes[i].Status = domain.RuntimeStatusDisabled
+		raw, err := json.Marshal(runnerstore.NormalizeRuntimes(runtimes, runnerFromRow(row).Runtimes))
+		if err != nil {
+			return err
 		}
-		if domain.IsAgentCLIKind(runtimes[i].Provider) && !domain.SupportsRunnerLogin(runtimes[i].Provider) {
-			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
-		} else if mode := authModes[runtimes[i].Provider]; mode != "" {
-			runtimes[i].AuthMode = mode
-		} else if strings.EqualFold(runtimes[i].Provider, "codebuddy") {
-			runtimes[i].AuthMode = domain.RuntimeAuthPersonal
-		} else {
-			runtimes[i].AuthMode = domain.RuntimeAuthLocal
+		updates := map[string]any{
+			"native_sandbox_available": nativeSandboxAvailable,
+			"status":                   domain.RunnerStatusOnline,
+			"last_seen_at":             now,
+			"runtimes":                 string(raw),
+			"session_expires_at":       sessionExpiresAt,
+			"updated_at":               now,
 		}
-	}
-	raw, err := json.Marshal(runtimes)
-	if err != nil {
-		return err
-	}
-	updates := map[string]any{
-		"native_sandbox_available": nativeSandboxAvailable,
-		"status":                   domain.RunnerStatusOnline, "last_seen_at": now, "runtimes": string(raw),
-		"session_expires_at": sessionExpiresAt, "updated_at": now,
-	}
-	if version = strings.TrimSpace(version); version != "" {
-		updates["runner_version"] = version
-	}
-	res := r.DB.Model(&runnerRow{}).Where("id = ?", id).Updates(updates)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrRunnerNotFound
-	}
-	return nil
+		if version = strings.TrimSpace(version); version != "" {
+			updates["runner_version"] = version
+		}
+		return tx.Model(&runnerRow{}).Where("id = ?", id).Updates(updates).Error
+	}, r.admissionTxOptions()...)
 }
 
-// SetRunnerRuntimeAuthMode selects local CLI login or the responsible user's
-// saved provider credential for one runtime. The daemon inventory heartbeat
-// cannot overwrite this server-managed preference.
+// SetRunnerRuntimeAuthMode is used by trusted callers that already own the
+// registry operation. The daemon heartbeat keeps this server-managed preference.
 func (r *RunnersRepo) SetRunnerRuntimeAuthMode(runnerID, provider, authMode string, now time.Time) error {
-	if authMode != domain.RuntimeAuthLocal && authMode != domain.RuntimeAuthPersonal {
-		return fmt.Errorf("invalid runtime auth mode %q", authMode)
-	}
-	if strings.EqualFold(provider, "codebuddy") && authMode != domain.RuntimeAuthPersonal {
-		return fmt.Errorf("CodeBuddy 仅支持个人凭证")
-	}
-	if domain.IsAgentCLIKind(provider) && !domain.SupportsRunnerLogin(provider) && authMode != domain.RuntimeAuthPersonal {
-		return fmt.Errorf("%s 仅支持个人凭证", provider)
-	}
-	return r.updateRunnerRuntimes(runnerID, func(runtimes []domain.RunnerRuntime) (bool, error) {
-		found := false
-		for i := range runtimes {
-			if strings.EqualFold(runtimes[i].Provider, provider) {
-				runtimes[i].AuthMode = authMode
-				found = true
-			}
-		}
-		if !found {
-			return false, fmt.Errorf("runtime %q not found on runner %s", provider, runnerID)
-		}
-		return true, nil
-	}, now)
+	_, err := r.setRunnerRuntimePreference(context.Background(), runnerID, 0, runnerstore.RuntimePreference{Provider: provider, AuthMode: authMode}, now)
+	return err
 }
 
-// SetRunnerRuntimeStatus enables or disables one discovered CLI on a runner.
-// Disabled CLIs stop receiving tasks of that provider.
+// SetRunnerRuntimeStatus is the trusted operation for enabling or disabling a
+// discovered CLI.
 func (r *RunnersRepo) SetRunnerRuntimeStatus(runnerID, provider, status string, now time.Time) error {
-	if status != domain.RuntimeStatusOnline && status != domain.RuntimeStatusDisabled {
-		return fmt.Errorf("invalid runtime status %q", status)
-	}
-	return r.updateRunnerRuntimes(runnerID, func(runtimes []domain.RunnerRuntime) (bool, error) {
-		found := false
-		for i := range runtimes {
-			if strings.EqualFold(runtimes[i].Provider, provider) {
-				runtimes[i].Status = status
-				found = true
-			}
-		}
-		if !found {
-			return false, fmt.Errorf("runtime %q not found on runner %s", provider, runnerID)
-		}
-		return true, nil
-	}, now)
+	_, err := r.setRunnerRuntimePreference(context.Background(), runnerID, 0, runnerstore.RuntimePreference{Provider: provider, Status: status}, now)
+	return err
 }
 
-func (r *RunnersRepo) updateRunnerRuntimes(runnerID string, mutate func([]domain.RunnerRuntime) (bool, error), now time.Time) error {
-	current, ok := r.runnerRow(runnerID)
-	if !ok {
-		return ErrRunnerNotFound
+func (r *RunnersRepo) SetOwnedRunnerRuntimePreference(ctx context.Context, id string, ownerID int64,
+	preference runnerstore.RuntimePreference, now time.Time,
+) (domain.Runner, error) {
+	if ownerID <= 0 {
+		return domain.Runner{}, runnerstore.ErrShareForbidden
 	}
-	changed, err := mutate(current.Runtimes)
-	if err != nil {
-		return err
-	}
-	if !changed {
+	return r.setRunnerRuntimePreference(ctx, id, ownerID, preference, now)
+}
+
+func (r *RunnersRepo) setRunnerRuntimePreference(ctx context.Context, id string, ownerID int64,
+	preference runnerstore.RuntimePreference, now time.Time,
+) (domain.Runner, error) {
+	var updated domain.Runner
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		row, err := r.lockRunner(tx, id)
+		if err != nil {
+			return err
+		}
+		current := runnerFromRow(row)
+		if ownerID != 0 && current.OwnerUserID != ownerID {
+			return runnerstore.ErrShareForbidden
+		}
+		next, err := preference.Apply(current)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(next.Runtimes)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&runnerRow{}).Where("id = ?", row.ID).Updates(map[string]any{
+			"runtimes": string(raw), "updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		next.UpdatedAt = now
+		updated = next
 		return nil
-	}
-	raw, err := json.Marshal(current.Runtimes)
+	}, r.admissionTxOptions()...)
 	if err != nil {
-		return err
+		return domain.Runner{}, err
 	}
-	return r.DB.Model(&runnerRow{}).Where("id = ?", runnerID).Updates(map[string]any{
-		"runtimes": string(raw), "updated_at": now,
-	}).Error
+	return updated, nil
 }
 
 // MarkOfflineRunners flags runners whose heartbeat is older than threshold.

@@ -392,7 +392,12 @@ func startMongoWorkbenchRunner(t *testing.T, ctx context.Context, api http.Handl
 
 func awaitMongoWorkbench(t *testing.T, ctx context.Context, label string, ready func() bool) {
 	t.Helper()
-	capped, stop := context.WithTimeout(ctx, 24*time.Second)
+	awaitMongoWorkbenchWithin(t, ctx, 24*time.Second, label, ready)
+}
+
+func awaitMongoWorkbenchWithin(t *testing.T, ctx context.Context, timeout time.Duration, label string, ready func() bool) {
+	t.Helper()
+	capped, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()

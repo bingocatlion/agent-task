@@ -5,6 +5,7 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,7 +23,15 @@ func TestScyllaNativeAgentChainThroughHTTPAndProductionRunner(t *testing.T) {
 		t.Skip("set MANTIS_EXECUTION_BIN to the production execution binary")
 	}
 	runnerBinary := scyllaNativeRunnerBinary(t)
-	f := newScyllaRunnerHTTPFixture(t)
+	liveCodex := strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_TEST_REAL_CODEX_BIN"))
+	rolePrompt := "frozen-role-prompt"
+	fixtureTimeout, continuationTimeout := scyllaHTTPFixtureTimeout, 24*time.Second
+	if liveCodex != "" {
+		fixtureTimeout, continuationTimeout = 3*time.Minute, 2*time.Minute
+		rolePrompt += "\nThis is an isolated fixture. Read original.txt. If it contains only prepared once, write review.txt with exactly agent kept original workspace followed by a newline. Reply exactly fixture continued. Only use these workspace files."
+		t.Log("Using the explicitly selected real Codex CLI and an isolated copy of its local account login")
+	}
+	f := newScyllaRunnerHTTPFixtureWithin(t, fixtureTimeout)
 	requireScyllaWorkerBinaryCatalog(t, f, execution)
 	api := makeScyllaGateReworkAPI(t, f)
 	client := &http.Client{Timeout: 8 * time.Second}
@@ -34,6 +43,9 @@ func TestScyllaNativeAgentChainThroughHTTPAndProductionRunner(t *testing.T) {
 	var bind struct{ Code string }
 	call(http.MethodPost, "/api/runners/bind-codes", nil, http.StatusOK, &bind)
 	process, runnerID := startBoundScyllaNativeRunnerWithRuntime(t, f.ctx, runnerBinary, api.URL, bind.Code, f.runners, f.ownerID, func(bin string) []string {
+		if liveCodex != "" {
+			return installLiveCodexFixture(t, bin, liveCodex)
+		}
 		login := t.TempDir()
 		const auth = `{"fixture":"chain-local-login"}`
 		if err := os.WriteFile(filepath.Join(login, "auth.json"), []byte(auth), 0o600); err != nil {
@@ -66,7 +78,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 	const profileID, roleID, flowID = "native-agent-profile", "native-agent-reviewer", "native-agent-workflow"
 	call(http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: profileID, ProjectID: scyllaRunnerProjectID,
 		Name: "Native Agent", Driver: domain.SandboxDriverNative}, http.StatusOK, nil)
-	role := domain.AgentDefinition{ID: roleID, Name: "Review", ProjectID: scyllaRunnerProjectID, ExecutorID: "codex", Prompt: "frozen-role-prompt"}
+	role := domain.AgentDefinition{ID: roleID, Name: "Review", ProjectID: scyllaRunnerProjectID, ExecutorID: "codex", Prompt: rolePrompt}
 	call(http.MethodPut, "/api/agents", role, http.StatusOK, &role)
 	workflow := domain.WorkflowDefinition{ID: flowID, ProjectID: scyllaRunnerProjectID, Name: "Native Agent chain", SandboxProfileID: profileID,
 		Nodes: []domain.WorkflowNode{
@@ -100,7 +112,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 		initial = proof
 		return found && proof.Run.Status == "waiting"
 	})
-	if initial.Run.Nodes["review"].Attempt != 0 || initial.Run.NativeAgentRoles["review"].Prompt != "frozen-role-prompt" {
+	if initial.Run.Nodes["review"].Attempt != 0 || initial.Run.NativeAgentRoles["review"].Prompt != rolePrompt {
 		t.Fatal("Agent started before approval or lost its frozen role")
 	}
 	first, err := scylladb.BuildFixedNativeScriptTask(initial.Run)
@@ -113,7 +125,7 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 	}
 	decision := domain.HumanDecision{NodeID: "approve", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
 	call(http.MethodPost, "/api/runs/"+run.ID+"/approve", decision, http.StatusOK, nil)
-	awaitMongoWorkbench(t, f.ctx, "Agent receipt and original workspace cleanup", func() bool {
+	awaitMongoWorkbenchWithin(t, f.ctx, continuationTimeout, "Agent receipt and original workspace cleanup", func() bool {
 		worker.requireRunning(t)
 		process.requireRunning(t)
 		settled, ok, err := f.runs.ReadFixedRunAdmission(f.ctx, run.ID)
@@ -138,9 +150,47 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 	agent, found := f.tasks.RunnerTask(intent.Task.ID)
 	wantSHA := sha256.Sum256([]byte("agent kept original workspace\n"))
 	if !found || agent.Attempt != 1 || agent.Provider != "codex" || agent.Action != domain.RunnerTaskActionContinueAgent || agent.Invocation == nil ||
-		agent.Invocation.Agent.Prompt != "frozen-role-prompt" || agent.Invocation.CredentialSource != domain.RuntimeAuthLocal ||
+		agent.Invocation.Agent.Prompt != rolePrompt || agent.Invocation.CredentialSource != domain.RuntimeAuthLocal ||
 		len(agent.Invocation.Repositories) != 0 || agent.Outputs == nil || agent.Outputs.WorkspaceIdentity != predecessor.Outputs.WorkspaceIdentity ||
 		agent.Outputs.FileBlobs["review.txt"].SHA256 != hex.EncodeToString(wantSHA[:]) || !strings.Contains(agent.Result, "fixture continued") {
 		t.Fatal("Agent Runner receipt lost its provider, role, login scope, original workspace or artifact bytes")
 	}
+}
+
+// The fixture uses the user's explicitly authorized CLI with disposable login
+// storage. Production Runner code copies the resulting login into its sandbox.
+func installLiveCodexFixture(t *testing.T, bin, binary string) []string {
+	t.Helper()
+	info, err := os.Stat(binary)
+	if err != nil || !filepath.IsAbs(binary) || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		t.Fatal("the real Codex fixture requires an absolute executable Codex CLI path")
+	}
+	if err := os.Symlink(binary, filepath.Join(bin, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	source := os.Getenv("CODEX_HOME")
+	if source == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal("the real Codex fixture could not locate the user's local account login")
+		}
+		source = filepath.Join(home, ".codex")
+	}
+	auth, err := os.Open(filepath.Join(source, "auth.json"))
+	if err != nil {
+		t.Fatal("the real Codex fixture requires an existing file-backed account login")
+	}
+	defer auth.Close()
+	login := t.TempDir()
+	destination, err := os.OpenFile(filepath.Join(login, "auth.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal("could not prepare isolated account login")
+	}
+	const maxLoginBytes = 1 << 20
+	size, writeErr := io.Copy(destination, io.LimitReader(auth, maxLoginBytes+1))
+	closeErr := destination.Close()
+	if writeErr != nil || closeErr != nil || size == 0 || size > maxLoginBytes {
+		t.Fatal("could not prepare isolated account login")
+	}
+	return []string{"CODEX_HOME=" + login}
 }

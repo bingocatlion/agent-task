@@ -485,7 +485,12 @@ func TestScyllaExecutionRunnerHTTPReclaimsAndRejectsOldSession(t *testing.T) {
 
 func newScyllaRunnerHTTPFixture(t *testing.T) *scyllaRunnerHTTPFixture {
 	t.Helper()
-	ctx, writer, reader, keyspace := newScyllaHTTPFixture(t)
+	return newScyllaRunnerHTTPFixtureWithin(t, scyllaHTTPFixtureTimeout)
+}
+
+func newScyllaRunnerHTTPFixtureWithin(t *testing.T, timeout time.Duration) *scyllaRunnerHTTPFixture {
+	t.Helper()
+	ctx, writer, reader, keyspace := newScyllaHTTPFixtureWithin(t, timeout)
 	accounts, err := scylladb.OpenAccountsRepo(ctx, writer, keyspace)
 	if err != nil {
 		t.Fatal(err)

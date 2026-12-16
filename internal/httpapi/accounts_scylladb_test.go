@@ -212,7 +212,14 @@ func TestScyllaExecutionHTTPIdentityTokensAndProjectAuthority(t *testing.T) {
 	call(second, http.MethodDelete, path, nil, memberCookie, http.StatusNotFound)
 }
 
+const scyllaHTTPFixtureTimeout = 55 * time.Second
+
 func newScyllaHTTPFixture(t *testing.T) (context.Context, *gocql.Session, *gocql.Session, string) {
+	t.Helper()
+	return newScyllaHTTPFixtureWithin(t, scyllaHTTPFixtureTimeout)
+}
+
+func newScyllaHTTPFixtureWithin(t *testing.T, timeout time.Duration) (context.Context, *gocql.Session, *gocql.Session, string) {
 	t.Helper()
 	host := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_HOST")
 	if host == "" {
@@ -226,7 +233,7 @@ func newScyllaHTTPFixture(t *testing.T) (context.Context, *gocql.Session, *gocql
 		t.Fatal("ScyllaDB HTTP fixture requires an explicit loopback endpoint and a valid data center")
 	}
 	keyspace := "mantis_exec_http_" + strings.ToLower(rand.Text())
-	ctx, cancel := context.WithTimeout(t.Context(), 55*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
 	cluster := gocql.NewCluster(host)
 	cluster.Port, cluster.ProtoVersion = port, 4

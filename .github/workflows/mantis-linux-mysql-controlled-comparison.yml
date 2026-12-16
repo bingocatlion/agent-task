@@ -1,0 +1,125 @@
+name: Mantis Linux ARM64 MySQL controlled comparison
+
+on:
+  push:
+    branches: ['codex/mantis-linux-mysql-comparison/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql-native-aio-comparison:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 130
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASELINE_REVISION: 6bd69c7c3d1315b0572c004a27f8a4c121ab9bab
+      CANDIDATE_REVISION: 6bead1806c111bdfb7768a08358ea9f24231ce50
+      MYSQL_CAPACITY_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Record source and hosted runner identity
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -sm)" = 'Linux aarch64'
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          git merge-base --is-ancestor "$BASELINE_REVISION" "$CANDIDATE_REVISION"
+          git merge-base --is-ancestor "$CANDIDATE_REVISION" "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mantis-mysql-comparison-evidence"
+          build_dir="$RUNNER_TEMP/mantis-mysql-comparison-build"
+          mkdir "$evidence" "$build_dir"
+          printf 'EVIDENCE_DIR=%s\nBUILD_DIR=%s\n' "$evidence" "$build_dir" >> "$GITHUB_ENV"
+          printf 'fixture_revision=%s\nworkflow_revision=%s\nrun=%s\nattempt=%s\nos=%s\nimage=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "${ImageOS:-}" "${ImageVersion:-}" > "$evidence/host.txt"
+          df -h "$RUNNER_TEMP" >> "$evidence/host.txt"
+      - name: Prepare the native Runner sandbox and pinned MySQL image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/mantis-mysql-comparison-userns.before"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --unshare-pid --ro-bind / / -- /bin/true
+          docker --host unix:///var/run/docker.sock pull --platform linux/arm64 "$MYSQL_CAPACITY_IMAGE"
+      - name: Build both exact application revisions on this runner
+        timeout-minutes: 22
+        env:
+          GOFLAGS: -buildvcs=true
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+          tool_dir="$RUNNER_TEMP/mantis-mysql-comparison-wasm-tools"
+          mkdir "$tool_dir"
+          (
+            cd "$tool_dir" || exit
+            curl --fail --silent --show-error --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+          )
+          export PATH="$tool_dir:$PATH"
+          test "$(wasm-bindgen --version)" = 'wasm-bindgen 0.2.130'
+          for variant in A B; do
+            revision="$BASELINE_REVISION"
+            if [[ "$variant" == B ]]; then revision="$CANDIDATE_REVISION"; fi
+            source_dir="$BUILD_DIR/source-$variant"
+            binary_dir="$BUILD_DIR/$variant"
+            mkdir "$binary_dir"
+            git worktree add --detach "$source_dir" "$revision"
+            (
+              cd "$source_dir" || exit
+              test "$(git rev-parse HEAD)" = "$revision"
+              test -z "$(git status --porcelain)"
+              rustup override set 1.98.1
+              bash scripts/build-chatbot.sh
+              test -z "$(git status --porcelain)"
+              go build -trimpath -o "$binary_dir/execution" ./cmd/agentflow
+              go build -trimpath -o "$binary_dir/runner" ./cmd/agentflow-runner
+            )
+            (
+              cd "$binary_dir" || exit
+              go version -m execution runner > "$EVIDENCE_DIR/build-$variant.txt"
+              sha256sum execution runner > "$EVIDENCE_DIR/build-$variant.sha256"
+            )
+          done
+      - name: Run the unchanged strict workload in order A B B A
+        # Four arms each have a 22-minute deadline plus 60 seconds for cleanup.
+        timeout-minutes: 96
+        run: |
+          node --test e2e/mantis/execution-capacity.test.mjs
+          python3 -B e2e/mantis/mysql-linux-capacity.test.py -v
+          python3 -B e2e/mantis/mysql-linux-capacity-comparison.test.py -v
+          python3 -B e2e/mantis/mysql-linux-capacity-comparison.py \
+            --build-dir "$BUILD_DIR" --evidence "$EVIDENCE_DIR" \
+            --baseline "$BASELINE_REVISION" --candidate "$CANDIDATE_REVISION"
+      - name: Restore the hosted runner setting
+        if: always()
+        run: |
+          setting="$RUNNER_TEMP/mantis-mysql-comparison-userns.before"
+          if [[ -s "$setting" ]]; then
+            before=$(cat "$setting")
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$before"
+            test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = "$before"
+          fi
+      - name: Upload scoped comparison evidence on both outcomes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-mysql-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mantis-mysql-comparison-evidence
+          if-no-files-found: error
+          retention-days: 14

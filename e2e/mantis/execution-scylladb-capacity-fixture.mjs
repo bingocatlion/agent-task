@@ -7,29 +7,18 @@ import { constants } from 'node:fs';
 import { access, lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const help = `Usage: node e2e/mantis/execution-scylladb-capacity-fixture.mjs \\
   --api http://127.0.0.1:PORT_A [--observer http://127.0.0.1:PORT_B] \\
-  --runner /path/to/agentflow-runner --state-dir /tmp/private-fixture-directory \\
-  [--profile scylladb-macos|mysql-linux]
+  --runner /path/to/agentflow-runner --state-dir /tmp/private-fixture-directory
 
-Use a dedicated API with authentication required and signup enabled. Leave this
-command running to keep the native Runner online. fixture.json is private and
-contains a temporary bearer token. Copy only public receipts to evidence.`;
-
-export function nativeRunnerProfile(name, platform = process.platform) {
-  if (name === 'scylladb-macos' && platform === 'darwin') {
-    return { executable: 'sandbox-exec', executablePath: '/usr/bin/sandbox-exec',
-      prefix: 'capacity-rf3', projectName: 'ScyllaDB RF3 capacity fixture', proof: 'scylladb-capacity-runner-proof' };
-  }
-  if (name === 'mysql-linux' && platform === 'linux') {
-    return { executable: 'bwrap', executablePath: '/usr/bin/bwrap',
-      prefix: 'capacity-mysql', projectName: 'MySQL capacity fixture', proof: 'mysql-capacity-runner-proof' };
-  }
-  throw new Error('The native Runner profile must match its host (scylladb-macos or mysql-linux)');
-}
+Use a dedicated API with authentication required and signup enabled. Keep the
+macOS Runner online by leaving this command running. The private fixture.json
+contains the bearer token and is removed on graceful shutdown. Copy only public
+workload receipts to the evidence directory.`;
+const proof = 'scylladb-capacity-runner-proof';
 
 function loopbackOrigin(text, flag) {
   const url = URL.parse(text ?? '');
@@ -132,20 +121,18 @@ async function main() {
   const { values } = parseArgs({ options: {
     help: { type: 'boolean' }, api: { type: 'string' }, observer: { type: 'string' },
     runner: { type: 'string' }, 'state-dir': { type: 'string' },
-    profile: { type: 'string', default: 'scylladb-macos' },
   } });
   if (values.help) {
     console.log(help);
     return;
   }
-  if (!values.runner || !values['state-dir']) {
-    throw new Error(`A native Runner binary and private state directory are required.\n${help}`);
+  if (!values.runner || !values['state-dir'] || process.platform !== 'darwin') {
+    throw new Error(`A macOS Runner binary and private state directory are required.\n${help}`);
   }
-  const profile = nativeRunnerProfile(values.profile);
   const api = loopbackOrigin(values.api, '--api');
   const observer = values.observer ? loopbackOrigin(values.observer, '--observer') : api;
   const binary = await realpath(values.runner);
-  const executables = { sh: '/bin/sh', [profile.executable]: profile.executablePath };
+  const executables = { sh: '/bin/sh', 'sandbox-exec': '/usr/bin/sandbox-exec' };
   await Promise.all([binary, ...Object.values(executables)].map(path => access(path, constants.X_OK)));
   const root = await privateDirectory(values['state-dir']);
   const bin = join(root, 'bin');
@@ -158,8 +145,7 @@ async function main() {
   process.once('SIGINT', stop);
   const signal = shutdown.signal;
   const suffix = randomBytes(8).toString('hex');
-  const project = `${profile.prefix}-${suffix}`;
-  const { proof } = profile;
+  const project = `capacity-rf3-${suffix}`;
   const workflow = `${project}-flow`;
   const sandbox = `${project}-native`;
   const config = join(root, 'fixture.json');
@@ -180,7 +166,7 @@ async function main() {
     }
     auth = { Cookie: cookie };
     const call = async (method, path, body) => (await apiCall(api, method, path, { body, auth, signal })).data;
-    await call('PUT', '/api/projects', { id: project, name: profile.projectName, ownerId: ownerID });
+    await call('PUT', '/api/projects', { id: project, name: 'ScyllaDB RF3 capacity fixture', ownerId: ownerID });
     await call('PUT', '/api/sandboxes', { id: sandbox, name: 'Native capacity sandbox', projectId: project, driver: 'native' });
     await call('PUT', '/api/workflows', { id: workflow, name: 'Native capacity proof', projectId: project, sandboxProfileId: sandbox,
       nodes: [{ id: 'proof', name: 'Print proof', type: 'script', scriptLanguage: 'shell', maxAttempts: 1,
@@ -219,32 +205,23 @@ async function main() {
     await Promise.all([removeSecret(config), removeSecret(pending)]);
     await runner?.stop();
     if (runner) await removeSecret(runner.statePath);
-    let credentialRevoked = false;
     if (/^tok-[a-zA-Z0-9_-]+$/.test(tokenID ?? '')) {
-      for (const origin of new Set([observer, api])) {
-        try {
-          await apiCall(origin, 'DELETE', `/api/auth/tokens/${tokenID}`, { auth });
-          credentialRevoked = true;
-          break;
-        } catch {
-          // The other API may still be reachable during fixture shutdown.
-        }
+      try {
+        await apiCall(observer, 'DELETE', `/api/auth/tokens/${tokenID}`, { auth });
+      } catch {
+        if (observer !== api) {
+          await apiCall(api, 'DELETE', `/api/auth/tokens/${tokenID}`, { auth }).catch(() => {
+            console.error('Could not revoke the fixture bearer token before exit');
+          });
+        } else console.error('Could not revoke the fixture bearer token before exit');
       }
-      if (!credentialRevoked) console.error('Could not revoke the fixture bearer token before exit');
-    }
-    if (values.profile === 'mysql-linux') {
-      await writeFile(join(root, 'cleanup.json'), JSON.stringify({
-        runnerExit: runner?.result ?? null, credentialRevoked,
-      }) + '\n', { flag: 'wx', mode: 0o600 });
     }
     process.removeListener('SIGTERM', stop);
     process.removeListener('SIGINT', stop);
   }
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main().catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
-}
+main().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

@@ -372,7 +372,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	cmd.Dir = f.cli.workdir
 	adminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
 	cmd.Env = []string{reverseMySQLReaderEnv + "=" + candidate.readerDSN}
-	if !isScyllaRecommissionAction(action) && action != migrationRecoveryVerify {
+	if !isScyllaRecommissionAction(action) && action != migrationRecoveryVerify && action != migrationActivationBaselineVerify {
 		cmd.Env = append(cmd.Env, reverseMySQLHandoffEnv+"="+operatorDSN, scyllaReverseMySQLCandidateAdminEnv+"="+adminDSN)
 	}
 	if action == migrationRecoveryApply {

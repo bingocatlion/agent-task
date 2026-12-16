@@ -33,10 +33,14 @@ func isNativeChain(run domain.Run) bool {
 	return count > 1
 }
 
-// Resolve edges rather than relying on the editor's serialization order.
-// The single-node validator remains unchanged for approval and reverse import.
-func nativeChain(run domain.Run) ([]domain.WorkflowNode, domain.WorkflowNode, error) {
-	var gate domain.WorkflowNode
+type nativeChainGate struct {
+	domain.WorkflowNode
+	after int // Number of scripts that must complete before the approval.
+}
+
+// Resolve edges independently of the editor's serialization order.
+func nativeChain(run domain.Run) ([]domain.WorkflowNode, nativeChainGate, error) {
+	var gate nativeChainGate
 	w := run.WorkflowSnapshot
 	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit+1 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
 		return nil, gate, ErrFixedNativeScriptUnsupported
@@ -51,7 +55,7 @@ func nativeChain(run domain.Run) ([]domain.WorkflowNode, domain.WorkflowNode, er
 			if gate.ID != "" || n.RejectTo != "" || n.MaxReworks != 0 || n.MaxAttempts < 0 || n.OnFailure != "" && n.OnFailure != "fail" {
 				return nil, gate, ErrFixedNativeScriptUnsupported
 			}
-			gate = n
+			gate.WorkflowNode = n
 			continue
 		}
 		if n.Type != "script" || n.MaxAttempts < 0 || n.Command != "" || n.AgentID != "" || n.ExecutorID != "" || n.SOPWorkflowID != "" || n.RetryStrategy != "" || len(n.CarryOver) != 0 || n.OnFailure != "" && n.OnFailure != "fail" {
@@ -89,19 +93,25 @@ func nativeChain(run domain.Run) ([]domain.WorkflowNode, domain.WorkflowNode, er
 		return nil, gate, ErrFixedNativeScriptUnsupported
 	}
 	if gate.ID != "" {
-		if len(ordered) < 3 || ordered[len(ordered)-1].ID != gate.ID {
+		for i, node := range ordered {
+			if node.ID == gate.ID {
+				gate.after = i
+				break
+			}
+		}
+		if len(ordered) < 3 || gate.after == 0 {
 			return nil, gate, ErrFixedNativeScriptUnsupported
 		}
-		// Apply the same terminal gate contract as the single-script workflow.
-		ordered = ordered[:len(ordered)-1]
-		last := ordered[len(ordered)-1]
+		// Use the existing approval definition contract for the predecessor pair.
+		predecessor := ordered[gate.after-1]
 		pair := run
-		pair.WorkflowSnapshot.Nodes = []domain.WorkflowNode{last, gate}
-		pair.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{Source: last.ID, Target: gate.ID}}
-		pair.Nodes = map[string]*domain.NodeRun{last.ID: run.Nodes[last.ID], gate.ID: run.Nodes[gate.ID]}
+		pair.WorkflowSnapshot.Nodes = []domain.WorkflowNode{predecessor, gate.WorkflowNode}
+		pair.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{Source: predecessor.ID, Target: gate.ID}}
+		pair.Nodes = map[string]*domain.NodeRun{predecessor.ID: run.Nodes[predecessor.ID], gate.ID: run.Nodes[gate.ID]}
 		if _, _, err := fixedNativeWorkflowNodes(pair); err != nil {
 			return nil, gate, err
 		}
+		ordered = append(ordered[:gate.after], ordered[gate.after+1:]...)
 	}
 	if len(ordered) > nativeChainLimit {
 		return nil, gate, ErrFixedNativeScriptUnsupported
@@ -192,22 +202,28 @@ func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
 
 func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph bool) error {
 	if !isChainTask(e.TaskID) {
-		if len(e.Prior) != 0 || e.Identity != "" || graph && isNativeChain(command.run) {
+		if len(e.Prior) != 0 || e.Identity != "" || e.IntermediateGate || e.PassedGate != nil || graph && isNativeChain(command.run) {
 			return ErrFixedNativeScriptConflict
 		}
 		return nil
 	}
-	if len(e.Reworks) != 0 || len(e.Prior) >= nativeChainLimit || command.nativeApproval != nil && len(e.Prior) == 0 || len(e.Prior) == 0 && e.Identity != "" || len(e.Prior) > 0 && !domain.ValidRunnerWorkspaceIdentity(e.Identity) {
+	if len(e.Reworks) != 0 || len(e.Prior) >= nativeChainLimit ||
+		len(e.Prior) == 0 && e.Identity != "" || len(e.Prior) > 0 && !domain.ValidRunnerWorkspaceIdentity(e.Identity) {
 		return ErrFixedNativeScriptConflict
 	}
+	gateIndex, err := validatePassedChainGate(command, e)
+	if err != nil {
+		return err
+	}
 	var nodes []domain.WorkflowNode
-	var err error
 	if graph {
-		var gate domain.WorkflowNode
+		var gate nativeChainGate
 		nodes, gate, err = nativeChain(command.run)
-		if err != nil || len(e.Prior) >= len(nodes) || (command.run.Status == "succeeded" || command.nativeApproval != nil) && len(e.Prior) != len(nodes)-1 ||
-			command.nativeApproval != nil && gate.ID != command.nativeApproval.NodeID ||
-			gate.ID != "" && command.nativeApproval == nil && (command.run.Status == "succeeded" || !freshChainNode(command.run.Nodes[gate.ID])) {
+		if err != nil || len(e.Prior) >= len(nodes) || command.run.Status == "succeeded" && len(e.Prior) != len(nodes)-1 ||
+			e.IntermediateGate != (gate.ID != "" && gate.after < len(nodes)) {
+			return ErrFixedNativeScriptConflict
+		}
+		if err := validateChainGatePosition(command, e, gate, gateIndex); err != nil {
 			return ErrFixedNativeScriptConflict
 		}
 		for _, n := range nodes[len(e.Prior)+1:] {
@@ -224,7 +240,7 @@ func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph 
 		if i < len(e.Prior) {
 			stage = e.Prior[i]
 			result := stage.Result
-			if result == nil || result.Generation < max(1, generation) || result.Generation > command.run.Generation || !validWorkerClaimOwner(result.WorkerID) || result.RunnerLeaseExpired || result.RunnerAttempt != 1 || result.TaskVersion <= 0 || result.TaskOperation == (gocql.UUID{}) || result.EventCursor < 0 || result.EventCursor > math.MaxInt64-cursor || stage.StartedAttempt != 1 || len(stage.Reworks) != 0 || len(stage.Prior) != 0 || stage.Identity != "" {
+			if result == nil || result.Generation < max(1, generation) || result.Generation > command.run.Generation || !validWorkerClaimOwner(result.WorkerID) || result.RunnerLeaseExpired || result.RunnerAttempt != 1 || result.TaskVersion <= 0 || result.TaskOperation == (gocql.UUID{}) || result.EventCursor < 0 || result.EventCursor > math.MaxInt64-cursor || stage.StartedAttempt != 1 || len(stage.Reworks) != 0 || len(stage.Prior) != 0 || stage.Identity != "" || stage.IntermediateGate || stage.PassedGate != nil {
 				return ErrFixedNativeScriptConflict
 			}
 			generation = result.Generation
@@ -261,6 +277,49 @@ func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph 
 	return nil
 }
 
+func validatePassedChainGate(command runCommand, e fixedNativeScriptEvidence) (int, error) {
+	gate := e.PassedGate
+	if gate == nil {
+		return -1, nil
+	}
+	if !e.IntermediateGate || command.nativeApproval != nil || gate.Decision == nil ||
+		gate.Decision.Rejected || !gate.validDecision() || gate.ResumeIdentity != e.Identity {
+		return -1, ErrFixedNativeScriptConflict
+	}
+	for i, prior := range e.Prior {
+		if prior.TaskID != gate.TaskID {
+			continue
+		}
+		if !gate.validSource(prior) || gate.Decision.Decided > e.PreparedMS || gate.Source.Generation > command.run.Generation ||
+			command.run.Generation == gate.Source.Generation && (command.workerSurrenderID != gate.Decision.Operation || command.run.OwnerInstanceID != "" || e.StartedAttempt != 0 || e.Result != nil) ||
+			i+1 < len(e.Prior) && (e.Prior[i+1].PreparedMS < gate.Decision.Decided || e.Prior[i+1].Result == nil || e.Prior[i+1].Result.Generation <= gate.Source.Generation) {
+			return -1, ErrFixedNativeScriptConflict
+		}
+		return i, nil
+	}
+	return -1, ErrFixedNativeScriptConflict
+}
+
+func validateChainGatePosition(command runCommand, e fixedNativeScriptEvidence, gate nativeChainGate, passedIndex int) error {
+	stage := len(e.Prior) + 1
+	if current := command.nativeApproval; current != nil {
+		if current.NodeID != gate.ID || stage != gate.after || current.Decision != nil && e.IntermediateGate && !current.Decision.Rejected {
+			return ErrFixedNativeScriptConflict
+		}
+		return nil
+	}
+	if e.PassedGate != nil {
+		if passedIndex+1 != gate.after || !validFixedNativeApprovalNode(command.run, gate.ID, *e.PassedGate, 1) {
+			return ErrFixedNativeScriptConflict
+		}
+		return nil
+	}
+	if gate.ID != "" && (stage > gate.after || command.run.Status == "succeeded" || !freshChainNode(command.run.Nodes[gate.ID])) {
+		return ErrFixedNativeScriptConflict
+	}
+	return nil
+}
+
 func freshChainNode(n *domain.NodeRun) bool {
 	return n != nil && n.Status == "pending" && n.Attempt == 0 && n.ReworkCount == 0 && n.StartedAt.IsZero() && n.FinishedAt.IsZero() && n.ChildRunID == "" && n.Approval == nil
 }
@@ -269,6 +328,9 @@ func freshChainNode(n *domain.NodeRun) bool {
 // A successor Worker can publish the latter even if the first dies before Put.
 func advanceNativeChain(run *domain.Run, nodes []domain.WorkflowNode, intent fixedNativeScriptEvidence, identity string, now time.Time) (fixedNativeScriptEvidence, error) {
 	i := len(intent.Prior) + 1
+	if i >= len(nodes) {
+		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
+	}
 	next, err := chainTask(*run, nodes[i], i, identity)
 	if err != nil {
 		return fixedNativeScriptEvidence{}, err
@@ -281,10 +343,10 @@ func advanceNativeChain(run *domain.Run, nodes []domain.WorkflowNode, intent fix
 	if !freshChainNode(node) {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
-	prior := intent.Prior
-	intent.Prior, intent.Identity = nil, ""
+	prior, intermediate, passed := intent.Prior, intent.IntermediateGate, intent.PassedGate
+	intent.Prior, intent.Identity, intent.IntermediateGate, intent.PassedGate = nil, "", false, nil
 	now = laterTime(now, time.UnixMilli(intent.PreparedMS).UTC())
-	successor := fixedNativeScriptEvidence{TaskID: next.ID, NodeID: next.NodeID, RunnerID: next.RunnerID, PreparedMS: now.UnixMilli(), Input: input, Identity: identity, Prior: append(prior, intent)}
+	successor := fixedNativeScriptEvidence{TaskID: next.ID, NodeID: next.NodeID, RunnerID: next.RunnerID, PreparedMS: now.UnixMilli(), Input: input, Identity: identity, Prior: append(prior, intent), IntermediateGate: intermediate, PassedGate: passed}
 	node.Status, node.Attempt, node.StartedAt, node.Provider = "running", 1, now, "terminal"
 	run.Status = "running"
 	appendFixedNativeScriptEvent(run, successor, now, "node.started", "脚本已排入执行机器")

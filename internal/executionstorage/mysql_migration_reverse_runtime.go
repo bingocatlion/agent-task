@@ -41,13 +41,13 @@ func CheckMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.DB, intent *
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?)),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
-			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)),
+			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)),
 		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only,
 		CURRENT_ROLE() = 'NONE' AND @@GLOBAL.mandatory_roles = ''`, mongoMySQLReverseCandidateJournal, mongoMySQLReverseHandoffJournal,
 		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable,
 		scyllaMySQLReverseCatalogLedger, scyllaMySQLReverseJournal, scyllaMySQLReverseNativeTable,
 		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal, scyllaMySQLReturnIssueSchemaTable,
-		scyllaCheckpointLedger, recoveryGrantTable, recoveryReceiptTable).
+		scyllaCheckpointLedger, recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable).
 		Scan(&uuid, &database, &account, &marked, &mongoMarked, &scyllaMarked, &writable, &noRoles)
 	if err != nil {
 		return sanitizeMySQLReverseCandidateError(err)

@@ -4,16 +4,6 @@ import { test } from 'node:test';
 import {
   latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
 } from './execution-capacity.mjs';
-import { nativeRunnerProfile } from './execution-scylladb-capacity-fixture.mjs';
-
-test('keeps the Runner bootstrap scoped to the expected native sandbox on each host', () => {
-  assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');
-  assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').proof, 'scylladb-capacity-runner-proof');
-  assert.equal(nativeRunnerProfile('mysql-linux', 'linux').executablePath, '/usr/bin/bwrap');
-  assert.equal(nativeRunnerProfile('mysql-linux', 'linux').proof, 'mysql-capacity-runner-proof');
-  assert.throws(() => nativeRunnerProfile('scylladb-macos', 'linux'), /must match its host/);
-  assert.throws(() => nativeRunnerProfile('mysql-linux', 'darwin'), /must match its host/);
-});
 
 test('reads the fractional service duration from a combined Server-Timing header', () => {
   assert.equal(readExecutionTiming('other;desc="a, execution_system;dur=900", ' +

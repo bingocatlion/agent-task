@@ -106,7 +106,7 @@ func (r *RunsRepo) NativeWorkspaceCheckpointsEnabled() bool {
 
 func nativeCheckpointCaptureEligible(command runCommand) bool {
 	approval, admission := command.nativeApproval, command.fixedAdmission
-	return approval != nil && approval.Decision == nil && admission != nil && admission.Held != nil &&
+	return approval != nil && approval.ResumeIdentity == "" && approval.Decision == nil && admission != nil && admission.Held != nil &&
 		admission.Settled == nil && command.workspaceCleanup == nil && command.state == commandActive &&
 		command.run.Status == "waiting" && command.run.OwnerInstanceID == "" && command.run.WorkspaceCleanedAt.IsZero()
 }
@@ -154,7 +154,7 @@ func (e nativeWorkspaceCheckpointEvidence) validFor(command runCommand, deadline
 		(e.Archive == nil) != (e.SavedMS == 0) || e.Archive != nil && !validNativeCheckpointArchive(e.Archive) ||
 		e.SavedMS > e.ChangedMS || e.RestoredMS > e.ChangedMS || (e.RestoredMS > 0) != (e.State == nativeCheckpointReady) ||
 		!domain.ValidRunnerWorkspaceIdentity(e.WorkspaceIdentity) || command.nativeScript == nil || command.nativeScript.Result == nil ||
-		e.TaskID != command.nativeScript.TaskID || e.Source != *command.nativeScript.Result || command.nativeApproval == nil ||
+		e.TaskID != command.nativeScript.TaskID || e.Source != *command.nativeScript.Result || command.nativeApproval == nil || command.nativeApproval.ResumeIdentity != "" ||
 		e.Source.Generation != command.run.Generation ||
 		e.Abandoned && (e.Operation != NativeWorkspaceCapture || e.State != nativeCheckpointFailed) || (deadline > 0) != e.inFlight() || deadline < 0 || deadline > 0 && deadline <= e.ChangedMS {
 		return false

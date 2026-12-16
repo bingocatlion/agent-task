@@ -38,11 +38,12 @@ type FixedNativeApprovalActor struct {
 }
 
 type fixedNativeApprovalEvidence struct {
-	NodeID    string                       `json:"nodeId"`
-	TaskID    string                       `json:"taskId"`
-	Source    fixedNativeScriptResult      `json:"source"`
-	PendingMS int64                        `json:"pendingMs"`
-	Decision  *fixedNativeApprovalDecision `json:"decision,omitempty"`
+	NodeID         string                       `json:"nodeId"`
+	TaskID         string                       `json:"taskId"`
+	Source         fixedNativeScriptResult      `json:"source"`
+	PendingMS      int64                        `json:"pendingMs"`
+	ResumeIdentity string                       `json:"resumeIdentity,omitempty"`
+	Decision       *fixedNativeApprovalDecision `json:"decision,omitempty"`
 }
 
 type fixedNativeApprovalDecision struct {
@@ -80,23 +81,34 @@ func decodeFixedNativeApproval(data []byte, command runCommand) (*fixedNativeApp
 		return &e, nil
 	}
 	d := e.Decision
-	_, validLogin := accountLogin(d.Approver.Login)
-	if (d.Rejected && command.run.Status != "failed" || !d.Rejected && command.run.Status != "succeeded") || d.Approver.UserID <= 0 || d.Approver.UserID > maxAccountID || !validLogin ||
-		d.Approver.Attempt < 1 || d.Approver.ReworkCount != 0 || d.Decided < e.PendingMS ||
-		d.Operation == (gocql.UUID{}) || d.Blob.Size <= 0 || d.Blob.Size > fixedNativeApprovalNoteLimit+1024 ||
-		d.Blob.SHA256 == "" || canonicalSHA256(d.Blob.SHA256) != d.Blob.SHA256 ||
-		d.Blob.ID != fixedNativeApprovalBlobPrefix+d.Blob.SHA256 {
+	if (d.Rejected && command.run.Status != "failed" || !d.Rejected && command.run.Status != "succeeded") || !e.validDecision() {
 		return nil, ErrFixedNativeScriptConflict
 	}
 	return &e, nil
 }
 
+func (e fixedNativeApprovalEvidence) validDecision() bool {
+	d := e.Decision
+	_, validLogin := accountLogin(d.Approver.Login)
+	return d.Approver.UserID > 0 && d.Approver.UserID <= maxAccountID && validLogin && d.Approver.Attempt >= 1 &&
+		d.Approver.ReworkCount == 0 && d.Decided >= e.PendingMS && d.Operation != (gocql.UUID{}) &&
+		d.Blob.Size > 0 && d.Blob.Size <= fixedNativeApprovalNoteLimit+1024 &&
+		d.Blob.SHA256 != "" && canonicalSHA256(d.Blob.SHA256) == d.Blob.SHA256 &&
+		d.Blob.ID == fixedNativeApprovalBlobPrefix+d.Blob.SHA256
+}
+
+func (e fixedNativeApprovalEvidence) validSource(script fixedNativeScriptEvidence) bool {
+	return e.NodeID != "" && len(e.NodeID) <= 191 && script.Result != nil && script.TaskID == e.TaskID && script.NodeID != e.NodeID &&
+		e.Source == *script.Result && !e.Source.RunnerLeaseExpired && e.Source.RunnerAttempt == fixedNativeScriptAttempt &&
+		script.StartedAttempt == fixedNativeScriptAttempt && e.PendingMS >= script.PreparedMS &&
+		(e.Decision == nil || e.Decision.Approver.Attempt == script.nodeAttempt())
+}
+
 func validateFixedNativeApproval(command runCommand, graph bool) error {
 	e, script := command.nativeApproval, command.nativeScript
-	if script == nil || script.Result == nil || script.TaskID != e.TaskID || script.NodeID == e.NodeID ||
-		e.Source != *script.Result || e.Source.RunnerLeaseExpired || e.Source.RunnerAttempt != fixedNativeScriptAttempt ||
-		script.StartedAttempt != fixedNativeScriptAttempt || e.PendingMS < script.PreparedMS ||
-		e.Decision != nil && e.Decision.Approver.Attempt != script.nodeAttempt() {
+	if script == nil || !e.validSource(*script) ||
+		script.IntermediateGate && (!domain.ValidRunnerWorkspaceIdentity(e.ResumeIdentity) || len(script.Prior) > 0 && e.ResumeIdentity != script.Identity) ||
+		!script.IntermediateGate && e.ResumeIdentity != "" {
 		return ErrFixedNativeScriptConflict
 	}
 	if e.Decision != nil && e.Decision.Rejected && !isChainTask(script.TaskID) {
@@ -108,41 +120,47 @@ func validateFixedNativeApproval(command runCommand, graph bool) error {
 	var approval domain.WorkflowNode
 	var err error
 	if isChainTask(script.TaskID) {
-		_, approval, err = nativeChain(command.run)
+		var gate nativeChainGate
+		_, gate, err = nativeChain(command.run)
+		approval = gate.WorkflowNode
 	} else {
 		_, approval, err = fixedNativeWorkflowNodes(command.run)
 	}
-	node := command.run.Nodes[e.NodeID]
-	if err != nil || approval.ID != e.NodeID || node == nil || node.Attempt != script.nodeAttempt() ||
-		node.ReworkCount != 0 || node.StartedAt.UnixMilli() != e.PendingMS || command.run.CancelRequested || command.run.PauseRequested {
+	if err != nil || command.run.CancelRequested || command.run.PauseRequested ||
+		!validFixedNativeApprovalNode(command.run, approval.ID, *e, script.nodeAttempt()) {
 		return ErrFixedNativeScriptConflict
+	}
+	return nil
+}
+
+func validFixedNativeApprovalNode(run domain.Run, approvalID string, e fixedNativeApprovalEvidence, attempt int) bool {
+	node := run.Nodes[e.NodeID]
+	if approvalID != e.NodeID || node == nil || node.Attempt != attempt || node.ReworkCount != 0 || node.StartedAt.UnixMilli() != e.PendingMS {
+		return false
 	}
 	if e.Decision == nil {
-		if command.run.Status == "cancelled" && node.Status == "cancelled" && !node.FinishedAt.Before(node.StartedAt) && node.Approval == nil {
-			return nil
+		if run.Status == "cancelled" {
+			return node.Status == "cancelled" && !node.FinishedAt.Before(node.StartedAt) && node.Approval == nil
 		}
-		if command.run.Status != "waiting" || node.Status != "waiting_approval" || !node.FinishedAt.IsZero() || node.Approval != nil {
-			return ErrFixedNativeScriptConflict
-		}
-		return nil
+		return run.Status == "waiting" && node.Status == "waiting_approval" && node.FinishedAt.IsZero() && node.Approval == nil
 	}
 	if node.FinishedAt.UnixMilli() != e.Decision.Decided {
-		return ErrFixedNativeScriptConflict
+		return false
 	}
 	if e.Decision.Rejected {
 		if node.Status != "failed" || node.Approval != nil || node.Error != "人工门禁已拒绝" {
-			return ErrFixedNativeScriptConflict
+			return false
 		}
 	} else if node.Status != "succeeded" || node.Approval == nil || *node.Approval != e.Decision.Approver {
-		return ErrFixedNativeScriptConflict
+		return false
 	}
-	expected := e.artifact(command.run.ID)
-	for _, artifact := range command.run.Artifacts {
+	expected := e.artifact(run.ID)
+	for _, artifact := range run.Artifacts {
 		if artifact == expected {
-			return nil
+			return true
 		}
 	}
-	return ErrFixedNativeScriptConflict
+	return false
 }
 
 func appendFixedNativeApprovalEvent(run *domain.Run, e fixedNativeApprovalEvidence, now time.Time, kind, message string) {
@@ -174,7 +192,7 @@ func (r *RunsRepo) requireFixedNativeApprovalActor(ctx context.Context, projectI
 	return nil
 }
 
-// ApproveFixedNativeRun transitions a waiting terminal gate under the command
+// ApproveFixedNativeRun transitions a waiting gate under the command
 // CAS. Blob contents are immutable, and only the winning decision publishes
 // an artifact reference into the run. Current project authorization is read
 // separately from the run LWT, as the two authorities have separate partitions.
@@ -280,6 +298,26 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 		} else {
 			appendFixedNativeApprovalEvent(&run, *pending, now, "gate.approved", "人工门禁已通过")
 		}
+		var successor []byte
+		if pending.ResumeIdentity != "" && !reject {
+			if command.run.Generation == math.MaxInt || checkpoint != nil {
+				return domain.Run{}, ErrFixedNativeScriptConflict
+			}
+			nodes, _, err := nativeChain(run)
+			if err != nil {
+				return domain.Run{}, err
+			}
+			predecessor := *command.nativeScript
+			predecessor.PassedGate = pending
+			next, err := advanceNativeChain(&run, nodes, predecessor, pending.ResumeIdentity, now)
+			if err != nil {
+				return domain.Run{}, err
+			}
+			successor, err = encodeFixedNativeScriptEvidence(next)
+			if err != nil {
+				return domain.Run{}, err
+			}
+		}
 		payload, err := encodeRunGraph(run)
 		if err != nil {
 			return domain.Run{}, err
@@ -288,12 +326,21 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 		if err != nil {
 			return domain.Run{}, err
 		}
-		evidence, err := json.Marshal(pending)
-		if err != nil || len(evidence) > fixedNativeApprovalMaxEvidence {
-			return domain.Run{}, ErrFixedNativeScriptConflict
+		set := "command_version = ?, operation_id = ?, run_status = ?, run_payload = ?, run_header = ?"
+		args := []any{command.version + 1, op, run.Status, payload, header}
+		if successor != nil {
+			// The decision itself authorizes an immediate Worker generation
+			// takeover. The old gate and first admission grant cannot republish it.
+			set += ", native_script = ?, native_approval = null, worker_surrender_id = ?"
+			args = append(args, successor, op)
+		} else {
+			evidence, err := json.Marshal(pending)
+			if err != nil || len(evidence) > fixedNativeApprovalMaxEvidence {
+				return domain.Run{}, ErrFixedNativeScriptConflict
+			}
+			set += ", native_approval = ?"
+			args = append(args, evidence)
 		}
-		set := "command_version = ?, operation_id = ?, native_approval = ?, run_status = ?, run_payload = ?, run_header = ?"
-		args := []any{command.version + 1, op, evidence, run.Status, payload, header}
 		var checkpointGuard string
 		if checkpoint != nil && checkpoint.inFlight() {
 			// An expired capture cannot regain authority when approval changes
@@ -316,11 +363,17 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 			proof, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer stop()
 			found, readErr := r.readCommand(proof, address)
-			if readErr == nil && found.nativeApproval != nil && found.nativeApproval.Decision != nil && *found.nativeApproval.Decision == *pending.Decision {
-				return found.run, nil
-			}
-			if readErr == nil && found.nativeApproval != nil && found.nativeApproval.Decision != nil {
-				return domain.Run{}, runstore.ErrRunDecisionStale
+			if readErr == nil {
+				gate := found.nativeApproval
+				if found.nativeScript != nil && found.nativeScript.PassedGate != nil {
+					gate = found.nativeScript.PassedGate
+				}
+				if gate != nil && gate.Decision != nil {
+					if *gate.Decision == *pending.Decision {
+						return found.run, nil
+					}
+					return domain.Run{}, runstore.ErrRunDecisionStale
+				}
 			}
 			return domain.Run{}, errors.Join(ErrRunCommitUnknown, err)
 		}

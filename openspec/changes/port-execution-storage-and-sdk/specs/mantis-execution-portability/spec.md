@@ -214,6 +214,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** the audit records expired heartbeats separately, reproduces the same report for the unchanged state, and refuses missing fences, active heartbeats, unrelated changes and aborted authorizations
 - **AND** the result describes the committed state observed in that snapshot and leaves every store fenced for a separate recovery decision
 
+#### Scenario: Verify the fenced baseline before an ordinary MySQL return
+
+- **WHEN** the operator presents the independently verified SQL 061 recovery receipt for an authenticated checkpoint and the original MySQL, candidate MySQL and ScyllaDB fences are in force
+- **THEN** the scoped operator appends one SQL 062 receipt bound to the exact candidate, native archive, recovery decision and locked prospective runtime account
+- **AND** the native archive retains the original Run times, and each MySQL time projection must match the corresponding authenticated settled checkpoint field
+- **AND** an independent frozen reader reproduces the receipt byte for byte, and mixed unproved precision gaps or a modified source projection prevent the decision
+- **AND** the receipt keeps ordinary runtime writes fenced until a separate authorization
+
 #### Scenario: Restore an audited project setting to the original ScyllaDB store
 
 - **WHEN** the operator supplies the exact authorization and write audit for the sole project while both MySQL stores remain fenced
@@ -681,6 +689,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a writer in the run's project can approve the expected gate attempt and the decision retains the authenticated reviewer and the submitted note
 - **AND** a stale attempt, a competing decision or a user without approval rights cannot replace that decision
 - **AND** a retry of the original dispatch key resolves the same run, and the Hub can consider that dispatch settled after its original cleanup and reservation release are confirmed
+
+#### Scenario: Continue a native ScyllaDB Shell chain through an intermediate approval
+
+- **WHEN** a supported native Shell chain pauses at an intermediate gate and a project writer approves the current attempt
+- **THEN** a Worker with the current ownership generation continues the original run from the saved workspace on the same Runner
+- **AND** the earlier Runner attempt, original dispatch key, and original Hub task retain their identities
+- **AND** rejection or cancellation leaves successor nodes unexecuted and follows the original cleanup and settlement path
 
 #### Scenario: Return a ScyllaDB native Shell run to its configured predecessor
 

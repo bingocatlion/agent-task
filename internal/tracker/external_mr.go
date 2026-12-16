@@ -48,14 +48,14 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 }
 
 type observation struct {
-	merge                 deliverystore.GitLabMerge
+	merge                 deliverystore.MergeCoordinates
 	state, source, target string
 	mergedAt              time.Time
 }
 
 func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, row domain.MRDeliveryState, path string, strict bool) (observation, error) {
 	platform, host := cred.Platform, cred.Host
-	var merge deliverystore.GitLabMerge
+	var merge deliverystore.MergeCoordinates
 	var source string
 	var state, target string
 	var mergedAt time.Time
@@ -87,7 +87,7 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 		if mr.MergedAt != nil && state == "merged" {
 			mergedAt = mr.MergedAt.UTC()
 			if strict && mr.Squash != nil && !*mr.Squash && mr.SquashSHA == "" {
-				merge = deliverystore.GitLabMerge{ProjectID: mr.TargetID, SourceSHA: mr.SHA, MergeSHA: mr.MergeSHA}
+				merge = deliverystore.MergeCoordinates{ProjectID: mr.TargetID, SourceSHA: mr.SHA, MergeSHA: mr.MergeSHA}
 			}
 		}
 	} else {
@@ -95,8 +95,11 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 		if err := s.gitHostGet(ctx, lookup, cred, "/repos/"+path+"/pulls/"+strconv.Itoa(row.MRIID), &p); err != nil {
 			return observation{}, err
 		}
-		if strict && (p.Number != row.MRIID || p.Head.Ref == "" || p.Head.Repo.FullName != path || p.State != "open" && p.State != "closed") {
+		if strict && (p.Number != row.MRIID || p.Head.Ref == "" || p.Head.Repo.FullName != path || p.Base.Repo != p.Head.Repo || p.Base.Repo.ID <= 0 || p.State != "open" && p.State != "closed") {
 			return observation{}, fmt.Errorf("invalid GitHub PR response")
+		}
+		if strict && p.State == "closed" && p.Merged && p.MergedAt != nil && p.URL == row.MRURL {
+			merge = deliverystore.MergeCoordinates{ProjectID: p.Base.Repo.ID, SourceSHA: p.Head.SHA, MergeSHA: p.MergeSHA}
 		}
 		source = p.Head.Ref
 		d := p.delivery(row.MRProject)

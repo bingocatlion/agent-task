@@ -119,21 +119,26 @@ func (g *githubClient) request(method, suffix string, input, output any) error {
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(output)
 }
 
+type githubPullRepo struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+}
+
 type githubPull struct {
+	MergeSHA string     `json:"merge_commit_sha"`
 	Number   int        `json:"number"`
 	URL      string     `json:"html_url"`
 	State    string     `json:"state"`
 	Merged   bool       `json:"merged"`
 	MergedAt *time.Time `json:"merged_at"`
 	Head     struct {
-		Ref  string `json:"ref"`
-		SHA  string `json:"sha"`
-		Repo struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
+		Ref  string         `json:"ref"`
+		SHA  string         `json:"sha"`
+		Repo githubPullRepo `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref string `json:"ref"`
+		Repo githubPullRepo `json:"repo"`
+		Ref  string         `json:"ref"`
 	} `json:"base"`
 }
 

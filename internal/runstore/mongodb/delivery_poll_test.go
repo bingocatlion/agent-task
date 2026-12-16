@@ -22,13 +22,13 @@ import (
 	"go.mongodb.org/mongo-driver/v2/event"
 )
 
-func dispatchedMRFixture(t *testing.T) (context.Context, *IssuesRepo, *ExecutionStores, domain.Repository, domain.Issue, domain.Run, IssueDispatchIntent, deliverystore.PollClaim) {
+func dispatchedMRFixture(t *testing.T, remote, link string) (context.Context, *IssuesRepo, *ExecutionStores, domain.Repository, domain.Issue, domain.Run, IssueDispatchIntent, deliverystore.PollClaim) {
 	t.Helper()
 	f, issues, api, intent := newMongoIssueDispatchFixture(t)
 	ctx := f.ctx
 	issue, digest := issueDispatchSourceFixture(t, ctx, issues, intent)
 	intent.ActorID = issue.AssigneeUserID
-	const remote = "https://git.example.org/team/repo"
+
 	stores, _, err := OpenExecutionStores(ctx, f.runs.db, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func dispatchedMRFixture(t *testing.T) (context.Context, *IssuesRepo, *Execution
 	run = result.Run
 	run.Nodes["mr"] = &domain.NodeRun{NodeID: "mr", Status: "succeeded", Attempt: 1}
 	run.Status = "succeeded"
-	run.Artifacts = []domain.Artifact{{ID: "mr-report", NodeID: "mr", Name: "mr-body", Attempt: 1, Content: remote + "/-/merge_requests/8"}}
+	run.Artifacts = []domain.Artifact{{ID: "mr-report", NodeID: "mr", Name: "mr-body", Attempt: 1, Content: remote + link}}
 	if err := api.PutRun(run); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func dispatchedMRFixture(t *testing.T) (context.Context, *IssuesRepo, *Execution
 }
 
 func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
-	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t)
+	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t, "https://git.example.org/team/repo", "/-/merge_requests/8")
 	const remote = "https://git.example.org/team/repo"
 	ledger := stores.Deliveries
 	if ok, err := ledger.MRClaimAuthorized(ctx, c, remote); err != nil || !ok {
@@ -303,9 +303,19 @@ func TestMongoMRPollConcurrentScopeChange(t *testing.T) {
 }
 
 func TestMongoMRPollGitLabMainline(t *testing.T) {
-	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t)
-	const remote = "https://git.example.org/team/repo"
-	const host = "git.example.org"
+	testMongoMRMainline(t, "git.example.org", domain.GitPlatformGitLab, "/-/merge_requests/8")
+}
+
+func TestMongoMRPollGitHubMainline(t *testing.T) {
+	for _, host := range []string{"github.com", "ghe.example.org"} {
+		t.Run(host, func(t *testing.T) { testMongoMRMainline(t, host, domain.GitPlatformGitHub, "/pull/8") })
+	}
+}
+
+func testMongoMRMainline(t *testing.T, host, platform, link string) {
+	t.Helper()
+	remote := "https://" + host + "/team/repo"
+	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t, remote, link)
 	ledger := stores.Deliveries
 	owner := intent.ActorID
 	if _, err := ledger.db.Collection(accountEntries).InsertOne(ctx, accountDoc{ID: owner, CanonicalLogin: "mainline-owner", LoginName: "mainline-owner"}); err != nil {
@@ -319,19 +329,24 @@ func TestMongoMRPollGitLabMainline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: domain.GitPlatformGitLab, Host: host}, Token: "fixture-only"}
+	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: platform, Host: host}, Token: "fixture-only"}
 	if err := auth.SaveGitHTTPCredential(ctx, owner, "", secret); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: domain.GitPlatformGitLab, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
-		t.Fatal(err)
+	if host != "github.com" {
+		if _, err := auth.MRHostRevision(ctx, owner, host, platform); err == nil {
+			t.Fatal("unapproved host")
+		}
+		if err := auth.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: platform, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	revision, err := auth.MRHostRevision(ctx, owner, host)
+	revision, err := auth.MRHostRevision(ctx, owner, host, platform)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	merge := deliverystore.GitLabMerge{ProjectID: 17, SourceSHA: strings.Repeat("a", 40), MergeSHA: strings.Repeat("b", 40)}
+	merge := deliverystore.MergeCoordinates{ProjectID: 17, SourceSHA: strings.Repeat("a", 40), MergeSHA: strings.Repeat("b", 40)}
 	o := deliverystore.MRObservation{State: "merged", Target: "develop", MergedAt: now.Add(-time.Hour), CheckedAt: now, Merge: merge}
 	record := func(claim deliverystore.PollClaim, obs deliverystore.MRObservation) {
 		t.Helper()

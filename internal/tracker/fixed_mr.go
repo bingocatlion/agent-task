@@ -14,7 +14,7 @@ import (
 )
 
 type MRHostAuthority interface {
-	MRHostRevision(context.Context, int64, string) (deliverystore.HostRevision, error)
+	MRHostRevision(context.Context, int64, string, string) (deliverystore.HostRevision, error)
 	MRHostCredential(context.Context, int64, string, string) (domain.GitHTTPCredentialSecret, bool, error)
 	PlatformGitHTTPSAddresses(context.Context, string) ([]netip.Addr, error)
 }
@@ -95,10 +95,10 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 	}
 	var revision deliverystore.HostRevision
 	if c.Integration != (deliverystore.Integration{}) {
-		if platform != domain.GitPlatformGitLab || c.RunID == "" || !c.Integration.Valid() || row.State != "merged" || row.TargetBranch != c.Integration.Target || row.MergedAt.IsZero() {
+		if platform != domain.GitPlatformGitLab && platform != domain.GitPlatformGitHub || c.RunID == "" || !c.Integration.Valid() || row.State != "merged" || row.TargetBranch != c.Integration.Target || row.MergedAt.IsZero() {
 			return nil
 		}
-		revision, err = hosts.MRHostRevision(ctx, row.RegisteredBy, host)
+		revision, err = hosts.MRHostRevision(ctx, row.RegisteredBy, host, platform)
 		if err != nil || revision.Approval == "" || revision.CredentialNS <= 0 {
 			return err
 		}
@@ -109,19 +109,7 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 	}
 	checked := time.Now().UTC()
 	lookup := func(ctx context.Context, target string) ([]netip.Addr, error) {
-		authority, err := domain.HTTPSHostScope(target)
-		if err != nil {
-			return nil, err
-		}
-		public := host == "github.com" && platform == domain.GitPlatformGitHub
-		if public && authority != "api.github.com" || !public && authority != host {
-			return nil, errors.New("unexpected MR authority")
-		}
-		addresses, err := hosts.PlatformGitHTTPSAddresses(ctx, target)
-		if err == nil && !public && len(addresses) == 0 {
-			return nil, errors.New("MR host approval withdrawn")
-		}
-		return addresses, err
+		return fixedMRAddresses(ctx, hosts, host, platform, target)
 	}
 	o, err := s.externalObservation(ctx, lookup, cred, row, path, true)
 	if err != nil {
@@ -138,15 +126,38 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 		if o.state != row.State || o.target != row.TargetBranch || !o.mergedAt.Equal(row.MergedAt) || o.merge != c.Integration.Merge {
 			return nil
 		}
-		check, err := s.gitLabMainline(ctx, lookup, cred, path, c.Integration, revision)
+		verify := s.gitLabMainline
+		if platform == domain.GitPlatformGitHub {
+			verify = s.gitHubMainline
+		}
+		check, err := verify(ctx, lookup, cred, path, c.Integration, revision)
 		if err != nil || !check.Valid(c.Integration) {
 			return err
 		}
-		current, err := hosts.MRHostRevision(ctx, row.RegisteredBy, host)
+		current, err := hosts.MRHostRevision(ctx, row.RegisteredBy, host, platform)
 		if err != nil || current != revision {
 			return err
 		}
 		obs.Check = check
 	}
 	return ledger.RecordMRObservation(ctx, c, remote, obs)
+}
+
+// GitHub.com uses a distinct API authority. Keep any explicit address pins
+// for that authority and use public-only egress when there are none.
+// Other providers always require a current, nonempty approved address list.
+func fixedMRAddresses(ctx context.Context, hosts MRHostAuthority, host, platform, target string) ([]netip.Addr, error) {
+	authority, err := domain.HTTPSHostScope(target)
+	if err != nil {
+		return nil, err
+	}
+	public := host == "github.com" && platform == domain.GitPlatformGitHub
+	if public && authority != "api.github.com" || !public && authority != host {
+		return nil, errors.New("unexpected MR authority")
+	}
+	addresses, err := hosts.PlatformGitHTTPSAddresses(ctx, target)
+	if err == nil && !public && len(addresses) == 0 {
+		return nil, errors.New("MR host approval withdrawn")
+	}
+	return addresses, err
 }

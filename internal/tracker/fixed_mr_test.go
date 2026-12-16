@@ -34,7 +34,7 @@ func (f *fixedMRFixture) DiscoverMRPage(context.Context, string, int) ([]deliver
 func (f *fixedMRFixture) MRClaimAuthorized(_ context.Context, c deliverystore.PollClaim, remote string) (bool, error) {
 	return c == f.claim && remote == "https://git.example.org/group/app", nil
 }
-func (f *fixedMRFixture) MRHostRevision(context.Context, int64, string) (deliverystore.HostRevision, error) {
+func (f *fixedMRFixture) MRHostRevision(context.Context, int64, string, string) (deliverystore.HostRevision, error) {
 	f.revisions++
 	if f.revoke && f.revisions > 1 {
 		return deliverystore.HostRevision{}, nil
@@ -111,7 +111,7 @@ func TestFixedMRGitLabMainline(t *testing.T) {
 	source, merge, tip, parent := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
 	for _, tc := range []string{"ancestor", "nonancestor", "wrong source", "wrong merge", "wrong target", "wrong date", "squash", "fork", "different project", "different default", "wrong parent", "wrong commit", "fast forward", "moving tip", "invalid base", "revoked"} {
 		t.Run(tc, func(t *testing.T) {
-			i := deliverystore.Integration{Merge: deliverystore.GitLabMerge{ProjectID: 17, SourceSHA: source, MergeSHA: merge}, Default: "main", Target: "develop"}
+			i := deliverystore.Integration{Merge: deliverystore.MergeCoordinates{ProjectID: 17, SourceSHA: source, MergeSHA: merge}, Default: "main", Target: "develop"}
 			merged := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 			f := &fixedMRFixture{revoke: tc == "revoked", claim: deliverystore.PollClaim{Integration: i, ProjectID: "one", RepositoryID: "repo", RunID: "run", WorkBranch: "work/one", Row: domain.MRDeliveryState{IssueID: "issue", RegisteredBy: 42, MRProject: "gitlab:git.example.org/group/app", MRIID: 5, MRURL: "https://git.example.org/group/app/-/merge_requests/5", State: "merged", TargetBranch: "develop", MergedAt: merged}}}
 			tips := 0

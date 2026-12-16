@@ -23,8 +23,8 @@ type PollLedger interface {
 	RecordMRObservation(context.Context, PollClaim, string, MRObservation) error
 }
 
-// GitLabMerge identifies a single non-squashed, same-project merge.
-type GitLabMerge struct {
+// MergeCoordinates binds a same-repository merge candidate to its source and provider repository.
+type MergeCoordinates struct {
 	ProjectID int64  `bson:"project_id"`
 	SourceSHA string `bson:"source_sha"`
 	MergeSHA  string `bson:"merge_sha"`
@@ -43,9 +43,9 @@ func CanonicalSHA(s string) bool {
 }
 
 type Integration struct {
-	Merge   GitLabMerge `bson:"merge"`
-	Default string      `bson:"default"`
-	Target  string      `bson:"target"`
+	Merge   MergeCoordinates `bson:"merge"`
+	Default string           `bson:"default"`
+	Target  string           `bson:"target"`
 }
 
 func (i Integration) Valid() bool {
@@ -83,6 +83,6 @@ func (p MainlineCheck) Valid(i Integration) bool {
 type MRObservation struct {
 	State, Target       string
 	MergedAt, CheckedAt time.Time
-	Merge               GitLabMerge
+	Merge               MergeCoordinates
 	Check               MainlineCheck
 }

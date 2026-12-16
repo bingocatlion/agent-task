@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
@@ -16,21 +17,25 @@ import (
 
 // A credential rotation or host re-approval invalidates checks begun under
 // the previous authority. Do not read tokens in an analytics snapshot.
-func (r *GitHTTPSRepo) MRHostRevision(ctx context.Context, owner int64, host string) (deliverystore.HostRevision, error) {
+func (r *GitHTTPSRepo) MRHostRevision(ctx context.Context, owner int64, host, platform string) (deliverystore.HostRevision, error) {
 	return transaction(ctx, r.db.Client(), func(ctx context.Context) (deliverystore.HostRevision, error) {
-		return readGitLabRevision(ctx, r.db, owner, host)
+		return readMRRevision(ctx, r.db, owner, host, platform)
 	})
 }
 
-func readGitLabRevision(ctx context.Context, db *mongo.Database, owner int64, host string) (deliverystore.HostRevision, error) {
+func readMRRevision(ctx context.Context, db *mongo.Database, owner int64, host, platform string) (deliverystore.HostRevision, error) {
 	var zero deliverystore.HostRevision
-	var approval gitHTTPSHostDoc
-	if err := db.Collection(gitHTTPSHostEntries).FindOne(ctx, idFilter(host)).Decode(&approval); err != nil {
-		return zero, err
-	}
-	entry, err := approval.host()
-	if err != nil || entry.Platform != domain.GitPlatformGitLab || entry.Host != host {
-		return zero, err
+	approvalRevision := "builtin:github.com"
+	if host != "github.com" || platform != domain.GitPlatformGitHub {
+		var approval gitHTTPSHostDoc
+		if err := db.Collection(gitHTTPSHostEntries).FindOne(ctx, idFilter(host)).Decode(&approval); err != nil {
+			return zero, err
+		}
+		entry, err := approval.host()
+		if err != nil || entry.Platform != platform || entry.Host != host {
+			return zero, err
+		}
+		approvalRevision = entry.Revision
 	}
 	if err := (&GitHTTPSRepo{db: db}).requireOwner(ctx, owner); err != nil {
 		return zero, err
@@ -40,19 +45,27 @@ func readGitLabRevision(ctx context.Context, db *mongo.Database, owner int64, ho
 	if err := db.Collection(gitHTTPSCredentialEntries).FindOne(ctx, gitHTTPSCredentialFilter(owner, gitHTTPSCredentialID(host)), projection).Decode(&credential); err != nil {
 		return zero, err
 	}
-	if credential.Authority != host || credential.Platform != entry.Platform {
+	if credential.Authority != host || credential.Platform != platform {
 		return zero, nil
 	}
-	return deliverystore.HostRevision{Approval: entry.Revision, CredentialNS: credential.UpdatedAtNS}, nil
+	return deliverystore.HostRevision{Approval: approvalRevision, CredentialNS: credential.UpdatedAtNS}, nil
+}
+
+func mainlineProvider(project string) (platform, host string, ok bool) {
+	if strings.HasPrefix(project, "github:") && pollRepositoryURL(project) != "" {
+		return domain.GitPlatformGitHub, "github.com", true
+	}
+	platform, host, _, ok = domain.ExternalMRProject(project)
+	return platform, host, ok && (platform == domain.GitPlatformGitLab || platform == domain.GitPlatformGitHub)
 }
 
 func (r *DeliveryRepo) currentMainlineAuthority(ctx context.Context, c deliverystore.PollClaim, check deliverystore.MainlineCheck, lock bool) (bool, error) {
-	platform, host, _, ok := domain.ExternalMRProject(c.Row.MRProject)
-	if !ok || platform != domain.GitPlatformGitLab || !check.Valid(c.Integration) {
+	platform, host, ok := mainlineProvider(c.Row.MRProject)
+	if !ok || !check.Valid(c.Integration) {
 		return false, nil
 	}
 	owner := c.Row.RegisteredBy
-	revision, err := readGitLabRevision(ctx, r.db, owner, host)
+	revision, err := readMRRevision(ctx, r.db, owner, host, platform)
 	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, gitcredentialstore.ErrCredentialMissing) {
 		return false, nil
 	}
@@ -67,6 +80,9 @@ func (r *DeliveryRepo) currentMainlineAuthority(ctx context.Context, c deliverys
 		}{
 			{accountEntries, owner}, {gitHTTPSHostEntries, host}, {gitHTTPSCredentialEntries, gitHTTPSCredentialKey(owner, gitHTTPSCredentialID(host))},
 		} {
+			if guard.collection == gitHTTPSHostEntries && host == "github.com" && platform == domain.GitPlatformGitHub {
+				continue
+			}
 			result, err := r.db.Collection(guard.collection).UpdateOne(ctx, idFilter(guard.key), bson.M{"$inc": bson.M{"write_guard": 1}})
 			if err != nil {
 				return false, err
@@ -81,8 +97,8 @@ func (r *DeliveryRepo) currentMainlineAuthority(ctx context.Context, c deliverys
 
 func (r *DeliveryRepo) integrationFor(ctx context.Context, c deliverystore.PollClaim, o deliverystore.MRObservation) (deliverystore.Integration, error) {
 	var zero deliverystore.Integration
-	platform, _, _, ok := domain.ExternalMRProject(c.Row.MRProject)
-	if !ok || platform != domain.GitPlatformGitLab || c.RunID == "" || o.State != "merged" || o.MergedAt.IsZero() || o.MergedAt.After(o.CheckedAt) || o.Merge.ProjectID <= 0 {
+	_, _, ok := mainlineProvider(c.Row.MRProject)
+	if !ok || c.RunID == "" || o.State != "merged" || o.MergedAt.IsZero() || o.MergedAt.After(o.CheckedAt) || o.Merge.ProjectID <= 0 {
 		return zero, nil
 	}
 	var receipt issueDispatchReceipt

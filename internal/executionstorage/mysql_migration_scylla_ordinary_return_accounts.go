@@ -31,15 +31,31 @@ var scyllaOrdinaryGrantUserColumns = map[string][]string{
 }
 
 func scyllaOrdinaryReturnMetadataGrant(privileges, object string) bool {
+	return scyllaReturnMetadataGrant(privileges, object, false)
+}
+
+func scyllaFirstWriteMetadataGrant(privileges, object string) bool {
+	return scyllaReturnMetadataGrant(privileges, object, true)
+}
+
+func scyllaReturnMetadataGrant(privileges, object string, firstWrite bool) bool {
 	table, scoped := strings.CutPrefix(object, "`mysql`.`")
 	table, quoted := strings.CutSuffix(table, "`")
 	if !scoped || !quoted || strings.ContainsRune(table, '`') || !strings.HasPrefix(privileges, "SELECT (") || !strings.HasSuffix(privileges, ")") {
 		return false
 	}
 	want := scyllaOrdinaryGrantUserColumns[table]
-	if table == "user" {
+	switch table {
+	case "user":
 		want = append([]string{"account_locked", "host", "user"}, scyllaOrdinaryGlobalPrivileges...)
+		if firstWrite {
+			want = append(want, "ssl_type")
+		}
 		slices.Sort(want)
+	case "tables_priv":
+		if firstWrite {
+			want = []string{"column_priv", "db", "host", "table_name", "table_priv", "user"}
+		}
 	}
 	columns := strings.Split(strings.TrimSuffix(strings.TrimPrefix(privileges, "SELECT ("), ")"), ", ")
 	for n, column := range columns {
@@ -58,8 +74,15 @@ func scyllaOrdinaryReturnMetadataGrant(privileges, object string) bool {
 // At this stage neither ordinary principal may hold a direct, inherited or
 // proxied grant, and its user name cannot match a second host entry.
 func checkScyllaMySQLInertAccount(ctx context.Context, q mysqlReverseQueries, account string) error {
+	return checkScyllaMySQLLockedGrantScope(ctx, q, account, false)
+}
+
+func checkScyllaMySQLLockedGrantScope(ctx context.Context, q mysqlReverseQueries, account string, firstWrite bool) error {
 	user, host, _ := strings.Cut(account, "@")
 	checks := []string{"CAST(Host AS BINARY) = ?", "account_locked = 'Y'"}
+	if firstWrite {
+		checks = append(checks, "ssl_type IN ('ANY','X509','SPECIFIED')")
+	}
 	for _, privilege := range scyllaOrdinaryGlobalPrivileges {
 		checks = append(checks, quoteMySQLReverseName(privilege)+" = 'N'")
 	}
@@ -72,6 +95,10 @@ func checkScyllaMySQLInertAccount(ctx context.Context, q mysqlReverseQueries, ac
 	}
 	slices.Sort(names)
 	for _, name := range names {
+		if firstWrite && name == "tables_priv" {
+			// The role audit checks every table grant separately.
+			continue
+		}
 		var match []string
 		for _, column := range scyllaOrdinaryGrantUserColumns[name] {
 			match = append(match, "CAST("+quoteMySQLReverseName(column)+" AS BINARY) = ?")
@@ -84,6 +111,9 @@ func checkScyllaMySQLInertAccount(ctx context.Context, q mysqlReverseQueries, ac
 		return err
 	}
 	if !inert {
+		if firstWrite {
+			return errFirstWriteGrantRelease
+		}
 		return errOrdinaryReturn
 	}
 	return nil

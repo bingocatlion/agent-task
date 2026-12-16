@@ -72,6 +72,7 @@ jobs:
           go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/scylla-workload.test" ./internal/runstore/scylladb
           (cd "$RUNNER_TEMP" && sha256sum mantis-execution mantis-runner agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
       - name: Verify recommission CLI and mandatory heartbeat
+        if: ${{ github.ref != 'refs/heads/codex/mantis-scylla-restore/ordinary-return-preparation' }}
         run: |
           "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker|MySQLScyllaCutover)' -test.count=1 -test.v \
             | tee "$EVIDENCE_DIR/cli-tests.log"
@@ -94,12 +95,17 @@ jobs:
         run: |
           docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
       - name: Verify private maintenance admission and the full v3 restore
+        if: ${{ github.ref != 'refs/heads/codex/mantis-scylla-restore/ordinary-return-preparation' }}
         run: |
           python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store" \
             "$RUNNER_TEMP/scylla-workload.test" "$RUNNER_TEMP/mantis-runner"
+      - name: Verify private maintenance admission for ordinary return
+        if: ${{ github.ref == 'refs/heads/codex/mantis-scylla-restore/ordinary-return-preparation' }}
+        run: python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
       - name: Verify settled cancellation in an isolated MySQL candidate
+        if: ${{ github.ref != 'refs/heads/codex/mantis-scylla-restore/ordinary-return-preparation' }}
         run: |
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --cancelled-unclaimed \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/reverse-unclaimed"

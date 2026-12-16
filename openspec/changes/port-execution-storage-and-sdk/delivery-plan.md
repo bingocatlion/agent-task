@@ -897,6 +897,12 @@ MongoDB 7.0.34 副本集加 SQLite 对照通过 13 项竞态回归，无跳过�
 
 MongoDB 7.0.34 单成员副本集与 SQLite 对照的四包竞态复跑通过 76 项顶层用例。同一源码另用官方固定摘要的独立 MySQL 8.4.13 ARM64 复跑此前跳过的定价、跨仓库 MR 计数及交付指标三项，全部通过竞态检查。首次 HTTP 编译缺生成的原生聊天资源，补齐同源资源后四包复跑退出 0。固定报表入口继续等待 MR tracker 发现与轮询、目标分支分类、交互事实、交付对账和每周吞吐。 [执行概览回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB v25 固定 Worker 的合并请求发现与轮询
+
+候选 70562e0a 从已完成的手动 Runner 派发读取原操作者、冻结仓库与工作分支，并核对成功 MR 节点的规范产物。Worker 用原登记账户的托管凭证查询 GitHub、GitHub Enterprise 或 GitLab。根据托管侧的实际源仓库与分支确认归属。写回前复核项目、仓库和需求，使用项目与需求的写入锁，撤权或迁移后重新核验。绑定项目的账本不会随需求转移到另一个项目的报表。
+
+真实 MongoDB 7.0.34 副本集七项和受控托管端三项竞态测试通过，均无跳过。两轮执行服务构建通过，回执绑定最终源码及二进制。真实托管账号和随包 Worker 的联验、多仓库及工蜂识别、分支分类和交付对账仍需验收。固定后端的完整报表入口待相关证据齐全后启用。 [真库与 Worker 回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)

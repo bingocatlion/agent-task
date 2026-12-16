@@ -262,5 +262,48 @@
         "mantis-report-overview-mysql-cleanup.log": "ee0d24d2a6a7572ae702faecda0fbdc8209391dbae1bd0a3f1105fe65b115865"
       }
     }
+  },
+  "nativeMRPoll": {
+    "date": "2026-12-16",
+    "verifiedSource": "5b7fc52f74a6bd8cc805cfc7ee5b79429369cbf3",
+    "integratedCommit": "70562e0a305fd404883e2cd690688e665197aa98",
+    "trackedBinaryDiffSHA256": "bf5426f904ea7e4fe541713e6d6bd6a83987eceb6655fd7ac68960e7a63029f5",
+    "productionBinarySHA256": "f905acd9c70bf261dece42d5e66343d91f4d288c723b266ca585fdf5c71ed037",
+    "fixture": "MongoDB 7.0.34 isolated loopback single-member replica set, controlled tracker provider fixture",
+    "proof": [
+      "The Worker builds and uses the fixed Mongo ledger and host authority. No new HTTP route.",
+      "Native discovery requires a manual top-level pinned Runner issue dispatch with verified actor, original repository and branch, exact selected successful MR artifact and provider source repository check.",
+      "First recording and refresh recheck scope; Issue and project guards serialize writes with access revocation, repository moves and Issue reassignment.",
+      "Earlier observed states cannot replace later results. New project-bound rows do not follow the Issue into another project in business-domain snapshots."
+    ],
+    "workerTests": [
+      "TestSyncRefreshesExternalDeliveriesWithRegisteringUserCredential",
+      "TestFixedMRWorkerAuthorityAndShutdown",
+      "TestGitHubTrackerUsesRegisteringUsersHostCredential"
+    ],
+    "realMongoTests": [
+      "TestMongoBusinessDeliveryInputReplicaSet",
+      "TestMongoMRPollDispatchedRunnerEvidence",
+      "TestMongoMRHostCredentialRequiresExactPlatformAndOwner",
+      "TestMongoMRPollConcurrentScopeChange",
+      "TestMongoConversationMRHostEvidence",
+      "TestMongoConversationMRConcurrentClaimsAndRollback",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage"
+    ],
+    "skips": 0,
+    "testExitCodes": [
+      0,
+      0
+    ],
+    "buildExitCode": 0,
+    "cleanupExitCode": 0,
+    "remaining": "Actual hosted-provider and packaged production Worker end-to-end verification, Gongfeng MCP, multi-repository discovery, default/integration classification, Issue delivery reconciliation and complete business report.",
+    "evidenceSHA256": {
+      "mantis-mongodb-mr-tracker-final-fixture.log": "766df0cfd7754b74c3309213a33b3909dd3cb1a0cd9efc61f8fa00d7a9a3e44e",
+      "mantis-mongodb-mr-tracker-final-worker.log": "8d87fabd2988a325cdee4776d34e238d18417fd9ef284c62e07ceb3b21d84b82",
+      "mantis-mongodb-mr-tracker-final-mongodb.log": "db6f2be5dd48a06776bdb42a616faa48038982fb42ccec09250d696d0bf74bae",
+      "mantis-mongodb-mr-tracker-final-build.log": "a2337defe215c62054e24af6f4acf7a4a32954e51245836d5eb3cab34130e0ac",
+      "mantis-mongodb-mr-tracker-final-cleanup.log": "8c0674002f5f955b0d0037135563ab416a5ecbc9617763a11d90f55ed5e8821c"
+    }
   }
 }

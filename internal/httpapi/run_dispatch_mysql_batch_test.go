@@ -135,7 +135,14 @@ func TestMySQLHTTPPinnedDispatchUsesBatch(t *testing.T) {
 		if err != nil || stored.ID != run.ID || stored.Nodes["proof"] == nil {
 			t.Fatalf("response %s lacks a persisted proof: id=%s err=%v", reply.key, stored.ID, err)
 		}
+		if run.AdmissionState != "held" || run.Nodes["proof"] == nil || run.Nodes["proof"].Status != "pending" ||
+			len(run.Events) != 1 || run.Events[0].Type != "run.started" || run.Events[0].RunID != run.ID {
+			t.Fatalf("HTTP dispatch lost its initial durable graph for %s", reply.key)
+		}
 		timing := strings.Join(rec.Header().Values("Server-Timing"), ",")
+		if !strings.Contains(timing, "execution_dispatch_engine_finalize_mysql_state;dur=") {
+			t.Fatalf("HTTP dispatch did not read the initial MySQL graph in one statement: %q", timing)
+		}
 		for _, stage := range []string{"wait", "bucket_lookup", "admission_lookup", "receipt_insert"} {
 			if !strings.Contains(timing, "execution_dispatch_sql_batch_"+stage+";dur=") {
 				t.Fatalf("ordinary pinned HTTP dispatch lacks MySQL batch %s timing: %q", stage, timing)

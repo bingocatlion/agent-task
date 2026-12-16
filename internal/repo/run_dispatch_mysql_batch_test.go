@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,6 +66,57 @@ func mysqlDispatchBatchFixture(t *testing.T, count int) ([2]*Store, mysqlDispatc
 	}
 	admissionMySQLCleanup(t, store, ids)
 	return stores, scope, group
+}
+
+func TestMySQLDispatchedRunStateMatchesDurableGraph(t *testing.T) {
+	stores, scope, group := mysqlDispatchBatchFixture(t, 2)
+	first, peer := stores[0], stores[1]
+	if err := first.SetRunnerRunLimit(scope.runner, 1); err != nil {
+		t.Fatal(err)
+	}
+	var committed []domain.Run
+	for i, req := range group {
+		run := req.run
+		run.OwnerInstanceID, run.LeaseUntil, run.Generation = "", time.Time{}, 0
+		run.Nodes["secondary"] = &domain.NodeRun{NodeID: "secondary", Status: "pending"}
+		for j := range 11 {
+			run.Events = append(run.Events, domain.RunEvent{ID: fmt.Sprintf("event-%d", j), RunID: run.ID,
+				Type: domain.RunEventSandboxSelected, Timestamp: run.CreatedAt.Add(time.Duration(j) * time.Nanosecond)})
+		}
+		stored, created, err := first.CreateDispatchedRunContext(t.Context(), run, runstore.Dispatch{
+			ProjectID: req.entry.ProjectID, DispatchKey: req.entry.DispatchKey, Fingerprint: req.entry.Fingerprint,
+		})
+		if err != nil || !created || stored.AdmissionState != []string{"held", "queued"}[i] {
+			t.Fatalf("initial SQL dispatch %d: state=%q new=%t err=%v", i, stored.AdmissionState, created, err)
+		}
+		committed = append(committed, stored)
+		want, found := peer.RunState(stored.ID)
+		got, ok := first.ReadDispatchedRunState(t.Context(), stored)
+		if !ok || !found || !reflect.DeepEqual(got, want) {
+			t.Fatalf("compact dispatch state differs from the full read: ok=%t found=%t\n got: %#v\nwant: %#v", ok, found, got, want)
+		}
+		if i == 1 && (got.Events[0].Type != "run.queued" || got.QueueEnteredAt.IsZero()) {
+			t.Fatal("queued dispatch lost its durable admission event and timestamp")
+		}
+	}
+	if err := peer.TryAcquireRunLease(committed[0].ID, "peer-worker", 1, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.ReadDispatchedRunState(t.Context(), committed[0]); ok {
+		t.Fatal("compact state accepted a run after a peer Worker acquired its lease")
+	}
+	if run, ok := first.RunState(committed[0].ID); !ok || run.Generation != 1 || run.OwnerInstanceID != "peer-worker" {
+		t.Fatal("full state did not reflect the peer's original Run lease")
+	}
+	if err := peer.DB.Create(&runArtifactRow{ID: committed[1].ID + "-file", RunID: committed[1].ID, Content: "durable content"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.ReadDispatchedRunState(t.Context(), committed[1]); ok {
+		t.Fatal("compact state omitted an artifact written by another connection")
+	}
+	if run, ok := first.RunState(committed[1].ID); !ok || len(run.Artifacts) != 1 || run.Artifacts[0].Content != "durable content" {
+		t.Fatal("full state did not retain the original artifact body")
+	}
 }
 
 func TestMySQLDispatchBatchesWaitingPinnedStarts(t *testing.T) {

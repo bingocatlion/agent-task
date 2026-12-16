@@ -460,7 +460,17 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		return domain.Run{}, err
 	}
 	r.IssueDispatchGeneration = 0
-	if current, ok := e.runLifecycle.RunState(r.ID); ok {
+	var current domain.Run
+	var currentFound bool
+	if dispatch != nil && !executeHere {
+		if reader, ok := e.runLifecycle.(runstore.DispatchRunStateReader); ok {
+			current, currentFound = reader.ReadDispatchedRunState(ctx, r)
+		}
+	}
+	if !currentFound {
+		current, currentFound = e.runLifecycle.RunState(r.ID)
+	}
+	if currentFound {
 		r = current
 	}
 	if !workspace {

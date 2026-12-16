@@ -91,6 +91,13 @@ type KeyedDispatchLifecycle interface {
 	CreateDispatchedRunContext(context.Context, domain.Run, Dispatch) (domain.Run, bool, error)
 }
 
+// DispatchRunStateReader can return the durable graph of a just-created run
+// whose initial state fits the storage's bounded dispatch read. A false result
+// asks the caller to use the standard RunState reader.
+type DispatchRunStateReader interface {
+	ReadDispatchedRunState(context.Context, domain.Run) (domain.Run, bool)
+}
+
 // KeyedDispatchIDAllocator determines the durable run ID before the engine
 // encodes any run-scoped graph, event or workspace references.
 type KeyedDispatchIDAllocator interface {

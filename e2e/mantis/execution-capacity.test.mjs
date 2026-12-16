@@ -77,6 +77,15 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
   });
 });
 
+test('records both MySQL state read outcomes alongside unchanged service timing', () => {
+  for (const suffix of ['mysql_state', 'mysql_state_fallback']) {
+    const stage = `execution_dispatch_engine_finalize_${suffix}`;
+    const header = `execution_system;dur=100.001, ${stage};dur=0.925`;
+    assert.equal(readExecutionTiming(header), 100.001);
+    assert.deepEqual(readNativeDispatchTiming(header), { stages: { [stage]: 0.925 }, invalid: [] });
+  }
+});
+
 test('records optional Mongo dispatch stages without changing the service gate', () => {
   const header = 'execution_system;dur=98.999, execution_dispatch_prepare;dur=5.115, ' +
     'execution_dispatch_engine;dur=81.300, execution_dispatch_engine_prepare;dur=2.200, ' +

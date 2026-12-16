@@ -28,6 +28,8 @@ const nativeDispatchMetrics = [
   'execution_dispatch_engine',
   'execution_dispatch_engine_prepare',
   'execution_dispatch_engine_finalize',
+  'execution_dispatch_engine_finalize_mysql_state',
+  'execution_dispatch_engine_finalize_mysql_state_fallback',
   'execution_dispatch_sql_begin',
   'execution_dispatch_sql_gate',
   'execution_dispatch_sql_prepare',

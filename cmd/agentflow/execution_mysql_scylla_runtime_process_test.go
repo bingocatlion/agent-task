@@ -398,11 +398,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
 	if plan != nil {
-		f.verifyScyllaMySQLRuntimeRestorePlan(t, plan, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
+		f.verifyScyllaMySQLRuntimeRestorePlan(t, c, plan, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
 	}
 }
 
-func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, invoke func(bool, string) ([]byte, error),
+func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, c reverseCandidateFixture, invoke func(bool, string) ([]byte, error),
 	runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
 ) {
 	t.Helper()
@@ -424,9 +424,24 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testin
 		len(plan.PlanSHA256) != 64 {
 		t.Fatalf("could not plan exact additive ScyllaDB restore for the approved workload: %v", err)
 	}
+	var archived, digest string
+	var size int64
+	var count int
+	var saved time.Time
+	err = c.admin.QueryRowContext(t.Context(), `SELECT COALESCE(archive_id,''), sha256, archive_bytes, archive_chunks, saved_at
+		FROM run_workspace_checkpoints WHERE run_id=?`, runID).Scan(&archived, &digest, &size, &count, &saved)
+	if err != nil || audit.RowCounts["run_workspace_checkpoints"] == 0 || len(plan.Checkpoints) != 1 {
+		t.Fatalf("SQL 065 plan has no original persisted MySQL checkpoint inventory: %v", err)
+	}
+	checkpoint := plan.Checkpoints[0]
+	if checkpoint.RunID != runID || checkpoint.OriginalArchiveID != archived || checkpoint.ArchiveSHA256 != digest ||
+		checkpoint.ArchiveBytes != size || checkpoint.OriginalChunks != count || !checkpoint.SavedAt.Equal(saved) ||
+		checkpoint.NativeChunks <= 0 || len(checkpoint.NativeRowsSHA256) != 64 || len(checkpoint.OriginalManifestSHA256) != 64 {
+		t.Fatal("SQL 065 plan did not preserve the checkpoint bound to the original MySQL Run")
+	}
 	if replay, err := invoke(true, auditSHA); err != nil || !bytes.Equal(replay, raw) {
 		t.Fatalf("SQL 065 restore plan changed on independently pinned replay: %v", err)
 	}
 	f.assertSourceFrozen(t)
-	t.Log("SQL065 restore plan preserved original Run ID and bound the new dispatch, approval and artifact projection")
+	t.Log("SQL065 restore plan preserved original Run ID and bound dispatch, approval, Runner artifact and ordinary workspace archive bytes")
 }

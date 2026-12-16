@@ -71,20 +71,28 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 			EventCursor: row.eventCursor, WorkerID: fence.WorkerID, Generation: fence.Generation, RunnerLeaseExpired: row.leaseExpired}
 		var pendingApproval *fixedNativeApprovalEvidence
 		var approval domain.WorkflowNode
+		var resumeIdentity string
 		if isChainTask(intent.TaskID) {
-			var nodes []domain.WorkflowNode
-			nodes, approval, err = nativeChain(run)
+			nodes, gate, err := nativeChain(run)
 			if err != nil {
 				return domain.Run{}, err
 			}
-			if run.Status == "succeeded" && len(intent.Prior)+1 < len(nodes) {
+			stage := len(intent.Prior) + 1
+			if stage == gate.after {
+				approval = gate.WorkflowNode
+			}
+			if run.Status == "succeeded" && stage < len(nodes) {
 				task, err := row.task()
 				if err != nil {
 					return domain.Run{}, err
 				}
-				intent, err = advanceNativeChain(&run, nodes, intent, task.Outputs.WorkspaceIdentity, command.serverNow)
-				if err != nil {
-					return domain.Run{}, err
+				if approval.ID != "" {
+					resumeIdentity = task.Outputs.WorkspaceIdentity
+				} else {
+					intent, err = advanceNativeChain(&run, nodes, intent, task.Outputs.WorkspaceIdentity, command.serverNow)
+					if err != nil {
+						return domain.Run{}, err
+					}
 				}
 			}
 		} else {
@@ -104,9 +112,10 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 			}
 			now := laterTime(time.UnixMilli(intent.PreparedMS).UTC(), command.serverNow)
 			pendingApproval = &fixedNativeApprovalEvidence{NodeID: approval.ID, TaskID: intent.TaskID,
-				Source: *intent.Result, PendingMS: now.UnixMilli()}
+				Source: *intent.Result, PendingMS: now.UnixMilli(), ResumeIdentity: resumeIdentity}
 			gate.Status, gate.Attempt, gate.StartedAt = "waiting_approval", intent.nodeAttempt(), now
 			run.Status = "waiting"
+			run.OwnerInstanceID, run.LeaseUntil = "", time.Time{}
 			appendFixedNativeApprovalEvent(&run, *pendingApproval, now, "gate.waiting", "等待人工审批")
 		}
 		if applied, err := r.writeFixedNativeScript(ctx, command, intent, &run, pendingApproval, liveLease); err != nil {

@@ -273,7 +273,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		if workflowName == "" {
 			workflowName = run.WorkflowID
 		}
-		category := analyticsWorkflowCategory(workflow, workflowDefs[run.WorkflowID])
+		category := analyticsreport.WorkflowCategory(workflow, workflowDefs[run.WorkflowID])
 		accumulateBreakdown(workflows, run.WorkflowID, workflowName, run, reworks, duration, complete, execDuration)
 		if acc := workflows[run.WorkflowID]; acc != nil {
 			acc.item.Category = category
@@ -725,14 +725,6 @@ func analyticsIssueMatchesSource(issue domain.Issue, source string) bool {
 
 func analyticsIsRequirementIssue(issue domain.Issue) bool {
 	return issue.ID != "" && domain.IsRequirementWorkItem(issue)
-}
-
-// analyticsWorkflowCategory 取 LOOP 的受控统计标签，优先使用 Run 冻结的快照。
-func analyticsWorkflowCategory(snapshot domain.WorkflowDefinition, fallback domain.WorkflowDefinition) string {
-	if category := strings.TrimSpace(snapshot.MetricCategory); category != "" {
-		return category
-	}
-	return strings.TrimSpace(fallback.MetricCategory)
 }
 
 func analyticsNodeTypes(nodes []domain.WorkflowNode) map[string]int {

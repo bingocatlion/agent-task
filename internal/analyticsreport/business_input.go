@@ -21,6 +21,9 @@ type BusinessDeliveryInput struct {
 	// External is nil when the adapter has no authoritative insight store.
 	// An empty, non-nil selection means there are no matching executions.
 	External []insightstore.Execution
+	// Tracker is the SQL-compatible summary of all grouped attempts. It is
+	// distinct from independently verified provider attribution.
+	Tracker *DeliveryTracker `json:"-"`
 	// Verified is absent when the adapter does not provide tracker evidence.
 	// Even when present, this projection is limited to confirmed native deliveries.
 	Verified *VerifiedDeliveryAttribution `json:"-"`
@@ -57,6 +60,9 @@ func (in BusinessDeliveryInput) PopulateDelivery(out *domain.BusinessDomainRepor
 	}
 	if err := PopulateBusinessDeliveryMetrics(out, in.Filter, in.Evidence); err != nil {
 		return err
+	}
+	if in.Tracker != nil {
+		out.Delivery = in.Tracker.Summary
 	}
 	if in.External != nil {
 		in.populateExecutionOverview(out)
@@ -163,4 +169,42 @@ func (in BusinessDeliveryInput) populateExecutionOverview(out *domain.BusinessDo
 	ApplyCNY(&snap)
 	out.GeneratedAt, out.Summary, out.Trend = snap.Summary.GeneratedAt, snap.Summary, snap.Trend
 	PopulateProjectUsage(out, snap.ProjectUsage)
+}
+
+// DeliveryTracker holds aggregates only. A missing observation can be a
+// legacy, unlinked or out-of-scope MR. An Issue label can also disagree with
+// current provider evidence. Never interpret these as verified deliveries.
+type DeliveryTracker struct {
+	Summary                domain.AnalyticsDeliverySummary
+	MissingMRObservations  int
+	AttributionDifferences int
+}
+
+// SummarizeTracker compares the exact identities and contributor times used
+// by domain and weekly attribution. Equal totals can still hide different rows.
+func SummarizeTracker(items []domain.AnalyticsDelivery, refs map[string][]MRRef, observations map[domain.MRDeliveryKey]domain.MRDeliveryState, verified VerifiedDeliveryAttribution) *DeliveryTracker {
+	snap := domain.AnalyticsSnapshot{Delivery: domain.SummarizeDeliveries(items)}
+	ApplyCNY(&snap)
+	out := &DeliveryTracker{Summary: snap.Delivery}
+	proofs := make(map[string]domain.AnalyticsDelivery, len(verified.Rows))
+	for _, d := range verified.Rows {
+		proofs[d.IssueID] = d
+	}
+	for _, d := range items {
+		for _, ref := range refs[d.IssueID] {
+			if _, ok := observations[domain.MRDeliveryKey{Project: ref.Project, IID: ref.IID}]; !ok {
+				out.MissingMRObservations++
+			}
+		}
+		if !d.Delivered {
+			continue
+		}
+		proof, ok := proofs[d.IssueID]
+		if !ok || proof.RunID != d.RunID || proof.ProjectID != d.ProjectID || proof.UserID != d.UserID || !proof.LastRunAt.Equal(d.LastRunAt) || proof.DirectDelivery != d.DirectDelivery {
+			out.AttributionDifferences++
+		}
+		delete(proofs, d.IssueID)
+	}
+	out.AttributionDifferences += len(proofs)
+	return out
 }

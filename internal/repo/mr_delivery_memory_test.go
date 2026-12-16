@@ -4,11 +4,12 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 )
 
 func TestRunMRTextPrefersMRBodyOverPatch(t *testing.T) {
-	text := runMRText(domain.Run{Artifacts: []domain.Artifact{
+	text := analyticsreport.RunMRText(domain.Run{Artifacts: []domain.Artifact{
 		{Name: "repository-patch", NodeID: "mr", Content: "-https://git.example.com/org/repo/merge_requests/282\n+https://git.example.com/org/repo/merge_requests/286"},
 		{Name: "mr-body", NodeID: "mr", Content: "https://git.example.com/org/repo/-/merge_requests/286"},
 		{Name: "closeout", NodeID: "close", Content: "https://git.example.com/org/repo/merge_requests/286"},
@@ -20,12 +21,12 @@ func TestRunMRTextPrefersMRBodyOverPatch(t *testing.T) {
 }
 
 func TestBetterAnalyticsMRPrefersIssueDelivery(t *testing.T) {
-	older := mrRef{project: "org/repo", iid: 282, createdAt: time.Now().UTC(), sourceRank: 10}
-	own := mrRef{project: "org/repo", iid: 286, createdAt: time.Now().UTC().Add(-time.Hour), sourceRank: 10}
-	if !betterAnalyticsMR("org/repo", 286, older, "integrated", own, "integrated") {
+	older := analyticsreport.MRRef{Project: "org/repo", IID: 282, CreatedAt: time.Now().UTC(), SourceRank: 10}
+	own := analyticsreport.MRRef{Project: "org/repo", IID: 286, CreatedAt: time.Now().UTC().Add(-time.Hour), SourceRank: 10}
+	if !analyticsreport.BetterAnalyticsMR("org/repo", 286, older, "integrated", own, "integrated") {
 		t.Fatal("issue delivery MR should win when both are on the baseline")
 	}
-	if betterAnalyticsMR("org/repo", 286, own, "integrated", older, "integrated") {
+	if analyticsreport.BetterAnalyticsMR("org/repo", 286, own, "integrated", older, "integrated") {
 		t.Fatal("should not replace the preferred delivery MR")
 	}
 }
@@ -43,8 +44,8 @@ func TestApplyMRDeliveryStatesMemoryStore(t *testing.T) {
 		MRState: "unknown", SOPSucceeded: true,
 	}}
 	issue, _ := s.Issue("gf-1")
-	s.applyMRDeliveryStates(items, map[string][]mrRef{
-		"gf-1": {{project: "org/repo", iid: 9, url: "https://git.example.com/org/repo/merge_requests/9"}},
+	s.applyMRDeliveryStates(items, map[string][]analyticsreport.MRRef{
+		"gf-1": {{Project: "org/repo", IID: 9, URL: "https://git.example.com/org/repo/merge_requests/9"}},
 	}, map[string]domain.Issue{"gf-1": issue})
 	if items[0].MRState != "unknown" || items[0].Delivered {
 		t.Fatalf("memory store keeps unknown without db: %#v", items[0])
@@ -312,8 +313,8 @@ func TestApplyMRDeliveryStatesHonorsPromotedIssue(t *testing.T) {
 		MRState: "integrated", SOPSucceeded: true,
 	}}
 	issue, _ := s.Issue("gf-1")
-	s.applyMRDeliveryStates(items, map[string][]mrRef{
-		"gf-1": {{project: "org/repo", iid: 9, url: items[0].MRURL}},
+	s.applyMRDeliveryStates(items, map[string][]analyticsreport.MRRef{
+		"gf-1": {{Project: "org/repo", IID: 9, URL: items[0].MRURL}},
 	}, map[string]domain.Issue{"gf-1": issue})
 	if items[0].MRState != "merged" || !items[0].Delivered {
 		t.Fatalf("promoted issue should count as delivered: %#v", items[0])

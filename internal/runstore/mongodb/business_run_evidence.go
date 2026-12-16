@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -19,8 +20,10 @@ import (
 const businessRunHistoryIndex = "execution_project_run_history"
 
 type businessRunEvidence struct {
-	runs   []domain.Run
-	events map[string][]domain.RunEvent
+	tracker *domain.AnalyticsFilter
+	frozen  map[string]domain.WorkflowDefinition
+	runs    []domain.Run
+	events  map[string][]domain.RunEvent
 }
 
 // BusinessRunEvidence reads complete attempt histories for already authorized
@@ -39,13 +42,13 @@ func (r *RunsRepo) BusinessRunEvidence(ctx context.Context, projectIDs []string)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	data, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (businessRunEvidence, error) {
-		return r.readBusinessRunEvidence(ctx, ids)
+		return r.readBusinessRunEvidence(ctx, ids, nil)
 	})
 	return data.runs, data.events, err
 }
 
-func (r *RunsRepo) readBusinessRunEvidence(ctx context.Context, projects []string) (businessRunEvidence, error) {
-	out := businessRunEvidence{runs: []domain.Run{}}
+func (r *RunsRepo) readBusinessRunEvidence(ctx context.Context, projects []string, tracker *domain.AnalyticsFilter) (businessRunEvidence, error) {
+	out := businessRunEvidence{runs: []domain.Run{}, tracker: tracker, frozen: map[string]domain.WorkflowDefinition{}}
 	counts := map[string]int{}
 	for batch := range slices.Chunk(projects, projectReadBatchSize) {
 		scope := bson.D{{Key: "project_id", Value: bson.D{{Key: "$in", Value: batch}}}}
@@ -175,6 +178,11 @@ func (r *RunsRepo) appendBusinessRuns(ctx context.Context, filter bson.D, out *b
 			repos = append(repos, domain.RepositoryContext{RepositoryID: rc.RepositoryID, GongfengProjectID: rc.GongfengProjectID, AlignOnly: rc.AlignOnly})
 		}
 		wf := run.WorkflowSnapshot
+		// Keep metric bindings private to the report transaction. No prompts,
+		// model configurations or workflow graph escape via BusinessRunEvidence.
+		if out.tracker != nil && ec.IssueID != "" && analyticsreport.RunInWindow(run, *out.tracker) {
+			out.frozen[run.ID] = metricWorkflow(wf)
+		}
 		out.runs = append(out.runs, domain.Run{
 			ID: run.ID, Kind: run.Kind, Repositories: repos, WorkflowID: run.WorkflowID, Status: run.Status, Usage: run.Usage,
 			ToolCalls: run.ToolCalls, ArtifactCount: doc.ArtifactCount, TelemetrySequence: run.TelemetrySequence,

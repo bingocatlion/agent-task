@@ -36,7 +36,7 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 	filter.ProjectIDs = ids
 	if len(ids) == 0 {
 		filter.ProjectIDs = []string{}
-		empty := analyticsreport.BusinessDeliveryInput{Filter: filter, Verified: &analyticsreport.VerifiedDeliveryAttribution{}}
+		empty := analyticsreport.BusinessDeliveryInput{Filter: filter, Tracker: &analyticsreport.DeliveryTracker{}, Verified: &analyticsreport.VerifiedDeliveryAttribution{}}
 		if r != nil && r.insights != nil {
 			empty.External = []insightstore.Execution{}
 		}
@@ -64,7 +64,7 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 			return zero, err
 		}
 		runs := RunsRepo{db: r.db}
-		history, err := runs.readBusinessRunEvidence(ctx, ids)
+		history, err := runs.readBusinessRunEvidence(ctx, ids, &filter)
 		if err != nil {
 			return zero, err
 		}
@@ -94,6 +94,12 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 		in.Verified, err = r.verifiedAttribution(ctx, filter, issues, history.runs)
 		if err != nil {
 			return zero, err
+		}
+		if in.Verified != nil {
+			in.Tracker, err = r.businessTracker(ctx, filter, history, issues, states, data.Refs, *in.Verified)
+			if err != nil {
+				return zero, err
+			}
 		}
 		in.Evidence = data
 		return in, nil

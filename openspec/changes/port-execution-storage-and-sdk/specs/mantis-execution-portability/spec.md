@@ -688,6 +688,8 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **THEN** one run-partition decision preserves the original run, dispatch key, reservation and prior attempt evidence, and records the next Shell task for the same Runner and workspace
 - **AND** the next task verifies the original workspace identity and the current Worker generation, and a stale lease or gate attempt cannot commit a result
 - **AND** prior attempts remain visible with their original events and artifacts, while the next successful Shell attempt opens the next approval gate
+- **AND** a live capture prevents rework, while a saved or expired capture stays bound to its original attempt and its stale lease cannot publish
+- **AND** a successor may save and restore its own checkpoint after the final approval without reusing the original archive as current restore authority
 - **AND** an incompatible checkpoint or Runner, a changed target, or a reached rework limit leaves the original pending run and its history intact
 
 #### Scenario: Recover the original ScyllaDB native Runner workspace from a checkpoint

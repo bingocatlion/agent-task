@@ -1,0 +1,61 @@
+{
+  "task": "4.2",
+  "date": "2026-12-16",
+  "base": "7b9f8058e971ee2fcd48c6a3060f584b6e2539c4",
+  "verifiedSource": "5732221f0205f661d1c12e085b9c113544833e73",
+  "integratedCommit": "882a575e2f6c86a90f55ed66b0ac76cd7e9dff11",
+  "sourceDiffSHA256": "ea019546bdf821eee509b8a9b67c839fb16a8fc3132e1ed29a48e039cdf3af54",
+  "topology": "ScyllaDB 2025.1.17 isolated loopback RF1, separate native APIs, Worker and production Terminal Runner",
+  "test": {
+    "goRace": true,
+    "exitCode": 0,
+    "topLevelPassed": [
+      "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup",
+      "TestScyllaExecutionFixedNativeApprovalReadsV14ScriptWithoutEvidence",
+      "TestScyllaExecutionFixedNativeApprovalPreflightRejectsOversizedScript",
+      "TestScyllaExecutionFixedNativeCancelRework",
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework",
+      "TestScyllaNativeReworkCheckpointWireAndReverse",
+      "TestScyllaExecutionNativeWorkspaceCheckpointFencesApprovalAndRestore",
+      "TestScyllaExecutionNativeWorkspaceCheckpointApprovalRetiresExpiredCapture",
+      "TestScyllaReverseReworkPreservesTaskIDsAndSparseGlobalCursors",
+      "TestScyllaNativeGateReworkThroughHTTPAndProductionRunner",
+      "TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint",
+      "TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint",
+      "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint"
+    ],
+    "skips": 0,
+    "checkpointStages": [
+      "saved",
+      "saved-only",
+      "expired",
+      "failed"
+    ],
+    "proved": [
+      "The live capture blocks rework and a stale lease cannot renew, transfer, or finish.",
+      "The original run, held reservation, Runner, workspace, historical archive bytes and gate attempt identity stay bound.",
+      "After rework only the successor checkpoint is eligible for restoration. The mounted workflow restores the second archive and matches the unchanged 10 MiB file checksum.",
+      "Cleanup without an expected durable witness cannot release the reservation. The same valid attempt can report its witness, then cleanup and reservation release settle."
+    ]
+  },
+  "initialFailures": [
+    "A first fixture advertised an inaccessible Docker address and was replaced by a fresh loopback fixture.",
+    "The first repository test with a recoverable-cleanup Runner did not supply the mandatory witness. The production Runner provided it successfully. The corrected test first asserts the incomplete receipt is refused and then completes the same lease with the witness."
+  ],
+  "binarySHA256": {
+    "mantis-execution": "4cd196374321ae77b90927091dc2a5b8f3e92dc489c6fa5d672a34d1dc7f7468",
+    "mantis-runner": "7410b535ab578679574db8cc273fa41df53d677434d746aa4540c52a39e5d378"
+  },
+  "compatibility": "Legacy rework evidence keeps its original encoding. A pre-upgrade service rejects runs that already contain the new checkpoint rework evidence. Upgrade the API and Workers before using the new combined path.",
+  "remaining": "MySQL reverse migration and independent reconciliation refuse this evidence until the archive can be transferred losslessly. Target topology and broad workflow support require separate verification.",
+  "ownedFixtureRemoved": true,
+  "evidenceSHA256": {
+    "scylla-checkpoint-rework-AkcjEr-test.log": "ceec87cd0294677acbb18e059064d53a4e160d8945d3cb5ddb9189746eb05255",
+    "scylla-checkpoint-rework-AkcjEr-build.log": "00a7a5dd53b448389027dd15d1ab21c6416e5bd806ea98813e5ed0738762cd12",
+    "scylla-checkpoint-rework-AkcjEr-retry-test.log": "cf0d8ea86a5ce71580fd8debc44569791a2944ad2996fa90d419a19bc02c68c8",
+    "scylla-checkpoint-rework-AkcjEr-witness-fixture.log": "121d4cc64a3b14e9cc7db7f98efa738da9fec14498e9406fbea6f10efa6e9a75",
+    "scylla-checkpoint-rework-AkcjEr-witness-source.log": "5cf4d8c6624f99df836edf37740e45f20b99cce25be37a80ec770d4273e7fecc",
+    "scylla-checkpoint-rework-AkcjEr-witness-test.log": "acb09c5d34656a679d781b8bd692f6a9a368ebcc918d30896ce5409de8c47ea3",
+    "scylla-checkpoint-rework-AkcjEr-witness-cleanup.log": "c7816b75b9377b04c35bac679907f3e62f1fe8665fdfb24377a69cc8af3fc935"
+  }
+}

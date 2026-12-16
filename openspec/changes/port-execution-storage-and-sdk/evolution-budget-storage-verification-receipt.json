@@ -1,0 +1,29 @@
+{
+  "task": "2.1",
+  "date": "2026-12-16",
+  "base": "485681cc",
+  "verifiedSource": "b93236c7c8ca211dc59e16499a3d98fa7abad2f6",
+  "integratedCommit": "1c8fdf64312bce340f506116f0f07cf186944c5b",
+  "trackedDiffSHA256": "b160feca7bc1e70ccca48cac531397f3d7ca4e582265a70d033af45c83c21d12",
+  "fixture": "Mounted evolution HTTP routes backed by distinct real SQLite primary and selected repositories, race detector.",
+  "cases": [
+    "TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict",
+    "TestEvolutionBudgetSelectedStorage",
+    "TestEvolutionP0BudgetPrecheckSleepAndWake",
+    "TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns"
+  ],
+  "skips": 0,
+  "testExitCode": 0,
+  "cleanupExitCode": 0,
+  "verified": [
+    "Selected project membership controls budget writes. The mixed overview independently checks access to both data sources.",
+    "Budget configuration and both replay token windows come from the selected execution stores. Unavailable accounting returns 503 before a selected budget is written and pauses corresponding jobs.",
+    "The normal legacy SQL budget behavior, cooldown/wakeup precheck and rollback hash behavior pass the existing regressions."
+  ],
+  "remaining": "SOP policy and job data still use the original repository. Fixed engine evolution routes stay gated. Existing write transactions check archive status and do not recheck membership in-transaction.",
+  "evidenceSHA256": {
+    "mantis-evolution-budget-source.log": "1f1e3cd65ba911496dd433ae6830fbfc5f983988e9353b8c512206719a8cd5f7",
+    "mantis-evolution-budget-test.log": "0e046eeca05ace753c5afdbdedf2c8ea130e36363d533456a423a440a75037a5",
+    "mantis-evolution-budget-cleanup.log": "a1e39497e80a1ff14c026baf42162b1e4c8fbdff03d5c5f798ceb010a39e54dc"
+  }
+}

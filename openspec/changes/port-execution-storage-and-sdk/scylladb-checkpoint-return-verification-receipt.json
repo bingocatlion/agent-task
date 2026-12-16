@@ -29,8 +29,8 @@
     "Read-only proof can retain native archive cells while explicitly blocking SQL runtime materialization if checkpoint contents cannot be represented."
   ],
   "awaiting": [
-    "MySQL attempt-scoped runtime storage and checkpoint selection, subsequent MySQL write activation and post-activation recovery.",
-    "Independent physical release topology and wider cross-database coverage."
+    "Connect the current SQL 060 pointer to authorized MySQL runtime restore with the original Runner and auditable leases.",
+    "Verify subsequent write activation and post-activation recovery in the target physical topology."
   ],
   "evidenceSHA256": {
     "scylla-checkpoint-return-8YHKR2-build.log": "d6ebd8b5d30264f02c3fdf8658e52af0eea9f5cb2af9822a9667353d10aacd11",
@@ -67,5 +67,59 @@
     "testExitCode": 0,
     "harnessExitCode": 0,
     "cleanupExitCode": 0
+  },
+  "sql060Materialization": {
+    "date": "2026-12-16",
+    "verifiedSource": "443d0b90ae36f79eb16d40b1cf5fe8132981f1fd",
+    "integratedCommit": "4968d2e00fad389465a935e1e3d3ce506500085f",
+    "trackedDiffSHA256": "4ef00404525f26109189d279d8b9dda293cd066d19b7ef4f35d9000f52a737b1",
+    "migrationVersion": 60,
+    "migrationSHA256": "619f22ce30ad731436f4b37fddcb797dea2e11c7a4820deb929954ea700faaae",
+    "productionBinarySHA256": "fe2745c7fdc67cb2aade60805c78908bd3eabef4db266f6c35687b75c8c86f37",
+    "raceFixtureBinarySHA256": "f6072df92a95aa56b62b69e12ef27286af368b78310aa3864450f10b9149c134",
+    "topology": "Authenticated TLS ScyllaDB 2026.2.12 and two distinct MySQL 8.4.13 containers on one Docker host, Linux ARM64.",
+    "verified": [
+      "SQL 055 offline materialization with the scoped SQL 060 extension writes two historical checkpoints, four exact chunks and one current pointer.",
+      "Overprivileged writer, final source check refusal and rejected journal writes leave the candidate history empty.",
+      "Source-free replay and independent candidate verification reproduce the original v2 receipt. Corrupt chunks, a stale current pointer, a changed Runner owner or a modified migration SHA are rejected.",
+      "No ordinary mutable workspaces or restore leases were inserted. SQL 056 decision and startup remain fenced for this candidate."
+    ],
+    "repositoryTests": [
+      "TestScyllaCheckpointMigrationReleases",
+      "TestScyllaCheckpointHistoryBindsBytesAndOrder",
+      "TestScyllaMySQLRestoreBaselineUsesNativeIssueManifest",
+      "TestScyllaMySQLRestoreBaselineRejectsMalformedProjectRows",
+      "TestScyllaMySQLRestoreNativeProjectHistoryVisitor",
+      "TestScyllaMySQLReturnBindsNativeIssueStageAndRelease",
+      "TestScyllaReverseNativeArchiveDigest",
+      "TestScyllaReverseNativeIssueSQLDigestBindsFormatAndGeneration",
+      "TestScyllaReverseNativeIssueSQLScopesArtifactKeysByRun"
+    ],
+    "nativeScyllaTests": [
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework",
+      "TestScyllaNativeReworkCheckpointWireAndReverse",
+      "TestScyllaReverseCheckpointBodies",
+      "TestScyllaReverseCheckpointOfflineOnly"
+    ],
+    "authenticatedTest": "TestMySQLScyllaProjectReverseRows",
+    "elapsedSeconds": 38.48,
+    "skips": 0,
+    "testExitCode": 0,
+    "harnessExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "scylla-sql060-source.log": "117f4c4a826fe1ad7eb40bdecd3dde3250584fee940f961dbd1984ea979483e9",
+      "scylla-sql060-build.log": "84f70f01ccc6c852a8fa3eb5dc54080b6cf2d86423b57e27710e238ffa5d3487",
+      "scylla-sql060-test-build.log": "019d4f2b271bb2753a5266fc676dac062f8b7b20978b58272c0a7da4e0fe22cc",
+      "scylla-sql060-binaries.log": "61d1c4ef7f8f69d46c556d8d16ae4e7250ea5f407b290d86cd62b8d581672e10",
+      "scylla-sql060-storage.log": "c3064666bdb5453079dea35b8a319c588d58682796be9240e956d07541ab5bad",
+      "scylla-sql060-native-test.log": "963ebeef9e786c32fa70fe94d547ba7bd06bc4b0b3987231dbdc35bf1c1031ae",
+      "scylla-sql060-native-fixture.log": "3e7855f95e83c69005451c6a0c8d1ba0ad91607e785719c4056b390a809d004b",
+      "scylla-sql060-native-cleanup.log": "3bf8a9819eff7b00b757a22c7c8fbc59f54331d2270024014904254969a1d8a6",
+      "scylla-sql060-three-store.log": "309cc052336098d01bb2575c30338a36b98eae846fea2c4bf4827517199dfa9f",
+      "scylla-sql060-checkpoint-rework/test.log": "677d495ae21c1c915221689e9df18f459d0ff1839e7f3acde2278c5c3c8c69c3",
+      "scylla-sql060-checkpoint-rework/fixture.log": "44ff221a95faa30bc0eaf1d009a92aedf55ded687e21aed89b1738099d199250",
+      "scylla-sql060-checkpoint-rework/cleanup.log": "db42a429f0be2bac150a1bb0b0667f47bf9ab3cf430b63aa256b934fbe751dbe"
+    }
   }
 }

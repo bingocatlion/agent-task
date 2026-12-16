@@ -915,6 +915,12 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 纯计算 17 项、SQLite 仓储 6 项和 MongoDB 7.0.34 真库 12 项通过竞态检测。覆盖原派发、分支证据变化、未核实导入、主从运行归组及周窗口边界。执行服务构建通过，测试夹具已清理。固定 MongoDB 的完整业务报表入口继续按完整数据范围验收。 [交付指标回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB v25 用 GitLab 历史确认进入主干
+
+候选 c3accb23 复用固定 Worker 的 GitLab 访问权限，读取同仓库普通合并的原始提交、两条父提交和默认分支头。仅当共同祖先等于原合并提交时认定该提交确实在核验的主干历史内。分支头在读取期间变化时保留原结果。明确的非祖先结果或授权版本失效会排除已核实统计，历史需求状态保留原记录。 [GitLab 共同祖先查询](https://docs.gitlab.com/api/repositories/#get-merge-base) · [GitLab 提交对象](https://docs.gitlab.com/api/commits/#retrieve-a-commit)。
+
+受控托管端三项和真实 MongoDB 7.0.34 仓储十一项通过竞态检测，无跳过。验收覆盖第二父节点核对、错提交、错目标、分支头变动、授权撤销、旧结果和回滚。实际托管环境验证、GitHub 提升、压缩和快进合并、缺少原始 SHA 的历史及完整报表仍待验收。 [主干证明回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1607,6 +1613,12 @@ Runner 工作区用例通过竞态测试。在原工作区写入返工意见时�
 
 MySQL 当前的工作区模型只保存单个现行检查点。对账报告单列两份归档并返回阻塞原因。尝试执行 SQL 055 物化被拒，未写入 Runner 历史运行表或签发启写。按尝试保存历史并选择当前恢复检查点的 SQL 运行时路径继续开发，启写和写后回退仍按 4.4 验收。 [认证三库回执](scylladb-checkpoint-return-verification-receipt.json)。
 
+#### SQL 060 按尝试物化检查点历史
+
+候选 4968d2e0 在已核验 053 归档的候选 MySQL 上追加 SQL 060。055 的离线事务同时保存 Runner 原流水、两份检查点历史、四个原始分块和一个当前指针。指针仅对应获批尝试，退回尝试仅作为历史保留。认证三库用例在 ScyllaDB 2026.2.12 和两套独立 MySQL 8.4.13 上通过，耗时 38.48 秒，测试、夹具和清理均退出 0。
+
+额外写权限、最终源端复查失败及账本写入失败时，独立目标确认没有残留历史行。修改指针、归档分块、Runner 归属或迁移摘要会被源外复核拒绝，复原证据后逐字节重现 v2 回执。九项存储与四项 ScyllaDB 真库回归通过竞态检测。普通工作区表仍为空，运行时恢复和允许 056 启写仍需后续验收。 [SQL 060 三库回执](scylladb-checkpoint-return-verification-receipt.json)。
+
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 
 接纳首次 Worker 授权后、Runner 领取前取消的固定运行。封存后按同一 Run 的原派发键、取消事件、零尝试终态及确定性名额释放票据核对。任务发布前取消允许缺少尚未写入的目录索引。存在的索引必须与原任务匹配。已发布再取消时同时核对两个完整索引。候选 MySQL 保留原任务和派发键，清理时间写入 SQL `NULL`。对账单列零尝试取消及其原任务，原有时间精度和启写门禁继续执行。
@@ -1831,3 +1843,9 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 候选 9e7eb06d 在独立 SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 上复跑同一组项目、工作流和助理定时任务的存储合同。三个引擎均验证项目成员并发更新、工作流发布和恢复、失败事务回滚、项目通知设置及助理定时任务。MySQL 另验证通知在配置行锁期间重放原回执、重试串行化、两套仓储的并发准入和队列顺序。
 
 仓储 12 项、SQLite HTTP 2 项通过竞态检测，无跳过。HTTP 复验覆盖选定库读取、历史项目归属、范围隔离和读取故障时返回 503。两套独立实库均已正常清理。完整领域存储合同和目标部署容量继续按 2.1 与 4.3 验收。 [三库共享接口回执](relational-storage-contract-9e7eb06d-verification-receipt.json)。
+
+### 2.1 进化预算的选定存储
+
+候选 1c8fdf64 让进化预算配置、两个回放用量窗口和后台预算检查使用所选执行存储。预算写入按选定项目权限校验。混合概览仍同时检查原库和选定库的读取权限。选定用量库不可用时，HTTP 返回 503 并阻断写入，后台暂停预算相关执行。
+
+两个独立 SQLite 库的真实 HTTP 回归与既有进化测试共四项通过竞态检测，覆盖权限拒绝、原库与选定库隔离、用量过滤、故障处理、预算休眠唤醒及回滚。SOP 策略和作业数据继续使用原库。预算写入沿用原归档校验，事务内成员复核仍属于后续权限工作。 [实库回执](evolution-budget-storage-verification-receipt.json)。

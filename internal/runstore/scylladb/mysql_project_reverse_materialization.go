@@ -30,6 +30,9 @@ func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent
 
 func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive scyllaReconciliationEvidence) (executionstorage.ScyllaMySQLReconciliationHistory, error) {
 	var result executionstorage.ScyllaMySQLReconciliationHistory
+	if plan.RejectedCheckpoints != 0 || plan.CurrentCheckpoints != 0 {
+		return result, errReverseCheckpointMaterialization
+	}
 	// This operation writes only Runner history. The verified stage binds
 	// both the exact Run archive and its SQL projection.
 	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&

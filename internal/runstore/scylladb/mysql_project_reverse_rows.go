@@ -92,7 +92,9 @@ type scyllaReverseArchive struct {
 }
 
 func (archive *scyllaReverseArchive) capture(table string, columns []string, cells []reverseSourceCell) error {
-	if !scyllaReverseSupportedTable(table) &&
+	// Checkpoint cells belong to the offline archive only. Keep the ordinary
+	// recommission allowlist closed to these records.
+	if table != checkpointArchiveChunkTable && !scyllaReverseSupportedTable(table) &&
 		!(archive.issueDispatch && (table == mysqlIssueDispatchImportTable || table == issueIndexTable || table == issueCounterTable)) {
 		return fmt.Errorf("ScyllaDB reverse history has unsupported records in %s", table)
 	}

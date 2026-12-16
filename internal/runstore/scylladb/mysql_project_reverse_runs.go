@@ -33,6 +33,7 @@ type scyllaReverseCodec struct {
 	widening     map[string]int
 	widths       map[string]int
 	hasRework    bool
+	checkpoints  reverseCheckpointInventory
 }
 
 func newScyllaReverseCodec(target *mySQLScyllaTarget, original executionstorage.MySQLMongoProjectSnapshot, archive scyllaReverseArchive,
@@ -82,6 +83,11 @@ func (codec *scyllaReverseCodec) collect(ctx context.Context, imported map[strin
 	if err := codec.checkAnchorShapes(imported); err != nil {
 		return err
 	}
+	checkpoints, err := codec.archive.verifyCheckpoints(codec.original.Plan.ProjectID)
+	if err != nil {
+		return err
+	}
+	codec.checkpoints = checkpoints
 	if err := codec.collectRunCommands(ctx, imported); err != nil {
 		return err
 	}
@@ -254,8 +260,21 @@ func (codec *scyllaReverseCodec) checkRunTimeOrdering() error {
 func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMySQLReverseNativeRow) error {
 	run := command.run
 	if command.mySQLOrigin != nil || command.state != commandActive || !validMySQLHistorySHA256(command.fingerprint) ||
-		command.issueDeletionID != (gocql.UUID{}) || command.nativeCheckpoint != nil || command.autoAbandonedNS != 0 {
+		command.issueDeletionID != (gocql.UUID{}) || command.nativeCheckpoint != nil && !codec.checkpoints.runs[run.ID] || command.autoAbandonedNS != 0 {
 		return errors.New("ScyllaDB reverse history has an unsupported native dispatch disposition")
+	}
+	if codec.checkpoints.runs[run.ID] {
+		var current []byte
+		if command.nativeCheckpoint != nil {
+			var err error
+			current, err = encodeNativeWorkspaceCheckpoint(*command.nativeCheckpoint)
+			if err != nil {
+				return err
+			}
+		}
+		if !bytes.Equal(current, row.cell("native_checkpoint")) {
+			return errScyllaReverseCheckpointHistory
+		}
 	}
 	admission, cleanup, script := command.fixedAdmission, command.workspaceCleanup, command.nativeScript
 	if !domain.TerminalRunStatus(run.Status) || admission == nil || admission.Auto != nil || admission.Settled == nil ||
@@ -287,7 +306,7 @@ func (codec *scyllaReverseCodec) collectNewRun(command runCommand, row ScyllaMyS
 	if err := codec.checkWorkflow(run); err != nil {
 		return err
 	}
-	if err := checkScyllaReverseRework(command, row.cell("native_script")); err != nil {
+	if err := checkScyllaReverseRework(command, row.cell("native_script"), codec.checkpoints); err != nil {
 		return err
 	}
 	codec.hasRework = codec.hasRework || len(script.Reworks) != 0

@@ -130,6 +130,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 		"-"+scyllaReconcileVerifiedCandidateFlag+"="+strings.Repeat("a", 64)); err == nil || len(raw) != 0 {
 		t.Fatal("reconciliation preflight accepted an unrelated verified candidate receipt")
 	}
+	position := 0
+	checkpoints := plan.RequiredNativeRows[scyllaReverseCheckpointTable] != 0
+	if checkpoints {
+		if report.RejectedCheckpoints != 1 || report.CurrentCheckpoints != 1 || !slices.Contains(report.BlockedBy, "workspace-checkpoint-materialization") {
+			t.Fatal("preflight did not distinguish the rejected and current archives")
+		}
+		position = checkReverseCheckpointBytes(t, candidate, run.ID)
+	}
 	f.testScyllaRunnerHistoryCatalog(t, candidate, plan, staged, reader)
 	f.testScyllaRunnerHistoryMaterialization(t, candidate, intent, plan, staged, writer, reader, reworked, run)
 
@@ -138,12 +146,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 		Scan(&maxArtifactID, &maxBlobID); err != nil || maxArtifactID != 92 || maxBlobID != 80 {
 		t.Fatalf("audited MySQL target changed approval identifiers: %d/%d %v", maxArtifactID, maxBlobID, err)
 	}
-	candidate.exec(t, "UPDATE "+scyllaReverseFixtureArchive+" SET payload = CONCAT(payload, X'20') WHERE `position`=0")
+	candidate.exec(t, "UPDATE "+scyllaReverseFixtureArchive+" SET payload = CONCAT(payload, X'20') WHERE `position`="+fmt.Sprint(position))
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	if raw, err := f.scyllaReverseCandidateCommand(ctx, candidate, plan, migrationScyllaReverseCandidateVerify, true); err == nil || !strings.Contains(err.Error(), "native evidence") || len(raw) != 0 {
 		t.Fatal("independent candidate reader failed to reject changed binary archive contents")
 	}
-	candidate.exec(t, "UPDATE "+scyllaReverseFixtureArchive+" SET payload = LEFT(payload, OCTET_LENGTH(payload)-1) WHERE `position`=0")
+	candidate.exec(t, "UPDATE "+scyllaReverseFixtureArchive+" SET payload = LEFT(payload, OCTET_LENGTH(payload)-1) WHERE `position`="+fmt.Sprint(position))
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	conn = openReverseCandidateFixture(t, candidate.readerDSN)
 	if err := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, conn, nil); err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
@@ -151,9 +159,66 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	}
 	conn.Close()
 	f.assertSourceFrozen(t)
+	if checkpoints {
+		t.Log("CHECKPOINT_REWORK verified rejected and current archives, independent MySQL bytes and SQL 055 refusal")
+		return
+	}
 	if mode := os.Getenv(scyllaReturnFixtureModeEnv); mode != "" {
 		f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, mode, run)
 	}
+}
+
+// Return an actual data position so the tamper probe targets a workspace chunk.
+func checkReverseCheckpointBytes(t *testing.T, candidate reverseCandidateFixture, runID string) int {
+	t.Helper()
+	rows, err := candidate.admin.QueryContext(t.Context(), "SELECT `position`,payload FROM "+scyllaReverseFixtureArchive+" ORDER BY `position`")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	chunks := map[string][]byte{}
+	position := -1
+	for rows.Next() {
+		var index int
+		var raw []byte
+		var row executionstorage.ScyllaMySQLNativeRow
+		if err := rows.Scan(&index, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Table != scyllaReverseCheckpointTable {
+			continue
+		}
+		if len(row.Cells) != 6 || string(row.Cells[4]) != runID {
+			t.Fatal("unbound archived workspace")
+		}
+		if bytes.Equal(row.Cells[1], []byte{0xff, 0xff, 0xff, 0xff}) {
+			continue
+		}
+		id := string(row.Cells[0])
+		chunks[id] = append(chunks[id], row.Cells[3]...)
+		position = index
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) != 2 {
+		t.Fatal("missing archived workspace")
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		for id, data := range chunks {
+			if bytes.Equal(data, reverseRowsCheckpointBody(attempt)) {
+				delete(chunks, id)
+				break
+			}
+		}
+	}
+	if len(chunks) != 0 {
+		t.Fatal("independent archived workspace bytes differ from the original captures")
+	}
+	return position
 }
 
 func prepareScyllaReverseCandidateFixture(t *testing.T, dsn, originalUUID string, format int) reverseCandidateFixture {
@@ -305,6 +370,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		}
 	}
 
+	if plan.RequiredNativeRows[scyllaReverseCheckpointTable] != 0 {
+		if body, err := invoke(migrationScyllaReconciliationStage, false); err == nil || len(body) != 0 || !strings.Contains(err.Error(), "retained checkpoint history requires offline MySQL archive storage") {
+			t.Fatalf("SQL 055 did not fence incomplete checkpoint materialization: %v", err)
+		}
+		assertEmpty()
+		candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+		candidate.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+		return
+	}
 	lateFailure := errors.New("fixture refused final reconciliation source check")
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	conn := openReverseCandidateFixture(t, candidate.writerDSN)

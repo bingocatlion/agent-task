@@ -40,6 +40,8 @@ type ScyllaMySQLReconciliationPlan struct {
 	ObservedRunTimelineEvents int                                            `json:"observedRunTimelineEvents"`
 	NodeApprovals             int                                            `json:"nodeApprovals"`
 	NeverLeasedCancellations  int                                            `json:"neverLeasedCancellations,omitempty"`
+	RejectedCheckpoints       int                                            `json:"rejectedCheckpoints,omitempty"`
+	CurrentCheckpoints        int                                            `json:"currentCheckpoints,omitempty"`
 	NativeCleanupReceipts     int                                            `json:"nativeCleanupReceipts"`
 	ReleasedQueueTickets      int                                            `json:"releasedQueueTickets"`
 	RequiredTextWidths        map[string]int                                 `json:"requiredTextWidths"`
@@ -97,6 +99,9 @@ func (plan *ScyllaMySQLReconciliationPlan) setReconciliationBlockers() {
 	if plan.RunnerEventDataOverflow != 0 {
 		plan.BlockedBy = append(plan.BlockedBy, "runner-event-text-capacity")
 	}
+	if plan.RejectedCheckpoints+plan.CurrentCheckpoints != 0 {
+		plan.BlockedBy = append(plan.BlockedBy, "workspace-checkpoint-materialization")
+	}
 	if plan.NativeCleanupReceipts != 0 {
 		plan.BlockedBy = append(plan.BlockedBy, "runner-cleanup-payload-readback")
 	}
@@ -139,6 +144,18 @@ func reconcileScyllaRunnerEvidence(project string, source []executionstorage.Scy
 	result.tasks = make(map[string]scyllaTaskRow)
 	result.events = make(map[string][]domain.RunnerTaskEvent)
 	result.tickets = make(map[string]FixedAdmissionTicket)
+	evidence := scyllaReverseArchive{byTable: map[string][]ScyllaMySQLReverseNativeRow{}}
+	for _, entry := range source {
+		switch entry.Table {
+		case accountsTable, projectTable, runCommandTable, checkpointArchiveChunkTable:
+			evidence.byTable[entry.Table] = append(evidence.byTable[entry.Table], ScyllaMySQLReverseNativeRow(entry))
+		}
+	}
+	checkpoints, err := evidence.verifyCheckpoints(project)
+	if err != nil {
+		return result, err
+	}
+	plan.RejectedCheckpoints, plan.CurrentCheckpoints = checkpoints.rejected, checkpoints.current
 	var issues *scyllaReverseNativeIssueHistory
 	if plan.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		var rows []ScyllaMySQLReverseNativeRow
@@ -166,7 +183,7 @@ func reconcileScyllaRunnerEvidence(project string, source []executionstorage.Scy
 					issue = &receipt
 				}
 			}
-			item, err := readScyllaReconciliationRun(project, row, issue)
+			item, err := readScyllaReconciliationRunWithCheckpoints(project, row, issue, checkpoints)
 			if err != nil {
 				return result, err
 			}
@@ -261,11 +278,15 @@ func readScyllaReconciliationDormantRunner(project string, row ScyllaMySQLRevers
 }
 
 func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow, issue *scyllaIssueDispatchReceipt) (scyllaReconciliationRun, error) {
+	return readScyllaReconciliationRunWithCheckpoints(project, row, issue, reverseCheckpointInventory{})
+}
+
+func readScyllaReconciliationRunWithCheckpoints(project string, row ScyllaMySQLReverseNativeRow, issue *scyllaIssueDispatchReceipt, checkpoints reverseCheckpointInventory) (scyllaReconciliationRun, error) {
 	var out scyllaReconciliationRun
 	var admission fixedRunAdmissionEvidence
 	out.key, out.fingerprint, out.issue = row.text("dispatch_key"), row.text("fingerprint"), issue
 	script, scriptErr := readFixedNativeScriptEvidence(row.cell("native_script"))
-	if script.lastReworkCheckpoint() != nil {
+	if (script.lastReworkCheckpoint() != nil) != checkpoints.runs[runIDPrefix+row.text("command_id")] || len(row.cell("native_checkpoint")) != 0 && script.lastReworkCheckpoint() == nil {
 		return out, errScyllaReverseCheckpointHistory
 	}
 	out.script = script
@@ -309,7 +330,7 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 	}
 	if len(out.script.Reworks) != 0 {
 		command := runCommand{run: out.run, nativeScript: &out.script, nativeApproval: out.approval, workspaceCleanup: &out.cleanup}
-		if len(row.cell("native_checkpoint")) != 0 || checkScyllaReverseRework(command, row.cell("native_script")) != nil {
+		if checkScyllaReverseRework(command, row.cell("native_script"), checkpoints) != nil {
 			return out, errors.New("ScyllaDB reverse reconciliation found unproved rework and approval history")
 		}
 	}

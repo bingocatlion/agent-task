@@ -156,6 +156,7 @@ func TestScyllaExecutionNativeWorkspaceCheckpointRework(t *testing.T) {
 				t.Fatalf("second approval %v", err)
 			}
 			cleanupCheckpointFixture(t, f, id, identity)
+			checkRetainedCheckpointArchive(t, f, keyspace, stage == "saved")
 			if stage == "saved" {
 				checkNativeCheckpointRestoreFence(t, f, id, replacement)
 			} else if _, err := runs.BeginNativeWorkspaceCheckpoint(f.ctx, id, NativeWorkspaceRestore, nil); !errors.Is(err, ErrNativeWorkspaceCheckpointConflict) {
@@ -205,7 +206,7 @@ func TestScyllaNativeReworkCheckpointWireAndReverse(t *testing.T) {
 	if _, err := readFixedNativeScriptEvidence([]byte(strings.Replace(string(raw), `"version":2`, `"version":3`, 1))); err == nil {
 		t.Fatal("unknown evidence version")
 	}
-	if err := checkScyllaReverseRework(runCommand{nativeScript: &legacy}, raw); !errors.Is(err, errScyllaReverseCheckpointHistory) {
+	if err := checkScyllaReverseRework(runCommand{nativeScript: &legacy}, raw, reverseCheckpointInventory{}); !errors.Is(err, errScyllaReverseCheckpointHistory) {
 		t.Fatalf("lossy reverse export %v", err)
 	}
 	row := ScyllaMySQLReverseNativeRow{Columns: []string{`"native_script"`}, Cells: [][]byte{raw}}

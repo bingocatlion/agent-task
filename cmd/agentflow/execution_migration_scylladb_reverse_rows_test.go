@@ -22,6 +22,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
+const scyllaReverseCheckpointTable = "mantis_execution_workspace_checkpoint_chunks"
 const scyllaReverseRowsFixtureEnv = scyllaMigrationFixturePrefix + "REVERSE_ROWS"
 
 func TestMySQLScyllaProjectReverseRows(t *testing.T) {
@@ -30,11 +31,11 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		t.Skip("requires fresh loopback MySQL and authenticated TLS ScyllaDB")
 	}
 	switch mode {
-	case "settled", "unsettled", "wrong-index", "reworked", "changed-prior-task":
+	case "settled", "unsettled", "wrong-index", "reworked", "checkpoint-rework", "changed-prior-task":
 	default:
-		t.Fatal("set the reverse rows scenario to settled, unsettled, wrong-index, reworked or changed-prior-task")
+		t.Fatal("set the reverse rows scenario to settled, unsettled, wrong-index, reworked, checkpoint-rework or changed-prior-task")
 	}
-	reworked := mode == "reworked" || mode == "changed-prior-task"
+	reworked := mode == "reworked" || mode == "checkpoint-rework" || mode == "changed-prior-task"
 	workflow := reverseRowsWorkflow()
 	if reworked {
 		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "shell", 1
@@ -81,7 +82,7 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	fence := scyllaReverseReceiptDigest(sealed)
 	plan, raw, err := f.reverseRowsPlan(t.Context(), auth, fence)
-	if mode != "settled" && mode != "reworked" {
+	if mode != "settled" && mode != "reworked" && mode != "checkpoint-rework" {
 		want := "fully settled"
 		if mode == "wrong-index" {
 			want = "detached or mismatched native Run index row"
@@ -95,8 +96,11 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		}
 		return
 	}
-	if mode == "reworked" {
+	if mode == "reworked" || mode == "checkpoint-rework" {
 		f.assertScyllaReverseReworkRows(t, run, plan, raw, err, auth, fence)
+		if mode == "checkpoint-rework" && (plan.RequiredNativeRows[scyllaReverseCheckpointTable] != 6 || os.Getenv(scyllaReverseCandidateFixtureDSN) == "") {
+			t.Fatal("two complete two-chunk archives and a dedicated candidate are required")
+		}
 		if dsn := os.Getenv(scyllaReverseCandidateFixtureDSN); dsn != "" {
 			f.testScyllaReverseCandidate(t, dsn, plan, run, true)
 		}
@@ -258,6 +262,10 @@ func reverseRowsBlobID(runID string) string {
 	return domain.RunnerOutputBlobID(task, "report.bin", 1)
 }
 
+func reverseRowsCheckpointBody(attempt int) []byte {
+	return bytes.Repeat([]byte{byte(attempt), 0, 0xff}, (1<<20)/3+2)
+}
+
 func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx context.Context, stores scyllaRunStores, run domain.Run, reworked bool) {
 	t.Helper()
 	runner := run.ExecutionContext.ExecutionRunnerID
@@ -307,6 +315,25 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 			return found && current.Status == "waiting" && current.Nodes["review"] != nil &&
 				current.Nodes["review"].Status == "waiting_approval" && current.Nodes["review"].Attempt == attempt
 		})
+		if reworked && os.Getenv(scyllaReverseRowsFixtureEnv) == "checkpoint-rework" {
+			bodies, err := scylladb.OpenCheckpointArchivesRepo(ctx, f.admin, f.candidate.Administrator.Keyspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lease, err := stores.runs.BeginNativeWorkspaceCheckpoint(ctx, run.ID, scylladb.NativeWorkspaceCapture, stores.tasks)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := reverseRowsCheckpointBody(attempt)
+			archive := scylladb.NativeWorkspaceCheckpointArchive{ID: lease.ID, Size: int64(len(body)), SHA256: scyllaReverseReceiptDigest(body)}
+			if err := bodies.StageCheckpointArchive(ctx, run.ID, archive, bytes.NewReader(body)); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := stores.runs.FinishNativeWorkspaceCheckpoint(ctx, run.ID, lease, &archive, nil)
+			if err != nil || saved.Status != "saved" || saved.Generation != int64(attempt) || saved.Archive == nil || *saved.Archive != archive {
+				t.Fatalf("checkpoint attempt %d not bound to the saved archive: %v", attempt, err)
+			}
+		}
 	}
 	terminalScript(1, "", []domain.RunnerTaskEvent{
 		{Seq: 3, Type: "stdout", Data: "native retained stdout", Ts: now},

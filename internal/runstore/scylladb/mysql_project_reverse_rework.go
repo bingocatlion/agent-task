@@ -12,7 +12,7 @@ import (
 	"agentflow/internal/domain"
 )
 
-var errScyllaReverseCheckpointHistory = errors.New("ScyllaDB reverse history cannot preserve workspace checkpoints from rejected attempts")
+var errScyllaReverseCheckpointHistory = errors.New("ScyllaDB reverse history requires verified retained workspace checkpoint evidence")
 
 type scyllaReverseScriptSpan struct {
 	script fixedNativeScriptEvidence
@@ -59,9 +59,9 @@ func (span scyllaReverseScriptSpan) matchesTask(row scyllaTaskRow) bool {
 
 // Validate the Run-side chain before projecting any of its Runner attempts.
 // Task authorities and blob bytes are verified independently against the chain.
-func checkScyllaReverseRework(command runCommand, rawScript []byte) error {
+func checkScyllaReverseRework(command runCommand, rawScript []byte, checkpoints reverseCheckpointInventory) error {
 	script := command.nativeScript
-	if script.lastReworkCheckpoint() != nil {
+	if (script.lastReworkCheckpoint() != nil) != checkpoints.runs[command.run.ID] {
 		return errScyllaReverseCheckpointHistory
 	}
 	if len(script.Reworks) == 0 {
@@ -71,7 +71,7 @@ func checkScyllaReverseRework(command runCommand, rawScript []byte) error {
 	definition, gate, err := fixedNativeWorkflowNodes(run)
 	if err != nil || run.WorkflowSnapshot.Status != "published" || definition.ID != script.NodeID ||
 		gate.RejectTo != definition.ID || gate.MaxReworks > 0 && len(script.Reworks) > gate.MaxReworks ||
-		len(run.RepositoryContexts()) != 0 || run.Status != "succeeded" || command.nativeCheckpoint != nil ||
+		len(run.RepositoryContexts()) != 0 || run.Status != "succeeded" || command.nativeCheckpoint != nil && !checkpoints.runs[run.ID] ||
 		approval == nil || approval.Decision == nil || cleanup == nil || cleanup.Receipt == nil ||
 		script.Result == nil || script.Result.Generation != run.Generation ||
 		validateFixedNativeReworkHistory(command, *script, true) != nil || validateFixedNativeApproval(command, true) != nil {

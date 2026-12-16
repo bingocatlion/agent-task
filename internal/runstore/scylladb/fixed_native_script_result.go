@@ -72,7 +72,8 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 		var pendingApproval *fixedNativeApprovalEvidence
 		var approval domain.WorkflowNode
 		if isChainTask(intent.TaskID) {
-			nodes, err := nativeChain(run)
+			var nodes []domain.WorkflowNode
+			nodes, approval, err = nativeChain(run)
 			if err != nil {
 				return domain.Run{}, err
 			}
@@ -131,12 +132,14 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 		return domain.Run{}, err
 	}
 	var definition, approval domain.WorkflowNode
+	lastScript := true
 	if isChainTask(intent.TaskID) {
-		nodes, err := nativeChain(run)
+		nodes, _, err := nativeChain(run)
 		if err != nil || len(intent.Prior) >= len(nodes) || nodes[len(intent.Prior)].ID != intent.NodeID {
 			return domain.Run{}, ErrFixedNativeScriptConflict
 		}
 		definition = nodes[len(intent.Prior)]
+		lastScript = len(intent.Prior)+1 == len(nodes)
 	} else {
 		definition, approval, err = fixedNativeWorkflowNodes(run)
 	}
@@ -176,7 +179,7 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 		node.Error = message
 	}
 	run.Status, run.CancelRequested, run.PauseRequested = state, false, false
-	if !isChainTask(intent.TaskID) || state != "succeeded" || len(intent.Prior)+1 == len(run.WorkflowSnapshot.Nodes) {
+	if lastScript || state != "succeeded" {
 		run.OwnerInstanceID, run.LeaseUntil = "", time.Time{}
 	}
 	previousCount := max(run.ArtifactCount, len(run.Artifacts))

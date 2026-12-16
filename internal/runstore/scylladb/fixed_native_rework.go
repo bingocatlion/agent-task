@@ -67,6 +67,15 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 			req.Expected.Status != "waiting_approval" || req.Expected.Attempt != previous.nodeAttempt() || req.Expected.ReworkCount != 0 {
 			return domain.Run{}, runstore.ErrRunDecisionStale
 		}
+		// A chain gate has no return edge. A targeted request must never be
+		// silently converted into a terminal decision. Re-read authorization,
+		// expectation and checkpoint state inside the shared decision CAS.
+		if isChainTask(previous.TaskID) {
+			if req.TargetID != "" {
+				return domain.Run{}, ErrFixedNativeReworkTarget
+			}
+			return r.decideFixedNativeRun(ctx, runID, projectID, domain.HumanDecision{Expected: req.Expected, NodeID: req.NodeID, Reason: req.Reason, Context: req.Context}, actor, artifacts, true)
+		}
 		definition, approval, err := fixedNativeWorkflowNodes(command.run)
 		if err != nil || approval.RejectTo != definition.ID || req.TargetID != "" && req.TargetID != definition.ID {
 			return domain.Run{}, ErrFixedNativeReworkTarget

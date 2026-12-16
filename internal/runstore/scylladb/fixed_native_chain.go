@@ -35,30 +35,41 @@ func isNativeChain(run domain.Run) bool {
 
 // Resolve edges rather than relying on the editor's serialization order.
 // The single-node validator remains unchanged for approval and reverse import.
-func nativeChain(run domain.Run) ([]domain.WorkflowNode, error) {
+func nativeChain(run domain.Run) ([]domain.WorkflowNode, domain.WorkflowNode, error) {
+	var gate domain.WorkflowNode
 	w := run.WorkflowSnapshot
-	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
-		return nil, ErrFixedNativeScriptUnsupported
+	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit+1 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
+		return nil, gate, ErrFixedNativeScriptUnsupported
 	}
 	nodes := map[string]domain.WorkflowNode{}
 	for _, n := range w.Nodes {
-		if _, dup := nodes[n.ID]; dup || n.Type != "script" || n.MaxAttempts < 0 || n.Command != "" || n.AgentID != "" || n.ExecutorID != "" || n.SOPWorkflowID != "" || n.RetryStrategy != "" || len(n.CarryOver) != 0 || n.OnFailure != "" && n.OnFailure != "fail" {
-			return nil, ErrFixedNativeScriptUnsupported
+		if _, dup := nodes[n.ID]; dup || n.ID == "" {
+			return nil, gate, ErrFixedNativeScriptUnsupported
+		}
+		nodes[n.ID] = n
+		if n.Type == "approval" {
+			if gate.ID != "" || n.RejectTo != "" || n.MaxReworks != 0 || n.MaxAttempts < 0 || n.OnFailure != "" && n.OnFailure != "fail" {
+				return nil, gate, ErrFixedNativeScriptUnsupported
+			}
+			gate = n
+			continue
+		}
+		if n.Type != "script" || n.MaxAttempts < 0 || n.Command != "" || n.AgentID != "" || n.ExecutorID != "" || n.SOPWorkflowID != "" || n.RetryStrategy != "" || len(n.CarryOver) != 0 || n.OnFailure != "" && n.OnFailure != "fail" {
+			return nil, gate, ErrFixedNativeScriptUnsupported
 		}
 		one := run
 		one.WorkflowSnapshot.Nodes = []domain.WorkflowNode{n}
 		one.WorkflowSnapshot.Edges = nil
 		one.Nodes = map[string]*domain.NodeRun{n.ID: run.Nodes[n.ID]}
 		if _, _, err := fixedNativeWorkflowNodes(one); err != nil {
-			return nil, err
+			return nil, gate, err
 		}
-		nodes[n.ID] = n
 	}
 	next := map[string]string{}
 	incoming := map[string]bool{}
 	for _, e := range w.Edges {
 		if nodes[e.Source].ID == "" || nodes[e.Target].ID == "" || incoming[e.Target] || next[e.Source] != "" || e.When != "" && e.When != "success" {
-			return nil, ErrFixedNativeScriptUnsupported
+			return nil, gate, ErrFixedNativeScriptUnsupported
 		}
 		next[e.Source] = e.Target
 		incoming[e.Target] = true
@@ -75,9 +86,27 @@ func nativeChain(run domain.Run) ([]domain.WorkflowNode, error) {
 		id = next[id]
 	}
 	if id != "" || len(ordered) != len(nodes) {
-		return nil, ErrFixedNativeScriptUnsupported
+		return nil, gate, ErrFixedNativeScriptUnsupported
 	}
-	return ordered, nil
+	if gate.ID != "" {
+		if len(ordered) < 3 || ordered[len(ordered)-1].ID != gate.ID {
+			return nil, gate, ErrFixedNativeScriptUnsupported
+		}
+		// Apply the same terminal gate contract as the single-script workflow.
+		ordered = ordered[:len(ordered)-1]
+		last := ordered[len(ordered)-1]
+		pair := run
+		pair.WorkflowSnapshot.Nodes = []domain.WorkflowNode{last, gate}
+		pair.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{Source: last.ID, Target: gate.ID}}
+		pair.Nodes = map[string]*domain.NodeRun{last.ID: run.Nodes[last.ID], gate.ID: run.Nodes[gate.ID]}
+		if _, _, err := fixedNativeWorkflowNodes(pair); err != nil {
+			return nil, gate, err
+		}
+	}
+	if len(ordered) > nativeChainLimit {
+		return nil, gate, ErrFixedNativeScriptUnsupported
+	}
+	return ordered, gate, nil
 }
 
 func nativeChainID(runID, nodeID string, index int) (string, error) {
@@ -112,7 +141,7 @@ func chainTask(run domain.Run, node domain.WorkflowNode, index int, identity str
 // Budget the complete envelope at admission, including base64-encoded task
 // snapshots and room for a receipt on every stage.
 func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
-	nodes, err := nativeChain(run)
+	nodes, _, err := nativeChain(run)
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}
@@ -168,14 +197,17 @@ func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph 
 		}
 		return nil
 	}
-	if len(e.Reworks) != 0 || len(e.Prior) >= nativeChainLimit || command.nativeApproval != nil || len(e.Prior) == 0 && e.Identity != "" || len(e.Prior) > 0 && !domain.ValidRunnerWorkspaceIdentity(e.Identity) {
+	if len(e.Reworks) != 0 || len(e.Prior) >= nativeChainLimit || command.nativeApproval != nil && len(e.Prior) == 0 || len(e.Prior) == 0 && e.Identity != "" || len(e.Prior) > 0 && !domain.ValidRunnerWorkspaceIdentity(e.Identity) {
 		return ErrFixedNativeScriptConflict
 	}
 	var nodes []domain.WorkflowNode
 	var err error
 	if graph {
-		nodes, err = nativeChain(command.run)
-		if err != nil || len(e.Prior) >= len(nodes) || command.run.Status == "succeeded" && len(e.Prior) != len(nodes)-1 {
+		var gate domain.WorkflowNode
+		nodes, gate, err = nativeChain(command.run)
+		if err != nil || len(e.Prior) >= len(nodes) || (command.run.Status == "succeeded" || command.nativeApproval != nil) && len(e.Prior) != len(nodes)-1 ||
+			command.nativeApproval != nil && gate.ID != command.nativeApproval.NodeID ||
+			gate.ID != "" && command.nativeApproval == nil && (command.run.Status == "succeeded" || !freshChainNode(command.run.Nodes[gate.ID])) {
 			return ErrFixedNativeScriptConflict
 		}
 		for _, n := range nodes[len(e.Prior)+1:] {

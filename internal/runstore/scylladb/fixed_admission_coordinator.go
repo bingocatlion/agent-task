@@ -633,8 +633,11 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 			len(run.RepositoryContexts()) > 0 && (!runner.SupportsVerifiedGitCheckout() || !runner.SupportsReportedOutputs()) {
 			return 0, runstore.ErrRunTargetUnavailable
 		}
-		if isNativeChain(run) && (!c.runs.nativeCleanup || !runner.SupportsBoundScriptChain()) {
-			return 0, ErrFixedNativeScriptUnsupported
+		if isNativeChain(run) {
+			_, gate, err := nativeChain(run)
+			if err != nil || !c.runs.nativeCleanup || !runner.SupportsBoundScriptChain() || gate.ID != "" && !c.runs.nativeApprovals {
+				return 0, ErrFixedNativeScriptUnsupported
+			}
 		}
 		if c.runs.nativeCleanup && !runner.SupportsBoundWorkspaceIdentity() {
 			if _, err := fixedNativeScriptNode(run); err == nil {

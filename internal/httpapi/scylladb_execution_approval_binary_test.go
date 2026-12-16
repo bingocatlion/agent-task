@@ -8,16 +8,28 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
 )
 
 func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *testing.T) {
+	runScyllaBinaryApproval(t, "")
+}
+
+func TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask(t *testing.T) {
+	for _, action := range []string{"approve", "reject", "cancel"} {
+		t.Run(action, func(t *testing.T) { runScyllaBinaryApproval(t, action) })
+	}
+}
+
+func runScyllaBinaryApproval(t *testing.T, chainAction string) {
 	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
@@ -57,7 +69,7 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 	}, owner, http.StatusOK, nil)
 	const proof = "Mantis Scylla approved original native attempt"
 	const filePath = "approval-proof.txt"
-	call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: workflowID, Name: "Native proof approval",
+	workflow := domain.WorkflowDefinition{ID: workflowID, Name: "Native proof approval",
 		ProjectID: projectID, SandboxProfileID: sandboxID,
 		Nodes: []domain.WorkflowNode{
 			{ID: "proof", Name: "Proof", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
@@ -66,7 +78,14 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 			{ID: "gate", Name: "Review Runner proof", Type: "approval"},
 		},
 		Edges: []domain.WorkflowEdge{{ID: "proof-gate", Source: "proof", Target: "gate", When: "success"}},
-	}, owner, http.StatusOK, nil)
+	}
+	if chainAction != "" {
+		workflow.Nodes = append(workflow.Nodes, domain.WorkflowNode{ID: "prepare", Name: "Prepare", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1, Script: "printf 'prepare chain log\\n'; printf once >> state.txt", ArtifactOutputs: []domain.ArtifactContract{{Name: "state", Path: "state.txt", Required: true}}})
+		workflow.Nodes[0].Script = `[ "$(/bin/cat state.txt)" = once ] || exit 12
+` + workflow.Nodes[0].Script
+		workflow.Edges = append(workflow.Edges, domain.WorkflowEdge{ID: "prepare-proof", Source: "prepare", Target: "proof", When: "success"})
+	}
+	call(base, http.MethodPut, "/api/workflows", workflow, owner, http.StatusOK, nil)
 	call(base, http.MethodPost, "/api/workflows/"+workflowID+"/publish", nil, owner, http.StatusOK, nil)
 	var platformToken struct{ Token string }
 	call(base, http.MethodPost, "/api/auth/tokens", map[string]string{"name": "Hub dispatch"}, owner, http.StatusCreated, &platformToken)
@@ -101,9 +120,11 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 	second := startMongoFixtureProcess(t, root, "scylla-api-review", executionBin, env,
 		"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0")
 	reviewURL := executionProcessURL(t, ctx, second)
-	t.Run("issue_closure", func(t *testing.T) {
-		verifyScyllaBinaryIssueClosure(t, ctx, base, reviewURL, projectID, reviewer, viewer, outsider, reviewerID)
-	})
+	if chainAction == "" {
+		t.Run("issue_closure", func(t *testing.T) {
+			verifyScyllaBinaryIssueClosure(t, ctx, base, reviewURL, projectID, reviewer, viewer, outsider, reviewerID)
+		})
+	}
 	path := "/api/runs/" + receipt.RunID
 	var run domain.Run
 	awaitMongoWorkbench(t, ctx, "original native Runner reaches the review gate", func() bool {
@@ -155,6 +176,55 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	var held scylladb.FixedRunAdmission
+	var originalClaim scylladb.FixedWorkerClaim
+	var runs *scylladb.RunsRepo
+	var firstTask domain.RunnerTask
+	var logs runstore.LogPage
+	if chainAction != "" {
+		runs, err = scylladb.OpenRunsRepo(ctx, writer, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		held, ok, err = runs.ReadFixedRunAdmission(ctx, run.ID)
+		if err != nil || !ok || held.State != scylladb.FixedAdmissionHeld || held.Run.Generation < 1 || held.Run.Revision != run.Revision || held.Run.OwnerInstanceID != "" || !held.Run.LeaseUntil.IsZero() || len(held.Run.Artifacts) != 2 {
+			t.Fatalf("waiting chain lost its held ticket or retained a lease: %v", err)
+		}
+		originalClaim, ok, err = runs.ReadCurrentFixedWorkerClaim(ctx, run.ID)
+		if err != nil || !ok || originalClaim.Ticket != held.Ticket || originalClaim.Live {
+			t.Fatalf("waiting claim changed: %v", err)
+		}
+		first, err := scylladb.BuildFixedNativeScriptTask(held.Run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstTask, ok = tasks.RunnerTask(first.ID)
+		if !ok || firstTask.Attempt != 1 || firstTask.Status != domain.RunnerTaskSuccess || firstTask.Outputs == nil {
+			t.Fatal("missing original prepare receipt")
+		}
+		intent, ok, err := runs.ReadFixedNativeScript(ctx, run.ID)
+		if err != nil || !ok || intent.Task.NodeID != "proof" || intent.Task.ExpectedWorkspaceIdentity != firstTask.Outputs.WorkspaceIdentity {
+			t.Fatalf("wrong continuation: %v", err)
+		}
+		taskID = intent.Task.ID
+		call(reviewURL, http.MethodGet, path+"/logs", nil, viewer, http.StatusOK, &logs)
+		var start, end int64
+		for _, log := range logs.Logs {
+			if log.Context.Attempt != 1 {
+				continue
+			}
+			if strings.Contains(log.Body, "prepare chain log") {
+				start = log.Sequence
+			}
+			if strings.Contains(log.Body, proof) {
+				end = log.Sequence
+			}
+		}
+		if start <= 0 || end <= start {
+			t.Fatal("missing ordered script logs")
+		}
+	}
 	scriptAttempt, found := tasks.RunnerTask(taskID)
 	if !found || scriptAttempt.Attempt != 1 || scriptAttempt.Status != domain.RunnerTaskSuccess || scriptAttempt.StartedAt == nil {
 		t.Fatal("waiting run did not retain the successful original script attempt")
@@ -177,7 +247,87 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 		Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
 	call(reviewURL, http.MethodGet, path, nil, outsider, http.StatusForbidden, nil)
 	call(reviewURL, http.MethodPost, path+"/approve", decision, viewer, http.StatusForbidden, nil)
-	call(reviewURL, http.MethodPost, path+"/approve", decision, reviewer, http.StatusOK, nil)
+	if chainAction != "" {
+		stage, ok, err := runs.ReadFixedRunAdmission(ctx, run.ID)
+		if err != nil || !ok || stage.Ticket != held.Ticket || stage.Run.Revision != waitingRevision || stage.Run.Generation != held.Run.Generation || stage.Run.OwnerInstanceID != "" || !stage.Run.LeaseUntil.IsZero() {
+			t.Fatalf("replacement Worker changed gate: %v", err)
+		}
+		// A revoked reviewer must lose access even through the peer API.
+		setReviewerRole := func(from, to string) {
+			t.Helper()
+			var project domain.Project
+			call(base, http.MethodGet, "/api/projects/"+projectID, nil, owner, http.StatusOK, &project)
+			if project.ID != projectID || project.OwnerID != ownerID || project.MembersVersion == "" {
+				t.Fatal("owner read did not return the current project roster version")
+			}
+			i := slices.IndexFunc(project.Members, func(m domain.ProjectMember) bool { return m.UserID == reviewerID })
+			if i < 0 || project.Members[i].Role != from {
+				t.Fatalf("expected reviewer %d to have role %q before update", reviewerID, from)
+			}
+			project.Members[i].Role = to
+			call(base, http.MethodPut, "/api/projects", project, owner, http.StatusOK, nil)
+		}
+		setReviewerRole(domain.ProjectRoleMember, domain.ProjectRoleViewer)
+		call(reviewURL, http.MethodPost, path+"/"+chainAction, decision, reviewer, http.StatusForbidden, nil)
+		setReviewerRole(domain.ProjectRoleViewer, domain.ProjectRoleMember)
+		call(reviewURL, http.MethodPost, path+"/reject", domain.RejectRequest{NodeID: "gate", TargetID: "proof", Expected: decision.Expected}, reviewer, http.StatusBadRequest, nil)
+		call(reviewURL, http.MethodPost, path+"/"+chainAction, decision, reviewer, http.StatusOK, nil)
+		call(base, http.MethodPost, path+"/approve", decision, reviewer, http.StatusConflict, nil)
+		call(base, http.MethodPost, path+"/reject", decision, reviewer, http.StatusConflict, nil)
+		want := map[string]string{"approve": "succeeded", "reject": "failed", "cancel": "cancelled"}[chainAction]
+		awaitMongoWorkbench(t, ctx, "original chain ticket released after cleanup", func() bool {
+			worker.requireRunning(t)
+			call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
+			return byKey.ID == receipt.RunID && byKey.Settled
+		})
+		final, ok, err := runs.ReadFixedRunAdmission(ctx, run.ID)
+		if err != nil || !ok || final.State != scylladb.FixedAdmissionReleased || final.Run.ID != receipt.RunID || final.Run.Status != want || final.Run.WorkspaceCleanedAt.IsZero() || final.Run.Generation != held.Run.Generation || final.Run.Revision <= waitingRevision || final.Run.OwnerInstanceID != "" || !final.Run.LeaseUntil.IsZero() || final.Ticket.Sequence != held.Ticket.Sequence || final.Ticket.Epoch != held.Ticket.Epoch || final.Ticket.Version != held.Ticket.Version+1 || final.Ticket.OperationID == held.Ticket.OperationID || final.Ticket.RunnerID != runnerID || final.Ticket.RunID != run.ID {
+			t.Fatalf("incorrect release: %v", err)
+		}
+		claim, ok, err := runs.ReadCurrentFixedWorkerClaim(ctx, run.ID)
+		if err != nil || !ok || claim != originalClaim {
+			t.Fatalf("lost original claim: %v", err)
+		}
+		var after runstore.LogPage
+		call(reviewURL, http.MethodGet, path+"/logs", nil, viewer, http.StatusOK, &after)
+		if !reflect.DeepEqual(logs, after) || len(final.Run.Artifacts) < 2 || !slices.Equal(final.Run.Artifacts[:2], held.Run.Artifacts) {
+			t.Fatal("script history changed")
+		}
+		for _, before := range []domain.RunnerTask{firstTask, scriptAttempt} {
+			if got, found := tasks.RunnerTask(before.ID); !found || !reflect.DeepEqual(got, before) {
+				t.Fatal("Runner receipt changed")
+			}
+		}
+		assertArtifact()
+		if chainAction != "approve" {
+			awaitMongoWorkbench(t, ctx, "non-success reaches original Hub task", func() bool {
+				result := hub.submit()
+				return result.RunID == receipt.RunID && result.TaskID == receipt.TaskID && result.Key == receipt.Key && result.Status == want
+			})
+			if data, err := os.ReadFile(hub.checklist); err != nil || string(data) != mongoWorkbenchChecklist {
+				t.Fatal("unsuccessful gate changed checklist")
+			}
+			gate := final.Run.Nodes["gate"]
+			if gate.Status != want || gate.Approval != nil || gate.Attempt != 1 {
+				t.Fatal("non-approved gate recorded an approval")
+			}
+			if chainAction == "reject" {
+				if len(final.Run.Artifacts) != 3 || final.Run.Artifacts[2].NodeID != "gate" {
+					t.Fatal("missing rejection decision")
+				}
+				var body string
+				call(reviewURL, http.MethodGet, path+"/artifacts/"+url.PathEscape(final.Run.Artifacts[2].ID), nil, viewer, http.StatusOK, &body)
+				if !strings.Contains(body, "Rejected by") || !strings.Contains(body, reviewNote) || !strings.Contains(body, "scylla-fixture-reviewer") {
+					t.Fatal("missing authenticated rejection")
+				}
+			} else if len(final.Run.Artifacts) != 2 {
+				t.Fatal("cancel generated a decision")
+			}
+			return
+		}
+	} else {
+		call(reviewURL, http.MethodPost, path+"/approve", decision, reviewer, http.StatusOK, nil)
+	}
 	call(base, http.MethodPost, path+"/approve", decision, reviewer, http.StatusConflict, nil)
 	hub.verifyReviewedChecklist(receipt.RunID, receipt.Key)
 	call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
@@ -218,6 +368,9 @@ func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *test
 	}
 	t.Logf("real Scylla API, Worker and native Runner approved run %s for original Hub task %s via dispatch key %s", run.ID, hub.taskID, receipt.Key)
 
+	if chainAction != "" {
+		return
+	}
 	t.Run("active_cancellation", func(t *testing.T) {
 		var sessionCapabilities struct {
 			RunCancellationMode          string

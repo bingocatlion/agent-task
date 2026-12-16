@@ -147,3 +147,39 @@ func TestScyllaExecutionFixedNativeChainStopsAndRetainsWorkspace(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeChainTerminalGateShape(t *testing.T) {
+	proposal := func() domain.Run {
+		run, d := projectAutoProposal("chain-terminal-gate", 8, false)
+		run.ID, _ = RunIDForDispatch(d.ProjectID, d.DispatchKey)
+		addTestChain(&run)
+		w := &run.WorkflowSnapshot
+		w.Nodes = append([]domain.WorkflowNode{{ID: "review", Type: "approval"}}, w.Nodes...)
+		w.Edges = append(w.Edges, domain.WorkflowEdge{Source: "last", Target: "review", When: "success"})
+		run.Nodes["review"] = &domain.NodeRun{NodeID: "review", Status: "pending"}
+		return run
+	}
+	run := proposal()
+	scripts, gate, err := nativeChain(run)
+	if err != nil || len(scripts) != 3 || scripts[2].ID != "last" || gate.ID != "review" || ValidateFixedNativeWorkflow(run) != nil {
+		t.Fatalf("valid out-of-order gate: %v", err)
+	}
+	for name, mutate := range map[string]func(*domain.WorkflowDefinition){
+		"middle": func(w *domain.WorkflowDefinition) {
+			w.Edges[0].Target = "review"
+			w.Edges[2].Source = "review"
+			w.Edges[2].Target = "last"
+		},
+		"rework":   func(w *domain.WorkflowDefinition) { w.Nodes[0].RejectTo = "last" },
+		"retries":  func(w *domain.WorkflowDefinition) { w.Nodes[0].MaxAttempts = 2 },
+		"script":   func(w *domain.WorkflowDefinition) { w.Nodes[0].Script = "true" },
+		"failure":  func(w *domain.WorkflowDefinition) { w.Edges[2].When = "failure" },
+		"multiple": func(w *domain.WorkflowDefinition) { w.Nodes[1] = domain.WorkflowNode{ID: "last", Type: "approval"} },
+	} {
+		invalid := proposal()
+		mutate(&invalid.WorkflowSnapshot)
+		if ValidateFixedNativeWorkflow(invalid) == nil {
+			t.Errorf("admitted invalid chain gate: %s", name)
+		}
+	}
+}

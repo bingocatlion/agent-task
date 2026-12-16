@@ -73,6 +73,7 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 		}
 		var approval domain.WorkflowNode
 		if isChainTask(proposed.ID) {
+			_, approval, err = nativeChain(command.run)
 			if !r.nativeCleanup {
 				return FixedNativeScript{}, ErrFixedNativeScriptUnsupported
 			}

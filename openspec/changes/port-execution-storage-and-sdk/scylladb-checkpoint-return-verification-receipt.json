@@ -439,7 +439,7 @@
         "cleanup.log": "85698f30dad450c70f5ecf65073be90330c45be255b9bbd018776c3390d26005"
       }
     },
-    "remaining": "Fenced post-write candidate audit, reconciliation back to ScyllaDB, independent readback and verified resumption of the restored writer.",
+    "remaining": "Restore the audited Run, dispatch, approval, Runner, artifact and workspace checkpoint evidence to ScyllaDB, independently read back the final state and prove the authenticated restored writer can resume while keeping the other stores fenced.",
     "storedRunnerFailureDiagnostic": {
       "applicationCommit": "7a5a1062c51612ae482c51929d0b85fb51cda278",
       "testCommit": "fdc5f6e6",
@@ -541,13 +541,38 @@
     },
     "workspaceCheckpointRecoveryCandidate": {
       "source": "f96f23953d3ea794dae2cf7e40178964407b02ec",
-      "status": "verification_pending",
+      "status": "verified",
       "rootCauses": [
         "The existing SQL 064 role manifest never authorized checkpoint publication.",
         "The scoped SQL 065 API did not allow the internal Runner checkpoint service route."
       ],
       "scope": "Opt-in hashed Worker checkpoint permissions; control-token and lease-bound project Runner archive transport; audit of original ordinary checkpoint manifests and bytes. Legacy grant manifests preserve their hashes.",
-      "focusedRaceTests": "Grant profile, historical date precision, unrelated project and missing lease rejection, and existing checkpoint controls passed."
+      "focusedRaceTests": "Grant profile, historical date precision, unrelated project and missing lease rejection, and existing checkpoint controls passed.",
+      "integratedCommit": "e5d9425e9ed523679b571eeade96bd362b44c7e8",
+      "case": "TestMySQLScyllaProjectReverseRows",
+      "seconds": 329.84,
+      "skips": 0,
+      "testExit": 0,
+      "harnessExit": 0,
+      "cleanupExit": 0,
+      "verified": [
+        "Role-specific worker checkpoint grants retain the independently verified scope and legacy manifest behavior.",
+        "Original Runner artifact bytes, checkpoint archive, Runner workspace cleanup and admission release were verified.",
+        "Ordinary API and Worker restarted and returned the original approved Run by key without changing the first dispatch receipt.",
+        "A read-only candidate snapshot verified the first dispatch and settled rows with both original stores pinned and fenced.",
+        "Writable candidate, missing source proof and wrong authority were refused. Two independent audits reproduced the same report."
+      ],
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-f96f2395.ahKX8Dwx",
+      "evidenceSHA256": {
+        "source.log": "d176bda8d63f97e2b7248b52509aebbb37799f59bad28b9e9a49013cff62c4f0",
+        "build-info.log": "fa65d7bb633eaa34fd689c9ee34e6a66bd0ac46c149f01995617c076d00905e5",
+        "binaries.sha256": "a60846c2671d53b260607ef84b577bd3009ac047ff4e569852f885ad6f28d163",
+        "evidence/test.log": "ccfbe225b9a16a4d0e43897cee14702c187c0fad32578dc0c0095219aaf11743",
+        "evidence/cleanup.log": "a1106625d7f881c7406d07fcf465ecf0b2e1a89a2d0117bd020d05ca5eb500fb",
+        "workspace-inventory.log": "3672e77c897223ff6eb64f6b7e8b6fa95bdbf6df75b48144c52ad7dd7845494b"
+      },
+      "integratedRaceLog": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-integrated.3z0dvwXU/test.log",
+      "integratedRaceSHA256": "4463631fe4eebfa112e5139d371b3e85ea7d57bd1548f8f21d19b63abe24c0e9"
     }
   }
 }

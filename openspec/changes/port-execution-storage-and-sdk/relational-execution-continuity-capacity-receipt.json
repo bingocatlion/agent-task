@@ -2680,5 +2680,45 @@
       "04-A/round-2.json": "dda21c43efb60efbbc4ead5f8d54e1c40da6432b4dc876233cd3e5e3ba109e4a",
       "04-A/round-3.json": "909588e454f514698570d7d6f3079f34413c93a6aa4147a2bef13c8ed849316d"
     }
+  },
+  "preferredBoundedMySQLDispatchIntegration": {
+    "testedSource": "2c85f732dc57be309b7330bd2f179d5c205c0b52",
+    "integratedCommit": "99de49b8a8c9a76705a97abd78691e22886fbef3",
+    "verifiedIntegratedFileBlobs": 11,
+    "priorMeasuredProductionBaseline": "0393226bb9c47d566048caac0c099c69bad5d6ae",
+    "priorSameHostRunID": 49796127449,
+    "scope": [
+      "Per-project and explicitly selected Runner FIFO prefix, bounded by request count, snapshot bytes, node rows and event rows.",
+      "Skip redundant Agent defaults reads for workflows with no Agent nodes.",
+      "Keep original fallback path and exclude the dedicated SQL 065 scoped runtime from batching.",
+      "Record writer validation, batch admission, persistence, receipts and service measurements without changing threshold or database durability."
+    ],
+    "mysqlLiveRace": {
+      "version": "8.4.13",
+      "topLevelTests": 5,
+      "skips": 0,
+      "testExit": 0,
+      "cleanupVerified": true
+    },
+    "localGoRace": {
+      "topLevelTests": 10,
+      "subtests": 4,
+      "testExit": 0,
+      "skips": 0
+    },
+    "reportParserTests": {
+      "topLevelTests": 7,
+      "testExit": 0,
+      "skips": 0
+    },
+    "integratedStrictCapacityVerified": false,
+    "targetDeploymentTopologyVerified": false,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-dispatch-2c85f732.CWSk8TXP",
+    "evidenceSHA256": {
+      "source.log": "9a2fdc0708fea6c29356b4ae54c37fd6d2e131a64f629b3872292ebb13a71a15",
+      "mysql.log": "8faa2f1d323f6da86b9f004124f5fe3bec4a4c3482f213a0bd6bc63e1f170a3a",
+      "test.log": "f620137345e256562aede99f91e87d8644aa9df5701e2aa6cb3fa4a58b3291e6",
+      "cleanup.log": "27d2a9db5b82c8fbdef6ce4ef4c76ff10c19d44e794a43d579260350407103c7"
+    }
   }
 }

@@ -2132,5 +2132,24 @@
         "03-B/round-3.json": "6d739ee35be73066d9e4e28fb717af33f8185b5b13e66c8b92b6388fed995707"
       }
     }
+  },
+  "hostedLinuxByteBoundedAioComparison": {
+    "baselineCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
+    "candidateCommit": "0393226bb9c47d566048caac0c099c69bad5d6ae",
+    "workflowCommit": "32d59f07735ca956e18bac771679e7ae937c06ee",
+    "runID": 49779526571,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49779526571",
+    "status": "in_progress",
+    "previousComparisonRunID": 49771812312,
+    "perRequestAnalysisSHA256": "be985f9df55e9e9ae7c88d19f88fab62522aad8f7a1147b3a8f741f60ced76da",
+    "scope": "Same hosted Linux ARM64 runner with independently rebuilt binaries and one fresh pinned MySQL per arm, order A B B A, native Runner and unchanged strict server timing",
+    "batchBudget": {
+      "maxReadyRequests": 32,
+      "snapshotBytes": 524288,
+      "nodeRows": 1024,
+      "eventRows": 256,
+      "deliberateWaitMilliseconds": 0
+    },
+    "targetDeploymentTopologyVerified": false
   }
 }

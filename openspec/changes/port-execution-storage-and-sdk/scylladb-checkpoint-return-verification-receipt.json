@@ -439,7 +439,7 @@
         "cleanup.log": "85698f30dad450c70f5ecf65073be90330c45be255b9bbd018776c3390d26005"
       }
     },
-    "remaining": "Successful actual Runner output, approval, ordinary restart, identity replay and audited rollback",
+    "remaining": "Fenced post-write candidate audit, reconciliation back to ScyllaDB, independent readback and verified resumption of the restored writer.",
     "storedRunnerFailureDiagnostic": {
       "applicationCommit": "7a5a1062c51612ae482c51929d0b85fb51cda278",
       "testCommit": "fdc5f6e6",
@@ -450,6 +450,31 @@
       "evidenceSHA256": {
         "test.log": "49c750bcd58b4444d834209ca526acf33f72b1295971c2a7355a6146fc53f2fd",
         "cleanup.log": "5019b3ced9a85eb180e93b489e11b7ca7a8d00b72557bf78a1d60fcb35a2a1c1"
+      }
+    },
+    "ordinaryRuntimeVerified": {
+      "applicationCommit": "7a5a1062c51612ae482c51929d0b85fb51cda278",
+      "testedSource": "fdc5f6e65eacf0bea93031165a253ebca79761da",
+      "fixture": "Two independent MySQL 8.4.13 instances, authenticated TLS ScyllaDB, ordinary API and Worker with verified host TLS and project authorization, real Runner using the unchanged Docker sandbox",
+      "case": "TestMySQLScyllaProjectReverseRows",
+      "seconds": 130.03,
+      "testExit": 0,
+      "harnessExit": 0,
+      "cleanupExit": 0,
+      "sandboxImageID": "sha256:43ff9b0b93bb2c415cdf2deb5288fbf5a0efd37458100f7bfd430c34a81e5d00",
+      "verified": [
+        "Prepared ordinary role grants and SQL 065 authority are independently verified against the sealed sources.",
+        "Cross-project writes are refused; the authorized first dispatch creates one Run.",
+        "The native Runner returns the script result and human approval persists.",
+        "The ordinary API and Worker restart in the post-write phase and replay the original approved Run and exact first dispatch receipt."
+      ],
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-ordinary-verified.WlX19gjx",
+      "evidenceSHA256": {
+        "test.log": "e213d1c24d69edbca6edb9c00845dbb938917a22c17446308a87b0aa5bc935f6",
+        "fixture.log": "c792fa44971c02ab62c8845c6cb56179ab91af91fdb3f25f83a622708942431d",
+        "cleanup.log": "3a6f5b1007cfcdc4944933d0df5adc6c62b425be81b46b97cca70ee7707b67d6",
+        "image.txt": "5e9d4511842f41dbbf10304f06097e2187b037d24f1fefe922c82d4bea045bad",
+        "preflight.log": "8b96a181c331161ddcf5a4b0a6b771e1715574f812f4ae132acab170461b036a"
       }
     }
   }

@@ -1323,6 +1323,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 原版六轮新派发服务端 p95 有一轮严格低于 100 ms。优化版六轮有四轮通过，超线两轮为 102.583 和 100.826 ms。十二轮重放均达标，p95 为 28.858 至 39.463 ms。原版第二组的尖峰达到 288.452 ms，同轮 SQL 批等待 p95 为 216.408 ms，持久化 p95 为 9.237 ms，请求体读取 p95 为 0.009 ms。优化版两次超线的批等待 p95 分别为 20.409 和 23.163 ms，持久化 p95 分别为 32.580 和 32.396 ms。当前样本可区分排队、持久化与网络往返，仍需相关请求的分段证据定位优化版尾延迟。容量门槛及目标物理拓扑继续开放。 [容量回执](relational-execution-continuity-capacity-receipt.json)。
 
+逐请求对齐两个优化版样本的第三轮，均出现 1、16、3 的先后分批，随后三条各等待约 41 至 45 ms。新候选 `0393226b` 按原有快照字节、节点行数与事件行数上限选取已排队的连续请求，最多 32 条，沿用原事务和幂等回执。真实 MySQL 的 24 并发回归以两次回执插入完成，全部原键复现同一 Run。已启动独立同机四组对照，继续沿用原服务端指标、负载、持久性和故障恢复门槛。 [容量对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49779526571)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
@@ -1760,6 +1762,8 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 隔离候选 `681ee53e` 在本机认证 ScyllaDB 和两套独立 MySQL 上追加 SQL 065，保持两个普通账号锁定时独立复验授权回执。测试耗时 126.96 秒，清理后两套 MySQL 容器与网络均为零。Go 测试和清理退出 0，外层启动脚本退出 1。
 
 `7a5a1062` 的真实运行用例确认 API 和 Worker 带验证过的会话配置启动。两个越界派发请求返回 403，范围内任务返回 201，真实 Runner 领取后提交失败结果。`fdc5f6e6` 采集到节点与任务的同一错误，隔离夹具缺少 Docker MCP 辅助进程所需的 Linux ARM64 Runner。补齐同版本辅助二进制后重新联验。正式审批回写、运行重启后原身份与幂等回执、回退继续验收。 [授权与运行测试回执](scylladb-checkpoint-return-verification-receipt.json)。
+
+补齐同版本 Linux ARM64 辅助 Runner，并按原 Dockerfile 预构建同一镜像后，`fdc5f6e6` 在两套独立 MySQL 和认证 TLS ScyllaDB 上通过实际业务用例。普通角色通过 TLS 启动，真实 Runner 执行，审批持久化。API 与 Worker 重启后，原键复现同一已审批 Run，首次派发回执逐字节一致，未新增派发。用例耗时 130.03 秒，测试、夹具及清理均退出 0。写后数据还需经独立审计恢复到 ScyllaDB，并验证恢复后的写入权。 [认证三库验收回执](scylladb-checkpoint-return-verification-receipt.json)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

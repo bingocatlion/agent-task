@@ -149,6 +149,7 @@ func setupMongoExecutionHTTP(ctx context.Context, e *engine.Engine, stores *exec
 	}
 	if stores.Insights != nil {
 		storage.Insights = stores.Insights
+		storage.BusinessReports = stores.Deliveries
 	}
 	if endpoints.Role == "worker" {
 		srv.Handler = workerHandler(e)

@@ -221,6 +221,7 @@ func openMongoAnalyticsAPI(t *testing.T, ctx context.Context, db *mongo.Database
 	}
 	if enableInsights {
 		storage.Insights = stores.Insights
+		storage.BusinessReports = stores.Deliveries
 	}
 	router, background, err := NewFixedExecutionServer(ctx, api, storage)
 	if err != nil {

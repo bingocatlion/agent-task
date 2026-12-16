@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/repositorystore"
 )
 
@@ -29,6 +31,11 @@ func TestMongoBusinessConversationAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := stores.Deliveries
+	user, err := stores.Accounts.RefreshIdentity(domain.User{LoginName: "conversation-report-operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := projectstore.BusinessReportActor{UserID: user.ID, LoginName: user.LoginName, AllowlistedAdmin: true}
 	mr := deliverystore.ConversationMR{DeliveryMR: domain.DeliveryMR{RepositoryID: repo.ID, Project: "gitlab:git.example.org/team/repo", IID: 8, URL: remote + "/-/merge_requests/8"}, RegisteredBy: owner}
 	keys, err := ledger.RegisterConversationMRs(ctx, "one", "issue-one", []deliverystore.ConversationMR{mr})
 	if err != nil || len(keys) != 1 {
@@ -64,6 +71,13 @@ func TestMongoBusinessConversationAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1)
+	reportFilter := filter
+	reportFilter.ProjectIDs = nil
+	report, err := peer.Deliveries.BusinessDomainReport(ctx, "unclassified", reportFilter, actor)
+	if err != nil || report.Delivery.DirectDelivered != 1 || report.Summary.WeeklyDeliveredIssues != 1 ||
+		report.Summary.ConversationTokens != 41 || report.Summary.ConversationIssuesDelivered != 1 {
+		t.Fatalf("complete conversation report: %+v %v", report, err)
+	}
 	if _, err := ledger.BusinessDeliveryInput(ctx, filter, 12, false); err == nil {
 		t.Fatal("workspace actor gained unclassified report permission")
 	}
@@ -71,4 +85,9 @@ func TestMongoBusinessConversationAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+	_, err = peer.Deliveries.BusinessDomainReport(ctx, "unclassified", reportFilter, actor)
+	app, ok := apperr.As(err)
+	if !ok || app.Kind != apperr.Unavailable || app.Fields["code"] != "business_report_evidence_unavailable" {
+		t.Fatalf("withdrawn conversation proof returned a report: %v", err)
+	}
 }

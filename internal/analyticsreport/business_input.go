@@ -179,6 +179,7 @@ type DeliveryTracker struct {
 	MissingMRObservations     int
 	MissingNativeRepositories int
 	AttributionDifferences    int
+	UnverifiedMergeEvidence   bool
 }
 
 // SummarizeTracker compares the exact identities and contributor times used

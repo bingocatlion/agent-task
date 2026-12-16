@@ -103,6 +103,27 @@ func (r *DeliveryRepo) classifiedBusinessRunReviews(ctx context.Context, receipt
 	return out, nil
 }
 
+// Conversation review authority belongs to the issue, not the primary
+// workspace or the user who registered the link.
+func (r *DeliveryRepo) businessConversationReview(ctx context.Context, issue domain.Issue) (businessRunReviews, error) {
+	var review businessRunReviews
+	for _, ref := range issue.DeliveryMRList() {
+		claim, state, valid, err := r.issueMRClassification(ctx, issue, ref, false)
+		if err != nil {
+			return businessRunReviews{}, err
+		}
+		if valid && claim.RunID == "" && state != "unknown" {
+			review.native = true
+			ref.State, ref.TargetBranch = state, claim.Row.TargetBranch
+		} else {
+			ref.State, ref.TargetBranch = "unknown", ""
+			review.missingObservations++
+		}
+		review.refs = append(review.refs, ref)
+	}
+	return review, nil
+}
+
 func (e businessRunReviews) applyTrackerItem(item *domain.AnalyticsDelivery, issue domain.Issue) {
 	item.MRs = e.refs
 	item.MRURL, item.MRProject, item.MRIID = "", "", 0

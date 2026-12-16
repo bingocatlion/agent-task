@@ -93,6 +93,9 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		storage.NotificationBindings != nil && storage.Notifications == nil {
 		return nil, nil, errors.New("fixed notification binding HTTP requires catalog, binding and trial adapters")
 	}
+	if storage.BusinessReports != nil && storage.BusinessDomains == nil {
+		return nil, nil, errors.New("business domain report requires a business domain catalog")
+	}
 	if storage.BusinessDomains != nil {
 		if _, ok := storage.Projects.(projectstore.BusinessDomains); !ok {
 			return nil, nil, errors.New("business domain catalog requires project assignment and history storage")
@@ -221,7 +224,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		registerInsightRoutes(g, &insightsHandlers{deps: d, store: storage.Insights})
 	}
 	if storage.BusinessDomains != nil {
-		registerBusinessDomainRoutes(g, &businessDomainsHandlers{deps: d, catalog: storage.BusinessDomains}, projects)
+		registerBusinessDomainRoutes(g, &businessDomainsHandlers{deps: d, catalog: storage.BusinessDomains, scopedReport: storage.BusinessReports}, projects)
 	}
 
 	registerFixedRepositoryRoutes(g, catalog)

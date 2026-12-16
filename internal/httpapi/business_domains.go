@@ -5,11 +5,13 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/projectstore"
 	"agentflow/internal/repo"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -30,16 +32,24 @@ type businessReportReader interface {
 	BusinessDomainReport(filter domain.AnalyticsFilter, projects []domain.Project, domains []domain.BusinessDomain) (domain.BusinessDomainReport, error)
 }
 
+// scopedBusinessReportReader resolves access and report data in the selected store.
+type scopedBusinessReportReader interface {
+	BusinessDomainReport(context.Context, string, domain.AnalyticsFilter, projectstore.BusinessReportActor) (domain.BusinessDomainReport, error)
+}
+
 type businessDomainsHandlers struct {
 	*deps
 	catalog        projectstore.BusinessDomainCatalog
 	reportProjects businessReportProjects
 	reportReader   businessReportReader
+	scopedReport   scopedBusinessReportReader
 	reports        businessReportCache
 }
 
 func registerBusinessDomainRoutes(g *gin.Engine, domains *businessDomainsHandlers, projects *projectsHandlers) {
-	if domains.reportProjects != nil && domains.reportReader != nil {
+	if domains.scopedReport != nil {
+		g.GET("/api/business-domain-report", domains.reportScoped)
+	} else if domains.reportProjects != nil && domains.reportReader != nil {
 		g.GET("/api/business-domain-report", domains.report)
 	}
 	g.GET("/api/business-domains", domains.domains)
@@ -144,6 +154,32 @@ func (h *businessDomainsHandlers) domains(c *gin.Context) {
 	}
 	c.JSON(200, saved)
 }
+func (h *businessDomainsHandlers) reportScoped(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	user, ok := h.requestUser(c.Request, true)
+	if !ok || user.ID <= 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	filter, err := businessReportFilter(c.Request.URL.Query())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	actor := projectstore.BusinessReportActor{UserID: user.ID, LoginName: user.LoginName,
+		AllowlistedAdmin: repo.IsAllowlistedPlatformAdmin(user.LoginName)}
+	result, err := h.scopedReport.BusinessDomainReport(c.Request.Context(), c.Query("businessDomainId"), filter, actor)
+	if err != nil {
+		if _, ok := apperr.As(err); !ok {
+			slog.Error("scoped business domain report failed", "error", err)
+			err = apperr.New(apperr.Unavailable, "业务域报表数据不可用").With("code", "business_report_storage_unavailable")
+		}
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *businessDomainsHandlers) report(c *gin.Context) {
 	uid, admin := businessDomainIdentity(h.deps, c.Request)
 	domains, err := h.catalog.BusinessDomains()

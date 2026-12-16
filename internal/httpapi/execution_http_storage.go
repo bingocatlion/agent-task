@@ -28,6 +28,7 @@ type ExecutionHTTPStorage struct {
 	Runs                 runstore.HTTPStore
 	Projects             projectstore.TeamStore
 	BusinessDomains      projectstore.BusinessDomainCatalog
+	BusinessReports      scopedBusinessReportReader
 	Insights             insightstore.Store
 	Accounts             accountstore.Store
 	Tokens               tokenstore.Store

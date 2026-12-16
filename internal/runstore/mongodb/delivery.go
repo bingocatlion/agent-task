@@ -22,8 +22,9 @@ import (
 const mrDeliveryStates = "execution_mr_delivery_states"
 
 type DeliveryRepo struct {
-	db       *mongo.Database
-	insights *InsightsRepo
+	db                               *mongo.Database
+	insights                         *InsightsRepo
+	businessReportHistoryUnavailable bool
 }
 
 var _ deliverystore.Conversation = (*DeliveryRepo)(nil)

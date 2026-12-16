@@ -69,6 +69,13 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 	var missingNativeRepositories, missingObservations int
 	for _, item := range items {
 		review := reviews[item.RunID]
+		if item.DirectDelivery {
+			var err error
+			review, err = r.businessConversationReview(ctx, byID[item.IssueID])
+			if err != nil {
+				return nil, err
+			}
+		}
 		if !review.native {
 			legacyItems = append(legacyItems, item)
 			continue

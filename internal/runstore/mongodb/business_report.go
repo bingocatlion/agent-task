@@ -18,6 +18,27 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+// BusinessDomainReport exposes the shared report only when its authorized
+// snapshot accounts for every material source used by the response.
+func (r *DeliveryRepo) BusinessDomainReport(ctx context.Context, selection string, filter domain.AnalyticsFilter, actor projectstore.BusinessReportActor) (domain.BusinessDomainReport, error) {
+	in, err := r.BusinessReportInput(ctx, selection, filter, actor)
+	if err != nil {
+		return domain.BusinessDomainReport{}, err
+	}
+	tracker := in.Tracker
+	if in.External == nil || in.Verified == nil || tracker == nil ||
+		tracker.MissingMRObservations > 0 || tracker.MissingNativeRepositories > 0 ||
+		tracker.AttributionDifferences > 0 || tracker.UnverifiedMergeEvidence {
+		return domain.BusinessDomainReport{}, apperr.New(apperr.Unavailable, "业务域报表的交付证据尚不完整").
+			With("code", "business_report_evidence_unavailable")
+	}
+	var out domain.BusinessDomainReport
+	if err := in.PopulateDelivery(&out); err != nil {
+		return domain.BusinessDomainReport{}, err
+	}
+	return out, nil
+}
+
 // BusinessReportInput resolves a named selection and its evidence in one
 // primary snapshot. Callers supply an authenticated actor and the date window;
 // project IDs and visibility come exclusively from the snapshot.
@@ -37,6 +58,10 @@ func (r *DeliveryRepo) BusinessReportInput(ctx context.Context, selection string
 		projects, domains, err := r.readBusinessReportScope(ctx, selection, actor)
 		if err != nil {
 			return zero, err
+		}
+		if len(projects) > 0 && r.businessReportHistoryUnavailable {
+			return zero, apperr.New(apperr.Unavailable, "业务域报表缺少已验证的迁移历史").
+				With("code", "business_report_history_unavailable")
 		}
 		scope := filter
 		scope.ProjectIDs = make([]string, 0, len(projects))

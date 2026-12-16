@@ -74,7 +74,9 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 		ProjectSchedules: &ProjectSchedulesRepo{db: db},
 	}
 	if audit.Version >= 24 {
-		stores.Deliveries = &DeliveryRepo{db: db}
+		// The guarded migration transfer does not carry the source MR
+		// ledger. Its archive cannot establish a complete native report.
+		stores.Deliveries = &DeliveryRepo{db: db, businessReportHistoryUnavailable: stageVersion != 0}
 	}
 	if audit.Version >= 25 {
 		stores.Insights = &InsightsRepo{db: db}

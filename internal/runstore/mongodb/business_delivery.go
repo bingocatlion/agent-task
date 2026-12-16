@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
@@ -99,7 +100,7 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		data.Issues = append(data.Issues, lifecycle)
 	}
 	reviews := map[string]businessRunReviews{}
-	legacy, err := r.businessMergeStates(ctx, states, byIssue, reviews, &data)
+	legacy, unverified, err := r.businessMergeStates(ctx, filter, states, byIssue, reviews, &data)
 	if err != nil {
 		return zero, err
 	}
@@ -119,6 +120,7 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		if err != nil {
 			return zero, err
 		}
+		in.Tracker.UnverifiedMergeEvidence = unverified
 	}
 	in.Evidence = data
 	return in, nil
@@ -126,39 +128,89 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 
 // The merge clock counts real host merges, including integration branches.
 // Native rows must still match their frozen run and authorized observation.
-func (r *DeliveryRepo) businessMergeStates(ctx context.Context, docs []mrDeliveryDoc, issues map[string]domain.Issue, reviews map[string]businessRunReviews, data *analyticsreport.DeliveryEvidence) ([]domain.MRDeliveryState, error) {
+func (r *DeliveryRepo) businessMergeStates(ctx context.Context, filter domain.AnalyticsFilter, docs []mrDeliveryDoc, issues map[string]domain.Issue, reviews map[string]businessRunReviews, data *analyticsreport.DeliveryEvidence) ([]domain.MRDeliveryState, bool, error) {
 	runs := make(map[string]domain.Run, len(data.Runs))
+	windowIssues := map[string]bool{}
 	for _, run := range data.Runs {
 		runs[run.ID] = run
+		id := run.ExecutionContext.IssueID
+		if issue, found := issues[id]; found && domain.RunProjectID(run, issue.ProjectID) == issue.ProjectID && analyticsreport.RunInWindow(run, filter) {
+			windowIssues[id] = true
+		}
 	}
 	var legacy []domain.MRDeliveryState
+	unverified := false
 	for _, doc := range docs {
 		state, err := doc.state()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if doc.RunID == "" {
 			legacy = append(legacy, state)
 		}
-		if state.State != "merged" || domain.IsBaselinePromoteIssueID(state.IssueID) {
+		if domain.IsBaselinePromoteIssueID(state.IssueID) {
 			continue
 		}
-		if doc.RunID != "" {
-			run, ok := runs[doc.RunID]
-			if !ok || !doc.PollVerified || run.ExecutionContext.IssueID != state.IssueID {
-				continue
+		issue := issues[state.IssueID]
+		verified := false
+		if doc.RunID == "" {
+			if doc.PollVerified {
+				ref := domain.DeliveryMR{RepositoryID: doc.RepositoryID, Project: doc.ID.Project, IID: doc.ID.IID, URL: doc.URL}
+				_, classification, valid, err := r.issueMRClassification(ctx, issue, ref, false)
+				if err != nil {
+					return nil, false, err
+				}
+				verified = valid && classification != "unknown"
 			}
-			review, err := r.businessRunReview(ctx, reviews, run, issues[state.IssueID])
-			if err != nil {
-				return nil, err
+			// Raw historical states can affect the in-window tracker even
+			// when their merge clock is outside the requested date range.
+			if !verified && state.State != "unknown" && windowIssues[issue.ID] {
+				unverified = true
 			}
-			if !review.observedMerge(doc) {
-				continue
+		} else if state.State == "merged" {
+			if run, found := runs[doc.RunID]; found && doc.PollVerified && run.ExecutionContext.IssueID == issue.ID {
+				review, err := r.businessRunReview(ctx, reviews, run, issue)
+				if err != nil {
+					return nil, false, err
+				}
+				verified = review.observedMerge(doc)
 			}
+		}
+		if state.State != "merged" {
+			continue
+		}
+		if !verified && (state.MergedAt.IsZero() || businessReportTimeInWindow(state.MergedAt, filter)) {
+			unverified = true
+		}
+		// Retain the compatibility projection for internal comparisons. The
+		// published report requires the additional coverage check above.
+		if doc.RunID != "" && !verified {
+			continue
 		}
 		data.States = append(data.States, domain.MRDeliveryState{MRProject: state.MRProject, MRIID: state.MRIID, IssueID: state.IssueID, State: state.State, MergedAt: state.MergedAt})
 	}
-	return legacy, nil
+	// A stored issue lock without its source observation must not pass as
+	// current verified delivery, even when the merge predates the window.
+	for _, issue := range issues {
+		if !issue.DeliveryLocked() || issue.ManuallyClosed() || domain.IsBaselinePromoteIssueID(issue.ID) {
+			continue
+		}
+		if len(issue.DeliveryMRList()) == 0 {
+			continue
+		}
+		proof, err := r.confirmedDelivery(ctx, issue)
+		if err != nil {
+			return nil, false, err
+		}
+		if !proof.Direct && proof.RunID == "" {
+			unverified = true
+		}
+	}
+	return legacy, unverified, nil
+}
+
+func businessReportTimeInWindow(at time.Time, filter domain.AnalyticsFilter) bool {
+	return (filter.From.IsZero() || !at.Before(filter.From)) && (filter.To.IsZero() || !at.After(filter.To))
 }
 
 func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID int64, admin bool) ([]domain.Project, []domain.BusinessDomain, error) {

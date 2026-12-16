@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"agentflow/internal/analyticsreport"
+	"agentflow/internal/apperr"
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
+	"agentflow/internal/projectstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -18,6 +20,20 @@ func TestMongoBusinessNativeProviderThreeRepositories(t *testing.T) {
 	const tools = "https://github.com/team/tools"
 	ctx, stores, run, issue := mongoMultiMRFixture(t, false, domain.Repository{ID: "tools", Name: "tools", CloneURL: tools + ".git", DefaultBranch: "release"})
 	ledger := stores.Deliveries
+	user, err := stores.Accounts.RefreshIdentity(domain.User{LoginName: "provider-report-operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := projectstore.BusinessReportActor{UserID: user.ID, LoginName: user.LoginName, AllowlistedAdmin: true}
+	reportFilter := domain.AnalyticsFilter{Grain: "day", TimeZone: "UTC"}
+	mustBeUnavailable := func(code string) {
+		t.Helper()
+		report, err := ledger.BusinessDomainReport(ctx, "all", reportFilter, actor)
+		app, ok := apperr.As(err)
+		if !ok || app.Kind != apperr.Unavailable || app.Fields["code"] != code || !report.GeneratedAt.IsZero() {
+			t.Fatalf("published incomplete provider report: %+v %v", report, err)
+		}
+	}
 	claims, _, err := ledger.DiscoverMRPage(ctx, "", 10)
 	if err != nil || len(claims) != 3 || claims[0].Row.MRURL != multiWeb+"/pull/8" || claims[1].Row.MRURL != multiAPI+"/-/merge_requests/8" || claims[2].Row.MRURL != tools+"/pull/8" {
 		t.Fatalf("native claims: %v %v", claims, err)
@@ -34,6 +50,7 @@ func TestMongoBusinessNativeProviderThreeRepositories(t *testing.T) {
 	if in.Tracker.Summary.TotalMRs != 3 || in.Tracker.Summary.Delivered != 0 || in.Tracker.MissingMRObservations != 3 || in.Tracker.MissingNativeRepositories != 0 || len(in.Evidence.States) != 0 {
 		t.Fatalf("candidate URLs promoted to observations: %+v", in.Tracker)
 	}
+	mustBeUnavailable("business_report_evidence_unavailable")
 	now := time.Now().UTC().Add(time.Second)
 	for _, direct := range []struct {
 		claim          deliverystore.PollClaim
@@ -70,6 +87,15 @@ func TestMongoBusinessNativeProviderThreeRepositories(t *testing.T) {
 	if got := in.Tracker; got.MissingMRObservations != 0 || got.AttributionDifferences != 0 || got.Summary.TotalMRs != 3 || got.Summary.MRMerged != 3 || got.Summary.MRIntegrated != 0 || got.Summary.Delivered != 1 || len(in.Verified.Rows) != 1 || in.Verified.Rows[0].RunID != run.ID || len(in.Evidence.Refs[run.ID]) != 3 || report.Summary.MergedMRs != 3 || report.DeliveryMetrics.MergedMRs != 3 {
 		t.Fatalf("provider-backed delivery did not reach all report projections: %+v %+v", got, in.Verified)
 	}
+	published, err := ledger.BusinessDomainReport(ctx, "all", reportFilter, actor)
+	if err != nil || published.Delivery != report.Delivery || published.Summary.MergedMRs != 3 ||
+		len(published.BusinessDomains) != 1 || published.BusinessDomains[0].Delivered != 1 {
+		t.Fatalf("complete provider report: %+v %v", published, err)
+	}
+	ledger.businessReportHistoryUnavailable = true
+	mustBeUnavailable("business_report_history_unavailable")
+	ledger.businessReportHistoryUnavailable = false
+
 	// Keep the same host key, URL, and merged state. A different local
 	// binding must remove both the merge clock sample and delivery proof.
 	key := domain.MRDeliveryKey{Project: claims[2].Row.MRProject, IID: claims[2].Row.MRIID}
@@ -80,6 +106,7 @@ func TestMongoBusinessNativeProviderThreeRepositories(t *testing.T) {
 	if got := in.Tracker; got.MissingMRObservations != 1 || got.Summary.TotalMRs != 3 || got.Summary.MRMerged != 2 || got.Summary.Delivered != 0 || len(in.Verified.Rows) != 0 || len(in.Evidence.States) != 2 || len(in.Evidence.Refs[run.ID]) != 2 {
 		t.Fatalf("a host key from another binding was used as delivery evidence: %+v", got)
 	}
+	mustBeUnavailable("business_report_evidence_unavailable")
 }
 
 func TestMongoBusinessNativeManagedGongfengReferenceWithoutObservation(t *testing.T) {

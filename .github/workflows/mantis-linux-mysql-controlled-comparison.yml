@@ -79,9 +79,12 @@ jobs:
             source_dir="$BUILD_DIR/source-$variant"
             binary_dir="$BUILD_DIR/$variant"
             mkdir "$binary_dir"
-            git worktree add --detach "$source_dir" "$revision"
+            # Go's VCS stamping requires a .git directory, even for a detached HEAD.
+            git clone --no-hardlinks --no-checkout "$GITHUB_WORKSPACE" "$source_dir"
             (
               cd "$source_dir" || exit
+              test -d .git
+              git checkout --detach "$revision"
               test "$(git rev-parse HEAD)" = "$revision"
               test -z "$(git status --porcelain)"
               rustup override set 1.98.1

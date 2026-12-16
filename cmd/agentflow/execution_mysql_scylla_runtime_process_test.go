@@ -333,7 +333,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		released = admission == "released" || admission == "unstarted"
 		return cleaned && released && cleanupTask == domain.RunnerTaskSuccess
 	})
-	t.Log("SQL065 verified original artifact bytes, Runner workspace cleanup and reservation release before stopping writers")
+	var checkpointSHA string
+	var checkpointBytes, chunkCount int
+	if err := c.admin.QueryRowContext(ctx, `SELECT sha256, archive_bytes, archive_chunks FROM run_workspace_checkpoints
+		WHERE run_id=? AND saved_at IS NOT NULL AND lease_until IS NULL`, id).Scan(&checkpointSHA, &checkpointBytes, &chunkCount); err != nil ||
+		len(checkpointSHA) != 64 || checkpointBytes <= 0 || chunkCount <= 0 {
+		t.Fatalf("Runner cleanup lacks a persisted and released workspace checkpoint: %v", err)
+	}
+	t.Log("SQL065 verified original artifact bytes, archived Runner workspace and reservation release before stopping writers")
 	runner.stop(t)
 	worker.stop(t)
 	api.stop(t)

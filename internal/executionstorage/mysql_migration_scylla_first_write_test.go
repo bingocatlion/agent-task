@@ -106,3 +106,48 @@ func firstWriteTestCatalog() []string {
 	return slices.Concat(slices.Sorted(maps.Keys(firstWriteSharedMutations)), slices.Sorted(maps.Keys(firstWriteAPIMutations)),
 		slices.Sorted(maps.Keys(firstWriteWorkerMutations)), []string{"users", "api_tokens"})
 }
+
+func TestScyllaMySQLFirstWriteCheckpointGrantsAreBoundToWorker(t *testing.T) {
+	ordinary, baseline := testScyllaMySQLOrdinaryReturnBaseline(t)
+	decision, err := makeScyllaMySQLOrdinaryReturnDecision(ordinary, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := append(firstWriteTestCatalog(), "run_workspace_checkpoints", "run_workspace_checkpoint_chunks")
+	intent := ScyllaMySQLFirstWriteGrantIntent{Ordinary: ordinary, CatalogTables: catalog,
+		VerifiedDecisionSHA256: testScyllaReceiptHash(t, decision)}
+	legacy, err := PlanScyllaMySQLFirstWriteGrants(intent, decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.WorkspaceCheckpoints = true
+	enabled, err := PlanScyllaMySQLFirstWriteGrants(intent, decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Manifest.WorkspaceCheckpoints || !enabled.Manifest.WorkspaceCheckpoints || legacy.ManifestSHA256 == enabled.ManifestSHA256 {
+		t.Fatal("checkpoint grant policy is not bound to a distinct verified manifest")
+	}
+	find := func(role ScyllaMySQLFirstWriteRoleGrants, table string) []string {
+		for _, grant := range role.Tables {
+			if grant.Table == table {
+				return grant.Privileges
+			}
+		}
+		return nil
+	}
+	for table, privileges := range map[string][]string{
+		"run_workspace_checkpoints":       {"INSERT", "SELECT", "UPDATE"},
+		"run_workspace_checkpoint_chunks": {"DELETE", "INSERT", "SELECT"},
+	} {
+		if !slices.Equal(find(enabled.Manifest.Worker, table), privileges) ||
+			!slices.Equal(find(enabled.Manifest.API, table), []string{"SELECT"}) ||
+			!slices.Equal(find(legacy.Manifest.Worker, table), []string{"SELECT"}) {
+			t.Errorf("unexpected checkpoint privileges for %s", table)
+		}
+	}
+	intent.CatalogTables = firstWriteTestCatalog()
+	if _, err := PlanScyllaMySQLFirstWriteGrants(intent, decision); err == nil {
+		t.Fatal("enabled checkpoint profile accepted an incomplete catalog")
+	}
+}

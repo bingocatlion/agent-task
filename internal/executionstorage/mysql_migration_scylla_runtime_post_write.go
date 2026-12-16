@@ -19,6 +19,11 @@ var scyllaMySQLRuntimePostWriteRelations = mysqlReverseRelationsFor([]reverseMan
 	{"engine_instances", "instance_id:s role:s control_url:s workspace_host:s heartbeat_at:d lease_until:d", "instance_id", ""},
 })
 
+var scyllaMySQLRuntimeCheckpointRelations = mysqlReverseRelationsFor([]reverseManifestRelation{
+	{"run_workspace_checkpoints", "run_id:s archive_id:s archive_bytes:i archive_chunks:i save_failures:i save_retry_at:d archive:x sha256:s last_used_at:d saved_at:d follow_up:b error:s lease_handoff_id:s lease_token:s lease_until:d lease_renewed_at:d restore_status:s restore_started:d restore_error:s released_at:d", "run_id", ""},
+	{"run_workspace_checkpoint_chunks", "run_id:s archive_id:s sequence:i data:x created_at:d", "run_id, archive_id, sequence", ""},
+})
+
 var errScyllaMySQLRuntimePostWrite = errors.New("SQL 065 post-write audit requires the exact authorized project and all three durably fenced stores")
 
 // ScyllaMySQLRuntimePostWriteAudit binds a stopped ordinary MySQL candidate to
@@ -106,7 +111,11 @@ func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i Scyll
 	if err := checkAccounts(ctx); err != nil {
 		return zero, err
 	}
-	if err := checkScyllaMySQLRuntimePostWriteInventory(ctx, tx, i, baseline); err != nil {
+	runtimeRelations := slices.Clone(scyllaMySQLRuntimePostWriteRelations)
+	if grant.Manifest.WorkspaceCheckpoints {
+		runtimeRelations = append(runtimeRelations, scyllaMySQLRuntimeCheckpointRelations...)
+	}
+	if err := checkScyllaMySQLRuntimePostWriteInventory(ctx, tx, i, baseline, runtimeRelations); err != nil {
 		return zero, err
 	}
 
@@ -124,7 +133,7 @@ func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i Scyll
 		}
 		relations := append(scyllaMySQLReverseRelations(i.Stage.Source.Format), scyllaMySQLRunnerHistoryRelations()...)
 		relations = append(relations, scyllaCheckpointRelations...)
-		relations = append(relations, scyllaMySQLRuntimePostWriteRelations...)
+		relations = append(relations, runtimeRelations...)
 		rowsSHA, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations,
 			[]string{"mantis/sql065/post-write/v1", authoritySHA, binding, dispatchSHA})
 		if err != nil {
@@ -147,7 +156,7 @@ func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i Scyll
 				if !mysqlDispatchAuditKey.MatchString(key) || visit == nil {
 					return errScyllaMySQLRuntimePostWrite
 				}
-				root, err := readMySQLSettledMigrationRoot(ctx, tx, i.Stage.Source.ProjectID, key)
+				root, err := readMySQLSettledMigrationRootWithArchivedWorkspaces(ctx, tx, i.Stage.Source.ProjectID, key, grant.Manifest.WorkspaceCheckpoints)
 				if err != nil {
 					return err
 				}
@@ -224,7 +233,9 @@ func readScyllaMySQLRuntimePostWriteAuthority(ctx context.Context, tx *sql.Tx, i
 	return authority, grant, baseline, first, err
 }
 
-func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, i ScyllaMySQLReturnIntent, baseline ScyllaMySQLActivationBaseline) error {
+func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, i ScyllaMySQLReturnIntent,
+	baseline ScyllaMySQLActivationBaseline, runtimeRelations []mysqlReverseRelation,
+) error {
 	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
 		return err
 	}
@@ -257,13 +268,13 @@ func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, 
 		recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable,
 		scyllaMySQLFirstWriteTable, scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable,
 	}
-	for _, relation := range scyllaMySQLRuntimePostWriteRelations {
+	for _, relation := range runtimeRelations {
 		additionalRelations = append(additionalRelations, relation.name)
 	}
 	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, true, false, false, i.Stage.Source.Format, true, additionalRelations...); err != nil {
 		return err
 	}
-	if err := checkMySQLReverseRowCatalog(ctx, tx, scyllaMySQLRuntimePostWriteRelations); err != nil {
+	if err := checkMySQLReverseRowCatalog(ctx, tx, runtimeRelations); err != nil {
 		return err
 	}
 	project := i.Stage.Source.ProjectID

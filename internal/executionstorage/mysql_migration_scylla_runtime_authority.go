@@ -56,7 +56,7 @@ func ProcessScyllaMySQLRuntimeAuthority(ctx context.Context, db *sql.DB, i Scyll
 		return ErrScyllaMySQLRuntimeAuthority
 	}
 	ordinary := i.Grants.Ordinary
-	manifest, err := NewScyllaMySQLFirstWriteGrantManifest(ordinary, i.Grants.CatalogTables)
+	manifest, err := newScyllaMySQLFirstWriteGrantManifest(ordinary, i.Grants.CatalogTables, i.Grants.WorkspaceCheckpoints)
 	if err != nil {
 		return err
 	}

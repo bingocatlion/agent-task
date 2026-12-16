@@ -179,6 +179,10 @@ func compatibleMySQLReverseRelationColumn(table, column, kind, datatype, definit
 			return column == "created_at"
 		case "engine_instances":
 			return column == "heartbeat_at" || column == "lease_until"
+		case "run_workspace_checkpoints":
+			return slices.Contains([]string{"save_retry_at", "last_used_at", "saved_at", "lease_until", "lease_renewed_at", "restore_started", "released_at"}, column)
+		case "run_workspace_checkpoint_chunks":
+			return column == "created_at"
 		}
 	}
 	return compatibleMySQLReverseColumn(kind, datatype, definition, charset, precision)

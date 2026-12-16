@@ -81,6 +81,10 @@ func WithMySQLSettledMigrationRoot(ctx context.Context, db *sql.DB, projectID, d
 }
 
 func readMySQLSettledMigrationRoot(ctx context.Context, tx *sql.Tx, projectID, dispatchKey string) (*MySQLSettledMigrationRoot, error) {
+	return readMySQLSettledMigrationRootWithArchivedWorkspaces(ctx, tx, projectID, dispatchKey, false)
+}
+
+func readMySQLSettledMigrationRootWithArchivedWorkspaces(ctx context.Context, tx *sql.Tx, projectID, dispatchKey string, archivedWorkspaces bool) (*MySQLSettledMigrationRoot, error) {
 	project, err := readMySQLMigrationProject(ctx, tx, projectID)
 	if err != nil {
 		return nil, err
@@ -102,19 +106,23 @@ func readMySQLSettledMigrationRoot(ctx context.Context, tx *sql.Tx, projectID, d
 	if err := readMySQLMigrationRootAnchors(ctx, tx, root); err != nil {
 		return nil, err
 	}
-	if err := readMySQLMigrationRootBody(ctx, tx, root); err != nil {
+	if err := readMySQLMigrationRootBodyWithArchivedWorkspaces(ctx, tx, root, archivedWorkspaces); err != nil {
 		return nil, err
 	}
 	return root, nil
 }
 
 func readMySQLMigrationRootBody(ctx context.Context, tx *sql.Tx, root *MySQLSettledMigrationRoot) error {
+	return readMySQLMigrationRootBodyWithArchivedWorkspaces(ctx, tx, root, false)
+}
+
+func readMySQLMigrationRootBodyWithArchivedWorkspaces(ctx context.Context, tx *sql.Tx, root *MySQLSettledMigrationRoot, archivedWorkspaces bool) error {
 	var err error
 	root.Run, err = readMySQLMigrationRootRun(ctx, tx, root.Project.ID, root.sourceRunID, root.originalRun, root.family, root.issueDispatchTask)
 	if err != nil {
 		return err
 	}
-	if err := checkMySQLMigrationRootDependencies(ctx, tx, &root.Run); err != nil {
+	if err := checkMySQLMigrationRootDependencies(ctx, tx, &root.Run, archivedWorkspaces); err != nil {
 		return err
 	}
 	return readMySQLMigrationRootRows(ctx, tx, root)
@@ -191,13 +199,13 @@ func checkMySQLMigrationQuiescence(ctx context.Context, tx *sql.Tx, projectID st
 	return nil
 }
 
-func checkMySQLMigrationRootDependencies(ctx context.Context, tx *sql.Tx, run *MySQLMigrationRootRun) error {
+func checkMySQLMigrationRootDependencies(ctx context.Context, tx *sql.Tx, run *MySQLMigrationRootRun, archivedWorkspaces bool) error {
 	var ancillary bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM run_evals WHERE run_id = ?)
 		OR EXISTS (SELECT 1 FROM run_previews WHERE run_id = ?)
-		OR EXISTS (SELECT 1 FROM run_workspace_checkpoints WHERE run_id = ?)
-		OR EXISTS (SELECT 1 FROM run_workspace_checkpoint_chunks WHERE run_id = ?)`,
-		run.ID, run.ID, run.ID, run.ID).Scan(&ancillary)
+		OR (NOT ? AND (EXISTS (SELECT 1 FROM run_workspace_checkpoints WHERE run_id = ?)
+			OR EXISTS (SELECT 1 FROM run_workspace_checkpoint_chunks WHERE run_id = ?)))`,
+		run.ID, run.ID, archivedWorkspaces, run.ID, run.ID).Scan(&ancillary)
 	if err != nil {
 		return fmt.Errorf("check MySQL settled root dependencies: %w", err)
 	}

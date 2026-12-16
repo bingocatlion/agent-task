@@ -18,6 +18,7 @@ type ScyllaMySQLFirstWriteGrantIntent struct {
 	Ordinary               ScyllaMySQLOrdinaryReturnIntent
 	VerifiedDecisionSHA256 string
 	CatalogTables          []string
+	WorkspaceCheckpoints   bool
 }
 
 type ScyllaMySQLFirstWriteGrantRelease struct {
@@ -43,7 +44,7 @@ type ScyllaMySQLFirstWriteGrantPlan struct {
 // PlanScyllaMySQLFirstWriteGrants accepts the readback of a frozen SQL 063
 // decision. It can be used before anyone grants the locked accounts access.
 func PlanScyllaMySQLFirstWriteGrants(i ScyllaMySQLFirstWriteGrantIntent, decision ScyllaMySQLOrdinaryReturnDecision) (ScyllaMySQLFirstWriteGrantPlan, error) {
-	manifest, err := NewScyllaMySQLFirstWriteGrantManifest(i.Ordinary, i.CatalogTables)
+	manifest, err := newScyllaMySQLFirstWriteGrantManifest(i.Ordinary, i.CatalogTables, i.WorkspaceCheckpoints)
 	if err != nil {
 		return ScyllaMySQLFirstWriteGrantPlan{}, err
 	}
@@ -71,7 +72,7 @@ func ProcessScyllaMySQLFirstWriteGrantRelease(ctx context.Context, db *sql.DB, i
 	if !migrationDigestPattern.MatchString(i.VerifiedDecisionSHA256) {
 		return errFirstWriteGrantRelease
 	}
-	manifest, err := NewScyllaMySQLFirstWriteGrantManifest(i.Ordinary, i.CatalogTables)
+	manifest, err := newScyllaMySQLFirstWriteGrantManifest(i.Ordinary, i.CatalogTables, i.WorkspaceCheckpoints)
 	if err != nil {
 		return err
 	}

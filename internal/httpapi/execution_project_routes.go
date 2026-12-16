@@ -25,7 +25,7 @@ func (d *deps) allowedExecutionProjectRoute(c *gin.Context) bool {
 		"GET /runners/health", "GET /runners/connect", "POST /runners/register",
 		"POST /runners/heartbeat", "POST /runners/disconnect", "POST /runners/deregister",
 		"GET /runners/privileged-sandbox", "POST /runners/tasks/claim",
-		"POST /api/runs/dispatch":
+		"POST /api/runs/dispatch", "POST /internal/workspace-checkpoint":
 		return true
 	case "GET /api/runs/by-dispatch-key/:key":
 		return c.Query("projectId") == d.executionProjectID

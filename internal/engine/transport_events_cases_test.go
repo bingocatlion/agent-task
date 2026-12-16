@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
@@ -516,5 +517,49 @@ func TestCheckpointStreamLegacyErrorsAndResponseMapping(t *testing.T) {
 	}
 	if err := e.downloadConversationCheckpoint(context.Background(), run, &bytes.Buffer{}); err == nil {
 		t.Fatal("invalid transfer manifest accepted")
+	}
+}
+
+func TestProjectWorkspaceCheckpointRequiresCurrentLeaseAndOwnRunner(t *testing.T) {
+	e, st := cvEEngine(t)
+	e.controlToken = "secret"
+	run := cvERunnerRun("scoped-checkpoint", "original-runner")
+	run.Status, run.ExecutionContext.ProjectID = "succeeded", "project-a"
+	if err := st.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := st.BeginWorkspaceCheckpointSave(run.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.WorkspaceCheckpointTransport = func(_ context.Context, original domain.Run, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error) {
+		if original.ID != run.ID || request.Operation != domain.RunnerWorkspaceOperationCheckpointExport {
+			t.Fatalf("unexpected relay: run=%s operation=%s", original.ID, request.Operation)
+		}
+		return domain.RunnerWorkspaceResponse{Status: http.StatusOK}, nil
+	}
+	for _, tc := range []struct {
+		name, project, token, lease, operation string
+		status                                 int
+	}{
+		{"service authentication", "project-a", "", lease, domain.RunnerWorkspaceOperationCheckpointExport, http.StatusUnauthorized},
+		{"other project", "project-b", "secret", lease, domain.RunnerWorkspaceOperationCheckpointExport, http.StatusForbidden},
+		{"terminal excluded", "project-a", "secret", lease, domain.RunnerWorkspaceOperationTerminal, http.StatusForbidden},
+		{"stale lease", "project-a", "secret", "old", domain.RunnerWorkspaceOperationCheckpointExport, http.StatusConflict},
+		{"original workspace", "project-a", "secret", lease, domain.RunnerWorkspaceOperationCheckpointExport, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(domain.RunnerWorkspaceRequest{RunID: run.ID, Operation: tc.operation, CheckpointLease: tc.lease})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/internal/workspace-checkpoint", bytes.NewReader(body))
+			req.Header.Set(controlTokenHeader, tc.token)
+			rec := httptest.NewRecorder()
+			e.HandleProjectWorkspaceCheckpoint(rec, req, tc.project)
+			if rec.Code != tc.status {
+				t.Fatalf("response HTTP %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
+			}
+		})
 	}
 }

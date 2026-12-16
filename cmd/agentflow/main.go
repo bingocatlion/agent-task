@@ -483,7 +483,11 @@ func main() {
 
 	// Configure control endpoints and wire the API's Runner transport before
 	// claiming work: startup must not execute nodes against an unconfigured engine.
-	e.StartMaintenance(claimCtx)
+	if db.scyllaMySQLRuntime.configured() && role == "api" {
+		e.StartObservationMaintenance(claimCtx)
+	} else {
+		e.StartMaintenance(claimCtx)
+	}
 	if executeRuns {
 		e.StartClaimLoop(claimCtx)
 	}

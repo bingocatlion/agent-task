@@ -46,6 +46,7 @@ const (
 	migrationFirstWriteGrantCommit    = "migration-scylladb-first-write-grants-commit"
 	migrationFirstWriteGrantVerify    = "migration-scylladb-first-write-grants-verify"
 	firstWriteGrantDecisionFlag       = "db-scylladb-first-write-verified-decision-sha256"
+	firstWriteCheckpointFlag          = "db-scylladb-first-write-workspace-checkpoints"
 	migrationRuntimeAuthorityCommit   = "migration-scylladb-runtime-authorize"
 	migrationRuntimeAuthorityVerify   = "migration-scylladb-runtime-verify"
 	migrationRuntimePostWriteAudit    = "migration-scylladb-runtime-post-write-audit"
@@ -64,6 +65,7 @@ type recoveryFlags struct {
 	verifiedDecision                        string
 	verifiedGrant, runtimeTLS               string
 	verifiedAuthority, verifiedRuntimeAudit string
+	workspaceCheckpoints                    bool
 	until                                   int64
 }
 
@@ -80,6 +82,7 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.verifiedBaseline, ordinaryReturnBaselineFlag, "", "independently verified SQL 062 baseline SHA-256 including newline")
 	fs.StringVar(&f.prospectiveAPI, ordinaryReturnAPIFlag, "", "distinct locked prospective ordinary MySQL API CURRENT_USER()")
 	fs.StringVar(&f.verifiedDecision, firstWriteGrantDecisionFlag, "", "independently verified SQL 063 preparation decision SHA-256 including newline")
+	fs.BoolVar(&f.workspaceCheckpoints, firstWriteCheckpointFlag, false, "bind checkpoint save and reclaim privileges to the ordinary MySQL Worker grant manifest")
 	fs.StringVar(&f.verifiedGrant, runtimeAuthorityGrantFlag, "", "independently verified SQL 064 grant receipt SHA-256 including newline")
 	fs.StringVar(&f.runtimeTLS, runtimeAuthorityTLSFlag, "", "runtime MySQL TLS server name and CA identity SHA-256")
 	fs.StringVar(&f.verifiedAuthority, runtimePostWriteAuthorityFlag, "", "verified SQL 065 authority receipt SHA-256 including newline")
@@ -224,7 +227,7 @@ func (f recoveryFlags) runFirstWriteGrantAction(ctx context.Context, action stri
 		return err
 	}
 	intent := executionstorage.ScyllaMySQLFirstWriteGrantIntent{
-		Ordinary: ordinary, VerifiedDecisionSHA256: f.verifiedDecision, CatalogTables: tables,
+		Ordinary: ordinary, VerifiedDecisionSHA256: f.verifiedDecision, CatalogTables: tables, WorkspaceCheckpoints: f.workspaceCheckpoints,
 	}
 	if isScyllaRuntimeAuthorityAction(action) {
 		authority := executionstorage.ScyllaMySQLRuntimeAuthorityIntent{

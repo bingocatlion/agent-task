@@ -242,6 +242,25 @@
       "mantis-report-overview-mongodb-test-r2.log": "ff487ac04d2c55b63a2a80dac2faba0e32758ae7ca768f1e0d401a01924618ea",
       "mantis-report-overview-mongodb-cleanup.log": "198eff31150f8a4058914f2133dc4220bd2aec636fc2b441db079e0831037f41"
     },
-    "remaining": "MR tracker discovery and polling, authorized repository default-target classification, interaction and delivery reconciliation, weekly throughput, full report HTTP, and independent MySQL comparison."
+    "remaining": "MR tracker discovery and polling, authorized repository default-target classification, interaction and delivery reconciliation, weekly throughput, full report HTTP.",
+    "mysqlFocusedRegression": {
+      "fixture": "MySQL 8.4.13 ARM64 on an isolated loopback container, and SQLite controls",
+      "officialImageDigest": "sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+      "source": "11399d04e6bc31cadac056c015d10c7b7f176521",
+      "testCases": [
+        "TestBusinessDeliveryMetrics/mysql",
+        "TestAnalyticsMultiRepositoryMRCounts/mysql",
+        "TestAnalyticsPublicPricesMySQL"
+      ],
+      "skips": 0,
+      "exitCode": 0,
+      "cleanupExitCode": 0,
+      "evidenceSHA256": {
+        "mantis-report-overview-mysql-pull.log": "e383aeac83836bc7dfbf28a390935aaabb04bc195b4fb051eb26ba0ded21cdd7",
+        "mantis-report-overview-mysql-fixture.log": "2ef8444894c9d094ce54f4be0b824370532d7dba78c08d41df58d5e83808bba3",
+        "mantis-report-overview-mysql-test.log": "052bef1ddabf6a17a974647c81538ce782e5006119d7c0751e25a72ac1e394eb",
+        "mantis-report-overview-mysql-cleanup.log": "ee0d24d2a6a7572ae702faecda0fbdc8209391dbae1bd0a3f1105fe65b115865"
+      }
+    }
   }
 }

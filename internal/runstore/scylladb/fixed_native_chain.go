@@ -52,7 +52,7 @@ func (gates nativeChainGates) at(stage int) nativeChainGate {
 // Resolve edges independently of the editor's serialization order.
 func nativeChain(run domain.Run) ([]domain.WorkflowNode, nativeChainGates, error) {
 	w := run.WorkflowSnapshot
-	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit*2 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
+	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit*2 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || run.ExecutionContext.ExecutionPool != "" {
 		return nil, nil, ErrFixedNativeScriptUnsupported
 	}
 	nodes := map[string]domain.WorkflowNode{}
@@ -138,7 +138,9 @@ func nativeChainID(runID, nodeID string, index int) (string, error) {
 }
 
 func chainTask(run domain.Run, node domain.WorkflowNode, index int, identity string) (domain.RunnerTask, error) {
-	task, err := buildNativeNodeTask(run, node, 1, "", "")
+	// Stage zero creates the checkout. Successors carry the completed stage's
+	// workspace identity and the same frozen branch manifest in the command.
+	task, err := buildNativeNodeTask(run, node, 1, "", "", index == 0)
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}

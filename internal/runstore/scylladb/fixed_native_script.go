@@ -29,7 +29,7 @@ const (
 var (
 	ErrFixedNativeScriptConflict    = errors.New("ScyllaDB native script does not match its authoritative run intent")
 	ErrFixedNativeScriptPending     = errors.New("ScyllaDB native script Runner receipt is pending")
-	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution supports one shell with optional checkout and approval, or a fixed repository-free shell chain")
+	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution supports sequential shell scripts with optional verified checkout and approvals")
 )
 
 // FixedNativeScript holds the replayable Runner task and its durable run
@@ -191,10 +191,10 @@ func buildFixedNativeScriptTask(run domain.Run, attempt int, workspaceIdentity, 
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}
-	return buildNativeNodeTask(run, node, attempt, workspaceIdentity, feedback)
+	return buildNativeNodeTask(run, node, attempt, workspaceIdentity, feedback, true)
 }
 
-func buildNativeNodeTask(run domain.Run, node domain.WorkflowNode, attempt int, workspaceIdentity, feedback string) (domain.RunnerTask, error) {
+func buildNativeNodeTask(run domain.Run, node domain.WorkflowNode, attempt int, workspaceIdentity, feedback string, checkout bool) (domain.RunnerTask, error) {
 	id, err := FixedNativeScriptTaskID(run.ID, node.ID, attempt)
 	if err != nil {
 		return domain.RunnerTask{}, err
@@ -223,7 +223,7 @@ func buildNativeNodeTask(run domain.Run, node domain.WorkflowNode, attempt int, 
 		task.Action, task.ExpectedWorkspaceIdentity = domain.RunnerTaskActionReworkScript, workspaceIdentity
 		task.Invocation.HumanContext = feedback
 	}
-	if len(repositories) != 0 {
+	if checkout && len(repositories) != 0 {
 		task.Invocation.VerifiedGitHTTPS = true
 		task.Invocation.GitHTTPUserID = run.ExecutionContext.ResponsibleUserID
 		task.Invocation.Repositories = repositories

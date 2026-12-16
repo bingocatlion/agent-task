@@ -89,6 +89,63 @@ func TestNativeChainShapeAndEnvelope(t *testing.T) {
 	}
 }
 
+func TestNativeGitChainCheckoutOnlyOnFirstStage(t *testing.T) {
+	run := scyllaRunFixture("git-chain-project")
+	id, err := RunIDForDispatch(run.ExecutionContext.ProjectID, "git-chain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.ID, run.ExecutionContext.RunID = id, id
+	run.WorkflowSnapshot.Status = "published"
+	run.WorkflowSnapshot.SandboxSnapshot = domain.RunnerSandbox(domain.SandboxProfile{ID: "native", Name: "Native", Driver: domain.SandboxDriverNative})
+	run.WorkflowSnapshot.Nodes[0].Type, run.WorkflowSnapshot.Nodes[0].Script = "script", "cat checkout/proof.txt"
+	repo := domain.RepositoryContext{RepositoryID: "project-repo", Name: "Checkout", Provider: domain.RepositoryProviderHTTPS,
+		CloneURL: "https://git.example.invalid/owner/repo.git", BaseBranch: "review-base", DefaultBranch: "review-base",
+		WorkBranch: "feature/mantis-frozen", WorkspaceDir: "checkout"}
+	run.Repository, run.Repositories = repo, []domain.RepositoryContext{repo}
+	addTestChain(&run)
+
+	first, err := BuildFixedNativeScriptTask(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := fixedNativeGitRepositories(run)
+	if err != nil || len(frozen) != 1 || first.Invocation == nil || !first.Invocation.VerifiedGitHTTPS ||
+		first.Invocation.GitHTTPUserID != run.ExecutionContext.ResponsibleUserID ||
+		len(first.Invocation.Repositories) != 1 || first.Invocation.Repositories[0] != frozen[0] {
+		t.Fatalf("first stage lost its frozen verified checkout: %v", err)
+	}
+	nodes, _, err := nativeChain(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := strings.Repeat("1", 64)
+	for i, node := range nodes[1:] {
+		task, err := chainTask(run, node, i+1, identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, err := encodeTaskInput(task)
+		if err != nil || task.Action != domain.RunnerTaskActionContinueScript || task.Workspace != first.Workspace ||
+			task.ExpectedWorkspaceIdentity != identity || !task.Invocation.RequireWorkspaceIdentity ||
+			task.Invocation.VerifiedGitHTTPS || task.Invocation.GitHTTPUserID != 0 || len(task.Invocation.Repositories) != 0 ||
+			strings.Contains(string(payload), repo.CloneURL) || !strings.Contains(task.Command, repo.WorkBranch) {
+			t.Fatalf("continuation %q lost its original workspace or gained checkout authority: %v", node.ID, err)
+		}
+		task.Invocation.VerifiedGitHTTPS = true
+		task.Invocation.GitHTTPUserID = first.Invocation.GitHTTPUserID
+		task.Invocation.Repositories = first.Invocation.Repositories
+		if _, err := encodeTaskInput(task); !errors.Is(err, ErrRunnerTaskUnsupported) {
+			t.Fatalf("continuation %q could queue a fresh checkout: %v", node.ID, err)
+		}
+	}
+	repo.CloneURL = "http://git.example.invalid/owner/repo.git"
+	run.Repository, run.Repositories[0] = repo, repo
+	if err := ValidateFixedNativeWorkflow(run); !errors.Is(err, ErrFixedNativeScriptUnsupported) {
+		t.Fatalf("chain admitted invalid frozen checkout coordinates: %v", err)
+	}
+}
+
 func TestScyllaExecutionFixedNativeChainStopsAndRetainsWorkspace(t *testing.T) {
 	for _, outcome := range []string{"cancelled", "failed", "succeeded"} {
 		t.Run(outcome, func(t *testing.T) {

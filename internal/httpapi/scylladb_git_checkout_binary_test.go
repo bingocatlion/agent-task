@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,6 +26,15 @@ import (
 )
 
 func TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS(t *testing.T) {
+	testScyllaExecutionProtectedGitHTTPS(t, false)
+}
+
+func TestScyllaExecutionBinaryContinuesProtectedGitHTTPSChain(t *testing.T) {
+	testScyllaExecutionProtectedGitHTTPS(t, true)
+}
+
+func testScyllaExecutionProtectedGitHTTPS(t *testing.T, chain bool) {
+	t.Helper()
 	if os.Getenv("MANTIS_TEST_SCYLLADB_GIT_HTTPS") != "1" {
 		t.Skip("set MANTIS_TEST_SCYLLADB_GIT_HTTPS=1 for the isolated HTTPS checkout fixture")
 	}
@@ -88,18 +98,35 @@ func TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS(t *testing.T) {
 	call(base, http.MethodPut, "/api/projects", project, owner, http.StatusOK, nil)
 	call(base, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandboxID, ProjectID: projectID, Name: "Native", Driver: domain.SandboxDriverNative},
 		owner, http.StatusOK, nil)
-	const script = `set -e
+	const checkGitEnvironment = `set -e
 test -z "${AGENTFLOW_GIT_HTTP_PASSWORD-}"
 test -z "${AGENTFLOW_GIT_TOKEN-}"
 test -z "${AGENTFLOW_GIT_HTTP_USER-}"
-git -C code rev-parse HEAD > checkout.txt
+`
+	const script = checkGitEnvironment + `git -C code rev-parse HEAD > checkout.txt
 git -C code branch --show-current >> checkout.txt
 cat code/proof.txt >> checkout.txt
 cat checkout.txt`
-	call(base, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: workflowID, Name: "Protected checkout", ProjectID: projectID, SandboxProfileID: sandboxID,
+	workflow := domain.WorkflowDefinition{ID: workflowID, Name: "Protected checkout", ProjectID: projectID, SandboxProfileID: sandboxID,
 		Nodes: []domain.WorkflowNode{{ID: "proof", Name: "Verify private checkout", Type: "script", ScriptLanguage: "shell", Script: script,
-			ArtifactOutputs: []domain.ArtifactContract{{Name: "checkout-proof", Path: "checkout.txt", Required: true}}}}},
-		owner, http.StatusOK, nil)
+			ArtifactOutputs: []domain.ArtifactContract{{Name: "checkout-proof", Path: "checkout.txt", Required: true}}}}}
+	const retainedMarker = "local private checkout edit"
+	if chain {
+		workflow.Nodes[0].Script += "\nprintf '%s\\n' '" + retainedMarker + "' >> code/proof.txt"
+		workflow.Nodes = append(workflow.Nodes,
+			domain.WorkflowNode{ID: "review", Type: "approval", Name: "Review the checked out revision"},
+			domain.WorkflowNode{ID: "continue", Type: "script", Name: "Continue the original checkout",
+				Script: checkGitEnvironment + `test -n "$AGENTFLOW_WORK_BRANCHES"
+grep -Fx '` + retainedMarker + `' code/proof.txt
+git -C code rev-parse HEAD > continued.txt
+git -C code branch --show-current >> continued.txt
+cat code/proof.txt >> continued.txt
+cat continued.txt`,
+				ArtifactOutputs: []domain.ArtifactContract{{Name: "continued-proof", Path: "continued.txt", Required: true}}})
+		workflow.Edges = []domain.WorkflowEdge{{ID: "proof-review", Source: "proof", Target: "review", When: "success"},
+			{ID: "review-continue", Source: "review", Target: "continue", When: "success"}}
+	}
+	call(base, http.MethodPut, "/api/workflows", workflow, owner, http.StatusOK, nil)
 	call(base, http.MethodPost, "/api/workflows/"+workflowID+"/publish", nil, owner, http.StatusOK, nil)
 	var bind struct{ Code string }
 	call(base, http.MethodPost, "/api/runners/bind-codes", nil, owner, http.StatusOK, &bind)
@@ -154,6 +181,142 @@ cat checkout.txt`
 	call(base, http.MethodPut, "/api/repositories", repository, owner, http.StatusOK, nil)
 	worker := startMongoFixtureProcess(t, root, "scylla-git-worker", execution, scyllaBinaryEnv(keyspace),
 		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=2")
+	if chain {
+		path := "/api/runs/" + accepted.ID
+		var waiting domain.Run
+		awaitMongoWorkbench(t, ctx, "original private checkout awaiting review", func() bool {
+			worker.requireRunning(t)
+			nativeRunner.requireRunning(t)
+			call(base, http.MethodGet, path, nil, member, http.StatusOK, &waiting)
+			if domain.TerminalRunStatus(waiting.Status) {
+				t.Fatalf("checkout chain stopped before review: %s", waiting.Status)
+			}
+			return waiting.Status == "waiting" && waiting.Nodes["review"] != nil && waiting.Nodes["review"].Status == "waiting_approval"
+		})
+		if proof := waiting.Nodes["proof"]; proof != nil && proof.Status == "succeeded" {
+			git.assertCheckout(t, waiting, proof.Output)
+		} else {
+			t.Fatal("approval did not retain the completed checkout node")
+		}
+		runs := requireNativeHTTPStore(t, func() (*scylladb.RunsRepo, error) { return scylladb.OpenRunsRepo(ctx, observer, keyspace) })
+		held, found, err := runs.ReadFixedRunAdmission(ctx, accepted.ID)
+		if err != nil || !found || held.State != scylladb.FixedAdmissionHeld || held.Run.Generation < 1 ||
+			held.Run.OwnerInstanceID != "" || held.Run.Nodes["continue"] == nil || held.Run.Nodes["continue"].Status != "pending" ||
+			len(held.Run.Artifacts) != 1 || held.Run.Artifacts[0].NodeID != "proof" {
+			t.Fatalf("approval did not retain the original admission and artifact: %v", err)
+		}
+		artifacts := requireNativeHTTPStore(t, func() (*scylladb.ArtifactsRepo, error) {
+			return scylladb.OpenArtifactsRepo(ctx, observer, keyspace)
+		})
+		readArtifact := func(id string) string {
+			t.Helper()
+			_, reader, err := artifacts.OpenArtifactContent(ctx, accepted.ID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			content, err := io.ReadAll(reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(content)
+		}
+		originalArtifact := held.Run.Artifacts[0]
+		originalBytes := readArtifact(originalArtifact.ID)
+		workBranch := held.Run.Repositories[0].WorkBranch
+		if originalBytes != git.commit+"\n"+workBranch+"\n"+executionBinaryProof+"\n" {
+			t.Fatal("initial checkout artifact lost the source commit and frozen branch")
+		}
+		originalIntent, found, err := runs.ReadFixedNativeScript(ctx, accepted.ID)
+		if err != nil || !found || originalIntent.Task.NodeID != "proof" || originalIntent.Task.Invocation == nil ||
+			!originalIntent.Task.Invocation.VerifiedGitHTTPS {
+			t.Fatalf("the first stage lacks its original verified checkout: %v", err)
+		}
+		projects := requireNativeHTTPStore(t, func() (*scylladb.ProjectsRepo, error) {
+			return scylladb.OpenProjectsRepo(ctx, observer, keyspace)
+		})
+		runners := requireNativeHTTPStore(t, func() (*scylladb.RunnersRepo, error) {
+			return scylladb.OpenRunnersRepo(ctx, observer, keyspace, accounts, projects)
+		})
+		tasks := requireNativeHTTPStore(t, func() (*scylladb.RunnerTasksRepo, error) {
+			return scylladb.OpenRunnerTasksRepo(ctx, observer, keyspace, runners)
+		})
+		readTaskIdentity := func(id string) string {
+			t.Helper()
+			task, found := tasks.RunnerTask(id)
+			if !found || task.Attempt != 1 || task.Status != domain.RunnerTaskSuccess || task.Outputs == nil ||
+				!domain.ValidRunnerWorkspaceIdentity(task.Outputs.WorkspaceIdentity) {
+				t.Fatalf("task %q did not retain its first successful workspace receipt", id)
+			}
+			return task.Outputs.WorkspaceIdentity
+		}
+		identity := readTaskIdentity(originalIntent.Task.ID)
+
+		// Revocation makes another verified checkout impossible. The existing
+		// lease-fenced workspace and its local edit still belong to this run.
+		gitAuthorities := requireNativeHTTPStore(t, func() (*scylladb.GitHTTPSRepo, error) {
+			return scylladb.OpenGitHTTPSRepo(ctx, observer, keyspace, accounts, nil)
+		})
+		if err := gitAuthorities.DeletePlatformGitHTTPSHost(ctx, git.authority, host.Revision); err != nil {
+			t.Fatal(err)
+		}
+		uploads := git.uploads.Load()
+		gate := waiting.Nodes["review"]
+		decision := domain.HumanDecision{NodeID: gate.NodeID, Expected: &domain.NodeDecisionExpectation{
+			Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
+		call(base, http.MethodPost, path+"/approve", decision, viewer, http.StatusForbidden, nil)
+		call(base, http.MethodPost, path+"/approve", decision, member, http.StatusOK, nil)
+
+		var final scylladb.FixedRunAdmission
+		awaitMongoWorkbench(t, ctx, "original private checkout continued and cleaned", func() bool {
+			worker.requireRunning(t)
+			nativeRunner.requireRunning(t)
+			var err error
+			final, found, err = runs.ReadFixedRunAdmission(ctx, accepted.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return found && final.State == scylladb.FixedAdmissionReleased
+		})
+		approved := final.Run.Nodes["review"]
+		continued := final.Run.Nodes["continue"]
+		if final.Run.Status != "succeeded" || final.Run.Generation <= held.Run.Generation ||
+			final.Ticket.Sequence != held.Ticket.Sequence || final.Run.WorkspaceCleanedAt.IsZero() ||
+			approved == nil || approved.Approval == nil || approved.Approval.UserID != memberID ||
+			continued == nil || continued.Attempt != 1 || !strings.Contains(continued.Output, originalBytes+retainedMarker) ||
+			git.uploads.Load() != uploads {
+			t.Fatalf("approval, original worktree or cleanup proof changed after Git origin revocation (status=%s generation=%d uploads=%d)",
+				final.Run.Status, final.Run.Generation, git.uploads.Load())
+		}
+		if _, err := os.Stat(filepath.Join(root, "runner-work", "runs", accepted.ID)); !os.IsNotExist(err) {
+			t.Fatalf("Runner retained the cleaned workspace: %v", err)
+		}
+		intent, found, err := runs.ReadFixedNativeScript(ctx, accepted.ID)
+		if err != nil || !found || !intent.Completed || intent.Task.Action != domain.RunnerTaskActionContinueScript ||
+			intent.Task.ExpectedWorkspaceIdentity != identity || intent.Task.Invocation == nil ||
+			intent.Task.Invocation.VerifiedGitHTTPS || intent.Task.Invocation.GitHTTPUserID != 0 ||
+			len(intent.Task.Invocation.Repositories)+len(intent.Task.Invocation.GitHTTPCredentials)+len(intent.Task.Invocation.GitHTTPSOrigins) != 0 ||
+			readTaskIdentity(intent.Task.ID) != identity || readTaskIdentity(originalIntent.Task.ID) != identity {
+			t.Fatalf("continuation requested another checkout or lost the original workspace receipt: %v", err)
+		}
+		var finalArtifact domain.Artifact
+		for _, artifact := range final.Run.Artifacts {
+			if artifact.NodeID == "continue" && artifact.Name == "continued-proof" {
+				finalArtifact = artifact
+				break
+			}
+		}
+		if readArtifact(originalArtifact.ID) != originalBytes || finalArtifact.ID == "" ||
+			readArtifact(finalArtifact.ID) != originalBytes+retainedMarker+"\n" {
+			t.Fatal("cleanup changed the first artifact or lost the continued checkout artifact")
+		}
+		var replay domain.Run
+		call(base, http.MethodPost, "/api/runs/dispatch", dispatch, member, http.StatusCreated, &replay)
+		if replay.ID != accepted.ID || len(replay.Repositories) != 1 || replay.Repositories[0].WorkBranch != workBranch || replay.Status != "succeeded" {
+			t.Fatal("replay after origin revocation changed the original chain")
+		}
+		return
+	}
 	var terminal domain.Run
 	awaitMongoWorkbench(t, ctx, "private native Git checkout and original task completion", func() bool {
 		worker.requireRunning(t)

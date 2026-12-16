@@ -123,8 +123,9 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	controls := newRunnerControlHub()
 	run := &runsHandlers{deps: d, dispatches: storage.Runs, fixedHeaderLister: queries, detailsReader: storage.Runs,
 		runnerTasks: runners, runnerControls: controls, native: native}
+	autoRunner := native != nil && native.ProjectAutoAvailable()
 	runner := &runnersHandlers{deps: d, taskStore: runners, runnerWaiters: newRunnerWaiterRegistry(),
-		runnerControls: controls, runnerBindCodes: map[string]runnerBindCode{}}
+		runnerControls: controls, runnerBindCodes: map[string]runnerBindCode{}, nativeRunnerAuto: autoRunner}
 	if native != nil && storage.GitHTTPS != nil {
 		gitCheckout, ok := storage.Runs.(nativeGitCheckoutAuthority)
 		if !ok {
@@ -132,7 +133,6 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		}
 		runner.nativeGitCheckout = gitCheckout
 	}
-	autoRunner := native != nil && native.ProjectAutoAvailable()
 	_, managedCancellation := native.(*scyllaFixedRunCommands)
 	tapd, hasTAPD := storage.Issues.(issuestore.TAPDIssues)
 	tapdEnabled := hasTAPD && tapd.TAPDIssueSyncAvailable()
@@ -330,7 +330,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	}
 
 	g.GET("/api/runners", runner.runners)
-	if d.runnerTeamStore != nil {
+	if runner.runnerPreferences() != nil {
 		g.GET("/api/runners/default", runner.runnerDefault)
 		g.PUT("/api/runners/default", runner.runnerDefaultSet)
 	}

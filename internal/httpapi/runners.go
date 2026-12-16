@@ -94,12 +94,28 @@ const (
 type runnersHandlers struct {
 	*deps
 	nativeGitCheckout nativeGitCheckoutAuthority
+	nativeRunnerAuto  bool
 	taskStore         runnertaskstore.Store
 	runnerWaiters     *runnerWaiterRegistry
 	runnerControls    *runnerControlHub
 	assistant         *assistantHandlers
 	runnerBindMu      stdsync.Mutex
 	runnerBindCodes   map[string]runnerBindCode
+}
+
+func (h *runnersHandlers) runnerPreferences() runnerstore.Preferences {
+	if h.fixedExecution {
+		if h.runnerTeamStore != nil {
+			return h.runnerTeamStore
+		}
+		preferences, _ := h.runnerProjectStore.(runnerstore.Preferences)
+		return preferences
+	}
+	return h.runnerTeamAccess()
+}
+
+func (h *runnersHandlers) runnerAutoAvailable() bool {
+	return h.nativeRunnerAuto || h.engine.ProjectAutoRunnerAvailable()
 }
 
 func (d *deps) runnerRegistry() runnerstore.Registry {
@@ -329,12 +345,12 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 	if h.fixedExecution && projectID != "" && !h.requireProjectReader(c, projectID) {
 		return
 	}
-	team := h.runnerTeamAccess()
+	preferences := h.runnerPreferences()
 	var defaults runnerstore.RunnerDefaults
 	if c.Query("conversation") == "1" {
-		defaults = team.ResolveConversationRunnerDefaults(user.ID, projectID)
+		defaults = preferences.ResolveConversationRunnerDefaults(user.ID, projectID)
 	} else {
-		defaults = team.ResolveRunnerDefaults(user.ID, projectID)
+		defaults = preferences.ResolveRunnerDefaults(user.ID, projectID)
 	}
 	runner := defaults.Runner
 	result := map[string]any{
@@ -348,7 +364,7 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 	}
 	if h.fixedExecution {
 		result["executionMode"] = "fixed-runner"
-		result["runnerAutoAssignmentEnabled"] = h.engine.ProjectAutoRunnerAvailable()
+		result["runnerAutoAssignmentEnabled"] = h.runnerAutoAvailable()
 	} else {
 		platform, err := h.platformRunnerStatus(c.Request.Context(), projectID, h.isPlatformAdmin(c.Request))
 		if err != nil {
@@ -596,13 +612,13 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 		if !h.requireProjectWriter(c, projectID) {
 			return
 		}
-		if mode == domain.RunnerSelectionModePlatform || mode == domain.RunnerSelectionModeAuto && !h.engine.ProjectAutoRunnerAvailable() {
+		if mode == domain.RunnerSelectionModePlatform || mode == domain.RunnerSelectionModeAuto && !h.runnerAutoAvailable() {
 			fixedExecutionUnavailable(c)
 			return
 		}
 	}
-	team := h.runnerTeamAccess()
-	if err := team.SelectRunnerPreference(user.ID, projectID, runnerID, mode, time.Now().UTC()); err != nil {
+	preferences := h.runnerPreferences()
+	if err := preferences.SelectRunnerPreference(user.ID, projectID, runnerID, mode, time.Now().UTC()); err != nil {
 		runnerPreferenceError(c, err)
 		return
 	}
@@ -616,7 +632,7 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 		case runnerID == "":
 			message = "已清除此项目的默认执行机器"
 		}
-		defaults := team.ResolveRunnerDefaults(user.ID, projectID)
+		defaults := preferences.ResolveRunnerDefaults(user.ID, projectID)
 		c.JSON(http.StatusOK, gin.H{"runnerId": defaults.Runner.ID, "projectRunnerMode": defaults.ProjectRunnerMode, "message": message})
 		return
 	}

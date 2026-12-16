@@ -30,13 +30,18 @@ type ProjectExecutionAccess interface {
 	ProjectWritableBy(projectID string, userID int64) bool
 }
 
-// TeamAccess persists Runner grants and default selections across projects.
-// The interactive selection method checks eligibility as part of the write.
-type TeamAccess interface {
-	ProjectExecutionAccess
+// Preferences stores an account's default selections. Choosing a Runner
+// always requires current eligibility.
+type Preferences interface {
 	ResolveRunnerDefaults(userID int64, projectID string) RunnerDefaults
 	ResolveConversationRunnerDefaults(userID int64, projectID string) RunnerDefaults
 	SelectRunnerPreference(userID int64, projectID, runnerID, mode string, now time.Time) error
+}
+
+// TeamAccess adds desktop service provisioning to the Runner access contracts.
+type TeamAccess interface {
+	ProjectExecutionAccess
+	Preferences
 	GrantDesktopRunner(projectID, runnerID string, ownerID, serviceID int64) error
 }
 

@@ -67,6 +67,7 @@ type accountProfile struct {
 	StaffID, DeptID                                   int
 	CreatedAt, UpdatedAt                              time.Time
 	SignupAllowed, BootstrapAllowed, BootstrapApplied bool
+	RunnerPreferences                                 map[string]runnerPreference `json:"runnerPreferences,omitempty"`
 }
 
 type accountRow struct {
@@ -181,6 +182,7 @@ func (r *AccountsRepo) readAccountIdentity(ctx context.Context, id int64) (accou
 	if err != nil || row.state != accountActive {
 		return accountIdentitySnapshot{}, err
 	}
+	row.profile.RunnerPreferences = nil
 	return accountIdentitySnapshot{profile: row.profile, active: true}, nil
 }
 

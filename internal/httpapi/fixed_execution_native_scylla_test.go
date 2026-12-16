@@ -172,6 +172,42 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 		"nativeSandboxAvailable": true, "runtimes": []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
 	}, map[string]string{"Authorization": "Bearer " + bind.Code}, http.StatusOK, &machine)
 	request(http.MethodPut, "/api/runners/"+machine.RunnerID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
+	t.Run("runner_defaults", func(t *testing.T) {
+		const personal = "/api/runners/default"
+		const project = personal + "?projectId=" + projectID
+		selection := map[string]string{"runnerId": machine.RunnerID}
+		request(http.MethodPut, personal, selection, owner, http.StatusOK, nil)
+		request(http.MethodPut, personal, selection, member, http.StatusForbidden, nil)
+		request(http.MethodPut, project, selection, viewer, http.StatusForbidden, nil)
+		request(http.MethodGet, project, nil, outsider, http.StatusForbidden, nil)
+		request(http.MethodPut, project, selection, hub, http.StatusOK, nil)
+		assertDefault := func(path string, headers map[string]string, runnerID, projectMode string) {
+			t.Helper()
+			var defaults struct {
+				RunnerID    string `json:"runnerId"`
+				ProjectMode string `json:"projectRunnerMode"`
+				AutoEnabled bool   `json:"runnerAutoAssignmentEnabled"`
+			}
+			request(http.MethodGet, path, nil, headers, http.StatusOK, &defaults)
+			if defaults.RunnerID != runnerID || defaults.ProjectMode != projectMode || !defaults.AutoEnabled {
+				t.Fatalf("GET %s returned %+v, want Runner %q and mode %q", path, defaults, runnerID, projectMode)
+			}
+		}
+		assertDefault(personal, owner, machine.RunnerID, "")
+		assertDefault(project, hub, machine.RunnerID, "")
+		assertDefault(project, viewer, "", "")
+		sharePath := "/api/runners/" + machine.RunnerID + "/shared-projects"
+		request(http.MethodPut, sharePath, map[string][]string{"projectIds": {}}, owner, http.StatusOK, nil)
+		assertDefault(project, hub, "", "")
+		assertDefault(personal, owner, machine.RunnerID, "")
+		request(http.MethodPut, project, selection, hub, http.StatusForbidden, nil)
+		request(http.MethodPut, project, map[string]string{"mode": domain.RunnerSelectionModePlatform}, hub, http.StatusNotImplemented, nil)
+		request(http.MethodPut, project, map[string]string{"mode": domain.RunnerSelectionModeAuto}, hub, http.StatusOK, nil)
+		assertDefault(project, hub, "", domain.RunnerSelectionModeAuto)
+		request(http.MethodPut, project, map[string]string{"runnerId": ""}, hub, http.StatusOK, nil)
+		assertDefault(project, hub, "", "")
+		request(http.MethodPut, sharePath, map[string][]string{"projectIds": {projectID}}, owner, http.StatusOK, nil)
+	})
 	runnerHeaders := map[string]string{"Authorization": "Bearer " + machine.SessionToken}
 	const dispatchPath = "/api/runs/dispatch"
 	for _, tc := range []struct {

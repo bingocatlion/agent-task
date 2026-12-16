@@ -28,14 +28,7 @@ type RecoveryReport struct {
 	Receipt  *domain.SignedRunnerRecovery `json:",omitempty"`
 }
 
-type RecoveryVerificationReport struct {
-	Kind                    string                                    `json:"kind"`
-	Version                 int                                       `json:"version"`
-	Binding                 executionstorage.ScyllaMySQLReturnBinding `json:"binding"`
-	Decision                executionstorage.RecoveryDecision         `json:"decision"`
-	Receipt                 domain.SignedRunnerRecovery               `json:"receipt"`
-	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
-}
+type RecoveryVerificationReport = executionstorage.ScyllaRecoveryVerificationReport
 
 // VerifyCommittedMySQLCheckpoint reopens the approved archive and checks the
 // committed host attestation using the binding and the original sealed data.
@@ -46,12 +39,9 @@ func VerifyCommittedMySQLCheckpoint(ctx context.Context, db *sql.DB, i execution
 			if err := consumeRecoveryArchive(src, head.Size); err != nil {
 				return err
 			}
-			decision, result, err := t.ReadCommitted(ctx, head, session)
-			if err != nil {
-				return err
-			}
-			report = RecoveryVerificationReport{Kind: "scylladb-mysql-runner-recovery-verification", Version: 1, Binding: i.Binding(), Decision: decision, Receipt: result}
-			return nil
+			var err error
+			report, err = t.ReadVerificationReport(ctx, head, session)
+			return err
 		})
 	})
 	if err != nil {

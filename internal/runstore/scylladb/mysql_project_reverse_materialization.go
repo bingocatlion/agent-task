@@ -47,7 +47,7 @@ func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive
 	}
 	// The verified stage binds both the exact Run archive and its SQL projection.
 	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
-		!archive.exactCancellationProjection(plan) {
+		!archive.exactCancellationProjection(plan) && !archive.exactCheckpointProjection(plan) {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
 	}
 	if len(plan.NarrowTargetColumns) != 0 || plan.RunnerEventDataOverflow != 0 {
@@ -118,6 +118,45 @@ func (e scyllaReconciliationEvidence) exactCancellationProjection(plan ScyllaMyS
 		}
 	}
 	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
+}
+
+// exactCheckpointProjection admits only differences reconstructed from the
+// authenticated terminal Runs with reconciled SQL 060 archives. The original
+// nanoseconds remain in the native archive, and SQL readback has already
+// matched every projected instant and the ordered audit event payload.
+func (e scyllaReconciliationEvidence) exactCheckpointProjection(plan ScyllaMySQLReconciliationPlan) bool {
+	if plan.Source.Format != 0 || plan.RejectedCheckpoints <= 0 || plan.CurrentCheckpoints <= 0 {
+		return false
+	}
+	current := make(map[string]bool)
+	for _, body := range e.checkpoints.bodies {
+		if body.current {
+			current[body.runID] = true
+		}
+	}
+	projected := make(map[string]int)
+	for id, item := range e.runs {
+		run := item.run
+		codec := scyllaReverseCodec{projection: make(map[string]int)}
+		codec.date("runs.created_at", run.CreatedAt)
+		codec.date("runs.updated_at", run.UpdatedAt)
+		codec.date("runs.queue_entered_at", run.QueueEnteredAt)
+		codec.date("runs.workspace_cleaned_at", run.WorkspaceCleanedAt)
+		codec.date("run_dispatch_keys.created_at", run.CreatedAt)
+		for _, event := range run.Events {
+			codec.date("run_events.ts", event.Timestamp)
+		}
+		for _, artifact := range run.Artifacts {
+			codec.date("run_artifacts.created_at", artifact.CreatedAt)
+		}
+		if len(codec.projection) != 0 && (!e.checkpoints.runs[id] || !current[id] || item.approval == nil || item.cleanup.Receipt == nil) {
+			return false
+		}
+		for field, count := range codec.projection {
+			projected[field] += count
+		}
+	}
+	return maps.Equal(projected, plan.RunTimePrecisionGaps)
 }
 
 // Only the current, approved attempt has a pointer. These rows have no

@@ -32,12 +32,18 @@ const (
 	recoveryRootFlag        = "db-recovery-root"
 	recoveryRuntimeEnv      = "MANTIS_EXECUTION_RECOVERY_RUNTIME_DSN"
 	recoverySeedEnv         = "MANTIS_EXECUTION_RECOVERY_ED25519_SEED"
+
+	migrationActivationBaselineCommit = "migration-scylladb-activation-baseline-commit"
+	migrationActivationBaselineVerify = "migration-scylladb-activation-baseline-verify"
+	activationBaselineRecoveryFlag    = "db-scylladb-activation-verified-recovery-sha256"
+	activationBaselineRuntimeFlag     = "db-scylladb-activation-prospective-runtime-account"
 )
 
 type recoveryFlags struct {
-	scope        scylladb.ScyllaMySQLCheckpointScope
-	public, root string
-	until        int64
+	scope                                scylladb.ScyllaMySQLCheckpointScope
+	public, root                         string
+	verifiedRecovery, prospectiveRuntime string
+	until                                int64
 }
 
 func (f *recoveryFlags) register(fs *flag.FlagSet) {
@@ -48,11 +54,14 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.public, recoveryPublicFlag, "", "independently registered one-time Ed25519 public key (hex)")
 	fs.Int64Var(&f.until, recoveryUntilFlag, 0, "fixed Unix millisecond recovery deadline")
 	fs.StringVar(&f.root, recoveryRootFlag, "", "absolute original Runner workspace root")
+	fs.StringVar(&f.verifiedRecovery, activationBaselineRecoveryFlag, "", "independently verified SQL 061 recovery report SHA-256 including newline")
+	fs.StringVar(&f.prospectiveRuntime, activationBaselineRuntimeFlag, "", "distinct locked prospective ordinary MySQL runtime CURRENT_USER()")
 }
 
 func isScyllaRecoveryAction(action string) bool {
 	switch action {
-	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify:
+	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify,
+		migrationActivationBaselineCommit, migrationActivationBaselineVerify:
 		return true
 	default:
 		return false
@@ -98,6 +107,16 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 		}
 		defer original.Close()
 		return registration.WithSource(ctx, mysqlScyllaCandidateConfig(cfg), os.Getenv(scyllaReturnAuditorPasswordEnv), original, handoff, i, consume)
+	}
+	if action == migrationActivationBaselineCommit || action == migrationActivationBaselineVerify {
+		intent := executionstorage.ScyllaMySQLActivationBaselineIntent{
+			Return: i, VerifiedRecoverySHA256: f.verifiedRecovery, ProspectiveRuntime: f.prospectiveRuntime,
+		}
+		report, err := scylladb.CommitOrVerifyMySQLActivationBaseline(ctx, target, intent, action == migrationActivationBaselineCommit, source, f.scope, session)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, report)
 	}
 	if action == migrationRecoveryVerify {
 		report, err := scylladb.VerifyCommittedMySQLCheckpoint(ctx, target, i, source, f.scope, session)

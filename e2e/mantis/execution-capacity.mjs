@@ -26,6 +26,13 @@ const nativeDispatchMetrics = [
   'execution_dispatch_enqueue',
   'execution_dispatch_attach',
   'execution_dispatch_engine',
+  'execution_dispatch_sql_begin',
+  'execution_dispatch_sql_gate',
+  'execution_dispatch_sql_prepare',
+  'execution_dispatch_sql_project',
+  'execution_dispatch_sql_persist',
+  'execution_dispatch_sql_finish',
+  'execution_dispatch_sql_retry',
   'execution_dispatch_mongo_admission_wait',
   'execution_dispatch_mongo_admission_bypass',
   'execution_dispatch_mongo_admission_batch',
@@ -216,7 +223,7 @@ async function measure(config, run, operation, route, expectedStatus, runIDs, bo
   const { sample, payload, timing } = await request(config, run, route, body);
   run.samples[operation] = sample;
   if (sample.http_status === null) return;
-  if ((config.backend === 'scylladb' || config.backend === 'mongodb') && writeOperations.includes(operation)) {
+  if (writeOperations.includes(operation)) {
     const { stages, invalid } = readNativeDispatchTiming(timing);
     if (Object.keys(stages).length > 0) sample.native_dispatch_stages_ms = stages;
     if (invalid.length > 0) sample.invalid_native_dispatch_stages = invalid;

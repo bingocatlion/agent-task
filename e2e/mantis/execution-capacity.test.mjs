@@ -51,6 +51,12 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
       execution_dispatch_target_project_accounts: 6, execution_dispatch_target_closing: 2, execution_dispatch_target_retry: 4 },
     invalid: [],
   });
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_sql_gate;dur=21.017, ' +
+    'execution_dispatch_sql_prepare;dur=3.515, execution_dispatch_sql_finish;dur=0.635'), {
+    stages: { execution_dispatch_sql_gate: 21.017, execution_dispatch_sql_prepare: 3.515,
+      execution_dispatch_sql_finish: 0.635 },
+    invalid: [],
+  });
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_attach;dur=-1'), {
     stages: {}, invalid: ['execution_dispatch_attach'],
   });

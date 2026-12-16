@@ -1143,15 +1143,17 @@ func (r *RunsRepo) PutRun(v domain.Run) error {
 // run) is rolled back and retried with its bucket locked first, so a bucket
 // lock is never awaited while a run row is held.
 func (r *RunsRepo) writeRun(run domain.Run, expectedRevision ...int) error {
-	return r.writeRunWithDispatch(run, nil, expectedRevision...)
+	return r.writeRunWithDispatch(run, nil, nil, expectedRevision...)
 }
 
-func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *runDispatchRow, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *runDispatchRow, timing *sqlDispatchTiming, expectedRevision ...int) error {
 	lockKey := ""
 	for attempt := 0; ; attempt++ {
-		err := r.writeRunOnce(run, lockKey, dispatch, expectedRevision...)
+		started := timing.start()
+		err := r.writeRunOnce(run, lockKey, dispatch, timing, expectedRevision...)
 		var need *admissionLockRequired
 		if errors.As(err, &need) && attempt < 3 {
+			timing.record("sql_retry", started)
 			lockKey = need.key
 			continue
 		}
@@ -1159,7 +1161,7 @@ func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *runDispatchRow
 	}
 }
 
-func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDispatchRow, expectedRevision ...int) error {
+func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDispatchRow, timing *sqlDispatchTiming, expectedRevision ...int) error {
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
@@ -1169,12 +1171,22 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 	if lockKey != "" || workspaceAdmission || dispatch != nil || hasIssueDispatchTask(run) || run.IssueDispatchGeneration != 0 {
 		opts = r.admissionTxOptions()
 	}
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	beforeBegin := timing.start()
+	var beforeFinish time.Time
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		timing.record("sql_begin", beforeBegin)
+		if timing != nil {
+			defer func() { beforeFinish = timing.start() }()
+		}
 		if lockKey != "" {
-			if err := lockAdmissionGate(r.deps, tx, lockKey); err != nil {
+			started := timing.start()
+			err := lockAdmissionGate(r.deps, tx, lockKey)
+			timing.record("sql_gate", started)
+			if err != nil {
 				return err
 			}
 		}
+		preparing := timing.start()
 		var dispatchTask domain.Task
 		if run.IssueDispatchGeneration != 0 {
 			if dispatch != nil {
@@ -1272,8 +1284,13 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 				return err
 			}
 		}
-		return r.persistRun(tx, run, current, dispatchTask)
+		timing.record("sql_prepare", preparing)
+		return r.persistRunWithTiming(tx, run, current, dispatchTask, timing)
 	}, opts...)
+	if !beforeFinish.IsZero() {
+		timing.record("sql_finish", beforeFinish)
+	}
+	return err
 }
 
 // lockRunProjectEntry fences a new attempt or a Run entering a different
@@ -1325,8 +1342,19 @@ func (r *RunsRepo) lockRunProjectEntry(tx *gorm.DB, run domain.Run, current runR
 }
 
 func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow, dispatchTask domain.Task) error {
-	if err := r.lockRunProjectEntry(tx, run, current); err != nil {
+	return r.persistRunWithTiming(tx, run, current, dispatchTask, nil)
+}
+
+func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current runRow, dispatchTask domain.Task, timing *sqlDispatchTiming) error {
+	started := timing.start()
+	err := r.lockRunProjectEntry(tx, run, current)
+	timing.record("sql_project", started)
+	if err != nil {
 		return err
+	}
+	if timing != nil {
+		started = timing.start()
+		defer func() { timing.record("sql_persist", started) }()
 	}
 	var cur struct {
 		logs      int64
@@ -1349,7 +1377,6 @@ func (r *RunsRepo) persistRun(tx *gorm.DB, run domain.Run, current runRow, dispa
 	// excluded: they are written exclusively via RequestRunControl/
 	// ClearRunControl, so a worker PutRun can never clobber an API-side
 	// cancel/pause request (master's writeRun has the same omission).
-	var err error
 	if current.ID == "" {
 		err = tx.Table("runs").Create(runRowValues(run)).Error
 	} else {

@@ -48,6 +48,30 @@ func dispatchTestHandlers(t *testing.T, store *repo.Store) func(string) http.Han
 	}
 }
 
+func TestDispatchRun_ReportsSQLTimingOnlyForNewDispatch(t *testing.T) {
+	_, platform := dispatchTestPlatform(t)
+	handler := platform("sql-timing")
+	const path = "/api/runs/dispatch"
+	first := doJSON(t, handler, http.MethodPost, path, dispatchTestPayload, nil)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("new dispatch: %d %s", first.Code, first.Body.String())
+	}
+	timing := strings.Join(first.Header().Values("Server-Timing"), ",")
+	for _, stage := range []string{"execution_system", "execution_authentication", "execution_dispatch_command",
+		"execution_dispatch_sql_begin", "execution_dispatch_sql_prepare", "execution_dispatch_sql_project",
+		"execution_dispatch_sql_persist", "execution_dispatch_sql_finish"} {
+		if strings.Count(timing, stage+";dur=") != 1 {
+			t.Fatalf("expected one %s in %q", stage, timing)
+		}
+	}
+	replay := doJSON(t, handler, http.MethodPost, path, dispatchTestPayload, nil)
+	timing = strings.Join(replay.Header().Values("Server-Timing"), ",")
+	if replay.Code != http.StatusCreated || !strings.Contains(timing, "execution_system;dur=") ||
+		strings.Contains(timing, "execution_dispatch_sql_") {
+		t.Fatalf("idempotent replay: %d %s timing %q", replay.Code, replay.Body.String(), timing)
+	}
+}
+
 func TestDispatchRun_ReplaysOriginal_WhenRunnerGoesOffline(t *testing.T) {
 	// given
 	store, platform := dispatchTestPlatform(t)

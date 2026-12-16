@@ -2,6 +2,7 @@
 package repo
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 var errRunDispatchExists = errors.New("dispatch key already exists")
 
 var (
-	_ runstore.DispatchRegistry = (*RunsRepo)(nil)
-	_ runstore.Lifecycle        = (*RunsRepo)(nil)
+	_ runstore.DispatchRegistry       = (*RunsRepo)(nil)
+	_ runstore.Lifecycle              = (*RunsRepo)(nil)
+	_ runstore.KeyedDispatchLifecycle = (*RunsRepo)(nil)
 )
 
 // runDispatchRow binds a project-scoped request to its SQL run row. An empty
@@ -104,15 +106,51 @@ func (r *RunsRepo) SealRunDispatch(projectID, key string) (domain.Run, error) {
 // CreateDispatchedRun makes the key and the run visible in one commit. Only
 // the caller that creates the row may publish or execute it.
 func (r *RunsRepo) CreateDispatchedRun(run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	return r.CreateDispatchedRunContext(context.Background(), run, dispatch)
+}
+
+// SQL also supports unkeyed execution and flexible Runner selection.
+func (r *RunsRepo) RequiresDispatchKey() bool { return false }
+
+func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	var timing *sqlDispatchTiming
+	if observe := runstore.DispatchTimingObserver(ctx); observe != nil {
+		timing = &sqlDispatchTiming{elapsed: make(map[string]time.Duration)}
+		started := time.Now()
+		defer func() {
+			observe("command", time.Since(started))
+			for stage, elapsed := range timing.elapsed {
+				observe(stage, elapsed)
+			}
+		}()
+	}
 	run.UpdatedAt = time.Now().UTC()
 	run.Revision++
 	entry := runDispatchRow{
 		ProjectID: dispatch.ProjectID, DispatchKey: dispatch.DispatchKey, Fingerprint: dispatch.Fingerprint, RunID: run.ID,
 	}
-	err := r.writeRunWithDispatch(run, &entry)
+	err := r.writeRunWithDispatch(run, &entry, timing)
 	if errors.Is(err, errRunDispatchExists) {
 		existing, err := r.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
 		return existing, false, err
 	}
 	return run, err == nil, err
+}
+
+// sqlDispatchTiming sums measurements across any attempts of a single dispatch.
+type sqlDispatchTiming struct {
+	elapsed map[string]time.Duration
+}
+
+func (t *sqlDispatchTiming) start() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+func (t *sqlDispatchTiming) record(stage string, from time.Time) {
+	if t != nil {
+		t.elapsed[stage] += time.Since(from)
+	}
 }

@@ -370,10 +370,11 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})
 	g.Use(logging(), securityHeaders(), cors(), gzipMaybe())
-	g.Use(executionRequestTiming(time.Now, false), api.tokens.userAccessAuth())
+	g.Use(executionRequestTiming(time.Now, true), api.tokens.userAccessAuth())
 	if basicUser != "" && basicPass != "" {
 		g.Use(basicAuth(basicUser, basicPass))
 	}
+	g.Use(finishExecutionAuthentication)
 	g.Use(d.runWriteGuard(), d.assetWriteGuard())
 
 	g.GET("/api/notification-bots", api.notifications.bots)

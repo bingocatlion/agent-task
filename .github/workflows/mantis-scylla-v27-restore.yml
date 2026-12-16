@@ -103,6 +103,14 @@ jobs:
         run: |
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --cancelled-unclaimed \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/reverse-unclaimed"
+      - name: Verify SQL 062 activation baseline under frozen three-store fences
+        env:
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN: recovery
+        run: |
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --checkpoint-rework \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/checkpoint-recovery"
+          grep -F -- 'SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime' \
+            "$EVIDENCE_DIR/checkpoint-recovery/test.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

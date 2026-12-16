@@ -85,6 +85,8 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 		return action == migrationRuntimeRestorePlan
 	case runtimeRestorePlanFileFlag, runtimeRestoreVerifiedPlanFlag, runtimeRestoreRestorerFlag:
 		return isScyllaRuntimeRestoreExecutionAction(action)
+	case runtimeRestoreReadbackFileFlag, runtimeRestoreVerifiedReadbackFlag:
+		return isScyllaRuntimeRestorePublicationAction(action)
 	case recoveryUntilFlag:
 		return action == migrationRecoveryIssue || action == migrationRecoveryApply
 	case recoveryRootFlag:

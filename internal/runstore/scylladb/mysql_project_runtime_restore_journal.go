@@ -63,7 +63,14 @@ func (journal scyllaRuntimeRestoreJournal) prepare(ctx context.Context, target *
 func (journal scyllaRuntimeRestoreJournal) scan(ctx context.Context, inventory *scyllaRuntimeRestoreNativeInventory,
 	auditor *mySQLScyllaTarget, plan MySQLScyllaRuntimeRestorePlan, requirePrepared bool, capture scyllaReverseRowCapture,
 ) (map[string]gocql.UUID, error) {
-	prepared := false
+	return journal.scanPublication(ctx, inventory, auditor, plan, requirePrepared, nil, false, capture)
+}
+
+func (journal scyllaRuntimeRestoreJournal) scanPublication(ctx context.Context, inventory *scyllaRuntimeRestoreNativeInventory,
+	auditor *mySQLScyllaTarget, plan MySQLScyllaRuntimeRestorePlan, requirePrepared bool, publication *MySQLScyllaRuntimeRestorePublication,
+	requirePublished bool, capture scyllaReverseRowCapture,
+) (map[string]gocql.UUID, error) {
+	prepared, published := false, false
 	physical, err := inventory.scanRuntimeNativeRows(ctx, auditor, plan, func(table string, columns []string, cells []reverseSourceCell) error {
 		if table != mySQLStageRowsTable {
 			return capture(table, columns, cells)
@@ -80,6 +87,16 @@ func (journal scyllaRuntimeRestoreJournal) scan(ctx context.Context, inventory *
 			prepared = true
 			return nil
 		}
+		if publication != nil {
+			found, err := publication.match(row)
+			if err != nil || found && published {
+				return errors.New("SQL 065 native restore found a conflicting publication record")
+			}
+			if found {
+				published = true
+				return nil
+			}
+		}
 		return capture(table, columns, cells)
 	})
 	if err != nil {
@@ -87,6 +104,9 @@ func (journal scyllaRuntimeRestoreJournal) scan(ctx context.Context, inventory *
 	}
 	if requirePrepared && !prepared {
 		return nil, errors.New("SQL 065 native readback is missing the approved historical restore preparation")
+	}
+	if requirePublished && !published {
+		return nil, errors.New("SQL 065 native readback is missing the approved historical publication")
 	}
 	return physical, nil
 }

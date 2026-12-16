@@ -53,6 +53,8 @@ const (
 	migrationRuntimeRestorePlan       = "migration-scylladb-runtime-restore-plan"
 	migrationRuntimeRestoreApply      = "migration-scylladb-runtime-restore-apply"
 	migrationRuntimeRestoreVerify     = "migration-scylladb-runtime-restore-verify"
+	migrationRuntimeRestorePublish    = "migration-scylladb-runtime-restore-publish"
+	migrationRuntimePublicationVerify = "migration-scylladb-runtime-publication-verify"
 	runtimeRestoreAuditFlag           = "db-scylladb-runtime-verified-post-write-audit-sha256"
 	runtimePostWriteAuthorityFlag     = "db-scylladb-runtime-verified-authority-sha256"
 	runtimeAuthorityGrantFlag         = "db-scylladb-runtime-verified-grant-sha256"
@@ -109,7 +111,8 @@ func isScyllaRecoveryAction(action string) bool {
 	switch action {
 	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify,
 		migrationActivationBaselineCommit, migrationActivationBaselineVerify, migrationOrdinaryReturnPrepare, migrationOrdinaryReturnVerify,
-		migrationRuntimePostWriteAudit, migrationRuntimeRestorePlan, migrationRuntimeRestoreApply, migrationRuntimeRestoreVerify:
+		migrationRuntimePostWriteAudit, migrationRuntimeRestorePlan, migrationRuntimeRestoreApply, migrationRuntimeRestoreVerify,
+		migrationRuntimeRestorePublish, migrationRuntimePublicationVerify:
 		return true
 	default:
 		return isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action)

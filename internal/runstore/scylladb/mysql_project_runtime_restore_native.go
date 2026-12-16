@@ -25,6 +25,7 @@ type scyllaRuntimeRestoreNativeInventory struct {
 	added            map[recommissionCoordinate]ScyllaMySQLReverseNativeRow
 	historicalSHA256 string
 	historicalRows   map[string]int
+	dispatches       map[string]string
 }
 
 func newScyllaRuntimeRestoreNativeInventory(format int, baseline []executionstorage.ScyllaMySQLNativeRow) (*scyllaRuntimeRestoreNativeInventory, error) {
@@ -35,7 +36,8 @@ func newScyllaRuntimeRestoreNativeInventory(format int, baseline []executionstor
 	}
 	inventory := &scyllaRuntimeRestoreNativeInventory{catalog: make(map[string]catalogTable, len(tables)),
 		shapes: &scyllaRecommissionBaseline{shapes: make(map[string]recommissionRowShape, len(tables))},
-		sealed: make(map[recommissionCoordinate][32]byte, len(baseline)), added: make(map[recommissionCoordinate]ScyllaMySQLReverseNativeRow)}
+		sealed: make(map[recommissionCoordinate][32]byte, len(baseline)), added: make(map[recommissionCoordinate]ScyllaMySQLReverseNativeRow),
+		dispatches: make(map[string]string)}
 	for _, table := range tables {
 		keys, values, err := reverseSourceColumns(table)
 		if err != nil {
@@ -124,6 +126,7 @@ func (i *scyllaRuntimeRestoreNativeInventory) addRun(command runCommand) error {
 			return err
 		}
 	}
+	i.dispatches[command.address] = mySQLDispatchIdentityDigest(command)
 	return nil
 }
 

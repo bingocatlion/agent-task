@@ -909,6 +909,12 @@ MongoDB 7.0.34 单成员副本集与 SQLite 对照的四包竞态复跑通过 76
 
 MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳过。故障注入证明需求更新被拒时合并状态一同回滚，执行服务构建与资源清理通过。原生多仓库发现、基线提升后的提交可达性、真实托管端联验及交付吞吐统计仍需验收。 [真库与 Worker 回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB v25 已核验交付的归因与周吞吐
+
+候选 5371c113 在已授权的 MongoDB 快照中纳入已核验的原生交付，并按需求当前业务域归因。SQL 路径和 MongoDB 共用 TAPD 需求归组、执行人回退和周统计口径。旧来源缺乏主干证明时不计入已交付。内部报表分别记录未核实的需求分组、缺失结束时间和缺失执行人的样本数。当前仍待补全对话和多仓库归因，以及基线提升后的提交可达性证明。
+
+纯计算 17 项、SQLite 仓储 6 项和 MongoDB 7.0.34 真库 12 项通过竞态检测。覆盖原派发、分支证据变化、未核实导入、主从运行归组及周窗口边界。执行服务构建通过，测试夹具已清理。固定 MongoDB 的完整业务报表入口继续按完整数据范围验收。 [交付指标回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)

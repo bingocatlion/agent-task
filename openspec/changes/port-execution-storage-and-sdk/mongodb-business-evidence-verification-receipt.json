@@ -354,5 +354,79 @@
       "mantis-mongodb-reconcile-cleanup.log": "25d1c4f28979896406773a6489ae85f8ce0a1b270eb41f8446d0793edd614dc9"
     },
     "remaining": "Actual hosted-provider end-to-end, native discovery beyond the primary repository, authoritative post-promotion reachability, business report delivered attribution and throughput."
+  },
+  "verifiedDeliveryMetrics": {
+    "date": "2026-12-16",
+    "verifiedSource": "ff190eb6504e9209f4c1a7bcaa2d750d5ee69102",
+    "integratedCommit": "5371c113081165ef8b0466e79f72d69c75613825",
+    "trackedDiffSHA256": "69c639830f34b6b20e55c1925c89b742d0a12b21b8722d36866bf60f8ce4d517",
+    "binarySHA256": "1e277620aa904f8e92b006c536af1b7931993e5408718c1a8432652a4dc993d5",
+    "fixture": "Real MongoDB 7.0.34 isolated single-member replica set and SQLite SQL parity",
+    "verified": [
+      "Confirmed native delivery is attributed to the Issue’s current authorized domain.",
+      "Mongo and SQL use the same TAPD grouping, contribution rules and weekly time window.",
+      "Missing timestamps, missing contributors, and unproved groups are explicit in the internal evidence. A raw host observation without mainline proof does not count.",
+      "The native fixture preserves delivery only when the original Run, repository and branch evidence still agrees."
+    ],
+    "testCases": {
+      "analytics": [
+        "TestAddBusinessDomainProjectUsageSumsAndAndsCostKnown",
+        "TestAccumulateConversationRunUsesGrainBucket",
+        "TestAnalyticsTrendEntryReusesBucketAndSetsDate",
+        "TestAddAnalyticsTrendIssueSkipsEmptyAndDeduplicates",
+        "TestAnalyticsProjectEntryReusesAndDefaultsUnassigned",
+        "TestBusinessExecutionDuration",
+        "TestBusinessDeliveryEvidenceScope",
+        "TestBusinessDeliveryInputGroups",
+        "TestBusinessCompletionToMerge",
+        "TestWeeklyThroughputBoundariesAndAttribution",
+        "TestVerifiedDeliveriesScopeCoverageAndTiming",
+        "TestExecutionOverviewAuthorizedSamples",
+        "TestExecutionOverviewRequiresScopedExternalSelection",
+        "TestUnionDuration",
+        "TestWorkflowMetricsHistoryAndTiming",
+        "TestAccumulateNodeMetricsAppendsNamedNodes",
+        "TestAccumulateNodeMetricsUpdatesExistingInPlace"
+      ],
+      "sqliteRepository": [
+        "TestBusinessDomainDeliveryBatchesAndGormColumns",
+        "TestAnalyticsWithPrefetchedRunsKeepsTimeWindow",
+        "TestAnalyticsOverviewDeliveryCountMatchesFullScan",
+        "TestBusinessDeliveryAttributionSQLParity",
+        "TestAnalyticsDeliveryFoldsChildSOPRunIntoParent",
+        "TestAnalyticsDeliveryDeduplicatesTapdIDAndKeepsPhaseEvidence"
+      ],
+      "mongoRepository": [
+        "TestMongoBusinessDeliveryInputEmptyScope",
+        "TestMongoBusinessDeliveryInputReplicaSet",
+        "TestMongoMRPollDispatchedRunnerEvidence",
+        "TestMongoMRPollConcurrentScopeChange",
+        "TestMongoMRPollClassifiesSelectedRepository",
+        "TestMongoMRPollRequiresVerifiedSiblings",
+        "TestMongoMRPollPreservesHumanDecisions",
+        "TestMongoMRPollIssueWriteRollback",
+        "TestMongoMRPollRejectsMovedSiblingRepository",
+        "TestMongoConversationMRHostEvidence",
+        "TestMongoConversationMRConcurrentClaimsAndRollback",
+        "TestMongoConversationMRV23UpgradeAndReverseCoverage"
+      ]
+    },
+    "testExitCodes": [
+      0,
+      0,
+      0
+    ],
+    "skips": 0,
+    "buildExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "mantis-mongodb-delivery-metrics-fixture.log": "2b6dce12fee1e3aa5e043782120ceb3c5db2449c7eeb494fd7e80667e2fae998",
+      "mantis-mongodb-delivery-metrics-analyticsreport.log": "44580d6e393707ac0a11a37ea1cbea270fe6c4bfa8158fa0b1a011f974ca28cd",
+      "mantis-mongodb-delivery-metrics-repo.log": "f751792c59a29728aee699a362f6996394c6e79653c8ef34bc50c072eb243d32",
+      "mantis-mongodb-delivery-metrics-mongodb.log": "7fc9ef8ce5ecabac3df5e2384bb1931feb953365c2148b0d252fa392f6416a65",
+      "mantis-mongodb-delivery-metrics-build.log": "aff5ef961ec171e18af0e21907920fbceaa89bc1ed4a6aac43b51901ae3b22f0",
+      "mantis-mongodb-delivery-metrics-cleanup.log": "dc62b417f266d1aa711a8210c811f72ce80695db0dea5b116e2ef14278b6f486"
+    },
+    "remaining": "Full business report HTTP, native conversation and multi-repository attribution, and provider-backed post-promotion reachability."
   }
 }

@@ -1483,11 +1483,14 @@ type runnerTaskCompletionReceipts interface {
 }
 
 func runnerTaskCompletionError(c *gin.Context, err error) {
-	if errors.Is(err, runnertaskstore.ErrLeaseLost) {
+	switch {
+	case errors.Is(err, runnertaskstore.ErrLeaseLost):
 		c.JSON(http.StatusConflict, map[string]string{"error": "task lease lost"})
-		return
+	case errors.Is(err, runnertaskstore.ErrCompletionPatchesUnsupported):
+		c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 }
 
 // runnerTaskComplete closes out a task with result and artifacts.

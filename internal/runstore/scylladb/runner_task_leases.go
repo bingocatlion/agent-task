@@ -248,7 +248,7 @@ func (row scyllaTaskRow) matchesTerminalCompletion(runnerID string, attempt int,
 
 func encodeRunnerTaskCompletion(exitCode *int, result, errMsg string, artifacts map[string]string, outputs *domain.RunnerTaskOutputs) ([]byte, error) {
 	if outputs != nil && len(outputs.Patches) != 0 {
-		return nil, ErrRunnerTaskUnsupported
+		return nil, runnertaskstore.ErrCompletionPatchesUnsupported
 	}
 	return encodeTaskSnapshot(scyllaTaskResult{exitCode, result, errMsg, artifacts, outputs})
 }

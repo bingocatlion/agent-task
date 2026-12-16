@@ -183,13 +183,34 @@ cat continued.txt`,
 		"-db-driver=scylladb", "-role=worker", "-worker-concurrency=2")
 	if chain {
 		path := "/api/runs/" + accepted.ID
+		runs := requireNativeHTTPStore(t, func() (*scylladb.RunsRepo, error) { return scylladb.OpenRunsRepo(ctx, observer, keyspace) })
+		projects := requireNativeHTTPStore(t, func() (*scylladb.ProjectsRepo, error) {
+			return scylladb.OpenProjectsRepo(ctx, observer, keyspace)
+		})
+		runners := requireNativeHTTPStore(t, func() (*scylladb.RunnersRepo, error) {
+			return scylladb.OpenRunnersRepo(ctx, observer, keyspace, accounts, projects)
+		})
+		tasks := requireNativeHTTPStore(t, func() (*scylladb.RunnerTasksRepo, error) {
+			return scylladb.OpenRunnerTasksRepo(ctx, observer, keyspace, runners)
+		})
 		var waiting domain.Run
 		awaitMongoWorkbench(t, ctx, "original private checkout awaiting review", func() bool {
 			worker.requireRunning(t)
 			nativeRunner.requireRunning(t)
 			call(base, http.MethodGet, path, nil, member, http.StatusOK, &waiting)
 			if domain.TerminalRunStatus(waiting.Status) {
-				t.Fatalf("checkout chain stopped before review: %s", waiting.Status)
+				redact := func(message string) string { return strings.ReplaceAll(message, git.token, "[fixture credential]") }
+				if proof := waiting.Nodes["proof"]; proof != nil {
+					t.Logf("persisted checkout node status=%s attempt=%d reason=%q", proof.Status, proof.Attempt, redact(proof.Error))
+				}
+				intent, found, err := runs.ReadFixedNativeScript(ctx, accepted.ID)
+				if err != nil || !found {
+					t.Logf("persisted native intent found=%t err=%v", found, err)
+				} else if task, found := tasks.RunnerTask(intent.Task.ID); found {
+					t.Logf("persisted Runner task %s status=%s attempt=%d reason=%q", task.ID, task.Status, task.Attempt, redact(task.Error))
+				}
+				t.Fatalf("checkout chain stopped before review: run=%s status=%s generation=%d authenticated_uploads=%d",
+					waiting.ID, waiting.Status, waiting.Generation, git.uploads.Load())
 			}
 			return waiting.Status == "waiting" && waiting.Nodes["review"] != nil && waiting.Nodes["review"].Status == "waiting_approval"
 		})
@@ -198,7 +219,6 @@ cat continued.txt`,
 		} else {
 			t.Fatal("approval did not retain the completed checkout node")
 		}
-		runs := requireNativeHTTPStore(t, func() (*scylladb.RunsRepo, error) { return scylladb.OpenRunsRepo(ctx, observer, keyspace) })
 		held, found, err := runs.ReadFixedRunAdmission(ctx, accepted.ID)
 		if err != nil || !found || held.State != scylladb.FixedAdmissionHeld || held.Run.Generation < 1 ||
 			held.Run.OwnerInstanceID != "" || held.Run.Nodes["continue"] == nil || held.Run.Nodes["continue"].Status != "pending" ||
@@ -232,15 +252,6 @@ cat continued.txt`,
 			!originalIntent.Task.Invocation.VerifiedGitHTTPS {
 			t.Fatalf("the first stage lacks its original verified checkout: %v", err)
 		}
-		projects := requireNativeHTTPStore(t, func() (*scylladb.ProjectsRepo, error) {
-			return scylladb.OpenProjectsRepo(ctx, observer, keyspace)
-		})
-		runners := requireNativeHTTPStore(t, func() (*scylladb.RunnersRepo, error) {
-			return scylladb.OpenRunnersRepo(ctx, observer, keyspace, accounts, projects)
-		})
-		tasks := requireNativeHTTPStore(t, func() (*scylladb.RunnerTasksRepo, error) {
-			return scylladb.OpenRunnerTasksRepo(ctx, observer, keyspace, runners)
-		})
 		readTaskIdentity := func(id string) string {
 			t.Helper()
 			task, found := tasks.RunnerTask(id)
@@ -315,6 +326,8 @@ cat continued.txt`,
 		if replay.ID != accepted.ID || len(replay.Repositories) != 1 || replay.Repositories[0].WorkBranch != workBranch || replay.Status != "succeeded" {
 			t.Fatal("replay after origin revocation changed the original chain")
 		}
+		t.Logf("protected checkout continued after origin revocation, generation %d to %d, authenticated uploads %d to %d, original artifacts and cleanup verified",
+			held.Run.Generation, final.Run.Generation, uploads, git.uploads.Load())
 		return
 	}
 	var terminal domain.Run

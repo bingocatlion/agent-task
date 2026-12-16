@@ -14,6 +14,8 @@ import (
 var (
 	ErrLeaseLost    = errors.New("runner task lease ownership changed")
 	ErrTaskConflict = errors.New("runner task ID is already assigned")
+	// A Runner can retry this completion with just the declared artifacts and workspace proof.
+	ErrCompletionPatchesUnsupported = errors.New("runner task completion does not support repository patch inventories")
 )
 
 // RunQueue is the queue and event cursor used by workflow execution.

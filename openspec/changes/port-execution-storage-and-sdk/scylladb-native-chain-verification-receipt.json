@@ -335,5 +335,49 @@
       "cleanup.log": "4cc2c7c03e3e7e0c3532d4a527cc966c24e73139d80f8e61df34d47b88acac51",
       "scylla.log": "6745a92a50b57bc0a8279774cbe8efbb0f62265ffeab42e7ec9fbfb903769297"
     }
+  },
+  "ownerLocalCodexTrialWithTools": {
+    "source": "3605e1146c5b34279ec1e54175ea1451e5d993d4",
+    "integratedTestCommit": "52fe7f5a118e9a28f5f7161c60742c9aa0770c04",
+    "applicationBinariesSource": "1fad12bde300df65acffbace19df6e985578d5bf",
+    "reusedBinaryDigestsVerified": true,
+    "fixture": "Same pinned isolated ScyllaDB and production binaries. Real Codex CLI 0.170.0 with a controlled set of system tools.",
+    "testOnlyOfflineContract": {
+      "topLevelTests": 4,
+      "testExit": 0,
+      "skips": 0,
+      "integratedLogSHA256": "f8a2fe1513438fb69dfca08443c13a21f89963637b658993053572e852f9fd92"
+    },
+    "liveProvider": {
+      "seconds": 131.43,
+      "testExit": 1,
+      "skips": 0,
+      "started": true,
+      "completed": false,
+      "events": 42,
+      "lastEventAfterStartMs": 109805,
+      "artifactPresent": false,
+      "classifiedCounts": {
+        "codex.error": 4,
+        "codex.thread.started": 1,
+        "codex.turn.started": 1,
+        "process.started": 1,
+        "provider.timeout": 4,
+        "provider.transport_retry": 4,
+        "stderr.auth_error": 4,
+        "stderr.shell_tools_ready": 1,
+        "stderr.timeout": 9,
+        "stderr.transport_retry": 5
+      }
+    },
+    "diagnosis": "The repaired native child confirmed shell utility availability and reached the initial provider turn. Classified signals show provider transport retries, timeouts and a broad stderr auth category. They do not establish an HTTP 401 or a credential defect.",
+    "cleanupVerified": true,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-live-codex-3605e114.oxggLzZg",
+    "evidenceSHA256": {
+      "source.log": "4f508b4e6f51976de40d9d2009661d2e99ae3c134dbb8a6f00561e8035b479f7",
+      "live.log": "2199e5af89320a00986bb736c93d74d12d88224f0555fe9da8925a4d3445346f",
+      "cleanup.log": "d539e25249ef6dedbde52b904569a193bbded80e5ad6f85d16a9f0544c1c950e",
+      "scylla.log": "fc86d7c7a7c805a9c8077558685bdeb83fe0fd7dc94241c277f90c08881672c3"
+    }
   }
 }

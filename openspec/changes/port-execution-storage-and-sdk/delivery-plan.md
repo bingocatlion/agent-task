@@ -1232,6 +1232,8 @@ v16 将归档元数据和服务端租约保存在原运行的条件写入记录�
 
 候选 `1fad12bd` 按同一流程重新构建 Execution 与 Runner。确定性 Codex 测试 15.40 秒通过。真实 Codex 0.170.0 领单、启动、续租并提交事件，但 120 秒内未提交产物或完成回执，工作区清理也未确认。两轮使用真实 ScyllaDB，夹具已清理。运行日志保留 HTTP 状态，后续需要从结构化事件识别 CLI 进程或模型服务的失败原因。 [Agent 接续回执](scylladb-native-chain-verification-receipt.json)。
 
+修订夹具 `3605e114` 在独立沙箱补齐固定系统工具，并验证实际 Codex 子进程找到了这些工具。复验沿用已核验的 Execution 与 Runner 二进制。真实 Codex 已开始模型回合，收到 42 条事件，随后记录传输重试、服务超时及认证相关诊断分类，仍未写入产物或完成回执。分类无法确定是否收到 HTTP 401。诊断测试已合入 `52fe7f5a`，集成快照的 4 项离线竞态通过。 [真实模型复验记录](scylladb-native-chain-verification-receipt.json)。
+
 ### 2.1 与 4.2 固定 ScyllaDB 工作流指标
 
 固定 ScyllaDB 执行 API 接通原 `/api/workflow-metrics`。与普通 SQL 路径共用指标计算。普通用户只读取已授权项目的运行索引，再用权威运行记录验证索引和作用域。运行历史按小批读取并汇总，响应保留最近五项，超时返回 503。已移出目录的工作流仍可按原项目查统计。

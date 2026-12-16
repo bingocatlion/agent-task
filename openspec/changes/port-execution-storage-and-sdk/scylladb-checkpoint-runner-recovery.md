@@ -18,6 +18,12 @@
 
 同一命令丢失结果时按原参数重试。发布前在清理凭据目录独占写入并同步 `publication.json`，再原子发布。已经发布时即使过期也仅核验两份签名记录和物理目录，补记同一回执。若存在发布标记但目录缺失、密钥丢失或过期前未完成发布，保持关闭并保留证据，不自动接管、删除或续期。现有 056、一般 Worker 和回切后写入仍不支持该候选。
 
+## SQL 061 独立核验
+
+完成恢复后锁定候选写账户、签发账户和恢复账户并排空连接。在候选 MySQL 持久设置 `super_read_only=ON`，再用独立 reader 执行 `migration-scylladb-recovery-verify`。沿用原存储、项目、核验摘要、账户和恢复坐标，公钥仍经受信渠道核对。候选 reader 使用 `MANTIS_EXECUTION_MYSQL_REVERSE_VERIFY_DSN`，需要 `FLUSH_TABLES` 以及 `performance_schema.persisted_variables` 和 `performance_schema.replication_applier_status` 的 `SELECT` 权限。原 MySQL 保持持久停写，ScyllaDB 只保留已登记 auditor 的登录。核验从已提交授权读出原截止时间，只需公钥，允许在截止后独立执行。
+
+候选在全局读锁和只读事务中重新对账，核对 053 和 055、完整获批归档、唯一目标绑定、一次性授权和签名回执。签名证明已经记录的发布结果。原目录当前状态由受信原主机的 `migration-scylladb-recovery-apply` 原参数重放另行核对。成功核验输出 `runtimeWriterAuthorized: false`。该回执可作为启写前证据，生产启写仍需独立裁决及覆盖后续业务写入的回退路径。
+
 ## 验收范围
 
 `TestRunnerCheckpointRecoveryOnHost` 以真实本机清理和模拟权限验证发布、故障及重放。`TestMySQLScyllaProjectReverseRows` 的 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_ROWS=checkpoint-rework` 搭配 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN=recovery` 使用三库真实认证和本机发布，但先前清理凭据由夹具模拟。以上为测试设计，实际通过情况以独立验收记录为准。

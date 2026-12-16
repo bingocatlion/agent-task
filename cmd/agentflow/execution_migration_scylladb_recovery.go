@@ -19,18 +19,19 @@ import (
 )
 
 const (
-	migrationRecoveryBind  = "migration-scylladb-recovery-bind"
-	migrationRecoveryIssue = "migration-scylladb-recovery-issue"
-	migrationRecoveryApply = "migration-scylladb-recovery-apply"
-	recoveryRunFlag        = "db-recovery-run"
-	recoveryRunnerFlag     = "db-recovery-runner"
-	recoveryOwnerFlag      = "db-recovery-owner"
-	recoveryAttemptFlag    = "db-recovery-attempt"
-	recoveryPublicFlag     = "db-recovery-public-key"
-	recoveryUntilFlag      = "db-recovery-until-ms"
-	recoveryRootFlag       = "db-recovery-root"
-	recoveryRuntimeEnv     = "MANTIS_EXECUTION_RECOVERY_RUNTIME_DSN"
-	recoverySeedEnv        = "MANTIS_EXECUTION_RECOVERY_ED25519_SEED"
+	migrationRecoveryBind   = "migration-scylladb-recovery-bind"
+	migrationRecoveryIssue  = "migration-scylladb-recovery-issue"
+	migrationRecoveryApply  = "migration-scylladb-recovery-apply"
+	migrationRecoveryVerify = "migration-scylladb-recovery-verify"
+	recoveryRunFlag         = "db-recovery-run"
+	recoveryRunnerFlag      = "db-recovery-runner"
+	recoveryOwnerFlag       = "db-recovery-owner"
+	recoveryAttemptFlag     = "db-recovery-attempt"
+	recoveryPublicFlag      = "db-recovery-public-key"
+	recoveryUntilFlag       = "db-recovery-until-ms"
+	recoveryRootFlag        = "db-recovery-root"
+	recoveryRuntimeEnv      = "MANTIS_EXECUTION_RECOVERY_RUNTIME_DSN"
+	recoverySeedEnv         = "MANTIS_EXECUTION_RECOVERY_ED25519_SEED"
 )
 
 type recoveryFlags struct {
@@ -49,14 +50,27 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.root, recoveryRootFlag, "", "absolute original Runner workspace root")
 }
 
+func isScyllaRecoveryAction(action string) bool {
+	switch action {
+	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify:
+		return true
+	default:
+		return false
+	}
+}
+
 func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, handoff scylladb.MySQLScyllaHandoffIntent, i executionstorage.ScyllaMySQLReturnIntent, out io.Writer) error {
 	f.scope.ProjectID = i.Stage.Source.ProjectID
 	f.scope.ResponsibleUserID = f.scope.RunnerOwnerID
 	public, err := hex.DecodeString(f.public)
-	if err != nil || len(public) != ed25519.PublicKeySize || (action != migrationRecoveryBind && f.until <= 0) {
-		return errors.New("SQL 061 requires a fresh pinned Runner registration and exact deadline")
+	if err != nil || len(public) != ed25519.PublicKeySize {
+		return errors.New("SQL 061 requires the exact independently registered Runner public key")
 	}
-	registration := scylladb.RecoveryRegistration{Scope: f.scope, SessionSHA256: domain.RecoverySession(public)}
+	if (action == migrationRecoveryIssue || action == migrationRecoveryApply) && f.until <= 0 {
+		return errors.New("SQL 061 requires the exact recovery deadline")
+	}
+	session := domain.RecoverySession(public)
+	registration := scylladb.RecoveryRegistration{Scope: f.scope, SessionSHA256: session}
 	if action == migrationRecoveryBind {
 		cfg, err := executionScyllaConfig(true)
 		if err != nil {
@@ -85,6 +99,13 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 		defer original.Close()
 		return registration.WithSource(ctx, mysqlScyllaCandidateConfig(cfg), os.Getenv(scyllaReturnAuditorPasswordEnv), original, handoff, i, consume)
 	}
+	if action == migrationRecoveryVerify {
+		report, err := scylladb.VerifyCommittedMySQLCheckpoint(ctx, target, i, source, f.scope, session)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, report)
+	}
 	var host scylladb.HostRecovery
 	if action == migrationRecoveryApply {
 		seed, err := hex.DecodeString(os.Getenv(recoverySeedEnv))
@@ -96,7 +117,7 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 			return runner.RecoverOnHost(ctx, f.root, seed, g, t, src)
 		}
 	}
-	report, err := scylladb.RecoverMySQLCheckpoint(ctx, target, i, source, f.scope, domain.RecoverySession(public), f.until, action == migrationRecoveryIssue, host)
+	report, err := scylladb.RecoverMySQLCheckpoint(ctx, target, i, source, f.scope, session, f.until, action == migrationRecoveryIssue, host)
 	if err != nil {
 		return sanitizeMySQLScyllaError(action, err)
 	}

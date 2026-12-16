@@ -57,11 +57,11 @@ func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
 
 func isScyllaReturnAction(action string) bool {
 	switch action {
-	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
+	case migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
 		migrationScyllaReturnPostWriteAudit:
 		return true
 	default:
-		return isScyllaRestoreAction(action)
+		return isScyllaRecoveryAction(action) || isScyllaRestoreAction(action)
 	}
 }
 
@@ -105,7 +105,7 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			os.Getenv(scyllaReturnAuditorPasswordEnv), original, handoff, intent, consume)
 	}
 
-	if action == migrationRecoveryBind || action == migrationRecoveryIssue || action == migrationRecoveryApply {
+	if isScyllaRecoveryAction(action) {
 		return settings.recovery.run(ctx, action, target, handoff, intent, out)
 	}
 	if isScyllaRestoreAction(action) {

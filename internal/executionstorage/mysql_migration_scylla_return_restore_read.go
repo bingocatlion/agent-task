@@ -57,13 +57,13 @@ func withScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 		return sanitizeMySQLReverseCandidateError(err)
 	}
 	defer unlock()
-	if err := checkScyllaMySQLPostWriteFence(ctx, conn, intent); err != nil {
+	if err := checkScyllaMySQLFrozenReader(ctx, conn, intent); err != nil {
 		return sanitizeMySQLReverseCandidateError(err)
 	}
-	if err := lockScyllaMySQLPostWriteSnapshot(ctx, conn); err != nil {
+	if err := lockScyllaMySQLCandidateSnapshot(ctx, conn); err != nil {
 		return err
 	}
-	defer releaseScyllaMySQLPostWriteSnapshot(conn)
+	defer releaseScyllaMySQLCandidateSnapshot(conn)
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 		return sanitizeMySQLReverseCandidateError(err)
 	}
@@ -77,7 +77,7 @@ func withScyllaMySQLRestoreProjectEvidence(ctx context.Context, candidate *sql.D
 		return sanitizeMySQLReverseCandidateError(err)
 	}
 	recheck := func(ctx context.Context) error {
-		return checkScyllaMySQLPostWriteFence(ctx, tx, intent)
+		return checkScyllaMySQLFrozenReader(ctx, tx, intent)
 	}
 	if err := consume(evidence, recheck); err != nil {
 		return sanitizeMySQLReverseCandidateError(err)

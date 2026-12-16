@@ -69,7 +69,7 @@ func isScyllaReverseCandidateAction(action string) bool {
 func isScyllaReverseCandidateFlag(name, action string) bool {
 	switch name {
 	case recoveryPublicFlag, recoveryRunFlag, recoveryRunnerFlag, recoveryOwnerFlag, recoveryAttemptFlag:
-		return action == migrationRecoveryBind || action == migrationRecoveryIssue || action == migrationRecoveryApply
+		return isScyllaRecoveryAction(action)
 	case recoveryUntilFlag:
 		return action == migrationRecoveryIssue || action == migrationRecoveryApply
 	case recoveryRootFlag:

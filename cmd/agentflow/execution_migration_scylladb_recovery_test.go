@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 	"agentflow/migrations"
 )
@@ -93,6 +94,24 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 		t.Fatal(err)
 	}
 	args = append(args, "-"+recoveryPublicFlag+"="+hex.EncodeToString(public))
+	verifyArgs := append([]string{}, args...)
+	verifyDeny := func(sources bool, extra ...string) {
+		t.Helper()
+		if raw, err := invoke(migrationRecoveryVerify, sources, append(append([]string{}, verifyArgs...), extra...)...); err == nil || len(raw) != 0 {
+			t.Fatal("independent SQL 061 verifier returned evidence without the exact fenced committed recovery")
+		}
+	}
+	freeze := func() {
+		t.Helper()
+		c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+		c.exec(t, "SET PERSIST super_read_only=ON")
+	}
+	thaw := func() {
+		t.Helper()
+		c.exec(t, "RESET PERSIST IF EXISTS super_read_only")
+		c.exec(t, "SET GLOBAL super_read_only=OFF")
+		c.exec(t, "SET GLOBAL read_only=OFF")
+	}
 	deny(migrationRecoveryBind, "-"+recoveryAttemptFlag+"=1")
 	replay(migrationRecoveryBind)
 	f.query(t, fmt.Sprintf("CREATE ROLE %q WITH LOGIN=true AND PASSWORD='%s'", auditor, password))
@@ -115,6 +134,13 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 	}
 	deny(migrationRecoveryIssue, "-"+recoveryPublicFlag+"="+strings.Repeat("e", 64))
 	c.exec(t, "ALTER USER "+operator+" ACCOUNT LOCK")
+	c.exec(t, "GRANT FLUSH_TABLES ON *.* TO "+reader)
+	c.exec(t, "GRANT SELECT ON performance_schema.persisted_variables TO "+reader)
+	c.exec(t, "GRANT SELECT ON performance_schema.replication_applier_status TO "+reader)
+	freeze()
+	verifyDeny(true) // A committed grant alone proves no publication.
+	thaw()
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	c.exec(t, "ALTER USER "+runtime+" ACCOUNT UNLOCK")
 	args = append(args, "-"+recoveryRootFlag+"="+f.recoveryFixture.root)
 	f.recoveryFixture.seed = strings.Repeat("a", 64)
@@ -133,6 +159,43 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 	if err := c.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM execution_scylladb_recovery_receipt").Scan(&count); err != nil || count != 1 {
 		t.Fatal("missing immutable recovery result")
 	}
+	c.exec(t, "ALTER USER "+runtime+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	verifyDeny(true) // A committed result on a writable candidate is insufficient.
+	freeze()
+	var verified scylladb.RecoveryVerificationReport
+	verifiedRaw, err := invoke(migrationRecoveryVerify, true, verifyArgs...)
+	if err != nil || json.Unmarshal(verifiedRaw, &verified) != nil || verified.Kind != "scylladb-mysql-runner-recovery-verification" || verified.Version != 1 ||
+		verified.Binding.Source.ProjectID != run.ExecutionContext.ProjectID || verified.Decision != result.Decision || verified.Receipt != *result.Receipt || verified.RuntimeWriterAuthorized {
+		t.Fatalf("could not independently verify the committed recovery: %v", err)
+	}
+	verifyDeny(false)
+	verifyDeny(true, "-"+recoveryAttemptFlag+"=1")
+	verifyDeny(true, "-"+recoveryPublicFlag+"="+strings.Repeat("e", 64))
+	c.exec(t, "SET PERSIST_ONLY super_read_only=OFF")
+	verifyDeny(true)
+	c.exec(t, "SET PERSIST_ONLY super_read_only=ON")
+	if replay, err := invoke(migrationRecoveryVerify, true, verifyArgs...); err != nil || !bytes.Equal(replay, verifiedRaw) {
+		t.Fatalf("reverification changed the independently verified result: %v", err)
+	}
+	thaw()
+	connection := openReverseCandidateFixture(t, c.readerDSN)
+	if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), connection, nil); err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("ordinary MySQL startup treated SQL 061 as a runtime authorization: %v", err)
+	}
+	if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), connection, &executionstorage.MySQLReverseRuntimeIntent{
+		CandidateIdentitySHA256: verified.Binding.CandidateIdentitySHA256, AuthorizationSHA256: scyllaReverseReceiptDigest(verifiedRaw), ProcessRole: "worker",
+	}); err == nil {
+		t.Fatal("guarded Worker startup treated SQL 061 as a runtime authorization")
+	}
+	connection.Close()
+	c.exec(t, "UPDATE execution_scylladb_recovery_receipt SET receipt=JSON_SET(receipt,'$.Signature','tampered') WHERE slot=1")
+	freeze()
+	verifyDeny(true)
+	thaw()
+	if _, err := c.admin.ExecContext(t.Context(), "UPDATE execution_scylladb_recovery_receipt SET receipt=JSON_SET(receipt,'$.Signature',?) WHERE slot=1", result.Receipt.Signature); err != nil {
+		t.Fatal("restore the fixture's original signature")
+	}
 	f.assertSourceFrozen(t)
-	t.Log("SQL061 recovered approved attempt two with a simulated earlier cleanup and authenticated source, candidate and Runner roles")
+	t.Log("SQL061 independently verified approved attempt two under frozen three-store fences and rejected tampered publication evidence")
 }

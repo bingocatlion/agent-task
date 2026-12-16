@@ -26,6 +26,7 @@ var errRecovery = errors.New("SQL 061 requires an exact locked recovery operatio
 type RecoveryTransaction struct {
 	tx       *sql.Tx
 	issuer   bool
+	readOnly bool
 	binding  string
 	intent   ScyllaMySQLReturnIntent
 	check    func(context.Context) error
@@ -57,8 +58,19 @@ func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLRe
 	return nil
 }
 
-func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer bool, source ScyllaMySQLReturnSource,
-	use func(*RecoveryTransaction, *sql.Tx, ScyllaMySQLReverseCandidateReceipt, []ScyllaMySQLNativeRow) error) error {
+type ScyllaRecoveryInspection func(*RecoveryTransaction, *sql.Tx, ScyllaMySQLReverseCandidateReceipt, []ScyllaMySQLNativeRow) error
+
+func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer bool, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
+	return withScyllaRecovery(ctx, db, i, issuer, false, source, use)
+}
+
+// InspectCommittedScyllaRecovery holds a global read lock on the persistently
+// frozen candidate while checking both source fences and the committed result.
+func InspectCommittedScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
+	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i, false, true, source, use))
+}
+
+func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer, readOnly bool, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
 	if db == nil || source == nil || use == nil || i.Validate() != nil {
 		return errRecovery
 	}
@@ -67,13 +79,25 @@ func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		return err
 	}
 	defer unlock()
-	if err := recoveryAccount(ctx, conn, i, issuer); err != nil {
+	checkAccount := func(ctx context.Context, q mysqlReverseQueries) error {
+		if readOnly {
+			return checkScyllaMySQLFrozenReader(ctx, q, i)
+		}
+		return recoveryAccount(ctx, q, i, issuer)
+	}
+	if err := checkAccount(ctx, conn); err != nil {
 		return err
+	}
+	if readOnly {
+		if err := lockScyllaMySQLCandidateSnapshot(ctx, conn); err != nil {
+			return err
+		}
+		defer releaseScyllaMySQLCandidateSnapshot(conn)
 	}
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 		return err
 	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
 	if err != nil {
 		return err
 	}
@@ -115,12 +139,12 @@ func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		if committed || recheck == nil || !migrationDigestPattern.MatchString(binding) || input.Proof != stage.Source || input.NativeSnapshotSHA256 != stage.NativeSnapshotSHA256 || mysqlReverseHash(input.OriginalServerUUID) != stage.OriginalMySQLServerSHA256 {
 			return errRecovery
 		}
-		t := &RecoveryTransaction{tx: tx, issuer: issuer, binding: binding, intent: i}
+		t := &RecoveryTransaction{tx: tx, issuer: issuer, readOnly: readOnly, binding: binding, intent: i}
 		t.check = func(ctx context.Context) error {
 			if err := recheck(ctx); err != nil {
 				return err
 			}
-			return recoveryAccount(ctx, tx, i, issuer)
+			return checkAccount(ctx, tx)
 		}
 		if err := t.check(ctx); err != nil {
 			return err
@@ -167,7 +191,7 @@ func (t *RecoveryTransaction) Authorize(ctx context.Context, h domain.RunnerReco
  AND NOT EXISTS(SELECT 1 FROM runner_tasks WHERE status NOT IN ('success','failed','canceled') OR COALESCE(lease_owner,'')<>'' OR lease_until IS NOT NULL)`, h.RunnerOwnerID, h.ProjectID).Scan(&eligible); err != nil || !eligible {
 		return zero, errRecovery
 	}
-	found, err := readMySQLReverseJournalReceipt(ctx, t.tx, recoveryGrantTable, &stored)
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, recoveryGrantTable, &stored)
 	if err != nil {
 		return zero, err
 	}
@@ -183,7 +207,7 @@ func (t *RecoveryTransaction) Authorize(ctx context.Context, h domain.RunnerReco
 		if err := t.insert(ctx, recoveryGrantTable, want); err != nil {
 			return zero, err
 		}
-		found, err = readMySQLReverseJournalReceipt(ctx, t.tx, recoveryGrantTable, &stored)
+		found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, recoveryGrantTable, &stored)
 	}
 	if err != nil || !found || stored != want {
 		return zero, errRecovery
@@ -202,7 +226,7 @@ func (t *RecoveryTransaction) insert(ctx context.Context, table string, value an
 }
 
 func (t *RecoveryTransaction) WithRunnerRecovery(ctx context.Context, g domain.RunnerRecoveryGrant, use func(context.Context) error) error {
-	if t.issuer || t.complete || use == nil || time.Now().UnixMilli() >= g.UntilMS {
+	if t.issuer || t.readOnly || t.complete || use == nil || time.Now().UnixMilli() >= g.UntilMS {
 		return errRecovery
 	}
 	d, err := t.Authorize(ctx, g.Head, g.SessionSHA256, g.UntilMS)
@@ -224,7 +248,7 @@ func (t *RecoveryTransaction) WithRunnerRecovery(ctx context.Context, g domain.R
 func (t *RecoveryTransaction) CheckPublication(ctx context.Context) error { return t.check(ctx) }
 
 func (t *RecoveryTransaction) Record(ctx context.Context, g domain.RunnerRecoveryGrant, r domain.SignedRunnerRecovery) error {
-	if t.issuer || !r.ValidFor(g) {
+	if t.issuer || t.readOnly || !r.ValidFor(g) {
 		return errRecovery
 	}
 	d, err := t.Authorize(ctx, g.Head, g.SessionSHA256, g.UntilMS)
@@ -247,4 +271,28 @@ func (t *RecoveryTransaction) Record(ctx context.Context, g domain.RunnerRecover
 	}
 	t.complete = true
 	return nil
+}
+
+// ReadCommitted validates the exact independently reconstructed grant and its
+// published signature. A past deadline does not invalidate a committed result.
+func (t *RecoveryTransaction) ReadCommitted(ctx context.Context, h domain.RunnerRecoveryHead, session string) (RecoveryDecision, domain.SignedRunnerRecovery, error) {
+	var stored RecoveryDecision
+	var result domain.SignedRunnerRecovery
+	if !t.readOnly || t.complete {
+		return stored, result, errRecovery
+	}
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, recoveryGrantTable, &stored)
+	if err != nil || !found || stored.Grant.UntilMS <= 0 {
+		return RecoveryDecision{}, result, errRecovery
+	}
+	decision, err := t.Authorize(ctx, h, session, stored.Grant.UntilMS)
+	if err != nil || decision != stored {
+		return RecoveryDecision{}, result, errRecovery
+	}
+	found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, recoveryReceiptTable, &result)
+	if err != nil || !found || !result.ValidFor(decision.Grant) {
+		return RecoveryDecision{}, domain.SignedRunnerRecovery{}, errRecovery
+	}
+	t.complete = true
+	return decision, result, nil
 }

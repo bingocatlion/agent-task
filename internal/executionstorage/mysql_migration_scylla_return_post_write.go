@@ -58,13 +58,13 @@ func auditScyllaMySQLPostWrite(ctx context.Context, db *sql.DB, intent ScyllaMyS
 		return zero, err
 	}
 	defer unlock()
-	if err := checkScyllaMySQLPostWriteFence(ctx, conn, intent); err != nil {
+	if err := checkScyllaMySQLFrozenReader(ctx, conn, intent); err != nil {
 		return zero, err
 	}
-	if err := lockScyllaMySQLPostWriteSnapshot(ctx, conn); err != nil {
+	if err := lockScyllaMySQLCandidateSnapshot(ctx, conn); err != nil {
 		return zero, err
 	}
-	defer releaseScyllaMySQLPostWriteSnapshot(conn)
+	defer releaseScyllaMySQLCandidateSnapshot(conn)
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 		return zero, err
 	}
@@ -91,7 +91,7 @@ func auditScyllaMySQLPostWrite(ctx context.Context, db *sql.DB, intent ScyllaMyS
 		if err := recheck(ctx); err != nil {
 			return err
 		}
-		if err := checkScyllaMySQLPostWriteFence(ctx, tx, intent); err != nil {
+		if err := checkScyllaMySQLFrozenReader(ctx, tx, intent); err != nil {
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -109,7 +109,7 @@ func auditScyllaMySQLPostWrite(ctx context.Context, db *sql.DB, intent ScyllaMyS
 	return report, nil
 }
 
-func checkScyllaMySQLPostWriteFence(ctx context.Context, conn mysqlReverseQueries, intent ScyllaMySQLReturnIntent) error {
+func checkScyllaMySQLFrozenReader(ctx context.Context, conn mysqlReverseQueries, intent ScyllaMySQLReturnIntent) error {
 	candidate := intent.Stage.Candidate
 	var appliers, persisted bool
 	if err := checkScyllaMySQLCandidateScope(ctx, conn, candidate, candidate.ReaderAccount, false,
@@ -128,10 +128,10 @@ func checkScyllaMySQLPostWriteFence(ctx context.Context, conn mysqlReverseQuerie
 		return err
 	}
 	if !appliers {
-		return errors.New("ScyllaDB post-write audit reader requires SELECT on performance_schema.replication_applier_status")
+		return errors.New("ScyllaDB frozen candidate reader requires SELECT on performance_schema.replication_applier_status")
 	}
 	if !persisted {
-		return errors.New("ScyllaDB post-write audit reader requires SELECT on performance_schema.persisted_variables")
+		return errors.New("ScyllaDB frozen candidate reader requires SELECT on performance_schema.persisted_variables")
 	}
 	for _, account := range []string{candidate.WriterAccount, intent.OperatorAccount, intent.RuntimeAccount} {
 		if err := checkMySQLReverseRuntimeAccountLocked(ctx, conn, account); err != nil {
@@ -139,22 +139,22 @@ func checkScyllaMySQLPostWriteFence(ctx context.Context, conn mysqlReverseQuerie
 		}
 	}
 	if err := checkDurableMySQLCutoverFence(ctx, conn); err != nil {
-		return fmt.Errorf("ScyllaDB post-write audit candidate fence: %w", err)
+		return fmt.Errorf("ScyllaDB frozen candidate fence: %w", err)
 	}
 	return nil
 }
 
-func lockScyllaMySQLPostWriteSnapshot(ctx context.Context, conn *sql.Conn) error {
+func lockScyllaMySQLCandidateSnapshot(ctx context.Context, conn *sql.Conn) error {
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := conn.ExecContext(bounded, "FLUSH TABLES WITH READ LOCK"); err != nil {
 		discardMySQLConnection(conn)
-		return errors.New("ScyllaDB post-write audit could not pin the drained MySQL candidate under a global read lock")
+		return errors.New("ScyllaDB reverse operation could not pin the drained MySQL candidate under a global read lock")
 	}
 	return nil
 }
 
-func releaseScyllaMySQLPostWriteSnapshot(conn *sql.Conn) {
+func releaseScyllaMySQLCandidateSnapshot(conn *sql.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := conn.ExecContext(ctx, "UNLOCK TABLES"); err != nil {

@@ -4,6 +4,7 @@ package scylladb
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,36 @@ import (
 
 	"github.com/gocql/gocql"
 )
+
+func TestMySQLScyllaRuntimeRestoreCheckpointTypedAuditRows(t *testing.T) {
+	const projectID, runID = "fixture-project", "run-original-published"
+	instant := time.Date(2026, 12, 16, 1, 2, 3, 456000000, time.UTC)
+	archive := []byte("ordinary checkpoint from audited SQL")
+	archiveID := strings.Repeat("ab", 24)
+	columns := strings.Fields("run_id archive_id archive_bytes archive_chunks save_failures save_retry_at archive sha256 last_used_at saved_at follow_up error lease_handoff_id lease_token lease_until lease_renewed_at restore_status restore_started restore_error released_at")
+	rows := map[string]executionstorage.MySQLReverseStageRow{
+		scyllaRuntimeRestoreCheckpointHead: {Table: scyllaRuntimeRestoreCheckpointHead, Columns: columns,
+			Values: []any{runID, archiveID, int64(len(archive)), int64(1), int64(0), nil, nil, artifactDigest(archive), instant, instant, false, "", "", "", nil, instant, "", nil, "", nil}},
+		scyllaRuntimeRestoreCheckpointChunk: {Table: scyllaRuntimeRestoreCheckpointChunk, Columns: strings.Fields("run_id archive_id sequence data created_at"),
+			Values: []any{runID, archiveID, int64(0), archive, instant}},
+	}
+	read := func(_ context.Context, table string, visit func(executionstorage.MySQLReverseStageRow) error) error {
+		return visit(rows[table])
+	}
+	delta := scyllaRuntimeRestoreDelta{previous: map[string]map[string]string{}, added: map[string][]scyllaRuntimeRestoreRow{}}
+	proof := executionstorage.ScyllaMySQLReverseSourceProof{ProjectID: projectID, Format: executionstorage.ScyllaMySQLReverseNativeIssueFormat}
+	if err := delta.compare(t.Context(), proof, nil, map[string]int{scyllaRuntimeRestoreCheckpointHead: 1, scyllaRuntimeRestoreCheckpointChunk: 1}, read); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	migration := MySQLScyllaProjectMigration{BatchID: "sql065_fixture", ProjectID: projectID,
+		SourceIdentitySHA256: digest, SourceSHA256: digest, TargetIdentitySHA256: digest}
+	projected, err := delta.checkpoints.project(t.Context(), migration, []MySQLScyllaRuntimeRestoreRun{{RunID: runID}}, nil)
+	if err != nil || len(projected) != 1 || projected[0].RunID != runID || projected[0].NativeChunks != 1 ||
+		projected[0].ArchiveSHA256 != artifactDigest(archive) || !validMySQLHistorySHA256(projected[0].OriginalManifestSHA256) {
+		t.Fatalf("audited SQL checkpoint did not reach the native plan: %+v %v", projected, err)
+	}
+}
 
 func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 	const runID = "run-original-applied"

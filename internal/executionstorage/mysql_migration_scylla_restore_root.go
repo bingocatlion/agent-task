@@ -31,6 +31,7 @@ func ScyllaMySQLRestoreRowEvidence(format int, row MySQLReverseStageRow) (key, d
 	relations := append(scyllaMySQLReverseRelations(format), scyllaMySQLRunnerHistoryRelations()...)
 	relations = append(relations, scyllaCheckpointRelations...)
 	relations = append(relations, scyllaMySQLRuntimePostWriteRelations...)
+	relations = append(relations, scyllaMySQLRuntimeCheckpointRelations...)
 	for _, relation := range relations {
 		if relation.name != row.Table {
 			continue

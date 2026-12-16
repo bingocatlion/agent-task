@@ -197,7 +197,12 @@ func (d *scyllaRuntimeRestoreDelta) compare(ctx context.Context, proof execution
 		d.previous[row.Table][key] = digest
 	}
 	remaining := mySQLStageMaxRows
-	for _, table := range slices.Sorted(maps.Keys(counts)) {
+	tables := slices.Sorted(maps.Keys(counts))
+	if index := slices.Index(tables, scyllaRuntimeRestoreCheckpointHead); index > 0 {
+		// Validate manifests before their bodies, whose table name sorts first.
+		tables = append([]string{scyllaRuntimeRestoreCheckpointHead}, slices.Delete(tables, index, index+1)...)
+	}
+	for _, table := range tables {
 		expected := counts[table]
 		remaining -= expected
 		if expected < 0 || remaining < 0 {

@@ -9,6 +9,8 @@ import (
 	"slices"
 
 	"agentflow/internal/executionstorage"
+
+	"github.com/gocql/gocql"
 )
 
 func (d *scyllaRuntimeRestoreDelta) project(ctx context.Context, intent MySQLScyllaProjectMigration, firstRunID string,
@@ -69,7 +71,7 @@ func (d *scyllaRuntimeRestoreDelta) project(ctx context.Context, intent MySQLScy
 	if err != nil {
 		return nil, "", err
 	}
-	if err := checkScyllaRuntimeRestoreNativeCoordinates(projection, baseline); err != nil {
+	if err := checkScyllaRuntimeRestoreNativeCoordinates(intent.batchUUID(), projection, baseline); err != nil {
 		return nil, "", err
 	}
 	if err := d.checkRunnerRunBindings(projection); err != nil {
@@ -110,7 +112,7 @@ func (d *scyllaRuntimeRestoreDelta) settledDispatches(firstRunID string) ([]scyl
 	return dispatches, nil
 }
 
-func checkScyllaRuntimeRestoreNativeCoordinates(projection mySQLStageProjection, baseline []executionstorage.ScyllaMySQLNativeRow) error {
+func checkScyllaRuntimeRestoreNativeCoordinates(batch gocql.UUID, projection mySQLStageProjection, baseline []executionstorage.ScyllaMySQLNativeRow) error {
 	commands := make(map[string]bool, len(projection.commands))
 	aliases := make(map[string]bool, len(projection.commands))
 	for _, command := range projection.commands {
@@ -119,11 +121,34 @@ func checkScyllaRuntimeRestoreNativeCoordinates(projection mySQLStageProjection,
 		}
 		commands[command.address], aliases[command.run.ID] = true, true
 	}
+	artifactKeys := make(map[string]bool, len(projection.artifacts))
+	uploads := make(map[string]bool, len(projection.artifacts))
+	for _, artifact := range projection.artifacts {
+		if artifactKeys[artifact.Key] || uploads[string(artifact.Upload[:])] {
+			return errScyllaRuntimeRestorePlan
+		}
+		artifactKeys[artifact.Key], uploads[string(artifact.Upload[:])] = true, true
+	}
 	for _, raw := range baseline {
 		row := ScyllaMySQLReverseNativeRow(raw)
-		if row.Table == runCommandTable && (commands[row.text("command_id")] || aliases[runIDPrefix+row.text("command_id")]) ||
-			row.Table == mySQLRunAliasTable && aliases[row.text("run_id")] {
-			return errors.New("SQL 065 restore would overwrite a sealed ScyllaDB command or Run alias")
+		var occupied bool
+		switch row.Table {
+		case runCommandTable:
+			id := row.text("command_id")
+			occupied = commands[id] || aliases[runIDPrefix+id]
+		case mySQLRunAliasTable:
+			occupied = aliases[row.text("run_id")] || commands[row.text("command_id")]
+		case runIndexTable:
+			occupied = commands[row.text("command_id")]
+		case mySQLStageRowsTable, mySQLRunPublicationTable:
+			occupied = string(row.cell("batch_id")) == string(batch[:])
+		case artifactBlobTable:
+			occupied = artifactKeys[row.text("artifact_key")] || uploads[string(row.cell("upload_id"))]
+		case artifactChunkTable:
+			occupied = uploads[string(row.cell("upload_id"))]
+		}
+		if occupied {
+			return errors.New("SQL 065 restore would reuse an occupied coordinate in sealed ScyllaDB table " + row.Table)
 		}
 	}
 	return nil

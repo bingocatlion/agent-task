@@ -131,10 +131,27 @@ func TestMySQLScyllaRuntimeRestoreProjectionRetainsIdentityAndApproval(t *testin
 	if replay, digest2, err := delta.project(t.Context(), migration, runID, nil, collect); err != nil || digest2 != digest || !slices.Equal(got, replay) {
 		t.Fatalf("replay changed the exact projected command: %+v %v", replay, err)
 	}
-	archive := []executionstorage.ScyllaMySQLNativeRow{{Table: runCommandTable,
-		Columns: []string{`"command_id"`}, Cells: [][]byte{[]byte(got[0].CommandAddress)}}}
-	if _, _, err := delta.project(t.Context(), migration, runID, archive, collect); err == nil {
-		t.Fatal("plan accepted a native command collision with sealed history")
+	batch := migration.batchUUID()
+	artifactKey := mySQLInlineArtifactAddress(runID, "fixture-artifact")
+	upload := mySQLStageUUID(batch.String(), migration.SourceSHA256, "artifact", artifactKey)
+	for _, collision := range []struct {
+		table, column string
+		value         []byte
+	}{
+		{runCommandTable, `"command_id"`, []byte(got[0].CommandAddress)},
+		{mySQLRunAliasTable, `"run_id"`, []byte(runID)},
+		{runIndexTable, `"command_id"`, []byte(got[0].CommandAddress)},
+		{mySQLStageRowsTable, `"batch_id"`, batch[:]},
+		{mySQLRunPublicationTable, `"batch_id"`, batch[:]},
+		{artifactBlobTable, `"artifact_key"`, []byte(artifactKey)},
+		{artifactBlobTable, `"upload_id"`, upload[:]},
+		{artifactChunkTable, `"upload_id"`, upload[:]},
+	} {
+		archive := []executionstorage.ScyllaMySQLNativeRow{{Table: collision.table,
+			Columns: []string{collision.column}, Cells: [][]byte{collision.value}}}
+		if _, _, err := delta.project(t.Context(), migration, runID, archive, collect); err == nil {
+			t.Fatalf("plan accepted a sealed native collision in %s %s", collision.table, collision.column)
+		}
 	}
 	delta.added["runner_task_events"][0].recordID = "foreign-task"
 	if _, _, err := delta.project(t.Context(), migration, runID, nil, collect); err == nil {

@@ -1,0 +1,71 @@
+{
+  "task": "4.4",
+  "date": "2026-12-16",
+  "verifiedSource": "6ad8cb9cbef2bdca8c62306462fa14cf7cc9e66b",
+  "base": "9e7eb06db869ad6d0f439f871262cf0548bd56e4",
+  "trackedDiffSHA256": "9504f3856dff67ec5a8612fbb4620c753de060ca446fd2b374805e3d33b65933",
+  "localFixture": "Real ScyllaDB 2025.1.17 isolated RF1 loopback",
+  "localScyllaRaceCases": [
+    "TestScyllaExecutionNativeWorkspaceCheckpointRework",
+    "TestScyllaNativeReworkCheckpointWireAndReverse",
+    "TestScyllaReverseCheckpointBodies",
+    "TestScyllaReverseCheckpointOfflineOnly"
+  ],
+  "offlineRaceCases": [
+    "TestScyllaNativeReworkCheckpointWireAndReverse",
+    "TestScyllaReverseCheckpointBodies",
+    "TestScyllaReverseCheckpointOfflineOnly",
+    "TestScyllaReverseExactRunIndexes",
+    "TestScyllaReverseReworkPreservesTaskIDsAndSparseGlobalCursors"
+  ],
+  "testExitCodes": [
+    0,
+    0
+  ],
+  "skips": 0,
+  "verifiedLocally": [
+    "ScyllaDB retains original and successor checkpoints without changing the current restore selection.",
+    "Offline archive validation checks settled Run ownership, approvers, chunk coordinates, missing or extra cells, the whole checksum and archive linkage.",
+    "Read-only proof can retain native archive cells while explicitly blocking SQL runtime materialization if checkpoint contents cannot be represented."
+  ],
+  "awaiting": [
+    "MySQL attempt-scoped runtime storage and checkpoint selection, subsequent MySQL write activation and post-activation recovery.",
+    "Independent physical release topology and wider cross-database coverage."
+  ],
+  "evidenceSHA256": {
+    "scylla-checkpoint-return-8YHKR2-build.log": "d6ebd8b5d30264f02c3fdf8658e52af0eea9f5cb2af9822a9667353d10aacd11",
+    "scylla-checkpoint-return-8YHKR2-source.log": "bde1af561e95bd8599734ddf757802a6cd96a551699cae68ce7e96e749594f65",
+    "scylla-checkpoint-return-8YHKR2-local-fixture.log": "ac53bcbde8b2af7fb15d9d49fbc82726013ff5ad016c61187395085b06d15194",
+    "scylla-checkpoint-return-8YHKR2-local-test.log": "44ab7e27c5a9fdb7e92f059819af51f89e6372981f3e7616b108b6ea47ec8f98",
+    "scylla-checkpoint-return-8YHKR2-local-cleanup.log": "e1c6c83fd3b734a6fb755f4cf1154a4beb6dce9531c8a020ca652d2aad0d576a",
+    "scylla-checkpoint-return-8YHKR2-offline-test.log": "56bf30cf23723bb877c958208cbbd8aa06f79c32c29bd6d79f6b988fbed3542d",
+    "scylla-checkpoint-return-8YHKR2-authenticated/fixture.log": "1cb9c877f710129fa8bb89d1a29231a7afe71c126d0ba43ba78df661dee0c630",
+    "scylla-checkpoint-return-8YHKR2-authenticated/test.log": "d76c51f5ac4ee880b14b05c6ad806fd33b1b57652e67627e22f479b07e792b22",
+    "scylla-checkpoint-return-8YHKR2-authenticated/cleanup.log": "10b8b2a5dbb8fb7a875dbc292ecd8f6d1d58947adb72daadd9c47accfffbcc54"
+  },
+  "integratedCommit": "7b903314b627607b002fb01842d476dc3687449c",
+  "authenticatedThreeStore": {
+    "test": "TestMySQLScyllaProjectReverseRows",
+    "mode": "checkpoint-rework",
+    "elapsedSeconds": 24.18,
+    "topology": "One host with Linux ARM64 containers, authenticated TLS ScyllaDB 2026.2.12, distinct original and candidate MySQL 8.4.13",
+    "images": {
+      "scylladb": "sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+      "mysql": "sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a"
+    },
+    "binarySHA256": {
+      "mantis-execution": "003fb6ed3707cba63fec41d28b410ad1480e93850b95b1209a386b62bfee9b0e",
+      "agentflow.test": "6fd3ec599516a270a763852da9443701c06ea55b8dea5204689d9dee88fcc6bb"
+    },
+    "proved": [
+      "One rejected checkpoint and one final current checkpoint preserve their original attempt ownership and exact archived bytes in SQL 053.",
+      "Independent verification reads back the staged MySQL archive with the source disconnected and repeats the proof bytes.",
+      "SQL 055 refuses runtime materialization that cannot represent the checkpoint history, without activating a write path."
+    ],
+    "logMarker": "CHECKPOINT_REWORK verified rejected and current archives, independent MySQL bytes and SQL 055 refusal",
+    "skips": 0,
+    "testExitCode": 0,
+    "harnessExitCode": 0,
+    "cleanupExitCode": 0
+  }
+}

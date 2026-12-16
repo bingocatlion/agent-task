@@ -68,7 +68,7 @@ func mysqlDispatchBatchFixture(t *testing.T, count int) ([2]*Store, mysqlDispatc
 }
 
 func TestMySQLDispatchBatchesWaitingPinnedStarts(t *testing.T) {
-	stores, scope, group := mysqlDispatchBatchFixture(t, 5)
+	stores, scope, group := mysqlDispatchBatchFixture(t, 24)
 	first, peer := stores[0], stores[1]
 	if err := first.SetRunnerRunLimit(scope.runner, 2); err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestMySQLDispatchBatchesWaitingPinnedStarts(t *testing.T) {
 		}
 	}
 	if got := writes.Load(); got != 2 {
-		t.Fatalf("five arrivals should share two receipt insert statements, got %d", got)
+		t.Fatalf("%d arrivals should share two receipt insert statements, got %d", len(group), got)
 	}
 	// When a slot becomes available, an older queue must keep its place ahead
 	// of a newly dispatched run even before the promoter has run.

@@ -13,7 +13,17 @@ import (
 const (
 	mysqlDispatchMaxLanes   = 128
 	mysqlDispatchMaxWaiters = 64
-	mysqlDispatchBatchLimit = 16
+	mysqlDispatchBatchLimit = 32
+
+	mysqlDispatchMaxRunSnapshotBytes = 32 << 10
+	mysqlDispatchMaxRunNodes         = 64
+	mysqlDispatchMaxRunEvents        = 16
+
+	// Keep the snapshot and child-row budgets of sixteen maximum-sized
+	// dispatches. Compact requests can use the remaining budget.
+	mysqlDispatchBatchMaxSnapshotBytes = 512 << 10
+	mysqlDispatchBatchMaxNodes         = 16 * mysqlDispatchMaxRunNodes
+	mysqlDispatchBatchMaxEvents        = 16 * mysqlDispatchMaxRunEvents
 )
 
 type mysqlDispatchScope struct{ project, runner string }
@@ -28,11 +38,12 @@ type mysqlDispatchLane struct {
 }
 
 type mysqlDispatchRequest struct {
-	run      domain.Run
-	entry    runDispatchRow
-	timing   *sqlDispatchTiming
-	queuedAt time.Time
-	done     chan mysqlDispatchOutcome
+	run           domain.Run
+	entry         runDispatchRow
+	snapshotBytes int
+	timing        *sqlDispatchTiming
+	queuedAt      time.Time
+	done          chan mysqlDispatchOutcome
 }
 
 type mysqlDispatchOutcome struct {
@@ -77,11 +88,27 @@ func (l *mysqlDispatchLanes) flush(scope mysqlDispatchScope, lane *mysqlDispatch
 			l.mu.Unlock()
 			return
 		}
-		n := min(len(lane.waiters), mysqlDispatchBatchLimit)
-		group := slices.Clone(lane.waiters[:n])
-		clear(lane.waiters[:n])
-		lane.waiters = lane.waiters[n:]
+		group := lane.takeBatch()
 		l.mu.Unlock()
 		execute(scope, group)
 	}
+}
+
+// takeBatch selects a FIFO prefix from a nonempty lane. Each eligible request
+// fits the aggregate budgets on its own.
+func (lane *mysqlDispatchLane) takeBatch() []*mysqlDispatchRequest {
+	var count, snapshotBytes, nodes, events int
+	for _, req := range lane.waiters[:min(len(lane.waiters), mysqlDispatchBatchLimit)] {
+		snapshotBytes += req.snapshotBytes
+		nodes += len(req.run.Nodes)
+		events += len(req.run.Events)
+		if snapshotBytes > mysqlDispatchBatchMaxSnapshotBytes || nodes > mysqlDispatchBatchMaxNodes || events > mysqlDispatchBatchMaxEvents {
+			break
+		}
+		count++
+	}
+	group := slices.Clone(lane.waiters[:count])
+	clear(lane.waiters[:count])
+	lane.waiters = lane.waiters[count:]
+	return group
 }

@@ -25,29 +25,29 @@ var (
 // Keep the fast path to snapshots created by ordinary pinned, top-level SOP
 // starts. Workspaces, legacy reservation/child paths, and snapshots with
 // existing output or other side effects retain the original transaction.
-func mysqlDispatchBatchScope(run domain.Run, entry runDispatchRow) (mysqlDispatchScope, bool) {
+func mysqlDispatchBatchScope(run domain.Run, entry runDispatchRow) (mysqlDispatchScope, int) {
 	ec := run.ExecutionContext
 	if !mysqlCanonicalDispatchID.MatchString(run.ID) || !mysqlCanonicalDispatchID.MatchString(entry.DispatchKey) || run.Status != "running" || !isTopLevelSOP(run) || strings.TrimSpace(run.WorkflowID) == "" ||
 		!ec.ExecutionPinned || ec.ExecutionMode != domain.ExecutionModeRunner || ec.ExecutionPool != "" ||
 		ec.WorkspaceRunID != "" || ec.IsEvolutionReplay() || ec.TaskID != "" || ec.IssueID != "" ||
 		run.IssueDispatchGeneration != 0 || ec.ProjectID == "" || strings.TrimSpace(ec.ProjectID) != ec.ProjectID ||
 		ec.ProjectID != entry.ProjectID || ec.ExecutionRunnerID == "" || strings.TrimSpace(ec.ExecutionRunnerID) != ec.ExecutionRunnerID ||
-		len(run.Nodes) > 64 || len(run.Events) > 16 || len(run.Telemetry)+len(run.Logs)+len(run.Artifacts) != 0 {
-		return mysqlDispatchScope{}, false
+		len(run.Nodes) > mysqlDispatchMaxRunNodes || len(run.Events) > mysqlDispatchMaxRunEvents || len(run.Telemetry)+len(run.Logs)+len(run.Artifacts) != 0 {
+		return mysqlDispatchScope{}, 0
 	}
 	for _, event := range run.Events {
 		switch event.Type {
 		case "run.started", domain.RunEventSandboxSelected, "evolution.canary":
 		default:
-			return mysqlDispatchScope{}, false
+			return mysqlDispatchScope{}, 0
 		}
 	}
-	// A full batch carries at most 512 KiB of snapshot JSON before SQL
-	// encoding. Bigger snapshots use the original per-run writer.
-	if payload := jsonBytes(run); len(payload) == 0 || len(payload) > 32<<10 {
-		return mysqlDispatchScope{}, false
+	// The queue sums these snapshot sizes before constructing batch SQL.
+	size := len(jsonBytes(run))
+	if size == 0 || size > mysqlDispatchMaxRunSnapshotBytes {
+		return mysqlDispatchScope{}, 0
 	}
-	return mysqlDispatchScope{project: ec.ProjectID, runner: ec.ExecutionRunnerID}, true
+	return mysqlDispatchScope{project: ec.ProjectID, runner: ec.ExecutionRunnerID}, size
 }
 
 func (r *RunsRepo) executeMySQLDispatchGroup(scope mysqlDispatchScope, group []*mysqlDispatchRequest) {

@@ -109,6 +109,10 @@ func (i *scyllaRuntimeRestoreNativeInventory) applyWithRuntimeRestorer(ctx conte
 	if err != nil {
 		return err
 	}
+	journal, err := newScyllaRuntimeRestoreJournal(plan, auditor.handoff.returnRestorer)
+	if err != nil {
+		return err
+	}
 	if err := checkMySQLFences(ctx); err != nil {
 		return err
 	}
@@ -133,11 +137,18 @@ func (i *scyllaRuntimeRestoreNativeInventory) applyWithRuntimeRestorer(ctx conte
 		}
 		return checkScyllaRuntimeRestorerGrants(ctx, session, config.Username, want)
 	}
+	prepared := false
 	return i.restoreRuntimeNativeRows(ctx, plan, verifiedPlanSHA, check,
 		func(ctx context.Context, capture scyllaReverseRowCapture) (map[string]gocql.UUID, error) {
-			return i.scanRuntimeNativeRows(ctx, auditor, plan, capture)
+			return journal.scan(ctx, i, auditor, plan, prepared, capture)
 		}, func(ctx context.Context, row ScyllaMySQLReverseNativeRow) error {
 			return i.insertRuntimeNativeRow(ctx, writer, row)
+		}, func(ctx context.Context) error {
+			if err := journal.prepare(ctx, writer); err != nil {
+				return err
+			}
+			prepared = true
+			return nil
 		})
 }
 
@@ -152,14 +163,23 @@ func (i *scyllaRuntimeRestoreNativeInventory) verifyWithRuntimeRestoreAuditor(ct
 	if _, err := i.runtimeRestorePermissions(plan, verifiedPlanSHA); err != nil {
 		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, err
 	}
+	journal, err := newScyllaRuntimeRestoreJournal(plan, auditor.handoff.returnRestorer)
+	if err != nil {
+		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, err
+	}
 	check := func(ctx context.Context) error {
 		if err := checkMySQLFences(ctx); err != nil {
 			return err
 		}
 		return auditor.checkRuntimeRestoreAuditor(ctx, plan)
 	}
-	return i.readbackRuntimeNativeRestore(ctx, plan, verifiedPlanSHA, check,
+	receipt, err := i.readbackRuntimeNativeRestore(ctx, plan, verifiedPlanSHA, check,
 		func(ctx context.Context, capture scyllaReverseRowCapture) (map[string]gocql.UUID, error) {
-			return i.scanRuntimeNativeRows(ctx, auditor, plan, capture)
+			return journal.scan(ctx, i, auditor, plan, true, capture)
 		})
+	if err != nil {
+		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, err
+	}
+	receipt.PreparationSHA256 = journal.sha
+	return receipt, nil
 }

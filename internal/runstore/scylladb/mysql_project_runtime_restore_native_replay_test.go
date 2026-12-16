@@ -89,16 +89,16 @@ func TestMySQLScyllaRuntimeRestoreNativeReplayAndIndependentReadback(t *testing.
 		}
 		return nil
 	}
-	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write); !errors.Is(err, interrupted) || writes != 1 {
+	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write, nil); !errors.Is(err, interrupted) || writes != 1 {
 		t.Fatalf("did not leave one exact staged row after interruption: %v", err)
 	}
 	if err := inventory.verifyRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read); err == nil {
 		t.Fatal("independent readback accepted an unfinished append")
 	}
-	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write); err != nil || writes != 2 {
+	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write, nil); err != nil || writes != 2 {
 		t.Fatalf("could not resume without a duplicate write: %v", err)
 	}
-	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write); err != nil || writes != 2 {
+	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write, nil); err != nil || writes != 2 {
 		t.Fatalf("verified replay performed another native write: %v", err)
 	}
 	if err := inventory.verifyRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read); err != nil {
@@ -119,7 +119,7 @@ func TestMySQLScyllaRuntimeRestoreNativeReplayAndIndependentReadback(t *testing.
 		t.Fatal("independent readback accepted a substituted physical table")
 	}
 	fenced = false
-	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write); err == nil || writes != 2 {
+	if err := inventory.restoreRuntimeNativeRows(t.Context(), plan, plan.PlanSHA256, check, read, write, nil); err == nil || writes != 2 {
 		t.Fatal("unfenced restore reached the native writer")
 	}
 }
@@ -186,8 +186,10 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 	auditor := &mySQLScyllaTarget{candidate: MySQLScyllaCandidate{Administrator: config}, admin: separate,
 		runs: versionedRunsRepo(separate, config.Keyspace, mySQLReverseSourceCatalog)}
 	plan := MySQLScyllaRuntimeRestorePlan{Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion,
-		Binding:         executionstorage.ScyllaMySQLReturnBinding{Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: config.Keyspace}},
-		AuthoritySHA256: strings.Repeat("a", 64), AuditSHA256: strings.Repeat("b", 64), SourceBindingSHA256: strings.Repeat("c", 64)}
+		Binding: executionstorage.ScyllaMySQLReturnBinding{CandidateIdentitySHA256: strings.Repeat("d", 64),
+			Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: config.Keyspace, ProjectID: "fixture-project", ScyllaCandidateSHA256: strings.Repeat("e", 64)}},
+		AuthoritySHA256: strings.Repeat("a", 64), AuditSHA256: strings.Repeat("b", 64), SourceBindingSHA256: strings.Repeat("c", 64),
+		CandidateRowsSHA256: strings.Repeat("f", 64), BatchID: "sql065_fixture"}
 	snapshot, err := newScyllaRuntimeRestoreNativeInventory(0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -226,8 +228,20 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 	if err != nil {
 		t.Fatal(err)
 	}
+	journal, err := newScyllaRuntimeRestoreJournal(plan, "fixture_historical_restorer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared := false
 	readback := func(ctx context.Context, capture scyllaReverseRowCapture) (map[string]gocql.UUID, error) {
-		return snapshot.scanRuntimeNativeRows(ctx, auditor, plan, capture)
+		return journal.scan(ctx, snapshot, auditor, plan, prepared, capture)
+	}
+	prepare := func(ctx context.Context) error {
+		if err := journal.prepare(ctx, writer); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	}
 	checkFixture := func(ctx context.Context) error { return ctx.Err() }
 	interrupted := errors.New("fixture lost native response after one CQL append")
@@ -242,13 +256,16 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 		}
 		return nil
 	}
-	if err := snapshot.restoreRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback, write); !errors.Is(err, interrupted) {
+	if err := snapshot.restoreRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback, write, prepare); !errors.Is(err, interrupted) {
 		t.Fatalf("fixture did not leave a recoverable CQL prefix: %v", err)
 	}
 	if err := snapshot.verifyRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback); err == nil {
 		t.Fatal("independent session accepted an incomplete physical append")
 	}
-	if err := snapshot.restoreRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback, write); err != nil || writes != 2 {
+	if conflicting, err := newScyllaRuntimeRestoreJournal(plan, "different_restorer"); err != nil || conflicting.prepare(ctx, writer) == nil {
+		t.Fatal("a different restorer replaced the durable plan preparation")
+	}
+	if err := snapshot.restoreRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback, write, prepare); err != nil || writes != 2 {
 		t.Fatalf("fixture failed to independently confirm the resumed CQL append: %d %v", writes, err)
 	}
 	receipt, err := snapshot.readbackRuntimeNativeRestore(ctx, plan, plan.PlanSHA256, checkFixture, readback)

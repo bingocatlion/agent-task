@@ -34,6 +34,7 @@ type MySQLScyllaRuntimeRestoreReadbackReceipt struct {
 	ArchivedHistorySHA256   string                                    `json:"archivedHistorySha256,omitempty"`
 	NativeRowCounts         map[string]int                            `json:"nativeRowCounts"`
 	ArchivedHistoryRows     map[string]int                            `json:"archivedHistoryRows,omitempty"`
+	PreparationSHA256       string                                    `json:"preparationSha256,omitempty"`
 	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
 }
 
@@ -61,6 +62,7 @@ func (i *scyllaRuntimeRestoreNativeInventory) readbackRuntimeNativeRestore(ctx c
 // interruption can leave only a byte-identical subset of the approved rows.
 func (i *scyllaRuntimeRestoreNativeInventory) restoreRuntimeNativeRows(ctx context.Context, plan MySQLScyllaRuntimeRestorePlan,
 	verifiedPlanSHA string, checkFences func(context.Context) error, readback scyllaRuntimeRestoreReadback, writeRow scyllaRuntimeRestoreWriteRow,
+	prepare func(context.Context) error,
 ) error {
 	if checkFences == nil || readback == nil || writeRow == nil {
 		return errors.New("SQL 065 restore requires both pinned writer fences and separate storage access")
@@ -77,6 +79,11 @@ func (i *scyllaRuntimeRestoreNativeInventory) restoreRuntimeNativeRows(ctx conte
 	}
 	if err := checkFences(ctx); err != nil {
 		return err
+	}
+	if prepare != nil {
+		if err := prepare(ctx); err != nil {
+			return err
+		}
 	}
 	for _, row := range missing {
 		if err := writeRow(ctx, row); err != nil {

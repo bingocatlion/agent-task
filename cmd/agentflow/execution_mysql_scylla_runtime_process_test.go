@@ -470,7 +470,7 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testin
 		t.Fatal(err)
 	}
 	if raw, err := verifyArchived(file, plan.PlanSHA256); err == nil || len(raw) != 0 ||
-		!strings.Contains(err.Error(), "native readback is missing a sealed or planned ScyllaDB row") {
+		!strings.Contains(err.Error(), "native readback is missing the approved historical restore preparation") {
 		t.Fatalf("SQL 065 archived resume must reproduce the real plan and refuse its unpopulated target: %v", err)
 	}
 	t.Log("SQL065 reconstructed the plan from the authenticated SQL053 archive and rejected the unpopulated historical destination")

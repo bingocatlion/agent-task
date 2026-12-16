@@ -80,11 +80,18 @@ func (f checkpointReadFixture) restore(t *testing.T, current string) {
 	mysqlExecFixture(t, f.candidate.admin, "UPDATE runners SET status='online' WHERE id=?", f.scope.RunnerID)
 	f.refuse(t, f.scope, f.history)
 	mysqlExecFixture(t, f.candidate.admin, "UPDATE runners SET status='offline' WHERE id=?", f.scope.RunnerID)
+	awaitReverseCandidateFixtureClients(t, f.candidate.admin)
+	db := openReverseCandidateFixture(t, f.candidate.readerDSN)
+	head, err := scylladb.VerifyScyllaMySQLRecoveryHead(t.Context(), db, f.intent, f.stage, f.history, f.scope)
+	db.Close()
+	if err != nil || head.ArchiveID != strings.ReplaceAll(current, "-", "") || head.NodeAttempt != 2 || head.CleanupWitness != strings.Repeat("c", 64) || head.RunnerID != f.scope.RunnerID || !head.Valid() {
+		t.Fatalf("missing approved Runner recovery coordinates: %v", err)
+	}
 	dest := filepath.Join(t.TempDir(), "restore")
 	var escaped runstore.WorkspaceCheckpointReader
 	var partial io.ReadCloser
 	expected := reverseRowsCheckpointBody(t, 2)
-	err := f.read(t, f.scope, f.history, func(reader runstore.WorkspaceCheckpointReader) error {
+	err = f.read(t, f.scope, f.history, func(reader runstore.WorkspaceCheckpointReader) error {
 		escaped = reader
 		if _, ok := reader.(runstore.Workspaces); ok {
 			return errors.New("checkpoint reader exposed workspace writes")

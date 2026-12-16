@@ -9,7 +9,10 @@ import (
 	"encoding/hex"
 	"hash"
 	"io"
+	"strings"
 	"time"
+
+	"agentflow/internal/domain"
 
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
@@ -25,6 +28,7 @@ type ScyllaMySQLCheckpointScope struct {
 }
 
 type checkpointSelection struct {
+	head   *domain.RunnerRecoveryHead
 	scope  ScyllaMySQLCheckpointScope
 	digest string
 	use    func(runstore.WorkspaceCheckpointReader) error
@@ -62,6 +66,20 @@ func (e scyllaReconciliationEvidence) readCurrentCheckpoints(ctx context.Context
 			ResponsibleUserID: item.run.ExecutionContext.ResponsibleUserID, RunnerOwnerID: owner, NodeAttempt: b.attempt}
 		if selection != nil && scope != selection.scope {
 			continue
+		}
+		if selection != nil && selection.head != nil {
+			cleanup := item.cleanup
+			if cleanup.Receipt == nil || cleanup.WorkspaceIdentity != b.evidence.WorkspaceIdentity {
+				return ErrCheckpointArchiveConflict
+			}
+			h := selection.head
+			h.ProjectID, h.RunID, h.RunnerID = scope.ProjectID, scope.RunID, scope.RunnerID
+			h.ResponsibleUserID, h.RunnerOwnerID, h.NodeAttempt = scope.ResponsibleUserID, scope.RunnerOwnerID, scope.NodeAttempt
+			h.ArchiveID, h.Size, h.SHA256 = strings.ReplaceAll(b.archive.ID.String(), "-", ""), b.archive.Size, b.archive.SHA256
+			h.CleanupTask, h.CleanupGeneration, h.CleanupWitness, h.OriginalIdentity = cleanup.TaskID, cleanup.RecoveryGeneration, cleanup.Receipt.WorkspaceCleanupWitness, cleanup.WorkspaceIdentity
+			if !h.Valid() {
+				return ErrCheckpointArchiveConflict
+			}
 		}
 		if err := withCurrentCheckpoint(ctx, tx, scope, b, selection); err != nil {
 			return err
@@ -200,4 +218,29 @@ func (s *currentCheckpointStream) acceptChunk(data []byte, sum string) error {
 	s.index++
 	s.data = data
 	return nil
+}
+
+// VerifyScyllaMySQLRecoveryHead releases only the exact approved coordinates
+// after the independent transaction and full archive verification succeed.
+// Legacy cleanups without a physical witness are intentionally ineligible.
+func VerifyScyllaMySQLRecoveryHead(ctx context.Context, db *sql.DB, intent executionstorage.ScyllaMySQLReverseCandidateIntent,
+	verifiedStage, verifiedHistory string, scope ScyllaMySQLCheckpointScope) (domain.RunnerRecoveryHead, error) {
+	head := domain.RunnerRecoveryHead{StageSHA256: verifiedStage, HistorySHA256: verifiedHistory}
+	selection := &checkpointSelection{scope: scope, digest: verifiedHistory, head: &head, use: func(r runstore.WorkspaceCheckpointReader) error {
+		return runstore.ReadWorkspaceCheckpoint(ctx, r, scope.RunID, func(src io.Reader) error {
+			n, err := io.Copy(io.Discard, src)
+			if err == nil && n != head.Size {
+				return ErrCheckpointArchiveMissing
+			}
+			return err
+		})
+	}}
+	_, err := reconcileRunnerHistory(ctx, db, intent, verifiedStage, false, nil, selection)
+	if err != nil {
+		return domain.RunnerRecoveryHead{}, err
+	}
+	if !head.Valid() || scope.ProjectID != intent.Source.ProjectID {
+		return domain.RunnerRecoveryHead{}, ErrFixedNativeApprovalScope
+	}
+	return head, nil
 }

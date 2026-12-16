@@ -122,14 +122,24 @@ func collectTaskOutputs(workspace string, inv *domain.RunnerInvocation) *domain.
 	return out
 }
 
-func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, out *domain.RunnerTaskOutputs) {
+func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, out *domain.RunnerTaskOutputs) error {
 	inv := task.Invocation
 	if inv == nil || !inv.ArtifactTransfer || out == nil {
-		return
+		return nil
 	}
 	out.FileBlobs = make(map[string]domain.ArtifactBlob)
 	out.FileErrors = make(map[string]string)
-	root, rootErr := os.OpenRoot(d.taskWorkspace(task))
+	var root *os.Root
+	var rootErr error
+	boundAgent := task.Action == domain.RunnerTaskActionContinueAgent
+	if boundAgent {
+		root, rootErr = openRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity)
+		if rootErr != nil {
+			return rootErr
+		}
+	} else {
+		root, rootErr = os.OpenRoot(d.taskWorkspace(task))
+	}
 	if rootErr == nil {
 		defer root.Close()
 	}
@@ -154,6 +164,10 @@ func (d *Daemon) uploadTaskOutputs(ctx context.Context, task domain.RunnerTask, 
 			out.FileErrors[rel] = fmt.Sprintf("%.512s", err.Error())
 		}
 	}
+	if boundAgent {
+		return verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity)
+	}
+	return nil
 }
 
 func (d *Daemon) uploadOutputFile(ctx context.Context, taskID string, root *os.Root, rel string) (domain.ArtifactBlob, error) {

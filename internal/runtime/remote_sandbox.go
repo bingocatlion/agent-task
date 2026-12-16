@@ -21,7 +21,15 @@ func OpenRemoteSandbox(ctx context.Context, id, workspace string, profile domain
 	if profile.Driver, err = domain.ResolveSandboxDriver(profile.Driver, goruntime.GOOS); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(workspace, 0o700); err != nil {
+	if requirements.ProtectRunnerWorkspaceIdentity {
+		info, err := os.Lstat(workspace)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("bound runner sandbox workspace must be an existing directory")
+		}
+	} else if err := os.MkdirAll(workspace, 0o700); err != nil {
 		return nil, err
 	}
 	return createDriverSandbox(ctx, "runner sandbox", id, workspace, profile, requirements, resources.Dockerfile)

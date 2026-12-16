@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -216,6 +217,10 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 	if len(command.Argv) == 0 {
 		return nil, fmt.Errorf("empty command")
 	}
+	protectedLogins := command.runnerLoginPaths
+	if command.runnerLogin != nil {
+		protectedLogins = slices.Concat(protectedLogins, command.runnerLogin.protected)
+	}
 	var cmd *exec.Cmd
 	switch s.driver {
 	case "seatbelt":
@@ -223,11 +228,9 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 		if err != nil {
 			return nil, err
 		}
-		if command.runnerLogin != nil {
-			for _, path := range command.runnerLogin.protected {
-				for _, variant := range seatbeltPathVariants(path) {
-					profile += fmt.Sprintf("\n(deny file-read* file-write* (subpath %s))\n", strconv.Quote(variant))
-				}
+		for _, path := range protectedLogins {
+			for _, variant := range seatbeltPathVariants(path) {
+				profile += fmt.Sprintf("\n(deny file-read* file-write* (subpath %s))\n", strconv.Quote(variant))
 			}
 		}
 		args := append([]string{"-p", profile}, command.Argv...)
@@ -238,11 +241,16 @@ func (s *processSandbox) command(ctx context.Context, command CommandSpec, base 
 			return nil, err
 		}
 		args = bwrapPrivateBinds(args, command.privateBinds, command.managedCLIInstall)
-		if command.runnerLogin != nil {
+		if len(protectedLogins) != 0 {
 			// Hide host sources and the private journal after all other binds.
 			// The managed CLI uses only its own private HOME and host callback.
 			masks := append([]string(nil), args[:len(args)-1]...)
-			for _, path := range command.runnerLogin.protected {
+			seen := make(map[string]bool, len(protectedLogins))
+			for _, path := range protectedLogins {
+				if seen[path] {
+					continue
+				}
+				seen[path] = true
 				if info, err := os.Stat(path); err == nil {
 					if info.IsDir() {
 						masks = append(masks, "--tmpfs", path, "--remount-ro", path)

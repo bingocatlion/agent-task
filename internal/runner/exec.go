@@ -58,7 +58,7 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 	if err := d.client.StartTask(ctx, task.ID); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("start: %v", err)}
 	}
-	if task.RequiresExistingScriptWorkspace() {
+	if task.RequiresExistingWorkspace() {
 		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 		}
@@ -326,7 +326,7 @@ func (d *Daemon) executeHostCommand(ctx context.Context, task domain.RunnerTask,
 	}
 
 	dir := d.taskWorkspace(task)
-	if task.RequiresExistingScriptWorkspace() {
+	if task.RequiresExistingWorkspace() {
 		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity); err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 		}

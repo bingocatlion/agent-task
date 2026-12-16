@@ -208,6 +208,11 @@ func taskSandboxSpec(task domain.RunnerTask) (runtime.SandboxRequirements, runti
 	if task.Sandbox.Dockerfile != nil {
 		resources.Dockerfile = *task.Sandbox.Dockerfile
 	}
+	if task.Action == domain.RunnerTaskActionContinueAgent {
+		// The continuation stages its own private login. The sandbox does not
+		// need a writable mount of the Runner's original Codex state.
+		return runtime.SandboxRequirements{}, resources
+	}
 	// Tasks queued before RunnerLoginRelay was added still carry their auth mode.
 	codexLoginRelay := task.Invocation != nil && task.Invocation.CredentialSource == domain.RuntimeAuthLocal &&
 		task.Provider == "codex" && strings.TrimSpace(task.Sandbox.Profile.Driver) == domain.SandboxDriverDocker

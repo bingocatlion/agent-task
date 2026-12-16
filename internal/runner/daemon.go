@@ -561,7 +561,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	releaseGate := func() {}
 	if task.RunID != "" {
 		gate := d.workspaceGate(d.taskGateKey(task))
-		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingScriptWorkspace() {
+		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingWorkspace() {
 			gate.Lock()
 			releaseGate = onceRelease(gate.Unlock)
 		} else {
@@ -579,9 +579,9 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	managed := d.managedTaskState(task.ID)
 	switch {
 	case (task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) &&
-		task.Action != domain.RunnerTaskActionCleanupRun && !task.RequiresExistingScriptWorkspace():
+		task.Action != domain.RunnerTaskActionCleanupRun && !task.RequiresExistingWorkspace():
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
-	case task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity &&
+	case task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity && task.Action != domain.RunnerTaskActionContinueAgent &&
 		(task.Action != "" && !task.RequiresExistingScriptWorkspace() || task.Command == ""):
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
@@ -598,7 +598,9 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		result = d.executeIntegrate(ctx, task)
 	case task.Action == domain.RunnerTaskActionAlignBaseline:
 		result = d.executeAlignBaseline(ctx, task)
-	case task.Action != "" && !task.RequiresExistingScriptWorkspace():
+	case task.Action == domain.RunnerTaskActionContinueAgent:
+		result, artifacts = d.executeInvocation(ctx, task)
+	case task.Action != "" && !task.RequiresExistingWorkspace():
 		// Never fall through to the shell/Agent paths for an action this
 		// build does not know.
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("unsupported runner action %q; update the runner", task.Action)}
@@ -629,7 +631,9 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		}
 	}
 
-	d.uploadTaskOutputs(ctx, task, result.outputs)
+	if err := d.uploadTaskOutputs(ctx, task, result.outputs); err != nil {
+		result, artifacts = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+	}
 	if result.workspaceIdentity != "" {
 		if result.outputs == nil {
 			result.outputs = &domain.RunnerTaskOutputs{}
@@ -923,10 +927,26 @@ func (d *Daemon) mcpTarget(requireCredentials bool, hostCredentials ...map[strin
 // the CLI through the same closed command contract the control plane uses.
 // On success it uploads the declared artifact files so the engine can
 // continue its verification pipeline.
-func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) (execResult, map[string]string) {
+func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) (result execResult, artifacts map[string]string) {
 	inv := task.Invocation
 	workspace := d.taskWorkspace(task)
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
+	continued := task.Action == domain.RunnerTaskActionContinueAgent
+	if continued {
+		if !domain.ValidRunnerAgentContinuation(task) {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: "invalid bound Codex continuation"}, nil
+		}
+		identity := task.ExpectedWorkspaceIdentity
+		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity); err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+		}
+		defer func() {
+			if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity); err != nil {
+				result, artifacts = execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+				return
+			}
+			result.workspaceIdentity = identity
+		}()
+	} else if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("workspace %s: %v", workspace, err)}, nil
 	}
 	sandbox, release, err := d.acquireExecutionTaskSandbox(ctx, task)
@@ -934,6 +954,11 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("create runner sandbox: %v", err)}, nil
 	}
 	defer release()
+	if continued {
+		if err := verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, task.ExpectedWorkspaceIdentity); err != nil {
+			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
+		}
+	}
 	checkoutCtx := taskRepositoryContext(ctx, task, sandbox, inv)
 	checkoutErr := checkoutInvocationRepositories(checkoutCtx, workspace, inv)
 	repositoryFallback := checkoutErr != nil && !inv.VerifiedGitHTTPS && !errors.Is(checkoutErr, gitwork.ErrWorkBranchExists) && inv.RepositoryPreparationFallback && ctx.Err() == nil
@@ -1040,6 +1065,10 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			defer func() {
 				if err := cleanup(); err != nil {
 					log.Printf("task %s: clean sandbox CLI login: %v", task.ID, err)
+					if continued {
+						result = execResult{status: domain.RunnerTaskFailed, errMsg: "remove the task's Runner login state"}
+						artifacts = nil
+					}
 				}
 			}()
 		}
@@ -1089,9 +1118,12 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		}
 		argv = runtime.BindMCPCallArgv(sandbox, argv)
 	}
-	var result execResult
 	command := prepared.Command
 	command.Argv = argv
+	if continued {
+		command.OwnProcessGroup = true
+		command = runtime.ProtectHostCodexLogin(command)
+	}
 	if sandbox != nil {
 		command = runtime.WithCommandEnvironment(command, commandEnv)
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
@@ -1107,8 +1139,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			return execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("Agent repository preparation failed validation: %v", err)}, nil
 		}
 	}
-	artifacts := collectRunnerInvocationArtifacts(workspace, inv)
-	return result, artifacts
+	return result, collectRunnerInvocationArtifacts(workspace, inv)
 }
 
 func writeRunnerHumanContext(workspace, context string) error {
@@ -1549,7 +1580,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionBoundScriptChain
+var runnerVersion = domain.RunnerVersionBoundAgentContinuation
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

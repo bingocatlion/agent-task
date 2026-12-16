@@ -68,6 +68,7 @@ const (
 	RunnerTaskDesiredCancel        = "cancel"
 	RunnerTaskActionCleanupRun     = "cleanup_run"
 	RunnerTaskActionContinueScript = "continue_script"
+	RunnerTaskActionContinueAgent  = "continue_agent"
 	RunnerTaskActionReworkScript   = "rework_script"
 	RunnerTaskActionArchivePreview = "archive_preview"
 	RunnerTaskActionPullWorkBranch = "pull_work_branch"
@@ -202,6 +203,16 @@ func (r Runner) SupportsBoundScriptChain() bool {
 
 func (t RunnerTask) RequiresExistingScriptWorkspace() bool {
 	return t.Action == RunnerTaskActionReworkScript || t.Action == RunnerTaskActionContinueScript
+}
+
+const RunnerVersionBoundAgentContinuation = "0.13.9"
+
+func (r Runner) SupportsBoundAgentContinuation() bool {
+	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionBoundAgentContinuation)
+}
+
+func (t RunnerTask) RequiresExistingWorkspace() bool {
+	return t.RequiresExistingScriptWorkspace() || t.Action == RunnerTaskActionContinueAgent
 }
 
 // RunnerVersionBoundScriptRework verifies an existing workspace without
@@ -626,7 +637,7 @@ type RunnerTask struct {
 	// DefaultBranch of the single Invocation.Repositories entry into its
 	// IntegrateBranch in a throwaway clone; Result is a JSON RunnerAlignResult.
 	Action string `json:"action,omitempty"`
-	// ExpectedWorkspaceIdentity binds cleanup and script rework to the original run directory.
+	// ExpectedWorkspaceIdentity binds cleanup and continued execution to the original run directory.
 	ExpectedWorkspaceIdentity string `json:"expectedWorkspaceIdentity,omitempty"`
 	// WorkspaceCleanupGeneration opts into cleanup recovery for the original
 	// operation. It identifies the owner generation of the settled run.

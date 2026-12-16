@@ -129,21 +129,31 @@ func openBoundWorkspace(parent *os.Root, name string) (*os.Root, fs.FileInfo, st
 }
 
 func workspaceIdentity(run *os.Root, runInfo fs.FileInfo) (string, error) {
-	child, childInfo, err := openBoundPath(run, boundWorkspaceChild)
-	if err != nil {
-		return "", errBoundWorkspaceIdentity
-	}
-	defer child.Close()
-	nonce, err := readWorkspaceNonce(run)
+	child, identity, err := openWorkspaceWithIdentity(run, runInfo)
 	if err != nil {
 		return "", err
 	}
+	_ = child.Close()
+	return identity, nil
+}
+
+func openWorkspaceWithIdentity(run *os.Root, runInfo fs.FileInfo) (*os.Root, string, error) {
+	child, childInfo, err := openBoundPath(run, boundWorkspaceChild)
+	if err != nil {
+		return nil, "", errBoundWorkspaceIdentity
+	}
+	nonce, err := readWorkspaceNonce(run)
+	if err != nil {
+		_ = child.Close()
+		return nil, "", err
+	}
 	runKey, childKey := boundWorkspaceFileKey(runInfo), boundWorkspaceFileKey(childInfo)
 	if runKey == "" || childKey == "" {
-		return "", errBoundWorkspaceIdentity
+		_ = child.Close()
+		return nil, "", errBoundWorkspaceIdentity
 	}
 	identity := sha256.Sum256([]byte(nonce + "/" + runKey + "/" + childKey))
-	return hex.EncodeToString(identity[:]), nil
+	return child, hex.EncodeToString(identity[:]), nil
 }
 
 func bindRunnerWorkspace(configured, runID string) (string, error) {
@@ -176,20 +186,37 @@ func bindRunnerWorkspace(configured, runID string) (string, error) {
 }
 
 func verifyRunnerWorkspace(configured, runID, expected string) error {
+	workspace, err := openRunnerWorkspace(configured, runID, expected)
+	if err != nil {
+		return err
+	}
+	_ = workspace.Close()
+	return nil
+}
+
+func openRunnerWorkspace(configured, runID, expected string) (*os.Root, error) {
+	if !validBoundRunID(runID) {
+		return nil, errBoundWorkspaceIdentity
+	}
 	runs, err := openBoundRuns(configured, false)
 	if err != nil {
-		return errBoundWorkspaceIdentity
+		return nil, errBoundWorkspaceIdentity
 	}
 	defer runs.Close()
-	run, _, actual, err := openBoundWorkspace(runs, runID)
+	run, info, err := openBoundPath(runs, runID)
 	if err != nil {
-		return errBoundWorkspaceIdentity
+		return nil, errBoundWorkspaceIdentity
 	}
 	defer run.Close()
-	if actual != expected {
-		return errBoundWorkspaceIdentity
+	child, actual, err := openWorkspaceWithIdentity(run, info)
+	if err != nil {
+		return nil, errBoundWorkspaceIdentity
 	}
-	return nil
+	if actual != expected {
+		_ = child.Close()
+		return nil, errBoundWorkspaceIdentity
+	}
+	return child, nil
 }
 
 const detachedRunName = "original"

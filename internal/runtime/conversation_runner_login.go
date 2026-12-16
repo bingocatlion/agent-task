@@ -33,6 +33,28 @@ func runnerLoginSpec(provider string) (conversationLoginSpec, bool) {
 	}
 }
 
+// ProtectHostCodexLogin makes a native command use its staged task account
+// rather than opening the original Runner login file from the sandbox.
+func ProtectHostCodexLogin(command CommandSpec) CommandSpec {
+	login, _ := runnerLoginSpec("codex")
+	for _, dir := range []string{strings.TrimSpace(os.Getenv(login.configEnv)), defaultRunnerLoginDirectory(login)} {
+		if dir == "" {
+			continue
+		}
+		source := fileRunnerLoginSource(login, dir)
+		command.runnerLoginPaths = append(command.runnerLoginPaths, source.origin, source.path)
+	}
+	return command
+}
+
+func defaultRunnerLoginDirectory(login conversationLoginSpec) string {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, login.dir)
+}
+
 // Copy only the native CLI's login file into its isolated conversation home.
 // This runs on the executing machine. The file never goes through the control
 // connection or enters the synchronized asset set.
@@ -130,10 +152,7 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 	}
 	configDir := strings.TrimSpace(os.Getenv(login.configEnv))
 	if configDir == "" {
-		base, _ := os.UserHomeDir()
-		if base != "" {
-			configDir = filepath.Join(base, login.dir)
-		}
+		configDir = defaultRunnerLoginDirectory(login)
 	}
 	var data []byte
 	var keepAntigravity func([]byte) error

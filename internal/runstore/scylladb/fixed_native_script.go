@@ -49,6 +49,7 @@ type fixedNativeScriptEvidence struct {
 	Identity         string                       `json:"identity,omitempty"`
 	IntermediateGate bool                         `json:"intermediateGate,omitempty"`
 	PassedGate       *fixedNativeApprovalEvidence `json:"passedGate,omitempty"`
+	ChainApprovals   *fixedNativeChainApprovals   `json:"chainApprovals,omitempty"`
 	TaskID           string                       `json:"taskId"`
 	RunnerID         string                       `json:"runnerId"`
 	NodeID           string                       `json:"nodeId"`
@@ -298,7 +299,9 @@ type checkpointReworkEnvelope struct {
 
 func encodeFixedNativeScriptEvidence(evidence fixedNativeScriptEvidence) ([]byte, error) {
 	var value any = evidence
-	if evidence.IntermediateGate {
+	if evidence.ChainApprovals != nil {
+		value = checkpointReworkEnvelope{Version: 5, Script: evidence}
+	} else if evidence.IntermediateGate {
 		value = checkpointReworkEnvelope{Version: 4, Script: evidence}
 	} else if isChainTask(evidence.TaskID) {
 		value = checkpointReworkEnvelope{Version: 3, Script: evidence}
@@ -321,11 +324,12 @@ func readFixedNativeScriptEvidence(data []byte) (fixedNativeScriptEvidence, erro
 	if len(data) == 0 || len(data) > fixedNativeScriptMaxEvidence || json.Unmarshal(data, &wire) != nil {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
-	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil && !isChainTask(wire.TaskID) && len(wire.Prior) == 0 && wire.Identity == "" && !wire.IntermediateGate && wire.PassedGate == nil {
+	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil && !isChainTask(wire.TaskID) && len(wire.Prior) == 0 && wire.Identity == "" && !wire.IntermediateGate && wire.PassedGate == nil && wire.ChainApprovals == nil {
 		return wire.fixedNativeScriptEvidence, nil
 	}
 	if wire.Script == nil || !(wire.Version == 2 && wire.Script.lastReworkCheckpoint() != nil || wire.Version == 3 && isChainTask(wire.Script.TaskID) ||
-		wire.Version == 4 && isChainTask(wire.Script.TaskID) && wire.Script.IntermediateGate) {
+		wire.Version == 4 && isChainTask(wire.Script.TaskID) && wire.Script.IntermediateGate ||
+		wire.Version == 5 && isChainTask(wire.Script.TaskID) && wire.Script.ChainApprovals != nil) {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
 	canonical, err := encodeFixedNativeScriptEvidence(*wire.Script)

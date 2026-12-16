@@ -66,9 +66,13 @@ func matchesFixedNativeTaskInput(command runCommand, taskID, runnerID, nodeID st
 // after cancellation. It cannot authorize publication, claim or Start.
 func matchesNativeDispatch(command runCommand, taskID, runnerID, nodeID string, maxAttempts int, payload []byte) bool {
 	intent := command.nativeScript
-	return intent != nil && command.state == commandActive && command.run.Status == "running" &&
+	if intent == nil {
+		return false
+	}
+	gate := intent.lastPassedChainGate()
+	return command.state == commandActive && command.run.Status == "running" &&
 		!command.run.PauseRequested && command.fixedAdmission != nil && command.fixedAdmission.Settled == nil &&
-		(intent.PassedGate == nil || command.run.Generation > intent.PassedGate.Source.Generation) &&
+		(gate == nil || command.run.Generation > gate.Source.Generation) &&
 		intent.Result == nil && intent.TaskID == taskID && intent.RunnerID == runnerID && intent.NodeID == nodeID &&
 		maxAttempts == fixedNativeScriptAttempt && bytes.Equal(intent.Input, payload)
 }

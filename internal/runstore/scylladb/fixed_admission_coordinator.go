@@ -634,8 +634,8 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 			return 0, runstore.ErrRunTargetUnavailable
 		}
 		if isNativeChain(run) {
-			_, gate, err := nativeChain(run)
-			if err != nil || !c.runs.nativeCleanup || !runner.SupportsBoundScriptChain() || gate.ID != "" && !c.runs.nativeApprovals {
+			_, gates, err := nativeChain(run)
+			if err != nil || !c.runs.nativeCleanup || !runner.SupportsBoundScriptChain() || len(gates) > 0 && !c.runs.nativeApprovals {
 				return 0, ErrFixedNativeScriptUnsupported
 			}
 		}

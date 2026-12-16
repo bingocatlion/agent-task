@@ -38,42 +38,51 @@ type nativeChainGate struct {
 	after int // Number of scripts that must complete before the approval.
 }
 
+type nativeChainGates []nativeChainGate
+
+func (gates nativeChainGates) at(stage int) nativeChainGate {
+	for _, gate := range gates {
+		if gate.after == stage {
+			return gate
+		}
+	}
+	return nativeChainGate{}
+}
+
 // Resolve edges independently of the editor's serialization order.
-func nativeChain(run domain.Run) ([]domain.WorkflowNode, nativeChainGate, error) {
-	var gate nativeChainGate
+func nativeChain(run domain.Run) ([]domain.WorkflowNode, nativeChainGates, error) {
 	w := run.WorkflowSnapshot
-	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit+1 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
-		return nil, gate, ErrFixedNativeScriptUnsupported
+	if len(w.Nodes) < 2 || len(w.Nodes) > nativeChainLimit*2 || len(w.Nodes) != len(run.Nodes) || len(w.Edges) != len(w.Nodes)-1 || len(run.RepositoryContexts()) != 0 || run.ExecutionContext.ExecutionPool != "" {
+		return nil, nil, ErrFixedNativeScriptUnsupported
 	}
 	nodes := map[string]domain.WorkflowNode{}
 	for _, n := range w.Nodes {
 		if _, dup := nodes[n.ID]; dup || n.ID == "" {
-			return nil, gate, ErrFixedNativeScriptUnsupported
+			return nil, nil, ErrFixedNativeScriptUnsupported
 		}
 		nodes[n.ID] = n
 		if n.Type == "approval" {
-			if gate.ID != "" || n.RejectTo != "" || n.MaxReworks != 0 || n.MaxAttempts < 0 || n.OnFailure != "" && n.OnFailure != "fail" {
-				return nil, gate, ErrFixedNativeScriptUnsupported
+			if n.RejectTo != "" || n.MaxReworks != 0 || n.MaxAttempts < 0 || n.OnFailure != "" && n.OnFailure != "fail" {
+				return nil, nil, ErrFixedNativeScriptUnsupported
 			}
-			gate.WorkflowNode = n
 			continue
 		}
 		if n.Type != "script" || n.MaxAttempts < 0 || n.Command != "" || n.AgentID != "" || n.ExecutorID != "" || n.SOPWorkflowID != "" || n.RetryStrategy != "" || len(n.CarryOver) != 0 || n.OnFailure != "" && n.OnFailure != "fail" {
-			return nil, gate, ErrFixedNativeScriptUnsupported
+			return nil, nil, ErrFixedNativeScriptUnsupported
 		}
 		one := run
 		one.WorkflowSnapshot.Nodes = []domain.WorkflowNode{n}
 		one.WorkflowSnapshot.Edges = nil
 		one.Nodes = map[string]*domain.NodeRun{n.ID: run.Nodes[n.ID]}
 		if _, _, err := fixedNativeWorkflowNodes(one); err != nil {
-			return nil, gate, err
+			return nil, nil, err
 		}
 	}
 	next := map[string]string{}
 	incoming := map[string]bool{}
 	for _, e := range w.Edges {
 		if nodes[e.Source].ID == "" || nodes[e.Target].ID == "" || incoming[e.Target] || next[e.Source] != "" || e.When != "" && e.When != "success" {
-			return nil, gate, ErrFixedNativeScriptUnsupported
+			return nil, nil, ErrFixedNativeScriptUnsupported
 		}
 		next[e.Source] = e.Target
 		incoming[e.Target] = true
@@ -81,42 +90,39 @@ func nativeChain(run domain.Run) ([]domain.WorkflowNode, nativeChainGate, error)
 	var id string
 	for key := range nodes {
 		if !incoming[key] {
+			if id != "" {
+				return nil, nil, ErrFixedNativeScriptUnsupported
+			}
 			id = key
 		}
 	}
-	var ordered []domain.WorkflowNode
-	for id != "" && len(ordered) < len(nodes) {
-		ordered = append(ordered, nodes[id])
-		id = next[id]
-	}
-	if id != "" || len(ordered) != len(nodes) {
-		return nil, gate, ErrFixedNativeScriptUnsupported
-	}
-	if gate.ID != "" {
-		for i, node := range ordered {
-			if node.ID == gate.ID {
-				gate.after = i
-				break
+	var scripts []domain.WorkflowNode
+	var gates nativeChainGates
+	var previous domain.WorkflowNode
+	for id != "" && len(scripts)+len(gates) < len(nodes) {
+		node := nodes[id]
+		if node.Type == "approval" {
+			if previous.Type != "script" {
+				return nil, nil, ErrFixedNativeScriptUnsupported
 			}
+			// Use the existing approval definition contract for each predecessor pair.
+			pair := run
+			pair.WorkflowSnapshot.Nodes = []domain.WorkflowNode{previous, node}
+			pair.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{Source: previous.ID, Target: node.ID}}
+			pair.Nodes = map[string]*domain.NodeRun{previous.ID: run.Nodes[previous.ID], node.ID: run.Nodes[node.ID]}
+			if _, _, err := fixedNativeWorkflowNodes(pair); err != nil {
+				return nil, nil, err
+			}
+			gates = append(gates, nativeChainGate{WorkflowNode: node, after: len(scripts)})
+		} else {
+			scripts = append(scripts, node)
 		}
-		if len(ordered) < 3 || gate.after == 0 {
-			return nil, gate, ErrFixedNativeScriptUnsupported
-		}
-		// Use the existing approval definition contract for the predecessor pair.
-		predecessor := ordered[gate.after-1]
-		pair := run
-		pair.WorkflowSnapshot.Nodes = []domain.WorkflowNode{predecessor, gate.WorkflowNode}
-		pair.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{Source: predecessor.ID, Target: gate.ID}}
-		pair.Nodes = map[string]*domain.NodeRun{predecessor.ID: run.Nodes[predecessor.ID], gate.ID: run.Nodes[gate.ID]}
-		if _, _, err := fixedNativeWorkflowNodes(pair); err != nil {
-			return nil, gate, err
-		}
-		ordered = append(ordered[:gate.after], ordered[gate.after+1:]...)
+		previous, id = node, next[id]
 	}
-	if len(ordered) > nativeChainLimit {
-		return nil, gate, ErrFixedNativeScriptUnsupported
+	if id != "" || len(scripts)+len(gates) != len(nodes) || len(scripts) < 2 || len(scripts) > nativeChainLimit {
+		return nil, nil, ErrFixedNativeScriptUnsupported
 	}
-	return ordered, gate, nil
+	return scripts, gates, nil
 }
 
 func nativeChainID(runID, nodeID string, index int) (string, error) {
@@ -151,7 +157,7 @@ func chainTask(run domain.Run, node domain.WorkflowNode, index int, identity str
 // Budget the complete envelope at admission, including base64-encoded task
 // snapshots and room for a receipt on every stage.
 func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
-	nodes, _, err := nativeChain(run)
+	nodes, gates, err := nativeChain(run)
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}
@@ -163,6 +169,10 @@ func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
 			return domain.RunnerTask{}, ErrFixedNativeScriptUnsupported
 		}
 		budget := len(payload) + 64<<10
+		if len(gates) > 1 {
+			// Reserve space for each projected decision artifact and its events.
+			budget += 4096 * len(gates)
+		}
 		for _, node := range nodes {
 			budget += 56 << 10
 			for _, artifact := range node.ArtifactOutputs {
@@ -178,7 +188,10 @@ func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
 		}
 	}
 	var first domain.RunnerTask
-	var size int
+	size := 0
+	if len(gates) > 1 {
+		size = len(gates) * (fixedNativeApprovalMaxEvidence + 512)
+	}
 	for i, node := range nodes {
 		task, err := chainTask(run, node, i, strings.Repeat("0", 64))
 		if err != nil {
@@ -202,7 +215,7 @@ func buildNativeChain(run domain.Run) (domain.RunnerTask, error) {
 
 func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph bool) error {
 	if !isChainTask(e.TaskID) {
-		if len(e.Prior) != 0 || e.Identity != "" || e.IntermediateGate || e.PassedGate != nil || graph && isNativeChain(command.run) {
+		if len(e.Prior) != 0 || e.Identity != "" || e.IntermediateGate || e.PassedGate != nil || e.ChainApprovals != nil || graph && isNativeChain(command.run) {
 			return ErrFixedNativeScriptConflict
 		}
 		return nil
@@ -211,24 +224,40 @@ func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph 
 		len(e.Prior) == 0 && e.Identity != "" || len(e.Prior) > 0 && !domain.ValidRunnerWorkspaceIdentity(e.Identity) {
 		return ErrFixedNativeScriptConflict
 	}
-	gateIndex, err := validatePassedChainGate(command, e)
-	if err != nil {
-		return err
-	}
 	var nodes []domain.WorkflowNode
+	var gates nativeChainGates
 	if graph {
-		var gate nativeChainGate
-		nodes, gate, err = nativeChain(command.run)
+		var err error
+		nodes, gates, err = nativeChain(command.run)
 		if err != nil || len(e.Prior) >= len(nodes) || command.run.Status == "succeeded" && len(e.Prior) != len(nodes)-1 ||
-			e.IntermediateGate != (gate.ID != "" && gate.after < len(nodes)) {
-			return ErrFixedNativeScriptConflict
-		}
-		if err := validateChainGatePosition(command, e, gate, gateIndex); err != nil {
+			(e.ChainApprovals != nil) != (len(gates) > 1) {
 			return ErrFixedNativeScriptConflict
 		}
 		for _, n := range nodes[len(e.Prior)+1:] {
 			if !freshChainNode(command.run.Nodes[n.ID]) {
 				return ErrFixedNativeScriptConflict
+			}
+		}
+	}
+	if e.ChainApprovals != nil {
+		if err := validateNativeChainApprovals(command, e, nodes, gates, graph); err != nil {
+			return err
+		}
+	} else {
+		gateIndex, err := validatePassedChainGate(command, e)
+		if err != nil {
+			return err
+		}
+		if graph {
+			var gate nativeChainGate
+			if len(gates) == 1 {
+				gate = gates[0]
+			}
+			if e.IntermediateGate != (gate.ID != "" && gate.after < len(nodes)) {
+				return ErrFixedNativeScriptConflict
+			}
+			if err := validateChainGatePosition(command, e, gate, gateIndex); err != nil {
+				return err
 			}
 		}
 	}
@@ -240,7 +269,7 @@ func validateNativeChain(command runCommand, e fixedNativeScriptEvidence, graph 
 		if i < len(e.Prior) {
 			stage = e.Prior[i]
 			result := stage.Result
-			if result == nil || result.Generation < max(1, generation) || result.Generation > command.run.Generation || !validWorkerClaimOwner(result.WorkerID) || result.RunnerLeaseExpired || result.RunnerAttempt != 1 || result.TaskVersion <= 0 || result.TaskOperation == (gocql.UUID{}) || result.EventCursor < 0 || result.EventCursor > math.MaxInt64-cursor || stage.StartedAttempt != 1 || len(stage.Reworks) != 0 || len(stage.Prior) != 0 || stage.Identity != "" || stage.IntermediateGate || stage.PassedGate != nil {
+			if result == nil || result.Generation < max(1, generation) || result.Generation > command.run.Generation || !validWorkerClaimOwner(result.WorkerID) || result.RunnerLeaseExpired || result.RunnerAttempt != 1 || result.TaskVersion <= 0 || result.TaskOperation == (gocql.UUID{}) || result.EventCursor < 0 || result.EventCursor > math.MaxInt64-cursor || stage.StartedAttempt != 1 || len(stage.Reworks) != 0 || len(stage.Prior) != 0 || stage.Identity != "" || stage.IntermediateGate || stage.PassedGate != nil || stage.ChainApprovals != nil {
 				return ErrFixedNativeScriptConflict
 			}
 			generation = result.Generation
@@ -343,10 +372,10 @@ func advanceNativeChain(run *domain.Run, nodes []domain.WorkflowNode, intent fix
 	if !freshChainNode(node) {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
-	prior, intermediate, passed := intent.Prior, intent.IntermediateGate, intent.PassedGate
-	intent.Prior, intent.Identity, intent.IntermediateGate, intent.PassedGate = nil, "", false, nil
+	prior, intermediate, passed, approvals := intent.Prior, intent.IntermediateGate, intent.PassedGate, intent.ChainApprovals
+	intent.Prior, intent.Identity, intent.IntermediateGate, intent.PassedGate, intent.ChainApprovals = nil, "", false, nil, nil
 	now = laterTime(now, time.UnixMilli(intent.PreparedMS).UTC())
-	successor := fixedNativeScriptEvidence{TaskID: next.ID, NodeID: next.NodeID, RunnerID: next.RunnerID, PreparedMS: now.UnixMilli(), Input: input, Identity: identity, Prior: append(prior, intent), IntermediateGate: intermediate, PassedGate: passed}
+	successor := fixedNativeScriptEvidence{TaskID: next.ID, NodeID: next.NodeID, RunnerID: next.RunnerID, PreparedMS: now.UnixMilli(), Input: input, Identity: identity, Prior: append(prior, intent), IntermediateGate: intermediate, PassedGate: passed, ChainApprovals: approvals}
 	node.Status, node.Attempt, node.StartedAt, node.Provider = "running", 1, now, "terminal"
 	run.Status = "running"
 	appendFixedNativeScriptEvent(run, successor, now, "node.started", "脚本已排入执行机器")

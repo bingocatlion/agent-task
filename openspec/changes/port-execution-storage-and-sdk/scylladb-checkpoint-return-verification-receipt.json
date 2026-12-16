@@ -195,5 +195,45 @@
       "evidence/cleanup.log": "ca18c00e7353fb15002689825c1a5147faa11b1f1f2c96767cc5f16451c33f05"
     },
     "remaining": "Actual Runner re-registration, authorized workspace lease and restore receipt, ordinary write activation, and post-activation recovery under the target deployment topology."
+  },
+  "sql060RunnerRestoreProtocol": {
+    "date": "2026-12-16",
+    "verifiedSource": "98f4d987d8575bf2246db6cec9e5634f612ee942",
+    "integratedCommit": "b428c1885b2386c22945a99e4a98693cc44a4477",
+    "trackedDiffSHA256": "197488c808a8f1e59d63391fc2f33447031278719d06550b6d103497e6a2b06a",
+    "protocolTest": "TestRunnerCheckpointRecovery",
+    "protocolFixture": "Production Runner Daemon in the Go test process, genuine local cleanup witness and filesystem restoration, authenticated loopback WebSocket with controlled grant and fence.",
+    "databaseFixture": "Separately verified ScyllaDB 2026.2.12 and two MySQL 8.4.13 ARM64 containers; approved typed recovery coordinates from the independent SQL 060 reader.",
+    "databaseTest": "TestMySQLScyllaProjectReverseRows",
+    "databaseTestElapsedSeconds": 62.4,
+    "fixtureElapsedSeconds": 80,
+    "scyllaStandaloneSkips": [
+      "TestScyllaExecutionCheckpointArchiveStreamsAcrossBucketsAndChecksIdentity",
+      "TestScyllaExecutionCheckpointArchiveExactFailureReplayAndDiscard",
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework/saved",
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework/saved-only",
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework/expired",
+      "TestScyllaExecutionNativeWorkspaceCheckpointRework/failed",
+      "TestScyllaExecutionNativeWorkspaceCheckpointFencesApprovalAndRestore",
+      "TestScyllaExecutionNativeWorkspaceCheckpointApprovalRetiresExpiredCapture"
+    ],
+    "scyllaStandaloneSkipReason": "No separate ScyllaDB CQL fixture DSN was supplied to the standalone test command.",
+    "buildExitCodes": [
+      0,
+      0
+    ],
+    "testExitCode": 0,
+    "harnessExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "runner-unit.log": "144fa8b5ce5848f4c1c0bb8906e40a1b58dd47422871202cd909b08c88ba4d44",
+      "scylla-unit.log": "83b606dac7bb378021a013837f183d656d9409c9aee0f0f898fffd5e5e640376",
+      "status.log": "5af49eecf9ee791f69688fe5635ca8de91a108a22c2077746df23734b6d57b49",
+      "source-before.log": "86d9c4bd29133a2c5d6590c65ed70979be554e6efd998e0967a4d5abab8481fe",
+      "source-after.log": "86d9c4bd29133a2c5d6590c65ed70979be554e6efd998e0967a4d5abab8481fe",
+      "evidence/test.log": "5c8d779562b58571dc77c8a7f5a277d0c7d84bf3884c22dcb1acceded871df9d",
+      "evidence/cleanup.log": "11e2cf0650f78f837a969d0bdabd8d7c23bfaf576d3e0a1462250d1fe75235ac"
+    },
+    "remaining": "Durable production recovery identity, registration, exclusive lease and acknowledgement, exercised together on original Runner; ordinary SQL 056 write activation, rollback and target topology."
   }
 }

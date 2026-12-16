@@ -1,0 +1,199 @@
+{
+  "scope": "Focused relational execution continuity race test",
+  "sourceBranch": "codex/mantis-relational-contract",
+  "sourceSHA": "9d6c5d953c48e5a850bb81fc4695f38506eeba38",
+  "sourceSHA256": {
+    "internal/repo/projects.go": "d82c1bf98cba793f737a4ee340166b41a11cc41ad011fa7b85ba7ac7dde71734",
+    "internal/httpapi/relational_execution_continuity_test.go": "78dfa4546e78ca75355367b3d028df7b66282f01f36a8ad67eb5933d8e5c41b8",
+    "deploy/execution/postgres/roles.sql": "16bd5caed22c450b9e1d1bd2b97c546517076915d54fecdc11f473f141ed264c"
+  },
+  "command": "go test -race -count=1 -v ./internal/httpapi -run '^TestRelationalExecutionContinuity$'",
+  "packageElapsedSeconds": 10.693,
+  "cases": {
+    "SQLite": {
+      "status": "PASS",
+      "elapsedSeconds": 2.62,
+      "fixture": "Independent temporary SQLite database migrated using executionstorage.MigrateSQLite"
+    },
+    "Postgres": {
+      "status": "PASS",
+      "elapsedSeconds": 0.35,
+      "fixture": "PostgreSQL 16.15 ARM64 Homebrew, fresh isolated business database, production CLI init, roles.sql runtime role without schema CREATE, 127.0.0.1 verify-full TLS with local CA and loopback certificate IP SAN"
+    },
+    "MySQL": {
+      "status": "PASS",
+      "elapsedSeconds": 4.46,
+      "fixture": "MySQL 8.4.13 ARM64 digest-pinned disposable container, random loopback port, fresh empty database with fixture-local DDL grants, legacy open followed by installer upgrade and audited reopen"
+    }
+  },
+  "skips": 0,
+  "raceDetections": 0,
+  "exitCode": 0,
+  "cleanup": "MySQL container and anonymous volumes removed. PostgreSQL stopped. Temporary data and credentials removed.",
+  "setupRetry": "First setup stopped before testing because macOS LibreSSL does not support openssl x509 -ext. Retried with x509 -text and verified the loopback IP SAN.",
+  "webBuildInput": "Copied ignored web/native-chat assets byte-for-byte from hub-account-agents after comparing the tracked chatbot and web trees and confirming that the donor had no tracked edits in those paths.",
+  "evidenceSHA256": {
+    "build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "cleanup.log": "157418ca4fa13bc589e620ab26379673bc4ef80a197d8664597785199b8c70da",
+    "continuity.log": "8a65271d1ad5aa9e8f97d6a6e341f855328b00b2c1659f234e282d9c741b54fd",
+    "inputs.log": "19957c179cd541136fd4ef255e0849d18c37ec6c366f56057e1222b242263e21",
+    "mysql.log": "7f715a75e136915634f85aca17405ccebc8f8e3b9a7a2e5b9eb9068f00313d7b",
+    "postgres-init.log": "cf105df3cf2efc9f1a524f55f247688c6590273b88abae8e4b8565499ace6cf2",
+    "postgres.log": "eb4bbabef5a2a0492e71503bec6b2967f4a7af9a8563668a25824b144f3c57c2",
+    "exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+  },
+  "date": "2026-12-16",
+  "verifiedSource": "adab2bb97fdb973b10b4107c81851b796df8c78f",
+  "integratedCommit": "6e9014fd0102adccaa988f465e42b368a88abf75",
+  "openSpecTasks": [
+    "2.1",
+    "4.3"
+  ],
+  "proven": [
+    "SQL Runner sharing keeps the project and membership queries isolated on the same locking transaction. Real PostgreSQL fixture reproduced the previous HTTP 500 and verified the same request returned 200 after the correction.",
+    "The shared continuity contract uses normal HTTP for Runner sharing, authorization, idempotent dispatch and reads on independent pools. It exercises stale lease and task attempts, version conflicts, and concurrent approval. MySQL retains the original grant, API response and run data across a legacy installer upgrade."
+  ],
+  "localCapacity": {
+    "sqlite": {
+      "source": "9d6c5d953c48e5a850bb81fc4695f38506eeba38",
+      "topology": "one physical host, native execution, isolated SQLite file, one real native Runner",
+      "version": "SQLite bundled with execution binary",
+      "catalogVersion": 2,
+      "workload": {
+        "runs": 100,
+        "concurrency": 20,
+        "request_timeout_ms": 15000
+      },
+      "operations": {
+        "dispatch_create": {
+          "verified": 100,
+          "serviceP95MS": 36.722,
+          "clientRoundTripP95MS": 38.862
+        },
+        "read_run": {
+          "verified": 100,
+          "serviceP95MS": 9.049,
+          "clientRoundTripP95MS": 9.854
+        },
+        "dispatch_replay": {
+          "verified": 100,
+          "serviceP95MS": 10.374,
+          "clientRoundTripP95MS": 11.491
+        },
+        "read_dispatch_key": {
+          "verified": 100,
+          "serviceP95MS": 7.708,
+          "clientRoundTripP95MS": 8.71
+        }
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "passed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 36.722,
+            "passed": true
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 10.374,
+            "passed": true
+          }
+        }
+      },
+      "recovery": {
+        "driver": "sqlite",
+        "scope": "one physical host",
+        "capacityExit": 0,
+        "runnerTerminalRun": "run-1797397721273285000",
+        "executionInitialExit": 0,
+        "recoveredOriginalIDs": 100,
+        "expectedOriginalIDs": 100,
+        "capacityReportSHA256": "b1a330bc49cb1d4af3f0deaf25c6ca8c219ff08a5db774aea9e9cf2ed1527895"
+      },
+      "binarySHA256": {
+        "mantis-execution": "7964ff510b2975d14cbbe5496b7417bdd68eaa2039608f272fec5c05d725dc40",
+        "mantis-runner": "85f69d14d6b307dba463b54d01985fa4778f0ea647324ad8a1084a302ed6b934"
+      },
+      "evidenceSHA256": {
+        "sqlite-capacity.json": "b1a330bc49cb1d4af3f0deaf25c6ca8c219ff08a5db774aea9e9cf2ed1527895",
+        "sqlite-recovery.json": "6807715e32709637edf49ddf8484ee0a471630b205b4e561b15e8376c197559e",
+        "sqlite-audit.json": "fa3159433d5e7af8b6c0e290ce3936d35e7c9a518b5c4784a11f5099f37f9247"
+      }
+    },
+    "postgres": {
+      "source": "6e9014fd0102adccaa988f465e42b368a88abf75",
+      "topology": "one physical host, distinct native PostgreSQL and execution processes, TLS verify-full, independent roles, one real native Runner",
+      "version": "PostgreSQL 16.15",
+      "catalogVersion": 6,
+      "workload": {
+        "runs": 100,
+        "concurrency": 20,
+        "request_timeout_ms": 15000
+      },
+      "operations": {
+        "dispatch_create": {
+          "verified": 100,
+          "serviceP95MS": 87.894,
+          "clientRoundTripP95MS": 90.742
+        },
+        "read_run": {
+          "verified": 100,
+          "serviceP95MS": 49.564,
+          "clientRoundTripP95MS": 53.544
+        },
+        "dispatch_replay": {
+          "verified": 100,
+          "serviceP95MS": 40.498,
+          "clientRoundTripP95MS": 44.882
+        },
+        "read_dispatch_key": {
+          "verified": 100,
+          "serviceP95MS": 40.005,
+          "clientRoundTripP95MS": 45.328
+        }
+      },
+      "writeGate": {
+        "service_p95_strictly_below_ms": 100,
+        "minimum_samples_per_operation": 20,
+        "status": "passed",
+        "reason": null,
+        "operations": {
+          "dispatch_create": {
+            "service_p95_ms": 87.894,
+            "passed": true
+          },
+          "dispatch_replay": {
+            "service_p95_ms": 40.498,
+            "passed": true
+          }
+        }
+      },
+      "recovery": {
+        "driver": "postgres",
+        "scope": "one physical host",
+        "capacityExit": 0,
+        "runnerTerminalRun": "run-1797397968646711000",
+        "databaseOutage": {
+          "status": 401,
+          "code": null,
+          "acknowledged": false
+        },
+        "recoveredOriginalIDs": 100,
+        "expectedOriginalIDs": 100,
+        "capacityReportSHA256": "c808f6d17993ec2c838ac36648aa0595239b1a95aa9c1972b983d6d8bc9382d7"
+      },
+      "binarySHA256": {
+        "mantis-execution": "6347eda2ccc9b762048e02f59acc11972ed69ee3b0b08dc86d4d8d3e92af75bd",
+        "mantis-runner": "85f69d14d6b307dba463b54d01985fa4778f0ea647324ad8a1084a302ed6b934"
+      },
+      "evidenceSHA256": {
+        "postgres-capacity.json": "c808f6d17993ec2c838ac36648aa0595239b1a95aa9c1972b983d6d8bc9382d7",
+        "postgres-recovery.json": "fbcca5bcaf4eaad8a96e7e7837d20eabb675a0462c747b0d7a530cf75dcb39f5",
+        "postgres-audit.json": "7389de14495ad91b2c467fde1e0050a16ffd7681355f672d9740dc4ddf0c03e7"
+      }
+    }
+  },
+  "remaining": "2.1 remaining domain storage consumers. 4.3 full target topology and the PostgreSQL outage returning authentication rejection remain open."
+}

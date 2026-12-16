@@ -92,7 +92,7 @@ func (f scyllaRuntimeRestoreFlags) run(ctx context.Context, action string, desti
 		return err
 	}
 	defer original.Close()
-	candidate := mysqlScyllaCandidateConfig(config)
+	candidate := mysqlScyllaCandidateWithoutPassword(config)
 	auditorPassword := os.Getenv(scyllaReturnAuditorPasswordEnv)
 	intent := scylladb.MySQLScyllaRuntimeRestoreCommitIntent{Return: binding, Plan: plan, VerifiedPlanSHA256: f.verified, Restorer: f.restorer}
 	if isScyllaRuntimeRestorePublicationAction(action) {

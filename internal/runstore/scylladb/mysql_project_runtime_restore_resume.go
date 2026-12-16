@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"agentflow/internal/executionstorage"
@@ -127,14 +128,13 @@ func (target *mySQLScyllaTarget) withArchivedRuntimeRestoreSource(ctx context.Co
 	handoff MySQLScyllaHandoffIntent, plan MySQLScyllaRuntimeRestorePlan, archived []executionstorage.ScyllaMySQLNativeRow,
 	consume func(executionstorage.ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error,
 ) error {
-	if original == nil || consume == nil || plan.Binding.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
-		plan.Binding.Source.ScyllaCandidateSHA256 != target.identity {
-		return errScyllaRuntimeRestorePlan
+	_, version := scyllaReturnSnapshotVersions(plan.Binding.Source.Format)
+	if original == nil || consume == nil || version == 0 || plan.Binding.Source.ScyllaCandidateSHA256 != target.identity {
+		return fmt.Errorf("SQL 065 resume requires the exact original supported source format and candidate identity: %w", errScyllaRuntimeRestorePlan)
 	}
 	if err := target.checkRuntimeRestoreAuditor(ctx, plan); err != nil {
 		return err
 	}
-	_, version := scyllaReturnSnapshotVersions(plan.Binding.Source.Format)
 	tables, err := reverseSourceTablesForCatalog(version)
 	if err != nil {
 		return err
@@ -185,18 +185,21 @@ func (target *mySQLScyllaTarget) reconstructRuntimeRestoreSource(ctx context.Con
 		return zero, err
 	}
 	fence, err := decodeReverseSourceFence(raw, time.Time{}, "")
-	if err != nil || fence.Handoff != handoff || fence.Rows != len(native) || fence.NativeSnapshotSHA256 != plan.NativeBaselineSHA256 {
-		return zero, errScyllaRuntimeRestorePlan
+	format, version := scyllaReturnSnapshotVersions(proof.Format)
+	if err != nil || fence.Handoff != handoff || fence.Rows != len(native) || fence.NativeSnapshotSHA256 != plan.NativeBaselineSHA256 ||
+		fence.Version != format || fence.CatalogVersion != version {
+		return zero, fmt.Errorf("SQL 065 resume archive does not match the sealed row count, format or native snapshot: %w", errScyllaRuntimeRestorePlan)
 	}
 	fenceDigest, err := hashMySQLScyllaReport(fence)
 	if err != nil || fenceDigest != proof.FenceSHA256 {
-		return zero, errScyllaRuntimeRestorePlan
+		return zero, fmt.Errorf("SQL 065 resume archive belongs to a different sealed source: %w", errScyllaRuntimeRestorePlan)
 	}
 	stage, manifest, err := target.proveScyllaReverseOriginalImport(ctx, fence, original, proof.Format)
 	if err != nil {
 		return zero, err
 	}
-	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow), issueDispatch: true}
+	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow),
+		issueDispatch: stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion}
 	for _, row := range native {
 		entry := ScyllaMySQLReverseNativeRow(row)
 		if err := archive.capture(entry.Table, entry.Columns, recommissionCells(entry)); err != nil {
@@ -209,7 +212,7 @@ func (target *mySQLScyllaTarget) reconstructRuntimeRestoreSource(ctx context.Con
 	}
 	if computed.Plan.SourceSHA256 != proof.SourceSHA256 || computed.Plan.NativeEvidenceSHA256 != nativeDigest ||
 		computed.Plan.NativeSnapshotSHA256 != plan.NativeBaselineSHA256 || computed.Plan.ProjectID != proof.ProjectID {
-		return zero, errScyllaRuntimeRestorePlan
+		return zero, fmt.Errorf("SQL 065 resume archive did not reproduce the sealed typed SQL baseline: %w", errScyllaRuntimeRestorePlan)
 	}
 	return executionstorage.ScyllaMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: originalUUID,
 		Rows: computed.MySQLRows, Native: native, NativeSnapshotSHA256: computed.Plan.NativeSnapshotSHA256}, nil

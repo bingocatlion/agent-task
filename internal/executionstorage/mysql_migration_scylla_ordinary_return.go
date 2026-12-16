@@ -156,6 +156,14 @@ func (t *RecoveryTransaction) ordinaryReturnDecision(ctx context.Context, head d
 	if err != nil {
 		return ScyllaMySQLOrdinaryReturnDecision{}, err
 	}
+	var stored ScyllaMySQLActivationBaseline
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
+	if err != nil {
+		return ScyllaMySQLOrdinaryReturnDecision{}, err
+	}
+	if !found || stored != baseline {
+		return ScyllaMySQLOrdinaryReturnDecision{}, errOrdinaryReturn
+	}
 	return makeScyllaMySQLOrdinaryReturnDecision(*t.ordinary, baseline)
 }
 

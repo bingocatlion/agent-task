@@ -20,18 +20,18 @@ type ScyllaMySQLFirstWriteTableGrant struct {
 }
 
 type ScyllaMySQLFirstWriteRoleGrants struct {
-	Role    string                          `json:"role"`
-	Account string                          `json:"account"`
-	TLS     string                          `json:"tls"`
+	Role    string                            `json:"role"`
+	Account string                            `json:"account"`
+	TLS     string                            `json:"tls"`
 	Tables  []ScyllaMySQLFirstWriteTableGrant `json:"tables"`
 }
 
 type ScyllaMySQLFirstWriteGrantManifest struct {
-	Version                 int                          `json:"version"`
-	Scope                   string                       `json:"scope"`
-	ProjectID               string                       `json:"projectId"`
-	Database                string                       `json:"database"`
-	CandidateIdentitySHA256 string                       `json:"candidateIdentitySha256"`
+	Version                 int                             `json:"version"`
+	Scope                   string                          `json:"scope"`
+	ProjectID               string                          `json:"projectId"`
+	Database                string                          `json:"database"`
+	CandidateIdentitySHA256 string                          `json:"candidateIdentitySha256"`
 	API                     ScyllaMySQLFirstWriteRoleGrants `json:"api"`
 	Worker                  ScyllaMySQLFirstWriteRoleGrants `json:"worker"`
 }
@@ -78,17 +78,17 @@ func NewScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, ca
 // API creates dispatches and approves Runs, and the Worker claims and advances
 // them. Do not grant either account general access to administrative writes.
 var firstWriteSharedMutations = map[string][]string{
-	"run_admission_locks":     {"INSERT", "UPDATE"},
-	"runs":                    {"INSERT", "UPDATE"},
-	"run_nodes":               {"INSERT", "UPDATE"},
-	"run_events":              {"INSERT", "UPDATE"},
-	"run_logs":                {"INSERT", "UPDATE"},
-	"run_telemetry":           {"INSERT", "UPDATE"},
-	"run_artifacts":           {"INSERT", "UPDATE"},
-	"run_artifact_blobs":      {"INSERT", "UPDATE", "DELETE"},
+	"run_admission_locks":      {"INSERT", "UPDATE"},
+	"runs":                     {"INSERT", "UPDATE"},
+	"run_nodes":                {"INSERT", "UPDATE"},
+	"run_events":               {"INSERT", "UPDATE"},
+	"run_logs":                 {"INSERT", "UPDATE"},
+	"run_telemetry":            {"INSERT", "UPDATE"},
+	"run_artifacts":            {"INSERT", "UPDATE"},
+	"run_artifact_blobs":       {"INSERT", "UPDATE", "DELETE"},
 	"run_artifact_blob_chunks": {"INSERT", "UPDATE", "DELETE"},
-	"runner_tasks":            {"INSERT", "UPDATE"},
-	"runner_task_events":      {"INSERT", "UPDATE"},
+	"runner_tasks":             {"INSERT", "UPDATE"},
+	"runner_task_events":       {"INSERT", "UPDATE"},
 }
 
 var firstWriteAPIMutations = map[string][]string{
@@ -106,7 +106,7 @@ var firstWriteAPIMutations = map[string][]string{
 
 var firstWriteWorkerMutations = map[string][]string{
 	"engine_instances": {"INSERT", "UPDATE", "DELETE"},
-	"run_asset_pins":    {"INSERT", "UPDATE"},
+	"run_asset_pins":   {"INSERT", "UPDATE"},
 }
 
 func catalogContainsFirstWriteTables(tables []string) bool {

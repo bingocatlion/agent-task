@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaOrdinaryReturnCommands(t *testing.T
 	c.exec(t, "REVOKE SELECT ON "+db+"."+baselineTable+" FROM "+worker)
 	c.exec(t, "REVOKE INSERT ON "+db+"."+baselineTable+" FROM "+operator)
 	c.exec(t, "GRANT INSERT ON "+db+"."+decisionTable+" TO "+operator)
-	grantOrdinaryReturnFixtureMetadata(t, c, operator, reader)
+	grantOrdinaryReturnFixtureMetadata(t, c, false, operator, reader)
 	for _, account := range []string{api, otherAPI} {
 		c.exec(t, "CREATE USER "+account+" IDENTIFIED BY '"+rand.Text()+"' ACCOUNT LOCK")
 	}
@@ -106,9 +107,15 @@ func (f mysqlScyllaHandoffFixture) testScyllaOrdinaryReturnCommands(t *testing.T
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL063 independently verified the prepared ordinary MySQL return decision with inert API and Worker accounts")
+	if os.Getenv(scyllaFirstWriteGrantFixtureEnv) == "1" {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.testScyllaFirstWriteGrantCommands(t, c, reader, operator, api, worker, verified, args, invoke)
+	}
 }
 
-func grantOrdinaryReturnFixtureMetadata(t *testing.T, c reverseCandidateFixture, accounts ...string) {
+func grantOrdinaryReturnFixtureMetadata(t *testing.T, c reverseCandidateFixture, firstWrite bool, accounts ...string) {
 	t.Helper()
 	rows, err := c.admin.QueryContext(t.Context(), `SELECT COLUMN_NAME FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME='user' AND RIGHT(LOWER(COLUMN_NAME), 5)='_priv' ORDER BY COLUMN_NAME`)
@@ -116,6 +123,9 @@ func grantOrdinaryReturnFixtureMetadata(t *testing.T, c reverseCandidateFixture,
 		t.Fatal(err)
 	}
 	userColumns := []string{"User", "Host", "account_locked"}
+	if firstWrite {
+		userColumns = append(userColumns, "ssl_type")
+	}
 	for rows.Next() {
 		var column string
 		if err := rows.Scan(&column); err != nil {
@@ -131,8 +141,13 @@ func grantOrdinaryReturnFixtureMetadata(t *testing.T, c reverseCandidateFixture,
 	rows.Close()
 	for _, account := range accounts {
 		c.exec(t, "GRANT SELECT ("+strings.Join(userColumns, ",")+") ON mysql.user TO "+account)
-		for _, table := range []string{"db", "tables_priv", "columns_priv", "procs_priv", "global_grants"} {
+		for _, table := range []string{"db", "columns_priv", "procs_priv", "global_grants"} {
 			c.exec(t, "GRANT SELECT (User) ON mysql."+table+" TO "+account)
+		}
+		if firstWrite {
+			c.exec(t, "GRANT SELECT (User,Host,Db,Table_name,Table_priv,Column_priv) ON mysql.tables_priv TO "+account)
+		} else {
+			c.exec(t, "GRANT SELECT (User) ON mysql.tables_priv TO "+account)
 		}
 		c.exec(t, "GRANT SELECT (User,Proxied_user) ON mysql.proxies_priv TO "+account)
 		c.exec(t, "GRANT SELECT (From_user,To_user) ON mysql.role_edges TO "+account)

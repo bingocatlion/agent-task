@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
@@ -117,6 +120,48 @@ func checkRetainedCheckpointArchive(t *testing.T, f fixedNativeScriptFixture, ke
 	}
 	if err != nil || inventory.current != want || inventory.rejected != 1 || len(inventory.runs) != 1 {
 		t.Fatalf("sealed checkpoint history lost: %+v %v", inventory, err)
+	}
+	cmd, err := readReverseCheckpointCommand(coordinatorProject, a.byTable[runCommandTable][0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, found := f.first.runners.Runner(coordinatorRunner)
+	if !found {
+		t.Fatal("missing original Runner")
+	}
+	evidence := scyllaReconciliationEvidence{
+		checkpoints: inventory,
+		runners:     map[string]domain.Runner{runner.ID: runner},
+		runs:        map[string]scyllaReconciliationRun{cmd.run.ID: {run: cmd.run, script: *cmd.nativeScript, approval: cmd.nativeApproval}},
+	}
+	projected, err := evidence.checkpointRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pointers, history, chunks int
+	for _, row := range projected {
+		value := func(name string) any { return row.Values[slices.Index(row.Columns, name)] }
+		switch row.Table {
+		case executionstorage.ScyllaCheckpointHistory:
+			history++
+			if value("runner_owner_id") != f.owner || value("responsible_user_id") != f.actor || value("decision_user_id") != f.actor || value("generation") != value("node_attempt") {
+				t.Fatal("lost archived attempt authorization")
+			}
+		case executionstorage.ScyllaCheckpointChunks:
+			chunks++
+			body := value("chunk_data").([]byte)
+			if value("sha256") != artifactDigest(body) {
+				t.Fatal("changed typed checkpoint bytes")
+			}
+		case executionstorage.ScyllaCheckpointCurrent:
+			pointers++
+			if !current || value("node_attempt") != int64(2) || value("checkpoint_id") != cmd.nativeCheckpoint.ID.String() {
+				t.Fatal("rejected checkpoint promoted to current")
+			}
+		}
+	}
+	if pointers != want || history != want+1 || chunks != history {
+		t.Fatalf("typed checkpoint projection lost an attempt: %d/%d/%d", pointers, history, chunks)
 	}
 	for _, bad := range []struct {
 		table, column string

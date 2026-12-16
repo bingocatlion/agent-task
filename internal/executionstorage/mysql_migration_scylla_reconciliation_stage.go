@@ -29,6 +29,8 @@ type ScyllaMySQLReconciliationReceipt struct {
 	HistoryCatalogSHA256    string                        `json:"historyCatalogSha256"`
 	ReleaseSHA256           string                        `json:"releaseSha256"`
 	PlanSHA256              string                        `json:"planSha256"`
+	CheckpointVersion       int                           `json:"checkpointVersion,omitempty"`
+	CheckpointReleaseSHA256 string                        `json:"checkpointReleaseSha256,omitempty"`
 	RunnerHistorySHA256     string                        `json:"runnerHistorySha256"`
 	Rows                    map[string]int                `json:"rows"`
 	RetiredRunnerSessions   int                           `json:"retiredRunnerSessions"`
@@ -101,8 +103,12 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		return zero, errors.New("ScyllaDB reconciliation requires sealed sources for a new candidate transaction")
 	}
 
+	checkpoints := false
 	native := make([]ScyllaMySQLNativeRow, 0, stage.NativeRows)
 	digest, count, err := visitScyllaMySQLArchive(ctx, tx, func(row ScyllaMySQLNativeRow) error {
+		if row.Table == scyllaNativeCheckpointTable {
+			checkpoints = true
+		}
 		native = append(native, row)
 		return nil
 	})
@@ -130,6 +136,15 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		RetiredRunnerSessions: projection.RetiredRunnerSessions}
 	var ordered []MySQLReverseStageRow
 	relations := scyllaMySQLRunnerHistoryRelations()
+	if checkpoints {
+		if err := checkCheckpointCatalog(ctx, tx, verifiedStage, false); err != nil {
+			return zero, err
+		}
+		receipt.Version = 2
+		receipt.CheckpointVersion = scyllaCheckpointVersion
+		receipt.CheckpointReleaseSHA256 = checkpointRelease(verifiedStage).ReleaseSHA256
+		relations = append(relations, scyllaCheckpointRelations...)
+	}
 	receipt.RunnerHistorySHA256, receipt.Rows, ordered, err = bindMySQLReverseStageRows(relations, receipt.binding(), projection.Rows)
 	if err != nil {
 		return zero, err
@@ -245,16 +260,20 @@ func readScyllaMySQLReconciliationReceipt(ctx context.Context, tx *sql.Tx) (Scyl
 }
 
 func (receipt ScyllaMySQLReconciliationReceipt) binding() []string {
-	return []string{scyllaMySQLReconciliationKind, receipt.CandidateIdentitySHA256, receipt.VerifiedStageSHA256,
+	binding := []string{scyllaMySQLReconciliationKind, receipt.CandidateIdentitySHA256, receipt.VerifiedStageSHA256,
 		receipt.NativeSnapshotSHA256, receipt.Source.SourceSHA256, receipt.Source.NativeEvidenceSHA256, receipt.HistoryCatalogSHA256,
 		receipt.ReleaseSHA256, receipt.PlanSHA256, strconv.Itoa(receipt.RetiredRunnerSessions)}
+	if receipt.Version == 2 {
+		binding = append(binding, "checkpoint-history-v2", strconv.Itoa(receipt.CheckpointVersion), receipt.CheckpointReleaseSHA256)
+	}
+	return binding
 }
 
 func verifyScyllaMySQLReconciliationHistory(ctx context.Context, tx *sql.Tx, stage ScyllaMySQLReverseCandidateReceipt,
 	receipt ScyllaMySQLReconciliationReceipt,
 ) error {
 	stageSHA, err := mysqlReverseReceiptSHA256(stage)
-	if err != nil || receipt.Kind != scyllaMySQLReconciliationKind || receipt.Version != 1 || receipt.CompletedAt.IsZero() ||
+	if err != nil || receipt.Kind != scyllaMySQLReconciliationKind || (receipt.Version != 1 && receipt.Version != 2) || receipt.CompletedAt.IsZero() ||
 		receipt.VerifiedStageSHA256 != stageSHA || receipt.CandidateIdentitySHA256 != stage.CandidateIdentitySHA256 ||
 		receipt.Source != stage.Source || receipt.NativeSnapshotSHA256 != stage.NativeSnapshotSHA256 ||
 		!migrationDigestPattern.MatchString(receipt.PlanSHA256) || !migrationDigestPattern.MatchString(receipt.RunnerHistorySHA256) ||
@@ -271,6 +290,18 @@ func verifyScyllaMySQLReconciliationHistory(ctx context.Context, tx *sql.Tx, sta
 		return errors.New("ScyllaDB reconciliation receipt differs from the exact Runner history SQL release")
 	}
 	relations := scyllaMySQLRunnerHistoryRelations()
+	if receipt.Version == 2 {
+		if receipt.CheckpointVersion != scyllaCheckpointVersion || receipt.CheckpointReleaseSHA256 != checkpointRelease(stageSHA).ReleaseSHA256 ||
+			receipt.Rows[ScyllaCheckpointHistory] <= receipt.Rows[ScyllaCheckpointCurrent] || receipt.Rows[ScyllaCheckpointChunks] < receipt.Rows[ScyllaCheckpointHistory] {
+			return errors.New("ScyllaDB checkpoint history has incomplete attempt, chunk or release evidence")
+		}
+		if err := checkCheckpointCatalog(ctx, tx, stageSHA, false); err != nil {
+			return err
+		}
+		relations = append(relations, scyllaCheckpointRelations...)
+	} else if receipt.CheckpointVersion != 0 || receipt.CheckpointReleaseSHA256 != "" {
+		return errors.New("unexpected checkpoint release in legacy ScyllaDB reconciliation")
+	}
 	if err := checkMySQLReverseRowCatalog(ctx, tx, relations); err != nil {
 		return err
 	}
@@ -280,6 +311,9 @@ func verifyScyllaMySQLReconciliationHistory(ctx context.Context, tx *sql.Tx, sta
 	}
 	if digest != receipt.RunnerHistorySHA256 || !maps.Equal(counts, receipt.Rows) {
 		return errors.New("ScyllaDB reconciliation readback differs from the immutable Runner history receipt")
+	}
+	if receipt.Version == 2 {
+		return verifyCheckpointReadback(ctx, tx, receipt.Rows)
 	}
 	return nil
 }

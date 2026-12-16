@@ -30,11 +30,10 @@ func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent
 
 func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive scyllaReconciliationEvidence) (executionstorage.ScyllaMySQLReconciliationHistory, error) {
 	var result executionstorage.ScyllaMySQLReconciliationHistory
-	if plan.RejectedCheckpoints != 0 || plan.CurrentCheckpoints != 0 {
+	if plan.RejectedCheckpoints != archive.checkpoints.rejected || plan.CurrentCheckpoints != archive.checkpoints.current || len(archive.checkpoints.bodies) != plan.RejectedCheckpoints+plan.CurrentCheckpoints {
 		return result, errReverseCheckpointMaterialization
 	}
-	// This operation writes only Runner history. The verified stage binds
-	// both the exact Run archive and its SQL projection.
+	// The verified stage binds both the exact Run archive and its SQL projection.
 	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
 		!archive.exactCancellationProjection(plan) {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
@@ -71,6 +70,13 @@ func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive
 	if len(result.Rows) != plan.DormantRunners+plan.TerminalRunnerTasks+plan.RunnerEvents {
 		return result, errors.New("ScyllaDB reconciliation could not materialize the complete proved Runner history")
 	}
+	if len(archive.checkpoints.bodies) != 0 {
+		rows, err := archive.checkpointRows()
+		if err != nil {
+			return executionstorage.ScyllaMySQLReconciliationHistory{}, err
+		}
+		result.Rows = append(result.Rows, rows...)
+	}
 	return result, nil
 }
 
@@ -100,4 +106,71 @@ func (e scyllaReconciliationEvidence) exactCancellationProjection(plan ScyllaMyS
 		}
 	}
 	return maps.Equal(codec.projection, plan.RunTimePrecisionGaps)
+}
+
+// Only the current, approved attempt has a pointer. These rows have no
+// runtime lease, path or idle deadline. SQL workspace garbage collection
+// and the ordinary lease CAS touch a different set of tables.
+func (e scyllaReconciliationEvidence) checkpointRows() ([]executionstorage.MySQLReverseStageRow, error) {
+	var rows []executionstorage.MySQLReverseStageRow
+	appendRow := func(table string, cells map[string]any) error {
+		row, err := executionstorage.NewScyllaMySQLCheckpointRow(table, cells)
+		if err == nil {
+			rows = append(rows, row)
+		}
+		return err
+	}
+	var current, rejected int
+	for id, b := range e.checkpoints.bodies {
+		item, ok := e.runs[b.runID]
+		c := b.evidence
+		runner, known := e.runners[item.script.RunnerID]
+		if !ok || !known || runner.OwnerUserID <= 0 || id != c.ID || c.Archive == nil || *c.Archive != b.archive ||
+			b.attempt < 1 || b.attempt > item.script.nodeAttempt() || b.current != (b.attempt == item.script.nodeAttempt()) ||
+			!b.marker || len(b.chunks) == 0 || b.actor <= 0 || b.decided < c.SavedMS {
+			return nil, errReverseCheckpointMaterialization
+		}
+		disposition := "rejected"
+		if b.current {
+			if item.approval == nil || item.approval.Decision == nil || item.approval.TaskID != c.TaskID || item.approval.Source != c.Source ||
+				item.approval.Decision.Decided != b.decided || item.approval.Decision.Approver.UserID != b.actor {
+				return nil, errReverseCheckpointMaterialization
+			}
+			disposition = "approved"
+			current++
+			if err := appendRow(executionstorage.ScyllaCheckpointCurrent, map[string]any{
+				"run_id": b.runID, "node_attempt": int64(b.attempt), "checkpoint_id": id.String(), "generation": c.Generation,
+			}); err != nil {
+				return nil, err
+			}
+		} else {
+			prior := item.script.Reworks[b.attempt-1]
+			if prior.Checkpoint == nil || !sameNativeCheckpointWrite(*prior.Checkpoint, c) || prior.Decision.DecidedMS != b.decided || prior.Decision.UserID != b.actor {
+				return nil, errReverseCheckpointMaterialization
+			}
+			rejected++
+		}
+		if err := appendRow(executionstorage.ScyllaCheckpointHistory, map[string]any{
+			"run_id": b.runID, "node_attempt": int64(b.attempt), "project_id": item.run.ExecutionContext.ProjectID, "responsible_user_id": item.run.ExecutionContext.ResponsibleUserID,
+			"runner_id": runner.ID, "runner_owner_id": runner.OwnerUserID, "task_id": c.TaskID, "runner_attempt": int64(c.Source.RunnerAttempt),
+			"task_version": c.Source.TaskVersion, "task_operation": c.Source.TaskOperation.String(), "worker_generation": int64(c.Source.Generation),
+			"workspace_identity": c.WorkspaceIdentity, "checkpoint_id": id.String(), "generation": c.Generation, "saved_ms": c.SavedMS,
+			"decision_user_id": b.actor, "decided_ms": b.decided, "disposition": disposition,
+			"archive_bytes": b.archive.Size, "archive_chunks": int64(len(b.chunks)), "sha256": b.archive.SHA256,
+		}); err != nil {
+			return nil, err
+		}
+		for index, data := range b.chunks {
+			if err := appendRow(executionstorage.ScyllaCheckpointChunks, map[string]any{
+				"checkpoint_id": id.String(), "chunk_index": int64(index), "bucket": int64(index / checkpointArchiveChunksPerBucket),
+				"sha256": artifactDigest(data), "chunk_data": data,
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if current != e.checkpoints.current || rejected != e.checkpoints.rejected || rejected == 0 {
+		return nil, errReverseCheckpointMaterialization
+	}
+	return rows, nil
 }

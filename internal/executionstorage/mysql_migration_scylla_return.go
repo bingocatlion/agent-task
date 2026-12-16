@@ -243,6 +243,9 @@ func verifyScyllaMySQLReturnTarget(ctx context.Context, tx *sql.Tx, intent Scyll
 	if err != nil || !found || reconciliationSHA != intent.VerifiedReconciliationSHA256 {
 		return zero, errors.New("ScyllaDB reverse handoff differs from the independently verified reconciliation receipt")
 	}
+	if reconciliation.Version != 1 || reconciliation.CheckpointVersion != 0 || reconciliation.CheckpointReleaseSHA256 != "" {
+		return zero, errors.New("ScyllaDB checkpoint history remains offline until workspace restore is supported")
+	}
 	if stage.CompletedAt.After(reconciliation.CompletedAt) {
 		return zero, errors.New("ScyllaDB reverse handoff reconciliation predates its exact stage")
 	}
@@ -314,7 +317,7 @@ func scyllaMySQLReturnMatchesHistory(receipt ScyllaMySQLReturnReceipt, stage Scy
 	stageSHA, err := mysqlReverseReceiptSHA256(stage)
 	historySHA, historyErr := mysqlReverseReceiptSHA256(history)
 	return err == nil && historyErr == nil && stage.Kind == scyllaMySQLReverseStageKind && stage.Version == binding.Source.receiptVersion() &&
-		history.Kind == scyllaMySQLReconciliationKind && history.Version == 1 && stage.RequiresReconciliation &&
+		history.Kind == scyllaMySQLReconciliationKind && history.Version == 1 && history.CheckpointVersion == 0 && history.CheckpointReleaseSHA256 == "" && stage.RequiresReconciliation &&
 		stage.SQLReleaseSHA256 == scyllaMySQLReverseReleaseSHA() && scyllaMySQLCandidateNativeReleaseMatches(stage) &&
 		history.ReleaseSHA256 == mysqlReverseHash(migrations.ExecutionMySQLScyllaReconciliationRelease) &&
 		binding.VerifiedStageSHA256 == stageSHA && binding.VerifiedReconciliationSHA256 == historySHA &&

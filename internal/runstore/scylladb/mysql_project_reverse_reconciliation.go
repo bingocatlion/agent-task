@@ -100,7 +100,7 @@ func (plan *ScyllaMySQLReconciliationPlan) setReconciliationBlockers() {
 		plan.BlockedBy = append(plan.BlockedBy, "runner-event-text-capacity")
 	}
 	if plan.RejectedCheckpoints+plan.CurrentCheckpoints != 0 {
-		plan.BlockedBy = append(plan.BlockedBy, "workspace-checkpoint-materialization")
+		plan.BlockedBy = append(plan.BlockedBy, "workspace-checkpoint-materialization", "workspace-checkpoint-runtime-restore")
 	}
 	if plan.NativeCleanupReceipts != 0 {
 		plan.BlockedBy = append(plan.BlockedBy, "runner-cleanup-payload-readback")
@@ -128,11 +128,12 @@ type scyllaReconciliationRun struct {
 }
 
 type scyllaReconciliationEvidence struct {
-	runs    map[string]scyllaReconciliationRun
-	runners map[string]domain.Runner
-	tasks   map[string]scyllaTaskRow
-	events  map[string][]domain.RunnerTaskEvent
-	tickets map[string]FixedAdmissionTicket
+	checkpoints reverseCheckpointInventory
+	runs        map[string]scyllaReconciliationRun
+	runners     map[string]domain.Runner
+	tasks       map[string]scyllaTaskRow
+	events      map[string][]domain.RunnerTaskEvent
+	tickets     map[string]FixedAdmissionTicket
 }
 
 func reconcileScyllaRunnerEvidence(project string, source []executionstorage.ScyllaMySQLNativeRow,
@@ -155,6 +156,7 @@ func reconcileScyllaRunnerEvidence(project string, source []executionstorage.Scy
 	if err != nil {
 		return result, err
 	}
+	result.checkpoints = checkpoints
 	plan.RejectedCheckpoints, plan.CurrentCheckpoints = checkpoints.rejected, checkpoints.current
 	var issues *scyllaReverseNativeIssueHistory
 	if plan.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {

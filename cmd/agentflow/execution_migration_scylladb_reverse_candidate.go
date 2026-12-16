@@ -133,16 +133,11 @@ func writeScyllaReverseCandidate(ctx context.Context, driver, action, project, b
 		}
 		defer db.Close()
 		if action == migrationScyllaReconciliationInit {
-			digest, err := executionstorage.ApplyScyllaMySQLReconciliationCatalog(ctx, db, intent, cfg.verifiedCandidate)
+			receipt, err := executionstorage.ApplyScyllaMySQLReconciliationCatalog(ctx, db, intent, cfg.verifiedCandidate)
 			if err != nil {
 				return sanitizeMySQLScyllaError(action, err)
 			}
-			return writeExecutionMigrationReport(out, action, struct {
-				Kind                string `json:"kind"`
-				Version             int    `json:"version"`
-				VerifiedStageSHA256 string `json:"verifiedStageSha256"`
-				ReleaseSHA256       string `json:"releaseSha256"`
-			}{Kind: "scylladb-mysql-reconciliation-catalog", Version: 55, VerifiedStageSHA256: cfg.verifiedCandidate, ReleaseSHA256: digest})
+			return writeExecutionMigrationReport(out, action, receipt)
 		}
 		receipt, err := executionstorage.ApplyScyllaMySQLRunnerHistoryCatalog(ctx, db, intent, cfg.verifiedCandidate)
 		if err != nil {

@@ -17,6 +17,12 @@ func checkScyllaMySQLCandidateFence(ctx context.Context, q mysqlReverseQueries, 
 func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQueries, candidate MySQLReverseCandidate,
 	staging, writing, reconciling bool, format int,
 ) error {
+	checkpointGrants := false
+	if staging && reconciling {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)`, scyllaCheckpointLedger).Scan(&checkpointGrants); err != nil {
+			return err
+		}
+	}
 	account := candidate.ReaderAccount
 	if staging {
 		account = candidate.WriterAccount
@@ -26,6 +32,8 @@ func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQuer
 		if strings.HasPrefix(object, database+".") {
 			if staging && reconciling {
 				switch strings.TrimPrefix(object, database+".") {
+				case "`" + ScyllaCheckpointHistory + "`", "`" + ScyllaCheckpointChunks + "`", "`" + ScyllaCheckpointCurrent + "`":
+					return checkpointGrants && (privileges == "INSERT" || privileges == "SELECT, INSERT")
 				case "`runners`", "`runner_tasks`", "`runner_task_events`", "`" + scyllaMySQLReconciliationJournal + "`":
 					return privileges == "SELECT" || privileges == "INSERT" || privileges == "SELECT, INSERT"
 				}
@@ -95,6 +103,10 @@ func checkScyllaMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, initial b
 }
 
 func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int) error {
+	return checkScyllaMySQLCandidateInventory(ctx, tx, initial, reconciled, allowReturn, inspectStoppedWorker, format, false)
+}
+
+func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int, checkpoints bool) error {
 	var sideEffects bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()) OR
@@ -119,6 +131,9 @@ func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial
 	if !initial {
 		allowed[scyllaMySQLReverseJournal], allowed[scyllaMySQLReverseNativeTable] = true, true
 		allowed[scyllaMySQLRunnerHistoryLedger] = true
+		if !allowReturn {
+			allowed[scyllaCheckpointLedger] = true
+		}
 		for _, relation := range reverseManifestRelations {
 			allowed[relation.name] = true
 		}
@@ -128,6 +143,13 @@ func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial
 	}
 	if reconciled {
 		allowed[scyllaMySQLReconciliationJournal] = true
+		// Only a complete v2 receipt may own non-empty history. The candidate
+		// reader verifies its catalog and the full row digest in this transaction.
+		if checkpoints && !allowReturn {
+			for _, r := range scyllaCheckpointRelations {
+				allowed[r.name] = true
+			}
+		}
 		if inspectStoppedWorker {
 			allowed["engine_instances"] = true
 		}

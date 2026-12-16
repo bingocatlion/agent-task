@@ -391,7 +391,7 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt lacks its exact typed ledger")
 	}
-	if err := checkScyllaMySQLCandidateRelations(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format); err != nil {
+	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format, history.Version == 2); err != nil {
 		return err
 	}
 	if reconciled {
@@ -403,12 +403,24 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return err
 	}
-	archive, archived, err := digestScyllaMySQLArchive(ctx, tx)
+	hasCheckpoints := false
+	archive, archived, err := visitScyllaMySQLArchive(ctx, tx, func(row ScyllaMySQLNativeRow) error {
+		if row.Table == scyllaNativeCheckpointTable {
+			hasCheckpoints = true
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
 	if sum != intent.Source.SourceSHA256 || !maps.Equal(counts, receipt.MySQLRows) || archive != intent.Source.NativeEvidenceSHA256 || archived != receipt.NativeRows {
 		return errors.New("ScyllaDB reverse MySQL candidate content differs from the exact typed history or native evidence")
+	}
+	if reconciled && hasCheckpoints != (history.Version == 2) {
+		return errors.New("ScyllaDB reconciliation version differs from its sealed workspace archive")
+	}
+	if err := checkOptionalCheckpointRelease(ctx, tx, receipt, hasCheckpoints); err != nil {
+		return err
 	}
 	return nil
 }

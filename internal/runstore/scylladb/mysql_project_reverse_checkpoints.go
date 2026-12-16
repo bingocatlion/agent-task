@@ -15,18 +15,23 @@ import (
 	"github.com/gocql/gocql"
 )
 
-// The 053 archive is the only destination for these immutable CQL cells.
+// The 053 archive remains authoritative for the optional SQL 060 projection.
 // A SQL workspace head cannot represent earlier attempts or authorize a lease.
 type reverseCheckpointInventory struct {
 	runs              map[string]bool
+	bodies            map[gocql.UUID]*reverseCheckpointBody
 	rejected, current int
 }
 
 type reverseCheckpointBody struct {
-	runID   string
-	archive NativeWorkspaceCheckpointArchive
-	marker  bool
-	chunks  [][]byte
+	runID          string
+	evidence       nativeWorkspaceCheckpointEvidence
+	attempt        int
+	actor, decided int64
+	current        bool
+	archive        NativeWorkspaceCheckpointArchive
+	marker         bool
+	chunks         [][]byte
 }
 
 func (b *reverseCheckpointBody) accept(row ScyllaMySQLReverseNativeRow) error {
@@ -174,29 +179,29 @@ func (a scyllaReverseArchive) verifyCheckpoints(project string) (reverseCheckpoi
 			return zero, ErrFixedNativeApprovalScope
 		}
 		inventory.runs[runID] = true
-		add := func(c *nativeWorkspaceCheckpointEvidence, pending, decided int64) error {
+		add := func(c *nativeWorkspaceCheckpointEvidence, attempt int, pending, decided, actor int64, current bool) error {
 			if c.State != nativeCheckpointSaved || c.Operation != NativeWorkspaceCapture || c.Archive == nil || c.Abandoned ||
 				c.WorkspaceIdentity != cmd.workspaceCleanup.WorkspaceIdentity || c.SavedMS != c.ChangedMS || c.SavedMS < pending || c.SavedMS > decided || bodies[c.ID] != nil ||
 				c.Archive.Size > scyllaReverseMaxNativeBytes-total {
 				return errScyllaReverseCheckpointHistory
 			}
 			total += c.Archive.Size
-			bodies[c.ID] = &reverseCheckpointBody{runID: runID, archive: *c.Archive, chunks: make([][]byte, (c.Archive.Size+checkpointArchiveChunkBytes-1)/checkpointArchiveChunkBytes)}
+			bodies[c.ID] = &reverseCheckpointBody{runID: runID, evidence: *c, attempt: attempt, actor: actor, decided: decided, current: current, archive: *c.Archive, chunks: make([][]byte, (c.Archive.Size+checkpointArchiveChunkBytes-1)/checkpointArchiveChunkBytes)}
 			return nil
 		}
-		for _, prior := range cmd.nativeScript.Reworks {
+		for index, prior := range cmd.nativeScript.Reworks {
 			if !authorized(prior.Decision.UserID, prior.Decision.Login) {
 				return zero, ErrFixedNativeApprovalScope
 			}
 			if prior.Checkpoint != nil {
-				if err := add(prior.Checkpoint, prior.Gate.PendingMS, prior.Decision.DecidedMS); err != nil {
+				if err := add(prior.Checkpoint, index+1, prior.Gate.PendingMS, prior.Decision.DecidedMS, prior.Decision.UserID, false); err != nil {
 					return zero, err
 				}
 				inventory.rejected++
 			}
 		}
 		if cmd.nativeCheckpoint != nil {
-			if err := add(cmd.nativeCheckpoint, cmd.nativeApproval.PendingMS, cmd.nativeApproval.Decision.Decided); err != nil {
+			if err := add(cmd.nativeCheckpoint, cmd.nativeScript.nodeAttempt(), cmd.nativeApproval.PendingMS, cmd.nativeApproval.Decision.Decided, final.UserID, true); err != nil {
 				return zero, err
 			}
 			inventory.current++
@@ -205,6 +210,7 @@ func (a scyllaReverseArchive) verifyCheckpoints(project string) (reverseCheckpoi
 	if err := verifyReverseCheckpointBodies(bodies, a.byTable[checkpointArchiveChunkTable]); err != nil {
 		return zero, err
 	}
+	inventory.bodies = bodies
 	return inventory, nil
 }
 
@@ -252,4 +258,4 @@ func readReverseCheckpointCommand(project string, row ScyllaMySQLReverseNativeRo
 	return cmd, nil
 }
 
-var errReverseCheckpointMaterialization = errors.New("ScyllaDB retained checkpoint history requires offline MySQL archive storage until attempt-aware workspace materialization is supported")
+var errReverseCheckpointMaterialization = errors.New("ScyllaDB checkpoint history requires complete bound attempts and original archive bytes")

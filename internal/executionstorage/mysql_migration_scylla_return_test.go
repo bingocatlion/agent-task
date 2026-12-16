@@ -46,6 +46,16 @@ func TestScyllaMySQLReturnBindsNativeIssueStageAndRelease(t *testing.T) {
 	if !scyllaMySQLReturnMatchesHistory(receipt, stage, canonical) {
 		t.Fatal("exact native Issue stage and Runner history did not match the return binding")
 	}
+	for _, version := range []int{1, 2} {
+		withCheckpoints := history
+		withCheckpoints.Version = version
+		withCheckpoints.CheckpointVersion = scyllaCheckpointVersion
+		withCheckpoints.CheckpointReleaseSHA256 = checkpointRelease(canonical.VerifiedStageSHA256).ReleaseSHA256
+		blocked, bound := bind(stage, withCheckpoints)
+		if scyllaMySQLReturnMatchesHistory(blocked, stage, bound) {
+			t.Fatal("SQL 056 accepted an offline checkpoint history")
+		}
+	}
 	missingRelease := stage
 	missingRelease.NativeIssueSQLReleaseSHA256 = ""
 	receipt, canonical = bind(missingRelease, history)

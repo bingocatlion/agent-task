@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agentflow/internal/assetstore"
+	"agentflow/internal/auth"
 	"agentflow/internal/domain"
 	"agentflow/internal/repositorystore"
 
@@ -45,6 +46,7 @@ func TestMongoFixedExecutionTAPDIssues(t *testing.T) {
 	var refreshed atomic.Bool
 	var fail atomic.Bool
 	var wrongID atomic.Bool
+	var browserReads atomic.Int64
 	gate := make(chan string, 6)
 	release := make(chan struct{})
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +109,12 @@ func TestMongoFixedExecutionTAPDIssues(t *testing.T) {
 				"priority": "2", "priority_label": "High", "name": "Original", "title": "Original bug", "description": "Upstream body"}
 			if refreshed.Load() {
 				data["name"], data["description"], data["status"] = "Updated", "Updated body", "closed"
+			}
+			if query.Args.ID == "410" {
+				data["name"], data["description"] = "Browser TAPD item", "Browser provider description"
+				if browserReads.Add(1) > 1 {
+					data["name"], data["description"] = "Updated browser TAPD item", "Updated browser provider description"
+				}
 			}
 			payload, _ := json.Marshal(map[string]any{"data": []any{data}})
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":%q}]}}`, req.ID, payload)
@@ -320,5 +328,29 @@ func TestMongoFixedExecutionTAPDIssues(t *testing.T) {
 	retry := call(second, credentials, "POST", importPath, input(winner.ProjectID, "story", "10000000", "301"), http.StatusOK)
 	if retry.ID != winner.ID || len(retry.Operations) != 1 || !retry.UpdatedAt.Equal(winner.UpdatedAt) {
 		t.Fatalf("replay did not recover stored winner: %+v", retry)
+	}
+	if os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") != "" {
+		if err := stores.Projects.PutProject(domain.Project{ID: "unconfigured-tapd", Name: "Unconfigured TAPD project", OwnerID: owner.ID}); err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(first)
+		defer server.Close()
+		signer := auth.NewClient(auth.Config{SessionSecret: os.Getenv("AGENTFLOW_SESSION_SECRET")})
+		cookies := map[string]string{}
+		for role, user := range map[string]domain.User{"OWNER": owner, "VIEWER": viewer} {
+			cookie, err := signer.SignUser(&auth.User{ID: user.ID, LoginName: user.LoginName, AuthTime: time.Now().UTC()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookies[role] = cookie
+		}
+		verifyFixedExecutionBrowserControls(t, ctx, server.URL, "tapd-issues", "alpha", "", cookies)
+		issue, found := peer.Issues.Issue("tapd-410")
+		if !found || issue.ProjectID != "alpha" || issue.WorkflowID != "loop-alpha" ||
+			issue.RepositoryID != "repo-alpha" || issue.BaseBranch != "feature/browser" ||
+			issue.Title != "Updated browser TAPD item" || len(issue.Operations) != 2 ||
+			issue.Operations[1].Action != "resync-tapd" || browserReads.Load() != 2 {
+			t.Fatalf("browser did not persist both scoped TAPD operations: %+v", issue)
+		}
 	}
 }

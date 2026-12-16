@@ -4,7 +4,7 @@ import type { CallOptions, ExecutionSession, Issue, IssueDeletionPending, IssueD
 
 import { embeddedExecution } from "./desktop";
 import { executionBlob, executionEvents, executionJson } from "./sdk";
-import type { NodeDecision, RunAction } from "./sdk";
+import type { NodeDecision, RunAction, TAPDImportInput } from "./sdk";
 import { workflows } from "./workflow-api";
 
 export type { RunAction } from "./sdk";
@@ -20,6 +20,8 @@ export const executionApi = {
     get: (projectId: string, options?: CallOptions) => executionJson<Project>({ operation: "getProject", projectId }, options),
     create: (input: Project, options?: CallOptions) => executionJson<Project>({ operation: "createProject", input }, options),
   },
+  repositories: (options?: CallOptions) =>
+    executionJson<components["schemas"]["Repository"][]>({ operation: "projectCatalog", call: { action: "listRepositories" } }, options),
   runs: {
     get: (runId: string, options?: CallOptions) => executionJson<Run>({ operation: "getRun", runId }, options),
     control: (runId: string, options?: CallOptions) => executionJson<RunControl>({ operation: "getRunControl", runId }, options),
@@ -59,7 +61,9 @@ export const executionApi = {
     executionJson<Issue>({ operation: "issue", call: { action: input.id ? "save" : "create", input } }),
   dispatchIssue: (issueId: string, rerun: boolean, fixed?: { runnerId: string; dispatchKey: string }) =>
     executionJson<PlatformTask>({ operation: "issue", call: { action: "dispatch", issueId, input: { rerun, ...fixed } } }),
-  issueAction: (issueId: string, action: "close" | "reopen") =>
+  importTAPD: (input: TAPDImportInput) =>
+    executionJson<Issue>({ operation: "issue", call: { action: "importTapd", input } }),
+  issueAction: (issueId: string, action: "close" | "reopen" | "resyncTapd") =>
     executionJson<Issue>({ operation: "issue", call: { action, issueId } }),
   deleteIssue: (issueId: string, force: boolean) =>
     executionJson<IssueDeletionPending | undefined>({ operation: "issue", call: { action: "delete", issueId, force } }),

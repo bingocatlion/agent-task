@@ -39,6 +39,7 @@ export type ExecutionSession = {
   readonly runnerAutoAssignmentEnabled?: boolean;
   readonly issueDispatchEnabled?: boolean;
   readonly issueClosureEnabled?: boolean;
+  readonly issueTAPDSyncEnabled?: boolean;
   readonly issueDeletionEnabled?: boolean;
   readonly notificationsEnabled?: boolean;
   readonly notificationBindingsEnabled?: boolean;

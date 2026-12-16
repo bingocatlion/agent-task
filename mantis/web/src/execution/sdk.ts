@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { openBoundResponse, readBoundBlob, readBoundJson, streamRunWith } from "@mantis/sdk";
-import type { CallOptions, Issue, IssueFilters, LogFilters, Project, RunStreamOptions, StartRunInput, TelemetryFilters } from "@mantis/sdk";
+import type { CallOptions, Issue, IssueFilters, LogFilters, Project, RunStreamOptions, StartRunInput, TelemetryFilters, operations } from "@mantis/sdk";
 import { webBase } from "../portal-location";
 import type { AccessCall } from "./admin/access-api";
 import type { ConnectionsCall, NotificationCall } from "./admin/connections-api";
@@ -24,12 +24,15 @@ export type NodeDecision = {
 };
 
 export type ExecutionAssetFile = { asset: "skill" | "mcp"; assetId: string; path: string };
+export type TAPDImportInput = operations["importTAPDIssue"]["requestBody"]["content"]["application/json"];
+
 type AssetDownload = { operation: "downloadAssetFile"; file: ExecutionAssetFile };
 type IssueCall =
   | { action: "list"; filters: IssueFilters }
-  | { action: "get" | "runs" | "close" | "reopen"; issueId: string }
+  | { action: "get" | "runs" | "close" | "reopen" | "resyncTapd"; issueId: string }
   | { action: "delete"; issueId: string; force?: boolean }
   | { action: "create" | "save"; input: Issue }
+  | { action: "importTapd"; input: TAPDImportInput }
   | { action: "dispatch"; issueId: string; input: { rerun?: boolean; workflowId?: string; runnerId?: string; dispatchKey?: string } };
 
 type WorkbenchCall =
@@ -50,7 +53,7 @@ type WorkbenchCall =
   | { operation: "issue"; call: IssueCall }
   | { operation: "admin"; call: AdminCall }
   | { operation: "access"; call: AccessCall }
-  | { operation: "projectCatalog"; call: BusinessDomainCall }
+  | { operation: "projectCatalog"; call: BusinessDomainCall | { action: "listRepositories" } }
   | { operation: "operations"; call: OperationsCall }
   | { operation: "connections"; call: ConnectionsCall }
   | { operation: "notifications"; call: NotificationCall }

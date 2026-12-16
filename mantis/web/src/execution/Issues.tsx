@@ -12,10 +12,11 @@ import { clearDispatchAttempt, pendingIssueDispatch, prepareDispatchAttempt } fr
 import type { DispatchAttempt } from "./dispatch-attempt";
 import { routeHref } from "./navigation";
 import { errorText, useQuery } from "./query";
+import { TAPDImport, useTAPDConnector } from "./TAPDImport";
 
 const issueStatuses = ["backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled", "closed"] as const;
 const priorities = ["low", "normal", "high", "urgent"] as const;
-type IssueOperation = "dispatch" | "close" | "reopen" | "delete";
+type IssueOperation = "dispatch" | "close" | "reopen" | "delete" | "resyncTapd";
 
 function issueStatus(status: Issue["status"], t: ReturnType<typeof useShell>["t"]) {
   const names = ["待规划", "待办", "进行中", "待审核", "已完成", "阻塞", "已取消", "已关闭"];
@@ -30,6 +31,9 @@ export function Issues({ id, project, projects, session }: {
   const [status, setStatus] = useState<Issue["status"]>();
   const [priority, setPriority] = useState("");
   const [create, setCreate] = useState(false);
+  const [tapdProjectId, setTAPDProjectId] = useState("");
+  const tapdProject = id ? undefined : projects.find(item => item.id === project);
+  const tapdConnector = useTAPDConnector(session, tapdProject);
   const editableProjects = projects.filter(item => canWrite(session, item));
   const load = useCallback((signal: AbortSignal) => id ? Promise.resolve([]) :
     executionApi.issuesIn(project, { signal }), [id, project]);
@@ -54,6 +58,7 @@ export function Issues({ id, project, projects, session }: {
         </TextField>
         {(project ? editableProjects.some(item => item.id === project) : editableProjects.length > 0) &&
           <Button variant="contained" onClick={() => setCreate(true)}>{t("新建需求", "New requirement")}</Button>}
+        {tapdProject && tapdConnector.value && <Button onClick={() => setTAPDProjectId(tapdProject.id)}>{t("导入 TAPD", "Import TAPD")}</Button>}
       </Stack>
       <LoadFeedback loading={issues.loading} error={errorText(issues.error)} retry={issues.refresh} />
       {issues.value && <DataTable label={t("需求", "Requirements")} items={matches} rowKey={item => item.id!}
@@ -64,6 +69,11 @@ export function Issues({ id, project, projects, session }: {
           { label: t("状态", "Status"), render: item => <Chip size="small" label={issueStatus(item.status, t)} /> },
           { label: t("优先级", "Priority"), render: item => item.priority || "—" },
         ]} />}
+      {tapdProject && tapdConnector.value && tapdProjectId === tapdProject.id &&
+        <TAPDImport project={tapdProject} onClose={() => setTAPDProjectId("")} onSaved={value => {
+          setTAPDProjectId(""); issues.refresh();
+          location.hash = routeHref("issues", value.id, value.projectId);
+        }} />}
       {create && <IssueEditor projects={editableProjects} project={project} onClose={() => setCreate(false)} onSaved={value => {
         setCreate(false); issues.refresh();
         location.hash = routeHref("issues", value.id, value.projectId);
@@ -96,8 +106,9 @@ function IssueDetail({ id, projects, session }: { id: string; projects: Project[
   const runners = useQuery(useCallback((signal: AbortSignal) => selectRunner && projectId
     ? adminJson<{ id: string; name?: string; status?: string }[]>({ action: "listRunners", projectId }, signal)
     : Promise.resolve([]), [selectRunner, projectId]));
+  const project = projects.find(project => project.id === issue?.projectId);
+  const tapdConnector = useTAPDConnector(session, issue?.source === "tapd" && issue.externalRef?.externalId ? project : undefined);
   if (!issue) return <LoadFeedback loading={details.loading} error={errorText(details.error)} retry={details.refresh} />;
-  const project = projects.find(project => project.id === issue.projectId);
   if (embeddedExecution && !project) return <LoadFeedback error={t("需求不属于当前项目。", "This requirement belongs to a different project.")} />;
   const writable = canWrite(session, project);
   const deleting = issue.deletionPending === true || acceptedDeletion !== undefined;
@@ -110,10 +121,11 @@ function IssueDetail({ id, projects, session }: { id: string; projects: Project[
   const availableRunner = replay || onlineRunners.some(item => item.id === runner);
   const actionLabels: Record<IssueOperation, string> = {
     dispatch: t("启动 LOOP", "Start LOOP"), close: t("关闭需求", "Close requirement"),
+    resyncTapd: t("从 TAPD 同步", "Resync from TAPD"),
     reopen: t("重新打开", "Reopen"), delete: deleting ? t("继续删除", "Continue deletion") : t("删除需求", "Delete requirement"),
   };
   async function submit() {
-    if (!action || inFlight.current) return;
+    if (!action || inFlight.current || action === "resyncTapd" && !tapdConnector.value) return;
     inFlight.current = true;
     setPending(true);
     setError("");
@@ -161,6 +173,7 @@ function IssueDetail({ id, projects, session }: { id: string; projects: Project[
           {deleting && <Alert severity="info">{t("正在清理关联运行。清理完成后，继续删除以移除需求。", "Related runs are being cleaned up. Continue deletion to remove the requirement once cleanup finishes.")}</Alert>}
           {writable && <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
             {!deleting && <Button onClick={() => setEdit(true)}>{t("编辑需求", "Edit requirement")}</Button>}
+            {!deleting && tapdConnector.value && <Button onClick={() => setAction("resyncTapd")}>{actionLabels.resyncTapd}</Button>}
             {!deleting && (!fixedRunner || fixedDispatch) && ((!finished && issue.sopMode !== "none") || replay) &&
               <Button variant="contained" onClick={() => setAction("dispatch")}>{actionLabels.dispatch}</Button>}
             {!deleting && (!fixedRunner || fixedClosure) && issue.closureAllowed && <Button onClick={() => setAction("close")}>{actionLabels.close}</Button>}
@@ -181,7 +194,9 @@ function IssueDetail({ id, projects, session }: { id: string; projects: Project[
         <DialogTitle>{action && actionLabels[action]}</DialogTitle>
         <DialogContent>
           {error && <Alert severity="error">{error}</Alert>}
-          <Typography>{action === "delete" && deleting
+          <Typography>{action === "resyncTapd"
+            ? t("从 TAPD 读取最新标题、描述和优先级。", "Refresh the title, description and priority from TAPD.")
+            : action === "delete" && deleting
             ? t("继续已确认的需求删除。", "Continue the previously confirmed deletion.")
             : action === "delete" && forceDeletion
               ? t("需求及其已结束的运行历史将永久删除。", "This requirement and its settled run history will be permanently deleted.")

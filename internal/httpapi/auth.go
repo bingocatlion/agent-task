@@ -39,6 +39,7 @@ type authHandlers struct {
 	fixedNotificationBindings bool
 	fixedManagedCancellation  bool
 	fixedBusinessDomains      bool
+	fixedTAPDIssueSync        bool
 }
 
 func trustGatewayIdentityHeaders() bool {
@@ -240,6 +241,7 @@ func (h *authHandlers) authCurrent(c *gin.Context) {
 			}
 			payload["issueDispatchEnabled"] = h.fixedIssueDispatchAvailable()
 			payload["issueClosureEnabled"] = h.fixedIssueClosure() != nil
+			payload["issueTAPDSyncEnabled"] = h.fixedTAPDIssueSync
 			payload["issueDeletionEnabled"] = h.fixedIssueDeletion() != nil
 			payload["notificationsEnabled"] = h.fixedNotifications
 			payload["notificationBindingsEnabled"] = h.fixedNotificationBindings

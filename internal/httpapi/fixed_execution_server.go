@@ -134,9 +134,11 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	}
 	autoRunner := native != nil && native.ProjectAutoAvailable()
 	_, managedCancellation := native.(*scyllaFixedRunCommands)
+	tapd, hasTAPD := storage.Issues.(issuestore.TAPDIssues)
+	tapdEnabled := hasTAPD && tapd.TAPDIssueSyncAvailable()
 	accounts := &authHandlers{deps: d, fixedRunnerAuto: autoRunner, fixedNotifications: storage.Notifications != nil,
 		fixedNotificationBindings: storage.NotificationBindings != nil, fixedManagedCancellation: managedCancellation,
-		fixedBusinessDomains: storage.BusinessDomains != nil}
+		fixedBusinessDomains: storage.BusinessDomains != nil, fixedTAPDIssueSync: tapdEnabled}
 	tokens := &tokenHandlers{deps: d}
 	projects := &projectsHandlers{deps: d, store: storage.Projects}
 	catalog := &catalogHandlers{deps: d, workflowStore: storage.Workflows, assetStore: storage.Assets}
@@ -254,7 +256,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	g.GET("/api/issues/:id", issues.issue)
 	g.GET("/api/issues/:id/images/:imageId", issues.issue)
 	g.POST("/api/issues/:id/comments", issues.issue)
-	if tapd, ok := storage.Issues.(issuestore.TAPDIssues); ok && tapd.TAPDIssueSyncAvailable() {
+	if tapdEnabled {
 		g.POST("/api/issues/import-tapd", issues.syncFixedTAPD(tapd, true))
 		g.POST("/api/issues/:id/resync-tapd", issues.syncFixedTAPD(tapd, false))
 	}

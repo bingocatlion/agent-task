@@ -7,6 +7,7 @@ const base = env.MANTIS_TEST_CONTROLS_URL;
 const { chromium } = await import(pathToFileURL(env.MANTIS_EXECUTION_PLAYWRIGHT).href);
 const browser = await chromium.launch({ channel: env.MANTIS_EXECUTION_CHROMIUM || "chrome" });
 const observed = [];
+let wasmServed = false;
 try {
   async function open(actor, hash) {
     const context = await browser.newContext();
@@ -17,6 +18,7 @@ try {
     page.on("response", response => {
       const path = new URL(response.url()).pathname;
       if (path.startsWith("/api/")) observed.push([response.request().method(), path, response.status()]);
+      if (path.endsWith(".wasm") && response.status() === 200) wasmServed = true;
     });
     await page.goto(base + "/execution/#/" + hash, { waitUntil: "domcontentloaded" });
     return page;
@@ -54,6 +56,41 @@ try {
         ["GET", "/api/projects/" + project + "/business-domain/history"],
       ]) {
         assert.ok(observed.some(([verb, uri, status]) => verb === method && uri === path && status === 200));
+      }
+      break;
+    }
+    case "tapd-issues": {
+      const listPath = "issues?project=" + project;
+      const owner = await open("OWNER", listPath);
+      await owner.getByRole("button", { name: "Import TAPD", exact: true }).click();
+      const form = owner.getByRole("dialog", { name: "Import TAPD work item" });
+      await form.getByRole("textbox", { name: "TAPD link or shared text" })
+        .fill("TAPD fixture\nhttps://www.tapd.cn/tapd_fe/10000000/story/detail/410");
+      await form.getByRole("combobox", { name: "Repositories" }).click();
+      await owner.getByRole("option", { name: "Repository", exact: true }).click();
+      await form.getByRole("combobox", { name: "LOOP", exact: true }).click();
+      await owner.getByRole("option", { name: "LOOP", exact: true }).click();
+      await form.getByRole("checkbox", { name: "Set repository work branches" }).check();
+      await form.getByRole("textbox", { name: "Repository work branch" }).fill("feature/browser");
+      await form.getByRole("button", { name: "Import", exact: true }).click();
+      await owner.getByRole("heading", { name: "Browser TAPD item", exact: true }).waitFor();
+      await owner.getByRole("button", { name: "Resync from TAPD" }).click();
+      await owner.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();
+      await owner.getByRole("heading", { name: "Updated browser TAPD item", exact: true }).waitFor();
+
+      const viewer = await open("VIEWER", listPath);
+      await viewer.getByRole("link", { name: /Updated browser TAPD item/ }).waitFor();
+      assert.equal(await viewer.getByRole("button", { name: "Import TAPD", exact: true }).count(), 0);
+      await viewer.getByRole("link", { name: /Updated browser TAPD item/ }).click();
+      await viewer.getByRole("heading", { name: "Updated browser TAPD item", exact: true }).waitFor();
+      assert.equal(await viewer.getByRole("button", { name: "Resync from TAPD" }).count(), 0);
+
+      const unconfigured = await open("OWNER", "issues?project=unconfigured-tapd");
+      await unconfigured.getByRole("button", { name: "New requirement", exact: true }).waitFor();
+      assert.equal(await unconfigured.getByRole("button", { name: "Import TAPD", exact: true }).count(), 0);
+      assert.ok(wasmServed, "expected the SDK WASM to load before the API calls");
+      for (const path of ["/api/issues/import-tapd", "/api/issues/tapd-410/resync-tapd"]) {
+        assert.equal(observed.filter(([verb, uri, status]) => verb === "POST" && uri === path && status === 200).length, 1);
       }
       break;
     }

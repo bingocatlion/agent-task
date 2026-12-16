@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-16",
+  "openSpecTasks": [
+    "2.1",
+    "4.1",
+    "4.2"
+  ],
+  "integratedCommit": "d4689687934db02f4039bfeb98c63941b53b6f9b",
+  "verifiedIntegratedFileBlobs": 7,
+  "scope": [
+    "Fixed execution exposes Runner and CLI maintenance through the selected Runner registry.",
+    "Only the current registered owner can send update intent, and the API checks the active Runner control session again before dispatch.",
+    "Unsupported update methods, foreign owners, and stale sockets are rejected. After a status-only query, changed authority rejects the result."
+  ],
+  "suites": [
+    {
+      "source": "1cd6cf0cef04cc8d82bbccc3e180bcbf722dcd27",
+      "subject": "four local HTTP races and the pinned MongoDB 7.0.34 HTTP fixed Workbench with maintenance subtest",
+      "topLevelPassed": 5,
+      "testExit": 0,
+      "skips": 0,
+      "cleanupVerified": true,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-fixed-maintenance-1cd6cf0c.Ys5DYsCU",
+      "evidenceSHA256": {
+        "source.log": "5849a298ad85c40013edb86965c5f0723ef4eeebbf10ce2513136b722af3f6ef",
+        "mongo-test.log": "906240e9560f5ded03bfa34ec0ac60e28a396afc59cf9a89c17a8e425b9a2d2d",
+        "scylla-test.log": "2f323771af5fbe3cf9731cf06a519631c6a3f7d20a05933260deb1460f2f890b"
+      }
+    },
+    {
+      "source": "445d907b65b7ef97a8020338746e8ac9f3b4046f",
+      "subject": "pinned ScyllaDB 2025.1.17, existing exact production Runner build, native terminal output and a GET through the full fixed HTTP server",
+      "topLevelPassed": 2,
+      "testExit": 0,
+      "skips": 0,
+      "cleanupVerified": true,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-fixed-maintenance-445d907b.lEgCWTl0",
+      "evidenceSHA256": {
+        "source.log": "2e7c57f7bfc0717cee724b64297df0fb727af913150e8b576e4c4c88ef579f25",
+        "scylla-test.log": "196c66202e5101eeed6175b23debe4c8323a5c6409f6a2633a4203df79527800",
+        "scylla.log": "f914976939f0352bd019c78ff9b08ddc5c2660712375d33056e4bf103334ffbd",
+        "cleanup.log": "734bcb6debfb0a8da517d59f9146b3d249b8a5291d191d884160d69256286960"
+      }
+    }
+  ],
+  "initialScyllaFixtureFailure": "The task-only fixture lacked the administrative endpoint. A distinct regression runs through the same full native HTTP server as production.",
+  "liveUpgradePerformed": false,
+  "remaining": "A full provider upgrade in a named install environment and owner-authenticated forwarding across API processes remain outside this verification."
+}

@@ -5,7 +5,7 @@ import { useShell } from "../../Shell";
 import { canWrite } from "../api";
 import { useQuery } from "../query";
 import { AdminDialog, Confirm, LegacyAction, LoadRows, RowTable, SecretOnce, SelectField, SettingsCard } from "./Controls";
-import { adminJson } from "./sdk";
+import { adminJson, getRunnerDefaults } from "./sdk";
 import type { AdminCall } from "./sdk";
 import { asRows, object, strings, text } from "./types";
 import type { Row, Scope } from "./types";
@@ -19,13 +19,14 @@ export function RunnerAdmin({ scope }: { scope: Scope }) {
     const projectId = project || undefined;
     const [machines, defaults] = await Promise.all([
       adminJson<Row[]>({ action: "listRunners", projectId }, signal),
-      session.user?.id ? adminJson<Row>({ action: "getRunnerDefault", projectId }, signal) : Promise.resolve({} as Row),
+      session.user?.id ? getRunnerDefaults(projectId, signal) : Promise.resolve(undefined),
     ]);
     return { machines: asRows(machines), defaults };
   }, [project, session.user?.id]), 8000);
   const [action, setAction] = useState<Action>();
   const [issued, setIssued] = useState<{ code: string; expiresAt: string }>();
   const canChoose = !!session.user?.id && (!project || canWrite(session, projects.find(item => item.id === project)));
+  const fixedRunner = session.executionMode === "fixed-runner";
   const defaults = results.value?.defaults ?? {};
   const platform = object(defaults.platformRunner);
   const machines = results.value?.machines ?? [];
@@ -40,7 +41,7 @@ export function RunnerAdmin({ scope }: { scope: Scope }) {
     {owns(row) && <>
       <Button size="small" onClick={() => setAction({ type: "limit", row })}>{t("并发上限", "Run limit")}</Button>
       <Button size="small" onClick={() => setAction({ type: "share", row })}>{t("共享项目", "Share projects")}</Button>
-      <Button size="small" onClick={() => setAction({ type: "privileged", row })}>{t("特权沙箱", "Privileged sandbox")}</Button>
+      {!fixedRunner && <Button size="small" onClick={() => setAction({ type: "privileged", row })}>{t("特权沙箱", "Privileged sandbox")}</Button>}
       {row.status === "offline" && <Button color="error" size="small" onClick={() => setAction({ type: "remove", row })}>{t("解绑", "Remove")}</Button>}
     </>}
   </Stack>;
@@ -56,7 +57,7 @@ export function RunnerAdmin({ scope }: { scope: Scope }) {
         ["runnerVersion", t("版本", "Version")], ["runLimit", t("并发上限", "Run limit")],
       ]} actions={actions} />
     </SettingsCard>
-    {session.user?.id && <SettingsCard title={t("默认执行与平台 Runner", "Default execution and platform Runner")}>
+    {results.value?.defaults && <SettingsCard title={fixedRunner ? t("默认执行机器", "Default Runner") : t("默认执行与平台 Runner", "Default execution and platform Runner")}>
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
         <Chip label={defaultMode || defaultName || t("继承默认", "Inherited default")} />
         {!!platform.status && <Chip variant="outlined" label={t("平台", "Platform") + " · " + text(platform.status) + " · " + text(platform.runLimit)} />}
@@ -93,7 +94,9 @@ function RunnerAction({ action, scope, machines, defaults, save, close, issued }
     return id ? "runner:" + id : "";
   });
   const choices: [string, string][] = [["", t("继承默认", "Inherited default")]];
-  if (project) choices.push(["mode:auto", t("自动选择", "Automatic")], ["mode:platform", t("平台 Runner", "Platform Runner")]);
+  const fixedRunner = session.executionMode === "fixed-runner";
+  if (project && (!fixedRunner || session.runnerAutoAssignmentEnabled)) choices.push(["mode:auto", t("自动选择", "Automatic")]);
+  if (project && !fixedRunner) choices.push(["mode:platform", t("平台 Runner", "Platform Runner")]);
   for (const machine of machines) {
     const canAssign = project ? machine.canUseInProject === true : text(machine.ownerUserId) === String(session.user?.id);
     if (canAssign && (machine.status === "online" || selection === "runner:" + text(machine.id))) {

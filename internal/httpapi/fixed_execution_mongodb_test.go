@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +222,66 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 			{Provider: "codex", Status: domain.RuntimeStatusOnline}},
 	}, runnerSession, http.StatusOK)
 	call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, ownerCookie, http.StatusOK)
+	t.Run("runner_defaults", func(t *testing.T) {
+		const path = "/api/runners/default"
+		projectPath := path + "?projectId=" + projectID
+		type defaults struct {
+			RunnerID          string                       `json:"runnerId"`
+			PersonalRunnerID  string                       `json:"personalRunnerId"`
+			ProjectRunnerID   string                       `json:"projectRunnerId"`
+			ProjectRunnerMode string                       `json:"projectRunnerMode"`
+			PlatformRunner    *domain.PlatformRunnerStatus `json:"platformRunner"`
+		}
+		read := func(path string, headers map[string]string) defaults {
+			t.Helper()
+			var out defaults
+			decodeResponse(call(http.MethodGet, path, nil, headers, http.StatusOK), &out)
+			return out
+		}
+		machine := map[string]string{"runnerId": runner.ID}
+		call(http.MethodPut, path, machine, ownerCookie, http.StatusOK)
+		if got := read(projectPath, ownerCookie); got.RunnerID != runner.ID || got.PersonalRunnerID != runner.ID ||
+			got.ProjectRunnerID != "" || got.PlatformRunner != nil {
+			t.Fatalf("project fallback should be the owner's shared Runner without platform state: %+v", got)
+		}
+		call(http.MethodGet, projectPath, nil, outsiderCookie, http.StatusForbidden)
+		call(http.MethodPut, projectPath, machine, viewerCookie, http.StatusForbidden)
+		call(http.MethodPut, projectPath, map[string]string{"mode": domain.RunnerSelectionModePlatform}, ownerCookie, http.StatusNotImplemented)
+		call(http.MethodPut, projectPath, machine, ownerCookie, http.StatusOK)
+		if got := read(projectPath, ownerCookie); got.ProjectRunnerID != runner.ID || got.RunnerID != runner.ID {
+			t.Fatalf("project default was not stored in MongoDB: %+v", got)
+		}
+		if os.Getenv("MANTIS_EXECUTION_PLAYWRIGHT") != "" {
+			server := httptest.NewServer(router)
+			t.Cleanup(server.Close)
+			_, cookie, found := strings.Cut(ownerCookie["Cookie"], "=")
+			if !found || cookie == "" {
+				t.Fatal("fixture did not issue a browser session cookie")
+			}
+			browser := exec.CommandContext(ctx, "node", "../../e2e/mantis/mongodb-runner-default.mjs")
+			browser.Env = append(os.Environ(), "MANTIS_TEST_EXECUTION_URL="+server.URL, "MANTIS_TEST_EXECUTION_PROJECT="+projectID,
+				"MANTIS_TEST_EXECUTION_OWNER="+cookie)
+			output, err := browser.CombinedOutput()
+			if err != nil {
+				t.Fatalf("fixed Runner default browser acceptance: %v\n%s", err, output)
+			}
+			t.Logf("Chromium Runner preference: %s", strings.TrimSpace(string(output)))
+		}
+		if got := read(projectPath, viewerCookie); got.RunnerID != "" || got.ProjectRunnerID != "" || got.PersonalRunnerID != "" {
+			t.Fatalf("viewer read another user's preference: %+v", got)
+		}
+		call(http.MethodPut, projectPath, map[string]string{"mode": domain.RunnerSelectionModeAuto}, ownerCookie, http.StatusOK)
+		if got := read(projectPath, ownerCookie); got.ProjectRunnerMode != domain.RunnerSelectionModeAuto || got.RunnerID != "" {
+			t.Fatalf("automatic project default should not pin a machine: %+v", got)
+		}
+		call(http.MethodPut, projectPath, map[string]string{"runnerId": ""}, ownerCookie, http.StatusOK)
+		call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {}}, ownerCookie, http.StatusOK)
+		if got := read(projectPath, ownerCookie); got.RunnerID != "" || got.ProjectRunnerID != "" {
+			t.Fatalf("unshared personal Runner remained selectable in the project: %+v", got)
+		}
+		call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, ownerCookie, http.StatusOK)
+		call(http.MethodPut, path, map[string]string{"runnerId": ""}, ownerCookie, http.StatusOK)
+	})
 	t.Run("runner_maintenance_route", func(t *testing.T) {
 		path := "/api/runners/" + runner.ID + "/maintenance"
 		call(http.MethodGet, path, nil, viewerCookie, http.StatusForbidden)

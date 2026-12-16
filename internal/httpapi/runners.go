@@ -326,6 +326,9 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		return
 	}
 	projectID := strings.TrimSpace(c.Query("projectId"))
+	if h.fixedExecution && projectID != "" && !h.requireProjectReader(c, projectID) {
+		return
+	}
 	team := h.runnerTeamAccess()
 	var defaults runnerstore.RunnerDefaults
 	if c.Query("conversation") == "1" {
@@ -334,21 +337,26 @@ func (h *runnersHandlers) runnerDefault(c *gin.Context) {
 		defaults = team.ResolveRunnerDefaults(user.ID, projectID)
 	}
 	runner := defaults.Runner
-	platform, err := h.platformRunnerStatus(c.Request.Context(), projectID, h.isPlatformAdmin(c.Request))
-	if err != nil {
-		respond(c, err)
-		return
-	}
 	result := map[string]any{
-		"runnerId":       runner.ID,
-		"runner":         runnerViewForUser(runner, user.ID),
-		"online":         runner.Status == domain.RunnerStatusOnline,
-		"cloudPool":      gin.H{"configured": platform.CloudPool, "online": platform.CloudPoolOnline},
-		"platformRunner": platform,
+		"runnerId": runner.ID,
+		"runner":   runnerViewForUser(runner, user.ID),
+		"online":   runner.Status == domain.RunnerStatusOnline,
 		// minRunnerVersion lets the runners page disable「设为默认」with the
 		// same rule PUT /api/runners/default enforces.
 		"minRunnerVersion":                  domain.RunnerVersionDefaultSelection,
 		"minPrivilegedSandboxRunnerVersion": domain.RunnerVersionPrivilegedSandbox,
+	}
+	if h.fixedExecution {
+		result["executionMode"] = "fixed-runner"
+		result["runnerAutoAssignmentEnabled"] = h.engine.ProjectAutoRunnerAvailable()
+	} else {
+		platform, err := h.platformRunnerStatus(c.Request.Context(), projectID, h.isPlatformAdmin(c.Request))
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		result["cloudPool"] = gin.H{"configured": platform.CloudPool, "online": platform.CloudPoolOnline}
+		result["platformRunner"] = platform
 	}
 	if projectID != "" {
 		result["personalRunnerId"] = defaults.PersonalRunnerID
@@ -584,6 +592,15 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 			return
 		}
 	}
+	if h.fixedExecution {
+		if !h.requireProjectWriter(c, projectID) {
+			return
+		}
+		if mode == domain.RunnerSelectionModePlatform || mode == domain.RunnerSelectionModeAuto && !h.engine.ProjectAutoRunnerAvailable() {
+			fixedExecutionUnavailable(c)
+			return
+		}
+	}
 	team := h.runnerTeamAccess()
 	if err := team.SelectRunnerPreference(user.ID, projectID, runnerID, mode, time.Now().UTC()); err != nil {
 		runnerPreferenceError(c, err)
@@ -604,7 +621,11 @@ func (h *runnersHandlers) runnerDefaultSet(c *gin.Context) {
 		return
 	}
 	if runnerID == "" {
-		c.JSON(http.StatusOK, gin.H{"runnerId": "", "projectRunnerMode": "", "message": "已切回云端执行"})
+		message := "已切回云端执行"
+		if h.fixedExecution {
+			message = "已清除个人默认执行机器"
+		}
+		c.JSON(http.StatusOK, gin.H{"runnerId": "", "projectRunnerMode": "", "message": message})
 	} else {
 		c.JSON(http.StatusOK, gin.H{"runnerId": runnerID, "projectRunnerMode": "", "message": "已设为默认执行机器，你的任务和沙箱将在这台机器上执行"})
 	}

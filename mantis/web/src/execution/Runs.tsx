@@ -9,7 +9,7 @@ import {
 } from "@mui/material";
 import { DataTable, LoadFeedback, useShell } from "../Shell";
 import { canWrite, executionApi, isDenied, runProject } from "./api";
-import { adminJson } from "./admin/sdk";
+import { adminJson, getRunnerDefaults } from "./admin/sdk";
 import type { RunAction, Session } from "./api";
 import { executionTransferSignal } from "./desktop";
 import { clearDispatchAttempt, prepareDispatchAttempt } from "./dispatch-attempt";
@@ -124,22 +124,30 @@ export function StartRun({ projects, project, workflowId, session, close, starte
   const { t } = useShell();
   const [projectId, setProject] = useState(project || projects[0]?.id || "");
   const [workflow, setWorkflow] = useState(workflowId ?? "");
-  const [runner, setRunner] = useState("");
+  const [runnerChoice, setRunnerChoice] = useState<string>();
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const latch = useRef(false);
   const pending = useRef<DispatchAttempt | undefined>(undefined);
   const fixedRunner = session.executionMode === "fixed-runner";
-  const auto = fixedRunner && session.runnerAutoAssignmentEnabled && runner === "project-auto";
+
   const pendingStorageKey = "mantis.execution.pending-dispatch." + session.user?.id;
   const [error, setError] = useState("");
   const workflows = useQuery(useCallback((signal: AbortSignal) => executionApi.workflows.list({ signal }), []));
   const runners = useQuery(useCallback((signal: AbortSignal) =>
-    adminJson<{ id: string; name?: string; status?: string }[]>({ action: "listRunners", projectId }, signal), [projectId]));
+    adminJson<{ id: string; name?: string; status?: string; canUseInProject?: boolean }[]>({ action: "listRunners", projectId }, signal), [projectId]));
+  const defaults = useQuery(useCallback((signal: AbortSignal) =>
+    fixedRunner && projectId && session.user?.id ? getRunnerDefaults(projectId, signal) : Promise.resolve(undefined),
+  [fixedRunner, projectId, session.user?.id]));
   const available = (workflows.value ?? []).filter(item => item.id &&
     (item.generic || item.shared || item.projectId === projectId || item.id === projects.find(p => p.id === projectId)?.workflowId) &&
     (!fixedRunner || (!item.generic && !item.autoSelectSandbox && item.sandboxProfileId)));
-  const onlineRunners = (runners.value ?? []).filter(item => item.status === "online");
+  const onlineRunners = (runners.value ?? []).filter(item =>
+    item.status === "online" && (!fixedRunner || item.canUseInProject));
+  const preferred = defaults.value?.projectRunnerMode === "auto" && session.runnerAutoAssignmentEnabled
+    ? "project-auto" : onlineRunners.find(item => item.id === defaults.value?.runnerId)?.id ?? "";
+  const runner = runnerChoice ?? preferred;
+  const auto = fixedRunner && session.runnerAutoAssignmentEnabled && runner === "project-auto";
   const validWorkflow = available.some(item => item.id === workflow);
   const validRunner = onlineRunners.some(item => item.id === runner);
   const validTarget = validRunner || auto;
@@ -172,7 +180,7 @@ export function StartRun({ projects, project, workflowId, session, close, starte
         <DialogContent sx={{ display: "grid", gap: 2, pt: "12px !important" }}>
           {error && <Alert severity="error">{error}</Alert>}
           <LoadFeedback loading={workflows.loading} error={errorText(workflows.error)} retry={workflows.refresh} />
-          <TextField select label={t("项目", "Project")} value={projectId} onChange={e => { setProject(e.target.value); setWorkflow(""); setRunner(""); }}>
+          <TextField select label={t("项目", "Project")} value={projectId} onChange={e => { setProject(e.target.value); setWorkflow(""); setRunnerChoice(undefined); }}>
             {projects.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
           <TextField select label="LOOP" value={available.some(item => item.id === workflow) ? workflow : ""} onChange={e => setWorkflow(e.target.value)}>
@@ -180,7 +188,7 @@ export function StartRun({ projects, project, workflowId, session, close, starte
             {available.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
           </TextField>
           {fixedRunner && <LoadFeedback loading={runners.loading} error={errorText(runners.error)} retry={runners.refresh} />}
-          <TextField required={fixedRunner} select label="Runner" value={fixedRunner && !validTarget ? "" : runner} onChange={e => setRunner(e.target.value)}>
+          <TextField required={fixedRunner} select label="Runner" value={fixedRunner && !validTarget ? "" : runner} onChange={e => setRunnerChoice(e.target.value)}>
             <MenuItem value="">{fixedRunner ? t("选择在线 Runner", "Choose an online Runner") : t("平台自动分配", "Automatic assignment")}</MenuItem>
             {fixedRunner && session.runnerAutoAssignmentEnabled && <MenuItem value="project-auto">{t("项目自动分配", "Project automatic assignment")}</MenuItem>}
             {onlineRunners.map(item => <MenuItem key={item.id} value={item.id}>{item.name || item.id}</MenuItem>)}

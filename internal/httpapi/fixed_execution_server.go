@@ -330,6 +330,10 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	}
 
 	g.GET("/api/runners", runner.runners)
+	if d.runnerTeamStore != nil {
+		g.GET("/api/runners/default", runner.runnerDefault)
+		g.PUT("/api/runners/default", runner.runnerDefaultSet)
+	}
 	g.POST("/api/runners/bind-codes", runner.issueRunnerBindCode)
 	g.DELETE("/api/runners/:id", runner.runnerRemove)
 	g.PUT("/api/runners/:id/shared-projects", runner.runnerSharedProjectsSet)

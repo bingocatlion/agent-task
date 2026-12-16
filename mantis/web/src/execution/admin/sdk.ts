@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { MantisSdkError } from "@mantis/sdk";
 import { executionJson } from "../sdk";
 import type { Row } from "./types";
 
@@ -24,4 +25,14 @@ export type AdminCall =
 
 export function adminJson<T = unknown>(call: AdminCall, signal?: AbortSignal) {
   return executionJson<T>({ operation: "admin", call }, { signal });
+}
+
+// Older fixed adapters can list machines without storing default selection.
+export async function getRunnerDefaults(projectId?: string, signal?: AbortSignal) {
+  try {
+    return await adminJson<Row>({ action: "getRunnerDefault", projectId }, signal);
+  } catch (error) {
+    if (error instanceof MantisSdkError && error.status === 501) return undefined;
+    throw error;
+  }
 }

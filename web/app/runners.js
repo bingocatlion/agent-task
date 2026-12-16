@@ -45,11 +45,17 @@ async function refreshRunners(silent){
   try{
     const [runners,def]=await Promise.all([
       api('/api/runners?'+(query||'mine=1'),{silent:true}),
-      api('/api/runners/default?'+query,{silent:true})
+      api('/api/runners/default?'+query,{silent:true}).catch(error=>{
+        if(error?.status===501)return null;
+        throw error;
+      })
     ]);
     if(request!==runnerRefreshRequest||projectId!==(currentProject()?.id||''))return;
     state.runners=runners||[];
     state.runnerProjectId=projectId;
+    state.runnerDefaultsAvailable=def!==null;
+    state.runnerFixedMode=def===null||def?.executionMode==='fixed-runner';
+    state.runnerAutoAssignmentEnabled=!state.runnerFixedMode||def?.runnerAutoAssignmentEnabled===true;
     state.defaultRunnerId=def?.runnerId||'';
     state.personalDefaultRunnerId=def?.personalRunnerId??state.defaultRunnerId;
     state.projectDefaultRunnerId=def?.projectRunnerId||'';
@@ -282,7 +288,9 @@ function renderRunnersView(){
   const project=currentProject();
   const projectId=project?.id||'';
   const projectLoaded=state.runnerProjectId===projectId;
-  const canSetMode=projectLoaded&&!!projectId&&runnerProjectWritable(project);
+  const defaultsAvailable=projectLoaded&&state.runnerDefaultsAvailable!==false;
+  const canSetMode=defaultsAvailable&&!!projectId&&runnerProjectWritable(project);
+  const canSetAuto=canSetMode&&state.runnerAutoAssignmentEnabled!==false;
   const projectMode=projectLoaded?state.projectRunnerMode||'':'';
   const platform=projectLoaded?state.platformRunner:null;
   const own=r=>r.ownerUserId===state.currentUser?.id;
@@ -297,15 +305,15 @@ function renderRunnersView(){
   if(dispatchLabel)dispatchLabel.textContent=projectId?lfT('本项目执行调度','Project dispatch'):lfT('当前执行调度','Execution dispatch');
   const dispatchHint=$('#runnerDispatchHint');
   if(dispatchHint){
-    dispatchHint.hidden=!canSetMode;
-    dispatchHint.textContent=!canSetMode?'':projectMode==='auto'
+    dispatchHint.hidden=!canSetAuto;
+    dispatchHint.textContent=!canSetAuto?'':projectMode==='auto'
       ?lfT('已开启自动分配：新建顶层 LOOP 将在「平台机器」和兼容的「可用机器」间自动调度。','Auto-assign is on: new top-level LOOPs are scheduled across the platform machine and compatible available runners.')
       :lfT('开启「自动分配」后，新建顶层 LOOP 将在「平台机器」和兼容的「可用机器」间自动调度；也可在下方指定单台机器为项目默认。','Turn on Auto-assign to schedule new top-level LOOPs across the platform machine and compatible available runners, or set a single runner below as the project default.');
   }
   const autoAssign=$('#runnerAutoAssign');
   if(autoAssign){
     const active=projectMode==='auto';
-    autoAssign.hidden=!canSetMode;
+    autoAssign.hidden=!canSetAuto;
     autoAssign.classList.toggle('hui-btn-soft',active);
     autoAssign.classList.toggle('ghost',!active);
     autoAssign.setAttribute('aria-pressed',String(active));
@@ -335,7 +343,7 @@ function renderRunnersView(){
       warn=!pool.online;
       text=pool.online?lfT(`云端执行 · ${pool.online} 台在线`,`Cloud execution · ${pool.online} online`):lfT('云端暂无在线机器，新任务最多等待 10 分钟','No cloud runner online; new tasks wait up to 10 minutes');
     }else{
-      text=lfT('在平台云端执行','Runs in the platform cloud');
+      text=state.runnerFixedMode?lfT('发起运行时选择执行机器','Choose a Runner when starting a run'):lfT('在平台云端执行','Runs in the platform cloud');
     }
     poolStatus.textContent=text;poolStatus.classList.toggle('warn',warn);
   }
@@ -357,7 +365,7 @@ function renderRunnersView(){
     const shared=!own(r);
     const isPersonalDefault=r.id===personalDefaultId;
     const isProjectDefault=r.id===projectDefaultId;
-    const canSetProjectDefault=projectLoaded&&projectId&&r.canUseInProject&&!isProjectDefault;
+    const canSetProjectDefault=defaultsAvailable&&projectId&&r.canUseInProject&&!isProjectDefault;
     const cliRows=discoveredCLIs.map(rt=>runnerRuntimeHTML(r,rt,shared)).join('');
     const cliSection=cliRows||`<div class="runner-runtime-empty">${lfT('未发现支持的 Agent CLI','No supported Agent CLI found')}</div>`;
     const osLabel=runnerOSLabels[r.os]||r.os||'?';
@@ -379,12 +387,12 @@ function renderRunnersView(){
       </div>
       <div class="runner-card-action">
         ${shared?`<span class="runner-limit-label">${runnerConcurrencyLabel(r)}</span>`:runnerRunLimitHTML(r)}
-        ${runnerPrivilegedSandboxHTML(r,!shared)}
+        ${state.runnerFixedMode?'':runnerPrivilegedSandboxHTML(r,!shared)}
         <span class="runner-card-spacer"></span>
         ${shared?'':`<button class="button ghost small runner-text-button" type="button" data-runner-share="${escapeHTML(r.id)}" aria-haspopup="dialog">${lfT('共享项目','Shared projects')}${r.sharedProjectIds?.length?lfT(`（${r.sharedProjectIds.length}）`,` (${r.sharedProjectIds.length})`):''}</button>`}
         ${isPersonalDefault?'<button class="button ghost small runner-text-button" type="button" data-set-default="">清除个人默认</button>':''}
         ${shared||r.status==='online'?'':`<button class="button ghost small runner-text-button" type="button" data-remove-runner="${escapeHTML(r.id)}" title="机器已不再使用时移除绑定">移除</button>`}
-        ${!shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:''}
+        ${defaultsAvailable&&!shared&&!isPersonalDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-default="${escapeHTML(r.id)}">设为个人默认</button>`:''}
         ${isProjectDefault?'<button class="button ghost small runner-text-button" type="button" data-set-project-default="">清除项目默认</button>':''}
         ${canSetProjectDefault?`<button class="button hui-btn-soft small" type="button" ${defaultBlocker?`disabled title="${escapeHTML(defaultBlocker)}"`:''} data-set-project-default="${escapeHTML(r.id)}">设为项目默认</button>`:''}
       </div>

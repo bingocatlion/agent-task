@@ -307,3 +307,45 @@ func testConcurrentPlatformDispatch(t *testing.T, store *repo.Store, platform fu
 		t.Fatalf("expected one durable, Worker-visible run (%s), got %+v, err=%v", id, runs, err)
 	}
 }
+
+func TestDispatchRun_DistinctKeysAcrossPlatformInstances(t *testing.T) {
+	store, platform := dispatchTestPlatform(t)
+	instances := []http.Handler{platform("dispatch-a"), platform("dispatch-b")}
+	const path = "/api/runs/dispatch"
+	payloads := []string{dispatchTestPayload, strings.Replace(dispatchTestPayload, "d_concurrent", "d_other", 1)}
+	start := make(chan struct{})
+	responses := make([]chan *httptest.ResponseRecorder, len(instances))
+	for i, h := range instances {
+		responses[i] = make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			<-start
+			responses[i] <- doJSON(t, h, http.MethodPost, path, payloads[i], nil)
+		}()
+	}
+	close(start)
+	readID := func(rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		var run domain.Run
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &run) != nil || run.ID == "" {
+			t.Fatalf("dispatch returned %d: %s", rec.Code, rec.Body)
+		}
+		return run.ID
+	}
+	ids := []string{readID(<-responses[0]), readID(<-responses[1])}
+	if ids[0] == ids[1] {
+		t.Fatalf("distinct keys shared %q", ids[0])
+	}
+	for i, id := range ids {
+		if got := readID(doJSON(t, instances[1-i], http.MethodPost, path, payloads[i], nil)); got != id {
+			t.Fatalf("cross-instance replay returned %q, want %q", got, id)
+		}
+		run, ok := store.RunState(id)
+		if !ok || run.ExecutionContext.RunID != id || run.ExecutionContext.TraceID != id {
+			t.Fatalf("persisted run and trace disagree for %q", id)
+		}
+	}
+	runs, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: "platform"}, "")
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("distinct keys and replays left %d runs: %v", len(runs), err)
+	}
+}

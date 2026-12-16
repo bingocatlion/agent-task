@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -112,6 +114,17 @@ func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input st
 // It never writes a template to the catalog.
 func (e *Engine) startWorkflowDefinition(ctx context.Context, wf domain.WorkflowDefinition, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, workspace bool) (domain.Run, error) {
 	return e.startWorkflowDefinitionSeeded(ctx, wf, input, repositories, executionContext, workspace, nil, nil, nil)
+}
+
+// newRunID keeps a sortable time prefix but does not rely on clock precision
+// or process-local counters for uniqueness. The 18 decimal digits leave room
+// for rt-<UnixNano>-<runID>-push in the 64-character Runner task key.
+func newRunID(now time.Time) (string, error) {
+	nonce, err := rand.Int(rand.Reader, big.NewInt(1_000_000_000_000_000_000))
+	if err != nil {
+		return "", fmt.Errorf("allocate run ID: %w", err)
+	}
+	return fmt.Sprintf("run-%d%018d", now.UnixMilli(), nonce.Int64()), nil
 }
 
 // startWorkflowDefinitionSeeded lets seed adjust the new run (node states,
@@ -320,14 +333,14 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	}
 	now := time.Now().UTC()
-	id := fmt.Sprintf("run-%d", now.UnixNano())
-	if childStart == nil && dispatch != nil && usesKeyedDispatch {
-		if allocator, ok := keyed.(runstore.KeyedDispatchIDAllocator); ok {
-			id, err = allocator.AllocateDispatchRunID(*dispatch)
-			if err != nil {
-				return domain.Run{}, err
-			}
-		}
+	var id string
+	if allocator, ok := keyed.(runstore.KeyedDispatchIDAllocator); ok && childStart == nil && dispatch != nil {
+		id, err = allocator.AllocateDispatchRunID(*dispatch)
+	} else {
+		id, err = newRunID(now)
+	}
+	if err != nil {
+		return domain.Run{}, err
 	}
 	var firstRepository domain.RepositoryContext
 	if len(repositories) > 0 {

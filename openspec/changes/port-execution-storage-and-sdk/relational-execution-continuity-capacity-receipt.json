@@ -2343,7 +2343,7 @@
     "workflowCommit": "8b22cf140cf62bbd8ff3a02c910ea9ba21a2d264",
     "runID": 49785996474,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49785996474",
-    "status": "in_progress",
+    "status": "completed",
     "capacityGatePassed": false,
     "targetDeploymentTopologyVerified": false,
     "changes": [
@@ -2374,6 +2374,164 @@
         "test.log": "172a35469c5e0f6b58a85d676c26d4f2567bfaa914501e5a36013905b3e2f4e5",
         "cleanup.log": "bcf7fce1bda0046767953ab3b062a42306ce4755ae88d74caea68b3ea9d3b5d2"
       }
+    },
+    "conclusion": "failure",
+    "allArmsMeasured": true,
+    "baselineWriteGatePasses": 5,
+    "candidateWriteGatePasses": 4,
+    "replayGatePasses": 12,
+    "arms": [
+      {
+        "label": "01-A",
+        "fixtureExit": 0,
+        "dispatchCreateServiceP95Ms": [
+          79.59,
+          78.893,
+          96.621
+        ],
+        "dispatchReplayServiceP95Ms": [
+          29.672,
+          30.769,
+          34.131
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          true
+        ],
+        "originalReceiptsRecovered": 300,
+        "outageAndRecoveryPassed": true,
+        "cleanupPassed": true,
+        "overGateStageP95Ms": {}
+      },
+      {
+        "label": "02-B",
+        "fixtureExit": 1,
+        "dispatchCreateServiceP95Ms": [
+          76.5,
+          101.225,
+          97.836
+        ],
+        "dispatchReplayServiceP95Ms": [
+          32.327,
+          41.508,
+          32.487
+        ],
+        "writeGatePassedByRound": [
+          true,
+          false,
+          true
+        ],
+        "originalReceiptsRecovered": 300,
+        "outageAndRecoveryPassed": true,
+        "cleanupPassed": true,
+        "overGateStageP95Ms": {
+          "2": {
+            "prepare": 28.832,
+            "engine_finalize": 21.372,
+            "sql_batch_wait": 16.742,
+            "sql_persist": 11.553,
+            "sql_finish": 1.331,
+            "sql_batch_prepare_rows": 0.472,
+            "sql_batch_write_runs": 8.498
+          }
+        }
+      },
+      {
+        "label": "03-B",
+        "fixtureExit": 1,
+        "dispatchCreateServiceP95Ms": [
+          83.589,
+          84.853,
+          101.338
+        ],
+        "dispatchReplayServiceP95Ms": [
+          33.538,
+          39.451,
+          37.443
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          false
+        ],
+        "originalReceiptsRecovered": 300,
+        "outageAndRecoveryPassed": true,
+        "cleanupPassed": true,
+        "overGateStageP95Ms": {
+          "3": {
+            "prepare": 30.396,
+            "engine_finalize": 22.038,
+            "sql_batch_wait": 18.146,
+            "sql_persist": 20.44,
+            "sql_finish": 2.109,
+            "sql_batch_prepare_rows": 0.425,
+            "sql_batch_write_runs": 14.252
+          }
+        }
+      },
+      {
+        "label": "04-A",
+        "fixtureExit": 1,
+        "dispatchCreateServiceP95Ms": [
+          71.978,
+          105.776,
+          91.964
+        ],
+        "dispatchReplayServiceP95Ms": [
+          30.015,
+          34.318,
+          30.879
+        ],
+        "writeGatePassedByRound": [
+          true,
+          false,
+          true
+        ],
+        "originalReceiptsRecovered": 300,
+        "outageAndRecoveryPassed": true,
+        "cleanupPassed": true,
+        "overGateStageP95Ms": {
+          "2": {
+            "prepare": 31.937,
+            "engine_finalize": 18.604,
+            "sql_batch_wait": 16.91,
+            "sql_persist": 16.671,
+            "sql_finish": 2.101
+          }
+        }
+      }
+    ],
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-abba-prepared.Z683GzoN",
+    "evidenceSHA256": {
+      "comparison.json": "f1bd098c7a7b256a9910d756f7b9daed2ec0df8050021238a5ea350e8cdb3b05",
+      "host.txt": "0d5c79f74a8687821c9890fb04dd96f651d0aefc13ac9354e97b83981b024b93",
+      "build-A.txt": "c91b9ffacff6f38968d26bf243dd163d2aacdd994ae85aee77b4de08832524a7",
+      "build-B.txt": "75641cd9cc1235257c3f0ae3a81f9d4bf1ee3415084f75bd613d66ca5c5a85b3",
+      "01-A/summary.json": "cbebdd95c5ac3579f775cf171278b7ed4dc3592a6450dc44d7110f6086b5ab6b",
+      "01-A/recovery.json": "1cc460d50c4856eccd02e4f5340b51092951d5c903f9dfe1fa4622221492ae31",
+      "01-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "01-A/round-1.json": "a6f159a182bc807a86854c801921c520987c702204267a42a7ea04d1e2d0758c",
+      "01-A/round-2.json": "183fe80735f16a5d8cc1c7a38f2c121c29a0f97a379115172c9df5896eb726af",
+      "01-A/round-3.json": "8759423e0dcf232da7e8c82c7c45e4b545d03e92e8d0371eb96f3eeb97016c57",
+      "02-B/summary.json": "b4ea274a2fa04329993b6e282e20b1c4cf5a5970ccc65a3c976f28b4c92647db",
+      "02-B/recovery.json": "87d2d04a372575592eaa1fedd37a864557dc6b1dd248ddf271dfd9dfc6e0cde2",
+      "02-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "02-B/round-1.json": "d5f0a92aac272be34dabb4570626762e1e5fceed9bccb9c326754ad2cff7e10e",
+      "02-B/round-2.json": "3ff89fff130e44521ba7f782e5a7851be86fc6efb3ab00969a3071a1c9774cd1",
+      "02-B/round-3.json": "a4e37a7c9cb3be79e47d526fee1f3703904ada146e02e98092d78303b9b0d84a",
+      "03-B/summary.json": "c6966473e2ed8f2ca4c22630bb5f1e1345d231d3de3e392d809325154d50f235",
+      "03-B/recovery.json": "9ed1fcc37abe317dc198924cbf52f7e07ee364368f36704dbbd1abec57c14448",
+      "03-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "03-B/round-1.json": "7540862f04490e51164d6103ec617920569861025eb890ee6a78da5af64921cc",
+      "03-B/round-2.json": "d6c38b877fe700e22c292132c0849b306b761b001796ca38c1c97b04cb806850",
+      "03-B/round-3.json": "0da68dce69bb041e74863d4c32233243e0227c2f17ca33caa7fe7dfce416fb3e",
+      "04-A/summary.json": "1a7534e1d4369ab12a8ab180e6c633969468e76e68207155f6028fee43df36e1",
+      "04-A/recovery.json": "886e1ef978c255b0abbe6dd9d68b18516c97b43e5ed8025193557ca2d3733518",
+      "04-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "04-A/round-1.json": "d22ba496f96a5b6ddd79adf6d0ae64f867aee509bc3c801bd3f8cc423c299ac2",
+      "04-A/round-2.json": "ca829e72a3031b8309bd3ac0f75970bdc0928767d7c8517ee56f8691fa3ffcdd",
+      "04-A/round-3.json": "0521555f80687b2fec9dd9359408ac8fce31d2ce0eeeb5f313421838bb56738b"
     }
   }
 }

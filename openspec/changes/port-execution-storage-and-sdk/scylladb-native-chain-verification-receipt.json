@@ -255,5 +255,51 @@
       "build-info.log": "3333999a4e2be2022acaa645ff6951831c13f54892a3c5bcfca73f6f15136912",
       "binaries.sha256": "cca1855c30a83aba960c554b42db7e6d05f84b4ba074833afeb2776801531178"
     }
+  },
+  "ownerLocalCodexContinuation": {
+    "integratedCommit": "3d6b829b31e1812e9391b25307228b81efbc420a",
+    "fixture": "Go 1.26.11 darwin/arm64, separately built production Execution and Runner, pinned ScyllaDB 2025.1.17 RF1",
+    "agentProvider": "Deterministic local Codex test CLI process. Live authenticated provider and Linux Runner were not exercised.",
+    "scope": [
+      "Pinned owner-local Codex after an initial Shell task, with frozen role and original workspace identity across continuation and approval.",
+      "Original run, role and owner scope, live session, started lease, immutable receipt and unsupported authority fences.",
+      "Baseline Shell, private TLS Git checkout and protected workspace continuation through real HTTP and Runner binaries."
+    ],
+    "raceSuites": {
+      "httpapi": {
+        "topLevelPassed": 8,
+        "skipped": 0,
+        "exitCode": 0
+      },
+      "storage": {
+        "topLevelPassed": 4,
+        "skipped": 0,
+        "exitCode": 0
+      },
+      "runner": {
+        "topLevelPassed": 5,
+        "skipped": 1,
+        "exitCode": 0
+      }
+    },
+    "skippedCase": [
+      "TestRunnerConversationWorkspaceCLIAuthentication/docker"
+    ],
+    "cleanupVerified": true,
+    "binarySHA256": {
+      "mantis-execution": "0323ec6fab90c4e0ad7055b2b37e7146c7196179010541e148503fd87a8a651b",
+      "mantis-runner": "425b4ed437d58181dd0766d5e689a920e991fc26b8b16fa92aed9b714e46cb31"
+    },
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-native-agent-3d6b829b.Rcnao7Ei",
+    "evidenceSHA256": {
+      "source.log": "607c7a30659d426cd8c3e47efac79c74c5d9983ed9f37cd9cecf2fb4e5c9a30b",
+      "scylla.log": "ad630b84b008808bc2ac22bc199380df31c762bc64ad2584476217e5951dc8d4",
+      "httpapi.log": "fae713ba17a562fb6e28ba25df8a37ee8ef09417662c46fe6e31a2ef5f9b81d9",
+      "storage.log": "5376b2e30f74dd84d70db6c380209f4952475e2c212b094e2e5e7510f46a4c62",
+      "runner.log": "eef82bb02580d6ac66f4f432f29fff30772f2037111dcd5592f6b16f9de039db",
+      "cleanup.log": "d092c3881a3cb676d520612b606f6924ec93bbe4bde9bb2e6de47bf8a90f0bc5",
+      "binaries.sha256": "3b7aadbab8fa5c7054888b4992615a2b323fd572a949f3cacc7aa0de1a41e514",
+      "build-info.log": "d0d58e2a8da1dec5d31f673fa9463cacebdaa8949e84f7ca78744ed2bd2d50e0"
+    }
   }
 }

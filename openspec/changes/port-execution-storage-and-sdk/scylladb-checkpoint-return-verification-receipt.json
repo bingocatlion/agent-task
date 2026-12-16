@@ -574,5 +574,29 @@
       "integratedRaceLog": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-integrated.3z0dvwXU/test.log",
       "integratedRaceSHA256": "4463631fe4eebfa112e5139d371b3e85ea7d57bd1548f8f21d19b63abe24c0e9"
     }
+  },
+  "additiveRestorePlannerFirstLiveAttempt": {
+    "testedSource": "b6504950ce07c368bc37fbeb484f5220264c7601",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "fixture": "Authenticated ScyllaDB with separate original and candidate MySQL instances",
+    "ordinaryWorkloadPassed": true,
+    "readOnlyCandidateAuditPassed": true,
+    "restorePlanPassed": false,
+    "mutationToScyllaAttempted": false,
+    "firstError": "SQL 065 restore does not support changes to existing runs rows",
+    "diagnosis": "The candidate Worker terminal cleanup modified an imported historical Run. Restore correctly rejected the difference from the sealed baseline.",
+    "seconds": 169.96,
+    "testExit": 1,
+    "harnessExit": 1,
+    "cleanupExit": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-b6504950.GBI9Sp9J",
+    "evidenceSHA256": {
+      "source.log": "483aa6961640f0f335870e0d629c46c8d00b482f181870e8f0f1e69c6cb8ee69",
+      "image.log": "5e9d4511842f41dbbf10304f06097e2187b037d24f1fefe922c82d4bea045bad",
+      "binaries.sha256": "ff207aaab4d291dba744d0e48d5e3f1a79bd4155d93628613acd4212113e0e4e",
+      "evidence/test.log": "a626a8b7fd9ccb64ea18a720a3ad1dd177836de1a17d6592f38323bc53cfb5be",
+      "evidence/fixture.log": "9f42c7daf7ba4f82fce4517441bfc02766a102321da587085b29a7722d94c337",
+      "evidence/cleanup.log": "2b18253c93f1aed19c08fc44bc9d81caea053be88b68a77b0425cc214085bdff"
+    }
   }
 }

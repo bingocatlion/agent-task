@@ -1,0 +1,107 @@
+name: Mantis Linux ARM64 MySQL capacity
+
+on:
+  push:
+    branches: ['codex/mantis-linux-mysql-capacity', 'codex/mantis-linux-mysql-capacity/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mysql-native-aio:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      MYSQL_CAPACITY_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Record the clean candidate and hosted runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(uname -sm)" = 'Linux aarch64'
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          EVIDENCE_DIR="$RUNNER_TEMP/mantis-mysql-native-aio-evidence"
+          mkdir -p "$EVIDENCE_DIR"
+          printf 'EVIDENCE_DIR=%s\n' "$EVIDENCE_DIR" >> "$GITHUB_ENV"
+          printf 'commit=%s\nworkflow=%s\nref=%s\nrun=%s\nattempt=%s\nos=%s\nimage=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "${ImageOS:-}" "${ImageVersion:-}" > "$EVIDENCE_DIR/candidate.txt"
+          df -h "$RUNNER_TEMP" >> "$EVIDENCE_DIR/candidate.txt"
+      - name: Prepare the native Runner sandbox and pinned MySQL image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sysctl -n kernel.apparmor_restrict_unprivileged_userns > "$RUNNER_TEMP/mantis-mysql-userns.before"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --unshare-pid --ro-bind / / -- /bin/true
+          docker --host unix:///var/run/docker.sock pull --platform linux/arm64 "$MYSQL_CAPACITY_IMAGE"
+      - name: Build the embedded chat assets required by Execution
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tool_dir="$RUNNER_TEMP/mantis-mysql-wasm-tools"
+          mkdir -p "$tool_dir"
+          archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+          (
+            cd "$tool_dir"
+            curl --fail --silent --show-error --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+          )
+          export PATH="$tool_dir:$PATH"
+          test "$(wasm-bindgen --version)" = 'wasm-bindgen 0.2.130'
+          bash scripts/build-chatbot.sh
+      - name: Build clean native Execution and Runner binaries
+        env:
+          GOFLAGS: -buildvcs=true
+        run: |
+          test -z "$(git status --porcelain)"
+          go build -trimpath -o "$RUNNER_TEMP/mantis-mysql-execution" ./cmd/agentflow
+          go build -trimpath -o "$RUNNER_TEMP/mantis-mysql-runner" ./cmd/agentflow-runner
+          (
+            cd "$RUNNER_TEMP"
+            go version -m mantis-mysql-execution mantis-mysql-runner > "$EVIDENCE_DIR/binaries-build.txt"
+            sha256sum mantis-mysql-execution mantis-mysql-runner > "$EVIDENCE_DIR/binaries.sha256"
+          )
+          test "$(grep -Fc "vcs.revision=$GITHUB_SHA" "$EVIDENCE_DIR/binaries-build.txt")" = 2
+          test "$(grep -Fc 'vcs.modified=false' "$EVIDENCE_DIR/binaries-build.txt")" = 2
+      - name: Verify the receipt gate and run the three native AIO rounds
+        timeout-minutes: 24
+        run: |
+          node --test e2e/mantis/execution-capacity.test.mjs
+          python3 -B e2e/mantis/mysql-linux-capacity.test.py -v
+          timeout --kill-after=60s 22m python3 -B e2e/mantis/mysql-linux-capacity.py \
+            --execution "$RUNNER_TEMP/mantis-mysql-execution" --runner "$RUNNER_TEMP/mantis-mysql-runner" \
+            --evidence "$EVIDENCE_DIR/fixture"
+      - name: Restore the hosted runner setting
+        if: always()
+        run: |
+          setting="$RUNNER_TEMP/mantis-mysql-userns.before"
+          if [[ -s "$setting" ]]; then
+            before=$(cat "$setting")
+            sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=$before"
+            test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = "$before"
+          fi
+      - name: Upload scoped capacity evidence on both outcomes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-mysql-native-aio-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mantis-mysql-native-aio-evidence
+          if-no-files-found: warn
+          retention-days: 14

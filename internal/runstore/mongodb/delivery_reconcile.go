@@ -128,7 +128,7 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 	if err != nil {
 		return zero, "", false, err
 	}
-	claim := deliverystore.PollClaim{Row: row, ProjectID: doc.ProjectID, RepositoryID: doc.RepositoryID, RunID: doc.RunID, WorkBranch: doc.WorkBranch}
+	claim := deliverystore.PollClaim{Integration: doc.Integration, Row: row, ProjectID: doc.ProjectID, RepositoryID: doc.RepositoryID, RunID: doc.RunID, WorkBranch: doc.WorkBranch}
 	authorized, err := r.checkMRClaim(ctx, claim, remote)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return zero, "", false, nil
@@ -160,6 +160,9 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		if err != nil {
 			return zero, "", false, err
 		}
+		if doc.Integration != (deliverystore.Integration{}) && (domain.NormalizeBranchName(run.Repository.DefaultBranch) != def || domain.NormalizeBranchName(run.Repository.IntegrateBranch) != integ) {
+			return claim, "unknown", true, nil
+		}
 		for _, rc := range run.RepositoryContexts() {
 			if !rc.ReadOnly && !rc.AlignOnly && rc.RepositoryID != doc.RepositoryID {
 				return claim, "unknown", true, nil
@@ -171,5 +174,20 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 	if row.State == "merged" && def == "" {
 		return claim, "unknown", true, nil
 	}
-	return claim, domain.ClassifyMRDeliveryState(row.State, row.TargetBranch, def, integ), true, nil
+	state := domain.ClassifyMRDeliveryState(row.State, row.TargetBranch, def, integ)
+	// Git ref names are case-sensitive. An integration with a case-only
+	// difference must not take the generic case-insensitive direct path.
+	if row.State == "merged" && doc.RunID != "" && row.TargetBranch != def && state == "merged" {
+		state = "integrated"
+	}
+	if state == "integrated" && doc.Mainline.ObservedNS == row.CheckedAt.UnixNano() && doc.Mainline.Base == doc.Integration.Merge.MergeSHA && doc.Mainline.Valid(doc.Integration) {
+		current, err := r.currentMainlineAuthority(ctx, claim, doc.Mainline, false)
+		if err != nil {
+			return zero, "", false, err
+		}
+		if current {
+			state = "merged"
+		}
+	}
+	return claim, state, true, nil
 }

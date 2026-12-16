@@ -4,13 +4,16 @@ package mongodb
 
 import (
 	"context"
+	"encoding/base64"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentflow/internal/credcrypt"
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitcredentialstore"
@@ -19,7 +22,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/event"
 )
 
-func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
+func dispatchedMRFixture(t *testing.T) (context.Context, *IssuesRepo, *ExecutionStores, domain.Repository, domain.Issue, domain.Run, IssueDispatchIntent, deliverystore.PollClaim) {
+	t.Helper()
 	f, issues, api, intent := newMongoIssueDispatchFixture(t)
 	ctx := f.ctx
 	issue, digest := issueDispatchSourceFixture(t, ctx, issues, intent)
@@ -52,7 +56,13 @@ func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
 	if err != nil || len(claims) != 1 || claims[0].Row.RegisteredBy != intent.ActorID || claims[0].WorkBranch != "work/one" {
 		t.Fatalf("discovery %+v %v", claims, err)
 	}
-	c := claims[0]
+	return ctx, issues, stores, repo, issue, run, intent, claims[0]
+}
+
+func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
+	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t)
+	const remote = "https://git.example.org/team/repo"
+	ledger := stores.Deliveries
 	if ok, err := ledger.MRClaimAuthorized(ctx, c, remote); err != nil || !ok {
 		t.Fatalf("dispatch authorization %t %v", ok, err)
 	}
@@ -289,5 +299,151 @@ func TestMongoMRPollConcurrentScopeChange(t *testing.T) {
 				t.Fatalf("scope changed during poll: %+v %v", states, err)
 			}
 		})
+	}
+}
+
+func TestMongoMRPollGitLabMainline(t *testing.T) {
+	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t)
+	const remote = "https://git.example.org/team/repo"
+	const host = "git.example.org"
+	ledger := stores.Deliveries
+	owner := intent.ActorID
+	if _, err := ledger.db.Collection(accountEntries).InsertOne(ctx, accountDoc{ID: owner, CanonicalLogin: "mainline-owner", LoginName: "mainline-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := credcrypt.Parse("git-fixture:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := OpenGitHTTPSRepo(ctx, ledger.db, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: domain.GitPlatformGitLab, Host: host}, Token: "fixture-only"}
+	if err := auth.SaveGitHTTPCredential(ctx, owner, "", secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: domain.GitPlatformGitLab, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := auth.MRHostRevision(ctx, owner, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	merge := deliverystore.GitLabMerge{ProjectID: 17, SourceSHA: strings.Repeat("a", 40), MergeSHA: strings.Repeat("b", 40)}
+	o := deliverystore.MRObservation{State: "merged", Target: "develop", MergedAt: now.Add(-time.Hour), CheckedAt: now, Merge: merge}
+	record := func(claim deliverystore.PollClaim, obs deliverystore.MRObservation) {
+		t.Helper()
+		if err := ledger.RecordMRObservation(ctx, claim, remote, obs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() deliverystore.PollClaim {
+		t.Helper()
+		rows, err := ledger.PendingMRPage(ctx, now.Add(time.Hour), domain.MRDeliveryKey{}, 64)
+		if err != nil || len(rows) != 1 || rows[0].Integration.Merge != merge || rows[0].Row.TargetBranch != "develop" || !rows[0].Row.MergedAt.Equal(o.MergedAt) {
+			t.Fatalf("integration queue %+v %v", rows, err)
+		}
+		return rows[0]
+	}
+	coverage := func(want int) {
+		t.Helper()
+		input, err := ledger.BusinessDeliveryInput(ctx, domain.AnalyticsFilter{ProjectIDs: []string{issue.ProjectID}, TimeZone: "UTC"}, owner, false)
+		if err != nil || input.Verified == nil || len(input.Verified.Rows) != want || input.Verified.UnresolvedGroups != 1-want || want == 1 && input.Verified.Rows[0].RunID != run.ID {
+			t.Fatalf("coverage %+v want %d err %v", input.Verified, want, err)
+		}
+	}
+	record(c, o)
+	c = pending()
+	if got, _ := issues.Issue(issue.ID); got.DeliveryLocked() || got.DeliveryMRState != "integrated" {
+		t.Fatalf("premature completion %+v", got)
+	}
+	coverage(0)
+	check := func(min int, base string) deliverystore.MRObservation {
+		obs := o
+		obs.CheckedAt = now.Add(time.Duration(min) * time.Minute)
+		obs.Check = deliverystore.MainlineCheck{Authority: revision, Branch: "main", Tip: strings.Repeat("c", 40), Base: base, Commit: merge.MergeSHA, FirstParent: strings.Repeat("d", 40), SourceParent: merge.SourceSHA, ObservedNS: obs.CheckedAt.Add(time.Second).UnixNano()}
+		return obs
+	}
+	good := check(2, merge.MergeSHA)
+	for _, change := range []func(*deliverystore.MRObservation){
+		func(x *deliverystore.MRObservation) { x.Merge.SourceSHA = x.Check.Tip },
+		func(x *deliverystore.MRObservation) { x.Check.SourceParent = x.Check.Tip },
+		func(x *deliverystore.MRObservation) { x.Check.Commit = x.Check.Tip },
+		func(x *deliverystore.MRObservation) { x.Check.Branch = "release" },
+		func(x *deliverystore.MRObservation) { x.Check.Authority.Approval = "another" },
+		func(x *deliverystore.MRObservation) { x.MergedAt = now },
+		func(x *deliverystore.MRObservation) { x.Target = "main" },
+		func(x *deliverystore.MRObservation) { x.State = "closed" },
+	} {
+		bad := good
+		change(&bad)
+		record(c, bad)
+		if pending() != c {
+			t.Fatal("mismatched proof changed ledger")
+		}
+	}
+	manager := repositorystore.Actor{UserID: owner}
+	moved := repo
+	moved.DefaultBranch = "release"
+	moved, err = stores.Repositories.SaveRepository(ctx, moved, repo, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ledger.MRClaimAuthorized(ctx, c, remote); err != nil || ok {
+		t.Fatalf("moved branch authorized %t %v", ok, err)
+	}
+	record(c, good)
+	if pending() != c {
+		t.Fatal("moved branch accepted")
+	}
+	if _, err := stores.Repositories.SaveRepository(ctx, repo, moved, manager); err != nil {
+		t.Fatal(err)
+	}
+	record(c, check(1, strings.Repeat("d", 40)))
+	record(c, good) // Response obtained before a newer ledger version.
+	coverage(0)
+	c = pending()
+	record(c, good)
+	record(c, good)
+	got, _ := issues.Issue(issue.ID)
+	if !got.DeliveryLocked() || got.Status != "done" || got.DeliveryMRState != "merged" || got.DeliveryMRs[0].TargetBranch != "develop" || got.DeliveryUpdatedAt.UnixNano() != good.Check.ObservedNS {
+		t.Fatalf("landing %+v", got)
+	}
+	coverage(1)
+	c = pending()
+	key := domain.MRDeliveryKey{Project: c.Row.MRProject, IID: c.Row.MRIID}
+	if err := ledger.RecordMRState(ctx, key, "reopened", "develop", time.Time{}, c.Row.CheckedAt); err != nil {
+		t.Fatal(err)
+	}
+	if pending() != c {
+		t.Fatal("equal-time observation replaced proof")
+	}
+	coverage(1)
+	record(c, check(3, strings.Repeat("d", 40)))
+	coverage(0)
+	if got, _ := issues.Issue(issue.ID); !got.DeliveryLocked() || got.DeliveryMRState != "merged" {
+		t.Fatal("historical delivery lost")
+	}
+	c = pending()
+	record(c, check(4, merge.MergeSHA))
+	coverage(1)
+	c = pending()
+	if err := auth.DeleteGitHTTPCredential(ctx, owner, gitHTTPSCredentialID(host)); err != nil {
+		t.Fatal(err)
+	}
+	record(c, check(5, merge.MergeSHA))
+	if pending() != c {
+		t.Fatal("revoked response changed ledger")
+	}
+	coverage(0)
+	if err := ledger.RecordMRState(ctx, key, "reopened", "develop", time.Time{}, now.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	record(c, check(7, merge.MergeSHA))
+	states, err := ledger.LookupMRDeliveryStates(ctx, []domain.MRDeliveryKey{key})
+	if err != nil || states[key].State != "reopened" {
+		t.Fatalf("superseding row %+v %v", states, err)
 	}
 }

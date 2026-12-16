@@ -4,9 +4,11 @@ package tracker
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,9 @@ import (
 )
 
 type fixedMRFixture struct {
+	check               deliverystore.MainlineCheck
+	revisions           int
+	revoke              bool
 	claim               deliverystore.PollClaim
 	state, target       string
 	mergedAt, checkedAt time.Time
@@ -29,7 +34,16 @@ func (f *fixedMRFixture) DiscoverMRPage(context.Context, string, int) ([]deliver
 func (f *fixedMRFixture) MRClaimAuthorized(_ context.Context, c deliverystore.PollClaim, remote string) (bool, error) {
 	return c == f.claim && remote == "https://git.example.org/group/app", nil
 }
-func (f *fixedMRFixture) RecordMRPoll(_ context.Context, _ deliverystore.PollClaim, _, state, target string, merged, checked time.Time) error {
+func (f *fixedMRFixture) MRHostRevision(context.Context, int64, string) (deliverystore.HostRevision, error) {
+	f.revisions++
+	if f.revoke && f.revisions > 1 {
+		return deliverystore.HostRevision{}, nil
+	}
+	return deliverystore.HostRevision{Approval: "approved", CredentialNS: 123}, nil
+}
+func (f *fixedMRFixture) RecordMRObservation(_ context.Context, _ deliverystore.PollClaim, _ string, o deliverystore.MRObservation) error {
+	f.check = o.Check
+	state, target, merged, checked := o.State, o.Target, o.MergedAt, o.CheckedAt
 	f.state, f.target, f.mergedAt, f.checkedAt = state, target, merged, checked
 	return nil
 }
@@ -90,5 +104,99 @@ func TestFixedMRWorkerAuthorityAndShutdown(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("worker did not join on cancellation")
+	}
+}
+
+func TestFixedMRGitLabMainline(t *testing.T) {
+	source, merge, tip, parent := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
+	for _, tc := range []string{"ancestor", "nonancestor", "wrong source", "wrong merge", "wrong target", "wrong date", "squash", "fork", "different project", "different default", "wrong parent", "wrong commit", "fast forward", "moving tip", "invalid base", "revoked"} {
+		t.Run(tc, func(t *testing.T) {
+			i := deliverystore.Integration{Merge: deliverystore.GitLabMerge{ProjectID: 17, SourceSHA: source, MergeSHA: merge}, Default: "main", Target: "develop"}
+			merged := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+			f := &fixedMRFixture{revoke: tc == "revoked", claim: deliverystore.PollClaim{Integration: i, ProjectID: "one", RepositoryID: "repo", RunID: "run", WorkBranch: "work/one", Row: domain.MRDeliveryState{IssueID: "issue", RegisteredBy: 42, MRProject: "gitlab:git.example.org/group/app", MRIID: 5, MRURL: "https://git.example.org/group/app/-/merge_requests/5", State: "merged", TargetBranch: "develop", MergedAt: merged}}}
+			tips := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("PRIVATE-TOKEN") != "fixture-only" {
+					t.Error("missing configured credential")
+					w.WriteHeader(403)
+					return
+				}
+				switch r.URL.EscapedPath() {
+				case "/projects/group%2Fapp/merge_requests/5":
+					sha, commit, target, at, id := source, merge, "develop", merged, 17
+					switch tc {
+					case "wrong source":
+						sha = parent
+					case "wrong merge":
+						commit = tip
+					case "wrong target":
+						target = "main"
+					case "wrong date":
+						at = merged.Add(time.Second)
+					case "fork":
+						id = 18
+					}
+					fmt.Fprintf(w, `{"source_project_id":%d,"target_project_id":17,"iid":5,"state":"merged","source_branch":"work/one","target_branch":%q,"merged_at":%q,"sha":%q,"merge_commit_sha":%q,"squash":%t}`, id, target, at.Format(time.RFC3339), sha, commit, tc == "squash")
+				case "/projects/group%2Fapp":
+					path, def := "group/app", "main"
+					if tc == "different project" {
+						path = "group/other"
+					}
+					if tc == "different default" {
+						def = "release"
+					}
+					fmt.Fprintf(w, `{"id":17,"path_with_namespace":%q,"default_branch":%q}`, path, def)
+				case "/projects/17/repository/commits/" + merge:
+					commit, head := merge, source
+					if tc == "wrong parent" {
+						head = tip
+					}
+					if tc == "wrong commit" {
+						commit = tip
+					}
+					if tc == "fast forward" {
+						fmt.Fprintf(w, `{"id":%q,"parent_ids":[%q]}`, commit, head)
+						return
+					}
+					fmt.Fprintf(w, `{"id":%q,"parent_ids":[%q,%q]}`, commit, parent, head)
+				case "/projects/17/repository/branches/main":
+					tips++
+					ref := tip
+					if tc == "moving tip" && tips > 1 {
+						ref = parent
+					}
+					fmt.Fprintf(w, `{"name":"main","default":true,"commit":{"id":%q}}`, ref)
+				case "/projects/17/repository/merge_base":
+					refs := r.URL.Query()["refs[]"]
+					if len(refs) != 2 || refs[0] != merge || refs[1] != tip {
+						t.Errorf("unexpected refs %v", refs)
+					}
+					base := merge
+					if tc == "nonancestor" {
+						base = parent
+					}
+					if tc == "invalid base" {
+						base = merge[:8]
+					}
+					fmt.Fprintf(w, `{"id":%q}`, base)
+				default:
+					t.Errorf("unexpected request %s", r.URL)
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			s := NewService()
+			s.gitHostAPIBase = srv.URL
+			if err := s.pollFixedMRs(context.Background(), f, f); err != nil {
+				t.Fatal(err)
+			}
+			if tc == "ancestor" || tc == "nonancestor" {
+				if !f.check.Valid(i) || f.check.Tip != tip || (f.check.Base == merge) != (tc == "ancestor") {
+					t.Fatalf("unexpected observation %+v", f.check)
+				}
+			} else if !f.checkedAt.IsZero() {
+				t.Fatalf("inconclusive observation recorded %+v", f.check)
+			}
+		})
 	}
 }

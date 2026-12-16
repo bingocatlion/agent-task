@@ -34,6 +34,9 @@ func (r *DeliveryRepo) PendingMRPage(ctx context.Context, before time.Time, afte
 			bson.M{"$or": bson.A{
 				bson.M{"state": bson.M{"$in": bson.A{"unknown", "opened", "reopened"}}},
 				bson.M{"state": "merged", "$or": bson.A{bson.M{"target_branch": ""}, bson.M{"merged_at_ns": nil}}},
+				// Recheck observed tips as well as pending integrations. A force
+				// push can change current reachability after an earlier landing.
+				bson.M{"state": "merged", "integration.merge.project_id": bson.M{"$gt": 0}},
 				// Previously terminal rows need a fresh authorized host observation.
 				bson.M{"state": bson.M{"$in": bson.A{"merged", "closed"}}, "poll_verified": bson.M{"$ne": true}},
 			}},
@@ -57,7 +60,7 @@ func (r *DeliveryRepo) PendingMRPage(ctx context.Context, before time.Time, afte
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, deliverystore.PollClaim{Row: row, RunID: doc.RunID, WorkBranch: doc.WorkBranch, ProjectID: doc.ProjectID, RepositoryID: doc.RepositoryID})
+		out = append(out, deliverystore.PollClaim{Integration: doc.Integration, Row: row, RunID: doc.RunID, WorkBranch: doc.WorkBranch, ProjectID: doc.ProjectID, RepositoryID: doc.RepositoryID})
 	}
 	return out, nil
 }
@@ -95,7 +98,7 @@ func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollCla
 	var doc mrDeliveryDoc
 	err := r.db.Collection(mrDeliveryStates).FindOne(ctx, idFilter(key)).Decode(&doc)
 	if row.State == "" && c.RunID != "" {
-		if err == nil {
+		if err == nil || c.Integration != (deliverystore.Integration{}) {
 			return false, nil
 		}
 		if !errors.Is(err, mongo.ErrNoDocuments) {
@@ -106,7 +109,7 @@ func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollCla
 			return false, err
 		}
 		current, err := doc.state()
-		if err != nil || current != row || doc.ProjectID != c.ProjectID || doc.RepositoryID != c.RepositoryID || doc.RunID != c.RunID || doc.WorkBranch != c.WorkBranch {
+		if err != nil || current != row || doc.Integration != c.Integration || doc.ProjectID != c.ProjectID || doc.RepositoryID != c.RepositoryID || doc.RunID != c.RunID || doc.WorkBranch != c.WorkBranch {
 			return false, err
 		}
 	}
@@ -128,9 +131,15 @@ func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollCla
 			return false, err
 		}
 		expected := c
+		expected.Integration = deliverystore.Integration{}
 		expected.Row = domain.MRDeliveryState{MRProject: row.MRProject, MRIID: row.MRIID, MRURL: row.MRURL, IssueID: row.IssueID, RegisteredBy: row.RegisteredBy}
 		if proof != expected {
 			return false, nil
+		}
+		if i := c.Integration; i != (deliverystore.Integration{}) {
+			if !doc.PollVerified || !i.Valid() || row.State != "merged" || row.MergedAt.IsZero() || row.TargetBranch != i.Target || i.Default != domain.NormalizeBranchName(receipt.Task.Repository.DefaultBranch) || i.Target != domain.NormalizeBranchName(receipt.Task.Repository.IntegrateBranch) {
+				return false, nil
+			}
 		}
 		frozen, _, err := gitwork.GitHTTPRepositoryURL(receipt.Task.Repository.CloneURL)
 		if err != nil || strings.TrimSuffix(frozen, ".git") != remote {
@@ -152,12 +161,20 @@ func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollCla
 	if err != nil || repo.ProjectID != c.ProjectID {
 		return false, err
 	}
+	if i := c.Integration; i != (deliverystore.Integration{}) && (c.RunID == "" || i.Default != domain.NormalizeBranchName(repo.DefaultBranch) || i.Target != domain.NormalizeBranchName(repo.IntegrateBranch)) {
+		return false, nil
+	}
 	clone, _, err := gitwork.GitHTTPRepositoryURL(repo.CloneURL)
 	return err == nil && strings.TrimSuffix(clone, ".git") == remote, nil
 }
 
 func (r *DeliveryRepo) RecordMRPoll(ctx context.Context, c deliverystore.PollClaim, remote, state, target string, mergedAt, checkedAt time.Time) error {
+	return r.RecordMRObservation(ctx, c, remote, deliverystore.MRObservation{State: state, Target: target, MergedAt: mergedAt, CheckedAt: checkedAt})
+}
+
+func (r *DeliveryRepo) RecordMRObservation(ctx context.Context, c deliverystore.PollClaim, remote string, o deliverystore.MRObservation) error {
 	_, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (bool, error) {
+		checkedAt := o.CheckedAt
 		ok, err := r.checkMRClaim(ctx, c, remote)
 		if !ok || err != nil {
 			return false, err
@@ -165,7 +182,31 @@ func (r *DeliveryRepo) RecordMRPoll(ctx context.Context, c deliverystore.PollCla
 		if checkedAt.IsZero() || !checkedAt.After(c.Row.CheckedAt) {
 			return false, nil
 		}
-		// The checks above are snapshot reads. Serialize a successful write
+		integration, err := r.integrationFor(ctx, c, o)
+		if err != nil {
+			return false, err
+		}
+		checking := c.Integration != (deliverystore.Integration{})
+		if checking {
+			if integration != c.Integration || !o.MergedAt.Equal(c.Row.MergedAt) || o.Check.ObservedNS < checkedAt.UnixNano() {
+				return false, nil
+			}
+			if ok, err := r.currentMainlineAuthority(ctx, c, o.Check, true); err != nil || !ok {
+				return false, err
+			}
+		} else if o.Check != (deliverystore.MainlineCheck{}) {
+			return false, nil
+		}
+		if integration != (deliverystore.Integration{}) {
+			result, err := r.db.Collection(runSnapshots).UpdateOne(ctx, idFilter(c.RunID), bson.M{"$inc": bson.M{"write_guard": 1}})
+			if err != nil {
+				return false, err
+			}
+			if result.MatchedCount != 1 {
+				return false, mongo.ErrNoDocuments
+			}
+		}
+		// The Issue and project checks above are snapshot reads. Serialize a successful write
 		// with Issue reassignment and the project guard shared by membership,
 		// archive and repository moves. A change after snapshot creation makes
 		// the transaction retry all authorization checks. Denials take no locks.
@@ -183,7 +224,20 @@ func (r *DeliveryRepo) RecordMRPoll(ctx context.Context, c deliverystore.PollCla
 			}
 		}
 		key := domain.MRDeliveryKey{Project: c.Row.MRProject, IID: c.Row.MRIID}
-		if err := r.recordMRState(ctx, key, state, target, mergedAt, checkedAt, true); err != nil {
+		if checking {
+			checkedAt = time.Unix(0, o.Check.ObservedNS).UTC()
+			fields := bson.M{"mainline": o.Check, "checked_at_ns": o.Check.ObservedNS, "updated_at_ns": o.Check.ObservedNS}
+			if o.Check.Base == integration.Merge.MergeSHA {
+				fields["last_landing"] = o.Check
+			}
+			result, err := r.db.Collection(mrDeliveryStates).UpdateOne(ctx, bson.M{"_id": key, "poll_verified": true, "checked_at_ns": c.Row.CheckedAt.UnixNano(), "integration": integration}, bson.M{"$set": fields})
+			if err != nil {
+				return false, err
+			}
+			if result.MatchedCount != 1 {
+				return false, mongo.ErrNoDocuments
+			}
+		} else if err := r.recordMRState(ctx, key, o.State, o.Target, o.MergedAt, checkedAt, true, integration); err != nil {
 			return false, err
 		}
 		return true, r.reconcilePolledIssue(ctx, previous, c, checkedAt)

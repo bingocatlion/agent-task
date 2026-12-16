@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 	"agentflow/internal/gitegress"
 )
@@ -47,17 +48,23 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 }
 
 type observation struct {
+	merge                 deliverystore.GitLabMerge
 	state, source, target string
 	mergedAt              time.Time
 }
 
 func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, row domain.MRDeliveryState, path string, strict bool) (observation, error) {
 	platform, host := cred.Platform, cred.Host
+	var merge deliverystore.GitLabMerge
 	var source string
 	var state, target string
 	var mergedAt time.Time
 	if platform == domain.GitPlatformGitLab {
 		var mr struct {
+			SHA          string     `json:"sha"`
+			MergeSHA     string     `json:"merge_commit_sha"`
+			SquashSHA    string     `json:"squash_commit_sha"`
+			Squash       *bool      `json:"squash"`
 			IID          int        `json:"iid"`
 			SourceID     int64      `json:"source_project_id"`
 			TargetID     int64      `json:"target_project_id"`
@@ -79,6 +86,9 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 		state, target = normalizeMRState(mr.State), mr.TargetBranch
 		if mr.MergedAt != nil && state == "merged" {
 			mergedAt = mr.MergedAt.UTC()
+			if strict && mr.Squash != nil && !*mr.Squash && mr.SquashSHA == "" {
+				merge = deliverystore.GitLabMerge{ProjectID: mr.TargetID, SourceSHA: mr.SHA, MergeSHA: mr.MergeSHA}
+			}
 		}
 	} else {
 		var p githubPull
@@ -95,7 +105,7 @@ func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTP
 	if state == "" {
 		return observation{}, fmt.Errorf("%s returned no state for %s!%d", host, row.MRProject, row.MRIID)
 	}
-	return observation{state, source, target, mergedAt}, nil
+	return observation{merge: merge, state: state, source: source, target: target, mergedAt: mergedAt}, nil
 }
 
 func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, path string, out any) error {

@@ -30,21 +30,23 @@ var _ deliverystore.Conversation = (*DeliveryRepo)(nil)
 
 // A host project and IID identify the MR globally, even across application projects.
 type mrDeliveryDoc struct {
-	ID           domain.MRDeliveryKey `bson:"_id"`
-	PollVerified bool                 `bson:"poll_verified,omitempty"`
-	RunID        string               `bson:"registration_run,omitempty"`
-	WorkBranch   string               `bson:"registration_branch,omitempty"`
-	ProjectID    string               `bson:"registration_project,omitempty"`
-	RepositoryID string               `bson:"registration_repository,omitempty"`
-	IssueID      string               `bson:"issue_id"`
-	URL          string               `bson:"mr_url"`
-	RegisteredBy int64                `bson:"registered_by"`
-	State        string               `bson:"state"`
-	TargetBranch string               `bson:"target_branch"`
-	MergedAtNS   *int64               `bson:"merged_at_ns,omitempty"`
-	CheckedAtNS  *int64               `bson:"checked_at_ns,omitempty"`
-	CreatedAtNS  *int64               `bson:"created_at_ns,omitempty"`
-	UpdatedAtNS  int64                `bson:"updated_at_ns"`
+	Integration  deliverystore.Integration   `bson:"integration,omitempty"`
+	Mainline     deliverystore.MainlineCheck `bson:"mainline,omitempty"`
+	ID           domain.MRDeliveryKey        `bson:"_id"`
+	PollVerified bool                        `bson:"poll_verified,omitempty"`
+	RunID        string                      `bson:"registration_run,omitempty"`
+	WorkBranch   string                      `bson:"registration_branch,omitempty"`
+	ProjectID    string                      `bson:"registration_project,omitempty"`
+	RepositoryID string                      `bson:"registration_repository,omitempty"`
+	IssueID      string                      `bson:"issue_id"`
+	URL          string                      `bson:"mr_url"`
+	RegisteredBy int64                       `bson:"registered_by"`
+	State        string                      `bson:"state"`
+	TargetBranch string                      `bson:"target_branch"`
+	MergedAtNS   *int64                      `bson:"merged_at_ns,omitempty"`
+	CheckedAtNS  *int64                      `bson:"checked_at_ns,omitempty"`
+	CreatedAtNS  *int64                      `bson:"created_at_ns,omitempty"`
+	UpdatedAtNS  int64                       `bson:"updated_at_ns"`
 }
 
 func (d mrDeliveryDoc) state() (domain.MRDeliveryState, error) {
@@ -225,12 +227,12 @@ func (r *DeliveryRepo) claimConversationMR(ctx context.Context, projectID, issue
 // RecordMRState persists the raw host observation only. Issue delivery decisions
 // and branch classification belong to the tracker reconciliation workflow.
 func (r *DeliveryRepo) RecordMRState(ctx context.Context, key domain.MRDeliveryKey, state, target string, mergedAt, checkedAt time.Time) error {
-	return r.recordMRState(ctx, key, state, target, mergedAt, checkedAt, false)
+	return r.recordMRState(ctx, key, state, target, mergedAt, checkedAt, false, deliverystore.Integration{})
 }
 
 // Only a current, authorized provider poll is eligible to finalize an Issue.
 // A subsequent raw import invalidates the previous verification.
-func (r *DeliveryRepo) recordMRState(ctx context.Context, key domain.MRDeliveryKey, state, target string, mergedAt, checkedAt time.Time, verified bool) error {
+func (r *DeliveryRepo) recordMRState(ctx context.Context, key domain.MRDeliveryKey, state, target string, mergedAt, checkedAt time.Time, verified bool, integration deliverystore.Integration) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if key.Project == "" || key.IID <= 0 {
@@ -245,6 +247,7 @@ func (r *DeliveryRepo) recordMRState(ctx context.Context, key domain.MRDeliveryK
 		checkedAt = now
 	}
 	fields := bson.D{{Key: "poll_verified", Value: verified}, {Key: "state", Value: state}, {Key: "target_branch", Value: domain.NormalizeBranchName(target)}, {Key: "checked_at_ns", Value: checkedAt.UnixNano()}, {Key: "updated_at_ns", Value: now.UnixNano()}}
+	fields = append(fields, bson.E{Key: "integration", Value: integration}, bson.E{Key: "mainline", Value: nil}, bson.E{Key: "last_landing", Value: nil})
 	update := setFields(fields)
 	if state != "merged" {
 		update = append(update, bson.E{Key: "$unset", Value: bson.M{"merged_at_ns": ""}})
@@ -254,7 +257,7 @@ func (r *DeliveryRepo) recordMRState(ctx context.Context, key domain.MRDeliveryK
 	// Compare and mutate atomically so that a late poll cannot undo a reopen.
 	filter := append(idFilter(key), bson.E{Key: "$or", Value: bson.A{
 		bson.M{"checked_at_ns": nil},
-		bson.M{"checked_at_ns": bson.M{"$lte": checkedAt.UnixNano()}},
+		bson.M{"checked_at_ns": bson.M{"$lt": checkedAt.UnixNano()}},
 	}})
 	_, err := r.db.Collection(mrDeliveryStates).UpdateOne(ctx, filter, update)
 	return err

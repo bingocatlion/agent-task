@@ -14,6 +14,7 @@ import (
 )
 
 type MRHostAuthority interface {
+	MRHostRevision(context.Context, int64, string) (deliverystore.HostRevision, error)
 	MRHostCredential(context.Context, int64, string, string) (domain.GitHTTPCredentialSecret, bool, error)
 	PlatformGitHTTPSAddresses(context.Context, string) ([]netip.Addr, error)
 }
@@ -92,6 +93,16 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 	if err != nil || !authorized {
 		return err
 	}
+	var revision deliverystore.HostRevision
+	if c.Integration != (deliverystore.Integration{}) {
+		if platform != domain.GitPlatformGitLab || c.RunID == "" || !c.Integration.Valid() || row.State != "merged" || row.TargetBranch != c.Integration.Target || row.MergedAt.IsZero() {
+			return nil
+		}
+		revision, err = hosts.MRHostRevision(ctx, row.RegisteredBy, host)
+		if err != nil || revision.Approval == "" || revision.CredentialNS <= 0 {
+			return err
+		}
+	}
 	cred, found, err := hosts.MRHostCredential(ctx, row.RegisteredBy, host, platform)
 	if err != nil || !found || cred.Host != host || cred.Platform != platform || cred.Token == "" {
 		return err
@@ -122,5 +133,20 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return ledger.RecordMRPoll(ctx, c, remote, o.state, o.target, o.mergedAt, checked)
+	obs := deliverystore.MRObservation{State: o.state, Target: o.target, MergedAt: o.mergedAt, CheckedAt: checked, Merge: o.merge}
+	if c.Integration != (deliverystore.Integration{}) {
+		if o.state != row.State || o.target != row.TargetBranch || !o.mergedAt.Equal(row.MergedAt) || o.merge != c.Integration.Merge {
+			return nil
+		}
+		check, err := s.gitLabMainline(ctx, lookup, cred, path, c.Integration, revision)
+		if err != nil || !check.Valid(c.Integration) {
+			return err
+		}
+		current, err := hosts.MRHostRevision(ctx, row.RegisteredBy, host)
+		if err != nil || current != revision {
+			return err
+		}
+		obs.Check = check
+	}
+	return ledger.RecordMRObservation(ctx, c, remote, obs)
 }

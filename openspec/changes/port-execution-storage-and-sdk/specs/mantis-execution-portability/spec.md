@@ -24,6 +24,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a denied or invalid update leaves the registered inventory and both settings intact
 - **AND** a simultaneous daemon heartbeat preserves the settings while updating the reported inventory
 
+#### Scenario: Manage the account model catalog on the selected Runner
+
+- **WHEN** the current owner saves, clears, or probes the models of a Runner CLI using account login
+- **THEN** the selected registry stores the provider-specific catalog under the current owner and checks the CLI's authentication mode during the write
+- **AND** shared users cannot read or change the private catalog, and updating one provider preserves the other providers and personal API key model lists
+- **AND** the fixed execution API binds live discovery to the current authenticated control connection and rejects a response after rotation or a change in login mode
+
 #### Scenario: Serialize project archival and new work on one SQL store
 
 - **WHEN** two execution APIs concurrently archive a project and reserve an issue dispatch, start a run or enable a schedule

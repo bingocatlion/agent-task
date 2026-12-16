@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-16",
+  "tasks": [
+    "2.1",
+    "4.1",
+    "4.2"
+  ],
+  "source": "4f9fb8729862d21bd500eea2a656e1626d36bdc8",
+  "integratedCommit": "9f1529b6be3621aedf905f83b547a3fb95dabf31",
+  "verifiedIntegratedFileBlobs": 12,
+  "toolchain": "Go 1.26.11 darwin/arm64",
+  "scope": [
+    "Owner can save, read, and clear Codex and Claude Code account-model catalogs via the selected Runner registry.",
+    "Current authentication mode is rechecked inside the mutation so a personal-key runtime cannot alter a local-login catalog.",
+    "The fixed live probe binds to the current local socket owner and session. A response after session rotation is refused.",
+    "Catalogs survive heartbeat and same-owner re-registration and stay separate across providers and from API key model lists."
+  ],
+  "notVerified": [
+    "Live provider discovery in a production multi-API topology. Existing Runner workspace forwarding does not carry owner and session authority for this request.",
+    "A PostgreSQL-specific real database model-catalog contract."
+  ],
+  "suites": {
+    "httpapi": {
+      "topLevelTests": 4,
+      "subtests": 2,
+      "testExit": 0,
+      "skips": 0
+    },
+    "mongodb": {
+      "version": "7.0.34",
+      "topLevelTests": 1,
+      "subtests": 2,
+      "testExit": 0,
+      "skips": 0
+    },
+    "scylladb": {
+      "version": "2025.1.17",
+      "topLevelTests": 2,
+      "subtests": 0,
+      "testExit": 0,
+      "skips": 0
+    },
+    "mysql": {
+      "version": "8.4.13",
+      "topLevelTests": 1,
+      "subtests": 0,
+      "testExit": 0,
+      "skips": 0
+    }
+  },
+  "fixtureCleanupVerified": true,
+  "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-runner-model-catalog-4f9fb872.ZO4uzrMa",
+  "evidenceSHA256": {
+    "source.log": "9cf610a5af3919f6f1c99b373ada8fb33c6fa75d586815ad9cbad66747ba7804",
+    "receipt.log": "ce53cf327284a6dd5d2661edf3ace8d999ce3468bf7a6322f2978146f86ee930",
+    "httpapi.log": "a479d37458a291fe3f90599022b24a99acb7c27f285c0f88dc4194db662fa5bd",
+    "mongo-test.log": "ee612ae611aaf47104a286831e2bdf6446491c7701fa99d1d0d430b08333ea7f",
+    "scylla-test.log": "c5fa0beb980303ffbf4dba9f08ff5efc1a5d2b6eb8bb4908ef37dd3933ab3a3a",
+    "mysql-test.log": "22083ff67d91c1c3044db1925078348b55393dca2aac54e18be8bcbed133c478",
+    "mongo-cleanup.log": "7b53a9f317f5b27e6d5e7eae4d4d93430d3be44f2e82ef78af3fa0d611f8ca3c",
+    "scylla-cleanup.log": "43368e3c136e0f6a52f4204c1a4afb30d900ffe837bb5ee6560c1a72ce8efb86",
+    "mysql-cleanup.log": "fd21823011e62cb2e80fbcb5362da0544fa4907a71846fafd6afeaad39f85480"
+  }
+}

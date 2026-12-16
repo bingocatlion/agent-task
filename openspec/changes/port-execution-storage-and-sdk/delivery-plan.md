@@ -1255,7 +1255,7 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 修订复验的仓储竞态测试通过，原生中间和末尾审批的批准、拒绝及取消共六项通过，无跳过。批准由新 Worker 代次恢复原 Runner 工作区，保留原派发和 Hub 任务。拒绝与取消不执行后继节点。测试和清理退出码均为 0。11 个源码和夹具文件逐项核对后合入 `b5ba791`。通用工作流、更多审批形态和目标容量继续验收。 [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728) · [通过的真库复验](https://github.com/bingocatlion/agent-task/actions/runs/49748935887)。
 
-候选 `a2481644` 支持顺序 Shell 链的多道审批，保留每次决议、审批角色、Worker 代次、原工作区与历史尝试。新持久化格式用于两道及以上审批，旧零门禁和单门禁数据继续沿用原格式。五组定向竞态测试通过，真实夹具在既有六项基础上增加多道批准、第二道拒绝和第二道取消。Linux ARM64 单节点真库正在验收。 [多阶段审批作业](https://github.com/bingocatlion/agent-task/actions/runs/49755150990)。
+候选 `a2481644` 支持顺序 Shell 链的多道审批，保留每次决议、审批角色、Worker 代次、原工作区与历史尝试。新持久化格式用于两道及以上审批，旧零门禁和单门禁数据继续沿用原格式。Linux ARM64 单节点真库通过六项原审批用例，以及多道批准、第二道拒绝和第二道取消三项新增用例。测试和清理均退出 0，代码已合入 `b340ba5d`。通用工作流与返工仍按原范围验收。 [多阶段审批作业](https://github.com/bingocatlion/agent-task/actions/runs/49755150990)。
 
 ### 4.3 执行 API 的服务端容量测量
 
@@ -1310,6 +1310,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加独立夹具。三个连续轮次各以并发 20 派发 100 项，逐轮验证原生 Runner 结算及创建、重放、查询身份。停库验证拒绝读写，恢复后核对原 300 个派发键和 Run，并验证探针重放。以服务端创建和重放 p95 严格低于 100 ms 且回执齐全为通过条件。托管单机作业已启动，目标物理部署继续按 4.3 验收。 [Linux MySQL AIO 作业](https://github.com/bingocatlion/agent-task/actions/runs/49752793864)。
 
 首轮作业确认 MySQL 8.4.13 的默认 AIO 已启用，并取得预热派发 HTTP 201。Python 夹具只读取首条 `Server-Timing`，遗漏独立响应头中的 `execution_system`，所以预热核对失败，未进入三轮采样。API、Runner 和数据库均已清理。修订 `6bd69c7c` 合并重复响应头，并继续要求唯一且有效的服务端计时和原身份。8 项 Python 与 7 项 Node 回归通过，Linux 作业重新执行原门槛。 [默认 AIO 首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/49752793864) · [响应头修订复验](https://github.com/bingocatlion/agent-task/actions/runs/49754166050)。
+
+修订复验完成三轮，每轮并发 20，100 项真实 Runner 工作均已结算。新派发服务端 p95 分别为 98.335、101.502、95.095 ms，第二轮超过 100 ms。重放服务端 p95 分别为 35.631、34.387、30.949 ms。停库试验拒绝读写，重启后恢复 300 条原回执，新探针和重放返回同一运行，清理通过。第二轮引擎准备、收尾与 SQL 批等待的分段 p95 分别为 25.500、19.167 和 20.506 ms。继续核对尾延迟样本并复验，目标物理拓扑仍待验收。 [完整容量与故障恢复作业](https://github.com/bingocatlion/agent-task/actions/runs/49754166050)。
 
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
@@ -1741,7 +1743,7 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 
 修订 `d254ef4e` 通过共享的错误类型核对 SQL 062 和 SQL 063 的启动拒绝。API 和 Worker 的定向竞态回归通过。认证三库实测在 94.74 秒内提交并独立复现 SQL 062 和 SQL 063 回执。API 与 Worker 用不同的锁定账号，准备决议保留写入围栏。测试、夹具和清理均退出 0。20 个源码和测试文件逐项核对后合入 `f5bc617e`。两类账户的正式授权、实际派发、重启与回退继续验收。 [SQL 063 认证复验](https://github.com/bingocatlion/agent-task/actions/runs/49752456589)。
 
-候选 `61ba79e6` 增加 SQL 064 授权核验。两个锁定登录分别绑定 API 和 Worker 表权限及 TLS 要求。原生 MySQL 8.4.13 探针拒绝跨角色写入、账本写入、缺少必要的运行权限和移除 TLS 要求。定向竞态测试通过，认证三库共用 SQL 062、063 和 064 的断言正在复验。SQL 064 结果保持普通运行时停写，后续须证明会话身份、项目作用域、正式派发、审批回写、重启与回退。 [SQL 064 认证作业](https://github.com/bingocatlion/agent-task/actions/runs/49754872322)。
+候选 `61ba79e6` 增加 SQL 064 授权核验。两个锁定登录分别绑定 API 和 Worker 表权限及 TLS 要求。原生 MySQL 8.4.13 探针拒绝跨角色写入、账本写入、缺少必要的运行权限和移除 TLS 要求。认证三库同时通过 SQL 062、063 和 064 的断言，用例耗时 103.09 秒，测试、夹具和清理均退出 0。21 个代码与测试文件逐项核对后合入 `97b991e8`。普通运行时仍保持停写，后续须证明会话身份、项目作用域、正式派发、审批回写、重启与回退。 [SQL 064 认证作业](https://github.com/bingocatlion/agent-task/actions/runs/49754872322)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

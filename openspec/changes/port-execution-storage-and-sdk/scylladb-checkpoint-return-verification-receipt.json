@@ -389,10 +389,24 @@
     "workflowCommit": "e47b72d727f3e78738dbcc802ab6949bc8c68195",
     "runId": 49754872322,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49754872322",
-    "observedStatus": "in_progress",
+    "observedStatus": "completed",
     "runtimeWriterAuthorized": false,
     "verifiedLocally": "Targeted Go race tests and an isolated native MySQL 8.4.13 audit verified separate exact locked TLS account manifests and ordinary startup refusal. The local probe rejected cross-role writes, journal writes, missing expected writes and missing TLS requirements.",
     "expectedHostedEvidence": "SQL064 independently verified exact role-specific MySQL execution grants and kept ordinary startup fenced",
-    "remaining": "Authenticated three-store proof, then an ordinary runtime authority and real authenticated execution, restart, new writes, and rollback evidence."
+    "remaining": "Authenticated three-store proof, then an ordinary runtime authority and real authenticated execution, restart, new writes, and rollback evidence.",
+    "conclusion": "success",
+    "integratedCommit": "97b991e8abefb8dca9241e2c67627f53a645dbda",
+    "verifiedIntegratedSourceFileBlobs": 21,
+    "testSeconds": 103.09,
+    "fixtureExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "run-state.json": "a361114eb8729d4f0959a10fa32907b545aeb3f8bdb1c244cb75579b1ae0040d",
+      "artifact/candidate.txt": "1889e60c5e8264d5655c9cb093f11a0141c8b93706cb952035262ffb3a33f470",
+      "artifact/binaries.sha256": "3464c5683e0294d91b2021e26a3627938d901c142c4b24d792ff40c4dab0ba4a",
+      "artifact/checkpoint-recovery/test.log": "5cbea5023f695fd4d4ffa090e0e31dd5e875a80b7249bfa3629197791910dd3b",
+      "artifact/checkpoint-recovery/fixture.log": "02fad2bf85a1571277eec41b9604a75ee6700575ade3a15801cd5e69005cd6e4",
+      "artifact/checkpoint-recovery/cleanup.log": "27c54c04e7510517ad262e1145ee63fb146c3b08b1008c4c43229b26d1580f72"
+    }
   }
 }

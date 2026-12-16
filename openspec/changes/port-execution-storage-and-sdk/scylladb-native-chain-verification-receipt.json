@@ -183,7 +183,7 @@
     "sourceCommit": "a2481644b65f0369ccd2055b39ffc4eddd8e12a8",
     "runId": 49755150990,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49755150990",
-    "observedStatus": "in_progress",
+    "observedStatus": "completed",
     "localRaceSuites": 5,
     "localNegativeShapeAndCodecCases": 15,
     "scope": "Supported linear native Shell chains with multiple ordered gates retain prior gate receipts, writer roles, worker-generation fences, original Runner workspace and original Hub task. Existing zero or single gate evidence keeps its prior format.",
@@ -194,6 +194,21 @@
       "second gate rejection",
       "second gate cancellation"
     ],
-    "remaining": "Authenticated fixture gate evidence and integration. Generic DAG and rework remain separate."
+    "remaining": "Generic DAG and rework remain separate.",
+    "conclusion": "success",
+    "httpSubcasesPassed": 9,
+    "runstoreRaceTestsPassed": 6,
+    "skips": 0,
+    "fixtureExitCode": 0,
+    "cleanupExitCode": 0,
+    "integratedCommit": "b340ba5da91fb62a97e7ca0facce8f1dcc5c3f87",
+    "evidenceSHA256": {
+      "run-state.json": "cf29b2afcaa0c7608725503b7ae29eeb2d6ad1a56982843c4e6d94a9f687f060",
+      "artifact/candidate.txt": "1e1a842188880af8e19dc9c27fd7e575b7a0c0f725c228a5b4cae0f56decc524",
+      "artifact/binaries.sha256": "c417f23de1501d765807d09f5bcdf6effb92be1323e18e476162c78589ff468f",
+      "artifact/native-chain/httpapi.log": "0968cb22473798d0703f0bec5b4647e51e00e441f6e6b9bb165eb7953f596bc6",
+      "artifact/native-chain/runstore.log": "8c5fb111e864f15e56cbf6345441a364edbcad663e251cf5ae8a393fa1b09913",
+      "artifact/native-chain/status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346"
+    }
   }
 }

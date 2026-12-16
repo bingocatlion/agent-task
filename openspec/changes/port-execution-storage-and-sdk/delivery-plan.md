@@ -945,6 +945,12 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 候选 `a7a0e652` 接通 MongoDB 的 `/api/business-domain-report`。在一个授权快照内核验当前成员、项目归属和交付证据，完整范围返回 200，缺少可核验的历史或交付数据返回明确的 503。原生副本集 4 项竞态回归验证直接会话交付、多仓库归因、第二个 API 连接转移项目、撤权和证据撤回，无跳过。缺少源账本的迁移档案及托管端、浏览器专项继续验收。 [报表 HTTP 真库回执](mongodb-business-evidence-verification-receipt.json)。
 
+### 4.1 MongoDB TAPD 导入与重新同步
+
+提交 `bc222f78` 将原始 TAPD 工作项、当前项目权限校验和操作审计接到同一 MongoDB 事务。v26 离线迁移为工作空间、类型和外部 ID 建立有界索引，保留原始归档和历史需求编号。重复或来源不明的记录只阻断对应工作项。原生 MongoDB 7.0.34 独立竞态复验覆盖 v25 升级、拒绝运行中的 Worker、并发导入、跨项目冲突、读取过程中撤权及原记录更新。
+
+提交 `3bd10735` 通过 Rust SDK WASM 接通 MUI 导入和重新同步。真实 Chrome 以当前项目、仓库、LOOP 和工作分支完成两次操作，第二个 MongoDB 连接读回原需求和两条审计记录。只读成员与未配置 TAPD 的项目不会显示操作入口。测试使用受控 TAPD MCP，托管 TAPD、生产配置和 Tauri 专项仍待验收。 [TAPD 迁移与 Chrome 验收回执](mongodb-tapd-identity-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1245,7 +1251,7 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 本机 Docker 日志确认 Resource Saver 在空闲五分钟后停止虚拟机，随后状态停在 `stopping`。正常启动未拉起接口，独立重启命令在 35 秒内未返回。此前授权的验收服务器单次 SSH 连接超时。ScyllaDB 中间审批继续等待真库，MongoDB 与 PostgreSQL 可直接走本机原生夹具。 [运行环境诊断](scylladb-native-chain-verification-receipt.json)。
 
-中间审批候选在 Linux ARM64 认证分支上重建，使用固定 ScyllaDB 2025.1.17 镜像和真实 Execution、Runner、Hub。真库作业运行中，要求确认中间和末尾审批的批准、拒绝及取消六项均通过，并记录条件恢复和原 Hub 任务回写。测试夹具为单节点。 [中间审批真库作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728)。
+中间审批候选在 Linux ARM64 验收分支上重建，使用固定 ScyllaDB 2025.1.17 镜像和真实 Execution、Runner、Hub。首轮容器内 CQL 查询成功，宿主侧回环驱动无法建立会话，六项审批用例未运行，夹具清理退出码为 0。修订将广播 RPC 固定到宿主发布的回环地址，并在测试前检查 CQL 元数据和宿主 TCP 连通。单节点复验覆盖中间与末尾审批、条件恢复和原 Hub 任务。 [首轮真库作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728) · [回环修订复验](https://github.com/bingocatlion/agent-task/actions/runs/49748935887)。
 
 ### 4.3 执行 API 的服务端容量测量
 
@@ -1720,6 +1726,8 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 认证三库 CI 的原恢复流程和隔离取消通过。检查点专项在追加 SQL 062 前拒绝对账，因为正式流程生成的 ScyllaDB Run 时间戳含有 MySQL `DATETIME(6)` 无法直接表示的亚微秒精度。测试和夹具退出码均为 1，清理退出码为 0。修复需要从通过摘要核验的原生运行重建投影，并保留原时间。修复后再验收基线追加、独立复核、普通写入和完整业务回切。 [SQL 062 三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49745419267) · [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
 
 修订 `ca65db05` 在已核验的 SQL 060 归档里保留纳秒时间，只允许逐字段和计数均能重建的 MySQL 时间投影。单测覆盖缺少检查点、引入无关运行的精度差异，以及 SQL 回读偏离原投影。启写围栏继续生效，认证三库复验正在运行。 [SQL 062 精度复验](https://github.com/bingocatlion/agent-task/actions/runs/49748134406)。
+
+隔离候选 `50b974e4` 增加 SQL 063 启写准备决议。它把独立验证的 SQL 062 基线与仍锁定的 API 和 Worker 两个不同账号绑定。操作员写入独立账本，只读账号复验同一决议。定向竞态测试和原生 MySQL 8.4.13 授权探针通过。正式进程仍不可启写，后续需要三库验收、两类运行账号的最小授权，以及正式写入、重启、回退的独立证据。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

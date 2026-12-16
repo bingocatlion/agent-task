@@ -1,0 +1,30 @@
+{
+  "task": "4.1",
+  "sourceCandidate": "a81623ec2b82ab8d8d7db58ee70a9e62dd7168f6",
+  "integratedBackendCommit": "bc222f786bf69c6a48f3f142b3fc1e6dd1efa64e",
+  "browserCandidate": "7e667b8b8fe6cf035aca8b68612a64cd4a5c70a4",
+  "integratedBrowserCommit": "3bd10735fbb85783eb1dc3675fde71c5a732e335",
+  "fixture": "Native MongoDB 7.0.34, fresh isolated local single-primary replica sets with two API connections and a controlled local TAPD MCP provider. System Google Chrome, generated Rust WASM and MUI workbench.",
+  "catalogVersion": 26,
+  "migrationSHA256": "7d2eef072612d7336eda9c3ddfccd932e6eb9955ab1bc187b202b8419e962a61",
+  "verified": [
+    "Explicit offline v25 to v26 upgrade refused a live Worker and retained schema history, original payloads and opaque issue IDs. Indexed lookup stops after two candidates, scopes ambiguous legacy claims and uses a unique partial claim for current writes.",
+    "Ordinary HTTP import and resync preserve issue identity and local workflow state and record the operation atomically. Negative checks include wrong provider payload, viewer, role revoked while fetching, cross-project race and duplicate replay.",
+    "Chrome used the generated WASM to import and resync. A second MongoDB connection read the original project, repository, workflow and work branch, updated title and the two audit records. Viewer and unconfigured-project controls stayed hidden."
+  ],
+  "independentRacePasses": 2,
+  "browserRacePasses": 1,
+  "nativeExtendedRacePasses": 6,
+  "skips": 0,
+  "nativeFixtureCleanupExitCode": 0,
+  "evidenceSHA256": {
+    "source.txt": "7f5481c44c44b28ed2001b9a4f0e991320e90028a0b78bb68f489cf25a6a7ee0",
+    "go-race.log": "88eff434ee5659d6d49f0237c10da82d6240e843621c13fbe201cea0dc93271a",
+    "status.log": "4bb0a834f7a8eefb17c3b732292de8ccfc61ee096d2b96d1adcbb08a03d8805b",
+    "cleanup.log": "e5797792f453ee8c685ee0671a1deb9d18d72019293be5fb975a251f04670b5a",
+    "version.log": "d4a424844973664f7022c6d4736977f2789f9d8e841987ac7f47f818e60f1f02",
+    "native-catalog-race.log": "870df696774ed9404ba4712b0ea2f8e1d8a4b95123e2811c722a0d4b1e37a033",
+    "chrome-wasm-race.log": "26fd6505ceb46292be9ac8a7cc834131cf51f9e304ec608627f28863ead96a40"
+  },
+  "remaining": "Real hosted TAPD credential provisioning and Tauri integration verification. Guarded inbound candidates retain their existing migration receipt protocol and do not enable this feature. Other native execution operations remain under task 4.1."
+}

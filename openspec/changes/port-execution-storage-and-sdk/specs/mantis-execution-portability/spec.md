@@ -877,6 +877,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** a timing projection reads the complete selected Run event history in durable position order without loading raw output or unrelated Runs
 - **AND** the timeline and future report calculations use the same timing evidence for retries, pauses, and terminal events
 
+#### Scenario: Import and refresh a TAPD issue in MongoDB execution
+
+- **WHEN** a project writer uses the configured project's TAPD connector to import or refresh a work item
+- **THEN** the store uses the indexed workspace, item kind, and external ID to resolve the original issue, checking current project authority and connector revision at commit
+- **AND** the issue change and its audit entry commit together, retries retain the original issue ID, and a competing project or ambiguous historical binding cannot claim that source item
+- **AND** an offline catalog upgrade retains archived issue payloads and IDs while indexing their source evidence, without resolving duplicates by backfill order
+- **AND** the first-party workbench uses Rust SDK operations and exposes the actions only when the current backend and project support them and the user can write to the project
+
 #### Scenario: Preserve MongoDB merge request observations for business reporting
 
 - **WHEN** the tracker records an observation from the configured code host for a registered delivery in MongoDB

@@ -127,9 +127,28 @@
     "workflowCommit": "47f73a7f7bf63623f695a743fbf514bb12a83c84",
     "runId": 49747719728,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49747719728",
-    "observedStatus": "in_progress",
+    "observedStatus": "completed",
     "scope": "Dedicated Linux ARM64 hosted job using a pinned ScyllaDB 2025.1.17 single-node fixture with real Execution, Runner and Hub binaries. Terminal and intermediate approve, reject and cancel subtests are mandatory.",
     "image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
-    "remaining": "Await completion and parse authenticated source-bound artifacts before integration. Target capacity and broader native workflow coverage remain open."
+    "remaining": "Await completion and parse authenticated source-bound artifacts before integration. Target capacity and broader native workflow coverage remain open.",
+    "conclusion": "failure",
+    "fixtureExitCode": 1,
+    "cleanupExitCode": 0,
+    "ranApprovalSubcases": 0,
+    "failure": "ScyllaDB responded to CQL inside the container but reported a bridge address to the loopback-only development driver. The run store connection failed before HTTP approval tests.",
+    "evidenceSHA256": {
+      "run-state.json": "99ae43b501bf3aa78d6b7ef71a34e4be635ad6e3396c4c39b5285c74314bdebf",
+      "artifact/native-chain/runstore.log": "3b4156e08e2fb17f22659c5b178240fe4eae8a7f85dff1a9bc5dda0141fbcfb6",
+      "artifact/native-chain/readiness.log": "2d522148084742a33390ac542de03fca75fbfeef3f4aa3c99ffc20dc0efe42d0",
+      "artifact/native-chain/scylla.log": "d8757324172ffe03197434f18d87b9bbf2db44ac5dac5a011d2dee7df6e7fb9e",
+      "artifact/native-chain/status.txt": "94593e8854a0fcdc335db1a56b4b533a968b388d809b497d770b02bb0327e7b5"
+    },
+    "loopbackRetry": {
+      "commit": "ff5e9264d2f6db86eee4f1064f0982116b3c0124",
+      "runId": 49748935887,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49748935887",
+      "observedStatus": "in_progress",
+      "scope": "Advertise the published loopback RPC address and prove local metadata and the host TCP listener before starting race tests."
+    }
   }
 }

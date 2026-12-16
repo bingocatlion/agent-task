@@ -274,16 +274,17 @@ func legacyCheckpointMissingPath(message string) bool {
 }
 
 func (e *Engine) restoreConversationCheckpoint(ctx context.Context, run domain.Run, root string) error {
-	source, err := e.workspaces().OpenWorkspaceCheckpointArchive(run.ID)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	sourceReader := workspaceCheckpointContextReader{ctx, source}
-	if root != "" {
-		return runtime.RestoreWorkspaceCheckpointFrom(root, sourceReader)
-	}
-	meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
+	store := e.workspaces()
+	return runstore.ReadWorkspaceCheckpoint(ctx, store, run.ID, func(sourceReader io.Reader) error {
+		if root != "" {
+			return runtime.RestoreWorkspaceCheckpointFrom(root, sourceReader)
+		}
+		return e.restoreRunnerCheckpoint(ctx, run, store, sourceReader)
+	})
+}
+
+func (e *Engine) restoreRunnerCheckpoint(ctx context.Context, run domain.Run, store runstore.WorkspaceCheckpointReader, sourceReader io.Reader) error {
+	meta, _ := store.WorkspaceCheckpoint(run.ID)
 	if meta.ArchiveBytes <= runtime.WorkspaceCheckpointMaxBytes {
 		archive, err := io.ReadAll(io.LimitReader(sourceReader, runtime.WorkspaceCheckpointMaxBytes+1))
 		if err != nil {
@@ -355,13 +356,10 @@ func (e *Engine) checkWorkspaceRestoreReceipt(response domain.RunnerWorkspaceRes
 }
 
 func (e *Engine) verifyStoredCheckpoint(ctx context.Context, id string) error {
-	source, err := e.workspaces().OpenWorkspaceCheckpointArchive(id)
-	if err != nil {
+	return runstore.ReadWorkspaceCheckpoint(ctx, e.workspaces(), id, func(source io.Reader) error {
+		_, err := io.Copy(io.Discard, source)
 		return err
-	}
-	defer source.Close()
-	_, err = io.Copy(io.Discard, workspaceCheckpointContextReader{ctx, source})
-	return err
+	})
 }
 
 type workspaceCheckpointContextReader struct {

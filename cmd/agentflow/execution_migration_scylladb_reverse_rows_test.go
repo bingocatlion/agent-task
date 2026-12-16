@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
+	"agentflow/internal/runtime"
 
 	"github.com/gocql/gocql"
 )
@@ -262,8 +265,29 @@ func reverseRowsBlobID(runID string) string {
 	return domain.RunnerOutputBlobID(task, "report.bin", 1)
 }
 
-func reverseRowsCheckpointBody(attempt int) []byte {
-	return bytes.Repeat([]byte{byte(attempt), 0, 0xff}, (1<<20)/3+2)
+func reverseRowsCheckpointFile(attempt int) []byte {
+	// Incompressible fixture contents force the second SQL 060 chunk.
+	body := make([]byte, (1<<20)+8192)
+	_, _ = rand.New(rand.NewSource(int64(attempt))).Read(body)
+	return body
+}
+
+func reverseRowsCheckpointBody(t *testing.T, attempt int) []byte {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "result.bin")
+	if err := os.WriteFile(path, reverseRowsCheckpointFile(attempt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Unix(1700000000+int64(attempt), 0).UTC()
+	if err := os.Chtimes(path, instant, instant); err != nil {
+		t.Fatal(err)
+	}
+	body, err := runtime.CreateWorkspaceCheckpointContext(t.Context(), root)
+	if err != nil || len(body) <= 1<<20 || len(body) > 2<<20 {
+		t.Fatalf("expected real two-chunk workspace archive: %v", err)
+	}
+	return body
 }
 
 func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx context.Context, stores scyllaRunStores, run domain.Run, reworked bool) {
@@ -324,7 +348,7 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 			if err != nil {
 				t.Fatal(err)
 			}
-			body := reverseRowsCheckpointBody(attempt)
+			body := reverseRowsCheckpointBody(t, attempt)
 			archive := scylladb.NativeWorkspaceCheckpointArchive{ID: lease.ID, Size: int64(len(body)), SHA256: scyllaReverseReceiptDigest(body)}
 			if err := bodies.StageCheckpointArchive(ctx, run.ID, archive, bytes.NewReader(body)); err != nil {
 				t.Fatal(err)

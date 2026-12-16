@@ -209,7 +209,7 @@ func checkReverseCheckpointBytes(t *testing.T, candidate reverseCandidateFixture
 	}
 	for attempt := 1; attempt <= 2; attempt++ {
 		for id, data := range chunks {
-			if bytes.Equal(data, reverseRowsCheckpointBody(attempt)) {
+			if bytes.Equal(data, reverseRowsCheckpointBody(t, attempt)) {
 				delete(chunks, id)
 				break
 			}
@@ -445,7 +445,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 			receipt.Rows[executionstorage.ScyllaCheckpointHistory] != 2 || receipt.Rows[executionstorage.ScyllaCheckpointChunks] != 4 || receipt.Rows[executionstorage.ScyllaCheckpointCurrent] != 1 {
 			t.Fatal("missing SQL 060 release or history coordinates")
 		}
-		verifyCheckpointHistoryFixture(t, candidate, runs[0], func() ([]byte, error) { return invoke(migrationScyllaReconciliationVerify, true) }, written)
+		verifyCheckpointHistoryFixture(t, candidate, intent, verifiedStage, runs[0], func() ([]byte, error) { return invoke(migrationScyllaReconciliationVerify, true) }, written)
 	} else if receipt.Version != 1 || receipt.CheckpointVersion != 0 || receipt.CheckpointReleaseSHA256 != "" {
 		t.Fatal("ordinary Runner history no longer has the original v1 receipt")
 	}
@@ -601,7 +601,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReverseCandidateCommand(ctx context.Con
 	return raw, nil
 }
 
-func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixture, run domain.Run, verify func() ([]byte, error), receipt []byte) {
+func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixture, intent executionstorage.ScyllaMySQLReverseCandidateIntent, verifiedStage string, run domain.Run, verify func() ([]byte, error), receipt []byte) {
 	t.Helper()
 	const history = executionstorage.ScyllaCheckpointHistory
 	const chunks = executionstorage.ScyllaCheckpointChunks
@@ -616,7 +616,7 @@ func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixt
    ON p.run_id=h.run_id AND p.node_attempt=h.node_attempt AND p.generation=h.generation AND p.checkpoint_id=h.checkpoint_id
    WHERE h.run_id=? AND h.node_attempt=?`, run.ID, attempt).Scan(&id, &task, &project, &runner, &identity, &disposition, &digest, &actor, &owner, &responsible, &saved, &decided, &generation, &pointed)
 		expectedTask, _ := scylladb.FixedNativeScriptTaskID(run.ID, "shell", attempt)
-		body := reverseRowsCheckpointBody(attempt)
+		body := reverseRowsCheckpointBody(t, attempt)
 		if err != nil || id == "" || task != expectedTask || runner != run.ExecutionContext.ExecutionRunnerID || project != myScyllaFixtureProject ||
 			actor != myScyllaFixtureUser || owner != myScyllaFixtureUser || responsible != myScyllaFixtureUser || saved <= 0 || decided < saved || generation != int64(attempt) ||
 			digest != scyllaReverseReceiptDigest(body) || identity != strings.Repeat("b", 64) || pointed != (attempt == 2) || attempt == 1 && disposition != "rejected" || attempt == 2 && disposition != "approved" {
@@ -644,6 +644,8 @@ func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixt
 			t.Fatalf("ordinary workspace table %s must stay empty: %v", table, err)
 		}
 	}
+	read := newCheckpointReadFixture(t, candidate, intent, verifiedStage, scyllaReverseReceiptDigest(receipt), run)
+	read.restore(t, current)
 	expectDrift := func() {
 		t.Helper()
 		if body, err := verify(); err == nil || len(body) != 0 {
@@ -652,12 +654,17 @@ func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixt
 	}
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+pointer+" SET checkpoint_id=?,node_attempt=1,generation=1 WHERE run_id=?", prior, run.ID)
 	expectDrift()
+	read.refuse(t, read.scope, read.history)
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+pointer+" SET checkpoint_id=?,node_attempt=2,generation=2 WHERE run_id=?", current, run.ID)
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+chunks+" SET chunk_data=X'00' WHERE checkpoint_id=? AND chunk_index=1", prior)
 	expectDrift()
-	mysqlExecFixture(t, candidate.admin, "UPDATE "+chunks+" SET chunk_data=? WHERE checkpoint_id=? AND chunk_index=1", reverseRowsCheckpointBody(1)[1<<20:], prior)
+	mysqlExecFixture(t, candidate.admin, "UPDATE "+chunks+" SET chunk_data=? WHERE checkpoint_id=? AND chunk_index=1", reverseRowsCheckpointBody(t, 1)[1<<20:], prior)
+	mysqlExecFixture(t, candidate.admin, "UPDATE "+chunks+" SET chunk_data=X'00' WHERE checkpoint_id=? AND chunk_index=1", current)
+	read.refuse(t, read.scope, read.history)
+	mysqlExecFixture(t, candidate.admin, "UPDATE "+chunks+" SET chunk_data=? WHERE checkpoint_id=? AND chunk_index=1", reverseRowsCheckpointBody(t, 2)[1<<20:], current)
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+history+" SET runner_owner_id=runner_owner_id-1 WHERE checkpoint_id=?", current)
 	expectDrift()
+	read.refuse(t, read.scope, read.history)
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+history+" SET runner_owner_id=? WHERE checkpoint_id=?", myScyllaFixtureUser, current)
 	const ledger = "execution_scylladb_checkpoint_schema"
 	mysqlExecFixture(t, candidate.admin, "UPDATE "+ledger+" SET receipt=JSON_SET(receipt,'$.releaseSha256',?) WHERE slot=1", strings.Repeat("0", 64))

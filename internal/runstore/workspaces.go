@@ -65,10 +65,18 @@ type WorkspaceResourceReader interface {
 	SweepWorkspaceArchives(context.Context) error
 }
 
+// WorkspaceCheckpointReader selects only the current manifest and archive.
+// It cannot acquire a lease, bind a directory or authorize a Runner transfer.
+type WorkspaceCheckpointReader interface {
+	WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool)
+	OpenWorkspaceCheckpointArchive(runID string) (io.ReadCloser, error)
+}
+
 // Workspaces owns workspace leases and publication of verified checkpoints.
 // Lease transfers, archive publication and restore completion check the
 // current token atomically with each write.
 type Workspaces interface {
+	WorkspaceCheckpointReader
 	WorkspaceBinding
 	HasWorkspaceSOPRuns(runID string, statuses ...string) (bool, error)
 
@@ -87,7 +95,6 @@ type Workspaces interface {
 	ResetRunWorkspaceCleanup(runID string) error
 	ResetSettledRunWorkspaceCleanup(runID string, cleanedAt, now time.Time) error
 
-	WorkspaceCheckpoint(runID string) (WorkspaceCheckpoint, bool)
 	CheckpointWorkspaceRunIDs() []string
 	BeginWorkspaceUsePreemptingSave(runID string, now time.Time) (token, previousSaveToken string, err error)
 	BeginSOPWorkspacePreparation(runID string, now time.Time) (token, previousSaveToken string, err error)
@@ -100,7 +107,6 @@ type Workspaces interface {
 	HandoffWorkspaceUseToSave(runID, token string, now time.Time) (string, error)
 	FinishWorkspaceCheckpointSave(runID, token string, idleSince, attemptedAt time.Time, saveError string) error
 	SaveWorkspaceCheckpointStream(runID, token string, now time.Time, source io.Reader) error
-	OpenWorkspaceCheckpointArchive(runID string) (io.ReadCloser, error)
 	MarkWorkspaceFollowUp(runID, token string, now time.Time) error
 	ClaimCheckpointWorkspaceCleanup(runID, token string, revision int, now time.Time) (bool, error)
 	ClaimWorkspaceDeletion(runID, token string, revision int, now time.Time) error

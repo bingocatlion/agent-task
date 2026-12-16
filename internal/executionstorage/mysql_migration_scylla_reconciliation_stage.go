@@ -38,6 +38,9 @@ type ScyllaMySQLReconciliationReceipt struct {
 }
 
 type ScyllaMySQLReconciliationHistory struct {
+	// ReadVerified executes in this reader's snapshot only after its rebuilt
+	// receipt matches the immutable journal. It never runs for a writer.
+	ReadVerified          func(receiptSHA256 string) error `json:"-"`
 	Rows                  []MySQLReverseStageRow
 	PlanSHA256            string
 	RetiredRunnerSessions int
@@ -164,6 +167,18 @@ func reconcileScyllaMySQLCandidate(ctx context.Context, db *sql.DB, intent Scyll
 		}
 		if err := checkScyllaMySQLCandidateStageFence(ctx, tx, intent.Candidate, staging, false, true, intent.Source.Format); err != nil {
 			return zero, err
+		}
+		if !staging && projection.ReadVerified != nil {
+			digest, err := mysqlReverseReceiptSHA256(receipt)
+			if err != nil {
+				return zero, err
+			}
+			if err := projection.ReadVerified(digest); err != nil {
+				return zero, err
+			}
+			if err := checkScyllaMySQLCandidateStageFence(ctx, tx, intent.Candidate, false, false, true, intent.Source.Format); err != nil {
+				return zero, err
+			}
 		}
 		return receipt, tx.Commit()
 	}

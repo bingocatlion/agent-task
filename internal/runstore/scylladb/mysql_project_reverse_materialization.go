@@ -16,6 +16,12 @@ import (
 func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent executionstorage.ScyllaMySQLReverseCandidateIntent,
 	verifiedStage string, staging bool, source executionstorage.ScyllaMySQLReverseCandidateSource,
 ) (executionstorage.ScyllaMySQLReconciliationReceipt, error) {
+	return reconcileRunnerHistory(ctx, db, intent, verifiedStage, staging, source, nil)
+}
+
+func reconcileRunnerHistory(ctx context.Context, db *sql.DB, intent executionstorage.ScyllaMySQLReverseCandidateIntent,
+	verifiedStage string, staging bool, source executionstorage.ScyllaMySQLReverseCandidateSource, selection *checkpointSelection,
+) (executionstorage.ScyllaMySQLReconciliationReceipt, error) {
 	return executionstorage.ReconcileScyllaMySQLCandidate(ctx, db, intent, verifiedStage,
 		func(ctx context.Context, tx *sql.Tx, stage executionstorage.ScyllaMySQLReverseCandidateReceipt,
 			native []executionstorage.ScyllaMySQLNativeRow,
@@ -24,7 +30,13 @@ func MaterializeScyllaMySQLRunnerHistory(ctx context.Context, db *sql.DB, intent
 			if err != nil {
 				return executionstorage.ScyllaMySQLReconciliationHistory{}, err
 			}
-			return projectScyllaMySQLRunnerHistory(plan, archive)
+			projection, err := projectScyllaMySQLRunnerHistory(plan, archive)
+			if err == nil && !staging && (plan.CurrentCheckpoints > 0 || selection != nil) {
+				projection.ReadVerified = func(digest string) error {
+					return archive.readCurrentCheckpoints(ctx, tx, digest, selection)
+				}
+			}
+			return projection, err
 		}, staging, source)
 }
 

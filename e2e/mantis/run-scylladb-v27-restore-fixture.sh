@@ -385,6 +385,7 @@ if (( test_status != 0 )); then exit "$test_status"; fi
 if (( checkpoint_rework )); then
   if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
+     ! grep -Fq 'CHECKPOINT_REWORK restored approved SQL 060 archive into an isolated workspace using the independent reader' "$scratch/test.raw" ||
      ! grep -Fq 'CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence' "$scratch/test.raw"; then
     printf 'Missing verified ScyllaDB checkpoint rework evidence or encountered a skipped test\n' >> "$scratch/test.raw"
     exit 1

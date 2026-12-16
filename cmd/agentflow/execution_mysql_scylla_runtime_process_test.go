@@ -65,7 +65,7 @@ func (f mysqlScyllaHandoffFixture) prepareScyllaMySQLRuntimeWorkload(t *testing.
 
 func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, c reverseCandidateFixture, reader, apiAccount, workerAccount string,
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
-	audit func(bool, string) ([]byte, error),
+	audit, plan func(bool, string) ([]byte, error), restore scyllaRuntimeRestoreFixtureCommand,
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -162,6 +162,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	}
 	const loopback = "127.0.0.1:0"
 	firstPhase, postPhase := executionstorage.ScyllaMySQLRuntimeFirstWrite, executionstorage.ScyllaMySQLRuntimeResume
+	var historicalID string
+	var historicalRevision int
+	var historicalUpdate time.Time
+	err = c.admin.QueryRowContext(ctx, `SELECT id, revision, updated_at FROM runs
+		WHERE status='succeeded' AND workspace_cleaned_at IS NULL ORDER BY id LIMIT 1`).Scan(&historicalID, &historicalRevision, &historicalUpdate)
+	if err != nil || historicalID == "" {
+		t.Fatalf("SQL 065 fixture requires an imported terminal Run awaiting no ordinary cleanup: %v", err)
+	}
 	deny(command("api", workload.workerDSN, firstPhase, loopback, ""))
 	deny(command("api", workload.apiDSN, postPhase, loopback, ""))
 	c.exec(t, "SET PERSIST_ONLY super_read_only=OFF")
@@ -211,6 +219,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		t.Fatalf("%s %s got %d want %v: %s", method, path, resp.StatusCode, allowed, redact.Replace(string(response)))
 	}
 	var bind struct{ Code string }
+	call(http.MethodGet, "/api/runs/"+historicalID, nil, nil, http.StatusOK)
+	call(http.MethodPost, "/api/runs/"+historicalID+"/approve", nil, nil, http.StatusForbidden)
 	call(http.MethodPost, "/api/runners/bind-codes", nil, &bind, http.StatusOK)
 	if bind.Code == "" {
 		t.Fatal("ordinary MySQL API did not issue a Runner binding code")
@@ -341,6 +351,16 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		t.Fatalf("Runner cleanup lacks a persisted and released workspace checkpoint: %v", err)
 	}
 	t.Log("SQL065 verified original artifact bytes, archived Runner workspace and reservation release before stopping writers")
+	var historicalCleaned bool
+	var historicalCheckpointRows, currentHistoricalRevision int
+	var currentHistoricalUpdate time.Time
+	err = c.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL, revision, updated_at,
+		(SELECT COUNT(*) FROM run_workspace_checkpoints WHERE run_id=?) FROM runs WHERE id=?`, historicalID, historicalID).
+		Scan(&historicalCleaned, &currentHistoricalRevision, &currentHistoricalUpdate, &historicalCheckpointRows)
+	if err != nil || historicalCleaned || historicalCheckpointRows != 0 || currentHistoricalRevision != historicalRevision || !currentHistoricalUpdate.Equal(historicalUpdate) {
+		t.Fatalf("SQL 065 ordinary cleanup changed prior imported terminal history: %v", err)
+	}
+	t.Log("SQL065 kept the prior imported terminal Run and its dispatch readable without starting workspace cleanup")
 	runner.stop(t)
 	worker.stop(t)
 	api.stop(t)
@@ -397,4 +417,66 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	deny(command("api", workload.apiDSN, postPhase, loopback, ""))
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
+	if plan != nil {
+		f.verifyScyllaMySQLRuntimeRestorePlan(t, c, plan, restore, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
+	}
+}
+
+func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, c reverseCandidateFixture, invoke func(bool, string) ([]byte, error),
+	restore scyllaRuntimeRestoreFixtureCommand, runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
+) {
+	t.Helper()
+	for _, denial := range []struct {
+		source bool
+		hash   string
+	}{{true, strings.Repeat("0", 64)}, {false, auditSHA}} {
+		if raw, err := invoke(denial.source, denial.hash); err == nil || len(raw) != 0 {
+			t.Fatal("SQL 065 restore plan accepted mismatched or absent proof")
+		}
+	}
+	raw, err := invoke(true, auditSHA)
+	var plan scylladb.MySQLScyllaRuntimeRestorePlan
+	if err != nil || json.Unmarshal(raw, &plan) != nil || plan.Kind != "scylladb-mysql-runtime-restore-plan" || plan.Version != 3 ||
+		plan.AuditSHA256 != auditSHA || plan.FirstRunID != runID || plan.Binding != audit.Binding ||
+		plan.SourceBindingSHA256 != audit.SourceBindingSHA256 ||
+		plan.CandidateRowsSHA256 != audit.CandidateRowsSHA256 || plan.RuntimeWriterAuthorized ||
+		len(plan.Runs) != 1 || plan.Runs[0].RunID != runID || plan.Runs[0].DispatchKey != dispatchKey ||
+		plan.Runs[0].Approvals != 1 || plan.Runs[0].Artifacts == 0 || len(plan.RequiresNativeMapping) == 0 ||
+		len(plan.PlanSHA256) != 64 || len(plan.NativeRowsSHA256) != 64 || plan.NativeRowCounts["mantis_execution_run_commands"] != 1 ||
+		plan.NativeRowCounts["mantis_execution_workspace_checkpoint_chunks"] < 2 || len(plan.ArchivedHistorySHA256) != 64 ||
+		plan.ArchivedHistoryRows["runner_tasks"] < 2 || plan.ArchivedHistoryRows["run_workspace_checkpoints"] != 1 {
+		t.Fatalf("could not plan exact additive ScyllaDB restore for the approved workload: %v", err)
+	}
+	var archived, digest string
+	var size int64
+	var count int
+	var saved time.Time
+	err = c.admin.QueryRowContext(t.Context(), `SELECT COALESCE(archive_id,''), sha256, archive_bytes, archive_chunks, saved_at
+		FROM run_workspace_checkpoints WHERE run_id=?`, runID).Scan(&archived, &digest, &size, &count, &saved)
+	if err != nil || audit.RowCounts["run_workspace_checkpoints"] == 0 || len(plan.Checkpoints) != 1 {
+		t.Fatalf("SQL 065 plan has no original persisted MySQL checkpoint inventory: %v", err)
+	}
+	checkpoint := plan.Checkpoints[0]
+	if checkpoint.RunID != runID || checkpoint.OriginalArchiveID != archived || checkpoint.ArchiveSHA256 != digest ||
+		checkpoint.ArchiveBytes != size || checkpoint.OriginalChunks != count || !checkpoint.SavedAt.Equal(saved) ||
+		checkpoint.NativeChunks <= 0 || len(checkpoint.NativeRowsSHA256) != 64 || len(checkpoint.OriginalManifestSHA256) != 64 {
+		t.Fatal("SQL 065 plan did not preserve the checkpoint bound to the original MySQL Run")
+	}
+	if replay, err := invoke(true, auditSHA); err != nil || !bytes.Equal(replay, raw) {
+		t.Fatalf("SQL 065 restore plan changed on independently pinned replay: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "verified-runtime-restore-plan.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := restore(migrationRuntimeRestoreVerify, file, plan.PlanSHA256); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "native readback is missing the approved historical restore preparation") {
+		t.Fatalf("SQL 065 archived resume must reproduce the real plan and refuse its unpopulated target: %v", err)
+	}
+	t.Log("SQL065 reconstructed the plan from the authenticated SQL053 archive and rejected the unpopulated historical destination")
+	f.assertSourceFrozen(t)
+	t.Log("SQL065 restore plan preserved original Run ID and bound dispatch, approval, Runner artifact and ordinary workspace archive bytes")
+	if os.Getenv(scyllaRuntimeRestoreCommitFixtureEnv) == "1" {
+		f.verifyScyllaMySQLRuntimeRestoreCommit(t, c, restore, file, plan)
+	}
 }

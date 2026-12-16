@@ -39,6 +39,14 @@ KEYSPACE = "mantis_test_mysql_scylla_stage"
 ADMIN, STAGER, READER = "cassandra", "fixture_stage", "fixture_verify"
 AUDITOR = "fixture_scylla_return_auditor"
 RESTORER = "fixture_scylla_post_write_restorer"
+HISTORICAL_RESTORER = "fixture_historical_restorer"
+HISTORICAL_PROJECT = "mysql-scylla-original-project"
+HISTORICAL_PROOF = "mantis_execution_mysql_stage_rows"
+HISTORICAL_TABLES = {HISTORICAL_PROOF, "mantis_execution_mysql_run_aliases", "mantis_execution_run_commands",
+                     "mantis_execution_run_index", "mantis_execution_run_index_buckets", "mantis_execution_artifact_blobs",
+                     "mantis_execution_artifact_chunks", "mantis_execution_workspace_checkpoint_chunks"}
+HISTORICAL_PREVIOUS = {"historical-apply": "bootstrap", "historical-verify": "historical-apply",
+                       "historical-publish": "historical-verify", "historical-seal": "historical-publish"}
 DECISION = "fixture_scylla_recommission_decision"
 DECISION_PASSWORD = "MANTIS_EXECUTION_SCYLLADB_RETURN_RECOMMISSION_DECISION_PASSWORD"
 DECISION_TABLE = "mantis_execution_mysql_worker_recommission"
@@ -888,6 +896,82 @@ client_encryption_options:
                     "fixture still has an authenticated non-auditor client")
         self.record(phase=phase, **evidence)
 
+    def historical_transition(self, phase):
+        require(self.state["phase"] == HISTORICAL_PREVIOUS[phase] and self.state["mode"] == "product",
+                "fixture historical maintenance phase is stale, interrupted or out of order")
+        require(os.getenv(FIXTURE + "KEYSPACE") == KEYSPACE and os.getenv(FIXTURE + "ADMIN_USERNAME") == ADMIN,
+                "historical maintenance requires the exact disposable keyspace and administrator")
+        plan_file = Path(os.getenv(CONTROL + "HISTORICAL_PLAN_FILE", "")).resolve(strict=True)
+        require(plan_file.is_relative_to(self.root / "test-tmp"), "historical maintenance requires the owned fixture plan")
+        raw = private_file(plan_file, secret=True)
+        plan = json.loads(raw)
+        require(isinstance(plan, dict), "historical maintenance requires a fixture plan object")
+        counts = plan.get("nativeRowCounts")
+        require(plan.get("kind") == "scylladb-mysql-runtime-restore-plan" and plan.get("version") == 3
+                and plan.get("runtimeWriterAuthorized") is False and isinstance(counts, dict)
+                and HISTORICAL_PROOF in counts and counts.keys() <= HISTORICAL_TABLES
+                and all(type(count) is int and count > 0 for count in counts.values()),
+                "historical maintenance received an unrelated plan or table inventory")
+        source = plan["binding"]["source"]
+        require(isinstance(source, dict) and source.get("projectId") == HISTORICAL_PROJECT and source.get("keyspace") == KEYSPACE,
+                "historical maintenance plan targets another project or keyspace")
+        identity = sha(raw)
+        require(phase == "historical-apply" or self.state.get("historical_plan_sha256") == identity,
+                "historical maintenance plan changed after provisioning")
+        admin = (ADMIN, setting(FIXTURE + "ADMIN_PASSWORD", BOOTSTRAP_SECRET))
+        auditor = (AUDITOR, setting(CONTROL + "AUDITOR_PASSWORD", GO_SECRET))
+        restorer = (HISTORICAL_RESTORER, setting("MANTIS_EXECUTION_SCYLLADB_RUNTIME_RESTORE_RESTORER_PASSWORD", GO_SECRET))
+        require(auditor[1] != restorer[1], "historical fixture credentials must be independent")
+        closed = {ADMIN: (True, False), STAGER: (False, False), READER: (False, False), AUDITOR: (False, True)}
+        enabled = dict(closed, **{HISTORICAL_RESTORER: (False, True)})
+        locked = dict(closed, **{HISTORICAL_RESTORER: (False, False)})
+        before, after = {"historical-apply": (closed, enabled), "historical-verify": (enabled, locked),
+                         "historical-publish": (locked, enabled), "historical-seal": (enabled, closed)}[phase]
+        tables = tuple(sorted(counts))
+        self.ready("product", auditor)
+        self.roles(before, auditor)
+        self.record(phase=phase + "-pending", historical_plan_sha256=identity)
+        self.stop("product")
+        self.start("socket")
+        self.ready("socket")
+        self.roles(before)
+        self.check_container("socket")
+        self.step = f"performing isolated {phase} role change"
+        if phase == "historical-apply":
+            grants = "\n".join(f"GRANT {permission} ON TABLE {KEYSPACE}.{table} TO {HISTORICAL_RESTORER};"
+                               for table in tables for permission in ("SELECT", "MODIFY"))
+            self.cql(f"CREATE ROLE {HISTORICAL_RESTORER} WITH LOGIN=true AND SUPERUSER=false AND PASSWORD='{restorer[1]}';\n" + grants)
+            self.exact_grants(HISTORICAL_RESTORER, tables)
+        elif phase == "historical-verify":
+            self.exact_grants(HISTORICAL_RESTORER, tables)
+            self.cql(f"ALTER ROLE {HISTORICAL_RESTORER} WITH LOGIN=false;")
+        elif phase == "historical-publish":
+            self.exact_grants(HISTORICAL_RESTORER, tables)
+            revocations = "\n".join(f"REVOKE {permission} ON TABLE {KEYSPACE}.{table} FROM {HISTORICAL_RESTORER};"
+                                    for table in tables if table != HISTORICAL_PROOF for permission in ("SELECT", "MODIFY"))
+            self.cql(revocations + f"\nALTER ROLE {HISTORICAL_RESTORER} WITH LOGIN=true;")
+            self.exact_grants(HISTORICAL_RESTORER, (HISTORICAL_PROOF,))
+        else:
+            self.exact_grants(HISTORICAL_RESTORER, (HISTORICAL_PROOF,))
+            self.cql(f"DROP ROLE {HISTORICAL_RESTORER};")
+        self.roles(after)
+        self.stop("socket")
+        self.start("product")
+        self.ready("product", auditor)
+        self.roles(after, auditor)
+        if after == enabled:
+            self.identity(restorer)
+            self.exact_grants(HISTORICAL_RESTORER, tables if phase == "historical-apply" else (HISTORICAL_PROOF,), credentials=restorer)
+        else:
+            require(self.cql("SELECT host_id FROM system.local;", credentials=restorer, allow_failure=True),
+                    "retired historical restorer did not return an explicit authentication refusal")
+        require(self.cql("SELECT host_id FROM system.local;", credentials=admin, allow_failure=True),
+                "historical maintenance reopened the administrator login")
+        clients = self.cql("SELECT username FROM system.clients;", credentials=auditor)
+        require(all(row == (AUDITOR,) for row in table_rows(clients, ("username",))),
+                "fixture still has an authenticated non-auditor client")
+        self.record(phase=phase)
+
     def cleanup(self):
         item = self.inspect("container", self.name, missing=True)
         if item is not None:
@@ -904,7 +988,7 @@ client_encryption_options:
 
 
 def main():
-    require(len(sys.argv) == 2 and sys.argv[1] in ("bootstrap", *PREVIOUS, "cleanup"),
+    require(len(sys.argv) == 2 and sys.argv[1] in ("bootstrap", *PREVIOUS, *HISTORICAL_PREVIOUS, "cleanup"),
             "expected a fixture bootstrap, restore, recommission, cutover or cleanup phase")
     phase = sys.argv[1]
     fixture = Fixture()
@@ -921,6 +1005,8 @@ def main():
                 fixture.bootstrap()
             elif phase == "cleanup":
                 fixture.cleanup()
+            elif phase in HISTORICAL_PREVIOUS:
+                fixture.historical_transition(phase)
             else:
                 fixture.transition(phase)
         except (Refusal, OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as error:

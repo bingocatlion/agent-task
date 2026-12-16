@@ -398,7 +398,11 @@ func (r *RunsRepo) RestoreCheckpointWorkspaceBinding(runID, token, host, root st
 }
 func (r *RunsRepo) CheckpointWorkspaceRunIDs() []string {
 	var ids []string
-	r.DB.Model(&WorkspaceCheckpoint{}).Pluck("run_id", &ids)
+	query := r.DB.Model(&WorkspaceCheckpoint{})
+	if r.scyllaMySQLRuntime != nil {
+		query = query.Where("run_id IN (?)", r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).Select("id"))
+	}
+	query.Pluck("run_id", &ids)
 	return ids
 }
 
@@ -506,6 +510,11 @@ func (r *RunsRepo) leaseRenewalClock(now time.Time) any {
 // the idle sweep saves and reclaims it on its next pass.
 func (r *RunsRepo) ReleaseWorkspace(runID string, now time.Time) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if r.scyllaMySQLRuntime != nil {
+			if _, err := r.takeRunForUpdate(tx, runID); err != nil {
+				return err
+			}
+		}
 		row := WorkspaceCheckpoint{RunID: runID, LastUsedAt: now}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 			return err

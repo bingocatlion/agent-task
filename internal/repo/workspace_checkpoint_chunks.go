@@ -10,6 +10,8 @@ import (
 	"io"
 	"time"
 
+	"agentflow/internal/executionstorage"
+
 	"gorm.io/gorm"
 )
 
@@ -31,6 +33,9 @@ func (workspaceCheckpointChunk) TableName() string { return "run_workspace_check
 // cannot replace the previous archive. Crashed staging rows expire on the next
 // save; deleting a run also deletes all its chunks.
 func (r *RunsRepo) SaveWorkspaceCheckpointStream(runID, token string, now time.Time, source io.Reader) error {
+	if !r.ScyllaMySQLRuntimeRunWritable(runID) {
+		return executionstorage.ErrScyllaMySQLRuntimeAuthority
+	}
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		return err

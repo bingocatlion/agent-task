@@ -369,6 +369,9 @@ if (( cancelled_unclaimed )); then
 elif (( checkpoint_rework )); then
   test_name=TestMySQLScyllaProjectReverseRows
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_ROWS=checkpoint-rework
+  if [[ ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_COMMIT:-} == 1 ]]; then
+    export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
+  fi
 else
   test_name=TestMySQLScyllaReverseNativeIssueDispatch
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_NATIVE_ISSUE_DISPATCH=1
@@ -402,6 +405,11 @@ if (( checkpoint_rework )); then
      ! grep -Fq 'CHECKPOINT_REWORK restored approved SQL 060 archive into an isolated workspace using the independent reader' "$scratch/test.raw" ||
      ! grep -Fq 'CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence' "$scratch/test.raw"; then
     printf 'Missing verified ScyllaDB checkpoint rework evidence or encountered a skipped test\n' >> "$scratch/test.raw"
+    exit 1
+  fi
+  if [[ ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_COMMIT:-} == 1 ]] &&
+     ! grep -Fq 'SQL065 independently verified historical publication, original dispatch and artifact bytes with both runtime writers fenced' "$scratch/test.raw"; then
+    printf 'Missing verified SQL 065 historical restore publication evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   exit 0

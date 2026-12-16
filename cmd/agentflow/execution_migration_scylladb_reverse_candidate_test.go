@@ -163,6 +163,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 		if f.recoveryFixture != nil {
 			f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, "recovery", run)
 		}
+		if len(report.RunTimePrecisionGaps) != 0 {
+			t.Logf("CHECKPOINT_REWORK verified exact archived Run times and their MySQL projections: %v", report.RunTimePrecisionGaps)
+		}
 		t.Log("CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence")
 		return
 	}

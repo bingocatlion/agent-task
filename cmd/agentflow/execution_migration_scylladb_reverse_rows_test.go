@@ -449,6 +449,21 @@ func (f mysqlScyllaHandoffFixture) assertScyllaReverseReworkRows(t *testing.T, r
 	if err != nil {
 		t.Fatal(err)
 	}
+	var nativeRun, projectedRun bool
+	for _, row := range input.RequiredNative {
+		if row.Table != "mantis_execution_run_commands" {
+			continue
+		}
+		index := slices.Index(row.Columns, `"run_payload"`)
+		if index < 0 {
+			t.Fatal("missing Run graph in the native reverse archive")
+		}
+		raw := row.Cells[index]
+		var archived domain.Run
+		if json.Unmarshal(raw, &archived) == nil && archived.ID == run.ID {
+			nativeRun = archived.CreatedAt.Equal(run.CreatedAt)
+		}
+	}
 	secondBlob := domain.RunnerOutputBlobID(second, "report.bin", 1)
 	var logIDs, telemetryIDs []string
 	var artifacts, blobs, originalEvent, finalGate int
@@ -464,6 +479,8 @@ func (f mysqlScyllaHandoffFixture) assertScyllaReverseReworkRows(t *testing.T, r
 			if value("log_sequence") != int64(22) || value("telemetry_sequence") != int64(22) {
 				t.Fatal("reworked Run lost its cumulative high water mark")
 			}
+			projected, ok := value("created_at").(time.Time)
+			projectedRun = ok && projected.Equal(run.CreatedAt.Truncate(time.Microsecond))
 		}
 		if value("run_id") != run.ID {
 			continue
@@ -532,6 +549,9 @@ func (f mysqlScyllaHandoffFixture) assertScyllaReverseReworkRows(t *testing.T, r
 		artifacts != 4 || blobs != 2 || originalEvent != 1 || finalGate != 1 {
 		t.Fatalf("missing original/final task, audit, gate or attempt artifact from the typed rework history: %v %v %d %d %d %d",
 			logIDs, telemetryIDs, artifacts, blobs, originalEvent, finalGate)
+	}
+	if !nativeRun || !projectedRun {
+		t.Fatal("reworked Run lost its exact archived creation instant or its declared MySQL projection")
 	}
 	f.assertSourceFrozen(t)
 }

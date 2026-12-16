@@ -345,7 +345,7 @@
     "observedStatus": "completed",
     "runtimeWriterAuthorized": false,
     "scope": "Bind the independently verified SQL 062 baseline and two distinct locked and inert API/Worker accounts to a separate immutable prepared decision. Hosted proof requires both positive checkpoints.",
-    "remaining": "Authenticated three-store validation, exact ordinary grant manifests and startup decision; exercise production binaries, durable write, restart and rollback.",
+    "remaining": "Role-specific grants and startup verification, then real project/Runner/approval writes, ordinary restart and rollback.",
     "conclusion": "failure",
     "startupRefused": true,
     "positivePreparationReached": false,
@@ -364,8 +364,35 @@
       "sourceCommit": "d254ef4e60334019bc731e399042efa22765116a",
       "runId": 49752456589,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49752456589",
-      "observedStatus": "in_progress",
-      "reason": "Match the explicitly typed ordinary-return fence from both negative startup assertions. All writer deny predicates are unchanged. Add focused API and Worker regression checks."
+      "observedStatus": "completed",
+      "reason": "Match the explicitly typed ordinary-return fence from both negative startup assertions. All writer deny predicates are unchanged. Add focused API and Worker regression checks.",
+      "conclusion": "success",
+      "integratedCommit": "f5bc617eb8402e5c345cc7440c3be9ab291fb455",
+      "verifiedIntegratedSourceFileBlobs": 20,
+      "checkpointTestSeconds": 94.74,
+      "ordinaryReturnState": "prepared",
+      "runtimeWriterAuthorized": false,
+      "fixtureExitCode": 0,
+      "cleanupExitCode": 0,
+      "evidenceSHA256": {
+        "run-state.json": "30d9e851f5ecfdb10ac1a9ec865704da75064b3b2005595550afc8a7591e5e34",
+        "artifact/candidate.txt": "fa431a530abb073d8b917fd181a3919582e1798fe91cb4d2d3dc82c81c55a85d",
+        "artifact/binaries.sha256": "ddc5af9137dc6a05d60a6a15217741316d45d7f1bc28ab8b91ad29397d895e66",
+        "artifact/checkpoint-recovery/test.log": "8c98710d2aca79f2ca72800a419ae6cddac70dc0accb77f4a97a68083e1a58d1",
+        "artifact/checkpoint-recovery/fixture.log": "fb950c4a803e99bf77d8833960074eb0576c755da9fa736bdf21aa5d2af028fc",
+        "artifact/checkpoint-recovery/cleanup.log": "cd7ba3df22535d7730093cbc3cf7826ce499b050ccbfb1041de7fb707ca32088"
+      }
     }
+  },
+  "sql064FirstWriteGrantReleaseCandidate": {
+    "sourceCommit": "61ba79e6791fb385a2b8ced290ace53ebb580cb9",
+    "workflowCommit": "e47b72d727f3e78738dbcc802ab6949bc8c68195",
+    "runId": 49754872322,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49754872322",
+    "observedStatus": "in_progress",
+    "runtimeWriterAuthorized": false,
+    "verifiedLocally": "Targeted Go race tests and an isolated native MySQL 8.4.13 audit verified separate exact locked TLS account manifests and ordinary startup refusal. The local probe rejected cross-role writes, journal writes, missing expected writes and missing TLS requirements.",
+    "expectedHostedEvidence": "SQL064 independently verified exact role-specific MySQL execution grants and kept ordinary startup fenced",
+    "remaining": "Authenticated three-store proof, then an ordinary runtime authority and real authenticated execution, restart, new writes, and rollback evidence."
   }
 }

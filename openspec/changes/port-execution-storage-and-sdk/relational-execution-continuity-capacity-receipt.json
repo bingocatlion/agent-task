@@ -1501,7 +1501,7 @@
     "fixtureSourceCommit": "5678ac88fbeb947e18f1f7be8f0f15938c197d2b",
     "runId": 49752793864,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49752793864",
-    "observedStatus": "queued",
+    "observedStatus": "completed",
     "scope": "Hosted Linux ARM64 single host; pinned native-AIO MySQL 8.4.13, two authenticated Execution APIs and a native Runner. This is a controlled comparison separate from the intended physical target deployment.",
     "workload": {
       "rounds": 3,
@@ -1514,7 +1514,33 @@
       "python": 7,
       "node": 7
     },
-    "remaining": "Verify complete workload, server p95, owned database outage and recovery, and resource cleanup in the hosted artifact. Target topology recovery and capacity remain open."
+    "remaining": "Verify complete workload, server p95, owned database outage and recovery, and resource cleanup in the hosted artifact. Target topology recovery and capacity remain open.",
+    "conclusion": "failure",
+    "warmupHTTPStatus": 201,
+    "preparedMeasuredRounds": 0,
+    "nativeInnoDBAioEnabled": true,
+    "cleanupPassed": true,
+    "failure": "The warmup receipt parser read just the first Server-Timing field. Execution emits the execution_system metric in a separate field, so the 201 receipt failed fixture preflight before any measured round.",
+    "evidenceSHA256": {
+      "run-state.json": "8954e63a500b141cab025265adf6e2c9882095aac776c610cece78698268826c",
+      "artifact/candidate.txt": "3f11331cd1118840d9859853f5bd619258fd78cfb3a8b1d077afb0309bc42459",
+      "artifact/binaries.sha256": "7d00378bebd24e8cb668f77ebdd9248c217fc07177792348d7e510afd60ebe58",
+      "artifact/binaries-build.txt": "ca18f9d45ebaaf3bdedd15d2404c2226a2a9172e204783b879b893b635722082",
+      "artifact/fixture/summary.json": "a760668fdafa865b0d59556d59bc1eeb0c7fd1b1609f63b884cd753abbc45f36",
+      "artifact/fixture/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "artifact/fixture/execution-api.log": "b938540aff66fe6e9e409e70ca7abd9d25a730e3cd23f05e1abd59fe1c507eba"
+    },
+    "timingHeaderRetry": {
+      "sourceCommit": "6bd69c7c3d1315b0572c004a27f8a4c121ab9bab",
+      "runId": 49754166050,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49754166050",
+      "observedStatus": "in_progress",
+      "scope": "Join repeated Server-Timing fields for warmup and recovery while retaining a unique positive execution_system measurement and identity checks. The canonical capacity gate and workload are unchanged.",
+      "localFixtureChecks": {
+        "python": 8,
+        "node": 7
+      }
+    }
   },
   "integratedStorageSmoke": {
     "sourceCommit": "cb4642d536f61418717a555c67de4bc09f92f233",

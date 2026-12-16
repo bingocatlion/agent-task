@@ -178,5 +178,22 @@
         "artifact/native-chain/cleanup.log": "910c4710c4c6f32be6ae7d60ea2c16bb56ef696c737d00c2e23bc7d2c20d79f4"
       }
     }
+  },
+  "multiApprovalCandidate": {
+    "sourceCommit": "a2481644b65f0369ccd2055b39ffc4eddd8e12a8",
+    "runId": 49755150990,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49755150990",
+    "observedStatus": "in_progress",
+    "localRaceSuites": 5,
+    "localNegativeShapeAndCodecCases": 15,
+    "scope": "Supported linear native Shell chains with multiple ordered gates retain prior gate receipts, writer roles, worker-generation fences, original Runner workspace and original Hub task. Existing zero or single gate evidence keeps its prior format.",
+    "expectedHostedCases": [
+      "three prior terminal approve, reject and cancel cases",
+      "three prior intermediate approve, reject and cancel cases",
+      "multiple approved gates and terminal approval",
+      "second gate rejection",
+      "second gate cancellation"
+    ],
+    "remaining": "Authenticated fixture gate evidence and integration. Generic DAG and rework remain separate."
   }
 }

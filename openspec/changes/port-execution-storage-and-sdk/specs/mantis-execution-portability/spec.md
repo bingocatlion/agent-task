@@ -222,6 +222,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** an independent frozen reader reproduces the receipt byte for byte, and mixed unproved precision gaps or a modified source projection prevent the decision
 - **AND** the receipt keeps ordinary runtime writes fenced until a separate authorization
 
+#### Scenario: Prepare separate ordinary execution identities for a MySQL return
+
+- **WHEN** the operator presents the exact independently verified SQL 062 baseline and proposes distinct locked MySQL API and Worker accounts
+- **THEN** the scoped SQL 063 operation binds one immutable preparation decision to that baseline and the two account identities while the three-store fences still hold
+- **AND** the accounts have no direct, inherited or proxied privileges during preparation, and changes to the baseline or a conflicting preparation decision are rejected
+- **AND** an independent read-only account reproduces the decision, and both ordinary startup roles remain fenced pending separately verified runtime authorization
+
 #### Scenario: Restore an audited project setting to the original ScyllaDB store
 
 - **WHEN** the operator supplies the exact authorization and write audit for the sole project while both MySQL stores remain fenced

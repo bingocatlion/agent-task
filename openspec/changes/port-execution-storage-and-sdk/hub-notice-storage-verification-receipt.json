@@ -1,0 +1,29 @@
+{
+  "openSpecTask": "2.1",
+  "verifiedSource": "a6b8549c01508a4bede879a302b97c569b3e2d86",
+  "fixture": "Disposable native macOS ARM64 MySQL 8.4.13 loopback schema for the legacy repo.Open contract, plus two isolated SQLite stores for HTTP authorization. No external provider writes.",
+  "mysqlVersion": "8.4.13",
+  "verified": [
+    "An accepted notice keeps its original delivery ID and timestamp while the same bot configuration row is locked. A changed request with the same key is refused. A fresh notice still waits for the config lock and the already deleted bot cannot replay.",
+    "The queue reconciles committed, rolled back and cancelled-after-commit receipt outcomes. The HTTP path uses the injected notice store, preserves the Worker gate, and resolves authorization against the primary project store."
+  ],
+  "raceTests": [
+    "TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked",
+    "TestHubNoticeQueueReconcilesCommitReply",
+    "TestHubEventNoticeUsesInjectedStoreAndPreservesWorkerGate",
+    "TestHubEventNoticeKeepsPrimaryProjectAuthorityWithSelectedExecutionProjects"
+  ],
+  "pass": 4,
+  "skips": 0,
+  "repoAndHTTPTestExitCode": 0,
+  "ownedMySQLShutdownExitCode": 0,
+  "evidenceSHA256": {
+    "source.txt": "5cd674a35ff39a8ccaee93cbbd2ec663b175571e4078e57397c777c8765c792e",
+    "mysql-runtime.tsv": "0616bf5766569dfbd68aab61e4c67861cfbee47ced824088c01f83e2e16068a7",
+    "repo-race.log": "eaec4515507b5ba9b3bde05e34dc1193aeb7237a685dd65eccf92ca7ce1cb193",
+    "http-race.log": "7d934387dc99a3c50b94e288727b3a3805e3e89fa7bdf811d2837ca0125d2d23",
+    "status.log": "6ed4ab0d2c958b2db901af89faa291176e0fdbbd71b7c5af2463bad0985da57d",
+    "profile.log": "f7354c75e5d74680e8319f5b1bb2777c46289ea632f5e8415d140ade86b3032c"
+  },
+  "remaining": "This closes a specific skipped MySQL notification contract within 2.1. Remaining execution domain interfaces and topology checks continue."
+}

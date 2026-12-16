@@ -127,3 +127,30 @@ func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
 		t.Fatalf("proposal settlement = %+v", settled)
 	}
 }
+
+func TestEvolutionWaitingReplayKeepsItsGateDuringSourceStorageFailure(t *testing.T) {
+	env := newEvoTestEnv(t)
+	const projectID, proposalID = "evo-p", "evp-waiting-on-source"
+	const sourceID, replayRunID = "gate-source", "gate-replay-run"
+	env.seedRun(t, sourceID, "succeeded", "succeeded", "")
+	env.seedValidatingProposal(t, proposalID)
+	env.seedReplay(t, proposalID, sourceID, domain.Run{
+		ID: replayRunID, WorkflowID: env.wf.ID, WorkflowSnapshot: env.wf, Status: "waiting",
+		Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "waiting_approval"}},
+	})
+	replay := env.store.EvoReplays(proposalID)[0]
+	now := time.Now().UTC()
+	replay.WaitingSince = now.Add(-2 * evoDefaultWaitGrace)
+	if err := env.store.PutEvoReplay(replay); err != nil {
+		t.Fatal(err)
+	}
+	reads := &replaySnapshotFixture{RunsRepo: env.store.RunsRepo, unavailableID: sourceID}
+	ExecutionHTTPStorage{Runs: reads, Projects: env.store.ProjectsRepo}.configure(env.h.deps)
+	proposal := env.h.sweepProposal(domain.EvoProposal{ID: proposalID, ProjectID: projectID}, now)
+	stored, exists := env.store.RunState(replayRunID)
+	if proposal.Status != domain.EvoProposalValidating || len(proposal.Replays) != 1 ||
+		proposal.Replays[0].Outcome != "" || !proposal.Replays[0].WaitingSince.Equal(replay.WaitingSince) ||
+		!exists || stored.Status != "waiting" || stored.CancelRequested {
+		t.Fatalf("source outage changed the active gate: proposal=%+v run=%+v", proposal, stored)
+	}
+}

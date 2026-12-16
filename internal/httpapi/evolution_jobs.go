@@ -788,11 +788,7 @@ func (h *evolutionHandlers) assetRework(run domain.Run, asset evoAsset) string {
 // only answered when the source run continued past the same node. A gate
 // raised by a node the asset shapes stays open: that is the candidate's own
 // behavior and the wait grace turns it into a blocked sample.
-func (h *evolutionHandlers) autoApproveReplayGates(projectID, sourceID string, run domain.Run, asset evoAsset) bool {
-	source, status := h.readEvolutionRun(sourceID, projectID)
-	if status != http.StatusOK || source.ExecutionContext.IsEvolutionReplay() {
-		return false
-	}
+func (h *evolutionHandlers) autoApproveReplayGates(source, run domain.Run, asset evoAsset) bool {
 	shaped := h.assetNodeIDs(run, asset)
 	approved := false
 	for id, nr := range run.Nodes {
@@ -932,6 +928,15 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				break
 			}
 			if evolution.ReplayWaiting(run) {
+				source, sourceStatus := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
+				if sourceStatus == http.StatusServiceUnavailable {
+					*r = before
+					continue
+				}
+				if sourceStatus == http.StatusForbidden || source.ExecutionContext.IsEvolutionReplay() {
+					blockReplay(r, now, "原运行与提案项目或回放样本不匹配")
+					break
+				}
 				if assetOK && evoFeedbackSampleGroup(*r) {
 					if node, verdict := h.deliberateAssetVerdict(run, asset); node != "" {
 						// Rework budget spent and the improved node still
@@ -946,7 +951,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 						break
 					}
 				}
-				if assetOK && h.autoApproveReplayGates(p.ProjectID, r.SourceRunID, run, asset) {
+				if assetOK && sourceStatus == http.StatusOK && h.autoApproveReplayGates(source, run, asset) {
 					r.Status = "running"
 					r.WaitingSince = time.Time{}
 					break

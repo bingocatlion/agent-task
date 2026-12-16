@@ -66,11 +66,13 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
 
 test('records optional Mongo dispatch stages without changing the service gate', () => {
   const header = 'execution_system;dur=98.999, execution_dispatch_prepare;dur=5.115, ' +
-    'execution_dispatch_engine;dur=81.300, execution_dispatch_mongo_admission_wait;dur=2.100, ' +
+    'execution_dispatch_engine;dur=81.300, execution_dispatch_engine_prepare;dur=2.200, ' +
+    'execution_dispatch_engine_finalize;dur=0.900, execution_dispatch_mongo_admission_wait;dur=2.100, ' +
     'execution_dispatch_mongo_transaction;dur=78.200, execution_dispatch_mongo_retry;dur=64.200';
   assert.equal(readExecutionTiming(header), 98.999);
   assert.deepEqual(readNativeDispatchTiming(header), {
-    stages: { execution_dispatch_prepare: 5.115, execution_dispatch_engine: 81.3, execution_dispatch_mongo_admission_wait: 2.1,
+    stages: { execution_dispatch_prepare: 5.115, execution_dispatch_engine: 81.3, execution_dispatch_engine_prepare: 2.2,
+      execution_dispatch_engine_finalize: 0.9, execution_dispatch_mongo_admission_wait: 2.1,
       execution_dispatch_mongo_transaction: 78.2, execution_dispatch_mongo_retry: 64.2 },
     invalid: [],
   });

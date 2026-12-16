@@ -67,12 +67,17 @@ func (e *Engine) StartWithRepositories(ctx context.Context, workflowID, input st
 }
 
 type dispatchedRunStart struct {
-	request runstore.Dispatch
-	commit  func(context.Context, domain.Run) (domain.Run, bool, error)
+	request   runstore.Dispatch
+	commit    func(context.Context, domain.Run) (domain.Run, bool, error)
+	startedAt time.Time
 }
 
 func (e *Engine) StartDispatchedRun(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch runstore.Dispatch) (domain.Run, error) {
-	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, &dispatchedRunStart{request: dispatch}, nil)
+	start := &dispatchedRunStart{request: dispatch}
+	if runstore.DispatchTimingObserver(ctx) != nil {
+		start.startedAt = time.Now()
+	}
+	return e.startWithRepositories(ctx, workflowID, input, repositories, executionContext, start, nil)
 }
 
 func (e *Engine) startWithRepositories(ctx context.Context, workflowID, input string, repositories []domain.RepositoryContext, executionContext domain.TelemetryContext, dispatch *dispatchedRunStart, seed func(*domain.Run)) (domain.Run, error) {
@@ -428,6 +433,10 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 	} else if dispatch != nil {
 		var created bool
+		observe := runstore.DispatchTimingObserver(ctx)
+		if observe != nil && !dispatchStart.startedAt.IsZero() {
+			observe("engine_prepare", time.Since(dispatchStart.startedAt))
+		}
 		if dispatchStart.commit != nil {
 			r, created, err = dispatchStart.commit(ctx, r)
 		} else if usesKeyedDispatch {
@@ -437,6 +446,10 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		}
 		if err != nil || !created {
 			return r, err
+		}
+		if observe != nil && !dispatchStart.startedAt.IsZero() {
+			committedAt := time.Now()
+			defer func() { observe("engine_finalize", time.Since(committedAt)) }()
 		}
 	} else if autoAssign {
 		err = e.submitAutoAssignRun(r, candidates)

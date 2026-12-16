@@ -26,6 +26,8 @@ const nativeDispatchMetrics = [
   'execution_dispatch_enqueue',
   'execution_dispatch_attach',
   'execution_dispatch_engine',
+  'execution_dispatch_engine_prepare',
+  'execution_dispatch_engine_finalize',
   'execution_dispatch_sql_begin',
   'execution_dispatch_sql_gate',
   'execution_dispatch_sql_prepare',

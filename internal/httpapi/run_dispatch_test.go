@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+
+	"gorm.io/gorm"
 )
 
 func dispatchTestPlatform(t *testing.T) (*repo.Store, func(string) http.Handler) {
@@ -49,15 +52,27 @@ func dispatchTestHandlers(t *testing.T, store *repo.Store) func(string) http.Han
 }
 
 func TestDispatchRun_ReportsSQLTimingOnlyForNewDispatch(t *testing.T) {
-	_, platform := dispatchTestPlatform(t)
+	store, platform := dispatchTestPlatform(t)
 	handler := platform("sql-timing")
+	var eventReads atomic.Int32
+	if err := store.DB.Callback().Query().After("gorm:query").Register("count_dispatch_event_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "run_events" {
+			eventReads.Add(1)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	const path = "/api/runs/dispatch"
 	first := doJSON(t, handler, http.MethodPost, path, dispatchTestPayload, nil)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("new dispatch: %d %s", first.Code, first.Body.String())
 	}
+	if got := eventReads.Load(); got != 1 {
+		t.Fatalf("dispatch without subscribers should read the committed run once, got %d event queries", got)
+	}
 	timing := strings.Join(first.Header().Values("Server-Timing"), ",")
 	for _, stage := range []string{"execution_system", "execution_authentication", "execution_dispatch_command",
+		"execution_dispatch_engine_prepare", "execution_dispatch_engine_finalize",
 		"execution_dispatch_sql_begin", "execution_dispatch_sql_prepare", "execution_dispatch_sql_project",
 		"execution_dispatch_sql_persist", "execution_dispatch_sql_finish"} {
 		if strings.Count(timing, stage+";dur=") != 1 {
@@ -67,7 +82,7 @@ func TestDispatchRun_ReportsSQLTimingOnlyForNewDispatch(t *testing.T) {
 	replay := doJSON(t, handler, http.MethodPost, path, dispatchTestPayload, nil)
 	timing = strings.Join(replay.Header().Values("Server-Timing"), ",")
 	if replay.Code != http.StatusCreated || !strings.Contains(timing, "execution_system;dur=") ||
-		strings.Contains(timing, "execution_dispatch_sql_") {
+		strings.Contains(timing, "execution_dispatch_sql_") || strings.Contains(timing, "execution_dispatch_engine_finalize") {
 		t.Fatalf("idempotent replay: %d %s timing %q", replay.Code, replay.Body.String(), timing)
 	}
 }

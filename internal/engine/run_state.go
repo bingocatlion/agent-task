@@ -67,8 +67,10 @@ func (e *Engine) updateRunAtErr(id string, allowExpiredLease bool, mutate func(*
 		log.Printf("put run %s: %v", id, err)
 		return false, err
 	}
-	if current, ok := e.timeline().RunStreamView(id); ok {
-		e.publishRun(current)
+	if e.hasRunSubscribers(id) {
+		if current, ok := e.timeline().RunStreamView(id); ok {
+			e.publishRun(current)
+		}
 	}
 	if !wasSucceeded && r.Status == "succeeded" && r.ExecutionContext.ParentRunID == "" && !r.IsWorkspace() {
 		e.wakeRunClaimLoop()
@@ -196,7 +198,18 @@ func (e *Engine) wakeRunClaimLoop() {
 	}
 }
 
+// Subscribe reads its own snapshot and polls the durable position, including
+// a write that races between the initial read and registration.
+func (e *Engine) hasRunSubscribers(runID string) bool {
+	e.subMu.Lock()
+	defer e.subMu.Unlock()
+	return len(e.subs[runID]) != 0
+}
+
 func (e *Engine) publish(runID string) {
+	if !e.hasRunSubscribers(runID) {
+		return
+	}
 	current, ok := e.runLifecycle.RunState(runID)
 	if !ok {
 		return

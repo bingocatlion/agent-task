@@ -770,5 +770,509 @@
       "mantis-postgres-dispatch.UdyEBwsN/main-test.log": "29a8092e92cfcb56b7203ac811c410f72e45078c65f0b2de6aab6d2eee4ed269",
       "mantis-postgres-dispatch.UdyEBwsN/candidate-test.log": "bed06ff5832533d5d09d884056b26a3e4c3f174e90a683869b11d339dbdec045"
     }
+  },
+  "mysqlBatchedDispatchCapacity": {
+    "integratedCommit": "58fad59021c9652d48652633a5a0a50621199fef",
+    "verifiedSource": "6e577823ec22276ea1c770bcfd049978325eb6ab",
+    "control": "38ea8e56f70a2153b0792c6c6366d735f4d145f9",
+    "fixture": "Default-AIO MySQL 8.4.13 ARM64, 64 MiB effective max_allowed_packet, two execution processes and a real Runner on one physical host. Each arm ran concurrency 20 with 100 fresh keys.",
+    "arms": [
+      {
+        "arm": "candidate-1",
+        "gate": "passed",
+        "verified": {
+          "dispatch_create": 100,
+          "read_run": 100,
+          "dispatch_replay": 100,
+          "read_dispatch_key": 100
+        },
+        "serviceP95Ms": {
+          "dispatch_create": 93.093,
+          "read_run": 20.906,
+          "dispatch_replay": 32.895,
+          "read_dispatch_key": 20.241
+        },
+        "newDispatchClientP95Ms": 96.883,
+        "createStages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 4.955,
+            "p95_ms": 6.761,
+            "p99_ms": 7.672,
+            "max_ms": 7.961
+          },
+          "prepare": {
+            "samples": 100,
+            "p50_ms": 20.893,
+            "p95_ms": 26.125,
+            "p99_ms": 27.49,
+            "max_ms": 27.715
+          },
+          "command": {
+            "samples": 100,
+            "p50_ms": 24.176,
+            "p95_ms": 42.365,
+            "p99_ms": 46.682,
+            "max_ms": 47.52
+          },
+          "engine": {
+            "samples": 100,
+            "p50_ms": 53.675,
+            "p95_ms": 62.43,
+            "p99_ms": 69.228,
+            "max_ms": 69.777
+          },
+          "sql_begin": {
+            "samples": 100,
+            "p50_ms": 0.582,
+            "p95_ms": 1.669,
+            "p99_ms": 1.893,
+            "max_ms": 2.611
+          },
+          "sql_gate": {
+            "samples": 100,
+            "p50_ms": 1.577,
+            "p95_ms": 2.879,
+            "p99_ms": 3.608,
+            "max_ms": 4.616
+          },
+          "sql_prepare": {
+            "samples": 100,
+            "p50_ms": 3.131,
+            "p95_ms": 5.906,
+            "p99_ms": 6.413,
+            "max_ms": 7.466
+          },
+          "sql_project": {
+            "samples": 100,
+            "p50_ms": 0.555,
+            "p95_ms": 1.78,
+            "p99_ms": 2.633,
+            "max_ms": 2.633
+          },
+          "sql_persist": {
+            "samples": 100,
+            "p50_ms": 7.109,
+            "p95_ms": 8.156,
+            "p99_ms": 8.156,
+            "max_ms": 8.156
+          },
+          "sql_finish": {
+            "samples": 100,
+            "p50_ms": 1.385,
+            "p95_ms": 1.722,
+            "p99_ms": 2.3,
+            "max_ms": 2.3
+          },
+          "sql_batch_wait": {
+            "samples": 100,
+            "p50_ms": 9.271,
+            "p95_ms": 21.654,
+            "p99_ms": 27.087,
+            "max_ms": 27.963
+          },
+          "sql_batch_persist": {
+            "samples": 95,
+            "p50_ms": 7.109,
+            "p95_ms": 8.156,
+            "p99_ms": 8.156,
+            "max_ms": 8.156
+          }
+        },
+        "hostLoad": {
+          "before": [
+            8.99560546875,
+            19.2265625,
+            25.93310546875
+          ],
+          "after": [
+            8.99560546875,
+            19.2265625,
+            25.93310546875
+          ],
+          "logicalCPUs": 12
+        },
+        "recoveredOriginalIDs": 100,
+        "runnerTerminalVerified": true,
+        "evidenceSHA256": {
+          "mysql-capacity.json": "92c40da230deccfb812fde15d7f68bdf92015aaaca830c38cc180e5bc3a11353",
+          "mysql-recovery.json": "3321e0a7ae94114c59e6c63ae0b7f9c621aaee2938d210c2efd4cd21ec1f9457",
+          "mysql-runtime.tsv": "e376742c01238a39c1652083a770a07c5b5f14c05fcb694d3d3a5d161fce3d76"
+        }
+      },
+      {
+        "arm": "candidate-2",
+        "gate": "passed",
+        "verified": {
+          "dispatch_create": 100,
+          "read_run": 100,
+          "dispatch_replay": 100,
+          "read_dispatch_key": 100
+        },
+        "serviceP95Ms": {
+          "dispatch_create": 84.313,
+          "read_run": 18.322,
+          "dispatch_replay": 27.321,
+          "read_dispatch_key": 18.913
+        },
+        "newDispatchClientP95Ms": 87.75,
+        "createStages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 5.126,
+            "p95_ms": 8.62,
+            "p99_ms": 8.928,
+            "max_ms": 9.996
+          },
+          "prepare": {
+            "samples": 100,
+            "p50_ms": 18.491,
+            "p95_ms": 22.654,
+            "p99_ms": 23.619,
+            "max_ms": 24.424
+          },
+          "command": {
+            "samples": 100,
+            "p50_ms": 21.348,
+            "p95_ms": 43.064,
+            "p99_ms": 43.458,
+            "max_ms": 43.556
+          },
+          "engine": {
+            "samples": 100,
+            "p50_ms": 49.117,
+            "p95_ms": 59.155,
+            "p99_ms": 60.756,
+            "max_ms": 61.263
+          },
+          "sql_begin": {
+            "samples": 100,
+            "p50_ms": 0.519,
+            "p95_ms": 1.464,
+            "p99_ms": 1.768,
+            "max_ms": 3.906
+          },
+          "sql_gate": {
+            "samples": 100,
+            "p50_ms": 1.006,
+            "p95_ms": 3.701,
+            "p99_ms": 6.676,
+            "max_ms": 6.676
+          },
+          "sql_prepare": {
+            "samples": 100,
+            "p50_ms": 2.782,
+            "p95_ms": 7.457,
+            "p99_ms": 9.306,
+            "max_ms": 9.306
+          },
+          "sql_project": {
+            "samples": 100,
+            "p50_ms": 0.534,
+            "p95_ms": 1.6,
+            "p99_ms": 1.684,
+            "max_ms": 1.684
+          },
+          "sql_persist": {
+            "samples": 100,
+            "p50_ms": 6.601,
+            "p95_ms": 8.952,
+            "p99_ms": 8.952,
+            "max_ms": 8.952
+          },
+          "sql_finish": {
+            "samples": 100,
+            "p50_ms": 1.317,
+            "p95_ms": 1.491,
+            "p99_ms": 2.881,
+            "max_ms": 2.881
+          },
+          "sql_batch_wait": {
+            "samples": 100,
+            "p50_ms": 7.955,
+            "p95_ms": 20.415,
+            "p99_ms": 20.798,
+            "max_ms": 20.902
+          },
+          "sql_batch_persist": {
+            "samples": 95,
+            "p50_ms": 6.747,
+            "p95_ms": 8.952,
+            "p99_ms": 8.952,
+            "max_ms": 8.952
+          }
+        },
+        "hostLoad": {
+          "before": [
+            8.77880859375,
+            18.52783203125,
+            25.52685546875
+          ],
+          "after": [
+            9.51708984375,
+            18.51904296875,
+            25.482421875
+          ],
+          "logicalCPUs": 12
+        },
+        "recoveredOriginalIDs": 100,
+        "runnerTerminalVerified": true,
+        "evidenceSHA256": {
+          "mysql-capacity.json": "c2bad223802c5062c64e0f45f00d7170069ad65db83830b2dd0c06fdab0e74b7",
+          "mysql-recovery.json": "09e12a63fc3c80f9a477693e6c689f48fb58dc20103a8b69b09581fca07c2845",
+          "mysql-runtime.tsv": "e376742c01238a39c1652083a770a07c5b5f14c05fcb694d3d3a5d161fce3d76"
+        }
+      },
+      {
+        "arm": "control",
+        "gate": "failed",
+        "verified": {
+          "dispatch_create": 100,
+          "read_run": 100,
+          "dispatch_replay": 100,
+          "read_dispatch_key": 100
+        },
+        "serviceP95Ms": {
+          "dispatch_create": 352.945,
+          "read_run": 39.81,
+          "dispatch_replay": 51.408,
+          "read_dispatch_key": 30.441
+        },
+        "newDispatchClientP95Ms": 354.095,
+        "createStages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 9.947,
+            "p95_ms": 16.292,
+            "p99_ms": 16.606,
+            "max_ms": 16.614
+          },
+          "prepare": {
+            "samples": 100,
+            "p50_ms": 29.454,
+            "p95_ms": 56.68,
+            "p99_ms": 58.406,
+            "max_ms": 59.067
+          },
+          "command": {
+            "samples": 100,
+            "p50_ms": 120.608,
+            "p95_ms": 244.964,
+            "p99_ms": 277.507,
+            "max_ms": 278.673
+          },
+          "engine": {
+            "samples": 100,
+            "p50_ms": 149.953,
+            "p95_ms": 283.892,
+            "p99_ms": 315.345,
+            "max_ms": 319.874
+          },
+          "sql_begin": {
+            "samples": 100,
+            "p50_ms": 3.601,
+            "p95_ms": 13.918,
+            "p99_ms": 14.51,
+            "max_ms": 14.667
+          },
+          "sql_gate": {
+            "samples": 100,
+            "p50_ms": 93.524,
+            "p95_ms": 219.735,
+            "p99_ms": 246.313,
+            "max_ms": 255.99
+          },
+          "sql_prepare": {
+            "samples": 100,
+            "p50_ms": 4.269,
+            "p95_ms": 7.545,
+            "p99_ms": 15.051,
+            "max_ms": 16.198
+          },
+          "sql_project": {
+            "samples": 100,
+            "p50_ms": 0.709,
+            "p95_ms": 1.273,
+            "p99_ms": 1.639,
+            "max_ms": 1.904
+          },
+          "sql_persist": {
+            "samples": 100,
+            "p50_ms": 2.698,
+            "p95_ms": 5.197,
+            "p99_ms": 8.539,
+            "max_ms": 10.618
+          },
+          "sql_finish": {
+            "samples": 100,
+            "p50_ms": 3.285,
+            "p95_ms": 9.133,
+            "p99_ms": 11.771,
+            "max_ms": 12.634
+          },
+          "sql_retry": {
+            "samples": 100,
+            "p50_ms": 11.538,
+            "p95_ms": 21.276,
+            "p99_ms": 22.759,
+            "max_ms": 24.892
+          }
+        },
+        "hostLoad": {
+          "before": [
+            7.64404296875,
+            17.02880859375,
+            24.65625
+          ],
+          "after": [
+            8.39306640625,
+            17.0283203125,
+            24.611328125
+          ],
+          "logicalCPUs": 12
+        },
+        "recoveredOriginalIDs": 100,
+        "runnerTerminalVerified": true,
+        "evidenceSHA256": {
+          "mysql-capacity.json": "548bbfa3406f88fc067c13e37368cb5717754264e6a069cff50210098d988369",
+          "mysql-recovery.json": "92bd4602886a4978c8b557d0cfd4fd7e6b6c3c53150737d0b4ba7a391a6c8e27",
+          "mysql-runtime.tsv": "e376742c01238a39c1652083a770a07c5b5f14c05fcb694d3d3a5d161fce3d76"
+        }
+      },
+      {
+        "arm": "candidate-3",
+        "gate": "failed",
+        "verified": {
+          "dispatch_create": 100,
+          "read_run": 100,
+          "dispatch_replay": 100,
+          "read_dispatch_key": 100
+        },
+        "serviceP95Ms": {
+          "dispatch_create": 150.744,
+          "read_run": 31.738,
+          "dispatch_replay": 33.665,
+          "read_dispatch_key": 27.648
+        },
+        "newDispatchClientP95Ms": 152.932,
+        "createStages": {
+          "execution_authentication": {
+            "samples": 100,
+            "p50_ms": 5.419,
+            "p95_ms": 12.098,
+            "p99_ms": 12.479,
+            "max_ms": 12.684
+          },
+          "prepare": {
+            "samples": 100,
+            "p50_ms": 21.199,
+            "p95_ms": 29.346,
+            "p99_ms": 30.607,
+            "max_ms": 30.729
+          },
+          "command": {
+            "samples": 100,
+            "p50_ms": 27.447,
+            "p95_ms": 57.517,
+            "p99_ms": 97.154,
+            "max_ms": 97.176
+          },
+          "engine": {
+            "samples": 100,
+            "p50_ms": 56.155,
+            "p95_ms": 116.827,
+            "p99_ms": 133.863,
+            "max_ms": 135.274
+          },
+          "sql_begin": {
+            "samples": 100,
+            "p50_ms": 0.932,
+            "p95_ms": 2.092,
+            "p99_ms": 4.583,
+            "max_ms": 4.583
+          },
+          "sql_gate": {
+            "samples": 100,
+            "p50_ms": 1.737,
+            "p95_ms": 5.033,
+            "p99_ms": 10.023,
+            "max_ms": 10.023
+          },
+          "sql_prepare": {
+            "samples": 100,
+            "p50_ms": 3.782,
+            "p95_ms": 8.937,
+            "p99_ms": 23.935,
+            "max_ms": 23.935
+          },
+          "sql_project": {
+            "samples": 100,
+            "p50_ms": 0.741,
+            "p95_ms": 1.689,
+            "p99_ms": 3.53,
+            "max_ms": 3.53
+          },
+          "sql_persist": {
+            "samples": 100,
+            "p50_ms": 8.228,
+            "p95_ms": 11.783,
+            "p99_ms": 11.783,
+            "max_ms": 11.783
+          },
+          "sql_finish": {
+            "samples": 100,
+            "p50_ms": 2.155,
+            "p95_ms": 3.586,
+            "p99_ms": 3.586,
+            "max_ms": 3.586
+          },
+          "sql_batch_wait": {
+            "samples": 100,
+            "p50_ms": 10.15,
+            "p95_ms": 30.255,
+            "p99_ms": 43.763,
+            "max_ms": 43.765
+          },
+          "sql_batch_persist": {
+            "samples": 95,
+            "p50_ms": 9.947,
+            "p95_ms": 11.783,
+            "p99_ms": 11.783,
+            "max_ms": 11.783
+          }
+        },
+        "hostLoad": {
+          "before": [
+            9.37353515625,
+            16.4873046875,
+            24.15478515625
+          ],
+          "after": [
+            9.37353515625,
+            16.4873046875,
+            24.15478515625
+          ],
+          "logicalCPUs": 12
+        },
+        "recoveredOriginalIDs": 100,
+        "runnerTerminalVerified": true,
+        "evidenceSHA256": {
+          "mysql-capacity.json": "ef618e28e0a92743661065dbacadc6ac28abf1dddcdbb2912dfdd2e6e48d5c41",
+          "mysql-recovery.json": "89fb5891a8fc382e4aa1ed9c71eb787c5268142ab4f6c04ea0c9fefe301d6c5d",
+          "mysql-runtime.tsv": "e376742c01238a39c1652083a770a07c5b5f14c05fcb694d3d3a5d161fce3d76"
+        }
+      }
+    ],
+    "liveRaceCasesPassed": 5,
+    "nodeCasesPassed": 6,
+    "skips": 0,
+    "remaining": "Repeated capacity gate and target topology. No external cache was introduced.",
+    "evidenceSHA256": {
+      "capacity-comparison.json": "53104713d376cd656e8e2bcecb3adf12f5183877fd9a75b95344c17cac7a9c73",
+      "mysql-integration.log": "c6d3fcfb93a3c382ebc3de65f4300c2618b78f817b321e86a2ccd7fe6cf531ba",
+      "mysql-runtime.tsv": "e376742c01238a39c1652083a770a07c5b5f14c05fcb694d3d3a5d161fce3d76",
+      "source.txt": "19f30f543586605d4a1d02d3fbda5d0b5e8498f0780537f4b207831c79dee010",
+      "status.log": "4bb6cdafa654de605fd888ba4a6c198cdf5562ed119427138ec77ac96178f8cc"
+    }
   }
 }

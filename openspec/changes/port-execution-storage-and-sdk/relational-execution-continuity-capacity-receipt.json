@@ -2139,7 +2139,7 @@
     "workflowCommit": "32d59f07735ca956e18bac771679e7ae937c06ee",
     "runID": 49779526571,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49779526571",
-    "status": "in_progress",
+    "status": "completed",
     "previousComparisonRunID": 49771812312,
     "perRequestAnalysisSHA256": "be985f9df55e9e9ae7c88d19f88fab62522aad8f7a1147b3a8f741f60ced76da",
     "scope": "Same hosted Linux ARM64 runner with independently rebuilt binaries and one fresh pinned MySQL per arm, order A B B A, native Runner and unchanged strict server timing",
@@ -2150,6 +2150,191 @@
       "eventRows": 256,
       "deliberateWaitMilliseconds": 0
     },
-    "targetDeploymentTopologyVerified": false
+    "targetDeploymentTopologyVerified": false,
+    "conclusion": "failure",
+    "complete": true,
+    "capacityGatePassed": false,
+    "serverP95StrictlyBelowMs": 100,
+    "arms": [
+      {
+        "label": "01-A",
+        "createServiceP95Ms": [
+          79.336,
+          83.949,
+          99.457
+        ],
+        "replayServiceP95Ms": [
+          32.186,
+          30.437,
+          31.649
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          true
+        ],
+        "nativeRunnerSettledByRound": [
+          100,
+          100,
+          100
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true,
+        "redoFsyncsByRound": [
+          102,
+          126,
+          125
+        ],
+        "roundThreeServerP95Ms": {
+          "execution_dispatch_prepare": 26.482,
+          "execution_dispatch_sql_batch_wait": 20.924,
+          "execution_dispatch_sql_persist": 32.633,
+          "execution_dispatch_sql_finish": 2.217
+        }
+      },
+      {
+        "label": "02-B",
+        "createServiceP95Ms": [
+          86.329,
+          88.14,
+          122.981
+        ],
+        "replayServiceP95Ms": [
+          36.484,
+          39.767,
+          40.148
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          false
+        ],
+        "nativeRunnerSettledByRound": [
+          100,
+          100,
+          100
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true,
+        "redoFsyncsByRound": [
+          92,
+          101,
+          527
+        ],
+        "roundThreeServerP95Ms": {
+          "execution_dispatch_prepare": 39.652,
+          "execution_dispatch_sql_batch_wait": 17.56,
+          "execution_dispatch_sql_persist": 35.7,
+          "execution_dispatch_sql_finish": 3.012
+        }
+      },
+      {
+        "label": "03-B",
+        "createServiceP95Ms": [
+          82.791,
+          85.178,
+          100.311
+        ],
+        "replayServiceP95Ms": [
+          33.218,
+          36.759,
+          35.558
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          false
+        ],
+        "nativeRunnerSettledByRound": [
+          100,
+          100,
+          100
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true,
+        "redoFsyncsByRound": [
+          90,
+          98,
+          294
+        ],
+        "roundThreeServerP95Ms": {
+          "execution_dispatch_prepare": 30.861,
+          "execution_dispatch_sql_batch_wait": 15.249,
+          "execution_dispatch_sql_persist": 33.347,
+          "execution_dispatch_sql_finish": 1.688
+        }
+      },
+      {
+        "label": "04-A",
+        "createServiceP95Ms": [
+          86.062,
+          90.883,
+          156.012
+        ],
+        "replayServiceP95Ms": [
+          31.167,
+          31.883,
+          32.657
+        ],
+        "writeGatePassedByRound": [
+          true,
+          true,
+          false
+        ],
+        "nativeRunnerSettledByRound": [
+          100,
+          100,
+          100
+        ],
+        "originalReceiptsRecovered": 300,
+        "cleanupPassed": true,
+        "redoFsyncsByRound": [
+          110,
+          113,
+          118
+        ],
+        "roundThreeServerP95Ms": {
+          "execution_dispatch_prepare": 30.563,
+          "execution_dispatch_sql_batch_wait": 22.867,
+          "execution_dispatch_sql_persist": 11.848,
+          "execution_dispatch_sql_finish": 69.915
+        }
+      }
+    ],
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-abba-bounded.KHBeZA99",
+    "evidenceSHA256": {
+      "comparison.json": "680785a643334ff1024b016fb5580ed8cce3fa04f6d30802317316f0dad93abc",
+      "host.txt": "10a2507fdfd6bb44194bce0cae8eeecaa1dac03f66330e04d9b4ac9fa0d6ac80",
+      "build-A.txt": "b393152b73a7c6130f2139f3ed4c5af181283be61ada4b4c2f689d1ea5372c28",
+      "build-B.txt": "c91b9ffacff6f38968d26bf243dd163d2aacdd994ae85aee77b4de08832524a7",
+      "01-A/summary.json": "1f7a5a6ce1c3aa538c5e959c1576cd4241477f911457d0fee4625a9b380d9d1b",
+      "01-A/recovery.json": "1226600aa83edab09477baf67f1c0fbde19f06786d9b3dd01c6359184959074c",
+      "01-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "01-A/round-3.json": "9be70561c5446d00a652a6d862490b54feecf29dff06787e8aceff4c3f0a933a",
+      "01-A/round-1-host-and-gate.json": "5ffb4142f7272b9fd4b161102cd1bd41e7745483c755bf0c5639bb8fbe4794af",
+      "01-A/round-2-host-and-gate.json": "68a64bddf9f4884a2584ed1e99a10f70d9d6621c29a3f8ac0f5b893c9e53e822",
+      "01-A/round-3-host-and-gate.json": "ab9e03a9a49542a5f38056d6cb76d2fd10fde91fee73c3baf9808c7ad8ee7ad2",
+      "02-B/summary.json": "e105d07b10653eee0e3fa903aa64288f6de3dd1988670c7eb31579163117786e",
+      "02-B/recovery.json": "83fde7ac51fe53b3fa402dda53bf353fbd5bfb90860b800c2acbae008f88ab16",
+      "02-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "02-B/round-3.json": "f1e12f39dcf1faaa011d46b3d8dd112b1d851f1737ff6f3bbbbba63ca6387600",
+      "02-B/round-1-host-and-gate.json": "849970982bbecd5a3971d38a821575d187034f7ebd1f6dbc0d226e7ea206155e",
+      "02-B/round-2-host-and-gate.json": "e6c7159093d4295081825057f2dfef8fead8780fd0dc072c31c9f7c793383752",
+      "02-B/round-3-host-and-gate.json": "38b18c49d2f13b9d0fdc6c5a7587858632a4d199706d52f7442dd17b6dedfbff",
+      "03-B/summary.json": "d56cd8b6802b587bbca7fbda2a9d2244227d8c05469868d9da996cda613e0308",
+      "03-B/recovery.json": "6549a59330d99c6ebd567f8b9acfff1e7e64475404aaf3d4f03cc5c5478c354a",
+      "03-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "03-B/round-3.json": "fe809bb2d22b78a81a1be87ea508d60ec9e09d3c59ad8025245d33e2fa505b2d",
+      "03-B/round-1-host-and-gate.json": "47e0084e69640ea797e9839a44e9168bc78088f4c56684f10e3046ce7cbe0bfd",
+      "03-B/round-2-host-and-gate.json": "bb0700445d6da61f48d245d31c7c4e90599b1c9801e23d71fc7866d4ef52106b",
+      "03-B/round-3-host-and-gate.json": "faad835d7d4d5ffadefe0a7cd2076840546001075661fa7604b316f08f0a7edc",
+      "04-A/summary.json": "693191a041231cbba4deffb3c5fc86eae88817a56af6db15be7087b1b761b375",
+      "04-A/recovery.json": "1a741a52baf3bdc4ef9ca2af5e7dec017378a9c3c4fde2ccd441e02f8e28246f",
+      "04-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+      "04-A/round-3.json": "20adf8c5b3ea8f5762b7be6abfbf28dce2b7d82cbdcf1f6d75b951bcd80c43b7",
+      "04-A/round-1-host-and-gate.json": "71b71634a15215314426494864a7e1f493104f39a91511e8ae94adac09ceebb2",
+      "04-A/round-2-host-and-gate.json": "eabbb9b461a07695bf0b96556e5f7e674c30e4fd7dedcb6b275cc4eef26e5ec0",
+      "04-A/round-3-host-and-gate.json": "3664e229c8be66a997a2f80fb97e6a19271e666475c2350982cc7095bc071c7e"
+    }
   }
 }

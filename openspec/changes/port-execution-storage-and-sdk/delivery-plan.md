@@ -1325,6 +1325,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 逐请求对齐两个优化版样本的第三轮，均出现 1、16、3 的先后分批，随后三条各等待约 41 至 45 ms。新候选 `0393226b` 按原有快照字节、节点行数与事件行数上限选取已排队的连续请求，最多 32 条，沿用原事务和幂等回执。真实 MySQL 的 24 并发回归以两次回执插入完成，全部原键复现同一 Run。已启动独立同机四组对照，继续沿用原服务端指标、负载、持久性和故障恢复门槛。 [容量对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49779526571)。
 
+新同机四组均完成。旧策略六轮通过五轮，新策略六轮通过四轮，两个超线 p95 分别为 122.981 和 100.311 ms。四组均找回 300 条原回执，真实 Runner 全部完成，十二轮重放达标。新策略第三轮的批等待 p95 降至 17.560 和 15.249 ms，SQL 持久化阶段仍为 35.700 和 33.347 ms。首组超线的派发准备 p95 同轮为 39.652 ms。旧策略尾轮另观察到事务结束 p95 69.915 ms，单个慢批次同时抬高同组请求延迟。现有日志能分辨事务等待和持久化，不能把多个独立 p95 相加证明根因。容量目标保留严格低于 100 ms，无 Redis。 [完成的对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49779526571) · [容量回执](relational-execution-continuity-capacity-receipt.json)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断

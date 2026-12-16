@@ -675,5 +675,34 @@
       "evidence/fixture.log": "a0c3662eff4bf38ec9a7d4633f59f28f6eb5763195779d27e3088c411dd9e2b6",
       "evidence/cleanup.log": "ab1851fd5fbe67d580f8f8f2cc637e9ddbce2d606cb4e78651ea442aba645a28"
     }
+  },
+  "archivedSQLHistoryPlannerLive": {
+    "verifiedSource": "1417ec8c3bdd17875e114de93a7d6276fce6197b",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "planVersion": 3,
+    "seconds": 162.32,
+    "fixture": "Authenticated pinned ScyllaDB and two independent MySQL instances, real Execution API, Worker and Runner, independent read-only audit",
+    "scope": [
+      "Prior imported terminal Run and SQL060 ledger retained without unrelated cleanup.",
+      "Original ordinary workload finished with approval, verified artifact and workspace archive before frozen replay.",
+      "Planner binds exact authenticated source, audit, physical row and typed ordinary history digests.",
+      "Retained one native Run command, at least two original Runner tasks, one SQL workspace head and at least two native checkpoint chunks.",
+      "Repeated plan is byte-identical. The plan remains read-only and does not release the production writer."
+    ],
+    "physicalAppendToOriginalSourcePerformed": false,
+    "runtimeWriterAuthorized": false,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-1417ec8c.Ww40Dq0J",
+    "evidenceSHA256": {
+      "source.log": "d13f9a7e3772b38249958d4536bea66aae8ed7b87f095d2730c73719b0155d17",
+      "image.log": "5e9d4511842f41dbbf10304f06097e2187b037d24f1fefe922c82d4bea045bad",
+      "binaries.sha256": "9a3958497f427caa2800798c18e93cde7c5bac6aed2724b2580871ffcbbe2117",
+      "evidence/test.log": "6d611c5b10927fe0cfaa519d23507f6046887240d3388138a3eca540ce498161",
+      "evidence/fixture.log": "099249c103b4bbe961cea19c510780593b5f848b6c6fddf3cdbf42b3f451ec7c",
+      "evidence/cleanup.log": "b6fba9be7416052cca253c7aec3964a0210522fc1276eeef337d230477656efb"
+    }
   }
 }

@@ -285,6 +285,44 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		call(http.MethodGet, runPath, nil, &run, http.StatusOK)
 		return run.Status == "succeeded" && run.Nodes["review"] != nil && run.Nodes["review"].Approval != nil
 	})
+	artifact, err := http.NewRequestWithContext(ctx, http.MethodGet, base+runPath+"/artifacts/report", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.AddCookie(&http.Cookie{Name: "agentflow_user", Value: token})
+	artifactResponse, err := (&http.Client{Timeout: 5 * time.Second}).Do(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(io.LimitReader(artifactResponse.Body, 1024))
+	artifactResponse.Body.Close()
+	if err != nil || artifactResponse.StatusCode != http.StatusOK || string(body) != "sql065-proof" {
+		t.Fatalf("ordinary Runner artifact bytes were not preserved: HTTP %d, %d bytes, %v",
+			artifactResponse.StatusCode, len(body), err)
+	}
+
+	var admission, cleanupTask string
+	var cleaned, released bool
+	t.Cleanup(func() {
+		if !cleaned || !released || cleanupTask != domain.RunnerTaskSuccess {
+			t.Logf("SQL065 persisted workspace cleaned=%t admission=%q cleanup task=%q", cleaned, admission, cleanupTask)
+		}
+	})
+	awaitCutoverFixture(t, ctx, "original Runner workspace cleanup and admission release", func() bool {
+		runner.runningLog(t)
+		worker.runningLog(t)
+		err := c.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL,
+			COALESCE(admission_state,''), COALESCE((SELECT status FROM runner_tasks
+				WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.runId'))=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.action'))=?
+				ORDER BY created_at DESC,id DESC LIMIT 1),'')
+			FROM runs WHERE id=?`, id, domain.RunnerTaskActionCleanupRun, id).Scan(&cleaned, &admission, &cleanupTask)
+		if err != nil {
+			t.Fatalf("read original Run cleanup status: %v", err)
+		}
+		released = admission == "released" || admission == "unstarted"
+		return cleaned && released && cleanupTask == domain.RunnerTaskSuccess
+	})
+	t.Log("SQL065 verified original artifact bytes, Runner workspace cleanup and reservation release before stopping writers")
 	runner.stop(t)
 	worker.stop(t)
 	api.stop(t)

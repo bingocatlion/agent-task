@@ -1293,6 +1293,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 候选 `dff48923` 对单次项目写入授权检查，只读取一次当前平台角色。同一项目被请求和私有工作流同时引用时只查询一次成员关系，不同项目仍逐一校验。本机 Go race 验证不同项目的只读成员拒绝、管理员授权和幂等重放。PostgreSQL 本机单机真库两轮以并发 20 验证 100 次新派发，新派发服务端 p95 为 48.189 ms 和 97.806 ms，均通过门槛并各恢复 100 条原回执。同期主机负载和读取延迟有变化，仍需在同等条件下复核减少查询的性能收益。 [权限查询回归](relational-execution-continuity-capacity-receipt.json)。
 
+候选 `607eb962` 在原生 macOS ARM64 MySQL 8.4.13 上进行了单机容量对照。两个 API 与实际 Runner 以并发 20 派发 100 项，四类操作各核对 100 项。新派发和重放的服务端 p95 为 26.741 ms 和 4.969 ms。停库期间读写返回 503，恢复后找回全部 100 个原运行及原回执，探针只创建一次。Linux 默认 AIO 的稳定性与目标部署容量继续验收。 [原生 MySQL 容量与恢复回执](relational-execution-continuity-capacity-receipt.json)。
+
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
 
 在一台物理主机上部署三机架三副本、启用 CQL TLS 的 ScyllaDB 2025.1.17。两个 API、独立 Worker 和真实原生 Runner 使用 v16 执行库。三节点与两节点在线时，各以并发 20 派发 100 个运行并读回原 ID。仅剩一个节点时，数据库报告 `LOCAL_QUORUM` 需要两个副本、当前仅一个副本存活。API 进程继续运行，针对读写提交返回带 `credential_lookup_unavailable` 的 HTTP 503。此前会把认证存储不可用当作凭据无效；现在只有已确认无效的凭据返回认证挑战。恢复后两个批次的 200 个原运行与派发键可查询。未受理的探针键创建一次并重放到同一个运行，随后由原生 Runner 执行成功，派发回执显示已结算。
@@ -1711,7 +1713,7 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 
 候选 `f5adb6f6` 增加 `migration-scylladb-recovery-verify`。在两套 MySQL 保持持久停写、ScyllaDB 保持封存时，独立只读账号重建获批检查点，核对原 Runner 一次性授权及签名发布回执。认证三库用例耗时 236.78 秒。发布缺失、候选可写、来源缺失、尝试或公钥不匹配、持久停写撤除及签名篡改都被拒绝，复核逐字节复现原回执。普通执行入口和受限 Worker 都继续要求独立写入授权。测试、夹具和清理退出码均为 0。 [独立复核回执](scylladb-checkpoint-return-verification-receipt.json)。
 
-候选分支 `c9d55185` 增加 SQL 062 启写前基线账本。账本把已独立核验的 SQL 061 恢复回执、两套 MySQL 与 ScyllaDB 的封存证据、候选目录和一个独立锁定的预备运行账号绑定在一起。操作员只追加账本，独立账号在持久停写状态下复核。两项 Go race 测试通过，实时三库用例因夹具不可用而跳过。候选仍需真实追加、独立复验，以及后续普通写入与完整业务回切。 [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
+候选分支 `c9d55185` 增加 SQL 062 启写前基线账本。账本把已独立核验的 SQL 061 恢复回执、两套 MySQL 与 ScyllaDB 的封存证据、候选目录和一个独立锁定的预备运行账号绑定在一起。操作员只追加账本，独立账号在持久停写状态下复核。两项 Go race 测试通过。新增的 CI 用例要求真实追加和独立复核的日志证据，认证三库作业正在运行。候选仍需普通写入与完整业务回切。 [SQL 062 三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49745419267) · [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 
@@ -1948,4 +1950,4 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 ### 2.1 SOP 检测的选定存储
 
-候选 `ed4016e4` 将 SOP 检测配置、调度扫描、领取、证据和评测结果接到选定执行存储。问题发现写回主库时，在事务中复核当前项目角色。独立首轮竞态测试发现 SOP 监视器早于共享依赖初始化。调整启动顺序后，HTTP、SQLite 与 TLS PostgreSQL 共八项竞态测试通过，无跳过。候选留在隔离分支，等待旧 MySQL 兼容性复验。选定运行的回放启动和历史分析指标仍有存储依赖。 [SOP 检测与复测回执](evolution-budget-storage-verification-receipt.json)。
+候选 `ed4016e4` 将 SOP 检测配置、调度扫描、领取、证据和评测结果接到选定执行存储。问题发现写回主库时，在事务中复核当前项目角色。独立首轮竞态测试发现 SOP 监视器早于共享依赖初始化。调整启动顺序后，HTTP、SQLite 与 TLS PostgreSQL 共八项竞态测试通过，无跳过。独立原生 macOS ARM64 MySQL 8.4.13 通过项目存储竞态契约，包括 SOP 检测、成员并发替换和预算权限。候选的 19 个文件逐项核对后合入 `53528b3`。选定运行的回放启动和历史分析指标仍有存储依赖。 [SOP 检测与复测回执](evolution-budget-storage-verification-receipt.json)。

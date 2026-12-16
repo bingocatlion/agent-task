@@ -285,6 +285,13 @@
     "runtimeWriterAuthorized": false,
     "migrationSHA256": "7b6139e334951598afaef7c61dabb36e9a62ad3d0d69dec6bd06d7e7d1887d3b",
     "unitLogSHA256": "996f5aa5b27ccd5d98168e1c22045b7c8d773409b7b8161a9e6c59610ee24338",
-    "remaining": "Authentic append and independent read-back, separate ordinary runtime grants, live application writes and post-write rollback across the target topology."
+    "remaining": "Authentic append and independent read-back, separate ordinary runtime grants, live application writes and post-write rollback across the target topology.",
+    "authenticatedCI": {
+      "commit": "3ea495324c8f99eb767b0b4b889888b1043f8ee1",
+      "runId": 49745419267,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49745419267",
+      "expectedEvidence": "SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime",
+      "observedStatus": "in_progress"
+    }
   }
 }

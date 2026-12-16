@@ -1407,5 +1407,93 @@
       ],
       "conclusion": "Both arms met the local gate. Different host load and broader read latency variation leave the latency gain unverified."
     }
+  },
+  "nativeMacOSMySQLDispatchComparator": {
+    "verifiedCommit": "607eb962e4a31cd1d7058b3b87131362aaf6c133",
+    "fixture": "one physical host, native macOS ARM64 MySQL on loopback, independent installer and runtime roles, two execution processes, real native Runner; diagnostic separate from Linux capacity",
+    "backendVersion": "MySQL 8.4.13.1",
+    "workload": {
+      "runs": 100,
+      "concurrency": 20,
+      "request_timeout_ms": 15000
+    },
+    "verifiedOperations": {
+      "dispatch_create": {
+        "samples": 100,
+        "serviceP95Ms": 26.741,
+        "clientRoundTripP95Ms": 31.170417
+      },
+      "read_run": {
+        "samples": 100,
+        "serviceP95Ms": 7.1,
+        "clientRoundTripP95Ms": 9.279333999999992
+      },
+      "dispatch_replay": {
+        "samples": 100,
+        "serviceP95Ms": 4.969,
+        "clientRoundTripP95Ms": 8.172082999999986
+      },
+      "read_dispatch_key": {
+        "samples": 100,
+        "serviceP95Ms": 3.977,
+        "clientRoundTripP95Ms": 5.9107919999999865
+      }
+    },
+    "gate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "passed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 26.741,
+          "passed": true
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 4.969,
+          "passed": true
+        }
+      }
+    },
+    "hostLoad": {
+      "before": [
+        20.1875,
+        19.32177734375,
+        20.349609375
+      ],
+      "after": [
+        20.1875,
+        19.32177734375,
+        20.349609375
+      ],
+      "logicalCPUs": 12
+    },
+    "schemaVersion": 3,
+    "recoveredOriginalIDs": 100,
+    "apiLookupAndDispatchDuringOutage": {
+      "read": {
+        "status": 503,
+        "code": "credential_lookup_unavailable"
+      },
+      "write": {
+        "status": 503,
+        "code": "credential_lookup_unavailable"
+      }
+    },
+    "probeSameRunAfterRecovery": true,
+    "nativeRunnerVerified": true,
+    "mysqlShutdownExitCode": 0,
+    "vendorArchiveSHA256": "037e10356421005ad693e62dba823912861f5949facfe7aeca56626d29e01b89",
+    "evidenceSHA256": {
+      "mysql-capacity.json": "ee1f420c6fa1fec0fcce716e1f4cbd8c5dce538653121c7bfd94d0cc6bd1591a",
+      "mysql-recovery.json": "e9ad12a3fea13ed23f555e6a5fe79cf6c607cb83a7b3027934279e3a98bc49d8",
+      "mysql-binaries.json": "d6e7a0d53431434062db30424186dcbc0cbfb20a3edcc58ce39ad47572674bed",
+      "mysql-audit.json": "215935f2a00a184ad42572a6cce4b39eed90c4b3adf778b57b1cd04208093bed",
+      "host-load.json": "8e18ae46cd0ff55378a23d2df30af3ce364e89d60e124609e3d2c9d5a810ffae",
+      "source.txt": "fec116f19405b66d3f2f773bee1011d84fc4a976aa47b12a603ee0f47f521414",
+      "status.log": "754b6da67b8c42cd8f04cd26920947b520c4715c72691ce386680abed153b412",
+      "profile.log": "a9ba781e66d8cf8b8bb72d341b4b48839260f837436c29e6026d7cc9d5d47ae6"
+    },
+    "remaining": "Diagnostic on a single physical macOS host with native MySQL. Stable Linux default-AIO and target-deployment fault recovery and capacity still need verification."
   }
 }

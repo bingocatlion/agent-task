@@ -60,7 +60,7 @@
     "skips": 0,
     "testExitCode": 0,
     "postgresCleanupExitCode": 0,
-    "remaining": "Keep the candidate isolated until the MySQL compatibility run. Selected-run replay activation and legacy analysis metrics have additional storage dependencies.",
+    "remaining": "Full domain coverage and older MySQL deployment acceptance remain under task 2.1. SOP policy definitions and findings use the primary policy store. Selected-run replay activation and historical analysis metrics have additional storage dependencies.",
     "firstRaceLogSHA256": "beba1ba1ca47e107dd6f7f128bcc051e64eb29ce68f937797ec4ad072ecebdcd",
     "evidenceSHA256": {
       "go-race.log": "58521b0648350433aba5aa9781095bdbe45bbeacdb7a70f72bce3f54d6353bc6",
@@ -68,6 +68,23 @@
       "source.txt": "f648f1a313a415724ecd4cf073af478129c485a2f625e3f0d273e1912d704329",
       "pg-tls.log": "1c58170961e9cde62be5ad311b03287a9ff5de0a4415463fc751808b499dda87",
       "lifecycle.log": "be967ce445003742ae0b00fbe445bb217bef36e9adec873eda5749c4766f854b"
+    },
+    "integratedCommit": "53528b3dbce4090ef26a68582645cb07c6662a10",
+    "verifiedCandidateFileBlobs": 19,
+    "nativeMySQL": {
+      "binary": "MySQL 8.4.13 Community Server on macOS arm64",
+      "fixture": "fresh native MySQL project store with authenticated access",
+      "passedTopLevel": 1,
+      "skips": 0,
+      "mysqlShutdownExitCode": 0,
+      "evidenceSHA256": {
+        "mysql-projectstore.log": "6ffb4dc7b58c99d9fbecafc47d7675b90f44e8c145d0d01bea31400107475f17",
+        "mysql-runtime.tsv": "0616bf5766569dfbd68aab61e4c67861cfbee47ced824088c01f83e2e16068a7",
+        "native-version.log": "ca675c3d176716fda58085c23c6ac586eb7f8e2ff27d9ce2fe20d571d00a0c3a",
+        "source.txt": "f648f1a313a415724ecd4cf073af478129c485a2f625e3f0d273e1912d704329",
+        "status.log": "c5a5ea17ec21b0f983343249633b942c3334da43e95d874fa806304e7d569837",
+        "profile.log": "6d508e17c6d65d9ef4c5cf22c452b760a17cfc1a2adbf3577f6ec306ecf75936"
+      }
     }
   }
 }

@@ -132,7 +132,7 @@ func (c *scyllaRuntimeRestoreCheckpoint) captureBody(index int, data []byte) {
 }
 
 func (c *scyllaRuntimeRestoreCheckpoints) project(ctx context.Context, intent MySQLScyllaProjectMigration, runs []MySQLScyllaRuntimeRestoreRun,
-	baseline []executionstorage.ScyllaMySQLNativeRow,
+	baseline []executionstorage.ScyllaMySQLNativeRow, inventory *scyllaRuntimeRestoreNativeInventory,
 ) ([]MySQLScyllaRuntimeRestoreCheckpoint, error) {
 	if c == nil {
 		return nil, nil
@@ -165,6 +165,13 @@ func (c *scyllaRuntimeRestoreCheckpoints) project(ctx context.Context, intent My
 		rows, err := checkpoint.nativeRows(id)
 		if err != nil {
 			return nil, err
+		}
+		if inventory != nil {
+			for _, row := range rows {
+				if err := inventory.addWireRow(row); err != nil {
+					return nil, err
+				}
+			}
 		}
 		report := checkpoint.plan
 		report.NativeArchiveID = id.String()

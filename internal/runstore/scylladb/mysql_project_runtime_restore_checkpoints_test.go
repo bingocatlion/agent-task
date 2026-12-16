@@ -37,10 +37,17 @@ func TestMySQLScyllaRuntimeRestoreCheckpointTypedAuditRows(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	migration := MySQLScyllaProjectMigration{BatchID: "sql065_fixture", ProjectID: projectID,
 		SourceIdentitySHA256: digest, SourceSHA256: digest, TargetIdentitySHA256: digest}
-	projected, err := delta.checkpoints.project(t.Context(), migration, []MySQLScyllaRuntimeRestoreRun{{RunID: runID}}, nil)
+	native, err := newScyllaRuntimeRestoreNativeInventory(proof.Format, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := delta.checkpoints.project(t.Context(), migration, []MySQLScyllaRuntimeRestoreRun{{RunID: runID}}, nil, native)
 	if err != nil || len(projected) != 1 || projected[0].RunID != runID || projected[0].NativeChunks != 1 ||
 		projected[0].ArchiveSHA256 != artifactDigest(archive) || !validMySQLHistorySHA256(projected[0].OriginalManifestSHA256) {
 		t.Fatalf("audited SQL checkpoint did not reach the native plan: %+v %v", projected, err)
+	}
+	if digest, counts, err := native.digest(); err != nil || counts[checkpointArchiveChunkTable] != 2 || !validMySQLHistorySHA256(digest) {
+		t.Fatalf("workspace archive bytes and marker are missing from the native write inventory: %+v %v", counts, err)
 	}
 }
 
@@ -74,7 +81,7 @@ func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 		if err := store.capture(head("", last, 0, 0, artifactDigest(last)), evidence); err != nil {
 			t.Fatal(err)
 		}
-		report, err := store.project(t.Context(), migration, runs, nil)
+		report, err := store.project(t.Context(), migration, runs, nil, nil)
 		if err != nil || len(report) != 1 {
 			t.Fatalf("inline projection: %+v %v", report, err)
 		}
@@ -83,7 +90,7 @@ func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 			item.OriginalChunks != 0 || item.NativeChunks != 1 || !item.SavedAt.Equal(savedAt) || !validMySQLHistorySHA256(item.NativeRowsSHA256) {
 			t.Fatalf("invalid inline archive projection: %+v", item)
 		}
-		if _, err := store.project(t.Context(), migration, nil, nil); err == nil {
+		if _, err := store.project(t.Context(), migration, nil, nil, nil); err == nil {
 			t.Fatal("projected a checkpoint outside the added Run cohort")
 		}
 	})
@@ -92,7 +99,7 @@ func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 		if err := store.capture(head(archiveID, nil, int64(len(first)+len(last)), 2, streamSHA), evidence); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.project(t.Context(), migration, runs, nil); err == nil {
+		if _, err := store.project(t.Context(), migration, runs, nil, nil); err == nil {
 			t.Fatal("projected a stream missing its original chunks")
 		}
 		for _, item := range []executionstorage.MySQLReverseStageRow{chunk(1, last, archiveID), chunk(0, first, archiveID)} {
@@ -100,12 +107,12 @@ func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		report, err := store.project(t.Context(), migration, runs, nil)
+		report, err := store.project(t.Context(), migration, runs, nil, nil)
 		if err != nil || len(report) != 1 || report[0].OriginalArchiveID != archiveID || report[0].ArchiveSHA256 != streamSHA ||
 			report[0].OriginalChunks != 2 || report[0].NativeChunks != 5 || report[0].OriginalManifestSHA256 != digest {
 			t.Fatalf("stream projection: %+v %v", report, err)
 		}
-		replayed, err := store.project(t.Context(), migration, runs, nil)
+		replayed, err := store.project(t.Context(), migration, runs, nil, nil)
 		if err != nil || len(replayed) != 1 || replayed[0] != report[0] {
 			t.Fatalf("stream replay changed exact coordinates: %+v %v", replayed, err)
 		}
@@ -115,11 +122,11 @@ func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {
 		}
 		collision := []executionstorage.ScyllaMySQLNativeRow{{Table: checkpointArchiveChunkTable,
 			Columns: []string{`"archive_id"`}, Cells: [][]byte{id[:]}}}
-		if _, err := store.project(t.Context(), migration, runs, collision); err == nil {
+		if _, err := store.project(t.Context(), migration, runs, collision, nil); err == nil {
 			t.Fatal("projected a stream into a sealed chunk partition")
 		}
 		store.byRun[runID].chunks[0][0] = 42
-		if _, err := store.project(t.Context(), migration, runs, nil); err == nil {
+		if _, err := store.project(t.Context(), migration, runs, nil, nil); err == nil {
 			t.Fatal("accepted modified checkpoint bytes")
 		}
 	})

@@ -34,12 +34,20 @@ func (target *mySQLScyllaTarget) stageProofRows(ctx context.Context, batch gocql
 }
 
 func (target *mySQLScyllaTarget) stageVersionedProofRows(ctx context.Context, batch gocql.UUID, version int, rows []executionstorage.MySQLMongoProofRow) error {
+	return visitMySQLStageProofRows(version, rows, func(kind string, position int64, id string, data []byte) error {
+		return target.stageRow(ctx, batch, kind, position, id, data)
+	})
+}
+
+func visitMySQLStageProofRows(version int, rows []executionstorage.MySQLMongoProofRow,
+	visit func(kind string, position int64, id string, data []byte) error,
+) error {
 	for i, row := range rows {
 		coordinate, err := json.Marshal([2]string{row.Kind, row.ID})
 		if err != nil {
 			return err
 		}
-		if err := target.stageRow(ctx, batch, mySQLProofKind, int64(i), string(coordinate), row.Encoded); err != nil {
+		if err := visit(mySQLProofKind, int64(i), string(coordinate), row.Encoded); err != nil {
 			return err
 		}
 		if row.Kind == "log" || row.Kind == "telemetry" {
@@ -48,7 +56,7 @@ func (target *mySQLScyllaTarget) stageVersionedProofRows(ctx context.Context, ba
 				return err
 			}
 			kind := mySQLTimelineKind(version, row.Kind, runID)
-			if err := target.stageRow(ctx, batch, kind, position, runID, payload); err != nil {
+			if err := visit(kind, position, runID, payload); err != nil {
 				return err
 			}
 		}

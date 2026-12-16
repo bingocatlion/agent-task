@@ -123,13 +123,42 @@ func TestMySQLScyllaRuntimeRestoreProjectionRetainsIdentityAndApproval(t *testin
 		"runner_tasks":       {{runID: runID, runnerID: "fixture-runner", recordID: "fixture-task"}},
 		"runner_task_events": {{recordID: "fixture-task"}},
 	}}
-	got, digest, err := delta.project(t.Context(), migration, runID, nil, collect)
+	const format = executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	inventory, err := newScyllaRuntimeRestoreNativeInventory(format, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, digest, err := delta.project(t.Context(), migration, runID, nil, collect, inventory)
 	if err != nil || len(got) != 1 || got[0].RunID != runID || got[0].DispatchKey != dispatchKey ||
 		got[0].Fingerprint != fingerprint || got[0].Approvals != 1 || got[0].Artifacts != 1 || !validMySQLHistorySHA256(digest) {
 		t.Fatalf("unexpected restore projection: %+v %v", got, err)
 	}
-	if replay, digest2, err := delta.project(t.Context(), migration, runID, nil, collect); err != nil || digest2 != digest || !slices.Equal(got, replay) {
+	if replay, digest2, err := delta.project(t.Context(), migration, runID, nil, collect, nil); err != nil || digest2 != digest || !slices.Equal(got, replay) {
 		t.Fatalf("replay changed the exact projected command: %+v %v", replay, err)
+	}
+	nativeDigest, counts, err := inventory.digest()
+	if err != nil || !validMySQLHistorySHA256(nativeDigest) || counts[runCommandTable] != 1 || counts[mySQLRunAliasTable] != 1 ||
+		counts[artifactBlobTable] != 1 || counts[artifactChunkTable] != 1 || counts[mySQLStageRowsTable] != 1 ||
+		counts[runIndexTable] != 2 || counts[runIndexBucketsTable] != 2 {
+		t.Fatalf("incorrect physical Run projection: %+v %v", counts, err)
+	}
+	var previousBucket executionstorage.ScyllaMySQLNativeRow
+	for key, row := range inventory.added {
+		if key.table == runIndexBucketsTable {
+			previousBucket = executionstorage.ScyllaMySQLNativeRow(row)
+			break
+		}
+	}
+	sealed := []executionstorage.ScyllaMySQLNativeRow{previousBucket}
+	shared, err := newScyllaRuntimeRestoreNativeInventory(format, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := delta.project(t.Context(), migration, runID, sealed, collect, shared); err != nil {
+		t.Fatal(err)
+	}
+	if sha, counts, err := shared.digest(); err != nil || sha == nativeDigest || counts[runIndexBucketsTable] != 1 || counts[runIndexTable] != 2 {
+		t.Fatalf("an existing immutable index bucket should require no new write: %+v %v", counts, err)
 	}
 	batch := migration.batchUUID()
 	artifactKey := mySQLInlineArtifactAddress(runID, "fixture-artifact")
@@ -149,12 +178,12 @@ func TestMySQLScyllaRuntimeRestoreProjectionRetainsIdentityAndApproval(t *testin
 	} {
 		archive := []executionstorage.ScyllaMySQLNativeRow{{Table: collision.table,
 			Columns: []string{collision.column}, Cells: [][]byte{collision.value}}}
-		if _, _, err := delta.project(t.Context(), migration, runID, archive, collect); err == nil {
+		if _, _, err := delta.project(t.Context(), migration, runID, archive, collect, nil); err == nil {
 			t.Fatalf("plan accepted a sealed native collision in %s %s", collision.table, collision.column)
 		}
 	}
 	delta.added["runner_task_events"][0].recordID = "foreign-task"
-	if _, _, err := delta.project(t.Context(), migration, runID, nil, collect); err == nil {
+	if _, _, err := delta.project(t.Context(), migration, runID, nil, collect, nil); err == nil {
 		t.Fatal("plan accepted an event detached from the new Runner task cohort")
 	}
 }

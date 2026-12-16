@@ -36,12 +36,14 @@ type MySQLScyllaRuntimeRestorePlan struct {
 	CandidateRowsSHA256     string                                    `json:"candidateRowsSha256"`
 	AddedRowsSHA256         string                                    `json:"addedRowsSha256"`
 	ProjectionSHA256        string                                    `json:"projectionSha256"`
+	NativeRowsSHA256        string                                    `json:"nativeRowsSha256"`
 	PlanSHA256              string                                    `json:"planSha256"`
 	BatchID                 string                                    `json:"batchId"`
 	FirstRunID              string                                    `json:"firstRunId"`
 	Runs                    []MySQLScyllaRuntimeRestoreRun            `json:"runs"`
 	Checkpoints             []MySQLScyllaRuntimeRestoreCheckpoint     `json:"checkpoints,omitempty"`
 	AddedRowCounts          map[string]int                            `json:"addedRowCounts"`
+	NativeRowCounts         map[string]int                            `json:"nativeRowCounts"`
 	RequiresNativeMapping   []string                                  `json:"requiresNativeMapping"`
 	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
 }
@@ -146,19 +148,27 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 		SourceIdentitySHA256: report.Binding.CandidateIdentitySHA256, SourceSHA256: report.CandidateRowsSHA256,
 		TargetIdentitySHA256: proof.ScyllaCandidateSHA256,
 	}
-	runs, projection, err := delta.project(ctx, migration, report.FirstRunID, input.Native, collect)
+	native, err := newScyllaRuntimeRestoreNativeInventory(proof.Format, input.Native)
 	if err != nil {
 		return zero, err
 	}
-	checkpoints, err := delta.checkpoints.project(ctx, migration, runs, input.Native)
+	runs, projection, err := delta.project(ctx, migration, report.FirstRunID, input.Native, collect, native)
+	if err != nil {
+		return zero, err
+	}
+	checkpoints, err := delta.checkpoints.project(ctx, migration, runs, input.Native, native)
+	if err != nil {
+		return zero, err
+	}
+	nativeHash, nativeCounts, err := native.digest()
 	if err != nil {
 		return zero, err
 	}
 	plan := MySQLScyllaRuntimeRestorePlan{
 		Kind: scyllaRuntimeRestorePlanKind, Version: 1, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
 		AuditSHA256: auditSHA, NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
-		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
-		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
+		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, NativeRowsSHA256: nativeHash, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
+		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, NativeRowCounts: nativeCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
 	}
 	plan.PlanSHA256, err = hashMySQLScyllaReport(plan)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 
 func (d *scyllaRuntimeRestoreDelta) project(ctx context.Context, intent MySQLScyllaProjectMigration, firstRunID string,
 	baseline []executionstorage.ScyllaMySQLNativeRow, collect scyllaRuntimeRestoreRootCollector,
+	inventory *scyllaRuntimeRestoreNativeInventory,
 ) ([]MySQLScyllaRuntimeRestoreRun, string, error) {
 	if err := intent.Validate(); err != nil {
 		return nil, "", err
@@ -76,6 +77,11 @@ func (d *scyllaRuntimeRestoreDelta) project(ctx context.Context, intent MySQLScy
 	}
 	if err := d.checkRunnerRunBindings(projection); err != nil {
 		return nil, "", err
+	}
+	if inventory != nil {
+		if err := inventory.addExecution(intent, projection, snapshot.ProofRows); err != nil {
+			return nil, "", err
+		}
 	}
 	return summarizeScyllaRuntimeRestoreProjection(projection, snapshot.ProofRows)
 }

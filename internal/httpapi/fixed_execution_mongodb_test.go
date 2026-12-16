@@ -21,6 +21,8 @@ import (
 	"agentflow/internal/gitcredentialstore"
 	executionmongo "agentflow/internal/runstore/mongodb"
 	"agentflow/internal/runtime"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
@@ -316,4 +318,58 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 	if len(summaries) != 1 || summaries[0].ID != run.ID {
 		t.Fatal("the project run listing omitted its dispatch or included a denied dispatch")
 	}
+	t.Run("workflow_metrics", func(t *testing.T) {
+		const path = "/api/workflow-metrics"
+		call(http.MethodGet, path, nil, nil, http.StatusUnauthorized)
+		call(http.MethodGet, path+"?projectId="+projectID, nil, outsiderCookie, http.StatusForbidden)
+		read := func(headers map[string]string, query string) map[string]domain.WorkflowMetrics {
+			t.Helper()
+			var rows []domain.WorkflowMetrics
+			decodeResponse(call(http.MethodGet, path+query, nil, headers, http.StatusOK), &rows)
+			result := make(map[string]domain.WorkflowMetrics, len(rows))
+			for _, row := range rows {
+				result[row.WorkflowID] = row
+			}
+			return result
+		}
+		for _, query := range []string{"", "?projectId=" + projectID} {
+			m := read(viewerCookie, query)[workflowID]
+			if m.TotalRuns != 1 || len(m.RecentRuns) != 1 || m.RecentRuns[0].ID != run.ID ||
+				len(m.NodeMetrics) != 1 || m.NodeMetrics[0].NodeID != nodeID || m.NodeMetrics[0].Name != "Review" {
+				t.Fatalf("review metrics for %q: %+v", query, m)
+			}
+		}
+		if _, exposed := read(outsiderCookie, "")[workflowID]; exposed {
+			t.Fatal("a private workflow leaked to a nonmember")
+		}
+		workflow, found := stores.Workflows.Workflow(workflowID)
+		if !found {
+			t.Fatal("review workflow is missing")
+		}
+		workflow.Shared = true
+		if err := stores.Workflows.PutWorkflow(workflow); err != nil {
+			t.Fatal(err)
+		}
+		m, visible := read(outsiderCookie, "")[workflowID]
+		if !visible || m.TotalRuns != 0 || len(m.RecentRuns) != 0 || m.LastRunAt != nil {
+			t.Fatalf("shared workflow exposed another project's history: %+v", m)
+		}
+		if err := stores.Workflows.DeleteWorkflow(workflowID); err != nil {
+			t.Fatal(err)
+		}
+		if m := read(viewerCookie, "")[workflowID]; m.TotalRuns != 1 || len(m.RecentRuns) != 1 || m.RecentRuns[0].ID != run.ID {
+			t.Fatalf("deleted workflow lost its project history: %+v", m)
+		}
+		workflow.ID = "metrics-damaged-workflow"
+		if err := stores.Workflows.PutWorkflow(workflow); err != nil {
+			t.Fatal(err)
+		}
+		filter := bson.D{{Key: "_id.workflow_id", Value: workflow.ID}}
+		damage := bson.D{{Key: "$set", Value: bson.D{{Key: "payload", Value: []byte("invalid definition")}}}}
+		if result, err := db.Collection("execution_workflows").UpdateOne(ctx, filter, damage); err != nil || result.ModifiedCount != 1 {
+			t.Fatalf("damage fixture catalog: %v", err)
+		}
+		call(http.MethodGet, path, nil, viewerCookie, http.StatusServiceUnavailable)
+	})
+
 }

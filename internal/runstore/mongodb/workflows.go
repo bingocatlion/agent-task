@@ -153,7 +153,20 @@ func (r *WorkflowsRepo) GenericTemplates() []workflowstore.GenericTemplate {
 }
 
 func (r *WorkflowsRepo) Workflows() []domain.WorkflowDefinition {
-	workflows, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) ([]domain.WorkflowDefinition, error) {
+	workflows, err := r.readWorkflows(context.Background(), false)
+	if err != nil {
+		return []domain.WorkflowDefinition{}
+	}
+	return workflows
+}
+
+// WorkflowsContext refuses incomplete catalog data before applying report visibility.
+func (r *WorkflowsRepo) WorkflowsContext(ctx context.Context) ([]domain.WorkflowDefinition, error) {
+	return r.readWorkflows(ctx, true)
+}
+
+func (r *WorkflowsRepo) readWorkflows(ctx context.Context, requireComplete bool) ([]domain.WorkflowDefinition, error) {
+	return transaction(ctx, r.db.Client(), func(ctx context.Context) ([]domain.WorkflowDefinition, error) {
 		generic, err := r.workflowDocs(ctx, true)
 		if err != nil {
 			return nil, err
@@ -167,24 +180,21 @@ func (r *WorkflowsRepo) Workflows() []domain.WorkflowDefinition {
 			reserved[doc.ID.ID] = true
 		}
 		out := make([]domain.WorkflowDefinition, 0, len(generic)+len(regular))
-		for _, doc := range regular {
-			if !reserved[doc.ID.ID] {
-				if wf, err := doc.definition(); err == nil {
-					out = append(out, wf)
+		for _, doc := range append(regular, generic...) {
+			if !doc.ID.Generic && reserved[doc.ID.ID] {
+				continue
+			}
+			wf, err := doc.definition()
+			if err != nil {
+				if requireComplete {
+					return nil, err
 				}
+				continue
 			}
-		}
-		for _, doc := range generic {
-			if wf, err := doc.definition(); err == nil {
-				out = append(out, wf)
-			}
+			out = append(out, wf)
 		}
 		return out, nil
 	})
-	if err != nil {
-		return []domain.WorkflowDefinition{}
-	}
-	return workflows
 }
 
 func (r *WorkflowsRepo) workflowDocs(ctx context.Context, generic bool) ([]workflowDoc, error) {

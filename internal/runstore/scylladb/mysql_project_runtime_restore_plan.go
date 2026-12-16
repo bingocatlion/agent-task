@@ -40,6 +40,7 @@ type MySQLScyllaRuntimeRestorePlan struct {
 	BatchID                 string                                    `json:"batchId"`
 	FirstRunID              string                                    `json:"firstRunId"`
 	Runs                    []MySQLScyllaRuntimeRestoreRun            `json:"runs"`
+	Checkpoints             []MySQLScyllaRuntimeRestoreCheckpoint     `json:"checkpoints,omitempty"`
 	AddedRowCounts          map[string]int                            `json:"addedRowCounts"`
 	RequiresNativeMapping   []string                                  `json:"requiresNativeMapping"`
 	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
@@ -105,8 +106,9 @@ type scyllaRuntimeRestoreRow struct {
 }
 
 type scyllaRuntimeRestoreDelta struct {
-	previous map[string]map[string]string
-	added    map[string][]scyllaRuntimeRestoreRow
+	previous    map[string]map[string]string
+	added       map[string][]scyllaRuntimeRestoreRow
+	checkpoints *scyllaRuntimeRestoreCheckpoints
 }
 
 func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionstorage.ScyllaMySQLRuntimePostWriteAudit, auditSHA string,
@@ -148,11 +150,15 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 	if err != nil {
 		return zero, err
 	}
+	checkpoints, err := delta.checkpoints.project(ctx, migration, runs, input.Native)
+	if err != nil {
+		return zero, err
+	}
 	plan := MySQLScyllaRuntimeRestorePlan{
 		Kind: scyllaRuntimeRestorePlanKind, Version: 1, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
 		AuditSHA256: auditSHA, NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
 		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
-		Runs: runs, AddedRowCounts: rowCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
+		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
 	}
 	plan.PlanSHA256, err = hashMySQLScyllaReport(plan)
 	if err != nil {
@@ -215,6 +221,14 @@ func (d *scyllaRuntimeRestoreDelta) compare(ctx context.Context, proof execution
 			if err != nil {
 				return err
 			}
+			if table == scyllaRuntimeRestoreCheckpointHead || table == scyllaRuntimeRestoreCheckpointChunk {
+				if d.checkpoints == nil {
+					d.checkpoints = &scyllaRuntimeRestoreCheckpoints{byRun: map[string]*scyllaRuntimeRestoreCheckpoint{}, remaining: scyllaReverseMaxNativeBytes}
+				}
+				if err := d.checkpoints.capture(row, addition); err != nil {
+					return err
+				}
+			}
 			d.added[table] = append(d.added[table], addition)
 			return nil
 		}); err != nil {
@@ -245,7 +259,8 @@ func identifyScyllaRuntimeRestoreAddition(project string, row executionstorage.M
 			!validMySQLHistorySHA256(added.fingerprint) {
 			return added, errScyllaRuntimeRestorePlan
 		}
-	case "run_nodes", "run_events", "run_logs", "run_telemetry", "run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks", "run_asset_pins":
+	case "run_nodes", "run_events", "run_logs", "run_telemetry", "run_artifacts", "run_artifact_blobs", "run_artifact_blob_chunks", "run_asset_pins",
+		scyllaRuntimeRestoreCheckpointHead, scyllaRuntimeRestoreCheckpointChunk:
 		added.runID = scyllaRuntimeRestoreText(row, "run_id")
 	case "runner_tasks":
 		added.recordID = scyllaRuntimeRestoreText(row, "id")
@@ -321,7 +336,7 @@ func (d *scyllaRuntimeRestoreDelta) addedDigest() (string, map[string]int, error
 
 func (d *scyllaRuntimeRestoreDelta) requiresNativeMapping() []string {
 	var tables []string
-	for _, table := range []string{"run_asset_pins", "runner_task_events", "runner_tasks", "runners"} {
+	for _, table := range []string{"run_asset_pins", scyllaRuntimeRestoreCheckpointHead, "runner_task_events", "runner_tasks", "runners"} {
 		if len(d.added[table]) != 0 {
 			tables = append(tables, table)
 		}

@@ -359,6 +359,13 @@
       "artifact/checkpoint-recovery/test.log": "5ad3f4e4661e7bb8919055266f3923d4533bc0b6dcfcc7d23a3df4365d3641db",
       "artifact/checkpoint-recovery/fixture.log": "690f827ef472a72c1ac295f7927a8cb0c6fc2f2efbfc72899c0edd7a840a2910",
       "artifact/checkpoint-recovery/cleanup.log": "56ded71dba9cace4ec58cfb41e66ff7d9ba793c939a6ce30f520ed64ac2bf257"
+    },
+    "startupRefusalRetry": {
+      "sourceCommit": "d254ef4e60334019bc731e399042efa22765116a",
+      "runId": 49752456589,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49752456589",
+      "observedStatus": "in_progress",
+      "reason": "Match the explicitly typed ordinary-return fence from both negative startup assertions. All writer deny predicates are unchanged. Add focused API and Worker regression checks."
     }
   }
 }

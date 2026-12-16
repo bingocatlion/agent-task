@@ -1495,5 +1495,37 @@
       "profile.log": "a9ba781e66d8cf8b8bb72d341b4b48839260f837436c29e6026d7cc9d5d47ae6"
     },
     "remaining": "Diagnostic on a single physical macOS host with native MySQL. Stable Linux default-AIO and target-deployment fault recovery and capacity still need verification."
+  },
+  "hostedLinuxDefaultAioComparator": {
+    "sourceCommit": "17fcdaefc765dbbcc539c83336c7e9192dc02d4b",
+    "fixtureSourceCommit": "5678ac88fbeb947e18f1f7be8f0f15938c197d2b",
+    "runId": 49752793864,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49752793864",
+    "observedStatus": "queued",
+    "scope": "Hosted Linux ARM64 single host; pinned native-AIO MySQL 8.4.13, two authenticated Execution APIs and a native Runner. This is a controlled comparison separate from the intended physical target deployment.",
+    "workload": {
+      "rounds": 3,
+      "runsPerRound": 100,
+      "concurrency": 20,
+      "serviceP95StrictlyBelowMs": 100,
+      "originalReceiptsToRecover": 300
+    },
+    "localFixtureChecks": {
+      "python": 7,
+      "node": 7
+    },
+    "remaining": "Verify complete workload, server p95, owned database outage and recovery, and resource cleanup in the hosted artifact. Target topology recovery and capacity remain open."
+  },
+  "integratedStorageSmoke": {
+    "sourceCommit": "cb4642d536f61418717a555c67de4bc09f92f233",
+    "verifiedRaceTests": 7,
+    "skips": 0,
+    "scope": "Integrated execution build and focused guard/chain race regressions plus real local SQLite selected storage for budget and SOP. Live ScyllaDB/MongoDB and topology evidence is tracked independently.",
+    "evidenceSHA256": {
+      "source.txt": "d7ad2aaeb13cfb8d3a65a771cd272d672074a81e3f767b7dd06fe8ca47e8ea2e",
+      "source-after.txt": "d7ad2aaeb13cfb8d3a65a771cd272d672074a81e3f767b7dd06fe8ca47e8ea2e",
+      "go-race.log": "5cea414c720e11077a845d0f4b16cb2925048fe1878b9286d388b965829c4f5f",
+      "status.log": "408c2b22fa90881ea54d948c88939304924877dd33bb21d2bcfbf0f40a3493e3"
+    }
   }
 }

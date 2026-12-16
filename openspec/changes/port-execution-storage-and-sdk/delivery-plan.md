@@ -1305,6 +1305,10 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 候选 `607eb962` 在原生 macOS ARM64 MySQL 8.4.13 上进行了单机容量对照。两个 API 与实际 Runner 以并发 20 派发 100 项，四类操作各核对 100 项。新派发和重放的服务端 p95 为 26.741 ms 和 4.969 ms。停库期间读写返回 503，恢复后找回全部 100 个原运行及原回执，探针只创建一次。Linux 默认 AIO 的稳定性与目标部署容量继续验收。 [原生 MySQL 容量与恢复回执](relational-execution-continuity-capacity-receipt.json)。
 
+Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加独立夹具。三个连续轮次各以并发 20 派发 100 项，逐轮验证原生 Runner 结算及创建、重放、查询身份。停库验证拒绝读写，恢复后核对原 300 个派发键和 Run，并验证探针重放。以服务端创建和重放 p95 严格低于 100 ms 且回执齐全为通过条件。托管单机作业已启动，目标物理部署继续按 4.3 验收。 [Linux MySQL AIO 作业](https://github.com/bingocatlion/agent-task/actions/runs/49752793864)。
+
+集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
+
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
 
 在一台物理主机上部署三机架三副本、启用 CQL TLS 的 ScyllaDB 2025.1.17。两个 API、独立 Worker 和真实原生 Runner 使用 v16 执行库。三节点与两节点在线时，各以并发 20 派发 100 个运行并读回原 ID。仅剩一个节点时，数据库报告 `LOCAL_QUORUM` 需要两个副本、当前仅一个副本存活。API 进程继续运行，针对读写提交返回带 `credential_lookup_unavailable` 的 HTTP 503。此前会把认证存储不可用当作凭据无效；现在只有已确认无效的凭据返回认证挑战。恢复后两个批次的 200 个原运行与派发键可查询。未受理的探针键创建一次并重放到同一个运行，随后由原生 Runner 执行成功，派发回执显示已结算。
@@ -1730,6 +1734,8 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 修订 `ca65db05` 在已核验的 SQL 060 归档里保留纳秒时间，只允许逐字段和计数均能重建的 MySQL 时间投影。单测覆盖缺少检查点、引入无关运行的精度差异，以及 SQL 回读偏离原投影。认证三库用例通过，耗时 81.25 秒。独立账号核对派发键创建时间、Run 创建时间和入队时间的精确原值及 MySQL 投影，并复现 SQL 062 追加回执。测试、夹具和清理均退出 0，启写围栏继续生效。代码和复验入口已合入 `4e87ce88`。 [SQL 062 三库通过作业](https://github.com/bingocatlion/agent-task/actions/runs/49748134406)。
 
 隔离候选 `50b974e4` 增加 SQL 063 启写准备决议。它把独立验证的 SQL 062 基线与仍锁定的 API 和 Worker 两个不同账号绑定。操作员写入独立账本，只读账号复验同一决议。定向竞态测试和原生 MySQL 8.4.13 授权探针通过。首次认证三库作业中，新增围栏在 SQL 062 的反向检查拒绝了 Worker 启动。测试预期旧的账本错误，因断言失败而未执行 SQL 063 的独立复核。夹具清理退出码为 0。准备决议仍需真库复验，普通运行仍需两类账号的最小授权，以及正式写入、重启和回退证据。 [SQL 063 首轮认证作业](https://github.com/bingocatlion/agent-task/actions/runs/49750682071)。
+
+修订 `d254ef4e` 通过共享的错误类型核对 SQL 062 和 SQL 063 的启动拒绝，保留运行时围栏的判定条件。API 和 Worker 的定向竞态回归通过，认证三库复验已启动。 [SQL 063 断言修订复验](https://github.com/bingocatlion/agent-task/actions/runs/49752456589)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

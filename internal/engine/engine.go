@@ -269,12 +269,24 @@ func (e *Engine) knowledgeExecutor() *knowledge.Executor {
 // (especially tests) can construct an Engine without leaving sweepers behind
 // after their Store has closed.
 func (e *Engine) StartMaintenance(ctx context.Context) {
+	e.startMaintenance(ctx, true)
+}
+
+// StartObservationMaintenance flushes API observations. A separate Worker owns
+// workspace checkpoint publication and cleanup.
+func (e *Engine) StartObservationMaintenance(ctx context.Context) {
+	e.startMaintenance(ctx, false)
+}
+
+func (e *Engine) startMaintenance(ctx context.Context, maintainWorkspaces bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	e.maintenanceOnce.Do(func() {
-		go e.reclaimSandboxes()
-		go e.sandboxSweep(ctx)
+		if maintainWorkspaces {
+			go e.reclaimSandboxes()
+			go e.sandboxSweep(ctx)
+		}
 		go e.observationFlushLoop(ctx)
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"flag"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,7 @@ func (f mysqlScyllaHandoffFixture) prepareScyllaMySQLRuntimeWorkload(t *testing.
 
 func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, c reverseCandidateFixture, reader, apiAccount, workerAccount string,
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
+	audit func(bool, string) ([]byte, error),
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -284,6 +286,61 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		call(http.MethodGet, runPath, nil, &run, http.StatusOK)
 		return run.Status == "succeeded" && run.Nodes["review"] != nil && run.Nodes["review"].Approval != nil
 	})
+	var artifactID string
+	for _, item := range run.Artifacts {
+		if item.NodeID == "shell" && item.Name == "report" {
+			artifactID = item.ID
+			break
+		}
+	}
+	if artifactID == "" {
+		t.Fatalf("approved Run did not list its original Runner artifact among %d artifacts", len(run.Artifacts))
+	}
+	artifact, err := http.NewRequestWithContext(ctx, http.MethodGet, base+runPath+"/artifacts/"+url.PathEscape(artifactID), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.AddCookie(&http.Cookie{Name: "agentflow_user", Value: token})
+	artifactResponse, err := (&http.Client{Timeout: 5 * time.Second}).Do(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(io.LimitReader(artifactResponse.Body, 1024))
+	artifactResponse.Body.Close()
+	if err != nil || artifactResponse.StatusCode != http.StatusOK || string(body) != "sql065-proof" {
+		t.Fatalf("ordinary Runner artifact bytes were not preserved: HTTP %d, %d bytes, %v",
+			artifactResponse.StatusCode, len(body), err)
+	}
+
+	var admission, cleanupTask string
+	var cleaned, released bool
+	t.Cleanup(func() {
+		if !cleaned || !released || cleanupTask != domain.RunnerTaskSuccess {
+			t.Logf("SQL065 persisted workspace cleaned=%t admission=%q cleanup task=%q", cleaned, admission, cleanupTask)
+		}
+	})
+	awaitCutoverFixture(t, ctx, "original Runner workspace cleanup and admission release", func() bool {
+		runner.runningLog(t)
+		worker.runningLog(t)
+		err := c.admin.QueryRowContext(ctx, `SELECT workspace_cleaned_at IS NOT NULL,
+			COALESCE(admission_state,''), COALESCE((SELECT status FROM runner_tasks
+				WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.runId'))=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.action'))=?
+				ORDER BY created_at DESC,id DESC LIMIT 1),'')
+			FROM runs WHERE id=?`, id, domain.RunnerTaskActionCleanupRun, id).Scan(&cleaned, &admission, &cleanupTask)
+		if err != nil {
+			t.Fatalf("read original Run cleanup status: %v", err)
+		}
+		released = admission == "released" || admission == "unstarted"
+		return cleaned && released && cleanupTask == domain.RunnerTaskSuccess
+	})
+	var checkpointSHA string
+	var checkpointBytes, chunkCount int
+	if err := c.admin.QueryRowContext(ctx, `SELECT sha256, archive_bytes, archive_chunks FROM run_workspace_checkpoints
+		WHERE run_id=? AND saved_at IS NOT NULL AND lease_until IS NULL`, id).Scan(&checkpointSHA, &checkpointBytes, &chunkCount); err != nil ||
+		len(checkpointSHA) != 64 || checkpointBytes <= 0 || chunkCount <= 0 {
+		t.Fatalf("Runner cleanup lacks a persisted and released workspace checkpoint: %v", err)
+	}
+	t.Log("SQL065 verified original artifact bytes, archived Runner workspace and reservation release before stopping writers")
 	runner.stop(t)
 	worker.stop(t)
 	api.stop(t)
@@ -307,4 +364,37 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 ordinary MySQL API and Worker verified real Runner execution, persisted approval and exact post-write replay")
+
+	c.exec(t, "ALTER USER "+apiAccount+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+workerAccount+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if report, err := audit(true, authoritySHA); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted a writable candidate")
+	}
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	if report, err := audit(false, authoritySHA); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted absent source proof")
+	}
+	if report, err := audit(true, strings.Repeat("a", 64)); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted different runtime authority")
+	}
+	firstDispatch, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDispatchSHA := scyllaReverseReceiptDigest(append(firstDispatch, '\n'))
+	rawAudit, err := audit(true, authoritySHA)
+	var report executionstorage.ScyllaMySQLRuntimePostWriteAudit
+	if err != nil || json.Unmarshal(rawAudit, &report) != nil || report.FirstRunID != id ||
+		report.AuthoritySHA256 != authoritySHA || report.SourceBindingSHA256 != authority.SourceBindingSHA256 ||
+		report.FirstDispatchSHA256 != firstDispatchSHA ||
+		len(report.CandidateRowsSHA256) != 64 || report.RowCounts["runs"] < 2 || report.RowCounts["runner_tasks"] < 2 {
+		t.Fatalf("could not audit the first approved ordinary Run and preserved history: %v", err)
+	}
+	if repeat, err := audit(true, authoritySHA); err != nil || !bytes.Equal(repeat, rawAudit) {
+		t.Fatalf("SQL 065 post-write audit differed on an independently pinned repeat snapshot: %v", err)
+	}
+	deny(command("api", workload.apiDSN, postPhase, loopback, ""))
+	f.assertSourceFrozen(t)
+	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
 }

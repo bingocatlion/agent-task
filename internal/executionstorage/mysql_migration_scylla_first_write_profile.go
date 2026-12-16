@@ -3,6 +3,7 @@
 package executionstorage
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ type ScyllaMySQLFirstWriteGrantManifest struct {
 	CandidateIdentitySHA256 string                          `json:"candidateIdentitySha256"`
 	API                     ScyllaMySQLFirstWriteRoleGrants `json:"api"`
 	Worker                  ScyllaMySQLFirstWriteRoleGrants `json:"worker"`
+	WorkspaceCheckpoints    bool                            `json:"workspaceCheckpoints,omitempty"`
 }
 
 // NewScyllaMySQLFirstWriteGrantManifest scopes the normal project, dispatch,
@@ -41,6 +43,10 @@ type ScyllaMySQLFirstWriteGrantManifest struct {
 // all GORM models because startup verifies their columns and indexes.
 // This profile must be exercised in a real fixture before runtime admission.
 func NewScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, catalog []string) (ScyllaMySQLFirstWriteGrantManifest, error) {
+	return newScyllaMySQLFirstWriteGrantManifest(i, catalog, false)
+}
+
+func newScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, catalog []string, checkpoints bool) (ScyllaMySQLFirstWriteGrantManifest, error) {
 	var zero ScyllaMySQLFirstWriteGrantManifest
 	if err := i.Validate(); err != nil {
 		return zero, err
@@ -57,6 +63,15 @@ func NewScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, ca
 	if !catalogContainsFirstWriteTables(tables) {
 		return zero, errFirstWriteGrantRelease
 	}
+	workerMutations := firstWriteWorkerMutations
+	if checkpoints {
+		if !slices.Contains(tables, "run_workspace_checkpoints") || !slices.Contains(tables, "run_workspace_checkpoint_chunks") {
+			return zero, errFirstWriteGrantRelease
+		}
+		workerMutations = maps.Clone(workerMutations)
+		workerMutations["run_workspace_checkpoints"] = []string{"INSERT", "UPDATE"}
+		workerMutations["run_workspace_checkpoint_chunks"] = []string{"INSERT", "DELETE"}
+	}
 	tables = append(tables, mySQLExecutionReleaseHistory, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable, scyllaMySQLFirstWriteTable)
 	slices.Sort(tables)
 	tables = slices.Compact(tables)
@@ -64,12 +79,12 @@ func NewScyllaMySQLFirstWriteGrantManifest(i ScyllaMySQLOrdinaryReturnIntent, ca
 	worker := ScyllaMySQLFirstWriteRoleGrants{Role: "worker", Account: i.Baseline.ProspectiveRuntime, TLS: "required"}
 	for _, table := range tables {
 		api.Tables = append(api.Tables, firstWriteTableGrant(table, firstWriteAPIMutations))
-		worker.Tables = append(worker.Tables, firstWriteTableGrant(table, firstWriteWorkerMutations))
+		worker.Tables = append(worker.Tables, firstWriteTableGrant(table, workerMutations))
 	}
 	binding := i.Baseline.Return.Binding()
 	return ScyllaMySQLFirstWriteGrantManifest{
 		Version: 1, Scope: scyllaMySQLFirstWriteScope, ProjectID: binding.Source.ProjectID, Database: binding.CandidateDatabase,
-		CandidateIdentitySHA256: binding.CandidateIdentitySHA256, API: api, Worker: worker,
+		CandidateIdentitySHA256: binding.CandidateIdentitySHA256, API: api, Worker: worker, WorkspaceCheckpoints: checkpoints,
 	}, nil
 }
 

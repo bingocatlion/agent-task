@@ -88,7 +88,27 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 independently verified source-bound runtime authority with the ordinary roles still locked")
+	authoritySHA := scyllaReverseReceiptDigest(raw)
+	audit := func(sources bool, targetSHA string) ([]byte, error) {
+		scoped := []string{
+			"-" + recoveryPublicFlag + "=", "-" + recoveryRunFlag + "=", "-" + recoveryRunnerFlag + "=",
+			"-" + recoveryOwnerFlag + "=", "-" + recoveryAttemptFlag + "=",
+		}
+		var auditArgs []string
+		for _, arg := range grantArgs {
+			for _, prefix := range scoped {
+				if strings.HasPrefix(arg, prefix) {
+					auditArgs = append(auditArgs, arg)
+					break
+				}
+			}
+		}
+		return invoke(migrationRuntimePostWriteAudit, sources, append(auditArgs, "-"+runtimePostWriteAuthorityFlag+"="+targetSHA)...)
+	}
+	if unmoved, err := audit(true, authoritySHA); err == nil || len(unmoved) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted authority without an ordinary first dispatch")
+	}
 	if runnerBinary != "" {
-		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, scyllaReverseReceiptDigest(raw), grantArgs)
+		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit)
 	}
 }

@@ -860,7 +860,13 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		ctx := withConversationSession(c.Request.Context(), c.GetHeader(chatSessionHeader))
 		mcpHandler.ServeHTTP(c.Writer, c.Request.WithContext(ctx))
 	})
-	g.POST("/internal/workspace-checkpoint", func(c *gin.Context) { e.HandleWorkspaceCheckpoint(c.Writer, c.Request) })
+	g.POST("/internal/workspace-checkpoint", func(c *gin.Context) {
+		if d.executionProjectID != "" {
+			e.HandleProjectWorkspaceCheckpoint(c.Writer, c.Request, d.executionProjectID)
+			return
+		}
+		e.HandleWorkspaceCheckpoint(c.Writer, c.Request)
+	})
 	g.POST(runnerWorkspaceRelayPath, handleRunnerWorkspaceRelay(e, runnerControls))
 	g.POST("/internal/agent-tools/:token/mcp", api.handleAgentToolMCP)
 	g.DELETE("/internal/agent-tools/:token/mcp", api.handleAgentToolMCP)

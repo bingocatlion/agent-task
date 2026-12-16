@@ -452,8 +452,11 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		return true, false, nil, nil
 	}
 	token, err := e.workspaces().BeginWorkspaceCheckpointSave(run.ID, now)
-	if err != nil {
+	if errors.Is(err, runstore.ErrWorkspaceInUse) || errors.Is(err, runstore.ErrWorkspaceCheckpointBackoff) {
 		return true, false, nil, nil
+	}
+	if err != nil {
+		return true, false, nil, err
 	}
 	meta, _ = e.workspaces().WorkspaceCheckpoint(run.ID)
 	idleSince := meta.LastUsedAt

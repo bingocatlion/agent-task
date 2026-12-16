@@ -160,6 +160,20 @@ func postWorkspaceRequest(ctx context.Context, base, token string, request domai
 // Service-only bounded snapshot transport. A configured control token is
 // mandatory; an empty-token local interrupt policy never grants archive access.
 func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Request) {
+	e.handleWorkspaceCheckpoint(w, r, "")
+}
+
+// HandleProjectWorkspaceCheckpoint relays only the selected project's
+// lease-bound Runner archive and reclaim requests.
+func (e *Engine) HandleProjectWorkspaceCheckpoint(w http.ResponseWriter, r *http.Request, projectID string) {
+	if projectID == "" {
+		http.Error(w, "checkpoint project is required", http.StatusForbidden)
+		return
+	}
+	e.handleWorkspaceCheckpoint(w, r, projectID)
+}
+
+func (e *Engine) handleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Request, projectID string) {
 	e.mu.Lock()
 	configured := e.controlToken != ""
 	e.mu.Unlock()
@@ -177,7 +191,25 @@ func (e *Engine) HandleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "run not found", 404)
 		return
 	}
-	if e.FixedRunnerRuntime() && writesWorkspaceCheckpoint(request.Operation) && !e.ownsWorkspaceCheckpointLease(run, request) {
+	if projectID != "" {
+		if run.ExecutionContext.ProjectID != projectID || e.defaultExecutionRunner(run) == "" || sharesWorkspace(run) {
+			http.Error(w, "workspace is outside the authorized Runner project", http.StatusForbidden)
+			return
+		}
+		switch request.Operation {
+		case domain.RunnerWorkspaceOperationCheckpointStatus, domain.RunnerWorkspaceOperationCheckpoint,
+			domain.RunnerWorkspaceOperationCheckpointExport, domain.RunnerWorkspaceOperationCheckpointRead,
+			domain.RunnerWorkspaceOperationCheckpointClose, domain.RunnerWorkspaceOperationReclaim:
+		default:
+			http.Error(w, "operation is outside the authorized checkpoint scope", http.StatusForbidden)
+			return
+		}
+		if !e.ownsWorkspaceCheckpointLease(run, request) {
+			http.Error(w, "workspace checkpoint lease is no longer current", http.StatusConflict)
+			return
+		}
+	}
+	if projectID == "" && e.FixedRunnerRuntime() && writesWorkspaceCheckpoint(request.Operation) && !e.ownsWorkspaceCheckpointLease(run, request) {
 		http.Error(w, "workspace checkpoint lease is no longer current", http.StatusConflict)
 		return
 	}

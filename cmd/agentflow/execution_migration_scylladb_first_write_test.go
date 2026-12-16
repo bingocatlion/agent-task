@@ -26,6 +26,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaFirstWriteGrantCommands(t *testing.
 	db := quoteReverseCandidateFixtureName(c.binding.Database)
 	decisionSHA := scyllaReverseReceiptDigest(verifiedDecision)
 	args := append(append([]string{}, scopedArgs...), "-"+firstWriteGrantDecisionFlag+"="+decisionSHA)
+	if os.Getenv(scyllaRuntimeRunnerFixtureEnv) != "" {
+		args = append(args, "-"+firstWriteCheckpointFlag)
+	}
 	planRaw, err := invoke(migrationFirstWriteGrantPlan, true, args...)
 	var plan executionstorage.ScyllaMySQLFirstWriteGrantPlan
 	if err != nil || json.Unmarshal(planRaw, &plan) != nil || plan.VerifiedDecisionSHA256 != decisionSHA ||

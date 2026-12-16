@@ -16,8 +16,8 @@ jobs:
       run:
         shell: bash
     env:
-      BASELINE_REVISION: 6bd69c7c3d1315b0572c004a27f8a4c121ab9bab
-      CANDIDATE_REVISION: 6bead1806c111bdfb7768a08358ea9f24231ce50
+      BASELINE_REVISION: 6bead1806c111bdfb7768a08358ea9f24231ce50
+      CANDIDATE_REVISION: 0393226bb9c47d566048caac0c099c69bad5d6ae
       MYSQL_CAPACITY_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
       - uses: actions/checkout@v7.0.1

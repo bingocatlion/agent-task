@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -99,8 +100,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaOrdinaryReturnCommands(t *testing.T
 		if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), conn, &executionstorage.MySQLReverseRuntimeIntent{
 			CandidateIdentitySHA256: decision.Baseline.Binding.CandidateIdentitySHA256,
 			AuthorizationSHA256:     scyllaReverseReceiptDigest(verified), ProcessRole: role,
-		}); err == nil || !strings.Contains(err.Error(), "fenced pending separately verified runtime activation") {
-			t.Fatalf("SQL 063 preparation did not fence %s startup: %v", role, err)
+		}); !errors.Is(err, executionstorage.ErrScyllaMySQLOrdinaryReturnFenced) {
+			t.Fatalf("SQL 063 preparation did not produce the expected %s startup refusal: %v", role, err)
 		}
 	}
 	f.assertSourceFrozen(t)

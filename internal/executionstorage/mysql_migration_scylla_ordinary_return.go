@@ -16,6 +16,10 @@ const scyllaMySQLOrdinaryReturnTable = "execution_scylladb_ordinary_return_decis
 
 var errOrdinaryReturn = errors.New("SQL 063 requires the exact verified SQL 062 baseline, scoped decision journal and separate locked API and Worker accounts without grants")
 
+// ErrScyllaMySQLOrdinaryReturnFenced identifies a startup refusal on a
+// candidate whose baseline or prepared decision lacks live writer authority.
+var ErrScyllaMySQLOrdinaryReturnFenced = errors.New("ScyllaDB ordinary MySQL return is fenced pending separately verified runtime activation")
+
 type ScyllaMySQLOrdinaryReturnIntent struct {
 	Baseline               ScyllaMySQLActivationBaselineIntent
 	VerifiedBaselineSHA256 string
@@ -183,7 +187,7 @@ func checkLegacyScyllaMySQLReturnMarker(ctx context.Context, q mysqlReverseQueri
 		return err
 	}
 	if marked {
-		return errors.New("ScyllaDB ordinary MySQL return is fenced pending separately verified runtime activation")
+		return ErrScyllaMySQLOrdinaryReturnFenced
 	}
 	return nil
 }

@@ -8,6 +8,15 @@ import (
 	"errors"
 )
 
+// Ordinary dispatch adds admission mutex keys and may pin asset versions.
+// These are part of the frozen snapshot even though the offline import did
+// not need to populate them.
+var scyllaMySQLRuntimePostWriteRelations = mysqlReverseRelationsFor([]reverseManifestRelation{
+	{"run_admission_locks", "id:s", "id", ""},
+	{"run_asset_pins", "run_id:s asset_kind:s asset_id:s version:i hash:s created_at:d", "run_id, asset_kind, asset_id", ""},
+	{"engine_instances", "instance_id:s role:s control_url:s workspace_host:s heartbeat_at:d lease_until:d", "instance_id", ""},
+})
+
 var errScyllaMySQLRuntimePostWrite = errors.New("SQL 065 post-write audit requires the exact authorized project and all three durably fenced stores")
 
 // ScyllaMySQLRuntimePostWriteAudit binds a stopped ordinary MySQL candidate to
@@ -100,6 +109,7 @@ func auditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaM
 		}
 		relations := append(scyllaMySQLReverseRelations(i.Stage.Source.Format), scyllaMySQLRunnerHistoryRelations()...)
 		relations = append(relations, scyllaCheckpointRelations...)
+		relations = append(relations, scyllaMySQLRuntimePostWriteRelations...)
 		rowsSHA, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations,
 			[]string{"mantis/sql065/post-write/v1", authoritySHA, binding, dispatchSHA})
 		if err != nil {
@@ -203,9 +213,17 @@ func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, 
 	if runnerCatalog.VerifiedStageSHA256 != i.VerifiedStageSHA256 {
 		return errScyllaMySQLRuntimePostWrite
 	}
-	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, true, false, true, i.Stage.Source.Format, true,
+	additionalRelations := []string{
 		recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable,
-		scyllaMySQLFirstWriteTable, scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable); err != nil {
+		scyllaMySQLFirstWriteTable, scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable,
+	}
+	for _, relation := range scyllaMySQLRuntimePostWriteRelations {
+		additionalRelations = append(additionalRelations, relation.name)
+	}
+	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, true, false, false, i.Stage.Source.Format, true, additionalRelations...); err != nil {
+		return err
+	}
+	if err := checkMySQLReverseRowCatalog(ctx, tx, scyllaMySQLRuntimePostWriteRelations); err != nil {
 		return err
 	}
 	project := i.Stage.Source.ProjectID

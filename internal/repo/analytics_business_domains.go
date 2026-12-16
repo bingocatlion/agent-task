@@ -77,18 +77,6 @@ func (r *AnalyticsRepo) addBusinessDeliveryCounts(deliveries []domain.AnalyticsD
 			byIssue[row.ID] = row.ProjectID
 		}
 	}
-	for _, d := range deliveries {
-		if !d.Delivered {
-			continue
-		}
-		projectID, found := byIssue[d.IssueID]
-		if !found {
-			continue
-		}
-		id, allowed := projectDomains[projectID]
-		if allowed && groups[id] != nil {
-			groups[id].Delivered++
-		}
-	}
+	analyticsreport.AddBusinessDeliveryCounts(deliveries, byIssue, projectDomains, groups)
 	return nil
 }

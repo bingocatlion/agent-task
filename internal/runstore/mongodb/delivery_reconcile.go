@@ -43,7 +43,7 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 	complete := true
 	covered := map[string]bool{}
 	for idx, m := range list {
-		row, classified, ok, err := r.issueMRClassification(ctx, issue, m)
+		claim, classified, ok, err := r.issueMRClassification(ctx, issue, m)
 		if err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 		covered[m.RepositoryID] = true
 		if !(issue.DeliveryLocked() && domain.KeepMainlineDeliveryLabel(m.State, classified)) {
 			list[idx].State = classified
-			list[idx].TargetBranch = row.TargetBranch
+			list[idx].TargetBranch = claim.Row.TargetBranch
 		}
 	}
 	for _, id := range issue.EffectiveRepositoryIDs() {
@@ -102,8 +102,8 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 	return err
 }
 
-func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.Issue, m domain.DeliveryMR) (domain.MRDeliveryState, string, bool, error) {
-	var zero domain.MRDeliveryState
+func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.Issue, m domain.DeliveryMR) (deliverystore.PollClaim, string, bool, error) {
+	var zero deliverystore.PollClaim
 	project, iid, canonical, ok := domain.ParseDeliveryMRURL(m.URL)
 	if !ok || project != m.Project || iid != m.IID || canonical != m.URL || m.RepositoryID == "" {
 		return zero, "", false, nil
@@ -148,7 +148,7 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		}
 		frozen := receipt.Task.Repository
 		if def != domain.NormalizeBranchName(frozen.DefaultBranch) || integ != domain.NormalizeBranchName(frozen.IntegrateBranch) {
-			return row, "unknown", true, nil
+			return claim, "unknown", true, nil
 		}
 		// Discovery currently verifies the primary repository only. It cannot prove
 		// delivery of another writable repository from the same execution.
@@ -162,14 +162,14 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		}
 		for _, rc := range run.RepositoryContexts() {
 			if !rc.ReadOnly && !rc.AlignOnly && rc.RepositoryID != doc.RepositoryID {
-				return row, "unknown", true, nil
+				return claim, "unknown", true, nil
 			}
 		}
 	}
 	// Avoid the generic main/master fallback when the selected repository has
 	// no declared default branch. A raw host merge alone cannot prove mainline.
 	if row.State == "merged" && def == "" {
-		return row, "unknown", true, nil
+		return claim, "unknown", true, nil
 	}
-	return row, domain.ClassifyMRDeliveryState(row.State, row.TargetBranch, def, integ), true, nil
+	return claim, domain.ClassifyMRDeliveryState(row.State, row.TargetBranch, def, integ), true, nil
 }

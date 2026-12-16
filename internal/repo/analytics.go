@@ -500,7 +500,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		out.Deliveries = r.delivery.buildDeliveries(filter, now, platformRuns, workflowDefs, issuesByID)
 	}
 	out.Delivery = domain.SummarizeDeliveries(out.Deliveries)
-	applyWeeklyThroughput(&out.Summary, out.Deliveries, now)
+	analyticsreport.ApplyWeeklyThroughput(&out.Summary, out.Deliveries, now)
 	out.Summary.InProgressIssues = countInProgressIssues(issueList, filter)
 	return out
 }
@@ -707,15 +707,8 @@ func analyticsRunMatchesUser(run domain.Run, userID string, issue domain.Issue) 
 	return issue.AssigneeUserID != 0 && strconv.FormatInt(issue.AssigneeUserID, 10) == want
 }
 
-// analyticsRunUserID 返回执行责任人；未写入时回退到需求责任人。
 func analyticsRunUserID(run domain.Run, issue domain.Issue) string {
-	if run.ExecutionContext.ResponsibleUserID != 0 {
-		return strconv.FormatInt(run.ExecutionContext.ResponsibleUserID, 10)
-	}
-	if issue.AssigneeUserID != 0 {
-		return strconv.FormatInt(issue.AssigneeUserID, 10)
-	}
-	return ""
+	return analyticsreport.RunUserID(run, issue)
 }
 
 func analyticsIssueMatchesSource(issue domain.Issue, source string) bool {
@@ -782,30 +775,6 @@ func countInProgressIssues(issues []domain.Issue, filter domain.AnalyticsFilter)
 }
 
 func issueInProgress(issue domain.Issue) bool { return analyticsreport.IssueInProgress(issue) }
-
-// applyWeeklyThroughput 计算近 7 天的人均吞吐：唯一交付需求数 ÷ 有交付的成员数。
-func applyWeeklyThroughput(summary *domain.AnalyticsSummary, deliveries []domain.AnalyticsDelivery, now time.Time) {
-	since := now.AddDate(0, 0, -7)
-	issues := map[string]struct{}{}
-	contributors := map[string]struct{}{}
-	for _, item := range deliveries {
-		if !item.Delivered || item.LastRunAt.IsZero() {
-			continue
-		}
-		if item.LastRunAt.Before(since) || item.LastRunAt.After(now.Add(time.Minute)) {
-			continue
-		}
-		issues[item.IssueID] = struct{}{}
-		if item.UserID != "" {
-			contributors[item.UserID] = struct{}{}
-		}
-	}
-	summary.WeeklyDeliveredIssues = len(issues)
-	summary.WeeklyActiveContributors = len(contributors)
-	if len(contributors) > 0 {
-		summary.WeeklyThroughputPerUser = float64(len(issues)) / float64(len(contributors))
-	}
-}
 
 func accumulateBreakdown(values map[string]*analyticsAccumulator, key, name string, run domain.Run, reworks int, duration int64, complete bool, execDuration int64) {
 	value := values[key]

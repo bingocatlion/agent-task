@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 	"gorm.io/gorm"
 )
@@ -800,7 +801,6 @@ func issueIDFromExecutionContext(raw string) string {
 
 type deliveryAcc struct {
 	item        domain.AnalyticsDelivery
-	latest      time.Time
 	latestRun   domain.Run
 	mrAt        time.Time
 	displayRank int
@@ -991,19 +991,6 @@ func (a *deliveryAcc) addMRsFromText(text string, at time.Time, sourceRank int) 
 	}
 }
 
-// deliveryGroupKey keeps TAPD throughput at one row per external requirement,
-// even when an import created multiple local Issue records for the same story.
-func deliveryGroupKey(issueID string, issue domain.Issue, run domain.Run) string {
-	if externalID := issue.RequirementTAPDID(); externalID != "" {
-		projectID := strings.TrimSpace(issue.ProjectID)
-		if projectID == "" {
-			projectID = strings.TrimSpace(run.ExecutionContext.ProjectID)
-		}
-		return "tapd\x00" + projectID + "\x00" + externalID
-	}
-	return "issue\x00" + issueID
-}
-
 // deliveryRunIssueID returns the run's requirement ID when the run counts
 // toward deliveries under filter; buildDeliveries and countDeliveryGroups
 // must share this so the overview badge matches the delivery tab.
@@ -1040,7 +1027,7 @@ func countDeliveryGroups(filter domain.AnalyticsFilter, runs []domain.Run, issue
 		if !ok {
 			continue
 		}
-		groups[deliveryGroupKey(issueID, issues[issueID], run)] = struct{}{}
+		groups[analyticsreport.DeliveryGroupKey(issueID, issues[issueID], run)] = struct{}{}
 	}
 	return len(groups)
 }
@@ -1061,7 +1048,7 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		if started.IsZero() {
 			continue
 		}
-		key := deliveryGroupKey(issueID, issue, domain.Run{})
+		key := analyticsreport.DeliveryGroupKey(issueID, issue, domain.Run{})
 		if prior := clarificationByGroup[key]; prior.IsZero() || started.Before(prior) {
 			clarificationByGroup[key] = started
 		}
@@ -1078,7 +1065,7 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		if !ok {
 			continue
 		}
-		groupKey := deliveryGroupKey(issueID, issues[issueID], run)
+		groupKey := analyticsreport.DeliveryGroupKey(issueID, issues[issueID], run)
 		acc := byIssue[groupKey]
 		if acc == nil {
 			acc = &deliveryAcc{item: domain.AnalyticsDelivery{IssueID: issueID, MRState: "none"}, costKnown: true}
@@ -1102,8 +1089,7 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 			if ended := run.UpdatedAt; ended.After(acc.lastRunAt) {
 				acc.lastRunAt = ended
 			}
-			if acc.latestRun.ID == "" || acc.latestRun.IsWorkspace() && run.CreatedAt.After(acc.latest) {
-				acc.latest = run.CreatedAt
+			if analyticsreport.PreferDeliveryRun(acc.latestRun, run) {
 				acc.latestRun = run
 				acc.item.IssueID = issueID
 			}
@@ -1144,10 +1130,7 @@ func (r *DeliveryRepo) buildDeliveries(filter domain.AnalyticsFilter, now time.T
 		if ended := runEndedAt(run, now); ended.After(acc.lastRunAt) {
 			acc.lastRunAt = ended
 		}
-		latestNested := strings.TrimSpace(acc.latestRun.ExecutionContext.ParentRunID) != ""
-		newer := acc.latest.IsZero() || run.CreatedAt.After(acc.latest)
-		if acc.latestRun.ID == "" || acc.latestRun.IsWorkspace() || (!nested && (latestNested || newer)) || (nested && latestNested && newer) {
-			acc.latest = run.CreatedAt
+		if analyticsreport.PreferDeliveryRun(acc.latestRun, run) {
 			acc.latestRun = run
 			acc.item.IssueID = issueID
 		}

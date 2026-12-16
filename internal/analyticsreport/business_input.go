@@ -21,11 +21,14 @@ type BusinessDeliveryInput struct {
 	// External is nil when the adapter has no authoritative insight store.
 	// An empty, non-nil selection means there are no matching executions.
 	External []insightstore.Execution
+	// Verified is absent when the adapter does not provide tracker evidence.
+	// Even when present, this projection is limited to confirmed native deliveries.
+	Verified *VerifiedDeliveryAttribution `json:"-"`
 }
 
 // PopulateDelivery combines delivery metrics with execution usage when the
 // snapshot includes an authoritative external selection. SQL supplies its own
-// overview. Reconciliation and weekly throughput still require tracker evidence.
+// overview. Native attribution is an internal subset until tracker parity.
 func (in BusinessDeliveryInput) PopulateDelivery(out *domain.BusinessDomainReport) error {
 	if in.External != nil {
 		f := in.Filter
@@ -57,6 +60,9 @@ func (in BusinessDeliveryInput) PopulateDelivery(out *domain.BusinessDomainRepor
 	}
 	if in.External != nil {
 		in.populateExecutionOverview(out)
+		if in.Verified != nil {
+			in.populateVerifiedAttribution(out)
+		}
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"net/netip"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -102,6 +103,51 @@ func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
 	got, _ := issues.Issue(issue.ID)
 	if !got.DeliveryLocked() || got.Status != "done" || got.DeliveryMRState != "merged" || !got.DeliveryUpdatedAt.Equal(at) || got.AutomationState != "ignored" || got.CompletedAt.IsZero() || got.DeliveryMRs[0].TargetBranch != "main" {
 		t.Fatalf("native Runner delivery: %+v", got)
+	}
+
+	// Only a provider-confirmed native Run participates in delivered counts.
+	// This fixture intentionally polls in the future: weekly attribution still
+	// uses the actual Run end, not the poll, Issue completion or merge date.
+	filter := domain.AnalyticsFilter{ProjectIDs: []string{issue.ProjectID}, TimeZone: "UTC"}
+	input, err := ledger.BusinessDeliveryInput(ctx, filter, intent.ActorID, false)
+	if err != nil || input.Verified == nil || len(input.Verified.Rows) != 1 || input.Verified.UnresolvedGroups != 0 {
+		t.Fatalf("native coverage %+v %v", input.Verified, err)
+	}
+	delivered := input.Verified.Rows[0]
+	if delivered.RunID != run.ID || delivered.IssueID != issue.ID || delivered.UserID != strconv.FormatInt(intent.ActorID, 10) || delivered.LastRunAt.IsZero() || !delivered.LastRunAt.Before(at) {
+		t.Fatalf("native attribution %+v", delivered)
+	}
+	var report domain.BusinessDomainReport
+	if err := input.PopulateDelivery(&report); err != nil || len(report.BusinessDomains) != 1 || report.BusinessDomains[0].Delivered != 1 || report.Summary.WeeklyDeliveredIssues != 1 || report.Summary.WeeklyActiveContributors != 1 || report.Summary.WeeklyThroughputPerUser != 1 {
+		t.Fatalf("confirmed delivery groups %+v summary %+v err %v", report.BusinessDomains, report.Summary, err)
+	}
+	// A stale displayed label cannot survive a changed branch definition
+	// without proof that the original work reached the new default.
+	manager := repositorystore.Actor{UserID: intent.ActorID}
+	moved := repo
+	moved.DefaultBranch = "release"
+	moved, err = stores.Repositories.SaveRepository(ctx, moved, repo, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ambiguous, err := ledger.BusinessDeliveryInput(ctx, filter, intent.ActorID, false)
+	if err != nil || ambiguous.Verified == nil || len(ambiguous.Verified.Rows) != 0 || ambiguous.Verified.UnresolvedGroups != 1 {
+		t.Fatalf("changed branch evidence %+v %v", ambiguous.Verified, err)
+	}
+	if _, err := stores.Repositories.SaveRepository(ctx, repo, moved, manager); err != nil {
+		t.Fatal(err)
+	}
+	// Replacing the authoritative observation with an unverified import cannot
+	// retain the count through the old Issue lock or a displayed merged label.
+	if err := ledger.RecordMRState(ctx, key, "merged", "main", now, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := ledger.BusinessDeliveryInput(ctx, filter, intent.ActorID, false)
+	if err != nil || changed.Verified == nil || len(changed.Verified.Rows) != 0 || changed.Verified.UnresolvedGroups != 1 {
+		t.Fatalf("unverified coverage %+v %v", changed.Verified, err)
+	}
+	if err := changed.PopulateDelivery(&report); err != nil || len(report.BusinessDomains) != 1 || report.BusinessDomains[0].Delivered != 0 || report.Summary.WeeklyDeliveredIssues != 0 || report.Summary.WeeklyThroughputPerUser != 0 {
+		t.Fatalf("stale delivery %+v %v", report.BusinessDomains, err)
 	}
 
 }

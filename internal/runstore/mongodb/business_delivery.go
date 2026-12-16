@@ -36,7 +36,7 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 	filter.ProjectIDs = ids
 	if len(ids) == 0 {
 		filter.ProjectIDs = []string{}
-		empty := analyticsreport.BusinessDeliveryInput{Filter: filter}
+		empty := analyticsreport.BusinessDeliveryInput{Filter: filter, Verified: &analyticsreport.VerifiedDeliveryAttribution{}}
 		if r != nil && r.insights != nil {
 			empty.External = []insightstore.Execution{}
 		}
@@ -90,6 +90,10 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 				return zero, err
 			}
 			data.Refs[run.ID] = refs
+		}
+		in.Verified, err = r.verifiedAttribution(ctx, filter, issues, history.runs)
+		if err != nil {
+			return zero, err
 		}
 		in.Evidence = data
 		return in, nil

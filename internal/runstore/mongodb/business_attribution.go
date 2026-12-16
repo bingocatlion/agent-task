@@ -17,21 +17,21 @@ func (r *DeliveryRepo) verifiedAttribution(ctx context.Context, filter domain.An
 	}
 	possible := map[string]bool{}
 	for _, run := range runs {
-		if run.Status == "succeeded" && run.ExecutionContext.ParentRunID == "" && !run.IsWorkspace() && analyticsreport.RunInWindow(run, filter) {
+		if (run.IsWorkspace() || run.Status == "succeeded") && run.ExecutionContext.ParentRunID == "" && analyticsreport.RunInWindow(run, filter) {
 			possible[run.ExecutionContext.IssueID] = true
 		}
 	}
-	confirmed := map[string]string{}
+	confirmed := map[string]analyticsreport.DeliveryConfirmation{}
 	for _, issue := range issues {
-		if !possible[issue.ID] || !issue.DeliveryLocked() || issue.ManuallyClosed() || issue.LatestTaskID == "" || domain.IsBaselinePromoteIssueID(issue.ID) {
+		if !possible[issue.ID] || !issue.DeliveryLocked() || issue.ManuallyClosed() || domain.IsBaselinePromoteIssueID(issue.ID) {
 			continue
 		}
-		runID, err := r.confirmedDeliveryRun(ctx, issue)
+		proof, err := r.confirmedDelivery(ctx, issue)
 		if err != nil {
 			return nil, err
 		}
-		if runID != "" {
-			confirmed[issue.ID] = runID
+		if proof.Direct || proof.RunID != "" {
+			confirmed[issue.ID] = proof
 		}
 	}
 	out := analyticsreport.VerifiedDeliveries(filter, issues, runs, confirmed)
@@ -41,20 +41,23 @@ func (r *DeliveryRepo) verifiedAttribution(ctx context.Context, filter domain.An
 // The Issue lock or displayed label alone cannot prove mainline landing.
 // In particular an integrated MR can have a promoted label with no stored
 // commit reachability proof. Conversation links lack a native Run receipt.
-func (r *DeliveryRepo) confirmedDeliveryRun(ctx context.Context, issue domain.Issue) (string, error) {
+func (r *DeliveryRepo) confirmedDelivery(ctx context.Context, issue domain.Issue) (analyticsreport.DeliveryConfirmation, error) {
+	var zero analyticsreport.DeliveryConfirmation
 	var runID string
 	list := issue.DeliveryMRList()
 	covered := map[string]bool{}
 	for i, m := range list {
 		claim, state, valid, err := r.issueMRClassification(ctx, issue, m, false)
 		if err != nil {
-			return "", err
+			return zero, err
 		}
 		if !valid || state != "merged" && state != "closed" {
-			return "", nil
+			return zero, nil
 		}
-		if claim.RunID == "" || runID != "" && claim.RunID != runID {
-			return "", nil
+		// Do not combine unrelated dispatches or substitute a conversation
+		// registration for a missing repository in a frozen dispatch.
+		if i > 0 && claim.RunID != runID {
+			return zero, nil
 		}
 		runID = claim.RunID
 		covered[m.RepositoryID] = true
@@ -62,14 +65,20 @@ func (r *DeliveryRepo) confirmedDeliveryRun(ctx context.Context, issue domain.Is
 	}
 	for _, id := range issue.EffectiveRepositoryIDs() {
 		if !covered[id] {
-			return "", nil
+			return zero, nil
 		}
 	}
 	if domain.AggregateDeliveryMRState(list) != "merged" {
-		return "", nil
+		return zero, nil
+	}
+	if runID == "" {
+		return analyticsreport.DeliveryConfirmation{Direct: true}, nil
+	}
+	if issue.LatestTaskID == "" {
+		return zero, nil
 	}
 	if ok, err := r.coversDispatchedRepositories(ctx, runID, covered); err != nil || !ok {
-		return "", err
+		return zero, err
 	}
-	return runID, nil
+	return analyticsreport.DeliveryConfirmation{RunID: runID}, nil
 }

@@ -43,11 +43,11 @@ func TestVerifiedDeliveriesScopeCoverageAndTiming(t *testing.T) {
 	filter := domain.AnalyticsFilter{ProjectIDs: []string{"one", "two"}, From: now.Add(-time.Hour), To: now}
 	var issues []domain.Issue
 	var runs []domain.Run
-	proof := map[string]string{}
+	proof := map[string]DeliveryConfirmation{}
 	add := func(id, project string, actor int64) *domain.Run {
 		issues = append(issues, domain.Issue{ID: id, ProjectID: project, Status: "done", DeliveryState: "merged"})
 		runs = append(runs, domain.Run{ID: "run-" + id, CreatedAt: filter.From, UpdatedAt: now, Status: "succeeded", ExecutionContext: domain.TelemetryContext{ProjectID: project, IssueID: id, ResponsibleUserID: actor}})
-		proof[id] = "run-" + id
+		proof[id] = DeliveryConfirmation{RunID: "run-" + id}
 		return &runs[len(runs)-1]
 	}
 	add("a", "one", 4)
@@ -65,7 +65,7 @@ func TestVerifiedDeliveriesScopeCoverageAndTiming(t *testing.T) {
 	add("outside", "other", 11)
 	add("early", "one", 12).CreatedAt = filter.From.Add(-time.Nanosecond)
 	add("stale", "one", 13)
-	proof["stale"] = "old"
+	proof["stale"] = DeliveryConfirmation{RunID: "old"}
 	add("failed", "one", 14).Status = "failed"
 	add("originless", "one", 15).ExecutionContext.ProjectID = ""
 	got := VerifiedDeliveries(filter, issues, runs, proof)

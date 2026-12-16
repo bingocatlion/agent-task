@@ -158,8 +158,8 @@ func TestMongoMRPollMultiRepositoryIncomplete(t *testing.T) {
 	if _, err := ledger.db.Collection(issueDispatchReceipts).UpdateOne(ctx, bson.M{"run_id": run.ID}, bson.M{"$unset": bson.M{"delivery_bindings": 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := ledger.confirmedDeliveryRun(ctx, got); err != nil || id != "" {
-		t.Fatalf("legacy receipt attributed %q %v", id, err)
+	if id, err := ledger.confirmedDelivery(ctx, got); err != nil || id.RunID != "" || id.Direct {
+		t.Fatalf("legacy receipt attributed %+v %v", id, err)
 	}
 }
 

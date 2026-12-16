@@ -135,6 +135,13 @@ func TestMongoFixedExecutionBusinessDomains(t *testing.T) {
 	call(first, ownerAuth, "PUT", assignment, change("", "missing"), 404, nil)
 	call(first, ownerAuth, "PUT", assignment, change("", "beta"), 400, nil)
 	call(first, ownerAuth, "PUT", assignment, change("", "alpha"), 200, nil)
+	// A visible catalog and authorized project selection do not establish
+	// full tracker coverage. Never expose partial metrics through this route.
+	var unsupported struct{ Code string }
+	call(second, viewerAuth, "GET", "/api/business-domain-report?businessDomainId=alpha", nil, http.StatusNotImplemented, &unsupported)
+	if unsupported.Code != "fixed_execution_unsupported" {
+		t.Fatalf("partial report response %+v", unsupported)
+	}
 	call(second, ownerAuth, "PUT", assignment, change("alpha", ""), 403, nil)
 	call(second, adminAuth, "PUT", assignment, change("alpha", "alpha"), 200, nil)
 	call(second, adminAuth, "PUT", catalog, domain.BusinessDomain{ID: "beta", Name: "Beta", Active: true}, 200, nil)

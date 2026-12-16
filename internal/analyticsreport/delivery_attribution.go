@@ -106,10 +106,18 @@ type VerifiedDeliveryAttribution struct {
 	MissingContributors int
 }
 
+// DeliveryConfirmation identifies either a verified dispatch receipt or an
+// Issue-level conversation MR. A conversation registration cannot establish
+// that a specific workspace produced the MR.
+type DeliveryConfirmation struct {
+	RunID  string
+	Direct bool
+}
+
 // VerifiedDeliveries selects attempts by creation, not by Issue completion,
-// poll time or provider merge time. confirmedRun maps an Issue to its verified
-// native mainline Run in the same authorized snapshot.
-func VerifiedDeliveries(filter domain.AnalyticsFilter, issues []domain.Issue, runs []domain.Run, confirmedRun map[string]string) VerifiedDeliveryAttribution {
+// poll time or provider merge time. confirmed maps an Issue to its verified
+// mainline evidence in the same authorized snapshot.
+func VerifiedDeliveries(filter domain.AnalyticsFilter, issues []domain.Issue, runs []domain.Run, confirmed map[string]DeliveryConfirmation) VerifiedDeliveryAttribution {
 	var out VerifiedDeliveryAttribution
 	if filter.ProjectIDs == nil {
 		return out
@@ -141,7 +149,7 @@ func VerifiedDeliveries(filter domain.AnalyticsFilter, issues []domain.Issue, ru
 			g = &attemptGroup{}
 			groups[key] = g
 		}
-		if run.IsWorkspace() || run.ID == "" || run.CreatedAt.IsZero() {
+		if run.ID == "" || run.CreatedAt.IsZero() {
 			g.unsupported = true
 			continue
 		}
@@ -150,7 +158,10 @@ func VerifiedDeliveries(filter domain.AnalyticsFilter, issues []domain.Issue, ru
 		}
 		// Passing zero prevents the generic live-duration fallback from manufacturing
 		// a weekly completion date when no terminal observation exists.
-		end := RunEndedAt(run, time.Time{})
+		end := run.UpdatedAt
+		if !run.IsWorkspace() {
+			end = RunEndedAt(run, time.Time{})
+		}
 		if end.IsZero() || end.Before(run.CreatedAt) {
 			g.unknownEnd = true
 		}
@@ -165,14 +176,15 @@ func VerifiedDeliveries(filter domain.AnalyticsFilter, issues []domain.Issue, ru
 			out.UnresolvedGroups++
 			continue
 		}
-		if run.Status != "succeeded" {
+		if !run.IsWorkspace() && run.Status != "succeeded" {
 			continue
 		}
-		if confirmedRun[issue.ID] != run.ID {
+		proof := confirmed[issue.ID]
+		if proof.Direct != run.IsWorkspace() || (proof.Direct && proof.RunID != "") || (!proof.Direct && proof.RunID != run.ID) {
 			out.UnresolvedGroups++
 			continue
 		}
-		item := domain.AnalyticsDelivery{IssueID: issue.ID, ProjectID: issue.ProjectID, RunID: run.ID, RunStatus: run.Status, SOPSucceeded: true, MRState: "merged", UserID: RunUserID(run, issue)}
+		item := domain.AnalyticsDelivery{IssueID: issue.ID, ProjectID: issue.ProjectID, RunID: run.ID, RunStatus: run.Status, SOPSucceeded: !run.IsWorkspace(), DirectDelivery: run.IsWorkspace(), MRState: "merged", UserID: RunUserID(run, issue)}
 		if g.unknownEnd {
 			out.MissingEndTimes++
 		} else {

@@ -225,3 +225,33 @@ func safeGitHTTPSError(ctx context.Context, err error) error {
 	}
 	return gitcredentialstore.ErrStoreUnavailable
 }
+
+// MRHostCredential never falls back to a different account, host, or platform.
+// Only GitHub's built-in public endpoint or an explicitly approved host may poll.
+func (r *GitHTTPSRepo) MRHostCredential(ctx context.Context, owner int64, host, platform string) (domain.GitHTTPCredentialSecret, bool, error) {
+	secret, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.GitHTTPCredentialSecret, error) {
+		var empty domain.GitHTTPCredentialSecret
+		if host != "github.com" || platform != domain.GitPlatformGitHub {
+			var doc gitHTTPSHostDoc
+			if err := r.db.Collection(gitHTTPSHostEntries).FindOne(ctx, idFilter(host)).Decode(&doc); err != nil {
+				return empty, err
+			}
+			entry, err := doc.host()
+			if err != nil || entry.Platform != platform || entry.Host != host {
+				return empty, err
+			}
+		}
+		if err := r.requireOwner(ctx, owner); err != nil {
+			return empty, err
+		}
+		cred, ok, err := r.GitHTTPCredentialByID(ctx, owner, gitHTTPSCredentialID(host))
+		if err != nil || !ok || cred.Host != host || cred.Platform != platform {
+			return empty, err
+		}
+		return cred, nil
+	})
+	if errors.Is(err, mongo.ErrNoDocuments) || errors.Is(err, gitcredentialstore.ErrCredentialMissing) {
+		return domain.GitHTTPCredentialSecret{}, false, nil
+	}
+	return secret, err == nil && secret.Token != "", safeGitHTTPSError(ctx, err)
+}

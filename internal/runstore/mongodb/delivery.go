@@ -31,6 +31,10 @@ var _ deliverystore.Conversation = (*DeliveryRepo)(nil)
 // A host project and IID identify the MR globally, even across application projects.
 type mrDeliveryDoc struct {
 	ID           domain.MRDeliveryKey `bson:"_id"`
+	RunID        string               `bson:"registration_run,omitempty"`
+	WorkBranch   string               `bson:"registration_branch,omitempty"`
+	ProjectID    string               `bson:"registration_project,omitempty"`
+	RepositoryID string               `bson:"registration_repository,omitempty"`
 	IssueID      string               `bson:"issue_id"`
 	URL          string               `bson:"mr_url"`
 	RegisteredBy int64                `bson:"registered_by"`
@@ -59,7 +63,7 @@ func (d mrDeliveryDoc) state() (domain.MRDeliveryState, error) {
 	return s, nil
 }
 
-func (r *DeliveryRepo) readStates(ctx context.Context, filter bson.D, hint string) ([]domain.MRDeliveryState, error) {
+func (r *DeliveryRepo) readStates(ctx context.Context, filter bson.D, hint string, issueProjects map[string]string) ([]domain.MRDeliveryState, error) {
 	rows, err := r.db.Collection(mrDeliveryStates).Find(ctx, filter, options.Find().SetHint(hint))
 	if err != nil {
 		return nil, err
@@ -70,6 +74,11 @@ func (r *DeliveryRepo) readStates(ctx context.Context, filter bson.D, hint strin
 		var d mrDeliveryDoc
 		if err := rows.Decode(&d); err != nil {
 			return nil, err
+		}
+		// Legacy observations without a registration project follow the
+		// current Issue. Bound observations must still belong to that project.
+		if issueProjects != nil && d.ProjectID != "" && issueProjects[d.IssueID] != d.ProjectID {
+			continue
 		}
 		state, err := d.state()
 		if err != nil {
@@ -94,7 +103,7 @@ func (r *DeliveryRepo) LookupMRDeliveryStates(ctx context.Context, keys []domain
 		if len(ids) == 0 {
 			continue
 		}
-		states, err := r.readStates(ctx, idFilter(bson.M{"$in": ids}), "_id_")
+		states, err := r.readStates(ctx, idFilter(bson.M{"$in": ids}), "_id_", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +149,7 @@ func (r *DeliveryRepo) RegisterConversationMRs(ctx context.Context, projectID, i
 			if strings.TrimSpace(key.Project) == "" || key.IID <= 0 || strings.TrimSpace(mr.URL) == "" {
 				return nil, errors.New("invalid conversation MR")
 			}
-			linked, fresh, err := r.claimConversationMR(ctx, issueID, key, mr)
+			linked, fresh, err := r.claimConversationMR(ctx, projectID, issueID, key, mr)
 			if err != nil {
 				return nil, err
 			}
@@ -172,13 +181,13 @@ func (r *DeliveryRepo) RegisterConversationMRs(ctx context.Context, projectID, i
 	})
 }
 
-func (r *DeliveryRepo) claimConversationMR(ctx context.Context, issueID string, key domain.MRDeliveryKey, mr deliverystore.ConversationMR) (bool, bool, error) {
+func (r *DeliveryRepo) claimConversationMR(ctx context.Context, projectID, issueID string, key domain.MRDeliveryKey, mr deliverystore.ConversationMR) (bool, bool, error) {
 	col := r.db.Collection(mrDeliveryStates)
 	var d mrDeliveryDoc
 	err := col.FindOne(ctx, idFilter(key)).Decode(&d)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		// Registration does not establish the host creation time.
-		d = mrDeliveryDoc{ID: key, IssueID: issueID, URL: mr.URL, RegisteredBy: max(0, mr.RegisteredBy), State: "unknown", UpdatedAtNS: time.Now().UnixNano()}
+		d = mrDeliveryDoc{ID: key, ProjectID: projectID, RepositoryID: mr.RepositoryID, IssueID: issueID, URL: mr.URL, RegisteredBy: max(0, mr.RegisteredBy), State: "unknown", UpdatedAtNS: time.Now().UnixNano()}
 		_, err = col.InsertOne(ctx, d)
 		// A different Issue may have committed the first claim since our snapshot.
 		if mongo.IsDuplicateKeyError(err) {
@@ -201,6 +210,9 @@ func (r *DeliveryRepo) claimConversationMR(ctx context.Context, issueID string, 
 		fields = append(fields, bson.E{Key: "issue_id", Value: issueID}, bson.E{Key: "mr_url", Value: mr.URL}, bson.E{Key: "updated_at_ns", Value: time.Now().UnixNano()})
 	}
 	if d.RegisteredBy == 0 && mr.RegisteredBy > 0 {
+		if fresh {
+			fields = append(fields, bson.E{Key: "registration_project", Value: projectID}, bson.E{Key: "registration_repository", Value: mr.RepositoryID})
+		}
 		fields = append(fields, bson.E{Key: "registered_by", Value: mr.RegisteredBy})
 	}
 	if len(fields) > 0 {
@@ -265,13 +277,15 @@ func (r *DeliveryRepo) readBusinessMRStates(ctx context.Context, issues []domain
 	out := []domain.MRDeliveryState{}
 	for batch := range slices.Chunk(issues, projectReadBatchSize) {
 		ids := make([]string, len(batch))
+		issueProjects := make(map[string]string, len(batch))
 		for i, issue := range batch {
 			if strings.TrimSpace(issue.ID) == "" {
 				return nil, errors.New("invalid business report issue ID")
 			}
 			ids[i] = issue.ID
+			issueProjects[issue.ID] = issue.ProjectID
 		}
-		rows, err := r.readStates(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue")
+		rows, err := r.readStates(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue", issueProjects)
 		if err != nil {
 			return nil, err
 		}

@@ -25,13 +25,7 @@ type GitHTTPCredentialStore interface {
 // the Git HTTP credential of the user who registered it. Without one the row
 // is left as is: ok is false and there is no error.
 func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDeliveryState) (ok bool, err error) {
-	platform, host, path, valid := domain.ExternalMRProject(row.MRProject)
-	if strings.HasPrefix(row.MRProject, "github:") {
-		info, ok := domain.ParseRepositoryURL("https://github.com/" + strings.TrimPrefix(row.MRProject, "github:"))
-		if ok && info.Project == row.MRProject {
-			platform, host, path, valid = domain.GitPlatformGitHub, "github.com", strings.TrimPrefix(row.MRProject, "github:"), true
-		}
-	}
+	platform, host, path, valid := externalTarget(row.MRProject)
 	if !valid || row.MRIID <= 0 {
 		return false, fmt.Errorf("invalid MR project %q", row.MRProject)
 	}
@@ -45,17 +39,40 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 	if !found || cred.Token == "" || cred.Platform != platform {
 		return false, nil
 	}
+	o, err := s.externalObservation(ctx, store.PlatformGitHTTPSAddresses, cred, row, path, false)
+	if err != nil {
+		return false, err
+	}
+	return true, store.UpdateMRDeliveryState(row.MRProject, row.MRIID, o.state, o.target, o.mergedAt, time.Now().UTC())
+}
+
+type observation struct {
+	state, source, target string
+	mergedAt              time.Time
+}
+
+func (s *Service) externalObservation(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, row domain.MRDeliveryState, path string, strict bool) (observation, error) {
+	platform, host := cred.Platform, cred.Host
+	var source string
 	var state, target string
 	var mergedAt time.Time
 	if platform == domain.GitPlatformGitLab {
 		var mr struct {
+			IID          int        `json:"iid"`
+			SourceID     int64      `json:"source_project_id"`
+			TargetID     int64      `json:"target_project_id"`
+			Source       string     `json:"source_branch"`
 			State        string     `json:"state"`
 			TargetBranch string     `json:"target_branch"`
 			MergedAt     *time.Time `json:"merged_at"`
 		}
-		if err := s.gitHostGet(ctx, store.PlatformGitHTTPSAddresses, cred, "/projects/"+url.PathEscape(path)+"/merge_requests/"+strconv.Itoa(row.MRIID), &mr); err != nil {
-			return false, err
+		if err := s.gitHostGet(ctx, lookup, cred, "/projects/"+url.PathEscape(path)+"/merge_requests/"+strconv.Itoa(row.MRIID), &mr); err != nil {
+			return observation{}, err
 		}
+		if strict && (mr.IID != row.MRIID || mr.Source == "" || mr.SourceID <= 0 || mr.SourceID != mr.TargetID) {
+			return observation{}, fmt.Errorf("invalid GitLab MR response")
+		}
+		source = mr.Source
 		if mr.State == "locked" {
 			mr.State = "opened"
 		}
@@ -65,16 +82,20 @@ func (s *Service) refreshExternalDelivery(store MRDeliveryStore, row domain.MRDe
 		}
 	} else {
 		var p githubPull
-		if err := s.gitHostGet(ctx, store.PlatformGitHTTPSAddresses, cred, "/repos/"+path+"/pulls/"+strconv.Itoa(row.MRIID), &p); err != nil {
-			return false, err
+		if err := s.gitHostGet(ctx, lookup, cred, "/repos/"+path+"/pulls/"+strconv.Itoa(row.MRIID), &p); err != nil {
+			return observation{}, err
 		}
+		if strict && (p.Number != row.MRIID || p.Head.Ref == "" || p.Head.Repo.FullName != path || p.State != "open" && p.State != "closed") {
+			return observation{}, fmt.Errorf("invalid GitHub PR response")
+		}
+		source = p.Head.Ref
 		d := p.delivery(row.MRProject)
 		state, target, mergedAt = d.GongfengState, d.TargetBranch, p.mergedAt()
 	}
 	if state == "" {
-		return false, fmt.Errorf("%s returned no state for %s!%d", host, row.MRProject, row.MRIID)
+		return observation{}, fmt.Errorf("%s returned no state for %s!%d", host, row.MRProject, row.MRIID)
 	}
-	return true, store.UpdateMRDeliveryState(row.MRProject, row.MRIID, state, target, mergedAt, time.Now().UTC())
+	return observation{state, source, target, mergedAt}, nil
 }
 
 func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLookup, cred domain.GitHTTPCredentialSecret, path string, out any) error {
@@ -106,4 +127,15 @@ func (s *Service) gitHostGet(ctx context.Context, lookup gitegress.HTTPSHostLook
 		return fmt.Errorf("%s returned HTTP %d; check the registering user's Git access token for this host", cred.Host, res.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
+}
+
+func externalTarget(project string) (platform, host, path string, valid bool) {
+	platform, host, path, valid = domain.ExternalMRProject(project)
+	if strings.HasPrefix(project, "github:") {
+		info, ok := domain.ParseRepositoryURL("https://github.com/" + strings.TrimPrefix(project, "github:"))
+		if ok && info.Project == project {
+			platform, host, path, valid = domain.GitPlatformGitHub, "github.com", strings.TrimPrefix(project, "github:"), true
+		}
+	}
+	return
 }

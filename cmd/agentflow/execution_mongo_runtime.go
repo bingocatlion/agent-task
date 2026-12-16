@@ -21,6 +21,7 @@ import (
 	"agentflow/internal/notification"
 	executionmongo "agentflow/internal/runstore/mongodb"
 	"agentflow/internal/runtime"
+	"agentflow/internal/tracker"
 
 	"github.com/gin-gonic/gin"
 )
@@ -178,6 +179,9 @@ func setupMongoExecutionHTTP(ctx context.Context, e *engine.Engine, stores *exec
 		workerCtx, cancel := context.WithCancel(ctx)
 		var workers sync.WaitGroup
 		workers.Go(func() { stores.Runs.ReconcileIssueTaskProgress(workerCtx) })
+		if stores.Deliveries != nil && stores.GitHTTPS != nil && strings.TrimSpace(os.Getenv(mongoHandoffRuntimeURIEnv)) == "" {
+			workers.Go(func() { tracker.NewService().RunFixedMRPoll(workerCtx, stores.Deliveries, stores.GitHTTPS) })
+		}
 		workers.Go(func() { httpapi.RunFixedIssueCalendar(workerCtx, e, storage) })
 		workers.Go(func() { httpapi.RunFixedProjectSchedules(workerCtx, e, storage) })
 		if notificationWorker != nil {

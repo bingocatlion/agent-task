@@ -119,7 +119,14 @@ func TestMongoConversationMRHostEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	evidence([]string{"one"}, 0)
-	evidence([]string{"two"}, 2)
+	// Only the legacy row without an original registration project follows
+	// the Issue. Selecting both projects must not reintroduce the bound row.
+	for _, scope := range [][]string{{"two"}, {"one", "two"}} {
+		rows, err := peer.Deliveries.BusinessMREvidence(ctx, scope)
+		if err != nil || len(rows) != 1 || rows[0].MRIID != second.IID {
+			t.Fatalf("moved issue evidence %v: %+v %v", scope, rows, err)
+		}
+	}
 	observe("closed", later, time.Time{})
 	observe("reopened", time.Time{}, time.Time{})
 	if err := repo.RecordMRState(ctx, keys[0], "merged", "obsolete", later, checkedAt.Add(-time.Nanosecond)); err != nil {

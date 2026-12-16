@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package mongodb
+
+import (
+	"context"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentflow/internal/deliverystore"
+	"agentflow/internal/domain"
+	"agentflow/internal/gitcredentialstore"
+	"agentflow/internal/repositorystore"
+
+	"go.mongodb.org/mongo-driver/v2/event"
+)
+
+func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
+	f, issues, api, intent := newMongoIssueDispatchFixture(t)
+	ctx := f.ctx
+	issue, digest := issueDispatchSourceFixture(t, ctx, issues, intent)
+	intent.ActorID = issue.AssigneeUserID
+	const remote = "https://git.example.org/team/repo"
+	stores, _, err := OpenExecutionStores(ctx, f.runs.db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := stores.Repositories.SaveRepository(ctx, domain.Repository{ID: "repo", Name: "repo", ProjectID: intent.ProjectID, CloneURL: remote + ".git"}, domain.Repository{}, repositorystore.Actor{UserID: intent.ActorID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := issueDispatchRunFixture(issue, intent, "mr-run")
+	run.Repository = domain.RepositoryContext{RepositoryID: repo.ID, CloneURL: repo.CloneURL, WorkBranch: "work/one"}
+	run.Nodes["mr"] = &domain.NodeRun{NodeID: "mr", Status: "pending"}
+	result, err := api.CreateIssueDispatchedRun(ctx, IssueDispatchCommand{DispatchIntent: intent, SourceDigest: digest}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run = result.Run
+	run.Nodes["mr"] = &domain.NodeRun{NodeID: "mr", Status: "succeeded", Attempt: 1}
+	run.Status = "succeeded"
+	run.Artifacts = []domain.Artifact{{ID: "mr-report", NodeID: "mr", Name: "mr-body", Attempt: 1, Content: remote + "/-/merge_requests/8"}}
+	if err := api.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	ledger := stores.Deliveries
+	claims, _, err := ledger.DiscoverMRPage(ctx, "", 64)
+	if err != nil || len(claims) != 1 || claims[0].Row.RegisteredBy != intent.ActorID || claims[0].WorkBranch != "work/one" {
+		t.Fatalf("discovery %+v %v", claims, err)
+	}
+	c := claims[0]
+	if ok, err := ledger.MRClaimAuthorized(ctx, c, remote); err != nil || !ok {
+		t.Fatalf("dispatch authorization %t %v", ok, err)
+	}
+	other := c
+	other.Row.RegisteredBy++
+	if ok, err := ledger.MRClaimAuthorized(ctx, other, remote); err != nil || ok {
+		t.Fatalf("wrong principal %t %v", ok, err)
+	}
+	if ok, err := ledger.MRClaimAuthorized(ctx, c, remote+"2"); err != nil || ok {
+		t.Fatalf("wrong repository %t %v", ok, err)
+	}
+	now := time.Now().UTC()
+	if err := ledger.RecordMRPoll(ctx, c, remote, "opened", "main", time.Time{}, now); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _, err := ledger.DiscoverMRPage(ctx, "", 64); err != nil || len(rows) != 0 {
+		t.Fatalf("rediscovered %+v %v", rows, err)
+	}
+	if rows, err := ledger.PendingMRPage(ctx, now, domain.MRDeliveryKey{}, 64); err != nil || len(rows) != 0 {
+		t.Fatalf("fresh %+v %v", rows, err)
+	}
+	rows, err := ledger.PendingMRPage(ctx, now.Add(time.Minute), domain.MRDeliveryKey{}, 64)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("stale %+v %v", rows, err)
+	}
+	key := domain.MRDeliveryKey{Project: c.Row.MRProject, IID: 8}
+	if err := ledger.RecordMRState(ctx, key, "reopened", "develop", time.Time{}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.RecordMRPoll(ctx, rows[0], remote, "merged", "main", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	states, err := ledger.LookupMRDeliveryStates(ctx, []domain.MRDeliveryKey{key})
+	if err != nil || states[key].State != "reopened" {
+		t.Fatalf("stale write %+v %v", states, err)
+	}
+}
+
+func TestMongoMRHostCredentialRequiresExactPlatformAndOwner(t *testing.T) {
+	ctx, _, store, alice, bob := mongoGitHTTPSFixture(t)
+	const host = "git.example.org"
+	const platform = domain.GitPlatformGitLab
+	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: platform, Host: host}, Token: "fixture-only"}
+	if err := store.SaveGitHTTPCredential(ctx, alice, "", secret); err != nil {
+		t.Fatal(err)
+	}
+	check := func(user int64, kind string, want bool) {
+		t.Helper()
+		cred, ok, err := store.MRHostCredential(ctx, user, host, kind)
+		if err != nil || ok != want || (cred.Token == secret.Token) != want {
+			t.Fatalf("credential match %t want %t err %v", ok, want, err)
+		}
+	}
+	check(alice, platform, false)
+	if err := store.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: platform, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
+		t.Fatal(err)
+	}
+	check(alice, platform, true)
+	check(bob, platform, false)
+	check(alice, domain.GitPlatformGitHub, false)
+}
+
+func TestMongoMRPollConcurrentScopeChange(t *testing.T) {
+	for _, change := range []string{"revoke", "repository", "issue"} {
+		t.Run(change, func(t *testing.T) {
+			var armed, preflight atomic.Bool
+			var writes atomic.Int64
+			entered, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, cmd *event.CommandStartedEvent) {
+				switch cmd.CommandName {
+				case "findAndModify", "insert", "update", "delete":
+					if preflight.Load() {
+						writes.Add(1)
+					}
+				}
+				if cmd.CommandName != "findAndModify" || cmd.Command.Lookup("findAndModify").StringValue() != issueEntries || !armed.CompareAndSwap(true, false) {
+					return
+				}
+				close(entered)
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			}}
+			ctx, runs := testRepo(t, monitor)
+			stores, _, err := OpenExecutionStores(ctx, runs.db, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const owner, actor = int64(70), int64(71)
+			const remote = "https://git.example.org/team/repo"
+			for _, id := range []string{"one", "two"} {
+				if err := stores.Projects.PutProject(domain.Project{ID: id, OwnerID: owner, Members: []domain.ProjectMember{{UserID: actor, Role: domain.ProjectRoleMember}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			manager := repositorystore.Actor{UserID: owner}
+			repo, err := stores.Repositories.SaveRepository(ctx, domain.Repository{ID: "repo", Name: "repo", ProjectID: "one", CloneURL: remote + ".git"}, domain.Repository{}, manager)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := stores.Issues.PutIssue(domain.Issue{ID: "issue", ProjectID: "one", Status: "todo", Title: "work"}); err != nil {
+				t.Fatal(err)
+			}
+			mr := deliverystore.ConversationMR{DeliveryMR: domain.DeliveryMR{Project: "gitlab:git.example.org/team/repo", IID: 8, URL: remote + "/-/merge_requests/8", RepositoryID: repo.ID}, RegisteredBy: actor}
+			ledger := stores.Deliveries
+			keys, err := ledger.RegisterConversationMRs(ctx, "one", "issue", []deliverystore.ConversationMR{mr})
+			if err != nil || len(keys) != 1 {
+				t.Fatalf("register %v %v", keys, err)
+			}
+			now := time.Now().UTC()
+			rows, err := ledger.PendingMRPage(ctx, now, domain.MRDeliveryKey{}, 64)
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("pending %+v %v", rows, err)
+			}
+			preflight.Store(true)
+			ok, err := ledger.MRClaimAuthorized(ctx, rows[0], remote)
+			preflight.Store(false)
+			if err != nil || !ok || writes.Load() != 0 {
+				t.Fatalf("preflight authorized=%v writes=%d err=%v", ok, writes.Load(), err)
+			}
+			done := make(chan error, 1)
+			armed.Store(true)
+			go func() { done <- ledger.RecordMRPoll(ctx, rows[0], remote, "merged", "main", now, now.Add(time.Second)) }()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("observation skipped write fence: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			// The observation has already read the old snapshot. Commit the scope
+			// change before it acquires any write guards.
+			switch change {
+			case "revoke":
+				project, ok := stores.Projects.Project("one")
+				if !ok {
+					t.Fatal("missing project")
+				}
+				project.Members = []domain.ProjectMember{}
+				if err := stores.Projects.PutProject(project); err != nil {
+					t.Fatal(err)
+				}
+			case "repository":
+				moved := repo
+				moved.ProjectID = "two"
+				if _, err := stores.Repositories.SaveRepository(ctx, moved, repo, manager); err != nil {
+					t.Fatal(err)
+				}
+			case "issue":
+				issue, ok := stores.Issues.Issue("issue")
+				if !ok {
+					t.Fatal("missing issue")
+				}
+				issue.ProjectID = "two"
+				if err := stores.Issues.PutIssue(issue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			states, err := ledger.LookupMRDeliveryStates(ctx, keys)
+			if err != nil || states[keys[0]].State != "unknown" || !states[keys[0]].CheckedAt.IsZero() {
+				t.Fatalf("scope changed during poll: %+v %v", states, err)
+			}
+		})
+	}
+}

@@ -5,7 +5,9 @@ package scylladb
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -43,7 +45,7 @@ func PublishMySQLScyllaRuntimeRestore(ctx context.Context, candidate MySQLScylla
 	original, returned *sql.DB, handoff MySQLScyllaHandoffIntent, registration RecoveryRegistration,
 	intent MySQLScyllaRuntimeRestorePublicationIntent,
 ) (MySQLScyllaRuntimeRestorePublication, error) {
-	if publisherPassword == "" {
+	if publisherPassword == "" || publisherPassword == auditorPassword {
 		return MySQLScyllaRuntimeRestorePublication{}, errScyllaRuntimeRestoreRole
 	}
 	return withRuntimeRestorePublication(ctx, candidate, auditorPassword, publisherPassword, original, returned, handoff, registration, intent, true)
@@ -95,7 +97,7 @@ func withRuntimeRestorePublication(ctx context.Context, candidate MySQLScyllaCan
 			if err := verify(true); err != nil {
 				return err
 			}
-			return publication.verifyDispatchReadback(auditor.runs, plan.Runs)
+			return publication.verifyDispatchReadback(ctx, auditor.runs, plan.Binding.Source.Keyspace, plan.Runs)
 		})
 	if err != nil {
 		return MySQLScyllaRuntimeRestorePublication{}, err
@@ -132,7 +134,8 @@ func (publication MySQLScyllaRuntimeRestorePublication) writeWithRuntimePublishe
 	return checkFences(ctx)
 }
 
-func (publication MySQLScyllaRuntimeRestorePublication) verifyDispatchReadback(repo *RunsRepo, runs []MySQLScyllaRuntimeRestoreRun) error {
+func (publication MySQLScyllaRuntimeRestorePublication) verifyDispatchReadback(ctx context.Context, repo *RunsRepo, keyspace string, runs []MySQLScyllaRuntimeRestoreRun) error {
+	artifacts := &ArtifactsRepo{runs: repo, blobs: qualifiedTable(keyspace, artifactBlobTable), chunks: qualifiedTable(keyspace, artifactChunkTable)}
 	for _, expected := range runs {
 		run, err := repo.RunForDispatch(publication.ProjectID, expected.DispatchKey, expected.Fingerprint)
 		if err != nil || run.ID != expected.RunID || len(run.Artifacts) != expected.Artifacts {
@@ -146,6 +149,18 @@ func (publication MySQLScyllaRuntimeRestorePublication) verifyDispatchReadback(r
 		}
 		if approvals != expected.Approvals {
 			return errors.New("SQL 065 did not read back the original published approval evidence")
+		}
+		for _, reference := range run.Artifacts {
+			artifact, reader, err := artifacts.OpenArtifactContent(ctx, run.ID, reference.ID)
+			if err != nil {
+				return errors.New("SQL 065 could not open the original published artifact")
+			}
+			digest := sha256.New()
+			size, streamErr := io.Copy(digest, reader)
+			if closeErr := reader.Close(); streamErr != nil || closeErr != nil || artifact.ID != reference.ID || artifact.RunID != run.ID ||
+				artifact.BlobID != reference.BlobID || size != reference.Size || hex.EncodeToString(digest.Sum(nil)) != reference.SHA256 {
+				return errors.New("SQL 065 did not read back the original published artifact identity and bytes")
+			}
 		}
 	}
 	return nil
@@ -166,14 +181,20 @@ func (i *scyllaRuntimeRestoreNativeInventory) newRuntimeRestorePublication(plan 
 		len(i.dispatches) == 0 || len(i.dispatches) != len(plan.Runs) {
 		return zero, errors.New("SQL 065 historical publication requires the exact independently verified complete readback")
 	}
-	publication := MySQLScyllaRuntimeRestorePublication{Kind: scyllaRuntimeRestorePublishedKind, Version: 1,
-		ProjectID: plan.Binding.Source.ProjectID, BatchID: journal.batch, SourceIdentitySHA256: plan.Binding.CandidateIdentitySHA256,
-		SourceSHA256: plan.CandidateRowsSHA256, PlanSHA256: plan.PlanSHA256, ReadbackSHA256: verifiedReadbackSHA,
-		PreparationSHA256: journal.sha, Dispatches: maps.Clone(i.dispatches)}
-	if !publication.valid() {
-		return zero, errScyllaRuntimeRestorePlan
+	publication := i.runtimeRestorePublication(plan, journal, verifiedReadbackSHA)
+	if _, err := publication.wire(); err != nil {
+		return zero, err
 	}
 	return publication, nil
+}
+
+func (i *scyllaRuntimeRestoreNativeInventory) runtimeRestorePublication(plan MySQLScyllaRuntimeRestorePlan,
+	journal scyllaRuntimeRestoreJournal, readbackSHA string,
+) MySQLScyllaRuntimeRestorePublication {
+	return MySQLScyllaRuntimeRestorePublication{Kind: scyllaRuntimeRestorePublishedKind, Version: 1,
+		ProjectID: plan.Binding.Source.ProjectID, BatchID: journal.batch, SourceIdentitySHA256: plan.Binding.CandidateIdentitySHA256,
+		SourceSHA256: plan.CandidateRowsSHA256, PlanSHA256: plan.PlanSHA256, ReadbackSHA256: readbackSHA,
+		PreparationSHA256: journal.sha, Dispatches: maps.Clone(i.dispatches)}
 }
 
 func (publication MySQLScyllaRuntimeRestorePublication) valid() bool {
@@ -252,6 +273,10 @@ func verifySQL065HistoricalPublication(command runCommand, project, digest strin
 		publication.ProjectID != project || publication.BatchID != origin.BatchID ||
 		publication.SourceIdentitySHA256 != origin.SourceIdentitySHA256 || publication.SourceSHA256 != origin.SourceSHA256 ||
 		publication.Dispatches[command.address] != mySQLDispatchIdentityDigest(command) {
+		return errMySQLRunImportInvalid
+	}
+	canonical, err := publication.wire()
+	if err != nil || !bytes.Equal(body, canonical) {
 		return errMySQLRunImportInvalid
 	}
 	return nil

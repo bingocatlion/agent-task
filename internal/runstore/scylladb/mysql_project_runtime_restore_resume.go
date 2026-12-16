@@ -26,7 +26,7 @@ func ApplyMySQLScyllaRuntimeRestore(ctx context.Context, candidate MySQLScyllaCa
 	original, returned *sql.DB, handoff MySQLScyllaHandoffIntent, registration RecoveryRegistration,
 	intent MySQLScyllaRuntimeRestoreCommitIntent,
 ) error {
-	if restorerPassword == "" {
+	if restorerPassword == "" || restorerPassword == auditorPassword {
 		return errScyllaRuntimeRestoreRole
 	}
 	return withMySQLScyllaRuntimeHistoricalRestore(ctx, candidate, auditorPassword, original, returned, handoff, registration, intent, true,

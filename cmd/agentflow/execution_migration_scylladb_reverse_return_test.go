@@ -384,6 +384,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	if action == migrationScyllaRestoreApply {
 		cmd.Env = append(cmd.Env, scyllaRestorePasswordEnv+"="+os.Getenv(scyllaRestorePasswordEnv))
 	}
+	if action == migrationRuntimeRestoreApply || action == migrationRuntimeRestorePublish {
+		cmd.Env = append(cmd.Env, runtimeRestorePasswordEnv+"="+os.Getenv(runtimeRestorePasswordEnv))
+	}
 	if action == migrationScyllaRecommissionAuthorize {
 		cmd.Env = append(cmd.Env, scyllaRecommissionDecisionPasswordEnv+"="+os.Getenv(scyllaRecommissionDecisionPasswordEnv))
 	}
@@ -415,6 +418,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	}
 	if action == migrationScyllaRestoreApply {
 		secrets = append(secrets, os.Getenv(scyllaRestorePasswordEnv))
+	}
+	if action == migrationRuntimeRestoreApply || action == migrationRuntimeRestorePublish {
+		secrets = append(secrets, os.Getenv(runtimeRestorePasswordEnv))
 	}
 	if action == migrationScyllaRecommissionAuthorize {
 		secrets = append(secrets, os.Getenv(scyllaRecommissionDecisionPasswordEnv))

@@ -15,6 +15,10 @@ import (
 
 const scyllaRuntimeAuthorityFixtureEnv = scyllaMigrationFixturePrefix + "RUNTIME_AUTHORITY"
 const scyllaRuntimeRestorePlanFixtureEnv = scyllaMigrationFixturePrefix + "RUNTIME_RESTORE_PLAN"
+const scyllaRuntimeRestoreCommitFixtureEnv = scyllaMigrationFixturePrefix + "RUNTIME_RESTORE_COMMIT"
+const scyllaRuntimeRestoreFixtureRole = "fixture_historical_restorer"
+
+type scyllaRuntimeRestoreFixtureCommand func(action, file, planSHA string, extra ...string) ([]byte, error)
 
 func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing.T, c reverseCandidateFixture, reader, operator, api, worker string,
 	verifiedGrant []byte, grantArgs []string, invoke func(string, bool, ...string) ([]byte, error),
@@ -117,16 +121,17 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 	}
 	if runnerBinary != "" {
 		var plan func(bool, string) ([]byte, error)
-		var verifyArchived func(string, string) ([]byte, error)
+		var restore scyllaRuntimeRestoreFixtureCommand
 		if os.Getenv(scyllaRuntimeRestorePlanFixtureEnv) == "1" {
 			plan = func(sources bool, auditSHA string) ([]byte, error) {
 				return auditCommand(migrationRuntimeRestorePlan, sources, authoritySHA, "-"+runtimeRestoreAuditFlag+"="+auditSHA)
 			}
-			verifyArchived = func(file, planSHA string) ([]byte, error) {
-				return auditCommand(migrationRuntimeRestoreVerify, true, "", "-"+runtimeRestorePlanFileFlag+"="+file,
-					"-"+runtimeRestoreVerifiedPlanFlag+"="+planSHA, "-"+runtimeRestoreRestorerFlag+"=fixture_historical_restorer")
+			restore = func(action, file, planSHA string, extra ...string) ([]byte, error) {
+				flags := []string{"-" + runtimeRestorePlanFileFlag + "=" + file, "-" + runtimeRestoreVerifiedPlanFlag + "=" + planSHA,
+					"-" + runtimeRestoreRestorerFlag + "=" + scyllaRuntimeRestoreFixtureRole}
+				return auditCommand(action, true, "", append(flags, extra...)...)
 			}
 		}
-		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit, plan, verifyArchived)
+		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit, plan, restore)
 	}
 }

@@ -113,6 +113,11 @@ func (i *scyllaRuntimeRestoreNativeInventory) applyWithRuntimeRestorer(ctx conte
 	if err != nil {
 		return err
 	}
+	// The future readback digest has the same fixed size as the plan digest.
+	// Refuse a cohort that cannot fit its immutable publication before writing.
+	if _, err := i.runtimeRestorePublication(plan, journal, verifiedPlanSHA).wire(); err != nil {
+		return errors.New("SQL 065 restore cannot publish the exact approved dispatch cohort")
+	}
 	if err := checkMySQLFences(ctx); err != nil {
 		return err
 	}

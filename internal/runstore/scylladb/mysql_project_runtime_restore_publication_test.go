@@ -51,6 +51,10 @@ func TestMySQLScyllaRuntimeRestorePublicationBindsExactBatchAndIndependentReadba
 	if err := verifySQL065HistoricalPublication(command, project, artifactDigest(body), body); err != nil {
 		t.Fatal(err)
 	}
+	noncanonical := append([]byte{' '}, body...)
+	if err := verifySQL065HistoricalPublication(command, project, artifactDigest(noncanonical), noncanonical); err == nil {
+		t.Fatal("historical publication accepted a noncanonical marker")
+	}
 	altered := command
 	altered.fingerprint = strings.Repeat("b", 64)
 	if err := verifySQL065HistoricalPublication(altered, project, artifactDigest(body), body); err == nil {

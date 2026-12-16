@@ -178,6 +178,12 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForCatalog(ctx context.Con
 func (target *mySQLScyllaTarget) digestReverseSnapshotForFormat(ctx context.Context, version, format int, tables []catalogTable,
 	capture scyllaReverseRowCapture,
 ) (reverseSourceSnapshot, error) {
+	return target.digestReverseSnapshotForOperation(ctx, version, format, tables, capture, false)
+}
+
+func (target *mySQLScyllaTarget) digestReverseSnapshotForOperation(ctx context.Context, version, format int, tables []catalogTable,
+	capture scyllaReverseRowCapture, allowSQL065Restorer bool,
+) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
 	restoring := target.restoreCatalog != nil
 	if restoring && !target.restoreCatalog.matchesSnapshot(version, format) {
@@ -195,7 +201,7 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForFormat(ctx context.Cont
 		if nativeIssue && len(want.sealedFence) == 0 {
 			return zero, errors.New("ScyllaDB native Issue return requires its exact sealed fence")
 		}
-		if nativeIssue && !restoring && target.handoff != nil && target.handoff.returnRestorer != "" {
+		if nativeIssue && !restoring && !allowSQL065Restorer && target.handoff != nil && target.handoff.returnRestorer != "" {
 			return zero, errors.New("ScyllaDB native Issue return rejects a project restore role outside its restore catalog")
 		}
 	}

@@ -27,6 +27,7 @@ type MySQLScyllaRuntimeRestoreReadbackReceipt struct {
 	Binding                 executionstorage.ScyllaMySQLReturnBinding `json:"binding"`
 	AuthoritySHA256         string                                    `json:"authoritySha256"`
 	AuditSHA256             string                                    `json:"auditSha256"`
+	SourceBindingSHA256     string                                    `json:"sourceBindingSha256"`
 	PlanSHA256              string                                    `json:"planSha256"`
 	NativeBaselineSHA256    string                                    `json:"nativeBaselineSha256"`
 	NativeRowsSHA256        string                                    `json:"nativeRowsSha256"`
@@ -41,7 +42,7 @@ type MySQLScyllaRuntimeRestoreReadbackReceipt struct {
 func (i *scyllaRuntimeRestoreNativeInventory) readbackRuntimeNativeRestore(ctx context.Context, plan MySQLScyllaRuntimeRestorePlan,
 	verifiedPlanSHA string, checkFences func(context.Context) error, readback scyllaRuntimeRestoreReadback,
 ) (MySQLScyllaRuntimeRestoreReadbackReceipt, error) {
-	if !validMySQLHistorySHA256(plan.AuthoritySHA256) || !validMySQLHistorySHA256(plan.AuditSHA256) {
+	if !validMySQLHistorySHA256(plan.AuthoritySHA256) || !validMySQLHistorySHA256(plan.AuditSHA256) || !validMySQLHistorySHA256(plan.SourceBindingSHA256) {
 		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, errScyllaRuntimeRestorePlan
 	}
 	if err := i.verifyRuntimeNativeRows(ctx, plan, verifiedPlanSHA, checkFences, readback); err != nil {
@@ -49,6 +50,7 @@ func (i *scyllaRuntimeRestoreNativeInventory) readbackRuntimeNativeRestore(ctx c
 	}
 	return MySQLScyllaRuntimeRestoreReadbackReceipt{Kind: "scylladb-mysql-runtime-restore-readback", Version: 1,
 		Binding: plan.Binding, AuthoritySHA256: plan.AuthoritySHA256, AuditSHA256: plan.AuditSHA256, PlanSHA256: plan.PlanSHA256,
+		SourceBindingSHA256:  plan.SourceBindingSHA256,
 		NativeBaselineSHA256: plan.NativeBaselineSHA256, NativeRowsSHA256: plan.NativeRowsSHA256, ArchivedHistorySHA256: plan.ArchivedHistorySHA256,
 		NativeRowCounts: maps.Clone(plan.NativeRowCounts), ArchivedHistoryRows: maps.Clone(plan.ArchivedHistoryRows)}, nil
 }
@@ -228,7 +230,7 @@ func (i *scyllaRuntimeRestoreNativeInventory) scanRuntimeNativeRows(ctx context.
 		tables = append(tables, i.catalog[name])
 	}
 	format, version := scyllaReturnSnapshotVersions(plan.Binding.Source.Format)
-	if _, err := auditor.digestReverseSnapshotForFormat(ctx, version, format, tables, capture); err != nil {
+	if _, err := auditor.digestReverseSnapshotForOperation(ctx, version, format, tables, capture, true); err != nil {
 		return nil, err
 	}
 	for _, table := range tables {

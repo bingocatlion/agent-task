@@ -35,6 +35,7 @@ type MySQLScyllaRuntimeRestorePlan struct {
 	Binding                 executionstorage.ScyllaMySQLReturnBinding `json:"binding"`
 	AuthoritySHA256         string                                    `json:"authoritySha256"`
 	AuditSHA256             string                                    `json:"auditSha256"`
+	SourceBindingSHA256     string                                    `json:"sourceBindingSha256"`
 	NativeBaselineSHA256    string                                    `json:"nativeBaselineSha256"`
 	CandidateRowsSHA256     string                                    `json:"candidateRowsSha256"`
 	AddedRowsSHA256         string                                    `json:"addedRowsSha256"`
@@ -176,7 +177,8 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 	}
 	plan := MySQLScyllaRuntimeRestorePlan{
 		Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
-		AuditSHA256: auditSHA, NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
+		AuditSHA256: auditSHA, SourceBindingSHA256: report.SourceBindingSHA256,
+		NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
 		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, NativeRowsSHA256: nativeHash, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
 		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, NativeRowCounts: nativeCounts,
 		ArchivedHistorySHA256: historyHash, ArchivedHistoryRows: historyCounts, RequiresNativeMapping: delta.requiresNativeMapping(),

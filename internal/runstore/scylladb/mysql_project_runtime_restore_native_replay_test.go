@@ -187,7 +187,7 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 		runs: versionedRunsRepo(separate, config.Keyspace, mySQLReverseSourceCatalog)}
 	plan := MySQLScyllaRuntimeRestorePlan{Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion,
 		Binding:         executionstorage.ScyllaMySQLReturnBinding{Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: config.Keyspace}},
-		AuthoritySHA256: strings.Repeat("a", 64), AuditSHA256: strings.Repeat("b", 64)}
+		AuthoritySHA256: strings.Repeat("a", 64), AuditSHA256: strings.Repeat("b", 64), SourceBindingSHA256: strings.Repeat("c", 64)}
 	snapshot, err := newScyllaRuntimeRestoreNativeInventory(0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -269,6 +269,7 @@ func TestMySQLScyllaRuntimeRestoreNativeGateRequiresCompleteImmutableArchive(t *
 		t.Fatal(err)
 	}
 	plan := MySQLScyllaRuntimeRestorePlan{Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion,
+		Binding:              executionstorage.ScyllaMySQLReturnBinding{Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: "fixture_plan"}},
 		NativeBaselineSHA256: digest, AddedRowCounts: map[string]int{"runner_tasks": 1}, RequiresNativeMapping: []string{"runner_tasks"}}
 	bind := func() {
 		t.Helper()
@@ -297,5 +298,17 @@ func TestMySQLScyllaRuntimeRestoreNativeGateRequiresCompleteImmutableArchive(t *
 	bind()
 	if err := inventory.checkVerifiedPlan(plan, plan.PlanSHA256); err != nil || plan.RuntimeWriterAuthorized {
 		t.Fatalf("complete archived evidence should allow only the data append: %v", err)
+	}
+	grants, err := inventory.runtimeRestorePermissions(plan, plan.PlanSHA256)
+	if err != nil || len(grants) != 4 || !grants[[2]string{"<table fixture_plan." + mySQLStageRowsTable + ">", "MODIFY"}] ||
+		!grants[[2]string{"<table fixture_plan." + artifactBlobTable + ">", "SELECT"}] {
+		t.Fatalf("restorer did not receive only the planned per-table permissions: %v", err)
+	}
+	if err := inventory.add(projectTable, map[string]any{"project_id": "fixture-project"}); err != nil {
+		t.Fatal(err)
+	}
+	bind()
+	if _, err := inventory.runtimeRestorePermissions(plan, plan.PlanSHA256); err == nil {
+		t.Fatal("a planned key alone authorized historical restorer access to project authority")
 	}
 }

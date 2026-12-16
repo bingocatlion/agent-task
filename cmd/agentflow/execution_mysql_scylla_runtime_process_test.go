@@ -438,6 +438,7 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testin
 	var plan scylladb.MySQLScyllaRuntimeRestorePlan
 	if err != nil || json.Unmarshal(raw, &plan) != nil || plan.Kind != "scylladb-mysql-runtime-restore-plan" || plan.Version != 3 ||
 		plan.AuditSHA256 != auditSHA || plan.FirstRunID != runID || plan.Binding != audit.Binding ||
+		plan.SourceBindingSHA256 != audit.SourceBindingSHA256 ||
 		plan.CandidateRowsSHA256 != audit.CandidateRowsSHA256 || plan.RuntimeWriterAuthorized ||
 		len(plan.Runs) != 1 || plan.Runs[0].RunID != runID || plan.Runs[0].DispatchKey != dispatchKey ||
 		plan.Runs[0].Approvals != 1 || plan.Runs[0].Artifacts == 0 || len(plan.RequiresNativeMapping) == 0 ||

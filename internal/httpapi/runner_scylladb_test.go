@@ -159,13 +159,6 @@ func TestScyllaExecutionNativeRunnerPersistsTerminalOutput(t *testing.T) {
 	}) {
 		t.Fatal("native terminal events did not arrive in ScyllaDB")
 	}
-	maintenancePath := "/api/runners/" + runnerID + "/maintenance?provider=terminal&status=1"
-	var maintenance domain.RunnerMaintenanceResult
-	scyllaRunnerRequest(t, f.ctx, &http.Client{Timeout: 5 * time.Second}, f.server.URL, http.MethodGet, maintenancePath, nil,
-		map[string]string{"Authorization": "Bearer " + f.personalToken}, http.StatusOK, &maintenance)
-	if maintenance.CanUpdate || maintenance.Status != "manual" {
-		t.Fatalf("native Runner maintenance status should require a manual terminal update: %+v", maintenance)
-	}
 	blob := completed.Outputs.FileBlobs[outputPath]
 	digest := sha256.Sum256([]byte(fileContent))
 	if blob.ID != domain.RunnerOutputBlobID(task.ID, outputPath, completed.Attempt) || blob.Size != int64(len(fileContent)) ||
@@ -186,6 +179,45 @@ func TestScyllaExecutionNativeRunnerPersistsTerminalOutput(t *testing.T) {
 		return found && runner.Status == domain.RunnerStatusOffline
 	})
 	t.Logf("ScyllaDB stored the native Runner event, artifact and receipt for %s", task.ID)
+}
+
+func TestScyllaExecutionNativeRunnerMaintenanceThroughFixedHTTP(t *testing.T) {
+	binary := scyllaNativeRunnerBinary(t)
+	f := newScyllaRunnerHTTPFixture(t)
+	api := makeScyllaGateReworkAPI(t, f)
+	client := &http.Client{Timeout: 5 * time.Second}
+	headers := map[string]string{"Authorization": "Bearer " + f.personalToken}
+	var bind struct{ Code string }
+	scyllaRunnerRequest(t, f.ctx, client, api.URL, http.MethodPost, "/api/runners/bind-codes", nil, headers, http.StatusOK, &bind)
+	process, id := startBoundScyllaNativeRunner(t, f.ctx, binary, api.URL, bind.Code, f.runners, f.ownerID)
+	path := api.URL + "/api/runners/" + id + "/maintenance?provider=terminal&status=1"
+	var maintenance domain.RunnerMaintenanceResult
+	awaitMongoWorkbench(t, f.ctx, "maintenance status through the current control connection", func() bool {
+		process.requireRunning(t)
+		request, err := http.NewRequestWithContext(f.ctx, http.MethodGet, path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", headers["Authorization"])
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode == http.StatusServiceUnavailable {
+			return false
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("unexpected native Runner maintenance status HTTP %d", response.StatusCode)
+		}
+		if err := json.NewDecoder(response.Body).Decode(&maintenance); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	})
+	if maintenance.CanUpdate || maintenance.Status != "manual" {
+		t.Fatalf("native Runner maintenance status should require a manual terminal update: %+v", maintenance)
+	}
 }
 
 func TestScyllaExecutionNativeRunnerUsesFrozenSandboxAndCurrentCredential(t *testing.T) {

@@ -37,7 +37,7 @@
     }
   },
   "fixtureCleanupVerified": true,
-  "remaining": "Dedicated PostgreSQL and MySQL runtime preference integration, and other domain storage acceptance.",
+  "remaining": "Other domain storage acceptance and target deployment capacity remain open.",
   "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-owned-runner-7bbd81f8.uKedQWVH",
   "evidenceSHA256": {
     "receipt.log": "bd50ba26e2941183483f0a07827ec34723437d4dc527fe1c0b48f80d3604c08c",
@@ -49,5 +49,29 @@
     "scylla-cleanup.log": "f1ca570abb68334555da440936f312d9f101dffef3f9f1d9820f3a062f2f7e83",
     "mongo.log": "088573fd2a12ab77316c8e488ba586755fb37e97a79c6541f967d81a5328813b",
     "scylla.log": "7d2497881f947c4132b68b5a75ec2336c593a6057fd45a19714fbfa6f4777771"
+  },
+  "sqlAdmissionContract": {
+    "source": "6ecce0e4b5bb66c5e385fc532790f63290bf8c53",
+    "integratedCommit": "be415966c84b9ec0094cab3b89dfebd331e32890",
+    "toolchain": "Go 1.26.11 darwin/arm64",
+    "backends": [
+      "SQLite release schema",
+      "MySQL 8.4.13",
+      "PostgreSQL 16.15 TLS verify-full"
+    ],
+    "scope": "Concurrent owner preference and daemon heartbeat from separate connections retain both server selections and reported inventory. Foreign owner and invalid combined preference are rejected.",
+    "topLevelTests": 3,
+    "subtests": 6,
+    "skips": 0,
+    "testExit": 0,
+    "cleanupExit": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-admission-6ecce0e4.XQinKCIO",
+    "evidenceSHA256": {
+      "source.log": "57234e59ace950473e3037acb18a6d122f0b6afe6c18b71aef72fcddb7817ebb",
+      "postgres.log": "137c521c69d7bf422346ffbc879ccf555f5e82cf3a311e56fa012d45647bb9fb",
+      "mysql.log": "0680e82ffe68cfa22e82c3414815d522853c09ee78fb6ee3810b475ab858a6fa",
+      "test.log": "c2631b170d243d4ec414d85a2984523266ae85cfafb05aa17fc2f2bd11a04195",
+      "cleanup.log": "22dfb0899274a458a95e0ba177482e350ed3e358c5cb8f6e34513e38b3f20619"
+    }
   }
 }

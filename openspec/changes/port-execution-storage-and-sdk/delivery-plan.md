@@ -174,7 +174,7 @@ SQLite 发布库、PostgreSQL 16 TLS 真库及 MySQL 8.4.13 通过同一合同�
 
 Runner 属主调整并发上限的 HTTP 入口使用选定存储的 `runnerstore.OwnedRunLimitWriter`。关系库在原入队锁事务内核对当前属主，并以属主限定更新。SQLite 发布库、经 `verify-full` TLS 校验的 PostgreSQL 16.15、MySQL 8.4.13 和 HTTP 竞态测试覆盖旧属主写入被拒、移除后返回 404、默认上限、零值不限和选定存储返回的错误。该合同已通过三库复验，2.1 的其余领域仍保持开放。见 [Runner 并发上限与存储权限验收回执](execution-owner-run-limit-and-access-contract-receipt.json)。
 
-候选 `7bbd81f8` 把 CLI 启用状态与认证方式合并为选定 Runner 仓储的归属校验事务。普通和固定 HTTP 入口共用命令。双 SQLite 验证同 ID 主库隔离、外账户拒绝、错误组合不部分落库及心跳保留配置。隔离 MongoDB 7.0.34 副本集和 ScyllaDB 2025.1.17 分别以事务和注册代次条件写入通过实库回归。共 5 项 Go race 用例通过，无跳过，夹具均清理。9 个文件逐项核对后合入 `4ee69f86`。MySQL 与 PostgreSQL 专项真库复验仍待完成。 [Runner 权限与偏好回执](runner-runtime-preferences-verification-receipt.json)。
+候选 `7bbd81f8` 把 CLI 启用状态与认证方式合并为选定 Runner 仓储的归属校验事务。普通和固定 HTTP 入口共用命令。双 SQLite 验证同 ID 主库隔离、外账户拒绝、错误组合不部分落库及心跳保留配置。隔离 MongoDB 7.0.34 副本集和 ScyllaDB 2025.1.17 分别以事务和注册代次条件写入通过实库回归。共 5 项 Go race 用例通过，无跳过，夹具均清理。9 个文件逐项核对后合入 `4ee69f86`。后续候选 `6ecce0e4` 在 SQLite、MySQL 8.4.13 与经过 TLS `verify-full` 的 PostgreSQL 16.15 上使用两组连接测试心跳与配置并发更新。三个后端均保留两项配置、CLI 版本和沙箱能力，跨账号及无效组合均拒绝。3 项顶层和 6 项子用例通过，无跳过。合同已合入 `be415966`。 [Runner 权限与偏好回执](runner-runtime-preferences-verification-receipt.json)。
 
 ### 2.1 聊天生成和工具审批存储
 

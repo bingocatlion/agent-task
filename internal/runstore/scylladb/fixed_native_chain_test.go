@@ -173,8 +173,8 @@ func TestNativeChainGateShape(t *testing.T) {
 		return run
 	}
 	run := proposal()
-	scripts, gate, err := nativeChain(run)
-	if err != nil || len(scripts) != 3 || scripts[2].ID != "last" || gate.ID != "review" || gate.after != 3 || ValidateFixedNativeWorkflow(run) != nil {
+	scripts, gates, err := nativeChain(run)
+	if err != nil || len(scripts) != 3 || scripts[2].ID != "last" || len(gates) != 1 || gates[0].ID != "review" || gates[0].after != 3 || ValidateFixedNativeWorkflow(run) != nil {
 		t.Fatalf("valid out-of-order gate: %v", err)
 	}
 	middle := proposal()
@@ -182,8 +182,8 @@ func TestNativeChainGateShape(t *testing.T) {
 	w.Edges[0].Target = "review"
 	w.Edges[2].Source = "review"
 	w.Edges[2].Target = "last"
-	scripts, gate, err = nativeChain(middle)
-	if err != nil || len(scripts) != 3 || scripts[2].ID != "last" || gate.ID != "review" || gate.after != 2 || ValidateFixedNativeWorkflow(middle) != nil {
+	scripts, gates, err = nativeChain(middle)
+	if err != nil || len(scripts) != 3 || scripts[2].ID != "last" || len(gates) != 1 || gates[0].ID != "review" || gates[0].after != 2 || ValidateFixedNativeWorkflow(middle) != nil {
 		t.Fatalf("valid intermediate gate: %v", err)
 	}
 	for name, mutate := range map[string]func(*domain.WorkflowDefinition){
@@ -266,5 +266,240 @@ func TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume(t *testing.T
 	cleanup, err := f.peer.PrepareNativeWorkspaceCleanup(f.ctx, waiting.ID, f.peerTasks)
 	if err != nil || cleanup.ExpectedWorkspaceIdentity != identity {
 		t.Fatalf("handoff cancellation lost the original workspace identity: %v", err)
+	}
+}
+
+func nativeMultiGateProposal(t *testing.T) domain.Run {
+	t.Helper()
+	run, dispatch := projectAutoProposal("chain-multiple-gates", 8, false)
+	var err error
+	run.ID, err = RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTestChain(&run)
+	w := &run.WorkflowSnapshot
+	for _, id := range []string{"review-first", "review-second", "review-final"} {
+		w.Nodes = append([]domain.WorkflowNode{{ID: id, Type: "approval"}}, w.Nodes...)
+		run.Nodes[id] = &domain.NodeRun{NodeID: id, Status: "pending"}
+	}
+	first := w.Edges[1].Source
+	w.Edges = []domain.WorkflowEdge{
+		{Source: "review-second", Target: "last", When: "success"},
+		{Source: "last", Target: "review-final"},
+		{Source: "review-first", Target: "next"},
+		{Source: "next", Target: "review-second"},
+		{Source: first, Target: "review-first"},
+	}
+	return run
+}
+
+func TestNativeChainMultiGateShape(t *testing.T) {
+	run := nativeMultiGateProposal(t)
+	scripts, gates, err := nativeChain(run)
+	if err != nil || len(scripts) != 3 || len(gates) != 3 || gates.at(1).ID != "review-first" ||
+		gates.at(2).ID != "review-second" || gates.at(3).ID != "review-final" || ValidateFixedNativeWorkflow(run) != nil {
+		t.Fatalf("did not preserve ordered approval stages: %v", err)
+	}
+	for name, mutate := range map[string]func(*domain.Run){
+		"initial gate": func(r *domain.Run) {
+			w := &r.WorkflowSnapshot
+			first := w.Edges[4].Source
+			w.Edges[4].Source, w.Edges[4].Target, w.Edges[2].Source = "review-first", first, first
+		},
+		"adjacent gates": func(r *domain.Run) {
+			w := &r.WorkflowSnapshot
+			w.Edges[2].Target, w.Edges[3].Source, w.Edges[3].Target, w.Edges[0].Source = "review-second", "review-second", "next", "next"
+		},
+		"rework at later gate": func(r *domain.Run) { r.WorkflowSnapshot.Nodes[0].RejectTo = "last" },
+		"extra edge": func(r *domain.Run) {
+			r.WorkflowSnapshot.Edges = append(r.WorkflowSnapshot.Edges, domain.WorkflowEdge{Source: "next", Target: "last"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := nativeMultiGateProposal(t)
+			mutate(&invalid)
+			if err := ValidateFixedNativeWorkflow(invalid); !errors.Is(err, ErrFixedNativeScriptUnsupported) {
+				t.Fatalf("ineligible chain accepted: %v", err)
+			}
+		})
+	}
+}
+
+func nativeMultiGateProjection(t *testing.T) (runCommand, fixedNativeScriptEvidence, domain.RunnerTask) {
+	t.Helper()
+	run := nativeMultiGateProposal(t)
+	nodes, gates, err := nativeChain(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const identity = "1111111111111111111111111111111111111111111111111111111111111111"
+	next, err := chainTask(run, nodes[0], 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := encodeTaskInput(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(1700000000, 0).UTC()
+	e := fixedNativeScriptEvidence{TaskID: next.ID, NodeID: next.NodeID, RunnerID: next.RunnerID,
+		PreparedMS: start.UnixMilli(), Input: input, ChainApprovals: newNativeChainApprovals(len(nodes), gates)}
+	run.UpdatedAt = start
+	for i := 0; i < len(nodes)-1; i++ {
+		now := start.Add(time.Duration(i+1) * time.Second)
+		node := run.Nodes[e.NodeID]
+		node.Status, node.Attempt, node.FinishedAt = "succeeded", 1, now
+		e.StartedAttempt = 1
+		e.Result = &fixedNativeScriptResult{RunnerAttempt: 1, TaskVersion: 3, TaskOperation: newFixedRunTestOp(t),
+			WorkerID: "script-worker", Generation: i + 1, EventCursor: 2}
+		digest := artifactDigest([]byte(e.TaskID))
+		gate := fixedNativeApprovalEvidence{NodeID: gates[i].ID, TaskID: e.TaskID, Source: *e.Result, PendingMS: now.UnixMilli(), ResumeIdentity: identity,
+			Decision: &fixedNativeApprovalDecision{Approver: domain.NodeApproval{UserID: 8, Login: "reviewer", Attempt: 1},
+				Decided: now.UnixMilli(), Operation: newFixedRunTestOp(t), Authority: domain.ProjectRoleMember,
+				Blob: domain.ArtifactBlob{ID: fixedNativeApprovalBlobPrefix + digest, SHA256: digest, Size: int64(len(e.TaskID))}}}
+		gateNode := run.Nodes[gate.NodeID]
+		gateNode.Status, gateNode.Attempt, gateNode.StartedAt, gateNode.FinishedAt, gateNode.Approval = "succeeded", 1, now, now, &gate.Decision.Approver
+		run.Artifacts = append(run.Artifacts, gate.artifact(run.ID))
+		retained := e
+		retained.retainChainDecision(&gate)
+		e, err = advanceNativeChain(&run, nodes, retained, identity, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run.Generation = 2
+	command := runCommand{state: commandActive, run: run, nativeScript: &e,
+		fixedAdmission:    &fixedRunAdmissionEvidence{Held: &FixedAdmissionTicket{RunnerID: e.RunnerID}},
+		workerClaim:       &workerClaimEvidence{State: FixedWorkerClaimGranted},
+		workerSurrenderID: e.lastPassedChainGate().Decision.Operation}
+	task, err := e.task(run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return command, e, task
+}
+
+func TestNativeChainMultiGateEnvelopeAndFences(t *testing.T) {
+	command, intent, task := nativeMultiGateProjection(t)
+	raw, err := encodeFixedNativeScriptEvidence(intent)
+	if err != nil || !strings.Contains(string(raw), `"version":5`) {
+		t.Fatalf("missing multi-gate evidence version: %v", err)
+	}
+	for _, withGraph := range []bool{false, true} {
+		recovered, err := decodeFixedNativeScriptEvidence(raw, command, withGraph)
+		if err != nil || len(recovered.Prior) != 2 || len(recovered.ChainApprovals.Passed) != 2 {
+			t.Fatalf("lost approval or Runner attempt (graph=%t): %v", withGraph, err)
+		}
+	}
+	if _, err := readFixedNativeScriptEvidence([]byte(strings.Replace(string(raw), `"version":5`, `"version":4`, 1))); err == nil {
+		t.Fatal("multi-gate plan accepted in a legacy envelope")
+	}
+	if _, err := readFixedNativeScriptEvidence([]byte(strings.Replace(string(raw), `"scriptCount":3`, `"scriptCount":3,"unexpected":true`, 1))); err == nil {
+		t.Fatal("non-canonical multi-gate envelope accepted")
+	}
+	if matchesFixedNativeTaskInput(command, task.ID, task.RunnerID, task.NodeID, task.MaxAttempts, intent.Input) {
+		t.Fatal("approval allowed the previous Worker generation to publish")
+	}
+	command.run.Generation++
+	command.run.OwnerInstanceID = "replacement-worker"
+	if !matchesFixedNativeTaskInput(command, task.ID, task.RunnerID, task.NodeID, task.MaxAttempts, intent.Input) {
+		t.Fatal("replacement Worker cannot publish the exact continuation")
+	}
+	if matchesFixedNativeTaskInput(command, intent.Prior[1].TaskID, task.RunnerID, intent.Prior[1].NodeID, 1, intent.Prior[1].Input) {
+		t.Fatal("previous Runner receipt unexpectedly became eligible")
+	}
+	earliest := intent.ChainApprovals.Passed[0]
+	if found := command.chainDecision(earliest.NodeID, earliest.TaskID); found == nil || *found != *earliest.Decision ||
+		command.chainDecision(earliest.NodeID, intent.Prior[1].TaskID) != nil {
+		t.Fatal("ambiguous commit reconciliation did not bind the original gate and task")
+	}
+	for name, mutate := range map[string]func(*runCommand, *fixedNativeScriptEvidence){
+		"skipped decision": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			e.ChainApprovals.Passed = e.ChainApprovals.Passed[1:]
+		},
+		"shuffled decisions": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			p := e.ChainApprovals.Passed
+			p[0], p[1] = p[1], p[0]
+		},
+		"legacy proof mixed in":  func(_ *runCommand, e *fixedNativeScriptEvidence) { e.PassedGate = &e.ChainApprovals.Passed[0] },
+		"contradictory decision": func(_ *runCommand, e *fixedNativeScriptEvidence) { e.ChainApprovals.Passed[0].Decision.Rejected = true },
+		"viewer authority": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			e.ChainApprovals.Passed[1].Decision.Authority = domain.ProjectRoleViewer
+		},
+		"forged workspace": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			e.ChainApprovals.Passed[0].ResumeIdentity = strings.Repeat("2", 64)
+		},
+		"forged source generation": func(_ *runCommand, e *fixedNativeScriptEvidence) { e.ChainApprovals.Passed[1].Source.Generation-- },
+		"reused decision operation": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			e.ChainApprovals.Passed[1].Decision.Operation = e.ChainApprovals.Passed[0].Decision.Operation
+		},
+		"detached with wrong operation": func(c *runCommand, _ *fixedNativeScriptEvidence) { c.workerSurrenderID = newFixedRunTestOp(t) },
+		"prior stage did not take over": func(_ *runCommand, e *fixedNativeScriptEvidence) {
+			e.Prior[1].Result.Generation--
+			e.ChainApprovals.Passed[1].Source = *e.Prior[1].Result
+		},
+		"wrong stage for current gate": func(c *runCommand, e *fixedNativeScriptEvidence) { c.nativeApproval = &e.ChainApprovals.Passed[0] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			command, evidence, _ := nativeMultiGateProjection(t)
+			mutate(&command, &evidence)
+			raw, err := encodeFixedNativeScriptEvidence(evidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, withGraph := range []bool{false, true} {
+				if _, err := decodeFixedNativeScriptEvidence(raw, command, withGraph); !errors.Is(err, ErrFixedNativeScriptConflict) {
+					t.Fatalf("unsafe multi-gate evidence accepted (graph=%t): %v", withGraph, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeChainMultiGateTerminalDecision(t *testing.T) {
+	command, evidence, _ := nativeMultiGateProjection(t)
+	run := &command.run
+	run.Status, run.Generation = "waiting", 3
+	now := time.UnixMilli(evidence.PreparedMS + 1000).UTC()
+	evidence.StartedAttempt = 1
+	evidence.Result = &fixedNativeScriptResult{RunnerAttempt: 1, TaskVersion: 3, TaskOperation: newFixedRunTestOp(t), WorkerID: "replacement-worker", Generation: run.Generation}
+	run.Nodes[evidence.NodeID].Status = "succeeded"
+	gate := &fixedNativeApprovalEvidence{NodeID: "review-final", TaskID: evidence.TaskID, Source: *evidence.Result, PendingMS: now.UnixMilli()}
+	node := run.Nodes[gate.NodeID]
+	node.Status, node.Attempt, node.StartedAt = "waiting_approval", 1, now
+	command.nativeApproval, command.nativeScript = gate, &evidence
+	check := func() {
+		t.Helper()
+		raw, err := encodeFixedNativeScriptEvidence(evidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeFixedNativeScriptEvidence(raw, command, true); err != nil {
+			t.Fatalf("terminal gate lost its preceding approvals: %v", err)
+		}
+		if err := validateFixedNativeApproval(command, true); err != nil {
+			t.Fatalf("terminal gate invalid: %v", err)
+		}
+	}
+	check()
+	digest := artifactDigest([]byte(gate.TaskID))
+	gate.Decision = &fixedNativeApprovalDecision{Approver: domain.NodeApproval{UserID: 8, Login: "reviewer", Attempt: 1},
+		Decided: now.UnixMilli(), Operation: newFixedRunTestOp(t), Authority: domain.ProjectRoleMember,
+		Blob: domain.ArtifactBlob{ID: fixedNativeApprovalBlobPrefix + digest, SHA256: digest, Size: int64(len(gate.TaskID))}}
+	run.Status, node.Status, node.FinishedAt, node.Approval = "succeeded", "succeeded", now, &gate.Decision.Approver
+	run.Artifacts = append(run.Artifacts, gate.artifact(run.ID))
+	check()
+	gate.ResumeIdentity = evidence.Identity
+	if err := validateFixedNativeApproval(command, true); !errors.Is(err, ErrFixedNativeScriptConflict) {
+		t.Fatalf("terminal gate could continue: %v", err)
+	}
+	gate.ResumeIdentity, command.nativeApproval = "", nil
+	raw, err := encodeFixedNativeScriptEvidence(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeFixedNativeScriptEvidence(raw, command, true); !errors.Is(err, ErrFixedNativeScriptConflict) {
+		t.Fatalf("succeeded without the final decision: %v", err)
 	}
 }

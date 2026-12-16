@@ -67,16 +67,19 @@ redact_fixture_log() {
   sed -E 's/[[:xdigit:]]{64}/[redacted fixture hex]/g'
 }
 go test -mod=readonly -race -count=1 -timeout=6m -v ./internal/runstore/scylladb \
-  -run '^(TestNativeChain(GateShape|ShapeAndEnvelope)|TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume)$' \
+  -run '^(TestNativeChain|TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume$)' \
   2>&1 | redact_fixture_log | tee "$evidence/runstore.log"
 grep -Fq -- '--- PASS: TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume (' "$evidence/runstore.log"
-go test -mod=readonly -race -count=1 -timeout=9m -v ./internal/httpapi \
-  -run '^TestScyllaExecutionBinaryChain(Intermediate|Terminal)GateOriginalHubTask$' \
+go test -mod=readonly -race -count=1 -timeout=12m -v ./internal/httpapi \
+  -run '^TestScyllaExecutionBinaryChain(IntermediateGate|TerminalGate|MultipleGates)OriginalHubTask$' \
   2>&1 | redact_fixture_log | tee "$evidence/httpapi.log"
 for gate in Intermediate Terminal; do
   for action in approve reject cancel; do
     grep -Fq -- "--- PASS: TestScyllaExecutionBinaryChain${gate}GateOriginalHubTask/$action (" "$evidence/httpapi.log"
   done
+done
+for action in approve reject cancel; do
+  grep -Fq -- "--- PASS: TestScyllaExecutionBinaryChainMultipleGatesOriginalHubTask/$action (" "$evidence/httpapi.log"
 done
 if grep -Fq -- '--- SKIP:' "$evidence/runstore.log" "$evidence/httpapi.log"; then
   exit 1

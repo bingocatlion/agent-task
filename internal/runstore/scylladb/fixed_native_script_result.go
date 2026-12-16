@@ -73,14 +73,12 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 		var approval domain.WorkflowNode
 		var resumeIdentity string
 		if isChainTask(intent.TaskID) {
-			nodes, gate, err := nativeChain(run)
+			nodes, gates, err := nativeChain(run)
 			if err != nil {
 				return domain.Run{}, err
 			}
 			stage := len(intent.Prior) + 1
-			if stage == gate.after {
-				approval = gate.WorkflowNode
-			}
+			approval = gates.at(stage).WorkflowNode
 			if run.Status == "succeeded" && stage < len(nodes) {
 				task, err := row.task()
 				if err != nil {

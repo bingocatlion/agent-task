@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,22 +21,28 @@ import (
 )
 
 func TestScyllaExecutionBinarySeparateAPIAndWorkerApproveOriginalHubTask(t *testing.T) {
-	runScyllaBinaryApproval(t, "", false)
+	runScyllaBinaryApproval(t, "", false, "")
 }
 
 func TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask(t *testing.T) {
 	for _, action := range []string{"approve", "reject", "cancel"} {
-		t.Run(action, func(t *testing.T) { runScyllaBinaryApproval(t, action, false) })
+		t.Run(action, func(t *testing.T) { runScyllaBinaryApproval(t, action, false, "") })
 	}
 }
 
 func TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask(t *testing.T) {
 	for _, action := range []string{"approve", "reject", "cancel"} {
-		t.Run(action, func(t *testing.T) { runScyllaBinaryApproval(t, action, true) })
+		t.Run(action, func(t *testing.T) { runScyllaBinaryApproval(t, action, true, "") })
 	}
 }
 
-func runScyllaBinaryApproval(t *testing.T, chainAction string, intermediate bool) {
+func TestScyllaExecutionBinaryChainMultipleGatesOriginalHubTask(t *testing.T) {
+	for _, laterAction := range []string{"approve", "reject", "cancel"} {
+		t.Run(laterAction, func(t *testing.T) { runScyllaBinaryApproval(t, "approve", true, laterAction) })
+	}
+}
+
+func runScyllaBinaryApproval(t *testing.T, chainAction string, intermediate bool, laterGateAction string) {
 	executionBin, runnerBin, hubBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
 	if executionBin == "" || runnerBin == "" || hubBin == "" {
 		t.Skip("provide built MANTIS_EXECUTION_BIN, MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
@@ -105,6 +112,16 @@ func runScyllaBinaryApproval(t *testing.T, chainAction string, intermediate bool
 printf '` + finalLog + `\n'`})
 		beforeGate, beforeArtifact, beforeBody, beforeLog = "prepare", "state", "once", "prepare chain log"
 		initialArtifacts = 1
+	}
+	const secondGate, finalGate = "review-proof", "review-finish"
+	if laterGateAction != "" {
+		workflow.Edges[2] = domain.WorkflowEdge{ID: "proof-review", Source: "proof", Target: secondGate, When: "success"}
+		workflow.Edges = append(workflow.Edges,
+			domain.WorkflowEdge{ID: "review-finish", Source: secondGate, Target: "finish", When: "success"},
+			domain.WorkflowEdge{ID: "finish-final-review", Source: "finish", Target: finalGate, When: "success"})
+		workflow.Nodes = append(workflow.Nodes,
+			domain.WorkflowNode{ID: secondGate, Name: "Review second Runner receipt", Type: "approval"},
+			domain.WorkflowNode{ID: finalGate, Name: "Review final Runner receipt", Type: "approval"})
 	}
 	call(base, http.MethodPut, "/api/workflows", workflow, owner, http.StatusOK, nil)
 	call(base, http.MethodPost, "/api/workflows/"+workflowID+"/publish", nil, owner, http.StatusOK, nil)
@@ -334,6 +351,110 @@ printf '` + finalLog + `\n'`})
 				"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
 		}
 		want := map[string]string{"approve": "succeeded", "reject": "failed", "cancel": "cancelled"}[chainAction]
+		var secondTask domain.RunnerTask
+		if laterGateAction != "" {
+			waitAt := func(id string, generation int) scylladb.FixedRunAdmission {
+				t.Helper()
+				var pending scylladb.FixedRunAdmission
+				awaitMongoWorkbench(t, ctx, "original execution reaches "+id, func() bool {
+					worker.requireRunning(t)
+					runner.requireRunning(t)
+					var found bool
+					pending, found, err = runs.ReadFixedRunAdmission(ctx, run.ID)
+					if err != nil || !found {
+						t.Fatalf("cannot read persisted gate %s: %v", id, err)
+					}
+					if domain.TerminalRunStatus(pending.Run.Status) {
+						t.Fatalf("run ended before %s: %s", id, pending.Run.Status)
+					}
+					return pending.Run.Status == "waiting" && pending.Run.Nodes[id].Status == "waiting_approval"
+				})
+				call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
+				if pending.State != scylladb.FixedAdmissionHeld || pending.Ticket != held.Ticket ||
+					pending.Run.Generation != generation || pending.Run.OwnerInstanceID != "" || !pending.Run.LeaseUntil.IsZero() ||
+					pending.Run.Nodes["gate"].Approval == nil || byKey.ID != receipt.RunID || byKey.Settled {
+					t.Fatalf("gate %s lost the original ticket or paused state", id)
+				}
+				return pending
+			}
+			pending := waitAt(secondGate, wantGeneration)
+			if pending.Run.Nodes["finish"].Attempt != 0 || pending.Run.Nodes[finalGate].Status != "pending" {
+				t.Fatal("second approval did not block all downstream work")
+			}
+			workspace := filepath.Join(filepath.Dir(runner.logPath), "workspace", "runs", run.ID, "workspace")
+			if _, err := os.Stat(workspace); err != nil {
+				t.Fatalf("second gate lost the original workspace: %v", err)
+			}
+			var found bool
+			secondTask, found = tasks.RunnerTask(resumedTaskID)
+			if !found || secondTask.Attempt != 1 || secondTask.Status != domain.RunnerTaskSuccess ||
+				secondTask.Outputs == nil || secondTask.Outputs.WorkspaceIdentity != firstTask.Outputs.WorkspaceIdentity {
+				t.Fatal("second gate did not retain its successful source on the same Runner workspace")
+			}
+
+			second.stop()
+			replacement := startMongoFixtureProcess(t, root, "scylla-api-multiple-gates-replacement", executionBin, env,
+				"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0")
+			reviewURL = executionProcessURL(t, ctx, replacement)
+			var reloaded domain.Run
+			call(reviewURL, http.MethodGet, path, nil, viewer, http.StatusOK, &reloaded)
+			if reloaded.Revision != pending.Run.Revision || reloaded.Nodes[secondGate].Status != "waiting_approval" ||
+				!reflect.DeepEqual(reloaded.Nodes["gate"].Approval, pending.Run.Nodes["gate"].Approval) {
+				t.Fatal("replacement API lost an earlier decision or the current gate")
+			}
+			call(reviewURL, http.MethodPost, path+"/approve", decision, reviewer, http.StatusConflict, nil)
+			call(reviewURL, http.MethodPost, path+"/reject", decision, reviewer, http.StatusConflict, nil)
+			later := domain.HumanDecision{NodeID: secondGate, Context: reviewNote,
+				Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+			setReviewerRole(domain.ProjectRoleMember, domain.ProjectRoleViewer)
+			call(reviewURL, http.MethodPost, path+"/"+laterGateAction, later, reviewer, http.StatusForbidden, nil)
+			setReviewerRole(domain.ProjectRoleViewer, domain.ProjectRoleMember)
+			staleLater := later
+			staleLater.Expected = &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 2}
+			call(reviewURL, http.MethodPost, path+"/approve", staleLater, reviewer, http.StatusConflict, nil)
+			var previousFence scylladb.FixedWorkerLeaseFence
+			if laterGateAction == "approve" {
+				_, ready, ok := strings.Cut(worker.logs(), "ScyllaDB execution Worker ready worker_id=")
+				workerID, _, _ := strings.Cut(ready, " ")
+				if !ok || workerID == "" || workerID == originalClaim.WorkerID {
+					t.Fatal("could not identify the Worker that executed the second Shell stage")
+				}
+				previousFence = scylladb.FixedWorkerLeaseFence{FirstClaim: originalClaim.Guard, WorkerID: workerID, Generation: wantGeneration}
+				worker.stop()
+			}
+			call(reviewURL, http.MethodPost, path+"/"+laterGateAction, later, reviewer, http.StatusOK, nil)
+			call(base, http.MethodPost, path+"/approve", later, reviewer, http.StatusConflict, nil)
+			call(base, http.MethodPost, path+"/reject", later, reviewer, http.StatusConflict, nil)
+			want = map[string]string{"approve": "succeeded", "reject": "failed", "cancel": "cancelled"}[laterGateAction]
+			if laterGateAction == "approve" {
+				blobs, err := scylladb.OpenArtifactsRepo(ctx, writer, keyspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runs.CompleteFixedNativeScript(ctx, previousFence, tasks, blobs); !errors.Is(err, runstore.ErrRunLeaseLost) {
+					t.Fatalf("second approval left the previous Worker authorized to overwrite the run: %v", err)
+				}
+				finishIntent, found, err := runs.ReadFixedNativeScript(ctx, run.ID)
+				if err != nil || !found || finishIntent.Task.NodeID != "finish" || finishIntent.Task.ExpectedWorkspaceIdentity != firstTask.Outputs.WorkspaceIdentity {
+					t.Fatalf("second decision lost the exact successor intent: %v", err)
+				}
+				if _, found := tasks.RunnerTask(finishIntent.Task.ID); found {
+					t.Fatal("second approval permitted a Runner publication without a replacement Worker")
+				}
+				worker = startMongoFixtureProcess(t, root, "scylla-approval-final-worker", executionBin, env,
+					"-db-driver=scylladb", "-role=worker", "-worker-concurrency=1", "-addr=127.0.0.1:0")
+				wantGeneration++
+				atFinal := waitAt(finalGate, wantGeneration)
+				if atFinal.Run.Nodes[secondGate].Approval == nil || atFinal.Run.Nodes[secondGate].Approval.UserID != reviewerID {
+					t.Fatal("terminal gate lost the second approval")
+				}
+				call(reviewURL, http.MethodPost, path+"/reject", later, reviewer, http.StatusConflict, nil)
+				final := later
+				final.NodeID = finalGate
+				call(reviewURL, http.MethodPost, path+"/approve", final, reviewer, http.StatusOK, nil)
+				call(base, http.MethodPost, path+"/reject", final, reviewer, http.StatusConflict, nil)
+			}
+		}
 		awaitMongoWorkbench(t, ctx, "original chain ticket released after cleanup", func() bool {
 			worker.requireRunning(t)
 			call(reviewURL, http.MethodGet, lookup, nil, viewer, http.StatusOK, &byKey)
@@ -353,7 +474,7 @@ printf '` + finalLog + `\n'`})
 			!resumes && !reflect.DeepEqual(logs, after) {
 			t.Fatal("script history changed")
 		}
-		if resumes {
+		if resumes && want == "succeeded" {
 			resumed, found := tasks.RunnerTask(resumedTaskID)
 			if !found || resumed.Attempt != 1 || resumed.Status != domain.RunnerTaskSuccess || resumed.Outputs == nil ||
 				resumed.Outputs.WorkspaceIdentity != firstTask.Outputs.WorkspaceIdentity || final.Run.Nodes["finish"].Status != "succeeded" ||
@@ -381,6 +502,74 @@ printf '` + finalLog + `\n'`})
 			}
 		}
 		assertArtifact()
+		if laterGateAction != "" {
+			if got, found := tasks.RunnerTask(secondTask.ID); !found || !reflect.DeepEqual(got, secondTask) {
+				t.Fatal("original continuation receipt changed after the next approval")
+			}
+			wantDecisions := []string{"gate"}
+			switch laterGateAction {
+			case "approve":
+				wantDecisions = append(wantDecisions, secondGate, finalGate)
+			case "reject":
+				wantDecisions = append(wantDecisions, secondGate)
+			}
+			var decisions []string
+			ids := map[string]bool{}
+			for _, item := range final.Run.Artifacts {
+				if item.Name == "decision" {
+					if ids[item.ID] {
+						t.Fatal("two gates share a decision artifact")
+					}
+					ids[item.ID] = true
+					decisions = append(decisions, item.NodeID)
+					var text string
+					call(reviewURL, http.MethodGet, path+"/artifacts/"+url.PathEscape(item.ID), nil, viewer, http.StatusOK, &text)
+					if !strings.Contains(text, "scylla-fixture-reviewer") || !strings.Contains(text, reviewNote) ||
+						(item.NodeID == secondGate && laterGateAction == "reject") != strings.Contains(text, "Rejected by") {
+						t.Fatalf("wrong authenticated decision at %s", item.NodeID)
+					}
+				}
+			}
+			if !slices.Equal(decisions, wantDecisions) {
+				t.Fatalf("approval history differs: %v", decisions)
+			}
+			var gateEvents []string
+			for _, event := range final.Run.Events {
+				if event.Type == "gate.approved" || event.Type == "gate.rejected" || event.Type == "gate.cancelled" {
+					gateEvents = append(gateEvents, event.NodeID+":"+event.Type)
+				}
+			}
+			wantEvents := []string{"gate:gate.approved"}
+			switch laterGateAction {
+			case "approve":
+				wantEvents = append(wantEvents, secondGate+":gate.approved", finalGate+":gate.approved")
+			case "reject":
+				wantEvents = append(wantEvents, secondGate+":gate.rejected")
+			case "cancel":
+				wantEvents = append(wantEvents, secondGate+":gate.cancelled")
+			}
+			if !slices.Equal(gateEvents, wantEvents) {
+				t.Fatalf("approval event order differs: %v", gateEvents)
+			}
+			if want != "succeeded" {
+				if final.Run.Nodes[secondGate].Status != want || final.Run.Nodes[secondGate].Approval != nil ||
+					final.Run.Nodes["finish"].Attempt != 0 || final.Run.Nodes[finalGate].Status != "pending" {
+					t.Fatal("second gate did not stop its successors")
+				}
+				awaitMongoWorkbench(t, ctx, "later stop reaches the original Hub task", func() bool {
+					result := hub.submit()
+					return result.RunID == receipt.RunID && result.TaskID == receipt.TaskID && result.Key == receipt.Key && result.Status == want
+				})
+				if data, err := os.ReadFile(hub.checklist); err != nil || string(data) != mongoWorkbenchChecklist {
+					t.Fatal("unsuccessful later gate changed the original Hub checklist")
+				}
+				workspace := filepath.Join(filepath.Dir(runner.logPath), "workspace", "runs", run.ID, "workspace")
+				if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+					t.Fatalf("dispatch settled before cleanup of the original workspace: %v", err)
+				}
+				return
+			}
+		}
 		if chainAction != "approve" {
 			if intermediate {
 				assertSuccessorsPending(final.Run)

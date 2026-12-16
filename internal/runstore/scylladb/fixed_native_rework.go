@@ -59,7 +59,7 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 		if command.projectID != projectID {
 			return domain.Run{}, ErrFixedNativeApprovalScope
 		}
-		if err := r.requireFixedNativeApprovalActor(ctx, projectID, actor); err != nil {
+		if _, err := r.requireFixedNativeApprovalActor(ctx, projectID, actor); err != nil {
 			return domain.Run{}, err
 		}
 		previous, gate := command.nativeScript, command.nativeApproval

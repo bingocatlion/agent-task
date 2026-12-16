@@ -73,10 +73,15 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 		}
 		var approval domain.WorkflowNode
 		var intermediateGate bool
+		var chainApprovals *fixedNativeChainApprovals
 		if isChainTask(proposed.ID) {
-			scripts, gate, chainErr := nativeChain(command.run)
-			approval, err = gate.WorkflowNode, chainErr
-			intermediateGate = gate.ID != "" && gate.after < len(scripts)
+			scripts, gates, chainErr := nativeChain(command.run)
+			err = chainErr
+			chainApprovals = newNativeChainApprovals(len(scripts), gates)
+			if len(gates) > 0 {
+				approval = gates[0].WorkflowNode
+				intermediateGate = chainApprovals == nil && gates[0].after < len(scripts)
+			}
 			if !r.nativeCleanup {
 				return FixedNativeScript{}, ErrFixedNativeScriptUnsupported
 			}
@@ -114,7 +119,7 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 			return FixedNativeScript{}, ErrFixedNativeScriptConflict
 		}
 		intent := fixedNativeScriptEvidence{TaskID: proposed.ID, RunnerID: proposed.RunnerID, NodeID: proposed.NodeID,
-			PreparedMS: command.serverNow.UnixMilli(), Input: payload, IntermediateGate: intermediateGate}
+			PreparedMS: command.serverNow.UnixMilli(), Input: payload, IntermediateGate: intermediateGate, ChainApprovals: chainApprovals}
 		node.Status, node.Attempt, node.StartedAt = "running", fixedNativeScriptAttempt, command.serverNow
 		node.Provider = "terminal"
 		if run.CancelRequested {

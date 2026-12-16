@@ -52,6 +52,7 @@ type fixedNativeApprovalDecision struct {
 	Decided   int64               `json:"decidedMs"`
 	Blob      domain.ArtifactBlob `json:"blob"`
 	Operation gocql.UUID          `json:"operationId"`
+	Authority string              `json:"authority,omitempty"`
 }
 
 func (e fixedNativeApprovalEvidence) artifact(runID string) domain.Artifact {
@@ -106,12 +107,16 @@ func (e fixedNativeApprovalEvidence) validSource(script fixedNativeScriptEvidenc
 
 func validateFixedNativeApproval(command runCommand, graph bool) error {
 	e, script := command.nativeApproval, command.nativeScript
-	if script == nil || !e.validSource(*script) ||
-		script.IntermediateGate && (!domain.ValidRunnerWorkspaceIdentity(e.ResumeIdentity) || len(script.Prior) > 0 && e.ResumeIdentity != script.Identity) ||
-		!script.IntermediateGate && e.ResumeIdentity != "" {
+	if script == nil || !e.validSource(*script) {
 		return ErrFixedNativeScriptConflict
 	}
-	if e.Decision != nil && e.Decision.Rejected && !isChainTask(script.TaskID) {
+	resumes := script.resumesCurrentGate()
+	if resumes && (!domain.ValidRunnerWorkspaceIdentity(e.ResumeIdentity) || len(script.Prior) > 0 && e.ResumeIdentity != script.Identity) ||
+		!resumes && e.ResumeIdentity != "" {
+		return ErrFixedNativeScriptConflict
+	}
+	if e.Decision != nil && (e.Decision.Rejected && !isChainTask(script.TaskID) ||
+		script.ChainApprovals == nil && e.Decision.Authority != "") {
 		return ErrFixedNativeScriptConflict
 	}
 	if !graph {
@@ -120,9 +125,9 @@ func validateFixedNativeApproval(command runCommand, graph bool) error {
 	var approval domain.WorkflowNode
 	var err error
 	if isChainTask(script.TaskID) {
-		var gate nativeChainGate
-		_, gate, err = nativeChain(command.run)
-		approval = gate.WorkflowNode
+		var gates nativeChainGates
+		_, gates, err = nativeChain(command.run)
+		approval = gates.at(len(script.Prior) + 1).WorkflowNode
 	} else {
 		_, approval, err = fixedNativeWorkflowNodes(command.run)
 	}
@@ -170,26 +175,58 @@ func appendFixedNativeApprovalEvent(run *domain.Run, e fixedNativeApprovalEviden
 		Type: kind, Message: message, Timestamp: run.UpdatedAt})
 }
 
-func (r *RunsRepo) requireFixedNativeApprovalActor(ctx context.Context, projectID string, actor FixedNativeApprovalActor) error {
+const (
+	nativeApprovalProjectOwner     = "project_owner"
+	nativeApprovalPlatformAdmin    = "platform_admin"
+	nativeApprovalAllowlistedAdmin = "allowlisted_admin"
+)
+
+func validNativeApprovalAuthority(role string) bool {
+	switch role {
+	case nativeApprovalProjectOwner, nativeApprovalPlatformAdmin, nativeApprovalAllowlistedAdmin,
+		domain.ProjectRoleMaintainer, domain.ProjectRoleMember:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *RunsRepo) requireFixedNativeApprovalActor(ctx context.Context, projectID string, actor FixedNativeApprovalActor) (string, error) {
 	prefix := strings.TrimSuffix(r.table, runCommandTable)
 	accounts := AccountsRepo{session: r.session, table: prefix + accountsTable}
 	row, err := accounts.readAccount(ctx, actor.UserID, false)
 	if err != nil {
-		return err
+		return "", err
 	}
 	login, _ := accountLogin(actor.Login)
 	if row.state != accountActive || row.canonical != login {
-		return ErrFixedNativeApprovalScope
+		return "", ErrFixedNativeApprovalScope
 	}
 	projects := ProjectsRepo{session: r.session, projects: prefix + projectTable}
 	project, found, err := projects.readMembership(ctx, projectID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !found || project.ArchivedAt != nil || !(actor.AllowlistedAdmin || domain.IsPlatformAdmin(row.identity()) || project.HasWritableMember(actor.UserID)) {
-		return ErrFixedNativeApprovalScope
+	if !found || project.ArchivedAt != nil {
+		return "", ErrFixedNativeApprovalScope
 	}
-	return nil
+	switch {
+	case actor.AllowlistedAdmin:
+		return nativeApprovalAllowlistedAdmin, nil
+	case domain.IsPlatformAdmin(row.identity()):
+		return nativeApprovalPlatformAdmin, nil
+	case project.OwnerID == actor.UserID:
+		return nativeApprovalProjectOwner, nil
+	}
+	for _, member := range project.Members {
+		if member.UserID == actor.UserID {
+			role, valid := domain.NormalizeProjectMemberRole(member.Role)
+			if valid && role != domain.ProjectRoleViewer {
+				return role, nil
+			}
+		}
+	}
+	return "", ErrFixedNativeApprovalScope
 }
 
 // ApproveFixedNativeRun transitions a waiting gate under the command
@@ -237,7 +274,8 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 		if command.projectID != projectID {
 			return domain.Run{}, ErrFixedNativeApprovalScope
 		}
-		if err := r.requireFixedNativeApprovalActor(ctx, projectID, actor); err != nil {
+		authority, err := r.requireFixedNativeApprovalActor(ctx, projectID, actor)
+		if err != nil {
 			return domain.Run{}, err
 		}
 		pending := command.nativeApproval
@@ -258,6 +296,9 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 				actor.Login, actor.UserID, command.nativeScript.nodeAttempt())
 			if reject {
 				body = fmt.Sprintf("# Rejection\n\nRejected by %q (user %d).\n\nAttempt: %d\nRework count: 0\n", actor.Login, actor.UserID, command.nativeScript.nodeAttempt())
+			}
+			if command.nativeScript.ChainApprovals != nil {
+				body += "\nSource task: " + pending.TaskID + "\n"
 			}
 			if decision.Reason != "" {
 				body += "\n## Reason\n\n" + decision.Reason + "\n"
@@ -280,6 +321,9 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 		pending.Decision = &fixedNativeApprovalDecision{
 			Rejected: reject, Approver: domain.NodeApproval{UserID: actor.UserID, Login: actor.Login, Attempt: command.nativeScript.nodeAttempt()},
 			Decided: max(command.serverNow.UnixMilli(), pending.PendingMS), Blob: blob, Operation: op,
+		}
+		if command.nativeScript.ChainApprovals != nil {
+			pending.Decision.Authority = authority
 		}
 		run := command.run
 		node := run.Nodes[pending.NodeID]
@@ -308,7 +352,7 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 				return domain.Run{}, err
 			}
 			predecessor := *command.nativeScript
-			predecessor.PassedGate = pending
+			predecessor.retainChainDecision(pending)
 			next, err := advanceNativeChain(&run, nodes, predecessor, pending.ResumeIdentity, now)
 			if err != nil {
 				return domain.Run{}, err
@@ -364,12 +408,8 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 			defer stop()
 			found, readErr := r.readCommand(proof, address)
 			if readErr == nil {
-				gate := found.nativeApproval
-				if found.nativeScript != nil && found.nativeScript.PassedGate != nil {
-					gate = found.nativeScript.PassedGate
-				}
-				if gate != nil && gate.Decision != nil {
-					if *gate.Decision == *pending.Decision {
+				if actual := found.chainDecision(pending.NodeID, pending.TaskID); actual != nil {
+					if *actual == *pending.Decision {
 						return found.run, nil
 					}
 					return domain.Run{}, runstore.ErrRunDecisionStale

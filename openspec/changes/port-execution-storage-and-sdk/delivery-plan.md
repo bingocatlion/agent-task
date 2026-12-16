@@ -1349,6 +1349,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 将已测基线的有界 FIFO 批处理移入集成候选 `2c85f732`。同一项目和固定 Runner 的待处理队列按数量、快照字节、节点与事件行数取连续前缀。纯脚本或审批工作流省去 Agent 默认配置查询。普通 SQL 065 受限运行仍使用原逐项写入。独立 MySQL 8.4.13 的 5 项真库竞态通过，无跳过，包括 24 路派发、原回执重放和丢失提交响应后的安全回退。另通过 10 项本地竞态、4 项子用例及 7 项测量解析测试。11 个文件核对后合入 `99de49b8`。集成版本的完整容量门槛仍需单独复验。 [集成候选回执](relational-execution-continuity-capacity-receipt.json)。
 
+已启动集成提交 `99de49b8` 的单组 Linux ARM64 验收。独立检出构建两份二进制，沿用原三轮各 100 项、并发 20、服务端 100 ms 门槛及停库恢复检查。使用与集成源相同的夹具，持续等待作业实测结果。 [集成容量作业](https://github.com/bingocatlion/agent-task/actions/runs/49804500646)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断

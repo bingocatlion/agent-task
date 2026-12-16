@@ -2719,6 +2719,18 @@
       "mysql.log": "8faa2f1d323f6da86b9f004124f5fe3bec4a4c3482f213a0bd6bc63e1f170a3a",
       "test.log": "f620137345e256562aede99f91e87d8644aa9df5701e2aa6cb3fa4a58b3291e6",
       "cleanup.log": "27d2a9db5b82c8fbdef6ce4ef4c76ff10c19d44e794a43d579260350407103c7"
+    },
+    "integratedHostedAcceptance": {
+      "runID": 49804500646,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49804500646",
+      "status": "in_progress",
+      "applicationCommit": "99de49b8a8c9a76705a97abd78691e22886fbef3",
+      "workflowCommit": "6db44be4bf7aad101b78e52d8df7350c9c195272",
+      "fixture": "Single hosted Linux ARM64, pinned native-AIO MySQL 8.4.13 with ordinary persistence",
+      "rounds": 3,
+      "runsPerRound": 100,
+      "concurrency": 20,
+      "strictServiceP95BelowMs": 100
     }
   }
 }

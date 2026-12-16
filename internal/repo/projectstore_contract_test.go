@@ -29,6 +29,7 @@ func TestSQLiteProjectStoreContract(t *testing.T) {
 	}
 	t.Cleanup(store.Close)
 	testProjectStoreContract(t, store.ProjectsRepo)
+	t.Run("SOP detection", func(t *testing.T) { testSOPDetectionPersistence(t, store) })
 }
 
 func TestPostgresProjectStoreContract(t *testing.T) {
@@ -42,6 +43,7 @@ func TestPostgresProjectStoreContract(t *testing.T) {
 	}
 	t.Cleanup(store.Close)
 	testProjectStoreContract(t, store.ProjectsRepo)
+	t.Run("SOP detection", func(t *testing.T) { testSOPDetectionPersistence(t, store) })
 }
 
 func TestMySQLProjectStoreContract(t *testing.T) {
@@ -66,6 +68,7 @@ func TestMySQLProjectStoreContract(t *testing.T) {
 		t.Fatal("MySQL project store fixture already contains projects")
 	}
 	testProjectStoreContract(t, store.ProjectsRepo)
+	t.Run("SOP detection", func(t *testing.T) { testSOPDetectionPersistence(t, store) })
 }
 
 func testProjectStoreContract(t *testing.T, store interface {

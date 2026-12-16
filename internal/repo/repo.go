@@ -276,7 +276,7 @@ func newStore(db *gorm.DB) *Store {
 	s.RoomsRepo = &RoomsRepo{deps: d}
 	s.SpacesRepo = &SpacesRepo{deps: d}
 	s.KnowledgeRepo = &KnowledgeRepo{deps: d}
-	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo}
+	s.EvolutionRepo = &EvolutionRepo{deps: d, catalog: s.CatalogRepo, projects: s.ProjectsRepo}
 	s.PlatformSettingsRepo = &PlatformSettingsRepo{deps: d}
 	s.SSHHostTrustRepo = &SSHHostTrustRepo{deps: d}
 	s.HTTPSHostTrustRepo = &HTTPSHostTrustRepo{deps: d}

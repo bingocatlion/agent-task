@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,6 +29,15 @@ func (h *evolutionHandlers) findingRuns(c *gin.Context) {
 	}
 	if !h.requireProjectReader(c, f.ProjectID) {
 		return
+	}
+	var executionRuns sopDetectionRuns
+	if f.SelectedSOPDetection {
+		_, runs, _, available := h.sopDetectionStores()
+		if !available || h.runHTTP == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": sopDetectionUnavailable})
+			return
+		}
+		executionRuns = runs
 	}
 	key := c.Query("cluster")
 	var occurrences []domain.EvoClusterOccurrence
@@ -85,15 +93,34 @@ func (h *evolutionHandlers) findingRuns(c *gin.Context) {
 	items := make([]evoFindingRun, 0, len(byRun))
 	for id, o := range byRun {
 		item := evoFindingRun{RunID: id, NodeID: nodeID, CreatedAt: o.CreatedAt, Status: "unavailable", Unavailable: true}
-		run, found := h.repo.RunState(id)
-		if found && !run.ExecutionContext.IsEvolutionReplay() && h.runProject(run) == f.ProjectID {
+		var run domain.Run
+		if f.SelectedSOPDetection {
+			var err error
+			run, err = readSOPRun(executionRuns, f.ProjectID, id)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": sopDetectionUnavailable})
+				return
+			}
+		} else {
+			primary, found := h.repo.RunState(id)
+			if found && !primary.ExecutionContext.IsEvolutionReplay() && h.runProject(primary) == f.ProjectID {
+				run = primary
+			}
+		}
+		if run.ID != "" {
 			item.Unavailable = false
 			item.Detail = domain.TrimEvoText(o.Detail, 400)
 			item.Status = run.Status
 			item.WorkflowName = run.WorkflowSnapshot.Name
 			item.IssueTitle = domain.TrimEvoText(run.Input, 120)
-			if issue, exists := h.repo.Issue(run.ExecutionContext.IssueID); exists && issue.ProjectID == f.ProjectID {
-				item.IssueTitle = issue.Title
+			if !f.SelectedSOPDetection || h.issueStore != nil {
+				issues := h.issueStorage()
+				if !f.SelectedSOPDetection {
+					issues = h.repo.IssuesRepo
+				}
+				if issue, exists := issues.Issue(run.ExecutionContext.IssueID); exists && issue.ProjectID == f.ProjectID {
+					item.IssueTitle = issue.Title
+				}
 			}
 			if item.CreatedAt.IsZero() {
 				item.CreatedAt = run.UpdatedAt
@@ -111,4 +138,30 @@ func (h *evolutionHandlers) findingRuns(c *gin.Context) {
 		return items[i].RunID < items[j].RunID
 	})
 	c.JSON(http.StatusOK, gin.H{"items": items, "complete": complete, "total": expected})
+}
+
+func (h *evolutionHandlers) requireEvolutionFindingWriter(c *gin.Context, finding domain.EvoFinding) bool {
+	if !finding.SelectedSOPDetection {
+		return h.requireProjectWriter(c, finding.ProjectID)
+	}
+	if h.runHTTP == nil || h.projectSettings == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": sopDetectionUnavailable})
+		return false
+	}
+	if !h.requireProjectReader(c, finding.ProjectID) || !h.requireProjectWriter(c, finding.ProjectID) {
+		return false
+	}
+	if !h.authRequired() {
+		return true
+	}
+	_, _, accounts, available := h.sopDetectionStores()
+	if !available {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": sopDetectionUnavailable})
+		return false
+	}
+	if _, err := h.sopDetectionActor(accounts, finding.ProjectID, h.currentUserID(c)); err != nil {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只有当前项目的写入成员可以修改该问题"})
+		return false
+	}
+	return true
 }

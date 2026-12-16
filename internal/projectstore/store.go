@@ -100,3 +100,25 @@ type EvolutionBudgetUpdate struct {
 type EvolutionBudgetWriter interface {
 	UpdateEvolutionBudget(ctx context.Context, req EvolutionBudgetUpdate) error
 }
+
+type SOPDetectionProject struct {
+	ID     string
+	Config domain.SOPDetectionConfig
+}
+
+type SOPDetectionUpdate struct {
+	ProjectID           string
+	ActorID             int64
+	MayManageAnyProject bool
+	AllowOpenProject    bool
+	Config              domain.SOPDetectionConfig
+}
+
+type SOPDetectionSettings interface {
+	// ReadSOPDetection returns found for a live project, even with no setting.
+	ReadSOPDetection(projectID string) (config domain.SOPDetectionConfig, found bool, err error)
+	SOPDetectionProjects() ([]SOPDetectionProject, error)
+	// UpdateSOPDetection rechecks write authority and preserves the active
+	// window when changing models, and the last model when disabling.
+	UpdateSOPDetection(ctx context.Context, req SOPDetectionUpdate) (domain.SOPDetectionConfig, error)
+}

@@ -12,47 +12,111 @@ import (
 	"gorm.io/gorm"
 )
 
-type SOPDetectionProject struct {
-	ID     string
-	Config domain.SOPDetectionConfig
+var _ projectstore.SOPDetectionSettings = (*ProjectsRepo)(nil)
+
+func (r *ProjectsRepo) ReadSOPDetection(projectID string) (domain.SOPDetectionConfig, bool, error) {
+	var setting domain.SOPDetectionConfig
+	var row projectRow
+	err := r.DB.Select("id", "payload").Where("id = ?", projectID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return setting, false, nil
+	}
+	if err != nil {
+		return setting, false, err
+	}
+	var project domain.Project
+	if err := jsonUnmarshal(row.Payload, &project); err != nil {
+		return setting, false, err
+	}
+	if project.ArchivedAt != nil || row.ID != projectID {
+		return setting, false, nil
+	}
+	if project.SOPDetection != nil {
+		setting = *project.SOPDetection
+	}
+	return setting, true, nil
 }
 
-func (r *ProjectsRepo) SOPDetectionProjects() ([]SOPDetectionProject, error) {
+func (r *ProjectsRepo) SOPDetectionProjects() ([]projectstore.SOPDetectionProject, error) {
 	var rows []projectRow
-	// JSON true is returned as text on MySQL and an integer on SQLite.
+	// Extraction returns text on PostgreSQL and MySQL and an integer on SQLite.
 	enabled := r.sqlPayloadJSONText("sopDetection.enabled")
-	if err := r.DB.Select("id", "payload").Where(enabled+" = ? OR "+enabled+" = ?", "true", 1).Order("id").Find(&rows).Error; err != nil {
+	var jsonTrue any = 1
+	if r.isMySQL() || r.isPostgres() {
+		jsonTrue = "true"
+	}
+	if err := r.DB.Select("id", "payload").Where(enabled+" = ?", jsonTrue).Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]SOPDetectionProject, 0, len(rows))
+	out := make([]projectstore.SOPDetectionProject, 0, len(rows))
 	for _, row := range rows {
 		var p domain.Project
 		if jsonUnmarshal(row.Payload, &p) == nil && p.ArchivedAt == nil && p.SOPDetection != nil && p.SOPDetection.Enabled {
-			out = append(out, SOPDetectionProject{row.ID, *p.SOPDetection})
+			out = append(out, projectstore.SOPDetectionProject{ID: row.ID, Config: *p.SOPDetection})
 		}
 	}
 	return out, nil
 }
 
 func (r *ProjectsRepo) PutSOPDetection(projectID string, setting domain.SOPDetectionConfig) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	_, err := r.writeSOPDetection(context.Background(), projectstore.SOPDetectionUpdate{
+		ProjectID: projectID, MayManageAnyProject: true, Config: setting,
+	})
+	return err
+}
+
+func (r *ProjectsRepo) UpdateSOPDetection(ctx context.Context, req projectstore.SOPDetectionUpdate) (domain.SOPDetectionConfig, error) {
+	if req.Config.Enabled {
+		req.Config.ConfiguredBy = req.ActorID
+	}
+	setting, err := r.writeSOPDetection(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = apperr.New(apperr.NotFound, "项目不存在或已删除")
+	}
+	return setting, err
+}
+
+func (r *ProjectsRepo) writeSOPDetection(ctx context.Context, req projectstore.SOPDetectionUpdate) (domain.SOPDetectionConfig, error) {
+	setting := req.Config
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row projectRow
-		if err := r.locking(tx).Where("id = ?", projectID).Take(&row).Error; err != nil {
+		if err := r.locking(tx).Where("id = ?", req.ProjectID).Take(&row).Error; err != nil {
 			return err
 		}
 		var project domain.Project
 		if err := jsonUnmarshal(row.Payload, &project); err != nil {
 			return err
 		}
-		if project.ArchivedAt != nil {
+		if project.ArchivedAt != nil || row.ID != req.ProjectID {
 			return gorm.ErrRecordNotFound
 		}
-		if current := project.SOPDetection; current != nil && current.Enabled && setting.Enabled {
-			setting.EnabledAt = current.EnabledAt
+		if !req.MayManageAnyProject {
+			membership := domain.Project{}
+			if row.OwnerUserID != nil {
+				membership.OwnerID = *row.OwnerUserID
+			}
+			members, err := r.projectMembersInTx(tx, row.ID)
+			if err != nil {
+				return err
+			}
+			membership.Members = members
+			open := req.AllowOpenProject && membership.OwnerID == 0 && len(members) == 0
+			if req.ActorID <= 0 || (!open && !membership.HasWritableMember(req.ActorID)) {
+				return apperr.New(apperr.Forbidden, "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容")
+			}
+		}
+		if current := project.SOPDetection; current != nil {
+			if current.Enabled && setting.Enabled {
+				setting.EnabledAt = current.EnabledAt
+			}
+			if !setting.Enabled {
+				setting.Model = current.Model
+			}
 		}
 		project.SOPDetection = &setting
-		return tx.Model(&projectRow{}).Where("id = ?", projectID).Update("payload", mustJSON(project)).Error
-	})
+		return tx.Model(&projectRow{}).Where("id = ?", row.ID).Update("payload", mustJSON(project)).Error
+	}, r.admissionTxOptions()...)
+	return setting, err
 }
 
 var _ projectstore.EvolutionBudgetWriter = (*ProjectsRepo)(nil)

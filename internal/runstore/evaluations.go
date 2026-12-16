@@ -31,3 +31,17 @@ type EvaluationHTTP interface {
 	ReadLatestRunEval(runID string) (domain.RunEvalRecord, bool, error)
 	ReadRunEvals(runID string) ([]domain.RunEvalRecord, error)
 }
+
+// SOPDetections persists the sweep cursor and expiry-based claims. Claim and
+// finish are fenced to the requested run's current project scope.
+type SOPDetections interface {
+	// ReadSOPDetectionRun loads node state and run events for trace evidence.
+	ReadSOPDetectionRun(id string) (domain.Run, error)
+	ReadSOPDetectionTools(projectID, runID string, limit int) ([]domain.TelemetryEvent, error)
+	PendingSOPDetectionsForWorkflows(projectID string, workflowIDs []string, since, staleBefore time.Time, limit int) ([]string, error)
+	PendingSOPDetectionsExcludingWorkflows(projectID string, workflowIDs []string, since, staleBefore time.Time, limit int) ([]string, error)
+	ClaimSOPDetection(projectID string, record domain.RunEvalRecord, staleBefore time.Time) (bool, error)
+	OwnsSOPDetection(projectID string, record domain.RunEvalRecord) (bool, error)
+	FinishSOPDetection(projectID string, record domain.RunEvalRecord) error
+	ReadSOPDetectionEvaluations(runIDs []string) (map[string]domain.RunEvalRecord, error)
+}

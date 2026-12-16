@@ -2,12 +2,17 @@ package repo
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+var _ runstore.SOPDetections = (*RunsRepo)(nil)
 
 const sopDetectionIDPrefix = domain.SOPDetectionEvalIDPrefix
 
@@ -15,11 +20,23 @@ func SOPDetectionEvalID(runID string) string {
 	return domain.SOPDetectionEvalID(runID)
 }
 
+func (r *RunsRepo) ReadSOPDetectionRun(id string) (domain.Run, error) {
+	run, err := r.RunWithNodes(id)
+	if err != nil || run.ID == "" {
+		return run, err
+	}
+	err = r.loadRunEvents(&run)
+	return run, err
+}
+
 func (r *RunsRepo) PendingSOPDetections(projectID string, since, staleBefore time.Time, limit int) ([]string, error) {
 	return r.pendingSOPDetections(projectID, nil, nil, since, staleBefore, limit)
 }
 
 func (r *RunsRepo) PendingSOPDetectionsForWorkflows(projectID string, workflowIDs []string, since, staleBefore time.Time, limit int) ([]string, error) {
+	if len(workflowIDs) == 0 {
+		return nil, nil
+	}
 	return r.pendingSOPDetections(projectID, workflowIDs, nil, since, staleBefore, limit)
 }
 
@@ -27,19 +44,28 @@ func (r *RunsRepo) PendingSOPDetectionsExcludingWorkflows(projectID string, excl
 	return r.pendingSOPDetections(projectID, nil, excludeWorkflowIDs, since, staleBefore, limit)
 }
 
-func (r *RunsRepo) pendingSOPDetections(projectID string, includeWorkflowIDs, excludeWorkflowIDs []string, since, staleBefore time.Time, limit int) ([]string, error) {
+func (r *RunsRepo) sopDetectionRuns(db *gorm.DB, projectID string) *gorm.DB {
 	project := r.sqlExecutionContextJSONText("projectId")
 	issue := r.sqlExecutionContextJSONText("issueId")
 	purpose := r.sqlExecutionContextJSONText("purpose")
 	snapshotMode := r.sqlColumnJSONText("snapshot", "collaborationMode")
-	var ids []string
-	q := r.DB.Table("runs").
-		Joins("LEFT JOIN run_evals AS checks ON checks.run_id = runs.id AND checks.id LIKE ?", sopDetectionIDPrefix+"%").
+	issueProject := r.sqlColumnJSONText("issues.payload", "projectId")
+	return db.Table("runs").
 		Where("runs.status IN ?", []string{"succeeded", "failed"}).
-		Where("runs.workflow_id <> '' AND COALESCE(runs.kind, '') <> ? AND runs.created_at >= ?", domain.RunKindWorkspace, since).
+		Where("runs.workflow_id <> '' AND COALESCE(runs.kind, '') <> ?", domain.RunKindWorkspace).
 		Where("COALESCE("+snapshotMode+", '') <> ?", "group").
 		Where("COALESCE("+purpose+", '') <> ?", domain.RunPurposeEvolutionReplay).
-		Where("("+project+" = ? OR (COALESCE("+project+", '') = '' AND EXISTS (SELECT 1 FROM issues WHERE issues.id = "+issue+" AND issues.project_id = ?)))", projectID, projectID).
+		Where("(TRIM("+project+") = ? OR (COALESCE(NULLIF(TRIM("+project+"), 'null'), '') = '' AND EXISTS (SELECT 1 FROM issues WHERE issues.id = "+issue+" AND COALESCE(NULLIF(issues.project_id, ''), "+issueProject+") = ?)))", projectID, projectID)
+}
+
+func (r *RunsRepo) pendingSOPDetections(projectID string, includeWorkflowIDs, excludeWorkflowIDs []string, since, staleBefore time.Time, limit int) ([]string, error) {
+	if projectID == "" || limit <= 0 {
+		return nil, nil
+	}
+	var ids []string
+	q := r.sopDetectionRuns(r.DB, projectID).
+		Joins("LEFT JOIN run_evals AS checks ON checks.run_id = runs.id AND checks.id LIKE ?", sopDetectionIDPrefix+"%").
+		Where("runs.created_at >= ?", since).
 		Where("(checks.id IS NULL OR (checks.status = ? AND checks.created_at < ?))", domain.RunEvalRunning, staleBefore)
 	if len(includeWorkflowIDs) > 0 {
 		q = q.Where("runs.workflow_id IN ?", includeWorkflowIDs)
@@ -51,43 +77,88 @@ func (r *RunsRepo) pendingSOPDetections(projectID string, includeWorkflowIDs, ex
 	return ids, err
 }
 
-func (r *RunsRepo) ClaimSOPDetection(rec domain.RunEvalRecord, staleBefore time.Time) (bool, error) {
-	row := runEvalRow{ID: rec.ID, RunID: rec.RunID, Status: rec.Status, Model: rec.Model, CreatedBy: rec.CreatedBy, Payload: mustJSON(rec), Created: timePtr(rec.CreatedAt)}
-	result := r.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-	if result.Error != nil || result.RowsAffected > 0 {
-		return result.RowsAffected > 0, result.Error
+func (r *RunsRepo) ClaimSOPDetection(projectID string, rec domain.RunEvalRecord, staleBefore time.Time) (bool, error) {
+	if projectID == "" || rec.RunID == "" || rec.ID != domain.SOPDetectionEvalID(rec.RunID) || rec.Status != domain.RunEvalRunning || !rec.SOPDetection {
+		return false, errors.New("invalid SOP detection claim")
 	}
-	result = r.DB.Model(&runEvalRow{}).Where("id = ? AND status = ? AND created_at < ?", rec.ID, domain.RunEvalRunning, staleBefore).
-		Updates(map[string]any{"model": rec.Model, "created_by": rec.CreatedBy, "created_at": row.Created, "payload": row.Payload})
-	return result.RowsAffected > 0, result.Error
+	row := runEvalRow{ID: rec.ID, RunID: rec.RunID, Status: rec.Status, Model: rec.Model, CreatedBy: rec.CreatedBy, Payload: mustJSON(rec), Created: timePtr(rec.CreatedAt)}
+	claimed := false
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var run runRow
+		err := r.locking(r.sopDetectionRuns(tx, projectID)).Select("runs.id").Where("runs.id = ?", rec.RunID).Take(&run).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && run.ID != rec.RunID {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+		if result.Error == nil && result.RowsAffected == 0 {
+			result = tx.Model(&runEvalRow{}).Where("id = ? AND run_id = ? AND status = ? AND created_at < ?", rec.ID, rec.RunID, domain.RunEvalRunning, staleBefore).
+				Updates(map[string]any{"model": rec.Model, "created_by": rec.CreatedBy, "created_at": row.Created, "payload": row.Payload})
+		}
+		claimed = result.RowsAffected > 0
+		return result.Error
+	}, r.admissionTxOptions()...)
+	return claimed && err == nil, err
 }
 
-func (r *RunsRepo) FinishSOPDetection(rec domain.RunEvalRecord) error {
+func (r *RunsRepo) sopDetectionClaim(projectID string, rec domain.RunEvalRecord) *gorm.DB {
+	run := r.sopDetectionRuns(r.DB, projectID).Select("1").Where("runs.id = run_evals.run_id")
 	return r.DB.Model(&runEvalRow{}).
-		Where("id = ? AND status = ? AND created_at = ?", rec.ID, domain.RunEvalRunning, rec.CreatedAt).
+		Where("id = ? AND run_id = ? AND status = ? AND created_at = ?", domain.SOPDetectionEvalID(rec.RunID), rec.RunID, domain.RunEvalRunning, rec.CreatedAt).
+		Where("EXISTS (?)", run)
+}
+
+func (r *RunsRepo) OwnsSOPDetection(projectID string, rec domain.RunEvalRecord) (bool, error) {
+	var count int64
+	err := r.sopDetectionClaim(projectID, rec).Count(&count).Error
+	return count != 0, err
+}
+
+func (r *RunsRepo) FinishSOPDetection(projectID string, rec domain.RunEvalRecord) error {
+	if projectID == "" || rec.RunID == "" || rec.ID != domain.SOPDetectionEvalID(rec.RunID) || !rec.SOPDetection ||
+		(rec.Status != domain.RunEvalSucceeded && rec.Status != domain.RunEvalFailed) {
+		return errors.New("invalid SOP detection outcome")
+	}
+	return r.sopDetectionClaim(projectID, rec).
 		Updates(map[string]any{"status": rec.Status, "score": rec.Score, "passed": rec.Passed, "payload": mustJSON(rec), "finished_at": timePtr(rec.FinishedAt)}).Error
 }
 
 func (r *RunsRepo) SOPDetectionEvaluations(runIDs []string) map[string]domain.RunEvalRecord {
+	out, _ := r.ReadSOPDetectionEvaluations(runIDs)
+	return out
+}
+
+func (r *RunsRepo) ReadSOPDetectionEvaluations(runIDs []string) (map[string]domain.RunEvalRecord, error) {
 	out := make(map[string]domain.RunEvalRecord, len(runIDs))
 	if len(runIDs) == 0 {
-		return out
+		return out, nil
 	}
 	var rows []runEvalRow
 	if err := r.DB.Where("run_id IN ? AND id LIKE ? AND status = ?", runIDs, sopDetectionIDPrefix+"%", domain.RunEvalSucceeded).Find(&rows).Error; err != nil {
-		return out
+		return nil, err
 	}
 	for _, row := range rows {
 		if rec, ok := runEvalFromRow(row); ok {
 			out[rec.RunID] = rec
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (r *RunsRepo) SOPDetectionTools(runID string, limit int) ([]domain.TelemetryEvent, error) {
+	return r.sopDetectionTools(r.DB, runID, limit)
+}
+
+func (r *RunsRepo) ReadSOPDetectionTools(projectID, runID string, limit int) ([]domain.TelemetryEvent, error) {
+	scope := r.sopDetectionRuns(r.DB, projectID).Select("1").Where("runs.id = run_telemetry.run_id")
+	return r.sopDetectionTools(r.DB.Where("EXISTS (?)", scope), runID, limit)
+}
+
+func (r *RunsRepo) sopDetectionTools(db *gorm.DB, runID string, limit int) ([]domain.TelemetryEvent, error) {
 	var payloads [][]byte
-	err := r.DB.Table("run_telemetry").Where("run_id = ? AND "+r.sqlPayloadJSONText("category")+" = ?", runID, "tool").
+	err := db.Table("run_telemetry").Where("run_id = ? AND "+r.sqlPayloadJSONText("category")+" = ?", runID, "tool").
 		Order("seq DESC").Limit(limit).Pluck("payload", &payloads).Error
 	if err != nil {
 		return nil, err

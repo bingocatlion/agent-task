@@ -519,9 +519,7 @@ func (h *evolutionHandlers) resolveSOPActorUser(policy domain.EvoSOPPolicy, wf d
 	}
 	reqModel := strings.TrimSpace(policy.Model)
 	if reqModel == "" {
-		if proj, ok := h.repo.Project(policy.ProjectID); ok && proj.SOPDetection != nil {
-			reqModel = strings.TrimSpace(proj.SOPDetection.Model)
-		}
+		reqModel = h.sopDetectionModel(policy.ProjectID)
 	}
 	return h.applySOPModelCredentials(context.Background(), user, reqModel, wf, evoAutoAllowSharedKey())
 }
@@ -574,9 +572,7 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		model = strings.TrimSpace(policy.Model)
 	}
 	if model == "" {
-		if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
-			model = strings.TrimSpace(project.SOPDetection.Model)
-		}
+		model = h.sopDetectionModel(projectID)
 	}
 	allowSharedKey := !isAuto || evoAutoAllowSharedKey()
 	resolvedUser, resolvedModel, credOK := h.applySOPModelCredentials(ctx, user, model, wf, allowSharedKey)
@@ -603,6 +599,9 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 	var targetFinding domain.EvoFinding
 
 	for _, f := range findings {
+		if f.SelectedSOPDetection {
+			continue
+		}
 		asset, loaded := h.loadAsset(f.AssetKind, f.AssetID)
 		if !loaded || privateEvolutionAsset(asset, projectID) != nil {
 			continue
@@ -830,13 +829,10 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget
 	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
-	findings := h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
+	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
 	policies := h.repo.EvoSOPPolicies(projectID)
-	projectModel := ""
-	if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
-		projectModel = strings.TrimSpace(project.SOPDetection.Model)
-	}
+	projectModel := h.sopDetectionModel(projectID)
 
 	wfs := h.projectSOPWorkflows(projectID, runs)
 	out := make([]domain.EvoSOPSummary, 0, len(wfs))
@@ -875,13 +871,10 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	}
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
-	findings := h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
+	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
 	policy := h.repo.EvoSOPPolicy(projectID, workflowID)
-	projectModel := ""
-	if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
-		projectModel = strings.TrimSpace(project.SOPDetection.Model)
-	}
+	projectModel := h.sopDetectionModel(projectID)
 
 	summary, ctx := h.computeSOPSummary(projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
 	baseline := evolution.EffectiveSOPScoreBaseline(policy, ctx.sopRuns)

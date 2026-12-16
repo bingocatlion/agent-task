@@ -20,20 +20,24 @@ const budgetUnavailable = "项目 RSI Token 预算暂不可用"
 // Overview and SOP views still contain primary evolution data. A selected
 // project membership must never grant access to those primary records.
 func (h *evolutionHandlers) requireBudgetView(c *gin.Context, projectID string) bool {
-	return h.requireProjectReader(c, projectID) && (h.projectSettings == nil || h.requireBudgetAccess(c, projectID, false))
+	return h.requirePrimaryEvolutionProject(c, projectID) && (h.projectSettings == nil || h.requireBudgetAccess(c, projectID, false))
 }
 
 func (h *evolutionHandlers) requireBudgetAccess(c *gin.Context, projectID string, manage bool) bool {
+	return h.requireSelectedEvolutionProject(c, projectID, manage, budgetUnavailable)
+}
+
+func (h *evolutionHandlers) requireSelectedEvolutionProject(c *gin.Context, projectID string, manage bool, unavailable string) bool {
 	if projectID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先选择项目"})
 		return false
 	}
 	project, found, err := h.projectAccessStore().ProjectMembership(projectID)
 	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": budgetUnavailable})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": unavailable})
 		return false
 	}
-	return h.allowEvolutionProject(c, project, found, manage)
+	return h.allowEvolutionProject(c, project, found && project.ID == projectID, manage)
 }
 
 func (h *evolutionHandlers) putBudget(c *gin.Context) {

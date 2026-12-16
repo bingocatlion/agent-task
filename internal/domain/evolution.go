@@ -147,6 +147,8 @@ type EvoFinding struct {
 	SampleRunIDs []string    `json:"sampleRunIds,omitempty"`
 	Status       string      `json:"status"`
 	ProposalID   string      `json:"proposalId,omitempty"`
+	// SelectedSOPDetection binds run references to selected execution storage.
+	SelectedSOPDetection bool `json:"selectedSopDetection,omitempty"`
 	// Triage is the Bayesian "worth fixing" judgement of the asset.
 	Triage *EvoTriage `json:"triage,omitempty"`
 	// Clusters group the signals by kind and normalised detail.

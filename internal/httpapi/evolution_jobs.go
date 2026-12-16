@@ -91,8 +91,10 @@ func evoDurationEnv(name string, fallback time.Duration) time.Duration {
 // findingForAsset reuses the asset's open finding, or diagnoses the window
 // for this asset alone and stores the result.
 func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool) {
-	if f, ok := h.repo.ActiveEvoFindingForAsset(projectID, asset.Kind, asset.ID); ok {
-		return f, true
+	for _, f := range h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed) {
+		if f.AssetKind == asset.Kind && f.AssetID == asset.ID && !f.SelectedSOPDetection {
+			return f, true
+		}
 	}
 	days := evoDefaultWindowDays
 	runs := h.loadWindowRuns(projectID, days, evoMaxDiagnoseRuns)

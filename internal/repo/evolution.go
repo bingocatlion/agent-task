@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
@@ -20,7 +21,8 @@ import (
 // so release and rollback commit together with evolution state.
 type EvolutionRepo struct {
 	*deps
-	catalog *CatalogRepo
+	catalog  *CatalogRepo
+	projects *ProjectsRepo
 }
 
 var (
@@ -62,7 +64,7 @@ func (r *EvolutionRepo) assetTx(kind, id string, fn func(*EvolutionRepo) error) 
 		if err := r.locking(tx.Where("asset_kind = ? AND asset_id = ?", kind, id)).Take(&row).Error; err != nil {
 			return err
 		}
-		return fn(&EvolutionRepo{deps: &deps{DB: tx}, catalog: r.catalog})
+		return fn(&EvolutionRepo{deps: &deps{DB: tx}, catalog: r.catalog, projects: r.projects})
 	}, r.admissionTxOptions()...)
 }
 
@@ -401,9 +403,38 @@ func (r *EvolutionRepo) PutEvoPolicy(p domain.EvoPolicy) error {
 // ---------- findings ----------
 
 func (r *EvolutionRepo) PutEvoFinding(f domain.EvoFinding) error {
+	return r.putEvoFinding(f, nil)
+}
+
+// PutSelectedSOPFinding fences publication into the primary project against
+// current roster and archive changes. Selected run ownership is checked by
+// the caller because it lives in a separate execution store.
+func (r *EvolutionRepo) PutSelectedSOPFinding(f domain.EvoFinding, actorID int64, mayManageAny, allowOpenProject bool) error {
+	return r.putEvoFinding(f, func(tr *EvolutionRepo) error {
+		project, err := tr.projects.projectWithMembersInTx(tr.locking(tr.DB), f.ProjectID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && (project.ID != f.ProjectID || project.ArchivedAt != nil) {
+			return apperr.New(apperr.NotFound, "项目不存在或已删除")
+		}
+		if err != nil {
+			return err
+		}
+		open := allowOpenProject && project.OwnerID == 0 && len(project.Members) == 0
+		if !mayManageAny && !open && !project.HasWritableMember(actorID) {
+			return apperr.New(apperr.Forbidden, "检测配置账号已失去项目权限")
+		}
+		return nil
+	})
+}
+
+func (r *EvolutionRepo) putEvoFinding(f domain.EvoFinding, authorize func(*EvolutionRepo) error) error {
 	return r.assetTx(f.AssetKind, f.AssetID, func(tr *EvolutionRepo) error {
+		if authorize != nil {
+			if err := authorize(tr); err != nil {
+				return err
+			}
+		}
 		if old, ok := tr.EvoFinding(f.ID); ok {
-			if old.ProjectID != f.ProjectID || old.AssetKind != f.AssetKind || old.AssetID != f.AssetID {
+			if old.ProjectID != f.ProjectID || old.AssetKind != f.AssetKind || old.AssetID != f.AssetID || old.SelectedSOPDetection != f.SelectedSOPDetection {
 				return ErrEvoStale
 			}
 			proposalID := old.ProposalID

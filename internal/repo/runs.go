@@ -452,15 +452,8 @@ func (r *RunsRepo) runState(id string, withArtifactContents bool) (domain.Run, b
 	// succeeded, and ResumeInterruptedRuns parked a completed graph forever.
 	// Live telemetry still lands through the observation queue (sequence comes
 	// from the header); the paginated API keeps the history.
-	var eventRows []runEventRow
-	if err := r.DB.Where("run_id = ?", run.ID).Order("seq").Find(&eventRows).Error; err != nil {
+	if err := r.loadRunEvents(&run); err != nil {
 		return domain.Run{}, false
-	}
-	for _, row := range eventRows {
-		var ev domain.RunEvent
-		if json.Unmarshal(row.Payload, &ev) == nil {
-			run.Events = append(run.Events, ev)
-		}
 	}
 	if withArtifactContents {
 		err = r.loadArtifactContents(&run)
@@ -843,8 +836,7 @@ func summarizeNode(node domain.NodeRun, nodeID, status string, attempt int) doma
 	return summary
 }
 
-func (r *RunsRepo) loadRunHeavy(run *domain.Run) error {
-	run.Events, run.Telemetry, run.Logs, run.Artifacts = nil, nil, nil, nil
+func (r *RunsRepo) loadRunEvents(run *domain.Run) error {
 	var eventRows []runEventRow
 	if err := r.DB.Where("run_id = ?", run.ID).Order("seq").Find(&eventRows).Error; err != nil {
 		return err
@@ -854,6 +846,14 @@ func (r *RunsRepo) loadRunHeavy(run *domain.Run) error {
 		if json.Unmarshal(row.Payload, &ev) == nil {
 			run.Events = append(run.Events, ev)
 		}
+	}
+	return nil
+}
+
+func (r *RunsRepo) loadRunHeavy(run *domain.Run) error {
+	run.Events, run.Telemetry, run.Logs, run.Artifacts = nil, nil, nil, nil
+	if err := r.loadRunEvents(run); err != nil {
+		return err
 	}
 	var telemetryRows []runTelemetryRow
 	if err := r.DB.Where("run_id = ?", run.ID).Order("seq").Find(&telemetryRows).Error; err != nil {

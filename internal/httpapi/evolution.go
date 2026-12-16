@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,12 +103,19 @@ func registerEvolutionRoutes(g *gin.Engine, h *evolutionHandlers) {
 // owner and every member (viewers included).
 func (h *evolutionHandlers) requireProjectReader(c *gin.Context, projectID string) bool {
 	projectID = strings.TrimSpace(projectID)
+	if !h.requirePrimaryEvolutionProject(c, projectID) {
+		return false
+	}
+	return h.runHTTP == nil || h.projectSettings == nil || h.requireSelectedEvolutionProject(c, projectID, false, sopDetectionUnavailable)
+}
+
+func (h *evolutionHandlers) requirePrimaryEvolutionProject(c *gin.Context, projectID string) bool {
 	if projectID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先选择项目"})
 		return false
 	}
-	p, found := h.repo.Project(projectID)
-	return h.allowEvolutionProject(c, p, found, false)
+	project, found := h.repo.Project(projectID)
+	return h.allowEvolutionProject(c, project, found, false)
 }
 
 func (h *evolutionHandlers) allowEvolutionProject(c *gin.Context, p domain.Project, found, manage bool) bool {
@@ -204,15 +212,18 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 	}
 	days := evoWindowDays(c.Query("days"))
 	out := domain.EvoOverview{ProjectID: projectID, WindowDays: days, GeneratedAt: time.Now().UTC(), AutoEnabled: evolutionAutoEnabled()}
-	if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
-		out.SOPDetection = domain.EvoSOPDetectionSetting{Enabled: project.SOPDetection.Enabled, Model: project.SOPDetection.Model}
+	if config, found, err := h.readSOPDetectionSetting(projectID); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": sopDetectionUnavailable})
+		return
+	} else if found {
+		out.SOPDetection = domain.EvoSOPDetectionSetting{Enabled: config.Enabled, Model: config.Model}
 	}
 	budget, ok := h.readBudget(c, projectID, out.GeneratedAt)
 	if !ok {
 		return
 	}
 	out.Budget = budget
-	out.Findings = h.repo.EvoFindings(projectID, domain.EvoFindingOpen)
+	out.Findings = h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen)
 	out.Queue = h.repo.EvoQueue(projectID)
 	out.Validating = evoProposalListView(h.repo.EvoProposals(projectID, 50, domain.EvoProposalDrafting, domain.EvoProposalValidating))
 	out.Pending = evoProposalListView(h.repo.EvoProposals(projectID, 50, domain.EvoProposalPending))
@@ -254,7 +265,15 @@ func (h *evolutionHandlers) findings(c *gin.Context) {
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		statuses = strings.Split(status, ",")
 	}
-	c.JSON(http.StatusOK, h.repo.EvoFindings(projectID, statuses...))
+	c.JSON(http.StatusOK, h.visibleEvolutionFindings(projectID, statuses...))
+}
+
+func (h *evolutionHandlers) visibleEvolutionFindings(projectID string, statuses ...string) []domain.EvoFinding {
+	findings := h.repo.EvoFindings(projectID, statuses...)
+	if _, _, _, available := h.sopDetectionStores(); h.runHTTP != nil && available {
+		return findings
+	}
+	return slices.DeleteFunc(findings, func(f domain.EvoFinding) bool { return f.SelectedSOPDetection })
 }
 
 func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
@@ -269,7 +288,7 @@ func (h *evolutionHandlers) dismissFinding(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "问题不存在"})
 		return
 	}
-	if !h.requireProjectWriter(c, finding.ProjectID) {
+	if !h.requireEvolutionFindingWriter(c, finding) {
 		return
 	}
 	finding.Status = domain.EvoFindingDismissed
@@ -295,7 +314,7 @@ func (h *evolutionHandlers) snoozeFinding(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "问题不存在"})
 		return
 	}
-	if !h.requireProjectWriter(c, finding.ProjectID) {
+	if !h.requireEvolutionFindingWriter(c, finding) {
 		return
 	}
 	if finding.Status != domain.EvoFindingOpen {
@@ -391,7 +410,7 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 	}
 	if len(runs) > 0 {
 		for _, f := range h.repo.EvoFindings(req.ProjectID, domain.EvoFindingOpen) {
-			if keep[f.ID] {
+			if keep[f.ID] || f.SelectedSOPDetection {
 				continue
 			}
 			f.Status = domain.EvoFindingResolved
@@ -713,6 +732,10 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 			return
 		}
 		finding = f
+	}
+	if finding.SelectedSOPDetection {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "所选执行存储暂不支持从 SOP 检测问题发起回放"})
+		return
 	}
 	catalog := assistantModelsForRequest(c.Request.Context(), user, req.Model)
 	p := domain.EvoProposal{

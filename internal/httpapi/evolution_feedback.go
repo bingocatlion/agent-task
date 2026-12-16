@@ -99,9 +99,14 @@ func (h *evolutionHandlers) feedbackFinding(run domain.Run, sig domain.EvoSignal
 }
 
 func (h *evolutionHandlers) saveDiagnosedFinding(f domain.EvoFinding, active []domain.EvoFinding, queued []domain.EvoQueueItem) (domain.EvoFinding, error) {
+	f = h.prepareDiagnosedFinding(f, active, queued)
+	return f, h.repo.PutEvoFinding(f)
+}
+
+func (h *evolutionHandlers) prepareDiagnosedFinding(f domain.EvoFinding, active []domain.EvoFinding, queued []domain.EvoQueueItem) domain.EvoFinding {
 	matched := false
 	for _, existing := range active {
-		if existing.AssetKind != f.AssetKind || existing.AssetID != f.AssetID {
+		if existing.AssetKind != f.AssetKind || existing.AssetID != f.AssetID || existing.SelectedSOPDetection != f.SelectedSOPDetection {
 			continue
 		}
 		if existing.Status == domain.EvoFindingProposed || existing.ProposalID != "" || evoFindingQueued(queued, existing.ID) {
@@ -121,5 +126,5 @@ func (h *evolutionHandlers) saveDiagnosedFinding(f domain.EvoFinding, active []d
 	if p, open := h.repo.OpenEvoProposalForAsset(f.AssetKind, f.AssetID); open && p.ProjectID == f.ProjectID && p.FindingID == f.ID {
 		f.ProposalID = p.ID
 	}
-	return f, h.repo.PutEvoFinding(f)
+	return f
 }

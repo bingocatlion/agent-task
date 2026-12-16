@@ -341,16 +341,6 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	sched.SetRunDispatcher(api.schedule.dispatchScheduledRun)
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。
 	d.schedule = sched
-	runnerContext := context.Background()
-	if bg != nil && bg.sopDetectionContext != nil {
-		runnerContext = bg.sopDetectionContext
-	}
-	api.runners.startRunnerSweeper(runnerContext)
-	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
-	if bg != nil && bg.sopDetectionContext != nil {
-		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
-	}
-	runAfterGate(bg.gate(), stream.recoverClarifyJobs)
 	g := gin.New()
 	g.HandleMethodNotAllowed = true
 	// master(net/http) 对带尾斜杠的 /api 子树路径按各自 handler 语义返回
@@ -480,10 +470,6 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		api.notifications.service.Interactions.Generate = asst.generateBotReply
 		api.notifications.service.Interactions.Action = asst.handleBotCardAction
 		api.notifications.service.Interactions.NativeLogs = cleanBotNativeLogs
-	}
-	if flag.Lookup("test.v") == nil && notification.BotWorkersEnabled() {
-		// Timers of chat clarifications (next round, pause, rerun).
-		runAfterGate(bg.gate(), asst.startBotClarifyLoop)
 	}
 	api.botInteractions = &botInteractionHandlers{deps: d, notifications: api.notifications}
 	g.GET("/api/notification-bots/:id/interactions", api.botInteractions.records)
@@ -877,12 +863,6 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		d.schedule.SetAssistantPrep(asst.prepareScheduleJob)
 		d.schedule.SetAssistantSessionPrep(asst.runScheduleJobPromptResult)
 	}
-	if schedulerEnabled() {
-		d.schedule.StartAfter(bg.gate())
-		if bg != nil {
-			bg.scheduler = d.schedule
-		}
-	}
 	static, _ := fs.Sub(webassets.Files, ".")
 	studio := studioFileServer(static)
 	g.NoRoute(func(c *gin.Context) {
@@ -900,6 +880,28 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		c.Status(http.StatusOK)
 		studio.ServeHTTP(c.Writer, c.Request)
 	})
+	// Background handlers share deps and can use the local router immediately.
+	// Start them after dependency wiring and route registration are complete.
+	runnerContext := context.Background()
+	if bg != nil && bg.sopDetectionContext != nil {
+		runnerContext = bg.sopDetectionContext
+	}
+	api.runners.startRunnerSweeper(runnerContext)
+	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
+	if bg != nil && bg.sopDetectionContext != nil {
+		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
+	}
+	runAfterGate(bg.gate(), stream.recoverClarifyJobs)
+	if flag.Lookup("test.v") == nil && notification.BotWorkersEnabled() {
+		// Timers of chat clarifications (next round, pause, rerun).
+		runAfterGate(bg.gate(), asst.startBotClarifyLoop)
+	}
+	if schedulerEnabled() {
+		d.schedule.StartAfter(bg.gate())
+		if bg != nil {
+			bg.scheduler = d.schedule
+		}
+	}
 	if startBackground != nil {
 		startBackground(asst, api.runs)
 	}

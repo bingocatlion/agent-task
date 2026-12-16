@@ -44,28 +44,17 @@ func (h *runnersHandlers) probeRunnerModels(c *gin.Context) {
 			saved = assistantEngineCustomModels(stored, provider)
 		}
 	}
+	hasLocalLogin := func(current domain.Runner) bool { return runnerUsesLocalLogin(current, provider) }
 	var authorize runnerWorkspaceAuthorization
 	if h.fixedExecution {
-		authorize = func(conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error) {
-			if conn.ownerUserID != runner.OwnerUserID || conn.sessionHash != runner.SessionTokenHash ||
-				!h.currentModelProbeBinding(runner, provider) {
-				return domain.RunnerWorkspaceRequest{}, runnerstore.ErrShareForbidden
-			}
-			return request, nil
-		}
+		authorize = h.authorizeRunnerControlBinding(runner, hasLocalLogin)
 	}
 	status, result := runnerLoginModelCatalog(c.Request.Context(), h.runnerControls, runner, provider, saved, authorize)
-	if h.fixedExecution && status == http.StatusOK && !h.currentModelProbeBinding(runner, provider) {
+	if h.fixedExecution && status == http.StatusOK && !h.currentRunnerControlBinding(runner, hasLocalLogin) {
 		c.JSON(http.StatusConflict, cliModelProbeResult{Error: "执行机器绑定或账号登录方式已变更"})
 		return
 	}
 	c.JSON(status, result)
-}
-
-func (h *runnersHandlers) currentModelProbeBinding(expected domain.Runner, provider string) bool {
-	current, ok := h.runnerRegistry().Runner(expected.ID)
-	return ok && current.OwnerUserID == expected.OwnerUserID && current.SessionTokenHash == expected.SessionTokenHash &&
-		runnerUsesLocalLogin(current, provider)
 }
 
 func (h *runnersHandlers) runnerModelOwner(c *gin.Context) (domain.Runner, bool) {

@@ -17,6 +17,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/runnerstore"
 	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
@@ -63,6 +64,21 @@ type runnerControlMessage struct {
 
 type runnerWorkspaceForwarder func(context.Context, string, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceResponse, error)
 type runnerWorkspaceAuthorization func(*runnerControlConn, domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error)
+
+func (h *runnersHandlers) currentRunnerControlBinding(expected domain.Runner, allowed func(domain.Runner) bool) bool {
+	current, found := h.runnerRegistry().Runner(expected.ID)
+	return found && current.OwnerUserID == expected.OwnerUserID && current.SessionTokenHash == expected.SessionTokenHash && allowed(current)
+}
+
+func (h *runnersHandlers) authorizeRunnerControlBinding(expected domain.Runner, allowed func(domain.Runner) bool) runnerWorkspaceAuthorization {
+	return func(conn *runnerControlConn, request domain.RunnerWorkspaceRequest) (domain.RunnerWorkspaceRequest, error) {
+		if conn.ownerUserID != expected.OwnerUserID || conn.sessionHash != expected.SessionTokenHash ||
+			!h.currentRunnerControlBinding(expected, allowed) {
+			return domain.RunnerWorkspaceRequest{}, runnerstore.ErrShareForbidden
+		}
+		return request, nil
+	}
+}
 
 type runnerControlHub struct {
 	mu      sync.Mutex

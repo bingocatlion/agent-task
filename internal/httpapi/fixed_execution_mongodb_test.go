@@ -220,6 +220,12 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 			{Provider: "codex", Status: domain.RuntimeStatusOnline}},
 	}, runnerSession, http.StatusOK)
 	call(http.MethodPut, "/api/runners/"+runner.ID+"/shared-projects", map[string][]string{"projectIds": {projectID}}, ownerCookie, http.StatusOK)
+	t.Run("runner_maintenance_route", func(t *testing.T) {
+		path := "/api/runners/" + runner.ID + "/maintenance"
+		call(http.MethodGet, path, nil, viewerCookie, http.StatusForbidden)
+		call(http.MethodPost, path, nil, outsiderCookie, http.StatusForbidden)
+		call(http.MethodPost, path+"?provider=terminal&status=1", nil, ownerCookie, http.StatusConflict)
+	})
 	t.Run("runner_model_catalog", func(t *testing.T) {
 		path := "/api/runners/" + runner.ID + "/models"
 		body := map[string]any{"provider": "codex", "models": []domain.CLIModel{{ID: "fixture-owner-model"}}}

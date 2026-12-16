@@ -15,11 +15,11 @@ import (
 
 func (h *runnersHandlers) runnerMaintenance(c *gin.Context) {
 	user, authenticated := h.requestUser(c.Request, true)
-	if !authenticated {
+	if !authenticated || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后管理执行机器"})
 		return
 	}
-	runner, found := h.repo.Runner(strings.TrimSpace(c.Param("id")))
+	runner, found := h.runnerRegistry().Runner(strings.TrimSpace(c.Param("id")))
 	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "执行机器不存在"})
 		return
@@ -40,20 +40,32 @@ func (h *runnersHandlers) runnerMaintenance(c *gin.Context) {
 		Provider: strings.TrimSpace(c.Query("provider")), Apply: c.Request.Method == http.MethodPost,
 		StatusOnly: c.Query("status") == "1",
 	}
-	if input.Provider != "" {
-		canUpdate := slices.ContainsFunc(runner.Runtimes, func(rt domain.RunnerRuntime) bool {
-			return rt.Provider == input.Provider && (rt.SupportsCLIUpdate() || input.StatusOnly)
+	supportsProvider := func(current domain.Runner) bool {
+		return input.Provider == "" || slices.ContainsFunc(current.Runtimes, func(rt domain.RunnerRuntime) bool {
+			return rt.Provider == input.Provider && (rt.SupportsCLIUpdate() || !input.Apply && input.StatusOnly)
 		})
-		if !canUpdate {
-			c.JSON(http.StatusConflict, gin.H{"error": "请在执行机器上使用该 CLI 原来的安装方式更新"})
-			return
-		}
+	}
+	if !supportsProvider(runner) {
+		c.JSON(http.StatusConflict, gin.H{"error": "请在执行机器上使用该 CLI 原来的安装方式更新"})
+		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
-	response, err := h.runnerControls.requestWorkspace(ctx, runner.ID, domain.RunnerWorkspaceRequest{
-		Operation: domain.RunnerWorkspaceOperationMaintenance, Maintenance: &input,
-	})
+	request := domain.RunnerWorkspaceRequest{Operation: domain.RunnerWorkspaceOperationMaintenance, Maintenance: &input}
+	var response domain.RunnerWorkspaceResponse
+	var err error
+	if h.fixedExecution {
+		eligible := func(current domain.Runner) bool {
+			return current.Status == domain.RunnerStatusOnline && current.SupportsCLISettings() && supportsProvider(current)
+		}
+		response, err = h.runnerControls.request(ctx, runner.ID, request, false, false, h.authorizeRunnerControlBinding(runner, eligible))
+		if err == nil && !input.Apply && !h.currentRunnerControlBinding(runner, eligible) {
+			c.JSON(http.StatusConflict, gin.H{"error": "执行机器绑定或更新能力已变更"})
+			return
+		}
+	} else {
+		response, err = h.runnerControls.requestWorkspace(ctx, runner.ID, request)
+	}
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "暂时无法连接 Runner，请稍后重试"})
 		return

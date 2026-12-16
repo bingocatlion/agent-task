@@ -159,6 +159,13 @@ func TestScyllaExecutionNativeRunnerPersistsTerminalOutput(t *testing.T) {
 	}) {
 		t.Fatal("native terminal events did not arrive in ScyllaDB")
 	}
+	maintenancePath := "/api/runners/" + runnerID + "/maintenance?provider=terminal&status=1"
+	var maintenance domain.RunnerMaintenanceResult
+	scyllaRunnerRequest(t, f.ctx, &http.Client{Timeout: 5 * time.Second}, f.server.URL, http.MethodGet, maintenancePath, nil,
+		map[string]string{"Authorization": "Bearer " + f.personalToken}, http.StatusOK, &maintenance)
+	if maintenance.CanUpdate || maintenance.Status != "manual" {
+		t.Fatalf("native Runner maintenance status should require a manual terminal update: %+v", maintenance)
+	}
 	blob := completed.Outputs.FileBlobs[outputPath]
 	digest := sha256.Sum256([]byte(fileContent))
 	if blob.ID != domain.RunnerOutputBlobID(task.ID, outputPath, completed.Attempt) || blob.Size != int64(len(fileContent)) ||

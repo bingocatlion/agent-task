@@ -168,8 +168,11 @@ func (r *RunsRepo) requireMySQLRunPublication(ctx context.Context, command runCo
 	if err != nil {
 		return catalogFailure(ctx, "could not read ScyllaDB MySQL import publication")
 	}
+	if batch != origin.BatchID {
+		return r.requireSQL065HistoricalPublication(ctx, command)
+	}
 	var dispatches map[string]string
-	if batch != origin.BatchID || sourceIdentity != origin.SourceIdentitySHA256 || sourceSHA != origin.SourceSHA256 ||
+	if sourceIdentity != origin.SourceIdentitySHA256 || sourceSHA != origin.SourceSHA256 ||
 		len(manifest) > maxRunGraphBytes || json.Unmarshal(manifest, &dispatches) != nil || dispatches[command.address] != mySQLDispatchIdentityDigest(command) {
 		return errMySQLRunImportInvalid
 	}

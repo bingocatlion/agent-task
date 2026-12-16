@@ -192,7 +192,8 @@ func (e *Engine) handleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if projectID != "" {
-		if run.ExecutionContext.ProjectID != projectID || e.defaultExecutionRunner(run) == "" || sharesWorkspace(run) {
+		if run.ExecutionContext.ProjectID != projectID || e.defaultExecutionRunner(run) == "" || sharesWorkspace(run) ||
+			e.repo != nil && !e.repo.RunsRepo.ScyllaMySQLRuntimeRunWritable(run.ID) {
 			http.Error(w, "workspace is outside the authorized Runner project", http.StatusForbidden)
 			return
 		}

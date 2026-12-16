@@ -15,6 +15,7 @@ import (
 
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/issuestore"
 	"agentflow/internal/observability"
 	"agentflow/internal/runstore"
@@ -122,7 +123,7 @@ func (r *RunsRepo) Runs() []domain.Run {
 // graph for a candidate after checking its run kind and current status.
 func (r *RunsRepo) RunsForRecovery() ([]domain.Run, error) {
 	var rows []runRow
-	query := r.DB.Where("status IN ? AND (kind IS NULL OR kind <> ?)", []string{"running", "waiting"}, domain.RunKindWorkspace).
+	query := r.scyllaMySQLWritableRuns(r.DB).Where("status IN ? AND (kind IS NULL OR kind <> ?)", []string{"running", "waiting"}, domain.RunKindWorkspace).
 		Order("created_at DESC, id")
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
@@ -597,7 +598,7 @@ func (r *RunsRepo) SupersededIssueRunIDs(issueID, keepRunID string) []string {
 	}
 	expr := r.sqlExecutionContextJSONText("issueId")
 	var ids []string
-	q := r.DB.Model(&runRow{}).
+	q := r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).
 		Where(expr+" = ?", issueID).
 		Where("status IN ?", []string{"failed", "cancelled"}).
 		Where("workspace_cleaned_at IS NULL")
@@ -645,7 +646,7 @@ func (r *RunsRepo) LiveSandboxDockerfiles() []domain.DockerfileDefinition {
 // human decision but have not changed since the given cutoffs.
 func (r *RunsRepo) IdleSandboxRunIDs(failedBefore, waitingBefore time.Time) []string {
 	var ids []string
-	if err := r.DB.Model(&runRow{}).
+	if err := r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).
 		Where("workspace_cleaned_at IS NULL").
 		Where("(status = ? AND updated_at < ?) OR (status = ? AND updated_at < ?)", "failed", failedBefore, "waiting", waitingBefore).
 		Pluck("id", &ids).Error; err != nil {
@@ -658,7 +659,7 @@ func (r *RunsRepo) IdleSandboxRunIDs(failedBefore, waitingBefore time.Time) []st
 // immediate cleanup or cleanup reconciliation.
 func (r *RunsRepo) TerminalWorkspaceCleanupRuns() []domain.Run {
 	var rows []runRow
-	err := r.DB.Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
+	err := r.scyllaMySQLWritableRuns(r.DB).Where("status IN ?", []string{"succeeded", "cancelled"}).Find(&rows).Error
 	if err != nil {
 		return nil
 	}
@@ -688,7 +689,7 @@ func (r *RunsRepo) CleanedSOPRunsHoldingAdmission() []domain.Run {
 
 func (r *RunsRepo) topLevelSOPCleanupRuns(query *gorm.DB) []domain.Run {
 	var rows []runRow
-	if err := query.Where("(kind IS NULL OR kind <> ?) AND (workflow_id IS NULL OR workflow_id <> ?) AND (quota_parent_run_id IS NULL OR quota_parent_run_id = '')",
+	if err := r.scyllaMySQLWritableRuns(query).Where("(kind IS NULL OR kind <> ?) AND (workflow_id IS NULL OR workflow_id <> ?) AND (quota_parent_run_id IS NULL OR quota_parent_run_id = '')",
 		domain.RunKindWorkspace, domain.FreeCollaborationWorkflowID).Find(&rows).Error; err != nil {
 		return nil
 	}
@@ -707,7 +708,7 @@ func (r *RunsRepo) topLevelSOPCleanupRuns(query *gorm.DB) []domain.Run {
 // reusing a directory while a local deletion or durable Runner cleanup is in
 // flight.
 func (r *RunsRepo) ClaimRunWorkspaceCleanup(runID string, now time.Time) (bool, error) {
-	result := r.DB.Model(&runRow{}).
+	result := r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).
 		Where("id = ? AND status IN ? AND workspace_cleaned_at IS NULL AND (workspace_cleanup_not_before IS NULL OR workspace_cleanup_not_before <= ?)",
 			runID, []string{"succeeded", "cancelled"}, now).
 		Updates(map[string]any{"workspace_cleaned_at": now, "sandbox_id": ""})
@@ -717,14 +718,14 @@ func (r *RunsRepo) ClaimRunWorkspaceCleanup(runID string, now time.Time) (bool, 
 // ResetRunWorkspaceCleanup makes a claimed workspace eligible for a later
 // sweep when cleanup could not be safely scheduled or completed.
 func (r *RunsRepo) ResetRunWorkspaceCleanup(runID string) error {
-	return r.DB.Model(&runRow{}).Where("id = ?", runID).Update("workspace_cleaned_at", nil).Error
+	return r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).Where("id = ?", runID).Update("workspace_cleaned_at", nil).Error
 }
 
 // ResetSettledRunWorkspaceCleanup retries a failed Runner cleanup without
 // clearing the marker of an activation or restoration already in progress.
 func (r *RunsRepo) ResetSettledRunWorkspaceCleanup(runID string, cleanedAt, now time.Time) error {
 	lease := r.DB.Model(&WorkspaceCheckpoint{}).Select("1").Where("run_id = ? AND lease_until > ?", runID, now)
-	return r.DB.Model(&runRow{}).Where("id = ? AND status NOT IN ? AND workspace_cleaned_at = ?",
+	return r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).Where("id = ? AND status NOT IN ? AND workspace_cleaned_at = ?",
 		runID, []string{"running", "queued"}, cleanedAt).Where("NOT EXISTS (?)", lease).Update("workspace_cleaned_at", nil).Error
 }
 
@@ -1259,6 +1260,9 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
+			if dispatch == nil && r.scyllaMySQLRuntime != nil {
+				return executionstorage.ErrScyllaMySQLRuntimeAuthority
+			}
 			// A missing Run does not hold a row lock at READ COMMITTED.
 			// Lock the legacy reservation before creating any Run state.
 			if run.IssueDispatchGeneration == 0 && hasIssueDispatchTask(run) {
@@ -1550,7 +1554,10 @@ func (r *RunsRepo) DeleteRun(id string) error {
 
 func (r *RunsRepo) takeRunForUpdate(tx *gorm.DB, id string) (runRow, error) {
 	var row runRow
-	err := r.locking(tx.Where("id = ?", id)).Take(&row).Error
+	if scope := r.scyllaMySQLRuntime; scope != nil && scope.historicalRun(id) {
+		return row, executionstorage.ErrScyllaMySQLRuntimeAuthority
+	}
+	err := r.locking(r.scyllaMySQLWritableRuns(tx).Where("id = ?", id)).Take(&row).Error
 	return row, err
 }
 
@@ -1613,7 +1620,7 @@ func (r *RunsRepo) RenewRunLease(runID, instanceID string, generation int, ttl t
 }
 
 func (r *RunsRepo) ReleaseRunLease(runID, instanceID string, generation int) error {
-	res := r.DB.Model(&runRow{}).
+	res := r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).
 		Where("id = ? AND owner_instance_id = ? AND execution_generation = ?", runID, instanceID, generation).
 		Updates(map[string]any{"owner_instance_id": "", "lease_until": nil})
 	if res.Error != nil {

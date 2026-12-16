@@ -5,6 +5,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,18 @@ type failingEvolutionUsage struct{ runstore.HTTPStore }
 
 func (failingEvolutionUsage) EvolutionReplayTokensSince(string, time.Time) (int64, error) {
 	return 0, errors.New("selected replay usage unavailable")
+}
+
+type changingEvolutionUsage struct {
+	runstore.HTTPStore
+	change func() error
+}
+
+func (s changingEvolutionUsage) EvolutionReplayTokensSince(projectID string, since time.Time) (int64, error) {
+	if err := s.change(); err != nil {
+		return 0, err
+	}
+	return s.HTTPStore.(runstore.EvolutionReplayUsage).EvolutionReplayTokensSince(projectID, since)
 }
 
 func TestEvolutionBudgetSelectedStorage(t *testing.T) {
@@ -129,6 +142,29 @@ func TestEvolutionBudgetSelectedStorage(t *testing.T) {
 	} {
 		requestJSONAuthed[map[string]string](t, routerFor(incomplete), manager, http.MethodPut, put, payload, http.StatusServiceUnavailable)
 	}
+	// The selected usage store changes the roster after the handler's access
+	// check, before the budget transaction. The current role controls the write.
+	roleChanged := stores
+	roleChanged.Runs = changingEvolutionUsage{HTTPStore: selected.RunsRepo, change: sync.OnceValue(func() error {
+		p, ok := selected.Project(id)
+		if !ok {
+			return errors.New("budget project is missing")
+		}
+		for i := range p.Members {
+			if p.Members[i].UserID == manager.ID {
+				p.Members[i].Role = domain.ProjectRoleViewer
+			}
+		}
+		return selected.PutProject(p)
+	})}
+	requestJSONAuthed[map[string]string](t, routerFor(roleChanged), manager, http.MethodPut, put, payload, http.StatusForbidden)
+
+	archived := time.Now().UTC()
+	if err := selected.SetProjectArchived(id, &archived, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	requestJSONAuthed[map[string]string](t, router, owner, http.MethodPut, put, payload, http.StatusNotFound)
+
 	if p, ok := selected.Project(id); !ok || p.EvolutionBudget == nil || p.EvolutionBudget.UpdatedBy != manager.ID || p.EvolutionBudget.DailyTokenLimit != 70 {
 		t.Fatalf("selected settings: %+v", p.EvolutionBudget)
 	}

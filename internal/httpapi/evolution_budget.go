@@ -64,7 +64,6 @@ func (h *evolutionHandlers) putBudget(c *gin.Context) {
 	cfg := domain.EvoBudgetConfig{
 		DailyTokenLimit:   req.DailyTokenLimit,
 		MonthlyTokenLimit: req.MonthlyTokenLimit,
-		UpdatedBy:         h.currentUserID(c),
 		UpdatedAt:         now,
 	}
 	writer, ok := h.projectAccessStore().(projectstore.EvolutionBudgetWriter)
@@ -79,7 +78,13 @@ func (h *evolutionHandlers) putBudget(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": budgetUnavailable})
 		return
 	}
-	if err := writer.PutEvolutionBudget(projectID, cfg); err != nil {
+	write := projectstore.EvolutionBudgetUpdate{
+		ProjectID:           projectID,
+		ActorID:             h.currentUserID(c),
+		MayManageAnyProject: !authRequired() || h.isPlatformAdmin(c.Request),
+		Budget:              cfg,
+	}
+	if err := writer.UpdateEvolutionBudget(c.Request.Context(), write); err != nil {
 		respond(c, err)
 		return
 	}

@@ -68,7 +68,10 @@ func TestMySQLProjectStoreContract(t *testing.T) {
 	testProjectStoreContract(t, store.ProjectsRepo)
 }
 
-func testProjectStoreContract(t *testing.T, store projectstore.Store) {
+func testProjectStoreContract(t *testing.T, store interface {
+	projectstore.Store
+	projectstore.EvolutionBudgetWriter
+}) {
 	t.Helper()
 	t.Run("concurrent roster replacement", func(t *testing.T) {
 		for i := range 12 {
@@ -135,6 +138,41 @@ func testProjectStoreContract(t *testing.T, store projectstore.Store) {
 			if !ok || edited.Name != "Edited" || edited.MembersVersion != current.MembersVersion {
 				t.Fatalf("%s metadata-only edit changed membership: %+v", id, edited)
 			}
+		}
+	})
+	t.Run("budget uses current project authority", func(t *testing.T) {
+		const id = "project-budget"
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		must(store.PutProject(domain.Project{ID: id, Name: "Budget", OwnerID: 10,
+			Members: []domain.ProjectMember{{UserID: 20, Role: domain.ProjectRoleMaintainer}}}))
+		update := projectstore.EvolutionBudgetUpdate{ProjectID: id, ActorID: 20,
+			Budget: domain.EvoBudgetConfig{DailyTokenLimit: 100, UpdatedBy: 999}}
+		must(store.UpdateEvolutionBudget(t.Context(), update))
+		project, found := store.Project(id)
+		if !found || project.EvolutionBudget == nil || project.EvolutionBudget.UpdatedBy != 20 {
+			t.Fatalf("budget writer provenance missing: %+v", project.EvolutionBudget)
+		}
+		project.Members = []domain.ProjectMember{{UserID: 20, Role: domain.ProjectRoleViewer}}
+		must(store.PutProject(project))
+		update.Budget.DailyTokenLimit = 200
+		if err, ok := apperr.As(store.UpdateEvolutionBudget(t.Context(), update)); !ok || err.Kind != apperr.Forbidden {
+			t.Fatalf("viewer budget update: %v", err)
+		}
+		now := time.Now()
+		must(store.SetProjectArchived(id, &now, 10))
+		update.ActorID = 10
+		if err, ok := apperr.As(store.UpdateEvolutionBudget(t.Context(), update)); !ok || err.Kind != apperr.NotFound {
+			t.Fatalf("archived project budget update: %v", err)
+		}
+		after, found := store.Project(id)
+		if !found || after.EvolutionBudget == nil || after.EvolutionBudget.DailyTokenLimit != 100 ||
+			after.EvolutionBudget.UpdatedBy != 20 || domain.ProjectMemberRole(after, 20) != domain.ProjectRoleViewer {
+			t.Fatalf("rejected update changed budget or roster: %+v", after)
 		}
 	})
 	t.Run("join review and archive", func(t *testing.T) {

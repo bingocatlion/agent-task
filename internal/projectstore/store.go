@@ -5,6 +5,7 @@
 package projectstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"sort"
@@ -78,8 +79,15 @@ type EvaluationPolicies interface {
 	ReadRunEvalPolicy(projectID string) (domain.RunEvalPolicy, error)
 }
 
-// EvolutionBudgetWriter updates only the budget, preserving the project roster
-// and all other settings. Archived projects reject writes.
+type EvolutionBudgetUpdate struct {
+	ProjectID           string
+	ActorID             int64
+	MayManageAnyProject bool
+	Budget              domain.EvoBudgetConfig
+}
+
+// EvolutionBudgetWriter checks the current project owner and roster in the
+// budget transaction. It preserves other settings and rejects archived projects.
 type EvolutionBudgetWriter interface {
-	PutEvolutionBudget(projectID string, budget domain.EvoBudgetConfig) error
+	UpdateEvolutionBudget(ctx context.Context, req EvolutionBudgetUpdate) error
 }

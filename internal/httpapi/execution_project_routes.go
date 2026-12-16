@@ -30,13 +30,16 @@ func (d *deps) allowedExecutionProjectRoute(c *gin.Context) bool {
 	case "GET /api/runs/by-dispatch-key/:key":
 		return c.Query("projectId") == d.executionProjectID
 	case "GET /api/runs/:id", "GET /api/runs/:id/wait", "GET /api/runs/:id/logs",
-		"GET /api/runs/:id/artifacts/:name", "POST /api/runs/:id/approve":
+		"GET /api/runs/:id/artifacts/:name":
 		return d.ownsExecutionRun(c.Param("id"))
+	case "POST /api/runs/:id/approve":
+		id := c.Param("id")
+		return d.ownsExecutionRun(id) && d.repo.RunsRepo.ScyllaMySQLRuntimeRunWritable(id)
 	case "POST /runners/tasks/:id/start", "POST /runners/tasks/:id/lease/renew", "POST /runners/tasks/:id/events",
 		"POST /runners/tasks/:id/complete", "GET /runners/tasks/:id/input-file", "PUT /runners/tasks/:id/output-file",
 		"GET /runners/tasks/:id/control":
 		task, ok := d.repo.RunnersRepo.RunnerTask(c.Param("id"))
-		return ok && d.ownsExecutionRun(task.RunID)
+		return ok && d.ownsExecutionRun(task.RunID) && d.repo.RunsRepo.ScyllaMySQLRuntimeRunWritable(task.RunID)
 	default:
 		return false
 	}

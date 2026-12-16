@@ -139,7 +139,7 @@ func (r *RunsRepo) PromoteQueuedRuns() ([]string, error) {
 // compatible elastic runs. No transaction locks more than one machine.
 func (r *RunsRepo) PromoteQueuedRunsWithAuto(eval *AutoAssignEvaluator) ([]string, error) {
 	var raw []*string
-	if err := r.DB.Model(&runRow{}).Where("status = ?", "queued").Distinct("quota_bucket").Pluck("quota_bucket", &raw).Error; err != nil {
+	if err := r.scyllaMySQLWritableRuns(r.DB.Model(&runRow{})).Where("status = ?", "queued").Distinct("quota_bucket").Pluck("quota_bucket", &raw).Error; err != nil {
 		return nil, err
 	}
 	targets := make(map[string][]string)
@@ -211,7 +211,7 @@ func (r *RunsRepo) visitQueuedAutoRuns(keys []string, visit func(runRow) bool) e
 	var last runRow
 	for {
 		var rows []runRow
-		q := r.DB.Where("quota_bucket IN ? AND status = ?", keys, "queued")
+		q := r.scyllaMySQLWritableRuns(r.DB).Where("quota_bucket IN ? AND status = ?", keys, "queued")
 		if last.ID != "" {
 			q = q.Where("(queue_entered_at, created_at, id) > (?, ?, ?)", last.QueueEntered, last.Created, last.ID)
 		}
@@ -295,7 +295,7 @@ func (r *RunsRepo) promoteBucket(key string, plans queuedAutoPlans) ([]string, e
 			args = append(args, projectAutoBucketPrefix+"%", planIDs)
 		}
 		var queued []runRow
-		q := tx.Select("id", "quota_bucket", "revision").Where(buckets, args...).Where("status = ?", "queued")
+		q := r.scyllaMySQLWritableRuns(tx).Select("id", "quota_bucket", "revision").Where(buckets, args...).Where("status = ?", "queued")
 		if next := plans.next; next != nil {
 			q = q.Where("(queue_entered_at IS NULL OR queue_entered_at < ? OR (queue_entered_at = ? AND created_at IS NULL) OR (queue_entered_at, created_at, id) < (?, ?, ?))",
 				next.QueueEntered, next.QueueEntered, next.QueueEntered, next.Created, next.ID)
@@ -326,7 +326,7 @@ func (r *RunsRepo) promoteBucket(key string, plans queuedAutoPlans) ([]string, e
 
 func (r *RunsRepo) promoteQueuedRun(tx *gorm.DB, row runRow, key string, runner *domain.Runner, candidate queuedAutoPlan) (bool, error) {
 	now := time.Now().UTC()
-	where := tx.Model(&runRow{}).Where("id = ? AND status = ? AND quota_bucket = ?", row.ID, "queued", *row.QuotaBucket)
+	where := r.scyllaMySQLWritableRuns(tx.Model(&runRow{})).Where("id = ? AND status = ? AND quota_bucket = ?", row.ID, "queued", *row.QuotaBucket)
 	values := map[string]any{
 		"status": "running", "admission_state": "held", "quota_bucket": key, "revision": gorm.Expr("revision + 1"),
 		"updated_at": now, "cancel_requested": false, "pause_requested": false, "owner_instance_id": "", "lease_until": nil,

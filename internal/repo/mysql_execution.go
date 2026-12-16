@@ -30,7 +30,24 @@ func OpenMySQLExecutionForStartup(ctx context.Context, dsn string, intent *execu
 // the verified SQL 065 runtime account. The legacy startup gate still rejects
 // these candidate catalogs when ordinary credentials are used.
 func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i executionstorage.ScyllaMySQLRuntimeSessionIntent, source executionstorage.ScyllaMySQLReturnSource) (*Store, error) {
-	db, err := executionstorage.ConnectScyllaMySQLRuntime(ctx, dsn, caPEM, i, source)
+	if source == nil {
+		return nil, executionstorage.ErrScyllaMySQLRuntimeAuthority
+	}
+	scope := &scyllaMySQLRunScope{project: i.ProjectID, authority: i.AuthoritySHA256, api: i.ProcessRole == "api"}
+	verifiedSource := func(ctx context.Context, consume func(executionstorage.ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error) error {
+		return source(ctx, func(input executionstorage.ScyllaMySQLReverseCandidateInput, binding string, recheck func(context.Context) error) error {
+			if err := consume(input, binding, recheck); err != nil {
+				return err
+			}
+			historical, err := scyllaMySQLHistoricalRunIDs(input)
+			if err != nil {
+				return err
+			}
+			scope.historical = historical
+			return nil
+		})
+	}
+	db, err := executionstorage.ConnectScyllaMySQLRuntime(ctx, dsn, caPEM, i, verifiedSource)
 	if err != nil {
 		return nil, err
 	}
@@ -40,9 +57,7 @@ func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i exe
 		return nil, err
 	}
 	store.RunnersRepo.scyllaMySQLProjectID = i.ProjectID
-	store.RunsRepo.scyllaMySQLRuntime = &scyllaMySQLRunScope{
-		project: i.ProjectID, authority: i.AuthoritySHA256, api: i.ProcessRole == "api",
-	}
+	store.RunsRepo.scyllaMySQLRuntime = scope
 	return store, nil
 }
 

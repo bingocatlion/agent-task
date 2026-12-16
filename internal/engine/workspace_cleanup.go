@@ -187,6 +187,9 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	if run.Status == "running" || run.Status == "queued" || e.fixedRunnerRuntime && !domain.TerminalRunStatus(run.Status) {
 		return
 	}
+	if e.repo != nil && !e.repo.RunsRepo.ScyllaMySQLRuntimeRunWritable(run.ID) {
+		return
+	}
 	runnerID := e.defaultExecutionRunner(run)
 	if !run.WorkspaceCleanedAt.IsZero() {
 		// A checkpoint claim marks the workspace before its files are removed.

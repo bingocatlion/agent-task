@@ -1706,6 +1706,199 @@
         "artifact/fixture/round-2-host-and-gate.json": "74a0a026c46352c31e4dd57083f1bfa0b14aff9f150ab5cecc88c1a2e35bfa90",
         "artifact/fixture/round-3.json": "212f3559575287005638d635c20ab0089d4868eb83f43a2c3397b7aee8cf693b",
         "artifact/fixture/round-3-host-and-gate.json": "728a6eabaf6f46868ee29333de63af329756c79e52777275a882cf6d6948429d"
+      },
+      "integratedFixtureCommit": "7148c1d25b18b3663c0186ecbc4d691dbc8eb0ed"
+    },
+    "executorPreparationTrial": {
+      "sourceCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
+      "baselineCommit": "6bd69c7c3d1315b0572c004a27f8a4c121ab9bab",
+      "runId": 49764010879,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49764010879",
+      "conclusion": "failure",
+      "scope": "GitHub-hosted Linux ARM64 single host, one MySQL container with native InnoDB AIO, two Execution APIs and one native Runner",
+      "workload": {
+        "rounds": 3,
+        "runs": 100,
+        "concurrency": 20
+      },
+      "serviceP95StrictlyBelowMs": 100,
+      "nativeAio": true,
+      "redisServices": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "load_before": {
+            "load_average_1_5_15": [
+              5.3798828125,
+              2.72412109375,
+              1.1298828125
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413520.9706194
+          },
+          "load_after": {
+            "load_average_1_5_15": [
+              5.10888671875,
+              2.7119140625,
+              1.134765625
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413522.4975703
+          },
+          "benchmark_exit": 0,
+          "report_sha256": "ec7366765fd3701ac19fc08688932f4f4a440c79391717128ede4035dc3ca690",
+          "complete": true,
+          "write_gate_passed": true,
+          "metrics": {
+            "dispatch_create": {
+              "service_p95_ms": 99.139,
+              "client_round_trip_p95_ms": 116.91577000000001
+            },
+            "read_run": {
+              "service_p95_ms": 35.477,
+              "client_round_trip_p95_ms": 44.16526399999998
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 34.557,
+              "client_round_trip_p95_ms": 47.215836999999965
+            },
+            "read_dispatch_key": {
+              "service_p95_ms": 29.739,
+              "client_round_trip_p95_ms": 41.04882799999996
+            }
+          },
+          "settled_with_native_runner_proof": 100
+        },
+        {
+          "round": 2,
+          "load_before": {
+            "load_average_1_5_15": [
+              5.3583984375,
+              3.458984375,
+              1.53564453125
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413602.3873334
+          },
+          "load_after": {
+            "load_average_1_5_15": [
+              5.3583984375,
+              3.458984375,
+              1.53564453125
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413604.2256048
+          },
+          "benchmark_exit": 1,
+          "report_sha256": "a28d7c4c9cc42771891750629efb5259cca4948418b043206ebdc318c98c80c9",
+          "complete": true,
+          "write_gate_passed": false,
+          "metrics": {
+            "dispatch_create": {
+              "service_p95_ms": 144.389,
+              "client_round_trip_p95_ms": 159.010397
+            },
+            "read_run": {
+              "service_p95_ms": 44.597,
+              "client_round_trip_p95_ms": 58.26075300000002
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 43.285,
+              "client_round_trip_p95_ms": 68.91286500000001
+            },
+            "read_dispatch_key": {
+              "service_p95_ms": 34.548,
+              "client_round_trip_p95_ms": 55.63266599999997
+            }
+          },
+          "settled_with_native_runner_proof": 100
+        },
+        {
+          "round": 3,
+          "load_before": {
+            "load_average_1_5_15": [
+              4.52294921875,
+              3.77685546875,
+              1.80615234375
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413678.4735363
+          },
+          "load_after": {
+            "load_average_1_5_15": [
+              4.52294921875,
+              3.77685546875,
+              1.80615234375
+            ],
+            "logical_cpus": 4,
+            "affinity_cpus": 4,
+            "sampled_unix": 1797413680.785865
+          },
+          "benchmark_exit": 1,
+          "report_sha256": "deec2b7b1995ceddff128066cb02aa5be0f6846fa7a2824b4bbb32ca60e677f8",
+          "complete": true,
+          "write_gate_passed": false,
+          "metrics": {
+            "dispatch_create": {
+              "service_p95_ms": 198.361,
+              "client_round_trip_p95_ms": 220.24195400000008
+            },
+            "read_run": {
+              "service_p95_ms": 55.721,
+              "client_round_trip_p95_ms": 76.20141100000001
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 54.251,
+              "client_round_trip_p95_ms": 92.20069199999989
+            },
+            "read_dispatch_key": {
+              "service_p95_ms": 48.399,
+              "client_round_trip_p95_ms": 75.02435299999979
+            }
+          },
+          "settled_with_native_runner_proof": 100
+        }
+      ],
+      "originalReceiptsRecovered": 300,
+      "cleanupPassed": true,
+      "targetDeploymentTopologyVerified": false,
+      "selectedP95Ms": {
+        "enginePreparation": [
+          11.252,
+          13.404,
+          14.46
+        ],
+        "mysqlBatchWait": [
+          24.149,
+          45.264,
+          98.201
+        ],
+        "mysqlBatchPersistence": [
+          9.858,
+          13.844,
+          39.17
+        ]
+      },
+      "interpretation": "Engine preparation shortened. SQL batch wait and persistence rose across rounds alongside read and replay latency. Runs were on different hosted machines, so causal attribution remains unverified.",
+      "localEvidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-linux-mysql-tail-ci.rWcrAVle",
+      "evidenceSHA256": {
+        "artifact/candidate.txt": "9089a1127300ab7a068ff31438b83d8a6ecd18b7a18f7c2e221d83af7a07ebd9",
+        "artifact/binaries-build.txt": "d28ddb31cecd389a0494b68c3164ce66a11c7bc8dfac8699f050bb8b8ca08157",
+        "artifact/binaries.sha256": "9ce76290009eed22d308613e6260969ec4ac7c7697827983c64190984a751377",
+        "artifact/fixture/summary.json": "b33716e73fcf77059e6fe9f6022e7a02cbf26e2301b72171ec0c51a9877a564e",
+        "artifact/fixture/recovery.json": "dd39a4d2b3bf221be2af49b833312a89ba4de2eb2a22272445208ce9d1694249",
+        "artifact/fixture/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "artifact/fixture/round-1.json": "ec7366765fd3701ac19fc08688932f4f4a440c79391717128ede4035dc3ca690",
+        "artifact/fixture/round-1-host-and-gate.json": "ebb70e29749d03ba9bd32ba1fc90b82902213e8e949cfde58d736042b79aed54",
+        "artifact/fixture/round-2.json": "a28d7c4c9cc42771891750629efb5259cca4948418b043206ebdc318c98c80c9",
+        "artifact/fixture/round-2-host-and-gate.json": "7ec36a780ee0eb0475a3ea85fb126404ddfab11b6f4afc60eab504cd3016cab9",
+        "artifact/fixture/round-3.json": "deec2b7b1995ceddff128066cb02aa5be0f6846fa7a2824b4bbb32ca60e677f8",
+        "artifact/fixture/round-3-host-and-gate.json": "e42f9c118e40442550a67f578d6a33b413812e8a3f927c5518be0ec1a81688c6"
       }
     }
   },

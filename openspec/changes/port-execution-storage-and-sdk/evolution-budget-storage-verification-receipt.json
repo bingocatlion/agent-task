@@ -86,5 +86,31 @@
         "profile.log": "6d508e17c6d65d9ef4c5cf22c452b760a17cfc1a2adbf3577f6ec306ecf75936"
       }
     }
+  },
+  "selectedReplayLaunchAndComparison": {
+    "sourceCommit": "f8167ddf2e5ea274334848c4e6bf7b6cbf2b8532",
+    "toolchain": "Go 1.26.11 darwin/arm64",
+    "fixture": "Independent primary and selected SQLite stores",
+    "focused": {
+      "topLevel": 11,
+      "subtests": 8,
+      "exitCode": 0,
+      "skips": 0
+    },
+    "broader": {
+      "topLevel": 56,
+      "subtests": 13,
+      "exitCode": 0,
+      "skips": 0
+    },
+    "verified": [
+      "Selected workflow and role validation, project fence, and selected replay persistence",
+      "HTTP replay comparison, selected legacy issue scope, cross-project refusal, and failure returning 503"
+    ],
+    "remaining": "Replay job planning and monitoring, historical analytics, and live MySQL and PostgreSQL verification",
+    "evidenceSHA256": {
+      "mantis-evolution-replay-f8167ddf-race.log": "8f911c02f42c613cfdf1f7af388f3febf86ba92252c94d63f0244e88699635e6",
+      "mantis-evolution-replay-f8167ddf-broader-race.log": "4528bc9d4c521d11167cd6f9a8d1ab237761a58e9d7f39244c74c1a3beea61ed"
+    }
   }
 }

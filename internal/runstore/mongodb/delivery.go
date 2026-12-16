@@ -31,6 +31,7 @@ var _ deliverystore.Conversation = (*DeliveryRepo)(nil)
 // A host project and IID identify the MR globally, even across application projects.
 type mrDeliveryDoc struct {
 	ID           domain.MRDeliveryKey `bson:"_id"`
+	PollVerified bool                 `bson:"poll_verified,omitempty"`
 	RunID        string               `bson:"registration_run,omitempty"`
 	WorkBranch   string               `bson:"registration_branch,omitempty"`
 	ProjectID    string               `bson:"registration_project,omitempty"`
@@ -224,6 +225,12 @@ func (r *DeliveryRepo) claimConversationMR(ctx context.Context, projectID, issue
 // RecordMRState persists the raw host observation only. Issue delivery decisions
 // and branch classification belong to the tracker reconciliation workflow.
 func (r *DeliveryRepo) RecordMRState(ctx context.Context, key domain.MRDeliveryKey, state, target string, mergedAt, checkedAt time.Time) error {
+	return r.recordMRState(ctx, key, state, target, mergedAt, checkedAt, false)
+}
+
+// Only a current, authorized provider poll is eligible to finalize an Issue.
+// A subsequent raw import invalidates the previous verification.
+func (r *DeliveryRepo) recordMRState(ctx context.Context, key domain.MRDeliveryKey, state, target string, mergedAt, checkedAt time.Time, verified bool) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if key.Project == "" || key.IID <= 0 {
@@ -237,7 +244,7 @@ func (r *DeliveryRepo) RecordMRState(ctx context.Context, key domain.MRDeliveryK
 	if checkedAt.IsZero() {
 		checkedAt = now
 	}
-	fields := bson.D{{Key: "state", Value: state}, {Key: "target_branch", Value: domain.NormalizeBranchName(target)}, {Key: "checked_at_ns", Value: checkedAt.UnixNano()}, {Key: "updated_at_ns", Value: now.UnixNano()}}
+	fields := bson.D{{Key: "poll_verified", Value: verified}, {Key: "state", Value: state}, {Key: "target_branch", Value: domain.NormalizeBranchName(target)}, {Key: "checked_at_ns", Value: checkedAt.UnixNano()}, {Key: "updated_at_ns", Value: now.UnixNano()}}
 	update := setFields(fields)
 	if state != "merged" {
 		update = append(update, bson.E{Key: "$unset", Value: bson.M{"merged_at_ns": ""}})

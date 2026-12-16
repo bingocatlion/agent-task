@@ -28,12 +28,12 @@ func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, err := stores.Repositories.SaveRepository(ctx, domain.Repository{ID: "repo", Name: "repo", ProjectID: intent.ProjectID, CloneURL: remote + ".git"}, domain.Repository{}, repositorystore.Actor{UserID: intent.ActorID})
+	repo, err := stores.Repositories.SaveRepository(ctx, domain.Repository{ID: "repo", Name: "repo", ProjectID: intent.ProjectID, CloneURL: remote + ".git", DefaultBranch: "main", IntegrateBranch: "develop"}, domain.Repository{}, repositorystore.Actor{UserID: intent.ActorID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := issueDispatchRunFixture(issue, intent, "mr-run")
-	run.Repository = domain.RepositoryContext{RepositoryID: repo.ID, CloneURL: repo.CloneURL, WorkBranch: "work/one"}
+	run.Repository = domain.RepositoryContext{RepositoryID: repo.ID, CloneURL: repo.CloneURL, WorkBranch: "work/one", DefaultBranch: repo.DefaultBranch, IntegrateBranch: repo.IntegrateBranch}
 	run.Nodes["mr"] = &domain.NodeRun{NodeID: "mr", Status: "pending"}
 	result, err := api.CreateIssueDispatchedRun(ctx, IssueDispatchCommand{DispatchIntent: intent, SourceDigest: digest}, run)
 	if err != nil {
@@ -88,6 +88,22 @@ func TestMongoMRPollDispatchedRunnerEvidence(t *testing.T) {
 	if err != nil || states[key].State != "reopened" {
 		t.Fatalf("stale write %+v %v", states, err)
 	}
+	if got, _ := issues.Issue(issue.ID); got.DeliveryLocked() || got.DeliveryMRState != "opened" || got.DeliveryMRURL != c.Row.MRURL {
+		t.Fatalf("stale response changed Issue: %+v", got)
+	}
+	rows, err = ledger.PendingMRPage(ctx, now.Add(2*time.Hour), domain.MRDeliveryKey{}, 64)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("newer poll %+v %v", rows, err)
+	}
+	at := now.Add(2 * time.Hour)
+	if err := ledger.RecordMRPoll(ctx, rows[0], remote, "merged", "refs/heads/main", now, at); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := issues.Issue(issue.ID)
+	if !got.DeliveryLocked() || got.Status != "done" || got.DeliveryMRState != "merged" || !got.DeliveryUpdatedAt.Equal(at) || got.AutomationState != "ignored" || got.CompletedAt.IsZero() || got.DeliveryMRs[0].TargetBranch != "main" {
+		t.Fatalf("native Runner delivery: %+v", got)
+	}
+
 }
 
 func TestMongoMRHostCredentialRequiresExactPlatformAndOwner(t *testing.T) {

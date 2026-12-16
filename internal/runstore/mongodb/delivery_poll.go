@@ -31,7 +31,12 @@ func (r *DeliveryRepo) PendingMRPage(ctx context.Context, before time.Time, afte
 		"registered_by": bson.M{"$gt": 0}, "issue_id": bson.M{"$gt": ""},
 		"$and": bson.A{
 			bson.M{"$or": bson.A{bson.M{"checked_at_ns": nil}, bson.M{"checked_at_ns": bson.M{"$lt": before.UnixNano()}}}},
-			bson.M{"$or": bson.A{bson.M{"state": bson.M{"$in": bson.A{"unknown", "opened", "reopened"}}}, bson.M{"state": "merged", "$or": bson.A{bson.M{"target_branch": ""}, bson.M{"merged_at_ns": nil}}}}},
+			bson.M{"$or": bson.A{
+				bson.M{"state": bson.M{"$in": bson.A{"unknown", "opened", "reopened"}}},
+				bson.M{"state": "merged", "$or": bson.A{bson.M{"target_branch": ""}, bson.M{"merged_at_ns": nil}}},
+				// Previously terminal rows need a fresh authorized host observation.
+				bson.M{"state": bson.M{"$in": bson.A{"merged", "closed"}}, "poll_verified": bson.M{"$ne": true}},
+			}},
 		},
 	}
 	if after.Project != "" {
@@ -63,9 +68,27 @@ func (r *DeliveryRepo) MRClaimAuthorized(ctx context.Context, c deliverystore.Po
 	return transaction(ctx, r.db.Client(), func(ctx context.Context) (bool, error) { return r.checkMRClaim(ctx, c, remote) })
 }
 
+func pollRepositoryURL(project string) string {
+	if strings.HasPrefix(project, "github:") {
+		remote := "https://github.com/" + strings.TrimPrefix(project, "github:")
+		if info, ok := domain.ParseRepositoryURL(remote); ok && info.Project == project {
+			return remote
+		}
+		return ""
+	}
+	if _, host, path, valid := domain.ExternalMRProject(project); valid {
+		return "https://" + host + "/" + path
+	}
+	return ""
+}
+
 func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollClaim, remote string) (bool, error) {
 	row := c.Row
 	if c.ProjectID == "" || c.RepositoryID == "" || row.RegisteredBy <= 0 || row.IssueID == "" {
+		return false, nil
+	}
+	parsedProject, iid, canonical, valid := domain.ParseDeliveryMRURL(row.MRURL)
+	if !valid || parsedProject != row.MRProject || iid != row.MRIID || canonical != row.MRURL || remote == "" || remote != pollRepositoryURL(parsedProject) {
 		return false, nil
 	}
 	key := domain.MRDeliveryKey{Project: row.MRProject, IID: row.MRIID}
@@ -146,7 +169,8 @@ func (r *DeliveryRepo) RecordMRPoll(ctx context.Context, c deliverystore.PollCla
 		// with Issue reassignment and the project guard shared by membership,
 		// archive and repository moves. A change after snapshot creation makes
 		// the transaction retry all authorization checks. Denials take no locks.
-		if _, err := (&IssuesRepo{db: r.db}).lockIssue(ctx, c.Row.IssueID); err != nil {
+		previous, err := (&IssuesRepo{db: r.db}).lockIssue(ctx, c.Row.IssueID)
+		if err != nil {
 			return false, err
 		}
 		if _, err := (&ProjectsRepo{db: r.db}).lockProject(ctx, c.ProjectID, projectMembershipProjection()); err != nil {
@@ -158,7 +182,11 @@ func (r *DeliveryRepo) RecordMRPoll(ctx context.Context, c deliverystore.PollCla
 				return false, err
 			}
 		}
-		return true, r.RecordMRState(ctx, domain.MRDeliveryKey{Project: c.Row.MRProject, IID: c.Row.MRIID}, state, target, mergedAt, checkedAt)
+		key := domain.MRDeliveryKey{Project: c.Row.MRProject, IID: c.Row.MRIID}
+		if err := r.recordMRState(ctx, key, state, target, mergedAt, checkedAt, true); err != nil {
+			return false, err
+		}
+		return true, r.reconcilePolledIssue(ctx, previous, c, checkedAt)
 	})
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil

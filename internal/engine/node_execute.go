@@ -37,7 +37,7 @@ func (e *Engine) execute(ctx context.Context, runID string) {
 		return
 	}
 	if r.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(workflowForRun(e.repo, r), r.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(ctx, workflowForRun(e.repo, r), r.RepositoryContexts(), r.ExecutionContext); err != nil {
 			e.finishAt(runID, r.Generation, "failed", err.Error())
 			e.clearRunning(runID)
 			return
@@ -425,7 +425,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 	}
 	if currentLease.ExecutionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, currentLease.RepositoryContexts()); err != nil {
+		if err := e.validateEvolutionReplayDefinition(ctx, wf, currentLease.RepositoryContexts(), currentLease.ExecutionContext); err != nil {
 			failNode(err, false)
 			return
 		}

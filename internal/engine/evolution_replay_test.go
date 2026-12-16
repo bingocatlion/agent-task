@@ -11,6 +11,59 @@ import (
 	"agentflow/internal/runtime"
 )
 
+func TestStartEvolutionReplayUsesSelectedWorkflowAndAssets(t *testing.T) {
+	primary, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(primary.Close)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "welcome"
+	role := domain.AgentDefinition{ID: "selected-replay-role", Name: "Selected role", ProjectID: projectID, ExecutorID: "mock"}
+	wf := domain.WorkflowDefinition{ID: "selected-replay", Name: "Selected workflow", ProjectID: projectID, SandboxProfileID: repo.TestNativeSandboxID,
+		Nodes: []domain.WorkflowNode{{ID: "work", Type: "agent", AgentID: role.ID, ExecutorID: "mock"}},
+	}
+	primaryWorkflow := wf
+	primaryWorkflow.Name = "Unrelated primary workflow"
+	primaryWorkflow.Nodes = []domain.WorkflowNode{{ID: "script", Type: "script", Script: "exit 0"}}
+	must(primary.PutWorkflow(primaryWorkflow))
+	must(selected.PutWorkflow(wf))
+	must(selected.PutAgent(role))
+	e := NewWithExecutionRuntime(primary, runtime.NewManager(t.TempDir()), selected.CatalogRepo, selected.CatalogRepo,
+		ExecutionConfiguration{Projects: selected.ProjectsRepo},
+		ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo})
+	e.ConfigureExecution("", "", 0, false)
+	source := domain.Run{WorkflowID: wf.ID, Input: "replay input", ExecutionContext: domain.TelemetryContext{ProjectID: projectID}}
+	must(e.ValidateEvolutionReplay(source))
+	started, _, err := e.StartEvolutionReplay(source, nil, source.ExecutionContext, nil)
+	must(err)
+	stored, ok := selected.RunState(started.ID)
+	if !ok || stored.WorkflowSnapshot.Name != wf.Name || stored.Nodes["work"] == nil || !stored.ExecutionContext.IsEvolutionReplay() {
+		t.Fatalf("selected replay snapshot = %+v", stored)
+	}
+	if _, ok := primary.RunState(started.ID); ok {
+		t.Fatal("replay was written to the primary store")
+	}
+	if _, _, err := e.StartEvolutionReplay(source, nil, domain.TelemetryContext{ProjectID: "another-project"}, nil); err == nil || !strings.Contains(err.Error(), "不属于当前项目") {
+		t.Fatalf("private workflow replay in another project: %v", err)
+	}
+	role.Hooks = []domain.AgentHook{{ID: "stop", Name: "Stop", Event: "Stop", Language: "shell", Script: "exit 0"}}
+	must(selected.PutAgent(role))
+	if _, _, err := e.StartEvolutionReplay(source, nil, source.ExecutionContext, nil); err == nil || !strings.Contains(err.Error(), "生命周期脚本") {
+		t.Fatalf("selected role with hook was accepted: %v", err)
+	}
+}
+
 func evoReplayTestWorkflow() domain.WorkflowDefinition {
 	return domain.WorkflowDefinition{
 		ID: "evo-replay", Name: "evo replay", SandboxProfileID: repo.TestNativeSandboxID,

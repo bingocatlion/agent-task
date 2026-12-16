@@ -82,13 +82,16 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "回放不存在"})
 		return
 	}
-	source, ok := h.repo.RunState(replay.SourceRunID)
-	if !ok {
+	source, status := h.readReplayComparisonRun(replay.SourceRunID, p.ProjectID)
+	switch status {
+	case http.StatusNotFound:
 		c.JSON(http.StatusNotFound, gin.H{"error": "原运行已被删除"})
 		return
-	}
-	if h.runProject(source) != p.ProjectID {
+	case http.StatusForbidden:
 		c.JSON(http.StatusForbidden, gin.H{"error": "原运行不属于提案项目"})
+		return
+	case http.StatusServiceUnavailable:
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行存储暂不可用"})
 		return
 	}
 	out := evoReplayCompare{ReplayID: replay.ID, SourceRunID: replay.SourceRunID, RunID: replay.RunID,
@@ -97,11 +100,16 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 	var run domain.Run
 	hasRun := false
 	if replay.RunID != "" {
-		if run, hasRun = h.repo.RunState(replay.RunID); hasRun {
-			if h.runProject(run) != p.ProjectID {
-				c.JSON(http.StatusForbidden, gin.H{"error": "回放运行不属于提案项目"})
-				return
-			}
+		run, status = h.readReplayComparisonRun(replay.RunID, p.ProjectID)
+		switch status {
+		case http.StatusForbidden:
+			c.JSON(http.StatusForbidden, gin.H{"error": "回放运行不属于提案项目"})
+			return
+		case http.StatusServiceUnavailable:
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行存储暂不可用"})
+			return
+		case http.StatusOK:
+			hasRun = true
 			shapedRun = run
 		}
 	}
@@ -133,4 +141,33 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 		out.Nodes = append(out.Nodes, item)
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+func (h *evolutionHandlers) readReplayComparisonRun(id, projectID string) (domain.Run, int) {
+	runs := h.runHTTPStorage()
+	run, err := runs.RunWithNodes(id)
+	if err != nil {
+		return domain.Run{}, http.StatusServiceUnavailable
+	}
+	if run.ID == "" || run.ID != id {
+		return domain.Run{}, http.StatusNotFound
+	}
+	if run.IsWorkspace() {
+		return domain.Run{}, http.StatusForbidden
+	}
+	runProject := strings.TrimSpace(run.ExecutionContext.ProjectID)
+	if runProject == "" {
+		scope, found, err := runs.RunAccess(id)
+		if err != nil {
+			return domain.Run{}, http.StatusServiceUnavailable
+		}
+		if !found || scope.ID != id || scope.PersonalWorkspace {
+			return domain.Run{}, http.StatusForbidden
+		}
+		runProject = scope.ProjectID
+	}
+	if runProject != projectID {
+		return domain.Run{}, http.StatusForbidden
+	}
+	return run, http.StatusOK
 }

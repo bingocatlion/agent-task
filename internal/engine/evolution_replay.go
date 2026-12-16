@@ -16,21 +16,30 @@ import (
 // cannot yet be isolated. Check the current definition, not just the historic
 // snapshot: an operator may have added a script or delivery step since then.
 func (e *Engine) ValidateEvolutionReplay(source domain.Run) error {
-	if len(normalizeRepositories(source.RepositoryContexts())) > 0 {
-		return fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
-	}
-	wf, ok := e.repo.Workflow(source.WorkflowID)
-	if !ok {
-		return fmt.Errorf("workflow not found")
-	}
-	return e.validateEvolutionReplayDefinition(wf, nil, source.ExecutionContext)
+	_, err := e.evolutionReplayDefinition(source)
+	return err
 }
 
-func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, execCtx ...domain.TelemetryContext) error {
+func (e *Engine) evolutionReplayDefinition(source domain.Run) (domain.WorkflowDefinition, error) {
+	if len(normalizeRepositories(source.RepositoryContexts())) > 0 {
+		return domain.WorkflowDefinition{}, fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
+	}
+	wf, ok := e.workflowDefinition(source.WorkflowID)
+	if !ok {
+		return domain.WorkflowDefinition{}, fmt.Errorf("workflow not found")
+	}
+	return wf, e.validateEvolutionReplayDefinition(context.Background(), wf, nil, source.ExecutionContext)
+}
+
+func (e *Engine) validateEvolutionReplayDefinition(ctx context.Context, wf domain.WorkflowDefinition, repositories []domain.RepositoryContext, exec domain.TelemetryContext) error {
 	if len(normalizeRepositories(repositories)) > 0 {
 		return fmt.Errorf("当前仅支持未绑定代码仓库的历史回放，Git / MR 流程暂不支持")
 	}
-	isRemoteRunner := len(execCtx) > 0 && strings.EqualFold(strings.TrimSpace(execCtx[0].ExecutionMode), domain.ExecutionModeRunner)
+	projectID := strings.TrimSpace(exec.ProjectID)
+	if projectID != "" && !wf.Generic && !domain.CatalogVisible(wf.ProjectID, wf.Shared, projectID) {
+		return fmt.Errorf("回放 LOOP 不属于当前项目")
+	}
+	isRemoteRunner := strings.EqualFold(strings.TrimSpace(exec.ExecutionMode), domain.ExecutionModeRunner)
 	for _, node := range wf.Nodes {
 		if len(node.CredentialEnv) > 0 {
 			return fmt.Errorf("进化回放不允许节点「%s」使用外部凭据", node.ID)
@@ -41,7 +50,7 @@ func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition,
 		if node.Type != "agent" && node.Type != "" {
 			return fmt.Errorf("进化回放暂不支持节点「%s」的 %s 类型（脚本、命令和子 LOOP 不在首版范围内）", node.ID, node.Type)
 		}
-		agent, ok := workflowAgent(e.repo, wf, node.AgentID)
+		agent, ok := e.runtimeWorkflowAgent(wf, node.AgentID, projectID)
 		if !ok {
 			return fmt.Errorf("agent %q not found", node.AgentID)
 		}
@@ -53,7 +62,7 @@ func (e *Engine) validateEvolutionReplayDefinition(wf domain.WorkflowDefinition,
 				return fmt.Errorf("进化回放暂不支持角色「%s」的 MR 验证", agent.ID)
 			}
 			if isCommandVerificationGate(gate) {
-				if isRemoteRunner || !e.workflowSupportsIsolatedCommandGate(wf) {
+				if isRemoteRunner || !e.workflowSupportsIsolatedCommandGate(ctx, wf, projectID) {
 					return fmt.Errorf("进化回放仅允许在云端非特权 Docker 沙箱中执行角色「%s」的命令验收门禁（回放时门禁命令会在 --network none 断网容器内隔离执行）", agent.ID)
 				}
 			}
@@ -77,22 +86,15 @@ func isCommandVerificationGate(gate domain.VerificationGate) bool {
 	return false
 }
 
-func (e *Engine) workflowSupportsIsolatedCommandGate(wf domain.WorkflowDefinition) bool {
+func (e *Engine) workflowSupportsIsolatedCommandGate(ctx context.Context, wf domain.WorkflowDefinition, projectID string) bool {
 	if wf.SandboxSnapshot != nil {
 		return wf.SandboxSnapshot.Profile.SupportsIsolatedCommandGate()
 	}
-	id := strings.TrimSpace(wf.SandboxProfileID)
-	if id == "" {
-		id = repo.DefaultSandboxProfileID
+	if projectID == "" {
+		projectID = wf.ProjectID
 	}
-	if e == nil || e.repo == nil {
-		return false
-	}
-	profile, ok := e.repo.Sandbox(id)
-	if !ok {
-		return false
-	}
-	return profile.SupportsIsolatedCommandGate()
+	profile, err := e.lookupRuntimeSandbox(ctx, defaultWorkflowSandboxProfile(wf).SandboxProfileID, projectID)
+	return err == nil && profile.SupportsIsolatedCommandGate()
 }
 
 // Evolution replay runs execute a historical input with candidate asset
@@ -107,16 +109,13 @@ func (e *Engine) workflowSupportsIsolatedCommandGate(wf domain.WorkflowDefinitio
 // upstream randomness, human gates and tokens are not replayed. It returns the
 // reused node ids (empty for a full replay).
 func (e *Engine) StartEvolutionReplay(source domain.Run, repositories []domain.RepositoryContext, exec domain.TelemetryContext, startNodes map[string]bool) (domain.Run, []string, error) {
-	if err := e.ValidateEvolutionReplay(source); err != nil {
+	wf, err := e.evolutionReplayDefinition(source)
+	if err != nil {
 		return domain.Run{}, nil, err
 	}
 	// The replay API always creates a replay, even if its caller omitted the
 	// marker. Otherwise it could acquire business credentials and notifications.
 	exec.Purpose = domain.RunPurposeEvolutionReplay
-	wf, ok := e.repo.Workflow(source.WorkflowID)
-	if !ok {
-		return domain.Run{}, nil, fmt.Errorf("workflow not found")
-	}
 	reuse := replayReusableNodes(wf, source, startNodes, len(repositories) > 0)
 	var seed func(*domain.Run)
 	if len(reuse) > 0 {

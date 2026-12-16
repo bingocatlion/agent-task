@@ -148,7 +148,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		return domain.Run{}, runstore.ErrRunDispatchRequired
 	}
 	if executionContext.IsEvolutionReplay() {
-		if err := e.validateEvolutionReplayDefinition(wf, repositories); err != nil {
+		if err := e.validateEvolutionReplayDefinition(ctx, wf, repositories, executionContext); err != nil {
 			return domain.Run{}, err
 		}
 	}

@@ -171,6 +171,16 @@ func compatibleMySQLReverseRelationColumn(table, column, kind, datatype, definit
 	if table == "runner_task_events" && column == "ts_exact_utc" {
 		return kind == "s" && definition == "varchar(30)" && charset == "ascii"
 	}
+	// These ordinary SQL tables retain the base schema's milliseconds. Their
+	// frozen snapshot encodes the stored time exactly at either precision.
+	if kind == "d" && datatype == "datetime" && precision == 3 {
+		switch table {
+		case "run_asset_pins":
+			return column == "created_at"
+		case "engine_instances":
+			return column == "heartbeat_at" || column == "lease_until"
+		}
+	}
 	return compatibleMySQLReverseColumn(kind, datatype, definition, charset, precision)
 }
 

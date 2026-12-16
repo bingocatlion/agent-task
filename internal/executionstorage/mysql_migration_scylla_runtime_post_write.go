@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 )
 
 // Ordinary dispatch adds admission mutex keys and may pin asset versions.
@@ -38,12 +40,25 @@ type ScyllaMySQLRuntimePostWriteAudit struct {
 func AuditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
 	sources ScyllaMySQLReturnSource,
 ) (ScyllaMySQLRuntimePostWriteAudit, error) {
-	report, err := auditScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources)
+	return InspectScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources, nil)
+}
+
+// ScyllaMySQLRuntimePostWriteInspection reads the authorized, frozen inputs to
+// reconciliation. Readers are valid only during inspection and limited to
+// the audited tables and project. Publish any derived plan after Inspect returns successfully.
+type ScyllaMySQLRuntimePostWriteInspection func(report ScyllaMySQLRuntimePostWriteAudit, baseline ScyllaMySQLReverseCandidateInput,
+	readTable func(context.Context, string, func(MySQLReverseStageRow) error) error,
+	readRoot func(context.Context, string, func(*MySQLSettledMigrationRoot) error) error) error
+
+func InspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
+	sources ScyllaMySQLReturnSource, inspect ScyllaMySQLRuntimePostWriteInspection,
+) (ScyllaMySQLRuntimePostWriteAudit, error) {
+	report, err := inspectScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources, inspect)
 	return report, sanitizeMySQLReverseCandidateError(err)
 }
 
-func auditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
-	sources ScyllaMySQLReturnSource,
+func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
+	sources ScyllaMySQLReturnSource, inspect ScyllaMySQLRuntimePostWriteInspection,
 ) (ScyllaMySQLRuntimePostWriteAudit, error) {
 	var zero ScyllaMySQLRuntimePostWriteAudit
 	if err := i.Validate(); err != nil {
@@ -115,6 +130,36 @@ func auditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaM
 		if err != nil {
 			return err
 		}
+		report = ScyllaMySQLRuntimePostWriteAudit{
+			Kind: "scylladb-mysql-runtime-post-write-audit", Version: 1, Binding: i.Binding(),
+			AuthoritySHA256: authoritySHA, SourceBindingSHA256: binding, FirstDispatchSHA256: dispatchSHA,
+			FirstRunID: first.RunID, CandidateRowsSHA256: rowsSHA, RowCounts: counts,
+		}
+		if inspect != nil {
+			readTable := func(ctx context.Context, table string, visit func(MySQLReverseStageRow) error) error {
+				index := slices.IndexFunc(relations, func(relation mysqlReverseRelation) bool { return relation.name == table })
+				if index < 0 || visit == nil {
+					return errScyllaMySQLRuntimePostWrite
+				}
+				return visitMySQLReverseBaselineRelation(ctx, tx, relations[index], visit)
+			}
+			readRoot := func(ctx context.Context, key string, visit func(*MySQLSettledMigrationRoot) error) error {
+				if !mysqlDispatchAuditKey.MatchString(key) || visit == nil {
+					return errScyllaMySQLRuntimePostWrite
+				}
+				root, err := readMySQLSettledMigrationRoot(ctx, tx, i.Stage.Source.ProjectID, key)
+				if err != nil {
+					return err
+				}
+				defer func() { root.tx = nil }()
+				return visit(root)
+			}
+			view := report
+			view.RowCounts = maps.Clone(counts)
+			if err := inspect(view, input, readTable, readRoot); err != nil {
+				return err
+			}
+		}
 		if err := recheck(ctx); err != nil {
 			return err
 		}
@@ -123,11 +168,6 @@ func auditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaM
 		}
 		if err := tx.Commit(); err != nil {
 			return err
-		}
-		report = ScyllaMySQLRuntimePostWriteAudit{
-			Kind: "scylladb-mysql-runtime-post-write-audit", Version: 1, Binding: i.Binding(),
-			AuthoritySHA256: authoritySHA, SourceBindingSHA256: binding, FirstDispatchSHA256: dispatchSHA,
-			FirstRunID: first.RunID, CandidateRowsSHA256: rowsSHA, RowCounts: counts,
 		}
 		completed = true
 		return nil

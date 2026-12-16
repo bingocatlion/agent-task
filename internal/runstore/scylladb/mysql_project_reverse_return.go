@@ -300,7 +300,7 @@ func withReturnSource(ctx context.Context, candidate MySQLScyllaCandidate, audit
 				return err
 			}
 			return consume(executionstorage.ScyllaMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: originalUUID,
-				NativeSnapshotSHA256: input.Plan.NativeSnapshotSHA256, Rows: input.MySQLRows}, digest, func(ctx context.Context) error {
+				NativeSnapshotSHA256: input.Plan.NativeSnapshotSHA256, Rows: input.MySQLRows, Native: scyllaReverseNativeInput(input.RequiredNative)}, digest, func(ctx context.Context) error {
 				if err := recheck(ctx); err != nil {
 					return err
 				}

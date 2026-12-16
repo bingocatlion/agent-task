@@ -78,12 +78,23 @@ func readMySQLReverseBaseline(ctx context.Context, conn mysqlReverseQueries) ([]
 }
 
 func readMySQLReverseBaselineRelation(ctx context.Context, conn mysqlReverseQueries, relation mysqlReverseRelation) ([]MySQLReverseStageRow, error) {
-	rows, err := conn.QueryContext(ctx, relation.selectRows)
+	var result []MySQLReverseStageRow
+	err := visitMySQLReverseBaselineRelation(ctx, conn, relation, func(row MySQLReverseStageRow) error {
+		result = append(result, row)
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read frozen MySQL reverse relation %s: %w", relation.name, err)
+		return nil, err
+	}
+	return result, nil
+}
+
+func visitMySQLReverseBaselineRelation(ctx context.Context, conn mysqlReverseQueries, relation mysqlReverseRelation, visit func(MySQLReverseStageRow) error) error {
+	rows, err := conn.QueryContext(ctx, relation.selectRows, relation.selectArgs...)
+	if err != nil {
+		return fmt.Errorf("read frozen MySQL reverse relation %s: %w", relation.name, err)
 	}
 	defer rows.Close()
-	var result []MySQLReverseStageRow
 	for rows.Next() {
 		dest := make([]any, len(relation.columns))
 		for i, kind := range relation.kinds {
@@ -94,19 +105,21 @@ func readMySQLReverseBaselineRelation(ctx context.Context, conn mysqlReverseQuer
 			}
 		}
 		if err := rows.Scan(dest...); err != nil {
-			return nil, err
+			return err
 		}
-		row := MySQLReverseStageRow{Table: relation.name, Columns: relation.columns, Values: make([]any, len(dest))}
+		row := MySQLReverseStageRow{Table: relation.name, Columns: slices.Clone(relation.columns), Values: make([]any, len(dest))}
 		for i, kind := range relation.kinds {
 			cell, err := decodeMySQLReverseBaselineCell(kind, dest[i])
 			if err != nil {
-				return nil, fmt.Errorf("read frozen MySQL reverse cell %s.%s: %w", relation.name, relation.columns[i], err)
+				return fmt.Errorf("read frozen MySQL reverse cell %s.%s: %w", relation.name, relation.columns[i], err)
 			}
 			row.Values[i] = cell
 		}
-		result = append(result, row)
+		if err := visit(row); err != nil {
+			return err
+		}
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
 
 func decodeMySQLReverseBaselineCell(kind string, value any) (any, error) {

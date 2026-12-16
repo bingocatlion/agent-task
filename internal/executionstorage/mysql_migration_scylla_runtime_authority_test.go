@@ -74,3 +74,20 @@ func TestScyllaMySQLRuntimeAuthorityDispatchPhase(t *testing.T) {
 		}
 	}
 }
+
+func TestScyllaMySQLRuntimePostWriteCatalogUsesOrdinaryClockPrecision(t *testing.T) {
+	for _, column := range []struct {
+		table, name string
+		accepted    bool
+	}{
+		{"run_asset_pins", "created_at", true},
+		{"engine_instances", "heartbeat_at", true},
+		{"engine_instances", "lease_until", true},
+		{"runs", "created_at", false},
+		{"run_artifacts", "created_at", false},
+	} {
+		if got := compatibleMySQLReverseRelationColumn(column.table, column.name, "d", "datetime", "datetime(3)", "", 3); got != column.accepted {
+			t.Errorf("%s.%s: DATETIME(3) accepted=%t, want %t", column.table, column.name, got, column.accepted)
+		}
+	}
+}

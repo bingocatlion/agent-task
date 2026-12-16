@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import importlib.util
+from email.message import Message
 import json
 from pathlib import Path
 import subprocess
@@ -52,6 +53,25 @@ def run_reply(status, run_id):
 
 
 class CapacityGateTest(unittest.TestCase):
+    def test_validates_warmup_across_separate_server_timing_fields(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.code = 201
+        response.read.return_value = json.dumps(run_reply(201, "run-1")[1]).encode()
+        response.headers = Message()
+        response.headers.add_header("Server-Timing", "execution_authentication;dur=0.544")
+        response.headers.add_header("Server-Timing", "execution_system;dur=23.826")
+        response.headers.add_header("Server-Timing", "execution_request_body_read;dur=0.007")
+        with patch.object(capacity, "build_opener") as opener:
+            opener.return_value.open.return_value = response
+            reply = capacity.request(CONFIG["api"], "/api/runs/dispatch", CONFIG["token"], {})
+        self.assertTrue(capacity.same_run(CONFIG, reply, "run-1", 201))
+        for timing in ("execution_authentication;dur=0.5", "execution_system;dur=0.0",
+                       "execution_system;dur=1.0, execution_system;dur=2.0"):
+            with self.subTest(timing=timing):
+                self.assertFalse(capacity.same_run(CONFIG, (reply[0], reply[1], timing), "run-1", 201))
+
     def test_strict_service_gate_and_nearest_rank(self):
         runs, metrics, passed = capacity.verify_round(round_report(), BATCH, CONFIG, 0)
         self.assertTrue(passed)

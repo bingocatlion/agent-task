@@ -93,7 +93,9 @@ def request(origin, route, token=None, payload=None):
             body = raw if isinstance(raw, dict) else {}
         except (ValueError, OSError):
             body = {}
-        return response.code, body, response.headers.get("Server-Timing", "")
+        # The Execution API sends each measurement in a separate header field.
+        timing = ", ".join(response.headers.get_all("Server-Timing", []))
+        return response.code, body, timing
 
 
 def status_code(reply):
@@ -112,10 +114,12 @@ def dispatch(config, key, title):
 def same_run(config, reply, expected_id, expected_status=200):
     status, run, timing = reply
     context = run.get("executionContext", {})
-    return status == expected_status and run.get("id") == expected_id and SAFE_ID.fullmatch(expected_id or "") is not None and (
-        run.get("workflowId") == config["workflow"] and context.get("projectId") == config["project"] and
+    metrics = [entry.strip() for entry in timing.split(",") if entry.split(";", 1)[0].strip() == "execution_system"]
+    service = re.fullmatch(r"execution_system;\s*dur\s*=\s*([0-9]+(?:\.[0-9]+)?)", metrics[0]) if len(metrics) == 1 else None
+    return status == expected_status and run.get("id") == expected_id and isinstance(expected_id, str) and SAFE_ID.fullmatch(expected_id) is not None and (
+        run.get("workflowId") == config["workflow"] and isinstance(context, dict) and context.get("projectId") == config["project"] and
         context.get("executionRunnerId") == config["runner"] and
-        re.search(r"(?:^|,)\s*execution_system;dur=[0-9.]+(?=[;,]|$)", timing) is not None
+        service is not None and float(service[1]) > 0
     )
 
 
@@ -528,7 +532,12 @@ def run(binary, runner, evidence):
         warm_key = "mysql-native-warmup-" + secrets.token_hex(8)
         warmup = request(config["api"], "/api/runs/dispatch", config["token"], dispatch(config, warm_key, "Native Runner warmup"))
         warm_id = warmup[1].get("id")
-        require(same_run(config, warmup, warm_id, 201), "Warmup did not create a native Runner dispatch")
+        if not same_run(config, warmup, warm_id, 201):
+            dump(evidence / "warmup-response-shape.json", {
+                "status": warmup[0], "body_fields": sorted(warmup[1]),
+                "timing_fields": [entry.split(";", 1)[0].strip() for entry in warmup[2].split(",") if entry.strip()],
+            })
+            raise FixtureError("Warmup did not return the expected native Runner dispatch receipt")
         settle(config, {warm_key: warm_id})
         result["native_runner_warmup_id"] = warm_id
         originals = {}

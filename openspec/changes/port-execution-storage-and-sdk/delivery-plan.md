@@ -921,6 +921,12 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 受控托管端三项和真实 MongoDB 7.0.34 仓储十一项通过竞态检测，无跳过。验收覆盖第二父节点核对、错提交、错目标、分支头变动、授权撤销、旧结果和回滚。实际托管环境验证、GitHub 提升、压缩和快进合并、缺少原始 SHA 的历史及完整报表仍待验收。 [主干证明回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB v25 用 GitHub 和获批准的 GitHub Enterprise 历史确认进入主干
+
+候选 `9cf28f82` 在固定 Worker 中读取原 PR、同仓库双亲合并和默认分支头，用不可变提交摘要核对共同祖先。复核后默认分支或分支头发生变化时保留原证据。确认合并提交已离开主干历史，或原账户凭据和站点授权失效时，已核实统计排除该记录，原需求历史保留。 [GitHub 拉取请求](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub 提交比较](https://docs.github.com/en/rest/commits/commits#compare-two-commits)。
+
+受控托管端十项及五十八个子测试通过，真实 MongoDB 7.0.34 单节点副本集十二项及十三个子测试通过。两组均开启竞态检测，执行服务 macOS arm64 构建通过。真实 GitHub 写入用例因需要专用仓库与授权跳过。托管端整体验收、压缩与快进合并、多仓库和对话归因、完整报表仍按 4.1 验收。 [主干证明回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)

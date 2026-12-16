@@ -477,5 +477,67 @@
       "mantis-gitlab-mainline-QC5cVV-tracker.log": "a2fa1e77fe279ae8f3fca4ebebde9e36fd87e0609a1fc3cf5b747b23abe59faf"
     },
     "remaining": "Real hosted GitLab end-to-end, GitHub promotion, squash and fast-forward, missing original SHAs, full report HTTP and multi-repository and conversation coverage."
+  },
+  "gitHubIntegrationMainline": {
+    "date": "2026-12-16",
+    "verifiedSource": "8a59ddb7bcff1611f1976c4d8c1acd764ab7e3e4",
+    "integratedCommit": "9cf28f824dd45adc38becdccbc6687d98f745c08",
+    "trackedDiffSHA256": "a631194287f1428af41102ba19f24e5a5370685c3a04b231ff0572358d6ee622",
+    "untrackedFileSHA256": {
+      "internal/tracker/github_mainline.go": "383a3b31b6573688c22e52366c52181e7b388ea31eed80a8d05780583adf893a",
+      "internal/tracker/github_mainline_test.go": "38d7c14ab910a7558dfad034ce793fbc56e8865d16ae73de361325999d701c53"
+    },
+    "fixture": "Controlled GitHub.com and approved GitHub Enterprise HTTP, separate real MongoDB 7.0.34 single-node loopback replica set and macOS arm64 execution build.",
+    "verified": [
+      "The fixed Worker verifies a same-repository two-parent merge using the original pull request, ordered parents, immutable comparison SHAs, and stable default branch identity and tip.",
+      "Malformed, ambiguous, or changing observations preserve earlier evidence. A confirmed non-ancestor or superseded credential or host approval removes verified attribution while preserving the historical Issue state.",
+      "The MongoDB transaction retains the original delivery scope and uses the registering account and current authority revisions. The GitLab path still passes."
+    ],
+    "trackerTests": [
+      "TestSyncRefreshesExternalDeliveriesWithRegisteringUserCredential",
+      "TestFixedMRWorkerAuthorityAndShutdown",
+      "TestFixedMRGitLabMainline",
+      "TestGitHubTrackerUsesRegisteringUsersHostCredential",
+      "TestFixedMRGitHubMainline",
+      "TestFixedMRGitHubAddresses",
+      "TestGitHubImportPreservesLocalWorkAndMergeChecksConfirmation",
+      "TestGitHubPullMergedRefAndDeliveryState",
+      "TestGitHubMergeBranchShortCircuitsMergedPullAndReopensClosed",
+      "TestGitHubImportUsesTheImportingProjectOwnersToken"
+    ],
+    "mongoTests": [
+      "TestMongoBusinessDeliveryInputEmptyScope",
+      "TestMongoBusinessDeliveryInputReplicaSet",
+      "TestMongoMRPollDispatchedRunnerEvidence",
+      "TestMongoMRHostCredentialRequiresExactPlatformAndOwner",
+      "TestMongoMRPollConcurrentScopeChange",
+      "TestMongoMRPollGitLabMainline",
+      "TestMongoMRPollGitHubMainline",
+      "TestMongoMRPollClassifiesSelectedRepository",
+      "TestMongoMRPollRequiresVerifiedSiblings",
+      "TestMongoMRPollPreservesHumanDecisions",
+      "TestMongoMRPollIssueWriteRollback",
+      "TestMongoMRPollRejectsMovedSiblingRepository"
+    ],
+    "trackerSubtests": 58,
+    "mongoSubtests": 13,
+    "skip": {
+      "test": "TestGitHubLiveImportAndDelivery",
+      "reason": "Requires external write opt-in, an isolated hosted repository and token."
+    },
+    "testExitCodes": [
+      0,
+      0
+    ],
+    "buildExitCode": 0,
+    "cleanupVerified": true,
+    "evidenceSHA256": {
+      "build.log": "e13ee6b2435dc014998d65909c3c7a9df13685458824819f050d1a8df4d01eb9",
+      "mongodb.log": "330c291ca6486e040e98d75dda70d332d7f93ce4bb2c89f973408e9109a35d92",
+      "tracker.log": "f55f99ea9ea1149117651cfab53a82d19b74e3201a6ad0992eb0936f885189e9",
+      "worktree-after.log": "e16aca15d6919713dd659f66a8cdb9bc91d97bd9a78f13e18fcbf9f4903e9662",
+      "worktree-before.log": "e16aca15d6919713dd659f66a8cdb9bc91d97bd9a78f13e18fcbf9f4903e9662"
+    },
+    "remaining": "Hosted end-to-end, squash and fast-forward, missing original SHAs, full report HTTP, and native multi-repository and conversation coverage."
   }
 }

@@ -475,7 +475,58 @@
         "cleanup.log": "3a6f5b1007cfcdc4944933d0df5adc6c62b425be81b46b97cca70ee7707b67d6",
         "image.txt": "5e9d4511842f41dbbf10304f06097e2187b037d24f1fefe922c82d4bea045bad",
         "preflight.log": "8b96a181c331161ddcf5a4b0a6b771e1715574f812f4ae132acab170461b036a"
+      },
+      "integratedCommit": "8df0c49d56c18c6460cb213f4a2901c9a2da4d55",
+      "integratedVerification": "The router resolution preserved the existing post-registration lifecycle and passed execution project access, dispatch and storage race tests."
+    },
+    "postWriteAuditTrials": [
+      {
+        "testedSource": "4b19d58878a9fdbc964b24f7d1c9312ffaf961d5",
+        "ordinaryWorkloadPassed": true,
+        "writableCandidateMissingSourceAndWrongAuthorityRefused": true,
+        "auditPassed": false,
+        "firstError": "Existing run_admission_locks rows were outside the offline candidate inventory.",
+        "testExit": 1,
+        "cleanupExit": 0,
+        "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-4b19d588.BUljgOkO/evidence",
+        "evidenceSHA256": {
+          "test.log": "a38d4f5b8e4adb972314c295431a46d247ea0071161bdea99f9041f280446765",
+          "cleanup.log": "2b3150ad1a1edc8224bd47f0a71f60519bac8c9f40745bb469fe5f4f862d4c06"
+        }
+      },
+      {
+        "testedSource": "f7de9907935d964ea3c6f351454e34b80aff5984",
+        "ordinaryWorkloadPassed": true,
+        "writableCandidateMissingSourceAndWrongAuthorityRefused": true,
+        "auditPassed": false,
+        "firstError": "The ordinary run_asset_pins.created_at column retains the base DATETIME(3) precision.",
+        "testExit": 1,
+        "cleanupExit": 0,
+        "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-f7de9907.POpFgyOr/evidence",
+        "evidenceSHA256": {
+          "test.log": "373d31e54f2661f4d6ac07d85ee64bace7d7cb89a92028cd33ed6cfc356a54dd",
+          "cleanup.log": "c2ba3e1b34eb25075248984ed85a107900c4760b8e875a938c650df7ce3bd94b"
+        }
+      },
+      {
+        "testedSource": "d94f44f892428e7845d8a8c1da5e16db144c133c",
+        "ordinaryWorkloadPassed": true,
+        "writableCandidateMissingSourceAndWrongAuthorityRefused": true,
+        "auditPassed": false,
+        "firstError": "Post-write audit refused active or uncleared execution after a successful approval and restart.",
+        "testExit": 1,
+        "cleanupExit": 0,
+        "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-d94f44f8.mYDq2ZjO/evidence",
+        "evidenceSHA256": {
+          "test.log": "6315517abb6c8018612097bfb6dd2800c689a4e2f097918afd27f3ba6aba7f3c",
+          "cleanup.log": "00a05039dbebed710162897b913d209850666d1efaaab22d4bdb0aaafd9747d2"
+        }
       }
+    ],
+    "postWriteAuditCandidate": {
+      "source": "a575cad65b4085bab173e82de59c66f37821ce9d",
+      "scope": "Wait for the real Runner to finish original workspace cleanup and for admission release before stopping the writers. Check original artifact bytes before freezing the candidate.",
+      "state": "verification_pending"
     }
   }
 }

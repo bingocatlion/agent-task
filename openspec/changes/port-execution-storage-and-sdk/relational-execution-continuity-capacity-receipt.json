@@ -1952,6 +1952,15 @@
         "build-A.sha256": "3e2b9351f926945647d5206b71bff0c88de19319c573fce157ad27f29607bc43",
         "build-B.sha256": "c54e0937a4b84e98c62ffdb67b696c3d510f7517cbd6fc42514612e05b2fa353"
       }
+    },
+    "rerun": {
+      "sourceCommit": "ff0f05fe8a0c42177fac7dfe6cf2884bf27135bc",
+      "runId": 49771812312,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49771812312",
+      "launchStatus": "in_progress",
+      "verified": "Four local cross-compiled Linux ARM64 binaries passed the exact commit and clean VCS metadata check.",
+      "localIdentityEvidence": "/Users/mac/Documents/agent-task/output/mantis-mysql-vcs-stamping.on0q963g/build-identity.json",
+      "localIdentitySHA256": "7adb15107f594fa5b1a32cb52179351030c3532903d9e5f21d22e6c81ca3b9a3"
     }
   }
 }

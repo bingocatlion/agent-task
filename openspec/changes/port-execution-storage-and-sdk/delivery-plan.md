@@ -1317,6 +1317,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 逐请求核对显示第三轮序号 62 的单项事务提交耗时 78.413 ms，随后两批的最长等待分别为 101.360 和 114.291 ms。受控作业 `200d8ba1` 计划在同一 hosted Linux ARM64 Runner 上依次执行前版、候选、候选、前版。每组使用独立的同镜像 MySQL，沿用三轮各 100 项、并发 20、真实 Runner 结算和停库后的原回执检查。首轮作业在压测前中止，Go 的链接工作树构建未写入 VCS 元数据，二进制身份核验拒绝执行。 [同机容量对照首轮](https://github.com/bingocatlion/agent-task/actions/runs/49769133492)。
 
+`ff0f05fe` 改用独立 Git clone 构建，保持原二进制身份检查。本地核对两版共四个 Linux ARM64 二进制，均保留指定提交与干净构建标记。已在原隔离分支启动复验。 [修订对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49771812312)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断

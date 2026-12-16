@@ -305,5 +305,54 @@
       "mantis-mongodb-mr-tracker-final-build.log": "a2337defe215c62054e24af6f4acf7a4a32954e51245836d5eb3cab34130e0ac",
       "mantis-mongodb-mr-tracker-final-cleanup.log": "8c0674002f5f955b0d0037135563ab416a5ecbc9617763a11d90f55ed5e8821c"
     }
+  },
+  "nativeIssueDeliveryReconciliation": {
+    "date": "2026-12-16",
+    "verifiedSource": "0cb408e47834539df80442b6b87e3564b8d21b65",
+    "integratedCommit": "13f882e92b703c996e35be8aeeebdfdad53dd210",
+    "binarySHA256": "947182a847693b133e1b088d4c2354246b6fe9aa8e7b83cc370bdf0f5769fdf5",
+    "trackedDiffSHA256": "5fce30936bdf9b48da7ed690645a57abb64f704e0dbed7eac5872cb739d07200",
+    "fixture": "MongoDB 7.0.34 isolated single-member replica set, controlled provider responses for Tracker tests",
+    "proved": [
+      "Host observation and Issue reconciliation share one transaction and the existing write guards.",
+      "The recorded merge target is classified against the selected repository default and integration branches. Confirmed siblings are required before multiple linked MRs can complete the Issue.",
+      "Late responses, revoked or moved interests, human reopen and manual closure do not overwrite authoritative Issue state.",
+      "An injected Issue write failure rolls back the ledger update."
+    ],
+    "mongoTests": [
+      "TestMongoBusinessDeliveryInputEmptyScope",
+      "TestMongoBusinessDeliveryInputReplicaSet",
+      "TestMongoMRPollDispatchedRunnerEvidence",
+      "TestMongoMRHostCredentialRequiresExactPlatformAndOwner",
+      "TestMongoMRPollConcurrentScopeChange",
+      "TestMongoMRPollClassifiesSelectedRepository",
+      "TestMongoMRPollRequiresVerifiedSiblings",
+      "TestMongoMRPollPreservesHumanDecisions",
+      "TestMongoMRPollIssueWriteRollback",
+      "TestMongoMRPollRejectsMovedSiblingRepository",
+      "TestMongoConversationMRHostEvidence",
+      "TestMongoConversationMRConcurrentClaimsAndRollback",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage"
+    ],
+    "trackerTests": [
+      "TestSyncRefreshesExternalDeliveriesWithRegisteringUserCredential",
+      "TestFixedMRWorkerAuthorityAndShutdown",
+      "TestGitHubTrackerUsesRegisteringUsersHostCredential"
+    ],
+    "skips": 0,
+    "testExitCodes": [
+      0,
+      0
+    ],
+    "buildExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "mantis-mongodb-reconcile-fixture.log": "9f89943f85048cde6aae0856cfa665136e3e5f9e8e0d110fcbfde92252d40ff4",
+      "mantis-mongodb-reconcile-mongodb.log": "b434265d8bc4ac44a5548de5cd6918d8fe230ae61b93cfd0de0acb424bbb3dae",
+      "mantis-mongodb-reconcile-worker.log": "6b17f591d9106921a8a6e616ca616a6cefa910e4e930011961c87c810a2c87d7",
+      "mantis-mongodb-reconcile-build.log": "161e37d90ca3ef9ac853745fe9d780a6549f856fc101b169e03d847e538f31d9",
+      "mantis-mongodb-reconcile-cleanup.log": "25d1c4f28979896406773a6489ae85f8ce0a1b270eb41f8446d0793edd614dc9"
+    },
+    "remaining": "Actual hosted-provider end-to-end, native discovery beyond the primary repository, authoritative post-promotion reachability, business report delivered attribution and throughput."
   }
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -300,8 +301,8 @@ func (f mysqlScyllaHandoffFixture) testScyllaActivationBaselineCommands(t *testi
 	}
 	if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), conn, &executionstorage.MySQLReverseRuntimeIntent{
 		CandidateIdentitySHA256: receipt.Binding.CandidateIdentitySHA256, AuthorizationSHA256: scyllaReverseReceiptDigest(written), ProcessRole: "worker",
-	}); err == nil || !strings.Contains(err.Error(), "prepared InnoDB staging journal") {
-		t.Fatalf("SQL 062 baseline bypassed the runtime startup fence: %v", err)
+	}); !errors.Is(err, executionstorage.ErrScyllaMySQLOrdinaryReturnFenced) {
+		t.Fatalf("SQL 062 baseline did not produce the expected runtime startup refusal: %v", err)
 	}
 	conn.Close()
 	c.exec(t, "ALTER USER "+prospectiveAccount+" ACCOUNT LOCK")

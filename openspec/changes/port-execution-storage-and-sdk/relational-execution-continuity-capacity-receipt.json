@@ -195,7 +195,7 @@
       }
     }
   },
-  "remaining": "2.1 remaining domain storage consumers. 4.3 concurrent SQL run identity collision, capacity repeat at current candidate, and full target topology.",
+  "remaining": "2.1 remaining domain storage consumers. 4.3 full target topology and other backend failure modes. PostgreSQL single-host restart and capacity results are recorded in runIdentityConcurrency.",
   "sqlCredentialOutage": {
     "regression": {
       "branch": "codex/mantis-sql-credential-outage",
@@ -323,5 +323,197 @@
       "dispatch-error-diagnostic.json": "76b6eaf6dd42dbe7e0610f522065d82c9ac68f23eaf705bdde42248facd3792b"
     },
     "confirmedConcurrencyIssue": "One diagnostic response was HTTP 400, stating that the generated numeric run ID already exists. Distinct dispatch-key operations shared a generated run ID. Two repeats did not produce passing capacity evidence."
+  },
+  "runIdentityConcurrency": {
+    "verifiedSource": "a8782c40abe675fccad5c3e7e2ce956dad70d272",
+    "integratedCommit": "72ce218015db0ec3622c7c775e68efc502c4dae8",
+    "trackedDiffSHA256": "d0c06b0a3315183c24419c001aa63b7c9e72d10b3bc62604224cd42174e699ed",
+    "productionFileSHA256": "e0e5c8b2d22ab3470d589f1cfb15291e1ccd014c56504f60a91e51cf626499f0",
+    "raceTestCounts": {
+      "TestDispatchRun_DistinctKeysAcrossPlatformInstances": 5,
+      "TestDispatchRun_OneRun_WhenTwoPlatformInstancesSubmitSameKey": 5,
+      "TestDispatchRun_RejectsReplay_WhenInputIsChanged": 5,
+      "TestDispatchRun_ReplaysOriginal_WhenRunnerGoesOffline": 5,
+      "TestRunIdentityConcurrentSameClockTick": 5
+    },
+    "raceExitCode": 0,
+    "skips": 0,
+    "postgresRuns": [
+      {
+        "round": "a",
+        "target": {
+          "origin": "http://127.0.0.1:59901",
+          "backend": "postgres",
+          "backend_version": "PostgreSQL 16.15",
+          "topology": "one physical host, distinct native PostgreSQL and execution processes, TLS verify-full, independent roles, one real native Runner",
+          "metadata_source": "operator"
+        },
+        "concurrency": 20,
+        "operations": {
+          "dispatch_create": {
+            "verified": 100,
+            "serviceP95MS": 47.388,
+            "clientRoundTripP95MS": 48.846
+          },
+          "read_run": {
+            "verified": 100,
+            "serviceP95MS": 25.341,
+            "clientRoundTripP95MS": 28.714
+          },
+          "dispatch_replay": {
+            "verified": 100,
+            "serviceP95MS": 26.248,
+            "clientRoundTripP95MS": 34.518
+          },
+          "read_dispatch_key": {
+            "verified": 100,
+            "serviceP95MS": 15.285,
+            "clientRoundTripP95MS": 19.766
+          }
+        },
+        "recovery": {
+          "driver": "postgres",
+          "scope": "one physical host",
+          "capacityExit": 0,
+          "runnerTerminalRun": "run-1797399690913132877429403575509",
+          "databaseOutage": {
+            "read": {
+              "status": 503,
+              "code": "credential_lookup_unavailable"
+            },
+            "write": {
+              "status": 503,
+              "code": "credential_lookup_unavailable"
+            }
+          },
+          "probeAfterRecovery": {
+            "absent": 404,
+            "create": 201,
+            "replay": 201,
+            "originalRunID": "run-1797399698632064151174051278589",
+            "replaySameRun": true
+          },
+          "invalidTokenAfterRecovery": 401,
+          "recoveredOriginalIDs": 100,
+          "expectedOriginalIDs": 100,
+          "capacityReportSHA256": "96ff4f11616f598182840fd9269506a9008605552c02af65e6dfcf2de5ae79fd"
+        },
+        "hostLoad": {
+          "before": [
+            6.48779296875,
+            9.9140625,
+            9.958984375
+          ],
+          "after": [
+            6.48779296875,
+            9.9140625,
+            9.958984375
+          ],
+          "logicalCPUs": 12
+        },
+        "binarySHA256": {
+          "mantis-execution": "7a2f2102aad588af7dda5d25cdb77eb55681c183458bf46eade6cc050e7e322d",
+          "mantis-runner": "5a4065701812daf488d54a2e3b767eaa5efae7bbbba915933c3e73796eb504ea"
+        },
+        "evidenceSHA256": {
+          "postgres-capacity.json": "96ff4f11616f598182840fd9269506a9008605552c02af65e6dfcf2de5ae79fd",
+          "postgres-recovery.json": "dfd4de9c724ab6e63d589a6e562fb017a3b1deec4ee9539e0704633f2fb6b67e",
+          "postgres-audit.json": "06a17d8e8740bd5b2cea8e86784a02908c397ebe877d4bbd6ef25292028cbae4",
+          "host-load.json": "b6bf6816a9989870c0ac37bb6dba2766d6a46070d7c728c585b49e0bf992a2de",
+          "postgres-binaries.json": "b2f182469135b5f2c03f6406bf7c81e9e738f3886494a10ee0ea20dda0728356"
+        }
+      },
+      {
+        "round": "b",
+        "target": {
+          "origin": "http://127.0.0.1:60562",
+          "backend": "postgres",
+          "backend_version": "PostgreSQL 16.15",
+          "topology": "one physical host, distinct native PostgreSQL and execution processes, TLS verify-full, independent roles, one real native Runner",
+          "metadata_source": "operator"
+        },
+        "concurrency": 20,
+        "operations": {
+          "dispatch_create": {
+            "verified": 100,
+            "serviceP95MS": 77.609,
+            "clientRoundTripP95MS": 79.031
+          },
+          "read_run": {
+            "verified": 100,
+            "serviceP95MS": 22.806,
+            "clientRoundTripP95MS": 25.596
+          },
+          "dispatch_replay": {
+            "verified": 100,
+            "serviceP95MS": 24.995,
+            "clientRoundTripP95MS": 27.677
+          },
+          "read_dispatch_key": {
+            "verified": 100,
+            "serviceP95MS": 18.275,
+            "clientRoundTripP95MS": 20.345
+          }
+        },
+        "recovery": {
+          "driver": "postgres",
+          "scope": "one physical host",
+          "capacityExit": 0,
+          "runnerTerminalRun": "run-1797399701195295341346602068095",
+          "databaseOutage": {
+            "read": {
+              "status": 503,
+              "code": "credential_lookup_unavailable"
+            },
+            "write": {
+              "status": 503,
+              "code": "credential_lookup_unavailable"
+            }
+          },
+          "probeAfterRecovery": {
+            "absent": 404,
+            "create": 201,
+            "replay": 201,
+            "originalRunID": "run-1797399702634388435212544393761",
+            "replaySameRun": true
+          },
+          "invalidTokenAfterRecovery": 401,
+          "recoveredOriginalIDs": 100,
+          "expectedOriginalIDs": 100,
+          "capacityReportSHA256": "0cee8725e3b8866afd9377d2b5dbd3e5d494c16d4e49d579509ca6eb210091a6"
+        },
+        "hostLoad": {
+          "before": [
+            6.1787109375,
+            9.73486328125,
+            9.89453125
+          ],
+          "after": [
+            6.404296875,
+            9.72265625,
+            9.88916015625
+          ],
+          "logicalCPUs": 12
+        },
+        "binarySHA256": {
+          "mantis-execution": "7a2f2102aad588af7dda5d25cdb77eb55681c183458bf46eade6cc050e7e322d",
+          "mantis-runner": "5a4065701812daf488d54a2e3b767eaa5efae7bbbba915933c3e73796eb504ea"
+        },
+        "evidenceSHA256": {
+          "postgres-capacity.json": "0cee8725e3b8866afd9377d2b5dbd3e5d494c16d4e49d579509ca6eb210091a6",
+          "postgres-recovery.json": "6a4cdd0e3cc54e9d5783569f06cbfa37282f04005e534dc796f41ffb982ce48b",
+          "postgres-audit.json": "68b9c8d43c376320395d78a3e555df321ae6e9e3171013c9e4908d1cf5112368",
+          "host-load.json": "a4e598dcd1f217b22f5f29b1d3fef4e95ee077eaed7f54d48f673443f2a78094",
+          "postgres-binaries.json": "b2f182469135b5f2c03f6406bf7c81e9e738f3886494a10ee0ea20dda0728356"
+        }
+      }
+    ],
+    "automatedTestEvidenceSHA256": {
+      "before.log": "c69d796e0cc53ac70228a2d494261f9f862707fc1fa8584d8272e3d148b2b01e",
+      "after.log": "c69d796e0cc53ac70228a2d494261f9f862707fc1fa8584d8272e3d148b2b01e",
+      "test.log": "ac12e4b9a8f07ca0359f5c80fb91dfde8417f033705c8c99f50f7e4b31a37f90",
+      "exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "remaining": "Target deployment topology and coverage of other backend failure modes. Both PostgreSQL measurements used one physical host."
   }
 }

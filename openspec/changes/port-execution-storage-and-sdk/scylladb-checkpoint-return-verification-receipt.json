@@ -726,5 +726,31 @@
       "evidence/fixture.log": "894540511a6d0d148eb812d3f1185dbd3e7206d43af7073b6b3a25cea8c10525",
       "evidence/cleanup.log": "6f6a93b312a52cd5852a115fdf9df606f91e95a1aa3cebb056b5271128e1c050"
     }
+  },
+  "archivedSQLResumeLegacyBaselineFixture": {
+    "source": "6573826b5a097948b1473627a76554c3027ea219",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "seconds": 154.11,
+    "ordinaryRunnerApprovalAndAuditPassed": true,
+    "priorTerminalRunPreserved": true,
+    "originalArtifactAndCheckpointBytesVerified": true,
+    "version3PlannerPassed": true,
+    "sameRunIDReplayVerified": true,
+    "legacySealedArchiveReconstructionPassed": true,
+    "unpopulatedHistoricalDestinationRejected": true,
+    "physicalAppendToOriginalSourcePerformed": false,
+    "runtimeWriterAuthorized": false,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-6573826b.HwRwXxJ8",
+    "evidenceSHA256": {
+      "source.log": "4e2536f6b09dd76067e42b55f336e35f2ed58b34fc2b752852603765fe0c82a4",
+      "binaries.sha256": "53d62094f371342e04446232cc828296485479b554832391e02fdfddd698761d",
+      "evidence/test.log": "e0e556d38a44a5ccc5b4f4f0e4e203821243883e262a077d47b4f8c61807317c",
+      "evidence/fixture.log": "d3a429dd3660e16363f919fa198f92e6cb08f7bb13288149e19e7d1c2ac6a0b9",
+      "evidence/cleanup.log": "827b03d468775d8c2a4946237708758723d734cc02f00f666ae1b83732dda0db"
+    }
   }
 }

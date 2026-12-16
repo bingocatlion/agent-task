@@ -101,6 +101,13 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 	})
 	worker := startScyllaExecutionWorkerProcess(t, f, execution)
 	worker.ready(t, f.ctx, instances)
+	if liveCodex != "" {
+		t.Cleanup(func() {
+			if t.Failed() {
+				reportLiveCodexFixtureFailure(t, f, run.ID, filepath.Dir(process.logPath))
+			}
+		})
+	}
 	var initial scylladb.FixedRunAdmission
 	awaitMongoWorkbench(t, f.ctx, "original Shell receipt and detached approval", func() bool {
 		worker.requireRunning(t)
@@ -133,6 +140,9 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 			t.Fatal(err)
 		}
 		if ok && settled.Run.Status == "failed" {
+			if liveCodex != "" {
+				t.Fatal("real Codex continuation failed before an accepted completion")
+			}
 			t.Fatalf("Agent continuation failed: %+v", settled.Run.Nodes["review"])
 		}
 		if !ok || settled.State != scylladb.FixedAdmissionReleased {
@@ -165,9 +175,7 @@ func installLiveCodexFixture(t *testing.T, bin, binary string) []string {
 	if err != nil || !filepath.IsAbs(binary) || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		t.Fatal("the real Codex fixture requires an absolute executable Codex CLI path")
 	}
-	if err := os.Symlink(binary, filepath.Join(bin, "codex")); err != nil {
-		t.Fatal(err)
-	}
+	installLiveCodexFixtureExecutable(t, bin, binary)
 	source := os.Getenv("CODEX_HOME")
 	if source == "" {
 		home, err := os.UserHomeDir()

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,13 +111,28 @@ func liveCodexEventCounts(events []domain.RunnerTaskEvent) map[string]int {
 	for _, event := range events {
 		switch event.Type {
 		case "observation":
-			var frame struct{ Name, Phase string }
+			var frame struct {
+				Name       string
+				Attributes struct {
+					Outcome    string
+					HTTPStatus int
+				}
+			}
 			if json.Unmarshal([]byte(event.Data), &frame) != nil {
 				continue
 			}
 			switch frame.Name {
 			case "process.started", "process.finished", "process.start_failed":
 				counts[frame.Name]++
+			case flowruntime.RunnerLoginRefreshEvent:
+				switch frame.Attributes.Outcome {
+				case "ready", "request", "local_rejected", "local_failure", "transport_deadline", "transport_failure", "success":
+					counts["relay."+frame.Attributes.Outcome]++
+				case "issuer_http":
+					if code := frame.Attributes.HTTPStatus; code >= 100 && code <= 599 {
+						counts["relay.issuer_http."+strconv.Itoa(code)]++
+					}
+				}
 			}
 		case "stdout":
 			var frame struct {
@@ -219,10 +235,14 @@ func TestLiveCodexDiagnosticsClassifyWithoutExposingEventBody(t *testing.T) {
 		{Type: "stdout", Data: `{"type":"error","message":"429 Too Many Requests ` + privateMarker + `"}`},
 		{Type: "stderr", Data: "Reconnecting after stream disconnected: " + privateMarker},
 		{Type: "stderr", Data: liveCodexToolsReady},
+		{Type: "observation", Data: `{"name":"runner.login.refresh","attributes":{"outcome":"ready","unexpected":"` + privateMarker + `"}}`},
+		{Type: "observation", Data: `{"name":"runner.login.refresh","attributes":{"outcome":"issuer_http","httpStatus":401,"unexpected":"` + privateMarker + `"}}`},
+		{Type: "observation", Data: `{"name":"runner.login.refresh","attributes":{"outcome":"transport_deadline"}}`},
+		{Type: "observation", Data: `{"name":"runner.login.refresh","attributes":{"outcome":"` + privateMarker + `","httpStatus":200}}`},
 		{Type: "observation", Data: `{"name":"` + privateMarker + `"}`},
 	}
 	counts := liveCodexEventCounts(events)
-	for _, class := range []string{"process.started", "codex.thread.started", "codex.command.nonzero", "provider.rate_limit", "stderr.transport_retry", "stderr.shell_tools_ready"} {
+	for _, class := range []string{"process.started", "codex.thread.started", "codex.command.nonzero", "provider.rate_limit", "stderr.transport_retry", "stderr.shell_tools_ready", "relay.ready", "relay.issuer_http.401", "relay.transport_deadline"} {
 		if counts[class] != 1 {
 			t.Errorf("missing diagnostic category %s", class)
 		}

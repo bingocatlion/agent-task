@@ -528,10 +528,16 @@ func (m *runnerLoginManager) refreshOAuth(ctx context.Context, provider string, 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		observeRunnerLoginTransport(ctx, err)
 		return nil, errors.New("Runner login refresh unavailable; credentials retained")
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	if err != nil {
+		observeRunnerLoginTransport(ctx, err)
+	} else {
+		observeRunnerLoginIssuer(ctx, "issuer_http", resp.StatusCode)
+	}
 	if err != nil || len(data) > 1<<20 || resp.StatusCode != http.StatusOK {
 		failure := fmt.Errorf("Runner login refresh rejected (HTTP %d); credentials retained", resp.StatusCode)
 		if err == nil && resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {

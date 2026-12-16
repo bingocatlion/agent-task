@@ -63,6 +63,10 @@ func (d *Daemon) executeSandboxProcess(ctx context.Context, task domain.RunnerTa
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}
 		}
 	}
+	if task.Action == domain.RunnerTaskActionContinueAgent {
+		stopObserving := flowruntime.ObserveCodexRunnerLogin(command, batcher.addObservation)
+		defer stopObserving()
+	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	drainDeadline := batcher.observer.CodeBuddySOPDrainDeadline(execCtx)

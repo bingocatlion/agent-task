@@ -22,17 +22,19 @@ const runnerLoginLeaseEnv = "AGENTFLOW_RUNNER_LOGIN_TOKEN"
 var runnerLoginLeases sync.Map
 
 type runnerLoginLease struct {
-	id        string
-	manager   *runnerLoginManager
-	source    runnerLoginSource
-	snapshot  runnerLoginSnapshot
-	mu        sync.Mutex
-	requests  map[string]runnerLoginSnapshot
-	replies   map[string][]byte
-	server    *http.Server
-	endpoint  string
-	closed    atomic.Bool
-	protected []string
+	id         string
+	manager    *runnerLoginManager
+	source     runnerLoginSource
+	snapshot   runnerLoginSnapshot
+	mu         sync.Mutex
+	requests   map[string]runnerLoginSnapshot
+	replies    map[string][]byte
+	server     *http.Server
+	endpoint   string
+	closed     atomic.Bool
+	protected  []string
+	observerMu sync.Mutex
+	observer   *runnerLoginObserver
 }
 
 func runnerLoginNonce() (string, error) {
@@ -166,9 +168,11 @@ func (l *runnerLoginLease) renewClaude(ctx context.Context) (string, error) {
 }
 
 func (l *runnerLoginLease) serveRefresh(w http.ResponseWriter, r *http.Request) {
+	l.observeRefresh("request", 0)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method != http.MethodPost || r.URL.Path != "/runner-login/"+l.id+"/refresh" || l.closed.Load() {
+		l.observeRefresh("local_rejected", 0)
 		http.NotFound(w, r)
 		return
 	}
@@ -178,6 +182,7 @@ func (l *runnerLoginLease) serveRefresh(w http.ResponseWriter, r *http.Request) 
 		Nonce string `json:"refresh_token"`
 	}
 	if err != nil || len(raw) > 16<<10 || json.Unmarshal(raw, &request) != nil || request.Grant != "refresh_token" {
+		l.observeRefresh("local_rejected", 0)
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"invalid_request"}`)
 		return
@@ -185,21 +190,33 @@ func (l *runnerLoginLease) serveRefresh(w http.ResponseWriter, r *http.Request) 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed.Load() {
+		l.observeRefresh("local_rejected", 0)
 		http.NotFound(w, r)
 		return
 	}
 	if cached := l.replies[request.Nonce]; cached != nil {
-		_, _ = w.Write(cached) // Retrying a lost response never repeats the issuer exchange.
+		if _, err := w.Write(cached); err == nil { // Never repeat the issuer exchange for a lost response.
+			l.observeRefresh("success", 0)
+		}
 		return
 	}
 	stale, valid := l.requests[request.Nonce]
 	if !valid {
+		l.observeRefresh("local_rejected", 0)
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
 		return
 	}
-	updated, err := l.manager.renew(r.Context(), l.source, stale)
+	issuerObserved := false
+	ctx := context.WithValue(r.Context(), runnerLoginObservationKey{}, func(outcome string, status int) {
+		issuerObserved = true
+		l.observeRefresh(outcome, status)
+	})
+	updated, err := l.manager.renew(ctx, l.source, stale)
 	if err != nil {
+		if !issuerObserved {
+			l.observeRefresh("local_failure", 0)
+		}
 		// Do not echo issuer bodies, token material or private filesystem paths.
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, `{"error":"temporarily_unavailable"}`)
@@ -207,6 +224,7 @@ func (l *runnerLoginLease) serveRefresh(w http.ResponseWriter, r *http.Request) 
 	}
 	nonce, err := runnerLoginNonce()
 	if err != nil {
+		l.observeRefresh("local_failure", 0)
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -225,7 +243,9 @@ func (l *runnerLoginLease) serveRefresh(w http.ResponseWriter, r *http.Request) 
 	}
 	l.requests[nonce], l.replies[request.Nonce] = updated, reply
 	l.snapshot = updated
-	_, _ = w.Write(reply)
+	if _, err := w.Write(reply); err == nil {
+		l.observeRefresh("success", 0)
+	}
 }
 
 func bindRunnerLoginLease(command CommandSpec) CommandSpec {

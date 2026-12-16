@@ -280,18 +280,40 @@
   "sql062ActivationBaselineCandidate": {
     "sourceCommit": "c9d55185e73dddb2e8fb6fc981fb26effb5cafee",
     "branch": "codex/mantis-sql062-return-authority",
-    "status": "Isolated candidate. Two independent Go race tests passed; the authenticated three-store case skipped without the required live stores.",
+    "status": "Isolated candidate. Two Go race unit tests passed. Authenticated hosted three-store checkpoint reconciliation failed before reaching the SQL 062 append.",
     "designedScope": "Bind an independently verified SQL 061 receipt to the exact frozen original MySQL and candidate, sealed ScyllaDB and a distinct locked prospective runtime.",
     "runtimeWriterAuthorized": false,
     "migrationSHA256": "7b6139e334951598afaef7c61dabb36e9a62ad3d0d69dec6bd06d7e7d1887d3b",
     "unitLogSHA256": "996f5aa5b27ccd5d98168e1c22045b7c8d773409b7b8161a9e6c59610ee24338",
-    "remaining": "Authentic append and independent read-back, separate ordinary runtime grants, live application writes and post-write rollback across the target topology.",
+    "remaining": "Prove lossless checkpoint timestamp reconciliation, then verify authentic append and independent read-back. Ordinary runtime grants, live writes and post-write rollback remain separate.",
     "authenticatedCI": {
       "commit": "3ea495324c8f99eb767b0b4b889888b1043f8ee1",
       "runId": 49745419267,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49745419267",
       "expectedEvidence": "SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime",
-      "observedStatus": "in_progress"
+      "observedStatus": "completed",
+      "conclusion": "failure",
+      "fullRestorePassed": true,
+      "settledCancellationPassed": true,
+      "checkpointTestReachedBaseline": false,
+      "checkpointTestExitCode": 1,
+      "fixtureExitCode": 1,
+      "cleanupExitCode": 0,
+      "failure": "ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL",
+      "evidenceSHA256": {
+        "run-state.json": "915602f85a6d36900f15aee150e9a957d554271cf6333323dcfc1f575d19a783",
+        "artifact/checkpoint-recovery/test.log": "c5adaf2ea25a752ac4a629c5d173ba7c54a646c9cab0fa4730317d7521789410",
+        "artifact/checkpoint-recovery/fixture.log": "935df39124a30d9407e0c9bd80de47dec916bd1f9471d924a0d566249b8ff37e",
+        "artifact/checkpoint-recovery/cleanup.log": "07b977d6078661cd577921563d1c663252367eaf143a39588ef48802fbd4933e"
+      }
+    },
+    "precisionRetry": {
+      "sourceCommit": "ca65db059a17c5f1ec89d9f712c6a296dc14fa00",
+      "runId": 49748134406,
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/49748134406",
+      "observedStatus": "in_progress",
+      "verifiedLocally": "Targeted ScyllaDB and execution storage tests checked exact native projections and rejected missing checkpoint evidence, unrelated precision gaps and inconsistent SQL projections.",
+      "scope": "Keep exact Run nanoseconds in the authenticated native archive; allow only losslessly attributable per-field MySQL DATETIME(6) projections for verified settled SQL 060 checkpoint runs."
     }
   }
 }

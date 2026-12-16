@@ -1245,6 +1245,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 本机 Docker 日志确认 Resource Saver 在空闲五分钟后停止虚拟机，随后状态停在 `stopping`。正常启动未拉起接口，独立重启命令在 35 秒内未返回。此前授权的验收服务器单次 SSH 连接超时。ScyllaDB 中间审批继续等待真库，MongoDB 与 PostgreSQL 可直接走本机原生夹具。 [运行环境诊断](scylladb-native-chain-verification-receipt.json)。
 
+中间审批候选在 Linux ARM64 认证分支上重建，使用固定 ScyllaDB 2025.1.17 镜像和真实 Execution、Runner、Hub。真库作业运行中，要求确认中间和末尾审批的批准、拒绝及取消六项均通过，并记录条件恢复和原 Hub 任务回写。测试夹具为单节点。 [中间审批真库作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728)。
+
 ### 4.3 执行 API 的服务端容量测量
 
 执行 API 的派发、审批、运行读取和派发键查询返回 `Server-Timing`。`execution_system` 从身份认证前计时到首次写出响应，包含权限校验、数据库访问、业务处理和响应编码。请求体读取单独记录为 `execution_request_body_read`。压缩、向客户端发送响应及客户端网络往返分别留在服务端处理指标之外。
@@ -1713,7 +1715,11 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 
 候选 `f5adb6f6` 增加 `migration-scylladb-recovery-verify`。在两套 MySQL 保持持久停写、ScyllaDB 保持封存时，独立只读账号重建获批检查点，核对原 Runner 一次性授权及签名发布回执。认证三库用例耗时 236.78 秒。发布缺失、候选可写、来源缺失、尝试或公钥不匹配、持久停写撤除及签名篡改都被拒绝，复核逐字节复现原回执。普通执行入口和受限 Worker 都继续要求独立写入授权。测试、夹具和清理退出码均为 0。 [独立复核回执](scylladb-checkpoint-return-verification-receipt.json)。
 
-候选分支 `c9d55185` 增加 SQL 062 启写前基线账本。账本把已独立核验的 SQL 061 恢复回执、两套 MySQL 与 ScyllaDB 的封存证据、候选目录和一个独立锁定的预备运行账号绑定在一起。操作员只追加账本，独立账号在持久停写状态下复核。两项 Go race 测试通过。新增的 CI 用例要求真实追加和独立复核的日志证据，认证三库作业正在运行。候选仍需普通写入与完整业务回切。 [SQL 062 三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49745419267) · [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
+候选分支 `c9d55185` 增加 SQL 062 启写前基线账本。账本把已独立核验的 SQL 061 恢复回执、两套 MySQL 与 ScyllaDB 的封存证据、候选目录和一个独立锁定的预备运行账号绑定在一起。操作员只追加账本，独立账号在持久停写状态下复核。两项 Go race 测试通过。
+
+认证三库 CI 的原恢复流程和隔离取消通过。检查点专项在追加 SQL 062 前拒绝对账，因为正式流程生成的 ScyllaDB Run 时间戳含有 MySQL `DATETIME(6)` 无法直接表示的亚微秒精度。测试和夹具退出码均为 1，清理退出码为 0。修复需要从通过摘要核验的原生运行重建投影，并保留原时间。修复后再验收基线追加、独立复核、普通写入和完整业务回切。 [SQL 062 三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49745419267) · [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
+
+修订 `ca65db05` 在已核验的 SQL 060 归档里保留纳秒时间，只允许逐字段和计数均能重建的 MySQL 时间投影。单测覆盖缺少检查点、引入无关运行的精度差异，以及 SQL 回读偏离原投影。启写围栏继续生效，认证三库复验正在运行。 [SQL 062 精度复验](https://github.com/bingocatlion/agent-task/actions/runs/49748134406)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

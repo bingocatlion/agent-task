@@ -121,5 +121,15 @@
       "status-before.txt": "ca5bde60e0ee38818631f6168b7331b2a4e685b2820eb6408dac509e10783103",
       "existing-ecs-availability.log": "2d9f9fef33db9ee815ff149a544619348847085143742142db4922572b9b0233"
     }
+  },
+  "hostedNativeGateCI": {
+    "sourceCommit": "d7d79ee9",
+    "workflowCommit": "47f73a7f7bf63623f695a743fbf514bb12a83c84",
+    "runId": 49747719728,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49747719728",
+    "observedStatus": "in_progress",
+    "scope": "Dedicated Linux ARM64 hosted job using a pinned ScyllaDB 2025.1.17 single-node fixture with real Execution, Runner and Hub binaries. Terminal and intermediate approve, reject and cancel subtests are mandatory.",
+    "image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
+    "remaining": "Await completion and parse authenticated source-bound artifacts before integration. Target capacity and broader native workflow coverage remain open."
   }
 }

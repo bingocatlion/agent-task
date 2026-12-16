@@ -122,7 +122,9 @@ func AuditMySQL(ctx context.Context, db *sql.DB) (Audit, error) {
 		return Audit{}, err
 	}
 	result := newMySQLAudit(steps)
-	conn, release, err := lockMySQL(ctx, db, 0)
+	// A second execution process can begin its read-only startup audit
+	// while the first holds this lock. Allow a short, bounded wait.
+	conn, release, err := lockMySQL(ctx, db, 2)
 	if err != nil {
 		return result, err
 	}

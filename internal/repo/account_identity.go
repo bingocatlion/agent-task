@@ -183,12 +183,15 @@ func (r *UsersRepo) accountWrite(write func(*gorm.DB) error) error {
 	if r.isMySQL() {
 		const key = "SHA2(CONCAT(DATABASE(), ':mantis-execution-accounts'), 256)"
 		return db.Connection(func(conn *gorm.DB) error {
+			// Keep the dedicated connection while giving the lock statements
+			// and the business transaction independent query state.
+			session := conn.Session(&gorm.Session{NewDB: true})
 			var acquired sql.NullInt64
 			defer func() {
 				cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 				defer stop()
 				var released sql.NullInt64
-				err := conn.WithContext(cleanup).Raw("SELECT RELEASE_LOCK(" + key + ")").Scan(&released).Error
+				err := session.WithContext(cleanup).Raw("SELECT RELEASE_LOCK(" + key + ")").Row().Scan(&released)
 				if err != nil || acquired.Valid && acquired.Int64 == 1 && (!released.Valid || released.Int64 != 1) {
 					// Do not return a possibly still-locked session to the pool.
 					if sqlConn, ok := conn.Statement.ConnPool.(*sql.Conn); ok {
@@ -196,13 +199,13 @@ func (r *UsersRepo) accountWrite(write func(*gorm.DB) error) error {
 					}
 				}
 			}()
-			if err := conn.Raw("SELECT GET_LOCK(" + key + ", 5)").Scan(&acquired).Error; err != nil {
+			if err := session.Raw("SELECT GET_LOCK(" + key + ", 5)").Row().Scan(&acquired); err != nil {
 				return err
 			}
 			if !acquired.Valid || acquired.Int64 != 1 {
 				return errors.New("execution account registration lock is unavailable")
 			}
-			return conn.Transaction(write)
+			return session.Transaction(write)
 		})
 	}
 	return db.Transaction(func(tx *gorm.DB) error {

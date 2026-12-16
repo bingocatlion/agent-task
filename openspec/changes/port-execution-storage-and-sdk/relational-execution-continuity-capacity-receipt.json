@@ -1937,6 +1937,21 @@
     "previousIndependentRunComparisonSHA256": {
       "mantis-mysql-linux-49754166050-49764010879-comparison.json": "4d329cb076b8cc5e6c66f99e483b203d8e7223c565ec91d494df2ac0f0b904a0"
     },
-    "pending": "Capacity metrics, resource counters and cleanup evidence from all four arms"
+    "pending": "Capacity metrics, resource counters and cleanup evidence from all four arms",
+    "initialOutcome": {
+      "conclusion": "failure",
+      "measuredArms": 0,
+      "fixtureExitCode": 2,
+      "cause": "Linked worktree Go binaries were missing VCS revision metadata and strict identity verification stopped the fixture.",
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-abba.JnvuYTZ4/artifact",
+      "evidenceSHA256": {
+        "comparison.json": "ac99ddb9b411698e18d9338433d03c3c26ee27eb1e2e8c348257013a105ba3c8",
+        "host.txt": "c3ef3ee6bcff01528a04b0c9bc82c087b712e2f6ac0197e524aa6bd3caa63b83",
+        "build-A.txt": "41f9e32f9fc4b555574ac141677aef0f3bbab2b3803d2faebf2516925987b43f",
+        "build-B.txt": "41f9e32f9fc4b555574ac141677aef0f3bbab2b3803d2faebf2516925987b43f",
+        "build-A.sha256": "3e2b9351f926945647d5206b71bff0c88de19319c573fce157ad27f29607bc43",
+        "build-B.sha256": "c54e0937a4b84e98c62ffdb67b696c3d510f7517cbd6fc42514612e05b2fa353"
+      }
+    }
   }
 }

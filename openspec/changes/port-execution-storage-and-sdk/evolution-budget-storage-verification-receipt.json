@@ -140,6 +140,16 @@
     "evidenceSHA256": {
       "mantis-evolution-fe25ba07-app-race.log": "903817b29ff8b6ea529197499ab65b2718324dcd0280ba4b6a689621b41b0cea",
       "mantis-evolution-fe25ba07-storage-race.log": "fdaefb4af3907b30d6cacbf3ee0ea6ca4fd94e7b511a5e8877e1f85489a9d61a"
+    },
+    "waitingGateOutage": {
+      "sourceCommit": "0cb13a0d417390d70bf9415df1904a482b1794b9",
+      "passed": 3,
+      "skips": 0,
+      "exitCode": 0,
+      "verified": "A source snapshot outage keeps an active replay approval gate open even after its regular grace period",
+      "evidenceSHA256": {
+        "mantis-evolution-0cb13a0d-gate-race.log": "15be23b870a4a1033f6690e5e393cd095b7a247ff6bd494559eee17083067b51"
+      }
     }
   }
 }

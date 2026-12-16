@@ -439,6 +439,18 @@
         "cleanup.log": "85698f30dad450c70f5ecf65073be90330c45be255b9bbd018776c3390d26005"
       }
     },
-    "remaining": "Successful actual Runner output, approval, ordinary restart, identity replay and audited rollback"
+    "remaining": "Successful actual Runner output, approval, ordinary restart, identity replay and audited rollback",
+    "storedRunnerFailureDiagnostic": {
+      "applicationCommit": "7a5a1062c51612ae482c51929d0b85fb51cda278",
+      "testCommit": "fdc5f6e6",
+      "failure": "Fixture omitted the Linux ARM64 application Runner executable needed by the Docker MCP helper.",
+      "testExit": 1,
+      "cleanupExit": 0,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-shell-diagnostic.UGDqsRBe",
+      "evidenceSHA256": {
+        "test.log": "49c750bcd58b4444d834209ca526acf33f72b1295971c2a7355a6146fc53f2fd",
+        "cleanup.log": "5019b3ced9a85eb180e93b489e11b7ca7a8d00b72557bf78a1d60fcb35a2a1c1"
+      }
+    }
   }
 }

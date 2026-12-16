@@ -77,3 +77,9 @@ func MembersVersion(ownerID int64, members []domain.ProjectMember) string {
 type EvaluationPolicies interface {
 	ReadRunEvalPolicy(projectID string) (domain.RunEvalPolicy, error)
 }
+
+// EvolutionBudgetWriter updates only the budget, preserving the project roster
+// and all other settings. Archived projects reject writes.
+type EvolutionBudgetWriter interface {
+	PutEvolutionBudget(projectID string, budget domain.EvoBudgetConfig) error
+}

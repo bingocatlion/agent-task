@@ -25,107 +25,6 @@ func evoAutoAllowSharedKey() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTFLOW_EVOLUTION_AUTO_ALLOW_SHARED_KEY")), "true")
 }
 
-// requireProjectManager allows platform admins, the project owner, and project
-// maintainers (restricting cost-control settings like RSI Token budgets).
-func (h *evolutionHandlers) requireProjectManager(c *gin.Context, projectID string) bool {
-	if !h.requireProjectReader(c, projectID) {
-		return false
-	}
-	if !authRequired() || h.isPlatformAdmin(c.Request) {
-		return true
-	}
-	user, ok := h.requestUser(c.Request, true)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
-		return false
-	}
-	project, found := h.repo.Project(projectID)
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在"})
-		return false
-	}
-	if project.OwnerID == 0 || project.OwnerID == user.ID {
-		return true
-	}
-	for _, m := range project.Members {
-		if m.UserID == user.ID && strings.EqualFold(strings.TrimSpace(m.Role), "maintainer") {
-			return true
-		}
-	}
-	c.JSON(http.StatusForbidden, gin.H{"error": "仅项目负责人、维护者或平台管理员可调整 RSI Token 预算"})
-	return false
-}
-
-func (h *evolutionHandlers) putBudget(c *gin.Context) {
-	projectID := strings.TrimSpace(c.Query("projectId"))
-	var req struct {
-		ProjectID         string `json:"projectId"`
-		DailyTokenLimit   int64  `json:"dailyTokenLimit"`
-		MonthlyTokenLimit int64  `json:"monthlyTokenLimit"`
-	}
-	if !decode(c, &req) {
-		return
-	}
-	if projectID == "" {
-		projectID = strings.TrimSpace(req.ProjectID)
-	}
-	if !h.requireProjectManager(c, projectID) {
-		return
-	}
-	if req.DailyTokenLimit < 0 || req.MonthlyTokenLimit < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Token 预算不能为负数"})
-		return
-	}
-	if req.DailyTokenLimit > 0 && req.MonthlyTokenLimit > 0 && req.MonthlyTokenLimit < req.DailyTokenLimit {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "每月 Token 预算不能小于每日 Token 预算"})
-		return
-	}
-	now := time.Now().UTC()
-	cfg := domain.EvoBudgetConfig{
-		DailyTokenLimit:   req.DailyTokenLimit,
-		MonthlyTokenLimit: req.MonthlyTokenLimit,
-		UpdatedBy:         h.currentUserID(c),
-		UpdatedAt:         now,
-	}
-	if err := h.repo.PutEvolutionBudget(projectID, cfg); err != nil {
-		respond(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, h.projectBudgetStatus(projectID, now))
-}
-
-func (h *evolutionHandlers) projectBudgetStatus(projectID string, now time.Time) domain.EvoBudgetStatus {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	var status domain.EvoBudgetStatus
-	if project, ok := h.repo.Project(projectID); ok && project.EvolutionBudget != nil {
-		status.DailyTokenLimit = max(0, project.EvolutionBudget.DailyTokenLimit)
-		status.MonthlyTokenLimit = max(0, project.EvolutionBudget.MonthlyTokenLimit)
-	}
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if used, err := h.repo.EvolutionReplayTokensSince(projectID, dayStart); err == nil {
-		status.DailyUsedTokens = used
-	}
-	if used, err := h.repo.EvolutionReplayTokensSince(projectID, monthStart); err == nil {
-		status.MonthlyUsedTokens = used
-	}
-	if status.DailyTokenLimit > 0 && status.DailyUsedTokens >= status.DailyTokenLimit {
-		status.DailyExceeded = true
-		status.Exceeded = true
-		status.Reason = fmt.Sprintf("项目今日 RSI Token 预算已用尽（%d / %d）", status.DailyUsedTokens, status.DailyTokenLimit)
-	}
-	if status.MonthlyTokenLimit > 0 && status.MonthlyUsedTokens >= status.MonthlyTokenLimit {
-		status.MonthlyExceeded = true
-		status.Exceeded = true
-		if status.Reason == "" {
-			status.Reason = fmt.Sprintf("项目本月 RSI Token 预算已用尽（%d / %d）", status.MonthlyUsedTokens, status.MonthlyTokenLimit)
-		}
-	}
-	return status
-}
-
 func (h *evolutionHandlers) wakeSOP(c *gin.Context) {
 	workflowID := strings.TrimSpace(c.Param("workflowId"))
 	var req struct {
@@ -210,25 +109,33 @@ const evoSOPWindowLimit = 200
 
 func (h *evolutionHandlers) listSOPs(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
-	if !h.requireProjectReader(c, projectID) {
+	if !h.requireBudgetView(c, projectID) {
+		return
+	}
+	budget, ok := h.readBudget(c, projectID, time.Now().UTC())
+	if !ok {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	c.JSON(http.StatusOK, h.buildSOPSummaries(projectID, days))
+	c.JSON(http.StatusOK, h.buildSOPSummaries(projectID, days, budget))
 }
 
 func (h *evolutionHandlers) sopDetail(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
 	workflowID := strings.TrimSpace(c.Param("workflowId"))
-	if !h.requireProjectReader(c, projectID) {
+	if !h.requireBudgetView(c, projectID) {
 		return
 	}
 	if workflowID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
+	budget, ok := h.readBudget(c, projectID, time.Now().UTC())
+	if !ok {
+		return
+	}
 	days := evoWindowDays(c.Query("days"))
-	detail, ok := h.buildSOPDetail(projectID, workflowID, days)
+	detail, ok := h.buildSOPDetail(projectID, workflowID, days, budget)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在"})
 		return
@@ -919,7 +826,7 @@ func countSOPPendingRuns(sopRuns []domain.Run, sopProposals []domain.EvoProposal
 	return pending
 }
 
-func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []domain.EvoSOPSummary {
+func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget domain.EvoBudgetStatus) []domain.EvoSOPSummary {
 	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
@@ -932,7 +839,6 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []doma
 	}
 
 	wfs := h.projectSOPWorkflows(projectID, runs)
-	budget := h.projectBudgetStatus(projectID, time.Now().UTC())
 	out := make([]domain.EvoSOPSummary, 0, len(wfs))
 	for _, wf := range wfs {
 		policy, ok := policies[wf.ID]
@@ -961,7 +867,7 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int) []doma
 	return out
 }
 
-func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int) (domain.EvoSOPDetail, bool) {
+func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int, budget domain.EvoBudgetStatus) (domain.EvoSOPDetail, bool) {
 	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
 	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
 	if !ok {
@@ -977,7 +883,6 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 		projectModel = strings.TrimSpace(project.SOPDetection.Model)
 	}
 
-	budget := h.projectBudgetStatus(projectID, time.Now().UTC())
 	summary, ctx := h.computeSOPSummary(projectID, wf, policy, projectModel, budget, runs, evals, detections, signals, findings, proposals)
 	baseline := evolution.EffectiveSOPScoreBaseline(policy, ctx.sopRuns)
 	recentEdits := h.collectSOPExternalEdits(wf, ctx.sopRuns)

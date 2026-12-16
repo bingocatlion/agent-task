@@ -107,6 +107,10 @@ func (h *evolutionHandlers) requireProjectReader(c *gin.Context, projectID strin
 		return false
 	}
 	p, found := h.repo.Project(projectID)
+	return h.allowEvolutionProject(c, p, found, false)
+}
+
+func (h *evolutionHandlers) allowEvolutionProject(c *gin.Context, p domain.Project, found, manage bool) bool {
 	if !found {
 		c.JSON(http.StatusNotFound, gin.H{"error": "项目不存在"})
 		return false
@@ -124,6 +128,10 @@ func (h *evolutionHandlers) requireProjectReader(c *gin.Context, projectID strin
 	}
 	for _, member := range p.Members {
 		if member.UserID == user.ID {
+			if manage && !strings.EqualFold(strings.TrimSpace(member.Role), domain.ProjectRoleMaintainer) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "仅项目负责人、维护者或平台管理员可调整 RSI Token 预算"})
+				return false
+			}
 			return true
 		}
 	}
@@ -191,7 +199,7 @@ func evoWindowDays(raw string) int {
 
 func (h *evolutionHandlers) overview(c *gin.Context) {
 	projectID := strings.TrimSpace(c.Query("projectId"))
-	if !h.requireProjectReader(c, projectID) {
+	if !h.requireBudgetView(c, projectID) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
@@ -199,7 +207,11 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 	if project, ok := h.repo.Project(projectID); ok && project.SOPDetection != nil {
 		out.SOPDetection = domain.EvoSOPDetectionSetting{Enabled: project.SOPDetection.Enabled, Model: project.SOPDetection.Model}
 	}
-	out.Budget = h.projectBudgetStatus(projectID, out.GeneratedAt)
+	budget, ok := h.readBudget(c, projectID, out.GeneratedAt)
+	if !ok {
+		return
+	}
+	out.Budget = budget
 	out.Findings = h.repo.EvoFindings(projectID, domain.EvoFindingOpen)
 	out.Queue = h.repo.EvoQueue(projectID)
 	out.Validating = evoProposalListView(h.repo.EvoProposals(projectID, 50, domain.EvoProposalDrafting, domain.EvoProposalValidating))
@@ -229,7 +241,7 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 			}
 		}
 	}
-	out.SOPs = h.buildSOPSummaries(projectID, days)
+	out.SOPs = h.buildSOPSummaries(projectID, days, budget)
 	c.JSON(http.StatusOK, out)
 }
 

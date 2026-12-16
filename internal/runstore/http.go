@@ -4,6 +4,7 @@ package runstore
 
 import (
 	"context"
+	"time"
 
 	"agentflow/internal/domain"
 )
@@ -74,4 +75,10 @@ type FixedRunnerLoadReader interface {
 type FixedHTTPQueries interface {
 	FixedRunHeaderLister
 	FixedRunnerLoadReader
+}
+
+// EvolutionReplayUsage counts only the project's replay runs created at or
+// after since, falling back to node usage if the run has no usage total.
+type EvolutionReplayUsage interface {
+	EvolutionReplayTokensSince(projectID string, since time.Time) (int64, error)
 }

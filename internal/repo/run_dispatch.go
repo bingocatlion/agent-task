@@ -129,9 +129,21 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 	entry := runDispatchRow{
 		ProjectID: dispatch.ProjectID, DispatchKey: dispatch.DispatchKey, Fingerprint: dispatch.Fingerprint, RunID: run.ID,
 	}
+	if r.isMySQL() {
+		if scope, eligible := mysqlDispatchBatchScope(run, entry); eligible {
+			request := &mysqlDispatchRequest{run: run, entry: entry, timing: timing, done: make(chan mysqlDispatchOutcome, 1)}
+			if out, submitted := r.mysqlDispatch.submit(scope, request, r.executeMySQLDispatchGroup); submitted {
+				return out.run, out.created, out.err
+			}
+		}
+	}
+	return r.createSQLDispatch(run, entry, timing)
+}
+
+func (r *RunsRepo) createSQLDispatch(run domain.Run, entry runDispatchRow, timing *sqlDispatchTiming) (domain.Run, bool, error) {
 	err := r.writeRunWithDispatch(run, &entry, timing)
 	if errors.Is(err, errRunDispatchExists) {
-		existing, err := r.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+		existing, err := r.RunForDispatch(entry.ProjectID, entry.DispatchKey, entry.Fingerprint)
 		return existing, false, err
 	}
 	return run, err == nil, err

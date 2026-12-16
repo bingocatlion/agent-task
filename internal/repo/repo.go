@@ -179,6 +179,7 @@ type AssistantRepo struct {
 // run leases and workflow metrics.
 type RunsRepo struct {
 	*deps
+	mysqlDispatch mysqlDispatchLanes
 	assistant     *AssistantRepo
 	issues        *IssuesRepo
 	catalog       *CatalogRepo

@@ -33,6 +33,8 @@ const nativeDispatchMetrics = [
   'execution_dispatch_sql_persist',
   'execution_dispatch_sql_finish',
   'execution_dispatch_sql_retry',
+  'execution_dispatch_sql_batch_wait',
+  'execution_dispatch_sql_batch_persist',
   'execution_dispatch_mongo_admission_wait',
   'execution_dispatch_mongo_admission_bypass',
   'execution_dispatch_mongo_admission_batch',

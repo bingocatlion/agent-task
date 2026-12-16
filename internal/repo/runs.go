@@ -1399,9 +1399,7 @@ func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current run
 		if node == nil {
 			continue
 		}
-		if err := upsert(tx, "run_nodes", map[string]any{
-			"run_id": run.ID, "node_id": id, "status": node.Status, "attempt": node.Attempt, "payload": mustJSON(node),
-		}); err != nil {
+		if err := upsert(tx, "run_nodes", runNodeRowValues(run.ID, id, node)); err != nil {
 			return err
 		}
 	}
@@ -1412,10 +1410,7 @@ func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current run
 			if err := r.notifications.enqueueRunNotifications(tx, run, ev, i); err != nil {
 				return err
 			}
-			if err := upsert(tx, "run_events", map[string]any{
-				"run_id": run.ID, "seq": i, "event_id": ev.ID, "node_id": ev.NodeID,
-				"type": ev.Type, "message": ev.Message, "payload": mustJSON(ev), "ts": timePtr(ev.Timestamp),
-			}); err != nil {
+			if err := upsert(tx, "run_events", runEventRowValues(run.ID, i, ev)); err != nil {
 				return err
 			}
 		}
@@ -1446,6 +1441,19 @@ func (r *RunsRepo) persistRunWithTiming(tx *gorm.DB, run domain.Run, current run
 		}
 	}
 	return writeRunArtifacts(tx, run)
+}
+
+func runNodeRowValues(runID, id string, node *domain.NodeRun) map[string]any {
+	return map[string]any{
+		"run_id": runID, "node_id": id, "status": node.Status, "attempt": node.Attempt, "payload": mustJSON(node),
+	}
+}
+
+func runEventRowValues(runID string, sequence int64, event domain.RunEvent) map[string]any {
+	return map[string]any{
+		"run_id": runID, "seq": sequence, "event_id": event.ID, "node_id": event.NodeID,
+		"type": event.Type, "message": event.Message, "payload": mustJSON(event), "ts": timePtr(event.Timestamp),
+	}
 }
 
 func writeRunArtifacts(tx *gorm.DB, run domain.Run) error {

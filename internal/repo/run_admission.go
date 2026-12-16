@@ -425,15 +425,21 @@ func (r *RunsRepo) prepareRunAdmission(tx *gorm.DB, run *domain.Run, current run
 		return err
 	}
 	if queued {
-		markRunQueued(run, time.Now().UTC())
+		queueRunForAdmission(run, key, exists)
+	}
+	return nil
+}
+
+func queueRunForAdmission(run *domain.Run, key string, exists bool) {
+	markRunQueued(run, time.Now().UTC())
+	if !exists {
 		for i := range run.Events {
-			if run.Events[i].Type == "run.started" && !exists {
+			if run.Events[i].Type == "run.started" {
 				run.Events[i].Type = "run.queued"
 				run.Events[i].Message = queuedMessage(key)
 			}
 		}
 	}
-	return nil
 }
 
 func markRunQueued(run *domain.Run, now time.Time) {

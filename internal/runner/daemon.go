@@ -1057,7 +1057,13 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 		}
 	} else if sandbox != nil && inv.CredentialSource == domain.RuntimeAuthLocal && prepared.Command.PrivateHome {
-		loginEnv, cleanup, err := runtime.PrepareRunnerSandboxLogin(sandbox, prepared.Command.Provider, inv.RunID, inv.NodeID)
+		var loginEnv map[string]string
+		var cleanup func() error
+		if continued {
+			loginEnv, cleanup, err = runtime.PrepareBoundCodexLogin(sandbox)
+		} else {
+			loginEnv, cleanup, err = runtime.PrepareRunnerSandboxLogin(sandbox, prepared.Command.Provider, inv.RunID, inv.NodeID)
+		}
 		if err != nil {
 			return execResult{status: domain.RunnerTaskFailed, errMsg: err.Error()}, nil
 		}
@@ -1101,7 +1107,7 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 			commandEnv[key] = value
 		}
 	}
-	if slices.Contains(prepared.Command.CredentialBindings, runtime.BindMCP) {
+	if !continued && slices.Contains(prepared.Command.CredentialBindings, runtime.BindMCP) {
 		servers := inv.MCPCallServers
 		if len(servers) == 0 {
 			servers = boundAssets.MCPServers
@@ -1129,6 +1135,9 @@ func (d *Daemon) executeInvocation(ctx context.Context, task domain.RunnerTask) 
 		result = d.executeSandboxProcess(ctx, task, sandbox, command)
 	} else {
 		result = d.executeHostCommand(ctx, task, command, commandEnv)
+	}
+	if continued && result.status != domain.RunnerTaskSuccess {
+		return result, nil
 	}
 	result.outputs = collectTaskOutputs(workspace, inv)
 	if result.status != domain.RunnerTaskSuccess {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +30,7 @@ const (
 
 var (
 	_                          runnertaskstore.Store = (*RunnerTasksRepo)(nil)
-	ErrRunnerTaskUnsupported                         = errors.New("ScyllaDB Runner task exceeds the supported fixed native terminal scope")
+	ErrRunnerTaskUnsupported                         = errors.New("ScyllaDB Runner task exceeds the supported fixed native scope")
 	ErrRunnerTaskCommitUnknown                       = errors.New("ScyllaDB Runner task mutation could not be confirmed")
 )
 
@@ -80,6 +81,8 @@ type scyllaTaskInput struct {
 	Action                     string   `json:",omitempty"`
 	ExpectedWorkspaceIdentity  string   `json:",omitempty"`
 	WorkspaceCleanupGeneration int      `json:",omitempty"`
+	Provider                   string   `json:",omitempty"`
+	Prompt                     string   `json:",omitempty"`
 }
 
 type scyllaTaskResult struct {
@@ -129,7 +132,7 @@ func (r *RunnerTasksRepo) readTask(ctx context.Context, id string, payload bool)
 		return scyllaTaskRow{}, errors.New("could not read ScyllaDB Runner task authority")
 	}
 	row.now = time.UnixMilli(now).UTC()
-	if row.version <= 0 || row.operation == (gocql.UUID{}) || row.provider != "terminal" || row.runner == "" || row.created <= 0 || now <= 0 ||
+	if row.version <= 0 || row.operation == (gocql.UUID{}) || !validTaskProvider(row.id, row.provider) || row.runner == "" || row.created <= 0 || now <= 0 ||
 		row.attempt < 0 || row.maxAttempts <= 0 || row.attempt > row.maxAttempts || row.eventCursor < 0 ||
 		(row.owner != "") != (row.lease > 0) || row.leased() != (row.owner != "") ||
 		!row.leased() && !row.terminal() && row.status != taskPreparing && row.status != domain.RunnerTaskQueued ||
@@ -137,6 +140,10 @@ func (r *RunnerTasksRepo) readTask(ctx context.Context, id string, payload bool)
 		return scyllaTaskRow{}, errors.New("invalid ScyllaDB Runner task authority")
 	}
 	return row, nil
+}
+
+func validTaskProvider(id, provider string) bool {
+	return provider == "terminal" || provider == "codex" && strings.HasPrefix(id, fixedNativeNextPrefix)
 }
 
 func (row scyllaTaskRow) leased() bool {
@@ -171,13 +178,13 @@ func (row scyllaTaskRow) task() (domain.RunnerTask, error) {
 	if json.Unmarshal(row.input, &input) != nil || len(row.result) != 0 && json.Unmarshal(row.result, &result) != nil {
 		return domain.RunnerTask{}, errors.New("invalid ScyllaDB Runner task snapshot")
 	}
-	task.Command, task.Workspace, task.Sandbox, task.Invocation = input.Command, input.Workspace, input.Sandbox, input.Invocation
-	task.ProjectCredentialIDs = input.ProjectCredentialIDs
-	task.Action = input.Action
-	task.ExpectedWorkspaceIdentity = input.ExpectedWorkspaceIdentity
-	task.WorkspaceCleanupGeneration = input.WorkspaceCleanupGeneration
+	task = input.apply(task)
+	if task.Provider == "codex" && (input.Provider != task.Provider || !validNativeAgentTask(task)) ||
+		task.Provider == "terminal" && (input.Provider != "" || input.Prompt != "" || input.Action == domain.RunnerTaskActionContinueAgent) {
+		return domain.RunnerTask{}, errors.New("invalid ScyllaDB Runner task provider snapshot")
+	}
 	if task.RequiresExistingScriptWorkspace() && !validExistingWorkspaceTask(task) ||
-		task.Action != "" && !task.RequiresExistingScriptWorkspace() &&
+		task.Action != "" && !task.RequiresExistingWorkspace() &&
 			(task.Action != domain.RunnerTaskActionCleanupRun || task.Sandbox != nil || !validRunnerCleanupScope(task)) {
 		return domain.RunnerTask{}, errors.New("invalid ScyllaDB Runner task cleanup scope")
 	}
@@ -186,6 +193,15 @@ func (row scyllaTaskRow) task() (domain.RunnerTask, error) {
 	}
 	task.ExitCode, task.Result, task.Error, task.Artifacts, task.Outputs = result.ExitCode, result.Result, result.Error, result.Artifacts, result.Outputs
 	return task, nil
+}
+
+func (input scyllaTaskInput) apply(task domain.RunnerTask) domain.RunnerTask {
+	task.Command, task.Prompt, task.Workspace, task.Sandbox, task.Invocation = input.Command, input.Prompt, input.Workspace, input.Sandbox, input.Invocation
+	task.ProjectCredentialIDs = input.ProjectCredentialIDs
+	task.Action = input.Action
+	task.ExpectedWorkspaceIdentity = input.ExpectedWorkspaceIdentity
+	task.WorkspaceCleanupGeneration = input.WorkspaceCleanupGeneration
+	return task
 }
 
 func encodeTaskSnapshot(value any) ([]byte, error) {

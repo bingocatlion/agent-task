@@ -77,6 +77,13 @@ func startBoundScyllaNativeRunner(t *testing.T, ctx context.Context, binary, ser
 	registry *scylladb.RunnersRepo, ownerID int64,
 ) (mongoFixtureProcess, string) {
 	t.Helper()
+	return startBoundScyllaNativeRunnerWithRuntime(t, ctx, binary, serverURL, bindingCode, registry, ownerID, nil)
+}
+
+func startBoundScyllaNativeRunnerWithRuntime(t *testing.T, ctx context.Context, binary, serverURL, bindingCode string,
+	registry *scylladb.RunnersRepo, ownerID int64, configure func(bin string) []string,
+) (mongoFixtureProcess, string) {
+	t.Helper()
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0o700); err != nil {
@@ -95,9 +102,13 @@ func startBoundScyllaNativeRunner(t *testing.T, ctx context.Context, binary, ser
 			t.Fatal(err)
 		}
 	}
+	env := []string{"AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bindingCode, "PATH=" + bin}
+	if configure != nil {
+		env = append(env, configure(bin)...)
+	}
 	statePath := filepath.Join(root, "runner.json")
 	process := startMongoFixtureProcess(t, root, "scylla-native-runner", binary,
-		executionBinaryTestEnv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN="+bindingCode, "PATH="+bin),
+		executionBinaryTestEnv(env...),
 		"-server", serverURL, "-name", "scylla-native-runner", "-state", statePath,
 		"-workspace", filepath.Join(root, "workspace"), "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
 	var runnerID string
@@ -465,8 +476,13 @@ func newScyllaRunnerHTTPFixture(t *testing.T) *scyllaRunnerHTTPFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assets, err := scylladb.OpenAssetsRepo(ctx, reader, keyspace, sandboxes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	workflows, err := scylladb.OpenWorkflowsRepo(ctx, reader, keyspace, workflowstore.Lookups{
 		Sandbox: sandboxes.LookupWorkflowSandbox, CredentialBindings: credentials.ValidateWorkflowCredentialBindings,
+		AgentScopes: assets.ValidateWorkflowAgentScopes,
 	})
 	if err != nil {
 		t.Fatal(err)

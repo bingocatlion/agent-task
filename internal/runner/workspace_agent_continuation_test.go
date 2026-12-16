@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +102,7 @@ func TestBoundCodexContinuesWithOriginalWorkspaceAndArtifactReceipt(t *testing.T
 set -eu
 test "$(cat "$CODEX_HOME/auth.json")" = '` + fixtureAuth + `'
 test -z "$(cat ` + strconv.Quote(filepath.Join(login, "auth.json")) + ` 2>/dev/null || true)"
+test ! -e "$CODEX_HOME/config.toml"
 test -z "${CODEX_API_KEY-}"
 test -z "${AGENTFLOW_GIT_TOKEN-}"
 test "$(cat previous.txt)" = 'original stage'
@@ -132,6 +134,14 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"f
 				task.Command = "printf 'unexpected' > agent.txt"
 			}
 			workspace := filepath.Join(runRoot, boundWorkspaceChild)
+			legacyScope := sha256.Sum256([]byte(task.RunID + "\x00" + task.NodeID))
+			legacyHome := filepath.Join(workspace, ".agentflow", "private-home", fmt.Sprintf("codex-login-%x", legacyScope[:12]), ".codex")
+			if err := os.MkdirAll(legacyHome, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(legacyHome, "config.toml"), []byte("fixture previous-node config"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(workspace, "previous.txt"), []byte("original stage\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}

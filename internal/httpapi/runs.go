@@ -712,6 +712,7 @@ func runSummaries(runs []domain.Run) []domain.Run {
 }
 
 func publicRun(run domain.Run, summary bool) domain.Run {
+	run.NativeAgentRoles = nil
 	if run.ArtifactCount == 0 {
 		run.ArtifactCount = len(run.Artifacts)
 	}

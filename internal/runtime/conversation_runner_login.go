@@ -72,7 +72,37 @@ func PrepareRunnerSandboxLogin(sandbox Sandbox, provider, runID, nodeID string) 
 	}
 	scope := sha256.Sum256([]byte(runID + "\x00" + nodeID))
 	home := WorkspaceAgentCLIHome(sandbox.Workspace(), fmt.Sprintf("%s-login-%x", provider, scope[:12]))
-	cleanup, env, err := prepareRunnerLogin(home, login, true, sandboxDriver(sandbox) == "docker")
+	return prepareRunnerSandboxLoginHome(sandbox, home, login, false)
+}
+
+// PrepareBoundCodexLogin starts with a fresh private HOME so a predecessor
+// cannot prepopulate the local-account CLI's configuration in the shared checkout.
+func PrepareBoundCodexLogin(sandbox Sandbox) (map[string]string, func() error, error) {
+	name, err := runnerLoginNonce()
+	if err != nil {
+		return nil, nil, err
+	}
+	home := WorkspaceAgentCLIHome(sandbox.Workspace(), "codex-login-"+name)
+	workspace, err := os.OpenRoot(sandbox.Workspace())
+	if err != nil {
+		return nil, nil, err
+	}
+	login, _ := runnerLoginSpec("codex")
+	env, cleanup, err := prepareRunnerSandboxLoginHome(sandbox, home, login, true)
+	if err != nil {
+		return nil, nil, errors.Join(err, workspace.RemoveAll(home.Rel), workspace.Close())
+	}
+	return env, func() error {
+		var cleanupErr error
+		if cleanup != nil {
+			cleanupErr = cleanup()
+		}
+		return errors.Join(cleanupErr, workspace.RemoveAll(home.Rel), workspace.Close())
+	}, nil
+}
+
+func prepareRunnerSandboxLoginHome(sandbox Sandbox, home AgentCLIHome, login conversationLoginSpec, pinHome bool) (map[string]string, func() error, error) {
+	cleanup, env, err := prepareRunnerLoginWithHome(home, login, true, pinHome, sandboxDriver(sandbox) == "docker")
 	if err != nil {
 		if cleanup != nil {
 			err = errors.Join(err, cleanup())
@@ -125,12 +155,35 @@ func PrepareRunnerAgentCLILogin(sandbox Sandbox, command CommandSpec) (map[strin
 }
 
 func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled bool, docker ...bool) (func() error, map[string]string, error) {
+	return prepareRunnerLoginWithHome(home, login, enabled, false, docker...)
+}
+
+func prepareRunnerLoginWithHome(home AgentCLIHome, login conversationLoginSpec, enabled, pinHome bool, docker ...bool) (func() error, map[string]string, error) {
 	home.Rel = filepath.Join(home.Rel, login.dir)
 	target, err := openAgentCLIHome(home)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer target.Close()
+	transferred := false
+	defer func() {
+		if !transferred {
+			_ = target.Close()
+		}
+	}()
+	cleanHome := func(clean func(*os.Root) error) func() error {
+		if pinHome {
+			transferred = true
+			return func() error { return errors.Join(clean(target), target.Close()) }
+		}
+		return func() error {
+			dir, err := openAgentCLIHome(home)
+			if err != nil {
+				return err
+			}
+			defer dir.Close()
+			return clean(dir)
+		}
+	}
 	remove := func(dir *os.Root) error {
 		if err := dir.Remove(login.file); err != nil && !os.IsNotExist(err) {
 			return err
@@ -181,15 +234,11 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 				lease.close()
 				return nil, nil, credentialErr
 			}
+			removeCredential := cleanHome(remove)
 			return func() error {
 				lease.close()
-				dir, err := openAgentCLIHome(home)
-				if err != nil {
-					return err
-				}
-				defer dir.Close()
 				// Only the trusted refresh manager can update the host login.
-				return remove(dir)
+				return removeCredential()
 			}, lease.environment(), nil
 		}
 		var incomplete struct {
@@ -205,12 +254,7 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 			return nil, nil, fmt.Errorf("执行机器上的 %s OAuth 凭证不完整，请重新登录 CLI", login.label)
 		}
 	}
-	cleanup := func() error {
-		dir, err := openAgentCLIHome(home)
-		if err != nil {
-			return err
-		}
-		defer dir.Close()
+	cleanup := cleanHome(func(dir *os.Root) error {
 		// Only Antigravity's verified, stable-refresh-token flow accepts sandbox
 		// updates. Other edited files are never promoted to host credentials.
 		var keepErr error
@@ -225,7 +269,7 @@ func prepareRunnerLogin(home AgentCLIHome, login conversationLoginSpec, enabled 
 			log.Printf("runner login: keep refreshed %s login: %v", login.label, keepErr)
 		}
 		return remove(dir)
-	}
+	})
 	if err := target.WriteFile(login.file, data, 0600); err != nil {
 		return cleanup, nil, fmt.Errorf("无法准备 %s 的本机登录态", login.label)
 	}

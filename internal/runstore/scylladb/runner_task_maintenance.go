@@ -244,17 +244,18 @@ func (r *RunnerTasksRepo) expireRunnerTasks(ctx context.Context, bounded *RunsRe
 // intent. Match immutable input bytes as well as identifiers. A canceled
 // lease still needs expiry, so eligibility to start a new task is insufficient.
 func boundedNativeTaskMatches(command runCommand, row scyllaTaskRow) bool {
-	if command.run.ID != row.run || row.provider != "terminal" || validateBoundedAdmission(command, row.runner) != nil {
+	if command.run.ID != row.run || validateBoundedAdmission(command, row.runner) != nil {
 		return false
 	}
 	if intent := command.nativeScript; intent != nil && intent.TaskID == row.id {
-		return row.node == intent.NodeID && row.runner == intent.RunnerID &&
+		task, err := intent.task(row.run)
+		return err == nil && row.provider == task.Provider && row.node == intent.NodeID && row.runner == intent.RunnerID &&
 			row.maxAttempts == fixedNativeScriptAttempt && bytes.Equal(row.input, intent.Input)
 	}
 	if cleanup := command.workspaceCleanup; cleanup != nil && cleanup.TaskID == row.id {
 		task := cleanup.runnerTask()
 		input, err := encodeTaskInput(task)
-		return err == nil && row.node == task.NodeID && row.runner == task.RunnerID &&
+		return err == nil && row.provider == task.Provider && row.node == task.NodeID && row.runner == task.RunnerID &&
 			row.maxAttempts == task.MaxAttempts && bytes.Equal(row.input, input)
 	}
 	return false

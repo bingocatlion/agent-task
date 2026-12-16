@@ -29,7 +29,7 @@ const (
 var (
 	ErrFixedNativeScriptConflict    = errors.New("ScyllaDB native script does not match its authoritative run intent")
 	ErrFixedNativeScriptPending     = errors.New("ScyllaDB native script Runner receipt is pending")
-	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution supports sequential shell scripts with optional verified checkout and approvals")
+	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution requires a supported sequential workflow")
 )
 
 // FixedNativeScript holds the replayable Runner task and its durable run
@@ -47,6 +47,7 @@ type FixedNativeScript struct {
 type fixedNativeScriptEvidence struct {
 	Prior            []fixedNativeScriptEvidence  `json:"prior,omitempty"`
 	Identity         string                       `json:"identity,omitempty"`
+	AgentChain       bool                         `json:"agentChain,omitempty"`
 	IntermediateGate bool                         `json:"intermediateGate,omitempty"`
 	PassedGate       *fixedNativeApprovalEvidence `json:"passedGate,omitempty"`
 	ChainApprovals   *fixedNativeChainApprovals   `json:"chainApprovals,omitempty"`
@@ -115,19 +116,11 @@ func fixedNativeWorkflowNodes(run domain.Run) (domain.WorkflowNode, domain.Workf
 	workflow := run.WorkflowSnapshot
 	var script, approval domain.WorkflowNode
 	if len(workflow.Nodes) < 1 || len(workflow.Nodes) > 2 || len(run.Nodes) != len(workflow.Nodes) ||
-		len(workflow.Edges) != len(workflow.Nodes)-1 ||
-		workflow.CollaborationMode == "group" || workflow.Preview != nil || workflow.BrowserVerification ||
-		workflow.SOPCheckpoint != nil || len(workflow.ProjectCredentialIDs) != 0 || len(workflow.Notifications) != 0 ||
-		!run.ExecutionContext.ExecutionPinned || run.ExecutionContext.ExecutionMode != domain.ExecutionModeRunner ||
-		!validRunnerID(run.ExecutionContext.ExecutionRunnerID) || run.ExecutionContext.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared || run.HumanContext != "" {
+		len(workflow.Edges) != len(workflow.Nodes)-1 || len(run.NativeAgentRoles) != 0 || !validFixedNativeExecution(run) {
 		return script, approval, ErrFixedNativeScriptUnsupported
 	}
 	for _, node := range workflow.Nodes {
-		if node.ID == "" || len(node.ID) > 191 || strings.TrimSpace(node.ID) != node.ID ||
-			run.Nodes[node.ID] == nil || run.Nodes[node.ID].NodeID != node.ID ||
-			node.ExecutionScope != "" && node.ExecutionScope != domain.ExecutionScopeRun || len(node.CredentialEnv) != 0 ||
-			len(node.KnowledgeRefs) != 0 || node.RunOnWorkspaceRebuild ||
-			node.OnFailure == "reject" || len(node.Notifications) != 0 || node.MaxAttempts > 1 {
+		if !validFixedNativeNode(run, node) {
 			return script, approval, ErrFixedNativeScriptUnsupported
 		}
 		switch node.Type {
@@ -139,10 +132,7 @@ func fixedNativeWorkflowNodes(run domain.Run) (domain.WorkflowNode, domain.Workf
 			}
 			script = node
 		case "approval":
-			if approval.ID != "" || node.MaxReworks < 0 || node.RejectTo == "" && node.MaxReworks != 0 ||
-				node.ScriptLanguage != "" || node.Script != "" || node.Command != "" ||
-				node.AgentID != "" || node.ExecutorID != "" || node.SOPWorkflowID != "" ||
-				len(node.ArtifactOutputs) != 0 || len(node.CarryOver) != 0 || node.RetryStrategy != "" {
+			if approval.ID != "" || !validFixedNativeApprovalDefinition(node) {
 				return script, approval, ErrFixedNativeScriptUnsupported
 			}
 			approval = node
@@ -161,6 +151,26 @@ func fixedNativeWorkflowNodes(run domain.Run) (domain.WorkflowNode, domain.Workf
 		}
 	}
 	return script, approval, nil
+}
+
+func validFixedNativeExecution(run domain.Run) bool {
+	w, execution := run.WorkflowSnapshot, run.ExecutionContext
+	return w.CollaborationMode != "group" && w.Preview == nil && !w.BrowserVerification && w.SOPCheckpoint == nil &&
+		len(w.ProjectCredentialIDs) == 0 && len(w.Notifications) == 0 && execution.ExecutionPinned && execution.ExecutionMode == domain.ExecutionModeRunner &&
+		validRunnerID(execution.ExecutionRunnerID) && execution.RunnerWorkspaceLayout == domain.RunnerWorkspaceLayoutShared && run.HumanContext == ""
+}
+
+func validFixedNativeNode(run domain.Run, node domain.WorkflowNode) bool {
+	return node.ID != "" && len(node.ID) <= 191 && strings.TrimSpace(node.ID) == node.ID &&
+		run.Nodes[node.ID] != nil && run.Nodes[node.ID].NodeID == node.ID &&
+		(node.ExecutionScope == "" || node.ExecutionScope == domain.ExecutionScopeRun) && len(node.CredentialEnv) == 0 &&
+		len(node.KnowledgeRefs) == 0 && !node.RunOnWorkspaceRebuild && node.OnFailure != "reject" && len(node.Notifications) == 0 && node.MaxAttempts <= 1
+}
+
+func validFixedNativeApprovalDefinition(node domain.WorkflowNode) bool {
+	return node.MaxReworks >= 0 && (node.RejectTo != "" || node.MaxReworks == 0) &&
+		node.ScriptLanguage == "" && node.Script == "" && node.Command == "" && node.AgentID == "" && node.ExecutorID == "" &&
+		node.SOPWorkflowID == "" && len(node.ArtifactOutputs) == 0 && len(node.CarryOver) == 0 && node.RetryStrategy == ""
 }
 
 func fixedNativeOutputPaths(node domain.WorkflowNode) ([]string, error) {
@@ -268,11 +278,13 @@ func (e fixedNativeScriptEvidence) task(runID string) (domain.RunnerTask, error)
 	if len(e.Input) == 0 || len(e.Input) > taskSnapshotLimit || json.Unmarshal(e.Input, &input) != nil {
 		return domain.RunnerTask{}, ErrFixedNativeScriptConflict
 	}
-	task := domain.RunnerTask{ID: e.TaskID, RunnerID: e.RunnerID, RunID: runID, NodeID: e.NodeID, Provider: "terminal",
-		Command: input.Command, Workspace: input.Workspace, Sandbox: input.Sandbox, Invocation: input.Invocation,
-		Action: input.Action, ExpectedWorkspaceIdentity: input.ExpectedWorkspaceIdentity,
+	provider := input.Provider
+	if provider == "" {
+		provider = "terminal"
+	}
+	task := domain.RunnerTask{ID: e.TaskID, RunnerID: e.RunnerID, RunID: runID, NodeID: e.NodeID, Provider: provider,
 		Status: domain.RunnerTaskQueued, MaxAttempts: fixedNativeScriptAttempt, CreatedAt: time.UnixMilli(e.PreparedMS).UTC()}
-	return task, nil
+	return input.apply(task), nil
 }
 
 func (e fixedNativeScriptEvidence) snapshot(runID string) (FixedNativeScript, error) {
@@ -299,7 +311,9 @@ type checkpointReworkEnvelope struct {
 
 func encodeFixedNativeScriptEvidence(evidence fixedNativeScriptEvidence) ([]byte, error) {
 	var value any = evidence
-	if evidence.ChainApprovals != nil {
+	if evidence.AgentChain {
+		value = checkpointReworkEnvelope{Version: 6, Script: evidence}
+	} else if evidence.ChainApprovals != nil {
 		value = checkpointReworkEnvelope{Version: 5, Script: evidence}
 	} else if evidence.IntermediateGate {
 		value = checkpointReworkEnvelope{Version: 4, Script: evidence}
@@ -324,12 +338,13 @@ func readFixedNativeScriptEvidence(data []byte) (fixedNativeScriptEvidence, erro
 	if len(data) == 0 || len(data) > fixedNativeScriptMaxEvidence || json.Unmarshal(data, &wire) != nil {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
-	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil && !isChainTask(wire.TaskID) && len(wire.Prior) == 0 && wire.Identity == "" && !wire.IntermediateGate && wire.PassedGate == nil && wire.ChainApprovals == nil {
+	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil && !isChainTask(wire.TaskID) && len(wire.Prior) == 0 && wire.Identity == "" && !wire.AgentChain && !wire.IntermediateGate && wire.PassedGate == nil && wire.ChainApprovals == nil {
 		return wire.fixedNativeScriptEvidence, nil
 	}
 	if wire.Script == nil || !(wire.Version == 2 && wire.Script.lastReworkCheckpoint() != nil || wire.Version == 3 && isChainTask(wire.Script.TaskID) ||
 		wire.Version == 4 && isChainTask(wire.Script.TaskID) && wire.Script.IntermediateGate ||
-		wire.Version == 5 && isChainTask(wire.Script.TaskID) && wire.Script.ChainApprovals != nil) {
+		wire.Version == 5 && isChainTask(wire.Script.TaskID) && wire.Script.ChainApprovals != nil ||
+		wire.Version == 6 && isChainTask(wire.Script.TaskID) && wire.Script.AgentChain) {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
 	canonical, err := encodeFixedNativeScriptEvidence(*wire.Script)

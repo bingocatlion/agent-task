@@ -409,7 +409,7 @@ func preservesRunEvidence(current, next domain.Run) bool {
 
 func sameRunGraphIdentity(current, next domain.Run) bool {
 	return current.Kind == next.Kind && current.WorkflowID == next.WorkflowID && current.CreatedAt.Equal(next.CreatedAt) &&
-		current.Input == next.Input && reflect.DeepEqual(current.WorkflowSnapshot, next.WorkflowSnapshot) &&
+		current.Input == next.Input && reflect.DeepEqual(current.WorkflowSnapshot, next.WorkflowSnapshot) && reflect.DeepEqual(current.NativeAgentRoles, next.NativeAgentRoles) &&
 		reflect.DeepEqual(current.ExecutionContext, next.ExecutionContext) && reflect.DeepEqual(current.RepositoryContexts(), next.RepositoryContexts())
 }
 

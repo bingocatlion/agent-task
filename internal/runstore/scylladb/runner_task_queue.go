@@ -25,11 +25,25 @@ import (
 func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 	if strings.TrimSpace(task.ID) != task.ID || task.ID == "" || len(task.ID) > 191 ||
 		strings.TrimSpace(task.RunnerID) != task.RunnerID || task.RunnerID == "" || len(task.RunnerID) > 191 ||
-		len(task.RunID) > 191 || len(task.NodeID) > 191 || task.Provider != "terminal" || !domain.SafeWorkspaceRelPath(task.Workspace) ||
-		len(task.Args) != 0 || task.Prompt != "" || task.PreviewArchive != nil || !validTaskCredentialBindings(task) ||
+		len(task.RunID) > 191 || len(task.NodeID) > 191 || !domain.SafeWorkspaceRelPath(task.Workspace) ||
+		len(task.Args) != 0 || task.PreviewArchive != nil || !validTaskCredentialBindings(task) ||
 		task.Attempt != 0 || task.DesiredState != "" || task.LeaseOwner != "" || task.LeaseUntil != nil || task.Outputs != nil ||
 		task.StartedAt != nil || task.CompletedAt != nil || task.ExitCode != nil || task.Result != "" || task.Error != "" || len(task.Artifacts) != 0 ||
 		task.MaxAttempts > 64 || task.Status != "" && task.Status != domain.RunnerTaskQueued {
+		return nil, ErrRunnerTaskUnsupported
+	}
+	if task.Action == domain.RunnerTaskActionContinueAgent {
+		if !validNativeAgentTask(task) {
+			return nil, ErrRunnerTaskUnsupported
+		}
+		sandbox, err := normalizeNativeTaskSandbox(task.Sandbox)
+		if err != nil {
+			return nil, err
+		}
+		return encodeTaskSnapshot(scyllaTaskInput{Provider: task.Provider, Prompt: task.Prompt, Workspace: task.Workspace,
+			Sandbox: sandbox, Invocation: task.Invocation, Action: task.Action, ExpectedWorkspaceIdentity: task.ExpectedWorkspaceIdentity})
+	}
+	if task.Provider != "terminal" || task.Prompt != "" {
 		return nil, ErrRunnerTaskUnsupported
 	}
 	if task.Action == domain.RunnerTaskActionCleanupRun {
@@ -95,6 +109,13 @@ func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 }
 
 const fixedNativeReworkTaskPrefix = "rt-sc-rework-"
+
+func validNativeAgentTask(task domain.RunnerTask) bool {
+	return strings.HasPrefix(task.ID, fixedNativeNextPrefix) && task.MaxAttempts == fixedNativeScriptAttempt &&
+		task.WorkBranchMessage == "" && task.IntegrationLabel == "" &&
+		task.ExecutionLeaseOwner == "" && task.ExecutionLeaseGeneration == 0 && task.ExecutionNodeAttempt == 0 &&
+		domain.ValidRunnerAgentContinuation(task)
+}
 
 func validBoundScriptReworkTask(task domain.RunnerTask) bool {
 	return task.Action == domain.RunnerTaskActionReworkScript && validExistingWorkspaceTask(task)
@@ -265,7 +286,7 @@ func validNativeTaskEnvironment(environment map[string]string) bool {
 }
 
 func (r *RunnerTasksRepo) PutRunnerTask(task domain.RunnerTask) error {
-	if (task.RequiresExistingScriptWorkspace() || isChainTask(task.ID)) && r.nativeRuns == nil {
+	if (task.RequiresExistingWorkspace() || isChainTask(task.ID)) && r.nativeRuns == nil {
 		return ErrRunnerTaskUnsupported
 	}
 	payload, err := encodeTaskInput(task)
@@ -295,7 +316,7 @@ func (r *RunnerTasksRepo) PutRunnerTask(task domain.RunnerTask) error {
 				return err
 			}
 		} else if r.nativeRuns != nil {
-			if _, err := r.nativeRuns.authorizeFixedNativeScriptInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, maxAttempts, payload); err != nil {
+			if err := r.authorizeNativeTaskInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, maxAttempts, payload); err != nil {
 				return err
 			}
 		}
@@ -427,8 +448,7 @@ func (r *RunnerTasksRepo) authorizeQueuedNativeTask(ctx context.Context, row scy
 			return err
 		}
 	}
-	_, err = r.nativeRuns.authorizeFixedNativeScriptInput(ctx, row.run, row.id, row.runner, row.node, row.maxAttempts, row.input)
-	return err
+	return r.authorizeNativeTaskInput(ctx, row.run, row.id, row.runner, row.node, row.maxAttempts, row.input)
 }
 
 func (r *RunnerTasksRepo) cleanTaskCandidates(ctx context.Context, row scyllaTaskRow) error {

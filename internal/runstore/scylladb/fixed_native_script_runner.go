@@ -22,7 +22,8 @@ func (r *RunsRepo) AuthorizeFixedNativeScriptTask(ctx context.Context, task doma
 	if err != nil {
 		return false, err
 	}
-	return r.authorizeFixedNativeScriptInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, task.MaxAttempts, payload)
+	_, managed, err := r.authorizedFixedNativeScriptInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, task.MaxAttempts, payload)
+	return managed, err
 }
 
 func (r *RunsRepo) checkedNativeTaskCommand(ctx context.Context, runID, taskID string) (runCommand, bool, error) {
@@ -34,6 +35,9 @@ func (r *RunsRepo) checkedNativeTaskCommand(ctx context.Context, runID, taskID s
 		return runCommand{}, false, nil
 	}
 	command, err := r.readFixedNativeScriptCommand(ctx, runID)
+	if err == nil && command.nativeScript != nil && command.nativeScript.AgentChain {
+		command, err = r.readCommandProjectionWithNative(ctx, command.address, "run_payload", true)
+	}
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.fixedAdmission == nil {
 		if reserved {
 			return runCommand{}, true, errNativeTaskNotEligible
@@ -43,19 +47,29 @@ func (r *RunsRepo) checkedNativeTaskCommand(ctx context.Context, runID, taskID s
 	return command, true, err
 }
 
-func (r *RunsRepo) authorizeFixedNativeScriptInput(ctx context.Context, runID, taskID, runnerID, nodeID string,
+func (r *RunsRepo) authorizedFixedNativeScriptInput(ctx context.Context, runID, taskID, runnerID, nodeID string,
 	maxAttempts int, payload []byte,
-) (bool, error) {
+) (runCommand, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, managed, err := r.checkedNativeTaskCommand(ctx, runID, taskID)
 	if err != nil || !managed {
-		return managed, err
+		return runCommand{}, managed, err
 	}
 	if !matchesFixedNativeTaskInput(command, taskID, runnerID, nodeID, maxAttempts, payload) {
-		return true, errNativeTaskNotEligible
+		return runCommand{}, true, errNativeTaskNotEligible
 	}
-	return true, nil
+	return command, true, nil
+}
+
+func (r *RunnerTasksRepo) authorizeNativeTaskInput(ctx context.Context, runID, taskID, runnerID, nodeID string,
+	maxAttempts int, payload []byte,
+) error {
+	command, managed, err := r.nativeRuns.authorizedFixedNativeScriptInput(ctx, runID, taskID, runnerID, nodeID, maxAttempts, payload)
+	if err != nil || !managed {
+		return err
+	}
+	return r.AuthorizeNativeAgentRunner(ctx, command.run)
 }
 
 func matchesFixedNativeTaskInput(command runCommand, taskID, runnerID, nodeID string, maxAttempts int, payload []byte) bool {
@@ -79,11 +93,11 @@ func matchesNativeDispatch(command runCommand, taskID, runnerID, nodeID string, 
 
 // startFixedNativeScriptTask records the exact live Runner lease observed by
 // the task repository. Its own Start CAS must still succeed before spawn.
-func (r *RunsRepo) startFixedNativeScriptTask(ctx context.Context, row scyllaTaskRow) (bool, error) {
+func (r *RunnerTasksRepo) startFixedNativeScriptTask(ctx context.Context, row scyllaTaskRow) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	for range fixedNativeScriptCASAttempts {
-		command, managed, err := r.checkedNativeTaskCommand(ctx, row.run, row.id)
+		command, managed, err := r.nativeRuns.checkedNativeTaskCommand(ctx, row.run, row.id)
 		if err != nil || !managed {
 			return managed, err
 		}
@@ -91,12 +105,15 @@ func (r *RunsRepo) startFixedNativeScriptTask(ctx context.Context, row scyllaTas
 			row.attempt != fixedNativeScriptAttempt || row.desired != "" || !row.hasLease(row.runner, row.attempt) {
 			return true, runstore.ErrRunLeaseLost
 		}
+		if err := r.AuthorizeNativeAgentRunner(ctx, command.run); err != nil {
+			return true, err
+		}
 		intent := *command.nativeScript
 		if intent.StartedAttempt == row.attempt {
 			return true, nil
 		}
 		intent.StartedAttempt = row.attempt
-		if applied, err := r.writeFixedNativeScript(ctx, command, intent, nil, nil, noLeaseCondition); err != nil || applied {
+		if applied, err := r.nativeRuns.writeFixedNativeScript(ctx, command, intent, nil, nil, noLeaseCondition); err != nil || applied {
 			return true, err
 		}
 	}

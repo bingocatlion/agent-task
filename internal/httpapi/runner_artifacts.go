@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runnertaskstore"
 	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
@@ -40,6 +42,19 @@ func (h *runnersHandlers) runnerTaskOutputFile(c *gin.Context) {
 	if !domain.SafeWorkspaceRelPath(path) || !slices.Contains(task.Invocation.OutputFiles, path) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file is not an output of this task"})
 		return
+	}
+	if h.fixedExecution && task.Action == domain.RunnerTaskActionContinueAgent {
+		authority, ok := h.taskStore.(interface {
+			AuthorizeNativeAgentOutput(context.Context, string, string, int) error
+		})
+		if !ok {
+			runnerTaskCompletionError(c, runnertaskstore.ErrLeaseLost)
+			return
+		}
+		if err := authority.AuthorizeNativeAgentOutput(c.Request.Context(), task.ID, runner.ID, task.Attempt); err != nil {
+			runnerTaskCompletionError(c, err)
+			return
+		}
 	}
 	if c.Request.ContentLength > domain.MaxSOPArtifactBytes {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": domain.ErrArtifactTooLarge.Error()})

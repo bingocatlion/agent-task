@@ -17,6 +17,25 @@ func BuiltInCodexExecutor() ExecutorDefinition {
 	}
 }
 
+// NativeCodexRoleExecutor resolves the bounded Codex contract for a role without
+// consulting machine defaults or carrying additional executable assets.
+func NativeCodexRoleExecutor(role AgentDefinition) (ExecutorDefinition, bool) {
+	executor := BuiltInCodexExecutor()
+	executor.Model, executor.Effort = role.Model, role.Effort
+	if role.ID == "" || strings.TrimSpace(role.Prompt) == "" || len(role.Prompt) > 32<<10 ||
+		!utf8.ValidString(role.Prompt) || strings.ContainsRune(role.Prompt, 0) || role.ExecutorID != executor.ID ||
+		role.Loop.Enabled || len(role.Rules)+len(role.Skills)+len(role.MCPServers)+len(role.Verification) != 0 ||
+		executor.Model != "" && (ValidateCLIModelID(executor.Model) != nil || strings.HasPrefix(executor.Model, "-")) ||
+		executor.Effort != "" && !slices.Contains(ExecutorEffortLevels[executor.Kind], executor.Effort) {
+		return ExecutorDefinition{}, false
+	}
+	frozen := AgentDefinition{ID: role.ID, Name: role.Name, Version: role.Version, ProjectID: role.ProjectID,
+		Shared: role.Shared, Description: role.Description, Prompt: role.Prompt, UpdatedAt: role.UpdatedAt,
+		ExecutorID: role.ExecutorID, Model: role.Model, Effort: role.Effort, Loop: role.Loop,
+		Rules: role.Rules, Skills: role.Skills, MCPServers: role.MCPServers, Verification: role.Verification}
+	return executor, reflect.DeepEqual(frozen, role)
+}
+
 // ValidRunnerAgentContinuation checks the bounded wire contract for running a
 // frozen Codex role inside an existing native workspace. The control plane
 // separately authorizes the Runner's account, provider, and task attempt.
@@ -43,23 +62,8 @@ func ValidRunnerAgentContinuation(task RunnerTask) bool {
 		profile.DockerfileID != "" || task.Sandbox.Dockerfile != nil || len(profile.Environment) != 0 {
 		return false
 	}
-	executor := BuiltInCodexExecutor()
-	executor.Model, executor.Effort = inv.Executor.Model, inv.Executor.Effort
-	if !reflect.DeepEqual(executor, inv.Executor) ||
-		executor.Model != "" && (ValidateCLIModelID(executor.Model) != nil || strings.HasPrefix(executor.Model, "-")) ||
-		executor.Effort != "" && !slices.Contains(ExecutorEffortLevels["codex"], executor.Effort) {
-		return false
-	}
-	role := inv.Agent
-	if role.ID == "" || strings.TrimSpace(role.Prompt) == "" || len(role.Prompt) > 32<<10 ||
-		!utf8.ValidString(role.Prompt) || strings.ContainsRune(role.Prompt, 0) {
-		return false
-	}
-	// Round-trip the role as historical display metadata and a prompt.
-	frozen := AgentDefinition{ID: role.ID, Name: role.Name, Version: role.Version, ProjectID: role.ProjectID,
-		Shared: role.Shared, Description: role.Description, Prompt: role.Prompt, UpdatedAt: role.UpdatedAt,
-		ExecutorID: role.ExecutorID, Model: role.Model, Effort: role.Effort}
-	if !reflect.DeepEqual(frozen, role) || role.ExecutorID != "codex" || role.Model != executor.Model || role.Effort != executor.Effort {
+	executor, valid := NativeCodexRoleExecutor(inv.Agent)
+	if !valid || !reflect.DeepEqual(executor, inv.Executor) {
 		return false
 	}
 	if len(inv.OutputFiles) > 64 {
@@ -71,7 +75,7 @@ func ValidRunnerAgentContinuation(task RunnerTask) bool {
 		}
 	}
 	allowed := RunnerInvocation{RunID: task.RunID, NodeID: task.NodeID, InvocationID: task.ID,
-		Executor: executor, Agent: frozen, CredentialSource: RuntimeAuthLocal, DisableBrowser: true,
+		Executor: executor, Agent: inv.Agent, CredentialSource: RuntimeAuthLocal, DisableBrowser: true,
 		ReportOutputs: true, ArtifactTransfer: true, RequireWorkspaceIdentity: true, OutputFiles: inv.OutputFiles}
 	return reflect.DeepEqual(allowed, *inv)
 }

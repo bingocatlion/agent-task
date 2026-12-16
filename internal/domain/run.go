@@ -56,6 +56,8 @@ type Run struct {
 	CreatedAt         time.Time           `json:"createdAt"`
 	UpdatedAt         time.Time           `json:"updatedAt"`
 	Revision          int                 `json:"revision"`
+	// NativeAgentRoles freezes the authorized role revisions for a native Runner chain.
+	NativeAgentRoles map[string]AgentDefinition `json:"nativeAgentRoles,omitempty"`
 }
 
 const RunKindWorkspace = "workspace"

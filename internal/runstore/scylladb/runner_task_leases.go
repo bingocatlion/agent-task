@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -35,8 +36,8 @@ func (r *RunnerTasksRepo) updateTask(ctx context.Context, next scyllaTaskRow, co
 	return r.confirmTaskCAS(ctx, next.id, next.version+1, op, applied, err)
 }
 
-func acceptsTerminal(providers []string) bool {
-	return slices.ContainsFunc(providers, func(s string) bool { return strings.TrimSpace(s) == "terminal" })
+func acceptsTaskProvider(providers []string, provider string) bool {
+	return slices.ContainsFunc(providers, func(s string) bool { return strings.TrimSpace(s) == provider })
 }
 
 func matchingQueueCandidate(row scyllaTaskRow, candidate taskCandidate, runnerID string) bool {
@@ -48,7 +49,7 @@ func eligibleQueuedTask(row scyllaTaskRow, reclaimed bool) bool {
 }
 
 func (r *RunnerTasksRepo) RunnerTaskAvailable(runnerID string, providers []string, allowReclaimed bool) (bool, error) {
-	if runnerID == "" || !acceptsTerminal(providers) {
+	if runnerID == "" || !acceptsTaskProvider(providers, "terminal") && !acceptsTaskProvider(providers, "codex") {
 		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -62,7 +63,7 @@ func (r *RunnerTasksRepo) RunnerTaskAvailable(runnerID string, providers []strin
 		if err == nil && matchingQueueCandidate(row, candidate, runnerID) && row.terminal() {
 			_ = r.cleanTaskCandidates(ctx, row)
 		}
-		available = err == nil && matchingQueueCandidate(row, candidate, runnerID) && eligibleQueuedTask(row, allowReclaimed)
+		available = err == nil && matchingQueueCandidate(row, candidate, runnerID) && eligibleQueuedTask(row, allowReclaimed) && acceptsTaskProvider(providers, row.provider)
 		if !available {
 			return false, err
 		}
@@ -80,7 +81,7 @@ func (r *RunnerTasksRepo) ClaimRunnerTask(runnerID string, providers []string, _
 	if runnerID == "" || ttl <= 0 {
 		return domain.RunnerTask{}, false, runnertaskstore.ErrLeaseLost
 	}
-	if !acceptsTerminal(providers) {
+	if !acceptsTaskProvider(providers, "terminal") && !acceptsTaskProvider(providers, "codex") {
 		return domain.RunnerTask{}, false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -91,19 +92,19 @@ func (r *RunnerTasksRepo) ClaimRunnerTask(runnerID string, providers []string, _
 	var task domain.RunnerTask
 	err := r.walkQueueCandidates(ctx, runnerID, func(candidate taskCandidate) (bool, error) {
 		var err error
-		task, err = r.claimCandidate(ctx, candidate, runnerID, ttl, allowReclaimed)
+		task, err = r.claimCandidate(ctx, candidate, runnerID, providers, ttl, allowReclaimed)
 		return task.ID != "", err
 	})
 	return task, task.ID != "" && err == nil, err
 }
 
-func (r *RunnerTasksRepo) claimCandidate(ctx context.Context, candidate taskCandidate, runnerID string, ttl time.Duration, allowReclaimed bool) (domain.RunnerTask, error) {
+func (r *RunnerTasksRepo) claimCandidate(ctx context.Context, candidate taskCandidate, runnerID string, providers []string, ttl time.Duration, allowReclaimed bool) (domain.RunnerTask, error) {
 	for range taskMutationLimit {
 		next, err := r.readTask(ctx, candidate.id, r.nativeRuns != nil)
 		if err == nil && matchingQueueCandidate(next, candidate, runnerID) && next.terminal() {
 			_ = r.cleanTaskCandidates(ctx, next)
 		}
-		if err != nil || !matchingQueueCandidate(next, candidate, runnerID) || !eligibleQueuedTask(next, allowReclaimed) {
+		if err != nil || !matchingQueueCandidate(next, candidate, runnerID) || !eligibleQueuedTask(next, allowReclaimed) || !acceptsTaskProvider(providers, next.provider) {
 			return domain.RunnerTask{}, err
 		}
 		if enabled, err := r.registry.RunnerQueueState(ctx, runnerID); err != nil || !enabled {
@@ -200,8 +201,8 @@ func (r *RunnerTasksRepo) StartRunnerTask(id, runnerID string, attempt int, _ ti
 						return err
 					}
 				}
-				if _, err := r.nativeRuns.startFixedNativeScriptTask(ctx, *row); err != nil {
-					if errors.Is(err, runstore.ErrRunLeaseLost) {
+				if _, err := r.startFixedNativeScriptTask(ctx, *row); err != nil {
+					if errors.Is(err, runstore.ErrRunLeaseLost) || errors.Is(err, errNativeTaskNotEligible) {
 						return runnertaskstore.ErrLeaseLost
 					}
 					return err
@@ -317,6 +318,25 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 		if !row.hasLease(runnerID, attempt) {
 			return false, runnertaskstore.ErrLeaseLost
 		}
+		if row.provider == "codex" {
+			if len(artifacts) != 0 || outputs != nil && (len(outputs.Files)+len(outputs.Recovered) != 0 || outputs.WorkspaceCleanupWitness != "") {
+				return false, runnertaskstore.ErrLeaseLost
+			}
+			if status != domain.RunnerTaskSuccess && outputs != nil {
+				row, err = r.readTask(ctx, id, true)
+				if err != nil {
+					return false, err
+				}
+				task, err := row.task()
+				if err != nil {
+					return false, err
+				}
+				if r.nativeRuns == nil || !row.hasLease(runnerID, attempt) ||
+					!reflect.DeepEqual(*outputs, domain.RunnerTaskOutputs{WorkspaceIdentity: task.ExpectedWorkspaceIdentity}) {
+					return false, runnertaskstore.ErrLeaseLost
+				}
+			}
+		}
 		if checkCleanup {
 			task, err := row.task()
 			if err != nil {
@@ -336,7 +356,7 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 			if err != nil {
 				return false, err
 			}
-			if row.status != domain.RunnerTaskRunning || row.started <= 0 || !validExistingWorkspaceTask(task) ||
+			if row.status != domain.RunnerTaskRunning || row.started <= 0 || !validExistingWorkspaceTask(task) && !validNativeAgentTask(task) ||
 				exitCode == nil || *exitCode != 0 || outputs == nil || outputs.WorkspaceIdentity != task.ExpectedWorkspaceIdentity {
 				return false, runnertaskstore.ErrLeaseLost
 			}
@@ -346,12 +366,8 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 			if err := r.authorizeBoundWorkspaceRunner(ctx, task); err != nil {
 				return false, err
 			}
-			command, err := r.nativeRuns.readFixedNativeScriptCommand(ctx, row.run)
-			if err != nil {
+			if err := r.authorizeStartedNativeContinuation(ctx, row, true); err != nil {
 				return false, err
-			}
-			if !matchesNativeDispatch(command, row.id, row.runner, row.node, row.maxAttempts, row.input) || command.nativeScript.StartedAttempt != row.attempt {
-				return false, errNativeTaskNotEligible
 			}
 		}
 		finishTaskRow(&row, status)

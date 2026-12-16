@@ -119,7 +119,8 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 			return FixedNativeScript{}, ErrFixedNativeScriptConflict
 		}
 		intent := fixedNativeScriptEvidence{TaskID: proposed.ID, RunnerID: proposed.RunnerID, NodeID: proposed.NodeID,
-			PreparedMS: command.serverNow.UnixMilli(), Input: payload, IntermediateGate: intermediateGate, ChainApprovals: chainApprovals}
+			PreparedMS: command.serverNow.UnixMilli(), Input: payload, AgentChain: len(run.NativeAgentRoles) != 0,
+			IntermediateGate: intermediateGate, ChainApprovals: chainApprovals}
 		node.Status, node.Attempt, node.StartedAt = "running", fixedNativeScriptAttempt, command.serverNow
 		node.Provider = "terminal"
 		if run.CancelRequested {

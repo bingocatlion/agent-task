@@ -178,6 +178,12 @@ func hasNativeCleanupSource(run domain.Run, script *fixedNativeScriptEvidence) b
 	if run.Status == "cancelled" {
 		return source.RunnerAttempt == fixedNativeScriptAttempt || source.RunnerAttempt == 0 && (len(script.Reworks) > 0 || len(script.Prior) > 0)
 	}
+	if run.Status == "failed" && script.AgentChain && len(script.Prior) > 0 && source.RunnerAttempt == fixedNativeScriptAttempt {
+		task, err := script.task(run.ID)
+		if err == nil && task.Action == domain.RunnerTaskActionContinueAgent {
+			return true
+		}
+	}
 	return script.StartedAttempt == fixedNativeScriptAttempt && source.RunnerAttempt == fixedNativeScriptAttempt
 }
 
@@ -193,9 +199,10 @@ func (r *RunnerTasksRepo) confirmNativeWorkspaceReceipt(ctx context.Context, run
 		return "", err
 	}
 	source := *script.Result
+	failedAgent := script.AgentChain && len(script.Prior) > 0 && row.provider == "codex" && row.status == domain.RunnerTaskFailed
 	if !row.terminal() || row.leaseExpired || row.id != script.TaskID || row.run != runID || row.runner != script.RunnerID ||
 		row.node != script.NodeID || row.version != source.TaskVersion || row.operation != source.TaskOperation ||
-		row.attempt != source.RunnerAttempt || row.eventCursor != source.EventCursor || !cancelled && row.started <= 0 || row.completed <= 0 ||
+		row.attempt != source.RunnerAttempt || row.eventCursor != source.EventCursor || !cancelled && !failedAgent && row.started <= 0 || row.completed <= 0 ||
 		!bytes.Equal(row.input, script.Input) {
 		return "", ErrFixedAdmissionCleanupRequired
 	}
@@ -203,9 +210,9 @@ func (r *RunnerTasksRepo) confirmNativeWorkspaceReceipt(ctx context.Context, run
 	if err != nil {
 		return "", err
 	}
-	if cancelled && row.attempt == 0 && row.started == 0 && row.status == domain.RunnerTaskCanceled && len(script.Prior) > 0 {
-		// No new Runner lease exists. Recheck the previous completed
-		// task before allowing its physical workspace to be deleted.
+	if failedAgent || cancelled && row.attempt == 0 && row.started == 0 && row.status == domain.RunnerTaskCanceled && len(script.Prior) > 0 {
+		// A continuation does not create a workspace. Recover custody from
+		// its successful predecessor when it lacks its own success receipt.
 		previous, err := r.confirmNativeScriptWorkspace(ctx, runID, script.Prior[len(script.Prior)-1])
 		if err != nil {
 			return "", err

@@ -60,6 +60,12 @@ func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dis
 	if err := scylladb.ValidateFixedNativeWorkflow(run); err != nil {
 		return domain.Run{}, err
 	}
+	if err := a.tasks.AuthorizeNativeAgentRunner(ctx, run); err != nil {
+		if errors.Is(err, scylladb.ErrFixedNativeScriptConflict) {
+			return domain.Run{}, scylladb.ErrFixedNativeScriptUnsupported
+		}
+		return domain.Run{}, err
+	}
 	stored, _, err := a.coordinator.Submit(ctx, run, dispatch)
 	return stored, err
 }
@@ -228,6 +234,14 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	}
 	for _, node := range workflow.Nodes {
 		run.Nodes[node.ID] = &domain.NodeRun{NodeID: node.ID, Status: "pending"}
+	}
+	var lookupRole func(string) (domain.AgentDefinition, bool)
+	if h.assetCatalog != nil {
+		lookupRole = h.assetCatalog.Agent
+	}
+	if err := scylladb.FreezeNativeAgentRoles(&run, lookupRole); err != nil {
+		fixedExecutionUnavailable(c)
+		return
 	}
 	if timing != nil {
 		timing.finishStage()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentflow/internal/executionstorage"
@@ -185,7 +186,8 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 	auditor := &mySQLScyllaTarget{candidate: MySQLScyllaCandidate{Administrator: config}, admin: separate,
 		runs: versionedRunsRepo(separate, config.Keyspace, mySQLReverseSourceCatalog)}
 	plan := MySQLScyllaRuntimeRestorePlan{Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion,
-		Binding: executionstorage.ScyllaMySQLReturnBinding{Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: config.Keyspace}}}
+		Binding:         executionstorage.ScyllaMySQLReturnBinding{Source: executionstorage.ScyllaMySQLReverseSourceProof{Keyspace: config.Keyspace}},
+		AuthoritySHA256: strings.Repeat("a", 64), AuditSHA256: strings.Repeat("b", 64)}
 	snapshot, err := newScyllaRuntimeRestoreNativeInventory(0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -248,5 +250,52 @@ func assertRuntimeNativeRestorePhysicalReplay(t *testing.T, ctx context.Context,
 	}
 	if err := snapshot.restoreRuntimeNativeRows(ctx, plan, plan.PlanSHA256, checkFixture, readback, write); err != nil || writes != 2 {
 		t.Fatalf("fixture failed to independently confirm the resumed CQL append: %d %v", writes, err)
+	}
+	receipt, err := snapshot.readbackRuntimeNativeRestore(ctx, plan, plan.PlanSHA256, checkFixture, readback)
+	if err != nil || receipt.RuntimeWriterAuthorized || receipt.PlanSHA256 != plan.PlanSHA256 || receipt.NativeRowsSHA256 != plan.NativeRowsSHA256 ||
+		receipt.Binding != plan.Binding || receipt.NativeRowCounts[artifactBlobTable] != 2 {
+		t.Fatalf("separate readback did not record the exact historical append: %+v %v", receipt, err)
+	}
+}
+
+func TestMySQLScyllaRuntimeRestoreNativeGateRequiresCompleteImmutableArchive(t *testing.T) {
+	const format = executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	digest := strings.Repeat("a", 64)
+	inventory, err := newScyllaRuntimeRestoreNativeInventory(format, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.add(artifactBlobTable, map[string]any{"artifact_key": "first", "run_id": "ordinary-run"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := MySQLScyllaRuntimeRestorePlan{Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion,
+		NativeBaselineSHA256: digest, AddedRowCounts: map[string]int{"runner_tasks": 1}, RequiresNativeMapping: []string{"runner_tasks"}}
+	bind := func() {
+		t.Helper()
+		plan.NativeRowsSHA256, plan.NativeRowCounts, err = inventory.digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.PlanSHA256 = ""
+		plan.PlanSHA256, err = hashMySQLScyllaReport(plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind()
+	if err := inventory.checkVerifiedPlan(plan, plan.PlanSHA256); err == nil {
+		t.Fatal("historical application accepted a pending Runner task without exact archived evidence")
+	}
+	migration := MySQLScyllaProjectMigration{BatchID: "sql065_fixture", ProjectID: "fixture-project",
+		SourceIdentitySHA256: digest, SourceSHA256: digest, TargetIdentitySHA256: digest}
+	plan.ArchivedHistorySHA256, plan.ArchivedHistoryRows, err = inventory.addHistorical(migration, map[string][]scyllaRuntimeRestoreHistoricalRow{
+		"runner_tasks": {{key: digest, sourceDigest: digest, data: []byte("exact typed fixture proof")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind()
+	if err := inventory.checkVerifiedPlan(plan, plan.PlanSHA256); err != nil || plan.RuntimeWriterAuthorized {
+		t.Fatalf("complete archived evidence should allow only the data append: %v", err)
 	}
 }

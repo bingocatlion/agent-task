@@ -436,13 +436,14 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testin
 	}
 	raw, err := invoke(true, auditSHA)
 	var plan scylladb.MySQLScyllaRuntimeRestorePlan
-	if err != nil || json.Unmarshal(raw, &plan) != nil || plan.Kind != "scylladb-mysql-runtime-restore-plan" || plan.Version != 2 ||
+	if err != nil || json.Unmarshal(raw, &plan) != nil || plan.Kind != "scylladb-mysql-runtime-restore-plan" || plan.Version != 3 ||
 		plan.AuditSHA256 != auditSHA || plan.FirstRunID != runID || plan.Binding != audit.Binding ||
 		plan.CandidateRowsSHA256 != audit.CandidateRowsSHA256 || plan.RuntimeWriterAuthorized ||
 		len(plan.Runs) != 1 || plan.Runs[0].RunID != runID || plan.Runs[0].DispatchKey != dispatchKey ||
 		plan.Runs[0].Approvals != 1 || plan.Runs[0].Artifacts == 0 || len(plan.RequiresNativeMapping) == 0 ||
 		len(plan.PlanSHA256) != 64 || len(plan.NativeRowsSHA256) != 64 || plan.NativeRowCounts["mantis_execution_run_commands"] != 1 ||
-		plan.NativeRowCounts["mantis_execution_workspace_checkpoint_chunks"] < 2 {
+		plan.NativeRowCounts["mantis_execution_workspace_checkpoint_chunks"] < 2 || len(plan.ArchivedHistorySHA256) != 64 ||
+		plan.ArchivedHistoryRows["runner_tasks"] < 2 || plan.ArchivedHistoryRows["run_workspace_checkpoints"] != 1 {
 		t.Fatalf("could not plan exact additive ScyllaDB restore for the approved workload: %v", err)
 	}
 	var archived, digest string

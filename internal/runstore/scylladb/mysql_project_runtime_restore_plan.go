@@ -18,7 +18,7 @@ import (
 
 const (
 	scyllaRuntimeRestorePlanKind    = "scylladb-mysql-runtime-restore-plan"
-	scyllaRuntimeRestorePlanVersion = 2
+	scyllaRuntimeRestorePlanVersion = 3
 )
 
 var errScyllaRuntimeRestorePlan = errors.New("SQL 065 restore planning requires an exact independently verified audit and additive settled execution history")
@@ -40,6 +40,7 @@ type MySQLScyllaRuntimeRestorePlan struct {
 	AddedRowsSHA256         string                                    `json:"addedRowsSha256"`
 	ProjectionSHA256        string                                    `json:"projectionSha256"`
 	NativeRowsSHA256        string                                    `json:"nativeRowsSha256"`
+	ArchivedHistorySHA256   string                                    `json:"archivedHistorySha256,omitempty"`
 	PlanSHA256              string                                    `json:"planSha256"`
 	BatchID                 string                                    `json:"batchId"`
 	FirstRunID              string                                    `json:"firstRunId"`
@@ -47,6 +48,7 @@ type MySQLScyllaRuntimeRestorePlan struct {
 	Checkpoints             []MySQLScyllaRuntimeRestoreCheckpoint     `json:"checkpoints,omitempty"`
 	AddedRowCounts          map[string]int                            `json:"addedRowCounts"`
 	NativeRowCounts         map[string]int                            `json:"nativeRowCounts"`
+	ArchivedHistoryRows     map[string]int                            `json:"archivedHistoryRows,omitempty"`
 	RequiresNativeMapping   []string                                  `json:"requiresNativeMapping"`
 	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
 }
@@ -114,6 +116,7 @@ type scyllaRuntimeRestoreDelta struct {
 	previous    map[string]map[string]string
 	added       map[string][]scyllaRuntimeRestoreRow
 	checkpoints *scyllaRuntimeRestoreCheckpoints
+	historical  map[string][]scyllaRuntimeRestoreHistoricalRow
 }
 
 func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionstorage.ScyllaMySQLRuntimePostWriteAudit, auditSHA string,
@@ -163,6 +166,10 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 	if err != nil {
 		return zero, err
 	}
+	historyHash, historyCounts, err := native.addHistorical(migration, delta.historical)
+	if err != nil {
+		return zero, err
+	}
 	nativeHash, nativeCounts, err := native.digest()
 	if err != nil {
 		return zero, err
@@ -171,7 +178,8 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 		Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
 		AuditSHA256: auditSHA, NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
 		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, NativeRowsSHA256: nativeHash, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
-		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, NativeRowCounts: nativeCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
+		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, NativeRowCounts: nativeCounts,
+		ArchivedHistorySHA256: historyHash, ArchivedHistoryRows: historyCounts, RequiresNativeMapping: delta.requiresNativeMapping(),
 	}
 	plan.PlanSHA256, err = hashMySQLScyllaReport(plan)
 	if err != nil {
@@ -210,6 +218,7 @@ func (d *scyllaRuntimeRestoreDelta) compare(ctx context.Context, proof execution
 		d.previous[row.Table][key] = digest
 	}
 	remaining := mySQLStageMaxRows
+	historyBudget := maxMySQLProofBytes
 	tables := slices.Sorted(maps.Keys(counts))
 	if index := slices.Index(tables, scyllaRuntimeRestoreCheckpointHead); index > 0 {
 		// Validate manifests before their bodies, whose table name sorts first.
@@ -246,6 +255,20 @@ func (d *scyllaRuntimeRestoreDelta) compare(ctx context.Context, proof execution
 				if err := d.checkpoints.capture(row, addition); err != nil {
 					return err
 				}
+			}
+			if scyllaRuntimeRestoreHistoricalTable(table) {
+				payload, err := executionstorage.EncodeScyllaMySQLRuntimeHistory(proof.Format, row)
+				if err != nil {
+					return err
+				}
+				historyBudget -= len(payload)
+				if len(payload) > maxMySQLProofRowBytes || historyBudget < 0 {
+					return errors.New("SQL 065 restore exceeds its bounded historical evidence projection")
+				}
+				if d.historical == nil {
+					d.historical = make(map[string][]scyllaRuntimeRestoreHistoricalRow)
+				}
+				d.historical[table] = append(d.historical[table], scyllaRuntimeRestoreHistoricalRow{key, digest, payload})
 			}
 			d.added[table] = append(d.added[table], addition)
 			return nil

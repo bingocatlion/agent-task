@@ -13,11 +13,45 @@ import (
 	"slices"
 	"strings"
 
+	"agentflow/internal/executionstorage"
+
 	"github.com/gocql/gocql"
 )
 
 type scyllaRuntimeRestoreReadback func(context.Context, scyllaReverseRowCapture) (map[string]gocql.UUID, error)
 type scyllaRuntimeRestoreWriteRow func(context.Context, ScyllaMySQLReverseNativeRow) error
+
+type MySQLScyllaRuntimeRestoreReadbackReceipt struct {
+	Kind                    string                                    `json:"kind"`
+	Version                 int                                       `json:"version"`
+	Binding                 executionstorage.ScyllaMySQLReturnBinding `json:"binding"`
+	AuthoritySHA256         string                                    `json:"authoritySha256"`
+	AuditSHA256             string                                    `json:"auditSha256"`
+	PlanSHA256              string                                    `json:"planSha256"`
+	NativeBaselineSHA256    string                                    `json:"nativeBaselineSha256"`
+	NativeRowsSHA256        string                                    `json:"nativeRowsSha256"`
+	ArchivedHistorySHA256   string                                    `json:"archivedHistorySha256,omitempty"`
+	NativeRowCounts         map[string]int                            `json:"nativeRowCounts"`
+	ArchivedHistoryRows     map[string]int                            `json:"archivedHistoryRows,omitempty"`
+	RuntimeWriterAuthorized bool                                      `json:"runtimeWriterAuthorized"`
+}
+
+// A readback receipt may be issued by the independent auditor only after an
+// exact union scan. The conditional writer never issues this receipt.
+func (i *scyllaRuntimeRestoreNativeInventory) readbackRuntimeNativeRestore(ctx context.Context, plan MySQLScyllaRuntimeRestorePlan,
+	verifiedPlanSHA string, checkFences func(context.Context) error, readback scyllaRuntimeRestoreReadback,
+) (MySQLScyllaRuntimeRestoreReadbackReceipt, error) {
+	if !validMySQLHistorySHA256(plan.AuthoritySHA256) || !validMySQLHistorySHA256(plan.AuditSHA256) {
+		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, errScyllaRuntimeRestorePlan
+	}
+	if err := i.verifyRuntimeNativeRows(ctx, plan, verifiedPlanSHA, checkFences, readback); err != nil {
+		return MySQLScyllaRuntimeRestoreReadbackReceipt{}, err
+	}
+	return MySQLScyllaRuntimeRestoreReadbackReceipt{Kind: "scylladb-mysql-runtime-restore-readback", Version: 1,
+		Binding: plan.Binding, AuthoritySHA256: plan.AuthoritySHA256, AuditSHA256: plan.AuditSHA256, PlanSHA256: plan.PlanSHA256,
+		NativeBaselineSHA256: plan.NativeBaselineSHA256, NativeRowsSHA256: plan.NativeRowsSHA256, ArchivedHistorySHA256: plan.ArchivedHistorySHA256,
+		NativeRowCounts: maps.Clone(plan.NativeRowCounts), ArchivedHistoryRows: maps.Clone(plan.ArchivedHistoryRows)}, nil
+}
 
 // restoreRuntimeNativeRows is a data-only conditional application step. The
 // caller owns the bound historical restorer and independent auditor sessions,
@@ -26,8 +60,8 @@ type scyllaRuntimeRestoreWriteRow func(context.Context, ScyllaMySQLReverseNative
 func (i *scyllaRuntimeRestoreNativeInventory) restoreRuntimeNativeRows(ctx context.Context, plan MySQLScyllaRuntimeRestorePlan,
 	verifiedPlanSHA string, checkFences func(context.Context) error, readback scyllaRuntimeRestoreReadback, writeRow scyllaRuntimeRestoreWriteRow,
 ) error {
-	if checkFences == nil || readback == nil || writeRow == nil || len(plan.RequiresNativeMapping) != 0 {
-		return errors.New("SQL 065 restore requires both pinned writer fences and a complete historical native mapping")
+	if checkFences == nil || readback == nil || writeRow == nil {
+		return errors.New("SQL 065 restore requires both pinned writer fences and separate storage access")
 	}
 	if err := i.checkVerifiedPlan(plan, verifiedPlanSHA); err != nil {
 		return err
@@ -55,8 +89,8 @@ func (i *scyllaRuntimeRestoreNativeInventory) restoreRuntimeNativeRows(ctx conte
 func (i *scyllaRuntimeRestoreNativeInventory) verifyRuntimeNativeRows(ctx context.Context, plan MySQLScyllaRuntimeRestorePlan,
 	verifiedPlanSHA string, checkFences func(context.Context) error, readback scyllaRuntimeRestoreReadback,
 ) error {
-	if checkFences == nil || readback == nil || len(plan.RequiresNativeMapping) != 0 {
-		return errors.New("SQL 065 readback requires a complete historical native mapping and both writer fences")
+	if checkFences == nil || readback == nil {
+		return errors.New("SQL 065 readback requires both pinned writer fences and independent storage access")
 	}
 	if err := i.checkVerifiedPlan(plan, verifiedPlanSHA); err != nil {
 		return err
@@ -74,8 +108,22 @@ func (i *scyllaRuntimeRestoreNativeInventory) checkVerifiedPlan(plan MySQLScylla
 	nativeSHA, counts, err := i.digest()
 	if err != nil || plan.Kind != scyllaRuntimeRestorePlanKind || plan.Version != scyllaRuntimeRestorePlanVersion || plan.RuntimeWriterAuthorized ||
 		!validMySQLHistorySHA256(plan.NativeBaselineSHA256) || !validMySQLHistorySHA256(verifiedPlanSHA) ||
-		plan.PlanSHA256 != verifiedPlanSHA || plan.NativeRowsSHA256 != nativeSHA || !maps.Equal(counts, plan.NativeRowCounts) {
+		plan.PlanSHA256 != verifiedPlanSHA || plan.NativeRowsSHA256 != nativeSHA || !maps.Equal(counts, plan.NativeRowCounts) ||
+		plan.ArchivedHistorySHA256 != i.historicalSHA256 || !maps.Equal(plan.ArchivedHistoryRows, i.historicalRows) {
 		return errScyllaRuntimeRestorePlan
+	}
+	// A table awaiting native runtime support can be written only as its
+	// complete immutable archival projection. This confers no runtime use.
+	for _, table := range plan.RequiresNativeMapping {
+		if !scyllaRuntimeRestoreHistoricalTable(table) || plan.AddedRowCounts[table] == 0 ||
+			plan.AddedRowCounts[table] != i.historicalRows[table] {
+			return errors.New("SQL 065 restore lacks a complete immutable archival projection for pending native history")
+		}
+	}
+	for table, rows := range plan.AddedRowCounts {
+		if scyllaRuntimeRestoreHistoricalTable(table) && rows != i.historicalRows[table] {
+			return errors.New("SQL 065 restore is missing an added SQL historical row")
+		}
 	}
 	plan.PlanSHA256 = ""
 	sha, err := hashMySQLScyllaReport(plan)

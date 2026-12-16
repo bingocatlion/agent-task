@@ -49,6 +49,13 @@ func TestMySQLScyllaRuntimeRestoreCheckpointTypedAuditRows(t *testing.T) {
 	if digest, counts, err := native.digest(); err != nil || counts[checkpointArchiveChunkTable] != 2 || !validMySQLHistorySHA256(digest) {
 		t.Fatalf("workspace archive bytes and marker are missing from the native write inventory: %+v %v", counts, err)
 	}
+	if digest, counts, err := native.addHistorical(migration, delta.historical); err != nil || counts[scyllaRuntimeRestoreCheckpointHead] != 1 ||
+		counts[scyllaRuntimeRestoreCheckpointChunk] != 1 || !validMySQLHistorySHA256(digest) {
+		t.Fatalf("exact ordinary workspace SQL metadata is missing from the historical archive: %+v %v", counts, err)
+	}
+	if _, counts, err := native.digest(); err != nil || counts[mySQLStageRowsTable] != 2 {
+		t.Fatalf("ordinary workspace metadata had no immutable archive coordinates: %+v %v", counts, err)
+	}
 }
 
 func TestMySQLScyllaRuntimeRestoreCheckpointProjection(t *testing.T) {

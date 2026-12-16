@@ -19,10 +19,12 @@ import (
 // recorded with the source catalog's exact wire layout, including SQL-origin
 // data and nil optional columns. Publication and writer grants are separate.
 type scyllaRuntimeRestoreNativeInventory struct {
-	catalog map[string]catalogTable
-	shapes  *scyllaRecommissionBaseline
-	sealed  map[recommissionCoordinate][32]byte
-	added   map[recommissionCoordinate]ScyllaMySQLReverseNativeRow
+	catalog          map[string]catalogTable
+	shapes           *scyllaRecommissionBaseline
+	sealed           map[recommissionCoordinate][32]byte
+	added            map[recommissionCoordinate]ScyllaMySQLReverseNativeRow
+	historicalSHA256 string
+	historicalRows   map[string]int
 }
 
 func newScyllaRuntimeRestoreNativeInventory(format int, baseline []executionstorage.ScyllaMySQLNativeRow) (*scyllaRuntimeRestoreNativeInventory, error) {

@@ -121,5 +121,79 @@
       "scylla-sql060-checkpoint-rework/fixture.log": "44ff221a95faa30bc0eaf1d009a92aedf55ded687e21aed89b1738099d199250",
       "scylla-sql060-checkpoint-rework/cleanup.log": "db42a429f0be2bac150a1bb0b0667f47bf9ab3cf430b63aa256b934fbe751dbe"
     }
+  },
+  "sql060IndependentCheckpointRead": {
+    "date": "2026-12-16",
+    "verifiedSource": "cd98cfb091f4fb533ea51dd2c1ededfb380bc7d3",
+    "integratedCommit": "887f39f086863521c1b9c58582551c63d8fe8bae",
+    "trackedDiffSHA256": "e80ce3f1e9277c3c826c22705a4c9781d31c4a37aae925d2853b80c012c72d24",
+    "topology": "Authenticated TLS ScyllaDB 2026.2.12 and two distinct MySQL 8.4.13 containers on one Docker host, Linux ARM64.",
+    "images": {
+      "scylladb": "sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+      "mysql": "sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a"
+    },
+    "verified": [
+      "The source-free independent verification replays the sealed 053 and 055 history and reads the approved current SQL 060 archive inside its read-only snapshot.",
+      "The shared checkpoint reader opens only the scope-bound current attempt. The real workspace archive restores through the existing runtime unpacker in an isolated directory. Older attempts, changed ownership, tampered data, excess privileges and use outside the callback are rejected.",
+      "Ordinary Runner restore remains gated. SQL 056 continues to reject this candidate for write activation."
+    ],
+    "raceTests": {
+      "scylla": [
+        "TestScyllaNativeReworkCheckpointWireAndReverse",
+        "TestScyllaMySQLCurrentCheckpointRequiresApprovedPointer",
+        "TestScyllaMySQLCurrentCheckpointStream",
+        "TestScyllaReverseCheckpointBodies",
+        "TestScyllaReverseCheckpointOfflineOnly"
+      ],
+      "storage": [
+        "TestScyllaCheckpointMigrationReleases",
+        "TestScyllaCheckpointHistoryBindsBytesAndOrder",
+        "TestScyllaMySQLRestoreBaselineUsesNativeIssueManifest",
+        "TestScyllaMySQLRestoreBaselineRejectsMalformedProjectRows",
+        "TestScyllaMySQLRestoreNativeProjectHistoryVisitor",
+        "TestScyllaMySQLReturnBindsNativeIssueStageAndRelease",
+        "TestScyllaReverseNativeArchiveDigest",
+        "TestScyllaReverseNativeIssueSQLDigestBindsFormatAndGeneration",
+        "TestScyllaReverseNativeIssueSQLScopesArtifactKeysByRun"
+      ],
+      "engine": [
+        "TestWorkspaceCheckpointResponseErrorSeparatesTerminalFromContention",
+        "TestWorkspaceCheckpointServiceRequiresTokenAndBoundIdleRun",
+        "TestWorkspaceRestoreExpiredLeaseFencesOldCompletion",
+        "TestBackgroundWorkspaceRestoreFailureIsVisibleAndExplicitlyRetryable",
+        "TestBackgroundWorkspaceRestoreSharesLeaseAcrossAPIInstances",
+        "TestConversationWorkspaceRestoresSnapshotWhenBoundHostIsGone",
+        "TestConversationWorkspaceRestoresOverPrecreatedEmptyAndAgentFlowDirectory",
+        "TestBackgroundWorkspaceRestoreWaitsForOlderRunnerRPC"
+      ]
+    },
+    "authenticatedTest": "TestMySQLScyllaProjectReverseRows",
+    "markers": [
+      "CHECKPOINT_REWORK restored approved SQL 060 archive into an isolated workspace using the independent reader",
+      "CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence"
+    ],
+    "authenticatedTestElapsedSeconds": 56.54,
+    "fixtureElapsedSeconds": 73,
+    "skips": 0,
+    "buildExitCodes": [
+      0,
+      0
+    ],
+    "testExitCode": 0,
+    "harnessExitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "status.log": "808e1cc559010aa8b828b8e91fae19fe1d711673bb4f1417dbdf62c978ee6c2d",
+      "scylla-unit.log": "8625322b4e1ba8ff4b864e2833df007d2e9b08248030612627129d05e1eeb1b9",
+      "storage-unit.log": "ab7cdc46aff07eee1b057dcc77417d04caf0c05b79268c7e48935eb02d0d9489",
+      "engine-unit.log": "5f8ba9851239c274f961ae0f749a36dc5890c10a1508faef32fdb2636035d1f7",
+      "production-build.log": "73898609758d9f708a2518562c8f392f323a19a469e46163aa6e03c285037244",
+      "test-build.log": "66b0894d8abdef741c98b46b259393a7e9048893283bee3e903ad43768e68412",
+      "postflight.log": "46fa79208e19c6bac4bf414a0031645009064940e9f41c4d6b52f1fba19a2291",
+      "evidence/test.log": "81d5c53609bd0fb162d51f5a62a2bfe596db98c5013379ea4d9c65401f076618",
+      "evidence/fixture.log": "d879ca1b2d9ea1976707bcc36b2c034563f78c8a8043982ce4ab5d93d7b02b73",
+      "evidence/cleanup.log": "ca18c00e7353fb15002689825c1a5147faa11b1f1f2c96767cc5f16451c33f05"
+    },
+    "remaining": "Actual Runner re-registration, authorized workspace lease and restore receipt, ordinary write activation, and post-activation recovery under the target deployment topology."
   }
 }

@@ -46,14 +46,14 @@ func (i ScyllaMySQLOrdinaryReturnIntent) Validate() error {
 }
 
 type ScyllaMySQLOrdinaryReturnDecision struct {
-	Kind                    string                         `json:"kind"`
-	Version                 int                            `json:"version"`
-	State                   string                         `json:"state"`
+	Kind                    string                        `json:"kind"`
+	Version                 int                           `json:"version"`
+	State                   string                        `json:"state"`
 	Baseline                ScyllaMySQLActivationBaseline `json:"baseline"`
-	VerifiedBaselineSHA256  string                         `json:"verifiedBaselineSha256"`
-	ProspectiveAPI          string                         `json:"prospectiveApi"`
-	ReleaseSHA256           string                         `json:"releaseSha256"`
-	RuntimeWriterAuthorized bool                           `json:"runtimeWriterAuthorized"`
+	VerifiedBaselineSHA256  string                        `json:"verifiedBaselineSha256"`
+	ProspectiveAPI          string                        `json:"prospectiveApi"`
+	ReleaseSHA256           string                        `json:"releaseSha256"`
+	RuntimeWriterAuthorized bool                          `json:"runtimeWriterAuthorized"`
 }
 
 // ProcessScyllaMySQLOrdinaryReturnDecision prepares exact authority for a
@@ -89,11 +89,21 @@ func checkScyllaMySQLOrdinaryReturnAccount(ctx context.Context, q mysqlReverseQu
 }
 
 func makeScyllaMySQLOrdinaryReturnDecision(i ScyllaMySQLOrdinaryReturnIntent, baseline ScyllaMySQLActivationBaseline) (ScyllaMySQLOrdinaryReturnDecision, error) {
+	if err := i.Validate(); err != nil {
+		return ScyllaMySQLOrdinaryReturnDecision{}, err
+	}
 	digest, err := mysqlReverseReceiptSHA256(baseline)
 	if err != nil || digest != i.VerifiedBaselineSHA256 || baseline.RuntimeWriterAuthorized ||
+		baseline.Kind != "scylladb-mysql-activation-baseline" || baseline.Version != 1 ||
+		baseline.ReleaseSHA256 != mysqlReverseHash(migrations.ExecutionMySQLScyllaActivationBaselineRelease) ||
 		baseline.Binding != i.Baseline.Return.Binding() || baseline.ProspectiveRuntime != i.Baseline.ProspectiveRuntime ||
 		baseline.VerifiedRecoverySHA256 != i.Baseline.VerifiedRecoverySHA256 {
 		return ScyllaMySQLOrdinaryReturnDecision{}, errOrdinaryReturn
+	}
+	for _, proof := range []string{baseline.RecoveryOperationSHA256, baseline.SourceBindingSHA256, baseline.OriginalMySQLSHA256, baseline.NativeSnapshotSHA256} {
+		if !migrationDigestPattern.MatchString(proof) {
+			return ScyllaMySQLOrdinaryReturnDecision{}, errOrdinaryReturn
+		}
 	}
 	return ScyllaMySQLOrdinaryReturnDecision{
 		Kind: "scylladb-mysql-ordinary-return-decision", Version: 1, State: "prepared",
@@ -141,6 +151,25 @@ func (t *RecoveryTransaction) RecordOrdinaryReturnDecision(ctx context.Context, 
 	}
 	if !found || stored != want {
 		return zero, errOrdinaryReturn
+	}
+	t.checkDecisionJournals = func(ctx context.Context) error {
+		var baseline ScyllaMySQLActivationBaseline
+		found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &baseline)
+		if err != nil {
+			return err
+		}
+		if !found || baseline != want.Baseline {
+			return errOrdinaryReturn
+		}
+		var decision ScyllaMySQLOrdinaryReturnDecision
+		found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLOrdinaryReturnTable, &decision)
+		if err != nil {
+			return err
+		}
+		if !found || decision != want {
+			return errOrdinaryReturn
+		}
+		return nil
 	}
 	t.complete = true
 	return stored, nil

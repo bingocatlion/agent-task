@@ -201,10 +201,10 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL061 independently verified approved attempt two under frozen three-store fences and rejected tampered publication evidence")
-	testScyllaActivationBaselineCommands(t, c, reader, operator, verifiedRaw, verified, verifyArgs, invoke)
+	f.testScyllaActivationBaselineCommands(t, c, reader, operator, verifiedRaw, verified, verifyArgs, invoke)
 }
 
-func testScyllaActivationBaselineCommands(t *testing.T, c reverseCandidateFixture, reader, operator string,
+func (f mysqlScyllaHandoffFixture) testScyllaActivationBaselineCommands(t *testing.T, c reverseCandidateFixture, reader, operator string,
 	verifiedRaw []byte, verified scylladb.RecoveryVerificationReport, scopeArgs []string,
 	invoke func(string, bool, ...string) ([]byte, error),
 ) {
@@ -285,7 +285,8 @@ func testScyllaActivationBaselineCommands(t *testing.T, c reverseCandidateFixtur
 	c.exec(t, "SET GLOBAL read_only=OFF")
 	c.exec(t, "UPDATE "+baselineTable+" SET receipt=JSON_SET(receipt,'$.runtimeWriterAuthorized',CAST('false' AS JSON)) WHERE slot=1")
 	c.exec(t, "SET GLOBAL super_read_only=ON")
-	if independent, err := invoke(migrationActivationBaselineVerify, true, args...); err != nil || !bytes.Equal(independent, written) {
+	verifiedBaseline, err := invoke(migrationActivationBaselineVerify, true, args...)
+	if err != nil || !bytes.Equal(verifiedBaseline, written) {
 		t.Fatalf("restored SQL 062 baseline failed independent verification: %v", err)
 	}
 	c.exec(t, "SET GLOBAL super_read_only=OFF")
@@ -307,4 +308,7 @@ func testScyllaActivationBaselineCommands(t *testing.T, c reverseCandidateFixtur
 	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
 	c.exec(t, "SET GLOBAL super_read_only=ON")
 	t.Log("SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime")
+	if os.Getenv(scyllaOrdinaryReturnFixtureEnv) == "1" {
+		f.testScyllaOrdinaryReturnCommands(t, c, reader, operator, prospectiveAccount, verifiedBaseline, args, invoke)
+	}
 }

@@ -24,13 +24,14 @@ var errRecovery = errors.New("SQL 061 requires an exact locked recovery operatio
 // The grant and result each have a single immutable slot, owned by different
 // accounts. Losing a connection never releases the slot to another operation.
 type RecoveryTransaction struct {
-	tx       *sql.Tx
-	binding  string
-	intent   ScyllaMySQLReturnIntent
-	stage    ScyllaMySQLReverseCandidateReceipt
+	tx      *sql.Tx
+	binding string
+	intent  ScyllaMySQLReturnIntent
+	stage   ScyllaMySQLReverseCandidateReceipt
 	scyllaRecoveryMode
-	check    func(context.Context) error
-	complete bool
+	check                 func(context.Context) error
+	checkDecisionJournals func(context.Context) error
+	complete              bool
 }
 
 type scyllaRecoveryMode struct {
@@ -193,6 +194,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		}
 		if mode.ordinary != nil && !mode.readOnly {
 			if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
+				return err
+			}
+		}
+		if t.checkDecisionJournals != nil {
+			if err := t.checkDecisionJournals(ctx); err != nil {
 				return err
 			}
 		}

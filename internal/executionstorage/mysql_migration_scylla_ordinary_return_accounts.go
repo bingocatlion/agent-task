@@ -20,29 +20,35 @@ var scyllaOrdinaryGlobalPrivileges = []string{
 }
 
 var scyllaOrdinaryGrantUserColumns = map[string][]string{
-	"db":           {"user"},
-	"tables_priv":  {"user"},
-	"columns_priv": {"user"},
-	"procs_priv":   {"user"},
+	"db":            {"user"},
+	"tables_priv":   {"user"},
+	"columns_priv":  {"user"},
+	"procs_priv":    {"user"},
 	"global_grants": {"user"},
-	"proxies_priv": {"proxied_user", "user"},
-	"role_edges":   {"from_user", "to_user"},
+	"proxies_priv":  {"proxied_user", "user"},
+	"role_edges":    {"from_user", "to_user"},
 	"default_roles": {"default_role_user", "user"},
 }
 
 func scyllaOrdinaryReturnMetadataGrant(privileges, object string) bool {
-	table, ok := strings.CutPrefix(object, "`mysql`.")
-	if !ok || !strings.HasPrefix(privileges, "SELECT (") || !strings.HasSuffix(privileges, ")") {
+	table, scoped := strings.CutPrefix(object, "`mysql`.`")
+	table, quoted := strings.CutSuffix(table, "`")
+	if !scoped || !quoted || strings.ContainsRune(table, '`') || !strings.HasPrefix(privileges, "SELECT (") || !strings.HasSuffix(privileges, ")") {
 		return false
 	}
-	want := scyllaOrdinaryGrantUserColumns[strings.Trim(table, "`")]
-	if table == "`user`" {
+	want := scyllaOrdinaryGrantUserColumns[table]
+	if table == "user" {
 		want = append([]string{"account_locked", "host", "user"}, scyllaOrdinaryGlobalPrivileges...)
 		slices.Sort(want)
 	}
 	columns := strings.Split(strings.TrimSuffix(strings.TrimPrefix(privileges, "SELECT ("), ")"), ", ")
 	for n, column := range columns {
-		columns[n] = strings.ToLower(strings.Trim(column, "`"))
+		column, leadingQuote := strings.CutPrefix(column, "`")
+		column, trailingQuote := strings.CutSuffix(column, "`")
+		if leadingQuote != trailingQuote || strings.ContainsRune(column, '`') {
+			return false
+		}
+		columns[n] = strings.ToLower(column)
 	}
 	slices.Sort(columns)
 	return len(want) != 0 && slices.Equal(columns, want)

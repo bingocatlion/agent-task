@@ -22,7 +22,7 @@ func TestScyllaMySQLActivationBaselineInsertGrant(t *testing.T) {
 		{"INSERT", "`candidate`." + quoteMySQLReverseName(recoveryReceiptTable), false},
 		{"INSERT", "`candidate`." + quoteMySQLReverseName(scyllaMySQLReturnJournal), false},
 	} {
-		if got := scyllaMySQLBaselineInsertGrant(tc.privileges, tc.target, database); got != tc.allowed {
+		if got := scyllaMySQLActivationInsertGrant(tc.privileges, tc.target, database, scyllaMySQLActivationBaselineTable); got != tc.allowed {
 			t.Errorf("baseline grant %q on %q = %t, want %t", tc.privileges, tc.target, got, tc.allowed)
 		}
 	}

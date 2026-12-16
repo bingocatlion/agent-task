@@ -195,7 +195,7 @@
       }
     }
   },
-  "remaining": "2.1 remaining domain storage consumers. 4.3 full target topology and other backend failure modes. PostgreSQL single-host restart and capacity results are recorded in runIdentityConcurrency.",
+  "remaining": "2.1 remaining domain storage consumers. 4.3 MySQL new-dispatch capacity, full target topology and other backend failure modes.",
   "sqlCredentialOutage": {
     "regression": {
       "branch": "codex/mantis-sql-credential-outage",
@@ -515,5 +515,106 @@
       "exit-code.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
     },
     "remaining": "Target deployment topology and coverage of other backend failure modes. Both PostgreSQL measurements used one physical host."
+  },
+  "mysqlAccountStartupAndOutage": {
+    "verifiedSource": "b8ecdae0e0016739278f0cf4c26424b04a5eb913",
+    "integratedCommit": "cacfb5429e308591dbef4d1a18517fcb13b2dff6",
+    "trackedDiffSHA256": "a5c2d85daef17571b36f760074628de045a0384d30eafb37e4603965ac1c6574",
+    "fixture": "one physical host, independent MySQL ARM64 Linux container on loopback, independent installer and runtime roles, two execution processes, real native Runner",
+    "catalogVersion": 3,
+    "workload": {
+      "runs": 100,
+      "concurrency": 20,
+      "request_timeout_ms": 15000
+    },
+    "image": "mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "verified": [
+      "Both ordinary API processes started concurrently after waiting briefly for the same catalog audit lock. A database-scoped installer and lower privilege runtime login were distinct.",
+      "Ordinary credentials register an initial administrator and a subsequent separate project owner. SQLite and real MySQL account contract tests cover a single bootstrap administrator during concurrent enrollment.",
+      "Each of four capacity operations verified 100 samples, first run succeeded on real native Runner. Properly retained fixed host port across MySQL container stop and start allowed recovery of all 100 receipts across both API processes. Fault-time operations returned 503. Post-recovery unused-key resubmission created one Run then replayed it."
+    ],
+    "accountContractCases": [
+      "TestSQLiteExecutionAccountStoreContract",
+      "TestMySQLExecutionAccountStoreContract"
+    ],
+    "skips": 0,
+    "recovery": {
+      "driver": "mysql",
+      "scope": "one physical host",
+      "capacityExit": 1,
+      "runnerTerminalRun": "run-1797400450034223421496704027274",
+      "databaseOutage": {
+        "read": {
+          "status": 503,
+          "code": "credential_lookup_unavailable"
+        },
+        "write": {
+          "status": 503,
+          "code": "credential_lookup_unavailable"
+        }
+      },
+      "probeAfterRecovery": {
+        "absent": 404,
+        "create": 201,
+        "replay": 201,
+        "originalRunID": "run-1797400458571714870899169533239",
+        "replaySameRun": true
+      },
+      "invalidTokenAfterRecovery": 401,
+      "recoveredOriginalIDs": 100,
+      "expectedOriginalIDs": 100,
+      "capacityReportSHA256": "a1d2c51b6fdda2fba9f0c6a911c7787cecfa2338de9712852ef95490c1d7b72e",
+      "twoAPIProcesses": true,
+      "runnerExpectedProof": "scylladb-capacity-runner-proof"
+    },
+    "operations": {
+      "dispatch_create": {
+        "verified": 100,
+        "serviceP95MS": 171.472,
+        "clientRoundTripP95MS": 172.702
+      },
+      "read_run": {
+        "verified": 100,
+        "serviceP95MS": 17.916,
+        "clientRoundTripP95MS": 19.683
+      },
+      "dispatch_replay": {
+        "verified": 100,
+        "serviceP95MS": 25.425,
+        "clientRoundTripP95MS": 27.195
+      },
+      "read_dispatch_key": {
+        "verified": 100,
+        "serviceP95MS": 17.345,
+        "clientRoundTripP95MS": 18.8
+      }
+    },
+    "writeGate": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "failed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 171.472,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 25.425,
+          "passed": true
+        }
+      }
+    },
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "mysql-capacity.json": "a1d2c51b6fdda2fba9f0c6a911c7787cecfa2338de9712852ef95490c1d7b72e",
+      "mysql-binaries.json": "9517bff52bc58b616a32a1665bba6fe64a4bcff6f5380eb6e7319193f8283949",
+      "mysql-audit.json": "55cf4be076d91ddd49d938bcdf8245d679cf8ce64329c868f99b36bb46d8a10a",
+      "mysql-recovery.json": "2e119fd4bc896c0cbbac2aa6c5ebe9eaf17e2ce809e10164be1c79cfe184aa8d",
+      "account-contract-test.log": "440603a27e9a2e3a826fa43ca84f92b06038e2bfdb81b312fee6e0552950956c",
+      "startup-and-signup-diagnostic.log": "40585e86ac1314f7c818327130ad2ae50e9511e0ffdb567d26c5ce866442af28",
+      "mysql-cleanup.log": "f5e3f6e802d5c2d06662fd54bc3095c76218ca4b4c5a88d2c8da72f4e42ffdc9"
+    },
+    "remaining": "New-dispatch service p95 exceeds the existing 100 ms gate. Preserve independent client timing and complete real target topology."
   }
 }

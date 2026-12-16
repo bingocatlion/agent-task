@@ -598,5 +598,46 @@
       "worktree-after.log": "45ef9f43cb0164de32937d1c5ff59ec2cc2dcdc6a58e0a985ee5d66af8108594"
     },
     "remaining": "Hosted provider real execution, complete conversation attribution and complete native business reports."
+  },
+  "nativeConversationAttribution": {
+    "verifiedSource": "74e9000f5aa542e457541e5d7ddd294c7c11cdb0",
+    "integratedCommit": "9e7fdb3ab8f983893437434cf3a91c705f62cb89",
+    "trackedDiffSHA256": "e3649c69269be3e0525a86c8af96999fc91ff1b74f8f91083d12b9c3e8561a42",
+    "fixture": "MongoDB 7.0.34 ARM64 loopback replica set and SQLite-backed SQL parity. HTTP authorization regression on local fixture, Playwright disabled.",
+    "verified": [
+      "Verified conversation merge requests attribute a pure workspace group at Issue scope without treating the registering account as the executor.",
+      "Mixed groups preserve the original workflow delivery priority. A conversation registration cannot satisfy a missing sibling in a frozen multi-repository dispatch or a claim from a different Run.",
+      "Sharing the aggregate rules preserves week boundaries and attributed execution identity. Current authorized viewer receives 501 on the still-gated complete reports endpoint."
+    ],
+    "targetedTests": [
+      "TestVerifiedDeliveriesScopeCoverageAndTiming",
+      "TestBusinessDeliveryAttributionSQLParity",
+      "TestMongoBusinessConversationAttribution",
+      "TestMongoMRPollMultiRepositoryIncomplete",
+      "TestMongoMRPollDispatchedRunnerEvidence",
+      "TestMongoFixedExecutionBusinessDomains"
+    ],
+    "relatedTests": [
+      "TestMongoBusinessDeliveryInputEmptyScope",
+      "TestMongoBusinessDeliveryInputReplicaSet",
+      "TestMongoConversationMRHostEvidence",
+      "TestMongoConversationMRConcurrentClaimsAndRollback",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage"
+    ],
+    "skips": 0,
+    "testExitCodes": [
+      0,
+      0
+    ],
+    "cleanupVerified": true,
+    "evidenceSHA256": {
+      "targeted-go-test.log": "fb2325320cdd0671c05028bfdb115c92692651517a8a4fcc1f72c9bbd7ce411e",
+      "related-go-test.log": "ded5a8aa0bccfbac07c46a3d27c8c0ff1a772c1a51e4204dc6a0a3834d2948cd",
+      "verification.log": "2036862097f4c0d7a15fb1bccdfb6feff70f55563e02b4b6aeb589bccd0159b8",
+      "worktree-before.txt": "b183309e7937c215e82d7b9d7cb095fb8fa87bac54021b9cf75287ae11df42d1",
+      "worktree-after.txt": "b183309e7937c215e82d7b9d7cb095fb8fa87bac54021b9cf75287ae11df42d1",
+      "status.txt": "d1f9e1a9988aef2659296f78e6dde42a8fb9150ac37d4f4c070f6c4ff27a45e9"
+    },
+    "remaining": "Full native AnalyticsDeliverySummary including attempt totals, phases, costs, and report authorization wiring. Hosted providers and browser report acceptance remain open."
   }
 }

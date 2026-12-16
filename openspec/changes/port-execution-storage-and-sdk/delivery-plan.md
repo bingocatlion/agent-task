@@ -933,6 +933,10 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 真实 MongoDB 7.0.34 副本集通过 14 项必测和 5 项兼容测试，受控托管端通过 5 项竞态测试。执行服务构建通过，无测试跳过。真实托管写入、完整对话归因和报表 HTTP 继续按 4.1 验收。 [多仓库验收回执](mongodb-business-evidence-verification-receipt.json)。
 
+#### MongoDB 对话与工作流交付归因
+
+候选 `9e7fdb3a` 在原需求作用域复核会话关联的合并请求。纯对话按工作区和需求历史归因，混合组沿用 SQL 口径优先使用工作流派发。对话绑定不能替代同次派发缺失的仓库证明。MongoDB 真库、SQLite 报表对照与 HTTP 门禁共通过 11 项竞态测试，无跳过。完整业务域报表仍需接入全部尝试、阶段、分类和成本统计，现有 HTTP 保持 501。 [对话归因回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1252,6 +1256,12 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 候选 `72ce2180` 为新运行的毫秒时间前缀增添随机数字，并保留旧编号及派发重放。两个 API 的不同派发键各建立一个运行，同键重放始终返回原运行。五项竞态测试各执行五轮，包括同一时刻分配和 Runner 下线后的原回执重放。
 
 同一个构建在 PostgreSQL 16.15、独立 TLS 运行账号和真实 Runner 上连续完成两轮。每轮以并发 20 派发 100 项，四类操作均验证 100 项。新派发服务端 p95 为 47.388 ms 和 77.609 ms，重放为 26.248 ms 和 24.995 ms。新派发客户端往返 p95 为 48.846 ms 和 79.031 ms。停库拒绝读写，恢复后核对各轮全部原回执和探针只创建一次。结果适用于单台物理主机，目标部署拓扑继续按 4.3 验收。 [完整复验回执](relational-execution-continuity-capacity-receipt.json)。
+
+#### MySQL 同时启动、本地注册与停库回执
+
+候选 `cacfb542` 让普通启动审计在原有锁上短暂等待，并保持本地注册授权与事务同一 MySQL 会话。加锁查询使用独立语句状态，避免其目标进入账号读写事务。两个真实执行进程可同时通过审计并启动。普通注册、Runner 共享与派发通过。SQLite 和 MySQL 账户契约两项竞态测试确认并发注册只产生一位初始管理员。
+
+本机 MySQL 8.4.13 ARM64 和真实原生 Runner 以并发 20 派发 100 项，四类操作各核对 100 项。新派发和重放服务端 p95 分别为 171.472 ms、25.425 ms，客户端往返分别为 172.702 ms、27.195 ms。停库拒绝读写并返回 503，服务端恢复后从独立 API 读回全部 100 条原回执，探针只创建一次。新派发仍高于 100 ms，启动和故障恢复结果已通过本机专项。 [MySQL 验收回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
 

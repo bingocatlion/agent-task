@@ -122,6 +122,57 @@ func testAdmissionStoreContract(t *testing.T, open func() (*Store, error)) {
 	t.Run("owned_runner_run_limit", func(t *testing.T) {
 		testOwnedRunnerRunLimit(t, stores[0], stores[1])
 	})
+	t.Run("owned_runner_runtime_preferences", func(t *testing.T) {
+		testOwnedRunnerRuntimePreferences(t, stores[0], stores[1])
+	})
+}
+
+func testOwnedRunnerRuntimePreferences(t *testing.T, reader, writer *Store) {
+	t.Helper()
+	const id, owner, foreign = "contract-owned-runtime-preferences", 703, 704
+	initial := domain.RunnerRuntime{Provider: "codex", Status: domain.RuntimeStatusOnline, AuthMode: domain.RuntimeAuthLocal}
+	if err := reader.RegisterRunner(domain.Runner{ID: id, OwnerUserID: owner, Runtimes: []domain.RunnerRuntime{initial}}, false); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	preference := runnerstore.RuntimePreference{Provider: "codex", Status: domain.RuntimeStatusDisabled, AuthMode: domain.RuntimeAuthPersonal}
+	if _, err := writer.SetOwnedRunnerRuntimePreference(t.Context(), id, foreign, preference, now); !errors.Is(err, runnerstore.ErrShareForbidden) {
+		t.Fatalf("foreign owner Runtime preference update: %v", err)
+	}
+	invalid := preference
+	invalid.AuthMode = "invalid"
+	if _, err := writer.SetOwnedRunnerRuntimePreference(t.Context(), id, owner, invalid, now); !errors.Is(err, runnerstore.ErrInvalidRuntimePreference) {
+		t.Fatalf("invalid combined Runtime preference update: %v", err)
+	}
+	before, found := reader.Runner(id)
+	if !found || len(before.Runtimes) != 1 || before.Runtimes[0].Status != initial.Status ||
+		before.Runtimes[0].AuthMode != initial.AuthMode {
+		t.Fatalf("a rejected update changed the Runner: %+v", before)
+	}
+	reported := initial
+	reported.Version = "2.0.0"
+	start := make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		<-start
+		_, err := writer.SetOwnedRunnerRuntimePreference(t.Context(), id, owner, preference, now)
+		done <- err
+	}()
+	go func() {
+		<-start
+		done <- reader.RunnerHeartbeat(id, []domain.RunnerRuntime{reported}, "1.2.3", true, now, now.Add(time.Hour))
+	}()
+	close(start)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	after, found := reader.Runner(id)
+	if !found || len(after.Runtimes) != 1 || after.Runtimes[0].Status != preference.Status ||
+		after.Runtimes[0].AuthMode != preference.AuthMode || after.Runtimes[0].Version != reported.Version || !after.NativeSandboxAvailable {
+		t.Fatalf("concurrent heartbeat and preferences lost a committed field: %+v", after)
+	}
 }
 
 func testOwnedRunnerRunLimit(t *testing.T, reader, writer *Store) {

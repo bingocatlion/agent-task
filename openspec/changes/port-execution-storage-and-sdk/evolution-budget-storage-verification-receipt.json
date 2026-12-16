@@ -112,5 +112,34 @@
       "mantis-evolution-replay-f8167ddf-race.log": "8f911c02f42c613cfdf1f7af388f3febf86ba92252c94d63f0244e88699635e6",
       "mantis-evolution-replay-f8167ddf-broader-race.log": "4528bc9d4c521d11167cd6f9a8d1ab237761a58e9d7f39244c74c1a3beea61ed"
     }
+  },
+  "selectedReplayPlanningAndMonitor": {
+    "sourceCommit": "fe25ba07e112ddc9bfd070fc22e6e70ebfb612a5",
+    "toolchain": "Go 1.26.11 darwin/arm64",
+    "fixture": "Two SQLite databases, selected execution catalogs, real engine and existing mock executor",
+    "verified": [
+      "Selected sample planning with scoped run snapshots and fail-closed storage availability",
+      "Selected replay persisted and settled into proposal review with source and replay scores",
+      "Temporary outage reading either snapshot preserves validation and recovers on the original replay"
+    ],
+    "appRace": {
+      "topLevelPasses": 59,
+      "subtestPasses": 13,
+      "topLevelSkips": 0,
+      "subtestSkips": 0,
+      "exitCode": 0
+    },
+    "storageRace": {
+      "topLevelPasses": 27,
+      "subtestPasses": 107,
+      "topLevelSkips": 43,
+      "subtestSkips": 6,
+      "exitCode": 0
+    },
+    "remaining": "Live selected MySQL, PostgreSQL, MongoDB and ScyllaDB coverage for replay planning and settlement",
+    "evidenceSHA256": {
+      "mantis-evolution-fe25ba07-app-race.log": "903817b29ff8b6ea529197499ab65b2718324dcd0280ba4b6a689621b41b0cea",
+      "mantis-evolution-fe25ba07-storage-race.log": "fdaefb4af3907b30d6cacbf3ee0ea6ca4fd94e7b511a5e8877e1f85489a9d61a"
+    }
   }
 }

@@ -408,5 +408,37 @@
       "artifact/checkpoint-recovery/fixture.log": "02fad2bf85a1571277eec41b9604a75ee6700575ade3a15801cd5e69005cd6e4",
       "artifact/checkpoint-recovery/cleanup.log": "27c54c04e7510517ad262e1145ee63fb146c3b08b1008c4c43229b26d1580f72"
     }
+  },
+  "sql065LocalAuthorityAndRuntime": {
+    "authority": {
+      "testedSource": "681ee53e5a74d457d316b0280b1cdd220cdbadf9",
+      "case": "TestMySQLScyllaProjectReverseRows",
+      "seconds": 126.96,
+      "testExit": 0,
+      "wrapperExit": 1,
+      "cleanupExit": 0,
+      "verified": "Independently verified matching authorized source binding with both ordinary accounts locked",
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-local.RT7KV77s",
+      "evidenceSHA256": {
+        "test.log": "8688925872b47bbba983aa9897b761b3998b3ddc903643f5a2b965f70596d6ac",
+        "cleanup.log": "246bc3d6079a8ba602f7487e90b0c902775247a20421e2b0cb47f436388c1fdb"
+      }
+    },
+    "ordinaryRuntimeTrial": {
+      "testedSource": "7a5a1062c51612ae482c51929d0b85fb51cda278",
+      "case": "TestMySQLScyllaProjectReverseRows",
+      "seconds": 125.93,
+      "testExit": 1,
+      "wrapperExit": 1,
+      "cleanupExit": 0,
+      "verified": "Actual API and Worker startup, cross-project dispatch refusal, original project HTTP dispatch and native Runner claim and completion response",
+      "failure": "Script task ended failed before approval; the test did not capture its node error",
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-runner.GXu5i8E4",
+      "evidenceSHA256": {
+        "test.log": "eb119bbd7b92371361e57363d4b4da4b58ca9ea0338002d66b5d872504c51720",
+        "cleanup.log": "85698f30dad450c70f5ecf65073be90330c45be255b9bbd018776c3390d26005"
+      }
+    },
+    "remaining": "Successful actual Runner output, approval, ordinary restart, identity replay and audited rollback"
   }
 }

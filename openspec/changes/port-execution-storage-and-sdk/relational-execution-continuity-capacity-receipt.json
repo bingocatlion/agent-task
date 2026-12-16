@@ -1913,5 +1913,30 @@
       "go-race.log": "5cea414c720e11077a845d0f4b16cb2925048fe1878b9286d388b965829c4f5f",
       "status.log": "408c2b22fa90881ea54d948c88939304924877dd33bb21d2bcfbf0f40a3493e3"
     }
+  },
+  "hostedLinuxControlledAioComparison": {
+    "sourceCommit": "200d8ba15b4834cf7e5d840535b03d79ec1877d3",
+    "baselineCommit": "6bd69c7c3d1315b0572c004a27f8a4c121ab9bab",
+    "candidateCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
+    "runId": 49769133492,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49769133492",
+    "launchStatus": "in_progress",
+    "order": [
+      "A",
+      "B",
+      "B",
+      "A"
+    ],
+    "targetDeploymentTopologyVerified": false,
+    "scope": "Same hosted Linux ARM64 runner; fresh same-image MySQL database per arm; four complete workload and recovery sequences",
+    "roundDiagnostics": [
+      "CPU ticks and CPU and IO pressure",
+      "cgroup CPU throttling",
+      "MySQL global InnoDB and lock counters"
+    ],
+    "previousIndependentRunComparisonSHA256": {
+      "mantis-mysql-linux-49754166050-49764010879-comparison.json": "4d329cb076b8cc5e6c66f99e483b203d8e7223c565ec91d494df2ac0f0b904a0"
+    },
+    "pending": "Capacity metrics, resource counters and cleanup evidence from all four arms"
   }
 }

@@ -52,7 +52,7 @@
     "integration-build.log": "b002ae24c2b728e0f5459a0186d3b7661599dae132ae22f91ba92eeb354bef31",
     "integration-guard.log": "d79efc388ec8846782f61a6c621a9ea56c6c168c6d29cb740e7e783a99fb3899"
   },
-  "remaining": "General workflow DAGs, multi-node approval or rework, automated scheduling of these chains, repository and Agent execution in the chain, reverse migration, and target-topology acceptance.",
+  "remaining": "General workflow DAGs, multi-node approval or rework, automated scheduling of these chains, Agent execution and Git modes outside the verified sequential Shell path, reverse migration, and target-topology acceptance.",
   "integratedGuard": {
     "buildExitCode": 0,
     "testExitCode": 0,
@@ -209,6 +209,51 @@
       "artifact/native-chain/httpapi.log": "0968cb22473798d0703f0bec5b4647e51e00e441f6e6b9bb165eb7953f596bc6",
       "artifact/native-chain/runstore.log": "8c5fb111e864f15e56cbf6345441a364edbcad663e251cf5ae8a393fa1b09913",
       "artifact/native-chain/status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346"
+    }
+  },
+  "protectedGitContinuation": {
+    "verifiedSource": "c18583012418cf1866fffe075750fc022c3c7d9b",
+    "fixture": "Go 1.26.11 native Execution and Runner, actual ScyllaDB 2025.1.17 RF1, private TLS Git, separate API and Worker processes",
+    "tests": {
+      "TestScyllaNativeChainThroughHTTPAndProductionRunner": 18.93,
+      "TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS": 11.56,
+      "TestScyllaExecutionBinaryContinuesProtectedGitHTTPSChain": 11.7
+    },
+    "replacementWorkerGenerations": [
+      1,
+      2
+    ],
+    "authenticatedGitUploadsBeforeAndAfterRevocation": [
+      2,
+      2
+    ],
+    "verified": [
+      "Continuation after approval and source grant revocation reads the original working tree, frozen branch and declared artifacts.",
+      "Same-key replay returns the original Run; the original workspace is cleaned.",
+      "The prior Runner retries a rejected optional repository patch inventory as the original completion after HTTP 400. It retains the declared files and workspace identity."
+    ],
+    "priorRunnerCompatibility": {
+      "executionSource": "b2887ba6e564bf8b4a3e715c0c1b2734a19a72a8",
+      "runnerSource": "21851149b7af7301bff0f5efa82f7533a329642e",
+      "observedHTTPStatuses": [
+        400,
+        200,
+        200
+      ],
+      "evidenceSHA256": {
+        "fixed-execution-original-runner-real-git.log": "1144c96f19f34a0d418733983c007ae996090662182d68f276935aaba099209f",
+        "scoped-fixed-completion-transitions.log": "bb0c4fb9cf3f3a46f7e79c1e8313abac48f2721af12222ace505440cbf7f9edf"
+      }
+    },
+    "testExitCode": 0,
+    "skips": 0,
+    "cleanupVerified": true,
+    "evidenceSHA256": {
+      "test.log": "217f63d1323e8ad4735611351d4275a2aab670cba09e4fe144c0bd401f33cf6e",
+      "cleanup.log": "5dfa0b8ea1c03424db81582fa553fe5fb126fb4d4c01713773c4b4862b979586",
+      "source.log": "c650f524dd34bbbe39bbcac3c19383137faf70449d41c02b93edf72fb07d1d4b",
+      "build-info.log": "3333999a4e2be2022acaa645ff6951831c13f54892a3c5bcfca73f6f15136912",
+      "binaries.sha256": "cca1855c30a83aba960c554b42db7e6d05f84b4ba074833afeb2776801531178"
     }
   }
 }

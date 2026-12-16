@@ -526,7 +526,28 @@
     "postWriteAuditCandidate": {
       "source": "a575cad65b4085bab173e82de59c66f37821ce9d",
       "scope": "Wait for the real Runner to finish original workspace cleanup and for admission release before stopping the writers. Check original artifact bytes before freezing the candidate.",
-      "state": "verification_pending"
+      "state": "verification_failed",
+      "testExit": 1,
+      "cleanupExit": 0,
+      "firstError": "Artifact display name was used where the content endpoint requires the published artifact ID.",
+      "correctedSource": "26f28abad37f0387c266afdbe0e6c830a8b0c17b",
+      "artifactByteReadbackPassed": true,
+      "correctedFailure": "Admission released, but no workspace cleanup task was published and no cleanup marker was committed before the deadline.",
+      "correctedEvidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-audit-26f28aba.bgkpUveV/evidence",
+      "correctedEvidenceSHA256": {
+        "test.log": "33669873aff5c9a49aa0df32ff3734133659829b8700f1c107add4a881ae7ba9",
+        "cleanup.log": "e19e13505b7cfed3f9a09e81b79a6ff2bc439350784a2ee67637827947f39db9"
+      }
+    },
+    "workspaceCheckpointRecoveryCandidate": {
+      "source": "f96f23953d3ea794dae2cf7e40178964407b02ec",
+      "status": "verification_pending",
+      "rootCauses": [
+        "The existing SQL 064 role manifest never authorized checkpoint publication.",
+        "The scoped SQL 065 API did not allow the internal Runner checkpoint service route."
+      ],
+      "scope": "Opt-in hashed Worker checkpoint permissions; control-token and lease-bound project Runner archive transport; audit of original ordinary checkpoint manifests and bytes. Legacy grant manifests preserve their hashes.",
+      "focusedRaceTests": "Grant profile, historical date precision, unrelated project and missing lease rejection, and existing checkpoint controls passed."
     }
   }
 }

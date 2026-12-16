@@ -2336,5 +2336,44 @@
       "04-A/round-2-host-and-gate.json": "eabbb9b461a07695bf0b96556e5f7e674c30e4fd7dedcb6b275cc4eef26e5ec0",
       "04-A/round-3-host-and-gate.json": "3664e229c8be66a997a2f80fb97e6a19271e666475c2350982cc7095bc071c7e"
     }
+  },
+  "hostedLinuxPreparedRowsComparison": {
+    "baselineCommit": "0393226bb9c47d566048caac0c099c69bad5d6ae",
+    "candidateCommit": "25e3c98968b9762a397b38aeff98608ccfa584d2",
+    "workflowCommit": "8b22cf140cf62bbd8ff3a02c910ea9ba21a2d264",
+    "runID": 49785996474,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49785996474",
+    "status": "in_progress",
+    "capacityGatePassed": false,
+    "targetDeploymentTopologyVerified": false,
+    "changes": [
+      "Prepare immutable header and node projections before the transaction.",
+      "Lock established admission buckets by SELECT FOR UPDATE; use the existing creation path when absent.",
+      "Measure row preparation, each insert phase and commit separately."
+    ],
+    "localMySQLProbe": {
+      "version": "8.4.13",
+      "nativeAio": 1,
+      "redoFlush": 1,
+      "syncBinlog": 1,
+      "testExit": 0,
+      "skips": 0,
+      "tests": [
+        "TestMySQLDispatchBatchesWaitingPinnedStarts",
+        "TestMySQLDispatchBatchResolvesSealedAndDuplicateKeysAfterRollback",
+        "TestMySQLDispatchBatchHonorsArchiveAndRollsBackReceipts",
+        "TestMySQLDispatchBatchDoesNotRetryWithoutCommitReply",
+        "TestMySQLDispatchLaneTakesBoundedFIFOPrefix",
+        "TestMySQLDispatchLaneKeepsByteLimitedHeadAheadOfSmallerRequest",
+        "TestMySQLHTTPPinnedDispatchUsesBatch"
+      ],
+      "cleanupPassed": true,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-prepare-admission.ZZYZOLfb",
+      "evidenceSHA256": {
+        "mysql.log": "6d401a098eb7db88b996dc669142010e39667900a30625fd4b9ff3baa686fe92",
+        "test.log": "172a35469c5e0f6b58a85d676c26d4f2567bfaa914501e5a36013905b3e2f4e5",
+        "cleanup.log": "bcf7fce1bda0046767953ab3b062a42306ce4755ae88d74caea68b3ea9d3b5d2"
+      }
+    }
   }
 }

@@ -1327,6 +1327,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 新同机四组均完成。旧策略六轮通过五轮，新策略六轮通过四轮，两个超线 p95 分别为 122.981 和 100.311 ms。四组均找回 300 条原回执，真实 Runner 全部完成，十二轮重放达标。新策略第三轮的批等待 p95 降至 17.560 和 15.249 ms，SQL 持久化阶段仍为 35.700 和 33.347 ms。首组超线的派发准备 p95 同轮为 39.652 ms。旧策略尾轮另观察到事务结束 p95 69.915 ms，单个慢批次同时抬高同组请求延迟。现有日志能分辨事务等待和持久化，不能把多个独立 p95 相加证明根因。容量目标保留严格低于 100 ms，无 Redis。 [完成的对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49779526571) · [容量回执](relational-execution-continuity-capacity-receipt.json)。
 
+候选 `25e3c989` 在准入事务外编码不变的运行头和节点。已存在的名额锁直接按行锁定，首次使用仍走原创建流程。批次事务内继续核对动态名额、项目状态和原派发回执。独立 MySQL 8.4.13 的七项竞态用例通过，无跳过，原生 AIO 与提交持久性开启。新同机对照分别观测准备、逐表写入与提交，沿用原定负载和门槛。 [逐阶段同机对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49785996474)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
@@ -1768,6 +1770,8 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 补齐同版本 Linux ARM64 辅助 Runner，并按原 Dockerfile 预构建同一镜像后，`fdc5f6e6` 在两套独立 MySQL 和认证 TLS ScyllaDB 上通过实际业务用例。普通角色通过 TLS 启动，真实 Runner 执行，审批持久化。API 与 Worker 重启后，原键复现同一已审批 Run，首次派发回执逐字节一致，未新增派发。用例耗时 130.03 秒，测试、夹具及清理均退出 0。写后数据还需经独立审计恢复到 ScyllaDB，并验证恢复后的写入权。 [认证三库验收回执](scylladb-checkpoint-return-verification-receipt.json)。
 
 普通运行链路已合入 `8df0c49d`，集成回归通过项目隔离与派发。写后审计已纳入普通派发使用的入场锁和资产固定记录，并按 MySQL 基线保留普通表的毫秒精度。三轮实库复验均重现审批与重启回放。最新一轮审计因执行或清理尚未排空而拒绝候选。下一轮等待真实 Runner 清理成功和释放名额，再核对原产物字节、冻结状态和独立快照。 [写后审计记录](scylladb-checkpoint-return-verification-receipt.json)。
+
+修订 `26f28aba` 按真实 Run 列出的产物 ID 下载文件，实际字节与原 Runner 输出一致。名额已释放，但清理任务一直未入队。代码复核发现 SQL 064 的 Worker 账号没有普通检查点写权限，SQL 065 API 的项目白名单也缺少内部检查点传输。候选 `f96f2395` 追加可选、经摘要绑定的 Worker 权限，仅允许同项目、同租约的 Runner 归档操作。既有授权回执摘要保持兼容。普通检查点与分块原数据进入停写审计，范围与权限竞态用例通过，认证三库仍在复验。 [三库与写后审计记录](scylladb-checkpoint-return-verification-receipt.json)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

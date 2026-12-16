@@ -59,7 +59,7 @@
   "remaining": "Reconciliation and write activation for this recovered workload, post-activation recovery and target physical topology.",
   "runnerHistoryReturn": {
     "sourceCommit": "b672530464e4001c7c5fc3c10b440fb61b1220bf",
-    "status": "local_regression_verified_authenticated_ci_running",
+    "status": "authenticated_runner_history_and_guarded_worker_verified",
     "ci": {
       "runID": 49604319099,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49604319099",
@@ -68,7 +68,15 @@
         "REVERSE_CANCELLED_UNCLAIMED verified SQL 055 history and guarded 056 Worker readback",
         "mysql_return_worker_process",
         "mysql_return_repository"
-      ]
+      ],
+      "attempt": 1,
+      "jobID": 152755912065,
+      "conclusion": "success",
+      "case": "TestMySQLScyllaProjectReverseCancelledUnclaimed",
+      "elapsedSeconds": 28.07,
+      "artifactID": 16911933711,
+      "artifact": "mantis-scylla-v27-restore-49604319099-1",
+      "archiveDigest": "sha256:408bf2a58e9378788a7451e4eccb805131699d0674ebe57907478dbb4b08075a"
     },
     "localChecks": {
       "targetedTestsPassed": 4,
@@ -81,6 +89,40 @@
       "scylla-zero-attempt-055-056-local-cli.log": "15025d5b68adf82a68bdd661e2671d2705c199c884f907a24f19fbfdf7e5e697",
       "scylla-zero-attempt-055-056-local-shell.log": "2d81505b8e572ab322a27f88fbb647e8bf1ca2dba2381dbdb343e07c9eb7971d"
     },
-    "requiredLiveProof": "Exact original run and dispatch, one zero-attempt task, no cleanup receipt or synthetic Runner event, source-free SQL 055 verification, separate guarded SQL 056 Worker process and repository readback."
+    "requiredLiveProof": "Exact original run and dispatch, one zero-attempt task, no cleanup receipt or synthetic Runner event, source-free SQL 055 verification, separate guarded SQL 056 Worker process and repository readback.",
+    "verifiedLive": {
+      "topology": "Linux ARM64 authenticated TLS ScyllaDB and two independent MySQL databases",
+      "originalDispatchAndFingerprint": true,
+      "exactZeroAttemptTask": true,
+      "workspaceCleanupReceipts": 0,
+      "runnerEventRows": 0,
+      "immutableRunnerHistoryTamperRejected": true,
+      "sourceFreeReconciliationReceiptByteIdentical": true,
+      "sql056GuardedWorkerHeartbeatAndReadback": true,
+      "unguardedRuntimeEntrypointsRejected": true,
+      "testExitCode": 0,
+      "harnessExitCode": 0,
+      "cleanupExitCode": 0
+    },
+    "ciEvidenceSHA256": {
+      "SHA256SUMS": "9ff40a2215246bb019065c1885b5158a91c6a80e1f6f7333141b3f986dcfa520",
+      "artifacts.json": "de24b3a550cff90add527a70a11bedb9cfa2fedc238857197a2ba2495f5816f8",
+      "binaries.sha256": "c7209b99a8ce729944dbee9334cac34c82a9ecf87b68370636aee1550748955a",
+      "candidate.txt": "9fe1164d27029dce50ab751ffeb45c5b185e3e04f24c9febaf21465426fc413d",
+      "cli-tests.log": "5cfebb3eb0713cfd3dfe631ab570294a7c38bdb5fd87a7820d78cce7281dec97",
+      "heartbeat-tests.log": "5ff03547d15e0daf4e6df2c4db9ba8c68fa58c76fa28ee9dc809ee2ccb57831e",
+      "job-steps.txt": "c64f5ec04696310faf18aa0b3d44de9714abbcaba5ff7b182709900c28b5206c",
+      "reverse-unclaimed/cleanup.log": "91944584c310f3d5896a554fc761f2d4d68ebf9c05626ae69321245f3baa23df",
+      "reverse-unclaimed/fixture.log": "8db803edefc274a68acb86ce57562072d6db26c0820a3419b8a6e720e946f548",
+      "reverse-unclaimed/test.log": "a48b364e8d77ab5ccca710ba074639e94467135b00ece8ebc9f88ab6de08cd33",
+      "run.json": "bf0e47f6a75b148b034676151fb43c5150326a8e8c6770bdecb657bfd5d292ea",
+      "scylla-smoke/cleanup.log": "b77e974ef78b02f437a02e315f1e2292ba5cea2b56976c2e81ff5ef653dcacf3",
+      "scylla-smoke/fixture.log": "1c8dea11ffa70a529fe88588f44b849b6272ea531528f0ba166346a91ea227f3",
+      "three-store/cleanup.log": "d49873ad24f64c3a1053d5e901dd8161bceda676d255cbe755420013da7ea308",
+      "three-store/fixture.log": "b364a51905647bbffec30bfb4946e41d5fbd59b6fce8adb429e2b9a2695175c2",
+      "three-store/test.log": "6e1b4987c5fcc2c8d19fcb13eaff62cd5e73505be97c8a0485fe8a7486dc24b2",
+      "workload-tests.log": "cac667b2d42eb8190e1429c04fcd5cad556247e9bb01d4121e62dce5877f05a0"
+    },
+    "remaining": "General MySQL API write activation, post-activation recovery and target physical topology."
   }
 }

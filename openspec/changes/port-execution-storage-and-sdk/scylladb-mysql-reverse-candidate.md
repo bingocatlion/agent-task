@@ -117,7 +117,7 @@ VERIFIED_CANDIDATE_SHA256=$(shasum -a 256 mysql-candidate-stage-verified.json | 
 
 核对原派发键仍指向同一运行，运行状态为 `cancelled`，准入状态为 `released`，`workspace_cleaned_at` 为 `NULL`。该用例只有一条已取消的 Runner 任务，领取次数为零，无 Runner 事件和工作区清理回执。按原运行确定的唯一队列票据已释放。
 
-此场景到预检为止，候选库保持离线。对账写入、启写及启写后恢复留待 4.4 验收，跳过下文的写入和接管步骤。
+后续 CI `49604319099` 在同类隔离拓扑继续完成 054 目录、055 历史写入与无源复核，以及 056 受限 Worker 心跳和读回。演练按下文的分角色授权流程进行，并核对原始派发指纹、零尝试终态和原生纳秒证据。通用 API 启写和启写后恢复继续按 4.4 验收。 [055 与 056 认证三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49604319099)。
 
 ## 安装候选库 Runner 历史目录 054
 

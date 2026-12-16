@@ -1577,7 +1577,7 @@ Runner 工作区用例通过竞态测试。在原工作区写入返工意见时�
 
 候选 `c0ea6ec9` 在 ARM64 认证三库 CI 通过。真实 Worker 发布任务后，API 在 Runner 首次领单前取消。独立 MySQL 候选保留原 Run、派发键和零尝试取消任务，工作区清理时间为 SQL `NULL`，对账核对一份释放票据和零份清理回执。无源复核逐字节复现暂存回执，源 MySQL 保持停写。专项耗时 10.71 秒，测试、夹具和清理退出码均为 0。常规 v3 恢复与运行中取消也在同一作业通过。该类写入的最终对账、候选启写和启写后回退继续按 4.4 验收。 [真库回执](scylladb-zero-attempt-reverse-verification-receipt.json) · [三库 CI](https://github.com/bingocatlion/agent-task/actions/runs/49594266919)。
 
-候选 `b6725304` 将同一真库用例推进到 SQL 054 目录、055 历史写入与无源复核，以及 056 守卫下的真实 Worker。时间精度例外只允许原始归档能够逐列核实的零尝试取消历史，保留原纳秒证据及既有写入围栏。本地存储回归、CLI 编译和脚本语法通过，认证三库作业已启动。 [055 和 056 验收回执](scylladb-zero-attempt-reverse-verification-receipt.json) · [认证三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49604319099)。
+候选 `b6725304` 将同一真库用例推进到 SQL 054 目录、055 历史写入与无源复核，以及 056 守卫下的真实 Worker。时间精度例外只允许原始归档能够逐列核实的零尝试取消历史，保留原纳秒证据及既有写入围栏。本地回归和 ARM64 认证三库 CI 均通过。专项耗时 28.07 秒，独立 Worker 进程耗时 3.55 秒。三套夹具正常清理。056 守卫只允许受限 Worker，通用 API 启写和启写后回退继续按 4.4 验收。 [055 和 056 验收回执](scylladb-zero-attempt-reverse-verification-receipt.json) · [认证三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49604319099)。
 
 ### 4.4 ScyllaDB v26 将已审计项目数据迁回
 

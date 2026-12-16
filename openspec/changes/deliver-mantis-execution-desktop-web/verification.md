@@ -1171,3 +1171,9 @@ MySQL 8.4.13 和 ScyllaDB 2025.1.17 认证 TLS RF1 分别使用全新夹具复�
 ### 4.4 MongoDB v3 回迁接管后的原生派发
 
 MySQL 8.4.13、认证 TLS MongoDB 7.0.34 和独立 MySQL 8.4.13 候选的真库验收通过。用执行仓储发布并结算一个沿用原 Task ID 的首发和一个 75 字符 ID 的重跑。候选以 SQL 058 保留 6 条尝试、3 条 Task、5 条 Run。原回执和带纳秒时间的 Run BSON 按原字节存档，独立验证拒绝原生证据篡改。授权后实际候选 Worker 写入心跳，旧 MongoDB 全局停写与原 MySQL 冻结仍有效。首轮因工作流正常补默认值而拒绝。按执行服务的规则核验已认证原版本后通过。定时派发、未结算历史、ScyllaDB 派发账本、远程容量和正式发布仍待验收。 [三库验收回执](../port-execution-storage-and-sdk/mongodb-mysql-native-issue-roundtrip-verification-receipt.json)。
+
+### 7.6 同一候选的本地安装与团队部署
+
+干净提交 199ce4dc 分别构建 macOS arm64 自签 DMG 和团队 Web 归档。DMG 通过镜像校验及实装签名校验。WKWebView 打开迁移后的项目，Hub SQLite 从 009 升到 062，历史迁移、Keychain 和重启数据均保留。无 Docker 的 Terminal Runner 完成任务及清单回写。验收同时覆盖迁移中断回滚、审计摘要冲突和未授权访问。签名范围为本地自签。 [安装与部署回执](release-candidate-199ce4dc-verification-receipt.json) · [安装说明](../../../docs/mantis/development.md#执行数据库和安装介质)。
+
+团队归档核对 178 个文件的摘要。真实 Chrome 与随包服务及 Shell Runner 走通派发、执行和网页审批，原 Hub 任务进入待审核，产物保留原尝试关联。浏览器核对 86 次请求及只读成员、跨项目和撤销凭证的写入拒绝。本轮归档复验使用 macOS arm64 隔离 SQLite。Linux PostgreSQL 容量沿用第 7.5 节独立作业。各数据库后端的启写与恢复继续按 PORT 验收。 [部署与回退指南](../../../docs/mantis/team-deployment.md#门户兼容与灰度回退) · [Linux 容量证据](https://github.com/bingocatlion/agent-task/actions/runs/49494789681)。

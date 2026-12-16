@@ -1,0 +1,145 @@
+{
+  "date": "2026-12-16",
+  "task": "7.6",
+  "sourceSHA": "199ce4dc0483539e3ba37c80c9709bf197935231",
+  "sourceModified": false,
+  "teamWeb": {
+    "artifact": "mantis-team.tar.gz",
+    "sizeBytes": 160110730,
+    "sha256": "f8464027662d91e37178d446bab832977ee1c8ce2b4bb2d3c57be12ccc07731d",
+    "version": {
+      "sourceRevision": "199ce4dc0483539e3ba37c80c9709bf197935231",
+      "sourceModified": false,
+      "os": "darwin",
+      "architecture": "arm64"
+    },
+    "manifestEntriesVerified": 178,
+    "runtime": "macOS arm64, system Chrome, isolated SQLite and packaged Shell Runner",
+    "browser": {
+      "mount": "/team/mantis/",
+      "login": "cookie",
+      "logout": "cleared",
+      "oauthReturn": "run-1797357134921747000",
+      "routeAudit": {
+        "requests": 86,
+        "operations": [
+          "approveRunNode",
+          "finishTeamPortalSignIn",
+          "getExecutionSession",
+          "getRun",
+          "getTeamPortalConfig",
+          "getTeamPortalSession",
+          "invokeTeamExecutionMcp",
+          "listProjects",
+          "listRunLogs",
+          "listRunTelemetry",
+          "listRuns",
+          "signInExecutionWithPassword",
+          "signOutExecution",
+          "startTeamPortalSignIn",
+          "streamRun",
+          "streamRunBrowser"
+        ]
+      },
+      "portalBootstrap": {
+        "path": "/team/mantis/api/mantis-portal",
+        "session": "/team/mantis/api/mantis-portal/session",
+        "noStore": true,
+        "wasm": true
+      },
+      "portalChat": {
+        "mcp": "/team/mantis/execution/mcp",
+        "mcpStatus": 200,
+        "rpcId": 22,
+        "toolError": false,
+        "stream": "/team/mantis/api/runs/run-1797357134921747000/browser/stream",
+        "browserState": true
+      },
+      "protocolPreflight": {
+        "supported": 1,
+        "rejected": [
+          "missing",
+          2
+        ],
+        "businessRequestsWhileBlocked": 0,
+        "retry": "signed-in"
+      },
+      "rejectedCallbackReplay": true,
+      "viewerWrite": 403,
+      "crossProjectWrite": 403,
+      "revokedProject": 403,
+      "revokedHubCredential": 403,
+      "rustWasmAssets": [
+        "/team/mantis/assets/mantis_execution_bg-BGpqmozh.wasm"
+      ],
+      "dispatchLinks": {
+        "task": "t_a4a69ce7a7158c2efc09eb22dcf4cb1dad0ee906eb6b30da7f046f6cf4ff83b0",
+        "runner": "runner-WzKsvBYQAsLcdu46",
+        "original": "portal-receipt-original",
+        "originalRun": "run-1797357136352886000",
+        "latest": "portal-receipt-replacement",
+        "latestRun": "run-1797357144049930000",
+        "webTask": "t_f291cefffbdd00eed7821eead034da4ae4ecbb41aac0b74a62b7738348da18da"
+      },
+      "browserDispatch": {
+        "task": "t_f291cefffbdd00eed7821eead034da4ae4ecbb41aac0b74a62b7738348da18da",
+        "run": "run-1797357149040986000",
+        "request": "runner-dispatch-a557720f9deac15cb321dfc50b9373cc",
+        "originalAttempt": 1,
+        "taskStatus": "review",
+        "artifactSHA256": "9dfaf6495f4a60fb8adc3e6b9c07269ab4fd493ad7dddceaa913061343561bc5"
+      }
+    },
+    "buildLog": "mantis-team-candidate-199ce4dc-build.log",
+    "checkLog": "mantis-team-candidate-199ce4dc-verify.log",
+    "installLog": "mantis-team-candidate-199ce4dc-package-browser.log"
+  },
+  "localDesktop": {
+    "artifact": "Mantis-0.1.0-macOS-arm64-199ce4dc.dmg",
+    "sizeBytes": 160168979,
+    "sha256": "4cc769f19381f2a3db83de4c4c3406e72e16062a7dfdc239ab1d598071763157",
+    "runtime": "macOS arm64, installed WKWebView, packaged Terminal Runner",
+    "signing": "ad hoc",
+    "notarized": false,
+    "imageAndInstalledSignatureVerified": true,
+    "installation": {
+      "fresh_schema": 62,
+      "upgraded_from": 9,
+      "upgraded_to": 62,
+      "old_migrations_preserved": 9,
+      "restart_ledger_unchanged": true,
+      "package_served_web_assets": true,
+      "unauthenticated_access_rejected": true,
+      "checksum_mismatch_rejected": true,
+      "keychain_upgrade": true,
+      "restart_data_preserved": true,
+      "installed_webview_selected_migrated_project": true,
+      "relocated_after_dmg_install": true,
+      "image_sha256": "4cc769f19381f2a3db83de4c4c3406e72e16062a7dfdc239ab1d598071763157",
+      "docker_available": false,
+      "runner": {
+        "task": "t_3fd2743dcc6c20402423240a9b9f6d8f7e589c3af5858a08825a1bc5a252317a",
+        "run": "run-1797392577900323000",
+        "runner": "runner-h3j1bsVzWcNx1JyL",
+        "checklist": "synced",
+        "executor": "terminal",
+        "crash_recovery_pids": {},
+        "restart": "same-runner-port-and-records",
+        "schema_versions": [
+          62,
+          2
+        ],
+        "migration_recovery": "uncommitted-ddl-rolled-back",
+        "startup_conflicts": [
+          "directory-lock",
+          "port",
+          "read-only"
+        ]
+      }
+    },
+    "buildLog": "mantis-desktop-199ce4dc-build.log",
+    "checkLog": "mantis-desktop-199ce4dc-verify.log",
+    "installLog": "mantis-desktop-199ce4dc-installed-runner.log"
+  },
+  "separateLinuxCapacityEvidence": "https://github.com/bingocatlion/agent-task/actions/runs/49494789681"
+}

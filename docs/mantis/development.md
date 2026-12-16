@@ -115,11 +115,11 @@ make mantis-execution-db-upgrade
 
 用 `MANTIS_EXECUTION_SQLITE_PATH` 指定已有执行文件。切换 MySQL 时加上 `MANTIS_EXECUTION_DB_DRIVER=mysql`，并通过服务环境提供 `AGENTFLOW_MYSQL_DSN`。状态输出包含版本、文件名、SHA-256 和批次。执行进程在审计通过后打开数据库。MySQL 初始化、旧库登记、升级中断与恢复见 [团队部署](team-deployment.md#执行服务与-runner)。
 
-当前本地验收版本为 **0.1.0**。本地自签发布构建使用 `APPLE_SIGNING_IDENTITY=- npm --prefix mantis/web run desktop -- build --ci --bundles app -- --locked`。将 `mantis/web/src-tauri/target/release/bundle/macos/Mantis.app` 和指向 `/Applications` 的链接放进独立目录，再用 `hdiutil create -volname 'Mantis 0.1.0' -srcfolder <目录> -format UDZO <输出映像>` 创建 DMG。
+当前本地验收版本为 **0.1.0**。macOS arm64 可运行 `make mantis-package-desktop MANTIS_TAURI_FLAGS='--bundles app,dmg'` 同时生成自签应用和 DMG。手工制作映像时，本地构建可使用 `APPLE_SIGNING_IDENTITY=- npm --prefix mantis/web run desktop -- build --ci --bundles app -- --locked`。将 `mantis/web/src-tauri/target/release/bundle/macos/Mantis.app` 和指向 `/Applications` 的链接放进独立目录，再用 `hdiutil create -volname 'Mantis 0.1.0' -srcfolder <目录> -format UDZO <输出映像>` 创建 DMG。
 
 用 `hdiutil verify` 校验映像。运行 `python3 -B e2e/mantis/desktop-package.py <Mantis.dmg> --verify-runner` 从只读映像实际复制应用，复验冷启动、旧库升级、重启审计和无 Docker 的随包 Terminal Runner。签名范围和制品 SHA-256 见 [自签安装验收](../../openspec/changes/deliver-mantis-execution-desktop-web/verification.md#72-macos-arm64-自签安装)。
 
-对于新候选，应一同保留构建时的源码输入清单、DMG 摘要和安装回执。比较 `desktop-package.py` 的 `image_sha256` 与实际 DMG 摘要，使用签名范围对应的环境验证升级及清单回写。共享源码在冻结后更新时，以冻结清单确认制品版本。 [macOS 新候选实装回执](../../openspec/changes/deliver-mantis-execution-desktop-web/local-macos-frozen-release-verification-receipt.json)。
+对于新候选，应一同保留构建时的源码输入清单、DMG 摘要和安装回执。比较 `desktop-package.py` 的 `image_sha256` 与实际 DMG 摘要，使用签名范围对应的环境验证升级及清单回写。共享源码在冻结后更新时，以冻结清单确认制品版本。 [同一候选的安装与团队部署回执](../../openspec/changes/deliver-mantis-execution-desktop-web/release-candidate-199ce4dc-verification-receipt.json) · [上一份 macOS 实装回执](../../openspec/changes/deliver-mantis-execution-desktop-web/local-macos-frozen-release-verification-receipt.json)。
 
 Windows x64 的安装验收由 GitHub Actions 的 `Mantis Windows installation` 工作流执行。工作流构建 NSIS 安装包，在临时目录安装并启动桌面应用，核对原生 WebView、随包 Hub、SQL 009 升级、重启和账本校验。可在专用 Windows 测试账号下用 `python e2e/mantis/desktop-windows.py <setup.exe>` 复验同一安装包。工作流核对当次安装包的 SHA-256 后上传 JSON 验收记录。
 

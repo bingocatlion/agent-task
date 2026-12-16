@@ -32,7 +32,7 @@ const (
 	runEntries           = "execution_run_entries"
 	admissionGates       = "execution_admission_gates"
 	schemaHistory        = "execution_schema_history"
-	schemaVersion        = 25
+	schemaVersion        = 26
 	artifactBlobs        = "execution_run_artifact_blobs"
 	artifactChunks       = "execution_run_artifact_chunks"
 )
@@ -48,6 +48,7 @@ type catalog struct {
 	BackfillRunAccess             bool
 	BackfillRunLineage            bool
 	BackfillRunWorkspaceConsumers bool
+	BackfillTAPDIssueIdentity     bool
 }
 
 type catalogIndex struct {
@@ -190,6 +191,8 @@ func offlineIssueCatalog(version int) string {
 		return "Issue calendar"
 	case 21:
 		return "Project schedule"
+	case tapdIssueCatalogVersion:
+		return "TAPD issue identity"
 	default:
 		return ""
 	}
@@ -256,6 +259,11 @@ func installMigration(ctx context.Context, db *mongo.Database, plan migration) e
 	}
 	if plan.BackfillRunWorkspaceConsumers {
 		if err := backfillRunWorkspaceConsumers(ctx, db); err != nil {
+			return err
+		}
+	}
+	if plan.BackfillTAPDIssueIdentity {
+		if err := backfillTAPDIssueIdentities(ctx, db); err != nil {
 			return err
 		}
 	}

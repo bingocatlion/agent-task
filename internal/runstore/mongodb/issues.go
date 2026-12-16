@@ -31,7 +31,8 @@ var _ issuestore.ScopedContentStore = (*IssuesRepo)(nil)
 
 // IssuesRepo holds issue records, project scope, comments, and attachments.
 type IssuesRepo struct {
-	db *mongo.Database
+	db          *mongo.Database
+	tapdIndexed bool
 }
 
 func OpenIssuesRepo(ctx context.Context, db *mongo.Database) (*IssuesRepo, error) {
@@ -42,7 +43,7 @@ func OpenIssuesRepo(ctx context.Context, db *mongo.Database) (*IssuesRepo, error
 	if _, err := auditDispatchSchema(ctx, db); err != nil {
 		return nil, err
 	}
-	return &IssuesRepo{db: db}, nil
+	return &IssuesRepo{db: db, tapdIndexed: true}, nil
 }
 
 type issueDoc struct {
@@ -54,6 +55,8 @@ type issueDoc struct {
 	Images           []issueImageDoc `bson:"images,omitempty"`
 	Deleting         bool            `bson:"deleting,omitempty"`
 	DispatchSequence int64           `bson:"dispatch_sequence,omitempty"`
+	TAPDIdentity     *tapdIdentity   `bson:"tapd_identity,omitempty"`
+	TAPDClaim        string          `bson:"tapd_claim,omitempty"`
 }
 
 func (doc issueDoc) issue() (domain.Issue, error) {
@@ -286,9 +289,16 @@ func (r *IssuesRepo) saveIssue(ctx context.Context, issue domain.Issue, previous
 			return domain.Issue{}, err
 		}
 	}
+	clarification := issue.Clarification
 	issue, err = issuestore.PrepareIssueForSave(issue, old, exists, fromSync, time.Now().UTC())
 	if err != nil {
 		return domain.Issue{}, err
+	}
+	if fromSync {
+		// Native TAPD writes start from the locked issue. A reimport can
+		// deliberately reset the code session after a checkout change.
+		issue.Clarification.SessionID = clarification.SessionID
+		issue.Clarification.SessionUserID = clarification.SessionUserID
 	}
 	projectWorkflow := ""
 	if issue.AssigneeUserID == 0 || (!issue.WithoutSOP() && issue.WorkflowID == "") {
@@ -312,7 +322,10 @@ func (r *IssuesRepo) saveIssue(ctx context.Context, issue domain.Issue, previous
 	}
 	issue.AssigneeUserID = max(0, issue.AssigneeUserID)
 	doc := issueDoc{ID: issue.ID, ProjectID: issue.ProjectID, Number: issue.Number, AssigneeUserID: issue.AssigneeUserID,
-		Images: previous.Images, DispatchSequence: previous.DispatchSequence}
+		Images: previous.Images, DispatchSequence: previous.DispatchSequence, TAPDIdentity: previous.TAPDIdentity, TAPDClaim: previous.TAPDClaim}
+	if err := r.prepareTAPDWriteIdentity(ctx, &doc, issue, old, fromSync); err != nil {
+		return domain.Issue{}, err
+	}
 	doc.Payload, err = json.Marshal(issue)
 	if err != nil {
 		return domain.Issue{}, errors.New("cannot encode issue payload")

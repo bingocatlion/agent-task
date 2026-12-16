@@ -67,7 +67,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	stores := &ExecutionStores{
 		Runs: &RunsRepo{db: db}, Instances: &EngineInstancesRepo{db: db}, Runners: &RunnersRepo{db: db},
 		Projects: &ProjectsRepo{db: db}, Accounts: &AccountsRepo{db: db}, Tokens: &TokensRepo{db: db},
-		Assets: &AssetsRepo{db: db}, Issues: &IssuesRepo{db: db}, Repositories: &RepositoriesRepo{db: db},
+		Assets: &AssetsRepo{db: db}, Issues: &IssuesRepo{db: db, tapdIndexed: audit.Version >= tapdIssueCatalogVersion && stageVersion == 0}, Repositories: &RepositoriesRepo{db: db},
 		ProjectCredentials: &ProjectCredentialsRepo{db: db}, GitHTTPS: &GitHTTPSRepo{db: db, keys: keys},
 		BusinessDomains:  &BusinessDomainsRepo{db: db},
 		Notifications:    &NotificationsRepo{db: db, keys: keys},

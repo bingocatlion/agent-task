@@ -19,6 +19,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/engine"
 	"agentflow/internal/gitwork"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/managedcli"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runtime"
@@ -191,7 +192,7 @@ func (h *streamHandlers) chatClarify(c *gin.Context) {
 			}
 			repositories = append(repositories, repository)
 		}
-		if err := normalizeIssueRepositoryBranches(&issue, repositories); err != nil {
+		if err := issuestore.NormalizeRepositoryBranches(&issue, repositories); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
 		}

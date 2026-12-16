@@ -41,20 +41,22 @@ type issuesHandlers struct {
 	stream *streamHandlers
 }
 
+type tapdIssueImportRequest struct {
+	ProjectID          string            `json:"projectId"`
+	URL                string            `json:"url"`
+	WorkflowID         string            `json:"workflowId"`
+	RepositoryID       string            `json:"repositoryId"`
+	RepositoryIDs      []string          `json:"repositoryIds"`
+	BaseBranch         *string           `json:"baseBranch"`
+	RepositoryBranches map[string]string `json:"repositoryBranches"`
+}
+
 func (h issuesHandlers) importTAPD(c *gin.Context) {
 	if _, supported := h.issueLifecycleStorage(); !supported {
 		respond(c, issueLifecycleUnavailable())
 		return
 	}
-	var req struct {
-		ProjectID          string            `json:"projectId"`
-		URL                string            `json:"url"`
-		WorkflowID         string            `json:"workflowId"`
-		RepositoryID       string            `json:"repositoryId"`
-		RepositoryIDs      []string          `json:"repositoryIds"`
-		BaseBranch         *string           `json:"baseBranch"`
-		RepositoryBranches map[string]string `json:"repositoryBranches"`
-	}
+	var req tapdIssueImportRequest
 	if !decode(c, &req) {
 		return
 	}
@@ -388,6 +390,15 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			// Only the server records audit entries for a newly created issue.
 			v.Operations = nil
 			keepExistingTrackerBinding(&v, domain.Issue{})
+		}
+		if _, scopedTAPD := storage.(issuestore.TAPDIssues); scopedTAPD {
+			if found && existing.Source == "tapd" {
+				v.Source, v.ExternalRef = existing.Source, existing.ExternalRef
+			} else if strings.EqualFold(strings.TrimSpace(v.Source), "tapd") ||
+				v.ExternalRef != nil && strings.EqualFold(strings.TrimSpace(v.ExternalRef.Source), "tapd") {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "请使用 TAPD 导入入口绑定外部工作项"})
+				return
+			}
 		}
 		if !found && !repo.IssueBoundToTracker(v) {
 			target := strings.ToLower(strings.TrimSpace(req.SyncTarget))
@@ -824,7 +835,7 @@ func (h issuesHandlers) bindIssueRepositories(v *domain.Issue) error {
 		}
 		repositories = append(repositories, repository)
 	}
-	if err := normalizeIssueRepositoryBranches(v, repositories); err != nil {
+	if err := issuestore.NormalizeRepositoryBranches(v, repositories); err != nil {
 		return err
 	}
 	if len(ids) > 0 {
@@ -981,29 +992,8 @@ func (h issuesHandlers) bindRequirementPlaybook(issue *domain.Issue) {
 	if issue == nil || !domain.IsRequirementWorkItem(*issue) || issue.WithoutSOP() {
 		return
 	}
-	project, ok := h.executionProject(issue.ProjectID)
-	if !ok {
-		return
-	}
-	if id := strings.TrimSpace(issue.PlaybookID); id != "" {
-		if _, found := project.Playbook(id); !found {
-			issue.PlaybookID = ""
-		}
-	}
-	if strings.TrimSpace(issue.PlaybookID) == "" {
-		if book, found := project.DefaultPlaybook(); found {
-			issue.PlaybookID = book.ID
-		}
-	}
-	book, found := project.Playbook(issue.PlaybookID)
-	if !found {
-		book, found = project.DefaultPlaybook()
-	}
-	if !found || len(book.Bindings) == 0 {
-		return
-	}
-	if strings.TrimSpace(issue.WorkflowID) == "" {
-		issue.WorkflowID = book.Bindings[0].WorkflowID
+	if project, ok := h.executionProject(issue.ProjectID); ok {
+		issuestore.BindRequirementPlaybook(issue, project)
 	}
 }
 

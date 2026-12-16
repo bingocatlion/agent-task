@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -1056,8 +1057,12 @@ func (s *Service) ResyncTAPDIssue(store IssueStoreAdapter, issue domain.Issue) (
 // callTAPDRecordGet fetches the single TAPD story/bug/task id through the
 // kind-specific *_get tool and returns the raw tool result.
 func callTAPDRecordGet(client *MCPClient, kind, workspaceID, id string) (string, error) {
+	return callTAPDRecordGetContext(context.Background(), client, kind, workspaceID, id)
+}
+
+func callTAPDRecordGetContext(ctx context.Context, client *MCPClient, kind, workspaceID, id string) (string, error) {
 	toolName, fields := tapdReadTool(kind)
-	return client.CallTool("proxy_execute_tool", map[string]any{
+	return client.CallToolContext(ctx, "proxy_execute_tool", map[string]any{
 		"tool_name": toolName,
 		"tool_args": map[string]any{
 			"workspace_id": workspaceID,
@@ -1157,19 +1162,6 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 	if kind == "task" {
 		issueKind = "requirement"
 	}
-	// TAPD handlers are stored in owner for stories/tasks and current_owner for bugs.
-	assignee := st.Owner
-	if kind == "bug" {
-		assignee = st.CurrentOwner
-	}
-	status := tapdStatusToStatus(st.Status)
-	priority := tapdPriority(st.Priority)
-	if kind == "bug" {
-		status = tapdBugStatusToStatus(st.Status)
-	} else if kind == "task" {
-		status = tapdTaskStatusToStatus(st.Status)
-		priority = tapdTaskPriority(st.PriorityLabel)
-	}
 	existing, found := findTAPDRecord(store, st.ID, externalType, workspaceID)
 	if gateClarification && found && existing.ProjectID != "" && existing.ProjectID != projectID {
 		return domain.Issue{}, apperr.New(apperr.Conflict, "该 TAPD 工作项已绑定其他项目")
@@ -1191,26 +1183,8 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 	if workspaceID == "" && found && existing.ExternalRef != nil {
 		workspaceID = tapdWorkspaceFromURL(existing.ExternalRef.ExternalURL)
 	}
-	issue := domain.Issue{
-		ID:          issueID,
-		ProjectID:   projectID,
-		Title:       st.Name,
-		Description: st.Description,
-		Priority:    priority,
-		Status:      status,
-		CloseSource: closeSourceForStatus(status),
-		Kind:        issueKind,
-		Source:      "tapd",
-		ExternalRef: &domain.ExternalRef{
-			Source:        "tapd",
-			ExternalID:    st.ID,
-			ExternalURL:   tapdWorkItemURL(workspaceID, externalType, st.ID),
-			ExternalState: st.Status,
-			ExternalType:  externalType,
-			SyncedAt:      time.Now().UTC(),
-			Imported:      gateClarification,
-		},
-	}
+	issue, assignee := tapdIssueContent(st, workspaceID, externalType, issueKind, gateClarification, time.Now().UTC())
+	issue.ID, issue.ProjectID = issueID, projectID
 	if found {
 		applyExistingIssue(&issue, existing)
 		if issue.AssigneeUserID == 0 {
@@ -1229,6 +1203,41 @@ func (s *Service) upsertTAPDRecord(store IssueStoreAdapter, projectID, workspace
 		return stored, nil
 	}
 	return issue, nil
+}
+
+func tapdIssueContent(st tapdStory, workspaceID, externalType, issueKind string, imported bool, at time.Time) (domain.Issue, string) {
+	// TAPD handlers are stored in owner for stories/tasks and current_owner for bugs.
+	assignee := st.Owner
+	if externalType == "bug" {
+		assignee = st.CurrentOwner
+	}
+	status := tapdStatusToStatus(st.Status)
+	priority := tapdPriority(st.Priority)
+	if externalType == "bug" {
+		status = tapdBugStatusToStatus(st.Status)
+	} else if externalType == "task" {
+		status = tapdTaskStatusToStatus(st.Status)
+		priority = tapdTaskPriority(st.PriorityLabel)
+	}
+	issue := domain.Issue{
+		Title:       st.Name,
+		Description: st.Description,
+		Priority:    priority,
+		Status:      status,
+		CloseSource: closeSourceForStatus(status),
+		Kind:        issueKind,
+		Source:      "tapd",
+		ExternalRef: &domain.ExternalRef{
+			Source:        "tapd",
+			ExternalID:    st.ID,
+			ExternalURL:   tapdWorkItemURL(workspaceID, externalType, st.ID),
+			ExternalState: st.Status,
+			ExternalType:  externalType,
+			SyncedAt:      at,
+			Imported:      imported,
+		},
+	}
+	return issue, assignee
 }
 
 type tapdUserDirectory interface {

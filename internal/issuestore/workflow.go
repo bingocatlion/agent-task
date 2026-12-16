@@ -47,3 +47,29 @@ func BindDefaultWorkflow(issue *domain.Issue, projectWorkflowID, projectIssueWor
 	}
 	issue.WorkflowID = DefaultWorkflowID(issue.Source, issue.Kind)
 }
+
+func BindRequirementPlaybook(issue *domain.Issue, project domain.Project) {
+	if issue == nil || !domain.IsRequirementWorkItem(*issue) || issue.WithoutSOP() {
+		return
+	}
+	if id := strings.TrimSpace(issue.PlaybookID); id != "" {
+		if _, found := project.Playbook(id); !found {
+			issue.PlaybookID = ""
+		}
+	}
+	if strings.TrimSpace(issue.PlaybookID) == "" {
+		if book, found := project.DefaultPlaybook(); found {
+			issue.PlaybookID = book.ID
+		}
+	}
+	book, found := project.Playbook(issue.PlaybookID)
+	if !found {
+		book, found = project.DefaultPlaybook()
+	}
+	if !found || len(book.Bindings) == 0 {
+		return
+	}
+	if strings.TrimSpace(issue.WorkflowID) == "" {
+		issue.WorkflowID = book.Bindings[0].WorkflowID
+	}
+}

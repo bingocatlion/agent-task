@@ -1,0 +1,8 @@
+{
+  "version": 26,
+  "backfillTAPDIssueIdentity": true,
+  "indexes": [
+    {"collection": "execution_issues", "name": "execution_issue_tapd_identity", "fields": ["tapd_identity.external_ids", "tapd_identity.kind", "tapd_identity.workspace", "_id"]},
+    {"collection": "execution_issues", "name": "execution_issue_tapd_claim", "fields": ["tapd_claim"], "unique": true, "partialNonEmptyString": "tapd_claim"}
+  ]
+}

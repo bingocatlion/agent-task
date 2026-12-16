@@ -209,7 +209,7 @@ func (d deps) fixedIssueDispatchInput(ctx context.Context, issue domain.Issue, p
 	if len(repositories) > 0 && legacyIssueDefaultBranch(issue.BaseBranch, repositories[0]) {
 		issue.BaseBranch = ""
 	}
-	if err := normalizeIssueRepositoryBranches(&issue, repositories); err != nil {
+	if err := issuestore.NormalizeRepositoryBranches(&issue, repositories); err != nil {
 		return nil, "", apperr.New(apperr.Invalid, err.Error())
 	}
 	selected := make([]domain.RepositoryContext, 0, len(repositories))

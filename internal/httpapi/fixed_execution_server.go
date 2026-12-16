@@ -254,6 +254,10 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	g.GET("/api/issues/:id", issues.issue)
 	g.GET("/api/issues/:id/images/:imageId", issues.issue)
 	g.POST("/api/issues/:id/comments", issues.issue)
+	if tapd, ok := storage.Issues.(issuestore.TAPDIssues); ok && tapd.TAPDIssueSyncAvailable() {
+		g.POST("/api/issues/import-tapd", issues.syncFixedTAPD(tapd, true))
+		g.POST("/api/issues/:id/resync-tapd", issues.syncFixedTAPD(tapd, false))
+	}
 	if issues.fixedIssueDispatchAvailable() {
 		g.POST("/api/issues/:id/dispatch", issues.dispatchFixedIssue)
 		g.GET("/api/issues/:id/runs", issues.fixedIssueRuns)

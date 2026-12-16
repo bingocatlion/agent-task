@@ -25,14 +25,19 @@ var errRecovery = errors.New("SQL 061 requires an exact locked recovery operatio
 // accounts. Losing a connection never releases the slot to another operation.
 type RecoveryTransaction struct {
 	tx       *sql.Tx
-	issuer   bool
-	readOnly bool
 	binding  string
 	intent   ScyllaMySQLReturnIntent
 	stage    ScyllaMySQLReverseCandidateReceipt
-	baseline *ScyllaMySQLActivationBaselineIntent
+	scyllaRecoveryMode
 	check    func(context.Context) error
 	complete bool
+}
+
+type scyllaRecoveryMode struct {
+	issuer   bool
+	readOnly bool
+	baseline *ScyllaMySQLActivationBaselineIntent
+	ordinary *ScyllaMySQLOrdinaryReturnIntent
 }
 
 func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLReturnIntent, issuer bool) error {
@@ -63,16 +68,16 @@ func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLRe
 type ScyllaRecoveryInspection func(*RecoveryTransaction, *sql.Tx, ScyllaMySQLReverseCandidateReceipt, []ScyllaMySQLNativeRow) error
 
 func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer bool, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
-	return withScyllaRecovery(ctx, db, i, issuer, false, nil, source, use)
+	return withScyllaRecovery(ctx, db, i, scyllaRecoveryMode{issuer: issuer}, source, use)
 }
 
 // InspectCommittedScyllaRecovery holds a global read lock on the persistently
 // frozen candidate while checking both source fences and the committed result.
 func InspectCommittedScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
-	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i, false, true, nil, source, use))
+	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i, scyllaRecoveryMode{readOnly: true}, source, use))
 }
 
-func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer, readOnly bool, baseline *ScyllaMySQLActivationBaselineIntent, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
+func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, mode scyllaRecoveryMode, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
 	if db == nil || source == nil || use == nil || i.Validate() != nil {
 		return errRecovery
 	}
@@ -82,18 +87,21 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	defer unlock()
 	checkAccount := func(ctx context.Context, q mysqlReverseQueries) error {
-		if baseline != nil {
-			return checkScyllaMySQLBaselineAccount(ctx, q, *baseline, !readOnly)
+		if mode.ordinary != nil {
+			return checkScyllaMySQLOrdinaryReturnAccount(ctx, q, *mode.ordinary, !mode.readOnly)
 		}
-		if readOnly {
+		if mode.baseline != nil {
+			return checkScyllaMySQLBaselineAccount(ctx, q, *mode.baseline, !mode.readOnly)
+		}
+		if mode.readOnly {
 			return checkScyllaMySQLFrozenReader(ctx, q, i)
 		}
-		return recoveryAccount(ctx, q, i, issuer)
+		return recoveryAccount(ctx, q, i, mode.issuer)
 	}
 	if err := checkAccount(ctx, conn); err != nil {
 		return err
 	}
-	if readOnly {
+	if mode.readOnly {
 		if err := lockScyllaMySQLCandidateSnapshot(ctx, conn); err != nil {
 			return err
 		}
@@ -102,7 +110,13 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 		return err
 	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
+	isolation := sql.LevelRepeatableRead
+	if mode.ordinary != nil && !mode.readOnly {
+		// Recheck current grant tables immediately before committing the
+		// decision, after the pinned source callback finishes its readback.
+		isolation = sql.LevelReadCommitted
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: isolation, ReadOnly: mode.readOnly})
 	if err != nil {
 		return err
 	}
@@ -112,8 +126,13 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 			return err
 		}
 	}
-	if baseline != nil {
-		if err := checkScyllaMySQLBaselineCatalog(ctx, tx); err != nil {
+	if mode.baseline != nil {
+		if err := checkScyllaMySQLActivationCatalog(ctx, tx, scyllaMySQLActivationBaselineTable); err != nil {
+			return err
+		}
+	}
+	if mode.ordinary != nil {
+		if err := checkScyllaMySQLActivationCatalog(ctx, tx, scyllaMySQLOrdinaryReturnTable); err != nil {
 			return err
 		}
 	}
@@ -129,8 +148,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		return errRecovery
 	}
 	checkpointJournals := []string{recoveryGrantTable, recoveryReceiptTable}
-	if readOnly || baseline != nil {
+	if mode.readOnly || mode.baseline != nil {
 		checkpointJournals = append(checkpointJournals, scyllaMySQLActivationBaselineTable)
+	}
+	if mode.readOnly || mode.ordinary != nil {
+		checkpointJournals = append(checkpointJournals, scyllaMySQLOrdinaryReturnTable)
 	}
 	if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
 		return err
@@ -153,7 +175,7 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		if committed || recheck == nil || !migrationDigestPattern.MatchString(binding) || input.Proof != stage.Source || input.NativeSnapshotSHA256 != stage.NativeSnapshotSHA256 || mysqlReverseHash(input.OriginalServerUUID) != stage.OriginalMySQLServerSHA256 {
 			return errRecovery
 		}
-		t := &RecoveryTransaction{tx: tx, issuer: issuer, readOnly: readOnly, binding: binding, intent: i, stage: stage, baseline: baseline}
+		t := &RecoveryTransaction{tx: tx, scyllaRecoveryMode: mode, binding: binding, intent: i, stage: stage}
 		t.check = func(ctx context.Context) error {
 			if err := recheck(ctx); err != nil {
 				return err
@@ -168,6 +190,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		}
 		if !t.complete {
 			return errRecovery
+		}
+		if mode.ordinary != nil && !mode.readOnly {
+			if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
+				return err
+			}
 		}
 		if err := t.check(ctx); err != nil {
 			return err

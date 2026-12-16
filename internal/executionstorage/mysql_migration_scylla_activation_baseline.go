@@ -60,7 +60,7 @@ func ProcessScyllaMySQLActivationBaseline(ctx context.Context, db *sql.DB, i Scy
 	if err := i.Validate(); err != nil {
 		return err
 	}
-	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i.Return, false, !write, &i, source, use))
+	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i.Return, scyllaRecoveryMode{readOnly: !write, baseline: &i}, source, use))
 }
 
 func checkScyllaMySQLBaselineAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLActivationBaselineIntent, write bool) error {
@@ -70,13 +70,22 @@ func checkScyllaMySQLBaselineAccount(ctx context.Context, q mysqlReverseQueries,
 		}
 		return checkMySQLReverseRuntimeAccountLocked(ctx, q, i.ProspectiveRuntime)
 	}
+	return checkScyllaMySQLActivationAppendAccount(ctx, q, i, scyllaMySQLActivationBaselineTable, nil)
+}
+
+func checkScyllaMySQLActivationAppendAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLActivationBaselineIntent,
+	journal string, metadata func(string, string) bool,
+) error {
 	c := i.Return.Stage.Candidate
 	hasInsert := false
 	if err := checkScyllaMySQLCandidateScope(ctx, q, c, i.Return.OperatorAccount, true, func(_, priv, object string) bool {
 		if object == "`performance_schema`.`persisted_variables`" {
 			return priv == "SELECT"
 		}
-		allowed := scyllaMySQLBaselineInsertGrant(priv, object, c.Database)
+		if metadata != nil && metadata(priv, object) {
+			return true
+		}
+		allowed := scyllaMySQLActivationInsertGrant(priv, object, c.Database, journal)
 		hasInsert = hasInsert || allowed
 		return allowed
 	}); err != nil {
@@ -101,13 +110,13 @@ func checkScyllaMySQLBaselineAccount(ctx context.Context, q mysqlReverseQueries,
 	return nil
 }
 
-func scyllaMySQLBaselineInsertGrant(privileges, object, database string) bool {
-	return object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(scyllaMySQLActivationBaselineTable) &&
+func scyllaMySQLActivationInsertGrant(privileges, object, database, journal string) bool {
+	return object == quoteMySQLReverseName(database)+"."+quoteMySQLReverseName(journal) &&
 		(privileges == "INSERT" || privileges == "SELECT, INSERT")
 }
 
-func checkScyllaMySQLBaselineCatalog(ctx context.Context, tx *sql.Tx) error {
-	if err := checkMySQLReverseJournalTable(ctx, tx, scyllaMySQLActivationBaselineTable); err != nil {
+func checkScyllaMySQLActivationCatalog(ctx context.Context, tx *sql.Tx, journal string) error {
+	if err := checkMySQLReverseJournalTable(ctx, tx, journal); err != nil {
 		return err
 	}
 	var exact bool
@@ -117,7 +126,7 @@ func checkScyllaMySQLBaselineCatalog(ctx context.Context, tx *sql.Tx) error {
 		WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME=? AND t.CONSTRAINT_TYPE='CHECK' AND t.ENFORCED='YES'
 			AND REGEXP_REPLACE(REPLACE(LOWER(c.CHECK_CLAUSE), CHAR(96), ''), '[[:space:]()]+', '')='slot=1'
 	) AND (SELECT COUNT(*)=1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?
-		AND INDEX_NAME='PRIMARY' AND INDEX_TYPE='BTREE')`, scyllaMySQLActivationBaselineTable, scyllaMySQLActivationBaselineTable).Scan(&exact); err != nil {
+		AND INDEX_NAME='PRIMARY' AND INDEX_TYPE='BTREE')`, journal, journal).Scan(&exact); err != nil {
 		return err
 	}
 	if !exact {
@@ -127,7 +136,36 @@ func checkScyllaMySQLBaselineCatalog(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (t *RecoveryTransaction) RecordActivationBaseline(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaMySQLActivationBaseline, error) {
-	var zero, stored ScyllaMySQLActivationBaseline
+	if t.ordinary != nil {
+		return ScyllaMySQLActivationBaseline{}, errActivationBaseline
+	}
+	var stored ScyllaMySQLActivationBaseline
+	want, err := t.activationBaseline(ctx, head, session)
+	if err != nil {
+		return stored, err
+	}
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
+	if err != nil {
+		return stored, err
+	}
+	if !found && !t.readOnly {
+		if err := t.check(ctx); err != nil {
+			return stored, err
+		}
+		if err := t.insert(ctx, scyllaMySQLActivationBaselineTable, want); err != nil {
+			return stored, err
+		}
+		found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
+	}
+	if err != nil || !found || stored != want {
+		return ScyllaMySQLActivationBaseline{}, errActivationBaseline
+	}
+	t.complete = true
+	return stored, nil
+}
+
+func (t *RecoveryTransaction) activationBaseline(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaMySQLActivationBaseline, error) {
+	var zero ScyllaMySQLActivationBaseline
 	if t.baseline == nil || t.complete {
 		return zero, errActivationBaseline
 	}
@@ -139,29 +177,11 @@ func (t *RecoveryTransaction) RecordActivationBaseline(ctx context.Context, head
 	if err != nil || digest != t.baseline.VerifiedRecoverySHA256 {
 		return zero, errActivationBaseline
 	}
-	want := ScyllaMySQLActivationBaseline{
+	return ScyllaMySQLActivationBaseline{
 		Kind: "scylladb-mysql-activation-baseline", Version: 1, Binding: report.Binding,
 		ProspectiveRuntime: t.baseline.ProspectiveRuntime, VerifiedRecoverySHA256: digest,
 		RecoveryOperationSHA256: report.Decision.Grant.OperationSHA256, SourceBindingSHA256: report.Decision.SourceBindingSHA256,
 		OriginalMySQLSHA256: t.stage.OriginalMySQLServerSHA256, NativeSnapshotSHA256: t.stage.NativeSnapshotSHA256,
 		ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaActivationBaselineRelease),
-	}
-	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
-	if err != nil {
-		return zero, err
-	}
-	if !found && !t.readOnly {
-		if err := t.check(ctx); err != nil {
-			return zero, err
-		}
-		if err := t.insert(ctx, scyllaMySQLActivationBaselineTable, want); err != nil {
-			return zero, err
-		}
-		found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
-	}
-	if err != nil || !found || stored != want {
-		return zero, errActivationBaseline
-	}
-	t.complete = true
-	return stored, nil
+	}, nil
 }

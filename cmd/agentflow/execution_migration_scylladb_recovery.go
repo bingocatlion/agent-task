@@ -37,12 +37,17 @@ const (
 	migrationActivationBaselineVerify = "migration-scylladb-activation-baseline-verify"
 	activationBaselineRecoveryFlag    = "db-scylladb-activation-verified-recovery-sha256"
 	activationBaselineRuntimeFlag     = "db-scylladb-activation-prospective-runtime-account"
+	migrationOrdinaryReturnPrepare    = "migration-scylladb-ordinary-return-prepare"
+	migrationOrdinaryReturnVerify     = "migration-scylladb-ordinary-return-verify"
+	ordinaryReturnBaselineFlag        = "db-scylladb-ordinary-return-verified-baseline-sha256"
+	ordinaryReturnAPIFlag             = "db-scylladb-ordinary-return-prospective-api-account"
 )
 
 type recoveryFlags struct {
 	scope                                scylladb.ScyllaMySQLCheckpointScope
 	public, root                         string
 	verifiedRecovery, prospectiveRuntime string
+	verifiedBaseline, prospectiveAPI     string
 	until                                int64
 }
 
@@ -55,13 +60,19 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.Int64Var(&f.until, recoveryUntilFlag, 0, "fixed Unix millisecond recovery deadline")
 	fs.StringVar(&f.root, recoveryRootFlag, "", "absolute original Runner workspace root")
 	fs.StringVar(&f.verifiedRecovery, activationBaselineRecoveryFlag, "", "independently verified SQL 061 recovery report SHA-256 including newline")
-	fs.StringVar(&f.prospectiveRuntime, activationBaselineRuntimeFlag, "", "distinct locked prospective ordinary MySQL runtime CURRENT_USER()")
+	fs.StringVar(&f.prospectiveRuntime, activationBaselineRuntimeFlag, "", "distinct locked prospective ordinary MySQL Worker CURRENT_USER()")
+	fs.StringVar(&f.verifiedBaseline, ordinaryReturnBaselineFlag, "", "independently verified SQL 062 baseline SHA-256 including newline")
+	fs.StringVar(&f.prospectiveAPI, ordinaryReturnAPIFlag, "", "distinct locked prospective ordinary MySQL API CURRENT_USER()")
+}
+
+func isScyllaOrdinaryReturnAction(action string) bool {
+	return action == migrationOrdinaryReturnPrepare || action == migrationOrdinaryReturnVerify
 }
 
 func isScyllaRecoveryAction(action string) bool {
 	switch action {
 	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify,
-		migrationActivationBaselineCommit, migrationActivationBaselineVerify:
+		migrationActivationBaselineCommit, migrationActivationBaselineVerify, migrationOrdinaryReturnPrepare, migrationOrdinaryReturnVerify:
 		return true
 	default:
 		return false
@@ -113,6 +124,19 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 			Return: i, VerifiedRecoverySHA256: f.verifiedRecovery, ProspectiveRuntime: f.prospectiveRuntime,
 		}
 		report, err := scylladb.CommitOrVerifyMySQLActivationBaseline(ctx, target, intent, action == migrationActivationBaselineCommit, source, f.scope, session)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, report)
+	}
+	if isScyllaOrdinaryReturnAction(action) {
+		intent := executionstorage.ScyllaMySQLOrdinaryReturnIntent{
+			Baseline: executionstorage.ScyllaMySQLActivationBaselineIntent{
+				Return: i, VerifiedRecoverySHA256: f.verifiedRecovery, ProspectiveRuntime: f.prospectiveRuntime,
+			},
+			VerifiedBaselineSHA256: f.verifiedBaseline, ProspectiveAPI: f.prospectiveAPI,
+		}
+		report, err := scylladb.CommitOrVerifyMySQLOrdinaryReturnDecision(ctx, target, intent, action == migrationOrdinaryReturnPrepare, source, f.scope, session)
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)
 		}

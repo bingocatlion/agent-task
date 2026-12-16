@@ -129,6 +129,9 @@ func processScyllaMySQLReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 	if err := checkScyllaMySQLReturnAccount(ctx, conn, intent, state != ""); err != nil {
 		return zero, err
 	}
+	if err := checkLegacyScyllaMySQLReturnMarker(ctx, conn); err != nil {
+		return zero, err
+	}
 	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 		return zero, err
 	}
@@ -197,6 +200,9 @@ func processScyllaMySQLReturn(ctx context.Context, db *sql.DB, intent ScyllaMySQ
 			return errors.New("ScyllaDB reverse handoff decision does not match its verified offline history")
 		}
 		if err := checkScyllaMySQLReturnAccount(ctx, tx, intent, true); err != nil {
+			return err
+		}
+		if err := checkLegacyScyllaMySQLReturnMarker(ctx, tx); err != nil {
 			return err
 		}
 		if err := recheck(ctx); err != nil {

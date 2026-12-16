@@ -41,45 +41,20 @@ func (r *AnalyticsRepo) BusinessDomainReport(filter domain.AnalyticsFilter, proj
 	if err := input.PopulateDelivery(&out); err != nil {
 		return domain.BusinessDomainReport{}, err
 	}
+	analyticsreport.PopulateProjectUsage(&out, snap.ProjectUsage)
 	groups := map[string]*domain.BusinessDomainUsage{}
 	for i := range out.BusinessDomains {
 		group := &out.BusinessDomains[i]
-		group.CostKnown = true
 		groups[group.ID] = group
 	}
-	usage := map[string]domain.AnalyticsProjectUsage{}
-	for _, u := range snap.ProjectUsage {
-		usage[u.ProjectID] = u
-	}
 	projectDomains := map[string]string{}
-	for i := range out.Projects {
-		p := &out.Projects[i]
+	for _, p := range out.Projects {
 		projectDomains[p.ProjectID] = p.BusinessDomainID
-		u, ok := usage[p.ProjectID]
-		if !ok {
-			u = domain.AnalyticsProjectUsage{ProjectID: p.ProjectID, CostKnown: true}
-		}
-		p.AnalyticsProjectUsage = u
-		if group := groups[p.BusinessDomainID]; group != nil {
-			addBusinessDomainProjectUsage(group, u)
-		}
 	}
 	if err := r.addBusinessDeliveryCounts(snap.Deliveries, projectDomains, groups); err != nil {
 		return domain.BusinessDomainReport{}, err
 	}
 	return out, nil
-}
-
-// addBusinessDomainProjectUsage adds one project's usage to its business domain group.
-func addBusinessDomainProjectUsage(g *domain.BusinessDomainUsage, u domain.AnalyticsProjectUsage) {
-	g.Runs += u.Runs
-	g.Success += u.Success
-	g.Failed += u.Failed
-	g.Tokens += u.Tokens
-	g.CostUSD += u.CostUSD
-	g.CostCNY += u.CostCNY
-	g.UniqueIssues += u.UniqueIssues
-	g.CostKnown = g.CostKnown && u.CostKnown
 }
 
 // Resolve only delivered issues, then attribute each delivery once across all query batches.

@@ -1,9 +1,10 @@
-package repo
+package analyticsreport
 
 import (
-	"agentflow/internal/domain"
 	"reflect"
 	"testing"
+
+	"agentflow/internal/domain"
 )
 
 func TestAddBusinessDomainProjectUsageSumsAndAndsCostKnown(t *testing.T) {

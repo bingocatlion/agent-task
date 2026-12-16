@@ -43,11 +43,6 @@ type analyticsUserAccumulator struct {
 	item domain.AnalyticsUserUsage
 }
 
-type analyticsProjectAccumulator struct {
-	item   domain.AnalyticsProjectUsage
-	issues map[string]struct{}
-}
-
 type analyticsRunSignals struct {
 	toolSucceeded int
 	toolFailed    int
@@ -75,9 +70,8 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	if filter.Scope == "dashboard" || filter.IncludeDashboard {
 		out.Dashboard = &domain.AnalyticsDashboard{}
 	}
-	defer applyAnalyticsCNY(&out)
-	trends := map[string]*domain.AnalyticsTrendPoint{}
-	trendIssues := map[string]map[string]struct{}{}
+	defer analyticsreport.ApplyCNY(&out)
+	stats := analyticsreport.NewExecutionOverview(now, filter.Grain)
 	weekHourZone := analyticsWeekHourLocation(filter.TimeZone)
 	var weekHour [7][24]domain.AnalyticsWeekHourCell
 	workflows, agents, executors, models, nodes, categories, sources := map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}, map[string]*analyticsAccumulator{}
@@ -87,15 +81,9 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	if filter.IncludeDashboard && filter.Scope != "dashboard" {
 		tokenUsage = map[analyticsTokenUsageKey]int64{}
 	}
-	projects := map[string]*analyticsProjectAccumulator{}
+
 	failures := map[string]*domain.AnalyticsFailure{}
-	var terminalDurations, terminalExecDurations []int64
-	var terminalDuration, terminalExecDuration, terminalWaitDuration int64
-	terminal, firstPassSucceeded := 0, 0
-	// 需求维度：每个需求的执行次数/失败次数/节点求和耗时。
-	issueRuns, issueFailures, issueExec := map[string]int{}, map[string]int{}, map[string]int64{}
-	// 成本识别与缓存命中率的累计基数。
-	costKnownRuns, cacheReadTotal, cacheDenominator := 0, int64(0), int64(0)
+
 	var includedRunIDs []string
 	runTraceIndex := map[string]int{}
 	var agentList []domain.AgentDefinition
@@ -194,9 +182,6 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		return out
 	}
 	runList = append(runList, externalRuns...)
-	qualityTerminal, executionMeasured := 0, 0
-	conversationIssues := map[string]struct{}{}
-	conversationTrendIssues := map[string]map[string]struct{}{}
 
 	for _, run := range runList {
 		external, isExternal := externalMetadata[run.ID]
@@ -217,47 +202,23 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			continue
 		}
 		if !isExternal && run.IsWorkspace() {
-			accumulateConversationRun(&out.Summary, conversationIssues, trends, conversationTrendIssues, users, projects, sources, run, issuesByID[issueID], filter.Grain)
+			stats.AddConversation(run, issuesByID[issueID])
+			accumulateConversationDetails(users, sources, run, issuesByID[issueID])
 			accumulateAnalyticsTokenUsage(tokenUsage, run, analyticsRunUserID(run, issuesByID[issueID]), run.CreatedAt.UTC().Format("2006-01-02"), nil)
 			continue
 		}
-		if !isExternal {
+		var observation *domain.InsightExecution
+		if isExternal {
+			observation = &external.Value
+		} else {
 			includedRunIDs = append(includedRunIDs, run.ID)
-			out.Summary.QualityRuns++
 			out.Demo.CoveredRuns++
-		} else {
-			out.Summary.ExternalRuns++
+			if run.Status == "succeeded" {
+				out.Demo.CoveredSucceededRuns++
+			}
 		}
-
-		out.Summary.TotalRuns++
-		out.Summary.TotalTokens += run.Usage.TotalTokens
-		out.Summary.TotalCostUSD += run.Usage.CostUSD
-		out.Summary.InputTokens += run.Usage.InputTokens
-		out.Summary.OutputTokens += run.Usage.OutputTokens
-		out.Summary.CacheReadTokens += run.Usage.CacheReadTokens
-		out.Summary.CacheWriteTokens += run.Usage.CacheWriteTokens
-		out.Summary.ReasoningTokens += run.Usage.ReasoningTokens
-		cacheReadTotal += run.Usage.CacheReadTokens
-		cacheDenominator += run.Usage.InputTokens
-		if !isExternal {
-			cacheDenominator += run.Usage.CacheReadTokens
-		}
-		out.Summary.CostReportedUSD += run.Usage.CostUSD
-		if usageCostKnown(run.Usage) {
-			costKnownRuns++
-		} else {
-			out.Summary.CostUnknownRuns++
-		}
-		out.Summary.ToolCalls += run.ToolCalls
-		out.Summary.Artifacts += runArtifactCount(run)
-		out.Summary.TelemetryEvents += int(run.TelemetrySequence)
-		if n := len(run.Telemetry); n > int(run.TelemetrySequence) {
-			out.Summary.TelemetryEvents += n - int(run.TelemetrySequence)
-		}
-		out.Summary.LogRecords += int(run.LogSequence)
-		if n := len(run.Logs); n > int(run.LogSequence) {
-			out.Summary.LogRecords += n - int(run.LogSequence)
-		}
+		sample := stats.Add(run, issuesByID[issueID], observation)
+		reworks, duration, complete, execDuration, execKnown := sample.Reworks, sample.Duration, sample.Complete, sample.Execution, sample.ExecutionKnown
 		if run.TelemetrySequence > 0 || len(run.Telemetry) > 0 {
 			out.Coverage.RunsWithTelemetry++
 		}
@@ -265,56 +226,6 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			out.Coverage.RunsWithLogs++
 		}
 
-		reworks := runReworks(run)
-		out.Summary.TotalReworks += reworks
-		if reworks > 0 {
-			out.Summary.ReworkedRuns++
-		}
-		duration, complete := analyticsRunDuration(run, now)
-		// 执行耗时为 LOOP 节点耗时之和，不含审批/排队/恢复等待。
-		execDuration := runExecutionDuration(run)
-		execKnown := !isExternal || external.execution.ExecutionDurationMs != nil
-		if isExternal {
-			duration = external.execution.FinishedAt.Sub(external.execution.StartedAt).Milliseconds()
-			if execKnown {
-				execDuration = *external.execution.ExecutionDurationMs
-			}
-		}
-		if complete {
-			terminal++
-			terminalDuration += duration
-			terminalDurations = append(terminalDurations, duration)
-			if execKnown {
-				executionMeasured++
-				terminalExecDuration += execDuration
-				terminalExecDurations = append(terminalExecDurations, execDuration)
-			}
-			if !isExternal {
-				qualityTerminal++
-				terminalWaitDuration += runWaitDuration(run, now)
-			}
-		}
-		switch run.Status {
-		case "running":
-			out.Summary.ActiveRuns++
-		case "waiting":
-			out.Summary.WaitingRuns++
-		case "succeeded":
-			out.Summary.SucceededRuns++
-			if !isExternal {
-				out.Demo.CoveredSucceededRuns++
-			}
-			if !isExternal && reworks == 0 {
-				firstPassSucceeded++
-			}
-		case "failed":
-			out.Summary.FailedRuns++
-			if issueID != "" {
-				issueFailures[issueID]++
-			}
-		case "cancelled":
-			out.Summary.CancelledRuns++
-		}
 		issue := issuesByID[issueID]
 		traceID := strings.TrimSpace(run.ExecutionContext.TraceID)
 		if traceID == "" {
@@ -339,20 +250,18 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			trace.FinishedAt = runEndedAt(run, now)
 		}
 		if isExternal {
-			trace.ExecutionDurationMs = external.execution.ExecutionDurationMs
+			trace.ExecutionDurationMs = external.Value.ExecutionDurationMs
 			trace.Origin = "external"
-			trace.SourceID = external.sourceID
-			trace.WorkflowName = external.execution.Workflow.Name
-			trace.ExternalID = external.execution.ExternalExecutionID
-			trace.ExternalURL = external.execution.URL
+			trace.SourceID = external.SourceID
+			trace.WorkflowName = external.Value.Workflow.Name
+			trace.ExternalID = external.Value.ExternalExecutionID
+			trace.ExternalURL = external.Value.URL
 			trace.IssueSource = ""
-			trace.FinishedAt = external.execution.FinishedAt
+			trace.FinishedAt = external.Value.FinishedAt
 		}
 		runTraceIndex[run.ID] = len(out.RunTraces)
 		out.RunTraces = append(out.RunTraces, trace)
 		if issueID != "" {
-			issueRuns[issueID]++
-			issueExec[issueID] += execDuration
 			accumulateIssueSource(sources, analyticsIssueSource(issuesByID[issueID]), run, execDuration)
 		}
 
@@ -390,49 +299,19 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			}
 		}
 		// 趋势与每用户每日用量在概览态同样输出，节点级拆解仍只在完整扫描时计算。
-		eventAt := run.CreatedAt
-		if complete {
-			eventAt = runEndedAt(run, now)
-		}
-		if isExternal {
-			eventAt = external.execution.FinishedAt
-		}
-		eventAt = eventAt.UTC()
+		eventAt := sample.At
 		day := eventAt.Format("2006-01-02")
-		bucket := analyticsTrendBucket(eventAt, filter.Grain)
-		point := analyticsTrendEntry(trends, bucket)
-		point.Runs++
-		if !usageCostKnown(run.Usage) {
-			point.CostUnknownRuns++
-		}
-		point.Reworks += reworks
-		point.Tokens += run.Usage.TotalTokens
-		point.CostUSD += run.Usage.CostUSD
-		point.InputTokens += run.Usage.InputTokens
-		point.OutputTokens += run.Usage.OutputTokens
-		point.CacheReadTokens += run.Usage.CacheReadTokens
-		point.CacheWriteTokens += run.Usage.CacheWriteTokens
-		point.ExecutionDurationMs += execDuration
-		if complete {
-			point.DurationMs += duration
-		}
-		if run.Status == "succeeded" {
-			point.Succeeded++
-		}
-		if run.Status == "failed" {
-			point.Failed++
-		}
 		local := eventAt.In(weekHourZone)
 		cell := &weekHour[(int(local.Weekday())+6)%7][local.Hour()]
 		cell.Runs++
 		cell.Tokens += run.Usage.TotalTokens
 		cell.CostUSD += run.Usage.CostUSD
-		addAnalyticsTrendIssue(trendIssues, bucket, issueID)
+
 		accumulateUserUsage(users, analyticsRunUserID(run, issuesByID[issueID]), day, run, duration, complete, execDuration)
-		accumulateAnalyticsTokenUsage(tokenUsage, run, analyticsRunUserID(run, issuesByID[issueID]), day, external.execution.Usage)
-		accumulateProjectUsage(projects, domain.RunProjectID(run, issuesByID[issueID].ProjectID), issueID, run)
+		accumulateAnalyticsTokenUsage(tokenUsage, run, analyticsRunUserID(run, issuesByID[issueID]), day, external.Value.Usage)
+
 		if isExternal {
-			accumulateInsightModels(models, external.execution)
+			accumulateInsightModels(models, external.Value)
 			continue
 		}
 		definition := map[string]domain.WorkflowNode{}
@@ -489,6 +368,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		var err error
 		dashboardRuns, err = r.analyticsDashboardSignalRuns(platformRuns, filter, issuesByID)
 		if err != nil {
+			out.Summary = stats.Totals()
 			out.DataErrors = append(out.DataErrors, "子流程统计读取失败")
 			return out
 		}
@@ -496,6 +376,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	}
 	signals, signalErr := r.analyticsRunSignals(signalRunIDs)
 	if signalErr != nil {
+		out.Summary = stats.Totals()
 		out.DataErrors = append(out.DataErrors, "人工介入统计读取失败")
 		return out
 	}
@@ -521,16 +402,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 			out.Demo.AutomatedSucceededRuns++
 		}
 	}
-	out.Summary.ConversationIssues = len(conversationIssues)
-	for id := range conversationIssues {
-		issue := issuesByID[id]
-		if len(issue.DeliveryMRList()) > 0 {
-			out.Summary.ConversationIssuesWithMR++
-		}
-		if issue.DeliveryState == "merged" {
-			out.Summary.ConversationIssuesDelivered++
-		}
-	}
+	out.Summary = stats.Summary(issuesByID)
 	if runs := out.Summary.TotalRuns; runs > 0 {
 		out.Demo.AverageTokensPerRun = float64(out.Summary.TotalTokens-out.Summary.ConversationTokens) / float64(runs)
 		if out.Demo.CoveredRuns > 0 {
@@ -558,46 +430,6 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		}
 	}
 
-	if terminal > 0 {
-		out.Summary.CompletionRate = float64(out.Summary.SucceededRuns) * 100 / float64(terminal)
-		if qualityTerminal > 0 {
-			out.Summary.FirstPassRate = float64(firstPassSucceeded) * 100 / float64(qualityTerminal)
-		}
-		out.Summary.AverageDurationMs = terminalDuration / int64(terminal)
-		out.Summary.CancelRate = float64(out.Summary.CancelledRuns) * 100 / float64(terminal)
-		if executionMeasured > 0 {
-			out.Summary.ExecutionAverageDurationMs = terminalExecDuration / int64(executionMeasured)
-		}
-	}
-	if attempts := out.Summary.SucceededRuns + out.Summary.FailedRuns; attempts > 0 {
-		// 成功率排除取消的执行，取消率单独成列，避免"取消"污染成功率分母。
-		out.Summary.SuccessRate = float64(out.Summary.SucceededRuns) * 100 / float64(attempts)
-	}
-	if cacheDenominator > 0 {
-		out.Summary.CacheHitRate = float64(cacheReadTotal) * 100 / float64(cacheDenominator)
-	}
-	if units := out.Summary.TotalRuns + out.Summary.ConversationWorkspaces; units > 0 {
-		known := costKnownRuns + out.Summary.ConversationWorkspaces - out.Summary.ConversationCostUnknownWorkspaces
-		out.Summary.CostCoveragePct = float64(known) * 100 / float64(units)
-	}
-	if qualityTerminal > 0 {
-		out.Summary.WaitAverageDurationMs = terminalWaitDuration / int64(qualityTerminal)
-	}
-	if issues := len(issueRuns); issues > 0 {
-		out.Summary.UniqueIssues = issues
-		out.Summary.RunsPerIssue = float64(sumIssueCounts(issueRuns)) / float64(issues)
-		out.Summary.FailuresPerIssue = float64(sumIssueCounts(issueFailures)) / float64(issues)
-	}
-	out.Summary.P50DurationMs = percentile(terminalDurations, 50)
-	out.Summary.P95DurationMs = percentile(terminalDurations, 95)
-	out.Summary.P99DurationMs = percentile(terminalDurations, 99)
-	out.Summary.ExecutionP50DurationMs = percentile(terminalExecDurations, 50)
-	out.Summary.ExecutionP95DurationMs = percentile(terminalExecDurations, 95)
-	out.Summary.ExecutionP99DurationMs = percentile(terminalExecDurations, 99)
-	if execValues := issueExecValues(issueExec); len(execValues) > 0 {
-		out.Summary.IssueP50ExecutionDurationMs = percentile(execValues, 50)
-		out.Summary.IssueP95ExecutionDurationMs = percentile(execValues, 95)
-	}
 	// 轻量维度（LOOP、模型、失败原因、用户每日用量）在概览态同样输出，
 	// Agent/CLI 与交付明细仍只在完整扫描时计算。
 	out.Workflows = finalizeBreakdowns(workflows)
@@ -606,7 +438,7 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 	out.IssueSources = finalizeBreakdowns(sources)
 	out.UserUsage = finalizeUserUsage(users)
 	out.TokenUsage = finalizeAnalyticsTokenUsage(tokenUsage)
-	out.ProjectUsage = finalizeProjectUsage(projects)
+	out.ProjectUsage = stats.Projects()
 	out.Models = finalizeBreakdowns(models)
 	out.Nodes = finalizeBreakdowns(nodes)
 	applyBreakdownShares(out.Workflows, out.Summary.TotalTokens, out.Summary.TotalCostUSD)
@@ -632,16 +464,9 @@ func (r *AnalyticsRepo) analyticsWithRuns(filter domain.AnalyticsFilter, prefetc
 		}
 	}
 	for _, mr := range out.MRMerges {
-		analyticsTrendEntry(trends, analyticsTrendBucket(mr.MergedAt, filter.Grain)).MergedMRs++
+		stats.AddMerge(mr.MergedAt)
 	}
-	for _, point := range trends {
-		if ids := trendIssues[point.Date]; ids != nil {
-			point.Issues = len(ids)
-		}
-		point.ConversationIssues = len(conversationTrendIssues[point.Date])
-		out.Trend = append(out.Trend, *point)
-	}
-	sort.Slice(out.Trend, func(i, j int) bool { return out.Trend[i].Date < out.Trend[j].Date })
+	out.Trend = stats.Trend()
 	for weekday := range weekHour {
 		for hour := range weekHour[weekday] {
 			cell := weekHour[weekday][hour]
@@ -842,17 +667,9 @@ func (r *AnalyticsRepo) queryAnalyticsCoverage(runIDs []string) (map[string]int,
 	return adapters, levels, nil
 }
 
-func runReworks(run domain.Run) int {
-	total := 0
-	for _, node := range run.Nodes {
-		total += node.ReworkCount
-	}
-	return total
-}
-
+func runReworks(run domain.Run) int { return analyticsreport.RunReworks(run) }
 func analyticsRunDuration(run domain.Run, now time.Time) (int64, bool) {
-	complete := run.Status == "succeeded" || run.Status == "failed" || run.Status == "cancelled"
-	return runDuration(run, now), complete
+	return analyticsreport.RunWallDuration(run, now)
 }
 
 // analyticsWeekHourLocation resolves the heatmap zone; unknown or empty zones fall back to Asia/Shanghai.
@@ -874,36 +691,9 @@ func analyticsTrendBucket(at time.Time, grain string) string {
 	return analyticsreport.TrendBucket(at, grain)
 }
 
-// analyticsTrendEntry 取用 bucket 对应的趋势点，缺失时新建并存回。
-func analyticsTrendEntry(trends map[string]*domain.AnalyticsTrendPoint, bucket string) *domain.AnalyticsTrendPoint {
-	point := trends[bucket]
-	if point == nil {
-		point = &domain.AnalyticsTrendPoint{Date: bucket}
-		trends[bucket] = point
-	}
-	return point
-}
-
-// addAnalyticsTrendIssue 把需求 ID 记入 bucket 的需求集合；issueID 为空时不登记。
-func addAnalyticsTrendIssue(trendIssues map[string]map[string]struct{}, bucket, issueID string) {
-	if issueID == "" {
-		return
-	}
-	if trendIssues[bucket] == nil {
-		trendIssues[bucket] = map[string]struct{}{}
-	}
-	trendIssues[bucket][issueID] = struct{}{}
-}
-
 // analyticsRunInWindow 保持与既有行为一致：按 Run 创建时间过滤。
 func analyticsRunInWindow(run domain.Run, filter domain.AnalyticsFilter) bool {
-	if !filter.From.IsZero() && run.CreatedAt.Before(filter.From) {
-		return false
-	}
-	if !filter.To.IsZero() && run.CreatedAt.After(filter.To) {
-		return false
-	}
-	return true
+	return analyticsreport.RunInWindow(run, filter)
 }
 
 func analyticsRunMatchesUser(run domain.Run, userID string, issue domain.Issue) bool {
@@ -944,18 +734,6 @@ func analyticsIsRequirementIssue(issue domain.Issue) bool {
 	return issue.ID != "" && domain.IsRequirementWorkItem(issue)
 }
 
-// usageCostKnown 区分"成本为 0"与"成本未识别"：显式上报/估算视为已识别，
-// 旧数据（无 costStatus）按是否有成本金额判定。
-func usageCostKnown(usage domain.TokenUsage) bool {
-	switch strings.ToLower(strings.TrimSpace(usage.CostStatus)) {
-	case "reported", "estimated":
-		return true
-	case "unknown":
-		return false
-	}
-	return usage.CostUSD > 0
-}
-
 // analyticsWorkflowCategory 取 LOOP 的受控统计标签，优先使用 Run 冻结的快照。
 func analyticsWorkflowCategory(snapshot domain.WorkflowDefinition, fallback domain.WorkflowDefinition) string {
 	if category := strings.TrimSpace(snapshot.MetricCategory); category != "" {
@@ -972,22 +750,6 @@ func analyticsNodeTypes(nodes []domain.WorkflowNode) map[string]int {
 			kind = "unknown"
 		}
 		out[kind]++
-	}
-	return out
-}
-
-func sumIssueCounts(values map[string]int) int {
-	total := 0
-	for _, count := range values {
-		total += count
-	}
-	return total
-}
-
-func issueExecValues(values map[string]int64) []int64 {
-	out := make([]int64, 0, len(values))
-	for _, value := range values {
-		out = append(out, value)
 	}
 	return out
 }
@@ -1019,16 +781,7 @@ func countInProgressIssues(issues []domain.Issue, filter domain.AnalyticsFilter)
 	return total
 }
 
-func issueInProgress(issue domain.Issue) bool {
-	if strings.EqualFold(strings.TrimSpace(issue.DeliveryState), "merged") {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(issue.Status)) {
-	case "done", "closed", "cancelled", "canceled":
-		return false
-	}
-	return true
-}
+func issueInProgress(issue domain.Issue) bool { return analyticsreport.IssueInProgress(issue) }
 
 // applyWeeklyThroughput 计算近 7 天的人均吞吐：唯一交付需求数 ÷ 有交付的成员数。
 func applyWeeklyThroughput(summary *domain.AnalyticsSummary, deliveries []domain.AnalyticsDelivery, now time.Time) {
@@ -1321,53 +1074,6 @@ func finalizeUserUsage(values map[string]*analyticsUserAccumulator) []domain.Ana
 	return out
 }
 
-// analyticsProjectEntry 返回项目的累加器，不存在时新建；空项目归为 unassigned。
-func analyticsProjectEntry(values map[string]*analyticsProjectAccumulator, projectID string) *analyticsProjectAccumulator {
-	if projectID == "" {
-		projectID = "unassigned"
-	}
-	value := values[projectID]
-	if value == nil {
-		value = &analyticsProjectAccumulator{item: domain.AnalyticsProjectUsage{ProjectID: projectID, CostKnown: true}, issues: map[string]struct{}{}}
-		values[projectID] = value
-	}
-	return value
-}
-
-func accumulateProjectUsage(values map[string]*analyticsProjectAccumulator, projectID, issueID string, run domain.Run) {
-	value := analyticsProjectEntry(values, projectID)
-	value.item.Runs++
-	value.item.Tokens += run.Usage.TotalTokens
-	value.item.CostUSD += run.Usage.CostUSD
-	if !usageCostKnown(run.Usage) {
-		value.item.CostKnown = false
-	}
-	if run.Status == "succeeded" {
-		value.item.Success++
-	}
-	if run.Status == "failed" {
-		value.item.Failed++
-	}
-	if issueID != "" {
-		value.issues[issueID] = struct{}{}
-	}
-}
-
-func finalizeProjectUsage(values map[string]*analyticsProjectAccumulator) []domain.AnalyticsProjectUsage {
-	out := make([]domain.AnalyticsProjectUsage, 0, len(values))
-	for _, value := range values {
-		value.item.UniqueIssues = len(value.issues)
-		out = append(out, value.item)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Tokens == out[j].Tokens {
-			return out[i].Runs > out[j].Runs
-		}
-		return out[i].Tokens > out[j].Tokens
-	})
-	return out
-}
-
 // applyBreakdownShares 回填各维度占全局 Token/成本的比例，用于占比结构展示。
 func applyBreakdownShares(list []domain.AnalyticsBreakdown, totalTokens int64, totalCostUSD float64) {
 	for i := range list {
@@ -1460,50 +1166,11 @@ func executorName(values map[string]domain.ExecutorDefinition, id string) string
 	return id
 }
 
-// accumulateConversationRun counts a conversation workspace: its model usage
-// joins the token and cost totals, trend, user, project and requirement-source
-// breakdowns, while run counts, statuses, durations and the LOOP requirement
-// counts stay LOOP-only. Its requirements are counted apart, per trend bucket in
-// trendIssues.
-func accumulateConversationRun(summary *domain.AnalyticsSummary, issues map[string]struct{}, trends map[string]*domain.AnalyticsTrendPoint, trendIssues map[string]map[string]struct{}, users map[string]*analyticsUserAccumulator, projects map[string]*analyticsProjectAccumulator, sources map[string]*analyticsAccumulator, run domain.Run, issue domain.Issue, grain string) {
-	usage := run.Usage
-	known := conversationUsageCostKnown(usage)
-	issueID := strings.TrimSpace(run.ExecutionContext.IssueID)
-	summary.ConversationWorkspaces++
-	summary.ConversationTokens += usage.TotalTokens
-	summary.ConversationCostUSD += usage.CostUSD
-	if !known {
-		summary.ConversationCostUnknownWorkspaces++
-	}
-	summary.TotalTokens += usage.TotalTokens
-	summary.TotalCostUSD += usage.CostUSD
-	summary.CostReportedUSD += usage.CostUSD
-	summary.InputTokens += usage.InputTokens
-	summary.OutputTokens += usage.OutputTokens
-	summary.CacheReadTokens += usage.CacheReadTokens
-	summary.CacheWriteTokens += usage.CacheWriteTokens
-	summary.ReasoningTokens += usage.ReasoningTokens
-	if issueID != "" {
-		issues[issueID] = struct{}{}
-		summary.ConversationLinkedWorkspaces++
-	}
-	// Same timestamp the analytics window filters on.
+func accumulateConversationDetails(users map[string]*analyticsUserAccumulator, sources map[string]*analyticsAccumulator, run domain.Run, issue domain.Issue) {
 	at := run.CreatedAt.UTC()
-	bucket := analyticsTrendBucket(at, grain)
-	point := analyticsTrendEntry(trends, bucket)
-	point.Tokens += usage.TotalTokens
-	point.CostUSD += usage.CostUSD
-	point.ConversationWorkspaces++
-	point.ConversationTokens += usage.TotalTokens
-	point.ConversationCostUSD += usage.CostUSD
-	if !known {
-		point.ConversationCostUnknownWorkspaces++
-	}
-	point.InputTokens += usage.InputTokens
-	point.OutputTokens += usage.OutputTokens
-	point.CacheReadTokens += usage.CacheReadTokens
-	point.CacheWriteTokens += usage.CacheWriteTokens
-	addAnalyticsTrendIssue(trendIssues, bucket, issueID)
+	usage := run.Usage
+	known := analyticsreport.ConversationUsageCostKnown(usage)
+	issueID := strings.TrimSpace(run.ExecutionContext.IssueID)
 	if known && usage.TotalTokens == 0 && usage.CostUSD == 0 && issueID == "" {
 		return
 	}
@@ -1515,14 +1182,9 @@ func accumulateConversationRun(summary *domain.AnalyticsSummary, issues map[stri
 	user.item.CacheWriteTokens += usage.CacheWriteTokens
 	user.item.CostUSD += usage.CostUSD
 	user.item.CostKnown = user.item.CostKnown && known
-	project := analyticsProjectEntry(projects, domain.RunProjectID(run, issue.ProjectID))
-	project.item.Tokens += usage.TotalTokens
-	project.item.CostUSD += usage.CostUSD
-	project.item.CostKnown = project.item.CostKnown && known
 	if issueID == "" {
 		return
 	}
-	project.issues[issueID] = struct{}{}
 	value := analyticsSourceEntry(sources, analyticsIssueSource(issue))
 	value.item.Tokens += usage.TotalTokens
 	value.item.CostUSD += usage.CostUSD
@@ -1533,13 +1195,4 @@ func accumulateConversationRun(summary *domain.AnalyticsSummary, issues map[stri
 	value.outputTokens += usage.OutputTokens
 	value.cacheReadTokens += usage.CacheReadTokens
 	value.cacheWriteTokens += usage.CacheWriteTokens
-}
-
-func conversationUsageCostKnown(u domain.TokenUsage) bool {
-	if usageCostKnown(u) {
-		return true
-	}
-	// An idle workspace has no billable invocation. A populated unknown
-	// usage record must still remain unknown in every aggregate.
-	return u.CostStatus == "" && u.InputTokens == 0 && u.OutputTokens == 0 && u.TotalTokens == 0 && u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.ReasoningTokens == 0 && u.CostUSD == 0
 }

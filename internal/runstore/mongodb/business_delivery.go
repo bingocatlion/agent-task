@@ -11,12 +11,13 @@ import (
 
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
+	"agentflow/internal/insightstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// BusinessDeliveryInput reads the delivery portion of an authorized report.
+// BusinessDeliveryInput reads authorized delivery and execution evidence.
 // Explicit project IDs are an upper bound even for a platform administrator.
 // Recheck current assignments and domain visibility inside the evidence snapshot.
 func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.AnalyticsFilter, userID int64, admin bool) (analyticsreport.BusinessDeliveryInput, error) {
@@ -34,7 +35,12 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 	}
 	filter.ProjectIDs = ids
 	if len(ids) == 0 {
-		return analyticsreport.BusinessDeliveryInput{Filter: filter}, nil
+		filter.ProjectIDs = []string{}
+		empty := analyticsreport.BusinessDeliveryInput{Filter: filter}
+		if r != nil && r.insights != nil {
+			empty.External = []insightstore.Execution{}
+		}
+		return empty, nil
 	}
 	return transaction(ctx, r.db.Client(), func(ctx context.Context) (analyticsreport.BusinessDeliveryInput, error) {
 		in := analyticsreport.BusinessDeliveryInput{Filter: filter}
@@ -43,6 +49,12 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 			return zero, err
 		}
 		in.Projects, in.Domains = projects, domains
+		if r.insights != nil {
+			in.External, err = r.insights.readInsightExecutions(ctx, filter)
+			if err != nil {
+				return zero, err
+			}
+		}
 		issues, err := (&IssuesRepo{db: r.db}).ListIssuesForProjects(ctx, ids)
 		if err != nil {
 			return zero, err
@@ -60,6 +72,8 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 		for _, issue := range issues {
 			lifecycle := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Status: issue.Status, Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, Operations: issue.Operations}
 			lifecycle.Clarification.StartedAt = issue.Clarification.StartedAt
+			lifecycle.DeliveryState = issue.DeliveryState
+			lifecycle.SetDeliveryMRs(issue.DeliveryMRList())
 			data.Issues = append(data.Issues, lifecycle)
 		}
 		for _, mr := range states {

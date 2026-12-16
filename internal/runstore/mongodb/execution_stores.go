@@ -78,6 +78,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	}
 	if audit.Version >= 25 {
 		stores.Insights = &InsightsRepo{db: db}
+		stores.Deliveries.insights = stores.Insights
 	}
 	stores.Workflows = &WorkflowsRepo{db: db, lookups: WorkflowLookups{
 		Sandbox:             stores.Assets.LookupWorkflowSandbox,

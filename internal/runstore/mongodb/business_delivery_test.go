@@ -107,6 +107,24 @@ func TestMongoBusinessDeliveryInputReplicaSet(t *testing.T) {
 			}
 		}
 	}
+	hash := digestBytes([]byte("fixture"))
+	if err := stores.Insights.CreateInsightSource(domain.InsightSource{ID: "ci", ProjectID: "visible", ExpiresAt: time.Now().Add(time.Hour)}, hash); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0.0
+	execution := domain.InsightExecution{ID: "event", ExternalExecutionID: "external-1", Type: "workflow_execution", Workflow: domain.InsightWorkflow{ID: "wf", Name: "CI"}, StartedAt: at.Add(-4 * time.Hour), FinishedAt: at, Status: "succeeded", Usage: []domain.InsightUsage{{Provider: "p", Model: "m", InputTokens: 30, OutputTokens: 5, CostStatus: "reported", CostUSD: &zero}}}
+	if duplicate, err := stores.Insights.CommitInsightExecution(ctx, "ci", hash, execution); err != nil || duplicate {
+		t.Fatalf("external observation %v %v", duplicate, err)
+	}
+	outside := execution
+	outside.ID, outside.ExternalExecutionID = "outside", "external-2"
+	outside.FinishedAt = at.Add(26*time.Hour + time.Nanosecond)
+	if duplicate, err := stores.Insights.CommitInsightExecution(ctx, "ci", hash, outside); err != nil || duplicate {
+		t.Fatalf("outside observation %v %v", duplicate, err)
+	}
+	if err := stores.Insights.RevokeInsightSource("ci", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	filter := domain.AnalyticsFilter{ProjectIDs: []string{"visible", "empty", "visible"}, From: at.Add(-2 * time.Hour), To: at.Add(26 * time.Hour), TimeZone: "UTC", Grain: "day"}
 	mu.Lock()
 	observe = true
@@ -118,7 +136,7 @@ func TestMongoBusinessDeliveryInputReplicaSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{projectEntries, businessDomainEntries, issueEntries, runSnapshots, runEntries, mrDeliveryStates} {
+	for _, name := range []string{projectEntries, businessDomainEntries, issueEntries, runSnapshots, runEntries, mrDeliveryStates, insightSources, insightExecutions} {
 		if !seen[name] {
 			t.Fatalf("missing transaction read: %s", name)
 		}
@@ -127,11 +145,14 @@ func TestMongoBusinessDeliveryInputReplicaSet(t *testing.T) {
 	if err := input.PopulateDelivery(&out); err != nil {
 		t.Fatal(err)
 	}
+	if len(input.External) != 1 || input.External[0].SourceID != "ci" || out.Summary.TotalRuns != 2 || out.Summary.ExternalRuns != 1 || out.Summary.TotalTokens != 46 || out.Summary.MergedMRs != 2 || out.Summary.ExecutionAverageDurationMs != time.Minute.Milliseconds() {
+		t.Fatalf("execution overview %+v", out.Summary)
+	}
 	m := out.DeliveryMetrics
 	if len(input.Evidence.Runs) != 2 || m.CompletedIssues != 1 || m.CompletedTokens != 21 || m.AverageCycleDurationMs != (49*time.Hour).Milliseconds() || m.AverageExecutionDurationMs != (2*time.Minute).Milliseconds() || m.MergedMRs != 2 || m.CompletionToMergeSamples != 2 || m.AverageCompletionToMergeMs != (14*time.Hour-2*time.Minute).Milliseconds() {
 		t.Fatalf("delivery metrics %+v refs=%v", m, input.Evidence.Refs)
 	}
-	if len(out.Projects) != 2 || out.Projects[0].ProjectID != "empty" || out.Projects[0].DeliveryMetrics.CompletedIssues != 0 || out.Projects[1].DeliveryMetrics.CompletedTokens != 21 || len(out.BusinessDomains) != 2 || out.BusinessDomains[0].ID != "a" || out.BusinessDomains[0].DeliveryMetrics.MergedMRs != 2 || out.BusinessDomains[1].ID != "" {
+	if len(out.Projects) != 2 || out.Projects[0].ProjectID != "empty" || out.Projects[0].DeliveryMetrics.CompletedIssues != 0 || out.Projects[1].Tokens != 46 || out.Projects[1].DeliveryMetrics.CompletedTokens != 21 || len(out.BusinessDomains) != 2 || out.BusinessDomains[0].ID != "a" || out.BusinessDomains[0].DeliveryMetrics.MergedMRs != 2 || out.BusinessDomains[1].ID != "" {
 		t.Fatalf("grouping: %+v", out)
 	}
 	if err := stores.Projects.SetProjectBusinessDomain("visible", "a", "b", 1, "move", false); err != nil {
@@ -145,7 +166,7 @@ func TestMongoBusinessDeliveryInputReplicaSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := next.PopulateDelivery(&out); err != nil || len(out.BusinessDomains) != 1 || out.BusinessDomains[0].ID != "b" || out.BusinessDomains[0].DeliveryMetrics.CompletedTokens != 21 {
+	if err := next.PopulateDelivery(&out); err != nil || len(out.BusinessDomains) != 1 || out.BusinessDomains[0].ID != "b" || out.BusinessDomains[0].Tokens != 46 || out.BusinessDomains[0].DeliveryMetrics.CompletedTokens != 21 {
 		t.Fatalf("reassignment: %+v %v", out, err)
 	}
 	if _, err := runs.db.Collection(runEntries).UpdateOne(ctx, runKindFilter("final", artifactEntry), bson.M{"$set": bson.M{"payload": []byte("broken")}}); err != nil {

@@ -88,6 +88,14 @@ func TestInsightIdempotencyAndAnalytics(t *testing.T) {
 			t.Fatalf("completion date: %+v", got.Trend)
 		}
 	}
+	filter := domain.AnalyticsFilter{ProjectIDs: []string{"alpha"}, From: now, To: now}
+	report, err := s.BusinessDomainReport(filter, []domain.Project{{ID: "alpha", BusinessDomainID: "d"}}, []domain.BusinessDomain{{ID: "d"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.TotalRuns != 2 || report.Summary.ExternalRuns != 1 || report.Summary.TotalTokens != 190 || report.Summary.CostUnknownRuns != 1 || report.Summary.CostCoveragePct != 50 || len(report.Trend) != 1 || report.Trend[0].Date != "2026-10-08" || report.Trend[0].Tokens != 190 || len(report.Projects) != 1 || report.Projects[0].Tokens != 190 || len(report.BusinessDomains) != 1 || report.BusinessDomains[0].CostKnown || report.BusinessDomains[0].Tokens != 190 {
+		t.Fatalf("business report at the external completion boundary %+v", report)
+	}
 	for _, tc := range []struct {
 		filter domain.AnalyticsFilter
 		want   int

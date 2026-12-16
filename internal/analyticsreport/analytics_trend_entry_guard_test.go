@@ -1,4 +1,4 @@
-package repo
+package analyticsreport
 
 import (
 	"testing"
@@ -19,20 +19,15 @@ func TestAccumulateConversationRunUsesGrainBucket(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("grain="+tc.grain, func(t *testing.T) {
-			summary := domain.AnalyticsSummary{}
-			issues := map[string]struct{}{}
-			trends := map[string]*domain.AnalyticsTrendPoint{}
-			trendIssues := map[string]map[string]struct{}{}
-			users := map[string]*analyticsUserAccumulator{}
-			projects := map[string]*analyticsProjectAccumulator{}
-			sources := map[string]*analyticsAccumulator{}
+			stats := NewExecutionOverview(time.Time{}, tc.grain)
+			trends, trendIssues := stats.trends, stats.conversationTrendIssues
 			runs := []domain.Run{
 				{ID: "conv-1", CreatedAt: time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC), Usage: domain.TokenUsage{TotalTokens: 100}},
 				{ID: "conv-2", CreatedAt: time.Date(2026, 11, 12, 3, 0, 0, 0, time.UTC), Usage: domain.TokenUsage{TotalTokens: 50}},
 			}
 			for i := range runs {
 				runs[i].ExecutionContext.IssueID = "issue-1"
-				accumulateConversationRun(&summary, issues, trends, trendIssues, users, projects, sources, runs[i], domain.Issue{ID: "issue-1"}, tc.grain)
+				stats.AddConversation(runs[i], domain.Issue{ID: "issue-1"})
 			}
 			if tc.bucket == "" {
 				// 按天粒度：两天各一个点，每个桶各登记一次同一需求。

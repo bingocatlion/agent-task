@@ -1,4 +1,4 @@
-package repo
+package analyticsreport
 
 import (
 	"testing"
@@ -39,5 +39,19 @@ func TestAddAnalyticsTrendIssueSkipsEmptyAndDeduplicates(t *testing.T) {
 	}
 	if got := len(trendIssues["2026-12"]); got != 1 {
 		t.Fatalf("expected 1 issue in 2026-12, got %d", got)
+	}
+}
+
+func TestAnalyticsProjectEntryReusesAndDefaultsUnassigned(t *testing.T) {
+	values := map[string]*analyticsProjectAccumulator{}
+	first := analyticsProjectEntry(values, "")
+	if first.item.ProjectID != "unassigned" || !first.item.CostKnown || first.issues == nil {
+		t.Fatalf("unexpected new project entry: %+v", first)
+	}
+	if again := analyticsProjectEntry(values, "unassigned"); again != first {
+		t.Fatalf("expected the same accumulator for the same project")
+	}
+	if analyticsProjectEntry(values, "p1") == first || len(values) != 2 {
+		t.Fatalf("expected a separate accumulator per project, got %d entries", len(values))
 	}
 }

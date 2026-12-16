@@ -21,7 +21,10 @@ import (
 
 const mrDeliveryStates = "execution_mr_delivery_states"
 
-type DeliveryRepo struct{ db *mongo.Database }
+type DeliveryRepo struct {
+	db       *mongo.Database
+	insights *InsightsRepo
+}
 
 var _ deliverystore.Conversation = (*DeliveryRepo)(nil)
 

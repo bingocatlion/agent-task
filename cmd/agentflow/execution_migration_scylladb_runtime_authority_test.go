@@ -14,6 +14,7 @@ import (
 )
 
 const scyllaRuntimeAuthorityFixtureEnv = scyllaMigrationFixturePrefix + "RUNTIME_AUTHORITY"
+const scyllaRuntimeRestorePlanFixtureEnv = scyllaMigrationFixturePrefix + "RUNTIME_RESTORE_PLAN"
 
 func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing.T, c reverseCandidateFixture, reader, operator, api, worker string,
 	verifiedGrant []byte, grantArgs []string, invoke func(string, bool, ...string) ([]byte, error),
@@ -89,7 +90,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 independently verified source-bound runtime authority with the ordinary roles still locked")
 	authoritySHA := scyllaReverseReceiptDigest(raw)
-	audit := func(sources bool, targetSHA string) ([]byte, error) {
+	auditCommand := func(action string, sources bool, targetSHA string, extra ...string) ([]byte, error) {
 		scoped := []string{
 			"-" + recoveryPublicFlag + "=", "-" + recoveryRunFlag + "=", "-" + recoveryRunnerFlag + "=",
 			"-" + recoveryOwnerFlag + "=", "-" + recoveryAttemptFlag + "=",
@@ -103,12 +104,21 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 				}
 			}
 		}
-		return invoke(migrationRuntimePostWriteAudit, sources, append(auditArgs, "-"+runtimePostWriteAuthorityFlag+"="+targetSHA)...)
+		return invoke(action, sources, append(append(auditArgs, "-"+runtimePostWriteAuthorityFlag+"="+targetSHA), extra...)...)
+	}
+	audit := func(sources bool, targetSHA string) ([]byte, error) {
+		return auditCommand(migrationRuntimePostWriteAudit, sources, targetSHA)
 	}
 	if unmoved, err := audit(true, authoritySHA); err == nil || len(unmoved) != 0 {
 		t.Fatal("SQL 065 post-write audit accepted authority without an ordinary first dispatch")
 	}
 	if runnerBinary != "" {
-		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit)
+		var plan func(bool, string) ([]byte, error)
+		if os.Getenv(scyllaRuntimeRestorePlanFixtureEnv) == "1" {
+			plan = func(sources bool, auditSHA string) ([]byte, error) {
+				return auditCommand(migrationRuntimeRestorePlan, sources, authoritySHA, "-"+runtimeRestoreAuditFlag+"="+auditSHA)
+			}
+		}
+		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit, plan)
 	}
 }

@@ -64,7 +64,7 @@ func (f mysqlScyllaHandoffFixture) prepareScyllaMySQLRuntimeWorkload(t *testing.
 
 func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, c reverseCandidateFixture, reader, apiAccount, workerAccount string,
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
-	audit func(bool, string) ([]byte, error),
+	audit, plan func(bool, string) ([]byte, error),
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -341,4 +341,36 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	deny(command("api", workload.apiDSN, postPhase, loopback, ""))
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
+	if plan != nil {
+		f.verifyScyllaMySQLRuntimeRestorePlan(t, plan, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
+	}
+}
+
+func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, invoke func(bool, string) ([]byte, error),
+	runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
+) {
+	t.Helper()
+	for _, denial := range []struct {
+		source bool
+		hash   string
+	}{{true, strings.Repeat("0", 64)}, {false, auditSHA}} {
+		if raw, err := invoke(denial.source, denial.hash); err == nil || len(raw) != 0 {
+			t.Fatal("SQL 065 restore plan accepted mismatched or absent proof")
+		}
+	}
+	raw, err := invoke(true, auditSHA)
+	var plan scylladb.MySQLScyllaRuntimeRestorePlan
+	if err != nil || json.Unmarshal(raw, &plan) != nil || plan.Kind != "scylladb-mysql-runtime-restore-plan" ||
+		plan.AuditSHA256 != auditSHA || plan.FirstRunID != runID || plan.Binding != audit.Binding ||
+		plan.CandidateRowsSHA256 != audit.CandidateRowsSHA256 || plan.RuntimeWriterAuthorized ||
+		len(plan.Runs) != 1 || plan.Runs[0].RunID != runID || plan.Runs[0].DispatchKey != dispatchKey ||
+		plan.Runs[0].Approvals != 1 || plan.Runs[0].Artifacts == 0 || len(plan.RequiresNativeMapping) == 0 ||
+		len(plan.PlanSHA256) != 64 {
+		t.Fatalf("could not plan exact additive ScyllaDB restore for the approved workload: %v", err)
+	}
+	if replay, err := invoke(true, auditSHA); err != nil || !bytes.Equal(replay, raw) {
+		t.Fatalf("SQL 065 restore plan changed on independently pinned replay: %v", err)
+	}
+	f.assertSourceFrozen(t)
+	t.Log("SQL065 restore plan preserved original Run ID and bound the new dispatch, approval and artifact projection")
 }

@@ -141,6 +141,89 @@ class MySQLFixtureTest(unittest.TestCase):
                 self.assertTrue(fixture.owns_container())
 
 
+class RoundDiagnosticsTest(unittest.TestCase):
+    def test_collects_host_cpu_pressure_and_throttle_counters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc = root / "proc"
+            cgroup = root / "cgroup"
+            (proc / "pressure").mkdir(parents=True)
+            (proc / "self").mkdir()
+            (cgroup / "runner").mkdir(parents=True)
+            (proc / "stat").write_text("cpu  101 2 30 544 8 0 1 12 0 0\ncpu0 30 0 5 100\n")
+            (proc / "pressure" / "cpu").write_text(
+                "some avg10=2.63 avg60=6.22 avg300=3.69 total=25692\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+            (proc / "pressure" / "io").write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=126\n")
+            (proc / "self" / "cgroup").write_text("0::/runner\n")
+            (cgroup / "runner" / "cpu.stat").write_text(
+                "usage_usec 248075\nnr_periods 14\nnr_throttled 3\nthrottled_usec 1970\nfuture_counter 8\n")
+            activity = capacity.host_activity(proc, cgroup)
+            self.assertEqual(activity["cpu_time_ticks"], {"user": 101, "nice": 2, "system": 30, "idle": 544,
+                                                          "iowait": 8, "irq": 0, "softirq": 1, "steal": 12})
+            self.assertEqual(activity["pressure_stall_total_usec"], {"cpu_some": 25692, "cpu_full": 0, "io_some": 126})
+            self.assertEqual(activity["benchmark_cgroup_cpu"], {"usage_usec": 248075, "nr_periods": 14,
+                                                                 "nr_throttled": 3, "throttled_usec": 1970})
+            self.assertEqual(capacity.host_activity(root / "missing", cgroup),
+                             {"cpu_time_ticks": {}, "pressure_stall_total_usec": {}, "benchmark_cgroup_cpu": {}})
+
+    def test_mysql_counters_require_owned_loopback_and_exclude_unexpected_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = capacity.Fixture(Path(directory), Path(directory))
+            fixture.container, fixture.port = "a" * 64, 9901
+            completed = lambda stdout, code=0: subprocess.CompletedProcess([], code, stdout, "fixture secret")
+            verified = completed(f"{fixture.name}\n127.0.0.1:9901\n")
+            for rejected in (completed("another-fixture\n127.0.0.1:9901\n"),
+                             completed(f"{fixture.name}\n0.0.0.0:9901\n"), completed("", 1)):
+                with patch.object(fixture, "capture", return_value=rejected) as capture:
+                    self.assertEqual(fixture.mysql_status_counters(), {})
+                    capture.assert_called_once()
+            packet = ("Innodb_data_fsyncs\t42\nInnodb_log_waits\t0\nInnodb_row_lock_waits\tinvalid\n"
+                      "Innodb_buffer_pool_wait_free\t5\nOther_variable\t1234\n")
+            with patch.object(fixture, "capture", side_effect=(verified, completed(packet))) as capture:
+                self.assertEqual(fixture.mysql_status_counters(), {"Innodb_data_fsyncs": 42, "Innodb_log_waits": 0,
+                                                                  "Innodb_buffer_pool_wait_free": 5})
+                self.assertEqual(capture.call_args_list[0].args[0][-1], fixture.container)
+                args, query = capture.call_args
+                self.assertEqual(args[0], fixture.mysql_args())
+                self.assertTrue(query["data"].startswith("SHOW GLOBAL STATUS WHERE Variable_name IN"))
+                self.assertEqual(query["timeout"], 2)
+            with patch.object(fixture, "capture", side_effect=(verified, capacity.FixtureError("timed out"))):
+                self.assertEqual(fixture.mysql_status_counters(), {})
+
+    def test_round_samples_outside_benchmark_and_keeps_strict_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            samples = iter(({"Innodb_data_fsyncs": 10}, {"Innodb_data_fsyncs": 11}))
+            host_samples = iter(({"cpu_time_ticks": {"idle": 2}}, {"cpu_time_ticks": {"idle": 3}}))
+            report = json.dumps(round_report(create_p95=100))
+            calls = []
+
+            def sample(name, values):
+                calls.append(name)
+                return next(values)
+
+            def measure(command, **options):
+                calls.append("workload")
+                self.assertEqual(command[command.index("--runs") + 1], "100")
+                self.assertEqual(command[command.index("--concurrency") + 1], "20")
+                self.assertEqual(options["env"]["MANTIS_EXECUTION_CAPACITY_TOKEN"], CONFIG["token"])
+                return subprocess.CompletedProcess([], 1, report, "")
+
+            fixture = Mock(root=root, evidence=root, capture=measure)
+            fixture.mysql_status_counters.side_effect = lambda: sample("mysql", samples)
+            with (patch.object(capacity, "host_load", side_effect=lambda: sample("host", host_samples)),
+                  patch.object(capacity, "settle", return_value=100)):
+                identities, passed = capacity.measure(fixture, CONFIG, BATCH, 1)
+            self.assertEqual(calls, ["mysql", "host", "workload", "host", "mysql"])
+            self.assertEqual(len(identities), 100)
+            self.assertFalse(passed)
+            receipt = json.loads((root / "round-1-host-and-gate.json").read_text())
+            self.assertEqual(receipt["mysql_status_before"], {"Innodb_data_fsyncs": 10})
+            self.assertEqual(receipt["mysql_status_after"], {"Innodb_data_fsyncs": 11})
+            self.assertFalse(receipt["write_gate_passed"])
+            self.assertEqual(receipt["settled_with_native_runner_proof"], 100)
+
+
 class OutageTest(unittest.TestCase):
     def verify_cycle(self, outage_code=capacity.OUTAGE_ERROR, replace_original=False):
         originals = {f"key-{index}": f"original-{index}" for index in range(300)}

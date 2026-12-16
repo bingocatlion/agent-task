@@ -35,5 +35,46 @@
     "vite.log": "4d3544087c6a08ad345261c66961992c46fcda26d0f24b8a5fa0f7d414c4aee2",
     "test.log": "d92c77962caee5f8f95fbeace054fae909da90d29c5574badd67315763c093ee",
     "cleanup.log": "8d429634c6e5a54b1cc888a7b154d709d027bfcafe420bf5627ecd89b3bbf96b"
+  },
+  "scyllaDB": {
+    "tasks": ["2.1", "4.2"],
+    "source": "dccfa0664c1160f006c48fcd9516c932d733f10b",
+    "integratedCommit": "de3fe991",
+    "fixture": "ScyllaDB 2025.1.17 on loopback with two independent CQL sessions and the full fixed execution HTTP router.",
+    "scope": [
+      "Concurrent personal and project default writes retain each selection and a concurrent account profile update.",
+      "New HTTP routes use the native store and advertise native project automatic assignment.",
+      "Unsharing and owner demotion invalidate the effective project choice. A currently eligible personal Runner can be used as fallback.",
+      "Account and project isolation, viewer constraints, shared inventory, fixed dispatch, approval and live output remain covered."
+    ],
+    "storage": "Private account profile field under an account revision compare-and-set, compatible with existing catalog shapes.",
+    "topLevelTests": 4,
+    "subtests": 3,
+    "goTestExit": 0,
+    "skips": 0,
+    "fixtureCleanupVerified": true,
+    "wasmRebuilt": false,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-scylla-defaults-dccfa066.yHN3poIx",
+    "evidenceSHA256": {
+      "source.log": "b4be78b3cdc8f9e40ad2a097ba93e47ef3c9a89854bfa2fea75f6de7703c0a29",
+      "embed-assets.sha256": "3b0342e33ca5ac8af1b92c23dc79f97fd5edc84357e8362b85a6c3a8c00d8bdd",
+      "test-binaries.sha256": "f50c95f7a086ccf007cd9070ba3ebc54841ca005d2be13b3182b28ff8e964ce0",
+      "test.log": "3026adaf8b9fa581081bf00ab0a4c608c56f6d710be4d170ea44f0d4e249a35e",
+      "cleanup.log": "9d9b4bdf681447b5c384542bb36d796df8cec3e03e01d25f19035315a969cf66"
+    },
+    "sharedHTTPRegression": {
+      "fixture": "Pinned MongoDB 7.0.34 replica set and relational Runner HTTP fixture.",
+      "topLevelTests": 3,
+      "subtests": 4,
+      "goTestExit": 0,
+      "skips": 0,
+      "fixtureCleanupVerified": true,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mongo-defaults-dccfa066.LvR0yQJt",
+      "evidenceSHA256": {
+        "source.log": "8fedb4f1e59f176f6280784a5e05368d479b15e174a42f7cc0e3c35f13b37f51",
+        "test.log": "9451166b4100e3ad3346bce39f357e6e64afda74fe7f9f958f9be4b9f4fe58be",
+        "cleanup.log": "304fc16e2c376c88fc47dde6909a72bb3b51687854fe4d214b28eb67deb99711"
+      }
+    }
   }
 }

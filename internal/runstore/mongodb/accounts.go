@@ -82,6 +82,10 @@ func (r *AccountsRepo) IdentityByLogin(login string) (domain.User, bool, error) 
 func (r *AccountsRepo) identity(filter bson.D) (domain.User, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
+	return r.readIdentity(ctx, filter)
+}
+
+func (r *AccountsRepo) readIdentity(ctx context.Context, filter bson.D) (domain.User, bool, error) {
 	var doc accountDoc
 	err := r.db.Collection(accountEntries).FindOne(ctx, filter).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {

@@ -192,7 +192,7 @@ func SummarizeTracker(items []domain.AnalyticsDelivery, refs map[string][]MRRef,
 	}
 	for _, d := range items {
 		for _, ref := range refs[d.IssueID] {
-			if _, ok := observations[domain.MRDeliveryKey{Project: ref.Project, IID: ref.IID}]; !ok {
+			if st, ok := observations[domain.MRDeliveryKey{Project: ref.Project, IID: ref.IID}]; !ok || st.IssueID != d.IssueID {
 				out.MissingMRObservations++
 			}
 		}

@@ -36,74 +36,93 @@ func (r *DeliveryRepo) BusinessDeliveryInput(ctx context.Context, filter domain.
 	filter.ProjectIDs = ids
 	if len(ids) == 0 {
 		filter.ProjectIDs = []string{}
-		empty := analyticsreport.BusinessDeliveryInput{Filter: filter, Tracker: &analyticsreport.DeliveryTracker{}, Verified: &analyticsreport.VerifiedDeliveryAttribution{}}
-		if r != nil && r.insights != nil {
-			empty.External = []insightstore.Execution{}
-		}
-		return empty, nil
+		return r.emptyBusinessDeliveryInput(filter), nil
 	}
 	return transaction(ctx, r.db.Client(), func(ctx context.Context) (analyticsreport.BusinessDeliveryInput, error) {
-		in := analyticsreport.BusinessDeliveryInput{Filter: filter}
 		projects, domains, err := r.deliveryScope(ctx, ids, userID, admin)
 		if err != nil {
 			return zero, err
 		}
-		in.Projects, in.Domains = projects, domains
-		if r.insights != nil {
-			in.External, err = r.insights.readInsightExecutions(ctx, filter)
-			if err != nil {
-				return zero, err
-			}
-		}
-		issues, err := (&IssuesRepo{db: r.db}).ListIssuesForProjects(ctx, ids)
-		if err != nil {
-			return zero, err
-		}
-		states, err := r.readBusinessMRStates(ctx, issues)
-		if err != nil {
-			return zero, err
-		}
-		runs := RunsRepo{db: r.db}
-		history, err := runs.readBusinessRunEvidence(ctx, ids, &filter)
-		if err != nil {
-			return zero, err
-		}
-		data := analyticsreport.DeliveryEvidence{Runs: history.runs, Events: history.events, Refs: map[string][]domain.DeliveryMR{}}
-		for _, issue := range issues {
-			lifecycle := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Status: issue.Status, Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, Operations: issue.Operations}
-			lifecycle.Clarification.StartedAt = issue.Clarification.StartedAt
-			lifecycle.DeliveryState = issue.DeliveryState
-			lifecycle.SetDeliveryMRs(issue.DeliveryMRList())
-			data.Issues = append(data.Issues, lifecycle)
-		}
-		for _, mr := range states {
-			if mr.State == "merged" && mr.IssueID != domain.BaselinePromoteIssueID {
-				data.States = append(data.States, domain.MRDeliveryState{MRProject: mr.MRProject, MRIID: mr.MRIID, IssueID: mr.IssueID, State: mr.State, MergedAt: mr.MergedAt})
-			}
-		}
-		for _, run := range data.MergeCandidateRuns(filter) {
-			if run.ArtifactCount == 0 {
-				continue
-			}
-			refs, err := runs.businessDeliveryRefs(ctx, run)
-			if err != nil {
-				return zero, err
-			}
-			data.Refs[run.ID] = refs
-		}
-		in.Verified, err = r.verifiedAttribution(ctx, filter, issues, history.runs)
-		if err != nil {
-			return zero, err
-		}
-		if in.Verified != nil {
-			in.Tracker, err = r.businessTracker(ctx, filter, history, issues, states, data.Refs, *in.Verified)
-			if err != nil {
-				return zero, err
-			}
-		}
-		in.Evidence = data
-		return in, nil
+		return r.readBusinessDeliveryInput(ctx, filter, projects, domains)
 	})
+}
+
+func (r *DeliveryRepo) emptyBusinessDeliveryInput(filter domain.AnalyticsFilter) analyticsreport.BusinessDeliveryInput {
+	in := analyticsreport.BusinessDeliveryInput{Filter: filter, Tracker: &analyticsreport.DeliveryTracker{}, Verified: &analyticsreport.VerifiedDeliveryAttribution{}}
+	if r != nil && r.insights != nil {
+		in.External = []insightstore.Execution{}
+	}
+	return in
+}
+
+func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter domain.AnalyticsFilter, projects []domain.Project, domains []domain.BusinessDomain) (analyticsreport.BusinessDeliveryInput, error) {
+	var zero analyticsreport.BusinessDeliveryInput
+	if len(filter.ProjectIDs) == 0 {
+		in := r.emptyBusinessDeliveryInput(filter)
+		in.Projects, in.Domains = projects, domains
+		return in, nil
+	}
+	in := analyticsreport.BusinessDeliveryInput{Filter: filter, Projects: projects, Domains: domains}
+	if r.insights != nil {
+		var err error
+		in.External, err = r.insights.readInsightExecutions(ctx, filter)
+		if err != nil {
+			return zero, err
+		}
+	}
+	var issues []domain.Issue
+	issuesRepo := IssuesRepo{db: r.db}
+	for batch := range slices.Chunk(filter.ProjectIDs, projectReadBatchSize) {
+		rows, err := issuesRepo.ListIssuesForProjects(ctx, batch)
+		if err != nil {
+			return zero, err
+		}
+		issues = append(issues, rows...)
+	}
+	states, err := r.readBusinessMRStates(ctx, issues)
+	if err != nil {
+		return zero, err
+	}
+	runs := RunsRepo{db: r.db}
+	history, err := runs.readBusinessRunEvidence(ctx, filter.ProjectIDs, &filter)
+	if err != nil {
+		return zero, err
+	}
+	data := analyticsreport.DeliveryEvidence{Runs: history.runs, Events: history.events, Refs: map[string][]domain.DeliveryMR{}}
+	for _, issue := range issues {
+		lifecycle := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Status: issue.Status, Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, Operations: issue.Operations}
+		lifecycle.Clarification.StartedAt = issue.Clarification.StartedAt
+		lifecycle.DeliveryState = issue.DeliveryState
+		lifecycle.SetDeliveryMRs(issue.DeliveryMRList())
+		data.Issues = append(data.Issues, lifecycle)
+	}
+	for _, mr := range states {
+		if mr.State == "merged" && mr.IssueID != domain.BaselinePromoteIssueID {
+			data.States = append(data.States, domain.MRDeliveryState{MRProject: mr.MRProject, MRIID: mr.MRIID, IssueID: mr.IssueID, State: mr.State, MergedAt: mr.MergedAt})
+		}
+	}
+	for _, run := range data.MergeCandidateRuns(filter) {
+		if run.ArtifactCount == 0 {
+			continue
+		}
+		refs, err := runs.businessDeliveryRefs(ctx, run)
+		if err != nil {
+			return zero, err
+		}
+		data.Refs[run.ID] = refs
+	}
+	in.Verified, err = r.verifiedAttribution(ctx, filter, issues, history.runs)
+	if err != nil {
+		return zero, err
+	}
+	if in.Verified != nil {
+		in.Tracker, err = r.businessTracker(ctx, filter, history, issues, states, data.Refs, *in.Verified)
+		if err != nil {
+			return zero, err
+		}
+	}
+	in.Evidence = data
+	return in, nil
 }
 
 func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID int64, admin bool) ([]domain.Project, []domain.BusinessDomain, error) {
@@ -153,7 +172,7 @@ func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID i
 			domains = append(domains, domain.BusinessDomain{ID: doc.ID, Name: doc.Name, Active: doc.Active})
 		}
 	}
-	slices.SortFunc(projects, func(a, b domain.Project) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
+	slices.SortFunc(projects, compareBusinessReportProjects)
 	slices.SortFunc(domains, func(a, b domain.BusinessDomain) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})

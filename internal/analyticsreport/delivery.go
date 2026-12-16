@@ -421,7 +421,28 @@ func overlayIssueMRState(state, url string, own []domain.DeliveryMR) string {
 
 // ApplyMRDeliveryStates reconciles the selected snapshots without writing to storage.
 func ApplyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[string][]MRRef, issues map[string]domain.Issue, states map[domain.MRDeliveryKey]domain.MRDeliveryState, repositories []domain.Repository) {
-	classify := func(st domain.MRDeliveryState) string {
+	applyMRDeliveryStates(items, mrsByIssue, issues, func(string) []domain.Repository { return repositories }, func(_ string, key domain.MRDeliveryKey) (domain.MRDeliveryState, bool) {
+		st, ok := states[key]
+		return st, ok
+	})
+}
+
+// ApplyIssueMRDeliveryStates requires a matching Issue for each host observation.
+// Sharing a report scope does not let one Issue use another Issue's MR state.
+func ApplyIssueMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[string][]MRRef, issues map[string]domain.Issue, states map[domain.MRDeliveryKey]domain.MRDeliveryState, repositories map[string][]domain.Repository) {
+	applyMRDeliveryStates(items, mrsByIssue, issues, func(issueID string) []domain.Repository {
+		return repositories[issues[issueID].ProjectID]
+	}, func(issueID string, key domain.MRDeliveryKey) (domain.MRDeliveryState, bool) {
+		st, ok := states[key]
+		if !ok || st.IssueID != issueID {
+			return domain.MRDeliveryState{}, false
+		}
+		return st, true
+	})
+}
+
+func applyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[string][]MRRef, issues map[string]domain.Issue, repositoriesForIssue func(string) []domain.Repository, lookup func(string, domain.MRDeliveryKey) (domain.MRDeliveryState, bool)) {
+	classify := func(st domain.MRDeliveryState, repositories []domain.Repository) string {
 		def, integ := "", domain.DefaultIntegrateBranch
 		for _, repository := range repositories {
 			if strings.EqualFold(strings.TrimSpace(repository.GongfengProjectID), strings.TrimSpace(st.MRProject)) {
@@ -442,6 +463,7 @@ func ApplyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[stri
 			}
 		}
 		own := issues[items[i].IssueID].DeliveryMRList()
+		repositories := repositoriesForIssue(items[i].IssueID)
 		var best *MRRef
 		bestState := ""
 		items[i].MRs = nil
@@ -451,10 +473,10 @@ func ApplyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[stri
 			if ref.Project == "" || ref.IID <= 0 {
 				continue
 			}
-			st, ok := states[domain.MRDeliveryKey{Project: ref.Project, IID: ref.IID}]
+			st, ok := lookup(items[i].IssueID, domain.MRDeliveryKey{Project: ref.Project, IID: ref.IID})
 			mr := domain.DeliveryMR{Project: ref.Project, IID: ref.IID, URL: ref.URL, State: "unknown", TargetBranch: st.TargetBranch}
 			if ok {
-				mr.State = classify(st)
+				mr.State = classify(st, repositories)
 			}
 			mr.State = overlayIssueMRState(mr.State, mr.URL, own)
 			key := domain.MRDeliveryKey{Project: strings.ToLower(ref.Project), IID: ref.IID}
@@ -465,7 +487,7 @@ func ApplyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[stri
 			if !ok {
 				continue
 			}
-			classified := classify(st)
+			classified := classify(st, repositories)
 			if classified == "" {
 				continue
 			}
@@ -483,10 +505,10 @@ func ApplyMRDeliveryStates(items []domain.AnalyticsDelivery, mrsByIssue map[stri
 			}
 			items[i].MRState = bestState
 		} else if items[i].MRProject != "" && items[i].MRIID > 0 {
-			if st, ok := states[domain.MRDeliveryKey{Project: items[i].MRProject, IID: items[i].MRIID}]; ok {
+			if st, ok := lookup(items[i].IssueID, domain.MRDeliveryKey{Project: items[i].MRProject, IID: items[i].MRIID}); ok {
 				// An unclassified (unknown) lookup must not downgrade a label
 				// already carried by the run or the locked issue.
-				if classified := classify(st); classified != "" && classified != "unknown" {
+				if classified := classify(st, repositories); classified != "" && classified != "unknown" {
 					items[i].MRState = classified
 				}
 			}

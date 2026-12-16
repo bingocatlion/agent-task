@@ -39,7 +39,8 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 	runs := RunsRepo{db: r.db}
 	for _, run := range history.runs {
 		id := strings.TrimSpace(run.ExecutionContext.IssueID)
-		if id == "" || !analyticsreport.RunInWindow(run, filter) {
+		issue, visible := byID[id]
+		if !visible || domain.RunProjectID(run, issue.ProjectID) != issue.ProjectID || !analyticsreport.RunInWindow(run, filter) {
 			continue
 		}
 		run.WorkflowSnapshot = history.frozen[run.ID]
@@ -77,7 +78,7 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 	for _, st := range states {
 		observations[domain.MRDeliveryKey{Project: st.MRProject, IID: st.MRIID}] = st
 	}
-	var branches []domain.Repository
+	branches := map[string][]domain.Repository{}
 	if len(items) > 0 && len(states) > 0 {
 		for batch := range slices.Chunk(filter.ProjectIDs, projectReadBatchSize) {
 			opts := options.Find().SetSort(bson.D{{Key: "project_id", Value: 1}, {Key: "name", Value: 1}, {Key: "_id", Value: 1}})
@@ -94,10 +95,10 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 				if err != nil {
 					return nil, err
 				}
-				branches = append(branches, domain.Repository{GongfengProjectID: repo.GongfengProjectID, DefaultBranch: repo.DefaultBranch, IntegrateBranch: repo.IntegrateBranch})
+				branches[doc.ProjectID] = append(branches[doc.ProjectID], domain.Repository{GongfengProjectID: repo.GongfengProjectID, DefaultBranch: repo.DefaultBranch, IntegrateBranch: repo.IntegrateBranch})
 			}
 		}
 	}
-	analyticsreport.ApplyMRDeliveryStates(items, refs, byID, observations, branches)
+	analyticsreport.ApplyIssueMRDeliveryStates(items, refs, byID, observations, branches)
 	return analyticsreport.SummarizeTracker(items, refs, observations, verified), nil
 }

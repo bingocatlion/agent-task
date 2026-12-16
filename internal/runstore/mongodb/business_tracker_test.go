@@ -109,3 +109,55 @@ func TestMongoBusinessTrackerSQLParity(t *testing.T) {
 		t.Fatal("raw tracker observations became verified mainline proof")
 	}
 }
+
+func TestMongoBusinessTrackerRejectsCrossProjectEvidence(t *testing.T) {
+	ctx, stores, peer := mongoDeliveryFixture(t)
+	mr := mongoConversationMR(722, 19)
+	mr.State = "unknown"
+	keys, err := stores.Deliveries.RegisterConversationMRs(ctx, "one", "issue-one", []deliverystore.ConversationMR{mr})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("registration: %v %v", keys, err)
+	}
+	now := time.Now().UTC()
+	if err := stores.Deliveries.RecordMRState(ctx, keys[0], "merged", "main", now.Add(-time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []struct {
+		id, project, issue string
+		tokens             int64
+	}{
+		{"own", "one", "issue-one", 10},
+		{"borrow-mr", "two", "issue-two", 20},
+		{"borrow-issue", "two", "issue-one", 100},
+	} {
+		run := fixtureRun(a.project, a.id)
+		run.CreatedAt, run.UpdatedAt = now.Add(-2*time.Hour), now.Add(-time.Hour)
+		run.Events = nil
+		run.ExecutionContext.IssueID = a.issue
+		run.Status = "succeeded"
+		run.Usage.TotalTokens = a.tokens
+		if err := stores.Runs.insertRun(ctx, run, ""); err != nil {
+			t.Fatal(err)
+		}
+		run.Artifacts = []domain.Artifact{{ID: "mr", Name: "mr-body", Content: mr.URL, CreatedAt: run.CreatedAt}}
+		if err := stores.Runs.PutRun(run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := domain.AnalyticsFilter{ProjectIDs: []string{"one", "two"}, TimeZone: "UTC", Grain: "day"}
+	in, err := peer.Deliveries.BusinessDeliveryInput(ctx, f, 19, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Tracker == nil || in.Tracker.Summary.Issues != 2 || in.Tracker.Summary.TotalTokens != 30 || in.Tracker.Summary.Delivered != 1 || in.Tracker.MissingMRObservations != 1 || in.Tracker.AttributionDifferences != 1 {
+		t.Fatalf("cross-project evidence changed delivery counts: %+v", in.Tracker)
+	}
+	f.ProjectIDs = []string{"two"}
+	in, err = peer.Deliveries.BusinessDeliveryInput(ctx, f, 19, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Tracker == nil || in.Tracker.Summary.Issues != 1 || in.Tracker.Summary.TotalTokens != 20 || in.Tracker.Summary.Delivered != 0 || in.Tracker.MissingMRObservations != 1 {
+		t.Fatalf("single project borrowed hidden delivery data: %+v", in.Tracker)
+	}
+}

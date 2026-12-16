@@ -36,3 +36,25 @@ func TestOverlayIssueMRState(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyIssueMRDeliveryStatesUsesIssueProject(t *testing.T) {
+	key := domain.MRDeliveryKey{Project: "team/repo", IID: 7}
+	ref := MRRef{Project: key.Project, IID: key.IID, URL: domain.GongfengMRURL(key.Project, key.IID)}
+	refs := map[string][]MRRef{"mine": {ref}, "foreign": {ref}}
+	issues := map[string]domain.Issue{
+		"mine":    {ID: "mine", ProjectID: "z-own"},
+		"foreign": {ID: "foreign", ProjectID: "a-other"},
+	}
+	states := map[domain.MRDeliveryKey]domain.MRDeliveryState{
+		key: {IssueID: "mine", MRProject: key.Project, MRIID: key.IID, State: "merged", TargetBranch: "release"},
+	}
+	branches := map[string][]domain.Repository{
+		"a-other": {{GongfengProjectID: key.Project, DefaultBranch: "main"}},
+		"z-own":   {{GongfengProjectID: key.Project, DefaultBranch: "release"}},
+	}
+	items := []domain.AnalyticsDelivery{{IssueID: "mine", SOPSucceeded: true}, {IssueID: "foreign", SOPSucceeded: true}}
+	ApplyIssueMRDeliveryStates(items, refs, issues, states, branches)
+	if !items[0].Delivered || items[0].MRState != "merged" || items[1].Delivered || len(items[1].MRs) != 1 || items[1].MRs[0].State != "unknown" || items[1].MRs[0].TargetBranch != "" {
+		t.Fatalf("unexpected observation or repository scope: %+v", items)
+	}
+}

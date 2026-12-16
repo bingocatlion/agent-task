@@ -50,6 +50,15 @@ type BusinessDomainCatalog interface {
 	PutBusinessDomain(item domain.BusinessDomain, expectedUpdatedAt *time.Time) error
 }
 
+// BusinessReportActor is resolved by the authenticated execution transport.
+// Persisted platform roles and business-domain permissions are read by the
+// report store in the same snapshot as the report evidence.
+type BusinessReportActor struct {
+	UserID           int64
+	LoginName        string
+	AllowlistedAdmin bool
+}
+
 type BusinessDomains interface {
 	SetProjectBusinessDomain(projectID, expectedID, targetID string, actorID int64, reason string, ownerOnly bool) error
 	ProjectBusinessDomainHistory(projectID string) ([]domain.BusinessDomainAssignment, error)

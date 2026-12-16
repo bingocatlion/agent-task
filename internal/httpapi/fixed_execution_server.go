@@ -247,6 +247,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	g.DELETE("/api/skills/:id/files/*path", catalog.skillFile)
 	if mcpStore, ok := storage.Assets.(assetstore.ScopedMCP); ok {
 		registerMCPConfigurationRoutes(g, &mcpHandlers{deps: d, assetStore: mcpStore})
+		registerMCPMarketRoutes(g, &marketHandlers{deps: d})
 	}
 	registerFixedWorkflowRoutes(g, catalog)
 

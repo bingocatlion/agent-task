@@ -244,9 +244,62 @@ func exerciseFixedMCPConfiguration(t *testing.T, router http.Handler, assets ass
 	market.ID, market.MarketID = "forged-market", "fixture-market-id"
 	call(http.MethodPut, base, market, admin, http.StatusBadRequest)
 	call(http.MethodPost, base+"/import", []domain.MCPServerDefinition{market}, admin, http.StatusBadRequest)
-	call(http.MethodGet, "/api/mcp-market", nil, admin, http.StatusNotImplemented)
-	call(http.MethodPost, "/api/mcp-market/install", market, admin, http.StatusNotImplemented)
-	call(http.MethodPost, base+"/custom", market, admin, http.StatusNotImplemented)
+
+	const marketInstall = "/api/mcp-market/install"
+	call(http.MethodGet, "/api/mcp-market", nil, nil, http.StatusUnauthorized)
+	var catalog struct{ Items []mcpMarketItem }
+	decodeResponse(call(http.MethodGet, "/api/mcp-market?q=github", nil, viewer, http.StatusOK), &catalog)
+	if !slices.ContainsFunc(catalog.Items, func(item mcpMarketItem) bool { return item.ID == "github" }) {
+		t.Fatal("the fixed execution market omitted the bundled GitHub entry")
+	}
+	install := map[string]string{"marketId": "github", "scope": "project", "projectId": projectA}
+	call(http.MethodPost, marketInstall, install, outsider, http.StatusForbidden)
+	call(http.MethodPost, marketInstall, install, viewer, http.StatusForbidden)
+	occupied := projectConfig(mcpInstallID("github", "project", projectA), projectB)
+	call(http.MethodPut, base, occupied, outsider, http.StatusOK)
+	statuses := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			statuses <- requestWithHeaders(t, router, http.MethodPost, marketInstall, install, owner)
+		}()
+	}
+	first, second := <-statuses, <-statuses
+	if second.Code == http.StatusCreated {
+		first, second = second, first
+	}
+	if first.Code != http.StatusCreated || second.Code != http.StatusConflict {
+		t.Fatalf("concurrent market installs returned %d and %d", first.Code, second.Code)
+	}
+	var marketConfig domain.MCPServerDefinition
+	decodeResponse(first, &marketConfig)
+	entry, found := assets.MCPServer(marketConfig.ID)
+	if !found || entry.ProjectID != projectA || entry.Scope != "project" || entry.MarketID != "github" ||
+		entry.ID == occupied.ID || entry.AuthType != "github-token" {
+		t.Fatalf("invalid project market install: %+v", entry)
+	}
+	if preserved, found := assets.MCPServer(occupied.ID); !found || preserved.ProjectID != projectB || preserved.URL != occupied.URL || preserved.MarketID != "" {
+		t.Fatal("market install changed another project's MCP")
+	}
+	call(http.MethodPut, base, marketConfig, owner, http.StatusBadRequest)
+	call(http.MethodDelete, base+"?id="+marketConfig.ID, nil, viewer, http.StatusForbidden)
+	call(http.MethodDelete, base+"?id="+marketConfig.ID, nil, owner, http.StatusOK)
+	call(http.MethodDelete, base+"?id="+occupied.ID, nil, outsider, http.StatusOK)
+
+	market.Headers = project.Headers
+	market.Environment = project.Environment
+	market.OwnerUserID = viewerID
+	market.ProjectID = projectB
+	var custom domain.MCPServerDefinition
+	decodeResponse(call(http.MethodPost, base+"/custom", map[string]any{"scope": "personal", "server": market},
+		owner, http.StatusCreated), &custom)
+	verifyMasked(custom)
+	storedCustom, found := assets.MCPServer(custom.ID)
+	if !found || custom.OwnerUserID != ownerID || custom.ProjectID != "" || custom.MarketID != "" ||
+		storedCustom.Headers["Authorization"] != project.Headers["Authorization"] {
+		t.Fatal("custom install accepted forged ownership or lost stored credentials")
+	}
+	call(http.MethodDelete, base+"?id="+custom.ID, nil, viewer, http.StatusForbidden)
+	call(http.MethodDelete, base+"?id="+custom.ID, nil, owner, http.StatusOK)
 
 	var imported struct {
 		Imported int

@@ -51,7 +51,7 @@ func (h *mcpHandlers) configurationList(c *gin.Context) []domain.MCPServerDefini
 	return visible
 }
 
-func (h *mcpHandlers) refreshSyncAfterMCPWrite() {
+func (h *deps) refreshSyncAfterMCPWrite() {
 	if !h.fixedExecution && h.repo != nil && h.sync != nil {
 		h.configureSync(h.repo.SyncConfig())
 	}

@@ -941,6 +941,8 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 候选 `5c0bef32` 在 MongoDB 同一主节点快照内核对账号、平台角色、业务域权限和项目归属，再读取报表数据。共享报表范围内其他项目的运行、其他需求的 MR 状态和分支规则不能用于当前需求。真库和 HTTP 门禁合计八项竞态测试通过，无跳过。托管端产物链接识别、确认默认分支的归因和完整报表 HTTP 仍按 4.1 验收。 [权限快照回执](mongodb-business-evidence-verification-receipt.json)。
 
+候选 `b8d1e4ea` 从冻结派发的仓库、执行尝试和需求归属读取提供商证据。在本机 arm64 MongoDB 7.0.34 副本集中，两条 GitHub PR 和一条 GitLab MR 覆盖多仓库交付，重复链接及错绑观测无法替代原仓库，集成分支合入与默认分支交付分别计数。工蜂能识别对应仓库，缺少可信观测时交付保持未确认。13 项竞态测试通过，无跳过，原生数据库进程已清理。历史归档、会话归因和完整报表 HTTP 继续按 4.1 验收。 [多提供商真库回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1237,6 +1239,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 候选 `51fdbd6a` 将末尾审批接到顺序 Shell 工作流。ScyllaDB 单节点及真实 Hub、Execution、Runner 验证批准、拒绝、取消三个分支，合计 40.56 秒。Worker 重启后仍能从原审批恢复，结果回到原 Hub 任务，批准路径写回 tasks.md，运行证据保留。通用工作流图和多阶段审批与返工继续按 4.2 验收。 [末尾审批回执](scylladb-native-chain-verification-receipt.json)。
 
+候选分支 `c5a57394` 增加顺序 Shell 工作流的一次中间审批。批准依赖原审批证据和新 Worker 代次，保留原 Runner 工作区；拒绝或取消后由原清理流程处理，后继节点不执行。Execution、Runner、Hub 三个二进制构建和两项 Go race 单测通过。Docker Desktop 处于停止过程中，ScyllaDB 仓储及六项真实流程尚未执行。候选仍按 4.2 等待真库验收。 [候选验证记录](scylladb-native-chain-verification-receipt.json)。
+
 ### 4.3 执行 API 的服务端容量测量
 
 执行 API 的派发、审批、运行读取和派发键查询返回 `Server-Timing`。`execution_system` 从身份认证前计时到首次写出响应，包含权限校验、数据库访问、业务处理和响应编码。请求体读取单独记录为 `execution_request_body_read`。压缩、向客户端发送响应及客户端网络往返分别留在服务端处理指标之外。
@@ -1280,6 +1284,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 候选 `58fad590` 在同项目、同 Runner 的有界批次内复用准入锁和项目封存锁。每批在一个事务中保存派发键、运行、节点和事件，沿用原 Runner 名额，保持先排队的任务顺序。重复或封存键在确认回滚后按单条规则处理，提交结果不明确时等客户端按原键对账。真 MySQL 的五项竞态测试覆盖普通 HTTP 批派发、顺序和名额、重复键、归档拒绝和提交响应丢失，无跳过。
 
 单台物理主机、默认 AIO、真实 Runner 下，100 项并发 20 的三轮新派发服务端 p95 为 93.093 ms、84.313 ms、150.744 ms，重放均低于 100 ms。对照的新派发为 352.945 ms。三轮各有 95 项确实进入多项事务，准入锁阶段最高 p95 为 5.033 ms，对照为 219.735 ms。四轮停库恢复都读回 100 条原回执，探针首次创建与重放对应同一 Run。第三轮执行引擎和存储命令阶段 p95 分别为 116.827 ms 和 57.517 ms，继续细分调用路径与提交后的读取，并复验容量稳定性和目标拓扑。 [批量派发真库与容量回执](relational-execution-continuity-capacity-receipt.json)。
+
+候选 `39d9c750` 跳过无人订阅时仅供广播的运行快照读取，保留派发的持久化结果和订阅注册期间的更新。引擎竞态两项与 PostgreSQL TLS 同键并发测试通过。另用真实 Runner 在本机 PostgreSQL 上完成 100 项并发 20 的分段诊断。新派发和重放服务端 p95 为 244.041 ms、160.540 ms，写入门禁未过，重启后读回 100 个原运行。派发引擎准备和提交后处理 p95 为 16.453 ms、7.800 ms；12 个逻辑 CPU 的宿主机一分钟负载为 21.02–23.98。这一轮属于同机诊断，MySQL 上的复测和目标拓扑容量继续验收。 [引擎与真库诊断回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
 

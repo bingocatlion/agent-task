@@ -1274,5 +1274,57 @@
       "source.txt": "19f30f543586605d4a1d02d3fbda5d0b5e8498f0780537f4b207831c79dee010",
       "status.log": "4bb6cdafa654de605fd888ba4a6c198cdf5562ed119427138ec77ac96178f8cc"
     }
+  },
+  "engineFanoutAndNativePostgresDiagnostic": {
+    "integratedCommit": "39d9c750e286176fef0bcd236fb6714e6c8254cd",
+    "verified": [
+      "Idle worker notifications avoid stream-only reads; active listeners and subscription registration races retain durable updates.",
+      "Two engine Go race tests and a verified TLS PostgreSQL concurrent-dispatch replay test passed.",
+      "Native PostgreSQL 16, real Runner, 100 per operation at concurrency 20. The database restart recovered all 100 original IDs."
+    ],
+    "writeGate": "failed",
+    "serviceP95Ms": {
+      "dispatch_create": 244.041,
+      "read_run": 118.816,
+      "dispatch_replay": 160.54,
+      "read_dispatch_key": 43.994
+    },
+    "createStageP95Ms": {
+      "execution_authentication": 160.825,
+      "execution_dispatch_prepare": 30.666,
+      "execution_dispatch_command": 136.925,
+      "execution_dispatch_engine": 150.3,
+      "execution_dispatch_engine_prepare": 16.453,
+      "execution_dispatch_engine_finalize": 7.8,
+      "execution_dispatch_sql_begin": 1.891,
+      "execution_dispatch_sql_gate": 117.286,
+      "execution_dispatch_sql_prepare": 10.46,
+      "execution_dispatch_sql_project": 2.287,
+      "execution_dispatch_sql_persist": 7.933,
+      "execution_dispatch_sql_finish": 2.674,
+      "execution_dispatch_sql_retry": 8.035
+    },
+    "hostLoad": {
+      "before": [
+        21.02001953125,
+        15.98974609375,
+        15.89697265625
+      ],
+      "after": [
+        23.98095703125,
+        16.68701171875,
+        16.1435546875
+      ],
+      "logicalCPUs": 12
+    },
+    "scope": "One-host native PostgreSQL diagnostic. Recent standalone passes used another workload window. No MySQL remeasurement in this run.",
+    "fixtureNote": "The outer shell wrapper exited 1 after test, recovery and cleanup because it assigned zsh reserved status. The individual traces record the actual gate outcome and pg-stop exit 0.",
+    "evidenceSHA256": {
+      "engine-race.log": "05000d91074ba5fd725adbb2b3130f99843acbe9cf18fc83a49bcf1e7ee7a2e3",
+      "postgres-dispatch-test.log": "048ebe0d8f593e986c5bb2050fc0d62d71cf5597f0211d8365ca81bac95ca728",
+      "postgres-capacity.json": "3845a809b86a72bf2f00d20fe1c34541a06b85cbfffa032c844bff4345307d1e",
+      "postgres-recovery.json": "9d15b5b332f95d0115a9269d80b01c0432cee65a974bddc28657c6d5a1d3caf6",
+      "status.log": "29e3c9dfa3006f7a8b622cdfb2bdf82cc1bef2b1ed1b5ae7ad5e142cbd66ac28"
+    }
   }
 }

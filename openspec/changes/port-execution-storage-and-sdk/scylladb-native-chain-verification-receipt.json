@@ -88,5 +88,22 @@
       "scylla-chain-gate-reverify.REp62S/binaries.sha256": "f4d517a103c1db27a5fb80f4892778697c2a92c08c5d4410ba5f2520dd5601de",
       "scylla-chain-gate-reverify.REp62S/cleanup.log": "6b6adb2c35132c39ee317b631318396440c1c13752f8935c5b493d36236681f8"
     }
+  },
+  "intermediateGateCandidate": {
+    "sourceCommit": "c5a57394dbbdace380fca97b554bdef60fd742e6",
+    "branch": "codex/mantis-scylla-intermediate-gate",
+    "status": "Production binaries built and two native-chain race unit tests passed. Live validation is pending.",
+    "designedScope": "One intermediate approval after a Shell stage in a fixed-Runner, repository-free linear workflow.",
+    "remaining": [
+      "Run the ScyllaDB store fixture and all six intermediate and terminal Hub/Execution/Runner approval subcases."
+    ],
+    "lastDockerObservation": "Docker Desktop stopping, original owned client had no container ID, no live test executed.",
+    "evidenceSHA256": {
+      "binaries-independent.sha256": "02403b40703b9425ee3732fac163e61f29c881b185bf610e68a0cab53678310b",
+      "runstore-unit-independent.log": "d60a91b2c41e0a7402749b49dc82f8f008ff15456962e2cd589d5295dd88a561",
+      "docker-probe.log": "f46e08e6ecc7ef2c412684e0c10288a894be53f7a3da6c7ce48216ee7ec4e07c",
+      "source-before.txt": "f1f859824f752455c34dfc20c21610b6c5b915449b515857c6b456685da98f3f",
+      "source-while-docker-pending.txt": "f1f859824f752455c34dfc20c21610b6c5b915449b515857c6b456685da98f3f"
+    }
   }
 }

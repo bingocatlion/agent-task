@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 	"agentflow/migrations"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 type sqlRecoveryFixture struct{ root, proof, seed string }
@@ -198,4 +201,110 @@ func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseC
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL061 independently verified approved attempt two under frozen three-store fences and rejected tampered publication evidence")
+	testScyllaActivationBaselineCommands(t, c, reader, operator, verifiedRaw, verified, verifyArgs, invoke)
+}
+
+func testScyllaActivationBaselineCommands(t *testing.T, c reverseCandidateFixture, reader, operator string,
+	verifiedRaw []byte, verified scylladb.RecoveryVerificationReport, scopeArgs []string,
+	invoke func(string, bool, ...string) ([]byte, error),
+) {
+	t.Helper()
+	const prospectiveUser = "reverse_e2e_prospective"
+	const prospectiveAccount = "'" + prospectiveUser + "'@'%'"
+	const baselineTable = "execution_scylladb_activation_baseline"
+	const baselineDigest = "-" + activationBaselineRecoveryFlag + "="
+	const accountArg = "-" + activationBaselineRuntimeFlag + "="
+	db := quoteReverseCandidateFixtureName(c.binding.Database)
+	c.exec(t, migrations.ExecutionMySQLScyllaActivationBaselineRelease)
+	prospectiveDSN, err := mysql.ParseDSN(c.runtimeDSN)
+	if err != nil {
+		t.Fatal("invalid isolated candidate fixture DSN")
+	}
+	prospectiveDSN.User, prospectiveDSN.Passwd = prospectiveUser, rand.Text()
+	c.exec(t, "CREATE USER "+prospectiveAccount+" IDENTIFIED BY '"+prospectiveDSN.Passwd+"' ACCOUNT LOCK")
+	c.exec(t, "GRANT SELECT ON "+db+"."+baselineTable+" TO "+prospectiveAccount)
+	c.exec(t, "GRANT INSERT ON "+db+"."+baselineTable+" TO "+operator)
+	c.exec(t, "GRANT SELECT ON performance_schema.persisted_variables TO "+operator)
+	args := append(append([]string{}, scopeArgs...), baselineDigest+scyllaReverseReceiptDigest(verifiedRaw), accountArg+prospectiveUser+"@%")
+	deny := func(action string, sources bool, extra ...string) {
+		t.Helper()
+		if raw, err := invoke(action, sources, append(append([]string{}, args...), extra...)...); err == nil || len(raw) != 0 {
+			t.Fatalf("%s accepted ineligible activation baseline", action)
+		}
+	}
+
+	c.exec(t, "SET PERSIST super_read_only=ON")
+	deny(migrationActivationBaselineVerify, true) // The unauthored slot is no evidence.
+	c.exec(t, "SET GLOBAL super_read_only=OFF")
+	c.exec(t, "SET GLOBAL read_only=OFF")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+operator+" ACCOUNT UNLOCK")
+	deny(migrationActivationBaselineCommit, true) // Revoke the earlier journal INSERT.
+	c.exec(t, "REVOKE INSERT ON "+db+".execution_scylladb_recovery_grant FROM "+operator)
+	c.exec(t, "SET PERSIST_ONLY super_read_only=OFF")
+	deny(migrationActivationBaselineCommit, true)
+	c.exec(t, "SET PERSIST_ONLY super_read_only=ON")
+	c.exec(t, "ALTER USER "+prospectiveAccount+" ACCOUNT UNLOCK")
+	deny(migrationActivationBaselineCommit, true)
+	c.exec(t, "ALTER USER "+prospectiveAccount+" ACCOUNT LOCK")
+	deny(migrationActivationBaselineCommit, true, baselineDigest+strings.Repeat("a", 64))
+	deny(migrationActivationBaselineCommit, true, accountArg+verified.Binding.RuntimeAccount)
+	deny(migrationActivationBaselineCommit, false)
+	written, err := invoke(migrationActivationBaselineCommit, true, args...)
+	var receipt executionstorage.ScyllaMySQLActivationBaseline
+	if err != nil || json.Unmarshal(written, &receipt) != nil || receipt.Kind != "scylladb-mysql-activation-baseline" ||
+		receipt.Version != 1 || receipt.Binding != verified.Binding || receipt.ProspectiveRuntime != prospectiveUser+"@%" ||
+		receipt.VerifiedRecoverySHA256 != scyllaReverseReceiptDigest(verifiedRaw) || receipt.RecoveryOperationSHA256 != verified.Decision.Grant.OperationSHA256 ||
+		receipt.SourceBindingSHA256 != verified.Decision.SourceBindingSHA256 || receipt.RuntimeWriterAuthorized ||
+		receipt.ReleaseSHA256 != scyllaReverseReceiptDigest([]byte(migrations.ExecutionMySQLScyllaActivationBaselineRelease)) {
+		t.Fatalf("could not commit the exact SQL 062 activation baseline: %v", err)
+	}
+	if replay, err := invoke(migrationActivationBaselineCommit, true, args...); err != nil || !bytes.Equal(replay, written) {
+		t.Fatalf("SQL 062 activation baseline replay changed: %v", err)
+	}
+	const differentAccount = "'reverse_e2e_other_prospect'@'%'"
+	c.exec(t, "CREATE USER "+differentAccount+" IDENTIFIED BY '"+rand.Text()+"' ACCOUNT LOCK")
+	deny(migrationActivationBaselineCommit, true, accountArg+"reverse_e2e_other_prospect@%")
+	c.exec(t, "ALTER USER "+operator+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	deny(migrationActivationBaselineVerify, true) // A writable candidate has no independent frozen baseline.
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	if independent, err := invoke(migrationActivationBaselineVerify, true, args...); err != nil || !bytes.Equal(independent, written) {
+		t.Fatalf("SQL 062 activation baseline differs under independent physical fences: %v", err)
+	}
+	if replay, err := invoke(migrationRecoveryVerify, true, scopeArgs...); err != nil || !bytes.Equal(replay, verifiedRaw) {
+		t.Fatalf("SQL 062 changed the existing verified SQL 061 report: %v", err)
+	}
+	deny(migrationActivationBaselineVerify, false)
+	c.exec(t, "SET GLOBAL super_read_only=OFF")
+	c.exec(t, "SET GLOBAL read_only=OFF")
+	c.exec(t, "UPDATE "+baselineTable+" SET receipt=JSON_SET(receipt,'$.runtimeWriterAuthorized',true) WHERE slot=1")
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	deny(migrationActivationBaselineVerify, true)
+	c.exec(t, "SET GLOBAL super_read_only=OFF")
+	c.exec(t, "SET GLOBAL read_only=OFF")
+	c.exec(t, "UPDATE "+baselineTable+" SET receipt=JSON_SET(receipt,'$.runtimeWriterAuthorized',CAST('false' AS JSON)) WHERE slot=1")
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	if independent, err := invoke(migrationActivationBaselineVerify, true, args...); err != nil || !bytes.Equal(independent, written) {
+		t.Fatalf("restored SQL 062 baseline failed independent verification: %v", err)
+	}
+	c.exec(t, "SET GLOBAL super_read_only=OFF")
+	c.exec(t, "SET GLOBAL read_only=OFF")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+prospectiveAccount+" ACCOUNT UNLOCK")
+	conn := openReverseCandidateFixture(t, prospectiveDSN.FormatDSN())
+	if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), conn, nil); err == nil ||
+		!strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("SQL 062 marker did not fence ordinary MySQL startup: %v", err)
+	}
+	if err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), conn, &executionstorage.MySQLReverseRuntimeIntent{
+		CandidateIdentitySHA256: receipt.Binding.CandidateIdentitySHA256, AuthorizationSHA256: scyllaReverseReceiptDigest(written), ProcessRole: "worker",
+	}); err == nil || !strings.Contains(err.Error(), "prepared InnoDB staging journal") {
+		t.Fatalf("SQL 062 baseline bypassed the runtime startup fence: %v", err)
+	}
+	conn.Close()
+	c.exec(t, "ALTER USER "+prospectiveAccount+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	t.Log("SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime")
 }

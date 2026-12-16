@@ -29,6 +29,8 @@ type RecoveryTransaction struct {
 	readOnly bool
 	binding  string
 	intent   ScyllaMySQLReturnIntent
+	stage    ScyllaMySQLReverseCandidateReceipt
+	baseline *ScyllaMySQLActivationBaselineIntent
 	check    func(context.Context) error
 	complete bool
 }
@@ -61,16 +63,16 @@ func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLRe
 type ScyllaRecoveryInspection func(*RecoveryTransaction, *sql.Tx, ScyllaMySQLReverseCandidateReceipt, []ScyllaMySQLNativeRow) error
 
 func WithScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer bool, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
-	return withScyllaRecovery(ctx, db, i, issuer, false, source, use)
+	return withScyllaRecovery(ctx, db, i, issuer, false, nil, source, use)
 }
 
 // InspectCommittedScyllaRecovery holds a global read lock on the persistently
 // frozen candidate while checking both source fences and the committed result.
 func InspectCommittedScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
-	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i, false, true, source, use))
+	return sanitizeMySQLReverseCandidateError(withScyllaRecovery(ctx, db, i, false, true, nil, source, use))
 }
 
-func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer, readOnly bool, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
+func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, issuer, readOnly bool, baseline *ScyllaMySQLActivationBaselineIntent, source ScyllaMySQLReturnSource, use ScyllaRecoveryInspection) error {
 	if db == nil || source == nil || use == nil || i.Validate() != nil {
 		return errRecovery
 	}
@@ -80,6 +82,9 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	defer unlock()
 	checkAccount := func(ctx context.Context, q mysqlReverseQueries) error {
+		if baseline != nil {
+			return checkScyllaMySQLBaselineAccount(ctx, q, *baseline, !readOnly)
+		}
 		if readOnly {
 			return checkScyllaMySQLFrozenReader(ctx, q, i)
 		}
@@ -107,6 +112,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 			return err
 		}
 	}
+	if baseline != nil {
+		if err := checkScyllaMySQLBaselineCatalog(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
 		return err
 	}
@@ -118,7 +128,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	if err != nil || digest != i.VerifiedStageSHA256 {
 		return errRecovery
 	}
-	if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, true); err != nil {
+	checkpointJournals := []string{recoveryGrantTable, recoveryReceiptTable}
+	if readOnly || baseline != nil {
+		checkpointJournals = append(checkpointJournals, scyllaMySQLActivationBaselineTable)
+	}
+	if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
 		return err
 	}
 	history, _, ok, err := readScyllaMySQLReconciliationReceipt(ctx, tx)
@@ -139,7 +153,7 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 		if committed || recheck == nil || !migrationDigestPattern.MatchString(binding) || input.Proof != stage.Source || input.NativeSnapshotSHA256 != stage.NativeSnapshotSHA256 || mysqlReverseHash(input.OriginalServerUUID) != stage.OriginalMySQLServerSHA256 {
 			return errRecovery
 		}
-		t := &RecoveryTransaction{tx: tx, issuer: issuer, readOnly: readOnly, binding: binding, intent: i}
+		t := &RecoveryTransaction{tx: tx, issuer: issuer, readOnly: readOnly, binding: binding, intent: i, stage: stage, baseline: baseline}
 		t.check = func(ctx context.Context) error {
 			if err := recheck(ctx); err != nil {
 				return err
@@ -226,7 +240,7 @@ func (t *RecoveryTransaction) insert(ctx context.Context, table string, value an
 }
 
 func (t *RecoveryTransaction) WithRunnerRecovery(ctx context.Context, g domain.RunnerRecoveryGrant, use func(context.Context) error) error {
-	if t.issuer || t.readOnly || t.complete || use == nil || time.Now().UnixMilli() >= g.UntilMS {
+	if t.issuer || t.readOnly || t.baseline != nil || t.complete || use == nil || time.Now().UnixMilli() >= g.UntilMS {
 		return errRecovery
 	}
 	d, err := t.Authorize(ctx, g.Head, g.SessionSHA256, g.UntilMS)
@@ -248,7 +262,7 @@ func (t *RecoveryTransaction) WithRunnerRecovery(ctx context.Context, g domain.R
 func (t *RecoveryTransaction) CheckPublication(ctx context.Context) error { return t.check(ctx) }
 
 func (t *RecoveryTransaction) Record(ctx context.Context, g domain.RunnerRecoveryGrant, r domain.SignedRunnerRecovery) error {
-	if t.issuer || t.readOnly || !r.ValidFor(g) {
+	if t.issuer || t.readOnly || t.baseline != nil || !r.ValidFor(g) {
 		return errRecovery
 	}
 	d, err := t.Authorize(ctx, g.Head, g.SessionSHA256, g.UntilMS)
@@ -273,12 +287,46 @@ func (t *RecoveryTransaction) Record(ctx context.Context, g domain.RunnerRecover
 	return nil
 }
 
-// ReadCommitted validates the exact independently reconstructed grant and its
+type ScyllaRecoveryVerificationReport struct {
+	Kind                    string                      `json:"kind"`
+	Version                 int                         `json:"version"`
+	Binding                 ScyllaMySQLReturnBinding    `json:"binding"`
+	Decision                RecoveryDecision            `json:"decision"`
+	Receipt                 domain.SignedRunnerRecovery `json:"receipt"`
+	RuntimeWriterAuthorized bool                        `json:"runtimeWriterAuthorized"`
+}
+
+func (t *RecoveryTransaction) verifyRecoveryReport(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaRecoveryVerificationReport, error) {
+	decision, receipt, err := t.readCommitted(ctx, head, session)
+	if err != nil {
+		return ScyllaRecoveryVerificationReport{}, err
+	}
+	return ScyllaRecoveryVerificationReport{
+		Kind: "scylladb-mysql-runner-recovery-verification", Version: 1,
+		Binding: t.intent.Binding(), Decision: decision, Receipt: receipt,
+	}, nil
+}
+
+// ReadVerificationReport preserves the SQL 061 verifier's canonical output,
+// which SQL 062 binds verbatim including its trailing newline.
+func (t *RecoveryTransaction) ReadVerificationReport(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaRecoveryVerificationReport, error) {
+	if !t.readOnly || t.baseline != nil {
+		return ScyllaRecoveryVerificationReport{}, errRecovery
+	}
+	report, err := t.verifyRecoveryReport(ctx, head, session)
+	if err != nil {
+		return ScyllaRecoveryVerificationReport{}, err
+	}
+	t.complete = true
+	return report, nil
+}
+
+// readCommitted validates the exact independently reconstructed grant and its
 // published signature. A past deadline does not invalidate a committed result.
-func (t *RecoveryTransaction) ReadCommitted(ctx context.Context, h domain.RunnerRecoveryHead, session string) (RecoveryDecision, domain.SignedRunnerRecovery, error) {
+func (t *RecoveryTransaction) readCommitted(ctx context.Context, h domain.RunnerRecoveryHead, session string) (RecoveryDecision, domain.SignedRunnerRecovery, error) {
 	var stored RecoveryDecision
 	var result domain.SignedRunnerRecovery
-	if !t.readOnly || t.complete {
+	if (!t.readOnly && t.baseline == nil) || t.complete {
 		return stored, result, errRecovery
 	}
 	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, recoveryGrantTable, &stored)
@@ -293,6 +341,5 @@ func (t *RecoveryTransaction) ReadCommitted(ctx context.Context, h domain.Runner
 	if err != nil || !found || !result.ValidFor(decision.Grant) {
 		return RecoveryDecision{}, domain.SignedRunnerRecovery{}, errRecovery
 	}
-	t.complete = true
 	return decision, result, nil
 }

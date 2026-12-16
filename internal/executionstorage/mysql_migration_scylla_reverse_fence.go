@@ -103,10 +103,10 @@ func checkScyllaMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, initial b
 }
 
 func checkScyllaMySQLCandidateRelations(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int) error {
-	return checkScyllaMySQLCandidateInventory(ctx, tx, initial, reconciled, allowReturn, inspectStoppedWorker, format, false, false)
+	return checkScyllaMySQLCandidateInventory(ctx, tx, initial, reconciled, allowReturn, inspectStoppedWorker, format, false)
 }
 
-func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int, checkpoints, recovery bool) error {
+func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial, reconciled, allowReturn, inspectStoppedWorker bool, format int, checkpoints bool, checkpointJournals ...string) error {
 	var sideEffects bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()) OR
@@ -147,8 +147,8 @@ func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial
 		// reader verifies its catalog and the full row digest in this transaction.
 		if checkpoints && !allowReturn {
 			// These append-only records are never admitted by the 056 inventory.
-			if recovery {
-				allowed[recoveryGrantTable], allowed[recoveryReceiptTable] = true, true
+			for _, journal := range checkpointJournals {
+				allowed[journal] = true
 			}
 			for _, r := range scyllaCheckpointRelations {
 				allowed[r.name] = true

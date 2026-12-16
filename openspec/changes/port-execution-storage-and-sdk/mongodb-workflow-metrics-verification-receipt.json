@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-16",
+  "openSpecTasks": [
+    "2.1",
+    "4.1"
+  ],
+  "verifiedSource": "8ca82e578c6f610b7a6ce0214c2ec746d1fb5dd9",
+  "integratedCommit": "06d18c2475fd0289b5ef1f03b7661059d22adbf8",
+  "verifiedIntegratedFileBlobs": 4,
+  "fixture": "MongoDB 7.0.34 isolated loopback replica set, Go 1.26.11 darwin/arm64",
+  "verified": [
+    "The ordinary fixed HTTP route serves the same selected MongoDB database as the workflow catalog and dispatch.",
+    "The report has all 253 in-scope run headers and nodes, with the expected token, approval, timing, and recent-run summaries.",
+    "An explicit hidden project is denied. A shared workflow may be visible while its foreign project runs remain excluded. Retired workflow history remains visible within its original authorized scope.",
+    "Malformed catalog data returns HTTP 503. Missing node rows abort the report without returning partial totals.",
+    "In one MongoDB snapshot, headers and nodes are scanned in bounded batches without the first 250 list limit."
+  ],
+  "tests": [
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
+    "TestWorkflowMetricsSelectedStoreProjectScope",
+    "TestMongoWorkflowMetricsScanFullScopedHistory"
+  ],
+  "testExit": 0,
+  "skips": 0,
+  "cleanupVerified": true,
+  "initialFixture": {
+    "source": "df3ce1df928982e4f3761009978355f35dfbacb6",
+    "exit": 1,
+    "scope": "The stored private sandbox could not be used by a shared workflow. Use the standard automatic sandbox selection in the fixture.",
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mongo-metrics-df3ce1df.PFlMss62",
+    "evidenceSHA256": {
+      "source.log": "cb88ed632863a7dd47bee6e6d9884561e5e3072ea6781e9ef377d35fcf22d281",
+      "test.log": "94f3da16716d4a9ce5c7c5014e3e87190380fe8d77130f538fb8943ac802f849",
+      "cleanup.log": "2da8824765d92e8eb74947851a12df5ba3ab92d85f8bf0f12338dc66b77e8a72"
+    }
+  },
+  "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mongo-metrics-8ca82e57.sAwBGTn8",
+  "evidenceSHA256": {
+    "source.log": "e617d6d10603f3732f9a1f786e4b07b28ca95541d56f1442755dc8ec2bb10f02",
+    "test.log": "e26002b6a41f8df9f1f03885b0b990d93b3acef5442867d71b4598c35dbed79b",
+    "mongo.log": "ff5d7f2007b19e83cf8ad580368ca865e06f59523dd0ddb418c773669ae49c26",
+    "cleanup.log": "a4ce764016d22a1e2988b599564583bf2ed2b6c378d409ed253392d16c2a58cf"
+  }
+}

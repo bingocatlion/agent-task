@@ -2533,5 +2533,22 @@
       "04-A/round-2.json": "ca829e72a3031b8309bd3ac0f75970bdc0928767d7c8517ee56f8691fa3ffcdd",
       "04-A/round-3.json": "0521555f80687b2fec9dd9359408ac8fce31d2ce0eeeb5f313421838bb56738b"
     }
+  },
+  "hostedLinuxInitialDispatchStateComparison": {
+    "baselineCommit": "0393226bb9c47d566048caac0c099c69bad5d6ae",
+    "candidateCommit": "d2566426c65a59ac8d223de167feb6cfb13277e9",
+    "workflowCommit": "7fa3af4269a3b946beed14c7d8e91d94fdacaf8a",
+    "runID": 49796127449,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49796127449",
+    "status": "in_progress",
+    "strictServiceP95BelowMs": 100,
+    "scope": "Read the initial persisted dispatch header, nodes and events in one MySQL statement. Existing aggregate read applies after Worker takeover or artifact write. No change to receipt or durability.",
+    "priorEvidence": "Previous candidate miss rounds had finalize p95 21.372/22.038ms and transaction finish p95 1.331/2.109ms. These stages do not explain every slow request.",
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output",
+    "evidenceSHA256": {
+      "mantis-mysql-dispatch-finalize-evidence.json": "5be557208a1b400e0c626e221aa784497c87d33fd7b72c00803c7707d9ae157f",
+      "mantis-mysql-dispatch-state-verification.log": "9901af05cdaca659a9e0083726f2f33966f2a75e9daf15631d9dfdb55a9afcb3",
+      "mantis-mysql-dispatch-state-migration.log": "e13f9ade0d33587818812ae6786a244d5fab058d6674f4c7ebf5d45f712147e0"
+    }
   }
 }

@@ -1335,6 +1335,8 @@ Linux ARM64 默认 InnoDB AIO 验收候选 `17fcdaef` 在当前集成树附加�
 
 同一 Linux ARM64 主机的四组对照已结束。基线六轮通过五轮，最慢 105.776 ms。候选六轮通过四轮，两轮超线分别为 101.225 和 101.338 ms。四组各有 300 项由真实 Runner 结算并在停库后找回全部原回执。十二轮重放 p95 为 29.672 至 41.508 ms。两轮超线的行准备 p95 为 0.472 和 0.425 ms，提交 p95 为 1.331 和 2.109 ms，Run 头写入 p95 为 8.498 和 14.252 ms，应用准备与引擎收尾也占用服务端时间。继续关联逐请求时间和并发写入。100 ms 门槛及目标部署拓扑继续开放。 [同机对照作业](https://github.com/bingocatlion/agent-task/actions/runs/49785996474) · [容量回执](relational-execution-continuity-capacity-receipt.json)。
 
+两轮超线样本中，派发后读回阶段 p95 为 21.372 和 22.038 ms，提交为 1.331 和 2.109 ms。候选 `d2566426` 把当前初始运行头、节点和有序事件放到同一 SQL 语句读取。若 Worker 已接管或已有产物，继续完整读回。独立 MySQL 的真实 HTTP 派发、旧数据迁移、旧读回对照和安全回退用例通过。新同机 A/B/B/A 作业已启动，继续执行原 100 ms 服务端门槛和故障恢复检查。 [同机作业](https://github.com/bingocatlion/agent-task/actions/runs/49796127449)。
+
 集成提交 `cb4642d5` 的七项定向 Go race 回归通过，无跳过。覆盖 ScyllaDB 链形状及检查点时间投影、MySQL 候选启写围栏和原返回绑定，以及 SQLite 选定存储的进化预算与 SOP 检测。 [集成冒烟回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
@@ -2005,6 +2007,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 `/api/workflow-metrics` 通过选定运行仓储读取，并在汇总前限定获准项目。双项目共享同一工作流时，各项目成员只读到自己的运行计数、Token 和最近运行。没有项目授权的读者拿到零个运行样本，已从目录删除的工作流仍保留获准项目的历史统计。普通 `/api/analytics` 通过注入的原 SQL 读取器提供现有结果。
 
 候选 `0c798bf2` 的 HTTP 与 SQL 仓储定向复验通过七项。首轮关闭仓库的测试在 Cookie 查询时提前返回 401。夹具改为在关闭前验证签名 Cookie，随后验证已认证用户遇到写入失败时仍返回 500。固定后端接入和 MySQL、PostgreSQL 独立实库复验按 2.1 继续推进。 [范围复验回执](workflow-metrics-project-scope-verification-receipt.json)。
+
+MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在同一个快照按批读取运行和节点，缺失投影或损坏目录时拒绝输出部分数据。独立副本集验证 253 条运行都进入统计，保留运行耗时、节点重试及最近样本；共享目录也不会泄露其他项目的执行记录，已删除工作流的原项目历史可以读取。首次测试夹具使共享 LOOP 继续使用私有沙箱，被产品规则拒绝。改用自动沙箱后复验通过 3 项顶层及 1 项子用例，无跳过，已合入 `06d18c24`。 [MongoDB 工作流指标回执](mongodb-workflow-metrics-verification-receipt.json)。
 
 ### 2.1 关系数据库共享接口复验
 

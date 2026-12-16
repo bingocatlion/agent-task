@@ -150,6 +150,30 @@
       "evidenceSHA256": {
         "mantis-evolution-0cb13a0d-gate-race.log": "15be23b870a4a1033f6690e5e393cd095b7a247ff6bd494559eee17083067b51"
       }
+    },
+    "relationalContinuity": {
+      "sourceCommit": "f941f248d4217487eb081de32ff6e70ebfb612a5",
+      "toolchain": "Go 1.26.11 darwin/arm64",
+      "verifiedBackends": [
+        "Current SQLite release file",
+        "PostgreSQL 16.15 verify-full TLS with separate runtime role",
+        "MySQL 8.4.13 pinned container with legacy initialization and audited reopen"
+      ],
+      "topLevelPasses": 2,
+      "subtestPasses": 6,
+      "skips": 0,
+      "testExit": 0,
+      "cleanupExit": 0,
+      "completeScope": "Shared relational continuity plus selected replay planning, execution, outage and settlement",
+      "remaining": "Selected replay runtime integration in MongoDB and ScyllaDB and other outstanding 2.1 domains",
+      "localEvidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-relational-replay-f941f248.JaQLFv6a",
+      "evidenceSHA256": {
+        "source.log": "b9085e3a7d8c30314217ef49a6fcf3f1418aa28cbe99390c27369e05c7959480",
+        "test.log": "6a14e8321c31d6b6006969de6ff9df62288ec7ec5b605112c7163199d705fb95",
+        "mysql.log": "577c8fa6ad17405f273c8c48fe4c623ed190ee635cd917fc66065cd5c5b2002b",
+        "postgres.log": "6e5be0ec36fbe2443de8d45aae0eee091f31ff695f11371be4eb190972b373cc",
+        "cleanup.log": "dca38867396347f23bec1915f605f2e9d49fe0dcb6d4f2245ef0bf26c4172dd4"
+      }
     }
   }
 }

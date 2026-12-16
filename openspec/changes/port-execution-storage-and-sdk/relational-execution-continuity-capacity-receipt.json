@@ -1326,5 +1326,86 @@
       "postgres-recovery.json": "9d15b5b332f95d0115a9269d80b01c0432cee65a974bddc28657c6d5a1d3caf6",
       "status.log": "29e3c9dfa3006f7a8b622cdfb2bdf82cc1bef2b1ed1b5ae7ad5e142cbd66ac28"
     }
+  },
+  "dispatchProjectWriterQueryScope": {
+    "integratedCommit": "dff48923",
+    "verified": [
+      "One current admin-role lookup per project-write authorization and one membership query per distinct, nonempty project ID.",
+      "A stored viewer role on a second project rejects the request, including a session carrying a stale admin claim.",
+      "Project-write authorization and keyed dispatch timing and idempotency passed the Go race suite."
+    ],
+    "recordedRaceTests": 3,
+    "capacityMeasuredInThisRun": false,
+    "evidenceSHA256": {
+      "race.log": "e68e4b8b8f8085ab78c4106298ca871283d323e466889aa0ec7a656f351d9771",
+      "source.sha256": "8a1d594d31230a73b30c32be9b7f6bf3fa513afdf06f83ac3ff6a382fae81c2b",
+      "exit.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    "postgresRepeatDiagnostic": {
+      "fixture": "Native PostgreSQL 16 verified TLS with a real Runner. 100 dispatches at concurrency 20 per arm.",
+      "arms": [
+        {
+          "arm": "baseline",
+          "gate": "passed",
+          "serviceP95Ms": {
+            "dispatch_create": 48.189,
+            "read_run": 18.316,
+            "dispatch_replay": 16.413,
+            "read_dispatch_key": 14.215
+          },
+          "dispatchPrepareP95Ms": 12.779,
+          "load": {
+            "before": [
+              21.07275390625,
+              23.892578125,
+              23.78515625
+            ],
+            "after": [
+              21.07275390625,
+              23.892578125,
+              23.78515625
+            ],
+            "logicalCPUs": 12
+          },
+          "recoveredOriginalIDs": 100,
+          "evidenceSHA256": {
+            "postgres-capacity.json": "d73b46da164172e8bc022df5529b3420d47507e66b1619728553fcb1a62ed240",
+            "postgres-recovery.json": "c9093800248d5fc29a85b1ab1a27321d31b7701e8ba417a70b3146978f62c7cc",
+            "profile.log": "73ee6c22830039a7ca83bbfd459138ff84275d5d8660b37504d1aff6c93625b3"
+          }
+        },
+        {
+          "arm": "deduplicated",
+          "gate": "passed",
+          "serviceP95Ms": {
+            "dispatch_create": 97.806,
+            "read_run": 87.838,
+            "dispatch_replay": 27.685,
+            "read_dispatch_key": 24.431
+          },
+          "dispatchPrepareP95Ms": 13.704,
+          "load": {
+            "before": [
+              25.7666015625,
+              24.27294921875,
+              23.91015625
+            ],
+            "after": [
+              25.7666015625,
+              24.27294921875,
+              23.91015625
+            ],
+            "logicalCPUs": 12
+          },
+          "recoveredOriginalIDs": 100,
+          "evidenceSHA256": {
+            "postgres-capacity.json": "8bfcd814dc250f875d6131052294374b0a6c85013e2a34aa1bb36f41bc7133cd",
+            "postgres-recovery.json": "e181de8db8ec6f31768bf26bb4fa1e7badee0633c54aacc60bfa6dbc5de583a4",
+            "profile.log": "aadebc70b8f3c49b2fa9401032e790bffa9c2e3a9f4a6207092b3767aa80b5e3"
+          }
+        }
+      ],
+      "conclusion": "Both arms met the local gate. Different host load and broader read latency variation leave the latency gain unverified."
+    }
   }
 }

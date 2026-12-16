@@ -276,5 +276,15 @@
       "evidence/cleanup.log": "f77f26e74e3678234b0bc4b06dfd713e7e57279c228e881a735f335c2960f5ed",
       "binary-sha256.txt": "ce2c553c5fa53f11676efe7ff8435daab4b06211cbaf9c9a7c62d6b90c299955"
     }
+  },
+  "sql062ActivationBaselineCandidate": {
+    "sourceCommit": "c9d55185e73dddb2e8fb6fc981fb26effb5cafee",
+    "branch": "codex/mantis-sql062-return-authority",
+    "status": "Isolated candidate. Two independent Go race tests passed; the authenticated three-store case skipped without the required live stores.",
+    "designedScope": "Bind an independently verified SQL 061 receipt to the exact frozen original MySQL and candidate, sealed ScyllaDB and a distinct locked prospective runtime.",
+    "runtimeWriterAuthorized": false,
+    "migrationSHA256": "7b6139e334951598afaef7c61dabb36e9a62ad3d0d69dec6bd06d7e7d1887d3b",
+    "unitLogSHA256": "996f5aa5b27ccd5d98168e1c22045b7c8d773409b7b8161a9e6c59610ee24338",
+    "remaining": "Authentic append and independent read-back, separate ordinary runtime grants, live application writes and post-write rollback across the target topology."
   }
 }

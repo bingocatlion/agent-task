@@ -696,5 +696,22 @@
       "status.txt": "922f1eaf8d0b0a524991089b82133e2b1b39c8dbb9b8b37e16a5dd000dfe5a21",
       "verification.log": "98270cc38164b0441494d27f438f693bca7ca0fcde4a6c3ea2b0c25650957d98"
     }
+  },
+  "nativeBusinessReportHttpReadiness": {
+    "verifiedSource": "08482748ebbc050e03760e155e0fcef20a9b94cd",
+    "integratedCommit": "a7a0e652",
+    "fixture": "Native MongoDB Community 7.0.34 single replica-set primary, two API connections for transfer and revocation.",
+    "verified": [
+      "A signed or bearer actor obtains a complete report only from one snapshot with verified material delivery evidence.",
+      "The HTTP response covered verified native conversations, multi-provider delivery, execution usage, authorized empty selection, and a non-cacheable response.",
+      "Current project transfer, viewer grants and revoked platform roles or bearer tokens are reflected on the next request. Missing report proof returns an explicit unavailable response.",
+      "Scoped MongoDB report, multi-provider report, conversation attribution and SQLite tracker compatibility races each passed."
+    ],
+    "passed": 4,
+    "skips": 0,
+    "remaining": "Archived transfer without its ledger, historical and hosted-provider browser acceptance, and other 4.1 transaction and projection contracts.",
+    "evidenceSHA256": {
+      "native-race.log": "82027139e12e6610325b4b92e6e85bf292e7a3985622fd1f090d2595adc527df"
+    }
   }
 }

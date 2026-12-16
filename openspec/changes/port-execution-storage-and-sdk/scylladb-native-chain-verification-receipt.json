@@ -105,5 +105,21 @@
       "source-before.txt": "f1f859824f752455c34dfc20c21610b6c5b915449b515857c6b456685da98f3f",
       "source-while-docker-pending.txt": "f1f859824f752455c34dfc20c21610b6c5b915449b515857c6b456685da98f3f"
     }
+  },
+  "localDockerIdleRecoveryProbe": {
+    "scope": "Local test host, no test container acknowledged",
+    "status": "Docker Desktop remains stopping after Resource Saver stopped an idle VM.",
+    "verified": [
+      "The product log contains the Resource Saver timed idle event followed by the transition from running to stopping.",
+      "A normal startup did not unblock the API. The documented restart command did not return within the external 35-second bound.",
+      "The previously authorized isolated ECS did not accept a single bounded SSH availability check."
+    ],
+    "continuedWork": "Native MongoDB and PostgreSQL fixtures avoid the stalled VM.",
+    "evidenceSHA256": {
+      "idle-transition.log": "2a54583dbaafc9d85b2ef7ec173bd24d782c05a0fde1f5ce5de61e67134deb2e",
+      "restart.log": "efd67634b271e91119cbe002312decc6204a96b4200870c00962bb9fca505b48",
+      "status-before.txt": "ca5bde60e0ee38818631f6168b7331b2a4e685b2820eb6408dac509e10783103",
+      "existing-ecs-availability.log": "2d9f9fef33db9ee815ff149a544619348847085143742142db4922572b9b0233"
+    }
   }
 }

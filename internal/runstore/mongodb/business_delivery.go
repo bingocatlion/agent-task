@@ -79,7 +79,7 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		}
 		issues = append(issues, rows...)
 	}
-	states, err := r.readBusinessMRStates(ctx, issues)
+	states, err := r.readBusinessMRDocs(ctx, issues)
 	if err != nil {
 		return zero, err
 	}
@@ -89,40 +89,76 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		return zero, err
 	}
 	data := analyticsreport.DeliveryEvidence{Runs: history.runs, Events: history.events, Refs: map[string][]domain.DeliveryMR{}}
+	byIssue := make(map[string]domain.Issue, len(issues))
 	for _, issue := range issues {
+		byIssue[issue.ID] = issue
 		lifecycle := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Status: issue.Status, Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, Operations: issue.Operations}
 		lifecycle.Clarification.StartedAt = issue.Clarification.StartedAt
 		lifecycle.DeliveryState = issue.DeliveryState
 		lifecycle.SetDeliveryMRs(issue.DeliveryMRList())
 		data.Issues = append(data.Issues, lifecycle)
 	}
-	for _, mr := range states {
-		if mr.State == "merged" && mr.IssueID != domain.BaselinePromoteIssueID {
-			data.States = append(data.States, domain.MRDeliveryState{MRProject: mr.MRProject, MRIID: mr.MRIID, IssueID: mr.IssueID, State: mr.State, MergedAt: mr.MergedAt})
-		}
+	reviews := map[string]businessRunReviews{}
+	legacy, err := r.businessMergeStates(ctx, states, byIssue, reviews, &data)
+	if err != nil {
+		return zero, err
 	}
 	for _, run := range data.MergeCandidateRuns(filter) {
-		if run.ArtifactCount == 0 {
-			continue
-		}
-		refs, err := runs.businessDeliveryRefs(ctx, run)
+		review, err := r.businessRunReview(ctx, reviews, run, byIssue[run.ExecutionContext.IssueID])
 		if err != nil {
 			return zero, err
 		}
-		data.Refs[run.ID] = refs
+		data.Refs[run.ID] = review.mergeLatencyRefs()
 	}
 	in.Verified, err = r.verifiedAttribution(ctx, filter, issues, history.runs)
 	if err != nil {
 		return zero, err
 	}
 	if in.Verified != nil {
-		in.Tracker, err = r.businessTracker(ctx, filter, history, issues, states, data.Refs, *in.Verified)
+		in.Tracker, err = r.businessTracker(ctx, filter, history, byIssue, legacy, reviews, *in.Verified)
 		if err != nil {
 			return zero, err
 		}
 	}
 	in.Evidence = data
 	return in, nil
+}
+
+// The merge clock counts real host merges, including integration branches.
+// Native rows must still match their frozen run and authorized observation.
+func (r *DeliveryRepo) businessMergeStates(ctx context.Context, docs []mrDeliveryDoc, issues map[string]domain.Issue, reviews map[string]businessRunReviews, data *analyticsreport.DeliveryEvidence) ([]domain.MRDeliveryState, error) {
+	runs := make(map[string]domain.Run, len(data.Runs))
+	for _, run := range data.Runs {
+		runs[run.ID] = run
+	}
+	var legacy []domain.MRDeliveryState
+	for _, doc := range docs {
+		state, err := doc.state()
+		if err != nil {
+			return nil, err
+		}
+		if doc.RunID == "" {
+			legacy = append(legacy, state)
+		}
+		if state.State != "merged" || domain.IsBaselinePromoteIssueID(state.IssueID) {
+			continue
+		}
+		if doc.RunID != "" {
+			run, ok := runs[doc.RunID]
+			if !ok || !doc.PollVerified || run.ExecutionContext.IssueID != state.IssueID {
+				continue
+			}
+			review, err := r.businessRunReview(ctx, reviews, run, issues[state.IssueID])
+			if err != nil {
+				return nil, err
+			}
+			if !review.observedMerge(doc) {
+				continue
+			}
+		}
+		data.States = append(data.States, domain.MRDeliveryState{MRProject: state.MRProject, MRIID: state.MRIID, IssueID: state.IssueID, State: state.State, MergedAt: state.MergedAt})
+	}
+	return legacy, nil
 }
 
 func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID int64, admin bool) ([]domain.Project, []domain.BusinessDomain, error) {
@@ -207,7 +243,7 @@ func (r *RunsRepo) businessDeliveryRefs(ctx context.Context, run domain.Run) ([]
 		if err := r.hydrateArtifact(ctx, &artifact); err != nil {
 			return nil, err
 		}
-		if strings.Contains(artifact.Content, "merge_requests/") {
+		if strings.Contains(artifact.Content, "merge_requests/") || strings.Contains(artifact.Content, "/pull/") {
 			run.Artifacts = append(run.Artifacts, artifact)
 		}
 	}

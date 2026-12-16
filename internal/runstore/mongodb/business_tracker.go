@@ -27,16 +27,11 @@ func metricWorkflow(w domain.WorkflowDefinition) domain.WorkflowDefinition {
 // businessTracker runs in the caller's authorized transaction. The tracker
 // selects by creation time independently of the completion-window evidence.
 // Never persist missing MR observations or use the global unscoped catalog.
-func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.AnalyticsFilter, history businessRunEvidence, issues []domain.Issue, states []domain.MRDeliveryState, cached map[string][]domain.DeliveryMR, verified analyticsreport.VerifiedDeliveryAttribution) (*analyticsreport.DeliveryTracker, error) {
-	byID := make(map[string]domain.Issue, len(issues))
-	for _, issue := range issues {
-		byID[issue.ID] = issue
-	}
+func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.AnalyticsFilter, history businessRunEvidence, byID map[string]domain.Issue, states []domain.MRDeliveryState, reviews map[string]businessRunReviews, verified analyticsreport.VerifiedDeliveryAttribution) (*analyticsreport.DeliveryTracker, error) {
 	defs := map[string]domain.WorkflowDefinition{}
 	texts := map[string]string{}
 	var attempts []domain.Run
 	workflows := WorkflowsRepo{db: r.db}
-	runs := RunsRepo{db: r.db}
 	for _, run := range history.runs {
 		id := strings.TrimSpace(run.ExecutionContext.IssueID)
 		issue, visible := byID[id]
@@ -56,17 +51,13 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 			}
 			defs[run.WorkflowID] = metricWorkflow(fallback)
 		}
-		if !run.IsWorkspace() && run.ArtifactCount > 0 {
-			refs, ok := cached[run.ID]
-			if !ok {
-				var err error
-				refs, err = runs.businessDeliveryRefs(ctx, run)
-				if err != nil {
-					return nil, err
-				}
-			}
-			urls := make([]string, 0, len(refs))
-			for _, ref := range refs {
+		review, err := r.businessRunReview(ctx, reviews, run, issue)
+		if err != nil {
+			return nil, err
+		}
+		if !review.native && len(review.refs) > 0 {
+			urls := make([]string, 0, len(review.refs))
+			for _, ref := range review.refs {
 				urls = append(urls, ref.URL)
 			}
 			texts[run.ID] = strings.Join(urls, "\n")
@@ -74,12 +65,26 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 		attempts = append(attempts, analyticsreport.PricedRun(run))
 	}
 	items, refs := analyticsreport.BuildDeliveries(time.Now().UTC(), attempts, defs, byID, texts, nil)
+	var nativeItems, legacyItems []domain.AnalyticsDelivery
+	var missingNativeRepositories, missingObservations int
+	for _, item := range items {
+		review := reviews[item.RunID]
+		if !review.native {
+			legacyItems = append(legacyItems, item)
+			continue
+		}
+		review.applyTrackerItem(&item, byID[item.IssueID])
+		delete(refs, item.IssueID)
+		missingNativeRepositories += review.missingRepositories
+		missingObservations += review.missingObservations
+		nativeItems = append(nativeItems, item)
+	}
 	observations := make(map[domain.MRDeliveryKey]domain.MRDeliveryState, len(states))
 	for _, st := range states {
 		observations[domain.MRDeliveryKey{Project: st.MRProject, IID: st.MRIID}] = st
 	}
 	branches := map[string][]domain.Repository{}
-	if len(items) > 0 && len(states) > 0 {
+	if len(legacyItems) > 0 && len(states) > 0 {
 		for batch := range slices.Chunk(filter.ProjectIDs, projectReadBatchSize) {
 			opts := options.Find().SetSort(bson.D{{Key: "project_id", Value: 1}, {Key: "name", Value: 1}, {Key: "_id", Value: 1}})
 			cursor, err := r.db.Collection(repositoryEntries).Find(ctx, bson.M{"project_id": bson.M{"$in": batch}}, opts)
@@ -99,6 +104,9 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 			}
 		}
 	}
-	analyticsreport.ApplyIssueMRDeliveryStates(items, refs, byID, observations, branches)
-	return analyticsreport.SummarizeTracker(items, refs, observations, verified), nil
+	analyticsreport.ApplyIssueMRDeliveryStates(legacyItems, refs, byID, observations, branches)
+	tracker := analyticsreport.SummarizeTracker(append(nativeItems, legacyItems...), refs, observations, verified)
+	tracker.MissingNativeRepositories = missingNativeRepositories
+	tracker.MissingMRObservations += missingObservations
+	return tracker, nil
 }

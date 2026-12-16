@@ -175,9 +175,10 @@ func (in BusinessDeliveryInput) populateExecutionOverview(out *domain.BusinessDo
 // legacy, unlinked or out-of-scope MR. An Issue label can also disagree with
 // current provider evidence. Never interpret these as verified deliveries.
 type DeliveryTracker struct {
-	Summary                domain.AnalyticsDeliverySummary
-	MissingMRObservations  int
-	AttributionDifferences int
+	Summary                   domain.AnalyticsDeliverySummary
+	MissingMRObservations     int
+	MissingNativeRepositories int
+	AttributionDifferences    int
 }
 
 // SummarizeTracker compares the exact identities and contributor times used

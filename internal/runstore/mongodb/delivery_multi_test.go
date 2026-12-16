@@ -21,7 +21,7 @@ const (
 	multiAPI = "https://git.example.org/team/api"
 )
 
-func mongoMultiMRFixture(t *testing.T, invalid bool) (context.Context, *ExecutionStores, domain.Run, domain.Issue) {
+func mongoMultiMRFixture(t *testing.T, invalid bool, extra ...domain.Repository) (context.Context, *ExecutionStores, domain.Run, domain.Issue) {
 	t.Helper()
 	f, issues, api, intent := newMongoIssueDispatchFixture(t)
 	ctx := f.ctx
@@ -29,20 +29,28 @@ func mongoMultiMRFixture(t *testing.T, invalid bool) (context.Context, *Executio
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := issues.PatchIssue(intent.IssueID, func(i *domain.Issue) error { i.RepositoryIDs = []string{"web", "api"}; return nil }); err != nil {
+	repositories := append([]domain.Repository{
+		{ID: "web", Name: "web", ProjectID: intent.ProjectID, CloneURL: multiWeb + ".git", DefaultBranch: "main"},
+		{ID: "api", Name: "api", ProjectID: intent.ProjectID, CloneURL: multiAPI + ".git", DefaultBranch: "release", IntegrateBranch: "baseline"},
+	}, extra...)
+	var ids []string
+	var checkouts []domain.RepositoryContext
+	for _, repo := range repositories {
+		ids = append(ids, repo.ID)
+		checkouts = append(checkouts, domain.RepositoryContext{RepositoryID: repo.ID})
+	}
+	if _, err := issues.PatchIssue(intent.IssueID, func(i *domain.Issue) error { i.RepositoryIDs = ids; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	issue, digest := issueDispatchSourceFixture(t, ctx, issues, intent)
 	intent.ActorID = issue.AssigneeUserID
-	for _, repo := range []domain.Repository{
-		{ID: "web", Name: "web", ProjectID: intent.ProjectID, CloneURL: multiWeb + ".git", DefaultBranch: "main"},
-		{ID: "api", Name: "api", ProjectID: intent.ProjectID, CloneURL: multiAPI + ".git", DefaultBranch: "release", IntegrateBranch: "baseline"},
-	} {
+	for _, repo := range repositories {
+		repo.ProjectID = intent.ProjectID
 		if _, err := stores.Repositories.SaveRepository(ctx, repo, domain.Repository{}, repositorystore.Actor{UserID: intent.ActorID}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	repos, err := gitcredentialstore.FreezeFixedRepositories(intent.ProjectID, intent.RunDispatchKey(), []domain.RepositoryContext{{RepositoryID: "web"}, {RepositoryID: "api"}}, stores.Repositories.Repository)
+	repos, err := gitcredentialstore.FreezeFixedRepositories(intent.ProjectID, intent.RunDispatchKey(), checkouts, stores.Repositories.Repository)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +74,15 @@ func mongoMultiMRFixture(t *testing.T, invalid bool) (context.Context, *Executio
 	add("api", repos[1].WorkspaceDir, multiAPI+"/-/merge_requests/8", 2)
 	add("web", repos[0].WorkspaceDir, multiWeb+"/pull/8", 2)
 	add("unscoped", "", multiWeb+"/pull/99", 2)
+	for i, repo := range extra {
+		remote := strings.TrimSuffix(repo.CloneURL, ".git")
+		path := "/-/merge_requests/8"
+		if strings.HasPrefix(remote, "https://github.com/") {
+			path = "/pull/8"
+		}
+		add(repo.ID+"-first", repos[i+2].WorkspaceDir, remote+path, 2)
+		add(repo.ID+"-duplicate", repos[i+2].WorkspaceDir, remote+path, 2)
+	}
 	if invalid {
 		add("wrong", repos[1].WorkspaceDir, multiWeb+"/pull/88", 2)
 	}

@@ -5,6 +5,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"agentflow/internal/deliverystore"
@@ -60,6 +61,16 @@ func (r *DeliveryRepo) DiscoverMRPage(ctx context.Context, after string, limit i
 }
 
 func (r *DeliveryRepo) dispatchedMRs(ctx context.Context, d issueDispatchReceipt) ([]deliverystore.PollClaim, error) {
+	refs, err := r.dispatchedMRReferences(ctx, d)
+	// Managed Gongfeng links have checkout identity but no fixed Worker poller.
+	return slices.DeleteFunc(refs, func(ref deliverystore.PollClaim) bool {
+		return pollRepositoryURL(ref.Row.MRProject) == ""
+	}), err
+}
+
+// dispatchedMRReferences reads exact checkout and attempt output from the
+// frozen dispatch. A reference still needs a scoped provider observation.
+func (r *DeliveryRepo) dispatchedMRReferences(ctx context.Context, d issueDispatchReceipt) ([]deliverystore.PollClaim, error) {
 	var zero []deliverystore.PollClaim
 	if d.ImportedFrom != nil || d.Progress == nil || d.Progress.Status != "completed" ||
 		d.Task.TriggerOrigin != "manual" || d.ActorID <= 0 ||
@@ -136,7 +147,7 @@ func (r *DeliveryRepo) dispatchedMRs(ctx context.Context, d issueDispatchReceipt
 		raw := strings.TrimSpace(a.Content)
 		project, iid, canonical, ok := domain.ParseDeliveryMRURL(raw)
 		clone, _, err := gitwork.GitHTTPRepositoryURL(repo.CloneURL)
-		if !ok || canonical != raw || err != nil || pollRepositoryURL(project) != strings.TrimSuffix(clone, ".git") {
+		if !ok || canonical != raw || err != nil || reviewRepositoryURL(project) != strings.TrimSuffix(clone, ".git") {
 			continue
 		}
 		claims[dir] = deliverystore.PollClaim{ProjectID: d.ProjectID, RepositoryID: repo.RepositoryID, RunID: run.ID, WorkBranch: repo.WorkBranch, Row: domain.MRDeliveryState{MRProject: project, MRIID: iid, MRURL: canonical, IssueID: d.ID.IssueID, RegisteredBy: d.ActorID}}
@@ -151,6 +162,16 @@ func (r *DeliveryRepo) dispatchedMRs(ctx context.Context, d issueDispatchReceipt
 		}
 	}
 	return out, nil
+}
+
+func reviewRepositoryURL(project string) string {
+	if remote := pollRepositoryURL(project); remote != "" {
+		return remote
+	}
+	if repo, ok := domain.ParseGongfengRepoURL(project); ok && repo.Project == project {
+		return repo.WebURL
+	}
+	return ""
 }
 
 // A legacy receipt only proves one checkout. Always compare the entire

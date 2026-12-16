@@ -67,12 +67,32 @@ func (d mrDeliveryDoc) state() (domain.MRDeliveryState, error) {
 }
 
 func (r *DeliveryRepo) readStates(ctx context.Context, filter bson.D, hint string, issueProjects map[string]string) ([]domain.MRDeliveryState, error) {
+	docs, err := r.readMRDocs(ctx, filter, hint, issueProjects)
+	if err != nil {
+		return nil, err
+	}
+	return mrStates(docs)
+}
+
+func mrStates(docs []mrDeliveryDoc) ([]domain.MRDeliveryState, error) {
+	out := make([]domain.MRDeliveryState, 0, len(docs))
+	for _, doc := range docs {
+		state, err := doc.state()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, state)
+	}
+	return out, nil
+}
+
+func (r *DeliveryRepo) readMRDocs(ctx context.Context, filter bson.D, hint string, issueProjects map[string]string) ([]mrDeliveryDoc, error) {
 	rows, err := r.db.Collection(mrDeliveryStates).Find(ctx, filter, options.Find().SetHint(hint))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close(ctx)
-	var out []domain.MRDeliveryState
+	var out []mrDeliveryDoc
 	for rows.Next(ctx) {
 		var d mrDeliveryDoc
 		if err := rows.Decode(&d); err != nil {
@@ -83,11 +103,7 @@ func (r *DeliveryRepo) readStates(ctx context.Context, filter bson.D, hint strin
 		if issueProjects != nil && d.ProjectID != "" && issueProjects[d.IssueID] != d.ProjectID {
 			continue
 		}
-		state, err := d.state()
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, state)
+		out = append(out, d)
 	}
 	return out, rows.Err()
 }
@@ -279,12 +295,16 @@ func (r *DeliveryRepo) BusinessMREvidence(ctx context.Context, projectIDs []stri
 		if err != nil {
 			return nil, err
 		}
-		return r.readBusinessMRStates(ctx, issues)
+		docs, err := r.readBusinessMRDocs(ctx, issues)
+		if err != nil {
+			return nil, err
+		}
+		return mrStates(docs)
 	})
 }
 
-func (r *DeliveryRepo) readBusinessMRStates(ctx context.Context, issues []domain.Issue) ([]domain.MRDeliveryState, error) {
-	out := []domain.MRDeliveryState{}
+func (r *DeliveryRepo) readBusinessMRDocs(ctx context.Context, issues []domain.Issue) ([]mrDeliveryDoc, error) {
+	var out []mrDeliveryDoc
 	for batch := range slices.Chunk(issues, projectReadBatchSize) {
 		ids := make([]string, len(batch))
 		issueProjects := make(map[string]string, len(batch))
@@ -295,14 +315,14 @@ func (r *DeliveryRepo) readBusinessMRStates(ctx context.Context, issues []domain
 			ids[i] = issue.ID
 			issueProjects[issue.ID] = issue.ProjectID
 		}
-		rows, err := r.readStates(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue", issueProjects)
+		rows, err := r.readMRDocs(ctx, bson.D{{Key: "issue_id", Value: bson.M{"$in": ids}}}, "execution_mr_delivery_issue", issueProjects)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, rows...)
 	}
-	slices.SortFunc(out, func(a, b domain.MRDeliveryState) int {
-		return cmp.Or(cmp.Compare(a.IssueID, b.IssueID), cmp.Compare(a.MRProject, b.MRProject), cmp.Compare(a.MRIID, b.MRIID))
+	slices.SortFunc(out, func(a, b mrDeliveryDoc) int {
+		return cmp.Or(cmp.Compare(a.IssueID, b.IssueID), cmp.Compare(a.ID.Project, b.ID.Project), cmp.Compare(a.ID.IID, b.ID.IID))
 	})
 	return out, nil
 }

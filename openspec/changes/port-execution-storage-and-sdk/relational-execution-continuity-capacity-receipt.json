@@ -660,5 +660,115 @@
       "mantis-mysql-phase-timing.zl4uqs7v/mysql-capacity.json": "39eed489e0cb6d11820bfd4a813dcfcbb18956ac4615f147df069ca45d67240c",
       "mantis-mysql-phase-timing.zl4uqs7v/mysql-recovery.json": "956ca14edd3a2f58c2a4d16429c8ed888b7464c85a741c8d4366b59fb1710d11"
     }
+  },
+  "mysqlKeyedAdmissionLockDiagnostic": {
+    "integratedTimingCommit": "38ea8e56f70a2153b0792c6c6366d735f4d145f9",
+    "fixture": "One physical host, MySQL 8.4.13 ARM64 with default native AIO, two execution processes and a real Runner. 100 new dispatches at concurrency 20 per run.",
+    "baselineReportAnnotation": "The control report retains an inherited AIO-disabled topology description. The actual container invocation used default AIO, as did the candidate.",
+    "control": {
+      "serviceP95Ms": {
+        "dispatch_create": 367.621,
+        "read_run": 37.367,
+        "dispatch_replay": 78.299,
+        "read_dispatch_key": 27.604
+      },
+      "clientP95Ms": {
+        "dispatch_create": 374.183,
+        "read_run": 40.023,
+        "dispatch_replay": 80.534,
+        "read_dispatch_key": 30.644
+      },
+      "sqlCreateStageP95Ms": {
+        "execution_dispatch_sql_begin": 7.042,
+        "execution_dispatch_sql_gate": 260.168,
+        "execution_dispatch_sql_prepare": 8.264,
+        "execution_dispatch_sql_project": 1.625,
+        "execution_dispatch_sql_persist": 5.372,
+        "execution_dispatch_sql_finish": 6.35,
+        "execution_dispatch_sql_retry": 17.755
+      },
+      "verifiedPerOperation": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "recoveredOriginalIDs": 100,
+      "hostLoad": {
+        "before": [
+          8.5517578125,
+          8.50439453125,
+          15.03955078125
+        ],
+        "after": [
+          8.90771484375,
+          8.57861328125,
+          15.02734375
+        ],
+        "logicalCPUs": 12
+      },
+      "writeGate": "failed"
+    },
+    "candidate": {
+      "serviceP95Ms": {
+        "dispatch_create": 611.246,
+        "read_run": 179.112,
+        "dispatch_replay": 130.511,
+        "read_dispatch_key": 98.69
+      },
+      "clientP95Ms": {
+        "dispatch_create": 613.223,
+        "read_run": 184.531,
+        "dispatch_replay": 135.399,
+        "read_dispatch_key": 104.127
+      },
+      "sqlCreateStageP95Ms": {
+        "execution_dispatch_sql_begin": 6.048,
+        "execution_dispatch_sql_gate": 441.193,
+        "execution_dispatch_sql_prepare": 16.763,
+        "execution_dispatch_sql_project": 4.154,
+        "execution_dispatch_sql_persist": 18.474,
+        "execution_dispatch_sql_finish": 10.217
+      },
+      "verifiedPerOperation": {
+        "dispatch_create": 100,
+        "read_run": 100,
+        "dispatch_replay": 100,
+        "read_dispatch_key": 100
+      },
+      "recoveredOriginalIDs": 100,
+      "hostLoad": {
+        "before": [
+          13.087890625,
+          9.67431640625,
+          15.02197265625
+        ],
+        "after": [
+          13.24072265625,
+          9.7626953125,
+          15.021484375
+        ],
+        "logicalCPUs": 12
+      },
+      "writeGate": "failed"
+    },
+    "candidatePatchSHA256": "e5763fd0a02a49227b33bd0850ec9570b8d2950e5fcb9a78b841d77ba8d63801",
+    "candidateDecision": "Keep in isolated branch. The candidate eliminated the speculative admission retries but neither run passed the capacity gate and the host load was different.",
+    "liveMySQLCandidateContractCases": 5,
+    "liveMySQLCandidateContractSkips": 0,
+    "postgresTLSConcurrentDuplicateKey": {
+      "integratedPassed": true,
+      "candidatePassed": true,
+      "skips": 0
+    },
+    "evidenceSHA256": {
+      "mantis-mysql-dispatch-profile.fUPbq2E2/p95-summary.json": "5e673cb5f5dd09f864a13c30b2c8f6d4801fbc476e2fd7cc59ab3d5f94a5104f",
+      "mantis-mysql-dispatch-profile.fUPbq2E2/mysql-recovery.json": "f7fdc43a020118deb2f2602b810e16d252a63408b9d91d1d0f69f8c1bac7f272",
+      "mantis-mysql-dispatch-candidate.re7T9TuF/p95-summary.json": "80bc1c5ccd18544f8495ccfbd79cccd181185606af96e4e998ae930c149bcb6c",
+      "mantis-mysql-dispatch-candidate.re7T9TuF/mysql-recovery.json": "48edf005a266b13739e03f7dfe57e3486862e0838a2d48b1335c51655ab64ca6",
+      "mantis-mysql-keyed-verification.21Y2utNr/mysql-repo-test-status.log": "7b376ab129aff5c1051ecbedf5b7081c21de98f4d95da15c5639539c59c380a1",
+      "mantis-postgres-dispatch.UdyEBwsN/main-test.log": "29a8092e92cfcb56b7203ac811c410f72e45078c65f0b2de6aab6d2eee4ed269",
+      "mantis-postgres-dispatch.UdyEBwsN/candidate-test.log": "bed06ff5832533d5d09d884056b26a3e4c3f174e90a683869b11d339dbdec045"
+    }
   }
 }

@@ -83,7 +83,7 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 		credential = scyllaReverseMySQLCandidateAdminEnv
 	case migrationRecoveryApply:
 		credential = recoveryRuntimeEnv
-	case migrationRecoveryIssue, migrationActivationBaselineCommit, migrationOrdinaryReturnPrepare, migrationFirstWriteGrantCommit,
+	case migrationRecoveryIssue, migrationActivationBaselineCommit, migrationOrdinaryReturnPrepare, migrationFirstWriteGrantCommit, migrationRuntimeAuthorityCommit,
 		migrationScyllaReturnAuthorize, migrationScyllaReturnAbort:
 		credential = reverseMySQLHandoffEnv
 	}

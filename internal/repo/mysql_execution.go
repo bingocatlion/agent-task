@@ -26,6 +26,26 @@ func OpenMySQLExecutionForStartup(ctx context.Context, dsn string, intent *execu
 	})
 }
 
+// OpenScyllaMySQLRuntime connects the normal SQL repositories only through
+// the verified SQL 065 runtime account. The legacy startup gate still rejects
+// these candidate catalogs when ordinary credentials are used.
+func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i executionstorage.ScyllaMySQLRuntimeSessionIntent, source executionstorage.ScyllaMySQLReturnSource) (*Store, error) {
+	db, err := executionstorage.ConnectScyllaMySQLRuntime(ctx, dsn, caPEM, i, source)
+	if err != nil {
+		return nil, err
+	}
+	store, err := checkedMySQLExecution(ctx, db)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	store.RunnersRepo.scyllaMySQLProjectID = i.ProjectID
+	store.RunsRepo.scyllaMySQLRuntime = &scyllaMySQLRunScope{
+		project: i.ProjectID, authority: i.AuthoritySHA256, api: i.ProcessRole == "api",
+	}
+	return store, nil
+}
+
 func openMySQLExecution(ctx context.Context, dsn string, check func(context.Context, *sql.DB) error) (*Store, error) {
 	db, err := executionstorage.ConnectMySQL(ctx, dsn, false)
 	if err != nil {

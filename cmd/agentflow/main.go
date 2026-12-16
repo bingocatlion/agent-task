@@ -193,6 +193,7 @@ func main() {
 			CandidateIdentitySHA256: strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MYSQL_REVERSE_RUNTIME_CANDIDATE_SHA256")),
 			AuthorizationSHA256:     strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MYSQL_REVERSE_RUNTIME_AUTHORIZATION_SHA256")),
 		},
+		scyllaMySQLRuntime:    loadScyllaMySQLRuntimeSettings(),
 		mongoOfflineMigration: *mongoMigrationFlags,
 		mongoURI:              strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_URI")),
 		mongoMigrationURI:     strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_MIGRATION_URI")),
@@ -250,6 +251,12 @@ func main() {
 	}
 	if *credentialAction == "" {
 		db.mysqlReverseRuntimeIntent.ProcessRole = role
+	}
+	if db.scyllaMySQLRuntime.configured() {
+		if *credentialAction != "" || *desktopSidecar || (role != "api" && role != "worker") {
+			log.Fatal("SQL 065 is limited to a dedicated ordinary MySQL API or Worker process")
+		}
+		db.scyllaMySQLRuntime.intent.ProcessRole = role
 	}
 	if db.driver == "scylladb" {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -377,11 +384,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if *desktopSidecar {
+	if *desktopSidecar || db.scyllaMySQLRuntime.configured() {
 		endpoints.ListenAddr = mainLn.Addr().String()
-		endpoints.APIBase = config.LoopbackURL(endpoints.ListenAddr)
-		endpoints.PlatformBase = endpoints.APIBase
-		endpoints.CollectorBase = endpoints.APIBase
+		if *desktopSidecar {
+			endpoints.APIBase = config.LoopbackURL(endpoints.ListenAddr)
+			endpoints.PlatformBase = endpoints.APIBase
+			endpoints.CollectorBase = endpoints.APIBase
+		} else if role == "api" && endpoints.APIBase == config.LoopbackURL(strings.TrimSpace(*addr)) {
+			endpoints.APIBase = config.LoopbackURL(endpoints.ListenAddr)
+		}
 	}
 	if mongoStores != nil {
 		endpoints = mongoExecutionEndpoints(endpoints, mainLn.Addr().String(), mongoTLS != nil)
@@ -435,14 +446,16 @@ func main() {
 			syncSvc.SetAuthToken(token)
 		}
 		gin.SetMode(gin.ReleaseMode)
-		cfg := s.SyncConfig()
-		syncSvc.ConfigureWithStore(cfg, s)
-		if cfg.AutoSyncEnabled {
-			syncSvc.StartAutoSync(s)
+		if !db.scyllaMySQLRuntime.configured() {
+			cfg := s.SyncConfig()
+			syncSvc.ConfigureWithStore(cfg, s)
+			if cfg.AutoSyncEnabled {
+				syncSvc.StartAutoSync(s)
+			}
+			syncSvc.StartMRStateSync(s)
 		}
-		syncSvc.StartMRStateSync(s)
 		notifications := notification.New(s)
-		opts := httpapi.BackgroundOptions{}
+		opts := httpapi.BackgroundOptions{ExecutionProjectID: db.scyllaMySQLRuntime.intent.ProjectID}
 		if *desktopSidecar {
 			opts.DesktopDispatch, err = desktopDispatchOptions(s)
 			if err != nil {
@@ -456,7 +469,9 @@ func main() {
 		handler, bg := httpapi.NewWithNotificationsAndBackground(claimCtx, s, e, syncSvc, *basicUser, *basicPass, notifications, opts)
 		background = bg
 		defer background.Stop()
-		notifications.Start(claimCtx)
+		if !db.scyllaMySQLRuntime.configured() {
+			notifications.Start(claimCtx)
+		}
 		srv = &http.Server{Addr: listenAddr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 		agentToolSrv = &http.Server{Handler: httpapi.AgentToolHandler(handler), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
@@ -472,7 +487,7 @@ func main() {
 	if executeRuns {
 		e.StartClaimLoop(claimCtx)
 	}
-	stopCLIUpdates := startManagedCLIUpdates(claimCtx, role, executeRuns && mongoStores == nil)
+	stopCLIUpdates := startManagedCLIUpdates(claimCtx, role, executeRuns && mongoStores == nil && !db.scyllaMySQLRuntime.configured())
 	defer stopCLIUpdates()
 	var handedOver atomic.Bool
 	stopped := make(chan struct{})

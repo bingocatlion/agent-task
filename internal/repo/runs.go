@@ -1168,6 +1168,9 @@ func (r *RunsRepo) writeRunWithDispatch(run domain.Run, dispatch *runDispatchRow
 }
 
 func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDispatchRow, timing *sqlDispatchTiming, expectedRevision ...int) error {
+	if err := r.checkScyllaMySQLRunScope(run); err != nil {
+		return err
+	}
 	workspaceAdmission := run.UsesConversationWorkspace() && run.ExecutionContext.ParentRunID == "" &&
 		(run.Status == "running" || run.Status == "queued")
 	var opts []*sql.TxOptions
@@ -1291,7 +1294,13 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 			}
 		}
 		timing.record("sql_prepare", preparing)
-		return r.persistRunWithTiming(tx, run, current, dispatchTask, timing)
+		if err := r.persistRunWithTiming(tx, run, current, dispatchTask, timing); err != nil {
+			return err
+		}
+		if dispatch != nil && r.scyllaMySQLRuntime != nil {
+			return r.recordScyllaMySQLRuntimeDispatch(tx, dispatch)
+		}
+		return nil
 	}, opts...)
 	if !beforeFinish.IsZero() {
 		timing.record("sql_finish", beforeFinish)

@@ -32,3 +32,25 @@ func CommitOrVerifyMySQLFirstWriteGrantRelease(ctx context.Context, db *sql.DB, 
 	}
 	return report, nil
 }
+
+func CommitOrVerifyMySQLRuntimeAuthority(ctx context.Context, db *sql.DB, i executionstorage.ScyllaMySQLRuntimeAuthorityIntent,
+	write bool, source executionstorage.ScyllaMySQLReturnSource, scope ScyllaMySQLCheckpointScope, session string,
+) (executionstorage.ScyllaMySQLRuntimeAuthority, error) {
+	var report executionstorage.ScyllaMySQLRuntimeAuthority
+	err := executionstorage.ProcessScyllaMySQLRuntimeAuthority(ctx, db, i, write, source, func(t *executionstorage.RecoveryTransaction,
+		tx *sql.Tx, stage executionstorage.ScyllaMySQLReverseCandidateReceipt, native []executionstorage.ScyllaMySQLNativeRow,
+	) error {
+		return withRecoveryHead(ctx, tx, stage, native, i.Grants.Ordinary.Baseline.Return, scope, func(head domain.RunnerRecoveryHead, archive io.Reader) error {
+			if err := consumeRecoveryArchive(archive, head.Size); err != nil {
+				return err
+			}
+			var err error
+			report, err = t.RecordRuntimeAuthority(ctx, head, session)
+			return err
+		})
+	})
+	if err != nil {
+		return executionstorage.ScyllaMySQLRuntimeAuthority{}, err
+	}
+	return report, nil
+}

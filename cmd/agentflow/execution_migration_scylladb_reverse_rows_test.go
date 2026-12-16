@@ -40,6 +40,9 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 	}
 	reworked := mode == "reworked" || mode == "checkpoint-rework" || mode == "changed-prior-task"
 	workflow := reverseRowsWorkflow()
+	if os.Getenv(scyllaRuntimeRunnerFixtureEnv) != "" {
+		workflow.Nodes[0].Script = "printf 'sql065-proof\\n'; printf 'sql065-proof' > report.bin"
+	}
 	if reworked {
 		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "shell", 1
 	}

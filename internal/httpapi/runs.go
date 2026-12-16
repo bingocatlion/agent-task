@@ -257,6 +257,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if !decode(c, &req) {
 			return
 		}
+		if h.executionProjectID != "" && req.ProjectID != h.executionProjectID {
+			c.JSON(http.StatusForbidden, gin.H{"error": "request is outside the authorized execution project"})
+			return
+		}
 		timing := nativeDispatchTiming(c)
 		if timing != nil {
 			timing.beginStage("execution_dispatch_prepare")
@@ -289,6 +293,10 @@ func (h *runsHandlers) runs(c *gin.Context) {
 			}
 		}
 		workflow, workflowFound := h.workflowCatalog().Workflow(strings.TrimSpace(req.WorkflowID))
+		if h.executionProjectID != "" && (!workflowFound || workflow.ProjectID != h.executionProjectID) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "workflow is outside the authorized execution project"})
+			return
+		}
 		workflowProject := ""
 		if workflowFound && !workflow.Shared && !workflow.Generic {
 			workflowProject = workflow.ProjectID

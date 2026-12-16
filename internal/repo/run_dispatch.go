@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
 
 	"gorm.io/gorm"
@@ -110,7 +111,7 @@ func (r *RunsRepo) CreateDispatchedRun(run domain.Run, dispatch runstore.Dispatc
 }
 
 // SQL also supports unkeyed execution and flexible Runner selection.
-func (r *RunsRepo) RequiresDispatchKey() bool { return false }
+func (r *RunsRepo) RequiresDispatchKey() bool { return r.scyllaMySQLRuntime != nil }
 
 func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
 	var timing *sqlDispatchTiming
@@ -129,7 +130,13 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 	entry := runDispatchRow{
 		ProjectID: dispatch.ProjectID, DispatchKey: dispatch.DispatchKey, Fingerprint: dispatch.Fingerprint, RunID: run.ID,
 	}
-	if r.isMySQL() {
+	if r.scyllaMySQLRuntime != nil {
+		scope := r.scyllaMySQLRuntime
+		if !scope.api || scope.project != entry.ProjectID || scope.project != run.ExecutionContext.ProjectID {
+			return domain.Run{}, false, executionstorage.ErrScyllaMySQLRuntimeAuthority
+		}
+	}
+	if r.isMySQL() && r.scyllaMySQLRuntime == nil {
 		if scope, eligible := mysqlDispatchBatchScope(run, entry); eligible {
 			request := &mysqlDispatchRequest{run: run, entry: entry, timing: timing, done: make(chan mysqlDispatchOutcome, 1)}
 			if out, submitted := r.mysqlDispatch.submit(scope, request, r.executeMySQLDispatchGroup); submitted {

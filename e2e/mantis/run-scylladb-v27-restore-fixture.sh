@@ -174,6 +174,12 @@ create_mysql() {
       install -m 0600 -o mysql -g mysql /run/mantis-input/root.password /run/mantis-mysql/root.password
       install -m 0600 /run/mantis-input/client.cnf /run/mantis-mysql/client.cnf
       install -m 0600 -o mysql -g mysql /run/mantis-input/init.sql /docker-entrypoint-initdb.d/01-fixture.sql
+      if [[ -f /run/mantis-input/tls-ca.crt ]]; then
+        for file in tls-ca.crt tls-node.crt tls-node.key; do
+          install -m 0600 -o mysql -g mysql "/run/mantis-input/$file" "/run/mantis-mysql/$file"
+        done
+        set -- "$@" --ssl-ca=/run/mantis-mysql/tls-ca.crt --ssl-cert=/run/mantis-mysql/tls-node.crt --ssl-key=/run/mantis-mysql/tls-node.key
+      fi
       exec docker-entrypoint.sh "$@"
     ' bash mysqld --innodb-buffer-pool-size=64M --performance-schema=ON --max-connections=40 "$@"
 }
@@ -245,6 +251,11 @@ GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixt
 GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
   printf 'CREATE DATABASE %s;\n' "$candidate_db" > "$candidate_files/init.sql"
+  if [[ -n ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RUNNER_BINARY:-} ]]; then
+    cp -- "$scratch/tls/ca.crt" "$candidate_files/tls-ca.crt"
+    cp -- "$scratch/tls/node.crt" "$candidate_files/tls-node.crt"
+    cp -- "$scratch/tls/node.key" "$candidate_files/tls-node.key"
+  fi
 }
 
 prepare_scylla() {
@@ -377,11 +388,14 @@ MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANDIDATE_DSN="root:$(cat -- "$cand
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_ADMIN_DSN
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_SOURCE_READER_DSN
 export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_CANDIDATE_DSN
+if [[ -n ${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RUNNER_BINARY:-} ]]; then
+  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_TLS_CA_FILE="$candidate_files/tls-ca.crt"
+fi
 
 cd -- "$script_dir/../../cmd/agentflow"
 test_status=0
 "$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout=12m > "$scratch/test.raw" 2>&1 || test_status=$?
-if (( test_status != 0 )); then exit "$test_status"; fi
+if [[ $test_status != 0 ]]; then exit "$test_status"; fi
 if (( checkpoint_rework )); then
   if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||

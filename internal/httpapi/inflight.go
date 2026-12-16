@@ -74,6 +74,7 @@ func (t *inflightTracker) Wait(ctx context.Context) error {
 type Background struct {
 	desktopDispatch     *DesktopDispatchOptions
 	executionStorage    ExecutionHTTPStorage
+	executionProjectID  string
 	sopDetectionContext context.Context
 	recoveryGate        <-chan struct{}
 	scheduler           *schedule.Service
@@ -86,8 +87,9 @@ type Background struct {
 
 // BackgroundOptions tunes startup of a process that may be replacing another.
 type BackgroundOptions struct {
-	DesktopDispatch  *DesktopDispatchOptions
-	ExecutionStorage ExecutionHTTPStorage
+	DesktopDispatch    *DesktopDispatchOptions
+	ExecutionStorage   ExecutionHTTPStorage
+	ExecutionProjectID string
 	// RecoveryGate, when set, postpones startup recovery of interrupted work
 	// (clarifications, schedule jobs) until it closes, so a successor does not
 	// reclaim work its still-draining predecessor is finishing.

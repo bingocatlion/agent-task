@@ -94,7 +94,7 @@ func checkScyllaMySQLFirstWriteGrantAccounts(ctx context.Context, q mysqlReverse
 		return err
 	}
 	for _, role := range []ScyllaMySQLFirstWriteRoleGrants{op.manifest.API, op.manifest.Worker} {
-		if err := checkScyllaFirstWriteRoleGrants(ctx, q, op.manifest.Database, role); err != nil {
+		if err := checkScyllaFirstWriteRoleGrants(ctx, q, op.manifest.Database, role, false); err != nil {
 			return err
 		}
 	}
@@ -141,7 +141,7 @@ func (t *RecoveryTransaction) RecordFirstWriteGrantRelease(ctx context.Context, 
 	if err != nil {
 		return zero, err
 	}
-	if !found && !t.readOnly {
+	if !found && !t.readOnly && t.runtimeAuthority == nil {
 		if err := t.check(ctx); err != nil {
 			return zero, err
 		}

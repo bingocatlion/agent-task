@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func checkScyllaFirstWriteRoleGrants(ctx context.Context, q mysqlReverseQueries, database string, role ScyllaMySQLFirstWriteRoleGrants) error {
+func checkScyllaFirstWriteRoleGrants(ctx context.Context, q mysqlReverseQueries, database string, role ScyllaMySQLFirstWriteRoleGrants, authority bool) error {
 	if err := checkScyllaMySQLLockedGrantScope(ctx, q, role.Account, true); err != nil {
 		return err
 	}
@@ -25,6 +25,10 @@ func checkScyllaFirstWriteRoleGrants(ctx context.Context, q mysqlReverseQueries,
 		var grantHost, grantDatabase, table, privileges, columns string
 		if err := rows.Scan(&grantHost, &grantDatabase, &table, &privileges, &columns); err != nil {
 			return err
+		}
+		if authority && grantDatabase == "performance_schema" && table == "persisted_variables" {
+			table = scyllaMySQLRuntimePersistedFenceGrant
+			grantDatabase = database
 		}
 		if grantHost != host || grantDatabase != database || columns != "" || actual[table] != nil {
 			return errFirstWriteGrantRelease

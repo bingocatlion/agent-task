@@ -72,11 +72,13 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 		return isScyllaRecoveryAction(action)
 	case activationBaselineRecoveryFlag, activationBaselineRuntimeFlag:
 		return action == migrationActivationBaselineCommit || action == migrationActivationBaselineVerify || isScyllaOrdinaryReturnAction(action) ||
-			isScyllaFirstWriteGrantAction(action)
+			(isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action))
 	case ordinaryReturnBaselineFlag, ordinaryReturnAPIFlag:
-		return isScyllaOrdinaryReturnAction(action) || isScyllaFirstWriteGrantAction(action)
+		return isScyllaOrdinaryReturnAction(action) || (isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action))
 	case firstWriteGrantDecisionFlag:
-		return isScyllaFirstWriteGrantAction(action)
+		return (isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action))
+	case runtimeAuthorityGrantFlag, runtimeAuthorityTLSFlag:
+		return isScyllaRuntimeAuthorityAction(action)
 	case recoveryUntilFlag:
 		return action == migrationRecoveryIssue || action == migrationRecoveryApply
 	case recoveryRootFlag:

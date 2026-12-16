@@ -46,6 +46,10 @@ const (
 	migrationFirstWriteGrantCommit    = "migration-scylladb-first-write-grants-commit"
 	migrationFirstWriteGrantVerify    = "migration-scylladb-first-write-grants-verify"
 	firstWriteGrantDecisionFlag       = "db-scylladb-first-write-verified-decision-sha256"
+	migrationRuntimeAuthorityCommit   = "migration-scylladb-runtime-authorize"
+	migrationRuntimeAuthorityVerify   = "migration-scylladb-runtime-verify"
+	runtimeAuthorityGrantFlag         = "db-scylladb-runtime-verified-grant-sha256"
+	runtimeAuthorityTLSFlag           = "db-scylladb-runtime-tls-identity-sha256"
 )
 
 type recoveryFlags struct {
@@ -54,6 +58,7 @@ type recoveryFlags struct {
 	verifiedRecovery, prospectiveRuntime string
 	verifiedBaseline, prospectiveAPI     string
 	verifiedDecision                     string
+	verifiedGrant, runtimeTLS            string
 	until                                int64
 }
 
@@ -70,6 +75,8 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.verifiedBaseline, ordinaryReturnBaselineFlag, "", "independently verified SQL 062 baseline SHA-256 including newline")
 	fs.StringVar(&f.prospectiveAPI, ordinaryReturnAPIFlag, "", "distinct locked prospective ordinary MySQL API CURRENT_USER()")
 	fs.StringVar(&f.verifiedDecision, firstWriteGrantDecisionFlag, "", "independently verified SQL 063 preparation decision SHA-256 including newline")
+	fs.StringVar(&f.verifiedGrant, runtimeAuthorityGrantFlag, "", "independently verified SQL 064 grant receipt SHA-256 including newline")
+	fs.StringVar(&f.runtimeTLS, runtimeAuthorityTLSFlag, "", "runtime MySQL TLS server name and CA identity SHA-256")
 }
 
 func isScyllaOrdinaryReturnAction(action string) bool {
@@ -80,13 +87,17 @@ func isScyllaFirstWriteGrantAction(action string) bool {
 	return action == migrationFirstWriteGrantPlan || action == migrationFirstWriteGrantCommit || action == migrationFirstWriteGrantVerify
 }
 
+func isScyllaRuntimeAuthorityAction(action string) bool {
+	return action == migrationRuntimeAuthorityCommit || action == migrationRuntimeAuthorityVerify
+}
+
 func isScyllaRecoveryAction(action string) bool {
 	switch action {
 	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify,
 		migrationActivationBaselineCommit, migrationActivationBaselineVerify, migrationOrdinaryReturnPrepare, migrationOrdinaryReturnVerify:
 		return true
 	default:
-		return isScyllaFirstWriteGrantAction(action)
+		return isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action)
 	}
 }
 
@@ -140,14 +151,14 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 		}
 		return writeExecutionMigrationReport(out, action, report)
 	}
-	if isScyllaOrdinaryReturnAction(action) || isScyllaFirstWriteGrantAction(action) {
+	if isScyllaOrdinaryReturnAction(action) || isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action) {
 		intent := executionstorage.ScyllaMySQLOrdinaryReturnIntent{
 			Baseline: executionstorage.ScyllaMySQLActivationBaselineIntent{
 				Return: i, VerifiedRecoverySHA256: f.verifiedRecovery, ProspectiveRuntime: f.prospectiveRuntime,
 			},
 			VerifiedBaselineSHA256: f.verifiedBaseline, ProspectiveAPI: f.prospectiveAPI,
 		}
-		if isScyllaFirstWriteGrantAction(action) {
+		if isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action) {
 			return f.runFirstWriteGrantAction(ctx, action, target, intent, source, session, out)
 		}
 		report, err := scylladb.CommitOrVerifyMySQLOrdinaryReturnDecision(ctx, target, intent, action == migrationOrdinaryReturnPrepare, source, f.scope, session)
@@ -190,6 +201,16 @@ func (f recoveryFlags) runFirstWriteGrantAction(ctx context.Context, action stri
 	}
 	intent := executionstorage.ScyllaMySQLFirstWriteGrantIntent{
 		Ordinary: ordinary, VerifiedDecisionSHA256: f.verifiedDecision, CatalogTables: tables,
+	}
+	if isScyllaRuntimeAuthorityAction(action) {
+		authority := executionstorage.ScyllaMySQLRuntimeAuthorityIntent{
+			Grants: intent, VerifiedGrantSHA256: f.verifiedGrant, TLSIdentitySHA256: f.runtimeTLS,
+		}
+		receipt, err := scylladb.CommitOrVerifyMySQLRuntimeAuthority(ctx, target, authority, action == migrationRuntimeAuthorityCommit, source, f.scope, session)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
 	}
 	if action == migrationFirstWriteGrantPlan {
 		decision, err := scylladb.CommitOrVerifyMySQLOrdinaryReturnDecision(ctx, target, ordinary, false, source, f.scope, session)

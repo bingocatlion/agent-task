@@ -38,6 +38,7 @@ type executionDatabase struct {
 	reverseVerifiedReceiptSHA string
 	mysqlReverseRuntimeDSN    string
 	mysqlReverseRuntimeIntent executionstorage.MySQLReverseRuntimeIntent
+	scyllaMySQLRuntime        scyllaMySQLRuntimeSettings
 	mongoOfflineMigration     mysqlMongoMigrationFlags
 	mongoURI                  string
 	mongoMigrationURI         string
@@ -55,6 +56,12 @@ func executionSetting(override, env, fallback string) string {
 }
 
 func (db executionDatabase) open(ctx context.Context) (*repo.Store, error) {
+	if db.scyllaMySQLRuntime.configured() {
+		if db.driver != "mysql" || db.mysql != "" || db.reverseRuntimeConfigured() || strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN")) != "" {
+			return nil, errors.New("SQL 065 requires MySQL with its dedicated runtime DSN and no other MySQL runtime credentials")
+		}
+		return db.scyllaMySQLRuntime.open(ctx)
+	}
 	switch db.driver {
 	case "mysql":
 		if !db.reverseRuntimeConfigured() {

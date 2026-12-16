@@ -25,7 +25,10 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-type sqlRecoveryFixture struct{ root, proof, seed string }
+type sqlRecoveryFixture struct {
+	root, proof, seed string
+	auditorPassword   string
+}
 
 func (f *sqlRecoveryFixture) witness() string {
 	if f == nil {
@@ -65,6 +68,7 @@ func (f *sqlRecoveryFixture) stage(t *testing.T, task domain.RunnerTask) string 
 
 func (f mysqlScyllaHandoffFixture) testRecoveryCommands(t *testing.T, c reverseCandidateFixture, reader, operator, runtime, auditor, password string, run domain.Run, invoke func(string, bool, ...string) ([]byte, error)) {
 	t.Helper()
+	f.recoveryFixture.auditorPassword = password
 	c.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
 	for _, stmt := range strings.Split(migrations.ExecutionMySQLScyllaRecoveryRelease, ";") {
 		if strings.TrimSpace(stmt) != "" {

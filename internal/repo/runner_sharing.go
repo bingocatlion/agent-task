@@ -111,6 +111,10 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 // revoked projects in the same transaction.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
 	projectIDs = runnerstore.CanonicalProjectIDs(projectIDs)
+	scoped := r.scyllaMySQLProjectID != ""
+	if scoped && (len(projectIDs) != 1 || projectIDs[0] != r.scyllaMySQLProjectID) {
+		return runnerstore.ErrProjectDenied
+	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		for _, projectID := range projectIDs {
 			if _, err := r.lockWritableRunnerProject(tx, projectID, userID); err != nil {
@@ -129,6 +133,11 @@ func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectID
 			"updated_at":         time.Now().UTC(),
 		}).Error; err != nil {
 			return err
+		}
+		// The verified candidate has a single project, and this binding
+		// retains it. There are no preferences to revoke in this scope.
+		if scoped {
+			return nil
 		}
 		revoked := tx.Where("default_runner_id = ?", id)
 		if len(projectIDs) > 0 {

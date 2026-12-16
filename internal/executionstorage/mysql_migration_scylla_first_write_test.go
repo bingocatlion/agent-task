@@ -14,8 +14,7 @@ func TestScyllaMySQLFirstWriteGrantReleaseBindsDecisionAndRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tables := slices.Concat(slices.Sorted(maps.Keys(firstWriteSharedMutations)), slices.Sorted(maps.Keys(firstWriteAPIMutations)),
-		slices.Sorted(maps.Keys(firstWriteWorkerMutations)), []string{"users", "api_tokens"})
+	tables := firstWriteTestCatalog()
 	i := ScyllaMySQLFirstWriteGrantIntent{Ordinary: ordinary, CatalogTables: tables, VerifiedDecisionSHA256: testScyllaReceiptHash(t, decision)}
 	plan, err := PlanScyllaMySQLFirstWriteGrants(i, decision)
 	if err != nil {
@@ -101,4 +100,9 @@ func TestScyllaMySQLFirstWriteGrantReleaseBindsDecisionAndRoles(t *testing.T) {
 	if exactScyllaFirstWriteTableGrants(manifest.Worker, worker) {
 		t.Fatal("accepted missing Worker task grants")
 	}
+}
+
+func firstWriteTestCatalog() []string {
+	return slices.Concat(slices.Sorted(maps.Keys(firstWriteSharedMutations)), slices.Sorted(maps.Keys(firstWriteAPIMutations)),
+		slices.Sorted(maps.Keys(firstWriteWorkerMutations)), []string{"users", "api_tokens"})
 }

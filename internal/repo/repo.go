@@ -179,19 +179,21 @@ type AssistantRepo struct {
 // run leases and workflow metrics.
 type RunsRepo struct {
 	*deps
-	mysqlDispatch mysqlDispatchLanes
-	assistant     *AssistantRepo
-	issues        *IssuesRepo
-	catalog       *CatalogRepo
-	runners       *RunnersRepo
-	notifications *NotificationsRepo
+	mysqlDispatch      mysqlDispatchLanes
+	scyllaMySQLRuntime *scyllaMySQLRunScope
+	assistant          *AssistantRepo
+	issues             *IssuesRepo
+	catalog            *CatalogRepo
+	runners            *RunnersRepo
+	notifications      *NotificationsRepo
 	*BotInteractionsRepo
 }
 
 // RunnersRepo owns the CLI runner registry, runner tasks and runner events.
 type RunnersRepo struct {
 	*deps
-	projects *ProjectsRepo
+	projects             *ProjectsRepo
+	scyllaMySQLProjectID string
 }
 
 // DeliveryRepo owns MR delivery state and the delivery locking that follows.

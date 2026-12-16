@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -111,4 +112,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaFirstWriteGrantCommands(t *testing.
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL064 independently verified exact role-specific MySQL execution grants and kept ordinary startup fenced")
+	if os.Getenv(scyllaRuntimeAuthorityFixtureEnv) == "1" {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.testScyllaRuntimeAuthorityCommands(t, c, reader, operator, api, worker, verified, args, invoke)
+	}
 }

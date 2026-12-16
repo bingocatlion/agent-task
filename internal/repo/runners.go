@@ -657,8 +657,17 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string, a
 		return false, nil
 	}
 	var rows []runnerTaskRow
-	err := queuedRunnerTasks(r.DB, runnerID, allowed, allowReclaimed).Select("id").Limit(1).Find(&rows).Error
+	err := r.scopedRunnerTaskQuery(queuedRunnerTasks(r.DB, runnerID, allowed, allowReclaimed)).Select("id").Limit(1).Find(&rows).Error
 	return len(rows) > 0, err
+}
+
+func (r *RunnersRepo) scopedRunnerTaskQuery(query *gorm.DB) *gorm.DB {
+	if r.scyllaMySQLProjectID == "" {
+		return query
+	}
+	return query.Where(`runner_tasks.runner_id <> '' AND EXISTS (SELECT 1 FROM runs
+		WHERE CAST(runs.id AS BINARY)=CAST(JSON_UNQUOTE(JSON_EXTRACT(runner_tasks.payload, '$.runId')) AS BINARY)
+		AND CAST(JSON_UNQUOTE(JSON_EXTRACT(runs.execution_context, '$.projectId')) AS BINARY)=?)`, r.scyllaMySQLProjectID)
 }
 
 func queuedRunnerTasks(db *gorm.DB, runnerID string, providers []string, allowReclaimed bool) *gorm.DB {
@@ -695,7 +704,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 		claimed, found = domain.RunnerTask{}, false
 		var rows []runnerTaskRow
 		// Select only what the lease update needs; see RunnerTasks.
-		if err := queuedRunnerTasks(r.locking(tx), runnerID, allowed, allowReclaimed).Select("id", "attempt").
+		if err := r.scopedRunnerTaskQuery(queuedRunnerTasks(r.locking(tx), runnerID, allowed, allowReclaimed)).Select("id", "attempt").
 			Order("created_at").Limit(1).
 			Find(&rows).Error; err != nil {
 			return err

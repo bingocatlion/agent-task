@@ -402,6 +402,10 @@ func (h *runnersHandlers) runnerSharedProjectsSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 projectIds，空数组表示取消共享"})
 		return
 	}
+	if h.executionProjectID != "" && (len(input.ProjectIDs) != 1 || input.ProjectIDs[0] != h.executionProjectID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "request is outside the authorized execution project"})
+		return
+	}
 	id := strings.TrimSpace(c.Param("id"))
 	if err := h.runnerProjectAccess().SetRunnerSharedProjects(id, user.ID, input.ProjectIDs); err != nil {
 		if errors.Is(err, runnerstore.ErrProjectDenied) {
@@ -754,6 +758,9 @@ func (h *runnersHandlers) issueRunnerBindCode(c *gin.Context) {
 	user, ok := h.requestUser(c.Request, true)
 	if !ok || user.ID <= 0 {
 		c.JSON(http.StatusUnauthorized, map[string]string{"error": "请先登录后生成接入命令"})
+		return
+	}
+	if h.executionProjectID != "" && !h.requireRunProjectAccess(c, h.executionProjectID, true) {
 		return
 	}
 	raw := make([]byte, 16)

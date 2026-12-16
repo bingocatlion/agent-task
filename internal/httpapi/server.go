@@ -53,13 +53,14 @@ import (
 
 // deps 聚合所有领域 handler 共享的基础依赖与跨领域行为。
 type deps struct {
-	repo            *repo.Store
-	fixedExecution  bool
-	assetCatalog    assetstore.Store
-	workflowReader  workflowstore.Reader
-	sandboxStore    assetstore.SandboxCatalog
-	projectAccess   projectstore.AuthorizationReader
-	projectSettings interface {
+	repo               *repo.Store
+	executionProjectID string
+	fixedExecution     bool
+	assetCatalog       assetstore.Store
+	workflowReader     workflowstore.Reader
+	sandboxStore       assetstore.SandboxCatalog
+	projectAccess      projectstore.AuthorizationReader
+	projectSettings    interface {
 		Project(string) (domain.Project, bool)
 	}
 	repositoryStore repositorystore.Reader
@@ -211,10 +212,12 @@ func (b *Background) gate() <-chan struct{} {
 // caller's shutdown context. The returned stop function cancels and joins them.
 // Cancelling ctx stops claiming; running work is only cancelled by Stop.
 func NewWithNotificationsAndBackground(ctx context.Context, s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string, notifications *notification.Service, opts BackgroundOptions) (*gin.Engine, *Background) {
-	bg := &Background{recoveryGate: opts.RecoveryGate, sopDetectionContext: ctx, desktopDispatch: opts.DesktopDispatch, executionStorage: opts.ExecutionStorage}
+	bg := &Background{recoveryGate: opts.RecoveryGate, sopDetectionContext: ctx, desktopDispatch: opts.DesktopDispatch, executionStorage: opts.ExecutionStorage, executionProjectID: opts.ExecutionProjectID}
 	router := newWithNotifications(s, e, syncSvc, basicUser, basicPass, notifications, bg, func(h *assistantHandlers, runs *runsHandlers) {
-		h.startSessionJanitor(ctx)
-		h.startAttachmentSweeper(ctx)
+		if opts.ExecutionProjectID == "" {
+			h.startSessionJanitor(ctx)
+			h.startAttachmentSweeper(ctx)
+		}
 	})
 	return router, bg
 }
@@ -243,6 +246,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	workflowCatalog := workflowstore.Store(s.CatalogRepo)
 	if bg != nil {
 		d.desktopDispatch = bg.desktopDispatch
+		d.executionProjectID = bg.executionProjectID
 		bg.executionStorage.configure(d)
 		if bg.executionStorage.Schedules != nil {
 			e.ConfigureScheduleVersions(bg.executionStorage.Schedules)
@@ -259,10 +263,12 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	if trustGatewayIdentityHeaders() && strings.TrimSpace(os.Getenv("AGENTFLOW_IDENTITY_HEADER_SECRET")) == "" {
 		log.Printf("warning: AGENTFLOW_TRUST_IDENTITY_HEADERS is on without AGENTFLOW_IDENTITY_HEADER_SECRET; any loopback caller without forwarding headers, including a proxy that passes client headers through, can sign in as any user")
 	}
-	if err := ensureDefaultMCPsForAllProjects(s); err != nil {
-		log.Printf("ensure default project MCPs: %v", err)
-	} else {
-		d.configureSync(s.SyncConfig())
+	if d.executionProjectID == "" {
+		if err := ensureDefaultMCPsForAllProjects(s); err != nil {
+			log.Printf("ensure default project MCPs: %v", err)
+		} else {
+			d.configureSync(s.SyncConfig())
+		}
 	}
 	tasks := &tasksHandlers{deps: d}
 	stream := &streamHandlers{deps: d, clarifyCancels: map[string]context.CancelFunc{}, clarifyRepoLock: map[string]*stdsync.Mutex{}}
@@ -342,6 +348,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	// deps 由所有领域共享，schedule 服务就绪后回填一次即全局可见。
 	d.schedule = sched
 	g := gin.New()
+	if d.executionProjectID != "" {
+		g.Use(d.restrictExecutionProject())
+	}
 	g.HandleMethodNotAllowed = true
 	// master(net/http) 对带尾斜杠的 /api 子树路径按各自 handler 语义返回
 	// 405/404；gin 默认会 301 重定向到无斜杠路径，行为不同，关闭之。
@@ -885,19 +894,21 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		runnerContext = bg.sopDetectionContext
 	}
 	api.runners.startRunnerSweeper(runnerContext)
-	runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
-	if bg != nil && bg.sopDetectionContext != nil {
-		go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
-	}
-	runAfterGate(bg.gate(), stream.recoverClarifyJobs)
-	if flag.Lookup("test.v") == nil && notification.BotWorkersEnabled() {
-		// Timers of chat clarifications (next round, pause, rerun).
-		runAfterGate(bg.gate(), asst.startBotClarifyLoop)
-	}
-	if schedulerEnabled() {
-		d.schedule.StartAfter(bg.gate())
-		if bg != nil {
-			bg.scheduler = d.schedule
+	if d.executionProjectID == "" {
+		runAfterGate(bg.gate(), api.evolution.startReplayMonitor)
+		if bg != nil && bg.sopDetectionContext != nil {
+			go api.evolution.monitorSOPDetection(bg.sopDetectionContext, bg.gate())
+		}
+		runAfterGate(bg.gate(), stream.recoverClarifyJobs)
+		if flag.Lookup("test.v") == nil && notification.BotWorkersEnabled() {
+			// Timers of chat clarifications (next round, pause, rerun).
+			runAfterGate(bg.gate(), asst.startBotClarifyLoop)
+		}
+		if schedulerEnabled() {
+			d.schedule.StartAfter(bg.gate())
+			if bg != nil {
+				bg.scheduler = d.schedule
+			}
 		}
 	}
 	if startBackground != nil {

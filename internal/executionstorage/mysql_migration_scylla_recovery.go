@@ -35,11 +35,12 @@ type RecoveryTransaction struct {
 }
 
 type scyllaRecoveryMode struct {
-	issuer     bool
-	readOnly   bool
-	baseline   *ScyllaMySQLActivationBaselineIntent
-	ordinary   *ScyllaMySQLOrdinaryReturnIntent
-	firstWrite *scyllaFirstWriteOperation
+	issuer           bool
+	readOnly         bool
+	baseline         *ScyllaMySQLActivationBaselineIntent
+	ordinary         *ScyllaMySQLOrdinaryReturnIntent
+	firstWrite       *scyllaFirstWriteOperation
+	runtimeAuthority *ScyllaMySQLRuntimeAuthorityIntent
 }
 
 func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLReturnIntent, issuer bool) error {
@@ -89,6 +90,9 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	defer unlock()
 	checkAccount := func(ctx context.Context, q mysqlReverseQueries) error {
+		if mode.runtimeAuthority != nil {
+			return checkScyllaMySQLRuntimeAuthorityAccounts(ctx, q, *mode.firstWrite, !mode.readOnly)
+		}
 		if mode.firstWrite != nil {
 			return checkScyllaMySQLFirstWriteGrantAccounts(ctx, q, *mode.firstWrite, !mode.readOnly)
 		}
@@ -146,6 +150,13 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 			return err
 		}
 	}
+	if mode.runtimeAuthority != nil {
+		for _, journal := range []string{scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable} {
+			if err := checkScyllaMySQLActivationCatalog(ctx, tx, journal); err != nil {
+				return err
+			}
+		}
+	}
 	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
 		return err
 	}
@@ -166,6 +177,9 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	if mode.readOnly || mode.firstWrite != nil {
 		checkpointJournals = append(checkpointJournals, scyllaMySQLFirstWriteTable)
+	}
+	if mode.runtimeAuthority != nil {
+		checkpointJournals = append(checkpointJournals, scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable)
 	}
 	if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
 		return err

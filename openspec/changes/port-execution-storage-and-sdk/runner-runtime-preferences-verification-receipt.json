@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-16",
+  "openSpecTasks": [
+    "2.1",
+    "4.1",
+    "4.2"
+  ],
+  "testedSource": "7bbd81f873a9189b8ef65d3813f4ca31bda38cb2",
+  "integratedCommit": "4ee69f86029aca0ae7c20451823b1d1ebac7cb16",
+  "verifiedIntegratedFileBlobs": 9,
+  "toolchain": "Go 1.26.11 darwin/arm64",
+  "scope": [
+    "Share one owner-scoped command for enabling a discovered CLI and setting its authentication mode.",
+    "The ordinary and fixed HTTP routes update the selected Runner registry. Rejected combined changes have no side effect.",
+    "Heartbeat retains server preferences and refreshes CLI inventory.",
+    "MongoDB uses the registry transaction and ScyllaDB uses the current registry revision."
+  ],
+  "suites": {
+    "sqliteAndHTTP": {
+      "topLevelTests": 3,
+      "exit": 0,
+      "skips": 0
+    },
+    "mongoDB": {
+      "version": "7.0.34",
+      "topLevelTests": 1,
+      "exit": 0,
+      "skips": 0,
+      "manifest": "sha256:4b5bf3c2bb7516164f6dcb44acce4fdcb428abfe5771a1128304a0f34ab9ff7c"
+    },
+    "scyllaDB": {
+      "version": "2025.1.17",
+      "topLevelTests": 1,
+      "exit": 0,
+      "skips": 0,
+      "manifest": "sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682"
+    }
+  },
+  "fixtureCleanupVerified": true,
+  "remaining": "Dedicated PostgreSQL and MySQL runtime preference integration, and other domain storage acceptance.",
+  "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-owned-runner-7bbd81f8.uKedQWVH",
+  "evidenceSHA256": {
+    "receipt.log": "bd50ba26e2941183483f0a07827ec34723437d4dc527fe1c0b48f80d3604c08c",
+    "source.log": "6d12ab734137641d4b08f5d65a1664a4b19ad16f50e2ba8be8850bfb5bea8af4",
+    "sqlite-httpapi.log": "66b7a5edb3b9cb7e349063e767c38d9a57b02b5c7ac0cd627dca90eb17efe3d8",
+    "mongo-test.log": "b1925d475b9a04a921877c7f60c847bbc95b100f3c71171158533b5a0b50f44b",
+    "mongo-cleanup.log": "22d387a5fe205261c1ab9ecbc77f7694871cd9b2901944dd6e508d6b98702ee3",
+    "scylla-test.log": "bb32fd865b35c294d296eafaec969b5842b684434fd11e3514f37e502157a2f6",
+    "scylla-cleanup.log": "f1ca570abb68334555da440936f312d9f101dffef3f9f1d9820f3a062f2f7e83",
+    "mongo.log": "088573fd2a12ab77316c8e488ba586755fb37e97a79c6541f967d81a5328813b",
+    "scylla.log": "7d2497881f947c4132b68b5a75ec2336c593a6057fd45a19714fbfa6f4777771"
+  }
+}

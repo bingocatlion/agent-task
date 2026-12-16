@@ -174,6 +174,8 @@ SQLite 发布库、PostgreSQL 16 TLS 真库及 MySQL 8.4.13 通过同一合同�
 
 Runner 属主调整并发上限的 HTTP 入口使用选定存储的 `runnerstore.OwnedRunLimitWriter`。关系库在原入队锁事务内核对当前属主，并以属主限定更新。SQLite 发布库、经 `verify-full` TLS 校验的 PostgreSQL 16.15、MySQL 8.4.13 和 HTTP 竞态测试覆盖旧属主写入被拒、移除后返回 404、默认上限、零值不限和选定存储返回的错误。该合同已通过三库复验，2.1 的其余领域仍保持开放。见 [Runner 并发上限与存储权限验收回执](execution-owner-run-limit-and-access-contract-receipt.json)。
 
+候选 `7bbd81f8` 把 CLI 启用状态与认证方式合并为选定 Runner 仓储的归属校验事务。普通和固定 HTTP 入口共用命令。双 SQLite 验证同 ID 主库隔离、外账户拒绝、错误组合不部分落库及心跳保留配置。隔离 MongoDB 7.0.34 副本集和 ScyllaDB 2025.1.17 分别以事务和注册代次条件写入通过实库回归。共 5 项 Go race 用例通过，无跳过，夹具均清理。9 个文件逐项核对后合入 `4ee69f86`。MySQL 与 PostgreSQL 专项真库复验仍待完成。 [Runner 权限与偏好回执](runner-runtime-preferences-verification-receipt.json)。
+
 ### 2.1 聊天生成和工具审批存储
 
 聊天生成的启动、运行快照、心跳、可见状态、诊断、取消、引导、回复提交及工具审批通过 `assistantstore.Generations` 注入。关系库继续在事务内核对会话归属和当前生成 ID。回收超时生成时，只有确认提交中断状态的调用才返回关联工作区租约。模拟事务回滚时，原生成和租约保持可用，重试后正常收敛。

@@ -16,6 +16,7 @@ jobs:
     env:
       NATIVE_CHAIN_VALIDATION: ${{ github.ref_name == 'codex/mantis-scylla-restore/native-chain-approval' || github.ref_name == 'codex/mantis-scylla-restore/native-chain-multi-approval' }}
       ORDINARY_RETURN_VALIDATION: ${{ github.ref == 'refs/heads/codex/mantis-scylla-restore/ordinary-return-preparation' }}
+      FIRST_WRITE_GRANT_VALIDATION: ${{ github.ref == 'refs/heads/codex/mantis-scylla-restore/ordinary-first-write-grants' }}
     defaults:
       run:
         shell: bash
@@ -77,7 +78,7 @@ jobs:
           go test -c -ldflags="-s -w" -o "$RUNNER_TEMP/scylla-workload.test" ./internal/runstore/scylladb
           (cd "$RUNNER_TEMP" && sha256sum mantis-execution mantis-runner agentflow-restore.test scylla-workload.test) > "$EVIDENCE_DIR/binaries.sha256"
       - name: Verify recommission CLI and mandatory heartbeat
-        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true'
+        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
         run: |
           "$RUNNER_TEMP/agentflow-restore.test" -test.run '^Test(MySQLScyllaRecommission|ScyllaRecommissionWorker|MySQLScyllaCutover)' -test.count=1 -test.v \
             | tee "$EVIDENCE_DIR/cli-tests.log"
@@ -101,22 +102,22 @@ jobs:
         run: |
           docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
       - name: Verify private maintenance admission and the full v3 restore
-        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true'
+        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
         run: |
           python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/three-store" \
             "$RUNNER_TEMP/scylla-workload.test" "$RUNNER_TEMP/mantis-runner"
       - name: Verify private maintenance admission for ordinary return
-        if: env.ORDINARY_RETURN_VALIDATION == 'true'
+        if: env.ORDINARY_RETURN_VALIDATION == 'true' || env.FIRST_WRITE_GRANT_VALIDATION == 'true'
         run: python3 -B e2e/mantis/scylladb-restore-socket-fixture.test.py -v
       - name: Verify settled cancellation in an isolated MySQL candidate
-        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true'
+        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
         run: |
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --cancelled-unclaimed \
             "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/reverse-unclaimed"
       - name: Verify SQL 062 baseline and SQL 063 ordinary return preparation
-        if: env.NATIVE_CHAIN_VALIDATION != 'true'
+        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
         env:
           MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN: recovery
           MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_ORDINARY_RETURN: '1'
@@ -127,6 +128,23 @@ jobs:
             "$EVIDENCE_DIR/checkpoint-recovery/test.log"
           grep -F -- 'SQL063 independently verified the prepared ordinary MySQL return decision with inert API and Worker accounts' \
             "$EVIDENCE_DIR/checkpoint-recovery/test.log"
+      - name: Verify SQL 062, SQL 063 and SQL 064 first-write grant release
+        if: ${{ github.ref == 'refs/heads/codex/mantis-scylla-restore/ordinary-first-write-grants' }}
+        env:
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN: recovery
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_ORDINARY_RETURN: '1'
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_FIRST_WRITE_GRANT_RELEASE: '1'
+        run: |
+          checkpoint="$EVIDENCE_DIR/checkpoint-recovery"
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --checkpoint-rework \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$checkpoint"
+          grep -F -- 'SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime' "$checkpoint/test.log"
+          grep -F -- 'SQL063 independently verified the prepared ordinary MySQL return decision with inert API and Worker accounts' "$checkpoint/test.log"
+          grep -E -- ': SQL064 independently verified exact role-specific MySQL execution grants and kept ordinary startup fenced$' "$checkpoint/test.log"
+          grep -Fx -- 'test_exit=0 harness_exit=0 cleanup_exit=0' "$checkpoint/cleanup.log"
+          grep -Fx -- 'scylla_cleanup=0' "$checkpoint/cleanup.log"
+          grep -Fx -- 'owned_mysql_containers_remaining=0' "$checkpoint/cleanup.log"
+          grep -Fx -- 'owned_mysql_networks_remaining=0' "$checkpoint/cleanup.log"
       - name: Build Execution, Runner and Hub for native chain validation
         if: env.NATIVE_CHAIN_VALIDATION == 'true'
         env:

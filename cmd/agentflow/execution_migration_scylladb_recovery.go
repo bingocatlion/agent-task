@@ -14,6 +14,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	"agentflow/internal/runner"
 	"agentflow/internal/runstore/scylladb"
 )
@@ -41,6 +42,10 @@ const (
 	migrationOrdinaryReturnVerify     = "migration-scylladb-ordinary-return-verify"
 	ordinaryReturnBaselineFlag        = "db-scylladb-ordinary-return-verified-baseline-sha256"
 	ordinaryReturnAPIFlag             = "db-scylladb-ordinary-return-prospective-api-account"
+	migrationFirstWriteGrantPlan      = "migration-scylladb-first-write-grants-plan"
+	migrationFirstWriteGrantCommit    = "migration-scylladb-first-write-grants-commit"
+	migrationFirstWriteGrantVerify    = "migration-scylladb-first-write-grants-verify"
+	firstWriteGrantDecisionFlag       = "db-scylladb-first-write-verified-decision-sha256"
 )
 
 type recoveryFlags struct {
@@ -48,6 +53,7 @@ type recoveryFlags struct {
 	public, root                         string
 	verifiedRecovery, prospectiveRuntime string
 	verifiedBaseline, prospectiveAPI     string
+	verifiedDecision                     string
 	until                                int64
 }
 
@@ -63,10 +69,15 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.prospectiveRuntime, activationBaselineRuntimeFlag, "", "distinct locked prospective ordinary MySQL Worker CURRENT_USER()")
 	fs.StringVar(&f.verifiedBaseline, ordinaryReturnBaselineFlag, "", "independently verified SQL 062 baseline SHA-256 including newline")
 	fs.StringVar(&f.prospectiveAPI, ordinaryReturnAPIFlag, "", "distinct locked prospective ordinary MySQL API CURRENT_USER()")
+	fs.StringVar(&f.verifiedDecision, firstWriteGrantDecisionFlag, "", "independently verified SQL 063 preparation decision SHA-256 including newline")
 }
 
 func isScyllaOrdinaryReturnAction(action string) bool {
 	return action == migrationOrdinaryReturnPrepare || action == migrationOrdinaryReturnVerify
+}
+
+func isScyllaFirstWriteGrantAction(action string) bool {
+	return action == migrationFirstWriteGrantPlan || action == migrationFirstWriteGrantCommit || action == migrationFirstWriteGrantVerify
 }
 
 func isScyllaRecoveryAction(action string) bool {
@@ -75,7 +86,7 @@ func isScyllaRecoveryAction(action string) bool {
 		migrationActivationBaselineCommit, migrationActivationBaselineVerify, migrationOrdinaryReturnPrepare, migrationOrdinaryReturnVerify:
 		return true
 	default:
-		return false
+		return isScyllaFirstWriteGrantAction(action)
 	}
 }
 
@@ -129,12 +140,15 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 		}
 		return writeExecutionMigrationReport(out, action, report)
 	}
-	if isScyllaOrdinaryReturnAction(action) {
+	if isScyllaOrdinaryReturnAction(action) || isScyllaFirstWriteGrantAction(action) {
 		intent := executionstorage.ScyllaMySQLOrdinaryReturnIntent{
 			Baseline: executionstorage.ScyllaMySQLActivationBaselineIntent{
 				Return: i, VerifiedRecoverySHA256: f.verifiedRecovery, ProspectiveRuntime: f.prospectiveRuntime,
 			},
 			VerifiedBaselineSHA256: f.verifiedBaseline, ProspectiveAPI: f.prospectiveAPI,
+		}
+		if isScyllaFirstWriteGrantAction(action) {
+			return f.runFirstWriteGrantAction(ctx, action, target, intent, source, session, out)
 		}
 		report, err := scylladb.CommitOrVerifyMySQLOrdinaryReturnDecision(ctx, target, intent, action == migrationOrdinaryReturnPrepare, source, f.scope, session)
 		if err != nil {
@@ -161,6 +175,34 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 		}
 	}
 	report, err := scylladb.RecoverMySQLCheckpoint(ctx, target, i, source, f.scope, session, f.until, action == migrationRecoveryIssue, host)
+	if err != nil {
+		return sanitizeMySQLScyllaError(action, err)
+	}
+	return writeExecutionMigrationReport(out, action, report)
+}
+
+func (f recoveryFlags) runFirstWriteGrantAction(ctx context.Context, action string, target *sql.DB,
+	ordinary executionstorage.ScyllaMySQLOrdinaryReturnIntent, source executionstorage.ScyllaMySQLReturnSource, session string, out io.Writer,
+) error {
+	tables, err := repo.MySQLExecutionCatalogTables()
+	if err != nil {
+		return err
+	}
+	intent := executionstorage.ScyllaMySQLFirstWriteGrantIntent{
+		Ordinary: ordinary, VerifiedDecisionSHA256: f.verifiedDecision, CatalogTables: tables,
+	}
+	if action == migrationFirstWriteGrantPlan {
+		decision, err := scylladb.CommitOrVerifyMySQLOrdinaryReturnDecision(ctx, target, ordinary, false, source, f.scope, session)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		plan, err := executionstorage.PlanScyllaMySQLFirstWriteGrants(intent, decision)
+		if err != nil {
+			return err
+		}
+		return writeExecutionMigrationReport(out, action, plan)
+	}
+	report, err := scylladb.CommitOrVerifyMySQLFirstWriteGrantRelease(ctx, target, intent, action == migrationFirstWriteGrantCommit, source, f.scope, session)
 	if err != nil {
 		return sanitizeMySQLScyllaError(action, err)
 	}

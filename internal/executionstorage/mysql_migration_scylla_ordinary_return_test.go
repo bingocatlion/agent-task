@@ -9,7 +9,8 @@ import (
 	"agentflow/migrations"
 )
 
-func TestScyllaMySQLOrdinaryReturnDecisionBindsVerifiedBaseline(t *testing.T) {
+func testScyllaMySQLOrdinaryReturnBaseline(t *testing.T) (ScyllaMySQLOrdinaryReturnIntent, ScyllaMySQLActivationBaseline) {
+	t.Helper()
 	digest := strings.Repeat("a", 64)
 	source := ScyllaMySQLReverseSourceProof{
 		ProjectID: "project", ForwardBatchID: "batch", Keyspace: "target",
@@ -37,15 +38,21 @@ func TestScyllaMySQLOrdinaryReturnDecisionBindsVerifiedBaseline(t *testing.T) {
 		RecoveryOperationSHA256: digest, SourceBindingSHA256: digest, OriginalMySQLSHA256: digest,
 		NativeSnapshotSHA256: digest, ReleaseSHA256: mysqlReverseHash(migrations.ExecutionMySQLScyllaActivationBaselineRelease),
 	}
-	hash := func(value ScyllaMySQLActivationBaseline) string {
-		t.Helper()
-		sha, err := mysqlReverseReceiptSHA256(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sha
+	intent.VerifiedBaselineSHA256 = testScyllaReceiptHash(t, baseline)
+	return intent, baseline
+}
+
+func testScyllaReceiptHash(t *testing.T, value any) string {
+	t.Helper()
+	sha, err := mysqlReverseReceiptSHA256(value)
+	if err != nil {
+		t.Fatal(err)
 	}
-	intent.VerifiedBaselineSHA256 = hash(baseline)
+	return sha
+}
+
+func TestScyllaMySQLOrdinaryReturnDecisionBindsVerifiedBaseline(t *testing.T) {
+	intent, baseline := testScyllaMySQLOrdinaryReturnBaseline(t)
 	decision, err := makeScyllaMySQLOrdinaryReturnDecision(intent, baseline)
 	if err != nil || decision.State != "prepared" || decision.RuntimeWriterAuthorized ||
 		decision.Baseline != baseline || decision.VerifiedBaselineSHA256 != intent.VerifiedBaselineSHA256 ||
@@ -74,11 +81,11 @@ func TestScyllaMySQLOrdinaryReturnDecisionBindsVerifiedBaseline(t *testing.T) {
 		}},
 		{"baseline claimed runtime authorization", func(i *ScyllaMySQLOrdinaryReturnIntent, b *ScyllaMySQLActivationBaseline) {
 			b.RuntimeWriterAuthorized = true
-			i.VerifiedBaselineSHA256 = hash(*b)
+			i.VerifiedBaselineSHA256 = testScyllaReceiptHash(t, *b)
 		}},
 		{"changed release independently rehashed", func(i *ScyllaMySQLOrdinaryReturnIntent, b *ScyllaMySQLActivationBaseline) {
 			b.ReleaseSHA256 = strings.Repeat("b", 64)
-			i.VerifiedBaselineSHA256 = hash(*b)
+			i.VerifiedBaselineSHA256 = testScyllaReceiptHash(t, *b)
 		}},
 		{"API shares Worker user at another host", func(i *ScyllaMySQLOrdinaryReturnIntent, _ *ScyllaMySQLActivationBaseline) {
 			i.ProspectiveAPI = "prospective_worker@localhost"
@@ -89,7 +96,7 @@ func TestScyllaMySQLOrdinaryReturnDecisionBindsVerifiedBaseline(t *testing.T) {
 		{"Worker shares recovery user at another host", func(i *ScyllaMySQLOrdinaryReturnIntent, b *ScyllaMySQLActivationBaseline) {
 			i.Baseline.ProspectiveRuntime = "recovery@localhost"
 			b.ProspectiveRuntime = i.Baseline.ProspectiveRuntime
-			i.VerifiedBaselineSHA256 = hash(*b)
+			i.VerifiedBaselineSHA256 = testScyllaReceiptHash(t, *b)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestScyllaMySQLOrdinaryReturnMarkersRefuseConfiguredStartup(t *testing.T) {
-	for _, marker := range []string{scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable} {
+	for _, marker := range []string{scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable, scyllaMySQLFirstWriteTable} {
 		t.Run(marker, func(t *testing.T) {
 			db := sql.OpenDB(ordinaryReturnFenceTestConnector{marker: marker})
 			defer db.Close()

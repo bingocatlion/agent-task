@@ -118,26 +118,14 @@ func makeScyllaMySQLOrdinaryReturnDecision(i ScyllaMySQLOrdinaryReturnIntent, ba
 
 func (t *RecoveryTransaction) RecordOrdinaryReturnDecision(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaMySQLOrdinaryReturnDecision, error) {
 	var zero, stored ScyllaMySQLOrdinaryReturnDecision
-	if t.ordinary == nil {
+	if t.ordinary == nil || t.firstWrite != nil {
 		return zero, errOrdinaryReturn
 	}
-	baseline, err := t.activationBaseline(ctx, head, session)
+	want, err := t.ordinaryReturnDecision(ctx, head, session)
 	if err != nil {
 		return zero, err
 	}
-	var existing ScyllaMySQLActivationBaseline
-	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &existing)
-	if err != nil {
-		return zero, err
-	}
-	if !found || existing != baseline {
-		return zero, errOrdinaryReturn
-	}
-	want, err := makeScyllaMySQLOrdinaryReturnDecision(*t.ordinary, existing)
-	if err != nil {
-		return zero, err
-	}
-	found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLOrdinaryReturnTable, &stored)
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLOrdinaryReturnTable, &stored)
 	if err != nil {
 		return zero, err
 	}
@@ -157,33 +145,53 @@ func (t *RecoveryTransaction) RecordOrdinaryReturnDecision(ctx context.Context, 
 		return zero, errOrdinaryReturn
 	}
 	t.checkDecisionJournals = func(ctx context.Context) error {
-		var baseline ScyllaMySQLActivationBaseline
-		found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &baseline)
-		if err != nil {
-			return err
-		}
-		if !found || baseline != want.Baseline {
-			return errOrdinaryReturn
-		}
-		var decision ScyllaMySQLOrdinaryReturnDecision
-		found, err = readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLOrdinaryReturnTable, &decision)
-		if err != nil {
-			return err
-		}
-		if !found || decision != want {
-			return errOrdinaryReturn
-		}
-		return nil
+		return checkScyllaMySQLOrdinaryReturnJournals(ctx, t.tx, want)
 	}
 	t.complete = true
 	return stored, nil
 }
 
+func (t *RecoveryTransaction) ordinaryReturnDecision(ctx context.Context, head domain.RunnerRecoveryHead, session string) (ScyllaMySQLOrdinaryReturnDecision, error) {
+	baseline, err := t.activationBaseline(ctx, head, session)
+	if err != nil {
+		return ScyllaMySQLOrdinaryReturnDecision{}, err
+	}
+	var stored ScyllaMySQLActivationBaseline
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, t.tx, scyllaMySQLActivationBaselineTable, &stored)
+	if err != nil {
+		return ScyllaMySQLOrdinaryReturnDecision{}, err
+	}
+	if !found || stored != baseline {
+		return ScyllaMySQLOrdinaryReturnDecision{}, errOrdinaryReturn
+	}
+	return makeScyllaMySQLOrdinaryReturnDecision(*t.ordinary, baseline)
+}
+
+func checkScyllaMySQLOrdinaryReturnJournals(ctx context.Context, tx *sql.Tx, want ScyllaMySQLOrdinaryReturnDecision) error {
+	var baseline ScyllaMySQLActivationBaseline
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, tx, scyllaMySQLActivationBaselineTable, &baseline)
+	if err != nil {
+		return err
+	}
+	if !found || baseline != want.Baseline {
+		return errOrdinaryReturn
+	}
+	var decision ScyllaMySQLOrdinaryReturnDecision
+	found, err = readStrictMongoMySQLReverseReceipt(ctx, tx, scyllaMySQLOrdinaryReturnTable, &decision)
+	if err != nil {
+		return err
+	}
+	if !found || decision != want {
+		return errOrdinaryReturn
+	}
+	return nil
+}
+
 func checkLegacyScyllaMySQLReturnMarker(ctx context.Context, q mysqlReverseQueries) error {
 	var marked bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?, ?))`,
-		scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable).Scan(&marked); err != nil {
+		SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?, ?, ?))`,
+		scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable, scyllaMySQLFirstWriteTable).Scan(&marked); err != nil {
 		return err
 	}
 	if marked {

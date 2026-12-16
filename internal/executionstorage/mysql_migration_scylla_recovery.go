@@ -35,10 +35,11 @@ type RecoveryTransaction struct {
 }
 
 type scyllaRecoveryMode struct {
-	issuer   bool
-	readOnly bool
-	baseline *ScyllaMySQLActivationBaselineIntent
-	ordinary *ScyllaMySQLOrdinaryReturnIntent
+	issuer     bool
+	readOnly   bool
+	baseline   *ScyllaMySQLActivationBaselineIntent
+	ordinary   *ScyllaMySQLOrdinaryReturnIntent
+	firstWrite *scyllaFirstWriteOperation
 }
 
 func recoveryAccount(ctx context.Context, q mysqlReverseQueries, i ScyllaMySQLReturnIntent, issuer bool) error {
@@ -88,6 +89,9 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	defer unlock()
 	checkAccount := func(ctx context.Context, q mysqlReverseQueries) error {
+		if mode.firstWrite != nil {
+			return checkScyllaMySQLFirstWriteGrantAccounts(ctx, q, *mode.firstWrite, !mode.readOnly)
+		}
 		if mode.ordinary != nil {
 			return checkScyllaMySQLOrdinaryReturnAccount(ctx, q, *mode.ordinary, !mode.readOnly)
 		}
@@ -137,6 +141,11 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 			return err
 		}
 	}
+	if mode.firstWrite != nil {
+		if err := checkScyllaMySQLActivationCatalog(ctx, tx, scyllaMySQLFirstWriteTable); err != nil {
+			return err
+		}
+	}
 	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
 		return err
 	}
@@ -154,6 +163,9 @@ func withScyllaRecovery(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnInte
 	}
 	if mode.readOnly || mode.ordinary != nil {
 		checkpointJournals = append(checkpointJournals, scyllaMySQLOrdinaryReturnTable)
+	}
+	if mode.readOnly || mode.firstWrite != nil {
+		checkpointJournals = append(checkpointJournals, scyllaMySQLFirstWriteTable)
 	}
 	if err := verifyScyllaCandidateInventoryMode(ctx, tx, i.Stage, stage, false, checkpointJournals...); err != nil {
 		return err

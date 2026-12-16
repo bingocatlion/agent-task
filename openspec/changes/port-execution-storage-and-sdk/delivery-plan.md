@@ -937,6 +937,8 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 候选 `9e7fdb3a` 在原需求作用域复核会话关联的合并请求。纯对话按工作区和需求历史归因，混合组沿用 SQL 口径优先使用工作流派发。对话绑定不能替代同次派发缺失的仓库证明。MongoDB 真库、SQLite 报表对照与 HTTP 门禁共通过 11 项竞态测试，无跳过。完整业务域报表仍需接入全部尝试、阶段、分类和成本统计，现有 HTTP 保持 501。 [对话归因回执](mongodb-business-evidence-verification-receipt.json)。
 
+候选 `db613742` 复用 SQL 报表聚合，MongoDB 真库已能核对尝试、阶段、分类、成本和分组统计。41 项竞态测试通过，其中 MongoDB 与 SQLite 的真库结果对照耗时 1.44 秒。两项可选的 MySQL 报表子测试跳过。剩余 HTTP 验收覆盖托管端归因证明、跨项目合并记录、读权限和缓存权限，完整报表路由保持 501。 [聚合验收回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1231,6 +1233,8 @@ v16 将归档元数据和服务端租约保存在原运行的条件写入记录�
 
 ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回归，无跳过。真实 HTTP 用例在第二个节点运行时停止 Worker 并由继任进程接手，核对原运行、任务尝试、工作区、两个有序日志来源和两份产物，清理后再次派发仍返回原运行。该用例耗时 18.73 秒。通用工作流、多节点审批与返工、自动调度、反向迁移和目标拓扑继续验收。 [原生顺序执行回执](scylladb-native-chain-verification-receipt.json)。
 
+候选 `51fdbd6a` 将末尾审批接到顺序 Shell 工作流。ScyllaDB 单节点及真实 Hub、Execution、Runner 验证批准、拒绝、取消三个分支，合计 40.56 秒。Worker 重启后仍能从原审批恢复，结果回到原 Hub 任务，批准路径写回 tasks.md，运行证据保留。通用工作流图和多阶段审批与返工继续按 4.2 验收。 [末尾审批回执](scylladb-native-chain-verification-receipt.json)。
+
 ### 4.3 执行 API 的服务端容量测量
 
 执行 API 的派发、审批、运行读取和派发键查询返回 `Server-Timing`。`execution_system` 从身份认证前计时到首次写出响应，包含权限校验、数据库访问、业务处理和响应编码。请求体读取单独记录为 `execution_request_body_read`。压缩、向客户端发送响应及客户端网络往返分别留在服务端处理指标之外。
@@ -1262,6 +1266,8 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 候选 `cacfb542` 让普通启动审计在原有锁上短暂等待，并保持本地注册授权与事务同一 MySQL 会话。加锁查询使用独立语句状态，避免其目标进入账号读写事务。两个真实执行进程可同时通过审计并启动。普通注册、Runner 共享与派发通过。SQLite 和 MySQL 账户契约两项竞态测试确认并发注册只产生一位初始管理员。
 
 本机 MySQL 8.4.13 ARM64 和真实原生 Runner 以并发 20 派发 100 项，四类操作各核对 100 项。新派发和重放服务端 p95 分别为 171.472 ms、25.425 ms，客户端往返分别为 172.702 ms、27.195 ms。停库拒绝读写并返回 503，服务端恢复后从独立 API 读回全部 100 条原回执，探针只创建一次。新派发仍高于 100 ms，启动和故障恢复结果已通过本机专项。 [MySQL 验收回执](relational-execution-continuity-capacity-receipt.json)。
+
+另用关闭原生 AIO 的隔离 MySQL 实例对新派发分段计时，诊断配置与上轮验收分别记录。并发 20 的 100 个新派发中，服务端 p95 为 196.162 ms，客户端往返为 197.654 ms，存储命令为 152.944 ms，准备为 19.686 ms，认证为 5.396 ms。停库恢复读回 100 个原运行。这轮把主要耗时缩小到服务端存储命令，数据库内部的锁、SQL 执行及提交各需继续测量。 [分段计时回执](relational-execution-continuity-capacity-receipt.json)。
 
 ### 4.3 ScyllaDB 三副本故障恢复与容量诊断
 
@@ -1674,6 +1680,10 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 #### SQL 060 原 Runner 恢复协议
 
 候选 `b428c188` 将已复核的归档和原清理凭据绑定到指定恢复会话。Runner 核对原机器目录的物理标识，经认证控制连接接收分块，在同一文件系统提交新工作区与原操作回执，拒绝覆盖已有目录。竞态测试使用真实 Runner Daemon 和测试授权端，认证三库另行核验恢复坐标和归档，耗时 62.40 秒。独立 ScyllaDB 测试有八个用例或子用例因缺少另用 CQL 端点跳过。生产重注册、租约签发、服务端回执收敛及普通启写仍按 4.4 验收。 [恢复授权设计](scylladb-checkpoint-runner-recovery.md) · [三库与 Runner 回执](scylladb-checkpoint-return-verification-receipt.json)。
+
+#### SQL 061 原 Runner 一次性恢复授权
+
+候选 `63a3db16` 由操作员为获批检查点和原 Runner 签发一次性恢复授权，收回签名回执。认证 ScyllaDB 和独立源、候选 MySQL 用例通过，耗时 73.64 秒。三库用例使用模拟的旧清理状态，真实 Runner 的原工作区和清理见证由独立进程测试核对。普通启写、完整真实迁移链和启写后回切继续按 4.4 验收。 [SQL 061 验收回执](scylladb-checkpoint-return-verification-receipt.json)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

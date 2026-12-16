@@ -639,5 +639,23 @@
       "status.txt": "d1f9e1a9988aef2659296f78e6dde42a8fb9150ac37d4f4c070f6c4ff27a45e9"
     },
     "remaining": "Full native AnalyticsDeliverySummary including attempt totals, phases, costs, and report authorization wiring. Hosted providers and browser report acceptance remain open."
+  },
+  "nativeDeliverySummaryParity": {
+    "integratedCommit": "db613742537552d9f44bbc7b9bb89d80941146fb",
+    "fixture": "MongoDB 7.0.34 single-member replica set and an isolated SQLite reference.",
+    "racePassedTopLevelTests": 41,
+    "liveTrackerParitySeconds": 1.44,
+    "optionalMySQLSubtestsSkipped": 2,
+    "verified": [
+      "Attempt, event, cost, classification and grouping calculations share the SQL implementation.",
+      "The native snapshot is scoped to authorized projects and tracks missing merge observations and attribution differences."
+    ],
+    "remaining": [
+      "Trusted provider and cross-project merge attribution, HTTP reader and cache authorization. The full report endpoint remains gated."
+    ],
+    "evidenceSHA256": {
+      "mantis-delivery-summary-mongo.rPA92XJO/targeted-go-test.log": "7b21403898d3b25aa969a5b1501e0a5c02fd8217a016c6b0b22c7c49a025c2a9",
+      "mantis-delivery-summary-mongo.rPA92XJO/verification.log": "a43084760d51c5745051e003953960c1b97f387462e5baffb59f24abe5d0456d"
+    }
   }
 }

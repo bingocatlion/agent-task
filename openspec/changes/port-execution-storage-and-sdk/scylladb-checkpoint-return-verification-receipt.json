@@ -235,5 +235,23 @@
       "evidence/cleanup.log": "11e2cf0650f78f837a969d0bdabd8d7c23bfaf576d3e0a1462250d1fe75235ac"
     },
     "remaining": "Durable production recovery identity, registration, exclusive lease and acknowledgement, exercised together on original Runner; ordinary SQL 056 write activation, rollback and target topology."
+  },
+  "sql061AuthorizedOriginalHost": {
+    "integratedCommit": "63a3db16b00543f38082d372a44140f6cb748636",
+    "migrationSHA256": "0c0af6ed1f043abf48180e7313b3aa8f13b25af9b373359e3ca329ec45e06df8",
+    "fixture": "Authenticated ScyllaDB 2026.2.12 and two MySQL 8.4.13 stores on one host.",
+    "testElapsedSeconds": 73.64,
+    "verified": [
+      "An operator binds the approved checkpoint to the original Runner identity, issues a one-time recovery grant and verifies its signed receipt.",
+      "Three-store authorization used simulated prior cleanup. Independent Runner tests exercised the physical workspace and the cleanup witness under a test authority."
+    ],
+    "remaining": [
+      "Ordinary SQL 056 write authorization, full previous cleanup through the production chain, and rollback after ordinary writes."
+    ],
+    "evidenceSHA256": {
+      "sql061-verify.m5U1XJ/fixture-defaults/test.log": "f9dd009fabf04869290fcfaf57f596432be8bf33da448f8c34b4158c52e661de",
+      "sql061-verify.m5U1XJ/runner-race.log": "964c44e05bc368bca58bc21045ed59e6806f7d3ace31e5d03b8b477c42849827",
+      "sql061-verify.m5U1XJ/fixture-defaults/cleanup.log": "6a5a2c01f1721285f3672c90aaa96fd1f4c5e305ea0985052879c058c9459635"
+    }
   }
 }

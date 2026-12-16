@@ -64,5 +64,29 @@
       "TestFixedMRGitHubMainline"
     ],
     "skips": 0
+  },
+  "terminalGate": {
+    "integratedCommit": "51fdbd6afc5a59d4d17288a7640ad5562c3a6694",
+    "verifiedPatchSHA256": "28008828ea690115f46755220cada72954812dbb34591b37d6ae78c10b4b7375",
+    "fixture": "Local ScyllaDB 2025.1.17 with real Execution, Runner and Hub binaries.",
+    "subtests": [
+      "approve",
+      "reject",
+      "cancel"
+    ],
+    "testElapsedSeconds": 40.56,
+    "skips": 0,
+    "verified": [
+      "Two Shell nodes reach a terminal gate that survives a Worker restart.",
+      "Approving, rejecting and cancelling settle the original Hub task with retained execution evidence. The approved path marks tasks.md."
+    ],
+    "remaining": [
+      "General workflow graph, multi-stage approvals and rework parity."
+    ],
+    "evidenceSHA256": {
+      "scylla-chain-gate-reverify.REp62S/httpapi.log": "47cf278a4233bf7ce3d7783b20211af0247a0f7bd3ab89a84e47ea0d655959c0",
+      "scylla-chain-gate-reverify.REp62S/binaries.sha256": "f4d517a103c1db27a5fb80f4892778697c2a92c08c5d4410ba5f2520dd5601de",
+      "scylla-chain-gate-reverify.REp62S/cleanup.log": "6b6adb2c35132c39ee317b631318396440c1c13752f8935c5b493d36236681f8"
+    }
   }
 }

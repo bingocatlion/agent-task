@@ -616,5 +616,49 @@
       "mysql-cleanup.log": "f5e3f6e802d5c2d06662fd54bc3095c76218ca4b4c5a88d2c8da72f4e42ffdc9"
     },
     "remaining": "New-dispatch service p95 exceeds the existing 100 ms gate. Preserve independent client timing and complete real target topology."
+  },
+  "mysqlDispatchTimingDiagnostic": {
+    "fixture": "Local MySQL 8.4.13 ARM64, two Execution APIs and a real Runner. The diagnostic candidate has extra timing spans; native InnoDB AIO is disabled in this fixture.",
+    "scope": "Diagnostic only. The ordinary configuration capacity receipt remains authoritative.",
+    "newDispatches": 100,
+    "concurrency": 20,
+    "serviceP95Ms": 196.162,
+    "clientRoundTripP95Ms": 197.654,
+    "stages": {
+      "execution_authentication": {
+        "samples": 100,
+        "p50_ms": 4.514,
+        "p95_ms": 5.396,
+        "p99_ms": 5.67,
+        "max_ms": 5.691
+      },
+      "execution_dispatch_prepare": {
+        "samples": 100,
+        "p50_ms": 17.416,
+        "p95_ms": 19.686,
+        "p99_ms": 20.034,
+        "max_ms": 21.571
+      },
+      "execution_dispatch_command": {
+        "samples": 100,
+        "p50_ms": 82.18,
+        "p95_ms": 152.944,
+        "p99_ms": 176.042,
+        "max_ms": 182.423
+      },
+      "execution_dispatch_engine": {
+        "samples": 100,
+        "p50_ms": 99.264,
+        "p95_ms": 171.433,
+        "p99_ms": 194.217,
+        "max_ms": 199.318
+      }
+    },
+    "recoveredOriginalIDs": 100,
+    "writeGate": "failed",
+    "evidenceSHA256": {
+      "mantis-mysql-phase-timing.zl4uqs7v/mysql-capacity.json": "39eed489e0cb6d11820bfd4a813dcfcbb18956ac4615f147df069ca45d67240c",
+      "mantis-mysql-phase-timing.zl4uqs7v/mysql-recovery.json": "956ca14edd3a2f58c2a4d16429c8ed888b7464c85a741c8d4366b59fb1710d11"
+    }
   }
 }

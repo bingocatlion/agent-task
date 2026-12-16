@@ -110,6 +110,12 @@ func auditScyllaMySQLPostWrite(ctx context.Context, db *sql.DB, intent ScyllaMyS
 }
 
 func checkScyllaMySQLFrozenReader(ctx context.Context, conn mysqlReverseQueries, intent ScyllaMySQLReturnIntent) error {
+	return checkScyllaMySQLFrozenReaderScope(ctx, conn, intent, nil)
+}
+
+func checkScyllaMySQLFrozenReaderScope(ctx context.Context, conn mysqlReverseQueries, intent ScyllaMySQLReturnIntent,
+	metadata func(string, string) bool,
+) error {
 	candidate := intent.Stage.Candidate
 	var appliers, persisted bool
 	if err := checkScyllaMySQLCandidateScope(ctx, conn, candidate, candidate.ReaderAccount, false,
@@ -122,7 +128,7 @@ func checkScyllaMySQLFrozenReader(ctx context.Context, conn mysqlReverseQueries,
 				persisted = privileges == "SELECT"
 				return persisted
 			default:
-				return privileges == "FLUSH_TABLES" && object == "*.*"
+				return privileges == "FLUSH_TABLES" && object == "*.*" || metadata != nil && metadata(privileges, object)
 			}
 		}); err != nil {
 		return err

@@ -16,6 +16,9 @@ func checkScyllaMySQLReturnRuntime(ctx context.Context, conn *sql.Conn, intent M
 	if err := intent.Validate(); err != nil {
 		return err
 	}
+	if err := checkLegacyScyllaMySQLReturnMarker(ctx, conn); err != nil {
+		return err
+	}
 	if intent.ProcessRole != "worker" {
 		return errors.New("ScyllaDB reverse MySQL runtime authorization requires -role worker")
 	}

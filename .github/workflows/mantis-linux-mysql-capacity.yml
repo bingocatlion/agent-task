@@ -2,7 +2,7 @@ name: Mantis Linux ARM64 MySQL capacity
 
 on:
   push:
-    branches: ['codex/mantis-linux-mysql-capacity', 'codex/mantis-linux-mysql-capacity/**']
+    branches: ['codex/mantis-linux-mysql-capacity', 'codex/mantis-linux-mysql-capacity/**', 'codex/mantis-linux-mysql-verification/integrated-99de49b8']
   workflow_dispatch:
 
 permissions:
@@ -16,11 +16,13 @@ jobs:
       run:
         shell: bash
     env:
+      APPLICATION_REVISION: 99de49b8a8c9a76705a97abd78691e22886fbef3
       MYSQL_CAPACITY_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -29,18 +31,25 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
-      - name: Record the clean candidate and hosted runner
+      - name: Record the isolated application source and hosted runner
         run: |
+          EVIDENCE_DIR="$RUNNER_TEMP/mantis-mysql-native-aio-evidence"
+          SOURCE_DIR="$RUNNER_TEMP/mantis-mysql-integrated-source"
+          mkdir -p "$EVIDENCE_DIR"
+          printf 'EVIDENCE_DIR=%s\nSOURCE_DIR=%s\n' "$EVIDENCE_DIR" "$SOURCE_DIR" >> "$GITHUB_ENV"
+          printf 'commit=%s\noverlay=%s\nworkflow=%s\nref=%s\nrun=%s\nattempt=%s\nos=%s\nimage=%s\n' \
+            "$APPLICATION_REVISION" "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "${ImageOS:-}" "${ImageVersion:-}" > "$EVIDENCE_DIR/candidate.txt"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
           test "$(uname -sm)" = 'Linux aarch64'
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          EVIDENCE_DIR="$RUNNER_TEMP/mantis-mysql-native-aio-evidence"
-          mkdir -p "$EVIDENCE_DIR"
-          printf 'EVIDENCE_DIR=%s\n' "$EVIDENCE_DIR" >> "$GITHUB_ENV"
-          printf 'commit=%s\nworkflow=%s\nref=%s\nrun=%s\nattempt=%s\nos=%s\nimage=%s\n' \
-            "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
-            "${ImageOS:-}" "${ImageVersion:-}" > "$EVIDENCE_DIR/candidate.txt"
+          git merge-base --is-ancestor "$APPLICATION_REVISION" "$GITHUB_SHA"
+          git clone --no-hardlinks --no-checkout "$GITHUB_WORKSPACE" "$SOURCE_DIR"
+          git -C "$SOURCE_DIR" checkout --detach "$APPLICATION_REVISION"
+          test -d "$SOURCE_DIR/.git"
+          test "$(git -C "$SOURCE_DIR" rev-parse HEAD)" = "$APPLICATION_REVISION"
+          test -z "$(git -C "$SOURCE_DIR" status --porcelain)"
           df -h "$RUNNER_TEMP" >> "$EVIDENCE_DIR/candidate.txt"
       - name: Prepare the native Runner sandbox and pinned MySQL image
         run: |
@@ -53,6 +62,7 @@ jobs:
       - name: Build the embedded chat assets required by Execution
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          cd "$SOURCE_DIR"
           rustup override set 1.98.1
           tool_dir="$RUNNER_TEMP/mantis-mysql-wasm-tools"
           mkdir -p "$tool_dir"
@@ -70,6 +80,8 @@ jobs:
         env:
           GOFLAGS: -buildvcs=true
         run: |
+          cd "$SOURCE_DIR"
+          test "$(git rev-parse HEAD)" = "$APPLICATION_REVISION"
           test -z "$(git status --porcelain)"
           go build -trimpath -o "$RUNNER_TEMP/mantis-mysql-execution" ./cmd/agentflow
           go build -trimpath -o "$RUNNER_TEMP/mantis-mysql-runner" ./cmd/agentflow-runner
@@ -78,8 +90,10 @@ jobs:
             go version -m mantis-mysql-execution mantis-mysql-runner > "$EVIDENCE_DIR/binaries-build.txt"
             sha256sum mantis-mysql-execution mantis-mysql-runner > "$EVIDENCE_DIR/binaries.sha256"
           )
-          test "$(grep -Fc "vcs.revision=$GITHUB_SHA" "$EVIDENCE_DIR/binaries-build.txt")" = 2
+          test "$(grep -Fc "vcs.revision=$APPLICATION_REVISION" "$EVIDENCE_DIR/binaries-build.txt")" = 2
           test "$(grep -Fc 'vcs.modified=false' "$EVIDENCE_DIR/binaries-build.txt")" = 2
+          test "$(grep -Fc 'GOOS=linux' "$EVIDENCE_DIR/binaries-build.txt")" = 2
+          test "$(grep -Fc 'GOARCH=arm64' "$EVIDENCE_DIR/binaries-build.txt")" = 2
       - name: Verify the receipt gate and run the three native AIO rounds
         timeout-minutes: 24
         run: |
@@ -103,5 +117,5 @@ jobs:
         with:
           name: mantis-linux-mysql-native-aio-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mantis-mysql-native-aio-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14

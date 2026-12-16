@@ -36,6 +36,13 @@ OPERATIONS = {"dispatch_create": 201, "read_run": 200, "dispatch_replay": 201, "
 WRITE_OPERATIONS = ("dispatch_create", "dispatch_replay")
 SAFE_ID = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 OUTAGE_ERROR = "credential_lookup_unavailable"
+MYSQL_STATUS_COUNTERS = (
+    "Innodb_data_fsyncs", "Innodb_os_log_fsyncs", "Innodb_os_log_written",
+    "Innodb_log_waits", "Innodb_row_lock_waits", "Innodb_row_lock_time",
+    "Innodb_buffer_pool_wait_free", "Innodb_buffer_pool_reads",
+)
+CPU_TIME_FIELDS = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
+CGROUP_CPU_FIELDS = ("usage_usec", "nr_periods", "nr_throttled", "throttled_usec")
 
 
 class FixtureError(RuntimeError):
@@ -281,6 +288,24 @@ class Fixture:
         return dict(zip(("version", "innodb_use_native_aio", "innodb_flush_log_at_trx_commit",
                          "sync_binlog", "max_allowed_packet"), values))
 
+    def mysql_status_counters(self):
+        # Never query a database supplied by the caller. Check the immutable
+        # container ID, fixture label and loopback binding before socket access.
+        binding = (r'{{index .Config.Labels "io.mantis.fixture"}}'
+                   r'{{range (index .NetworkSettings.Ports "3306/tcp")}}{{printf "\n%s:%s" .HostIp .HostPort}}{{end}}')
+        try:
+            inspected = self.capture(self.docker + ["inspect", "--type", "container", "--format", binding,
+                                                     self.container], timeout=2)
+            if inspected.returncode != 0 or inspected.stdout.splitlines() != [self.name, f"127.0.0.1:{self.port}"]:
+                return {}
+            names = ", ".join(f"'{name}'" for name in MYSQL_STATUS_COUNTERS)
+            observed = self.capture(self.mysql_args(), data=f"SHOW GLOBAL STATUS WHERE Variable_name IN ({names});", timeout=2)
+        except FixtureError:
+            return {}
+        if observed.returncode != 0:
+            return {}
+        return read_counters(observed.stdout, MYSQL_STATUS_COUNTERS)
+
     def dsn(self, installer=False):
         user = "fixture_installer" if installer else "fixture_runtime"
         password = self.installer_password if installer else self.runtime_password
@@ -428,14 +453,17 @@ def measure(fixture, config, batch, round_number):
                "--project", config["project"], "--workflow", config["workflow"], "--runner", config["runner"],
                "--batch", batch, "--backend", "mysql", "--backend-version", VERSION, "--topology", TOPOLOGY,
                "--runs", str(RUNS), "--concurrency", str(CONCURRENCY)]
+    mysql_before = fixture.mysql_status_counters()
     before = host_load()
     result = fixture.capture(command, env=env, timeout=180)
     after = host_load()
+    mysql_after = fixture.mysql_status_counters()
     (fixture.root / f"round-{round_number}-stderr.log").write_text(result.stderr, encoding="utf-8")
     require(config["token"] not in result.stdout, "Harness accidentally returned the private bearer token")
     path = fixture.evidence / f"round-{round_number}.json"
     path.write_text(result.stdout, encoding="utf-8")
     receipt = {"round": round_number, "load_before": before, "load_after": after, "benchmark_exit": result.returncode,
+               "mysql_status_before": mysql_before, "mysql_status_after": mysql_after,
                "report_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     meta_path = fixture.evidence / f"round-{round_number}-host-and-gate.json"
     dump(meta_path, receipt)
@@ -449,9 +477,52 @@ def measure(fixture, config, batch, round_number):
     return original, passed
 
 
+def read_counters(rows, names):
+    counters = {}
+    for line in rows.splitlines():
+        fields = line.split()
+        if len(fields) == 2:
+            name, value = fields
+            if name in names and value.isascii() and value.isdecimal():
+                counters[name] = int(value)
+    return counters
+
+
+def read_host_file(path):
+    try:
+        return path.read_text(encoding="ascii")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def host_activity(proc, cgroup):
+    cpu = read_host_file(proc / "stat").partition("\n")[0].split()
+    cpu_ticks = {}
+    if cpu and cpu[0] == "cpu":
+        for name, value in zip(CPU_TIME_FIELDS, cpu[1:]):
+            if value.isascii() and value.isdecimal():
+                cpu_ticks[name] = int(value)
+
+    pressure = {}
+    for resource in ("cpu", "io"):
+        for line in read_host_file(proc / "pressure" / resource).splitlines():
+            total = re.fullmatch(r"(some|full) .* total=([0-9]+)", line)
+            if total:
+                pressure[f"{resource}_{total[1]}"] = int(total[2])
+
+    groups = read_host_file(proc / "self" / "cgroup").splitlines()
+    path = next((Path(line[3:]) for line in groups if line.startswith("0::/")), None)
+    cgroup_cpu = {}
+    if path is not None and ".." not in path.parts:
+        cgroup_cpu = read_counters(read_host_file(cgroup / path.relative_to("/") / "cpu.stat"), CGROUP_CPU_FIELDS)
+
+    return {"cpu_time_ticks": cpu_ticks, "pressure_stall_total_usec": pressure, "benchmark_cgroup_cpu": cgroup_cpu}
+
+
 def host_load():
     return {"load_average_1_5_15": os.getloadavg(), "logical_cpus": os.cpu_count(),
-            "affinity_cpus": len(os.sched_getaffinity(0)), "sampled_unix": time.time()}
+            "affinity_cpus": len(os.sched_getaffinity(0)), "sampled_unix": time.time(),
+            **host_activity(Path("/proc"), Path("/sys/fs/cgroup"))}
 
 
 def outage_and_recovery(fixture, config, originals):

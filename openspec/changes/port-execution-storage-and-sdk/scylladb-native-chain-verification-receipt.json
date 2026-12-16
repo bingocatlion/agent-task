@@ -379,5 +379,41 @@
       "cleanup.log": "d539e25249ef6dedbde52b904569a193bbded80e5ad6f85d16a9f0544c1c950e",
       "scylla.log": "fc86d7c7a7c805a9c8077558685bdeb83fe0fd7dc94241c277f90c08881672c3"
     }
+  },
+  "ownerLocalCodexUnauthenticatedReachability": {
+    "scope": "One unauthenticated direct host and native Seatbelt-equivalent readiness check in an empty environment. It does not use the configured proxy, account refresh, or a model call.",
+    "result": {
+      "clean_direct_host": {
+        "loopback_mock_refresh": {
+          "curl_exit": 0,
+          "http_status": 204
+        },
+        "issuer_public_metadata": {
+          "curl_exit": 0,
+          "http_status": 403
+        },
+        "chat_public_root": {
+          "curl_exit": 28,
+          "http_status": null
+        }
+      },
+      "clean_direct_seatbelt": {
+        "loopback_mock_refresh": {
+          "curl_exit": 0,
+          "http_status": 204
+        },
+        "issuer_public_metadata": {
+          "curl_exit": 0,
+          "http_status": 403
+        },
+        "chat_public_root": {
+          "curl_exit": 28,
+          "http_status": null
+        }
+      }
+    },
+    "diagnosis": "Both paths reach the local test relay and issuer public metadata. Both direct paths time out reaching the public ChatGPT root. This confirms a direct transport issue that is not specific to the tested Seatbelt profile. The account, issuer token exchange and effective proxy route remain unverified.",
+    "evidenceFile": "/Users/mac/Documents/agent-task/output/mantis-live-codex-unauthenticated-readiness.json",
+    "evidenceSHA256": "5ff3701d03213a3a93ff8e8fcc2dc2311761cd26dace12ba0c88b57c5c15888b"
   }
 }

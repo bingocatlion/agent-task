@@ -2711,7 +2711,7 @@
       "testExit": 0,
       "skips": 0
     },
-    "integratedStrictCapacityVerified": false,
+    "integratedStrictCapacityVerified": true,
     "targetDeploymentTopologyVerified": false,
     "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-dispatch-2c85f732.CWSk8TXP",
     "evidenceSHA256": {
@@ -2723,14 +2723,53 @@
     "integratedHostedAcceptance": {
       "runID": 49804500646,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49804500646",
-      "status": "in_progress",
+      "status": "completed",
       "applicationCommit": "99de49b8a8c9a76705a97abd78691e22886fbef3",
       "workflowCommit": "6db44be4bf7aad101b78e52d8df7350c9c195272",
       "fixture": "Single hosted Linux ARM64, pinned native-AIO MySQL 8.4.13 with ordinary persistence",
       "rounds": 3,
       "runsPerRound": 100,
       "concurrency": 20,
-      "strictServiceP95BelowMs": 100
+      "strictServiceP95BelowMs": 100,
+      "conclusion": "success",
+      "cleanExactBinaryIdentityVerified": true,
+      "writeGatePassedByRound": [
+        true,
+        true,
+        true
+      ],
+      "dispatchCreateServiceP95Ms": [
+        82.343,
+        97.695,
+        86.367
+      ],
+      "dispatchReplayServiceP95Ms": [
+        35.672,
+        38.283,
+        31.615
+      ],
+      "bothOutageStatuses": 503,
+      "originalReceiptsRecovered": 300,
+      "originalProbeReplayMatched": true,
+      "durableAIOAndCommitAfterRestart": true,
+      "cleanupPassed": true,
+      "targetDeploymentTopologyVerified": false,
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-integrated-99de49b8.ow6k2OaY",
+      "evidenceSHA256": {
+        "candidate.txt": "727df0c631f7a601002fdfdbbee3df485c083598536b70587b230fa2f6c682e3",
+        "binaries-build.txt": "5c6d368cd689c6069f5493a26359318c6b2af696cf5ec028bb76c1132017c898",
+        "binaries.sha256": "a652adf4470c7035a46e3e5ceca47280a9808e0ed9cde0197da4b0bf32fdd8d2",
+        "fixture/summary.json": "dd91bcf84a1db013729ce7599de4666e5c494dd07c1cb05629b5f80162c198ad",
+        "fixture/recovery.json": "c5387aacc62659037b85f01791b3074f93b4cab2c349092a52e96d9da68ec3b8",
+        "fixture/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "fixture/runner-fixture.log": "a8659f74fcac1ffa5f88811955653ff87d24ed96bd505ac835454334d977cda8",
+        "fixture/round-1.json": "e04b7ce02d296a6e441bc75e727db2abab322766d4dbb4c4a3bb77e36d5f5098",
+        "fixture/round-1-host-and-gate.json": "0fbd9ab18ec1c5e2e8612c18e49242c6b3b0e1283f0f98298356ad9843b6796b",
+        "fixture/round-2.json": "8b105a7b24119bb158338c407693323c84d76f4c1451de962e47549c698c94bb",
+        "fixture/round-2-host-and-gate.json": "e643e64f8c0522d54ee7d690008a86b933ac8be77496deb33146ba5959e75c4a",
+        "fixture/round-3.json": "284edaa29ef5395db68e33694cb681e88717175b114359fe6b5c17e2feb95405",
+        "fixture/round-3-host-and-gate.json": "58679e281dd6e15880eda2ed06bfdcb5be0c61c1f7e08ed3e44c3fd09b3b8281"
+      }
     }
   }
 }

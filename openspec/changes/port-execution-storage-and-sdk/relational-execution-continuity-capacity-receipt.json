@@ -195,5 +195,133 @@
       }
     }
   },
-  "remaining": "2.1 remaining domain storage consumers. 4.3 full target topology and the PostgreSQL outage returning authentication rejection remain open."
+  "remaining": "2.1 remaining domain storage consumers. 4.3 concurrent SQL run identity collision, capacity repeat at current candidate, and full target topology.",
+  "sqlCredentialOutage": {
+    "regression": {
+      "branch": "codex/mantis-sql-credential-outage",
+      "baseSHA": "6e9014fd0102adccaa988f465e42b368a88abf75",
+      "command": "go test -race -count=1 -v ./internal/repo ./internal/httpapi -run '^(TestExecutionCredentialLookup.*|TestFixedExecutionCredentialLookup.*|TestSQLiteAccessStoreContract|TestAuthTokenLifecycleAndValidation|TestAuthTokenPureBranches)$'",
+      "toolchain": "Go 1.26.11 darwin/arm64",
+      "moduleTransport": "Local file GOPROXY populated from the official proxy with the repository's pinned module graph. Standard checksum policy was preserved.",
+      "attempts": "Three preliminary invocations were terminated while restoring the toolchain or downloading modules. No tests ran in those attempts.",
+      "sourceSnapshotIdentical": true,
+      "testsPassed": {
+        "TestSQLiteAccessStoreContract": 1.66,
+        "TestExecutionCredentialLookupContextAndLastUsed": 0.44,
+        "TestAuthTokenPureBranches": 0.42,
+        "TestAuthTokenLifecycleAndValidation": 0.43,
+        "TestFixedExecutionCredentialLookupDistinguishesOutageFromInvalidCredential": 0.0,
+        "TestExecutionCredentialLookupSQLiteOutage": 1.75
+      },
+      "subtestsPassed": 9,
+      "packageSeconds": {
+        "agentflow/internal/repo": 4.497,
+        "agentflow/internal/httpapi": 5.873
+      },
+      "testSkips": 0,
+      "raceDetections": 0,
+      "exitCode": 0,
+      "evidenceManifest": "evidence.sha256",
+      "verifiedSource": "32a3114cfcbf313eef052616570c8a1be4f3d449",
+      "integratedCommit": "1526c1c09141c08c41770e9fc4c188ee22f53934",
+      "trackedDiffSHA256": "3802a3f87c89af88469f25843a0157f10f02d743d171fb9ba5d759b482ac4315"
+    },
+    "postgresRecovery": {
+      "driver": "postgres",
+      "scope": "one physical host",
+      "capacityExit": 1,
+      "runnerTerminalRun": "run-1797399284155909000",
+      "databaseOutage": {
+        "read": {
+          "status": 503,
+          "code": "credential_lookup_unavailable"
+        },
+        "write": {
+          "status": 503,
+          "code": "credential_lookup_unavailable"
+        }
+      },
+      "probeAfterRecovery": {
+        "absent": 404,
+        "create": 201,
+        "replay": 201,
+        "originalRunID": "run-1797399295824444000",
+        "replaySameRun": true
+      },
+      "invalidTokenAfterRecovery": 401,
+      "recoveredOriginalIDs": 100,
+      "expectedOriginalIDs": 100,
+      "capacityReportSHA256": "ea20fb5a8e4b6a3f4259d539d845368eb912da861516b1adb33aad4001ac3dc7"
+    },
+    "postgresCapacity": {
+      "service_p95_strictly_below_ms": 100,
+      "minimum_samples_per_operation": 20,
+      "status": "failed",
+      "reason": null,
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 102.031,
+          "passed": false
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 26.438,
+          "passed": true
+        }
+      }
+    },
+    "postgresSampleContext": "One host with physical database stop/start, 100 work items at concurrency 20, real native Runner, verified TLS and separated roles. Other release regressions were executing on the same host at the time. No causality claimed.",
+    "confirmationAttempts": [
+      {
+        "label": "firstRepeat",
+        "target": {
+          "origin": "http://127.0.0.1:53218",
+          "backend": "postgres",
+          "backend_version": "PostgreSQL 16.15",
+          "topology": "one physical host, distinct native PostgreSQL and execution processes, TLS verify-full, independent roles, one real native Runner",
+          "metadata_source": "operator"
+        },
+        "gatewayErrors": [
+          {
+            "operation": "dispatch_create",
+            "dispatch_key": "execution-capacity-postgres-60dfcce64b-0001",
+            "http_status": 400,
+            "codes": [
+              "unexpected_http_status"
+            ]
+          }
+        ],
+        "samplesVerified": 19,
+        "reportSHA256": "b32683d79811c7e001b03f8fce2c012ddfb733501574e051f321b8ed15583f0b"
+      },
+      {
+        "label": "diagnosticRepeat",
+        "target": {
+          "origin": "http://127.0.0.1:56792",
+          "backend": "postgres",
+          "backend_version": "PostgreSQL 16.15",
+          "topology": "one physical host, distinct native PostgreSQL and execution processes, TLS verify-full, independent roles, one real native Runner",
+          "metadata_source": "operator"
+        },
+        "gatewayErrors": [
+          {
+            "operation": "dispatch_create",
+            "dispatch_key": "execution-capacity-postgres-f3ccf40cb7-0008",
+            "http_status": 400,
+            "codes": [
+              "unexpected_http_status"
+            ]
+          }
+        ],
+        "samplesVerified": 19,
+        "reportSHA256": "348b58b87cb1cc5e6172b002ea4ce959a364436bbfc37880c6255bb3db01ecc6"
+      }
+    ],
+    "evidenceSHA256": {
+      "local-test.log": "4da5e2ca198c862d5918a737892a358b08b1b934598c6197f6aa1980406dda1a",
+      "postgres-recovery.json": "e54fbbde8aaf0e60abb389d4d74a3c53f6efc62dbf7dd85266589144cea8a4ab",
+      "postgres-capacity.json": "ea20fb5a8e4b6a3f4259d539d845368eb912da861516b1adb33aad4001ac3dc7",
+      "dispatch-error-diagnostic.json": "76b6eaf6dd42dbe7e0610f522065d82c9ac68f23eaf705bdde42248facd3792b"
+    },
+    "confirmedConcurrencyIssue": "One diagnostic response was HTTP 400, stating that the generated numeric run ID already exists. Distinct dispatch-key operations shared a generated run ID. Two repeats did not produce passing capacity evidence."
+  }
 }

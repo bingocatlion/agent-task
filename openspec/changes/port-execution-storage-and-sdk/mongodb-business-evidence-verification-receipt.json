@@ -539,5 +539,64 @@
       "worktree-before.log": "e16aca15d6919713dd659f66a8cdb9bc91d97bd9a78f13e18fcbf9f4903e9662"
     },
     "remaining": "Hosted end-to-end, squash and fast-forward, missing original SHAs, full report HTTP, and native multi-repository and conversation coverage."
+  },
+  "nativeMultiRepository": {
+    "date": "2026-12-16",
+    "verifiedSource": "40666142732f1ea071938081097488736639001b",
+    "integratedCommit": "ecf16010236e3ec5c42a03bf49288bd860ee1fe5",
+    "trackedDiffSHA256": "f8524be16481ad4f34e842893f61fa4a803e5115eed675e817286b15b2484518",
+    "fixture": "MongoDB 7.0.34 one-node loopback replica set. Controlled providers and real repository transactions exercised separately. Native Mantis API and Runner workflows against hosted providers remain open.",
+    "verified": [
+      "Manual fixed execution freezes the checked-out repositories and delivery policy independently. Only each repository’s final successful scoped MR output is eligible.",
+      "The original registering user, Run, Issue and project remain authoritative. Every writable sibling needs current verified evidence before aggregate completion and attribution. Revoked authority removes current attribution.",
+      "Old multi-repository records without exact binding evidence and existing unrelated delivery claims keep their original state. Duplicate polls and transaction retries preserve the original identifiers."
+    ],
+    "mongoTests": [
+      "TestMongoMRPollMultiRepository",
+      "TestMongoMRPollMultiRepositoryIncomplete",
+      "TestMongoMRPollMultiRepositoryLegacyProjection",
+      "TestMongoMRPollMultiRepositoryForeignSibling",
+      "TestMongoMRPollDispatchedRunnerEvidence",
+      "TestMongoMRHostCredentialRequiresExactPlatformAndOwner",
+      "TestMongoMRPollConcurrentScopeChange",
+      "TestMongoMRPollGitLabMainline",
+      "TestMongoMRPollGitHubMainline",
+      "TestMongoMRPollClassifiesSelectedRepository",
+      "TestMongoMRPollRequiresVerifiedSiblings",
+      "TestMongoMRPollPreservesHumanDecisions",
+      "TestMongoMRPollIssueWriteRollback",
+      "TestMongoMRPollRejectsMovedSiblingRepository",
+      "TestMongoBusinessDeliveryInputEmptyScope",
+      "TestMongoBusinessDeliveryInputReplicaSet",
+      "TestMongoConversationMRHostEvidence",
+      "TestMongoConversationMRConcurrentClaimsAndRollback",
+      "TestMongoConversationMRV23UpgradeAndReverseCoverage"
+    ],
+    "trackerTests": [
+      "TestFixedMRWorkerAuthorityAndShutdown",
+      "TestFixedMRGitLabMainline",
+      "TestFixedMRWorkerRepositorySiblings",
+      "TestFixedMRGitHubMainline",
+      "TestFixedMRGitHubAddresses"
+    ],
+    "mongoSubtests": 13,
+    "trackerSubtests": 58,
+    "testExitCodes": [
+      0,
+      0,
+      0
+    ],
+    "skips": 0,
+    "buildExitCode": 0,
+    "cleanupVerified": true,
+    "evidenceSHA256": {
+      "mongodb-local.log": "ca6e8bc141ec655cb4e2a16aae57e2cef11f4237f19d478b203af646d250147f",
+      "tracker-local.log": "cb6c860bb65eacf31d3c18add99adcad408f624b1db05ce32aa8bb134bc32dbc",
+      "build-local.log": "6884230052fb0f7ba1d1eed4a478e603096e4ec1025dfc6c92e5f14bb0688710",
+      "cleanup.log": "017ee9fcabd422d35d2675394493f655d29b65f5bf00bb14652a021e3f11305f",
+      "worktree-before.log": "45ef9f43cb0164de32937d1c5ff59ec2cc2dcdc6a58e0a985ee5d66af8108594",
+      "worktree-after.log": "45ef9f43cb0164de32937d1c5ff59ec2cc2dcdc6a58e0a985ee5d66af8108594"
+    },
+    "remaining": "Hosted provider real execution, complete conversation attribution and complete native business reports."
   }
 }

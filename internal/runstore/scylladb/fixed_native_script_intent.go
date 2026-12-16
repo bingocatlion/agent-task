@@ -32,6 +32,9 @@ func (r *RunsRepo) ReadFixedNativeScript(ctx context.Context, runID string) (Fix
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	command, err := r.readFixedNativeScriptCommand(ctx, runID)
+	if err == nil && command.nativeScript != nil && isChainTask(command.nativeScript.TaskID) {
+		command, err = r.readCommandProjectionWithNative(ctx, command.address, "run_payload", true)
+	}
 	if errors.Is(err, runstore.ErrRunDispatchNotFound) || err == nil && command.nativeScript == nil {
 		return FixedNativeScript{}, false, nil
 	}
@@ -68,7 +71,21 @@ func (r *RunsRepo) PrepareFixedNativeScript(ctx context.Context, fence FixedWork
 		if err := validateFixedNativeScriptInput(command.run, proposed); err != nil {
 			return FixedNativeScript{}, err
 		}
-		_, approval, err := fixedNativeWorkflowNodes(command.run)
+		var approval domain.WorkflowNode
+		if isChainTask(proposed.ID) {
+			if !r.nativeCleanup {
+				return FixedNativeScript{}, ErrFixedNativeScriptUnsupported
+			}
+			if command.nativeScript == nil {
+				for _, n := range command.run.Nodes {
+					if !freshChainNode(n) {
+						return FixedNativeScript{}, ErrFixedNativeScriptConflict
+					}
+				}
+			}
+		} else {
+			_, approval, err = fixedNativeWorkflowNodes(command.run)
+		}
 		if err != nil {
 			return FixedNativeScript{}, err
 		}

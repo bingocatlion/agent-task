@@ -176,8 +176,8 @@ func (row scyllaTaskRow) task() (domain.RunnerTask, error) {
 	task.Action = input.Action
 	task.ExpectedWorkspaceIdentity = input.ExpectedWorkspaceIdentity
 	task.WorkspaceCleanupGeneration = input.WorkspaceCleanupGeneration
-	if task.Action == domain.RunnerTaskActionReworkScript && !validBoundScriptReworkTask(task) ||
-		task.Action != "" && task.Action != domain.RunnerTaskActionReworkScript &&
+	if task.RequiresExistingScriptWorkspace() && !validExistingWorkspaceTask(task) ||
+		task.Action != "" && !task.RequiresExistingScriptWorkspace() &&
 			(task.Action != domain.RunnerTaskActionCleanupRun || task.Sandbox != nil || !validRunnerCleanupScope(task)) {
 		return domain.RunnerTask{}, errors.New("invalid ScyllaDB Runner task cleanup scope")
 	}

@@ -46,10 +46,10 @@ func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 		return encodeTaskSnapshot(scyllaTaskInput{Workspace: task.Workspace, Action: task.Action,
 			ExpectedWorkspaceIdentity: task.ExpectedWorkspaceIdentity, WorkspaceCleanupGeneration: task.WorkspaceCleanupGeneration})
 	}
-	rework := task.Action == domain.RunnerTaskActionReworkScript
-	if rework && !validBoundScriptReworkTask(task) ||
-		!rework && (task.Action != "" || task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) ||
-		strings.HasPrefix(task.ID, fixedNativeCleanupTaskPrefix) || !rework && strings.HasPrefix(task.ID, fixedNativeReworkTaskPrefix) || strings.TrimSpace(task.Command) == "" || len(task.Command) > 128<<10 {
+	existing := task.RequiresExistingScriptWorkspace()
+	if existing && !validExistingWorkspaceTask(task) ||
+		!existing && (task.Action != "" || task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) ||
+		strings.HasPrefix(task.ID, fixedNativeCleanupTaskPrefix) || !existing && (strings.HasPrefix(task.ID, fixedNativeReworkTaskPrefix) || strings.HasPrefix(task.ID, fixedNativeNextPrefix)) || strings.TrimSpace(task.Command) == "" || len(task.Command) > 128<<10 {
 		return nil, ErrRunnerTaskUnsupported
 	}
 	task = runnertaskstore.TaskForPersistence(task)
@@ -62,7 +62,7 @@ func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 			DisableBrowser: invocation.DisableBrowser, ReportOutputs: invocation.ReportOutputs, ArtifactTransfer: invocation.ArtifactTransfer,
 			OutputFiles: invocation.OutputFiles, ArtifactDirectory: invocation.ArtifactDirectory, Artifacts: invocation.Artifacts,
 			RecoverOutputs: invocation.RecoverOutputs, RequireWorkspaceIdentity: invocation.RequireWorkspaceIdentity}
-		if rework {
+		if task.Action == domain.RunnerTaskActionReworkScript {
 			allowed.HumanContext = invocation.HumanContext
 		}
 		if invocation.VerifiedGitHTTPS {
@@ -97,8 +97,12 @@ func encodeTaskInput(task domain.RunnerTask) ([]byte, error) {
 const fixedNativeReworkTaskPrefix = "rt-sc-rework-"
 
 func validBoundScriptReworkTask(task domain.RunnerTask) bool {
+	return task.Action == domain.RunnerTaskActionReworkScript && validExistingWorkspaceTask(task)
+}
+
+func validExistingWorkspaceTask(task domain.RunnerTask) bool {
 	invocation := task.Invocation
-	return task.Action == domain.RunnerTaskActionReworkScript && strings.HasPrefix(task.ID, fixedNativeReworkTaskPrefix) &&
+	return (task.Action == domain.RunnerTaskActionReworkScript && strings.HasPrefix(task.ID, fixedNativeReworkTaskPrefix) || task.Action == domain.RunnerTaskActionContinueScript && strings.HasPrefix(task.ID, fixedNativeNextPrefix) && invocation != nil && invocation.HumanContext == "") &&
 		validRunnerID(task.RunID) && task.NodeID != "" && task.Workspace == "runs/"+task.RunID+"/workspace" &&
 		task.Provider == "terminal" && task.MaxAttempts == 1 && strings.TrimSpace(task.Command) != "" &&
 		task.WorkspaceCleanupGeneration == 0 && domain.ValidRunnerWorkspaceIdentity(task.ExpectedWorkspaceIdentity) &&
@@ -190,7 +194,8 @@ func (r *RunnerTasksRepo) authorizeFixedRunnerCleanup(ctx context.Context, task 
 var errCleanupTaskNotEligible = errors.Join(ErrRunnerTaskUnsupported, errNativeTaskNotEligible)
 
 func (r *RunnerTasksRepo) authorizeBoundWorkspaceRunner(ctx context.Context, task domain.RunnerTask) error {
-	if task.Action != domain.RunnerTaskActionReworkScript {
+	chain := isChainTask(task.ID)
+	if !chain && task.Action != domain.RunnerTaskActionReworkScript {
 		return r.authorizeWorkspaceRunner(ctx, task.RunnerID, false)
 	}
 	registration, err := r.registry.readRunner(ctx, task.RunnerID, true)
@@ -200,7 +205,7 @@ func (r *RunnerTasksRepo) authorizeBoundWorkspaceRunner(ctx context.Context, tas
 	if err != nil {
 		return err
 	}
-	if registration.state != runnerRegistryActive || !registration.runner().SupportsBoundScriptRework() {
+	if registration.state != runnerRegistryActive || !registration.runner().SupportsBoundScriptRework() || chain && !registration.runner().SupportsBoundScriptChain() {
 		return errNativeTaskNotEligible
 	}
 	return nil
@@ -260,7 +265,7 @@ func validNativeTaskEnvironment(environment map[string]string) bool {
 }
 
 func (r *RunnerTasksRepo) PutRunnerTask(task domain.RunnerTask) error {
-	if task.Action == domain.RunnerTaskActionReworkScript && r.nativeRuns == nil {
+	if (task.RequiresExistingScriptWorkspace() || isChainTask(task.ID)) && r.nativeRuns == nil {
 		return ErrRunnerTaskUnsupported
 	}
 	payload, err := encodeTaskInput(task)
@@ -291,6 +296,11 @@ func (r *RunnerTasksRepo) PutRunnerTask(task domain.RunnerTask) error {
 			}
 		} else if r.nativeRuns != nil {
 			if _, err := r.nativeRuns.authorizeFixedNativeScriptInput(ctx, task.RunID, task.ID, task.RunnerID, task.NodeID, maxAttempts, payload); err != nil {
+				return err
+			}
+		}
+		if isChainTask(task.ID) {
+			if err := r.authorizeBoundWorkspaceRunner(ctx, task); err != nil {
 				return err
 			}
 		}

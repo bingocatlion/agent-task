@@ -70,7 +70,25 @@ func (r *RunsRepo) CompleteFixedNativeScript(ctx context.Context, fence FixedWor
 		intent.Result = &fixedNativeScriptResult{RunnerAttempt: row.attempt, TaskVersion: row.version, TaskOperation: row.operation,
 			EventCursor: row.eventCursor, WorkerID: fence.WorkerID, Generation: fence.Generation, RunnerLeaseExpired: row.leaseExpired}
 		var pendingApproval *fixedNativeApprovalEvidence
-		_, approval, err := fixedNativeWorkflowNodes(run)
+		var approval domain.WorkflowNode
+		if isChainTask(intent.TaskID) {
+			nodes, err := nativeChain(run)
+			if err != nil {
+				return domain.Run{}, err
+			}
+			if run.Status == "succeeded" && len(intent.Prior)+1 < len(nodes) {
+				task, err := row.task()
+				if err != nil {
+					return domain.Run{}, err
+				}
+				intent, err = advanceNativeChain(&run, nodes, intent, task.Outputs.WorkspaceIdentity, command.serverNow)
+				if err != nil {
+					return domain.Run{}, err
+				}
+			}
+		} else {
+			_, approval, err = fixedNativeWorkflowNodes(run)
+		}
 		if err != nil {
 			return domain.Run{}, err
 		}
@@ -112,7 +130,16 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 	if err != nil {
 		return domain.Run{}, err
 	}
-	definition, approval, err := fixedNativeWorkflowNodes(run)
+	var definition, approval domain.WorkflowNode
+	if isChainTask(intent.TaskID) {
+		nodes, err := nativeChain(run)
+		if err != nil || len(intent.Prior) >= len(nodes) || nodes[len(intent.Prior)].ID != intent.NodeID {
+			return domain.Run{}, ErrFixedNativeScriptConflict
+		}
+		definition = nodes[len(intent.Prior)]
+	} else {
+		definition, approval, err = fixedNativeWorkflowNodes(run)
+	}
 	if err != nil {
 		return domain.Run{}, err
 	}
@@ -138,9 +165,9 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 		}
 		state, message = fixedNativeResultStatus(task, missing)
 	}
-	if approval.ID != "" && state == "succeeded" && (task.Invocation == nil || !task.Invocation.RequireWorkspaceIdentity ||
+	if (approval.ID != "" || isChainTask(intent.TaskID)) && state == "succeeded" && (task.Invocation == nil || !task.Invocation.RequireWorkspaceIdentity ||
 		task.Outputs == nil || !domain.ValidRunnerWorkspaceIdentity(task.Outputs.WorkspaceIdentity) ||
-		len(intent.Reworks) != 0 && task.Outputs.WorkspaceIdentity != intent.Reworks[len(intent.Reworks)-1].Decision.WorkspaceIdentity) {
+		len(intent.Prior) > 0 && task.Outputs.WorkspaceIdentity != intent.Identity || len(intent.Reworks) != 0 && task.Outputs.WorkspaceIdentity != intent.Reworks[len(intent.Reworks)-1].Decision.WorkspaceIdentity) {
 		return domain.Run{}, ErrFixedAdmissionCleanupRequired
 	}
 	node := run.Nodes[intent.NodeID]
@@ -149,7 +176,9 @@ func projectFixedNativeResult(ctx context.Context, command runCommand, intent fi
 		node.Error = message
 	}
 	run.Status, run.CancelRequested, run.PauseRequested = state, false, false
-	run.OwnerInstanceID, run.LeaseUntil = "", time.Time{}
+	if !isChainTask(intent.TaskID) || state != "succeeded" || len(intent.Prior)+1 == len(run.WorkflowSnapshot.Nodes) {
+		run.OwnerInstanceID, run.LeaseUntil = "", time.Time{}
+	}
 	previousCount := max(run.ArtifactCount, len(run.Artifacts))
 	if len(reported) > math.MaxInt-previousCount {
 		return domain.Run{}, ErrFixedNativeScriptConflict

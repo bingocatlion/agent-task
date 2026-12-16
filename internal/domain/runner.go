@@ -67,6 +67,7 @@ const (
 const (
 	RunnerTaskDesiredCancel        = "cancel"
 	RunnerTaskActionCleanupRun     = "cleanup_run"
+	RunnerTaskActionContinueScript = "continue_script"
 	RunnerTaskActionReworkScript   = "rework_script"
 	RunnerTaskActionArchivePreview = "archive_preview"
 	RunnerTaskActionPullWorkBranch = "pull_work_branch"
@@ -190,6 +191,17 @@ const RunnerVersionRecoverableWorkspaceCleanup = "0.13.5"
 
 func (r Runner) SupportsRecoverableWorkspaceCleanup() bool {
 	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionRecoverableWorkspaceCleanup)
+}
+
+// A continuation verifies an existing workspace without writing human feedback.
+const RunnerVersionBoundScriptChain = "0.13.8"
+
+func (r Runner) SupportsBoundScriptChain() bool {
+	return (r.OS == "darwin" || r.OS == "linux") && versionAtLeast(r.RunnerVersion, RunnerVersionBoundScriptChain)
+}
+
+func (t RunnerTask) RequiresExistingScriptWorkspace() bool {
+	return t.Action == RunnerTaskActionReworkScript || t.Action == RunnerTaskActionContinueScript
 }
 
 // RunnerVersionBoundScriptRework verifies an existing workspace without

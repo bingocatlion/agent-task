@@ -84,7 +84,7 @@ func decodeFixedNativeCleanup(payload []byte, command runCommand) (*fixedNativeC
 		!hasNativeCleanupSource(run, script) || run.OwnerInstanceID != "" ||
 		!run.LeaseUntil.IsZero() || !domain.TerminalRunStatus(run.Status) || evidence.RunRevision <= 0 ||
 		evidence.TaskID != nativeCleanupTaskID(evidence.Held, script.TaskID) || evidence.PreparedMS <= 0 ||
-		!domain.ValidRunnerWorkspaceIdentity(evidence.WorkspaceIdentity) || evidence.RecoveryGeneration < 0 ||
+		!domain.ValidRunnerWorkspaceIdentity(evidence.WorkspaceIdentity) || len(script.Prior) > 0 && evidence.WorkspaceIdentity != script.Identity || evidence.RecoveryGeneration < 0 ||
 		evidence.RecoveryGeneration != 0 && evidence.RecoveryGeneration != evidence.Source.Generation {
 		return nil, ErrFixedRunAdmissionConflict
 	}
@@ -176,7 +176,7 @@ func hasNativeCleanupSource(run domain.Run, script *fixedNativeScriptEvidence) b
 		return false
 	}
 	if run.Status == "cancelled" {
-		return source.RunnerAttempt == fixedNativeScriptAttempt || source.RunnerAttempt == 0 && len(script.Reworks) > 0
+		return source.RunnerAttempt == fixedNativeScriptAttempt || source.RunnerAttempt == 0 && (len(script.Reworks) > 0 || len(script.Prior) > 0)
 	}
 	return script.StartedAttempt == fixedNativeScriptAttempt && source.RunnerAttempt == fixedNativeScriptAttempt
 }
@@ -203,13 +203,25 @@ func (r *RunnerTasksRepo) confirmNativeWorkspaceReceipt(ctx context.Context, run
 	if err != nil {
 		return "", err
 	}
+	if cancelled && row.attempt == 0 && row.started == 0 && row.status == domain.RunnerTaskCanceled && len(script.Prior) > 0 {
+		// No new Runner lease exists. Recheck the previous completed
+		// task before allowing its physical workspace to be deleted.
+		previous, err := r.confirmNativeScriptWorkspace(ctx, runID, script.Prior[len(script.Prior)-1])
+		if err != nil {
+			return "", err
+		}
+		if previous != script.Identity {
+			return "", ErrFixedAdmissionCleanupRequired
+		}
+		return previous, nil
+	}
 	if cancelled && row.attempt == 0 && row.started == 0 && row.status == domain.RunnerTaskCanceled && len(script.Reworks) > 0 {
 		// A queued rework has no new workspace. Its decision already binds
 		// the previous Runner receipt and the exact same workspace.
 		return script.Reworks[len(script.Reworks)-1].Decision.WorkspaceIdentity, nil
 	}
 	if row.attempt != fixedNativeScriptAttempt || task.Invocation == nil || !task.Invocation.RequireWorkspaceIdentity || task.Outputs == nil ||
-		len(script.Reworks) > 0 && task.Outputs.WorkspaceIdentity != task.ExpectedWorkspaceIdentity ||
+		(len(script.Reworks) > 0 || len(script.Prior) > 0) && task.Outputs.WorkspaceIdentity != task.ExpectedWorkspaceIdentity ||
 		!domain.ValidRunnerWorkspaceIdentity(task.Outputs.WorkspaceIdentity) {
 		return "", ErrFixedAdmissionCleanupRequired
 	}

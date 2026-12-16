@@ -33,6 +33,11 @@ func testFixedNativeWorkflow(t *testing.T, key string, existing *domain.Artifact
 
 func testFixedNativeWorkflowWithRework(t *testing.T, key string, existing *domain.Artifact, approvalID string, rework bool) fixedNativeScriptFixture {
 	t.Helper()
+	return testNativeWorkflowFixture(t, key, existing, approvalID, rework, nil)
+}
+
+func testNativeWorkflowFixture(t *testing.T, key string, existing *domain.Artifact, approvalID string, rework bool, configure func(coordinatorFixture, *domain.Run)) fixedNativeScriptFixture {
+	t.Helper()
 	f, claims, _ := testFixedWorkerCoordinator(t)
 	proposed, dispatch := coordinatorRun(key, f.actor)
 	proposed.ExecutionContext.RunnerWorkspaceLayout = domain.RunnerWorkspaceLayoutShared
@@ -58,6 +63,9 @@ func testFixedNativeWorkflowWithRework(t *testing.T, key string, existing *domai
 		existing.RunID = runID
 		proposed.Artifacts = []domain.Artifact{*existing}
 		proposed.ArtifactCount = 3
+	}
+	if configure != nil {
+		configure(f, &proposed)
 	}
 	run, created, err := f.first.Submit(f.ctx, proposed, dispatch)
 	if err != nil || !created {

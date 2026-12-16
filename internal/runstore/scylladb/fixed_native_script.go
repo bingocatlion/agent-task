@@ -29,7 +29,7 @@ const (
 var (
 	ErrFixedNativeScriptConflict    = errors.New("ScyllaDB native script does not match its authoritative run intent")
 	ErrFixedNativeScriptPending     = errors.New("ScyllaDB native script Runner receipt is pending")
-	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution requires one shell node, supported repository checkout and an optional terminal approval")
+	ErrFixedNativeScriptUnsupported = errors.New("ScyllaDB native execution supports one shell with optional checkout and approval, or a fixed repository-free shell chain")
 )
 
 // FixedNativeScript holds the replayable Runner task and its durable run
@@ -45,14 +45,16 @@ type FixedNativeScript struct {
 }
 
 type fixedNativeScriptEvidence struct {
-	TaskID         string                   `json:"taskId"`
-	RunnerID       string                   `json:"runnerId"`
-	NodeID         string                   `json:"nodeId"`
-	PreparedMS     int64                    `json:"preparedMs"`
-	Input          []byte                   `json:"input"`
-	StartedAttempt int                      `json:"startedAttempt,omitempty"`
-	Result         *fixedNativeScriptResult `json:"result,omitempty"`
-	Reworks        []fixedNativeReworkProof `json:"reworks,omitempty"`
+	Prior          []fixedNativeScriptEvidence `json:"prior,omitempty"`
+	Identity       string                      `json:"identity,omitempty"`
+	TaskID         string                      `json:"taskId"`
+	RunnerID       string                      `json:"runnerId"`
+	NodeID         string                      `json:"nodeId"`
+	PreparedMS     int64                       `json:"preparedMs"`
+	Input          []byte                      `json:"input"`
+	StartedAttempt int                         `json:"startedAttempt,omitempty"`
+	Result         *fixedNativeScriptResult    `json:"result,omitempty"`
+	Reworks        []fixedNativeReworkProof    `json:"reworks,omitempty"`
 }
 
 func (e fixedNativeScriptEvidence) nodeAttempt() int { return len(e.Reworks) + 1 }
@@ -175,6 +177,9 @@ func fixedNativeOutputPaths(node domain.WorkflowNode) ([]string, error) {
 // BuildFixedNativeScriptTask constructs the byte-stable Runner request from
 // the only supported native workflow shape and its frozen workspace.
 func BuildFixedNativeScriptTask(run domain.Run) (domain.RunnerTask, error) {
+	if isNativeChain(run) {
+		return buildNativeChain(run)
+	}
 	return buildFixedNativeScriptTask(run, 1, "", "")
 }
 
@@ -183,6 +188,10 @@ func buildFixedNativeScriptTask(run domain.Run, attempt int, workspaceIdentity, 
 	if err != nil {
 		return domain.RunnerTask{}, err
 	}
+	return buildNativeNodeTask(run, node, attempt, workspaceIdentity, feedback)
+}
+
+func buildNativeNodeTask(run domain.Run, node domain.WorkflowNode, attempt int, workspaceIdentity, feedback string) (domain.RunnerTask, error) {
 	id, err := FixedNativeScriptTaskID(run.ID, node.ID, attempt)
 	if err != nil {
 		return domain.RunnerTask{}, err
@@ -237,7 +246,9 @@ func validateFixedNativeScriptInput(run domain.Run, task domain.RunnerTask) erro
 		return ErrFixedNativeScriptConflict
 	}
 	// Existing v11 intents did not require a Runner workspace identity.
-	expected.Invocation.RequireWorkspaceIdentity = task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity
+	if !isChainTask(task.ID) {
+		expected.Invocation.RequireWorkspaceIdentity = task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity
+	}
 	authoritative, err := encodeTaskInput(expected)
 	if err != nil {
 		return err
@@ -285,7 +296,9 @@ type checkpointReworkEnvelope struct {
 
 func encodeFixedNativeScriptEvidence(evidence fixedNativeScriptEvidence) ([]byte, error) {
 	var value any = evidence
-	if evidence.lastReworkCheckpoint() != nil {
+	if isChainTask(evidence.TaskID) {
+		value = checkpointReworkEnvelope{Version: 3, Script: evidence}
+	} else if evidence.lastReworkCheckpoint() != nil {
 		value = checkpointReworkEnvelope{Version: 2, Script: evidence}
 	}
 	data, err := json.Marshal(value)
@@ -304,10 +317,10 @@ func readFixedNativeScriptEvidence(data []byte) (fixedNativeScriptEvidence, erro
 	if len(data) == 0 || len(data) > fixedNativeScriptMaxEvidence || json.Unmarshal(data, &wire) != nil {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
-	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil {
+	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil && !isChainTask(wire.TaskID) && len(wire.Prior) == 0 && wire.Identity == "" {
 		return wire.fixedNativeScriptEvidence, nil
 	}
-	if wire.Version != 2 || wire.Script == nil || wire.Script.lastReworkCheckpoint() == nil {
+	if wire.Script == nil || !(wire.Version == 2 && wire.Script.lastReworkCheckpoint() != nil || wire.Version == 3 && isChainTask(wire.Script.TaskID)) {
 		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
 	}
 	canonical, err := encodeFixedNativeScriptEvidence(*wire.Script)
@@ -326,6 +339,9 @@ func decodeFixedNativeScriptEvidence(data []byte, command runCommand, withGraph 
 		return nil, ErrFixedNativeScriptConflict
 	}
 	id, err := FixedNativeScriptTaskID(command.run.ID, evidence.NodeID, evidence.nodeAttempt())
+	if isChainTask(evidence.TaskID) {
+		id, err = nativeChainID(command.run.ID, evidence.NodeID, len(evidence.Prior))
+	}
 	if err != nil || id != evidence.TaskID || len(evidence.Input) == 0 || len(evidence.Input) > taskSnapshotLimit {
 		return nil, ErrFixedNativeScriptConflict
 	}
@@ -338,12 +354,15 @@ func decodeFixedNativeScriptEvidence(data []byte, command runCommand, withGraph 
 	} else if command.state != commandActive || command.run.Status != "running" {
 		return nil, ErrFixedNativeScriptConflict
 	}
+	if err := validateNativeChain(command, evidence, withGraph); err != nil {
+		return nil, err
+	}
 	if err := validateFixedNativeReworkHistory(command, evidence, withGraph); err != nil {
 		return nil, err
 	}
 	if withGraph {
 		task, err := evidence.task(command.run.ID)
-		if err != nil || validateFixedNativeScriptInput(command.run, task) != nil {
+		if err != nil || !isChainTask(task.ID) && validateFixedNativeScriptInput(command.run, task) != nil {
 			return nil, ErrFixedNativeScriptConflict
 		}
 		canonical, err := encodeTaskInput(task)

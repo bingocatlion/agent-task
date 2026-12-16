@@ -561,7 +561,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	releaseGate := func() {}
 	if task.RunID != "" {
 		gate := d.workspaceGate(d.taskGateKey(task))
-		if task.Action == domain.RunnerTaskActionCleanupRun || task.Action == domain.RunnerTaskActionReworkScript {
+		if task.Action == domain.RunnerTaskActionCleanupRun || task.RequiresExistingScriptWorkspace() {
 			gate.Lock()
 			releaseGate = onceRelease(gate.Unlock)
 		} else {
@@ -579,10 +579,10 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 	managed := d.managedTaskState(task.ID)
 	switch {
 	case (task.ExpectedWorkspaceIdentity != "" || task.WorkspaceCleanupGeneration != 0) &&
-		task.Action != domain.RunnerTaskActionCleanupRun && task.Action != domain.RunnerTaskActionReworkScript:
+		task.Action != domain.RunnerTaskActionCleanupRun && !task.RequiresExistingScriptWorkspace():
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	case task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity &&
-		(task.Action != "" && task.Action != domain.RunnerTaskActionReworkScript || task.Command == ""):
+		(task.Action != "" && !task.RequiresExistingScriptWorkspace() || task.Command == ""):
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	case len(task.ProjectCredentialIDs) > 0 && len(task.ProjectCredentialEnv) == 0:
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: "未收到任务绑定的项目凭据"}
@@ -598,7 +598,7 @@ func (d *Daemon) executeTask(ctx context.Context, task domain.RunnerTask) {
 		result = d.executeIntegrate(ctx, task)
 	case task.Action == domain.RunnerTaskActionAlignBaseline:
 		result = d.executeAlignBaseline(ctx, task)
-	case task.Action != "" && task.Action != domain.RunnerTaskActionReworkScript:
+	case task.Action != "" && !task.RequiresExistingScriptWorkspace():
 		// Never fall through to the shell/Agent paths for an action this
 		// build does not know.
 		result = execResult{status: domain.RunnerTaskFailed, errMsg: fmt.Sprintf("unsupported runner action %q; update the runner", task.Action)}
@@ -806,7 +806,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 	workspace := d.taskWorkspace(task)
 	boundWorkspace := task.Invocation != nil && task.Invocation.RequireWorkspaceIdentity
 	rework := task.Action == domain.RunnerTaskActionReworkScript
-	if rework && (!boundWorkspace || !domain.ValidRunnerWorkspaceIdentity(task.ExpectedWorkspaceIdentity) ||
+	if task.RequiresExistingScriptWorkspace() && (!boundWorkspace || !rework && task.Invocation.HumanContext != "" || !domain.ValidRunnerWorkspaceIdentity(task.ExpectedWorkspaceIdentity) ||
 		task.WorkspaceCleanupGeneration != 0 || task.Command == "" || len(task.Invocation.Repositories) != 0) {
 		return execResult{status: domain.RunnerTaskFailed, errMsg: errBoundWorkspaceIdentity.Error()}
 	}
@@ -818,7 +818,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 		}
 		identity := task.ExpectedWorkspaceIdentity
 		var err error
-		if rework {
+		if task.RequiresExistingScriptWorkspace() {
 			err = verifyRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID, identity)
 		} else {
 			identity, err = bindRunnerWorkspace(d.cfg.DefaultWorkspaceRoot, task.RunID)
@@ -857,7 +857,7 @@ func (d *Daemon) executeTerminal(ctx context.Context, task domain.RunnerTask) (r
 		var err error
 		if rework {
 			err = writeBoundRunnerReworkContext(d.cfg.DefaultWorkspaceRoot, task)
-		} else {
+		} else if task.Action == "" {
 			err = writeRunnerHumanContext(workspace, task.Invocation.HumanContext)
 		}
 		if err != nil {
@@ -1549,7 +1549,7 @@ func (d *Daemon) defaultWorkspace(taskID string) string {
 }
 
 // runnerVersion is reported at registration; it matches the module build.
-var runnerVersion = domain.RunnerVersionBoundScriptCancellation
+var runnerVersion = domain.RunnerVersionBoundScriptChain
 
 // Version returns the runner build version reported at registration.
 func Version() string { return runnerVersion }

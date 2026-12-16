@@ -306,8 +306,8 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 	defer cancel()
 	for range taskMutationLimit {
 		checkCleanup := status == domain.RunnerTaskSuccess && strings.HasPrefix(id, fixedNativeCleanupTaskPrefix)
-		checkRework := status == domain.RunnerTaskSuccess && strings.HasPrefix(id, fixedNativeReworkTaskPrefix)
-		row, err := r.readTask(ctx, id, checkCleanup || checkRework)
+		checkExisting := status == domain.RunnerTaskSuccess && (strings.HasPrefix(id, fixedNativeReworkTaskPrefix) || strings.HasPrefix(id, fixedNativeNextPrefix))
+		row, err := r.readTask(ctx, id, checkCleanup || checkExisting)
 		if err != nil {
 			return false, err
 		}
@@ -331,12 +331,12 @@ func (r *RunnerTasksRepo) CompleteRunnerTaskWithOutcome(id, runnerID string, att
 				}
 			}
 		}
-		if checkRework {
+		if checkExisting {
 			task, err := row.task()
 			if err != nil {
 				return false, err
 			}
-			if row.status != domain.RunnerTaskRunning || row.started <= 0 || !validBoundScriptReworkTask(task) ||
+			if row.status != domain.RunnerTaskRunning || row.started <= 0 || !validExistingWorkspaceTask(task) ||
 				exitCode == nil || *exitCode != 0 || outputs == nil || outputs.WorkspaceIdentity != task.ExpectedWorkspaceIdentity {
 				return false, runnertaskstore.ErrLeaseLost
 			}

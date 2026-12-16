@@ -1151,7 +1151,7 @@ func (h *runnersHandlers) runnerTaskClaim(c *gin.Context) {
 					err = errors.New(domain.RunnerPrivilegedSandboxUpgradeMessage)
 				case profile.HasCPUMemoryLimits() && !input.SupportsDockerSandboxLimits:
 					err = errors.New(domain.RunnerDockerSandboxLimitsUpgradeMessage)
-				case task.RunID != "" && (task.Action == "" || task.Action == domain.RunnerTaskActionReworkScript):
+				case task.RunID != "" && (task.Action == "" || task.RequiresExistingScriptWorkspace()):
 					err = domain.ValidateFrozenSandbox(profile)
 					if err == nil {
 						task.ProjectCredentialEnv, err = h.runnerTaskProjectCredentialEnv(c.Request.Context(), task, runner)

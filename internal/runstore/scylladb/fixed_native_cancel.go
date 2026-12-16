@@ -151,7 +151,7 @@ func (r *RunnerTasksRepo) cancelNativeTask(ctx context.Context, cmd runCommand, 
 func cancelledWithoutWorkspace(cmd runCommand) bool {
 	s := cmd.nativeScript
 	return cmd.run.Status == "cancelled" && fixedRunDrained(cmd) && cmd.workspaceCleanup == nil &&
-		s != nil && len(s.Reworks) == 0 && s.StartedAttempt == 0 && s.Result != nil &&
+		s != nil && len(s.Reworks) == 0 && len(s.Prior) == 0 && s.StartedAttempt == 0 && s.Result != nil &&
 		s.Result.RunnerAttempt == 0 && !s.Result.RunnerLeaseExpired && s.Result.EventCursor == 0
 }
 

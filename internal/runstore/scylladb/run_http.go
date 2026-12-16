@@ -89,6 +89,11 @@ func (r *ExecutionRunHTTPRepo) readNativeTimeline(ctx context.Context, id string
 	if script == nil {
 		return timeline, nil
 	}
+	for _, prior := range script.Prior {
+		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior, 1); err != nil {
+			return nativeRunTimeline{}, err
+		}
+	}
 	for index, prior := range script.Reworks {
 		if err := r.appendNativeTimelineSpan(ctx, &timeline, prior.Script, index+1); err != nil {
 			return nativeRunTimeline{}, err

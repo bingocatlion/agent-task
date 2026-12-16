@@ -14,7 +14,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
-// NativeScript reconciles a fixed ScyllaDB run with its single durable Runner task.
+// NativeScript reconciles a fixed ScyllaDB run with its current durable Runner task.
 type NativeScript struct {
 	Runs      *scylladb.RunsRepo
 	Tasks     *scylladb.RunnerTasksRepo
@@ -87,7 +87,11 @@ func (w NativeScript) Execute(ctx context.Context, lease scylladb.FixedWorkerLea
 	defer renew.Stop()
 	for {
 		run, err := w.Runs.CompleteFixedNativeScript(ctx, current.Fence, w.Tasks, w.Artifacts)
-		if !errors.Is(err, scylladb.ErrFixedNativeScriptPending) {
+		if err == nil && run.Status == "running" {
+			if _, err = w.Dispatch(ctx, current.Fence); err != nil {
+				return domain.Run{}, err
+			}
+		} else if !errors.Is(err, scylladb.ErrFixedNativeScriptPending) {
 			return run, err
 		}
 		select {

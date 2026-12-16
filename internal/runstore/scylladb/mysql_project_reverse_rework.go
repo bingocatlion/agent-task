@@ -22,6 +22,9 @@ type scyllaReverseScriptSpan struct {
 // Match the live Scylla timeline. A task-local sequence and its task ID
 // survive intact. Each later task begins after its predecessor's high water mark.
 func scyllaReverseScriptSpans(script fixedNativeScriptEvidence) ([]scyllaReverseScriptSpan, int64, error) {
+	if isChainTask(script.TaskID) {
+		return nil, 0, errors.New("ScyllaDB reverse history cannot represent native script chains")
+	}
 	attempts := make([]scyllaReverseScriptSpan, 0, script.nodeAttempt())
 	var cursor int64
 	appendSpan := func(attempt fixedNativeScriptEvidence) error {

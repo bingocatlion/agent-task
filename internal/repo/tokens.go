@@ -1,15 +1,19 @@
 package repo
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/tokenstore"
+
+	"gorm.io/gorm"
 )
 
 var _ tokenstore.Store = (*TokensRepo)(nil)
+var _ tokenstore.ActiveTokenLookup = (*TokensRepo)(nil)
 
 // APITokens returns every token owned by a user, including revoked tokens so
 // the owner can audit old credentials.
@@ -47,25 +51,36 @@ func (r *TokensRepo) PutAPIToken(token domain.APIToken) error {
 // ActiveAPITokenByHash validates a token hash and updates last_used_at at most
 // once every five minutes to avoid turning every API call into a database write.
 func (r *TokensRepo) ActiveAPITokenByHash(hash string, now time.Time) (domain.APIToken, bool) {
+	token, valid, _ := r.LookupActiveAPITokenByHash(context.Background(), hash, now)
+	return token, valid
+}
+
+// LookupActiveAPITokenByHash distinguishes an inactive credential from a
+// failed read. Last-used accounting remains best effort after validation.
+func (r *TokensRepo) LookupActiveAPITokenByHash(ctx context.Context, hash string, now time.Time) (domain.APIToken, bool, error) {
 	hash = strings.TrimSpace(hash)
 	if hash == "" {
-		return domain.APIToken{}, false
+		return domain.APIToken{}, false, nil
 	}
+	db := r.DB.WithContext(ctx)
 	var row apiTokenRow
-	if err := r.DB.Where("token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", hash, now).
-		Take(&row).Error; err != nil {
-		return domain.APIToken{}, false
+	err := db.Where("token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", hash, now).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return domain.APIToken{}, false, nil
+	}
+	if err != nil {
+		return domain.APIToken{}, false, err
 	}
 	token := row.toDomain()
 	if token.LastUsedAt == nil || now.Sub(*token.LastUsedAt) >= 5*time.Minute {
-		if err := r.DB.Model(&apiTokenRow{}).
+		if err := db.Model(&apiTokenRow{}).
 			Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", token.ID, now.Add(-5*time.Minute)).
 			Update("last_used_at", now).Error; err == nil {
 			used := now
 			token.LastUsedAt = &used
 		}
 	}
-	return token, true
+	return token, true, nil
 }
 
 func (r *TokensRepo) RevokeAPIToken(id string, userID int64, now time.Time) bool {

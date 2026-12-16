@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -94,7 +95,7 @@ func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 		}
 		user, credentialErr := h.resolveRequestUser(c.Request, true)
 		if h.authRequired() && protectedAccessPath(c.Request.URL.Path) && user == nil {
-			if h.fixedExecution && credentialErr != nil {
+			if credentialErr != nil {
 				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication service unavailable", "code": "credential_lookup_unavailable"})
 				return
 			}
@@ -178,9 +179,16 @@ func (d deps) readRequestCredential(r *http.Request, allowBearer bool) (*auth.Us
 	return user, user != nil && err == nil
 }
 
+// Reject malformed Bearer credentials before a dependency outage can
+// obscure the syntax error. Legacy credentials need no product prefix.
+var bearerCredentialSyntax = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
+
 func (d deps) resolveRequestCredential(r *http.Request, allowBearer, allowPreviewLogin bool) (*auth.User, error) {
 	if allowBearer {
 		if raw, ok := bearerToken(r); ok {
+			if !bearerCredentialSyntax.MatchString(raw) {
+				return nil, nil
+			}
 			tokens := d.apiTokenStorage()
 			if tokens == nil {
 				return nil, nil

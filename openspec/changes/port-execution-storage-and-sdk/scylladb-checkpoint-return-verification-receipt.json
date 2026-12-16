@@ -280,12 +280,12 @@
   "sql062ActivationBaselineCandidate": {
     "sourceCommit": "c9d55185e73dddb2e8fb6fc981fb26effb5cafee",
     "branch": "codex/mantis-sql062-return-authority",
-    "status": "Isolated candidate. Two Go race unit tests passed. Authenticated hosted three-store checkpoint reconciliation failed before reaching the SQL 062 append.",
+    "status": "Integrated after authenticated three-store CI independently verified the exact SQL 062 baseline while runtime writes remained disabled.",
     "designedScope": "Bind an independently verified SQL 061 receipt to the exact frozen original MySQL and candidate, sealed ScyllaDB and a distinct locked prospective runtime.",
     "runtimeWriterAuthorized": false,
     "migrationSHA256": "7b6139e334951598afaef7c61dabb36e9a62ad3d0d69dec6bd06d7e7d1887d3b",
     "unitLogSHA256": "996f5aa5b27ccd5d98168e1c22045b7c8d773409b7b8161a9e6c59610ee24338",
-    "remaining": "Prove lossless checkpoint timestamp reconciliation, then verify authentic append and independent read-back. Ordinary runtime grants, live writes and post-write rollback remain separate.",
+    "remaining": "Prepare and verify the separate ordinary return decision and runtime grants, then prove ordinary application writes, restart and rollback across the intended scope.",
     "authenticatedCI": {
       "commit": "3ea495324c8f99eb767b0b4b889888b1043f8ee1",
       "runId": 49745419267,
@@ -311,9 +311,54 @@
       "sourceCommit": "ca65db059a17c5f1ec89d9f712c6a296dc14fa00",
       "runId": 49748134406,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49748134406",
-      "observedStatus": "in_progress",
+      "observedStatus": "completed",
       "verifiedLocally": "Targeted ScyllaDB and execution storage tests checked exact native projections and rejected missing checkpoint evidence, unrelated precision gaps and inconsistent SQL projections.",
-      "scope": "Keep exact Run nanoseconds in the authenticated native archive; allow only losslessly attributable per-field MySQL DATETIME(6) projections for verified settled SQL 060 checkpoint runs."
+      "scope": "Keep exact Run nanoseconds in the authenticated native archive; allow only losslessly attributable per-field MySQL DATETIME(6) projections for verified settled SQL 060 checkpoint runs.",
+      "conclusion": "success",
+      "verifiedIntegratedSourceFileBlobs": 19,
+      "integratedCommit": "4e87ce882c001eea927a190484ee7384239346fa",
+      "checkpointTestSeconds": 81.25,
+      "fixtureExitCode": 0,
+      "testExitCode": 0,
+      "cleanupExitCode": 0,
+      "runtimeWriterAuthorized": false,
+      "verifiedPrecisionProjections": {
+        "run_dispatch_keys.created_at": 1,
+        "runs.created_at": 1,
+        "runs.queue_entered_at": 1
+      },
+      "evidenceSHA256": {
+        "run-state.json": "b477920391529b364018c4cd55920e228504cffdb06b2ea4d053dc8d15f129c2",
+        "artifact/candidate.txt": "b16b746aa1e40a1627e1a14b08c13542f9194373f7e6532c2e8b16edc1ccf628",
+        "artifact/binaries.sha256": "99f3519c5c5cb1c1f47672387a806903a578701266b90625fadacdee5e322273",
+        "artifact/checkpoint-recovery/test.log": "27554bcfcd8c985f48dc836d724d3a68061265ca0634f4e23536d7300910571b",
+        "artifact/checkpoint-recovery/fixture.log": "187b49dc55f95ac1c4ccec3c3afde8ed12715b39da2555b4859e7d91616364ea",
+        "artifact/checkpoint-recovery/cleanup.log": "b04125f8895d683ba30c78c15fb1dd75bdca15f91a227c7ecefdb24c49b9015d"
+      }
+    }
+  },
+  "sql063OrdinaryReturnPreparationCandidate": {
+    "sourceCommit": "50b974e412fabd7d7e4c7af9e0c12966ea00f7bc",
+    "workflowCommit": "25e48401e9e084378e9a6254f08cf666c3d7c10e",
+    "runId": 49750682071,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/49750682071",
+    "observedStatus": "completed",
+    "runtimeWriterAuthorized": false,
+    "scope": "Bind the independently verified SQL 062 baseline and two distinct locked and inert API/Worker accounts to a separate immutable prepared decision. Hosted proof requires both positive checkpoints.",
+    "remaining": "Authenticated three-store validation, exact ordinary grant manifests and startup decision; exercise production binaries, durable write, restart and rollback.",
+    "conclusion": "failure",
+    "startupRefused": true,
+    "positivePreparationReached": false,
+    "fixtureExitCode": 1,
+    "cleanupExitCode": 0,
+    "failure": "The checkpoint fixture expected the legacy missing staging-journal diagnostic, but the new ordinary-return marker explicitly refused Worker startup before the nested SQL 063 preparation case.",
+    "evidenceSHA256": {
+      "run-state.json": "69c22269a5d314b38b35ef368c70272a60d0c8772bd3c1f96678ca88093bb94e",
+      "artifact/candidate.txt": "f44cf56803e4eff39944a3b0301158388cb044933565c4c68793f5abcee92561",
+      "artifact/binaries.sha256": "ee077c1acaa2b038ef937891120534a04932dc23d0322982bb892d6f266ed365",
+      "artifact/checkpoint-recovery/test.log": "5ad3f4e4661e7bb8919055266f3923d4533bc0b6dcfcc7d23a3df4365d3641db",
+      "artifact/checkpoint-recovery/fixture.log": "690f827ef472a72c1ac295f7927a8cb0c6fc2f2efbfc72899c0edd7a840a2910",
+      "artifact/checkpoint-recovery/cleanup.log": "56ded71dba9cace4ec58cfb41e66ff7d9ba793c939a6ce30f520ed64ac2bf257"
     }
   }
 }

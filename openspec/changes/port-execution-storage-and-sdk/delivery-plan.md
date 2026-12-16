@@ -1251,7 +1251,9 @@ ScyllaDB 2025.1.17 单节点和生产 Execution、Runner 构建通过 16 项回�
 
 本机 Docker 日志确认 Resource Saver 在空闲五分钟后停止虚拟机，随后状态停在 `stopping`。正常启动未拉起接口，独立重启命令在 35 秒内未返回。此前授权的验收服务器单次 SSH 连接超时。ScyllaDB 中间审批继续等待真库，MongoDB 与 PostgreSQL 可直接走本机原生夹具。 [运行环境诊断](scylladb-native-chain-verification-receipt.json)。
 
-中间审批候选在 Linux ARM64 验收分支上重建，使用固定 ScyllaDB 2025.1.17 镜像和真实 Execution、Runner、Hub。首轮容器内 CQL 查询成功，宿主侧回环驱动无法建立会话，六项审批用例未运行，夹具清理退出码为 0。修订将广播 RPC 固定到宿主发布的回环地址，并在测试前检查 CQL 元数据和宿主 TCP 连通。单节点复验覆盖中间与末尾审批、条件恢复和原 Hub 任务。 [首轮真库作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728) · [回环修订复验](https://github.com/bingocatlion/agent-task/actions/runs/49748935887)。
+中间审批候选在 Linux ARM64 验收分支上重建，使用固定 ScyllaDB 2025.1.17 镜像和真实 Execution、Runner、Hub。首轮容器内 CQL 查询成功，宿主侧回环驱动无法建立会话，六项审批用例未运行，夹具清理退出码为 0。修订将广播 RPC 固定到宿主发布的回环地址，并在测试前检查 CQL 元数据和宿主 TCP 连通。
+
+修订复验的仓储竞态测试通过，原生中间和末尾审批的批准、拒绝及取消共六项通过，无跳过。批准由新 Worker 代次恢复原 Runner 工作区，保留原派发和 Hub 任务。拒绝与取消不执行后继节点。测试和清理退出码均为 0。11 个源码和夹具文件逐项核对后合入 `b5ba791`。通用工作流、更多审批形态和目标容量继续验收。 [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/49747719728) · [通过的真库复验](https://github.com/bingocatlion/agent-task/actions/runs/49748935887)。
 
 ### 4.3 执行 API 的服务端容量测量
 
@@ -1725,9 +1727,9 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 
 认证三库 CI 的原恢复流程和隔离取消通过。检查点专项在追加 SQL 062 前拒绝对账，因为正式流程生成的 ScyllaDB Run 时间戳含有 MySQL `DATETIME(6)` 无法直接表示的亚微秒精度。测试和夹具退出码均为 1，清理退出码为 0。修复需要从通过摘要核验的原生运行重建投影，并保留原时间。修复后再验收基线追加、独立复核、普通写入和完整业务回切。 [SQL 062 三库作业](https://github.com/bingocatlion/agent-task/actions/runs/49745419267) · [启写前候选记录](scylladb-checkpoint-return-verification-receipt.json)。
 
-修订 `ca65db05` 在已核验的 SQL 060 归档里保留纳秒时间，只允许逐字段和计数均能重建的 MySQL 时间投影。单测覆盖缺少检查点、引入无关运行的精度差异，以及 SQL 回读偏离原投影。启写围栏继续生效，认证三库复验正在运行。 [SQL 062 精度复验](https://github.com/bingocatlion/agent-task/actions/runs/49748134406)。
+修订 `ca65db05` 在已核验的 SQL 060 归档里保留纳秒时间，只允许逐字段和计数均能重建的 MySQL 时间投影。单测覆盖缺少检查点、引入无关运行的精度差异，以及 SQL 回读偏离原投影。认证三库用例通过，耗时 81.25 秒。独立账号核对派发键创建时间、Run 创建时间和入队时间的精确原值及 MySQL 投影，并复现 SQL 062 追加回执。测试、夹具和清理均退出 0，启写围栏继续生效。代码和复验入口已合入 `4e87ce88`。 [SQL 062 三库通过作业](https://github.com/bingocatlion/agent-task/actions/runs/49748134406)。
 
-隔离候选 `50b974e4` 增加 SQL 063 启写准备决议。它把独立验证的 SQL 062 基线与仍锁定的 API 和 Worker 两个不同账号绑定。操作员写入独立账本，只读账号复验同一决议。定向竞态测试和原生 MySQL 8.4.13 授权探针通过。正式进程仍不可启写，后续需要三库验收、两类运行账号的最小授权，以及正式写入、重启、回退的独立证据。
+隔离候选 `50b974e4` 增加 SQL 063 启写准备决议。它把独立验证的 SQL 062 基线与仍锁定的 API 和 Worker 两个不同账号绑定。操作员写入独立账本，只读账号复验同一决议。定向竞态测试和原生 MySQL 8.4.13 授权探针通过。首次认证三库作业中，新增围栏在 SQL 062 的反向检查拒绝了 Worker 启动。测试预期旧的账本错误，因断言失败而未执行 SQL 063 的独立复核。夹具清理退出码为 0。准备决议仍需真库复验，普通运行仍需两类账号的最小授权，以及正式写入、重启和回退证据。 [SQL 063 首轮认证作业](https://github.com/bingocatlion/agent-task/actions/runs/49750682071)。
 
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 

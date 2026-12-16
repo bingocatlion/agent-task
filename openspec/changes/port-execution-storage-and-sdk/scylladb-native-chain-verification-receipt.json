@@ -130,7 +130,7 @@
     "observedStatus": "completed",
     "scope": "Dedicated Linux ARM64 hosted job using a pinned ScyllaDB 2025.1.17 single-node fixture with real Execution, Runner and Hub binaries. Terminal and intermediate approve, reject and cancel subtests are mandatory.",
     "image": "scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682",
-    "remaining": "Await completion and parse authenticated source-bound artifacts before integration. Target capacity and broader native workflow coverage remain open.",
+    "remaining": "Verified this native fixed Shell approval slice and original Hub task writeback. Generic workflow, broader approval and target capacity tasks remain open.",
     "conclusion": "failure",
     "fixtureExitCode": 1,
     "cleanupExitCode": 0,
@@ -147,8 +147,36 @@
       "commit": "ff5e9264d2f6db86eee4f1064f0982116b3c0124",
       "runId": 49748935887,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49748935887",
-      "observedStatus": "in_progress",
-      "scope": "Advertise the published loopback RPC address and prove local metadata and the host TCP listener before starting race tests."
+      "observedStatus": "completed",
+      "scope": "Advertise the published loopback RPC address and prove local metadata and the host TCP listener before starting race tests.",
+      "conclusion": "success",
+      "scylladbVersion": "2025.1.17",
+      "fixtureExitCode": 0,
+      "cleanupExitCode": 0,
+      "repositoryRaceCases": 3,
+      "skips": 0,
+      "httpApprovalSubtests": [
+        "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask/approve",
+        "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask/reject",
+        "TestScyllaExecutionBinaryChainIntermediateGateOriginalHubTask/cancel",
+        "TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask/approve",
+        "TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask/reject",
+        "TestScyllaExecutionBinaryChainTerminalGateOriginalHubTask/cancel"
+      ],
+      "integratedCommit": "b5ba791a05b184b08842aa1d4c0b2aa0245e12c7",
+      "verifiedIntegratedSourceFileBlobs": 11,
+      "evidenceSHA256": {
+        "run-state.json": "09ec7e182eeb533cd1e0b91cab257d6dea4540b4a279880af48149577c551f12",
+        "artifact/candidate.txt": "2ecdfda722fcaa952917b8153c1841de9941e6804e4c20b9cfa18e2a744f0c0c",
+        "artifact/binaries.sha256": "1f9744d866721bdfe6e65c0a58ebb3d1b992ffcd7ee36f021ad98d9c0e525d12",
+        "artifact/build-info.txt": "85fa4bda481f09a2501a353d44ada730b63f07a442fb0c12880f1d7e4a27de06",
+        "artifact/native-chain/readiness.log": "4b5d4f9e58aab5ce5ebfec1356981b17342ee82e874c77e2924ce58e2096660f",
+        "artifact/native-chain/runstore.log": "8029f75f173c044b1cedfed2a52984e507f2d994c15c7b65245cc262025fc0fa",
+        "artifact/native-chain/httpapi.log": "0ff426a0595da61f04db536fcbd5c2a54b8bc1801031759511562663217b877f",
+        "artifact/native-chain/image.txt": "c68e993dc1fe81f5e22f63b4816567fe9243951ab0bcb19b08a52ac5f5de2e59",
+        "artifact/native-chain/status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+        "artifact/native-chain/cleanup.log": "910c4710c4c6f32be6ae7d60ea2c16bb56ef696c737d00c2e23bc7d2c20d79f4"
+      }
     }
   }
 }

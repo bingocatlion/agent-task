@@ -1920,7 +1920,7 @@
     "candidateCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
     "runId": 49769133492,
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/49769133492",
-    "launchStatus": "in_progress",
+    "launchStatus": "completed",
     "order": [
       "A",
       "B",
@@ -1937,7 +1937,6 @@
     "previousIndependentRunComparisonSHA256": {
       "mantis-mysql-linux-49754166050-49764010879-comparison.json": "4d329cb076b8cc5e6c66f99e483b203d8e7223c565ec91d494df2ac0f0b904a0"
     },
-    "pending": "Capacity metrics, resource counters and cleanup evidence from all four arms",
     "initialOutcome": {
       "conclusion": "failure",
       "measuredArms": 0,
@@ -1957,10 +1956,181 @@
       "sourceCommit": "ff0f05fe8a0c42177fac7dfe6cf2884bf27135bc",
       "runId": 49771812312,
       "url": "https://github.com/bingocatlion/agent-task/actions/runs/49771812312",
-      "launchStatus": "in_progress",
+      "launchStatus": "completed",
       "verified": "Four local cross-compiled Linux ARM64 binaries passed the exact commit and clean VCS metadata check.",
       "localIdentityEvidence": "/Users/mac/Documents/agent-task/output/mantis-mysql-vcs-stamping.on0q963g/build-identity.json",
-      "localIdentitySHA256": "7adb15107f594fa5b1a32cb52179351030c3532903d9e5f21d22e6c81ca3b9a3"
+      "localIdentitySHA256": "7adb15107f594fa5b1a32cb52179351030c3532903d9e5f21d22e6c81ca3b9a3",
+      "conclusion": "failure",
+      "measuredArms": 4,
+      "complete": true,
+      "capacityGatePassed": false,
+      "targetDeploymentTopologyVerified": false,
+      "serviceP95StrictlyBelowMs": 100,
+      "mysqlVersion": "8.4.13",
+      "durability": {
+        "nativeAio": true,
+        "innodbFlushLogAtTrxCommit": 1,
+        "syncBinlog": 1,
+        "redisServices": 0
+      },
+      "arms": [
+        {
+          "label": "01-A",
+          "sourceCommit": "6bd69c7c3d1315b0572c004a27f8a4c121ab9bab",
+          "createServiceP95Ms": [
+            104.109,
+            101.611,
+            118.277
+          ],
+          "replayServiceP95Ms": [
+            34.422,
+            37.351,
+            33.865
+          ],
+          "writeGatePassedByRound": [
+            false,
+            false,
+            false
+          ],
+          "nativeRunnerSettledByRound": [
+            100,
+            100,
+            100
+          ],
+          "originalReceiptsRecovered": 300,
+          "cleanupPassed": true
+        },
+        {
+          "label": "02-B",
+          "sourceCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
+          "createServiceP95Ms": [
+            81.327,
+            87.991,
+            102.583
+          ],
+          "replayServiceP95Ms": [
+            28.858,
+            33.692,
+            36.812
+          ],
+          "writeGatePassedByRound": [
+            true,
+            true,
+            false
+          ],
+          "nativeRunnerSettledByRound": [
+            100,
+            100,
+            100
+          ],
+          "originalReceiptsRecovered": 300,
+          "cleanupPassed": true
+        },
+        {
+          "label": "03-B",
+          "sourceCommit": "6bead1806c111bdfb7768a08358ea9f24231ce50",
+          "createServiceP95Ms": [
+            88.285,
+            81.287,
+            100.826
+          ],
+          "replayServiceP95Ms": [
+            38.088,
+            30.575,
+            34.977
+          ],
+          "writeGatePassedByRound": [
+            true,
+            true,
+            false
+          ],
+          "nativeRunnerSettledByRound": [
+            100,
+            100,
+            100
+          ],
+          "originalReceiptsRecovered": 300,
+          "cleanupPassed": true
+        },
+        {
+          "label": "04-A",
+          "sourceCommit": "6bd69c7c3d1315b0572c004a27f8a4c121ab9bab",
+          "createServiceP95Ms": [
+            91.357,
+            288.452,
+            114.072
+          ],
+          "replayServiceP95Ms": [
+            29.841,
+            32.629,
+            39.463
+          ],
+          "writeGatePassedByRound": [
+            true,
+            false,
+            false
+          ],
+          "nativeRunnerSettledByRound": [
+            100,
+            100,
+            100
+          ],
+          "originalReceiptsRecovered": 300,
+          "cleanupPassed": true
+        }
+      ],
+      "tailDiagnostics": {
+        "baselineArm04Round2Ms": {
+          "createServiceP95": 288.452,
+          "sqlBatchWaitP95": 216.408,
+          "sqlPersistP95": 9.237,
+          "requestBodyReadP95": 0.009
+        },
+        "candidateArms02And03Round3Ms": {
+          "sqlBatchWaitP95": [
+            20.409,
+            23.163
+          ],
+          "sqlPersistP95": [
+            32.58,
+            32.396
+          ]
+        }
+      },
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mysql-abba-rerun.xWoP3FWQ",
+      "evidenceSHA256": {
+        "comparison.json": "f05aff47fc5a86fd67b91d552ed58b41744306e3acbbfb34578d5ed5bcc23d3f",
+        "host.txt": "864d0a7260ed9dafff3670e9469accf849ff3a06b555b07e424febb4a7135fa3",
+        "build-A.txt": "e57fd0593a4926a4ab42f98cdc621e73cfcc373904b601ef130d435aa8317cf8",
+        "build-B.txt": "b393152b73a7c6130f2139f3ed4c5af181283be61ada4b4c2f689d1ea5372c28",
+        "01-A/summary.json": "2c2bdfb88864576ef77c3108fdefdfaf3501b8ea292e8e4b0f19e01dc13e39bb",
+        "01-A/recovery.json": "9e5f04b888b0f675c7575afc36c9fa500f6136007fb2039344ceafee7f5f83b9",
+        "01-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "01-A/round-1-host-and-gate.json": "9a6da11798cf6e2787c7299dce3141e3772a70da08aaa3486d6a5202bf1b405a",
+        "01-A/round-2-host-and-gate.json": "32f2c6f137f218b712ed8c44a691d1869d8ae513be00ccf2e939747e19ee7b3c",
+        "01-A/round-3-host-and-gate.json": "d8025a5840882791a8f42ce865e202f48273db70e45826a63c140b45703e3bbb",
+        "02-B/summary.json": "4071bc548292ba23a48fd721d9d422792cc2b45029fa3e3b6fc30ee45645409a",
+        "02-B/recovery.json": "cf716da37e50e62312461af7c6b28d50448e2731d3817e77f4a55010ac0e843e",
+        "02-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "02-B/round-1-host-and-gate.json": "e35f57ea49a0a2bea459fd77b4a920478b6fba8acb0cbd7bcca8b49accace641",
+        "02-B/round-2-host-and-gate.json": "cdd032475321eb7c9fa6f9a1c725642b3f84dfab98f2e8965f4a521c6201f99f",
+        "02-B/round-3-host-and-gate.json": "741b90e53351cb6e57891b5bdf3c2031c0dfc4b46311de4105942575a539950e",
+        "03-B/summary.json": "c2a8c7ee6f9f644169d5d96f0512d5c48c4e338e88ede03c86ad14e395debca1",
+        "03-B/recovery.json": "b85b19148e984afac167686f45bd4c291a8b785955dacc4a89e923481f74c264",
+        "03-B/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "03-B/round-1-host-and-gate.json": "993ff656b80f60d4a04a586e5aeaa0e8ca4bbb050fdd42e79bc4531fc5186879",
+        "03-B/round-2-host-and-gate.json": "df829ae151f0c27677a130e11a2e7aa198f427b8e4b9da46cf78f04cbc4f5c79",
+        "03-B/round-3-host-and-gate.json": "55e0d14381d030c5dba69b0de3e4af529ba405be77a220cb73c783d0277c3e0d",
+        "04-A/summary.json": "7838081d3a884b559203c8a0a1f0e5a3610586f788a1619d33965c9f0b12e4cb",
+        "04-A/recovery.json": "92a3441e4cf11da284fd18c9bba1ab795f07b2da12829aab6d995f0e7d799f51",
+        "04-A/cleanup.json": "89d22dcd29e7c019fae8cc744cf86ad310314ce0962dd8f47c3b63399ff08fd7",
+        "04-A/round-1-host-and-gate.json": "911005b53078b2c943a591b625a02d39c4ed7aeb05c909934a2e278bae80c91e",
+        "04-A/round-2-host-and-gate.json": "2e1230dd47dc65fbb93c4b83127cef1c699343f549f899c91e34e4fdb9cd15d4",
+        "04-A/round-3-host-and-gate.json": "66baf2f4874fa8ea9bbad75899a9079457ae03bd67ac1e22e2807c598874a58e",
+        "04-A/round-2.json": "64f8479ffdeb3d9cefe3cfc9bf5ffce606d2fc88a2adb308502adb94d5b03a64",
+        "02-B/round-3.json": "d3056c91cf8b96270165881666d0b9c149a3872901051fb73a819e83ef4ed085",
+        "03-B/round-3.json": "6d739ee35be73066d9e4e28fb717af33f8185b5b13e66c8b92b6388fed995707"
+      }
     }
   }
 }

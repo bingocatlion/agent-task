@@ -51,6 +51,10 @@ func OpenScyllaMySQLRuntime(ctx context.Context, dsn string, caPEM []byte, i exe
 	if err != nil {
 		return nil, err
 	}
+	if err := scope.checkHistoricalRoster(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	store, err := checkedMySQLExecution(ctx, db)
 	if err != nil {
 		db.Close()

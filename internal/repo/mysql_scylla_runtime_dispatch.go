@@ -3,8 +3,11 @@
 package repo
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
+	"unicode/utf8"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
@@ -12,18 +15,42 @@ import (
 )
 
 type scyllaMySQLRunScope struct {
-	project    string
-	authority  string
-	api        bool
-	historical []string
+	project     string
+	authority   string
+	api         bool
+	historical  []string
+	historyJSON string
+}
+
+const scyllaMySQLHistoricalInlineRuns = 1024
+
+const scyllaMySQLHistoricalJSONTable = `JSON_TABLE(?, '$[*]' COLUMNS (run_id VARCHAR(64) CHARACTER SET utf8mb4 PATH '$' ERROR ON EMPTY ERROR ON ERROR))`
+
+func (scope *scyllaMySQLRunScope) checkHistoricalRoster(ctx context.Context, db *sql.DB) error {
+	if len(scope.historical) <= scyllaMySQLHistoricalInlineRuns {
+		return nil
+	}
+	encoded, err := json.Marshal(scope.historical)
+	if err != nil {
+		return executionstorage.ErrScyllaMySQLRuntimeAuthority
+	}
+	var count int
+	// Verify the actual server's JSON scalar table and packet limits before
+	// exposing a runtime pool that would otherwise fail during maintenance.
+	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+scyllaMySQLHistoricalJSONTable+" AS historical", string(encoded)).Scan(&count)
+	if err != nil || count != len(scope.historical) {
+		return executionstorage.ErrScyllaMySQLRuntimeAuthority
+	}
+	scope.historyJSON = string(encoded)
+	return nil
 }
 
 func scyllaMySQLHistoricalRunIDs(input executionstorage.ScyllaMySQLReverseCandidateInput) ([]string, error) {
-	digest, _, _, err := executionstorage.BindScyllaMySQLReverseStageRows(input.Proof, input.NativeSnapshotSHA256, input.Rows)
-	if err != nil || digest != input.Proof.SourceSHA256 {
+	digest, counts, _, err := executionstorage.BindScyllaMySQLReverseStageRows(input.Proof, input.NativeSnapshotSHA256, input.Rows)
+	if err != nil || digest != input.Proof.SourceSHA256 || counts["runs"] > executionstorage.ScyllaMySQLReverseMaxNativeRows {
 		return nil, executionstorage.ErrScyllaMySQLRuntimeAuthority
 	}
-	var ids []string
+	ids := make([]string, 0, counts["runs"])
 	for _, row := range input.Rows {
 		if row.Table != "runs" {
 			continue
@@ -33,7 +60,7 @@ func scyllaMySQLHistoricalRunIDs(input executionstorage.ScyllaMySQLReverseCandid
 			return nil, executionstorage.ErrScyllaMySQLRuntimeAuthority
 		}
 		id, valid := row.Values[index].(string)
-		if !valid || id == "" {
+		if !valid || id == "" || utf8.RuneCountInString(id) > 64 {
 			return nil, executionstorage.ErrScyllaMySQLRuntimeAuthority
 		}
 		ids = append(ids, id)
@@ -63,7 +90,9 @@ func (r *RunsRepo) scyllaMySQLWritableRuns(query *gorm.DB) *gorm.DB {
 		return query
 	}
 	query = query.Where(`EXISTS (SELECT 1 FROM run_dispatch_keys d WHERE d.project_id = ? AND d.run_id = runs.id)`, scope.project)
-	if len(scope.historical) > 0 {
+	if scope.historyJSON != "" {
+		query = query.Where("CAST(runs.id AS BINARY) NOT IN (SELECT CAST(historical.run_id AS BINARY) FROM "+scyllaMySQLHistoricalJSONTable+" AS historical)", scope.historyJSON)
+	} else if len(scope.historical) > 0 {
 		query = query.Where("runs.id NOT IN ?", scope.historical)
 	}
 	return query

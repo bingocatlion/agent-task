@@ -21,7 +21,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
-const reverseSourceMaxRows = 10 * mySQLStageMaxRows
+const reverseSourceMaxRows = executionstorage.ScyllaMySQLReverseMaxNativeRows
 
 type reverseSourceSnapshot struct {
 	rows   int

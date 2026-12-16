@@ -14,7 +14,8 @@ import (
 	"hash"
 )
 
-const scyllaMySQLReverseMaxNativeRows = 100000
+// ScyllaMySQLReverseMaxNativeRows bounds the authenticated project archive.
+const ScyllaMySQLReverseMaxNativeRows = 100000
 const scyllaMySQLReverseMaxNativeBytes = 384 << 20
 
 // ScyllaMySQLNativeRow is the required offline evidence, including exact CQL
@@ -27,7 +28,7 @@ type ScyllaMySQLNativeRow struct {
 }
 
 func HashScyllaMySQLNativeRows(rows []ScyllaMySQLNativeRow) (string, error) {
-	if len(rows) == 0 || len(rows) > scyllaMySQLReverseMaxNativeRows {
+	if len(rows) == 0 || len(rows) > ScyllaMySQLReverseMaxNativeRows {
 		return "", errors.New("ScyllaDB reverse evidence must include the complete bounded native archive")
 	}
 	digest := newScyllaMySQLArchiveDigest()
@@ -103,7 +104,7 @@ func visitScyllaMySQLArchive(ctx context.Context, tx *sql.Tx, visit func(ScyllaM
 		if err := rows.Scan(&pos, &body); err != nil {
 			return "", 0, err
 		}
-		if pos != count || count == scyllaMySQLReverseMaxNativeRows || len(body) > scyllaMySQLReverseMaxNativeBytes-total || !json.Valid(body) {
+		if pos != count || count == ScyllaMySQLReverseMaxNativeRows || len(body) > scyllaMySQLReverseMaxNativeBytes-total || !json.Valid(body) {
 			return "", 0, fmt.Errorf("ScyllaDB reverse MySQL candidate archive is invalid at position %d", count)
 		}
 		if visit != nil {

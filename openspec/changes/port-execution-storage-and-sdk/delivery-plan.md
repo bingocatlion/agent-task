@@ -1807,3 +1807,9 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 `/api/workflow-metrics` 通过选定运行仓储读取，并在汇总前限定获准项目。双项目共享同一工作流时，各项目成员只读到自己的运行计数、Token 和最近运行。没有项目授权的读者拿到零个运行样本，已从目录删除的工作流仍保留获准项目的历史统计。普通 `/api/analytics` 通过注入的原 SQL 读取器提供现有结果。
 
 候选 `0c798bf2` 的 HTTP 与 SQL 仓储定向复验通过七项。首轮关闭仓库的测试在 Cookie 查询时提前返回 401。夹具改为在关闭前验证签名 Cookie，随后验证已认证用户遇到写入失败时仍返回 500。固定后端接入和 MySQL、PostgreSQL 独立实库复验按 2.1 继续推进。 [范围复验回执](workflow-metrics-project-scope-verification-receipt.json)。
+
+### 2.1 关系数据库共享接口复验
+
+候选 9e7eb06d 在独立 SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 上复跑同一组项目、工作流和助理定时任务的存储合同。三个引擎均验证项目成员并发更新、工作流发布和恢复、失败事务回滚、项目通知设置及助理定时任务。MySQL 另验证通知在配置行锁期间重放原回执、重试串行化、两套仓储的并发准入和队列顺序。
+
+仓储 12 项、SQLite HTTP 2 项通过竞态检测，无跳过。HTTP 复验覆盖选定库读取、历史项目归属、范围隔离和读取故障时返回 503。两套独立实库均已正常清理。完整领域存储合同和目标部署容量继续按 2.1 与 4.3 验收。 [三库共享接口回执](relational-storage-contract-9e7eb06d-verification-receipt.json)。

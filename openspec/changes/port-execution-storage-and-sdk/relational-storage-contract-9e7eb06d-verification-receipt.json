@@ -1,0 +1,51 @@
+{
+  "task": "2.1",
+  "date": "2026-12-16",
+  "sourceSHA": "9e7eb06db869ad6d0f439f871262cf0548bd56e4",
+  "sourceModified": false,
+  "fixtures": {
+    "sqlite": "independent temporary databases",
+    "mysql": "MySQL 8.4.13 ARM64 pinned container, loopback",
+    "postgresql": "PostgreSQL 16.15 ARM64, loopback verify-full TLS, separate test databases and assistant runtime role"
+  },
+  "proven": [
+    "Project roster concurrency and archival were exercised on all three SQL engines.",
+    "Workflow publish, version restore, rollback and notification settings were exercised on all three SQL engines.",
+    "Assistant scheduling ran on all three SQL engines.",
+    "Real MySQL exercised commit replay under a row lock, serialized receipt retry, concurrent admission and original FIFO behavior.",
+    "HTTP SQLite fixtures selected the correct store and rejected failed scope lookups."
+  ],
+  "repositoryCases": [
+    "TestAssistantScheduledTaskSQLContract",
+    "TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked",
+    "TestHubNoticeQueueReconcilesCommitReply",
+    "TestMySQLNotificationRetryReceiptSerializes",
+    "TestSQLiteProjectStoreContract",
+    "TestPostgresProjectStoreContract",
+    "TestMySQLProjectStoreContract",
+    "TestMySQLPlatformRunAdmissionConcurrentAcrossStores",
+    "TestMySQLProjectRunAdmissionStartedOutcomesAndFIFO",
+    "TestSQLiteWorkflowStoreContract",
+    "TestPostgresWorkflowStoreContract",
+    "TestMySQLWorkflowStoreContract"
+  ],
+  "httpCases": [
+    "TestRunListUsesSelectedStorageAndLegacyScope",
+    "TestWorkflowMetricsSelectedStoreProjectScope"
+  ],
+  "testSkips": 0,
+  "testExitCodes": [
+    0,
+    0
+  ],
+  "cleanupExitCode": 0,
+  "evidenceSHA256": {
+    "mantis-relational-contract-9e7eb06d-repo.log": "b5b13da814c41ee4f292c4716c5645fe8ec4aa428f87116ce2cdc6f5432be9e3",
+    "mantis-relational-contract-9e7eb06d-http.log": "58093c46453112a3665818afb7847374d6723659c03e760b2737e5ae0ceca934",
+    "mantis-relational-contract-9e7eb06d-mysql.log": "c363e05208617b51824bf52005a618d77cc733a6da2b1fefb36d3f76337719d3",
+    "mantis-relational-contract-9e7eb06d-postgres.log": "b4d5755f098900f2f611908f0054f1c6e8e3ef343b3ce50053253ed0566c5f30",
+    "mantis-relational-contract-9e7eb06d-postgres-migration.log": "2767af642daf5831e1318105eb6218a464e0b8990f73b24e3586560510a3742e",
+    "mantis-relational-contract-9e7eb06d-cleanup.log": "60235e5aa6347d8355f16f65ed23647a04c61531cb4b4e32271b62c325d0f168"
+  },
+  "scope": "Focused relational contract regression. The HTTP cases used SQLite. This does not close the wider execution-storage interface contract or establish a deployment capacity result."
+}

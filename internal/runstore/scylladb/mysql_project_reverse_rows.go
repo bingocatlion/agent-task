@@ -425,9 +425,32 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRowsForFormat(ctx context.C
 	original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow, format int,
 ) (ScyllaMySQLReverseRows, error) {
 	var zero ScyllaMySQLReverseRows
-	stage, proof, saved, err := target.checkStageReceipt(ctx, fence.Handoff)
+	stage, manifest, err := target.proveScyllaReverseOriginalImport(ctx, fence, original, format)
 	if err != nil {
 		return zero, err
+	}
+	tables, err := reverseSourceTablesForCatalog(fence.CatalogVersion)
+	if err != nil {
+		return zero, err
+	}
+	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow), issueDispatch: stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion}
+	scan, err := target.digestReverseSnapshotForFormat(ctx, fence.CatalogVersion, fence.Version, tables, archive.capture)
+	if err != nil {
+		return zero, err
+	}
+	if scan.digest != fence.NativeSnapshotSHA256 || scan.rows != fence.Rows {
+		return zero, errors.New("ScyllaDB reverse export input changed from the sealed native source")
+	}
+	return target.projectScyllaReverseArchive(ctx, fence, fenceSHA256, original, baseline, format, stage, manifest, archive)
+}
+
+func (target *mySQLScyllaTarget) proveScyllaReverseOriginalImport(ctx context.Context, fence MySQLScyllaReverseSourceReceipt,
+	original executionstorage.MySQLMongoProjectSnapshot, format int,
+) (MySQLScyllaProjectReceipt, map[string]string, error) {
+	var zero MySQLScyllaProjectReceipt
+	stage, proof, saved, err := target.checkStageReceipt(ctx, fence.Handoff)
+	if err != nil {
+		return zero, nil, err
 	}
 	legacy := format == 0 || format == 1
 	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
@@ -441,7 +464,7 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRowsForFormat(ctx context.C
 		stage.OriginalRunID != original.Plan.OriginalRunID || !slices.EqualFunc(proof, original.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
 		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
 	}) {
-		return zero, errors.New("ScyllaDB reverse export could not prove the exact original MySQL history")
+		return zero, nil, errors.New("ScyllaDB reverse export could not prove the exact original MySQL history")
 	}
 	anchorProof := proof
 	if nativeIssues {
@@ -452,28 +475,28 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRowsForFormat(ctx context.C
 		})
 	}
 	if err := target.verifyAnchors(ctx, fence.Handoff.Stage.ProjectID, anchorProof); err != nil {
-		return zero, err
+		return zero, nil, err
 	}
 	manifest, native, err := target.digestNative(ctx, stage, proof)
 	if err != nil || native != stage.NativeSHA256 {
-		return zero, errors.New("ScyllaDB reverse export found altered imported history")
+		return zero, nil, errors.New("ScyllaDB reverse export found altered imported history")
 	}
 	expected, err := json.Marshal(manifest)
 	if err != nil || !bytes.Equal(expected, saved) {
-		return zero, errors.New("ScyllaDB reverse export found altered imported dispatch identities")
+		return zero, nil, errors.New("ScyllaDB reverse export found altered imported dispatch identities")
 	}
-	tables, err := reverseSourceTablesForCatalog(fence.CatalogVersion)
-	if err != nil {
-		return zero, err
+	return stage, manifest, nil
+}
+
+func (target *mySQLScyllaTarget) projectScyllaReverseArchive(ctx context.Context, fence MySQLScyllaReverseSourceReceipt, fenceSHA256 string,
+	original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow, format int,
+	stage MySQLScyllaProjectReceipt, manifest map[string]string, archive scyllaReverseArchive,
+) (ScyllaMySQLReverseRows, error) {
+	var zero ScyllaMySQLReverseRows
+	if format == 1 {
+		format = 0
 	}
-	archive := scyllaReverseArchive{byTable: make(map[string][]ScyllaMySQLReverseNativeRow), issueDispatch: ledger}
-	scan, err := target.digestReverseSnapshotForFormat(ctx, fence.CatalogVersion, fence.Version, tables, archive.capture)
-	if err != nil {
-		return zero, err
-	}
-	if scan.digest != fence.NativeSnapshotSHA256 || scan.rows != fence.Rows {
-		return zero, errors.New("ScyllaDB reverse export input changed from the sealed native source")
-	}
+	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
 	codec := newScyllaReverseCodec(target, original, archive, baseline)
 	if nativeIssues {
 		codec.nativeIssues = newScyllaReverseNativeIssueHistory()
@@ -489,7 +512,7 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRowsForFormat(ctx context.C
 		OriginalRunID: stage.OriginalRunID, NewRunIDs: codec.runIDs, RequiredNativeRows: archiveCounts, ProjectedDateTimeCells: codec.projection, RequiredMySQLTextWidths: codec.widening,
 		ObservedIdentityWidths: codec.widths, GeneratedIdentityWidths: reverseGeneratedWidths(codec.hasRework), RequiredMySQLDateTimeScale: 6,
 		RequiresReconciliation: true}
-	if ledger {
+	if archive.issueDispatch {
 		plan.Version, plan.Format = executionstorage.ScyllaMySQLReverseIssueDispatchFormat, executionstorage.ScyllaMySQLReverseIssueDispatchDigestFormat
 		for _, root := range original.Roots {
 			plan.OriginalRunIDs = append(plan.OriginalRunIDs, root.Root.Run.ID)
@@ -498,6 +521,7 @@ func (target *mySQLScyllaTarget) collectScyllaReverseRowsForFormat(ctx context.C
 	if nativeIssues {
 		plan.Version, plan.Format = executionstorage.ScyllaMySQLReverseNativeIssueFormat, executionstorage.ScyllaMySQLReverseNativeIssueDigestFormat
 	}
+	var err error
 	plan.NativeEvidenceSHA256, err = executionstorage.HashScyllaMySQLNativeRows(scyllaReverseNativeInput(archiveRows))
 	if err != nil {
 		return zero, err

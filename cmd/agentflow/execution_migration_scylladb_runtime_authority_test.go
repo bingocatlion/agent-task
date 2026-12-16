@@ -104,7 +104,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 				}
 			}
 		}
-		return invoke(action, sources, append(append(auditArgs, "-"+runtimePostWriteAuthorityFlag+"="+targetSHA), extra...)...)
+		if targetSHA != "" {
+			auditArgs = append(auditArgs, "-"+runtimePostWriteAuthorityFlag+"="+targetSHA)
+		}
+		return invoke(action, sources, append(auditArgs, extra...)...)
 	}
 	audit := func(sources bool, targetSHA string) ([]byte, error) {
 		return auditCommand(migrationRuntimePostWriteAudit, sources, targetSHA)
@@ -114,11 +117,16 @@ func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing
 	}
 	if runnerBinary != "" {
 		var plan func(bool, string) ([]byte, error)
+		var verifyArchived func(string, string) ([]byte, error)
 		if os.Getenv(scyllaRuntimeRestorePlanFixtureEnv) == "1" {
 			plan = func(sources bool, auditSHA string) ([]byte, error) {
 				return auditCommand(migrationRuntimeRestorePlan, sources, authoritySHA, "-"+runtimeRestoreAuditFlag+"="+auditSHA)
 			}
+			verifyArchived = func(file, planSHA string) ([]byte, error) {
+				return auditCommand(migrationRuntimeRestoreVerify, true, "", "-"+runtimeRestorePlanFileFlag+"="+file,
+					"-"+runtimeRestoreVerifiedPlanFlag+"="+planSHA, "-"+runtimeRestoreRestorerFlag+"=fixture_historical_restorer")
+			}
 		}
-		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit, plan)
+		f.testScyllaMySQLRuntimeWorkload(t, c, reader, api, worker, workload, authority, authoritySHA, grantArgs, audit, plan, verifyArchived)
 	}
 }

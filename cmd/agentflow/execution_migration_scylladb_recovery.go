@@ -51,6 +51,8 @@ const (
 	migrationRuntimeAuthorityVerify   = "migration-scylladb-runtime-verify"
 	migrationRuntimePostWriteAudit    = "migration-scylladb-runtime-post-write-audit"
 	migrationRuntimeRestorePlan       = "migration-scylladb-runtime-restore-plan"
+	migrationRuntimeRestoreApply      = "migration-scylladb-runtime-restore-apply"
+	migrationRuntimeRestoreVerify     = "migration-scylladb-runtime-restore-verify"
 	runtimeRestoreAuditFlag           = "db-scylladb-runtime-verified-post-write-audit-sha256"
 	runtimePostWriteAuthorityFlag     = "db-scylladb-runtime-verified-authority-sha256"
 	runtimeAuthorityGrantFlag         = "db-scylladb-runtime-verified-grant-sha256"
@@ -66,6 +68,7 @@ type recoveryFlags struct {
 	verifiedGrant, runtimeTLS               string
 	verifiedAuthority, verifiedRuntimeAudit string
 	workspaceCheckpoints                    bool
+	runtimeRestore                          scyllaRuntimeRestoreFlags
 	until                                   int64
 }
 
@@ -87,6 +90,7 @@ func (f *recoveryFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.runtimeTLS, runtimeAuthorityTLSFlag, "", "runtime MySQL TLS server name and CA identity SHA-256")
 	fs.StringVar(&f.verifiedAuthority, runtimePostWriteAuthorityFlag, "", "verified SQL 065 authority receipt SHA-256 including newline")
 	fs.StringVar(&f.verifiedRuntimeAudit, runtimeRestoreAuditFlag, "", "independently verified SQL 065 post-write audit SHA-256 including newline")
+	f.runtimeRestore.register(fs)
 }
 
 func isScyllaOrdinaryReturnAction(action string) bool {
@@ -105,7 +109,7 @@ func isScyllaRecoveryAction(action string) bool {
 	switch action {
 	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationRecoveryVerify,
 		migrationActivationBaselineCommit, migrationActivationBaselineVerify, migrationOrdinaryReturnPrepare, migrationOrdinaryReturnVerify,
-		migrationRuntimePostWriteAudit, migrationRuntimeRestorePlan:
+		migrationRuntimePostWriteAudit, migrationRuntimeRestorePlan, migrationRuntimeRestoreApply, migrationRuntimeRestoreVerify:
 		return true
 	default:
 		return isScyllaFirstWriteGrantAction(action) || isScyllaRuntimeAuthorityAction(action)
@@ -124,6 +128,9 @@ func (f recoveryFlags) run(ctx context.Context, action string, target *sql.DB, h
 	}
 	session := domain.RecoverySession(public)
 	registration := scylladb.RecoveryRegistration{Scope: f.scope, SessionSHA256: session}
+	if isScyllaRuntimeRestoreExecutionAction(action) {
+		return f.runtimeRestore.run(ctx, action, target, handoff, i, registration, out)
+	}
 	if action == migrationRecoveryBind {
 		cfg, err := executionScyllaConfig(true)
 		if err != nil {

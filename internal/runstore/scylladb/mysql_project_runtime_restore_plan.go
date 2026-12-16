@@ -65,7 +65,13 @@ type MySQLScyllaRuntimeRestoreRun struct {
 }
 
 type scyllaRuntimeRestoreTableReader func(context.Context, string, func(executionstorage.MySQLReverseStageRow) error) error
+type scyllaRuntimeRestoreRootReader func(context.Context, string, func(*executionstorage.MySQLSettledMigrationRoot) error) error
 type scyllaRuntimeRestoreRootCollector func(context.Context, string) (executionstorage.MySQLMongoProjectRoot, []executionstorage.MySQLMongoProofRow, error)
+
+type scyllaRuntimeRestorePrepared struct {
+	plan   MySQLScyllaRuntimeRestorePlan
+	native *scyllaRuntimeRestoreNativeInventory
+}
 
 // PlanMySQLScyllaRuntimeRestore consumes an independently verified frozen audit
 // while both the candidate SQL transaction and the source proofs are pinned.
@@ -82,26 +88,35 @@ func PlanMySQLScyllaRuntimeRestore(ctx context.Context, candidate *sql.DB, inten
 			readTable func(context.Context, string, func(executionstorage.MySQLReverseStageRow) error) error,
 			readRoot func(context.Context, string, func(*executionstorage.MySQLSettledMigrationRoot) error) error,
 		) error {
-			digest, err := hashMySQLScyllaReport(report)
-			if err != nil || digest != intent.AuditSHA256 || report.AuthoritySHA256 != intent.AuthoritySHA256 ||
-				report.Binding != intent.Return.Binding() || input.Proof != report.Binding.Source {
-				return errScyllaRuntimeRestorePlan
-			}
-			collect := func(ctx context.Context, key string) (record executionstorage.MySQLMongoProjectRoot, proof []executionstorage.MySQLMongoProofRow, err error) {
-				err = readRoot(ctx, key, func(root *executionstorage.MySQLSettledMigrationRoot) error {
-					var collectErr error
-					record, proof, collectErr = executionstorage.CollectScyllaMySQLRuntimeRestoreRoot(ctx, root)
-					return collectErr
-				})
-				return record, proof, err
-			}
-			plan, err = buildMySQLScyllaRuntimeRestorePlan(ctx, report, intent.AuditSHA256, input, readTable, collect)
+			prepared, err := prepareMySQLScyllaRuntimeRestore(ctx, intent, report, input, readTable, readRoot)
+			plan = prepared.plan
 			return err
 		})
 	if err != nil || plan.PlanSHA256 == "" {
 		return zero, errors.Join(errScyllaRuntimeRestorePlan, err)
 	}
 	return plan, nil
+}
+
+func prepareMySQLScyllaRuntimeRestore(ctx context.Context, intent MySQLScyllaRuntimeRestoreIntent,
+	report executionstorage.ScyllaMySQLRuntimePostWriteAudit, input executionstorage.ScyllaMySQLReverseCandidateInput,
+	readTable scyllaRuntimeRestoreTableReader, readRoot scyllaRuntimeRestoreRootReader,
+) (scyllaRuntimeRestorePrepared, error) {
+	digest, err := hashMySQLScyllaReport(report)
+	if err != nil || !validMySQLHistorySHA256(intent.AuthoritySHA256) || !validMySQLHistorySHA256(intent.AuditSHA256) ||
+		digest != intent.AuditSHA256 || report.AuthoritySHA256 != intent.AuthoritySHA256 ||
+		report.Binding != intent.Return.Binding() || input.Proof != report.Binding.Source || readRoot == nil {
+		return scyllaRuntimeRestorePrepared{}, errScyllaRuntimeRestorePlan
+	}
+	collect := func(ctx context.Context, key string) (record executionstorage.MySQLMongoProjectRoot, proof []executionstorage.MySQLMongoProofRow, err error) {
+		err = readRoot(ctx, key, func(root *executionstorage.MySQLSettledMigrationRoot) error {
+			var collectErr error
+			record, proof, collectErr = executionstorage.CollectScyllaMySQLRuntimeRestoreRoot(ctx, root)
+			return collectErr
+		})
+		return record, proof, err
+	}
+	return buildMySQLScyllaRuntimeRestorePlan(ctx, report, intent.AuditSHA256, input, readTable, collect)
 }
 
 type scyllaRuntimeRestoreRow struct {
@@ -122,8 +137,8 @@ type scyllaRuntimeRestoreDelta struct {
 
 func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionstorage.ScyllaMySQLRuntimePostWriteAudit, auditSHA string,
 	input executionstorage.ScyllaMySQLReverseCandidateInput, readTable scyllaRuntimeRestoreTableReader, collect scyllaRuntimeRestoreRootCollector,
-) (MySQLScyllaRuntimeRestorePlan, error) {
-	var zero MySQLScyllaRuntimeRestorePlan
+) (scyllaRuntimeRestorePrepared, error) {
+	var zero scyllaRuntimeRestorePrepared
 	if readTable == nil || collect == nil || report.FirstRunID == "" || len(input.Native) == 0 ||
 		!validMySQLHistorySHA256(auditSHA) || !validMySQLHistorySHA256(input.NativeSnapshotSHA256) ||
 		!validMySQLHistorySHA256(report.CandidateRowsSHA256) || input.Proof != report.Binding.Source {
@@ -187,7 +202,7 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 	if err != nil {
 		return zero, err
 	}
-	return plan, nil
+	return scyllaRuntimeRestorePrepared{plan: plan, native: native}, nil
 }
 
 func scyllaRuntimeRestoreBaseline(input executionstorage.ScyllaMySQLReverseCandidateInput) ([]executionstorage.MySQLReverseStageRow, error) {

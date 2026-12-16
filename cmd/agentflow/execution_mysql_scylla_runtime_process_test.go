@@ -65,7 +65,7 @@ func (f mysqlScyllaHandoffFixture) prepareScyllaMySQLRuntimeWorkload(t *testing.
 
 func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, c reverseCandidateFixture, reader, apiAccount, workerAccount string,
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
-	audit, plan func(bool, string) ([]byte, error),
+	audit, plan func(bool, string) ([]byte, error), verifyArchived func(string, string) ([]byte, error),
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -418,12 +418,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
 	if plan != nil {
-		f.verifyScyllaMySQLRuntimeRestorePlan(t, c, plan, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
+		f.verifyScyllaMySQLRuntimeRestorePlan(t, c, plan, verifyArchived, id, dispatch["dispatchKey"], scyllaReverseReceiptDigest(rawAudit), report)
 	}
 }
 
 func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testing.T, c reverseCandidateFixture, invoke func(bool, string) ([]byte, error),
-	runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
+	verifyArchived func(string, string) ([]byte, error), runID, dispatchKey, auditSHA string, audit executionstorage.ScyllaMySQLRuntimePostWriteAudit,
 ) {
 	t.Helper()
 	for _, denial := range []struct {
@@ -465,6 +465,15 @@ func (f mysqlScyllaHandoffFixture) verifyScyllaMySQLRuntimeRestorePlan(t *testin
 	if replay, err := invoke(true, auditSHA); err != nil || !bytes.Equal(replay, raw) {
 		t.Fatalf("SQL 065 restore plan changed on independently pinned replay: %v", err)
 	}
+	file := filepath.Join(t.TempDir(), "verified-runtime-restore-plan.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := verifyArchived(file, plan.PlanSHA256); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "native readback is missing a sealed or planned ScyllaDB row") {
+		t.Fatalf("SQL 065 archived resume must reproduce the real plan and refuse its unpopulated target: %v", err)
+	}
+	t.Log("SQL065 reconstructed the plan from the authenticated SQL053 archive and rejected the unpopulated historical destination")
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 restore plan preserved original Run ID and bound dispatch, approval, Runner artifact and ordinary workspace archive bytes")
 }

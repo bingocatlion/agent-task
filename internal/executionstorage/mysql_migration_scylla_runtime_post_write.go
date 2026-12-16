@@ -55,21 +55,49 @@ type ScyllaMySQLRuntimePostWriteInspection func(report ScyllaMySQLRuntimePostWri
 	readTable func(context.Context, string, func(MySQLReverseStageRow) error) error,
 	readRoot func(context.Context, string, func(*MySQLSettledMigrationRoot) error) error) error
 
+// ScyllaMySQLRuntimeArchiveSource reconstructs the pinned source using the
+// complete authenticated SQL 053 archive and the original frozen MySQL store.
+// It applies when the live ScyllaDB target already contains append data.
+type ScyllaMySQLRuntimeArchiveSource func(context.Context, []ScyllaMySQLNativeRow,
+	func(ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error) error
+
+type ScyllaMySQLRuntimeArchiveInspection func(report ScyllaMySQLRuntimePostWriteAudit, baseline ScyllaMySQLReverseCandidateInput,
+	readTable func(context.Context, string, func(MySQLReverseStageRow) error) error,
+	readRoot func(context.Context, string, func(*MySQLSettledMigrationRoot) error) error,
+	checkFences func(context.Context) error) error
+
 func InspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
 	sources ScyllaMySQLReturnSource, inspect ScyllaMySQLRuntimePostWriteInspection,
 ) (ScyllaMySQLRuntimePostWriteAudit, error) {
-	report, err := inspectScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources, inspect)
+	var callback ScyllaMySQLRuntimeArchiveInspection
+	if inspect != nil {
+		callback = func(report ScyllaMySQLRuntimePostWriteAudit, baseline ScyllaMySQLReverseCandidateInput,
+			readTable func(context.Context, string, func(MySQLReverseStageRow) error) error,
+			readRoot func(context.Context, string, func(*MySQLSettledMigrationRoot) error) error,
+			_ func(context.Context) error,
+		) error {
+			return inspect(report, baseline, readTable, readRoot)
+		}
+	}
+	report, err := inspectScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources, nil, callback)
+	return report, sanitizeMySQLReverseCandidateError(err)
+}
+
+func InspectScyllaMySQLRuntimePostWriteFromArchive(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent,
+	authoritySHA string, source ScyllaMySQLRuntimeArchiveSource, inspect ScyllaMySQLRuntimeArchiveInspection,
+) (ScyllaMySQLRuntimePostWriteAudit, error) {
+	report, err := inspectScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, nil, source, inspect)
 	return report, sanitizeMySQLReverseCandidateError(err)
 }
 
 func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
-	sources ScyllaMySQLReturnSource, inspect ScyllaMySQLRuntimePostWriteInspection,
+	sources ScyllaMySQLReturnSource, sourceArchive ScyllaMySQLRuntimeArchiveSource, inspect ScyllaMySQLRuntimeArchiveInspection,
 ) (ScyllaMySQLRuntimePostWriteAudit, error) {
 	var zero ScyllaMySQLRuntimePostWriteAudit
 	if err := i.Validate(); err != nil {
 		return zero, err
 	}
-	if db == nil || sources == nil || !migrationDigestPattern.MatchString(authoritySHA) {
+	if db == nil || (sources == nil) == (sourceArchive == nil) || !migrationDigestPattern.MatchString(authoritySHA) {
 		return zero, errScyllaMySQLRuntimePostWrite
 	}
 	conn, unlock, err := lockMySQL(ctx, db, 0)
@@ -115,8 +143,21 @@ func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i Scyll
 	if grant.Manifest.WorkspaceCheckpoints {
 		runtimeRelations = append(runtimeRelations, scyllaMySQLRuntimeCheckpointRelations...)
 	}
-	if err := checkScyllaMySQLRuntimePostWriteInventory(ctx, tx, i, baseline, runtimeRelations); err != nil {
+	var archived []ScyllaMySQLNativeRow
+	var collect func(ScyllaMySQLNativeRow) error
+	if sourceArchive != nil {
+		collect = func(row ScyllaMySQLNativeRow) error {
+			archived = append(archived, row)
+			return nil
+		}
+	}
+	if err := checkScyllaMySQLRuntimePostWriteInventory(ctx, tx, i, baseline, runtimeRelations, collect); err != nil {
 		return zero, err
+	}
+	if sourceArchive != nil {
+		sources = func(ctx context.Context, consume func(ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error) error {
+			return sourceArchive(ctx, archived, consume)
+		}
 	}
 
 	var report ScyllaMySQLRuntimePostWriteAudit
@@ -165,7 +206,12 @@ func inspectScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i Scyll
 			}
 			view := report
 			view.RowCounts = maps.Clone(counts)
-			if err := inspect(view, input, readTable, readRoot); err != nil {
+			if err := inspect(view, input, readTable, readRoot, func(ctx context.Context) error {
+				if err := recheck(ctx); err != nil {
+					return err
+				}
+				return checkAccounts(ctx)
+			}); err != nil {
 				return err
 			}
 		}
@@ -234,7 +280,7 @@ func readScyllaMySQLRuntimePostWriteAuthority(ctx context.Context, tx *sql.Tx, i
 }
 
 func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, i ScyllaMySQLReturnIntent,
-	baseline ScyllaMySQLActivationBaseline, runtimeRelations []mysqlReverseRelation,
+	baseline ScyllaMySQLActivationBaseline, runtimeRelations []mysqlReverseRelation, archive func(ScyllaMySQLNativeRow) error,
 ) error {
 	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
 		return err
@@ -250,7 +296,7 @@ func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, 
 	if err != nil || !found || hashErr != nil || historySHA != i.VerifiedReconciliationSHA256 || history.Version != 2 {
 		return errScyllaMySQLRuntimePostWrite
 	}
-	digest, rows, err := digestScyllaMySQLArchive(ctx, tx)
+	digest, rows, err := visitScyllaMySQLArchive(ctx, tx, archive)
 	if err != nil || digest != i.Stage.Source.NativeEvidenceSHA256 || rows != stage.NativeRows {
 		return errScyllaMySQLRuntimePostWrite
 	}

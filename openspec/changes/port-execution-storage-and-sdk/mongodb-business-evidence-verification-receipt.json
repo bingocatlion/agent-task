@@ -212,5 +212,36 @@
       "mongodb-v25-insights-cli.log": "751942f03a3bc33cc41de333edf7d79daaa54baf039517737a8da071552b8720"
     },
     "nextIntegration": "Consume imported external observations in the native full business-domain overview with shared pricing, activity and reconciliation."
+  },
+  "sharedExecutionOverview": {
+    "date": "2026-12-16",
+    "baseline": "199ce4dc0483539e3ba37c80c9709bf197935231",
+    "verifiedSource": "11399d04e6bc31cadac056c015d10c7b7f176521",
+    "integratedCommit": "4560a7c7c3f99274ac243c9af2d6c3fe23e96a1c",
+    "integratedInternalTreeMatches": true,
+    "trackedBinaryDiffSHA256": "630d287c7a52d57a13da6a662cf53b1c360e45d4b646302648d1417353ab7a74",
+    "fixture": "Go race detector, actual MongoDB 7.0.34 single-member replica set, SQLite SQL regression, mounted fixed execution HTTP",
+    "verified": [
+      "SQL and MongoDB share the execution summary, trends, project attribution and pricing.",
+      "MongoDB v25 reads external execution observations in the same authorized snapshot as the delivery history. The tests cover revoked source history, project reassignment and exact attempt-window accounting.",
+      "Existing SQL report HTTP and fixed MongoDB Insight HTTP regressions passed. The full fixed report route remains gated pending complete tracker and delivery evidence."
+    ],
+    "initialHTTPSetup": "Missing generated web/native-chat. Staged available assets from the same chatbot source and reran all four packages.",
+    "topLevelPassed": 76,
+    "skippedMySQLWithoutIsolatedDSN": [
+      "TestBusinessDeliveryMetrics/mysql",
+      "TestAnalyticsMultiRepositoryMRCounts/mysql",
+      "TestAnalyticsPublicPricesMySQL"
+    ],
+    "exitCode": 0,
+    "cleanupExitCode": 0,
+    "evidenceSHA256": {
+      "mantis-report-overview-mongodb-fixture.log": "39ec5742517a77a1d4f2b16b29ef48d3ceec18ac7b6b58c8f19c555e7551f181",
+      "mantis-report-overview-mongodb-test.log": "fba75cc077f2d2208714fbeae39c9b476e4d499cf8cc9a324edd1d6d28f26399",
+      "mantis-report-overview-mongodb-assets.log": "19eaf43821a7660ec323a87c8457bf74823beb296c39f5e01aa8a683aa50f061",
+      "mantis-report-overview-mongodb-test-r2.log": "ff487ac04d2c55b63a2a80dac2faba0e32758ae7ca768f1e0d401a01924618ea",
+      "mantis-report-overview-mongodb-cleanup.log": "198eff31150f8a4058914f2133dc4220bd2aec636fc2b441db079e0831037f41"
+    },
+    "remaining": "MR tracker discovery and polling, authorized repository default-target classification, interaction and delivery reconciliation, weekly throughput, full report HTTP, and independent MySQL comparison."
   }
 }

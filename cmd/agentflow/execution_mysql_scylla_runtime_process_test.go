@@ -11,6 +11,7 @@ import (
 	"flag"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -285,7 +286,17 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 		call(http.MethodGet, runPath, nil, &run, http.StatusOK)
 		return run.Status == "succeeded" && run.Nodes["review"] != nil && run.Nodes["review"].Approval != nil
 	})
-	artifact, err := http.NewRequestWithContext(ctx, http.MethodGet, base+runPath+"/artifacts/report", nil)
+	var artifactID string
+	for _, item := range run.Artifacts {
+		if item.NodeID == "shell" && item.Name == "report" {
+			artifactID = item.ID
+			break
+		}
+	}
+	if artifactID == "" {
+		t.Fatalf("approved Run did not list its original Runner artifact among %d artifacts", len(run.Artifacts))
+	}
+	artifact, err := http.NewRequestWithContext(ctx, http.MethodGet, base+runPath+"/artifacts/"+url.PathEscape(artifactID), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

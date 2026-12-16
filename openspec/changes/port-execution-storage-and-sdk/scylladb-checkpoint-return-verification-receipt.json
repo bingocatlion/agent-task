@@ -752,5 +752,33 @@
       "evidence/fixture.log": "d3a429dd3660e16363f919fa198f92e6cb08f7bb13288149e19e7d1c2ac6a0b9",
       "evidence/cleanup.log": "827b03d468775d8c2a4946237708758723d734cc02f00f666ae1b83732dda0db"
     }
+  },
+  "archivedSQLResumeHistoricalPublicationFixture": {
+    "source": "8de1fe83a3e9cdb9f2e24b55d67ab1434ed78071",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "seconds": 193.07,
+    "scope": [
+      "Real Runner, approval, original artifact bytes and ordinary workspace archive in MySQL.",
+      "Additive native ScyllaDB write and exact replay in the isolated project.",
+      "Two independent auditor readbacks with the historical restore role locked.",
+      "Publication and replay with a proof-table-only publisher.",
+      "Independent seal verification after the publisher was dropped, including the original dispatch and streamed artifact bytes."
+    ],
+    "physicalAppendToIsolatedSourcePerformed": true,
+    "ordinaryMySQLWriterFenced": true,
+    "ordinaryScyllaDBWriterFenced": true,
+    "runtimeWriterAuthorized": false,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-8de1fe83.XodOUGIt",
+    "evidenceSHA256": {
+      "source.log": "55916240b6d82128a2b0b2a66ee10cae1729879b68797f8b276eb2b5560c480e",
+      "binaries.sha256": "04673cbac0edbf20de504e6e722ab34310c16213959328cb14eed4b0d495258d",
+      "evidence/test.log": "eab4e07ddee53e7ba239e9dccfb18edb2d74e1f102756a36d8d5c3f8e6512588",
+      "evidence/fixture.log": "3ebebfe5f9aaf793a7c94907cb126fb6e4d919fc15b6a4a83da2286ce2b0aef7",
+      "evidence/cleanup.log": "6318a34a69cdfbd6079c676416c974f3275ba980d26138a9ac23e797cb53ee28"
+    }
   }
 }

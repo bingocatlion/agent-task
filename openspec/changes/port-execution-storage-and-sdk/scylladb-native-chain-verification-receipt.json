@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-16",
+  "openSpecTask": "4.2",
+  "verifiedSource": "b1f1889b2546ca21248f5b247526fe6b474433ba",
+  "integratedCommit": "c2f3e530a481318993f0114ab905f922d87ac026",
+  "trackedDiffSHA256": "0d38bab8f1173669e6f4ccb534f18c51bb52605ed4cf979d747ffeb40b0afb24",
+  "fixture": "Isolated ScyllaDB 2025.1.17 single node with the current macOS arm64 execution and Runner 0.13.8 binaries. Real Worker process, Runner registration, and fixed HTTP handlers.",
+  "binarySHA256": {
+    "mantis-execution": "1d06d0b29664a0985c76abfb3a8f39325dcc92e58c6db25be997fca5f37c7ecb",
+    "mantis-runner": "fb44631f527c2dd568b3a7339554cc888f5eca27e185529b2c81c2ec474ed4c4"
+  },
+  "verified": [
+    "Published repository-free workflows may run two through sixteen sequential Shell nodes on a fixed capable Runner. Every subsequent task binds the original workspace identity and the preceding result.",
+    "A real Worker process terminated while the second task was running. Its successor inherited the same run and ticket at the next generation. The Runner retained the same execution attempt and workspace.",
+    "Two ordered log streams and two artifacts remained attached to the original Run. Cleanup released the original ticket and a dispatch replay returned the same Run.",
+    "Real ScyllaDB repository tests covered cancellation and failure without starting later nodes, a successful chain, and existing single-node approval, cancellation, and rework regressions."
+  ],
+  "tests": [
+    "TestBoundScriptReworkPreservesOriginalWorkspaceAndRejectsReplacement",
+    "TestScyllaExecutionBoundedAdmissionRecoversOnlyFixedNative",
+    "TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup",
+    "TestScyllaExecutionFixedNativeApprovalReadsV14ScriptWithoutEvidence",
+    "TestScyllaExecutionFixedNativeApprovalPreflightRejectsOversizedScript",
+    "TestScyllaExecutionFixedNativeCancelRequiresCapableRunner",
+    "TestScyllaExecutionFixedNativeCancelBeforePublish",
+    "TestScyllaExecutionFixedNativeCancelTakeover",
+    "TestScyllaExecutionFixedNativeCancelPendingApproval",
+    "TestScyllaExecutionFixedNativeCancelRework",
+    "TestNativeChainShapeAndEnvelope",
+    "TestScyllaExecutionFixedNativeChainStopsAndRetainsWorkspace",
+    "TestScyllaExecutionFixedNativeScriptRecoversAuthoritativeReceipt",
+    "TestScyllaExecutionFixedNativeScriptDeniesStartAfterTaskCancellation",
+    "TestScyllaBoundScriptReworkTaskSnapshot",
+    "TestScyllaNativeChainThroughHTTPAndProductionRunner"
+  ],
+  "subtestCount": 13,
+  "httpTestElapsedSeconds": 18.73,
+  "testExitCode": 0,
+  "buildExitCodes": [
+    0,
+    0
+  ],
+  "cleanupVerified": true,
+  "skips": 0,
+  "evidenceSHA256": {
+    "go-test.log": "16b8d3104052b8bb1ad30f57add87a6788096f20a34f36662479cf55b2edaae3",
+    "verification.log": "15f41aeec4bafee749b94dd3e6af6a13afefe86c1dcaa0d164603c3ad1781225",
+    "binary-sha256.log": "cf1fd96e493c9514c6b7eec57a30486b569a0ff61636fd80753deb85a6b219f9",
+    "docker-cleanup.log": "3796d290563db94c7a6aefd6fe514d5ea3b92093bde1ba8dd513f3b9985ba4ea",
+    "source-before.log": "4b9d550fdfc95f826d3a232cea426d683ca8b52da7f62417d63ae75ddd70f6ac",
+    "source-after.log": "4b9d550fdfc95f826d3a232cea426d683ca8b52da7f62417d63ae75ddd70f6ac",
+    "integration-build.log": "b002ae24c2b728e0f5459a0186d3b7661599dae132ae22f91ba92eeb354bef31",
+    "integration-guard.log": "d79efc388ec8846782f61a6c621a9ea56c6c168c6d29cb740e7e783a99fb3899"
+  },
+  "remaining": "General workflow DAGs, multi-node approval or rework, automated scheduling of these chains, repository and Agent execution in the chain, reverse migration, and target-topology acceptance.",
+  "integratedGuard": {
+    "buildExitCode": 0,
+    "testExitCode": 0,
+    "tests": [
+      "TestNativeChainShapeAndEnvelope",
+      "TestScyllaMySQLCurrentCheckpointRequiresApprovedPointer",
+      "TestScyllaMySQLCurrentCheckpointStream",
+      "TestBoundScriptReworkPreservesOriginalWorkspaceAndRejectsReplacement",
+      "TestFixedMRGitHubMainline"
+    ],
+    "skips": 0
+  }
+}

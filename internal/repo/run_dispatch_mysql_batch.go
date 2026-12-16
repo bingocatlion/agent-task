@@ -92,6 +92,18 @@ func (r *RunsRepo) executeMySQLDispatchGroup(scope mysqlDispatchScope, group []*
 func (r *RunsRepo) writeMySQLDispatchGroup(scope mysqlDispatchScope, group []*mysqlDispatchRequest, timing *sqlDispatchTiming) ([]domain.Run, bool, error) {
 	db := r.DB.Session(&gorm.Session{SkipDefaultTransaction: true})
 	preparing := timing.start()
+	headers := make([]map[string]any, 0, len(group))
+	var nodes []map[string]any
+	for _, req := range group {
+		headers = append(headers, runRowValues(req.run))
+		for id, node := range req.run.Nodes {
+			if node != nil {
+				nodes = append(nodes, runNodeRowValues(req.run.ID, id, node))
+			}
+		}
+	}
+	timing.record("sql_batch_prepare_rows", preparing)
+	preparing = timing.start()
 	info, err := newAdmissionScope(db).runner(scope.runner)
 	if err != nil {
 		return nil, false, err
@@ -108,7 +120,7 @@ func (r *RunsRepo) writeMySQLDispatchGroup(scope mysqlDispatchScope, group []*my
 	}
 	defer func() { _ = tx.Rollback().Error }()
 
-	runs, err := r.insertMySQLDispatchGroup(tx, scope, bucket, group, timing)
+	runs, err := r.insertMySQLDispatchGroup(tx, scope, bucket, group, headers, nodes, timing)
 	started = timing.start()
 	if err != nil {
 		rollback := tx.Rollback().Error
@@ -130,9 +142,18 @@ func isMySQLDispatchPacketTooLarge(err error) bool {
 	return errors.Is(err, mysql.ErrPktTooLarge) || (errors.As(err, &serverErr) && serverErr.Number == 1153)
 }
 
-func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScope, bucket string, group []*mysqlDispatchRequest, timing *sqlDispatchTiming) ([]domain.Run, error) {
+func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScope, bucket string, group []*mysqlDispatchRequest,
+	headers, nodes []map[string]any, timing *sqlDispatchTiming,
+) ([]domain.Run, error) {
 	started := timing.start()
-	err := lockAdmissionGate(r.deps, tx, bucket)
+	// Existing buckets need only the row lock. A bucket's first allocation
+	// uses the original insert-and-lock protocol. This transaction uses READ
+	// COMMITTED, so a missing-row probe does not hold a gap lock.
+	var existing runAdmissionLockRow
+	err := r.locking(tx.Where("id = ?", bucket)).Take(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = lockAdmissionGate(r.deps, tx, bucket)
+	}
 	timing.record("sql_gate", started)
 	if err != nil {
 		return nil, err
@@ -194,9 +215,8 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 
 	started = timing.start()
 	runs := make([]domain.Run, 0, len(group))
-	headers := make([]map[string]any, 0, len(group))
-	var nodes, events []map[string]any
-	for _, req := range group {
+	var events []map[string]any
+	for index, req := range group {
 		run := req.run
 		run.ConcurrencyExempt, run.AdmissionState = info.personal, "held"
 		if limit > 0 && (queued || occupied >= limit) {
@@ -207,12 +227,7 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 			occupied++
 		}
 		runs = append(runs, run)
-		headers = append(headers, runRowValues(run))
-		for id, node := range run.Nodes {
-			if node != nil {
-				nodes = append(nodes, runNodeRowValues(run.ID, id, node))
-			}
-		}
+		setRunAdmissionRowValues(headers[index], run)
 		for i, event := range run.Events {
 			if err := r.notifications.enqueueRunNotifications(tx, run, event, int64(i)); err != nil {
 				return nil, err
@@ -230,7 +245,10 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 		if len(rows.rows) == 0 {
 			continue
 		}
-		if err := tx.Table(rows.table).Create(rows.rows).Error; err != nil {
+		writeStarted := timing.start()
+		err := tx.Table(rows.table).Create(rows.rows).Error
+		timing.record("sql_batch_write_"+rows.table, writeStarted)
+		if err != nil {
 			return nil, fmt.Errorf("write MySQL dispatch %s: %w", rows.table, err)
 		}
 	}

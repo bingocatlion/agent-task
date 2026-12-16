@@ -67,25 +67,38 @@ func runFromRow(row runRow) domain.Run {
 }
 
 func runRowValues(run domain.Run) map[string]any {
-	return map[string]any{
-		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status, "revision": run.Revision,
+	values := map[string]any{
+		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "revision": run.Revision,
 		"input": run.Input, "human_context": run.HumanContext,
 		"quota_project_id": strings.TrimSpace(run.ExecutionContext.ProjectID), "quota_parent_run_id": strings.TrimSpace(run.ExecutionContext.ParentRunID),
-		"quota_exempt": run.ConcurrencyExempt, "admission_state": run.AdmissionState, "queue_entered_at": timePtr(run.QueueEnteredAt),
-		"quota_bucket":     runAdmissionBucketKey(run),
-		"cancel_requested": run.CancelRequested, "pause_requested": run.PauseRequested, "sandbox_id": run.SandboxID,
+		"sandbox_id": run.SandboxID,
 		"repository": jsonBytes(run.Repository),
 		// master 的 repositoriesJSON：空集合写 SQL NULL 而不是 '[]'。
 		"repositories": repositoriesJSONValue(run.Repositories), "snapshot": jsonBytes(run.WorkflowSnapshot),
 		"execution_context": jsonBytes(run.ExecutionContext), "usage_json": jsonBytes(run.Usage),
 		"tool_calls": run.ToolCalls, "telemetry_sequence": run.TelemetrySequence, "log_sequence": run.LogSequence,
-		"owner_instance_id": run.OwnerInstanceID, "lease_until": timePtr(run.LeaseUntil),
 		"execution_generation": run.Generation, "workspace_host": run.WorkspaceHost, "workspace_root": run.WorkspaceRoot,
 		"workspace_cleaned_at":         timePtr(run.WorkspaceCleanedAt),
 		"workspace_cleanup_not_before": timePtr(run.WorkspaceCleanupNotBefore),
 		"workspace_editor_id":          run.WorkspaceEditorID, "workspace_edit_until": timePtr(run.WorkspaceEditUntil),
 		"created_at": timePtr(run.CreatedAt), "updated_at": timePtr(run.UpdatedAt),
 	}
+	setRunAdmissionRowValues(values, run)
+	return values
+}
+
+// Admission can change these fields after a dispatch's immutable payload has
+// been encoded. The normal row writer and the batch publisher use the same mapping.
+func setRunAdmissionRowValues(values map[string]any, run domain.Run) {
+	values["status"] = run.Status
+	values["quota_exempt"] = run.ConcurrencyExempt
+	values["quota_bucket"] = runAdmissionBucketKey(run)
+	values["admission_state"] = run.AdmissionState
+	values["queue_entered_at"] = timePtr(run.QueueEnteredAt)
+	values["cancel_requested"] = run.CancelRequested
+	values["pause_requested"] = run.PauseRequested
+	values["owner_instance_id"] = run.OwnerInstanceID
+	values["lease_until"] = timePtr(run.LeaseUntil)
 }
 
 func takeRun(db *gorm.DB, id string) (runRow, bool) {

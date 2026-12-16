@@ -63,10 +63,13 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
   });
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_sql_gate;dur=21.017, ' +
     'execution_dispatch_sql_prepare;dur=3.515, execution_dispatch_sql_finish;dur=0.635, ' +
-    'execution_dispatch_sql_batch_wait;dur=1.125, execution_dispatch_sql_batch_persist;dur=2.515'), {
+    'execution_dispatch_sql_batch_wait;dur=1.125, execution_dispatch_sql_batch_persist;dur=2.515, ' +
+    'execution_dispatch_sql_batch_bucket_lookup;dur=0.750, execution_dispatch_sql_batch_admission_lookup;dur=2.015, ' +
+    'execution_dispatch_sql_batch_receipt_insert;dur=0.745'), {
     stages: { execution_dispatch_sql_gate: 21.017, execution_dispatch_sql_prepare: 3.515,
       execution_dispatch_sql_finish: 0.635, execution_dispatch_sql_batch_wait: 1.125,
-      execution_dispatch_sql_batch_persist: 2.515 },
+      execution_dispatch_sql_batch_persist: 2.515, execution_dispatch_sql_batch_bucket_lookup: 0.75,
+      execution_dispatch_sql_batch_admission_lookup: 2.015, execution_dispatch_sql_batch_receipt_insert: 0.745 },
     invalid: [],
   });
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_attach;dur=-1'), {

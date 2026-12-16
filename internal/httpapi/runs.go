@@ -284,15 +284,19 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		}
 		req.ProjectID = strings.TrimSpace(req.ProjectID)
 		var project domain.Project
+		stageStart := timing.markTime()
 		if req.ProjectID != "" {
 			var ok bool
 			project, ok = h.executionProject(req.ProjectID)
+			timing.recordElapsed("execution_dispatch_project", stageStart)
 			if !ok {
 				respond(c, fmt.Errorf("project %q not found", req.ProjectID))
 				return
 			}
 		}
+		stageStart = timing.markTime()
 		workflow, workflowFound := h.workflowCatalog().Workflow(strings.TrimSpace(req.WorkflowID))
+		timing.recordElapsed("execution_dispatch_workflow", stageStart)
 		if h.executionProjectID != "" && (!workflowFound || workflow.ProjectID != h.executionProjectID) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "workflow is outside the authorized execution project"})
 			return
@@ -317,9 +321,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				return
 			}
 		}
+		stageStart = timing.markTime()
 		if !h.requireProjectWriter(c, req.ProjectID, workflowProject) {
 			return
 		}
+		timing.recordElapsed("execution_dispatch_writer", stageStart)
 		executionContext := domain.TelemetryContext{ProjectID: req.ProjectID, ResponsibleUserID: project.OwnerID}
 		if current, ok := h.requestUser(r, true); ok {
 			executionContext.ResponsibleUserID = current.ID
@@ -352,7 +358,9 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				return
 			}
 			dispatch = runstore.Dispatch{ProjectID: req.ProjectID, DispatchKey: *req.DispatchKey, Fingerprint: fingerprint}
+			stageStart = timing.markTime()
 			existing, err := h.dispatches.RunForDispatch(dispatch.ProjectID, dispatch.DispatchKey, dispatch.Fingerprint)
+			timing.recordElapsed("execution_dispatch_replay_lookup", stageStart)
 			if err == nil {
 				if timing != nil {
 					timing.finishStage()
@@ -368,8 +376,11 @@ func (h *runsHandlers) runs(c *gin.Context) {
 		if req.RunnerID != nil {
 			id := strings.TrimSpace(*req.RunnerID)
 			team := h.runnerTeamAccess()
+			stageStart = timing.markTime()
 			runner, found := team.Runner(id)
-			if req.ProjectID == "" || id == "" || !found || !team.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID) {
+			allowed := req.ProjectID != "" && id != "" && found && team.CanUseRunner(runner, req.ProjectID, executionContext.ResponsibleUserID)
+			timing.recordElapsed("execution_dispatch_target", stageStart)
+			if !allowed {
 				c.JSON(http.StatusForbidden, gin.H{"error": "项目无权使用指定的执行机器", "code": "runner_denied"})
 				return
 			}

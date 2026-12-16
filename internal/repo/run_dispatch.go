@@ -137,8 +137,9 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 		}
 	}
 	if r.isMySQL() && r.scyllaMySQLRuntime == nil {
-		if scope, eligible := mysqlDispatchBatchScope(run, entry); eligible {
-			request := &mysqlDispatchRequest{run: run, entry: entry, timing: timing, done: make(chan mysqlDispatchOutcome, 1)}
+		if scope, snapshotBytes := mysqlDispatchBatchScope(run, entry); snapshotBytes > 0 {
+			request := &mysqlDispatchRequest{run: run, entry: entry, snapshotBytes: snapshotBytes, timing: timing,
+				done: make(chan mysqlDispatchOutcome, 1)}
 			if out, submitted := r.mysqlDispatch.submit(scope, request, r.executeMySQLDispatchGroup); submitted {
 				return out.run, out.created, out.err
 			}

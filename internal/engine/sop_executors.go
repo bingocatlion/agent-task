@@ -244,6 +244,11 @@ func followsSOPExecutorDefault(node domain.WorkflowNode, role domain.AgentDefini
 }
 
 func (e *Engine) planSOPExecutors(wf domain.WorkflowDefinition, ec domain.TelemetryContext, preflight bool) (map[string]domain.AssistantDefaults, []SOPExecutorRequirement, error) {
+	// Only agent nodes consume executor defaults. Script and approval runs
+	// can produce the empty plan without opening Runner or account records.
+	if !slices.ContainsFunc(wf.Nodes, func(node domain.WorkflowNode) bool { return node.Type == "agent" }) {
+		return map[string]domain.AssistantDefaults{}, []SOPExecutorRequirement{}, nil
+	}
 	return e.planSOPExecutorsWithAccess(wf, ec, e.sopExecutorAccess(ec), preflight)
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -335,9 +336,18 @@ func (h *evolutionHandlers) snoozeFinding(c *gin.Context) {
 // loadWindowRuns returns full states of the project's terminal business runs
 // in the window, newest first. Replays are already excluded by the store.
 func (h *evolutionHandlers) loadWindowRuns(projectID string, days, limit int) []domain.Run {
-	summaries, err := h.repo.RunSummariesFor(domain.AnalyticsFilter{ProjectID: projectID, From: time.Now().UTC().AddDate(0, 0, -days)}, "")
+	runs, _ := h.queryEvolutionWindowRuns(projectID, days, limit)
+	return runs
+}
+
+func (h *evolutionHandlers) queryEvolutionWindowRuns(projectID string, days, limit int) ([]domain.Run, error) {
+	reader, ok := h.runHTTPStorage().(runstore.RunSummaryReader)
+	if !ok {
+		return nil, errEvolutionRunStorageUnavailable
+	}
+	summaries, err := reader.RunSummariesFor(domain.AnalyticsFilter{ProjectID: projectID, From: time.Now().UTC().AddDate(0, 0, -days)}, "")
 	if err != nil {
-		return nil
+		return nil, errEvolutionRunStorageUnavailable
 	}
 	sort.SliceStable(summaries, func(i, j int) bool { return summaries[i].CreatedAt.After(summaries[j].CreatedAt) })
 	out := make([]domain.Run, 0, min(len(summaries), limit))
@@ -351,13 +361,16 @@ func (h *evolutionHandlers) loadWindowRuns(projectID string, days, limit int) []
 		if s.ExecutionContext.ProjectID != "" && s.ExecutionContext.ProjectID != projectID {
 			continue
 		}
-		run, ok := h.repo.RunState(s.ID)
-		if !ok {
+		run, status := h.readEvolutionRun(s.ID, projectID)
+		if status == http.StatusServiceUnavailable {
+			return nil, errEvolutionRunStorageUnavailable
+		}
+		if status != http.StatusOK || !domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() {
 			continue
 		}
 		out = append(out, run)
 	}
-	return out
+	return out, nil
 }
 
 // evolvableAgent resolves a stored role the evolution flow may rewrite.

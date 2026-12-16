@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"net/http"
 	"reflect"
 
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
+	"agentflow/internal/runstore"
 )
 
 type evoReleaseEvalDimension struct {
@@ -38,13 +40,17 @@ type evoProposalDetailResponse struct {
 // does not combine unrelated models or evaluation policies.
 func (h *evolutionHandlers) releaseEvaluation(p domain.EvoProposal) *evoReleaseEvaluation {
 	var first *evoReleaseEvaluation
+	evals := h.runEvaluations()
+	if h.runHTTP != nil {
+		evals, _ = h.runHTTP.(runstore.Evaluations)
+	}
 	for _, r := range p.Replays {
 		if r.FinishedAt.IsZero() || r.Outcome == "" || r.Outcome == domain.EvoOutcomeBlocked || r.SourceRunID == "" || r.RunID == "" {
 			continue
 		}
-		source, hasSource := h.repo.RunState(r.SourceRunID)
-		replay, hasReplay := h.repo.RunState(r.RunID)
-		if !hasSource || !hasReplay || h.runProject(source) != p.ProjectID || h.runProject(replay) != p.ProjectID ||
+		source, sourceStatus := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
+		replay, replayStatus := h.readEvolutionRun(r.RunID, p.ProjectID)
+		if sourceStatus != http.StatusOK || replayStatus != http.StatusOK ||
 			!replay.ExecutionContext.IsEvolutionReplay() || replay.ExecutionContext.EvolutionReplayID != r.ID ||
 			!domain.TerminalRunStatus(source.Status) || !domain.TerminalRunStatus(replay.Status) ||
 			evolution.RunScore(source) != r.SourceScore || evolution.RunScore(replay) != r.Score ||
@@ -55,8 +61,11 @@ func (h *evolutionHandlers) releaseEvaluation(p domain.EvoProposal) *evoReleaseE
 		if first == nil {
 			first = pair
 		}
-		before, beforeOK := h.runEvaluations().LatestRunEval(source.ID)
-		after, afterOK := h.runEvaluations().LatestRunEval(replay.ID)
+		if evals == nil {
+			continue
+		}
+		before, beforeOK := evals.LatestRunEval(source.ID)
+		after, afterOK := evals.LatestRunEval(replay.ID)
 		if !beforeOK || !afterOK || !evoRunSettledBy(source, before.CreatedAt) || !evoRunSettledBy(replay, after.CreatedAt) {
 			continue
 		}

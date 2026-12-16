@@ -596,10 +596,18 @@ func deadlineMillis(t time.Time) int64 {
 }
 
 func (r *RunsRepo) RunState(runID string) (domain.Run, bool) {
+	run, err := r.ReadRunSnapshot(runID)
+	return run, err == nil && run.ID != ""
+}
+
+func (r *RunsRepo) ReadRunSnapshot(runID string) (domain.Run, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	run, err := r.loadRun(ctx, runID)
-	return run, err == nil
+	if errors.Is(err, runstore.ErrRunDispatchNotFound) || errors.Is(err, runstore.ErrRunDispatchDeleted) {
+		return domain.Run{}, nil
+	}
+	return run, err
 }
 
 func (r *RunsRepo) loadRun(ctx context.Context, id string) (domain.Run, error) {

@@ -328,9 +328,9 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 		if r.Outcome == "" || r.Outcome == domain.EvoOutcomeBlocked || r.RunID == "" || r.SourceRunID == "" {
 			continue
 		}
-		src, okS := h.repo.RunState(r.SourceRunID)
-		rep, okR := h.repo.RunState(r.RunID)
-		if !okS || !okR {
+		src, sourceStatus := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
+		rep, replayStatus := h.readEvolutionRun(r.RunID, p.ProjectID)
+		if sourceStatus != http.StatusOK || replayStatus != http.StatusOK {
 			continue
 		}
 		o := summarizeRunOutputForJudge(src)

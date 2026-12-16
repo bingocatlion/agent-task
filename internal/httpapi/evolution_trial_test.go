@@ -200,9 +200,9 @@ func TestEvolutionPlansOnlySameProjectSamples(t *testing.T) {
 		}
 	}
 	env.seedRun(t, "evo-same-project", "failed", "failed", "test failed")
-	plans := env.h.planReplays(domain.EvoProposal{ProjectID: "evo-p"}, domain.EvoFinding{SampleRunIDs: []string{"evo-other-failed", "evo-same-project"}}, asset)
-	if len(plans) != 1 || plans[0].Run.ID != "evo-same-project" {
-		t.Fatalf("cross-project samples selected: %+v", plans)
+	plans, err := env.h.planReplays(domain.EvoProposal{ProjectID: "evo-p"}, domain.EvoFinding{SampleRunIDs: []string{"evo-other-failed", "evo-same-project"}}, asset)
+	if err != nil || len(plans) != 1 || plans[0].Run.ID != "evo-same-project" {
+		t.Fatalf("cross-project samples selected: %+v, %v", plans, err)
 	}
 }
 

@@ -432,19 +432,25 @@ func (r *RunsRepo) RunWithNodes(id string) (domain.Run, error) {
 // loading the entire log history on every state transition only makes long
 // runs progressively slower.
 func (r *RunsRepo) RunState(id string) (domain.Run, bool) {
-	return r.runState(id, true)
+	run, err := r.ReadRunSnapshot(id)
+	return run, err == nil && run.ID != ""
+}
+
+func (r *RunsRepo) ReadRunSnapshot(id string) (domain.Run, error) {
+	return r.readRunState(id, true)
 }
 
 // RunProgress is the execution state without artifact bodies. Polling and
 // observation writes use it, while consumers of files can still load them.
 func (r *RunsRepo) RunProgress(id string) (domain.Run, bool) {
-	return r.runState(id, false)
+	run, err := r.readRunState(id, false)
+	return run, err == nil && run.ID != ""
 }
 
-func (r *RunsRepo) runState(id string, withArtifactContents bool) (domain.Run, bool) {
+func (r *RunsRepo) readRunState(id string, withArtifactContents bool) (domain.Run, error) {
 	run, err := r.RunWithNodes(id)
 	if err != nil || run.ID == "" {
-		return domain.Run{}, false
+		return domain.Run{}, err
 	}
 	// Engine decisions only need nodes, events and artifacts. Loading thousands
 	// of historical telemetry rows on every lease/heartbeat-adjacent state read
@@ -453,7 +459,7 @@ func (r *RunsRepo) runState(id string, withArtifactContents bool) (domain.Run, b
 	// Live telemetry still lands through the observation queue (sequence comes
 	// from the header); the paginated API keeps the history.
 	if err := r.loadRunEvents(&run); err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, err
 	}
 	if withArtifactContents {
 		err = r.loadArtifactContents(&run)
@@ -461,9 +467,9 @@ func (r *RunsRepo) runState(id string, withArtifactContents bool) (domain.Run, b
 		err = r.loadArtifactMeta(&run)
 	}
 	if err != nil {
-		return domain.Run{}, false
+		return domain.Run{}, err
 	}
-	return run, true
+	return run, nil
 }
 
 // RunView returns header/nodes/artifacts for the UI without hydrating logs.

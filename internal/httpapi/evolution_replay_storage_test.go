@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+)
+
+type replaySnapshotFixture struct {
+	*repo.RunsRepo
+	unavailableID string
+}
+
+func (r *replaySnapshotFixture) ReadRunSnapshot(id string) (domain.Run, error) {
+	if id == r.unavailableID {
+		return domain.Run{}, errors.New("snapshot storage unavailable")
+	}
+	return r.RunsRepo.ReadRunSnapshot(id)
+}
+
+func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID, proposalID = "evo-p", "evp-selected-lifecycle"
+	project, _ := env.store.Project(projectID)
+	must(selected.PutProject(project))
+	must(selected.PutAgent(env.agent))
+	must(selected.PutWorkflow(env.wf))
+	worker := engine.NewWithExecutionRuntime(env.store, runtime.NewManager(t.TempDir()), selected.CatalogRepo, selected.CatalogRepo,
+		engine.ExecutionConfiguration{Projects: selected.ProjectsRepo},
+		engine.ExecutionRuntimeStores{Lifecycle: selected.RunsRepo, Admission: selected.RunsRepo, Artifacts: selected.RunsRepo, Timeline: selected.RunsRepo})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		must(worker.Drain(ctx))
+	})
+	reads := &replaySnapshotFixture{RunsRepo: selected.RunsRepo}
+	d := &deps{repo: env.store, engine: worker}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: reads, Workflows: selected.CatalogRepo}.configure(d)
+	h := newEvolutionHandlers(d)
+	asset, ok := h.loadAsset(domain.EvoAssetAgent, env.agent.ID)
+	if !ok {
+		t.Fatal("missing proposal asset")
+	}
+	const sourceID, regressionID = "selected-replay-source", "selected-regression-sample"
+	source := env.seedRun(t, sourceID, "succeeded", "succeeded", "")
+	source.Status, source.Input = "failed", "selected failing input"
+	source.Nodes["code"].Status = "failed"
+	must(selected.PutRun(source))
+	regression := source
+	regression.ID, regression.Status = regressionID, "succeeded"
+	regression.Nodes = map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded"}}
+	must(selected.PutRun(regression))
+	foreign := source
+	foreign.ID, foreign.ExecutionContext.ProjectID = "selected-foreign-run", "foreign-project"
+	must(selected.PutRun(foreign))
+
+	now := time.Now().UTC()
+	p := domain.EvoProposal{ID: proposalID, ProjectID: projectID, AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID,
+		Status: domain.EvoProposalValidating, ExpectedReplays: 1, CreatedAt: now, UpdatedAt: now}
+	must(env.store.PutEvoProposal(p))
+	finding := domain.EvoFinding{SampleRunIDs: []string{sourceID, foreign.ID}}
+	reads.unavailableID = sourceID
+	if plans, err := h.planReplays(p, finding, asset); !errors.Is(err, errEvolutionRunStorageUnavailable) || len(plans) != 0 {
+		t.Fatalf("plan during selected snapshot outage: plans=%+v err=%v", plans, err)
+	}
+	reads.unavailableID = ""
+	plans, err := h.planReplays(p, finding, asset)
+	must(err)
+	if len(plans) != 2 || plans[0].Run.ID != sourceID || plans[0].Run.Input != source.Input ||
+		plans[0].Group != domain.EvoGroupDiagnosis || plans[1].Run.ID != regressionID || plans[1].Group != domain.EvoGroupRegression {
+		t.Fatalf("selected replay plans = %+v", plans)
+	}
+	h.startReplay(p, plans[0], asset, domain.EvoAssetOverride{}, env.user)
+	replays := env.store.EvoReplays(proposalID)
+	if len(replays) != 1 || replays[0].RunID == "" {
+		t.Fatalf("replay did not start: %+v", replays)
+	}
+	runID := replays[0].RunID
+	deadline := time.Now().Add(8 * time.Second)
+	var result domain.Run
+	for time.Now().Before(deadline) {
+		result, err = selected.ReadRunSnapshot(runID)
+		must(err)
+		if domain.TerminalRunStatus(result.Status) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if result.Status != "succeeded" || result.ExecutionContext.EvolutionReplayID != replays[0].ID {
+		t.Fatalf("selected engine result status=%q context=%+v nodes=%+v", result.Status, result.ExecutionContext, result.Nodes)
+	}
+	foreign.ID = runID
+	must(env.store.PutRun(foreign))
+	for _, id := range []string{runID, sourceID} {
+		reads.unavailableID = id
+		pending := h.sweepProposal(p, time.Now().UTC())
+		stillPending := env.store.EvoReplays(proposalID)
+		if pending.Status != domain.EvoProposalValidating || len(stillPending) != 1 ||
+			stillPending[0].Outcome != "" || !stillPending[0].FinishedAt.IsZero() {
+			t.Fatalf("snapshot outage settled proposal: status=%s replays=%+v", pending.Status, stillPending)
+		}
+	}
+	reads.unavailableID = ""
+	settled := h.sweepProposal(p, time.Now().UTC())
+	if settled.Status != domain.EvoProposalPending || len(settled.Replays) != 1 ||
+		settled.Replays[0].RunID != runID || settled.Replays[0].Outcome != domain.EvoOutcomeFixed ||
+		settled.Replays[0].SourceScore != 0 || settled.Replays[0].Score != 2 {
+		t.Fatalf("proposal settlement = %+v", settled)
+	}
+}

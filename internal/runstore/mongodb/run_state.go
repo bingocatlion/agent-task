@@ -20,8 +20,16 @@ import (
 var errRunNotFound = errors.New("run not found")
 
 func (r *RunsRepo) RunState(id string) (domain.Run, bool) {
+	run, err := r.ReadRunSnapshot(id)
+	return run, err == nil && run.ID != ""
+}
+
+func (r *RunsRepo) ReadRunSnapshot(id string) (domain.Run, error) {
 	run, err := r.runView(id, runState)
-	return run, err == nil
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.Run{}, nil
+	}
+	return run, err
 }
 
 func (r *RunsRepo) RunProgress(id string) (domain.Run, bool) {

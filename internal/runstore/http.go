@@ -27,6 +27,12 @@ type RunDetailsReader interface {
 	RunView(id string) (domain.Run, bool)
 }
 
+// RunSnapshotReader loads the durable state, events, and artifacts used by
+// replay validation. An absent run has an empty ID and no error.
+type RunSnapshotReader interface {
+	ReadRunSnapshot(id string) (domain.Run, error)
+}
+
 // RunSummaryReader supplies list-safe execution summaries in newest-first
 // order, with the requested project and responsible-user filters applied.
 type RunSummaryReader interface {

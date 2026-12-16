@@ -1,13 +1,17 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 
 	"github.com/gin-gonic/gin"
 )
+
+var errEvolutionRunStorageUnavailable = errors.New("运行存储暂不可用")
 
 // Replay comparison: what one replay ran and how each node ended against
 // the source run, so a reviewer can see what the candidate body changed
@@ -144,8 +148,20 @@ func (h *evolutionHandlers) replayCompare(c *gin.Context) {
 }
 
 func (h *evolutionHandlers) readReplayComparisonRun(id, projectID string) (domain.Run, int) {
-	runs := h.runHTTPStorage()
-	run, err := runs.RunWithNodes(id)
+	run, err := h.runHTTPStorage().RunWithNodes(id)
+	return h.scopeEvolutionRun(id, projectID, run, err)
+}
+
+func (h *evolutionHandlers) readEvolutionRun(id, projectID string) (domain.Run, int) {
+	reader, ok := h.runHTTPStorage().(runstore.RunSnapshotReader)
+	if !ok {
+		return domain.Run{}, http.StatusServiceUnavailable
+	}
+	run, err := reader.ReadRunSnapshot(id)
+	return h.scopeEvolutionRun(id, projectID, run, err)
+}
+
+func (h *evolutionHandlers) scopeEvolutionRun(id, projectID string, run domain.Run, err error) (domain.Run, int) {
 	if err != nil {
 		return domain.Run{}, http.StatusServiceUnavailable
 	}
@@ -157,7 +173,7 @@ func (h *evolutionHandlers) readReplayComparisonRun(id, projectID string) (domai
 	}
 	runProject := strings.TrimSpace(run.ExecutionContext.ProjectID)
 	if runProject == "" {
-		scope, found, err := runs.RunAccess(id)
+		scope, found, err := h.runHTTPStorage().RunAccess(id)
 		if err != nil {
 			return domain.Run{}, http.StatusServiceUnavailable
 		}

@@ -166,7 +166,11 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.failProposal(p, "资产已删除")
 		return
 	}
-	plans := h.planReplays(p, finding, asset)
+	plans, err := h.planReplays(p, finding, asset)
+	if err != nil {
+		h.failProposal(p, err.Error())
+		return
+	}
 	for _, plan := range plans {
 		if err := h.engine.ValidateEvolutionReplay(plan.Run); err != nil {
 			h.failProposal(p, "样本 "+plan.Run.ID+" 不可回放："+err.Error())
@@ -231,14 +235,17 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 
 // planReplays picks diagnosis / holdout failures from the finding, pinned
 // samples and recent clean successes that used the asset.
-func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.EvoFinding, asset evoAsset) []evolution.SamplePlan {
+func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.EvoFinding, asset evoAsset) ([]evolution.SamplePlan, error) {
 	failing := []domain.Run{}
 	for _, id := range finding.SampleRunIDs {
 		if len(failing) >= evolution.MaxDiagnosisSamples+evolution.MaxHoldoutSamples+2 {
 			break
 		}
-		run, ok := h.repo.RunState(id)
-		if !ok || h.runProject(run) != p.ProjectID || run.ExecutionContext.IsEvolutionReplay() {
+		run, status := h.readEvolutionRun(id, p.ProjectID)
+		if status == http.StatusServiceUnavailable {
+			return nil, errEvolutionRunStorageUnavailable
+		}
+		if status != http.StatusOK || run.ExecutionContext.IsEvolutionReplay() {
 			continue
 		}
 		if score := evolution.RunScore(run); score == 0 || score == 1 || evolution.FeedbackSample(run, finding) {
@@ -247,15 +254,18 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 	}
 	pinned := []domain.Run{}
 	for _, sample := range h.repo.EvoSamples(p.ProjectID) {
-		run, ok := h.repo.RunState(sample.RunID)
-		if ok && h.runProject(run) == p.ProjectID && h.runUsesAsset(run, asset) && evolution.RunScore(run) == 2 {
+		run, status := h.readEvolutionRun(sample.RunID, p.ProjectID)
+		if status == http.StatusServiceUnavailable {
+			return nil, errEvolutionRunStorageUnavailable
+		}
+		if status == http.StatusOK && !run.ExecutionContext.IsEvolutionReplay() && h.runUsesAsset(run, asset) && evolution.RunScore(run) == 2 {
 			pinned = append(pinned, run)
 		}
 	}
 	succeeded := []domain.Run{}
 	seen := map[string]bool{}
 	consider := func(run domain.Run) {
-		if seen[run.ID] || h.runProject(run) != p.ProjectID || run.ExecutionContext.IsEvolutionReplay() || evolution.RunScore(run) != 2 || !h.runUsesAsset(run, asset) {
+		if seen[run.ID] || run.ExecutionContext.IsEvolutionReplay() || evolution.RunScore(run) != 2 || !h.runUsesAsset(run, asset) {
 			return
 		}
 		seen[run.ID] = true
@@ -263,16 +273,24 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 	}
 	since := time.Now().UTC().AddDate(0, 0, -evoSampleWindowDays)
 	for _, id := range h.repo.RunIDsPinnedTo(asset.Kind, asset.ID, since, 40) {
-		if run, ok := h.repo.RunState(id); ok {
+		run, status := h.readEvolutionRun(id, p.ProjectID)
+		if status == http.StatusServiceUnavailable {
+			return nil, errEvolutionRunStorageUnavailable
+		}
+		if status == http.StatusOK {
 			consider(run)
 		}
 	}
 	if len(succeeded) < evolution.MaxRegressionSamples {
-		for _, run := range h.loadWindowRuns(p.ProjectID, evoSampleWindowDays, 60) {
+		window, err := h.queryEvolutionWindowRuns(p.ProjectID, evoSampleWindowDays, 60)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range window {
 			consider(run)
 		}
 	}
-	return evolution.PlanSamples(failing, succeeded, pinned)
+	return evolution.PlanSamples(failing, succeeded, pinned), nil
 }
 
 func (h *evolutionHandlers) runUsesAsset(run domain.Run, asset evoAsset) bool {
@@ -393,7 +411,7 @@ func (h *evolutionHandlers) proposalPreferences(p domain.EvoProposal) []string {
 func (h *evolutionHandlers) resolveRefineActor(p domain.EvoProposal) (domain.User, bool) {
 	var wf domain.WorkflowDefinition
 	if strings.TrimSpace(p.WorkflowID) != "" {
-		if loaded, ok := h.repo.Workflow(p.WorkflowID); ok {
+		if loaded, ok := h.workflowCatalog().Workflow(p.WorkflowID); ok && domain.CatalogVisible(loaded.ProjectID, loaded.Shared, p.ProjectID) {
 			wf = loaded
 		}
 	}
@@ -469,8 +487,12 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 	hiddenTokCount := 0
 
 	for _, r := range prevReplays {
-		src, loaded := h.repo.RunState(r.SourceRunID)
-		if loaded {
+		src, status := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
+		if status == http.StatusServiceUnavailable {
+			h.failProposal(p, errEvolutionRunStorageUnavailable.Error())
+			return
+		}
+		if status == http.StatusOK {
 			if err := h.engine.ValidateEvolutionReplay(src); err == nil {
 				plans = append(plans, evolution.SamplePlan{Group: r.Group, Run: src})
 			}
@@ -532,16 +554,16 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 					break
 				}
 			}
-			tools, _ := h.timelineStorage().SOPDetectionTools(r.RunID, 120)
-			if len(tools) == 0 {
-				if replayRun, ok := h.repo.RunState(r.RunID); ok {
+			if replayRun, status := h.readEvolutionRun(r.RunID, p.ProjectID); status == http.StatusOK && replayRun.ExecutionContext.IsEvolutionReplay() {
+				tools, _ := h.timelineStorage().SOPDetectionTools(r.RunID, 120)
+				if len(tools) == 0 {
 					tools = replayRun.Telemetry
 					if c.Error == "" && nodeID != "" && replayRun.Nodes[nodeID] != nil {
 						c.Error = domain.TrimEvoText(replayRun.Nodes[nodeID].Error, 400)
 					}
 				}
+				c.ToolTrace = evolution.BuildToolTraceSummary(tools, nodeID)
 			}
-			c.ToolTrace = evolution.BuildToolTraceSummary(tools, nodeID)
 		}
 		critiques = append(critiques, c)
 	}
@@ -766,9 +788,9 @@ func (h *evolutionHandlers) assetRework(run domain.Run, asset evoAsset) string {
 // only answered when the source run continued past the same node. A gate
 // raised by a node the asset shapes stays open: that is the candidate's own
 // behavior and the wait grace turns it into a blocked sample.
-func (h *evolutionHandlers) autoApproveReplayGates(r *domain.EvoReplay, run domain.Run, asset evoAsset) bool {
-	source, ok := h.repo.RunState(r.SourceRunID)
-	if !ok {
+func (h *evolutionHandlers) autoApproveReplayGates(projectID, sourceID string, run domain.Run, asset evoAsset) bool {
+	source, status := h.readEvolutionRun(sourceID, projectID)
+	if status != http.StatusOK || source.ExecutionContext.IsEvolutionReplay() {
 		return false
 	}
 	shaped := h.assetNodeIDs(run, asset)
@@ -786,7 +808,7 @@ func (h *evolutionHandlers) autoApproveReplayGates(r *domain.EvoReplay, run doma
 		}
 		note := "进化回放自动确认：原运行在此节点已继续执行。请沿用需求中的信息和常规默认做法继续，不要再等待人工补充。"
 		if err := h.engine.Approve(run.ID, id, note); err != nil {
-			log.Printf("evolution replay %s auto-approve %s: %v", r.ID, id, err)
+			log.Printf("evolution replay run %s auto-approve %s: %v", run.ID, id, err)
 			continue
 		}
 		approved = true
@@ -830,9 +852,20 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 				blockReplay(r, now, "回放没有启动")
 			}
 		default:
-			run, ok := h.repo.RunState(r.RunID)
-			if !ok {
+			run, status := h.readEvolutionRun(r.RunID, p.ProjectID)
+			if status == http.StatusServiceUnavailable {
+				continue
+			}
+			if status == http.StatusNotFound {
 				blockReplay(r, now, "回放运行已被删除")
+				break
+			}
+			if status != http.StatusOK {
+				blockReplay(r, now, "回放运行不属于提案项目")
+				break
+			}
+			if execution := run.ExecutionContext; !execution.IsEvolutionReplay() || execution.EvolutionReplayID != "" && execution.EvolutionReplayID != r.ID {
+				blockReplay(r, now, "运行与当前回放记录不匹配")
 				break
 			}
 			r.Status = run.Status
@@ -845,7 +878,16 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 					break
 				}
 				// Layer 2 hard gate: evaluate SOP outcome assertions first.
-				srcRun, okSrc := h.repo.RunState(r.SourceRunID)
+				srcRun, sourceStatus := h.readEvolutionRun(r.SourceRunID, p.ProjectID)
+				if sourceStatus == http.StatusServiceUnavailable {
+					*r = before
+					continue
+				}
+				if sourceStatus == http.StatusForbidden || srcRun.ExecutionContext.IsEvolutionReplay() {
+					blockReplay(r, now, "原运行与提案项目或回放样本不匹配")
+					break
+				}
+				okSrc := sourceStatus == http.StatusOK
 				if len(sopAssertions) > 0 {
 					rep := evolution.EvaluateRunAssertionsForSource(run, r.SourceRunID, sopAssertions)
 					r.AssertionReport = &rep
@@ -904,7 +946,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 						break
 					}
 				}
-				if assetOK && h.autoApproveReplayGates(r, run, asset) {
+				if assetOK && h.autoApproveReplayGates(p.ProjectID, r.SourceRunID, run, asset) {
 					r.Status = "running"
 					r.WaitingSince = time.Time{}
 					break

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http"
 	"time"
 
 	"agentflow/internal/domain"
@@ -67,12 +68,14 @@ func (h *evolutionHandlers) loadHistoricalReplayMeasurements(p *domain.EvoPropos
 			continue
 		}
 		if r.SourceMeasurements == nil {
-			if run, ok := h.repo.RunState(r.SourceRunID); ok && h.runProject(run) == p.ProjectID && evolution.RunScore(run) == r.SourceScore && evoRunSettledBy(run, r.StartedAt) {
+			if run, status := h.readEvolutionRun(r.SourceRunID, p.ProjectID); status == http.StatusOK &&
+				evolution.RunScore(run) == r.SourceScore && evoRunSettledBy(run, r.StartedAt) {
 				r.SourceMeasurements = evoReplayMeasurements(run, r.ReusedNodes)
 			}
 		}
 		if r.ReplayMeasurements == nil {
-			if run, ok := h.repo.RunState(r.RunID); ok && h.runProject(run) == p.ProjectID && run.ExecutionContext.IsEvolutionReplay() && evolution.RunScore(run) == r.Score && evoRunSettledBy(run, r.FinishedAt) {
+			if run, status := h.readEvolutionRun(r.RunID, p.ProjectID); status == http.StatusOK &&
+				run.ExecutionContext.IsEvolutionReplay() && evolution.RunScore(run) == r.Score && evoRunSettledBy(run, r.FinishedAt) {
 				r.ReplayMeasurements = evoReplayMeasurements(run, r.ReusedNodes)
 			}
 		}

@@ -939,6 +939,8 @@ MongoDB 7.0.34 真库 13 项和受控托管端 3 项通过竞态检测，无跳�
 
 候选 `db613742` 复用 SQL 报表聚合，MongoDB 真库已能核对尝试、阶段、分类、成本和分组统计。41 项竞态测试通过，其中 MongoDB 与 SQLite 的真库结果对照耗时 1.44 秒。两项可选的 MySQL 报表子测试跳过。剩余 HTTP 验收覆盖托管端归因证明、跨项目合并记录、读权限和缓存权限，完整报表路由保持 501。 [聚合验收回执](mongodb-business-evidence-verification-receipt.json)。
 
+候选 `5c0bef32` 在 MongoDB 同一主节点快照内核对账号、平台角色、业务域权限和项目归属，再读取报表数据。共享报表范围内其他项目的运行、其他需求的 MR 状态和分支规则不能用于当前需求。真库和 HTTP 门禁合计八项竞态测试通过，无跳过。托管端产物链接识别、确认默认分支的归因和完整报表 HTTP 仍按 4.1 验收。 [权限快照回执](mongodb-business-evidence-verification-receipt.json)。
+
 ### 4.2 ScyllaDB 执行目录与运行命令
 
 执行库使用独立的 keyspace，在指定写入数据中心使用 `LOCAL_QUORUM` 和 `LOCAL_SERIAL`。管理工具从预建 keyspace 初始化执行目录。CQL 版本、文件摘要、迁移批次、开始和完成时间均进入账本。显式升级需通过已有账本及物理表结构审计。 [ScyllaDB 一致性级别](https://docs.scylladb.com/manual/stable/cql/consistency.html)
@@ -1689,6 +1691,8 @@ ScyllaDB 2026.2.12 与两套隔离 MySQL 8.4.13 的认证用例在 56.54 秒内�
 
 候选 `63a3db16` 由操作员为获批检查点和原 Runner 签发一次性恢复授权，收回签名回执。认证 ScyllaDB 和独立源、候选 MySQL 用例通过，耗时 73.64 秒。三库用例使用模拟的旧清理状态，真实 Runner 的原工作区和清理见证由独立进程测试核对。普通启写、完整真实迁移链和启写后回切继续按 4.4 验收。 [SQL 061 验收回执](scylladb-checkpoint-return-verification-receipt.json)。
 
+候选 `f5adb6f6` 增加 `migration-scylladb-recovery-verify`。在两套 MySQL 保持持久停写、ScyllaDB 保持封存时，独立只读账号重建获批检查点，核对原 Runner 一次性授权及签名发布回执。认证三库用例耗时 236.78 秒。发布缺失、候选可写、来源缺失、尝试或公钥不匹配、持久停写撤除及签名篡改都被拒绝，复核逐字节复现原回执。普通执行入口和受限 Worker 都继续要求独立写入授权。测试、夹具和清理退出码均为 0。 [独立复核回执](scylladb-checkpoint-return-verification-receipt.json)。
+
 ### 4.4 ScyllaDB 零尝试取消的 MySQL 反向暂存
 
 接纳首次 Worker 授权后、Runner 领取前取消的固定运行。封存后按同一 Run 的原派发键、取消事件、零尝试终态及确定性名额释放票据核对。任务发布前取消允许缺少尚未写入的目录索引。存在的索引必须与原任务匹配。已发布再取消时同时核对两个完整索引。候选 MySQL 保留原任务和派发键，清理时间写入 SQL `NULL`。对账单列零尝试取消及其原任务，原有时间精度和启写门禁继续执行。
@@ -1919,3 +1923,5 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 候选 1c8fdf64 让进化预算配置、两个回放用量窗口和后台预算检查使用所选执行存储。预算写入按选定项目权限校验。混合概览仍同时检查原库和选定库的读取权限。选定用量库不可用时，HTTP 返回 503 并阻断写入，后台暂停预算相关执行。
 
 两个独立 SQLite 库的真实 HTTP 回归与既有进化测试共四项通过竞态检测，覆盖权限拒绝、原库与选定库隔离、用量过滤、故障处理、预算休眠唤醒及回滚。SOP 策略和作业数据继续使用原库。预算写入沿用原归档校验，事务内成员复核仍属于后续权限工作。 [实库回执](evolution-budget-storage-verification-receipt.json)。
+
+候选 `c592548b` 在所选项目数据库的预算事务内锁定项目并重新读取当前成员角色。HTTP 专项验证预检后被降为只读的维护者无法写入，归档项目也拒绝修改原预算。SQLite、MySQL 8.4.13 与 TLS PostgreSQL 16 的三个项目存储合同均通过，均执行当前角色与预算归属断言。2.1 仍需完成其余领域接口。 [预算授权三库回执](evolution-budget-storage-verification-receipt.json)。

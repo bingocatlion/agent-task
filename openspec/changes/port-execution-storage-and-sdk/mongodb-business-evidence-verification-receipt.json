@@ -657,5 +657,23 @@
       "mantis-delivery-summary-mongo.rPA92XJO/targeted-go-test.log": "7b21403898d3b25aa969a5b1501e0a5c02fd8217a016c6b0b22c7c49a025c2a9",
       "mantis-delivery-summary-mongo.rPA92XJO/verification.log": "a43084760d51c5745051e003953960c1b97f387462e5baffb59f24abe5d0456d"
     }
+  },
+  "nativeBusinessReportActorSnapshot": {
+    "integratedCommit": "5c0bef323ef5e331a4c78ea059d89f05ba962e60",
+    "verifiedSource": "3824e5a157d95fed9d55f08fd90f35730713d13f",
+    "fixture": "MongoDB 7.0.34 single-member replica set, primary, with SQLite compatibility reference.",
+    "verified": [
+      "Current account and role, business domain, ownership and report evidence are read in one snapshot.",
+      "A run or MR observation linked to another project or another issue cannot contribute to the current issue.",
+      "The fixed route retains its current feature gate."
+    ],
+    "raceTestsPassed": 8,
+    "skips": 0,
+    "remaining": "Provider-aware artifact evidence, verified repository branch classification and the complete authorized HTTP payload.",
+    "evidenceSHA256": {
+      "targeted-go-test.log": "2dc11d6be218ffbd7b9f2ac8506d0fa0c8e8c959c8e8ef7336a1739e7f81fdc7",
+      "test-outcomes.txt": "94213296d36ad31947397ab35c1a1323650400067b28af5c294e32715f999c14",
+      "status.txt": "d1f9e1a9988aef2659296f78e6dde42a8fb9150ac37d4f4c070f6c4ff27a45e9"
+    }
   }
 }

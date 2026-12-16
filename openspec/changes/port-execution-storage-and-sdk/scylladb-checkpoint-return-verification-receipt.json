@@ -253,5 +253,28 @@
       "sql061-verify.m5U1XJ/runner-race.log": "964c44e05bc368bca58bc21045ed59e6806f7d3ace31e5d03b8b477c42849827",
       "sql061-verify.m5U1XJ/fixture-defaults/cleanup.log": "6a5a2c01f1721285f3672c90aaa96fd1f4c5e305ea0985052879c058c9459635"
     }
+  },
+  "sql061IndependentCommittedRecovery": {
+    "integratedCommit": "f5adb6f6",
+    "verifiedSource": "a87adf7e72bce8ffb342239552e8349be99c5d99",
+    "fixture": "Two MySQL 8.4.13 stores and one authenticated ScyllaDB 2026.2.12 store on one host.",
+    "testElapsedSeconds": 236.78,
+    "verified": [
+      "Independent read-only auditor reconstructed the approved checkpoint and matched the committed grant and signed Runner receipt.",
+      "Missing publication, a writable candidate, missing source, wrong attempt or registration key, lost persistent candidate freeze and tampered signature were rejected.",
+      "Reverification returned the original receipt byte for byte. Both ordinary startup and guarded Worker startup rejected the verification receipt as a runtime grant."
+    ],
+    "runtimeWriterAuthorized": false,
+    "remaining": "Full release, continued ordinary writes and post-write rollback on the target topology.",
+    "exitCodes": {
+      "test": 0,
+      "fixture": 0,
+      "cleanup": 0
+    },
+    "evidenceSHA256": {
+      "evidence/test.log": "49e1b9cf7aaa57c9f8c58cad4c36d1fc75392331e3f789045ff083aec2dd09d8",
+      "evidence/cleanup.log": "f77f26e74e3678234b0bc4b06dfd713e7e57279c228e881a735f335c2960f5ed",
+      "binary-sha256.txt": "ce2c553c5fa53f11676efe7ff8435daab4b06211cbaf9c9a7c62d6b90c299955"
+    }
   }
 }

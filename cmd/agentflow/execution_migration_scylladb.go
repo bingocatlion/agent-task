@@ -96,6 +96,10 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 			return
 		}
 		if !migration {
+			if strings.HasPrefix(option.Name, "db-recovery-") {
+				err = errors.New("-db-recovery-* flags require a recovery action")
+				return
+			}
 			if strings.HasPrefix(option.Name, "db-scylladb-") {
 				err = errors.New("-db-scylladb-* flags require a migration-scylladb action")
 			}

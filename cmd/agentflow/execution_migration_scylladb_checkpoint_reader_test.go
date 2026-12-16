@@ -51,7 +51,7 @@ func (f checkpointReadFixture) refuse(t *testing.T, scope scylladb.ScyllaMySQLCh
 	}
 }
 
-func (f checkpointReadFixture) restore(t *testing.T, current string) {
+func (f checkpointReadFixture) restore(t *testing.T, current, witness string) {
 	t.Helper()
 	wrong := f.scope
 	wrong.NodeAttempt = 1
@@ -84,7 +84,7 @@ func (f checkpointReadFixture) restore(t *testing.T, current string) {
 	db := openReverseCandidateFixture(t, f.candidate.readerDSN)
 	head, err := scylladb.VerifyScyllaMySQLRecoveryHead(t.Context(), db, f.intent, f.stage, f.history, f.scope)
 	db.Close()
-	if err != nil || head.ArchiveID != strings.ReplaceAll(current, "-", "") || head.NodeAttempt != 2 || head.CleanupWitness != strings.Repeat("c", 64) || head.RunnerID != f.scope.RunnerID || !head.Valid() {
+	if err != nil || head.ArchiveID != strings.ReplaceAll(current, "-", "") || head.NodeAttempt != 2 || head.CleanupWitness != witness || head.RunnerID != f.scope.RunnerID || !head.Valid() {
 		t.Fatalf("missing approved Runner recovery coordinates: %v", err)
 	}
 	dest := filepath.Join(t.TempDir(), "restore")

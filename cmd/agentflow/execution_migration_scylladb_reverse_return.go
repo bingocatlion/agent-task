@@ -31,6 +31,7 @@ const (
 )
 
 type scyllaReturnFlags struct {
+	recovery                                           recoveryFlags
 	operator, runtime, history, authorization, auditor string
 	restoreAudit, restorer                             string
 	recommissionRole, verifiedRestore                  string
@@ -39,6 +40,7 @@ type scyllaReturnFlags struct {
 }
 
 func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
+	settings.recovery.register(fs)
 	fs.StringVar(&settings.operator, scyllaReturnOperatorFlag, "", "exact candidate handoff operator CURRENT_USER()")
 	fs.StringVar(&settings.runtime, scyllaReturnRuntimeFlag, "", "exact candidate Worker runtime CURRENT_USER()")
 	fs.StringVar(&settings.history, scyllaReturnVerifiedHistoryFlag, "", "independently verified candidate reconciliation receipt SHA-256 including newline")
@@ -55,7 +57,7 @@ func registerScyllaReturnFlags(fs *flag.FlagSet, settings *scyllaReturnFlags) {
 
 func isScyllaReturnAction(action string) bool {
 	switch action {
-	case migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
+	case migrationRecoveryBind, migrationRecoveryIssue, migrationRecoveryApply, migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
 		migrationScyllaReturnPostWriteAudit:
 		return true
 	default:
@@ -79,7 +81,9 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 	switch action {
 	case migrationScyllaReturnInit:
 		credential = scyllaReverseMySQLCandidateAdminEnv
-	case migrationScyllaReturnAuthorize, migrationScyllaReturnAbort:
+	case migrationRecoveryApply:
+		credential = recoveryRuntimeEnv
+	case migrationRecoveryIssue, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort:
 		credential = reverseMySQLHandoffEnv
 	}
 	target, err := connectReverseMySQL(ctx, action, credential, strings.TrimSpace(os.Getenv(credential)))
@@ -101,6 +105,9 @@ func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQ
 			os.Getenv(scyllaReturnAuditorPasswordEnv), original, handoff, intent, consume)
 	}
 
+	if action == migrationRecoveryBind || action == migrationRecoveryIssue || action == migrationRecoveryApply {
+		return settings.recovery.run(ctx, action, target, handoff, intent, out)
+	}
 	if isScyllaRestoreAction(action) {
 		return writeScyllaRestore(ctx, action, handoff, intent, settings, recommissionPassword, target, out)
 	}

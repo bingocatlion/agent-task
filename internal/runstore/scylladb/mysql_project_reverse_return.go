@@ -22,6 +22,7 @@ const (
 )
 
 type MySQLScyllaReturnSourceBinding struct {
+	RecoveryRegistration string                                    `json:"recoveryRegistration,omitempty"`
 	Kind                 string                                    `json:"kind"`
 	Version              int                                       `json:"version"`
 	Scope                string                                    `json:"scope"`
@@ -101,6 +102,10 @@ func mySQLScyllaReturnBindingFromFence(raw []byte, handoff MySQLScyllaHandoffInt
 func BindMySQLScyllaReturn(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
 	original, destination *sql.DB, handoff MySQLScyllaHandoffIntent, intent executionstorage.ScyllaMySQLReturnIntent,
 ) (MySQLScyllaReturnSourceBinding, error) {
+	return bindMySQLScyllaDestination(ctx, candidate, readerPassword, original, destination, handoff, intent, nil)
+}
+
+func bindMySQLScyllaDestination(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, original, destination *sql.DB, handoff MySQLScyllaHandoffIntent, intent executionstorage.ScyllaMySQLReturnIntent, recovery *RecoveryRegistration) (MySQLScyllaReturnSourceBinding, error) {
 	var result MySQLScyllaReturnSourceBinding
 	if err := validateMySQLScyllaReturnIntent(candidate, handoff, intent); err != nil {
 		return result, err
@@ -108,7 +113,11 @@ func BindMySQLScyllaReturn(ctx context.Context, candidate MySQLScyllaCandidate, 
 	if original == nil || destination == nil {
 		return result, errors.New("ScyllaDB return binding requires exact original MySQL and independently verified candidate connections")
 	}
-	if err := executionstorage.VerifyScyllaMySQLReturnReady(ctx, destination, intent); err != nil {
+	if recovery != nil {
+		if _, err := VerifyScyllaMySQLRecoveryHead(ctx, destination, intent.Stage, intent.VerifiedStageSHA256, intent.VerifiedReconciliationSHA256, recovery.Scope); err != nil {
+			return result, err
+		}
+	} else if err := executionstorage.VerifyScyllaMySQLReturnReady(ctx, destination, intent); err != nil {
 		return result, err
 	}
 	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, handoff.Stage.TargetIdentitySHA256)
@@ -119,6 +128,13 @@ func BindMySQLScyllaReturn(ctx context.Context, candidate MySQLScyllaCandidate, 
 	target.handoff = &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true}
 	if err := target.expectMySQLScyllaReturnBinding(ctx, handoff, intent, false); err != nil {
 		return result, err
+	}
+	if recovery != nil {
+		digest, err := recovery.digest()
+		if err != nil {
+			return result, err
+		}
+		target.returnBinding.binding.RecoveryRegistration = digest
 	}
 	proof := intent.Stage.Source
 	err = target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
@@ -233,6 +249,10 @@ func WithMySQLScyllaReturnSource(ctx context.Context, candidate MySQLScyllaCandi
 	handoff MySQLScyllaHandoffIntent, intent executionstorage.ScyllaMySQLReturnIntent,
 	consume func(executionstorage.ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error,
 ) error {
+	return withReturnSource(ctx, candidate, auditorPassword, original, handoff, intent, nil, consume)
+}
+func withReturnSource(ctx context.Context, candidate MySQLScyllaCandidate, auditorPassword string, original *sql.DB,
+	handoff MySQLScyllaHandoffIntent, intent executionstorage.ScyllaMySQLReturnIntent, registration *RecoveryRegistration, consume func(executionstorage.ScyllaMySQLReverseCandidateInput, string, func(context.Context) error) error) error {
 	if err := validateMySQLScyllaReturnIntent(candidate, handoff, intent); err != nil {
 		return err
 	}
@@ -254,6 +274,13 @@ func WithMySQLScyllaReturnSource(ctx context.Context, candidate MySQLScyllaCandi
 	}
 	if err := target.expectMySQLScyllaReturnBinding(ctx, handoff, intent, true); err != nil {
 		return err
+	}
+	if registration != nil {
+		digest, err := registration.digest()
+		if err != nil {
+			return err
+		}
+		target.returnBinding.binding.RecoveryRegistration = digest
 	}
 	proof := intent.Stage.Source
 	return target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,

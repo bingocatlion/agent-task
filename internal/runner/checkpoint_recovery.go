@@ -76,8 +76,12 @@ func (d *Daemon) RecoverCheckpoint(ctx context.Context, g domain.RunnerRecoveryG
 }
 
 func (d *Daemon) recoverOnOriginalRunner(ctx, lease context.Context, st daemonState, g domain.RunnerRecoveryGrant) error {
-	h := g.Head
-	configured := d.cfg.DefaultWorkspaceRoot
+	return withRecoveryStage(d.cfg.DefaultWorkspaceRoot, g.Head, func(runs, stage *os.Root) error {
+		return d.recoverOnControl(ctx, lease, st, g, runs, stage)
+	})
+}
+
+func withRecoveryStage(configured string, h domain.RunnerRecoveryHead, use func(*os.Root, *os.Root) error) error {
 	base, bi, err := openBoundPath(nil, configured)
 	if err != nil {
 		return err
@@ -113,6 +117,12 @@ func (d *Daemon) recoverOnOriginalRunner(ctx, lease context.Context, st daemonSt
 	if _, err := stage.Lstat(detachedRunName); !errors.Is(err, fs.ErrNotExist) {
 		return errBoundWorkspaceIdentity
 	}
+	return use(runs, stage)
+}
+
+func (d *Daemon) recoverOnControl(ctx, lease context.Context, st daemonState, g domain.RunnerRecoveryGrant, runs, stage *os.Root) error {
+	h := g.Head
+	configured := d.cfg.DefaultWorkspaceRoot
 	if _, err := runs.Lstat(h.RunID); !errors.Is(err, fs.ErrNotExist) {
 		return errBoundWorkspaceIdentity
 	}

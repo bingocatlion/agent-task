@@ -44,6 +44,9 @@ func TestMySQLScyllaProjectReverseRows(t *testing.T) {
 		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "shell", 1
 	}
 	f := prepareMySQLScyllaHandoff(t, func(f mysqlScyllaHandoffFixture) { f.seedReverseRowsWorkflow(t, workflow) })
+	if mode == "checkpoint-rework" && os.Getenv(scyllaReturnFixtureModeEnv) == "recovery" {
+		f.recoveryFixture = &sqlRecoveryFixture{root: t.TempDir()}
+	}
 	f.sealStaging(t)
 	_, authorization, err := f.decision(t.Context(), string(scylladb.AuthorizeMySQLScyllaHandoff), f.cli.source, f.intent)
 	if err != nil {
@@ -386,6 +389,9 @@ func (f mysqlScyllaHandoffFixture) finishReverseRowsRun(t *testing.T, ctx contex
 	outputs := &domain.RunnerTaskOutputs{WorkspaceIdentity: identity}
 	if cleanup.WorkspaceCleanupGeneration != 0 {
 		outputs.WorkspaceCleanupWitness = strings.Repeat("c", 64)
+		if f.recoveryFixture != nil {
+			outputs.WorkspaceCleanupWitness = f.recoveryFixture.stage(t, cleanup)
+		}
 	}
 	if reworked {
 		if count, err := stores.tasks.AppendLeasedRunnerTaskEvents(cleanup.ID, runner, cleanup.Attempt, time.Now(), []domain.RunnerTaskEvent{

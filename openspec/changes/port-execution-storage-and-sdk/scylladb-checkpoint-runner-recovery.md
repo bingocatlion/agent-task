@@ -6,12 +6,18 @@
 
 `Daemon.RecoverCheckpoint` 要求本地调用方提供 `RecoveryFence` 和限时授权。操作摘要、当前会话摘要、截止时间与上述全部信息共同确定控制帧的范围。Daemon 持有注册锁、运行目录互斥锁和原清理凭据的进程锁。独立连接沿用 Runner 出站认证和分块协议，仅接受这次上传、追加、提交和关闭。提交前再次核对有效期和目录，连同新物理身份和 `.mantis-recovery.json` 原子发布到 `runs/<原 Run>`，禁止替换已有目录。回执只包含授权范围摘要和新目录身份。失去确认时保留本地结果，重试不得覆盖。
 
-## 接通生产前必须解决的问题
+## SQL 061 受信本机恢复控制器
 
-056 守卫与历史匹配只允许无检查点的 v1。普通注册会修改 055 已核验的离线 Runner 行。已封存的 ScyllaDB 也无法继续签发原生恢复租约。现有证据没有为独立恢复签名配置受信公钥。把读回摘要、客户端自报身份或旧会话直接当成授权会绕过这些约束。当前没有生产 `RecoveryFence` 实现，也没有挂接通用 API 或 Worker。
+仅适用于原 Runner 主机上可隔离执行迁移控制器、且运行负责人就是 Runner 所有人的场景。先停止常规 Daemon 和其他本机写者。该控制器需要访问两端只读证据和候选库完整历史，不能将这些凭据下发给普通 Runner、任务容器或用户进程。核对原主机和所有人后，在受信环境生成独立的一次性 Ed25519 密钥对，通过受信运维渠道核对公钥。这里依赖运维登记公钥，不提供硬件身份认证。普通注册令牌、历史会话与工作区控制帧都不能替代此密钥。
 
-建议以单独的恢复账户和独立账本绑定原 MySQL 停写、源 ScyllaDB 封存、候选唯一性、当前指针、现有项目权限和原 Runner 归属。仅在重新注册成功、旧会话失效、无其他执行或恢复写者时签发一次性操作，登记会话摘要与代次。授权方须在租约内持续排他，失联时禁止新写者接管到旧操作已确定终止。读取端在独立核验成功前不得提交上传。服务端核对回执与原操作后通过条件写登记新工作区身份，丢失确认时按同一操作核查本地凭据。完整回切与一般启写另行验收。
+维护账户手动执行 `migrations/061_mantis_execution_mysql_scylla_runner_recovery.sql`。复用回切命令的项目、源库、候选库、053 和 055 核验摘要及账户参数，操作员和运行账户必须使用独立的恢复专用账户。两者均需原候选 reader 的盘点和只读权限，额外分别只允许 INSERT 到 `execution_scylladb_recovery_grant` 和 `execution_scylladb_recovery_receipt`。每步只解锁本步所用普通账户，排空其他连接。三个命令都要传入 `-db-recovery-run`、`-db-recovery-runner`、`-db-recovery-owner`、`-db-recovery-attempt` 和 `-db-recovery-public-key`（32 字节公钥的十六进制）。
+
+1. `migration-scylladb-recovery-bind` 使用独立 reader（`MANTIS_EXECUTION_MYSQL_REVERSE_VERIFY_DSN`）完整核验 SQL 060，使用已有 ScyllaDB 维护流程在封存记录旁对唯一目的地做条件插入。此操作占用原回切绑定槽，固定业务坐标、密钥摘要、候选和角色，无法更换。绑定前确认该候选只需恢复一个工作区。
+2. 禁用并排空 ScyllaDB 所有非 auditor 登录，包括 DBA。后续两个命令沿用 056 的原 MySQL 持久停写检查及只读 auditor。用 `MANTIS_EXECUTION_MYSQL_REVERSE_HANDOFF_DSN` 执行 `migration-scylladb-recovery-issue`，指定固定的 `-db-recovery-until-ms`（Unix 毫秒，签发时最多 15 分钟）。仅原所有人仍有项目写权限、所有历史 Runner 离线、任务均已终结时，写入唯一授权。
+3. 只在原主机受信控制器中向 `migration-scylladb-recovery-apply` 提供 `MANTIS_EXECUTION_RECOVERY_RUNTIME_DSN`、`MANTIS_EXECUTION_RECOVERY_ED25519_SEED`（32 字节种子的十六进制）、相同截止时间及 `-db-recovery-root`（原工作区绝对路径）。控制器在迁移锁内通过 `RecoveryTransaction` 持有租约，调用 Runner 包的 `RecoverOnHost`，直接流式读取当前归档，无需常规注册或网络控制帧。签名涵盖授权范围和新目录身份。核验时可用已留存授权、公钥及回执调用 `SignedRunnerRecovery.ValidFor`，无需私钥。
+
+同一命令丢失结果时按原参数重试。发布前在清理凭据目录独占写入并同步 `publication.json`，再原子发布。已经发布时即使过期也仅核验两份签名记录和物理目录，补记同一回执。若存在发布标记但目录缺失、密钥丢失或过期前未完成发布，保持关闭并保留证据，不自动接管、删除或续期。现有 056、一般 Worker 和回切后写入仍不支持该候选。
 
 ## 验收范围
 
-`TestRunnerCheckpointRecovery` 使用本机模拟注册与授权端，经过真实 Runner 客户端、控制连接、清理凭据及工作区恢复。三库 `checkpoint-rework` 夹具使用合成的清理凭据，只验证恢复坐标投影。两项不能合并计作生产端到端恢复。
+`TestRunnerCheckpointRecoveryOnHost` 以真实本机清理和模拟权限验证发布、故障及重放。`TestMySQLScyllaProjectReverseRows` 的 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_ROWS=checkpoint-rework` 搭配 `MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN=recovery` 使用三库真实认证和本机发布，但先前清理凭据由夹具模拟。以上为测试设计，实际通过情况以独立验收记录为准。

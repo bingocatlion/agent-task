@@ -160,6 +160,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseCandidate(t *testing.T, dsn 
 	conn.Close()
 	f.assertSourceFrozen(t)
 	if checkpoints {
+		if f.recoveryFixture != nil {
+			f.testScyllaReverseReturn(t, candidate, intent, plan, staged, reader, "recovery", run)
+		}
 		t.Log("CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence")
 		return
 	}
@@ -445,7 +448,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 			receipt.Rows[executionstorage.ScyllaCheckpointHistory] != 2 || receipt.Rows[executionstorage.ScyllaCheckpointChunks] != 4 || receipt.Rows[executionstorage.ScyllaCheckpointCurrent] != 1 {
 			t.Fatal("missing SQL 060 release or history coordinates")
 		}
-		verifyCheckpointHistoryFixture(t, candidate, intent, verifiedStage, runs[0], func() ([]byte, error) { return invoke(migrationScyllaReconciliationVerify, true) }, written)
+		verifyCheckpointHistoryFixture(t, candidate, intent, verifiedStage, runs[0], f.recoveryFixture.witness(), func() ([]byte, error) { return invoke(migrationScyllaReconciliationVerify, true) }, written)
 	} else if receipt.Version != 1 || receipt.CheckpointVersion != 0 || receipt.CheckpointReleaseSHA256 != "" {
 		t.Fatal("ordinary Runner history no longer has the original v1 receipt")
 	}
@@ -482,7 +485,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 			return task.Action == domain.RunnerTaskActionCleanupRun && task.RunID == expected.ID &&
 				task.ExpectedWorkspaceIdentity == strings.Repeat("b", 64) &&
 				task.Outputs != nil && task.Outputs.WorkspaceIdentity == task.ExpectedWorkspaceIdentity &&
-				(task.WorkspaceCleanupGeneration == 0 || task.Outputs.WorkspaceCleanupWitness == strings.Repeat("c", 64))
+				(task.WorkspaceCleanupGeneration == 0 || task.Outputs.WorkspaceCleanupWitness == f.recoveryFixture.witness())
 		}) {
 			t.Fatalf("ordinary MySQL reader lost the exact workspace cleanup task for Run %s", expected.ID)
 		}
@@ -601,7 +604,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReverseCandidateCommand(ctx context.Con
 	return raw, nil
 }
 
-func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixture, intent executionstorage.ScyllaMySQLReverseCandidateIntent, verifiedStage string, run domain.Run, verify func() ([]byte, error), receipt []byte) {
+func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixture, intent executionstorage.ScyllaMySQLReverseCandidateIntent, verifiedStage string, run domain.Run, witness string, verify func() ([]byte, error), receipt []byte) {
 	t.Helper()
 	const history = executionstorage.ScyllaCheckpointHistory
 	const chunks = executionstorage.ScyllaCheckpointChunks
@@ -645,7 +648,7 @@ func verifyCheckpointHistoryFixture(t *testing.T, candidate reverseCandidateFixt
 		}
 	}
 	read := newCheckpointReadFixture(t, candidate, intent, verifiedStage, scyllaReverseReceiptDigest(receipt), run)
-	read.restore(t, current)
+	read.restore(t, current, witness)
 	expectDrift := func() {
 		t.Helper()
 		if body, err := verify(); err == nil || len(body) != 0 {

@@ -5,7 +5,9 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,4 +176,73 @@ func sendRecoveryFixture(ws *websocket.Conn, g domain.RunnerRecoveryGrant, body 
 		return errors.New("wrong publication receipt")
 	}
 	return nil
+}
+
+type localRecoveryFence struct {
+	recoveryFixtureFence
+	lost bool
+}
+
+func (f *localRecoveryFence) CheckPublication(context.Context) error {
+	if f.lost {
+		return errBoundWorkspaceIdentity
+	}
+	return nil
+}
+
+func TestRunnerCheckpointRecoveryOnHost(t *testing.T) {
+	root, target, identity := boundWorkspaceFixture(t)
+	original := filepath.Join(target, "workspace")
+	if err := os.WriteFile(filepath.Join(original, "file"), []byte("current"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body, err := runtime.CreateWorkspaceCheckpoint(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := domain.RunnerTask{ID: "rt-scc-" + newWorkspaceNonce(), RunnerID: "runner", RunID: "run-one", Workspace: "runs/run-one", ExpectedWorkspaceIdentity: identity, WorkspaceCleanupGeneration: 2, Attempt: 1}
+	proof, err := recoverBoundRunnerWorkspace(t.Context(), root, task, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := domain.RunnerRecoveryGrant{Head: domain.RunnerRecoveryHead{StageSHA256: newWorkspaceNonce(), HistorySHA256: newWorkspaceNonce(), ProjectID: "project", RunID: task.RunID, RunnerID: task.RunnerID, ResponsibleUserID: 1, RunnerOwnerID: 1, NodeAttempt: 2, ArchiveID: strings.Repeat("c", 32), Size: int64(len(body)), SHA256: recoveryHash(body), CleanupTask: task.ID, CleanupWitness: proof, CleanupGeneration: task.WorkspaceCleanupGeneration, OriginalIdentity: identity}, OperationSHA256: newWorkspaceNonce(), SessionSHA256: domain.RecoverySession(public), UntilMS: time.Now().Add(time.Minute).UnixMilli()}
+	fence := &localRecoveryFence{recoveryFixtureFence{grant}, true}
+	apply := func(seed, archive []byte) (domain.SignedRunnerRecovery, error) {
+		return RecoverOnHost(t.Context(), root, seed, grant, fence, bytes.NewReader(archive))
+	}
+	if _, err := apply(key.Seed(), body); err == nil {
+		t.Fatal("lost publication fence accepted")
+	}
+	fence.lost = false
+	if _, err := apply(make([]byte, 32), body); err == nil {
+		t.Fatal("wrong registration accepted")
+	}
+	if _, err := apply(key.Seed(), body[:len(body)/2]); err == nil {
+		t.Fatal("truncated archive accepted")
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatal("failed lease published workspace")
+	}
+	result, err := apply(key.Seed(), body)
+	if err != nil || !result.ValidFor(grant) {
+		t.Fatalf("invalid publication: %v", err)
+	}
+	fence.lost = true
+	if again, err := apply(key.Seed(), nil); err != nil || again != result {
+		t.Fatalf("lost response did not resolve to the same identity: %v", err)
+	}
+	result.WorkspaceIdentity = newWorkspaceNonce()
+	if result.ValidFor(grant) {
+		t.Fatal("substituted receipt accepted")
+	}
+	if err := os.WriteFile(filepath.Join(target, recoveryReceiptName), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apply(key.Seed(), body); err == nil {
+		t.Fatal("tampered receipt was silently replaced")
+	}
 }

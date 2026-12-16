@@ -32,7 +32,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	reader, mode string, runs ...domain.Run,
 ) {
 	t.Helper()
-	if mode != "authorize" && mode != "abort" {
+	if mode != "authorize" && mode != "abort" && mode != "recovery" {
 		t.Fatal("requires a fresh disposable loopback three-store fixture and return mode authorize or abort")
 	}
 	ctx := t.Context()
@@ -59,6 +59,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	alterAccount := func(account, state string) {
 		t.Helper()
 		candidate.exec(t, "ALTER USER "+account+" ACCOUNT "+state)
+	}
+	if mode == "recovery" {
+		f.testRecoveryCommands(t, candidate, reader, operator, runtime, auditor, auditorPassword, runs[0], invoke)
+		return
 	}
 	alterAccount(reader, "LOCK")
 	catalog, err := invoke(migrationScyllaReturnInit, false)
@@ -371,6 +375,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	if !isScyllaRecommissionAction(action) {
 		cmd.Env = append(cmd.Env, reverseMySQLHandoffEnv+"="+operatorDSN, scyllaReverseMySQLCandidateAdminEnv+"="+adminDSN)
 	}
+	if action == migrationRecoveryApply {
+		cmd.Env = append(cmd.Env, recoveryRuntimeEnv+"="+candidate.runtimeDSN, recoverySeedEnv+"="+f.recoveryFixture.seed)
+	}
 	if action == migrationScyllaRestoreApply {
 		cmd.Env = append(cmd.Env, scyllaRestorePasswordEnv+"="+os.Getenv(scyllaRestorePasswordEnv))
 	}
@@ -382,7 +389,7 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 	}
 	if sources {
 		for _, setting := range f.environment(f.cli.source) {
-			if action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && action != migrationScyllaRecommissionCatalog &&
+			if action != migrationRecoveryBind && action != migrationScyllaReturnBind && action != migrationScyllaRestoreCatalog && action != migrationScyllaRecommissionCatalog &&
 				strings.HasPrefix(setting, scyllaOfflineEnv+"ADMIN_PASSWORD=") {
 				continue
 			}
@@ -400,6 +407,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReturnFixtureCommand(ctx context.Contex
 		checked += string(exit.Stderr)
 	}
 	secrets := append(append([]string{}, f.cli.secrets...), candidate.readerDSN, operatorDSN, auditorPassword, adminDSN)
+	if action == migrationRecoveryApply {
+		secrets = append(secrets, candidate.runtimeDSN, f.recoveryFixture.seed)
+	}
 	if action == migrationScyllaRestoreApply {
 		secrets = append(secrets, os.Getenv(scyllaRestorePasswordEnv))
 	}

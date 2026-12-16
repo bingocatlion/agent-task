@@ -3,6 +3,7 @@
 package domain
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,4 +50,29 @@ func (g RunnerRecoveryGrant) Scope() string {
 type RunnerRecoveryReceipt struct {
 	Scope             string `json:"scope"`
 	WorkspaceIdentity string `json:"workspaceIdentity"`
+}
+
+// A recovery registration uses a dedicated one-time key. Normal Runner
+// session hashes, bootstrap tokens and control frames cannot authenticate it.
+type SignedRunnerRecovery struct {
+	RunnerRecoveryReceipt
+	PublicKey string
+	Signature string
+}
+
+func RecoverySession(public ed25519.PublicKey) string {
+	h := sha256.Sum256(append([]byte("mantis/sql061/registration/v1\x00"), public...))
+	return hex.EncodeToString(h[:])
+}
+
+func (r RunnerRecoveryReceipt) SigningMessage() []byte {
+	data, _ := json.Marshal(r)
+	return append([]byte("mantis/sql061/published/v1\x00"), data...)
+}
+
+func (r SignedRunnerRecovery) ValidFor(g RunnerRecoveryGrant) bool {
+	public, err := hex.DecodeString(r.PublicKey)
+	sig, e := hex.DecodeString(r.Signature)
+	return err == nil && e == nil && len(public) == ed25519.PublicKeySize && RecoverySession(public) == g.SessionSHA256 &&
+		r.Scope == g.Scope() && ValidRunnerWorkspaceIdentity(r.WorkspaceIdentity) && r.WorkspaceIdentity != g.Head.OriginalIdentity && ed25519.Verify(public, r.SigningMessage(), sig)
 }

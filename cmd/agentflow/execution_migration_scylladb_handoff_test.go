@@ -30,6 +30,7 @@ const scyllaHandoffScenarioEnv = scyllaMigrationFixturePrefix + "HANDOFF_SCENARI
 const scyllaHandoffFixtureRuntime = "fixture_scylla_handoff_worker"
 
 type mysqlScyllaHandoffFixture struct {
+	recoveryFixture           *sqlRecoveryFixture
 	cli                       *mysqlScyllaFixtureCLI
 	candidate                 scylladb.MySQLScyllaCandidate
 	admin                     *gocql.Session

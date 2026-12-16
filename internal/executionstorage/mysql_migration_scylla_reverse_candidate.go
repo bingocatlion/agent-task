@@ -371,6 +371,9 @@ func verifyScyllaMySQLCandidateContent(ctx context.Context, tx *sql.Tx, intent S
 func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent,
 	receipt ScyllaMySQLReverseCandidateReceipt, allowReturn bool,
 ) error {
+	return verifyScyllaCandidateInventoryMode(ctx, tx, intent, receipt, allowReturn, false)
+}
+func verifyScyllaCandidateInventoryMode(ctx context.Context, tx *sql.Tx, intent ScyllaMySQLReverseCandidateIntent, receipt ScyllaMySQLReverseCandidateReceipt, allowReturn, recovery bool) error {
 	if receipt.Kind != scyllaMySQLReverseStageKind || receipt.Version != intent.Source.receiptVersion() || receipt.Source != intent.Source ||
 		receipt.SQLReleaseSHA256 != scyllaMySQLReverseReleaseSHA() || receipt.CandidateIdentitySHA256 != mysqlReverseCandidateIdentity(intent.Candidate) ||
 		!receipt.RequiresReconciliation || receipt.CompletedAt.IsZero() || receipt.NativeRows <= 0 ||
@@ -391,7 +394,7 @@ func verifyScyllaMySQLCandidateContentWithReturn(ctx context.Context, tx *sql.Tx
 	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt lacks its exact typed ledger")
 	}
-	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format, history.Version == 2); err != nil {
+	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, reconciled, allowReturn, false, intent.Source.Format, history.Version == 2, recovery); err != nil {
 		return err
 	}
 	if reconciled {

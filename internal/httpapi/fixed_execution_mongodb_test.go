@@ -346,7 +346,8 @@ func TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview(t *testing.T) {
 		if !found {
 			t.Fatal("review workflow is missing")
 		}
-		workflow.Shared = true
+		workflow.Shared, workflow.AutoSelectSandbox = true, true
+		workflow.SandboxProfileID = ""
 		if err := stores.Workflows.PutWorkflow(workflow); err != nil {
 			t.Fatal(err)
 		}

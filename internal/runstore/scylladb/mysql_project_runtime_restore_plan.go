@@ -16,7 +16,10 @@ import (
 	"agentflow/internal/executionstorage"
 )
 
-const scyllaRuntimeRestorePlanKind = "scylladb-mysql-runtime-restore-plan"
+const (
+	scyllaRuntimeRestorePlanKind    = "scylladb-mysql-runtime-restore-plan"
+	scyllaRuntimeRestorePlanVersion = 2
+)
 
 var errScyllaRuntimeRestorePlan = errors.New("SQL 065 restore planning requires an exact independently verified audit and additive settled execution history")
 
@@ -165,7 +168,7 @@ func buildMySQLScyllaRuntimeRestorePlan(ctx context.Context, report executionsto
 		return zero, err
 	}
 	plan := MySQLScyllaRuntimeRestorePlan{
-		Kind: scyllaRuntimeRestorePlanKind, Version: 1, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
+		Kind: scyllaRuntimeRestorePlanKind, Version: scyllaRuntimeRestorePlanVersion, Binding: report.Binding, AuthoritySHA256: report.AuthoritySHA256,
 		AuditSHA256: auditSHA, NativeBaselineSHA256: input.NativeSnapshotSHA256, CandidateRowsSHA256: report.CandidateRowsSHA256,
 		AddedRowsSHA256: addedHash, ProjectionSHA256: projection, NativeRowsSHA256: nativeHash, BatchID: migration.BatchID, FirstRunID: report.FirstRunID,
 		Runs: runs, Checkpoints: checkpoints, AddedRowCounts: rowCounts, NativeRowCounts: nativeCounts, RequiresNativeMapping: delta.requiresNativeMapping(),

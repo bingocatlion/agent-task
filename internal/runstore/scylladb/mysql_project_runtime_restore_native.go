@@ -180,13 +180,17 @@ func (i *scyllaRuntimeRestoreNativeInventory) addWireRow(row ScyllaMySQLReverseN
 	return nil
 }
 
-func (i *scyllaRuntimeRestoreNativeInventory) digest() (string, map[string]int, error) {
-	keys := slices.SortedFunc(maps.Keys(i.added), func(a, b recommissionCoordinate) int {
+func (i *scyllaRuntimeRestoreNativeInventory) orderedAddedCoordinates() []recommissionCoordinate {
+	return slices.SortedFunc(maps.Keys(i.added), func(a, b recommissionCoordinate) int {
 		if table := cmp.Compare(a.table, b.table); table != 0 {
 			return table
 		}
 		return bytes.Compare(a.key[:], b.key[:])
 	})
+}
+
+func (i *scyllaRuntimeRestoreNativeInventory) digest() (string, map[string]int, error) {
+	keys := i.orderedAddedCoordinates()
 	rows := make([]executionstorage.ScyllaMySQLNativeRow, 0, len(keys))
 	counts := make(map[string]int)
 	for _, key := range keys {

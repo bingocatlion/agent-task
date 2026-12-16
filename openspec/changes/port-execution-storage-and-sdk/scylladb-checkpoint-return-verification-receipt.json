@@ -622,5 +622,29 @@
       "evidence/fixture.log": "1257758bc47500f63195e1cc6a0f33aec45a67d8459e92057c365f26bf03f39b",
       "evidence/cleanup.log": "eba7d85380b94bc4e48f69965f5e5495bad96e7d4275f7e2fbffee1aafa6a4eb"
     }
+  },
+  "additiveConditionalCQLComponent": {
+    "testedSource": "4dfea7e33236c5e4b6613c776532803b8777681e",
+    "fixture": "Isolated ScyllaDB 2025.1.17 single node, two independent physical CQL sessions, Go 1.26.11 darwin/arm64",
+    "case": "TestMySQLScyllaRuntimeRestoreConditionalWireInsert",
+    "seconds": 5.97,
+    "scope": [
+      "Reject conflicting physical coordinate and independently read exact wire cells.",
+      "After injected response loss following the first successful conditional write, strict verification rejects the incomplete prefix.",
+      "Resume writes only missing approved rows and verifies the entire physical union against sealed and planned digests."
+    ],
+    "raceTopLevelTests": 6,
+    "skips": 0,
+    "testExit": 0,
+    "cleanupVerified": true,
+    "productionReturnVerified": false,
+    "remaining": "Production Runner and asset mapping, dedicated restorer permissions and ledger, historical publication and exclusive runtime writer transition.",
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-scylla-append-4dfea7e3.VkUTJfiT",
+    "evidenceSHA256": {
+      "source.log": "34f8c94752a23933e5d0cc57715c30c765c09f200730067107116b2a85e02d41",
+      "image.log": "30fce126b39b1e5a7b78541a190efb932c52353d8309bea124f20fd8954ce550",
+      "test.log": "dba6877b2bcdc2dd1266fe7c23cbe73a2b667a356f7632859d9910878536248b",
+      "cleanup.log": "1a211ebb326368ba397d4e455feb2d6e9e4107baaa91c70dabe8e5bfd2a59083"
+    }
   }
 }

@@ -17,6 +17,13 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **THEN** the selected run store applies the authorized project scope before calculating totals, timing, token usage, and recent runs
 - **AND** a reader without project access sees no run samples, and a workflow removed from the catalog contributes only its authorized historical runs
 
+#### Scenario: Save a Runner runtime preference in the selected backend
+
+- **WHEN** the current owner enables or disables a reported CLI, sets its authentication mode, or changes both settings together
+- **THEN** the selected Runner registry checks ownership against the current registration and commits every requested setting together
+- **AND** a denied or invalid update leaves the registered inventory and both settings intact
+- **AND** a simultaneous daemon heartbeat preserves the settings while updating the reported inventory
+
 #### Scenario: Serialize project archival and new work on one SQL store
 
 - **WHEN** two execution APIs concurrently archive a project and reserve an issue dispatch, start a run or enable a schedule

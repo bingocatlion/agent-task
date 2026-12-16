@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-16",
+  "tasks": [
+    "2.1",
+    "4.1"
+  ],
+  "source": "d7058fc93db269407ec3bd033fd89c425551449b",
+  "integratedCommit": "1404b41903f4d4efdf86fd46ec435db3c0aafbf8",
+  "verifiedIntegratedFileBlobs": 8,
+  "fixture": "Pinned MongoDB 7.0.34 replica set with the ordinary fixed HTTP router; Chrome Playwright through the Vite Execution asset path and existing Rust/WASM bindings.",
+  "httpScope": [
+    "Persist personal and project defaults in the selected Runner registry.",
+    "Validate project visibility and write role, return only the current user’s selection, and reject unavailable platform mode.",
+    "Removing a Runner’s project sharing removes it from the effective project default.",
+    "Offer project automatic assignment only when the execution engine supports it."
+  ],
+  "browser": {
+    "savedRunnerPreselected": true,
+    "explicitOverridePreserved": true,
+    "inventoryWorksWithoutPreferenceApi": true
+  },
+  "browserUnsupportedApiScope": "The browser saw an injected 501 only at the default-preferences endpoint; all other requests went through the live MongoDB fixed HTTP fixture.",
+  "typecheckPassed": true,
+  "viteBuildExit": 0,
+  "topLevelTests": 1,
+  "subtests": 4,
+  "goTestExit": 0,
+  "skips": 0,
+  "fixtureCleanupVerified": true,
+  "wasmRebuilt": false,
+  "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-runner-defaults-d7058fc9.xXLOoBkZ",
+  "evidenceSHA256": {
+    "source.log": "51f59bdfa98f822011b3de36e264d50504008e93da4e89224b580cce1956c620",
+    "mongo.log": "3840363f9f330517192625c9a4a8259ad8550570e5a9c1dcdaa3adcd660c43c9",
+    "vite.log": "4d3544087c6a08ad345261c66961992c46fcda26d0f24b8a5fa0f7d414c4aee2",
+    "test.log": "d92c77962caee5f8f95fbeace054fae909da90d29c5574badd67315763c093ee",
+    "cleanup.log": "8d429634c6e5a54b1cc888a7b154d709d027bfcafe420bf5627ecd89b3bbf96b"
+  }
+}

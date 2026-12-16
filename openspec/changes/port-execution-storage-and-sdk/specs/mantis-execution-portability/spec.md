@@ -38,6 +38,14 @@ Execution SHALL preserve MySQL and support SQLite, PostgreSQL, MongoDB and Scyll
 - **AND** stale control sockets, foreign owners, and unsupported update methods cannot begin maintenance
 - **AND** status reads preserve the daemon result and maintenance requests are accepted only when the daemon accepts the request
 
+#### Scenario: Choose a default Runner in fixed execution
+
+- **WHEN** a user opens Runner administration or starts a run in an authorized project on a backend with Runner preferences
+- **THEN** personal and project selections resolve from the selected registry and require current project membership and Runner eligibility
+- **AND** the start dialog prefills only an eligible current project default and preserves an explicit selection
+- **AND** a read-only member cannot change the preference, and removing Runner sharing removes it from the effective project default
+- **AND** the machines list remains usable when the deployment does not provide preferences
+
 #### Scenario: Serialize project archival and new work on one SQL store
 
 - **WHEN** two execution APIs concurrently archive a project and reserve an issue dispatch, start a run or enable a schedule

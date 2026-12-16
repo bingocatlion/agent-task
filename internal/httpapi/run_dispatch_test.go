@@ -54,10 +54,15 @@ func dispatchTestHandlers(t *testing.T, store *repo.Store) func(string) http.Han
 func TestDispatchRun_ReportsSQLTimingOnlyForNewDispatch(t *testing.T) {
 	store, platform := dispatchTestPlatform(t)
 	handler := platform("sql-timing")
-	var eventReads atomic.Int32
-	if err := store.DB.Callback().Query().After("gorm:query").Register("count_dispatch_event_reads", func(tx *gorm.DB) {
+	var eventReads, runnerReads atomic.Int32
+	if err := store.DB.Callback().Query().After("gorm:query").Register("count_dispatch_reads", func(tx *gorm.DB) {
 		if tx.Statement.Table == "run_events" {
 			eventReads.Add(1)
+		}
+		// Full Runner reads load runtime and credential metadata. Admission's
+		// separate, narrower read of quota fields must remain in place.
+		if tx.Statement.Table == "runners" && len(tx.Statement.Selects) == 0 {
+			runnerReads.Add(1)
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -70,8 +75,13 @@ func TestDispatchRun_ReportsSQLTimingOnlyForNewDispatch(t *testing.T) {
 	if got := eventReads.Load(); got != 1 {
 		t.Fatalf("dispatch without subscribers should read the committed run once, got %d event queries", got)
 	}
+	if got := runnerReads.Load(); got != 1 {
+		t.Fatalf("script-only dispatch should load full Runner metadata once for HTTP authorization, got %d queries", got)
+	}
 	timing := strings.Join(first.Header().Values("Server-Timing"), ",")
 	for _, stage := range []string{"execution_system", "execution_authentication", "execution_dispatch_command",
+		"execution_dispatch_project", "execution_dispatch_workflow", "execution_dispatch_writer",
+		"execution_dispatch_replay_lookup", "execution_dispatch_target",
 		"execution_dispatch_engine_prepare", "execution_dispatch_engine_finalize",
 		"execution_dispatch_sql_begin", "execution_dispatch_sql_prepare", "execution_dispatch_sql_project",
 		"execution_dispatch_sql_persist", "execution_dispatch_sql_finish"} {

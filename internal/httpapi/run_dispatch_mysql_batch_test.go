@@ -136,8 +136,10 @@ func TestMySQLHTTPPinnedDispatchUsesBatch(t *testing.T) {
 			t.Fatalf("response %s lacks a persisted proof: id=%s err=%v", reply.key, stored.ID, err)
 		}
 		timing := strings.Join(rec.Header().Values("Server-Timing"), ",")
-		if !strings.Contains(timing, "execution_dispatch_sql_batch_wait;dur=") {
-			t.Fatalf("ordinary pinned HTTP dispatch skipped the MySQL lane: %q", timing)
+		for _, stage := range []string{"wait", "bucket_lookup", "admission_lookup", "receipt_insert"} {
+			if !strings.Contains(timing, "execution_dispatch_sql_batch_"+stage+";dur=") {
+				t.Fatalf("ordinary pinned HTTP dispatch lacks MySQL batch %s timing: %q", stage, timing)
+			}
 		}
 		if strings.Contains(timing, "execution_dispatch_sql_batch_persist;dur=") {
 			grouped++

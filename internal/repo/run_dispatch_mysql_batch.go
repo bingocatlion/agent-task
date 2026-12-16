@@ -98,6 +98,7 @@ func (r *RunsRepo) writeMySQLDispatchGroup(scope mysqlDispatchScope, group []*my
 	}
 	bucket := admissionBucketKey(scope.runner, info.personal)
 	timing.record("sql_prepare", preparing)
+	timing.record("sql_batch_bucket_lookup", preparing)
 
 	started := timing.start()
 	tx := db.Begin(r.admissionTxOptions()...)
@@ -165,6 +166,8 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 		}
 	}
 
+	timing.record("sql_batch_admission_lookup", started)
+
 	// Lock receipts before the project, as the original writer does. Order
 	// overlapping receipt inserts consistently across independent writers.
 	// Batch keys use the canonical lowercase ASCII dispatch alphabet. SQL
@@ -174,7 +177,10 @@ func (r *RunsRepo) insertMySQLDispatchGroup(tx *gorm.DB, scope mysqlDispatchScop
 		entries[i] = req.entry
 	}
 	slices.SortFunc(entries, func(a, b runDispatchRow) int { return strings.Compare(a.DispatchKey, b.DispatchKey) })
-	if err := tx.Create(&entries).Error; err != nil {
+	receiptStarted := timing.start()
+	err = tx.Create(&entries).Error
+	timing.record("sql_batch_receipt_insert", receiptStarted)
+	if err != nil {
 		return nil, err
 	}
 	timing.record("sql_prepare", started)

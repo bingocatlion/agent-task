@@ -12,6 +12,8 @@ import (
 	"agentflow/internal/domain"
 )
 
+var errScyllaReverseCheckpointHistory = errors.New("ScyllaDB reverse history cannot preserve workspace checkpoints from rejected attempts")
+
 type scyllaReverseScriptSpan struct {
 	script fixedNativeScriptEvidence
 	nativeRunTimelineSpan
@@ -59,6 +61,9 @@ func (span scyllaReverseScriptSpan) matchesTask(row scyllaTaskRow) bool {
 // Task authorities and blob bytes are verified independently against the chain.
 func checkScyllaReverseRework(command runCommand, rawScript []byte) error {
 	script := command.nativeScript
+	if script.lastReworkCheckpoint() != nil {
+		return errScyllaReverseCheckpointHistory
+	}
 	if len(script.Reworks) == 0 {
 		return nil
 	}

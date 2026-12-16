@@ -142,44 +142,55 @@ func (e nativeWorkspaceCheckpointEvidence) lease(runnerID string) NativeWorkspac
 
 func decodeNativeWorkspaceCheckpoint(data []byte, deadline int64, command runCommand) (*nativeWorkspaceCheckpointEvidence, error) {
 	var e nativeWorkspaceCheckpointEvidence
-	if len(data) > nativeWorkspaceCheckpointMaxEvidence || json.Unmarshal(data, &e) != nil ||
-		e.ID == (gocql.UUID{}) || e.Generation <= 0 || e.ChangedMS <= 0 || e.SavedMS < 0 || e.RestoredMS < 0 ||
+	if len(data) > nativeWorkspaceCheckpointMaxEvidence || json.Unmarshal(data, &e) != nil || !e.validFor(command, deadline) {
+		return nil, ErrNativeWorkspaceCheckpointConflict
+	}
+	e.DeadlineMS = deadline
+	return &e, nil
+}
+
+func (e nativeWorkspaceCheckpointEvidence) validFor(command runCommand, deadline int64) bool {
+	if e.ID == (gocql.UUID{}) || e.Generation <= 0 || e.ChangedMS <= 0 || e.SavedMS < 0 || e.RestoredMS < 0 ||
 		(e.Archive == nil) != (e.SavedMS == 0) || e.Archive != nil && !validNativeCheckpointArchive(e.Archive) ||
 		e.SavedMS > e.ChangedMS || e.RestoredMS > e.ChangedMS || (e.RestoredMS > 0) != (e.State == nativeCheckpointReady) ||
 		!domain.ValidRunnerWorkspaceIdentity(e.WorkspaceIdentity) || command.nativeScript == nil || command.nativeScript.Result == nil ||
 		e.TaskID != command.nativeScript.TaskID || e.Source != *command.nativeScript.Result || command.nativeApproval == nil ||
 		e.Source.Generation != command.run.Generation ||
 		e.Abandoned && (e.Operation != NativeWorkspaceCapture || e.State != nativeCheckpointFailed) || (deadline > 0) != e.inFlight() || deadline < 0 || deadline > 0 && deadline <= e.ChangedMS {
-		return nil, ErrNativeWorkspaceCheckpointConflict
+		return false
+	}
+	for _, prior := range command.nativeScript.Reworks {
+		if c := prior.Checkpoint; c != nil && (e.Generation <= c.Generation || e.ID == c.ID || e.Archive != nil && e.Archive.ID == c.ID || e.WorkspaceIdentity != c.WorkspaceIdentity) {
+			return false
+		}
 	}
 	if cleanup := command.workspaceCleanup; cleanup != nil && cleanup.WorkspaceIdentity != e.WorkspaceIdentity {
-		return nil, ErrNativeWorkspaceCheckpointConflict
+		return false
 	}
 	switch e.Operation {
 	case NativeWorkspaceCapture:
 		switch e.State {
 		case nativeCheckpointCapturing:
 			if !nativeCheckpointCaptureEligible(command) {
-				return nil, ErrNativeWorkspaceCheckpointConflict
+				return false
 			}
 		case nativeCheckpointSaved:
 			if e.Archive == nil || e.Archive.ID != e.ID {
-				return nil, ErrNativeWorkspaceCheckpointConflict
+				return false
 			}
 		case nativeCheckpointFailed:
 		default:
-			return nil, ErrNativeWorkspaceCheckpointConflict
+			return false
 		}
 	case NativeWorkspaceRestore:
 		if !nativeCheckpointRestoreEligible(command) || e.Archive == nil ||
 			e.State != nativeCheckpointRestoring && e.State != nativeCheckpointReady && e.State != nativeCheckpointFailed {
-			return nil, ErrNativeWorkspaceCheckpointConflict
+			return false
 		}
 	default:
-		return nil, ErrNativeWorkspaceCheckpointConflict
+		return false
 	}
-	e.DeadlineMS = deadline
-	return &e, nil
+	return true
 }
 
 func nativeCheckpointSnapshot(command runCommand) NativeWorkspaceCheckpoint {
@@ -287,6 +298,11 @@ func (r *RunsRepo) BeginNativeWorkspaceCheckpoint(ctx context.Context, runID, op
 			}
 			if previous != nil && identity != previous.WorkspaceIdentity {
 				return NativeWorkspaceCheckpointLease{}, ErrNativeWorkspaceCheckpointConflict
+			}
+			if previous == nil {
+				if prior := script.lastReworkCheckpoint(); prior != nil {
+					next.Generation = prior.Generation
+				}
 			}
 			next.State, next.TaskID, next.Source, next.WorkspaceIdentity = nativeCheckpointCapturing, script.TaskID, *script.Result, identity
 		case NativeWorkspaceRestore:

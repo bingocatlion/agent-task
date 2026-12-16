@@ -274,17 +274,52 @@ func (e fixedNativeScriptEvidence) snapshot(runID string) (FixedNativeScript, er
 	return script, nil
 }
 
+// A legacy reader ignores unknown proof fields and would drop them on the
+// next Runner write. Keep the old wire shape for unaffected Runs. Wrapping
+// checkpoint-bearing history removes the required top-level task coordinates,
+// so a pre-v2 reader fails closed before it can rewrite the evidence.
+type checkpointReworkEnvelope struct {
+	Version int                       `json:"version"`
+	Script  fixedNativeScriptEvidence `json:"script"`
+}
+
 func encodeFixedNativeScriptEvidence(evidence fixedNativeScriptEvidence) ([]byte, error) {
-	data, err := json.Marshal(evidence)
+	var value any = evidence
+	if evidence.lastReworkCheckpoint() != nil {
+		value = checkpointReworkEnvelope{Version: 2, Script: evidence}
+	}
+	data, err := json.Marshal(value)
 	if err != nil || len(data) > fixedNativeScriptMaxEvidence {
 		return nil, ErrFixedNativeScriptConflict
 	}
 	return data, nil
 }
 
+func readFixedNativeScriptEvidence(data []byte) (fixedNativeScriptEvidence, error) {
+	var wire struct {
+		fixedNativeScriptEvidence
+		Version int                        `json:"version"`
+		Script  *fixedNativeScriptEvidence `json:"script"`
+	}
+	if len(data) == 0 || len(data) > fixedNativeScriptMaxEvidence || json.Unmarshal(data, &wire) != nil {
+		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
+	}
+	if wire.Version == 0 && wire.Script == nil && wire.lastReworkCheckpoint() == nil {
+		return wire.fixedNativeScriptEvidence, nil
+	}
+	if wire.Version != 2 || wire.Script == nil || wire.Script.lastReworkCheckpoint() == nil {
+		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
+	}
+	canonical, err := encodeFixedNativeScriptEvidence(*wire.Script)
+	if err != nil || !bytes.Equal(canonical, data) {
+		return fixedNativeScriptEvidence{}, ErrFixedNativeScriptConflict
+	}
+	return *wire.Script, nil
+}
+
 func decodeFixedNativeScriptEvidence(data []byte, command runCommand, withGraph bool) (*fixedNativeScriptEvidence, error) {
-	var evidence fixedNativeScriptEvidence
-	if len(data) == 0 || len(data) > fixedNativeScriptMaxEvidence || json.Unmarshal(data, &evidence) != nil ||
+	evidence, err := readFixedNativeScriptEvidence(data)
+	if err != nil ||
 		command.fixedAdmission == nil || command.fixedAdmission.Held == nil || command.workerClaim == nil ||
 		command.workerClaim.State != FixedWorkerClaimGranted || command.run.Generation < 1 || evidence.PreparedMS <= 0 ||
 		evidence.RunnerID != command.fixedAdmission.Held.RunnerID || evidence.StartedAttempt < 0 || evidence.StartedAttempt > fixedNativeScriptAttempt {

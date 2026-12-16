@@ -21,14 +21,18 @@ import (
 )
 
 func TestScyllaExecutionBinaryRestoresNativeRunnerCheckpoint(t *testing.T) {
-	testScyllaExecutionBinaryNativeWorkspace(t, false)
+	testScyllaExecutionBinaryNativeWorkspace(t, false, false)
 }
 
 func TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint(t *testing.T) {
-	testScyllaExecutionBinaryNativeWorkspace(t, true)
+	testScyllaExecutionBinaryNativeWorkspace(t, true, false)
 }
 
-func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer bool) {
+func TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint(t *testing.T) {
+	testScyllaExecutionBinaryNativeWorkspace(t, true, true)
+}
+
+func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 	t.Helper()
 	executionBin, runnerBin := os.Getenv("MANTIS_EXECUTION_BIN"), os.Getenv("MANTIS_RUNNER_BIN")
 	if executionBin == "" || runnerBin == "" {
@@ -81,13 +85,22 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer bool) {
 	call(primary, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandboxID, Name: "Native checkpoint", ProjectID: projectID,
 		Driver: domain.SandboxDriverNative}, owner, http.StatusOK, nil)
 	const file, proof, dataFile = "proof.txt", "original workspace contents", "random.bin"
-	call(primary, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: workflowID, Name: "Approve with checkpoint", ProjectID: projectID, SandboxProfileID: sandboxID,
+	workflow := domain.WorkflowDefinition{ID: workflowID, Name: "Approve with checkpoint", ProjectID: projectID, SandboxProfileID: sandboxID,
 		Nodes: []domain.WorkflowNode{
 			{ID: "generate", Name: "Generate", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
 				Script: "set -eu\nprintf '%s' '" + proof + "' > " + file + "\n/bin/dd if=/dev/urandom of=" + dataFile + " bs=1048576 count=10"},
 			{ID: "gate", Name: "Review", Type: "approval"},
 		}, Edges: []domain.WorkflowEdge{{ID: "generated-review", Source: "generate", Target: "gate", When: "success"}},
-	}, owner, http.StatusOK, nil)
+	}
+	wantProof := proof
+	if rework {
+		workflow.Nodes[1].RejectTo, workflow.Nodes[1].MaxReworks = "generate", 1
+		// The resumed script must see both files from the original workspace.
+		// Keep the large file unchanged so its hash proves continuity through restore.
+		workflow.Nodes[0].Script = "set -eu\nif [ -f proof.txt ]; then\n  test -f random.bin\n  printf ' reworked' >> proof.txt\nelse\n" + workflow.Nodes[0].Script + "\nfi"
+		wantProof += " reworked"
+	}
+	call(primary, http.MethodPut, "/api/workflows", workflow, owner, http.StatusOK, nil)
 	call(primary, http.MethodPost, "/api/workflows/"+workflowID+"/publish", nil, owner, http.StatusOK, nil)
 	var bind struct{ Code string }
 	call(primary, http.MethodPost, "/api/runners/bind-codes", map[string]string{}, owner, http.StatusOK, &bind)
@@ -176,6 +189,44 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer bool) {
 	if shared.Status != "saved" || shared.SavedAt == nil || shared.Archive != nil || shared.RunnerID != "" {
 		t.Fatalf("other API did not return scoped checkpoint status: %+v", shared)
 	}
+	if rework {
+		initial, ok, err := runs.ReadFixedRunAdmission(ctx, run.ID)
+		if err != nil || !ok || initial.State != scylladb.FixedAdmissionHeld || initial.RunnerID != runnerID {
+			t.Fatalf("first checkpoint lacks original ticket %v", err)
+		}
+		req := domain.RejectRequest{NodeID: "gate", TargetID: "generate", Reason: "preserve original files", Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+		call(observer, http.MethodPost, path+"/reject", req, owner, http.StatusOK, nil)
+		awaitMongoWorkbench(t, ctx, "original Runner waiting on second approval", func() bool {
+			runner.requireRunning(t)
+			worker.requireRunning(t)
+			var current domain.Run
+			call(primary, http.MethodGet, path, nil, viewer, http.StatusOK, &current)
+			if current.Status == "failed" || current.Status == "cancelled" {
+				t.Fatalf("returned script failed %+v", current.Nodes["generate"])
+			}
+			if current.Status != "waiting" || current.Nodes["gate"] == nil || current.Nodes["gate"].Attempt != 2 {
+				return false
+			}
+			run = current
+			return true
+		})
+		current, ok, err := runs.ReadFixedRunAdmission(ctx, run.ID)
+		if err != nil || !ok || current.Ticket != initial.Ticket || current.RunnerID != runnerID || run.Nodes["generate"].ReworkCount != 1 {
+			t.Fatalf("rework lost original ticket or Runner %v", err)
+		}
+		call(primary, http.MethodPost, path+"/reject", req, owner, http.StatusConflict, nil)
+		var idle scylladb.NativeWorkspaceCheckpoint
+		call(statusAPI, http.MethodGet, checkpoint, nil, viewer, http.StatusOK, &idle)
+		if idle.Status != "idle" || idle.SavedAt != nil || !idle.CanCapture || idle.Restorable {
+			t.Fatalf("rejected checkpoint leaked into new gate %+v", idle)
+		}
+		call(workspaceAPI, http.MethodPost, checkpoint, nil, owner, http.StatusOK, nil)
+		replacement, ok, err := runs.ReadNativeWorkspaceCheckpoint(ctx, run.ID)
+		if err != nil || !ok || replacement.Status != "saved" || replacement.Archive == nil || replacement.Archive.ID == stored.Archive.ID || replacement.Generation <= stored.Generation || replacement.Archive.SHA256 == stored.Archive.SHA256 {
+			t.Fatalf("missing successor checkpoint %v", err)
+		}
+		stored = replacement
+	}
 	gate := run.Nodes["gate"]
 	decision := domain.HumanDecision{NodeID: gate.NodeID, Expected: &domain.NodeDecisionExpectation{Status: gate.Status,
 		Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
@@ -222,7 +273,7 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer bool) {
 	call(workspaceAPI, http.MethodGet, path+"/workspace/file?path="+file, nil, outsider, http.StatusForbidden, nil)
 	var read struct{ Content string }
 	call(workspaceAPI, http.MethodGet, path+"/workspace/file?path="+file, nil, viewer, http.StatusOK, &read)
-	if read.Content != proof {
+	if read.Content != wantProof {
 		t.Fatalf("restored Runner file = %q", read.Content)
 	}
 	if peer {

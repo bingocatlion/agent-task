@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runnertaskstore"
 
 	"github.com/gocql/gocql"
 )
@@ -218,21 +219,40 @@ func cleanupCheckpointFixture(t *testing.T, f fixedNativeScriptFixture, runID, i
 		t.Fatalf("prepare exact workspace cleanup: %v", err)
 	}
 	claim, found, err := f.peerTasks.ClaimRunnerTask(coordinatorRunner, []string{"terminal"}, time.Now(), time.Minute, true)
-	if err != nil || !found || claim.ID != task.ID {
+	if err != nil || !found || claim.ID != task.ID || claim.ExpectedWorkspaceIdentity != identity || claim.WorkspaceCleanupGeneration != task.WorkspaceCleanupGeneration {
 		t.Fatalf("claim original cleanup task: %t, %v", found, err)
 	}
 	if err := f.peerTasks.StartRunnerTask(claim.ID, claim.RunnerID, claim.Attempt, time.Now()); err != nil {
-		t.Fatal(err)
+		t.Fatalf("start original cleanup task: %v", err)
 	}
 	exit := 0
 	outputs := &domain.RunnerTaskOutputs{WorkspaceIdentity: identity}
-	if err := f.peerTasks.CompleteRunnerTask(claim.ID, claim.RunnerID, claim.Attempt, domain.RunnerTaskSuccess, &exit, "", "", nil, outputs, time.Now()); err != nil {
-		t.Fatal(err)
+	complete := func() error {
+		return f.peerTasks.CompleteRunnerTask(claim.ID, claim.RunnerID, claim.Attempt, domain.RunnerTaskSuccess, &exit, "", "", nil, outputs, time.Now())
+	}
+	if claim.WorkspaceCleanupGeneration != 0 {
+		if claim.WorkspaceCleanupGeneration != f.fence.Generation {
+			t.Fatalf("cleanup generation %d, want final Worker generation %d", claim.WorkspaceCleanupGeneration, f.fence.Generation)
+		}
+		// A recoverable cleanup needs the Runner's durable witness. The legacy
+		// identity-only receipt must fail without consuming this lease.
+		if err := complete(); !errors.Is(err, runnertaskstore.ErrLeaseLost) {
+			t.Fatalf("cleanup without witness: %v", err)
+		}
+		if _, err := f.peer.ReleaseNativeWorkspaceReservation(f.ctx, runID); !errors.Is(err, ErrFixedAdmissionCleanupRequired) {
+			t.Fatalf("release without cleanup witness: %v", err)
+		}
+		outputs.WorkspaceCleanupWitness = strings.Repeat("e", 64)
+	}
+	if err := complete(); err != nil {
+		t.Fatalf("complete original cleanup task: %v", err)
 	}
 	if _, err := f.peer.ConfirmNativeWorkspaceCleanup(f.ctx, runID, f.peerTasks); err != nil {
-		t.Fatal(err)
+		t.Fatalf("confirm original cleanup: %v", err)
 	}
-	if _, err := f.peer.ReleaseNativeWorkspaceReservation(f.ctx, runID); err != nil {
-		t.Fatal(err)
+	settled, err := f.peer.ReleaseNativeWorkspaceReservation(f.ctx, runID)
+	if err != nil || settled.ID != runID || settled.Status != "succeeded" || settled.AdmissionState != FixedAdmissionReleased || settled.WorkspaceCleanedAt.IsZero() {
+		t.Fatalf("release after confirmed cleanup: %v", err)
 	}
+	f.ticket(t, settled, FixedAdmissionReleased)
 }

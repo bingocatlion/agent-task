@@ -19,7 +19,7 @@ var (
 	ErrFixedNativeReworkTarget     = errors.New("ScyllaDB rework requires the exact upstream Shell configured by the waiting gate")
 	ErrFixedNativeReworkLimit      = errors.New("ScyllaDB native gate rework limit reached")
 	ErrFixedNativeReworkRunner     = errors.New("the original Runner must support bound script rework")
-	ErrFixedNativeReworkCheckpoint = errors.New("the original gate has a workspace checkpoint bound to its current attempt")
+	ErrFixedNativeReworkCheckpoint = errors.New("the workspace checkpoint cannot be bound to the rejected gate")
 )
 
 // RejectFixedNativeRun archives the previous terminal attempt and prepares
@@ -74,11 +74,8 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 		if approval.MaxReworks > 0 && len(previous.Reworks) >= approval.MaxReworks {
 			return domain.Run{}, ErrFixedNativeReworkLimit
 		}
-		if command.nativeCheckpoint != nil {
-			if command.nativeCheckpoint.activeAt(command.serverNow) {
-				return domain.Run{}, ErrNativeWorkspaceCheckpointInUse
-			}
-			return domain.Run{}, ErrFixedNativeReworkCheckpoint
+		if c := command.nativeCheckpoint; c != nil && c.activeAt(command.serverNow) {
+			return domain.Run{}, ErrNativeWorkspaceCheckpointInUse
 		}
 		identity, err := tasks.confirmNativeScriptWorkspace(ctx, runID, *previous)
 		if err != nil {
@@ -86,6 +83,16 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 		}
 		decision := fixedNativeReworkDecision{UserID: actor.UserID, Login: actor.Login, DecidedMS: max(command.serverNow.UnixMilli(), gate.PendingMS),
 			Operation: op, WorkspaceIdentity: identity, Reason: req.Reason, Context: req.Context}
+		var checkpoint *nativeWorkspaceCheckpointEvidence
+		if current := command.nativeCheckpoint; current != nil {
+			retired := *current
+			decision.DecidedMS = max(decision.DecidedMS, retired.ChangedMS)
+			if retired.inFlight() {
+				retired.State, retired.DeadlineMS, retired.Abandoned = nativeCheckpointFailed, 0, true
+				retired.ChangedMS = decision.DecidedMS
+			}
+			checkpoint = &retired
+		}
 		nextTask, err := buildFixedNativeScriptTask(command.run, previous.nodeAttempt()+1, identity, decision.feedback())
 		if err != nil {
 			return domain.Run{}, err
@@ -117,7 +124,17 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 		past := *previous
 		past.Reworks = nil
 		history := append([]fixedNativeReworkProof(nil), previous.Reworks...)
-		currentRejection := fixedNativeReworkProof{Script: past, Gate: *gate, Decision: decision}
+		currentRejection := fixedNativeReworkProof{Script: past, Gate: *gate, Decision: decision, Checkpoint: checkpoint}
+		if checkpoint != nil {
+			if !currentRejection.validCheckpoint() {
+				return domain.Run{}, ErrFixedNativeReworkCheckpoint
+			}
+			if checkpoint.Archive != nil {
+				if err := r.verifyNativeCheckpointArchive(ctx, runID, *checkpoint.Archive); err != nil {
+					return domain.Run{}, err
+				}
+			}
+		}
 		history = append(history, currentRejection)
 		next := fixedNativeScriptEvidence{TaskID: nextTask.ID, RunnerID: nextTask.RunnerID, NodeID: nextTask.NodeID,
 			PreparedMS: decision.DecidedMS, Input: input, Reworks: history}
@@ -161,9 +178,18 @@ func (r *RunsRepo) commitFixedNativeRework(ctx context.Context, command runComma
 	if err != nil {
 		return false, err
 	}
-	applied, err := r.cas(ctx, "UPDATE "+r.table+` SET command_version=?,operation_id=?,native_script=?,native_approval=null,
+	// Only reference the v16 columns when retiring a checkpoint. The same
+	// command CAS archives its evidence and removes current restore authority.
+	var clear, guard string
+	if c := command.nativeCheckpoint; c != nil {
+		clear = "native_checkpoint=null,native_checkpoint_until_ms=0,"
+		if c.inFlight() {
+			guard = nativeCheckpointExpiredLWT
+		}
+	}
+	applied, err := r.cas(ctx, "UPDATE "+r.table+` SET command_version=?,operation_id=?,native_script=?,native_approval=null,`+clear+`
 		run_status='running',run_payload=?,run_header=?,worker_surrender_id=? WHERE command_id=? IF command_version=?
-		AND run_status='waiting' AND lease_owner='' AND lease_until_ms=0`,
+		AND run_status='waiting' AND lease_owner='' AND lease_until_ms=0`+guard,
 		command.version+1, operation, evidence, graph, header, operation, command.address, command.version)
 	if err == nil {
 		return applied, nil

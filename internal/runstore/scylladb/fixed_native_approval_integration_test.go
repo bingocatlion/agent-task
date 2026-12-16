@@ -15,6 +15,11 @@ import (
 
 func finishApprovalScript(t *testing.T, f fixedNativeScriptFixture) (domain.Run, domain.ArtifactBlob, string) {
 	t.Helper()
+	return finishApprovalScriptAttempt(t, f, 1, "original execution result")
+}
+
+func finishApprovalScriptAttempt(t *testing.T, f fixedNativeScriptFixture, attempt int, output string) (domain.Run, domain.ArtifactBlob, string) {
+	t.Helper()
 	intent, err := f.first.runs.PrepareFixedNativeScript(f.ctx, f.fence, f.task)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +34,6 @@ func finishApprovalScript(t *testing.T, f fixedNativeScriptFixture) (domain.Run,
 	if err := f.peerTasks.StartRunnerTask(claimed.ID, claimed.RunnerID, claimed.Attempt, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	const output = "original execution result"
 	blob, err := f.peerBlobs.SaveArtifactBlob(f.ctx, claimed.RunID, domain.RunnerOutputBlobID(claimed.ID, "report.txt", claimed.Attempt), strings.NewReader(output))
 	if err != nil {
 		t.Fatal(err)
@@ -45,8 +49,8 @@ func finishApprovalScript(t *testing.T, f fixedNativeScriptFixture) (domain.Run,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Nodes[claimed.NodeID].Output != output || len(run.Artifacts) != 1 || run.Artifacts[0].SHA256 != blob.SHA256 ||
-		run.Nodes[claimed.NodeID].Status != "succeeded" || run.Nodes[claimed.NodeID].Attempt != 1 {
+	if run.Nodes[claimed.NodeID].Output != output || len(run.Artifacts) != 2*attempt-1 || run.Artifacts[len(run.Artifacts)-1].SHA256 != blob.SHA256 ||
+		run.Nodes[claimed.NodeID].Status != "succeeded" || run.Nodes[claimed.NodeID].Attempt != attempt {
 		t.Fatalf("script receipt or artifact lost during projection: %+v", run)
 	}
 	return run, blob, identity

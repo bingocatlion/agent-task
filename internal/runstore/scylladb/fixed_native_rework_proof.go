@@ -17,9 +17,10 @@ import (
 const fixedNativeReworkBlobPrefix = "native-rework-"
 
 type fixedNativeReworkProof struct {
-	Script   fixedNativeScriptEvidence   `json:"script"`
-	Gate     fixedNativeApprovalEvidence `json:"gate"`
-	Decision fixedNativeReworkDecision   `json:"decision"`
+	Checkpoint *nativeWorkspaceCheckpointEvidence `json:"checkpoint,omitempty"`
+	Script     fixedNativeScriptEvidence          `json:"script"`
+	Gate       fixedNativeApprovalEvidence        `json:"gate"`
+	Decision   fixedNativeReworkDecision          `json:"decision"`
 }
 
 type fixedNativeReworkDecision struct {
@@ -63,6 +64,8 @@ func validateFixedNativeReworkHistory(command runCommand, evidence fixedNativeSc
 		return nil
 	}
 	var priorGeneration int
+	var checkpointGeneration int64
+	checkpointIDs := map[gocql.UUID]bool{}
 	var priorDecided, cursor int64
 	for index, past := range evidence.Reworks {
 		attempt := index + 1
@@ -83,6 +86,13 @@ func validateFixedNativeReworkHistory(command runCommand, evidence fixedNativeSc
 			decision.Blob.Size > fixedNativeApprovalNoteLimit+1024 || !validMySQLHistorySHA256(decision.Blob.SHA256) ||
 			decision.Blob.ID != fixedNativeReworkBlobPrefix+decision.Blob.SHA256 {
 			return ErrFixedNativeScriptConflict
+		}
+		if checkpoint := past.Checkpoint; checkpoint != nil {
+			if checkpoint.Generation <= checkpointGeneration || checkpointIDs[checkpoint.ID] || !past.validCheckpoint() {
+				return ErrFixedNativeReworkCheckpoint
+			}
+			checkpointGeneration = checkpoint.Generation
+			checkpointIDs[checkpoint.ID] = true
 		}
 		if index > 0 {
 			prior := evidence.Reworks[index-1].Decision
@@ -123,4 +133,24 @@ func containsNativeReworkArtifact(run domain.Run, expected domain.Artifact) bool
 		}
 	}
 	return false
+}
+
+func (e fixedNativeScriptEvidence) lastReworkCheckpoint() *nativeWorkspaceCheckpointEvidence {
+	for i := len(e.Reworks) - 1; i >= 0; i-- {
+		if checkpoint := e.Reworks[i].Checkpoint; checkpoint != nil {
+			return checkpoint
+		}
+	}
+	return nil
+}
+
+// Only a terminal capture can belong to a rejected gate. Bind the archive to
+// the exact Runner receipt and workspace that authorized this successor.
+func (p fixedNativeReworkProof) validCheckpoint() bool {
+	c := p.Checkpoint
+	if c == nil || p.Script.Result == nil || c.Operation != NativeWorkspaceCapture || c.DeadlineMS != 0 || c.WorkspaceIdentity != p.Decision.WorkspaceIdentity ||
+		c.ChangedMS > p.Decision.DecidedMS || c.State == nativeCheckpointFailed && c.Archive != nil || c.State == nativeCheckpointSaved && c.SavedMS != c.ChangedMS {
+		return false
+	}
+	return c.validFor(runCommand{run: domain.Run{Generation: p.Script.Result.Generation}, nativeScript: &p.Script, nativeApproval: &p.Gate}, 0)
 }

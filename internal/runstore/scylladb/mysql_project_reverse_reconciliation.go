@@ -264,6 +264,11 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 	var out scyllaReconciliationRun
 	var admission fixedRunAdmissionEvidence
 	out.key, out.fingerprint, out.issue = row.text("dispatch_key"), row.text("fingerprint"), issue
+	script, scriptErr := readFixedNativeScriptEvidence(row.cell("native_script"))
+	if script.lastReworkCheckpoint() != nil {
+		return out, errScyllaReverseCheckpointHistory
+	}
+	out.script = script
 	address, err := scyllaReconciliationRunAddress(project, out.key, issue)
 	generation := row.number("lease_generation")
 	if err != nil || address != runIDPrefix+row.text("command_id") || !validMySQLHistorySHA256(out.fingerprint) ||
@@ -274,7 +279,7 @@ func readScyllaReconciliationRun(project string, row ScyllaMySQLReverseNativeRow
 		out.run.OwnerInstanceID != "" || out.run.Generation != 0 || !out.run.LeaseUntil.IsZero() ||
 		out.run.AdmissionState != FixedAdmissionReleased || out.run.ExecutionContext.ProjectID != project ||
 		json.Unmarshal(row.cell("fixed_admission"), &admission) != nil || admission.Auto != nil || admission.Settled == nil || !verifyRunTicket(*admission.Settled, FixedAdmissionReleased) ||
-		json.Unmarshal(row.cell("native_script"), &out.script) != nil || out.script.Result == nil || out.script.Result.RunnerLeaseExpired ||
+		scriptErr != nil || out.script.Result == nil || out.script.Result.RunnerLeaseExpired ||
 		out.script.RunnerID != out.run.ExecutionContext.ExecutionRunnerID {
 		return out, errors.New("ScyllaDB reverse reconciliation has an unproved terminal Run, cleanup or admission release")
 	}

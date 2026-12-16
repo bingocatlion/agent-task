@@ -89,6 +89,10 @@ func (r *ProjectsRepo) ReadRunEvalPolicy(id string) (domain.RunEvalPolicy, error
 }
 
 func (r *ProjectsRepo) projectWithMembersInTx(tx *gorm.DB, id string) (domain.Project, error) {
+	// A caller may pass a FOR UPDATE chain. Clone its statement on each
+	// query so both reads keep the transaction and lock clause, without
+	// carrying the projects table, predicate or Take limit into members.
+	tx = tx.Session(&gorm.Session{})
 	var row projectRow
 	if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.Project{}, err

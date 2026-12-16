@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+var errScyllaMySQLRuntimePostWrite = errors.New("SQL 065 post-write audit requires the exact authorized project and all three durably fenced stores")
+
+// ScyllaMySQLRuntimePostWriteAudit binds a stopped ordinary MySQL candidate to
+// its first dispatch and present rows. The report is evidence for reconciliation.
+type ScyllaMySQLRuntimePostWriteAudit struct {
+	Kind                string                   `json:"kind"`
+	Version             int                      `json:"version"`
+	Binding             ScyllaMySQLReturnBinding `json:"binding"`
+	AuthoritySHA256     string                   `json:"authoritySha256"`
+	SourceBindingSHA256 string                   `json:"sourceBindingSha256"`
+	FirstDispatchSHA256 string                   `json:"firstDispatchSha256"`
+	FirstRunID          string                   `json:"firstRunId"`
+	CandidateRowsSHA256 string                   `json:"candidateRowsSha256"`
+	RowCounts           map[string]int           `json:"rowCounts"`
+}
+
+// AuditScyllaMySQLRuntimePostWrite holds a consistent candidate snapshot while
+// independently verifying the other stores through the pinned source callback.
+func AuditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
+	sources ScyllaMySQLReturnSource,
+) (ScyllaMySQLRuntimePostWriteAudit, error) {
+	report, err := auditScyllaMySQLRuntimePostWrite(ctx, db, i, authoritySHA, sources)
+	return report, sanitizeMySQLReverseCandidateError(err)
+}
+
+func auditScyllaMySQLRuntimePostWrite(ctx context.Context, db *sql.DB, i ScyllaMySQLReturnIntent, authoritySHA string,
+	sources ScyllaMySQLReturnSource,
+) (ScyllaMySQLRuntimePostWriteAudit, error) {
+	var zero ScyllaMySQLRuntimePostWriteAudit
+	if err := i.Validate(); err != nil {
+		return zero, err
+	}
+	if db == nil || sources == nil || !migrationDigestPattern.MatchString(authoritySHA) {
+		return zero, errScyllaMySQLRuntimePostWrite
+	}
+	conn, unlock, err := lockMySQL(ctx, db, 0)
+	if err != nil {
+		return zero, err
+	}
+	defer unlock()
+	if err := checkScyllaMySQLFrozenReaderScope(ctx, conn, i, scyllaFirstWriteMetadataGrant); err != nil {
+		return zero, err
+	}
+	if err := lockScyllaMySQLCandidateSnapshot(ctx, conn); err != nil {
+		return zero, err
+	}
+	defer releaseScyllaMySQLCandidateSnapshot(conn)
+	if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
+		return zero, err
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return zero, err
+	}
+	defer tx.Rollback()
+
+	authority, grant, baseline, first, err := readScyllaMySQLRuntimePostWriteAuthority(ctx, tx, i, authoritySHA)
+	if err != nil {
+		return zero, err
+	}
+	checkAccounts := func(ctx context.Context) error {
+		if err := checkScyllaMySQLFrozenReaderScope(ctx, tx, i, scyllaFirstWriteMetadataGrant); err != nil {
+			return err
+		}
+		for _, role := range []ScyllaMySQLFirstWriteRoleGrants{grant.Manifest.API, grant.Manifest.Worker} {
+			if err := checkScyllaFirstWriteRoleGrants(ctx, tx, grant.Manifest.Database, scyllaMySQLAuthorityRoleGrants(role), true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := checkAccounts(ctx); err != nil {
+		return zero, err
+	}
+	if err := checkScyllaMySQLRuntimePostWriteInventory(ctx, tx, i, baseline); err != nil {
+		return zero, err
+	}
+
+	var report ScyllaMySQLRuntimePostWriteAudit
+	completed := false
+	err = sources(ctx, func(input ScyllaMySQLReverseCandidateInput, binding string, recheck func(context.Context) error) error {
+		if completed || recheck == nil || input.Proof != i.Stage.Source || binding != authority.SourceBindingSHA256 ||
+			input.NativeSnapshotSHA256 != baseline.NativeSnapshotSHA256 || !mysqlReverseServerUUID.MatchString(input.OriginalServerUUID) ||
+			mysqlReverseHash(input.OriginalServerUUID) != baseline.OriginalMySQLSHA256 {
+			return errScyllaMySQLRuntimePostWrite
+		}
+		dispatchSHA, err := mysqlReverseReceiptSHA256(first)
+		if err != nil {
+			return err
+		}
+		relations := append(scyllaMySQLReverseRelations(i.Stage.Source.Format), scyllaMySQLRunnerHistoryRelations()...)
+		relations = append(relations, scyllaCheckpointRelations...)
+		rowsSHA, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations,
+			[]string{"mantis/sql065/post-write/v1", authoritySHA, binding, dispatchSHA})
+		if err != nil {
+			return err
+		}
+		if err := recheck(ctx); err != nil {
+			return err
+		}
+		if err := checkAccounts(ctx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		report = ScyllaMySQLRuntimePostWriteAudit{
+			Kind: "scylladb-mysql-runtime-post-write-audit", Version: 1, Binding: i.Binding(),
+			AuthoritySHA256: authoritySHA, SourceBindingSHA256: binding, FirstDispatchSHA256: dispatchSHA,
+			FirstRunID: first.RunID, CandidateRowsSHA256: rowsSHA, RowCounts: counts,
+		}
+		completed = true
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	if !completed {
+		return zero, errScyllaMySQLRuntimePostWrite
+	}
+	return report, nil
+}
+
+func readScyllaMySQLRuntimePostWriteAuthority(ctx context.Context, tx *sql.Tx, i ScyllaMySQLReturnIntent, authoritySHA string) (
+	authority ScyllaMySQLRuntimeAuthority, grant ScyllaMySQLFirstWriteGrantRelease, baseline ScyllaMySQLActivationBaseline,
+	first ScyllaMySQLRuntimeFirstDispatch, err error,
+) {
+	var decision ScyllaMySQLOrdinaryReturnDecision
+	for _, journal := range []struct {
+		name    string
+		receipt any
+	}{
+		{scyllaMySQLRuntimeAuthorityTable, &authority},
+		{scyllaMySQLRuntimeFirstDispatchTable, &first},
+		{scyllaMySQLFirstWriteTable, &grant},
+		{scyllaMySQLOrdinaryReturnTable, &decision},
+		{scyllaMySQLActivationBaselineTable, &baseline},
+	} {
+		if err := checkScyllaMySQLActivationCatalog(ctx, tx, journal.name); err != nil {
+			return authority, grant, baseline, first, err
+		}
+		found, err := readStrictMongoMySQLReverseReceipt(ctx, tx, journal.name, journal.receipt)
+		if err != nil || !found {
+			return authority, grant, baseline, first, errScyllaMySQLRuntimePostWrite
+		}
+	}
+	if authority.Binding != i.Binding() || decision.Baseline != baseline ||
+		!migrationDigestPattern.MatchString(authority.TLSIdentitySHA256) ||
+		!migrationDigestPattern.MatchString(authority.SourceBindingSHA256) {
+		return authority, grant, baseline, first, errScyllaMySQLRuntimePostWrite
+	}
+	session := ScyllaMySQLRuntimeSessionIntent{
+		CandidateIdentitySHA256: authority.Binding.CandidateIdentitySHA256, VerifiedGrantSHA256: authority.VerifiedGrantSHA256,
+		ProjectID: i.Stage.Source.ProjectID, AuthoritySHA256: authoritySHA, Phase: ScyllaMySQLRuntimeResume,
+	}
+	// A stopped account has the same audited grant manifest as at startup.
+	for _, role := range []ScyllaMySQLFirstWriteRoleGrants{grant.Manifest.API, grant.Manifest.Worker} {
+		session.ProcessRole = role.Role
+		if _, err := scyllaMySQLRuntimeSessionRole(session, grant, i.Stage.Candidate.Database, role.Account); err != nil {
+			return authority, grant, baseline, first, err
+		}
+	}
+	err = checkScyllaMySQLRuntimeAuthority(ctx, tx, session, grant, decision, authority.TLSIdentitySHA256, true)
+	return authority, grant, baseline, first, err
+}
+
+func checkScyllaMySQLRuntimePostWriteInventory(ctx context.Context, tx *sql.Tx, i ScyllaMySQLReturnIntent, baseline ScyllaMySQLActivationBaseline) error {
+	if err := checkScyllaMySQLReverseCatalogForIntent(ctx, tx, i.Stage); err != nil {
+		return err
+	}
+	stage, found, err := readScyllaMySQLCandidateReceipt(ctx, tx)
+	stageSHA, hashErr := mysqlReverseReceiptSHA256(stage)
+	if err != nil || !found || hashErr != nil || stageSHA != i.VerifiedStageSHA256 || stage.Source != i.Stage.Source || stage.NativeRows <= 0 ||
+		stage.NativeSnapshotSHA256 != baseline.NativeSnapshotSHA256 || stage.OriginalMySQLServerSHA256 != baseline.OriginalMySQLSHA256 {
+		return errScyllaMySQLRuntimePostWrite
+	}
+	history, _, found, err := readScyllaMySQLReconciliationReceipt(ctx, tx)
+	historySHA, hashErr := mysqlReverseReceiptSHA256(history)
+	if err != nil || !found || hashErr != nil || historySHA != i.VerifiedReconciliationSHA256 || history.Version != 2 {
+		return errScyllaMySQLRuntimePostWrite
+	}
+	digest, rows, err := digestScyllaMySQLArchive(ctx, tx)
+	if err != nil || digest != i.Stage.Source.NativeEvidenceSHA256 || rows != stage.NativeRows {
+		return errScyllaMySQLRuntimePostWrite
+	}
+	if err := checkCheckpointCatalog(ctx, tx, i.VerifiedStageSHA256, false); err != nil {
+		return err
+	}
+	runnerCatalog, err := readScyllaMySQLRunnerHistoryCatalog(ctx, tx, stage, false)
+	if err != nil {
+		return err
+	}
+	if runnerCatalog.VerifiedStageSHA256 != i.VerifiedStageSHA256 {
+		return errScyllaMySQLRuntimePostWrite
+	}
+	if err := checkScyllaMySQLCandidateInventory(ctx, tx, false, true, false, true, i.Stage.Source.Format, true,
+		recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable,
+		scyllaMySQLFirstWriteTable, scyllaMySQLRuntimeAuthorityTable, scyllaMySQLRuntimeFirstDispatchTable); err != nil {
+		return err
+	}
+	project := i.Stage.Source.ProjectID
+	var invalid bool
+	err = tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM projects) <> 1
+		OR NOT EXISTS (SELECT 1 FROM projects WHERE CAST(id AS BINARY)=?)
+		OR EXISTS (SELECT 1 FROM runs WHERE NOT (CAST(JSON_UNQUOTE(JSON_EXTRACT(execution_context, '$.projectId')) AS BINARY) <=> ?))
+		OR EXISTS (SELECT 1 FROM run_dispatch_keys WHERE NOT (CAST(project_id AS BINARY) <=> ?))
+		OR EXISTS (SELECT 1 FROM definition_revisions WHERE NOT (CAST(kind AS BINARY) <=> 'workflow'))
+		OR EXISTS (SELECT 1 FROM engine_instances WHERE lease_until IS NULL OR lease_until > UTC_TIMESTAMP(6))`,
+		project, project, project).Scan(&invalid)
+	if err != nil {
+		return err
+	}
+	if invalid {
+		return errScyllaMySQLRuntimePostWrite
+	}
+	return checkMySQLMigrationQuiescence(ctx, tx, project, false)
+}

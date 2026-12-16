@@ -64,6 +64,7 @@ func (f mysqlScyllaHandoffFixture) prepareScyllaMySQLRuntimeWorkload(t *testing.
 
 func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, c reverseCandidateFixture, reader, apiAccount, workerAccount string,
 	workload scyllaMySQLRuntimeWorkloadFixture, authority executionstorage.ScyllaMySQLRuntimeAuthority, authoritySHA string, grantArgs []string,
+	audit func(bool, string) ([]byte, error),
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -307,4 +308,37 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 	}
 	f.assertSourceFrozen(t)
 	t.Log("SQL065 ordinary MySQL API and Worker verified real Runner execution, persisted approval and exact post-write replay")
+
+	c.exec(t, "ALTER USER "+apiAccount+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+workerAccount+" ACCOUNT LOCK")
+	c.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if report, err := audit(true, authoritySHA); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted a writable candidate")
+	}
+	c.exec(t, "SET GLOBAL super_read_only=ON")
+	if report, err := audit(false, authoritySHA); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted absent source proof")
+	}
+	if report, err := audit(true, strings.Repeat("a", 64)); err == nil || len(report) != 0 {
+		t.Fatal("SQL 065 post-write audit accepted different runtime authority")
+	}
+	firstDispatch, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDispatchSHA := scyllaReverseReceiptDigest(append(firstDispatch, '\n'))
+	rawAudit, err := audit(true, authoritySHA)
+	var report executionstorage.ScyllaMySQLRuntimePostWriteAudit
+	if err != nil || json.Unmarshal(rawAudit, &report) != nil || report.FirstRunID != id ||
+		report.AuthoritySHA256 != authoritySHA || report.SourceBindingSHA256 != authority.SourceBindingSHA256 ||
+		report.FirstDispatchSHA256 != firstDispatchSHA ||
+		len(report.CandidateRowsSHA256) != 64 || report.RowCounts["runs"] < 2 || report.RowCounts["runner_tasks"] < 2 {
+		t.Fatalf("could not audit the first approved ordinary Run and preserved history: %v", err)
+	}
+	if repeat, err := audit(true, authoritySHA); err != nil || !bytes.Equal(repeat, rawAudit) {
+		t.Fatalf("SQL 065 post-write audit differed on an independently pinned repeat snapshot: %v", err)
+	}
+	deny(command("api", workload.apiDSN, postPhase, loopback, ""))
+	f.assertSourceFrozen(t)
+	t.Log("SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources")
 }

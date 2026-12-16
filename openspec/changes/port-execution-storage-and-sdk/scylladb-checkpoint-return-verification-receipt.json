@@ -646,5 +646,34 @@
       "test.log": "dba6877b2bcdc2dd1266fe7c23cbe73a2b667a356f7632859d9910878536248b",
       "cleanup.log": "1a211ebb326368ba397d4e455feb2d6e9e4107baaa91c70dabe8e5bfd2a59083"
     }
+  },
+  "nativeInventoryPlannerLive": {
+    "verifiedSource": "4dfea7e33236c5e4b6613c776532803b8777681e",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "planVersion": 2,
+    "seconds": 155.46,
+    "fixture": "Authenticated pinned ScyllaDB and two independent MySQL 8.4.13 instances, real Execution API, Worker and Runner",
+    "ordinaryWorkloadPassed": true,
+    "historicalRunUnchangedAndReadable": true,
+    "readOnlyCandidateAuditPassed": true,
+    "nativeRowsDigestVerified": true,
+    "runCommandRows": 1,
+    "minimumCheckpointChunkRows": 2,
+    "physicalAppendToOriginalSourcePerformed": false,
+    "runtimeWriterAuthorized": false,
+    "remaining": "SQL-only Runner, event and asset rows require production mappings before any final restore and write authority.",
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-4dfea7e3.zPsAOsDd",
+    "evidenceSHA256": {
+      "source.log": "cb0110c55bcc13ee32dc8b2343229df9950fc2178024c9213502936cffbba009",
+      "image.log": "5e9d4511842f41dbbf10304f06097e2187b037d24f1fefe922c82d4bea045bad",
+      "binaries.sha256": "042857f5f224c503ed91628660636ba499b15e8ba63888311c59c3835b020b55",
+      "evidence/test.log": "8f8ff2dd4f5dbb820776aa35cdc8319f5a55cd7372684046cb978ede789b8554",
+      "evidence/fixture.log": "a0c3662eff4bf38ec9a7d4633f59f28f6eb5763195779d27e3088c411dd9e2b6",
+      "evidence/cleanup.log": "ab1851fd5fbe67d580f8f8f2cc637e9ddbce2d606cb4e78651ea442aba645a28"
+    }
   }
 }

@@ -1952,6 +1952,8 @@ ARM64 GitHub Actions 用提交 `5fb15d8e` 在认证 ScyllaDB 和两套 MySQL 上
 
 当前候选把 MongoDB 和 ScyllaDB 的 MCP 定义列表、保存、删除、批量导入与附件接到原有 HTTP 路由。列表按项目成员与个人归属裁剪，原有脱敏继续适用。删除在各后端同时核对已授权的定义快照。固定执行 MCP 的市场入口、Runner 工具运行与 Agent 网关仍按各自的能力范围推进。MongoDB 7.0.34 单成员副本集通过 2.96 秒，ScyllaDB 2025.1.17 单节点开发库通过 7.30 秒。两套真实 HTTP 用例覆盖项目、个人与平台配置，核对脱敏、批量导入回滚、附件字节、跨项目拒绝及陈旧快照删除。旧 SQL HTTP 的六项 MCP 竞态回归通过。实际工具执行仍按各自的能力范围验收。 [MCP 双后端真库回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。
 
+候选 `45acc592` 把市场浏览、项目安装与自定义 MCP 接到相同的 MongoDB、ScyllaDB 存储。真实 HTTP 验证两次并发安装只创建一条配置，另一次返回 409。已有的外项目同名配置不被覆盖，只读成员和项目外账号被拒绝安装。个人配置由当前账号持有，公开响应继续脱敏。13 项 Go race 测试通过，无跳过，两个测试容器均已清理。逐文件核对后合入 `bdcca053`。现有 Rust SDK 路由生成与前端检查通过。Runner 中的实际 MCP 工具执行仍按阶段验收。 [市场与自定义安装回执](mantis-mcp-compound-configuration-live-verification-receipt.json)。
+
 ### 2.1 Hub 通知入队与回执存储接口
 
 入队与回执查询由 HTTP 层通过 `notificationstore.HubNotices` 调用。普通部署将通知存储和项目授权绑定在同一主库，固定执行后端继续沿用现有通知工作进程门禁。原 MySQL 入队事务与回执重放沿用现有仓储实现。

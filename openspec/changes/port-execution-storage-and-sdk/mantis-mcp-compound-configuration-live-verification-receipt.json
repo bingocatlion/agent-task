@@ -21,5 +21,37 @@
   "physicalFloorBytes": 5368709120,
   "cleanup": "Owned Docker containers/networks stopped/removed and both RAM mounts ejected.",
   "rawEvidenceFiles": 100,
-  "rawEvidenceManifestSHA256": "44af1d1c17e76b35c1569ab55299f91e2c125da73a4891e66d676ac801dc6083"
+  "rawEvidenceManifestSHA256": "44af1d1c17e76b35c1569ab55299f91e2c125da73a4891e66d676ac801dc6083",
+  "marketAndCustomInstall": {
+    "testedSource": "45acc592c62135df70e399c54d8935116467ea71",
+    "integratedCommit": "bdcca053d775e17905bc143842315ab2e7e9203f",
+    "fixtureBackends": {
+      "mongo": "MongoDB 7.0.34 local single-node replica set",
+      "scylla": "ScyllaDB 2025.1.17 local RF1 development fixture"
+    },
+    "casesPassed": 13,
+    "caseSkips": 0,
+    "exitCode": 0,
+    "containersRemoved": 2,
+    "verified": [
+      "Bundled catalogue and native installation through fixed execution routes",
+      "One project definition under concurrent installs",
+      "Read-only and unrelated user refusal, collision isolation, account-owned personal custom configuration and masking"
+    ],
+    "remaining": "MCP tool execution and other generic fixed execution capabilities",
+    "generatedSDKCheck": {
+      "exitCode": 0,
+      "typedWebCallPatterns": 131,
+      "resolvedSelectors": 145,
+      "generatedRustOperations": 377
+    },
+    "localEvidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-native-mcp-market-45acc592.2Q2QRpL9",
+    "evidenceSHA256": {
+      "source.log": "6a807bb8d7e4cbc54c0782fbdaac5029b420b6c6e4f9f00f430e812de52f6bca",
+      "test.log": "546067a0c0f3c939a3d683609189e6308266aa0649e5d43c29e63fb4d0c86934",
+      "mongo.log": "bc1cef2b9b0d43b71801268103c152e22e378e5afaa3c2bf9cfd69038aa2cd27",
+      "scylla.log": "9b5ce1794cdea96e58f6adc8c168f49034b838092ab0c7cc9fb4382a3fb44b64",
+      "cleanup.log": "bbb90fd96b81fcda6870ff601ce00cc2bbc0c2ba2a7294a93ed083bb5746ac9b"
+    }
+  }
 }

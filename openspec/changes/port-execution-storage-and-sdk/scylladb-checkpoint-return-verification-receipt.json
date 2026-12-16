@@ -598,5 +598,29 @@
       "evidence/fixture.log": "9f42c7daf7ba4f82fce4517441bfc02766a102321da587085b29a7722d94c337",
       "evidence/cleanup.log": "2b18253c93f1aed19c08fc44bc9d81caea053be88b68a77b0425cc214085bdff"
     }
+  },
+  "additiveRestorePlannerHistoricalFence": {
+    "verifiedSource": "02c11ff98f0936a06fb6ff33787ec59d0103a93d",
+    "case": "TestMySQLScyllaProjectReverseRows",
+    "scope": "Authenticated ScyllaDB and two independent MySQL stores. Source authority and both original stores remain pinned.",
+    "seconds": 183.29,
+    "ordinaryWorkloadPassed": true,
+    "historicalRunUnchangedAndReadable": true,
+    "readOnlyCandidateAuditPassed": true,
+    "restorePlanPassed": true,
+    "workspaceManifestAndArchiveBound": true,
+    "mutationToScyllaAttempted": false,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-restore-02c11ff9.GSQnTayB",
+    "evidenceSHA256": {
+      "source.log": "f3fe3ac21fd751be4dd5855d6d06ced342292a6dadfb31fd00c0d152559cb0f0",
+      "binaries.sha256": "eacfb4704a97ea9b2c9767535154de7a4f7a8d04308b0774f22f5a45e0009762",
+      "evidence/test.log": "093c36ecea4b2a16b49ee3ad438b384ea5eedfe8afdba8c1e42882c97d952af1",
+      "evidence/fixture.log": "1257758bc47500f63195e1cc6a0f33aec45a67d8459e92057c365f26bf03f39b",
+      "evidence/cleanup.log": "eba7d85380b94bc4e48f69965f5e5495bad96e7d4275f7e2fbffee1aafa6a4eb"
+    }
   }
 }

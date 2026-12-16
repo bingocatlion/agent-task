@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"agentflow/internal/domain"
@@ -26,11 +27,14 @@ func (d deps) requireProjectWriter(c *gin.Context, projectIDs ...string) bool {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return false
 	}
-	if !ok || d.isPlatformAdmin(c.Request) {
+	if !ok || d.currentPlatformAdmin(user.LoginName, user.ID) {
 		return true
 	}
-	for _, id := range projectIDs {
-		if !d.projectWriterAllowed(c, id, user.ID) {
+	for i, id := range projectIDs {
+		if id == "" || slices.Contains(projectIDs[:i], id) {
+			continue
+		}
+		if !d.projectMemberWrites(id, user.ID) {
 			c.JSON(403, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
 			return false
 		}

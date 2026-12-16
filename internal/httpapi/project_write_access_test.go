@@ -1,17 +1,86 @@
 package httpapi
 
 import (
-	"agentflow/internal/domain"
-	"agentflow/internal/engine"
-	"agentflow/internal/repo"
-	"agentflow/internal/runtime"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+
+	"agentflow/internal/accountstore"
+	"agentflow/internal/auth"
+	"agentflow/internal/domain"
+	"agentflow/internal/engine"
+	"agentflow/internal/projectstore"
+	"agentflow/internal/repo"
+	"agentflow/internal/runtime"
+
+	"github.com/gin-gonic/gin"
 )
+
+type projectWriterIdentityProbe struct {
+	accountstore.Store
+	user  domain.User
+	reads int
+}
+
+func (p *projectWriterIdentityProbe) IdentityByLogin(login string) (domain.User, bool, error) {
+	p.reads++
+	return p.user, login == p.user.LoginName, nil
+}
+
+type projectWriterMembershipProbe struct {
+	projectstore.AuthorizationReader
+	projects map[string]domain.Project
+	reads    []string
+}
+
+func (p *projectWriterMembershipProbe) ProjectMembership(id string) (domain.Project, bool, error) {
+	p.reads = append(p.reads, id)
+	project, found := p.projects[id]
+	return project, found, nil
+}
+
+func TestProjectWriterChecksEachDistinctScopeOnce(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	for _, tc := range []struct {
+		name       string
+		secondRole string
+		adminRole  string
+		reads      []string
+		status     int
+	}{
+		{name: "member of both projects", secondRole: domain.ProjectRoleMember, reads: []string{"first", "second"}, status: http.StatusOK},
+		{name: "viewer of second project", secondRole: domain.ProjectRoleViewer, reads: []string{"first", "second"}, status: http.StatusForbidden},
+		{name: "current platform admin", adminRole: domain.PlatformRoleAdmin, status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const login = "dispatch-scope-contract-writer"
+			const userID = 37
+			accounts := &projectWriterIdentityProbe{user: domain.User{ID: userID, LoginName: login, PlatformRole: tc.adminRole}}
+			projects := &projectWriterMembershipProbe{projects: map[string]domain.Project{
+				"first":  {ID: "first", OwnerID: userID},
+				"second": {ID: "second", OwnerID: 91, Members: []domain.ProjectMember{{UserID: userID, Role: tc.secondRole}}},
+			}}
+			d := deps{accountStore: accounts, projectAccess: projects}
+			body := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(body)
+			req := httptest.NewRequest(http.MethodPost, "/api/runs/dispatch", nil)
+			// Authorization uses the stored role. A stale session flag is irrelevant.
+			user := &auth.User{ID: userID, LoginName: login, IsPlatformAdmin: true}
+			c.Request = req.WithContext(context.WithValue(req.Context(), requestUserContextKey{}, user))
+			if d.requireProjectWriter(c, "first", "", "first", "second", "second") {
+				c.Status(http.StatusOK)
+			}
+			if body.Code != tc.status || accounts.reads != 1 || !slices.Equal(projects.reads, tc.reads) {
+				t.Fatalf("project write check: status=%d role reads=%d project reads=%v", body.Code, accounts.reads, projects.reads)
+			}
+		})
+	}
+}
 
 func TestProjectContentWritesRequireMembership(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")

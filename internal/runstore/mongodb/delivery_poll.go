@@ -126,22 +126,23 @@ func (r *DeliveryRepo) checkMRClaim(ctx context.Context, c deliverystore.PollCla
 		if err := r.db.Collection(issueDispatchReceipts).FindOne(ctx, bson.M{"run_id": c.RunID}).Decode(&receipt); err != nil {
 			return false, err
 		}
-		proof, err := r.dispatchedMR(ctx, receipt)
-		if err != nil || proof.RunID == "" || issue.LatestTaskID != receipt.TaskID {
+		proofs, err := r.dispatchedMRs(ctx, receipt)
+		if err != nil || len(proofs) == 0 || issue.LatestTaskID != receipt.TaskID {
 			return false, err
 		}
 		expected := c
 		expected.Integration = deliverystore.Integration{}
 		expected.Row = domain.MRDeliveryState{MRProject: row.MRProject, MRIID: row.MRIID, MRURL: row.MRURL, IssueID: row.IssueID, RegisteredBy: row.RegisteredBy}
-		if proof != expected {
+		binding, found := receipt.deliveryRepository(c.RepositoryID)
+		if !found || !slices.Contains(proofs, expected) {
 			return false, nil
 		}
 		if i := c.Integration; i != (deliverystore.Integration{}) {
-			if !doc.PollVerified || !i.Valid() || row.State != "merged" || row.MergedAt.IsZero() || row.TargetBranch != i.Target || i.Default != domain.NormalizeBranchName(receipt.Task.Repository.DefaultBranch) || i.Target != domain.NormalizeBranchName(receipt.Task.Repository.IntegrateBranch) {
+			if !doc.PollVerified || !i.Valid() || row.State != "merged" || row.MergedAt.IsZero() || row.TargetBranch != i.Target || i.Default != domain.NormalizeBranchName(binding.DefaultBranch) || i.Target != domain.NormalizeBranchName(binding.IntegrateBranch) {
 				return false, nil
 			}
 		}
-		frozen, _, err := gitwork.GitHTTPRepositoryURL(receipt.Task.Repository.CloneURL)
+		frozen, _, err := gitwork.GitHTTPRepositoryURL(binding.CloneURL)
 		if err != nil || strings.TrimSuffix(frozen, ".git") != remote {
 			return false, nil
 		}
@@ -197,13 +198,9 @@ func (r *DeliveryRepo) RecordMRObservation(ctx context.Context, c deliverystore.
 		} else if o.Check != (deliverystore.MainlineCheck{}) {
 			return false, nil
 		}
-		if integration != (deliverystore.Integration{}) {
-			result, err := r.db.Collection(runSnapshots).UpdateOne(ctx, idFilter(c.RunID), bson.M{"$inc": bson.M{"write_guard": 1}})
-			if err != nil {
+		if c.RunID != "" {
+			if err := r.guardDeliveryDispatch(ctx, c.RunID); err != nil {
 				return false, err
-			}
-			if result.MatchedCount != 1 {
-				return false, mongo.ErrNoDocuments
 			}
 		}
 		// The Issue and project checks above are snapshot reads. Serialize a successful write
@@ -246,4 +243,23 @@ func (r *DeliveryRepo) RecordMRObservation(ctx context.Context, c deliverystore.
 		return nil
 	}
 	return err
+}
+
+func (r *DeliveryRepo) guardDeliveryDispatch(ctx context.Context, runID string) error {
+	// A replaced receipt or Run must invalidate the provider response.
+	for _, guard := range []struct {
+		collection string
+		filter     any
+	}{
+		{runSnapshots, idFilter(runID)}, {issueDispatchReceipts, bson.M{"run_id": runID}},
+	} {
+		result, err := r.db.Collection(guard.collection).UpdateOne(ctx, guard.filter, bson.M{"$inc": bson.M{"write_guard": 1}})
+		if err != nil {
+			return err
+		}
+		if result.MatchedCount != 1 {
+			return mongo.ErrNoDocuments
+		}
+	}
+	return nil
 }

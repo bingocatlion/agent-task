@@ -318,33 +318,7 @@ func testMongoMRMainline(t *testing.T, host, platform, link string) {
 	ctx, issues, stores, repo, issue, run, intent, c := dispatchedMRFixture(t, remote, link)
 	ledger := stores.Deliveries
 	owner := intent.ActorID
-	if _, err := ledger.db.Collection(accountEntries).InsertOne(ctx, accountDoc{ID: owner, CanonicalLogin: "mainline-owner", LoginName: "mainline-owner"}); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := credcrypt.Parse("git-fixture:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	auth, err := OpenGitHTTPSRepo(ctx, ledger.db, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: platform, Host: host}, Token: "fixture-only"}
-	if err := auth.SaveGitHTTPCredential(ctx, owner, "", secret); err != nil {
-		t.Fatal(err)
-	}
-	if host != "github.com" {
-		if _, err := auth.MRHostRevision(ctx, owner, host, platform); err == nil {
-			t.Fatal("unapproved host")
-		}
-		if err := auth.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: platform, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	revision, err := auth.MRHostRevision(ctx, owner, host, platform)
-	if err != nil {
-		t.Fatal(err)
-	}
+	auth, revision := mongoMRMainlineAuthority(t, ctx, ledger, owner, host, platform)
 	now := time.Now().UTC()
 	merge := deliverystore.MergeCoordinates{ProjectID: 17, SourceSHA: strings.Repeat("a", 40), MergeSHA: strings.Repeat("b", 40)}
 	o := deliverystore.MRObservation{State: "merged", Target: "develop", MergedAt: now.Add(-time.Hour), CheckedAt: now, Merge: merge}
@@ -402,7 +376,7 @@ func testMongoMRMainline(t *testing.T, host, platform, link string) {
 	manager := repositorystore.Actor{UserID: owner}
 	moved := repo
 	moved.DefaultBranch = "release"
-	moved, err = stores.Repositories.SaveRepository(ctx, moved, repo, manager)
+	moved, err := stores.Repositories.SaveRepository(ctx, moved, repo, manager)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,4 +435,36 @@ func testMongoMRMainline(t *testing.T, host, platform, link string) {
 	if err != nil || states[key].State != "reopened" {
 		t.Fatalf("superseding row %+v %v", states, err)
 	}
+}
+
+func mongoMRMainlineAuthority(t *testing.T, ctx context.Context, ledger *DeliveryRepo, owner int64, host, platform string) (*GitHTTPSRepo, deliverystore.HostRevision) {
+	t.Helper()
+	if _, err := ledger.db.Collection(accountEntries).InsertOne(ctx, accountDoc{ID: owner, CanonicalLogin: "mainline-owner", LoginName: "mainline-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := credcrypt.Parse("git-fixture:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := OpenGitHTTPSRepo(ctx, ledger.db, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := domain.GitHTTPCredentialSecret{GitHTTPCredential: domain.GitHTTPCredential{Name: "fixture", Platform: platform, Host: host}, Token: "fixture-only"}
+	if err := auth.SaveGitHTTPCredential(ctx, owner, "", secret); err != nil {
+		t.Fatal(err)
+	}
+	if host != "github.com" {
+		if _, err := auth.MRHostRevision(ctx, owner, host, platform); err == nil {
+			t.Fatal("unapproved host")
+		}
+		if err := auth.CreatePlatformGitHTTPSHost(ctx, &gitcredentialstore.HTTPSHost{Host: host, Platform: platform, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.8")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revision, err := auth.MRHostRevision(ctx, owner, host, platform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return auth, revision
 }

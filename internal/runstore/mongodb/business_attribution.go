@@ -46,7 +46,7 @@ func (r *DeliveryRepo) confirmedDeliveryRun(ctx context.Context, issue domain.Is
 	list := issue.DeliveryMRList()
 	covered := map[string]bool{}
 	for i, m := range list {
-		claim, state, valid, err := r.issueMRClassification(ctx, issue, m)
+		claim, state, valid, err := r.issueMRClassification(ctx, issue, m, false)
 		if err != nil {
 			return "", err
 		}
@@ -67,6 +67,9 @@ func (r *DeliveryRepo) confirmedDeliveryRun(ctx context.Context, issue domain.Is
 	}
 	if domain.AggregateDeliveryMRState(list) != "merged" {
 		return "", nil
+	}
+	if ok, err := r.coversDispatchedRepositories(ctx, runID, covered); err != nil || !ok {
+		return "", err
 	}
 	return runID, nil
 }

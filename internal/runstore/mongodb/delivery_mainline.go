@@ -110,8 +110,8 @@ func (r *DeliveryRepo) integrationFor(ctx context.Context, c deliverystore.PollC
 		return zero, err
 	}
 	i := deliverystore.Integration{Merge: o.Merge, Default: domain.NormalizeBranchName(repo.DefaultBranch), Target: domain.NormalizeBranchName(repo.IntegrateBranch)}
-	frozen := receipt.Task.Repository
-	if !i.Valid() || i.Target != o.Target || i.Default != domain.NormalizeBranchName(frozen.DefaultBranch) || i.Target != domain.NormalizeBranchName(frozen.IntegrateBranch) {
+	frozen, found := receipt.deliveryRepository(c.RepositoryID)
+	if !found || !i.Valid() || i.Target != o.Target || i.Default != domain.NormalizeBranchName(frozen.DefaultBranch) || i.Target != domain.NormalizeBranchName(frozen.IntegrateBranch) {
 		return zero, nil
 	}
 	return i, nil

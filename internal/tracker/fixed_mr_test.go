@@ -200,3 +200,45 @@ func TestFixedMRGitLabMainline(t *testing.T) {
 		})
 	}
 }
+
+type fixedSiblingFixture struct {
+	fixedMRFixture
+	claims   []deliverystore.PollClaim
+	recorded []string
+}
+
+func (f *fixedSiblingFixture) DiscoverMRPage(context.Context, string, int) ([]deliverystore.PollClaim, string, error) {
+	return f.claims, "", nil
+}
+func (f *fixedSiblingFixture) MRClaimAuthorized(_ context.Context, c deliverystore.PollClaim, remote string) (bool, error) {
+	return remote == "https://git.example.org/group/"+c.RepositoryID, nil
+}
+func (f *fixedSiblingFixture) RecordMRObservation(_ context.Context, c deliverystore.PollClaim, remote string, o deliverystore.MRObservation) error {
+	if remote == "https://git.example.org/group/"+c.RepositoryID && o.State == "opened" {
+		f.recorded = append(f.recorded, c.RepositoryID)
+	}
+	return nil
+}
+
+func TestFixedMRWorkerRepositorySiblings(t *testing.T) {
+	f := &fixedSiblingFixture{}
+	for _, id := range []string{"web", "api"} {
+		f.claims = append(f.claims, deliverystore.PollClaim{ProjectID: "one", RepositoryID: id, RunID: "run", WorkBranch: "work/" + id, Row: domain.MRDeliveryState{IssueID: "issue", RegisteredBy: 42, MRProject: "gitlab:git.example.org/group/" + id, MRIID: 5, MRURL: "https://git.example.org/group/" + id + "/-/merge_requests/5"}})
+	}
+	// Both responses name the API branch. Only the API child matches.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/projects/group%2Fweb/merge_requests/5", "/projects/group%2Fapi/merge_requests/5":
+			_, _ = w.Write([]byte(`{"source_project_id":17,"target_project_id":17,"iid":5,"state":"opened","source_branch":"work/api","target_branch":"main"}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	s := NewService()
+	s.gitHostAPIBase = srv.URL
+	if err := s.pollFixedMRs(context.Background(), f, f); err != nil || len(f.recorded) != 1 || f.recorded[0] != "api" {
+		t.Fatalf("sibling observations %v %v", f.recorded, err)
+	}
+}

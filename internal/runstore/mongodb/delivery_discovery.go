@@ -36,22 +36,21 @@ func (r *DeliveryRepo) DiscoverMRPage(ctx context.Context, after string, limit i
 	}
 	var out []deliverystore.PollClaim
 	for _, d := range docs {
-		candidate, err := r.dispatchedMR(ctx, d)
+		candidates, err := r.dispatchedMRs(ctx, d)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			continue
 		}
 		if err != nil {
 			return nil, "", err
 		}
-		if candidate.RunID == "" {
-			continue
-		}
-		key := domain.MRDeliveryKey{Project: candidate.Row.MRProject, IID: candidate.Row.MRIID}
-		err = r.db.Collection(mrDeliveryStates).FindOne(ctx, idFilter(key)).Err()
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			out = append(out, candidate)
-		} else if err != nil {
-			return nil, "", err
+		for _, candidate := range candidates {
+			key := domain.MRDeliveryKey{Project: candidate.Row.MRProject, IID: candidate.Row.MRIID}
+			err = r.db.Collection(mrDeliveryStates).FindOne(ctx, idFilter(key)).Err()
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				out = append(out, candidate)
+			} else if err != nil {
+				return nil, "", err
+			}
 		}
 	}
 	if len(docs) == limit {
@@ -60,11 +59,10 @@ func (r *DeliveryRepo) DiscoverMRPage(ctx context.Context, after string, limit i
 	return out, "", nil
 }
 
-func (r *DeliveryRepo) dispatchedMR(ctx context.Context, d issueDispatchReceipt) (deliverystore.PollClaim, error) {
-	var zero deliverystore.PollClaim
-	repo := d.Task.Repository
+func (r *DeliveryRepo) dispatchedMRs(ctx context.Context, d issueDispatchReceipt) ([]deliverystore.PollClaim, error) {
+	var zero []deliverystore.PollClaim
 	if d.ImportedFrom != nil || d.Progress == nil || d.Progress.Status != "completed" ||
-		d.Task.TriggerOrigin != "manual" || d.ActorID <= 0 || repo.RepositoryID == "" || repo.ReadOnly || repo.WorkBranch == "" ||
+		d.Task.TriggerOrigin != "manual" || d.ActorID <= 0 ||
 		d.Task.RunID != d.RunID || d.Task.ID != d.TaskID ||
 		d.Task.IssueID != d.ID.IssueID || d.Task.WorkflowID != d.WorkflowID {
 		return zero, nil
@@ -85,8 +83,10 @@ func (r *DeliveryRepo) dispatchedMR(ctx context.Context, d issueDispatchReceipt)
 		ec.ExecutionMode != "runner" || ec.ExecutionRunnerID == "" || !ec.ExecutionPinned {
 		return zero, nil
 	}
-	if run.Repository.RepositoryID != repo.RepositoryID || run.Repository.WorkBranch != repo.WorkBranch || run.Repository.CloneURL != repo.CloneURL || run.Repository.ReadOnly {
-		return zero, nil
+	bindings := d.deliveryBindings()
+	byDir := d.checkedDeliveryDirectories(run)
+	if byDir == nil {
+		return nil, nil
 	}
 	runs := RunsRepo{db: r.db}
 	if err := runs.loadRunEntries(ctx, &run, snap, nodesOnly); err != nil {
@@ -103,6 +103,8 @@ func (r *DeliveryRepo) dispatchedMR(ctx context.Context, d issueDispatchReceipt)
 		return zero, err
 	}
 	defer cursor.Close(ctx)
+	seen := map[string]bool{}
+	claims := map[string]deliverystore.PollClaim{}
 	for cursor.Next(ctx) {
 		var entry runEntry
 		if err := cursor.Decode(&entry); err != nil {
@@ -115,22 +117,72 @@ func (r *DeliveryRepo) dispatchedMR(ctx context.Context, d issueDispatchReceipt)
 		if a.Name != "mr-body" || a.NodeID != "mr" || domain.MRArtifactPriority(a.Name, a.Path, a.NodeID) <= 0 {
 			continue
 		}
-		if a.Attempt != node.Attempt || a.Size > 8192 || a.RepositoryDir != "" && a.RepositoryDir != repo.WorkspaceDir {
-			return zero, nil
+		dir := a.RepositoryDir
+		if dir == "" && len(bindings) == 1 {
+			dir = bindings[0].WorkspaceDir
+		}
+		repo, ok := byDir[dir]
+		if !ok || repo.Excluded || seen[dir] {
+			continue
+		}
+		// Never fall back to an older output when this checkout's latest one is invalid.
+		seen[dir] = true
+		if a.Attempt != node.Attempt || a.Size > 8192 {
+			continue
 		}
 		if err := runs.hydrateArtifact(ctx, &a); err != nil {
-			return zero, err
+			return nil, err
 		}
 		raw := strings.TrimSpace(a.Content)
 		project, iid, canonical, ok := domain.ParseDeliveryMRURL(raw)
-		if !ok || canonical != raw {
-			return zero, nil
-		}
 		clone, _, err := gitwork.GitHTTPRepositoryURL(repo.CloneURL)
-		if err != nil || !strings.HasPrefix(canonical, strings.TrimSuffix(clone, ".git")+"/") {
-			return zero, nil
+		if !ok || canonical != raw || err != nil || pollRepositoryURL(project) != strings.TrimSuffix(clone, ".git") {
+			continue
 		}
-		return deliverystore.PollClaim{ProjectID: d.ProjectID, RepositoryID: repo.RepositoryID, RunID: run.ID, WorkBranch: repo.WorkBranch, Row: domain.MRDeliveryState{MRProject: project, MRIID: iid, MRURL: canonical, IssueID: d.ID.IssueID, RegisteredBy: d.ActorID}}, nil
+		claims[dir] = deliverystore.PollClaim{ProjectID: d.ProjectID, RepositoryID: repo.RepositoryID, RunID: run.ID, WorkBranch: repo.WorkBranch, Row: domain.MRDeliveryState{MRProject: project, MRIID: iid, MRURL: canonical, IssueID: d.ID.IssueID, RegisteredBy: d.ActorID}}
 	}
-	return zero, cursor.Err()
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	var out []deliverystore.PollClaim
+	for _, b := range bindings {
+		if claim, ok := claims[b.WorkspaceDir]; ok {
+			out = append(out, claim)
+		}
+	}
+	return out, nil
+}
+
+// A legacy receipt only proves one checkout. Always compare the entire
+// ordered Run snapshot, even when the Issue has no explicit repository IDs.
+func (d issueDispatchReceipt) checkedDeliveryDirectories(run domain.Run) map[string]deliveryBinding {
+	if d.RunID != run.ID || d.Progress == nil || d.Progress.Status != "completed" || d.Progress.RunRevision != run.Revision || run.Status != "succeeded" {
+		return nil
+	}
+	bindings := d.deliveryBindings()
+	contexts := run.RepositoryContexts()
+	if len(contexts) != len(bindings) || !bindings[0].matches(d.Task.Repository) || !bindings[0].matches(run.Repository) {
+		return nil
+	}
+	byDir := map[string]deliveryBinding{}
+	seenIDs := map[string]bool{}
+	seenRemotes := map[string]bool{}
+	for i, b := range bindings {
+		_, dup := byDir[b.WorkspaceDir]
+		if !b.matches(contexts[i]) || dup || b.RepositoryID == "" || seenIDs[b.RepositoryID] || len(bindings) > 1 && b.WorkspaceDir == "" {
+			return nil
+		}
+		seenIDs[b.RepositoryID] = true
+		byDir[b.WorkspaceDir] = b
+		if b.Excluded {
+			continue
+		}
+		clone, _, err := gitwork.GitHTTPRepositoryURL(b.CloneURL)
+		remote := strings.ToLower(strings.TrimSuffix(clone, ".git"))
+		if err != nil || b.WorkBranch == "" || seenRemotes[remote] {
+			return nil
+		}
+		seenRemotes[remote] = true
+	}
+	return byDir
 }

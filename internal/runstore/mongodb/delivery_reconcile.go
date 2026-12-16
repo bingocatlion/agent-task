@@ -29,8 +29,15 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 	}
 	before := issue
 	list := issue.DeliveryMRList()
-	if len(list) == 0 && c.RunID != "" {
-		list = []domain.DeliveryMR{{RepositoryID: c.RepositoryID, Project: c.Row.MRProject, IID: c.Row.MRIID, URL: c.Row.MRURL}}
+	if c.RunID != "" && !issue.DeliveryLocked() {
+		var receipt issueDispatchReceipt
+		if err := r.db.Collection(issueDispatchReceipts).FindOne(ctx, bson.M{"run_id": c.RunID}).Decode(&receipt); err != nil {
+			return err
+		}
+		list, err = r.appendObservedSibling(ctx, list, receipt, c)
+		if err != nil {
+			return err
+		}
 	}
 	if !slices.ContainsFunc(list, func(m domain.DeliveryMR) bool {
 		return m.URL == c.Row.MRURL && m.RepositoryID == c.RepositoryID && m.Project == c.Row.MRProject && m.IID == c.Row.MRIID
@@ -42,8 +49,10 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 	// out-of-scope evidence must never be counted as either closed or merged.
 	complete := true
 	covered := map[string]bool{}
+	native := map[string]bool{}
+	runID := c.RunID
 	for idx, m := range list {
-		claim, classified, ok, err := r.issueMRClassification(ctx, issue, m)
+		claim, classified, ok, err := r.issueMRClassification(ctx, issue, m, !issue.DeliveryLocked())
 		if err != nil {
 			return err
 		}
@@ -57,6 +66,15 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 			continue
 		}
 		covered[m.RepositoryID] = true
+		if claim.RunID != "" {
+			if runID == "" {
+				runID = claim.RunID
+			}
+			if runID != claim.RunID {
+				complete = false
+			}
+			native[m.RepositoryID] = true
+		}
 		if !(issue.DeliveryLocked() && domain.KeepMainlineDeliveryLabel(m.State, classified)) {
 			list[idx].State = classified
 			list[idx].TargetBranch = claim.Row.TargetBranch
@@ -67,7 +85,22 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 			complete = false
 		}
 	}
+	if runID != "" {
+		if c.RunID == "" {
+			if err := r.guardDeliveryDispatch(ctx, runID); err != nil {
+				return err
+			}
+		}
+		ok, err := r.coversDispatchedRepositories(ctx, runID, native)
+		if err != nil {
+			return err
+		}
+		complete = complete && ok
+	}
 	issue.SetDeliveryMRs(list)
+	if !complete && !issue.DeliveryLocked() && issue.DeliveryMRState == "merged" {
+		issue.DeliveryMRState = "unknown"
+	}
 	if complete && !issue.DeliveryLocked() && issue.DeliveryMRState == "merged" {
 		// Other provider writes take the same Issue lock. Raw imports do
 		// not, so include every sibling in the transaction's write set before
@@ -102,7 +135,7 @@ func (r *DeliveryRepo) reconcilePolledIssue(ctx context.Context, previous issueD
 	return err
 }
 
-func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.Issue, m domain.DeliveryMR) (deliverystore.PollClaim, string, bool, error) {
+func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.Issue, m domain.DeliveryMR, lockAuthority bool) (deliverystore.PollClaim, string, bool, error) {
 	var zero deliverystore.PollClaim
 	project, iid, canonical, ok := domain.ParseDeliveryMRURL(m.URL)
 	if !ok || project != m.Project || iid != m.IID || canonical != m.URL || m.RepositoryID == "" {
@@ -146,27 +179,9 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		if err := r.db.Collection(issueDispatchReceipts).FindOne(ctx, bson.M{"run_id": doc.RunID}).Decode(&receipt); err != nil {
 			return zero, "", false, err
 		}
-		frozen := receipt.Task.Repository
-		if def != domain.NormalizeBranchName(frozen.DefaultBranch) || integ != domain.NormalizeBranchName(frozen.IntegrateBranch) {
+		frozen, found := receipt.deliveryRepository(doc.RepositoryID)
+		if !found || def != frozen.DefaultBranch || integ != frozen.IntegrateBranch {
 			return claim, "unknown", true, nil
-		}
-		// Discovery currently verifies the primary repository only. It cannot prove
-		// delivery of another writable repository from the same execution.
-		var snapshot runSnapshot
-		if err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(doc.RunID)).Decode(&snapshot); err != nil {
-			return zero, "", false, err
-		}
-		run, err := snapshot.decodeHeader()
-		if err != nil {
-			return zero, "", false, err
-		}
-		if doc.Integration != (deliverystore.Integration{}) && (domain.NormalizeBranchName(run.Repository.DefaultBranch) != def || domain.NormalizeBranchName(run.Repository.IntegrateBranch) != integ) {
-			return claim, "unknown", true, nil
-		}
-		for _, rc := range run.RepositoryContexts() {
-			if !rc.ReadOnly && !rc.AlignOnly && rc.RepositoryID != doc.RepositoryID {
-				return claim, "unknown", true, nil
-			}
 		}
 	}
 	// Avoid the generic main/master fallback when the selected repository has
@@ -181,7 +196,7 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		state = "integrated"
 	}
 	if state == "integrated" && doc.Mainline.ObservedNS == row.CheckedAt.UnixNano() && doc.Mainline.Base == doc.Integration.Merge.MergeSHA && doc.Mainline.Valid(doc.Integration) {
-		current, err := r.currentMainlineAuthority(ctx, claim, doc.Mainline, false)
+		current, err := r.currentMainlineAuthority(ctx, claim, doc.Mainline, lockAuthority)
 		if err != nil {
 			return zero, "", false, err
 		}
@@ -190,4 +205,75 @@ func (r *DeliveryRepo) issueMRClassification(ctx context.Context, issue domain.I
 		}
 	}
 	return claim, state, true, nil
+}
+
+// A newly verified child may join its own dispatch in frozen checkout order.
+// Never replace an explicit reference, or fill a gap with an unpolled URL.
+func (r *DeliveryRepo) appendObservedSibling(ctx context.Context, list []domain.DeliveryMR, d issueDispatchReceipt, c deliverystore.PollClaim) ([]domain.DeliveryMR, error) {
+	order := map[string]int{}
+	for i, b := range d.deliveryBindings() {
+		if !b.Excluded {
+			order[b.RepositoryID] = i
+		}
+	}
+	for _, m := range list {
+		if _, ok := order[m.RepositoryID]; !ok || m.RepositoryID == c.RepositoryID || m.URL == c.Row.MRURL {
+			return list, nil
+		}
+	}
+	// A matching local repository ID does not prove ownership. Preserve
+	// conversation references and links from earlier Runs as supplied.
+	for _, m := range list {
+		key := domain.MRDeliveryKey{Project: m.Project, IID: m.IID}
+		filter := bson.M{"_id": key, "registration_run": c.RunID, "registration_project": c.ProjectID, "registration_repository": m.RepositoryID, "issue_id": c.Row.IssueID, "mr_url": m.URL, "poll_verified": true}
+		result, err := r.db.Collection(mrDeliveryStates).UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"write_guard": 1}})
+		if err != nil {
+			return nil, err
+		}
+		if result.MatchedCount != 1 {
+			return list, nil
+		}
+	}
+	idx := len(list)
+	for i, m := range list {
+		if order[m.RepositoryID] > order[c.RepositoryID] {
+			idx = i
+			break
+		}
+	}
+	return slices.Insert(list, idx, domain.DeliveryMR{RepositoryID: c.RepositoryID, Project: c.Row.MRProject, IID: c.Row.MRIID, URL: c.Row.MRURL}), nil
+}
+
+// Issue bindings can change or be implicit. Check the dispatch independently
+// for both transactional completion and later, read-only attribution.
+func (r *DeliveryRepo) coversDispatchedRepositories(ctx context.Context, runID string, covered map[string]bool) (bool, error) {
+	var d issueDispatchReceipt
+	if err := r.db.Collection(issueDispatchReceipts).FindOne(ctx, bson.M{"run_id": runID}).Decode(&d); err != nil {
+		return false, err
+	}
+	var snap runSnapshot
+	if err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(runID)).Decode(&snap); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return false, nil
+		}
+		return false, err
+	}
+	run, err := snap.decodeHeader()
+	if err != nil {
+		return false, err
+	}
+	bindings := d.checkedDeliveryDirectories(run)
+	if snap.IssueDeletionID != "" || bindings == nil {
+		return false, nil
+	}
+	writable := 0
+	for _, b := range bindings {
+		if !b.Excluded {
+			writable++
+		}
+		if !b.Excluded && !covered[b.RepositoryID] {
+			return false, nil
+		}
+	}
+	return writable > 0 && writable == len(covered), nil
 }

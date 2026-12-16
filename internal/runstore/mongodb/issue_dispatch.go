@@ -55,6 +55,7 @@ type issueDispatchReceipt struct {
 	Task          domain.Task             `bson:"task"`
 	Progress      *issueTaskProgress      `bson:"progress,omitempty"`
 	ImportedFrom  *issueDispatchAttemptID `bson:"imported_from,omitempty"`
+	Bindings      []deliveryBinding       `bson:"delivery_bindings,omitempty"`
 }
 
 func issueDispatchIdentity(intent IssueDispatchIntent) issueDispatchID {
@@ -448,7 +449,14 @@ func (r *RunsRepo) publishIssueDispatch(ctx context.Context, issues *IssuesRepo,
 	if intent.Mode == "rerun" {
 		lane = "rerun"
 	}
-	receipt := issueDispatchReceipt{ID: issueDispatchIdentity(intent), ProjectID: intent.ProjectID, Fingerprint: intent.Fingerprint, ActorID: intent.ActorID,
+	var bindings []deliveryBinding
+	if origin == "manual" && importedFrom == nil {
+		bindings, err = r.freezeDeliveryBindings(ctx, run)
+		if err != nil {
+			return IssueDispatchResult{}, err
+		}
+	}
+	receipt := issueDispatchReceipt{Bindings: bindings, ID: issueDispatchIdentity(intent), ProjectID: intent.ProjectID, Fingerprint: intent.Fingerprint, ActorID: intent.ActorID,
 		WorkflowID: run.WorkflowID, Lane: lane, IssueSequence: sequence, TaskID: task.ID, RunID: run.ID, AppliedAt: run.UpdatedAt, Task: task,
 		Progress: &issueTaskProgress{Status: task.Status, RunRevision: run.Revision, UpdatedAt: task.UpdatedAt}, ImportedFrom: importedFrom}
 	if _, err := r.db.Collection(issueDispatchReceipts).InsertOne(ctx, receipt); err != nil {

@@ -427,5 +427,33 @@
     "liveProviderCalled": false,
     "evidenceFile": "/Users/mac/Documents/agent-task/output/mantis-codex-relay-observation-tests.log",
     "evidenceSHA256": "ffffe282200259c44a7e60e63e498e3689c6ac99d305957bebf2583b5123350d"
+  },
+  "currentIntegratedBinaryChain": {
+    "date": "2026-12-19",
+    "source": "4f49253fb8fd72b976a80c5bec644000fdf5de58",
+    "fixture": "ScyllaDB 2025.1.17 loopback container with current Execution, Runner and real mantis-hub binary",
+    "runstoreTopLevelTests": 6,
+    "runstoreSubtests": 15,
+    "runstoreExit": 0,
+    "httpTopLevelTests": 3,
+    "httpSubtests": 9,
+    "httpExit": 0,
+    "skips": 0,
+    "scope": [
+      "terminal approval approve reject cancel",
+      "intermediate approval approve reject cancel",
+      "multiple approval gates approve reject cancel",
+      "original Hub task and tasks.md writeback",
+      "Worker restart and native Runner continuation"
+    ],
+    "fixtureExit": 0,
+    "cleanupExit": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-scylla-preferences-current/evidence-real-hub-root",
+    "evidenceSHA256": {
+      "runstore.log": "ec89b217fc6c8698b8af8d43f51f32967cbc852e53fd8b334e48392fd1ea1735",
+      "httpapi.log": "106ea92f74aeafaf20ee3231300d310829e07f6de1df07be7e0ecb4ac8ffdedb",
+      "cleanup.log": "8773b4983aa69ad7f64a6fd164cb31f9b953351e634b7e0b1a83f10095b7248c",
+      "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346"
+    }
   }
 }

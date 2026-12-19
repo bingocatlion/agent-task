@@ -2073,3 +2073,5 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 `0cb13a0d` 补齐待审批回放的故障处理。原样本快照暂时不可读时保留实际审批节点及等待时间，避免把存储故障当成审批超时。独立复跑三项竞态用例通过，无跳过，仍能自动通过原运行已通过的审批节点。 [选定运行验收回执](evolution-budget-storage-verification-receipt.json)。
 
 `f941f248` 将相同回放合同加入三库连续性测试。SQLite 发布库、使用独立运行角色与 `verify-full` TLS 的 PostgreSQL 16.15、经旧目录升级后重开的 MySQL 8.4.13 均通过。原库中的同名运行不会成为选定回放证据。三个后端都验证按原 Run 结算、暂时读取不到源或回放时保留状态、恢复后进入审核。全部 2 项顶层和 6 项子用例通过竞态检测，无跳过。MongoDB 和 ScyllaDB 的回放实库验收与 2.1 的其余领域继续开放。 [三库回放验收回执](evolution-budget-storage-verification-receipt.json)。
+
+候选 `4f49253f` 使用正确的 `mantis/cmd/mantis-hub` 二进制完成 ScyllaDB 2025.1.17 真实链路复验。存储层 6 项顶层及 15 项子用例通过，HTTP 二进制链 3 项顶层及 9 项子用例通过，无跳过。覆盖终态审批的批准、拒绝、取消，中间审批，三阶段审批，原 Hub 任务关联、`tasks.md` 回写、Worker 重启和原生 Runner 接力。ScyllaDB 容器、测试和清理退出码均为 0。 [当前原生链回执](scylladb-native-chain-verification-receipt.json)

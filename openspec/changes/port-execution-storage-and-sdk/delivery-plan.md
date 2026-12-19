@@ -2081,3 +2081,5 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 GitHub Actions 运行 50445873327 在 Ubuntu 三成员 TLS MongoDB 8.0.32 夹具上通过 MongoDB 存储和认证多数派任务。7 项存储合同全部通过，无跳过。主节点切换、错误凭证和证书拒绝、503 存储围栏、恢复读取和派发重放均有回执。该工作流的浏览器和核心并行任务另有失败，不能把整条工作流标成通过，但 MongoDB 两个目标任务均成功。 [MongoDB 存储回执](mongodb-execution-dispatch-receipt.json)
 
 GitHub Actions 运行 50445873327 的 ScyllaDB 存储任务通过。单节点合同和三机架 TLS RF3 合同各有 7 项通过且无跳过。三机架回执确认 3 个成员、3 个机架、RF3、schema agreement 和 TLS。失去多数派时 HTTP 返回 503，恢复后原回执重放和新事件均成功。4.3 的专用服务端 p95 容量和跨物理主机拓扑仍开放。 [ScyllaDB 存储回执](scylladb-execution-rf3-capacity-recovery-receipt.json)
+
+本机隔离三机架 TLS RF3 ScyllaDB 热点容量合同通过。20 个并发 Agent 完成 80 次写入，80 次确认和提交，服务端 p95 为 40.98225 ms，阶段总 p95 为 40.964458 ms，单 Agent 基线 p95 为 14.874583 ms。条件节点批次 143 次全部应用，没有拒绝、不确定批次或同桶重叠。服务端 p95 低于 100 ms 门禁。 [容量日志](../../output/mantis-scylla-capacity-local/hotspot.log)

@@ -818,6 +818,27 @@
     "remaining": [
       "server-side p95 capacity threshold still needs the dedicated capacity job",
       "cross-physical-host topology remains open"
-    ]
+    ],
+    "localHotspotCapacity": {
+      "date": "2026-12-19",
+      "fixture": "ScyllaDB 2025.1.17 three-rack TLS RF3 local atomicity fixture",
+      "agents": 20,
+      "attempts": 80,
+      "acknowledged": 80,
+      "committed": 80,
+      "reconciled": 0,
+      "serviceP95Ms": 40.98225,
+      "phaseTotalP95Ms": 40.964458,
+      "singleAgentBaselineP95Ms": 14.874583,
+      "headCAS": 8,
+      "protectionCAS": 24,
+      "conditionalNodeBatches": 143,
+      "rejectedNodeBatches": 0,
+      "uncertainNodeBatches": 0,
+      "sameBucketInsertOverlaps": 0,
+      "gate": "service p95 below 100 ms",
+      "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-scylla-capacity-local",
+      "hotspotLogSHA256": "ce87cdb11d16f50ae08af76233b31c295b1ffc9fb47f8707a8814d6eaeb83234"
+    }
   }
 }

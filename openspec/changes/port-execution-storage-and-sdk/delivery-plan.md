@@ -2077,3 +2077,5 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 候选 `4f49253f` 使用正确的 `mantis/cmd/mantis-hub` 二进制完成 ScyllaDB 2025.1.17 真实链路复验。存储层 6 项顶层及 15 项子用例通过，HTTP 二进制链 3 项顶层及 9 项子用例通过，无跳过。覆盖终态审批的批准、拒绝、取消，中间审批，三阶段审批，原 Hub 任务关联、`tasks.md` 回写、Worker 重启和原生 Runner 接力。ScyllaDB 容器、测试和清理退出码均为 0。 [当前原生链回执](scylladb-native-chain-verification-receipt.json)
 
 候选 `c36ca457` 在 MongoDB 7.0.34 单成员副本集直连夹具上通过 7 项执行仓储顶层用例和 2 项 HTTP 顶层用例。覆盖派发重放、并发封存、准入投影、投影重建、批量事务、租约、固定 HTTP 审批、Runner 默认值、团队共享和工作流指标。仓储中两个需要多成员主节点切换的用例因夹具为单成员而跳过，未计入通过。 [MongoDB 仓储日志](../../output/mantis-mongodb-41-real-direct/test.log) · [HTTP 日志](../../output/mantis-mongodb-41-real-direct/httpapi.log)
+
+GitHub Actions 运行 50445873327 在 Ubuntu 三成员 TLS MongoDB 8.0.32 夹具上通过 MongoDB 存储和认证多数派任务。7 项存储合同全部通过，无跳过。主节点切换、错误凭证和证书拒绝、503 存储围栏、恢复读取和派发重放均有回执。该工作流的浏览器和核心并行任务另有失败，不能把整条工作流标成通过，但 MongoDB 两个目标任务均成功。 [MongoDB 存储回执](mongodb-execution-dispatch-receipt.json)

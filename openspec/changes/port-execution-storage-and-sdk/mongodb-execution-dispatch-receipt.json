@@ -109,5 +109,33 @@
       "primary change recovery requires a reachable multi-member replica set",
       "full MongoDB execution domain and target topology acceptance"
     ]
+  },
+  "githubActionsMongoDBQuorum": {
+    "date": "2026-12-19",
+    "source": "76b6f8a6fe4e1b42706e6a3c446b5aa758ed26a6",
+    "runId": "50445873327",
+    "workflowConclusion": "failure_due_to_unrelated_parallel_jobs",
+    "mongoStorageJob": "success",
+    "mongoNotificationJob": "success",
+    "engineVersion": "8.0.32",
+    "schemaVersion": 30,
+    "reportedDataMembers": 3,
+    "tlsVerified": true,
+    "snapshotRead": true,
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0,
+    "faults": [
+      "stopped primary and elected replacement",
+      "quorum pause returned STORAGE_UNAVAILABLE 503",
+      "recovered reads returned 200",
+      "dispatch replay returned 200",
+      "wrong credentials, certificate and plaintext probes rejected"
+    ],
+    "artifactRoot": "/Users/mac/Documents/agent-task/output/mantis-mongodb-github-50445873327",
+    "artifactSHA256": {
+      "mantis-mongodb-storage-contract.json": "86ca847998cc4f6d6cf36c8f02338c4c7924bfaf634819b3cd50a806f356cba5",
+      "mantis-mongodb-auth-quorum-storage-contract.json": "7b0cf5b15d8c95e9f7c94654c752990ac2adbab14dec3a22c0af723c709c31a1"
+    }
   }
 }

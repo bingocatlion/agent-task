@@ -111,3 +111,33 @@ func TestScyllaExecutionRunnerPreferencesSurviveConcurrentAccountUpdates(t *test
 		t.Fatalf("cleared personal preference is still effective: %+v", cleared)
 	}
 }
+
+func TestScyllaExecutionRunnerPreferencesSurviveIdentityRefresh(t *testing.T) {
+	_, _, _, writer, reader := testExecutionRunners(t)
+	owner := runnerAccount(t, writer, "runner-preferences-refresh")
+	now := time.Now().UTC()
+	expires := now.Add(time.Hour)
+	const runnerID = "runner-preferences-refresh-machine"
+	runner := domain.Runner{ID: runnerID, OwnerUserID: owner, Status: domain.RunnerStatusOnline,
+		RunnerVersion: domain.RunnerVersionDefaultSelection, SessionTokenHash: strings.Repeat("r", 64),
+		SessionExpiresAt: &expires, Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}}
+	if err := writer.RegisterRunner(runner, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.SelectRunnerPreference(owner, "", runnerID, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.accounts.RefreshIdentity(domain.User{
+		ID: owner, LoginName: "runner-preferences-refresh", ChineseName: "刷新后的名称", DeptName: "研发部",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defaults := reader.ResolveRunnerDefaults(owner, "")
+	if defaults.Runner.ID != runnerID || defaults.PersonalRunnerID != runnerID {
+		t.Fatalf("identity refresh discarded the personal Runner preference: %+v", defaults)
+	}
+	user, found, err := reader.accounts.Identity(owner)
+	if err != nil || !found || user.ChineseName != "刷新后的名称" || user.DeptName != "研发部" {
+		t.Fatalf("identity refresh lost profile fields: %+v found=%t err=%v", user, found, err)
+	}
+}

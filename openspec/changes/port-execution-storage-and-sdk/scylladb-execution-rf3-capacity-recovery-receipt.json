@@ -787,5 +787,37 @@
   "remaining": [
     "Optimize the hot Runner enqueue path and re-run identical concurrency 20 workloads under the original 100 ms service gate.",
     "Verify intended physically separate deployment topology and sustained end-to-end throughput."
-  ]
+  ],
+  "githubActionsRF3StorageContract": {
+    "date": "2026-12-19",
+    "source": "76b6f8a6fe4e1b42706e6a3c446b5aa758ed26a6",
+    "runId": "50445873327",
+    "storageJob": "success",
+    "topology": "three-rack TLS RF3 two-process one-host",
+    "engineVersion": "2025.1.17-0.20261111.ba0acfcb6d74",
+    "reportedMembers": 3,
+    "reportedRacks": 3,
+    "schemaVersion": 4,
+    "targetVersion": 4,
+    "schemaAgreement": true,
+    "replicationFactor": 3,
+    "tlsVerified": true,
+    "passed": 7,
+    "failed": 0,
+    "skipped": 0,
+    "minorityHTTPStatus": 503,
+    "minorityCode": "STORAGE_UNAVAILABLE",
+    "minorityElapsedMs": 5,
+    "originalReceiptsReplayed": 2,
+    "createdEvents": 3,
+    "artifactRoot": "/Users/mac/Documents/agent-task/output/mantis-scylladb-github-50445873327",
+    "artifactSHA256": {
+      "mantis-scylladb-storage-contract.json": "55797d7ee5f9e4672c24b3769b85e0b349df7ca5b77347d1a2daa1612b643919",
+      "mantis-scylladb-team-storage-contract.json": "dfa8d7420e86b524b3b8cd522db6158df46c81f9fceec6b1db221b7686cad11f"
+    },
+    "remaining": [
+      "server-side p95 capacity threshold still needs the dedicated capacity job",
+      "cross-physical-host topology remains open"
+    ]
+  }
 }

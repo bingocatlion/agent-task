@@ -6,7 +6,10 @@
   "engine": {
     "serverVersion": "7.0.34",
     "driverVersion": "2.5.0",
-    "topologies": ["one local member", "three members on one host"],
+    "topologies": [
+      "one local member",
+      "three members on one host"
+    ],
     "runner": "Docker Desktop on macOS arm64",
     "imageId": "sha256:f7be895df85631e56b9f0e1852858049a2796c9505c1f82abd5bd1470695ca73"
   },
@@ -73,5 +76,38 @@
     "recovery scans, queue promotion and remaining execution domain repositories",
     "deployment topology, real Runner end-to-end, server-side capacity and MySQL cutover",
     "ScyllaDB execution adapter"
-  ]
+  ],
+  "currentDirectReplicaFixture": {
+    "date": "2026-12-19",
+    "source": "c36ca457133726380a77ebce8477803aa0d93ea1",
+    "fixture": "MongoDB 7.0.34 single-member replica set in an isolated Docker container with directConnection",
+    "runstoreTopLevelPassed": 7,
+    "runstoreSkipped": 2,
+    "runstoreExit": 0,
+    "httpTopLevelPassed": 2,
+    "httpSubtestsPassed": 4,
+    "httpExit": 0,
+    "skips": 0,
+    "verified": [
+      "dispatch replay and rollback",
+      "parallel create and seal",
+      "admission and projection",
+      "projection rebuild and corruption rejection",
+      "batch commit before acknowledgement",
+      "semantic rollback without acknowledgement",
+      "run lease and lineage",
+      "fixed HTTP dispatch approval",
+      "Runner defaults and team sharing",
+      "workflow metrics scoped reads and storage failure"
+    ],
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-mongodb-41-real-direct",
+    "evidenceSHA256": {
+      "test.log": "879b9e04c8871e183c4be8c3b69ebbcec4984418a939306192f63d7adf24137e",
+      "httpapi.log": "7f970633c10575458ccaa798989f4c1fd92a0a0b2c047aad2fedf02de8f70eb0"
+    },
+    "remaining": [
+      "primary change recovery requires a reachable multi-member replica set",
+      "full MongoDB execution domain and target topology acceptance"
+    ]
+  }
 }

@@ -2075,3 +2075,5 @@ MongoDB 固定执行入口已接通同一报表。报表先按项目查询，在
 `f941f248` 将相同回放合同加入三库连续性测试。SQLite 发布库、使用独立运行角色与 `verify-full` TLS 的 PostgreSQL 16.15、经旧目录升级后重开的 MySQL 8.4.13 均通过。原库中的同名运行不会成为选定回放证据。三个后端都验证按原 Run 结算、暂时读取不到源或回放时保留状态、恢复后进入审核。全部 2 项顶层和 6 项子用例通过竞态检测，无跳过。MongoDB 和 ScyllaDB 的回放实库验收与 2.1 的其余领域继续开放。 [三库回放验收回执](evolution-budget-storage-verification-receipt.json)。
 
 候选 `4f49253f` 使用正确的 `mantis/cmd/mantis-hub` 二进制完成 ScyllaDB 2025.1.17 真实链路复验。存储层 6 项顶层及 15 项子用例通过，HTTP 二进制链 3 项顶层及 9 项子用例通过，无跳过。覆盖终态审批的批准、拒绝、取消，中间审批，三阶段审批，原 Hub 任务关联、`tasks.md` 回写、Worker 重启和原生 Runner 接力。ScyllaDB 容器、测试和清理退出码均为 0。 [当前原生链回执](scylladb-native-chain-verification-receipt.json)
+
+候选 `c36ca457` 在 MongoDB 7.0.34 单成员副本集直连夹具上通过 7 项执行仓储顶层用例和 2 项 HTTP 顶层用例。覆盖派发重放、并发封存、准入投影、投影重建、批量事务、租约、固定 HTTP 审批、Runner 默认值、团队共享和工作流指标。仓储中两个需要多成员主节点切换的用例因夹具为单成员而跳过，未计入通过。 [MongoDB 仓储日志](../../output/mantis-mongodb-41-real-direct/test.log) · [HTTP 日志](../../output/mantis-mongodb-41-real-direct/httpapi.log)

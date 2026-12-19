@@ -780,5 +780,34 @@
       "evidence/fixture.log": "3ebebfe5f9aaf793a7c94907cb126fb6e4d919fc15b6a4a83da2286ce2b0aef7",
       "evidence/cleanup.log": "6318a34a69cdfbd6079c676416c974f3275ba980d26138a9ac23e797cb53ee28"
     }
+  },
+  "archivedSQLResumeIntegratedRecommissionFixture": {
+    "source": "30c4e9c50a9fe52a7cee627a393a94052eaceeb2",
+    "case": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "seconds": 192.73,
+    "scope": [
+      "Authenticated historical restore ran on the integrated merge with the execution service binary.",
+      "Ordinary MySQL Runner execution, approval, post-write audit and exact historical restore.",
+      "ScyllaDB catalog installation, restore apply, independent verification, Worker recommission and worker process.",
+      "Restarted ordinary API and Worker run with a real Runner, approval and durable readback.",
+      "Overgrant refusal before serving or heartbeat, source MySQL fences and cleanup."
+    ],
+    "ordinaryAPIAndWorkerRecommissioned": true,
+    "restartRoundTripPassed": true,
+    "realRunnerPassed": true,
+    "testExit": 0,
+    "harnessExit": 0,
+    "cleanupExit": 0,
+    "skips": 0,
+    "evidenceRoot": "/Users/mac/Documents/agent-task/output/mantis-sql065-integrated-30c4e9c5/evidence-integrated-default",
+    "evidenceSHA256": {
+      "test.log": "02fee73c702111677073db7083f3d287117f8930a88b42fee8b2d0b5b9d1ef28",
+      "fixture.log": "1d3a907ec7ec153fdc6d76602a56e3a21bd47627ebaa6431bb2132e15b4f3fbb",
+      "cleanup.log": "9bb4577febe8972d5c3666c2213f919d76021440cc5f8aa9f284fbcfc1f1277e"
+    },
+    "testBinarySHA256": {
+      "mantis-execution": "a71945e342d90daeb1ff4f3b663119b47a87617c1b3178a638c89a419b9a5510",
+      "agentflow.test": "219d370c79393ee0e139ffd1c382ee0055cc94cfedda17bb47fa78abcce23c1a"
+    }
   }
 }

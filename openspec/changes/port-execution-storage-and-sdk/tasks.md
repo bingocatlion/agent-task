@@ -27,6 +27,7 @@
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
+  - 同次 Platform Go 覆盖率为 81.1842%（124,893/153,839），达到 84.8% 尚差 5,563 条。Go 测试与安全扫描通过，第三方声明仍待复验。PostgreSQL v2 双向迁移独立通过。 [整仓覆盖回执](platform-go-database-coverage-81-1842-receipt.json)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

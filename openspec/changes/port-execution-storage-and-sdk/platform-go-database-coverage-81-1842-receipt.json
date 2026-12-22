@@ -1,0 +1,25 @@
+{
+  "candidate_commit": "8a0f006e154ff9f587e9c63932d16b2b073d06b6",
+  "run_id": 51139624031,
+  "coverage_job_id": 157949358702,
+  "minimum_percent": 84.8,
+  "measured_percent": 81.1842,
+  "covered_statements": 124893,
+  "statement_total": 153839,
+  "required_statements": 130456,
+  "shortfall": 5563,
+  "increase_over_prior_same_run": 4668,
+  "same_run_arm64_new_statements": {
+    "scylla_reconciliation": 2125,
+    "scylla_native_return": 2858,
+    "sql_065": 1321
+  },
+  "same_run_mongo_native_issue_v3": "passed",
+  "coverage_file_artifact_id": 17582683940,
+  "coverage_file_artifact_sha256": "2a653158369e2ee59384a05a6a9b69313dfaffe38d7c6b9734d736c485c51a30",
+  "core_tests": "passed",
+  "go_vulnerability_scan": "passed",
+  "core_notice_verification": "review_required",
+  "postgres_v2_independent_run_id": 51140917306,
+  "postgres_v2_independent_verdict": "passed"
+}

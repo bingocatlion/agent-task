@@ -124,13 +124,18 @@ func TestScyllaExecutionFixedAdmissionSubmitTiming(t *testing.T) {
 		if elapsed < 0 {
 			t.Fatalf("negative duration for %s: %s", stage, elapsed)
 		}
+		if strings.HasPrefix(stage, "target_opening_") || strings.HasPrefix(stage, "target_closing_") {
+			return
+		}
 		stages = append(stages, stage)
 	})
-	run, created, err := f.first.Submit(ctx, proposed, dispatch)
+	run, created, err := f.first.Submit(WithFixedAdmissionSubmitDetails(ctx), proposed, dispatch)
 	if err != nil || !created || run.Status != "queued" {
 		t.Fatalf("timed submit: created=%t status=%q err=%v", created, run.Status, err)
 	}
-	if want := []string{"target", "target_opening", "target_project_accounts", "target_closing", "command", "enqueue", "attach"}; !slices.Equal(stages, want) {
+	want := []string{"target", "target_opening", "target_project_accounts", "target_closing", "command",
+		"enqueue_wait", "enqueue_batch", "enqueue_head", "enqueue_cas", "enqueue", "attach"}
+	if !slices.Equal(stages, want) {
 		t.Fatalf("submit stages = %v, want %v", stages, want)
 	}
 	f.ticket(t, run, FixedAdmissionQueued)

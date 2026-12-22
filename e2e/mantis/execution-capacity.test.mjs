@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  evaluateWriteGate, latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
+  evaluateWriteGate, latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming, request,
 } from './execution-capacity.mjs';
 import { nativeRunnerProfile, revokeFixtureToken } from './execution-scylladb-capacity-fixture.mjs';
 
@@ -136,6 +136,32 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
   assert.deepEqual(readNativeDispatchTiming('execution_dispatch_attach;dur=-1'), {
     stages: {}, invalid: ['execution_dispatch_attach'],
   });
+});
+
+test('reads optional Scylla enqueue wait, write and confirmation stages', () => {
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_enqueue;dur=20.103, execution_dispatch_enqueue_wait;dur=8.000, ' +
+    'execution_dispatch_enqueue_batch;dur=12.103, execution_dispatch_enqueue_head;dur=2.000, ' +
+    'execution_dispatch_enqueue_cas;dur=7.000, execution_dispatch_enqueue_reconcile;dur=3.000, ' +
+    'execution_dispatch_enqueue_reconcile_conflict;dur=1.000, execution_dispatch_enqueue_reconcile_ambiguous;dur=2.000'), {
+    stages: { execution_dispatch_enqueue: 20.103, execution_dispatch_enqueue_wait: 8, execution_dispatch_enqueue_batch: 12.103,
+      execution_dispatch_enqueue_head: 2, execution_dispatch_enqueue_cas: 7, execution_dispatch_enqueue_reconcile: 3,
+      execution_dispatch_enqueue_reconcile_conflict: 1, execution_dispatch_enqueue_reconcile_ambiguous: 2 },
+    invalid: [],
+  });
+});
+
+test('requests detailed timing only for a dispatch POST', async t => {
+  const headers = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    headers.push(new Headers(options.headers));
+    return new Response('{}');
+  });
+  const config = { origin: 'http://127.0.0.1', token: 'fixture', timeoutMs: 1000 };
+  const run = { key: 'fixture' };
+  await request(config, run, '/api/runs/dispatch', '{}');
+  await request(config, run, '/api/runs/fixture/approve', '{}');
+  await request(config, run, '/api/runs/fixture');
+  assert.deepEqual(headers.map(entry => entry.get('X-Mantis-Execution-Dispatch-Timing')), ['1', null, null]);
 });
 
 test('records optional Mongo dispatch stages without changing the service gate', () => {

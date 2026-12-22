@@ -82,6 +82,70 @@ func TestFixedAdmissionEnqueueCoalescerRunnersFlushIndependently(t *testing.T) {
 	})
 }
 
+func TestFixedAdmissionEnqueueCoalescerReportsPerCallerWaitAndSharedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const runner = "timed-runner"
+		untimed := enqueueTestEntry(t, "untimed")
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer releaseEnqueueTestWrite(release)
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+			timings, _ := ctx.Value(fixedAdmissionEnqueueTimingKey{}).(*fixedAdmissionEnqueueTimings)
+			if entries[0] == untimed {
+				if timings != nil {
+					t.Error("untimed batch acquired a timing context")
+				}
+				close(entered)
+				<-release
+				return enqueueTestReceipts(runnerID, entries)
+			}
+			if timings == nil {
+				t.Error("timed batch has no timing context")
+				return enqueueTestReceipts(runnerID, entries)
+			}
+			timings[fixedEnqueueHeadStage] = 2 * time.Millisecond
+			timings[fixedEnqueueCASStage] = 4 * time.Millisecond
+			timings[fixedEnqueueConflictStage] = time.Millisecond
+			timings[fixedEnqueueAmbiguousStage] = 2 * time.Millisecond
+			time.Sleep(9 * time.Millisecond)
+			return enqueueTestReceipts(runnerID, entries)
+		})
+		ctx := WithFixedAdmissionSubmitTiming(context.Background(), func(string, time.Duration) {
+			t.Error("caller without detailed timing received a queue timing")
+		})
+		unobserved := startEnqueueTestCall(ctx, coalescer, runner, untimed)
+		<-entered
+		call := func(key string) (<-chan fixedAdmissionEnqueueResult, map[string]time.Duration) {
+			values := make(map[string]time.Duration)
+			ctx := WithFixedAdmissionSubmitTiming(context.Background(), func(stage string, elapsed time.Duration) {
+				values[stage] += elapsed
+			})
+			return startEnqueueTestCall(WithFixedAdmissionSubmitDetails(ctx), coalescer, runner, enqueueTestEntry(t, key)), values
+		}
+		first, firstTimings := call("first")
+		synctest.Wait()
+		time.Sleep(2 * time.Millisecond)
+		second, secondTimings := call("second")
+		synctest.Wait()
+		time.Sleep(2 * time.Millisecond)
+		releaseEnqueueTestWrite(release)
+		for _, result := range []<-chan fixedAdmissionEnqueueResult{unobserved, first, second} {
+			if got := <-result; got.err != nil {
+				t.Fatal(got.err)
+			}
+		}
+		if firstTimings["enqueue_wait"] != 4*time.Millisecond || secondTimings["enqueue_wait"] != 2*time.Millisecond {
+			t.Fatalf("queue waits = %v and %v", firstTimings["enqueue_wait"], secondTimings["enqueue_wait"])
+		}
+		for _, timings := range []map[string]time.Duration{firstTimings, secondTimings} {
+			if timings["enqueue_batch"] != 9*time.Millisecond || timings["enqueue_head"] != 2*time.Millisecond ||
+				timings["enqueue_cas"] != 4*time.Millisecond || timings["enqueue_reconcile"] != 3*time.Millisecond ||
+				timings["enqueue_reconcile_conflict"] != time.Millisecond || timings["enqueue_reconcile_ambiguous"] != 2*time.Millisecond {
+				t.Fatalf("shared timings = %v", timings)
+			}
+		}
+	})
+}
+
 func TestFixedAdmissionEnqueueCoalescerCancellationKeepsSharedWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const runner = "batch-cancel"
@@ -93,7 +157,10 @@ func TestFixedAdmissionEnqueueCoalescerCancellationKeepsSharedWrite(t *testing.T
 			<-release
 			return enqueueTestReceipts(runnerID, entries)
 		})
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx := WithFixedAdmissionSubmitTiming(context.Background(), func(string, time.Duration) {
+			t.Error("cancelled caller received a timing callback")
+		})
+		ctx, cancel := context.WithCancel(WithFixedAdmissionSubmitDetails(ctx))
 		defer cancel()
 		first := startEnqueueTestCall(ctx, coalescer, runner, enqueueTestEntry(t, "cancelled"))
 		synctest.Wait()

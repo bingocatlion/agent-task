@@ -28,6 +28,7 @@ type fixedAdmissionEnqueueResult struct {
 // in input order. A successful conditional batch makes the new tickets visible
 // together, with consecutive FIFO sequence numbers.
 func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+	timings, _ := ctx.Value(fixedAdmissionEnqueueTimingKey{}).(*fixedAdmissionEnqueueTimings)
 	results := make([]fixedAdmissionEnqueueResult, len(entries))
 	pending := make([]int, 0, len(entries))
 	for i, entry := range entries {
@@ -47,14 +48,18 @@ func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string,
 		if len(pending) == 0 {
 			return results
 		}
+		started := timings.start()
 		current, err := q.readHead(ctx, runnerID)
+		timings.record(fixedEnqueueHeadStage, started)
 		if err != nil {
 			return fail(err)
 		}
 		candidates := distinctFixedAdmissionEnqueues(entries, pending)
 		width := int64(len(candidates))
 		if current.version > math.MaxInt64-width || current.sequence > math.MaxInt64-width || current.queued > int64(math.MaxInt)-width {
+			started := timings.start()
 			pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+			timings.record(fixedEnqueueConflictStage, started)
 			return fail(ErrFixedAdmissionConflict)
 		}
 		next := current
@@ -73,14 +78,22 @@ func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string,
 				return fail(err)
 			}
 		}
+		started = timings.start()
 		applied, err := q.executeAdmissionBatchCAS(batch)
+		timings.record(fixedEnqueueCASStage, started)
 		if applied || err != nil {
+			started = timings.start()
 			q.finishFixedEnqueueBatch(ctx, entries, pending, results, proofs, err != nil)
+			if err != nil {
+				timings.record(fixedEnqueueAmbiguousStage, started)
+			}
 			return results
 		}
 		// A rejected CAS did not publish any candidate. Resolve existing
 		// operations and retry only the entries still eligible to enqueue.
+		started = timings.start()
 		pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+		timings.record(fixedEnqueueConflictStage, started)
 	}
 	return fail(ErrFixedAdmissionConflict)
 }

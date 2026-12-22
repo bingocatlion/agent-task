@@ -17,6 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const executionDispatchTimingHeader = "X-Mantis-Execution-Dispatch-Timing"
+
 // NativeFixedRunCommands is the native Worker contract for this HTTP surface.
 // The native checkpoint routes are wired separately from generic Engine operations.
 type NativeFixedRunCommands interface {
@@ -260,6 +262,9 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		ctx = scylladb.WithFixedAdmissionSubmitTiming(ctx, func(phase string, elapsed time.Duration) {
 			timing.addStage("execution_dispatch_"+phase, elapsed)
 		})
+		if c.GetHeader(executionDispatchTimingHeader) == "1" {
+			ctx = scylladb.WithFixedAdmissionSubmitDetails(ctx)
+		}
 	}
 	if snapshot != nil {
 		run, err = scyllaCommands.submit(ctx, run, dispatch, snapshot)

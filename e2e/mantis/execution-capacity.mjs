@@ -11,6 +11,7 @@ const scyllaWriteP99LimitMs = 200;
 const maximumRuns = 1000;
 const serviceMetric = 'execution_system';
 const requestBodyReadMetric = 'execution_request_body_read';
+const dispatchTimingHeader = 'X-Mantis-Execution-Dispatch-Timing';
 const nativeDispatchMetrics = [
   'execution_authentication',
   'execution_dispatch_prepare',
@@ -26,6 +27,13 @@ const nativeDispatchMetrics = [
   'execution_dispatch_target_retry',
   'execution_dispatch_command',
   'execution_dispatch_enqueue',
+  'execution_dispatch_enqueue_wait',
+  'execution_dispatch_enqueue_batch',
+  'execution_dispatch_enqueue_head',
+  'execution_dispatch_enqueue_cas',
+  'execution_dispatch_enqueue_reconcile',
+  'execution_dispatch_enqueue_reconcile_conflict',
+  'execution_dispatch_enqueue_reconcile_ambiguous',
   'execution_dispatch_attach',
   'execution_dispatch_engine',
   'execution_dispatch_engine_prepare',
@@ -168,7 +176,10 @@ export async function request(config, run, route, body) {
     request_body_read_ms: null, client_round_trip_ms: null, errors: [] };
   const method = body === undefined ? 'GET' : 'POST';
   const headers = { Authorization: `Bearer ${config.token}`, Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    if (route === '/api/runs/dispatch') headers[dispatchTimingHeader] = '1';
+  }
   const url = new URL(route, config.origin);
   const signal = AbortSignal.timeout(config.timeoutMs);
   const started = performance.now();

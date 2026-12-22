@@ -87,8 +87,6 @@ jobs:
           overwrite: true
 
   core:
-    needs: execution-storage-coverage
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -186,11 +184,51 @@ jobs:
         run: python3 scripts/test-coverage-go.py -v
       - name: Convert coverage from real Execution and Runner processes
         run: go tool covdata textfmt -i="$RUNNER_TEMP/go-binary-coverage" -o="$RUNNER_TEMP/go-binary.cover"
+      - name: Publish core Go coverage inputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-go-core-coverage
+          path: |
+            ${{ runner.temp }}/go.cover
+            ${{ runner.temp }}/go-browser.cover
+            ${{ runner.temp }}/go-binary.cover
+          if-no-files-found: error
+          overwrite: true
+      - name: Install pinned CLIs for local protocol acceptance
+        run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
+      - name: Check real CLI credentials, MCP, stream parsing and native-tool restrictions
+        env:
+          AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
+        run: go test -p=2 ./internal/httpapi ./internal/runtime -run 'TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy' -count=1 -v
+      - run: go vet ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - run: python3 scripts/collect-go-notices.py
+      - run: python3 scripts/check-public.py
+      - name: Secret scanner download regression tests
+        run: python3 scripts/test-scan-secrets.py -v
+      - run: bash scripts/scan-secrets.sh
+        env:
+          LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
+  go-coverage-required:
+    name: Go statement coverage
+    needs: [core, execution-storage-coverage]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Require all execution database coverage jobs
         if: needs.execution-storage-coverage.result != 'success'
         run: |
           echo 'Required execution storage coverage is incomplete.' >&2
           exit 1
+      - name: Download core Go coverage inputs
+        uses: actions/download-artifact@v8
+        with:
+          name: platform-go-core-coverage
+          path: ${{ runner.temp }}
       - name: Download real execution database coverage
         uses: actions/download-artifact@v8
         with:
@@ -227,21 +265,7 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/*/coverage.out
           if-no-files-found: ignore
           overwrite: true
-      - name: Install pinned CLIs for local protocol acceptance
-        run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
-      - name: Check real CLI credentials, MCP, stream parsing and native-tool restrictions
-        env:
-          AGENTFLOW_TEST_NATIVE_PROVIDERS: '1'
-        run: go test -p=2 ./internal/httpapi ./internal/runtime -run 'TestAssistantNativeProviderGateway|TestNativeProviderCustomGateway|TestFeatureModelsWithoutCodeBuddy' -count=1 -v
-      - run: go vet ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-      - run: python3 scripts/collect-go-notices.py
-      - run: python3 scripts/check-public.py
-      - name: Secret scanner download regression tests
-        run: python3 scripts/test-scan-secrets.py -v
-      - run: bash scripts/scan-secrets.sh
-        env:
-          LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
+
   webtest:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -736,12 +760,13 @@ jobs:
     # in GitHub; the workflow does not change repository settings.
     name: platform-required
     if: always()
-    needs: [core, webtest, browser, first-run, mantis-storage-required, mantis-notification-relay, mantis-registration-browser]
+    needs: [core, go-coverage-required, webtest, browser, first-run, mantis-storage-required, mantis-notification-relay, mantis-registration-browser]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform job to pass
         env:
           CORE_RESULT: ${{ needs.core.result }}
+          COVERAGE_RESULT: ${{ needs.go-coverage-required.result }}
           WEBTEST_RESULT: ${{ needs.webtest.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
           FIRST_RUN_RESULT: ${{ needs.first-run.result }}
@@ -750,13 +775,14 @@ jobs:
           REGISTRATION_RESULT: ${{ needs.mantis-registration-browser.result }}
         run: |
           if [[ "$CORE_RESULT" != "success" ||
+                "$COVERAGE_RESULT" != "success" ||
                 "$WEBTEST_RESULT" != "success" ||
                 "$BROWSER_RESULT" != "success" ||
                 "$FIRST_RUN_RESULT" != "success" ||
                 "$STORAGE_RESULT" != "success" ||
                 "$RELAY_RESULT" != "success" ||
                 "$REGISTRATION_RESULT" != "success" ]]; then
-            echo "core=$CORE_RESULT webtest=$WEBTEST_RESULT browser=$BROWSER_RESULT" \
+            echo "core=$CORE_RESULT coverage=$COVERAGE_RESULT webtest=$WEBTEST_RESULT browser=$BROWSER_RESULT" \
                  "first-run=$FIRST_RUN_RESULT Mantis storage=$STORAGE_RESULT relay=$RELAY_RESULT registration=$REGISTRATION_RESULT" >&2
             exit 1
           fi

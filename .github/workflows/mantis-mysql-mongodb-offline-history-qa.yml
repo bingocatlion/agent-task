@@ -1,0 +1,104 @@
+name: MySQL to MongoDB offline history coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-mongodb-offline-history-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-history-coverage:
+    name: Offline history coverage (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: history-mr
+            test: TestMySQLMongoMRHistoryArchiveOffline
+          - mode: history-insight
+            test: TestMySQLMongoInsightHistoryArchiveOffline
+    env:
+      HISTORY_MODE: ${{ matrix.mode }}
+      HISTORY_TEST: ${{ matrix.test }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify offline archive with authenticated fixtures and the candidate CLI
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/offline-history-coverage"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$HISTORY_MODE"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "mode=$HISTORY_MODE" "$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow $go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          for profile in coverage.out cli-coverage.out; do
+            test -s "$evidence/$profile"
+            test "$(head -n 1 "$evidence/$profile")" = 'mode: set'
+          done
+          python3 - "$evidence/test-summary.json" "$HISTORY_TEST" "${HISTORY_MODE#history-}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test") != sys.argv[2] or verdict.get("history_mode") != sys.argv[3]
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+              sys.exit("The expected offline history fixture did not pass exactly once.")
+          PY
+      - name: Publish verified offline archive test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-offline-${{ matrix.mode }}-test-coverage
+          path: |
+            ${{ runner.temp }}/offline-history-coverage/coverage.out
+            ${{ runner.temp }}/offline-history-coverage/provenance.txt
+            ${{ runner.temp }}/offline-history-coverage/status.txt
+            ${{ runner.temp }}/offline-history-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Publish verified offline archive CLI coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-offline-${{ matrix.mode }}-cli-coverage
+          path: |
+            ${{ runner.temp }}/offline-history-coverage/cli-coverage.out
+            ${{ runner.temp }}/offline-history-coverage/provenance.txt
+            ${{ runner.temp }}/offline-history-coverage/status.txt
+            ${{ runner.temp }}/offline-history-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Preserve safe offline archive verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-offline-${{ matrix.mode }}-evidence
+          path: |
+            ${{ runner.temp }}/offline-history-coverage/provenance.txt
+            ${{ runner.temp }}/offline-history-coverage/status.txt
+            ${{ runner.temp }}/offline-history-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/offline-history-coverage/test-summary.json
+          if-no-files-found: ignore

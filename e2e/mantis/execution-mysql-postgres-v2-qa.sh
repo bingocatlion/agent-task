@@ -4,10 +4,16 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# != 1 )); then
-  printf 'usage: %s evidence-directory\n' "$0" >&2
+if (( $# < 1 || $# > 2 )); then
+  printf 'usage: %s evidence-directory [stage|authorize|abort]\n' "$0" >&2
   exit 2
 fi
+mode=${2:-stage}
+case "$mode" in
+  stage) handoff_mode='' ;;
+  authorize|abort) handoff_mode=$mode ;;
+  *) printf 'Choose stage, authorize, or abort.\n' >&2; exit 2 ;;
+esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
 mkdir -- "$1"
@@ -43,6 +49,9 @@ cleanup() {
   done
   if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
     mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+    if [[ $mode != stage ]]; then
+      mv -- "$scratch/cli-coverage.out" "$evidence/cli-coverage.out" || cleanup_status=$?
+    fi
   fi
   rm -rf -- "$scratch" || cleanup_status=$?
   printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$result" "$cleanup_status" | tee "$evidence/status.txt"
@@ -56,6 +65,7 @@ trap 'exit 143' TERM
 {
   printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nmysql_image=%s\npostgres_image=%s\n' \
     "$(git rev-parse HEAD)" "$mysql_image" "$postgres_image"
+  printf 'handoff=%s\n' "$mode"
   go version
 } >"$evidence/provenance.txt"
 docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
@@ -203,6 +213,26 @@ postgres_url() {
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
 
+handoff_binary=''
+if [[ $mode != stage ]]; then
+  phase=cli-build
+  mkdir -- "$scratch/cli-counters" "$scratch/cli"
+  go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+    -o "$scratch/cli/mantis-execution" ./cmd/agentflow
+  revision=$(go version -m "$scratch/cli/mantis-execution" | awk '$2 ~ /^vcs\.revision=/ { sub(/^vcs\.revision=/, "", $2); print $2 }')
+  test "$revision" = "$(git rev-parse HEAD)"
+  printf 'cli_commit=%s\n' "$revision" >>"$evidence/provenance.txt"
+  # The fixture isolates subprocess environments. Set coverage in the wrapper
+  # that executes the exact native binary without changing its arguments or exit.
+  handoff_binary="$scratch/mantis-execution"
+  cat >"$handoff_binary" <<'SH'
+#!/bin/bash
+directory=${BASH_SOURCE[0]%/*}
+export GOCOVERDIR="$directory/cli-counters"
+exec "$directory/cli/mantis-execution" "$@"
+SH
+  chmod 700 "$handoff_binary"
+fi
 phase='test'
 selector=TestMySQLPostgresMigrationBatchIssueDispatch
 test_status=0
@@ -216,28 +246,43 @@ MANTIS_EXECUTION_TEST_DISPATCH_BATCH_MYSQL_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_CUTOVER_DSN="$(postgres_url fixture_cutover "$pg_cutover")" \
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_RUNTIME_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_REVERSE_DSN="$(postgres_url fixture_reader "$pg_reader")" \
-  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_CUTOVER_MODE=activate MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_MODE='' \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_CUTOVER_MODE=activate MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_MODE="$handoff_mode" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_BINARY="$handoff_binary" \
   go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
+if [[ $mode != stage && $test_status == 0 ]]; then
+  phase=cli-coverage
+  go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
+fi
 phase=verify-evidence
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$mode" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status = sys.argv[1:]
+directory, report, selector, status, mode = sys.argv[1:]
 directory = Path(directory)
 paths = ["", "/cutover_activate", "/cutover_activate/reverse_plan", "/cutover_activate/reverse_plan/reverse_candidate"]
+handoff_test = None
+witness_prefix = None
+if mode != "stage":
+    paths.append(paths[-1] + "/reverse_handoff_" + mode)
+    handoff_test = selector + paths[-1]
+    witness_prefix = {
+        "authorize": "real mantis-execution Worker persisted a candidate heartbeat and the candidate runtime committed a project write;",
+        "abort": "reverse handoff aborted and replayed; PostgreSQL runtime committed a fixture project write with both MySQL writers fenced",
+    }[mode]
 events = {selector + suffix: Counter() for suffix in paths}
+handoff_witnesses = 0
 package = Counter()
 unexpected = set()
 locations = set()
 reverse_failures = set()
 reverse_plan_test = selector + "/cutover_activate/reverse_plan"
-location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate)_test\.go:\d+):")
+location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate|reverse_handoff)_test\.go:\d+):")
 diagnostic = re.compile(r" postgres-v2-failure=([a-z-]+)/([a-z-]+)\n?")
 diagnostic_stages = {
     "admin-sql", "reader-write-denial", "runtime-open", "runtime-seed", "cli-refusal", "cli-read",
@@ -257,6 +302,8 @@ with (directory / "test.jsonl").open() as stream:
             continue
         test, action = event.get("Test"), event.get("Action")
         output = event.get("Output", "")
+        if action == "output" and test == handoff_test and witness_prefix and witness_prefix in output:
+            handoff_witnesses += 1
         if action == "output" and test in events and (match := location.match(output)):
             locations.add(match[1])
             if test == reverse_plan_test and match[1].startswith("execution_migration_reverse_plan_test.go:"):
@@ -288,21 +335,36 @@ files = {
         "postgres_migration_reverse_stage_input.go",
     )
 }
-if passed and (directory / "coverage.out").is_file():
-    with (directory / "coverage.out").open() as stream:
+cli_files = {}
+if mode != "stage":
+    cli_files["mysql_migration_reverse_handoff.go"] = {"covered": 0, "statements": 0}
+    if mode == "authorize":
+        cli_files["mysql_migration_reverse_runtime.go"] = {"covered": 0, "statements": 0}
+
+
+def count_profile(profile, expected):
+    if not (passed and expected and profile.is_file()):
+        return
+    with profile.open() as stream:
         if stream.readline().strip() != "mode: set":
-            sys.exit("Expected a set-mode Go profile.")
+            sys.exit("unsupported coverage format")
         for line in stream:
             block, statements, hits = line.split()
-            filename = block.split(":", 1)[0]
-            prefix = "agentflow/internal/executionstorage/"
-            if filename.startswith(prefix) and (name := filename.removeprefix(prefix)) in files:
-                files[name]["statements"] += int(statements)
+            name = block.split(":", 1)[0].rsplit("/", 1)[-1]
+            if name in expected:
+                expected[name]["statements"] += int(statements)
                 if int(hits) > 0:
-                    files[name]["covered"] += int(statements)
-verified = passed and all(file["covered"] > 0 for file in files.values())
+                    expected[name]["covered"] += int(statements)
+
+
+count_profile(directory / "coverage.out", files)
+count_profile(directory / "cli-coverage.out", cli_files)
+verified = (passed and all(file["covered"] > 0 for file in [*files.values(), *cli_files.values()])
+            and (mode == "stage" or handoff_witnesses == 1))
 summary = {
     "go_test_exit": int(status), "test_events": events, "package_events": package,
+    "handoff": mode, "handoff_witnesses": handoff_witnesses,
+    "cli_files": cli_files,
     "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
     "reverse_failures": [] if events[reverse_plan_test]["fail"] == 0 else [
         {"location": source, "stage": stage, "kind": kind} for source, stage, kind in sorted(reverse_failures)

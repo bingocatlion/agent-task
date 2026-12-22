@@ -622,49 +622,90 @@ jobs:
           done
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
-          postgres="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-v2"
-          grep -Fxq "commit=$GITHUB_SHA" "$postgres/provenance.txt"
-          grep -Fxq 'mode=postgres-issue-dispatch-v2' "$postgres/provenance.txt"
-          grep -Fxq "go version go$go_version linux/amd64" "$postgres/provenance.txt"
-          cmp -s "$postgres/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
-          cmp -s "$postgres/bootstrap.txt" <(printf '%s\n' \
-            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
-          python3 -B - "$postgres" <<'PY'
+          postgres_base="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-v2"
+          for handoff in stage authorize abort; do
+            postgres="$postgres_base"
+            if [[ "$handoff" != stage ]]; then
+              postgres="$postgres_base-$handoff"
+              grep -Fxq "run_id=$GITHUB_RUN_ID" "$postgres/provenance.txt"
+              grep -Fxq "handoff=$handoff" "$postgres/provenance.txt"
+              grep -Fxq "cli_commit=$GITHUB_SHA" "$postgres/provenance.txt"
+            fi
+            grep -Fxq "commit=$GITHUB_SHA" "$postgres/provenance.txt"
+            grep -Fxq 'mode=postgres-issue-dispatch-v2' "$postgres/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$postgres/provenance.txt"
+            cmp -s "$postgres/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+            cmp -s "$postgres/bootstrap.txt" <(printf '%s\n' \
+              postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+            python3 -B - "$postgres" "$handoff" <<'PY'
           import json
           from pathlib import Path
           import sys
 
           directory = Path(sys.argv[1])
+          handoff = sys.argv[2]
           verdict = json.loads((directory / "test-summary.json").read_text(encoding="utf-8"))
           test = "TestMySQLPostgresMigrationBatchIssueDispatch"
           cutover = test + "/cutover_activate"
           reverse = cutover + "/reverse_plan"
-          expected = {name: {"run": 1, "pass": 1} for name in (test, cutover, reverse, reverse + "/reverse_candidate")}
+          candidate = reverse + "/reverse_candidate"
+          expected = {name: {"run": 1, "pass": 1} for name in (test, cutover, reverse, candidate)}
+          if handoff != "stage":
+              expected[candidate + "/reverse_handoff_" + handoff] = {"run": 1, "pass": 1}
+              if (verdict.get("handoff") != handoff or type(verdict.get("handoff_witnesses")) is not int
+                      or verdict["handoff_witnesses"] != 1 or verdict.get("reverse_failures") != []):
+                  sys.exit(f"Required PostgreSQL v2 {handoff} handoff witness is incomplete.")
           if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
                   or verdict.get("test_events") != expected or verdict.get("package_events") != {"pass": 1}
                   or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
-              sys.exit("Required PostgreSQL v2 migration test evidence is incomplete.")
+              sys.exit(f"Required PostgreSQL v2 {handoff} test evidence is incomplete.")
 
-          files = {name: {"covered": 0, "statements": 0} for name in (
+          def require_profile(filename, names, receipt, cli=False):
+              files = {name: {"covered": 0, "statements": 0} for name in names}
+              prefix = "agentflow/internal/executionstorage/"
+              command = "agentflow/cmd/agentflow/execution_migration_reverse_candidate.go"
+              reached = set()
+              command_covered = False
+              with (directory / filename).open(encoding="utf-8") as profile:
+                  if profile.readline().strip() != "mode: set":
+                      sys.exit(f"Expected a set-mode PostgreSQL v2 {handoff} profile in {filename}.")
+                  for row in profile:
+                      block, raw_statements, hits = row.split()
+                      source = block.split(":", 1)[0]
+                      statements = int(raw_statements)
+                      covered = int(hits) > 0
+                      # The CLI harness reports counts by basename. Require a
+                      # hit at the PostgreSQL path as well as matching totals.
+                      name = source.rsplit("/", 1)[-1]
+                      canonical = source == prefix + name
+                      if name in files and (canonical or cli):
+                          files[name]["statements"] += statements
+                          if covered:
+                              files[name]["covered"] += statements
+                              if canonical and statements > 0:
+                                  reached.add(name)
+                      if source == command and covered and statements > 0:
+                          command_covered = True
+              if files != verdict.get(receipt) or reached != files.keys():
+                  sys.exit(f"Required PostgreSQL v2 {handoff} files lack matching statement coverage in {filename}.")
+              if cli and not command_covered:
+                  sys.exit(f"The native PostgreSQL v2 {handoff} CLI command was not covered.")
+
+          require_profile("coverage.out", (
               "mysql_migration_reverse_candidate.go", "postgres_migration_batch.go", "postgres_migration_cutover.go",
               "postgres_migration_issue_dispatch.go", "postgres_migration_reverse_stage_input.go",
-          )}
-          prefix = "agentflow/internal/executionstorage/"
-          with (directory / "coverage.out").open(encoding="utf-8") as profile:
-              if profile.readline().strip() != "mode: set":
-                  sys.exit("Expected a set-mode PostgreSQL v2 migration profile.")
-              for row in profile:
-                  block, raw_statements, hits = row.split()
-                  filename = block.split(":", 1)[0]
-                  if filename.startswith(prefix) and (name := filename.removeprefix(prefix)) in files:
-                      statements = int(raw_statements)
-                      files[name]["statements"] += statements
-                      if int(hits) > 0:
-                          files[name]["covered"] += statements
-          if files != verdict.get("files") or any(file["covered"] <= 0 for file in files.values()):
-              sys.exit("Required PostgreSQL v2 migration files lack matching statement coverage.")
+          ), "files")
+          if handoff != "stage":
+              cli_sources = ["mysql_migration_reverse_handoff.go"]
+              if handoff == "authorize":
+                  cli_sources.append("mysql_migration_reverse_runtime.go")
+              require_profile("cli-coverage.out", cli_sources, "cli_files", cli=True)
           PY
-          profiles+=(--profile "$postgres/coverage.out")
+            profiles+=(--profile "$postgres/coverage.out")
+            if [[ "$handoff" != stage ]]; then
+              profiles+=(--profile "$postgres/cli-coverage.out")
+            fi
+          done
 
           arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
           grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"

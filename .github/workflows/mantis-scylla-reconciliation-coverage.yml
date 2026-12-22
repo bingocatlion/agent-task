@@ -1,0 +1,158 @@
+name: Mantis ScyllaDB reconciliation coverage
+
+on:
+  push:
+    branches:
+      - codex/mantis-scylla-reconciliation-coverage
+      - 'codex/mantis-scylla-reconciliation-coverage/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checkpoint-rework:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
+      MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Stage the embedded frontend with the pinned WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tools"
+          (
+            cd "$tools"
+            archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+            test "$("$tools/wasm-bindgen" --version)" = "wasm-bindgen 0.2.130"
+          )
+          export PATH="$tools:$PATH"
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Prepare the pinned loopback database and Runner prerequisites
+        run: |
+          test "$(go env GOOS)" = linux
+          test "$(go env GOARCH)" = arm64
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker pull --platform linux/arm64 "$SCYLLA_IMAGE"
+          docker pull --platform linux/arm64 "$MYSQL_IMAGE"
+      - name: Build the covered Execution and Go test binaries
+        run: |
+          work="$RUNNER_TEMP/scylla-reconciliation-coverage"
+          mkdir -p "$work/evidence" "$work/cli-counters"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          {
+            printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$GITHUB_SHA" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
+            go version
+          } > "$work/evidence/provenance.txt"
+          go build -mod=readonly -cover -covermode=set -coverpkg=agentflow/internal/... \
+            -o "$work/mantis-execution" ./cmd/agentflow
+          go test -mod=readonly -c -covermode=set -coverpkg=agentflow/internal/... \
+            -o "$work/agentflow-restore.test" ./cmd/agentflow
+          (cd "$work" && sha256sum mantis-execution agentflow-restore.test) > "$work/evidence/binaries.sha256"
+          cat > "$work/test-with-coverage" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          work=$(cd -- "$(dirname -- "$0")" && pwd -P)
+          exec "$work/agentflow-restore.test" "$@" -test.coverprofile="$work/test.cover"
+          SH
+          chmod 700 "$work/test-with-coverage"
+      - name: Verify exact rollback, replay and independent checkpoint readback
+        env:
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN: recovery
+        run: |
+          work="$RUNNER_TEMP/scylla-reconciliation-coverage"
+          export MANTIS_EXECUTION_TEST_SCYLLA_RECONCILIATION_COVER_DIR="$work/cli-counters"
+          evidence="$work/evidence/checkpoint-rework"
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --checkpoint-rework \
+            "$work/mantis-execution" "$work/test-with-coverage" "$evidence"
+          grep -F -- '--- PASS: TestMySQLScyllaProjectReverseRows (' "$evidence/test.log"
+          if grep -F -- '--- SKIP:' "$evidence/test.log"; then exit 1; fi
+          grep -F -- 'SCYLLA_RECONCILIATION final source fence failure left no partial rows' "$evidence/test.log"
+          grep -F -- 'SCYLLA_RECONCILIATION rejected journal insert left no partial rows' "$evidence/test.log"
+          grep -F -- 'SCYLLA_RECONCILIATION replay and independent readback reproduced the exact stage receipt' "$evidence/test.log"
+          grep -F -- 'CHECKPOINT_REWORK verified SQL 060 attempt history, exact chunks, current pointer and offline fence' "$evidence/test.log"
+          grep -F -- 'SQL062 committed and independently verified the exact frozen activation baseline without enabling MySQL runtime' "$evidence/test.log"
+          grep -Fx -- 'test_exit=0 harness_exit=0 cleanup_exit=0' "$evidence/cleanup.log"
+          grep -Fx -- 'scylla_cleanup=0' "$evidence/cleanup.log"
+          grep -Fx -- 'owned_mysql_containers_remaining=0' "$evidence/cleanup.log"
+          grep -Fx -- 'owned_mysql_networks_remaining=0' "$evidence/cleanup.log"
+          printf '%s\n' 'test=TestMySQLScyllaProjectReverseRows' 'skipped=0' \
+            'source_fence_rollback=passed' 'journal_rejection_rollback=passed' \
+            'exact_receipt_replay=passed' 'sql060_readback=passed' 'sql062_readback=passed' \
+            'test_exit=0 harness_exit=0 cleanup_exit=0' > "$work/evidence/verdict.txt"
+      - name: Measure exact reconciliation statements from both binaries
+        run: |
+          work="$RUNNER_TEMP/scylla-reconciliation-coverage"
+          go tool covdata textfmt -i="$work/cli-counters" -o="$work/cli.cover"
+          bash scripts/coverage-go.sh --profile "$work/test.cover" --profile "$work/cli.cover" \
+            --file-report "$work/by-file.tsv" > "$work/evidence/gate.log"
+          python3 - "$work" <<'PY'
+          import csv
+          from pathlib import Path
+          import sys
+
+          work = Path(sys.argv[1])
+          target = 'agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go'
+          with (work / 'by-file.tsv').open() as stream:
+              merged = next((row for row in csv.DictReader(stream, delimiter='\t') if row['file'] == target), None)
+          if merged is None or int(merged['covered']) <= 0:
+              sys.exit('Missing exercised ScyllaDB reverse reconciliation in the merged Go profile')
+
+          def covered(path):
+              blocks = {}
+              with path.open() as stream:
+                  if stream.readline().strip() != 'mode: set':
+                      sys.exit(f'Incorrect profile mode in {path.name}')
+                  for line in stream:
+                      location, statements, hit = line.split()
+                      if location.startswith(target + ':') and int(hit) > 0:
+                          blocks[location] = int(statements)
+              return sum(blocks.values())
+
+          test_hits = covered(work / 'test.cover')
+          cli_hits = covered(work / 'cli.cover')
+          if min(test_hits, cli_hits) <= 0:
+              sys.exit('Expected exercised reconciliation in both the test and Execution profiles')
+          summary = ('file\ttotal\tcovered\tmissed\ttest_covered\tcli_covered\n'
+                     f"{target}\t{merged['total']}\t{merged['covered']}\t{merged['missed']}\t{test_hits}\t{cli_hits}\n")
+          (work / 'evidence' / 'reconciliation.tsv').write_text(summary)
+          print(summary, end='')
+          PY
+      - name: Publish verified reconciliation profiles
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-scylla-reconciliation-go-coverage-arm64
+          path: |
+            ${{ runner.temp }}/scylla-reconciliation-coverage/test.cover
+            ${{ runner.temp }}/scylla-reconciliation-coverage/cli.cover
+          if-no-files-found: error
+      - name: Preserve fixture results and statement counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-scylla-reconciliation-evidence
+          path: |
+            ${{ runner.temp }}/scylla-reconciliation-coverage/evidence/provenance.txt
+            ${{ runner.temp }}/scylla-reconciliation-coverage/evidence/binaries.sha256
+            ${{ runner.temp }}/scylla-reconciliation-coverage/evidence/verdict.txt
+            ${{ runner.temp }}/scylla-reconciliation-coverage/evidence/reconciliation.tsv
+          if-no-files-found: error

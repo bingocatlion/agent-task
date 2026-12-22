@@ -411,11 +411,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 		t.Fatalf("reconciliation did not reach the final check while both sources were fenced: %v", err)
 	}
 	assertEmpty()
+	t.Log("SCYLLA_RECONCILIATION final source fence failure left no partial rows")
 	candidate.exec(t, "ALTER TABLE "+journal+" ADD CONSTRAINT scylla_history_fixture_receipt_rejected CHECK (JSON_LENGTH(receipt)=0)")
 	if body, err := invoke(migrationScyllaReconciliationStage, false); err == nil || len(body) != 0 || !strings.Contains(err.Error(), "error 3819") {
 		t.Fatalf("reconciliation did not roll back the rejected journal insert: %v", err)
 	}
 	assertEmpty()
+	t.Log("SCYLLA_RECONCILIATION rejected journal insert left no partial rows")
 	candidate.exec(t, "ALTER TABLE "+journal+" DROP CHECK scylla_history_fixture_receipt_rejected")
 
 	written, err := invoke(migrationScyllaReconciliationStage, false)
@@ -445,6 +447,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 	if verified, err := invoke(migrationScyllaReconciliationVerify, true); err != nil || !bytes.Equal(verified, written) {
 		t.Fatalf("independent source-free verification did not match the reconciliation receipt: %v", err)
 	}
+	t.Log("SCYLLA_RECONCILIATION replay and independent readback reproduced the exact stage receipt")
 
 	if checkpoints {
 		if receipt.Version != 2 || receipt.CheckpointVersion != 60 || receipt.CheckpointReleaseSHA256 != scyllaReverseReceiptDigest([]byte(migrations.ExecutionMySQLScyllaCheckpointRelease)) ||
@@ -581,6 +584,9 @@ func (f mysqlScyllaHandoffFixture) scyllaReverseCandidateCommand(ctx context.Con
 	cmd := exec.CommandContext(ctx, f.cli.binary, append(args, extraArgs...)...)
 	cmd.Dir = f.cli.workdir
 	cmd.Env = []string{reverseMySQLWriterEnv + "=" + candidate.writerDSN, reverseMySQLReaderEnv + "=" + candidate.readerDSN}
+	if coverDir := os.Getenv("MANTIS_EXECUTION_TEST_SCYLLA_RECONCILIATION_COVER_DIR"); coverDir != "" {
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
+	}
 	candidateAdminDSN := os.Getenv(scyllaReverseCandidateFixtureDSN)
 	if action == migrationScyllaRunnerHistoryCatalog || action == migrationScyllaReconciliationInit {
 		cmd.Env = append(cmd.Env, scyllaReverseMySQLCandidateAdminEnv+"="+candidateAdminDSN)

@@ -9,7 +9,7 @@
   },
   "physical_capacity": {
     "job": "mantis-rf3-int-1797971324",
-    "state": "three_node_ring_verified_benchmark_started",
+    "state": "verified_candidate_capacity",
     "comparison": "A/B/B/A",
     "requests_per_round": 100,
     "concurrency": 20,
@@ -18,9 +18,12 @@
     "control_source": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
     "fifo_source": "5c29a03b397977d23bba25ec7f85b142fb437f31",
     "paired_build": 51161283735,
-    "passed": null,
-    "last_observed_utc": "2026-12-22T21:10:02Z",
-    "last_observed_phase": "round-3.settle"
+    "passed": true,
+    "last_observed_utc": "2026-12-22T21:20:03Z",
+    "last_observed_phase": "terminal",
+    "original_runs_settled": 400,
+    "control_passed": false,
+    "acceptance_receipt": "scylladb-rf3-confirmed-fifo-abba-receipt.json"
   },
   "mongodb_guarded_worker": {
     "source": "2c5d83612634981aa7c0813a5af50448e4a89c91",
@@ -84,5 +87,15 @@
     "additional_statements": 375,
     "remaining": 3897,
     "same_run_gate": false
-  }
+  },
+  "focused_domain_regression": {
+    "run": 51169431123,
+    "source": "9275465eee841a37165a09a1d2fb07d368d24adc",
+    "sop_tests": 3,
+    "runner_tests": 1,
+    "runner_race_repeats": 10,
+    "passed": true
+  },
+  "postgres_diagnostic_run": 51172191888,
+  "browser_process_coverage_run": 51172558270
 }

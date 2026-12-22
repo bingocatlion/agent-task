@@ -30,17 +30,21 @@ func (stage mysqlMongoVerifiedStage) businessReportArchive() businessReportArchi
 	if stage.ProjectID == "" {
 		return businessReportArchive{}
 	}
-	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(stage.proof.anchors)+len(stage.proof.history.MR)+1)}
+	history := stage.proof.history
+	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(history.IssueIDs)+len(stage.proof.anchors)+len(history.MR)+1)}
 	if stage.proof.originalIssueID != "" {
 		archive.issueIDs[stage.proof.originalIssueID] = struct{}{}
 	}
 	for _, anchor := range stage.proof.anchors {
 		archive.issueIDs[anchor.ID] = struct{}{}
 	}
-	for _, observation := range stage.proof.history.MR {
+	for _, observation := range history.MR {
 		if observation.ProjectID == stage.ProjectID {
 			archive.issueIDs[observation.IssueID] = struct{}{}
 		}
+	}
+	for _, issueID := range history.IssueIDs {
+		archive.issueIDs[issueID] = struct{}{}
 	}
 	return archive
 }

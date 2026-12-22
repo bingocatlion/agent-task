@@ -56,6 +56,8 @@ type MySQLMongoProjectReceipt struct {
 	MRHistoryRowCount          int       `json:"mrHistoryRowCount,omitempty" bson:"mr_history_row_count,omitempty"`
 	InsightHistoryVersion      int       `json:"insightHistoryVersion,omitempty" bson:"insight_history_version,omitempty"`
 	InsightHistoryRowCount     int       `json:"insightHistoryRowCount,omitempty" bson:"insight_history_row_count,omitempty"`
+	IssueRosterVersion         int       `json:"issueRosterVersion,omitempty" bson:"issue_roster_version,omitempty"`
+	IssueRosterRowCount        int       `json:"issueRosterRowCount,omitempty" bson:"issue_roster_row_count,omitempty"`
 	CompletedAt                time.Time `json:"completedAt" bson:"completed_at"`
 	TargetWriteAuthorized      bool      `json:"targetWriteAuthorized" bson:"target_write_authorized"`
 }
@@ -147,6 +149,9 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		}
 		if history.Insight && existing.InsightHistoryVersion == 0 {
 			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include Insight history")
+		}
+		if history.IssueRoster && existing.IssueRosterVersion == 0 {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include the original Issue roster")
 		}
 		return existing, nil
 	}
@@ -324,6 +329,7 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		IssueDispatchTaskCount: len(source.IssueDispatch.Tasks),
 		MRHistoryVersion:       source.Plan.MRHistoryVersion, MRHistoryRowCount: source.Plan.Counts.MRHistoryRows,
 		InsightHistoryVersion: source.Plan.InsightHistoryVersion, InsightHistoryRowCount: source.Plan.Counts.InsightHistoryRows,
+		IssueRosterVersion: source.Plan.IssueRosterVersion, IssueRosterRowCount: source.Plan.Counts.IssueRosterRows,
 	}}
 	if !record.validVersionCoverage() {
 		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration source does not match the stage proof version")
@@ -532,9 +538,21 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,
 		MRVersion: receipt.MRHistoryVersion, MRRowCount: receipt.MRHistoryRowCount,
 		InsightVersion: receipt.InsightHistoryVersion, InsightRowCount: receipt.InsightHistoryRowCount,
+		IssueRosterVersion: receipt.IssueRosterVersion, IssueRosterRowCount: receipt.IssueRosterRowCount,
 	}, rows)
 	if err != nil {
 		return mysqlMongoIssueDispatchProof{}, err
+	}
+	if history.IssueRosterVersion != 0 {
+		if _, found := slices.BinarySearch(history.IssueIDs, issueProof.originalIssueID); issueProof.originalIssueID != "" && !found {
+			return mysqlMongoIssueDispatchProof{}, errors.New("MongoDB migration verified Issue roster omits the original linked Issue")
+		}
+		for _, anchor := range issueProof.anchors {
+			_, found := slices.BinarySearch(history.IssueIDs, anchor.ID)
+			if found != anchor.Exists {
+				return mysqlMongoIssueDispatchProof{}, errors.New("MongoDB migration verified Issue roster disagrees with an original dispatch Issue")
+			}
+		}
 	}
 	issueProof.history = history
 	return issueProof, validateMySQLMongoOriginalIssueArchive(receipt, issueProof)

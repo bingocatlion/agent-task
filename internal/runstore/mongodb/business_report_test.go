@@ -176,6 +176,7 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	source := newMySQLMongoIssueDispatchSnapshot(t)
 	projectID := source.Project.ID
 	const mrOnlyIssueID = "mr-history-without-dispatch-anchor"
+	const rosterOnlyIssueID = "roster-without-mr-or-dispatch"
 	// A project can have linked MR rows for an Issue that was not in the
 	// dispatch archive. Stage that evidence without inventing a dispatch row.
 	mrSourceCell := struct {
@@ -207,6 +208,22 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	)
 	source.Plan.MRHistoryVersion = executionstorage.MySQLMongoMRHistoryVersion
 	source.Plan.Counts.MRHistoryRows = 1
+	ids := []string{source.IssueDispatchAnchors[0].ID, mrOnlyIssueID, rosterOnlyIssueID}
+	slices.Sort(ids)
+	projectCell, err := json.Marshal([]string{projectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		source.ProofRows = append(source.ProofRows, executionstorage.MySQLMongoProofRow{Kind: "issue_roster_address", ID: id, Encoded: projectCell})
+	}
+	rosterCoverage, err := json.Marshal([]any{executionstorage.MySQLMongoIssueRosterVersion, "source-project-current-issue-addresses", len(ids)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.ProofRows = append(source.ProofRows, executionstorage.MySQLMongoProofRow{Kind: "issue_roster_coverage", ID: projectID, Encoded: rosterCoverage})
+	source.Plan.IssueRosterVersion = executionstorage.MySQLMongoIssueRosterVersion
+	source.Plan.Counts.IssueRosterRows = len(ids)
 	source.Plan.SourceSHA256, err = executionstorage.HashMySQLMongoProjectRowsForVersion(source.Plan.Version, source.ProofRows)
 	if err != nil {
 		t.Fatal(err)
@@ -250,8 +267,8 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	}
 	stores.Deliveries.reportArchive = stage.businessReportArchive()
 	if len(stage.proof.history.MR) != 1 || stage.proof.history.MR[0].IssueID != mrOnlyIssueID ||
-		stage.proof.history.MR[0].ProjectID != projectID {
-		t.Fatalf("stage dropped the verified original MR address: %+v", stage.proof.history)
+		stage.proof.history.MR[0].ProjectID != projectID || !slices.Equal(stage.proof.history.IssueIDs, ids) {
+		t.Fatalf("stage dropped the verified original addresses: %+v", stage.proof.history)
 	}
 
 	viewer, err := stores.Accounts.RefreshIdentity(domain.User{LoginName: "migration-report-viewer"})
@@ -341,6 +358,24 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	}
 	unavailable("native", readOnly)
 	if _, err := stores.Issues.PatchIssue(mrOnlyIssueID, func(issue *domain.Issue) error {
+		issue.ProjectID = projectID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nativeOnly("native", readOnly)
+
+	if err := stores.Issues.PutIssue(domain.Issue{ID: rosterOnlyIssueID, ProjectID: projectID, Title: "Issue without MR or dispatch"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stores.Issues.PatchIssue(rosterOnlyIssueID, func(issue *domain.Issue) error {
+		issue.ProjectID = nativeID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unavailable("native", readOnly)
+	if _, err := stores.Issues.PatchIssue(rosterOnlyIssueID, func(issue *domain.Issue) error {
 		issue.ProjectID = projectID
 		return nil
 	}); err != nil {

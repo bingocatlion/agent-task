@@ -5,6 +5,7 @@ package executionstorage
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,13 +15,15 @@ import (
 // MySQLMongoHistoryProof identifies the source snapshot and archive coverage
 // from the independently approved project stage.
 type MySQLMongoHistoryProof struct {
-	ProjectID       string
-	ProjectVersion  int
-	SourceSHA256    string
-	MRVersion       int
-	MRRowCount      int
-	InsightVersion  int
-	InsightRowCount int
+	ProjectID           string
+	ProjectVersion      int
+	SourceSHA256        string
+	MRVersion           int
+	MRRowCount          int
+	InsightVersion      int
+	InsightRowCount     int
+	IssueRosterVersion  int
+	IssueRosterRowCount int
 }
 
 // MySQLMongoProjectHistory preserves provenance independently of mutable
@@ -28,12 +31,16 @@ type MySQLMongoHistoryProof struct {
 // for that ledger. A nonzero version with zero rows is explicit empty coverage
 // of that version's extraction scope.
 type MySQLMongoProjectHistory struct {
-	ProjectID      string
-	SourceSHA256   string
-	MRVersion      int
-	MR             []MySQLMongoHistoricalMR
-	InsightVersion int
-	Insight        []MySQLMongoHistoricalInsight
+	ProjectID          string
+	SourceSHA256       string
+	MRVersion          int
+	MR                 []MySQLMongoHistoricalMR
+	InsightVersion     int
+	Insight            []MySQLMongoHistoricalInsight
+	IssueRosterVersion int
+	// IssueIDs is the sorted roster at the source snapshot. All addresses are
+	// owned by ProjectID, regardless of their current destination assignment.
+	IssueIDs []string
 }
 
 // MySQLMongoHistoricalMR is an original Issue-linked row from MySQL.
@@ -62,7 +69,7 @@ type MySQLMongoHistoricalInsight struct {
 }
 
 // ReadMySQLMongoProjectHistory verifies the whole ordered source proof before
-// decoding either archive. expected must come from the verified stage intent,
+// decoding the archives. expected must come from the verified stage intent,
 // outside the proof rows. Matching row shape alone cannot authorize the data.
 func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLMongoProofRow) (MySQLMongoProjectHistory, error) {
 	var zero MySQLMongoProjectHistory
@@ -77,8 +84,14 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 	history := MySQLMongoProjectHistory{
 		ProjectID: expected.ProjectID, SourceSHA256: expected.SourceSHA256,
 		MRVersion: expected.MRVersion, InsightVersion: expected.InsightVersion,
+		IssueRosterVersion: expected.IssueRosterVersion,
 	}
-	prefix, err := verifyMySQLMongoInsightHistoryProof(expected.ProjectID, expected.InsightVersion, expected.InsightRowCount, rows,
+	prefix, ids, err := readMySQLMongoIssueRoster(expected.ProjectID, expected.IssueRosterVersion, expected.IssueRosterRowCount, rows)
+	if err != nil {
+		return zero, err
+	}
+	history.IssueIDs = ids
+	prefix, err = verifyMySQLMongoInsightHistoryProof(expected.ProjectID, expected.InsightVersion, expected.InsightRowCount, prefix,
 		func(record mysqlMongoInsightHistoryExecution) {
 			history.Insight = append(history.Insight, MySQLMongoHistoricalInsight{
 				Observation: insightstore.Execution{ID: record.ID, SourceID: record.SourceID, ProjectID: record.ProjectID,
@@ -99,6 +112,13 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 		})
 	if err != nil {
 		return zero, err
+	}
+	if history.IssueRosterVersion != 0 {
+		for _, mr := range history.MR {
+			if _, ok := slices.BinarySearch(ids, mr.IssueID); !ok {
+				return zero, errors.New("MongoDB migration MR history lacks its original Issue in the verified roster")
+			}
+		}
 	}
 	return history, nil
 }

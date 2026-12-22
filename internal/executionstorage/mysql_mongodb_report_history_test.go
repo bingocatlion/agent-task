@@ -83,7 +83,7 @@ func TestReadMySQLMongoProjectHistory(t *testing.T) {
 	validateDenied := func(proof MySQLMongoHistoryProof, rows []MySQLMongoProofRow) {
 		t.Helper()
 		result, err := ReadMySQLMongoProjectHistory(proof, rows)
-		if err == nil || result.ProjectID != "" || len(result.MR) != 0 || len(result.Insight) != 0 {
+		if err == nil || result.ProjectID != "" || len(result.MR) != 0 || len(result.Insight) != 0 || result.IssueIDs != nil {
 			t.Fatalf("unapproved scope or incomplete proof returned evidence: %+v %v", result, err)
 		}
 	}
@@ -103,10 +103,41 @@ func TestReadMySQLMongoProjectHistory(t *testing.T) {
 	foreign.ProjectID = "target-project-after-issue-moved"
 	validateDenied(foreign, rows)
 
+	// The extra scoped roster follows the existing independent archives.
+	builder.snapshot.ProofRows = slices.Clone(rows)
+	row(mysqlMongoIssueRosterRow, original.IssueID, project)
+	row(mysqlMongoIssueRosterRow, "never-dispatched-or-linked", project)
+	row(mysqlMongoIssueRosterFooter, project, MySQLMongoIssueRosterVersion, mysqlMongoIssueRosterScope, 2)
+	withRoster := builder.snapshot.ProofRows
+	rosterProof := proof
+	rosterProof.IssueRosterVersion, rosterProof.IssueRosterRowCount = MySQLMongoIssueRosterVersion, 2
+	rosterProof.SourceSHA256 = hash(withRoster)
+	result, err := ReadMySQLMongoProjectHistory(rosterProof, withRoster)
+	if err != nil || !slices.Equal(result.IssueIDs, []string{original.IssueID, "never-dispatched-or-linked"}) ||
+		result.IssueRosterVersion != MySQLMongoIssueRosterVersion || len(result.MR) != 1 || len(result.Insight) != 1 {
+		t.Fatalf("verified roster changed the other archives: %+v %v", result, err)
+	}
+	hiddenRoster := proof
+	hiddenRoster.SourceSHA256 = rosterProof.SourceSHA256
+	validateDenied(hiddenRoster, withRoster)
+	tampered = slices.Clone(withRoster)
+	tampered[len(rows)].Encoded = []byte(`["destination-after-move"]`)
+	rosterProof.SourceSHA256 = hash(tampered)
+	validateDenied(rosterProof, tampered)
+	tampered = slices.Clone(withRoster)
+	tampered[len(rows)+1].ID = original.IssueID
+	rosterProof.SourceSHA256 = hash(tampered)
+	validateDenied(rosterProof, tampered)
+	tampered = slices.Clone(withRoster)
+	tampered[len(rows)].ID = "ahead-of-original"
+	rosterProof.SourceSHA256 = hash(tampered)
+	validateDenied(rosterProof, tampered)
+
 	// An audited empty archive is distinguishable from an absent version.
 	legacyRows := slices.Clone(rows[:1])
 	legacy := MySQLMongoHistoryProof{ProjectID: project, ProjectVersion: proof.ProjectVersion, SourceSHA256: hash(legacyRows)}
-	if result, err := ReadMySQLMongoProjectHistory(legacy, legacyRows); err != nil || result.MRVersion != 0 || result.InsightVersion != 0 {
+	if result, err := ReadMySQLMongoProjectHistory(legacy, legacyRows); err != nil || result.MRVersion != 0 || result.InsightVersion != 0 ||
+		result.IssueRosterVersion != 0 || result.IssueIDs != nil {
 		t.Fatalf("unversioned history changed: %+v %v", result, err)
 	}
 	builder.snapshot.ProofRows = legacyRows
@@ -118,5 +149,13 @@ func TestReadMySQLMongoProjectHistory(t *testing.T) {
 	if result, err := ReadMySQLMongoProjectHistory(empty, emptyRows); err != nil ||
 		result.MRVersion != proof.MRVersion || result.InsightVersion != proof.InsightVersion || len(result.MR) != 0 || len(result.Insight) != 0 {
 		t.Fatalf("verified empty coverage lost: %+v %v", result, err)
+	}
+	row(mysqlMongoIssueRosterFooter, project, MySQLMongoIssueRosterVersion, mysqlMongoIssueRosterScope, 0)
+	emptyRows = builder.snapshot.ProofRows
+	empty.IssueRosterVersion = MySQLMongoIssueRosterVersion
+	empty.SourceSHA256 = hash(emptyRows)
+	if result, err := ReadMySQLMongoProjectHistory(empty, emptyRows); err != nil ||
+		result.IssueRosterVersion != MySQLMongoIssueRosterVersion || result.IssueIDs == nil || len(result.IssueIDs) != 0 {
+		t.Fatalf("verified empty Issue roster was lost: %+v %v", result, err)
 	}
 }

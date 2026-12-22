@@ -27,6 +27,8 @@ jobs:
       AMD64_REPLAY_SHA: '4b3268529189c44281be546f30cebf1ad73bdf3d'
       SCYLLA_RECONCILIATION_RUN: '51108228007'
       SCYLLA_RECONCILIATION_SHA: 'ee1f0a4c3f39c7fc3a71abb279b3672c80f36bb6'
+      MONGO_REVERSE_RUN: '51113347750'
+      MONGO_REVERSE_SHA: '41937b4eac92d464d7c640e31be9be5c296863a1'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,9 +49,10 @@ jobs:
           verify_run "$OFFLINE_EXPORT_RUN" "$OFFLINE_EXPORT_SHA" success
           verify_run "$AMD64_REPLAY_RUN" "$AMD64_REPLAY_SHA" success
           verify_run "$SCYLLA_RECONCILIATION_RUN" "$SCYLLA_RECONCILIATION_SHA" success
+          verify_run "$MONGO_REVERSE_RUN" "$MONGO_REVERSE_SHA" success
           supplements=("$CONTRACT_SHA" "$ELECTION_SHA" "$WORKSPACE_SHA" "$OFFLINE_EXPORT_SHA")
-          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "${supplements[@]}" "$SCYLLA_RECONCILIATION_SHA"
-          for sha in "${supplements[@]}" HEAD; do
+          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "${supplements[@]}" "$SCYLLA_RECONCILIATION_SHA" "$MONGO_REVERSE_SHA"
+          for sha in "${supplements[@]}" "$MONGO_REVERSE_SHA" HEAD; do
             git diff --exit-code "$BASELINE_SHA" "$sha" -- \
               '*.go' ':(exclude)*_test.go' 'go.mod' 'go.sum'
           done
@@ -115,6 +118,13 @@ jobs:
           run-id: ${{ env.SCYLLA_RECONCILIATION_RUN }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/scylla-reconciliation-evidence
+      - name: Download both tested MongoDB to MySQL return profiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mongodb-mysql-reverse-*-coverage
+          run-id: ${{ env.MONGO_REVERSE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/mongo-reverse
       - name: Compare the original and supplemented gates
         run: |
           base="$RUNNER_TEMP/baseline"
@@ -234,7 +244,10 @@ jobs:
           if grep -qv '^mode:' "$output/arm64-compatible.cover"; then
             additions+=(--profile "$output/arm64-compatible.cover")
           fi
-          run_gate supplemented "${profiles[@]}" "${additions[@]}"
+          run_gate with-arm64 "${profiles[@]}" "${additions[@]}"
+          run_gate supplemented "${profiles[@]}" "${additions[@]}" \
+            --profile "$RUNNER_TEMP/mongo-reverse/mongodb-mysql-reverse-go-coverage/coverage.out" \
+            --profile "$RUNNER_TEMP/mongo-reverse/mongodb-mysql-reverse-cli-coverage/cli-coverage.out"
           python3 - "$output" "$min" <<'PY'
           import csv
           from decimal import Decimal
@@ -252,23 +265,27 @@ jobs:
 
           baseline = load_report("baseline")
           amd64 = load_report("amd64")
+          with_arm64 = load_report("with-arm64")
           supplemented = load_report("supplemented")
           admission = json.loads((output / "arm64-admission.json").read_text())
           totals = {name: total for name, (total, _) in baseline.items()}
-          if any(totals != {name: total for name, (total, _) in report.items()} for report in (amd64, supplemented)):
+          if any(totals != {name: total for name, (total, _) in report.items()} for report in (amd64, with_arm64, supplemented)):
               sys.exit("Database profiles changed the coverage denominator or file set")
           if any(covered > amd64[name][1] for name, (_, covered) in baseline.items()):
               sys.exit("A database profile removed existing covered statements")
           added = admission["added_by_file"]
           if not added.keys() <= amd64.keys() or any(
-              covered + added.get(name, 0) != supplemented[name][1] for name, (_, covered) in amd64.items()
+              covered + added.get(name, 0) != with_arm64[name][1] for name, (_, covered) in amd64.items()
           ):
               sys.exit("Coverage changes disagree with the exact admitted ARM64 blocks")
+          if any(covered > supplemented[name][1] for name, (_, covered) in with_arm64.items()):
+              sys.exit("A MongoDB return profile removed existing covered statements")
           total = sum(statements for statements, _ in baseline.values())
           previous = sum(covered for _, covered in baseline.values())
           amd64_covered = sum(covered for _, covered in amd64.values())
+          cross_arch_covered = sum(covered for _, covered in with_arm64.values())
           current = sum(covered for _, covered in supplemented.values())
-          if current - amd64_covered != admission["unique_arm64_hits"]["added"]["statements"]:
+          if cross_arch_covered - amd64_covered != admission["unique_arm64_hits"]["added"]["statements"]:
               sys.exit("Total coverage changes disagree with the ARM64 admission report")
           threshold = int((total * minimum / 100).to_integral_value(rounding="ROUND_CEILING"))
           gate = int((output / "supplemented.exit").read_text())
@@ -277,14 +294,15 @@ jobs:
           summary = {
               "runs": {key: int(os.environ[key]) for key in
                        ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN", "WORKSPACE_RUN", "OFFLINE_EXPORT_RUN",
-                        "AMD64_REPLAY_RUN", "SCYLLA_RECONCILIATION_RUN")},
+                        "AMD64_REPLAY_RUN", "SCYLLA_RECONCILIATION_RUN", "MONGO_REVERSE_RUN")},
               "files": len(baseline),
               "statements": total,
               "baseline_covered": previous,
               "amd64_covered": amd64_covered,
               "supplemented_covered": current,
-              "arm64_additional_covered": current - amd64_covered,
+              "arm64_additional_covered": cross_arch_covered - amd64_covered,
               "arm64_hits": admission["unique_arm64_hits"],
+              "mongo_reverse_additional_covered": current - cross_arch_covered,
               "additional_covered": current - previous,
               "coverage_pct": str(round(Decimal(100 * current) / total, 4)),
               "threshold_pct": str(minimum),

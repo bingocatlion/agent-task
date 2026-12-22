@@ -696,6 +696,7 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 		}
 		if latest.version != opening.version || latest.operation != opening.operation {
 			timings.record(fixedTargetRetryStage, attemptStarted)
+			traceRunnerAuthorityRetry(ctx, opening, latest)
 			continue
 		}
 		if latest.status != domain.RunnerStatusOnline || !latest.authorizedSession(opening.hash) || !opening.terminal ||

@@ -465,6 +465,7 @@ jobs:
             fi
             profiles+=(--profile "$evidence/coverage.out")
           done
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           for suite in runstore http; do
             profile=mongodb
@@ -474,6 +475,7 @@ jobs:
             evidence="$mongo/execution-storage-go-coverage-$profile"
             grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
             grep -Fxq "suite=$suite" "$evidence/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
             grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
             grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
           done
@@ -484,7 +486,6 @@ jobs:
           for profile in mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done
-          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
           for scenario in rework worker-recovery git-checkout; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"

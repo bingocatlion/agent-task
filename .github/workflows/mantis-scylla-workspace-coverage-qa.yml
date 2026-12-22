@@ -1,0 +1,201 @@
+name: ScyllaDB native workspace coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-workspace-coverage-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace-relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -mod=readonly -p=2
+      SCYLLA_IMAGE: scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Prepare the Runner native sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build instrumented Execution and Runner binaries
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          go build -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+      - name: Verify checkpoint relay against ScyllaDB and collect service coverage
+        run: |
+          umask 077
+          evidence="$RUNNER_TEMP/scylla-workspace-evidence"
+          mkdir -- "$evidence"
+          scratch=$(mktemp -d "$RUNNER_TEMP/scylla-workspace.XXXXXXXX")
+          docker_local() {
+            local limit=$1
+            shift
+            timeout "$limit" env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS -u DOCKER_TLS_VERIFY \
+              -u DOCKER_CERT_PATH -u DOCKER_API_VERSION docker --host unix:///var/run/docker.sock "$@"
+          }
+          phase=startup
+          cleanup() {
+            local status=$? cleanup_status=0 container
+            trap - EXIT
+            trap '' INT TERM
+            if [[ -s "$scratch/container.id" ]]; then
+              container=$(<"$scratch/container.id")
+              docker_local 30s rm --force --volumes "$container" >"$scratch/docker-cleanup.log" 2>&1 || cleanup_status=$?
+            fi
+            if (( status == 0 && cleanup_status == 0 )); then
+              mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+            fi
+            rm -rf -- "$scratch" || cleanup_status=$?
+            printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$status" "$cleanup_status" >"$evidence/status.txt"
+            if (( status != 0 )); then exit "$status"; fi
+            exit "$cleanup_status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          { git rev-parse HEAD; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
+          test -S /var/run/docker.sock
+          docker_local 5m pull --platform linux/amd64 "$SCYLLA_IMAGE" >"$scratch/docker-pull.log" 2>&1
+          docker_local 30s run --detach --pull never --platform linux/amd64 --cidfile "$scratch/container.id" \
+            --publish 127.0.0.1::9042 "$SCYLLA_IMAGE" --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 \
+            --smp 2 --memory 1536M --overprovisioned 1 --developer-mode 1 >"$scratch/docker-start.log" 2>&1
+          container=$(<"$scratch/container.id")
+          mapping=$(docker_local 10s port "$container" 9042/tcp)
+          [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+          export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
+          export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
+          export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
+          phase=readiness
+          ready=0
+          for ((attempt = 0; attempt < 30; attempt++)); do
+            if docker_local 5s exec "$container" cqlsh -e 'SELECT data_center, rpc_address FROM system.local;' >"$scratch/scylla-readiness.log" 2>&1 &&
+              grep -Eq 'datacenter1[[:space:]]*\|[[:space:]]*127\.0\.0\.1[[:space:]]*$' "$scratch/scylla-readiness.log" &&
+              python3 -c 'import os,socket; socket.create_connection(("127.0.0.1", int(os.environ["MANTIS_EXECUTION_TEST_SCYLLADB_PORT"])), timeout=2).close()'; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          (( ready == 1 ))
+          phase=test
+          export MANTIS_EXECUTION_BIN="$RUNNER_TEMP/mantis-execution"
+          export MANTIS_RUNNER_BIN="$RUNNER_TEMP/mantis-runner"
+          export GOCOVERDIR="$scratch/process-coverage"
+          mkdir -- "$GOCOVERDIR"
+          selector=TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint
+          test_exit=0
+          go test -p=1 -count=1 -timeout=6m -json ./internal/httpapi -run "^${selector}$" \
+            >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_exit=$?
+          python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          source, output, selector, status = sys.argv[1:]
+          actions, package_actions = Counter(), Counter()
+          unexpected, locations = set(), set()
+          pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test)\.go:(\d+):")
+          with Path(source).open() as stream:
+              for line in stream:
+                  event = json.loads(line)
+                  if event.get("Package") != "agentflow/internal/httpapi":
+                      continue
+                  action, test = event.get("Action"), event.get("Test")
+                  if action == "output" and test == selector:
+                      if match := pattern.match(event.get("Output", "")):
+                          locations.add(f"{match[1]}.go:{match[2]}")
+                  if action not in {"run", "pass", "skip", "fail"}:
+                      continue
+                  if test == selector:
+                      actions[action] += 1
+                  elif test is None:
+                      package_actions[action] += 1
+                  else:
+                      unexpected.add(test)
+          passed = (status == "0" and actions == Counter({"run": 1, "pass": 1})
+                    and package_actions == Counter({"pass": 1}) and not unexpected)
+          report = {"test": selector, "go_test_exit": int(status), "test_events": dict(actions),
+                    "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
+                    "failure_locations": [] if passed else sorted(locations), "passed": passed}
+          Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(report))
+          sys.exit(0 if passed else 1)
+          PY
+          phase=coverage
+          go tool covdata textfmt -i="$GOCOVERDIR" -o="$scratch/coverage.out"
+          python3 - "$scratch/coverage.out" "$GOCOVERDIR" "$evidence/coverage-summary.json" <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          profile, process_coverage, output = map(Path, sys.argv[1:])
+          files = {"agentflow/internal/httpapi/fixed_execution_workspace.go",
+                   "agentflow/internal/httpapi/fixed_execution_workspace_peer.go"}
+          covered, total = Counter(), Counter()
+          with profile.open() as stream:
+              if next(stream).strip() != "mode: set":
+                  sys.exit("Expected a set-mode binary coverage profile.")
+              for line in stream:
+                  block, statements, count = line.split()
+                  name = block.split(":", 1)[0]
+                  if name in files:
+                      total[name] += int(statements)
+                      if int(count) > 0:
+                          covered[name] += int(statements)
+          metadata = {path.name.split(".")[1] for path in process_coverage.glob("covmeta.*")}
+          counters = list(process_coverage.glob("covcounters.*"))
+          counter_builds = {path.name.split(".")[1] for path in counters}
+          report = {"builds_with_counters": len(metadata & counter_builds), "counter_files": len(counters),
+                    "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)}}
+          Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(report))
+          if len(metadata & counter_builds) < 2 or len(counters) < 4 or not all(covered[name] > 0 for name in files):
+              sys.exit("Missing service/Runner counters or native workspace relay hits.")
+          PY
+          phase=complete
+      - name: Preserve the tested process profile
+        uses: actions/upload-artifact@v7
+        with:
+          name: scylla-workspace-relay-process-coverage
+          path: ${{ runner.temp }}/scylla-workspace-evidence/coverage.out
+          if-no-files-found: error
+      - name: Preserve safe fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: scylla-workspace-relay-evidence
+          path: |
+            ${{ runner.temp }}/scylla-workspace-evidence/status.txt
+            ${{ runner.temp }}/scylla-workspace-evidence/provenance.txt
+            ${{ runner.temp }}/scylla-workspace-evidence/test-summary.json
+            ${{ runner.temp }}/scylla-workspace-evidence/coverage-summary.json
+          if-no-files-found: ignore

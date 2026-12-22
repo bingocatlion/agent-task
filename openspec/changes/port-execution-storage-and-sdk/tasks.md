@@ -24,6 +24,7 @@
 ## 4. MongoDB and ScyllaDB
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
+  - MongoDB 历史归档代码已在干净候选重放。MR 和 Insight 分别使用新的认证双库，验证原始证据归档、离线暂存重放和独立核验。历史报表接线已形成独立候选，原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -41,7 +42,9 @@
   - 集成制品在同一三节点完成两轮 100 项、并发 20 的容量实测。新派发服务端 p95 为 142.933、146.061 ms，p99 为 149.472、148.659 ms。两轮重放均达标，200 项按原 Run ID 结算。停一节点仍可读回全部原运行。失去多数派时四个请求均返回预期 503。恢复后同一 Writer 读回 200 项原运行，同一 Runner 结算 201 项，包含一项恢复探针。原节点身份、凭证撤销、三机清理和 AIO 恢复均已核对。 [集成版三机回执](scylladb-rf3-integrated-linux-package-recovery-receipt.json) 新一轮整仓 CI 已纳入独立通过的 MongoDB HTTP、ScyllaDB 私有 HTTPS Git 检出、MySQL 通知回执和原生 CLI 回归。 [两类真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51183624672) [CLI 回归](https://github.com/bingocatlion/agent-task/actions/runs/51186809825) [下一轮整仓门禁](https://github.com/bingocatlion/agent-task/actions/runs/51187139120)
   - 下一轮整仓 CI 的 ScyllaDB 存储分片通过 76 项，只有检查点返工用例失败，夹具已清理。现有回执缺少失败子场景和断言行。已启动独立用例与原分片的诊断复验，保留认证、租约与原档案一致性断言。 [分片失败](https://github.com/bingocatlion/agent-task/actions/runs/51187139120/job/158096495072) [检查点诊断](https://github.com/bingocatlion/agent-task/actions/runs/51194221959)
   - 同次整仓 CI 的 MongoDB 真库分片在 221 项存储用例通过后出现多项清理失败，夹具清理返回 137，后续 HTTP 用例未通过。独立认证 HTTP 已通过的结果单独保留。当前记录不足以确认夹具退出原因。 [同次 MongoDB 作业](https://github.com/bingocatlion/agent-task/actions/runs/51187139120/job/158096495334)
-  - ScyllaDB 检查点返工用例的独立真库复验已通过，原分片仍在复验。MongoDB 存储和 HTTP 套件已拆为独立的 Runner 与数据库进程，原用例、覆盖门槛和清理要求保留。本轮增加过程存活和可用内存计数，两个同次覆盖资料均通过后才会计入整仓。 [ScyllaDB 独立通过](https://github.com/bingocatlion/agent-task/actions/runs/51194221959/job/158120742858) [MongoDB 隔离复验](https://github.com/bingocatlion/agent-task/actions/runs/51196300389)
+  - ScyllaDB 检查点返工专项通过，原存储分片 77 项通过，两个夹具均正常清理。MongoDB 隔离 HTTP 有 12 项通过事件，14 个指定文件均有覆盖。隔离存储套件记录 172 项通过事件。另有 11 项失败均触及测试数据库删除超时。测试结束时 mongod 仍在运行，两组 OOM 计数均为 0。夹具在 15 秒退出等待到期后主动强制终止。188 个顶层用例已拆成三组，分别使用全新副本集。合并前逐一核对无遗漏、无重叠和正常清理。Go 门槛保持 84.8%。 [ScyllaDB 原分片](https://github.com/bingocatlion/agent-task/actions/runs/51194221959/job/158120743327) [MongoDB 诊断](https://github.com/bingocatlion/agent-task/actions/runs/51196300389) [MongoDB 三分片复验](https://github.com/bingocatlion/agent-task/actions/runs/51200630475) [隔离复验回执](native-storage-isolated-recovery-51196300389-receipt.json)
+  - 执行引擎和助手通过 4 项 Linux 回归。已验证自修正耗尽后进入审批、跳过预览时保留交付物。也验证了会话保持原模型提供方、共享 Runner 使用当前成员凭据。 [定向回归](https://github.com/bingocatlion/agent-task/actions/runs/51198920431/job/158136681331)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - PostgreSQL 回切授权与撤销各通过 5 个测试事件，数据库夹具均正常清理。授权核对真实 Worker 心跳和候选写入，撤销核对 PostgreSQL 恢复写入。原作业缺少子进程覆盖资料。现已用同提交构建的原生 CLI 重新采集。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

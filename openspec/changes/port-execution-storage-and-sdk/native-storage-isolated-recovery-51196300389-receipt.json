@@ -1,0 +1,104 @@
+{
+  "scylladb": {
+    "run": 51194221959,
+    "candidate_sha": "cfcef3a694bbef410efb54406966d79377ca4dfa",
+    "jobs": [
+      {
+        "profile": "checkpoint-rework",
+        "job": 158120742858,
+        "passed": 1,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      },
+      {
+        "profile": "store-1",
+        "job": 158120743327,
+        "passed": 77,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      }
+    ]
+  },
+  "mongodb": {
+    "run": 51196300389,
+    "candidate_sha": "f72e75c616569530e17973d3781498411302b217",
+    "http": {
+      "job": 158127812319,
+      "passed_events": 12,
+      "checked_coverage_files": 14,
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "runstore": {
+      "job": 158127812921,
+      "passed_events": 172,
+      "failed_tests": [
+        "TestMongoExecutionIssueProjectScopedList",
+        "TestMongoExecutionIssueScopeFollowsCoreWrites",
+        "TestMongoIssueTaskReconciliationPagesAndSkipsMissingRuns",
+        "TestMongoNotificationBindingChallengeReceiverFenceAndTrial",
+        "TestMongoNotificationBindingRequiresExplicitV15Upgrade",
+        "TestMongoNotificationConfigCASReceiveSlotAndEncryptedCredential",
+        "TestMongoNotificationOutboxAtomicAppendAndNoAmbiguousResend",
+        "TestMongoNotificationOutboxRequiresExplicitV14Upgrade",
+        "TestMongoNotificationWorkflowRequiresCurrentVerifiedProjectRecipient",
+        "TestMySQLMongoIssueDispatchStageReplicaSet",
+        "TestMySQLMongoLegacyGuardedCatalogReplicaSet"
+      ],
+      "required_tests_not_passed": [
+        "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
+        "TestMongoRunnerTaskFullSkillBudget",
+        "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+        "TestMySQLMongoIssueDispatchStageReplicaSet"
+      ],
+      "common_failure_location": "internal/runstore/mongodb/dispatch_test.go:57",
+      "mongod_running_after_tests": true,
+      "cgroup_oom_kill": 0,
+      "host_oom_kill": 0,
+      "shutdown": "fixture_force_kill_after_term_timeout",
+      "fixture_exit": 1,
+      "cleanup_exit": 137
+    }
+  },
+  "whole_repository": {
+    "latest_aggregated_run": 51174052859,
+    "covered": 127175,
+    "statements": 154033,
+    "percent": 82.5635,
+    "gate_percent": 84.8
+  },
+  "postgresql_reverse_handoff": {
+    "run": 51198708884,
+    "candidate_sha": "926892f126aa64a1999e14fb3e19d51aac0491bb",
+    "results": [
+      {
+        "mode": "abort",
+        "job": 158135981611,
+        "passed": 5,
+        "witnesses": 1,
+        "cleanup_exit": 0,
+        "verified": false
+      },
+      {
+        "mode": "authorize",
+        "job": 158135982078,
+        "passed": 5,
+        "witnesses": 1,
+        "cleanup_exit": 0,
+        "verified": false
+      }
+    ],
+    "verification_blocker": "native_cli_coverage_not_collected",
+    "native_cli_rerun": 51200845674
+  },
+  "sharded_mongodb_rerun": 51200630475,
+  "business_regressions": {
+    "run": 51198920431,
+    "job": 158136681331,
+    "passed": 4
+  },
+  "offline_history_candidate": {
+    "run": 51200935598,
+    "candidate_sha": "8a439c2dc3b2e5a1615b0eb20fad6d56b39dfa90"
+  }
+}

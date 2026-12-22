@@ -1,0 +1,44 @@
+name: ScyllaDB dispatch project snapshot QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-project-snapshot-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  scylla-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Exercise the authoritative snapshot and HTTP ScyllaDB contracts
+        run: bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/snapshot-coverage" http
+      - name: Preserve the real database test verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: scylla-dispatch-snapshot-verdict
+          path: |
+            ${{ runner.temp }}/snapshot-coverage/test-summary.json
+            ${{ runner.temp }}/snapshot-coverage/test-plan.json
+            ${{ runner.temp }}/snapshot-coverage/status.txt
+            ${{ runner.temp }}/snapshot-coverage/provenance.txt
+          if-no-files-found: ignore

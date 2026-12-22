@@ -26,18 +26,22 @@ const (
 )
 
 type MySQLMongoProjectExportPlan struct {
-	Kind                 string                  `json:"kind"`
-	Version              int                     `json:"version"`
-	Scope                string                  `json:"scope"`
-	ProjectID            string                  `json:"projectId"`
-	SourceIdentitySHA256 string                  `json:"sourceIdentitySha256"`
-	SourceSHA256         string                  `json:"sourceSha256"`
-	OriginalRunID        string                  `json:"originalRunId"`
-	Counts               MySQLMongoProjectCounts `json:"counts"`
+	Kind                  string                  `json:"kind"`
+	Version               int                     `json:"version"`
+	Scope                 string                  `json:"scope"`
+	ProjectID             string                  `json:"projectId"`
+	SourceIdentitySHA256  string                  `json:"sourceIdentitySha256"`
+	SourceSHA256          string                  `json:"sourceSha256"`
+	OriginalRunID         string                  `json:"originalRunId"`
+	Counts                MySQLMongoProjectCounts `json:"counts"`
+	MRHistoryVersion      int                     `json:"mrHistoryVersion,omitempty"`
+	InsightHistoryVersion int                     `json:"insightHistoryVersion,omitempty"`
 }
 
 type MySQLMongoProjectCounts struct {
 	RootRuns              int `json:"rootRuns,omitempty"`
+	MRHistoryRows         int `json:"mrHistoryRows,omitempty"`
+	InsightHistoryRows    int `json:"insightHistoryRows,omitempty"`
 	IssueDispatchAttempts int `json:"issueDispatchAttempts,omitempty"`
 	IssueDispatchTasks    int `json:"issueDispatchTasks,omitempty"`
 	ProjectMembers        int `json:"projectMembers"`
@@ -132,16 +136,33 @@ type MySQLMongoProofRow struct {
 }
 
 func PlanMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID string) (MySQLMongoProjectExportPlan, error) {
-	return planMySQLMongoProjectExport(ctx, source, projectID, false)
+	return planMySQLMongoProjectExport(ctx, source, projectID, false, MySQLMongoOfflineHistory{})
 }
 
 // PlanMySQLMongoProjectExportWithIssueDispatch includes the settled SQL
 // reservation ledger when exporting to a backend that can publish it natively.
 func PlanMySQLMongoProjectExportWithIssueDispatch(ctx context.Context, source *sql.DB, projectID string) (MySQLMongoProjectExportPlan, error) {
-	return planMySQLMongoProjectExport(ctx, source, projectID, true)
+	return planMySQLMongoProjectExport(ctx, source, projectID, true, MySQLMongoOfflineHistory{})
 }
 
-func planMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID string, allowLedger bool) (MySQLMongoProjectExportPlan, error) {
+// PlanMySQLMongoProjectExportWithMRHistory additionally binds the scoped raw
+// SQL MR history to the exact offline plan. It does not attest to live delivery.
+func PlanMySQLMongoProjectExportWithMRHistory(ctx context.Context, source *sql.DB, projectID string) (MySQLMongoProjectExportPlan, error) {
+	return PlanMySQLMongoProjectExportWithHistory(ctx, source, projectID, MySQLMongoOfflineHistory{MR: true})
+}
+
+// MySQLMongoOfflineHistory selects additional historical evidence to archive.
+// Neither option installs live source credentials or attests to online delivery.
+type MySQLMongoOfflineHistory struct {
+	MR      bool
+	Insight bool
+}
+
+func PlanMySQLMongoProjectExportWithHistory(ctx context.Context, source *sql.DB, projectID string, history MySQLMongoOfflineHistory) (MySQLMongoProjectExportPlan, error) {
+	return planMySQLMongoProjectExport(ctx, source, projectID, true, history)
+}
+
+func planMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID string, allowLedger bool, history MySQLMongoOfflineHistory) (MySQLMongoProjectExportPlan, error) {
 	if source == nil {
 		return MySQLMongoProjectExportPlan{}, errors.New("MongoDB migration export requires a MySQL source")
 	}
@@ -150,7 +171,7 @@ func planMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID 
 		return MySQLMongoProjectExportPlan{}, errors.New("could not open the MySQL export source")
 	}
 	defer conn.Close()
-	snapshot, err := readMySQLMongoProjectSnapshot(ctx, conn, projectID, allowLedger)
+	snapshot, err := readMySQLMongoProjectSnapshotWithHistory(ctx, conn, projectID, allowLedger, history)
 	return snapshot.Plan, err
 }
 
@@ -160,16 +181,28 @@ func planMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID 
 func WithFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, false, consume)
+	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, false, MySQLMongoOfflineHistory{}, consume)
 }
 
 func WithFrozenMySQLMongoProjectExportWithIssueDispatch(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, true, consume)
+	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, true, MySQLMongoOfflineHistory{}, consume)
 }
 
-func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string, allowLedger bool,
+func WithFrozenMySQLMongoProjectExportWithMRHistory(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, projectID, sourceIdentity, sourceSHA, MySQLMongoOfflineHistory{MR: true}, consume)
+}
+
+func WithFrozenMySQLMongoProjectExportWithHistory(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	history MySQLMongoOfflineHistory, consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withFrozenMySQLMongoProjectExport(ctx, source, projectID, sourceIdentity, sourceSHA, true, history, consume)
+}
+
+func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string, allowLedger bool, history MySQLMongoOfflineHistory,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
 	if consume == nil || !migrationDigestPattern.MatchString(sourceIdentity) || !migrationDigestPattern.MatchString(sourceSHA) {
@@ -180,7 +213,7 @@ func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, proj
 		return err
 	}
 	defer unlockMySQLMigrationSource(pinned)
-	snapshot, err := readMySQLMongoProjectSnapshot(ctx, pinned, projectID, allowLedger)
+	snapshot, err := readMySQLMongoProjectSnapshotWithHistory(ctx, pinned, projectID, allowLedger, history)
 	if err != nil {
 		return err
 	}
@@ -210,6 +243,10 @@ func pinMySQLMongoSource(ctx context.Context, source *sql.DB, sourceIdentity str
 }
 
 func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projectID string, allowLedger bool) (MySQLMongoProjectSnapshot, error) {
+	return readMySQLMongoProjectSnapshotWithHistory(ctx, source, projectID, allowLedger, MySQLMongoOfflineHistory{})
+}
+
+func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.Conn, projectID string, allowLedger bool, history MySQLMongoOfflineHistory) (MySQLMongoProjectSnapshot, error) {
 	identity, err := identifyMySQLMigrationSource(ctx, source)
 	if err != nil {
 		return MySQLMongoProjectSnapshot{}, err
@@ -227,9 +264,21 @@ func readMySQLMongoProjectSnapshot(ctx context.Context, source *sql.Conn, projec
 			snapshot.Plan.Version = MySQLMongoIssueDispatchExportVersion
 			snapshot.Plan.Scope = mySQLMongoIssueDispatchScope
 			snapshot.IssueDispatch = project.issueDispatch
-			return builder.collectWithIssueDispatch(ctx, project)
+			if err := builder.collectWithIssueDispatch(ctx, project); err != nil {
+				return err
+			}
+		} else if err := builder.collect(ctx, project); err != nil {
+			return err
 		}
-		return builder.collect(ctx, project)
+		if history.MR {
+			if err := builder.collectMRHistory(ctx, project); err != nil {
+				return err
+			}
+		}
+		if history.Insight {
+			return builder.collectInsightHistory(ctx, project)
+		}
+		return nil
 	})
 	if err != nil {
 		return MySQLMongoProjectSnapshot{}, err

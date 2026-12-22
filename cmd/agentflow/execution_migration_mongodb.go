@@ -47,6 +47,8 @@ const (
 const (
 	mongoCandidateDatabaseFlag     = "db-mongodb-candidate-database"
 	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
+	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
+	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
 	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
 	mongoAdminAccountFlag          = "db-mongodb-candidate-admin-account"
@@ -68,6 +70,8 @@ const (
 )
 
 type mysqlMongoMigrationFlags struct {
+	includeMRHistory                                           bool
+	includeInsightHistory                                      bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
 	runtimeAccount, verifiedStage                              string
@@ -79,6 +83,8 @@ type mysqlMongoMigrationFlags struct {
 
 func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
 	var settings mysqlMongoMigrationFlags
+	fs.BoolVar(&settings.includeMRHistory, mongoMRHistoryFlag, false, "include scoped raw MySQL MR history in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
 	fs.StringVar(&settings.sourceIdentity, mongoSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-mongodb-plan")
@@ -159,6 +165,10 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			return
 		case "db-project":
 			if action != migrationMongoIdentityAction {
+				return
+			}
+		case mongoMRHistoryFlag, mongoInsightHistoryFlag:
+			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
 				return
 			}
 		case mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag:
@@ -269,7 +279,8 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 	if action == migrationMongoVerifyAction {
 		receipt, err = executionmongo.VerifyMySQLMongoProject(ctx, target, candidate, intent)
 	} else {
-		receipt, err = executionmongo.StageMySQLMongoProjectFromSource(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		receipt, err = executionmongo.StageMySQLMongoProjectFromSourceWithHistory(ctx, target, candidate, intent,
+			openMySQLMongoExportSource, settings.offlineHistory())
 	}
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(action, err)
@@ -363,11 +374,16 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 		return err
 	}
 	defer source.Close()
-	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, source, db.migrationProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, source, db.migrationProject,
+		db.mongoOfflineMigration.offlineHistory())
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(migrationMongoPlanAction, err)
 	}
 	return writeExecutionMigrationReport(out, migrationMongoPlanAction, plan)
+}
+
+func (settings mysqlMongoMigrationFlags) offlineHistory() executionstorage.MySQLMongoOfflineHistory {
+	return executionstorage.MySQLMongoOfflineHistory{MR: settings.includeMRHistory, Insight: settings.includeInsightHistory}
 }
 
 func openMySQLMongoExportSource(ctx context.Context) (*sql.DB, error) {

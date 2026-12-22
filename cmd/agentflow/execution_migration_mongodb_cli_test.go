@@ -67,6 +67,9 @@ func TestMySQLMongoMigrationCLIRequiresExactScope(t *testing.T) {
 	}{
 		{"wrong source driver", migrationMongoPlanAction, "requires -db-driver mysql", []string{"-db-driver=mongodb"}, nil},
 		{"wrong target driver", migrationMongoStageAction, "requires -db-driver mongodb", []string{"-db-driver=mysql"}, nil},
+		{"MR history flag rejected by verify", migrationMongoVerifyAction, "-" + mongoMRHistoryFlag + " cannot be used", []string{"-" + mongoMRHistoryFlag}, nil},
+		{"Insight history flag rejected by verify", migrationMongoVerifyAction, "-" + mongoInsightHistoryFlag + " cannot be used", []string{"-" + mongoInsightHistoryFlag}, nil},
+		{"MR history flag rejected by startup", "status", "-db-mongodb-* flags require", []string{"-" + mongoMRHistoryFlag}, nil},
 		{"reverse catalog needs dedicated credentials", migrationMongoReverseCandidateInit, mongoReverseMySQLCandidateAdminEnv, nil, nil},
 		{"reverse catalog rejects source options", migrationMongoReverseCandidateInit, "-db-project cannot be used", []string{"-db-project=foreign"}, nil},
 		{"missing project", migrationMongoPlanAction, "requires one exact project ID", []string{"-db-project="}, nil},
@@ -175,8 +178,11 @@ func (cli *mysqlMongoMigrationFixtureCLI) environment(action, source string) []s
 	}
 }
 
-func (cli *mysqlMongoMigrationFixtureCLI) run(ctx context.Context, action string, intent executionmongo.MySQLMongoProjectMigration, source string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, cli.binary, mysqlMongoMigrationCLIArgs(action, cli.candidate, intent)...)
+func (cli *mysqlMongoMigrationFixtureCLI) run(ctx context.Context, action string, intent executionmongo.MySQLMongoProjectMigration,
+	source string, extra ...string,
+) ([]byte, error) {
+	args := append(mysqlMongoMigrationCLIArgs(action, cli.candidate, intent), extra...)
+	cmd := exec.CommandContext(ctx, cli.binary, args...)
 	cmd.Dir = cli.workdir
 	cmd.Env = append(os.Environ(), cli.environment(action, source)...)
 	return cli.output(cmd)

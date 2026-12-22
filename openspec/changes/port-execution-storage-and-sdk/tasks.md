@@ -18,6 +18,8 @@
 - [x] 3.3 Move workbench project, workflow, run, approval and administration calls onto generated bindings.
 - [x] 3.4 Move chat and supported legacy pages to the same API bindings.
 - [x] 3.5 Verify parity and reject unregistered direct first-party frontend calls in CI.
+  - 修复平台浏览器任务的 WASM 工具安装与 Runner 默认配置的 SDK 调用清单。助手设置新增 6 个界面回归，全套 Web 测试在 Node 22.23.5 通过 491 项。行覆盖率为 85.74%，门槛保持 85%。两笔代码均已推送 man/main。最新提交的 GitHub Web 与 Hub 注册验收已通过。恢复后的浏览器作业覆盖 407/479 条路由，精确值 84.97%，独立的 85% 路由门槛仍需补齐。最新平台工作流见 [GitHub Actions](https://github.com/bingocatlion/agent-task/actions/runs/51058117491)。本机命令与证据见 [CI 回执](platform-ci-repair-receipt.json)。
+  - 本机真实 Chrome 与隔离 SQLite 已验证管理员授权及撤销 Git HTTP 主机。实测平台 POST 返回 201，DELETE 返回 204。刷新后能读回授权，撤销后凭据选项已移除。完整 GitHub 路由统计待重跑。
 
 ## 4. MongoDB and ScyllaDB
 

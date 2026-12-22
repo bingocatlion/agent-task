@@ -1,0 +1,70 @@
+{
+  "base_workflow_failure": {
+    "run": 50449990012,
+    "job": 155665697691
+  },
+  "wasm_and_inventory_main": {
+    "sha": "e9b882d06609ab98a2e903fcbd8747c9bb06c1a4",
+    "wasm_bindgen_cli": "0.2.130",
+    "platform_run": 51056505446,
+    "hub_registration_conclusion": "success",
+    "hub_registration_job": 157641599617
+  },
+  "coverage_main": {
+    "sha": "348dbf13a9b92f6b920d04702681ce3e274fb5dd",
+    "platform_run": 51058117491,
+    "validate_run": 51058117343,
+    "validate_conclusion": "success",
+    "e2e_run": 51058117424,
+    "webtest_conclusion": "success",
+    "webtest_job": 157647113581,
+    "hub_registration_conclusion": "success",
+    "hub_registration_job": 157647113802
+  },
+  "web_local": {
+    "node": "v22.23.5",
+    "tests_passed": 491,
+    "tests_failed": 0,
+    "tests_skipped": 0,
+    "gate_pct": 85,
+    "lines": {
+      "total": 37512,
+      "covered": 32165,
+      "skipped": 0,
+      "pct": 85.74
+    },
+    "assistant_settings_lines": {
+      "total": 825,
+      "covered": 811,
+      "skipped": 0,
+      "pct": 98.3
+    },
+    "coverage_summary_sha256": "bf50a8bc09ca6c1b74dfec42dbffc2fc2c924da00d9017be96fe148464c07160"
+  },
+  "verification_scope": "Local full Web gate, generated Execution SDK inventory, remote Git readback and GitHub Hub registration job at e9b882d0",
+  "separate_browser_route_gate": {
+    "at_commit": "e9b882d06609ab98a2e903fcbd8747c9bb06c1a4",
+    "job": 157641599120,
+    "covered": 407,
+    "registered": 479,
+    "threshold_pct": 85,
+    "exact_pct": 84.9686847599165,
+    "conclusion": "failure"
+  },
+  "browser_route_regression": {
+    "passed": true,
+    "test_file": "e2e/ui/05-git-http-host-trust.spec.mjs",
+    "test_sha256": "49eb68943b1981768e8ce0b61c83cdbd816e5211ca3a0b624e76dd55179768b2",
+    "fixture": "actual Chrome and authenticated Execution with disposable SQLite",
+    "execution_candidate": "03cc2c294a65194a692ee911cf2be35e6ac42d37",
+    "tests_passed": 1,
+    "observed_routes": {
+      "POST /api/platform/git-http-hosts": 201,
+      "DELETE /api/platform/git-http-hosts/:host": 204
+    },
+    "cleanup": {
+      "execution": 0
+    },
+    "hosted_full_route_gate": "pending"
+  }
+}

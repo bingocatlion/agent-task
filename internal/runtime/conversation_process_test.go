@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,16 +169,16 @@ func TestConversationProcessReplaysCodexTailAfterLostPoll(t *testing.T) {
 	const tool = `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"mcpToolCall","id":"tool-1","server":"notes","tool":"read","arguments":{"path":"项目/notes.txt"},"status":"completed","result":{"content":[{"type":"text","text":"第一行\n第二行"}]}}}}`
 	const answer = `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-1","text":"已读取项目记录。"}}}`
 	const diagnostic = "fixture transport closed mid-turn"
-	// Leave the last stdout frame and stderr diagnostic without line endings.
-	// exec.Cmd must drain both streams before the pool publishes completion.
+	// Leave the last stdout frame without a line ending. The runner must drain
+	// both streams before the pool publishes completion.
 	script := `i=0
 while [ "$i" -lt 256 ]; do
   printf "$1\n" "$i"
   i=$((i+1))
 done
 printf '%s\n' "$2"
+printf '%s\n' "$4" >&2
 printf '%s' "$3"
-printf '%s' "$4" >&2
 exit 23`
 	root := t.TempDir()
 	pool := &ConversationProcessPool{}
@@ -206,15 +207,10 @@ exit 23`
 	if err != nil || page.Done || page.Sequence != 256 || len(page.Events) != 256 {
 		t.Fatalf("first poll: done=%t sequence=%d events=%d err=%v", page.Done, page.Sequence, len(page.Events), err)
 	}
-	for i, event := range page.Events {
-		if want := fmt.Sprintf(delta, i); event.Name != "process.stdout" || event.Message != want {
-			t.Fatalf("delta %d: got %s %q, want process.stdout %q", i, event.Name, event.Message, want)
-		}
-	}
-
 	// The first tail response was lost. Reconnecting with the same acknowledged
-	// cursor must replay the original tool result, reply, and exit diagnostic.
-	if _, err := poll(page.Sequence); err != nil {
+	// cursor must replay the original events in exactly the same order.
+	original, err := poll(page.Sequence)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []int64{page.Sequence - 1, page.Sequence + 4} {
@@ -226,14 +222,35 @@ exit 23`
 	if err != nil || !tail.Done || tail.Sequence != 259 || len(tail.Events) != 3 || tail.Error != "exit status 23" || tail.NotStarted || tail.ErrorCode != "" {
 		t.Fatalf("replayed tail: %+v err=%v", tail, err)
 	}
-	for i, want := range []struct{ name, message string }{
-		{"process.stdout", tool},
-		{"process.stdout", answer},
-		{"process.stderr", diagnostic},
-	} {
-		if got := tail.Events[i]; got.Name != want.name || got.Message != want.message {
-			t.Fatalf("tail event %d: got %s %q, want %s %q", i, got.Name, got.Message, want.name, want.message)
+	if !reflect.DeepEqual(tail, original) {
+		t.Fatalf("replayed tail changed: got %+v, want %+v", tail, original)
+	}
+
+	// The two pipes are read independently. Check exact content and order
+	// within each stream across the page boundary.
+	var stdout, stderr []string
+	for _, pageEvents := range [][]domain.TelemetryEvent{page.Events, tail.Events} {
+		for _, event := range pageEvents {
+			switch event.Name {
+			case "process.stdout":
+				stdout = append(stdout, event.Message)
+			case "process.stderr":
+				stderr = append(stderr, event.Message)
+			default:
+				t.Fatalf("unexpected process event: %+v", event)
+			}
 		}
+	}
+	if len(stdout) != 258 || len(stderr) != 1 || stderr[0] != diagnostic {
+		t.Fatalf("transcript has %d stdout frames and stderr %q, want 258 stdout frames and %q", len(stdout), stderr, diagnostic)
+	}
+	for i, got := range stdout[:256] {
+		if want := fmt.Sprintf(delta, i); got != want {
+			t.Fatalf("stdout delta %d: got %q, want %q", i, got, want)
+		}
+	}
+	if stdout[256] != tool || stdout[257] != answer {
+		t.Fatalf("stdout tail: got %q, want %q and %q", stdout[256:], tool, answer)
 	}
 	acked, err := poll(tail.Sequence)
 	if err != nil || !acked.Done || acked.Sequence != tail.Sequence || len(acked.Events) != 0 || acked.Error != tail.Error {

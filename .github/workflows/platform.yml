@@ -6,12 +6,67 @@ on:
 permissions:
   contents: read
 jobs:
+  execution-storage-coverage:
+    name: Execution storage Go coverage (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [mongodb, scylladb, mysql]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        if: matrix.backend == 'scylladb'
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for the ScyllaDB HTTP tests
+        if: matrix.backend == 'scylladb'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash scripts/build-chatbot.sh
+          make mantis-execution-web
+      - name: Exercise the execution adapter against a real database
+        env:
+          EXECUTION_BACKEND: ${{ matrix.backend }}
+        run: bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "$RUNNER_TEMP/execution-storage-coverage"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-${{ matrix.backend }}
+          path: ${{ runner.temp }}/execution-storage-coverage/coverage.out
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve database fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-evidence-${{ matrix.backend }}
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/image.txt
+            ${{ runner.temp }}/execution-storage-coverage/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+          if-no-files-found: ignore
+          overwrite: true
+
   core:
+    needs: execution-storage-coverage
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       REAL_BROWSER_TESTS: '^(TestMainBotBrowserStartsAndDrivesRunBrowser|TestBrowserStreamPushesFramesAndRunsCommands|TestRunnerStartsPanelBrowserInRunSandbox|TestBrowserAgentOperationsDriveRealChromium|TestBrowserScrollEndsOnASharpFrame)$'
     steps:
+      - name: Require all execution database coverage jobs
+        if: needs.execution-storage-coverage.result != 'success'
+        run: |
+          echo 'Required execution storage coverage is incomplete.' >&2
+          exit 1
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
         with:
@@ -48,14 +103,20 @@ jobs:
           time timeout 120 "$bin" --headless=new --no-first-run --disable-gpu \
             --user-data-dir="$RUNNER_TEMP/chromium-warmup" --dump-dom about:blank >/dev/null
       - name: Verify Rust WASM requests on the execution rollback page
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/go-binary-coverage
         run: |
+          mkdir -p "$GOCOVERDIR"
           npm --prefix e2e ci --no-audit --no-fund
-          go build -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
-          go build -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          # Include each main package so the binaries emit GOCOVERDIR data.
+          # The coverage gate already excludes cmd packages from its totals.
+          go build -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
             python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" --legacy-sdk
       - name: Verify the prefixed team portal with a real Runner
         env:
+          GOCOVERDIR: ${{ runner.temp }}/go-binary-coverage
           MANTIS_PORTAL_EXPECT_RUST_HUB_BOARD: '1'
           MANTIS_PORTAL_EXPECT_RUST_IDENTITY_PROJECTS: '1'
           MANTIS_PORTAL_EXPECT_RUST_SDK: '1'
@@ -69,11 +130,15 @@ jobs:
             python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
             mantis/web/dist-portal --dispatch-links
       - name: Verify VS Code workspace SDK on local and team paths
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/go-binary-coverage
         run: |
           MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
             python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
             mantis/web/dist-portal --workspace-sdk
       - name: Verify chat startup and project switching with a real Runner
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/go-binary-coverage
         run: |
           MANTIS_EXECUTION_PLAYWRIGHT="$PWD/e2e/node_modules/playwright/index.mjs" \
             python3 -B e2e/mantis/portal-browser.py "$RUNNER_TEMP" "$RUNNER_TEMP/mantis-portal" \
@@ -92,11 +157,35 @@ jobs:
         run: go test -p=1 ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=300s -run "$REAL_BROWSER_TESTS" -v -covermode=set -coverpkg=agentflow/internal/... -coverprofile="${{ runner.temp }}/go-browser.cover"
       - name: Coverage gate regression tests
         run: python3 scripts/test-coverage-go.py -v
+      - name: Convert coverage from real Execution and Runner processes
+        run: go tool covdata textfmt -i="$RUNNER_TEMP/go-binary-coverage" -o="$RUNNER_TEMP/go-binary.cover"
+      - name: Download real execution database coverage
+        uses: actions/download-artifact@v8
+        with:
+          pattern: execution-storage-go-coverage-*
+          path: ${{ runner.temp }}/execution-storage-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
           test -n "$min"
-          bash scripts/coverage-go.sh --profile "${{ runner.temp }}/go.cover" --profile "${{ runner.temp }}/go-browser.cover" --min "$min"
+          profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
+          for backend in mongodb scylladb mysql; do
+            profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$backend/coverage.out")
+          done
+          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min"
+      - name: Preserve Go coverage profiles
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-go-coverage
+          path: |
+            ${{ runner.temp }}/go.cover
+            ${{ runner.temp }}/go-browser.cover
+            ${{ runner.temp }}/go-binary.cover
+            ${{ runner.temp }}/go.cover.filtered.out
+            ${{ runner.temp }}/execution-storage-coverage/*/coverage.out
+          if-no-files-found: ignore
+          overwrite: true
       - name: Install pinned CLIs for local protocol acceptance
         run: npm install --global @openai/codex@0.162.1 @anthropic-ai/claude-code@2.1.300
       - name: Check real CLI credentials, MCP, stream parsing and native-tool restrictions

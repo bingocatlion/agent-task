@@ -71,6 +71,31 @@ class CoverageGateTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('empty coverage profile:', result.stderr)
 
+    def test_rejects_profile_with_a_different_mode_or_no_blocks(self):
+        core = self.profile('complete.out', 'agentflow/internal/auth/auth.go:1.1,2.2 1 1\n')
+        bad_mode = self.root / 'count.out'
+        bad_mode.write_text('mode: count\nagentflow/internal/auth/auth.go:1.1,2.2 1 1\n')
+        empty_set = self.profile('empty-set.out', '')
+        for extra, message in (
+            (bad_mode, 'expected set mode in coverage profile:'),
+            (empty_set, 'coverage profile has no blocks:'),
+        ):
+            with self.subTest(profile=extra):
+                result = self.gate(core, extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
+    def test_rejects_disagreeing_profiles_in_either_order(self):
+        location = 'agentflow/internal/runstore/scylladb/store.go:1.1,2.2'
+        first = self.profile('base.out', f'{location} 6 1\n')
+        second = self.profile('fixture.out', f'{location} 4 1\n')
+        for profiles in ((first, second), (second, first)):
+            with self.subTest(profiles=profiles):
+                result = self.gate(*profiles)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'profiles disagree on the statement count for {location}', result.stderr)
+                self.assertNotIn('100.0000%', result.stdout)
+
     def test_preserves_input_profile_named_like_default_filtered_output(self):
         core = self.profile('core.out', (
             'agentflow/internal/runtime/browser.go:1.1,2.2 6 1\n'

@@ -9,8 +9,8 @@
 # tests only. The per-package table and the total are computed from the merged
 # profile; a block covered by any test binary counts as covered once.
 # Repeat --profile to combine isolated test runs with the same instrumentation.
-# CI passes scripts/coverage-go.min with --min and both the non-browser and real
-# browser profiles; this script does not read the threshold file itself.
+# CI passes scripts/coverage-go.min with --min and the core, browser, and
+# fixture-enabled storage profiles; this script does not read the threshold itself.
 set -euo pipefail
 
 min=""
@@ -49,6 +49,12 @@ fi
 
 for profile in "${profiles[@]}"; do
   test -s "$profile" || { echo "empty coverage profile: $profile" >&2; exit 1; }
+  IFS= read -r mode < "$profile"
+  [[ "$mode" == 'mode: set' ]] || { echo "expected set mode in coverage profile: $profile" >&2; exit 1; }
+  if ! grep -qv '^mode:' "$profile"; then
+    echo "coverage profile has no blocks: $profile" >&2
+    exit 1
+  fi
 done
 
 filtered="${profiles[0]%.out}.filtered.out"
@@ -80,6 +86,11 @@ awk -v min="$min" '
     split($1, loc, ":")
     file = loc[1]
     key = $1
+    if (key in stmts && stmts[key] != $2) {
+      printf "coverage profiles disagree on the statement count for %s\n", key > "/dev/stderr"
+      invalid = 1
+      exit 2
+    }
     stmts[key] = $2
     if ($3 > 0) hit[key] = 1
     n = split(file, parts, "/")
@@ -88,6 +99,7 @@ awk -v min="$min" '
     pkgOf[key] = pkg
   }
   END {
+    if (invalid) exit 2
     for (k in stmts) {
       p = pkgOf[k]
       total[p] += stmts[k]

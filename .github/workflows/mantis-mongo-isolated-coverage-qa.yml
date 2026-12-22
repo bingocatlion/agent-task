@@ -14,8 +14,16 @@ jobs:
       matrix:
         include:
           - backend: mongodb
-            profile: mongodb
-            shard: runstore
+            profile: mongodb-runstore-0
+            shard: runstore-0
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-runstore-1
+            shard: runstore-1
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-runstore-2
+            shard: runstore-2
             runner: ubuntu-24.04
           - backend: mongodb
             profile: mongodb-http
@@ -116,3 +124,27 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
           if-no-files-found: ignore
           overwrite: true
+
+  verify-runstore-plans:
+    needs: execution-storage-coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: execution-storage-go-coverage-mongodb-runstore-*
+          path: ${{ runner.temp }}/coverage
+      - name: Verify the complete runstore partition and matching provenance
+        run: |
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          for shard in runstore-{0..2}; do
+            artifact="$RUNNER_TEMP/coverage/execution-storage-go-coverage-mongodb-$shard"
+            grep -Fxq "$GITHUB_SHA" "$artifact/candidate-sha.txt"
+            grep -Fxq "$GITHUB_SHA" "$artifact/provenance.txt"
+            grep -Fxq 'suite=runstore' "$artifact/provenance.txt"
+            grep -Fxq "shard=$shard" "$artifact/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$artifact/provenance.txt"
+            grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+          done
+          python3 -B scripts/check-mongodb-coverage-plans.py "$RUNNER_TEMP/coverage"

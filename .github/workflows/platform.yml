@@ -326,9 +326,12 @@ jobs:
       - run: bash scripts/scan-secrets.sh
         env:
           LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
+  execution-scylla-reconciliation-coverage:
+    uses: ./.github/workflows/mantis-scylla-reconciliation-coverage.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage, execution-migration-coverage]
+    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -336,6 +339,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Require ScyllaDB reverse reconciliation coverage
+        if: needs.execution-scylla-reconciliation-coverage.result != 'success'
+        run: |
+          echo 'Required ScyllaDB reverse reconciliation coverage is incomplete.' >&2
+          exit 1
       - name: Require all execution database coverage jobs
         if: needs.execution-storage-coverage.result != 'success'
         run: |
@@ -356,6 +364,11 @@ jobs:
         with:
           pattern: execution-storage-go-coverage-*
           path: ${{ runner.temp }}/execution-storage-coverage
+      - name: Download this run's ARM64 reconciliation coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: execution-scylla-reconciliation-go-coverage-arm64
+          path: ${{ runner.temp }}/execution-scylla-reconciliation-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -391,7 +404,42 @@ jobs:
             grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
             profiles+=(--profile "$artifact/$filename")
           done
+          arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          grep -Fxq "go version go$go_version linux/arm64" "$arm/evidence/provenance.txt"
+          grep -Fxq 'test=TestMySQLScyllaProjectReverseRows' "$arm/evidence/verdict.txt"
+          grep -Fxq 'test_exit=0 harness_exit=0 cleanup_exit=0' "$arm/evidence/verdict.txt"
+          reconciliation_file=agentflow/internal/runstore/scylladb/mysql_project_reverse_reconciliation.go
+          for profile in "$arm/test.cover" "$arm/cli.cover"; do
+            awk -v file="$reconciliation_file" '
+              index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+              END { exit !covered }
+            ' "$profile"
+          done
+          amd64=()
+          for ((index = 1; index < ${#profiles[@]}; index += 2)); do
+            amd64+=(--amd64-profile "${profiles[index]}")
+          done
+          arm_profile="$RUNNER_TEMP/go-scylla-reconciliation-arm64.cover"
+          python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
+            --arm64-profile "$arm/test.cover" --arm64-profile "$arm/cli.cover" \
+            --require-covered-file "$reconciliation_file" --out "$arm_profile" > "$RUNNER_TEMP/go-arm64-admission.json"
+          if grep -qv '^mode:' "$arm_profile"; then
+            profiles+=(--profile "$arm_profile")
+          fi
           bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
+      - name: Preserve ARM64 coverage admission
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-go-arm64-coverage-admission
+          path: |
+            ${{ runner.temp }}/go-arm64-admission.json
+            ${{ runner.temp }}/go-scylla-reconciliation-arm64.cover
+          if-no-files-found: ignore
+          overwrite: true
       - name: Preserve per-file Go coverage
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

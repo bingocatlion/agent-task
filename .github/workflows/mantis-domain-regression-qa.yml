@@ -1,0 +1,101 @@
+name: Mantis focused Go regression QA
+on:
+  push:
+    branches: [codex/mantis-domain-regression-qa]
+permissions:
+  contents: read
+jobs:
+  regression:
+    name: Regression (${{ matrix.package }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: evolution
+            tests: TestSOPVersionRowsKeepOutcomeEvidence|TestSOPAssertionHistoryPausesOnlyWhenRecentCleanRunsAllFail|TestSOPAssertionReportsSeparateGateAndCommandFailures
+            files: sop_metrics.go assertions.go
+          - package: runner
+            tests: TestRunnerMaintenanceRetriesAcrossControlReconnectAndStopsOnShutdown
+            files: maintenance.go
+    env:
+      PACKAGE: ${{ matrix.package }}
+      TEST_NAMES: ${{ matrix.tests }}
+      SOURCE_FILES: ${{ matrix.files }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        if: matrix.package == 'runner'
+        with:
+          node-version: '22'
+      - name: Build embedded assets used by Runner test dependencies
+        if: matrix.package == 'runner'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Check Runner reconnect and cancellation repeatedly with the race detector
+        if: matrix.package == 'runner'
+        run: |
+          go test -mod=readonly -p=2 -race -count=10 -timeout=180s "./internal/$PACKAGE" -run "^($TEST_NAMES)$"
+      - name: Verify exact top-level results and measure covered source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/domain-regression-$PACKAGE"
+          mkdir -p "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/candidate-sha.txt"
+          go version > "$evidence/go-version.txt"
+          go test -mod=readonly -p=2 -json -count=1 -timeout=180s -covermode=set \
+            -coverpkg="agentflow/internal/$PACKAGE" -coverprofile="$evidence/coverage.out" \
+            "./internal/$PACKAGE" -run "^($TEST_NAMES)$" | tee "$evidence/test-events.jsonl"
+          python3 -B - "$evidence" <<'PY'
+          from collections import Counter
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          evidence = Path(sys.argv[1])
+          tests = set(os.environ["TEST_NAMES"].split("|"))
+          pkg = "agentflow/internal/" + os.environ["PACKAGE"]
+          events = Counter()
+          for line in (evidence / "test-events.jsonl").read_text().splitlines():
+              item = json.loads(line)
+              if item.get("Package") != pkg:
+                  continue
+              test = item.get("Test", "")
+              action = item.get("Action")
+              if test and "/" not in test and action in {"pass", "fail", "skip"}:
+                  events[test, action] += 1
+          assert events == Counter({(test, "pass"): 1 for test in tests}), events
+          required = {pkg + "/" + name for name in os.environ["SOURCE_FILES"].split()}
+          hits = Counter()
+          with (evidence / "coverage.out").open() as profile:
+              assert profile.readline().strip() == "mode: set"
+              for line in profile:
+                  block, count, hit = line.split()
+                  source = block.split(":", 1)[0]
+                  if source in required and int(hit) > 0:
+                      hits[source] += int(count)
+          assert set(hits) == required, hits
+          summary = {"package": pkg, "passed": sorted(tests), "covered_statements_in_focused_inputs": dict(hits)}
+          (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+          print(json.dumps(summary))
+          PY
+      - name: Retain focused profile and verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: domain-regression-${{ matrix.package }}
+          path: ${{ runner.temp }}/domain-regression-${{ matrix.package }}
+          if-no-files-found: ignore

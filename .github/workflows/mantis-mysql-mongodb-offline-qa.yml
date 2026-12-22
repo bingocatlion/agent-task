@@ -1,0 +1,51 @@
+name: MySQL to MongoDB offline migration QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-mongodb-offline-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-project:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        shell: bash
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the offline project migration and collect Go coverage
+        run: bash e2e/mantis/mysql-mongodb-offline-qa.sh "$RUNNER_TEMP/mysql-mongodb-offline"
+      - name: Preserve the verified Go coverage profile
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-offline-go-coverage
+          path: ${{ runner.temp }}/mysql-mongodb-offline/coverage.out
+          if-no-files-found: error
+      - name: Preserve safe fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-offline-evidence
+          path: |
+            ${{ runner.temp }}/mysql-mongodb-offline/provenance.txt
+            ${{ runner.temp }}/mysql-mongodb-offline/status.txt
+            ${{ runner.temp }}/mysql-mongodb-offline/status-bootstrap.txt
+            ${{ runner.temp }}/mysql-mongodb-offline/test-summary.json
+          if-no-files-found: ignore

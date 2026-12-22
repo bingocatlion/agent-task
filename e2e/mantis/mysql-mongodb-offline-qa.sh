@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set +x
+set -euo pipefail
+umask 077
+
+if (( $# != 1 )); then
+  printf 'usage: %s evidence-directory\n' "${0##*/}" >&2
+  exit 2
+fi
+test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+test -S /var/run/docker.sock
+mkdir -- "$1"
+evidence=$(cd -- "$1" && pwd -P)
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+scratch=$(mktemp -d)
+phase=mysql
+mongo_pid=''
+mysql_image=mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+deb=mongodb-org-server_8.0.32_amd64.deb
+deb_sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+
+docker_local() {
+  local limit=$1
+  shift
+  timeout "$limit" env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS -u DOCKER_TLS_VERIFY \
+    -u DOCKER_CERT_PATH -u DOCKER_API_VERSION docker --host unix:///var/run/docker.sock "$@"
+}
+
+mongo_running() {
+  jobs -pr | grep -Fxq -- "$mongo_pid"
+}
+
+cleanup() {
+  local result=$? cleanup_status=0
+  trap - EXIT
+  trap '' INT TERM
+  if [[ -n $mongo_pid ]]; then
+    if mongo_running; then
+      kill -TERM "$mongo_pid" 2>/dev/null || true
+      for ((attempt = 0; attempt < 45; attempt++)); do
+        mongo_running || break
+        sleep 1
+      done
+      if mongo_running; then
+        kill -KILL "$mongo_pid" 2>/dev/null || true
+        cleanup_status=1
+      fi
+    fi
+    wait "$mongo_pid" || cleanup_status=$?
+  fi
+  if [[ -s $scratch/mysql.cid ]]; then
+    docker_local 30s rm --force --volumes "$(<"$scratch/mysql.cid")" >"$scratch/mysql-cleanup.log" 2>&1 || cleanup_status=$?
+  fi
+  if (( result == 0 && cleanup_status == 0 )); then
+    mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+  fi
+  rm -rf -- "$scratch" || cleanup_status=$?
+  printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$result" "$cleanup_status" | tee "$evidence/status.txt"
+  if (( result != 0 )); then exit "$result"; fi
+  exit "$cleanup_status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+{
+  printf 'commit=%s\nmysql_image=%s\nmongodb_package=%s\nmongodb_package_sha256=%s\n' \
+    "$(git rev-parse HEAD)" "$mysql_image" "$deb" "$deb_sha"
+  go version
+} > "$evidence/provenance.txt"
+
+mysql_db=mantis_test_mysql_mongodb_source
+mysql_root=$(openssl rand -hex 24)
+mysql_admin=$(openssl rand -hex 24)
+mysql_reader=$(openssl rand -hex 24)
+docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
+MYSQL_ROOT_PASSWORD="$mysql_root" docker_local 60s run --detach --pull never --platform linux/amd64 \
+  --cidfile "$scratch/mysql.cid" --publish 127.0.0.1::3306 --tmpfs /var/lib/mysql:rw,size=512m,mode=1777 \
+  --env MYSQL_ROOT_PASSWORD --env "MYSQL_DATABASE=$mysql_db" "$mysql_image" \
+  --event-scheduler=OFF --performance-schema=ON --innodb-buffer-pool-size=64M >"$scratch/mysql-start.log" 2>&1
+container=$(<"$scratch/mysql.cid")
+mapping=$(docker_local 10s port "$container" 3306/tcp)
+[[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]
+mysql_port=${BASH_REMATCH[1]}
+mysql_root_query() {
+  docker_local 15s exec -i "$container" sh -ec '
+    export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+    exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root \
+      --database="$MYSQL_DATABASE" --batch --skip-column-names "$@"
+  ' sh "$@"
+}
+ready=0
+for ((attempt = 0; attempt < 60; attempt++)); do
+  if version=$(mysql_root_query --execute='SELECT VERSION()' 2>"$scratch/mysql-readiness.log") && [[ $version == 8.4.13 ]]; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+(( ready == 1 ))
+phase=mysql-grants
+mysql_root_query >"$scratch/mysql-grants.log" 2>&1 <<SQL
+CREATE USER 'fixture'@'%' IDENTIFIED BY '$mysql_admin';
+CREATE USER 'fixture_reader'@'%' IDENTIFIED BY '$mysql_reader';
+GRANT ALL ON $mysql_db.* TO 'fixture'@'%';
+GRANT SYSTEM_VARIABLES_ADMIN, PERSIST_RO_VARIABLES_ADMIN ON *.* TO 'fixture'@'%';
+GRANT SELECT ON performance_schema.persisted_variables TO 'fixture'@'%';
+GRANT SELECT ON $mysql_db.* TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.replication_applier_status TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.persisted_variables TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixture_reader'@'%';
+GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
+SQL
+
+phase=mongodb
+curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$scratch/$deb" \
+  "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$deb"
+printf '%s  %s\n' "$deb_sha" "$scratch/$deb" | sha256sum --check --status
+dpkg-deb --extract "$scratch/$deb" "$scratch/mongo"
+mkdir -- "$scratch/db"
+openssl rand -hex 48 > "$scratch/mongo-key"
+mongo_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+mongo_admin=$(openssl rand -hex 24)
+mongo_stager=$(openssl rand -hex 24)
+mongo_reader=$(openssl rand -hex 24)
+mongo_db=mantis_test_mysql_mongodb_candidate
+journal_db=mantis_test_mysql_mongodb_journal
+replica=mantis-migration-qa
+"$scratch/mongo/usr/bin/mongod" --dbpath "$scratch/db" --bind_ip 127.0.0.1 --port "$mongo_port" --nounixsocket \
+  --replSet "$replica" --auth --keyFile "$scratch/mongo-key" --wiredTigerCacheSizeGB 0.25 \
+  --logpath "$scratch/mongo.log" >"$scratch/mongo-process.log" 2>&1 &
+mongo_pid=$!
+deadline=$((SECONDS + 60))
+until grep -Fq '"msg":"Waiting for connections"' "$scratch/mongo.log" 2>/dev/null; do
+  if (( SECONDS >= deadline )) || ! mongo_running; then exit 1; fi
+  sleep 1
+done
+
+phase=mongo-authentication
+cat > "$scratch/bootstrap.go" <<'GO'
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
+)
+
+func main() {
+	if err := bootstrap(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		var command mongo.CommandError
+		if errors.As(err, &command) {
+			fmt.Printf("mongo_bootstrap_command_code=%d\n", command.Code)
+		}
+		os.Exit(1)
+	}
+}
+
+func bootstrap() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	port, replica := os.Getenv("FIXTURE_MONGO_PORT"), os.Getenv("FIXTURE_MONGO_REPLICA")
+	seed := "127.0.0.1:" + port
+	direct, err := mongo.Connect(options.Client().SetHosts([]string{seed}).SetDirect(true))
+	if err != nil {
+		return err
+	}
+	defer direct.Disconnect(ctx)
+	member := bson.D{{Key: "_id", Value: 0}, {Key: "host", Value: "localhost:" + port}}
+	config := bson.D{{Key: "_id", Value: replica}, {Key: "members", Value: bson.A{member}}}
+	if err := direct.Database("admin").RunCommand(ctx, bson.D{{Key: "replSetInitiate", Value: config}}).Err(); err != nil {
+		return fmt.Errorf("initialize replica: %w", err)
+	}
+	primary, err := mongo.Connect(options.Client().SetHosts([]string{seed}).SetReplicaSet(replica))
+	if err != nil {
+		return err
+	}
+	defer primary.Disconnect(ctx)
+	if err := primary.Ping(ctx, readpref.Primary()); err != nil {
+		return fmt.Errorf("select primary: %w", err)
+	}
+	fmt.Println("mongo_bootstrap_replica=ready")
+	password := os.Getenv("FIXTURE_MONGO_ADMIN")
+	if err := createUser(ctx, primary.Database("admin"), "fixture_admin", password, "root"); err != nil {
+		return err
+	}
+	fmt.Println("mongo_bootstrap_admin=ready")
+	client, err := mongo.Connect(options.Client().SetHosts([]string{seed}).SetReplicaSet(replica).SetAuth(options.Credential{
+		AuthSource: "admin", Username: "fixture_admin", Password: password,
+	}))
+	if err != nil {
+		return err
+	}
+	defer client.Disconnect(ctx)
+	admin := client.Database("admin")
+	database, journal := os.Getenv("FIXTURE_MONGO_DATABASE"), os.Getenv("FIXTURE_MONGO_JOURNAL")
+	common := bson.A{
+		privilege(database, "", "find", "listCollections", "listIndexes"),
+		privilege(journal, "", "find", "listCollections", "listIndexes"),
+		bson.D{{Key: "resource", Value: bson.D{{Key: "cluster", Value: true}}}, {Key: "actions", Value: []string{"getCmdLineOpts", "listDatabases", "viewUser"}}},
+	}
+	if err := createRole(ctx, admin, "fixture_verify", common); err != nil {
+		return err
+	}
+	stage := append(common, privilege(journal, "execution_mysql_migration_v1", "insert"))
+	for _, name := range []string{"execution_dispatch_commands", "execution_dispatch_keys", "execution_run_snapshots",
+		"execution_run_entries", "execution_run_artifact_blobs", "execution_run_artifact_chunks"} {
+		stage = append(stage, privilege(database, name, "insert"))
+	}
+	if err := createRole(ctx, admin, "fixture_stage", stage); err != nil {
+		return err
+	}
+	fmt.Println("mongo_bootstrap_roles=ready")
+	if err := createUser(ctx, admin, "fixture_stage", os.Getenv("FIXTURE_MONGO_STAGER"), "fixture_stage"); err != nil {
+		return err
+	}
+	if err := createUser(ctx, admin, "fixture_verify", os.Getenv("FIXTURE_MONGO_READER"), "fixture_verify"); err != nil {
+		return err
+	}
+	fmt.Println("mongo_bootstrap_users=ready")
+	return nil
+}
+
+func privilege(database, collection string, actions ...string) bson.D {
+	return bson.D{{Key: "resource", Value: bson.D{{Key: "db", Value: database}, {Key: "collection", Value: collection}}},
+		{Key: "actions", Value: actions}}
+}
+
+func createRole(ctx context.Context, admin *mongo.Database, name string, privileges bson.A) error {
+	command := bson.D{{Key: "createRole", Value: name}, {Key: "privileges", Value: privileges}, {Key: "roles", Value: bson.A{}}}
+	return admin.RunCommand(ctx, command).Err()
+}
+
+func createUser(ctx context.Context, admin *mongo.Database, user, password, role string) error {
+	command := bson.D{{Key: "createUser", Value: user}, {Key: "pwd", Value: password},
+		{Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: role}, {Key: "db", Value: "admin"}}}},
+		{Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}}}}
+	return admin.RunCommand(ctx, command).Err()
+}
+GO
+bootstrap_status=0
+FIXTURE_MONGO_PORT="$mongo_port" FIXTURE_MONGO_REPLICA="$replica" FIXTURE_MONGO_DATABASE="$mongo_db" FIXTURE_MONGO_JOURNAL="$journal_db" \
+  FIXTURE_MONGO_ADMIN="$mongo_admin" FIXTURE_MONGO_STAGER="$mongo_stager" FIXTURE_MONGO_READER="$mongo_reader" \
+  go run -mod=readonly -p=2 "$scratch/bootstrap.go" >"$scratch/mongo-bootstrap.log" 2>&1 || bootstrap_status=$?
+grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{1,6})$' "$scratch/mongo-bootstrap.log" \
+  | tee -a "$evidence/status-bootstrap.txt" || true
+(( bootstrap_status == 0 ))
+
+phase=test
+selector=TestMySQLMongoProjectMigrationOffline
+mongo_suffix="@127.0.0.1:$mongo_port/?replicaSet=$replica&authSource=admin"
+test_status=0
+MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_READER_DSN="fixture_reader:$mysql_reader@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MONGO_ADMIN_URI="mongodb://fixture_admin:$mongo_admin$mongo_suffix" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MONGO_STAGER_URI="mongodb://fixture_stage:$mongo_stager$mongo_suffix" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MONGO_READER_URI="mongodb://fixture_verify:$mongo_reader$mongo_suffix" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_DATABASE="$mongo_db" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_JOURNAL_DATABASE="$journal_db" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI='' MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
+  go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+  -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
+  >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
+
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+directory, report, selector, status = sys.argv[1:]
+directory = Path(directory)
+case, package, locations = Counter(), Counter(), set()
+others = set()
+location = re.compile(r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_handoff_test|execution_migration_batch_test)\.go:(\d+):")
+with (directory / "test.jsonl").open() as stream:
+    for line in stream:
+        event = json.loads(line)
+        if event.get("Package") != "agentflow/cmd/agentflow":
+            continue
+        test, action = event.get("Test"), event.get("Action")
+        if action == "output" and test == selector:
+            if match := location.match(event.get("Output", "")):
+                locations.add(f"{match[1]}.go:{match[2]}")
+        if action not in {"run", "pass", "fail", "skip"}:
+            continue
+        if test == selector:
+            case[action] += 1
+        elif test is None:
+            package[action] += 1
+        else:
+            others.add(test)
+
+passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package == Counter({"pass": 1}) and not others
+files = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
+         "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"}
+covered, total = Counter(), Counter()
+if passed:
+    with (directory / "coverage.out").open() as stream:
+        if next(stream).strip() != "mode: set":
+            sys.exit("Expected a set-mode Go profile.")
+        for line in stream:
+            location, statements, hits = line.split()
+            filename = location.split(":", 1)[0]
+            if filename in files:
+                total[filename] += int(statements)
+                if int(hits) > 0:
+                    covered[filename] += int(statements)
+verified = passed and all(covered[filename] > 0 for filename in files)
+summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
+           "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
+           "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)},
+           "verified": verified}
+Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+print(json.dumps(summary))
+sys.exit(0 if verified else 1)
+PY
+phase=complete

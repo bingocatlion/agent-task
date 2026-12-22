@@ -8,12 +8,18 @@ permissions:
 jobs:
   execution-storage-coverage:
     name: Execution storage Go coverage (${{ matrix.backend }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        backend: [mongodb, scylladb, mysql]
+        include:
+          - backend: mongodb
+            runner: ubuntu-24.04
+          - backend: scylladb
+            runner: ubuntu-latest
+          - backend: mysql
+            runner: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
@@ -62,11 +68,6 @@ jobs:
     env:
       REAL_BROWSER_TESTS: '^(TestMainBotBrowserStartsAndDrivesRunBrowser|TestBrowserStreamPushesFramesAndRunsCommands|TestRunnerStartsPanelBrowserInRunSandbox|TestBrowserAgentOperationsDriveRealChromium|TestBrowserScrollEndsOnASharpFrame)$'
     steps:
-      - name: Require all execution database coverage jobs
-        if: needs.execution-storage-coverage.result != 'success'
-        run: |
-          echo 'Required execution storage coverage is incomplete.' >&2
-          exit 1
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
         with:
@@ -159,6 +160,11 @@ jobs:
         run: python3 scripts/test-coverage-go.py -v
       - name: Convert coverage from real Execution and Runner processes
         run: go tool covdata textfmt -i="$RUNNER_TEMP/go-binary-coverage" -o="$RUNNER_TEMP/go-binary.cover"
+      - name: Require all execution database coverage jobs
+        if: needs.execution-storage-coverage.result != 'success'
+        run: |
+          echo 'Required execution storage coverage is incomplete.' >&2
+          exit 1
       - name: Download real execution database coverage
         uses: actions/download-artifact@v8
         with:

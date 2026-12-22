@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set +x
+set -euo pipefail
+umask 077
+
+if (( $# != 1 )); then
+  printf 'usage: %s evidence-directory\n' "$0" >&2
+  exit 2
+fi
+test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+test -S /var/run/docker.sock
+mkdir -- "$1"
+evidence=$(cd -- "$1" && pwd -P)
+cd -- "$(dirname -- "$0")/../.."
+scratch=$(mktemp -d /tmp/mantis-mysql-postgres-v2.XXXXXXXX)
+phase=images
+postgres_started=0
+postgres_home=/var/lib/postgresql/data/fixture
+mysql_image=mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+postgres_image=postgres:16.15-bookworm@sha256:5983db9a9c6ad225a48a46cfe2e03e6680b1826662befd0465eb05b34cb1c64e
+
+docker_local() {
+  local limit=$1
+  shift
+  timeout "$limit" env -u DOCKER_CONTEXT -u DOCKER_HOST -u DOCKER_TLS -u DOCKER_TLS_VERIFY \
+    -u DOCKER_CERT_PATH -u DOCKER_API_VERSION docker --host unix:///var/run/docker.sock "$@"
+}
+
+cleanup() {
+  local result=$? cleanup_status=0 kind
+  trap - EXIT
+  trap '' INT TERM
+  if (( postgres_started )); then
+    docker_local 25s exec "$postgres" pg_ctl -D "$postgres_home/cluster" -m fast -w -t 20 stop \
+      >"$scratch/postgres-stop.log" 2>&1 || cleanup_status=$?
+  fi
+  for kind in postgres candidate source; do
+    if [[ -s $scratch/$kind.cid ]]; then
+      docker_local 25s rm --force --volumes "$(<"$scratch/$kind.cid")" \
+        >"$scratch/$kind-remove.log" 2>&1 || cleanup_status=$?
+    fi
+  done
+  if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
+    mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+  fi
+  rm -rf -- "$scratch" || cleanup_status=$?
+  printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$result" "$cleanup_status" | tee "$evidence/status.txt"
+  if (( result != 0 )); then exit "$result"; fi
+  exit "$cleanup_status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+{
+  printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nmysql_image=%s\npostgres_image=%s\n' \
+    "$(git rev-parse HEAD)" "$mysql_image" "$postgres_image"
+  go version
+} >"$evidence/provenance.txt"
+docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
+docker_local 5m pull --platform linux/amd64 "$postgres_image" >"$scratch/postgres-pull.log" 2>&1
+
+mysql_root_query() {
+  local container=$1
+  shift
+  # The inner shell reads the container's MySQL credentials.
+  # shellcheck disable=SC2016
+  docker_local 15s exec -i "$container" sh -ec '
+    export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+    exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root \
+      --database="$MYSQL_DATABASE" --batch --skip-column-names "$@"
+  ' sh "$@"
+}
+
+start_mysql() {
+  local kind=$1 database=$2 root_password=$3 container mapping port version attempt
+  shift 3
+  MYSQL_ROOT_PASSWORD="$root_password" docker_local 60s run --detach --pull never --platform linux/amd64 \
+    --cidfile "$scratch/$kind.cid" --publish 127.0.0.1::3306 --tmpfs /var/lib/mysql:rw,size=512m,mode=1777 \
+    --env MYSQL_ROOT_PASSWORD --env "MYSQL_DATABASE=$database" "$@" "$mysql_image" \
+    --event-scheduler=OFF --performance-schema=ON --innodb-buffer-pool-size=64M \
+    --innodb-flush-log-at-trx-commit=1 --sync-binlog=1 >"$scratch/$kind-start.log" 2>&1 || return
+  container=$(<"$scratch/$kind.cid")
+  mapping=$(docker_local 10s port "$container" 3306/tcp) || return
+  [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]] || return
+  port=${BASH_REMATCH[1]}
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if version=$(mysql_root_query "$container" --execute='SELECT VERSION()' 2>"$scratch/$kind-readiness.log") && [[ $version == 8.4.13 ]]; then
+      printf '%s\n' "$port"
+      return
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+phase=mysql-source
+mysql_db=mantis_test_mysql_postgres_source
+mysql_admin=$(openssl rand -hex 24)
+mysql_reader=$(openssl rand -hex 24)
+mysql_port=$(start_mysql source "$mysql_db" "$(openssl rand -hex 24)")
+mysql_root_query "$(<"$scratch/source.cid")" >"$scratch/mysql-grants.log" 2>&1 <<SQL
+CREATE USER 'fixture'@'%' IDENTIFIED BY '$mysql_admin';
+CREATE USER 'fixture_reader'@'%' IDENTIFIED BY '$mysql_reader';
+GRANT ALL ON $mysql_db.* TO 'fixture'@'%';
+GRANT SYSTEM_VARIABLES_ADMIN, PERSIST_RO_VARIABLES_ADMIN ON *.* TO 'fixture'@'%';
+GRANT SELECT ON performance_schema.persisted_variables TO 'fixture'@'%';
+GRANT SELECT ON $mysql_db.* TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.persisted_variables TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.replication_applier_status TO 'fixture_reader'@'%';
+GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixture_reader'@'%';
+GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
+SQL
+
+phase=mysql-candidate
+candidate_db=mantis_test_reverse_e2e_postgres
+candidate_root=$(openssl rand -hex 24)
+candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
+test "$mysql_port" != "$candidate_port"
+
+phase='postgres-init'
+pg_db=mantis_test_postgres_issue_dispatch
+pg_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+pg_admin=$(openssl rand -hex 24)
+pg_stager=$(openssl rand -hex 24)
+pg_cutover=$(openssl rand -hex 24)
+pg_runtime=$(openssl rand -hex 24)
+pg_reader=$(openssl rand -hex 24)
+printf '%s\n' "$pg_admin" >"$scratch/pg-admin-password"
+openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj '/CN=localhost' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+  -keyout "$scratch/server.key" -out "$scratch/server.crt" >"$scratch/postgres-tls.log" 2>&1
+
+# The release fixture checks the server-side address as well as the DSN.
+# Host networking allows a loopback-only PostgreSQL listener on Linux.
+docker_local 60s run --detach --pull never --platform linux/amd64 --network host --user postgres \
+  --cidfile "$scratch/postgres.cid" --tmpfs /var/lib/postgresql/data:rw,size=512m,mode=1777 \
+  --entrypoint /bin/sleep "$postgres_image" infinity >"$scratch/postgres-container.log" 2>&1
+postgres=$(<"$scratch/postgres.cid")
+docker_local 10s exec "$postgres" mkdir -m 700 "$postgres_home" >"$scratch/postgres-mkdir.log" 2>&1
+tar -C "$scratch" -cf - server.crt server.key pg-admin-password |
+  docker_local 20s exec -i "$postgres" tar -xf - -C "$postgres_home" >"$scratch/postgres-copy.log" 2>&1
+docker_local 60s exec -i "$postgres" sh -s -- "$postgres_home" "$pg_port" >"$scratch/postgres-init.log" 2>&1 <<'PG'
+set -eu
+umask 077
+home=$1
+port=$2
+mkdir "$home/socket"
+chmod 600 "$home/server.key"
+initdb -D "$home/cluster" -U fixture_admin --encoding=UTF8 --no-locale \
+  --auth-local=trust --auth-host=scram-sha-256 --pwfile="$home/pg-admin-password"
+rm -- "$home/pg-admin-password"
+cat >"$home/cluster/pg_hba.conf" <<CONF
+local   all   fixture_admin                 trust
+hostssl all   all           127.0.0.1/32    scram-sha-256
+CONF
+cat >>"$home/cluster/postgresql.conf" <<CONF
+listen_addresses = '127.0.0.1'
+port = $port
+unix_socket_directories = '$home/socket'
+ssl = on
+ssl_cert_file = '$home/server.crt'
+ssl_key_file = '$home/server.key'
+password_encryption = 'scram-sha-256'
+timezone = 'UTC'
+CONF
+pg_ctl -D "$home/cluster" -l "$home/server.log" -w -t 45 start
+PG
+postgres_started=1
+rm -- "$scratch/pg-admin-password"
+
+phase='postgres-roles'
+docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
+  -U fixture_admin -d postgres -X -qAt -v ON_ERROR_STOP=1 >"$scratch/postgres-roles.log" 2>&1 <<SQL
+CREATE DATABASE $pg_db;
+CREATE ROLE fixture_stager LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pg_stager';
+CREATE ROLE fixture_cutover LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pg_cutover';
+CREATE ROLE fixture_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pg_runtime';
+CREATE ROLE fixture_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pg_reader';
+SQL
+
+postgres_probe() {
+  local login=$1 password=$2 sslmode=$3
+  PGPASSWORD="$password" docker_local 12s exec --env PGPASSWORD --env "PGSSLMODE=$sslmode" \
+    --env "PGSSLROOTCERT=$postgres_home/server.crt" --env PGCONNECT_TIMEOUT=3 --env PGGSSENCMODE=disable \
+    "$postgres" psql -h 127.0.0.1 -p "$pg_port" -U "$login" -d "$pg_db" -X -qAt -v ON_ERROR_STOP=1 \
+    -c "SELECT current_user, current_setting('server_version_num'), inet_server_addr() = '127.0.0.1'::inet,
+        ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
+}
+for login in admin stager cutover runtime reader; do
+  password=pg_$login
+  test "$(postgres_probe "fixture_$login" "${!password}" verify-full 2>>"$scratch/postgres-probe.log")" = "fixture_$login|160015|t|t"
+done
+if postgres_probe fixture_reader "$pg_reader" disable >>"$scratch/postgres-probe.log" 2>&1 ||
+  postgres_probe fixture_reader "$(openssl rand -hex 24)" verify-full >>"$scratch/postgres-probe.log" 2>&1; then
+  exit 1
+fi
+printf 'postgres_version_num=160015\npostgres_verify_full_roles=5\npostgres_cleartext_and_bad_password_denied=1\n' >"$evidence/bootstrap.txt"
+
+postgres_url() {
+  printf 'postgresql://%s:%s@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt' \
+    "$1" "$2" "$pg_port" "$pg_db" "$scratch"
+}
+
+phase='test'
+selector=TestMySQLPostgresMigrationBatchIssueDispatch
+test_status=0
+# The re-executed CLI test helper inherits go test's GOCOVERDIR. The same
+# profile includes its committed reverse stage and independent verify calls.
+MANTIS_EXECUTION_TEST_DISPATCH_BATCH_MYSQL_ADMIN_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_MYSQL_READER_DSN="fixture_reader:$mysql_reader@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_MYSQL_REVERSE_CANDIDATE_DSN="root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_ADMIN_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_STAGER_DSN="$(postgres_url fixture_stager "$pg_stager")" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_CUTOVER_DSN="$(postgres_url fixture_cutover "$pg_cutover")" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_RUNTIME_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_REVERSE_DSN="$(postgres_url fixture_reader "$pg_reader")" \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_CUTOVER_MODE=activate MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_MODE='' \
+  go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+  -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
+
+phase=verify-evidence
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+directory, report, selector, status = sys.argv[1:]
+directory = Path(directory)
+paths = ["", "/cutover_activate", "/cutover_activate/reverse_plan", "/cutover_activate/reverse_plan/reverse_candidate"]
+events = {selector + suffix: Counter() for suffix in paths}
+package = Counter()
+unexpected = set()
+locations = set()
+location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate)_test\.go:\d+):")
+with (directory / "test.jsonl").open() as stream:
+    for line in stream:
+        event = json.loads(line)
+        if event.get("Package") != "agentflow/cmd/agentflow":
+            continue
+        test, action = event.get("Test"), event.get("Action")
+        if action == "output" and test in events and (match := location.match(event.get("Output", ""))):
+            locations.add(match[1])
+        if action not in {"run", "pass", "fail", "skip"}:
+            continue
+        if test in events:
+            events[test][action] += 1
+        elif test is None:
+            package[action] += 1
+        else:
+            unexpected.add(test)
+
+passed = (
+    status == "0" and package == Counter({"pass": 1}) and not unexpected
+    and all(case == Counter({"run": 1, "pass": 1}) for case in events.values())
+)
+files = {
+    name: {"covered": 0, "statements": 0}
+    for name in (
+        "mysql_migration_reverse_candidate.go",
+        "postgres_migration_batch.go",
+        "postgres_migration_cutover.go",
+        "postgres_migration_issue_dispatch.go",
+        "postgres_migration_reverse_stage_input.go",
+    )
+}
+if passed and (directory / "coverage.out").is_file():
+    with (directory / "coverage.out").open() as stream:
+        if stream.readline().strip() != "mode: set":
+            sys.exit("Expected a set-mode Go profile.")
+        for line in stream:
+            block, statements, hits = line.split()
+            filename = block.split(":", 1)[0]
+            prefix = "agentflow/internal/executionstorage/"
+            if filename.startswith(prefix) and (name := filename.removeprefix(prefix)) in files:
+                files[name]["statements"] += int(statements)
+                if int(hits) > 0:
+                    files[name]["covered"] += int(statements)
+verified = passed and all(file["covered"] > 0 for file in files.values())
+summary = {
+    "go_test_exit": int(status), "test_events": events, "package_events": package,
+    "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
+    "files": files, "verified": verified,
+}
+Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+print(json.dumps(summary))
+sys.exit(0 if verified else 1)
+PY
+phase=complete

@@ -46,9 +46,18 @@ flags=(-p="$jobs" -trimpath -ldflags=-s\ -w)
 # shared dependencies compile and the links run in parallel.
 build() {
   local suffix="$1"; shift
+  local build_flags=("${flags[@]}")
+  # Browser CI runs the local server and downloads the Linux amd64 Runner.
+  if [[ ${LOOPFORGE_BUILD_BROWSER_COVERAGE:-} == 1 ]]; then
+    case "$suffix:$1" in
+      :./cmd/agentflow|-linux-amd64:./cmd/agentflow-runner)
+        build_flags+=(-cover -covermode=set '-coverpkg=agentflow/internal/...,agentflow/cmd/agentflow,agentflow/cmd/agentflow-runner')
+        ;;
+    esac
+  fi
   local staging
   staging="$(mktemp -d "$output/.build.XXXXXX")"
-  go build "${flags[@]}" -o "$staging/" "$@" || { rm -rf "$staging"; return 1; }
+  go build "${build_flags[@]}" -o "$staging/" "$@" || { rm -rf "$staging"; return 1; }
   local package
   for package in "$@"; do
     mv "$staging/${package##*/}" "$output/${package##*/}$suffix"

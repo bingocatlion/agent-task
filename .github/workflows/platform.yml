@@ -352,7 +352,7 @@ jobs:
 
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage]
+    needs: [core, browser, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -395,11 +395,21 @@ jobs:
         run: |
           echo 'Required native ScyllaDB recovery coverage is incomplete.' >&2
           exit 1
+      - name: Require the browser acceptance and route gate
+        if: needs.browser.result != 'success'
+        run: |
+          echo 'Required platform browser acceptance coverage is incomplete.' >&2
+          exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
         with:
           name: platform-go-core-coverage
           path: ${{ runner.temp }}
+      - name: Download this run's platform browser process coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: platform-browser-go-coverage
+          path: ${{ runner.temp }}/platform-browser-go-coverage
       - name: Download real execution database coverage
         uses: actions/download-artifact@v8
         with:
@@ -721,6 +731,15 @@ jobs:
           if grep -qv '^mode:' "$sql065_profile"; then
             profiles+=(--profile "$sql065_profile")
           fi
+
+          browser_evidence="$RUNNER_TEMP/platform-browser-go-coverage"
+          cmp -s "$browser_evidence/provenance.txt" <(printf 'commit=%s\nrun_id=%s\ngo version go%s linux/amd64\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$go_version")
+          jq -e '.total > 0 and .covered <= .total and .covered * 100 >= .total * 85' \
+            "$browser_evidence/routes.json" >/dev/null
+          awk '/^agentflow\/internal\/httpapi\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' \
+            "$browser_evidence/browser-process.cover"
+          profiles+=(--profile "$browser_evidence/browser-process.cover")
           bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
       - name: Preserve ARM64 coverage admission
         if: ${{ !cancelled() }}
@@ -769,6 +788,7 @@ jobs:
             ${{ runner.temp }}/go.cover
             ${{ runner.temp }}/go-browser.cover
             ${{ runner.temp }}/go-binary.cover
+            ${{ runner.temp }}/platform-browser-go-coverage/browser-process.cover
             ${{ runner.temp }}/go.cover.filtered.out
             ${{ runner.temp }}/execution-storage-coverage/*/coverage.out
           if-no-files-found: ignore
@@ -831,10 +851,23 @@ jobs:
           rustup override set 1.98.1
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Start clean local installation
+        id: start-platform
+        env:
+          LOOPFORGE_BUILD_BROWSER_COVERAGE: '1'
+          AGENTFLOW_DRAIN_TIMEOUT: 20s
         run: |
+          export GOCOVERDIR="$RUNNER_TEMP/platform-browser-go-counters"
+          mkdir "$GOCOVERDIR"
+          printf 'GOCOVERDIR=%s\n' "$GOCOVERDIR" >> "$GITHUB_ENV"
           bash scripts/dev.sh > /tmp/loopforge.log 2>&1 &
+          platform_pid=$!
           for attempt in $(seq 1 300); do
-            if curl -fsS http://127.0.0.1:8090/api/health; then exit 0; fi
+            if curl -fsS http://127.0.0.1:8090/api/health; then
+              test "$(<.local/platform.pid)" = "$platform_pid"
+              test "/proc/$platform_pid/exe" -ef .local/bin/agentflow
+              printf '%s\n' "$platform_pid" > "$RUNNER_TEMP/platform-browser.pid"
+              exit 0
+            fi
             sleep 2
           done
           cat /tmp/loopforge.log
@@ -904,7 +937,56 @@ jobs:
       - name: Export registered HTTP routes
         run: AGENTFLOW_ROUTES_OUT="${{ runner.temp }}/routes.json" go test ./internal/httpapi -run '^TestRouteInventoryExport$' -count=1
       - name: Require registered routes to be hit at least 85%
-        run: node e2e/coverage/route-coverage.mjs --routes "${{ runner.temp }}/routes.json" --log /tmp/loopforge.log --min 85
+        run: |
+          evidence="$RUNNER_TEMP/platform-browser-go-coverage"
+          mkdir "$evidence"
+          node e2e/coverage/route-coverage.mjs --routes "$RUNNER_TEMP/routes.json" --log /tmp/loopforge.log \
+            --min 85 --json "$evidence/routes.json"
+      - name: Gracefully stop the browser fixture's platform process
+        if: ${{ !cancelled() && steps.start-platform.outcome == 'success' }}
+        run: |
+          platform_pid=$(<"$RUNNER_TEMP/platform-browser.pid")
+          [[ $platform_pid =~ ^[1-9][0-9]+$ ]]
+          test "/proc/$platform_pid/exe" -ef .local/bin/agentflow
+          kill -TERM "$platform_pid"
+          for attempt in $(seq 1 45); do
+            if ! test "/proc/$platform_pid/exe" -ef .local/bin/agentflow; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The browser fixture platform did not exit within 45 seconds." >&2
+          exit 1
+      - name: Collect Go coverage after the browser suites and route gate pass
+        run: |
+          evidence="$RUNNER_TEMP/platform-browser-go-coverage"
+          platform_pid=$(<"$RUNNER_TEMP/platform-browser.pid")
+          shopt -s nullglob
+          platform_counters=("$GOCOVERDIR"/covcounters.*."$platform_pid".*)
+          test "${#platform_counters[@]}" -gt 0
+          for counter in "${platform_counters[@]}"; do
+            test -s "$counter"
+          done
+          go tool covdata textfmt -i="$GOCOVERDIR" -o="$evidence/browser-process.cover"
+          grep -Fxq 'mode: set' "$evidence/browser-process.cover"
+          awk '/^agentflow\/cmd\/agentflow\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' \
+            "$evidence/browser-process.cover"
+          candidate=$(git rev-parse HEAD)
+          test "$candidate" = "$GITHUB_SHA"
+          {
+            printf 'commit=%s\nrun_id=%s\n' "$candidate" "$GITHUB_RUN_ID"
+            go version
+          } > "$evidence/provenance.txt"
+      - name: Publish validated platform browser Go coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-browser-go-coverage
+          path: |
+            ${{ runner.temp }}/platform-browser-go-coverage/browser-process.cover
+            ${{ runner.temp }}/platform-browser-go-coverage/provenance.txt
+            ${{ runner.temp }}/platform-browser-go-coverage/routes.json
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

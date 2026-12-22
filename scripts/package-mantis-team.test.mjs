@@ -41,7 +41,10 @@ const unverifiedScyllaReceipt = "scylladb-return-056-worker-process-unverified-r
 const rawScyllaFixture = "raw-scylladb-fixture.cql";
 const packager = "scripts/package-mantis-team.mjs";
 const binaries = ["mantis-hub", "mantis-execution", "mantis-portal", "mantis-runner", "mantis-gate-mcp"];
-const licenses = ["LICENSE", "LICENSE.loopforge", "LICENSES.md", "THIRD_PARTY_NOTICES.md", "packages/mantis-sdk/LOOPFORGE-LICENSE.txt"];
+const licenses = [
+  "LICENSE", "LICENSE.loopforge", "LICENSES.md", "THIRD_PARTY_NOTICES.md",
+  "third_party/go/THIRD_PARTY_NOTICES.txt", "packages/mantis-sdk/LOOPFORGE-LICENSE.txt",
+];
 
 function run(command, args, cwd) {
   return execFileSync(command, args, { cwd, encoding: "utf8" }).trim();
@@ -153,6 +156,9 @@ test("the team packager preserves the release interface and ships usable guides 
     "deploy/execution/postgres/roles.sql",
   ].sort());
   for (const binary of binaries) assert.equal((await stat(join(root, binary))).mode & 0o111, 0o111);
+  for (const notice of licenses) {
+    assert.deepEqual(await readFile(join(root, notice)), await readFile(join(repository, notice)));
+  }
   const [os, architecture] = run("go", ["env", "GOOS", "GOARCH"], work).split("\n");
   assert.deepEqual(JSON.parse(await readFile(join(root, "version.json"), "utf8")), {
     sourceRevision: run("git", ["rev-parse", "HEAD"], repository), sourceModified: false, os, architecture,

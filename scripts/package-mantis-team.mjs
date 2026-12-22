@@ -187,7 +187,8 @@ const contents = join(staging, "mantis-team");
 try {
   const copy = [
     ...binaries.map(name => [join(build, name), name]),
-    ...["LICENSE", "LICENSE.loopforge", "LICENSES.md", "THIRD_PARTY_NOTICES.md"].map(name => [join(repository, name), name]),
+    ...["LICENSE", "LICENSE.loopforge", "LICENSES.md", "THIRD_PARTY_NOTICES.md", "third_party/go/THIRD_PARTY_NOTICES.txt"]
+      .map(name => [join(repository, name), name]),
     [join(repository, "mantis/web/dist-portal"), "web"],
     [join(build, "hub-web", "index.html"), "hub-web/index.html"],
     [join(build, "hub-web", "assets"), "hub-web/assets"],

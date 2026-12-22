@@ -339,9 +339,12 @@ jobs:
   execution-sql065-history-coverage:
     uses: ./.github/workflows/mantis-sql065-history-coverage-qa.yml
 
+  execution-mysql-postgres-v2-coverage:
+    uses: ./.github/workflows/mantis-mysql-postgres-v2-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage]
+    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -373,6 +376,11 @@ jobs:
         if: needs.execution-migration-coverage.result != 'success'
         run: |
           echo 'Required execution migration coverage is incomplete.' >&2
+          exit 1
+      - name: Require authenticated MySQL PostgreSQL v2 migration coverage
+        if: needs.execution-mysql-postgres-v2-coverage.result != 'success'
+        run: |
+          echo 'Required MySQL PostgreSQL v2 migration coverage is incomplete.' >&2
           exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
@@ -445,10 +453,54 @@ jobs:
             fi
             profiles+=(--profile "$artifact/$filename")
           done
-          arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          postgres="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-v2"
+          grep -Fxq "commit=$GITHUB_SHA" "$postgres/provenance.txt"
+          grep -Fxq 'mode=postgres-issue-dispatch-v2' "$postgres/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$postgres/provenance.txt"
+          cmp -s "$postgres/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$postgres/bootstrap.txt" <(printf '%s\n' \
+            postgres_version_num=160015 postgres_verify_full_roles=5 postgres_cleartext_and_bad_password_denied=1)
+          python3 -B - "$postgres" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          directory = Path(sys.argv[1])
+          verdict = json.loads((directory / "test-summary.json").read_text(encoding="utf-8"))
+          test = "TestMySQLPostgresMigrationBatchIssueDispatch"
+          cutover = test + "/cutover_activate"
+          reverse = cutover + "/reverse_plan"
+          expected = {name: {"run": 1, "pass": 1} for name in (test, cutover, reverse, reverse + "/reverse_candidate")}
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test_events") != expected or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+              sys.exit("Required PostgreSQL v2 migration test evidence is incomplete.")
+
+          files = {name: {"covered": 0, "statements": 0} for name in (
+              "mysql_migration_reverse_candidate.go", "postgres_migration_batch.go", "postgres_migration_cutover.go",
+              "postgres_migration_issue_dispatch.go", "postgres_migration_reverse_stage_input.go",
+          )}
+          prefix = "agentflow/internal/executionstorage/"
+          with (directory / "coverage.out").open(encoding="utf-8") as profile:
+              if profile.readline().strip() != "mode: set":
+                  sys.exit("Expected a set-mode PostgreSQL v2 migration profile.")
+              for row in profile:
+                  block, raw_statements, hits = row.split()
+                  filename = block.split(":", 1)[0]
+                  if filename.startswith(prefix) and (name := filename.removeprefix(prefix)) in files:
+                      statements = int(raw_statements)
+                      files[name]["statements"] += statements
+                      if int(hits) > 0:
+                          files[name]["covered"] += statements
+          if files != verdict.get("files") or any(file["covered"] <= 0 for file in files.values()):
+              sys.exit("Required PostgreSQL v2 migration files lack matching statement coverage.")
+          PY
+          profiles+=(--profile "$postgres/coverage.out")
+
+          arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"
+          grep -Fxq "commit=$GITHUB_SHA" "$arm/evidence/provenance.txt"
           grep -Fxq "go version go$go_version linux/arm64" "$arm/evidence/provenance.txt"
           grep -Fxq 'test=TestMySQLScyllaProjectReverseRows' "$arm/evidence/verdict.txt"
           grep -Fxq 'test_exit=0 harness_exit=0 cleanup_exit=0' "$arm/evidence/verdict.txt"

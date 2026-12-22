@@ -13,22 +13,24 @@ import { parseArgs } from 'node:util';
 const help = `Usage: node e2e/mantis/execution-scylladb-capacity-fixture.mjs \\
   --api http://127.0.0.1:PORT_A [--observer http://127.0.0.1:PORT_B] \\
   --runner /path/to/agentflow-runner --state-dir /tmp/private-fixture-directory \\
-  [--profile scylladb-macos|mysql-linux]
+  [--profile scylladb-macos|scylladb-linux|mysql-linux]
 
 Use a dedicated API with authentication required and signup enabled. Leave this
 command running to keep the native Runner online. fixture.json is private and
 contains a temporary bearer token. Copy only public receipts to evidence.`;
 
 export function nativeRunnerProfile(name, platform = process.platform) {
-  if (name === 'scylladb-macos' && platform === 'darwin') {
-    return { executable: 'sandbox-exec', executablePath: '/usr/bin/sandbox-exec',
+  if ((name === 'scylladb-macos' && platform === 'darwin') ||
+      (name === 'scylladb-linux' && platform === 'linux')) {
+    const executable = platform === 'linux' ? 'bwrap' : 'sandbox-exec';
+    return { executable, executablePath: `/usr/bin/${executable}`,
       prefix: 'capacity-rf3', projectName: 'ScyllaDB RF3 capacity fixture', proof: 'scylladb-capacity-runner-proof' };
   }
   if (name === 'mysql-linux' && platform === 'linux') {
     return { executable: 'bwrap', executablePath: '/usr/bin/bwrap',
       prefix: 'capacity-mysql', projectName: 'MySQL capacity fixture', proof: 'mysql-capacity-runner-proof' };
   }
-  throw new Error('The native Runner profile must match its host (scylladb-macos or mysql-linux)');
+  throw new Error('The native Runner profile must match its host (scylladb-macos, scylladb-linux or mysql-linux)');
 }
 
 function loopbackOrigin(text, flag) {
@@ -78,6 +80,29 @@ async function apiCall(origin, method, path, { body, auth, signal, status = 200 
     return { data: await response.json(), cookies: response.headers.getSetCookie() };
   } catch {
     throw new Error(`${method} ${path} did not return a JSON receipt`);
+  }
+}
+
+export async function revokeFixtureToken(origins, tokenID, auth, {
+  signal = AbortSignal.timeout(20_000), call = apiCall,
+} = {}) {
+  for (;;) {
+    for (const origin of new Set(origins)) {
+      if (signal.aborted) return false;
+      try {
+        await call(origin, 'DELETE', `/api/auth/tokens/${tokenID}`, { auth, signal });
+        return true;
+      } catch {
+        // The API may still be regaining quorum. Never record a revocation
+        // before receiving the authenticated DELETE receipt.
+      }
+    }
+    try {
+      await delay(500, undefined, { signal });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      return false;
+    }
   }
 }
 
@@ -219,26 +244,19 @@ async function main() {
     await Promise.all([removeSecret(config), removeSecret(pending)]);
     await runner?.stop();
     if (runner) await removeSecret(runner.statePath);
-    let credentialRevoked = false;
-    if (/^tok-[a-zA-Z0-9_-]+$/.test(tokenID ?? '')) {
-      for (const origin of new Set([observer, api])) {
-        try {
-          await apiCall(origin, 'DELETE', `/api/auth/tokens/${tokenID}`, { auth });
-          credentialRevoked = true;
-          break;
-        } catch {
-          // The other API may still be reachable during fixture shutdown.
-        }
-      }
-      if (!credentialRevoked) console.error('Could not revoke the fixture bearer token before exit');
-    }
-    if (values.profile === 'mysql-linux') {
+    const hasToken = /^tok-[a-zA-Z0-9_-]+$/.test(tokenID ?? '');
+    const credentialRevoked = hasToken && await revokeFixtureToken([observer, api], tokenID, auth);
+    if (values.profile === 'mysql-linux' || values.profile === 'scylladb-linux') {
       await writeFile(join(root, 'cleanup.json'), JSON.stringify({
         runnerExit: runner?.result ?? null, credentialRevoked,
       }) + '\n', { flag: 'wx', mode: 0o600 });
     }
     process.removeListener('SIGTERM', stop);
     process.removeListener('SIGINT', stop);
+    if (hasToken && !credentialRevoked) {
+      console.error('Could not revoke the fixture bearer token before exit');
+      process.exitCode = 1;
+    }
   }
 }
 

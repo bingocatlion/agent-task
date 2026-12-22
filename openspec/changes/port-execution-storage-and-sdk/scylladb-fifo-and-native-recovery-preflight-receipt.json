@@ -18,7 +18,9 @@
     "control_source": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
     "fifo_source": "5c29a03b397977d23bba25ec7f85b142fb437f31",
     "paired_build": 51161283735,
-    "passed": null
+    "passed": null,
+    "last_observed_utc": "2026-12-22T20:55:59Z",
+    "last_observed_phase": "round-2.switch"
   },
   "mongodb_guarded_worker": {
     "source": "2c5d83612634981aa7c0813a5af50448e4a89c91",
@@ -29,8 +31,8 @@
     "admitted_to_platform": false
   },
   "scylla_native_rework": {
-    "source": "a8551b46a9504005c0da0a7b2b938b886359c6df",
-    "run": 51162420448,
+    "source": "d2c5df2a10f743fadc4f90d8ea4df4e4eaf3334b",
+    "run": 51165101348,
     "test": "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint",
     "cleanup_exit": 0,
     "admitted_to_platform": false
@@ -38,7 +40,10 @@
   "scylla_worker_recovery": {
     "source": "d2c5df2a10f743fadc4f90d8ea4df4e4eaf3334b",
     "run": 51165101348,
-    "state": "awaiting_corrected_hosted_run"
+    "state": "verified",
+    "test": "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
   },
   "latest_completed_platform_coverage": {
     "run": 51151499588,
@@ -47,5 +52,17 @@
     "percent": 82.0234,
     "required_percent": 84.8,
     "statements_missing": 4272
+  },
+  "combined_platform_coverage": {
+    "run": 51167048114,
+    "source": "8314aecdc1f4112e7f1dedf067f1e91d23113de3",
+    "status": "in_progress",
+    "includes": [
+      "mongodb_guarded_worker",
+      "scylla_native_rework",
+      "scylla_worker_recovery",
+      "mysql_bounded_dispatch"
+    ],
+    "superseded_queued_run": 51166839982
   }
 }

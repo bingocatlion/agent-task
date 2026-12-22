@@ -20,6 +20,7 @@ import (
 const fixedAdmissionRecoveryLimit = 32
 
 var ErrFixedAdmissionCleanupRequired = errors.New("fixed Runner slot requires a confirmed workspace cleanup")
+var ErrDispatchProjectChanged = errors.New("project changed during dispatch preparation")
 
 // FixedAdmissionCoordinator reconciles the durable Runner decisions into the
 // original run. Reserving a slot here does not issue a Worker execution lease.
@@ -48,7 +49,20 @@ func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, 
 }
 
 func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	return c.SubmitWithProjectSnapshot(ctx, proposed, dispatch, nil)
+}
+
+// SubmitWithProjectSnapshot checks the captured settings revision during the
+// usual live target validation before it can create a command.
+func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch,
+	snapshot *DispatchProjectSnapshot,
+) (domain.Run, bool, error) {
 	if proposed.ExecutionContext.ProjectID != dispatch.ProjectID {
+		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
+	}
+	projects := c.runners.projects
+	if snapshot != nil && (snapshot.repo != projects || snapshot.row.id != dispatch.ProjectID ||
+		proposed.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto) {
 		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
 	}
 	if proposed.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
@@ -56,14 +70,29 @@ func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.
 	}
 	mark := fixedAdmissionSubmitTimer(ctx)
 	var targetTimings fixedAdmissionTargetTimings
-	_, err := c.targetLimitWithReads(ctx, proposed, fixedAdmissionTargetReads{
-		opening: c.readSubmitTargetOpening, membership: c.runners.projects.readMembershipCohort,
+	reads := fixedAdmissionTargetReads{
+		opening: c.readSubmitTargetOpening, membership: projects.readMembershipCohort,
 		accountActive: c.readSubmitTargetAccountActive, closing: c.readSubmitTargetFence,
-	}, &targetTimings)
+	}
+	projectMatches := snapshot == nil
+	if snapshot != nil {
+		reads.membership = func(ctx context.Context, id string) (domain.Project, bool, error) {
+			row, found, err := projects.readProjectCohort(ctx, id, &projects.membershipReads, 0)
+			if err != nil || !found {
+				return domain.Project{}, found, err
+			}
+			projectMatches = row.version == snapshot.row.version && row.operation == snapshot.row.operation
+			return row.membership(), true, nil
+		}
+	}
+	_, err := c.targetLimitWithReads(ctx, proposed, reads, &targetTimings)
 	mark("target")
 	targetTimings.report(ctx)
 	if err != nil && !errors.Is(err, runstore.ErrRunTargetUnavailable) {
 		return domain.Run{}, false, err
+	}
+	if !projectMatches {
+		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
 	run, created, err := c.runs.CreateFixedAdmissionRun(ctx, proposed, dispatch)
 	mark("command")

@@ -232,6 +232,36 @@ func (r *ProjectsRepo) Project(id string) (domain.Project, bool) {
 	return project, err == nil
 }
 
+// DispatchProjectSnapshot holds the authoritative project row read for a
+// fixed dispatch. Settings are decoded only after a dispatch-key miss.
+type DispatchProjectSnapshot struct {
+	repo *ProjectsRepo
+	row  projectRecord
+}
+
+func (r *ProjectsRepo) ReadDispatchProject(ctx context.Context, id string) (*DispatchProjectSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
+	defer cancel()
+	row, found, err := r.readProjectCohort(ctx, id, &r.projectReads, r.projectReadColumns())
+	if err != nil || !found {
+		return nil, err
+	}
+	return &DispatchProjectSnapshot{repo: r, row: row}, nil
+}
+
+func (s *DispatchProjectSnapshot) Membership() domain.Project {
+	project := s.row.membership()
+	project.Members = slices.Clone(project.Members)
+	return project
+}
+
+func (s *DispatchProjectSnapshot) Settings(ctx context.Context) (domain.Project, error) {
+	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
+	defer cancel()
+	// visibleProject still checks the live directory during a repository move.
+	return s.repo.visibleProject(ctx, s.row)
+}
+
 func (r *ProjectsRepo) ProjectMembership(id string) (domain.Project, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), projectTimeout)
 	defer cancel()

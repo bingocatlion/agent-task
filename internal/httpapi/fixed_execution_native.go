@@ -52,6 +52,12 @@ func (a *scyllaFixedRunCommands) ProjectAutoAvailable() bool {
 }
 
 func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch) (domain.Run, error) {
+	return a.submit(ctx, run, dispatch, nil)
+}
+
+func (a *scyllaFixedRunCommands) submit(ctx context.Context, run domain.Run, dispatch runstore.Dispatch,
+	snapshot *scylladb.DispatchProjectSnapshot,
+) (domain.Run, error) {
 	id, err := scylladb.RunIDForDispatch(dispatch.ProjectID, dispatch.DispatchKey)
 	if err != nil {
 		return domain.Run{}, err
@@ -66,7 +72,7 @@ func (a *scyllaFixedRunCommands) Submit(ctx context.Context, run domain.Run, dis
 		}
 		return domain.Run{}, err
 	}
-	stored, _, err := a.coordinator.Submit(ctx, run, dispatch)
+	stored, _, err := a.coordinator.SubmitWithProjectSnapshot(ctx, run, dispatch, snapshot)
 	return stored, err
 }
 
@@ -147,10 +153,10 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
 		return
 	}
+	ctx := c.Request.Context()
+	scyllaCommands, scylla := h.native.(*scyllaFixedRunCommands)
 	stageStart := timing.markTime()
-	// A current writable project grant supplies its own authorization. Only
-	// callers who need the admin override require a live platform role lookup.
-	writer := !h.authRequired() || h.projectMemberWrites(projectID, actor.ID) || h.currentPlatformAdmin(actor.LoginName, actor.ID)
+	snapshot, writer := h.nativeDispatchWriter(ctx, projectID, actor.LoginName, actor.ID, scylla && !auto)
 	timing.recordElapsed("execution_dispatch_writer", stageStart)
 	if !writer {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目成员、项目 Owner 或平台管理员可以修改该项目的内容"})
@@ -163,7 +169,7 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 	}
 	dispatch := runstore.Dispatch{ProjectID: projectID, DispatchKey: input.DispatchKey, Fingerprint: fingerprint}
 	stageStart = timing.markTime()
-	existing, err := h.native.ReplayDispatch(c.Request.Context(), dispatch)
+	existing, err := h.native.ReplayDispatch(ctx, dispatch)
 	timing.recordElapsed("execution_dispatch_replay_lookup", stageStart)
 	if err == nil {
 		if timing != nil {
@@ -177,7 +183,14 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		return
 	}
 	stageStart = timing.markTime()
-	project, found := h.executionProject(projectID)
+	var project domain.Project
+	var found bool
+	if snapshot != nil {
+		project, err = snapshot.Settings(ctx)
+		found = err == nil
+	} else {
+		project, found = h.executionProject(projectID)
+	}
 	timing.recordElapsed("execution_dispatch_project", stageStart)
 	if !found || project.ArchivedAt != nil {
 		respondDispatchRun(c, runstore.ErrRunDispatchForbidden)
@@ -198,7 +211,6 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 		fixedExecutionUnavailable(c)
 		return
 	}
-	ctx := c.Request.Context()
 	repositories, err := h.freezeNativeGitRepositories(ctx, project, dispatch.DispatchKey, nil)
 	if err != nil {
 		if errors.Is(err, scylladb.ErrFixedNativeScriptUnsupported) {
@@ -249,15 +261,51 @@ func (h *runsHandlers) nativeDispatch(c *gin.Context) {
 			timing.addStage("execution_dispatch_"+phase, elapsed)
 		})
 	}
-	run, err = h.native.Submit(ctx, run, dispatch)
+	if snapshot != nil {
+		run, err = scyllaCommands.submit(ctx, run, dispatch, snapshot)
+	} else {
+		run, err = h.native.Submit(ctx, run, dispatch)
+	}
 	switch {
 	case err == nil:
 		c.JSON(http.StatusCreated, publicRun(run, false))
+	case errors.Is(err, scylladb.ErrDispatchProjectChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "dispatch_project_changed"})
 	case errors.Is(err, scylladb.ErrFixedNativeScriptUnsupported), errors.Is(err, scylladb.ErrRunnerTaskUnsupported):
 		fixedExecutionUnavailable(c)
 	default:
 		respondDispatchRun(c, err)
 	}
+}
+
+func (h *runsHandlers) nativeDispatchWriter(ctx context.Context, projectID, actorLogin string, actorID int64,
+	useSnapshot bool,
+) (*scylladb.DispatchProjectSnapshot, bool) {
+	if !h.authRequired() {
+		return nil, true
+	}
+	if useSnapshot {
+		reader, ok := h.projectAccessStore().(interface {
+			ReadDispatchProject(context.Context, string) (*scylladb.DispatchProjectSnapshot, error)
+		})
+		if ok {
+			snapshot, err := reader.ReadDispatchProject(ctx, projectID)
+			if err == nil {
+				if snapshot != nil {
+					membership := snapshot.Membership()
+					if membership.HasWritableMember(actorID) {
+						if membership.ArchivedAt != nil {
+							// An archived project may replay. On a miss, read its current state.
+							return nil, true
+						}
+						return snapshot, true
+					}
+				}
+				return nil, h.currentPlatformAdmin(actorLogin, actorID)
+			}
+		}
+	}
+	return nil, h.projectMemberWrites(projectID, actorID) || h.currentPlatformAdmin(actorLogin, actorID)
 }
 
 func (h *runsHandlers) nativeApprove(c *gin.Context) {

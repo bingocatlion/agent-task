@@ -119,7 +119,7 @@ func TestScyllaExecutionRunnerPreferencesSurviveIdentityRefresh(t *testing.T) {
 	expires := now.Add(time.Hour)
 	const runnerID = "runner-preferences-refresh-machine"
 	runner := domain.Runner{ID: runnerID, OwnerUserID: owner, Status: domain.RunnerStatusOnline,
-		RunnerVersion: domain.RunnerVersionDefaultSelection, SessionTokenHash: strings.Repeat("r", 64),
+		RunnerVersion: domain.RunnerVersionDefaultSelection, SessionTokenHash: strings.Repeat("c", 64),
 		SessionExpiresAt: &expires, Runtimes: []domain.RunnerRuntime{{Provider: "codex", Status: domain.RuntimeStatusOnline}}}
 	if err := writer.RegisterRunner(runner, false); err != nil {
 		t.Fatal(err)

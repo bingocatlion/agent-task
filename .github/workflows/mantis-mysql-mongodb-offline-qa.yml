@@ -1,8 +1,8 @@
-name: MySQL to MongoDB offline migration QA
+name: MySQL and MongoDB offline migration QA
 
 on:
   push:
-    branches: [codex/mantis-mysql-mongodb-offline-qa]
+    branches: [codex/mantis-mysql-mongodb-offline-qa, codex/mantis-mongodb-mysql-reverse-qa]
 
 permissions:
   contents: read
@@ -10,7 +10,9 @@ permissions:
 jobs:
   offline-project:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
+    env:
+      MIGRATION_MODE: ${{ github.ref_name == 'codex/mantis-mongodb-mysql-reverse-qa' && 'reverse' || 'forward' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -31,18 +33,25 @@ jobs:
           npm --prefix chatbot run build
           make mantis-execution-web
       - name: Verify the offline project migration and collect Go coverage
-        run: bash e2e/mantis/mysql-mongodb-offline-qa.sh "$RUNNER_TEMP/mysql-mongodb-offline"
+        run: bash e2e/mantis/mysql-mongodb-offline-qa.sh "$RUNNER_TEMP/mysql-mongodb-offline" "$MIGRATION_MODE"
       - name: Preserve the verified Go coverage profile
         uses: actions/upload-artifact@v7
         with:
-          name: mysql-mongodb-offline-go-coverage
+          name: ${{ env.MIGRATION_MODE == 'reverse' && 'mongodb-mysql-reverse-go-coverage' || 'mysql-mongodb-offline-go-coverage' }}
           path: ${{ runner.temp }}/mysql-mongodb-offline/coverage.out
+          if-no-files-found: error
+      - name: Preserve the verified reverse migration CLI coverage profile
+        if: env.MIGRATION_MODE == 'reverse'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mongodb-mysql-reverse-cli-coverage
+          path: ${{ runner.temp }}/mysql-mongodb-offline/cli-coverage.out
           if-no-files-found: error
       - name: Preserve safe fixture verdicts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mysql-mongodb-offline-evidence
+          name: ${{ env.MIGRATION_MODE == 'reverse' && 'mongodb-mysql-reverse-evidence' || 'mysql-mongodb-offline-evidence' }}
           path: |
             ${{ runner.temp }}/mysql-mongodb-offline/provenance.txt
             ${{ runner.temp }}/mysql-mongodb-offline/status.txt

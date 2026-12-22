@@ -4,10 +4,11 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# != 1 )); then
-  printf 'usage: %s evidence-directory\n' "${0##*/}" >&2
+if (( $# < 1 || $# > 2 )) || [[ ${2:-forward} != forward && ${2:-forward} != reverse ]]; then
+  printf 'usage: %s evidence-directory [forward|reverse]\n' "${0##*/}" >&2
   exit 2
 fi
+mode=${2:-forward}
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
 mkdir -- "$1"
@@ -32,7 +33,7 @@ mongo_running() {
 }
 
 cleanup() {
-  local result=$? cleanup_status=0
+  local result=$? cleanup_status=0 kind profile
   trap - EXIT
   trap '' INT TERM
   if [[ -n $mongo_pid ]]; then
@@ -49,11 +50,17 @@ cleanup() {
     fi
     wait "$mongo_pid" || cleanup_status=$?
   fi
-  if [[ -s $scratch/mysql.cid ]]; then
-    docker_local 30s rm --force --volumes "$(<"$scratch/mysql.cid")" >"$scratch/mysql-cleanup.log" 2>&1 || cleanup_status=$?
-  fi
+  for kind in candidate source; do
+    if [[ -s $scratch/mysql-$kind.cid ]]; then
+      docker_local 30s rm --force --volumes "$(<"$scratch/mysql-$kind.cid")" >"$scratch/mysql-$kind-cleanup.log" 2>&1 || cleanup_status=$?
+    fi
+  done
   if (( result == 0 && cleanup_status == 0 )); then
-    mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+    for profile in coverage.out cli-coverage.out; do
+      if [[ -f $scratch/$profile ]]; then
+        mv -- "$scratch/$profile" "$evidence/$profile" || cleanup_status=$?
+      fi
+    done
   fi
   rm -rf -- "$scratch" || cleanup_status=$?
   printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$result" "$cleanup_status" | tee "$evidence/status.txt"
@@ -65,8 +72,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 {
-  printf 'commit=%s\nmysql_image=%s\nmongodb_package=%s\nmongodb_package_sha256=%s\n' \
-    "$(git rev-parse HEAD)" "$mysql_image" "$deb" "$deb_sha"
+  printf 'commit=%s\nmode=%s\nmysql_image=%s\nmongodb_package=%s\nmongodb_package_sha256=%s\n' \
+    "$(git rev-parse HEAD)" "$mode" "$mysql_image" "$deb" "$deb_sha"
   go version
 } > "$evidence/provenance.txt"
 
@@ -74,33 +81,42 @@ mysql_db=mantis_test_mysql_mongodb_source
 mysql_root=$(openssl rand -hex 24)
 mysql_admin=$(openssl rand -hex 24)
 mysql_reader=$(openssl rand -hex 24)
-docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
-MYSQL_ROOT_PASSWORD="$mysql_root" docker_local 60s run --detach --pull never --platform linux/amd64 \
-  --cidfile "$scratch/mysql.cid" --publish 127.0.0.1::3306 --tmpfs /var/lib/mysql:rw,size=512m,mode=1777 \
-  --env MYSQL_ROOT_PASSWORD --env "MYSQL_DATABASE=$mysql_db" "$mysql_image" \
-  --event-scheduler=OFF --performance-schema=ON --innodb-buffer-pool-size=64M >"$scratch/mysql-start.log" 2>&1
-container=$(<"$scratch/mysql.cid")
-mapping=$(docker_local 10s port "$container" 3306/tcp)
-[[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]]
-mysql_port=${BASH_REMATCH[1]}
 mysql_root_query() {
+  local container=$1
+  shift
   docker_local 15s exec -i "$container" sh -ec '
     export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
     exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root \
       --database="$MYSQL_DATABASE" --batch --skip-column-names "$@"
   ' sh "$@"
 }
-ready=0
-for ((attempt = 0; attempt < 60; attempt++)); do
-  if version=$(mysql_root_query --execute='SELECT VERSION()' 2>"$scratch/mysql-readiness.log") && [[ $version == 8.4.13 ]]; then
-    ready=1
-    break
-  fi
-  sleep 2
-done
-(( ready == 1 ))
+
+start_mysql() {
+  local kind=$1 database=$2 root_password=$3 container mapping port version attempt
+  shift 3
+  MYSQL_ROOT_PASSWORD="$root_password" docker_local 60s run --detach --pull never --platform linux/amd64 \
+    --cidfile "$scratch/mysql-$kind.cid" --publish 127.0.0.1::3306 --tmpfs /var/lib/mysql:rw,size=512m,mode=1777 \
+    --env MYSQL_ROOT_PASSWORD --env "MYSQL_DATABASE=$database" "$@" "$mysql_image" \
+    --event-scheduler=OFF --performance-schema=ON --innodb-buffer-pool-size=64M \
+    --innodb-flush-log-at-trx-commit=1 --sync-binlog=1 >"$scratch/mysql-$kind-start.log" 2>&1 || return
+  container=$(<"$scratch/mysql-$kind.cid")
+  mapping=$(docker_local 10s port "$container" 3306/tcp) || return
+  [[ $mapping =~ ^127\.0\.0\.1:([0-9]+)$ ]] || return
+  port=${BASH_REMATCH[1]}
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    if version=$(mysql_root_query "$container" --execute='SELECT VERSION()' 2>"$scratch/mysql-$kind-readiness.log") && [[ $version == 8.4.13 ]]; then
+      printf '%s\n' "$port"
+      return
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
+mysql_port=$(start_mysql source "$mysql_db" "$mysql_root")
 phase=mysql-grants
-mysql_root_query >"$scratch/mysql-grants.log" 2>&1 <<SQL
+mysql_root_query "$(<"$scratch/mysql-source.cid")" >"$scratch/mysql-grants.log" 2>&1 <<SQL
 CREATE USER 'fixture'@'%' IDENTIFIED BY '$mysql_admin';
 CREATE USER 'fixture_reader'@'%' IDENTIFIED BY '$mysql_reader';
 GRANT ALL ON $mysql_db.* TO 'fixture'@'%';
@@ -112,6 +128,14 @@ GRANT SELECT ON performance_schema.persisted_variables TO 'fixture_reader'@'%';
 GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixture_reader'@'%';
 GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
+
+if [[ $mode == reverse ]]; then
+  phase=mysql-candidate
+  candidate_db=mantis_test_reverse_e2e_mongodb
+  candidate_root=$(openssl rand -hex 24)
+  candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
+  [[ $candidate_port != "$mysql_port" ]]
+fi
 
 phase=mongodb
 curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$scratch/$deb" \
@@ -255,8 +279,32 @@ grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{
   | tee -a "$evidence/status-bootstrap.txt" || true
 (( bootstrap_status == 0 ))
 
-phase=test
 selector=TestMySQLMongoProjectMigrationOffline
+cli=''
+reverse_settings=()
+if [[ $mode == reverse ]]; then
+  phase=cli-build
+  mkdir -- "$scratch/cli-counters"
+  go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+    -o "$scratch/mantis-execution" ./cmd/agentflow
+  # Several CLI subprocesses deliberately replace their environment. The
+  # wrapper supplies only coverage output and preserves the executable's exit.
+  cli="$scratch/mantis-execution-with-coverage"
+  cat > "$cli" <<'SH'
+#!/bin/bash
+directory=${BASH_SOURCE[0]%/*}
+export GOCOVERDIR="$directory/cli-counters"
+exec "$directory/mantis-execution" "$@"
+SH
+  chmod 700 "$cli"
+  selector=TestMySQLMongoReverseCandidateCLI
+  reverse_settings=(
+    MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=1
+    MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_HANDOFF_MODE=
+    "MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN=root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true"
+  )
+fi
+phase=test
 mongo_suffix="@127.0.0.1:$mongo_port/?replicaSet=$replica&authSource=admin"
 test_status=0
 MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
@@ -266,23 +314,30 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MONGO_READER_URI="mongodb://fixture_verify:$mongo_reader$mongo_suffix" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_DATABASE="$mongo_db" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_JOURNAL_DATABASE="$journal_db" \
-  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI='' MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
-  go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI="$cli" MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
+  env "${reverse_settings[@]}" go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" <<'PY'
+if [[ $mode == reverse && $test_status == 0 ]]; then
+  phase=cli-coverage
+  go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
+fi
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$mode" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status = sys.argv[1:]
+directory, report, selector, status, mode = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
-location = re.compile(r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_handoff_test|execution_migration_batch_test)\.go:(\d+):")
+location = re.compile(
+    r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_fence|reverse_export)_test"
+    r"|execution_migration_(?:batch|reverse_candidate)_test)\.go:(\d+):"
+)
 with (directory / "test.jsonl").open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -302,25 +357,40 @@ with (directory / "test.jsonl").open() as stream:
             others.add(test)
 
 passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package == Counter({"pass": 1}) and not others
-files = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
-         "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"}
-covered, total = Counter(), Counter()
-if passed:
-    with (directory / "coverage.out").open() as stream:
-        if next(stream).strip() != "mode: set":
-            sys.exit("Expected a set-mode Go profile.")
-        for line in stream:
-            location, statements, hits = line.split()
-            filename = location.split(":", 1)[0]
-            if filename in files:
-                total[filename] += int(statements)
-                if int(hits) > 0:
-                    covered[filename] += int(statements)
-verified = passed and all(covered[filename] > 0 for filename in files)
+
+
+def summarize_profile(profile, files):
+    covered, total = Counter(), Counter()
+    if passed and profile.is_file():
+        with profile.open() as stream:
+            if stream.readline().strip() != "mode: set":
+                sys.exit("Expected a set-mode Go profile.")
+            for line in stream:
+                block, statements, hits = line.split()
+                filename = block.split(":", 1)[0]
+                if filename in files:
+                    total[filename] += int(statements)
+                    if int(hits) > 0:
+                        covered[filename] += int(statements)
+    return {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)}
+
+
+cli_files = {}
+if mode == "reverse":
+    candidate = "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go"
+    test_targets = {candidate, "agentflow/internal/runstore/mongodb/mysql_migration_reverse_stage.go"}
+    cli_targets = {candidate, "agentflow/internal/runstore/mongodb/mysql_migration_reverse_export.go"}
+    cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
+else:
+    test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
+                    "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"}
+test_files = summarize_profile(directory / "coverage.out", test_targets)
+verified = passed and all(file["covered"] > 0 for file in [*test_files.values(), *cli_files.values()])
 summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
            "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
-           "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)},
-           "verified": verified}
+           "files": test_files, "verified": verified}
+if mode == "reverse":
+    summary["cli_files"] = cli_files
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(summary))
 sys.exit(0 if verified else 1)

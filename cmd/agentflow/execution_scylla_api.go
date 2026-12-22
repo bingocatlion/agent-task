@@ -48,7 +48,8 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 		return err
 	}
 	apiInstance := runstore.Instance{InstanceID: "scylla-api-" + bootID.String(), Role: "api"}
-	const heartbeatTTL = 45 * time.Second
+	recoverHeartbeat := !scyllaCutoverRuntimeConfigured()
+	var heartbeat scyllaAPIHeartbeat
 	var resources scyllaExecutionAPIResources
 	var cleanup func()
 	prepare := func(ctx context.Context, session *gocql.Session) (func(), error) {
@@ -62,14 +63,16 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 				log.Printf("ScyllaDB execution API remove heartbeat: %v", err)
 			}
 		}
-		if err := resources.instances.HeartbeatInstance(ctx, apiInstance, heartbeatTTL); err != nil {
+		started := time.Now()
+		if err := resources.instances.HeartbeatInstance(ctx, apiInstance, scyllaAPIHeartbeatTTL); err != nil {
 			return cleanup, fmt.Errorf("publish ScyllaDB execution API heartbeat: %w", err)
 		}
+		heartbeat.confirmed.Store(&started)
 		return cleanup, nil
 	}
 	var session *gocql.Session
 	version := scyllaCutoverCatalogVersion
-	if scyllaCutoverRuntimeConfigured() {
+	if !recoverHeartbeat {
 		session, err = openScyllaCutoverRuntime(startup, connection, "api", prepare)
 		if err != nil {
 			return err
@@ -100,6 +103,9 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 	resources.storage.BasicUser, resources.storage.BasicPass = basicUser, basicPass
 	resources.storage.RunnerWorkspacePeerURL = os.Getenv("AGENTFLOW_RUNNER_WORKSPACE_PEER_URL")
 	resources.storage.RunnerWorkspaceControlToken = os.Getenv("AGENTFLOW_CONTROL_TOKEN")
+	if recoverHeartbeat {
+		resources.storage.Ready = heartbeat.ready
+	}
 	gin.SetMode(gin.ReleaseMode)
 	handler, background, err := httpapi.NewScyllaExecutionServer(ctx, resources.storage, resources.runners, resources.commands)
 	if err != nil {
@@ -141,18 +147,48 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 	}()
 	go func() {
 		defer close(pulseDone)
-		tick := time.NewTicker(heartbeatTTL / 3)
+		const interval = scyllaAPIHeartbeatTTL / 3
+		tick := time.NewTimer(interval)
 		defer tick.Stop()
+		publish := func(ctx context.Context) error {
+			return resources.instances.HeartbeatInstance(ctx, apiInstance, scyllaAPIHeartbeatTTL)
+		}
+		checkRuntime := func(ctx context.Context) error {
+			return scylladb.RequireMySQLScyllaRuntimeAllowed(ctx, session, connection.Keyspace)
+		}
+		retrying := false
 		for {
 			select {
 			case <-pulseContext.Done():
 				return
 			case <-tick.C:
-				if err := resources.instances.HeartbeatInstance(pulseContext, apiInstance, heartbeatTTL); err != nil {
+			}
+			var err error
+			if recoverHeartbeat {
+				err = heartbeat.renew(pulseContext, publish, checkRuntime)
+			} else {
+				err = publish(pulseContext)
+			}
+			if pulseContext.Err() != nil {
+				return
+			}
+			if err != nil {
+				if !recoverHeartbeat || !scyllaAPIHeartbeatTransient(err) {
 					pulseErrors <- fmt.Errorf("renew ScyllaDB execution API heartbeat: %w", err)
 					return
 				}
+				if !retrying {
+					log.Printf("ScyllaDB execution API heartbeat unavailable; requests suspended: %v", err)
+				}
+				retrying = true
+				tick.Reset(scyllaAPIHeartbeatRetry)
+				continue
 			}
+			if retrying {
+				log.Print("ScyllaDB execution API heartbeat recovered; requests resumed")
+				retrying = false
+			}
+			tick.Reset(interval)
 		}
 	}()
 	select {

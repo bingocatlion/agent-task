@@ -55,6 +55,9 @@ type ExecutionHTTPStorage struct {
 	RunnerWorkspacePeerURL      string
 	RunnerWorkspaceControlToken string
 	BasicUser, BasicPass        string
+	// Ready optionally fences requests before authentication when the runtime
+	// cannot establish current storage authority.
+	Ready func() bool
 
 	ConversationDeliveries deliverystore.Conversation
 }

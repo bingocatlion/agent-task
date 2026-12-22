@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -377,7 +378,7 @@ func RequireMySQLScyllaRuntimeAllowed(ctx context.Context, session *gocql.Sessio
 		return nil
 	}
 	if err != nil {
-		return errors.New("could not verify ScyllaDB runtime is outside an offline MySQL import candidate")
+		return fmt.Errorf("could not verify ScyllaDB runtime is outside an offline MySQL import candidate: %w", err)
 	}
 	return errors.New("ScyllaDB execution candidate is reserved for offline MySQL import")
 }

@@ -96,7 +96,7 @@ func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 		user, credentialErr := h.resolveRequestUser(c.Request, true)
 		if h.authRequired() && protectedAccessPath(c.Request.URL.Path) && user == nil {
 			if credentialErr != nil {
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication service unavailable", "code": "credential_lookup_unavailable"})
+				respondCredentialLookupUnavailable(c)
 				return
 			}
 			c.Header("WWW-Authenticate", `Bearer realm="AgentFlow"`)
@@ -109,6 +109,18 @@ func (h *tokenHandlers) userAccessAuth() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func requireExecutionReady(ready func() bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !ready() {
+			respondCredentialLookupUnavailable(c)
+		}
+	}
+}
+
+func respondCredentialLookupUnavailable(c *gin.Context) {
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "authentication service unavailable", "code": "credential_lookup_unavailable"})
 }
 
 func isKnowledgeOAuthCallbackPath(path string) bool {

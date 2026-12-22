@@ -49,12 +49,26 @@
     "admitted_to_platform": false
   },
   "latest_completed_platform_coverage": {
-    "run": 51151499588,
-    "covered": 126184,
-    "total": 153839,
-    "percent": 82.0234,
-    "required_percent": 84.8,
-    "statements_missing": 4272
+    "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
+    "workflow_run": 51174052859,
+    "go_coverage_job": 158067148428,
+    "covered": 127175,
+    "total": 154033,
+    "percent": 82.56347665759935,
+    "minimum_percent": 84.8,
+    "minimum_covered": 130620,
+    "shortfall": 3445,
+    "comparison": {
+      "previous_run": 51151499588,
+      "previous_covered": 126184,
+      "previous_total": 153839,
+      "covered_count_change": 991,
+      "total_count_change": 194
+    },
+    "notification_relay_mongodb_job": {
+      "id": 158051097299,
+      "conclusion": "cancelled"
+    }
   },
   "combined_platform_coverage": {
     "run": 51167048114,
@@ -110,7 +124,7 @@
     "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
     "platform_run": 51174052859,
     "team_package_run": 51173695263,
-    "physical_recovery": "awaiting_verified_archive_transfer",
+    "physical_recovery": "verified_wireguard_preflight_transferring_exact_archive_via_server3",
     "team_package": {
       "run": 51173695263,
       "passed": true,
@@ -122,7 +136,8 @@
         "database_tls": "verify-full",
         "peer_tls_protocol": "TLSv1.3"
       }
-    }
+    },
+    "platform_gate": "failed_84_8_percent_threshold"
   },
   "mysql_native_contract_coverage_run": 51175091153,
   "browser_process_coverage": {

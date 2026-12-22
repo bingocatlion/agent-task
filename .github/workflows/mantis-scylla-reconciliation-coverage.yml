@@ -57,7 +57,7 @@ jobs:
       - name: Build the covered Execution and Go test binaries
         run: |
           work="$RUNNER_TEMP/scylla-reconciliation-coverage"
-          mkdir -p "$work/evidence" "$work/cli-counters" "$work/cli-smoke"
+          mkdir -p "$work/evidence" "$work/native" "$work/cli-counters" "$work/cli-setup-counters" "$work/cli-smoke"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           {
             printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$GITHUB_SHA" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
@@ -65,14 +65,23 @@ jobs:
           } > "$work/evidence/provenance.txt"
           # Instrument main so the standalone binary initializes the coverage writer.
           go build -mod=readonly -cover -covermode=set -coverpkg=agentflow/cmd/agentflow,agentflow/internal/... \
-            -o "$work/mantis-execution" ./cmd/agentflow
+            -o "$work/native/mantis-execution" ./cmd/agentflow
+          # Keep counters for fixture subprocesses with restricted environments separate.
+          cat > "$work/mantis-execution" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          work=${0%/*}
+          export GOCOVERDIR="${GOCOVERDIR:-$work/cli-setup-counters}"
+          exec "$work/native/mantis-execution" "$@"
+          SH
+          chmod 700 "$work/mantis-execution"
           GOCOVERDIR="$work/cli-smoke" "$work/mantis-execution" -h >/dev/null 2>&1
           go tool covdata textfmt -i="$work/cli-smoke" -o="$work/cli-smoke.cover"
           grep -Eq '^agentflow/cmd/agentflow/.* [1-9][0-9]*$' "$work/cli-smoke.cover"
           printf '%s\n' 'Standalone Execution emitted Go coverage during the isolated help probe.'
           go test -mod=readonly -c -covermode=set -coverpkg=agentflow/internal/... \
             -o "$work/agentflow-restore.test" ./cmd/agentflow
-          (cd "$work" && sha256sum mantis-execution agentflow-restore.test) > "$work/evidence/binaries.sha256"
+          (cd "$work" && sha256sum mantis-execution native/mantis-execution agentflow-restore.test) > "$work/evidence/binaries.sha256"
           cat > "$work/test-with-coverage" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail

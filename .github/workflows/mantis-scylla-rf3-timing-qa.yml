@@ -21,6 +21,14 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
       - name: Verify dispatch timing for shared and canceled requests
         run: |
           go test -mod=readonly -p=2 -race -count=1 -v ./internal/runstore/scylladb \

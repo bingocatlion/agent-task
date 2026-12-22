@@ -140,6 +140,10 @@ jobs:
             profile: mysql-mongodb-offline
           - mode: reverse
             profile: mysql-mongodb-reverse-test
+            cli_profile: mysql-mongodb-reverse-cli
+          - mode: reverse-native-issue
+            profile: mysql-mongodb-reverse-native-issue-test
+            cli_profile: mysql-mongodb-reverse-native-issue-cli
     env:
       MIGRATION_MODE: ${{ matrix.mode }}
     steps:
@@ -166,7 +170,7 @@ jobs:
           evidence="$RUNNER_TEMP/execution-migration-coverage"
           bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
           test -s "$evidence/coverage.out"
-          if [[ "$MIGRATION_MODE" == reverse ]]; then
+          if [[ "$MIGRATION_MODE" != forward ]]; then
             test -s "$evidence/cli-coverage.out"
           fi
       - name: Publish execution migration test coverage
@@ -180,10 +184,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Publish reverse migration CLI coverage
-        if: matrix.mode == 'reverse'
+        if: ${{ matrix.cli_profile != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: execution-storage-go-coverage-mysql-mongodb-reverse-cli
+          name: execution-storage-go-coverage-${{ matrix.cli_profile }}
           path: |
             ${{ runner.temp }}/execution-migration-coverage/cli-coverage.out
             ${{ runner.temp }}/execution-migration-coverage/provenance.txt
@@ -365,7 +369,7 @@ jobs:
         run: |
           echo 'Required execution storage coverage is incomplete.' >&2
           exit 1
-      - name: Require both execution migration coverage jobs
+      - name: Require all execution migration coverage jobs
         if: needs.execution-migration-coverage.result != 'success'
         run: |
           echo 'Required execution migration coverage is incomplete.' >&2
@@ -412,14 +416,17 @@ jobs:
           for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done
-          for profile in mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli; do
+          migration_profiles=(mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
+            mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli)
+          for profile in "${migration_profiles[@]}"; do
             artifact="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             filename=coverage.out
             mode=reverse
-            if [[ "$profile" == mysql-mongodb-offline ]]; then
-              mode=forward
-            fi
-            if [[ "$profile" == mysql-mongodb-reverse-cli ]]; then
+            case "$profile" in
+              mysql-mongodb-offline) mode=forward ;;
+              mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
+            esac
+            if [[ "$profile" == *-cli ]]; then
               filename=cli-coverage.out
             fi
             test -s "$artifact/$filename"
@@ -428,6 +435,14 @@ jobs:
             grep -Fxq 'phase=complete' "$artifact/status.txt"
             grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
             grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+            if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then
+              for file in mysql_migration_reverse_issue_rows.go mysql_migration_reverse_native_issues.go; do
+                awk -v file="agentflow/internal/runstore/mongodb/$file" '
+                  index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+                  END { exit !covered }
+                ' "$artifact/$filename"
+              done
+            fi
             profiles+=(--profile "$artifact/$filename")
           done
           arm="$RUNNER_TEMP/execution-scylla-reconciliation-coverage"

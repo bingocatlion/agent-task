@@ -24,7 +24,7 @@ var errFixedAdmissionEnqueueBusy = errors.New("ScyllaDB fixed admission enqueue 
 type fixedAdmissionEnqueueCoalescer struct {
 	mu      sync.Mutex
 	runners map[string]*fixedAdmissionEnqueueLane
-	write   func(context.Context, string, []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult
+	write   func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
 }
 
 type fixedAdmissionEnqueueLane struct {
@@ -47,7 +47,7 @@ type fixedAdmissionEnqueueCompletion struct {
 }
 
 func newFixedAdmissionEnqueueCoalescer(
-	write func(context.Context, string, []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult,
+	write func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult,
 ) *fixedAdmissionEnqueueCoalescer {
 	return &fixedAdmissionEnqueueCoalescer{runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
 }
@@ -133,6 +133,7 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 }
 
 func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixedAdmissionEnqueueLane) {
+	var confirmedHead fixedAdmissionHead
 	for {
 		batch := c.nextBatch(runnerID, lane)
 		if len(batch) == 0 {
@@ -160,7 +161,7 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 			ctx = context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, timings)
 		}
 		started := timings.start()
-		results := c.write(ctx, runnerID, entries)
+		results := c.write(ctx, runnerID, entries, &confirmedHead)
 		timings.record(fixedEnqueueBatchStage, started)
 		cancel()
 		for index, waiter := range live {

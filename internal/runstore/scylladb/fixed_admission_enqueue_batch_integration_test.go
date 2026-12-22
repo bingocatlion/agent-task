@@ -150,6 +150,46 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchIsolatesConflicts(t *testing.T
 	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 6, 0)
 }
 
+func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing.T) {
+	ctx, first, peer := testScyllaFixedAdmissionQueue(t)
+	const runnerID = "fixed-batch-confirmed-head"
+	var confirmedHead fixedAdmissionHead
+	enqueue := func(entry fixedAdmissionEnqueueEntry) (FixedAdmissionTicket, fixedAdmissionEnqueueTimings) {
+		t.Helper()
+		var timings fixedAdmissionEnqueueTimings
+		entries := []fixedAdmissionEnqueueEntry{entry}
+		timed := context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, &timings)
+		results := first.enqueueBatchWithConfirmedHead(timed, runnerID, entries, &confirmedHead)
+		return assertFixedEnqueueBatchTickets(t, runnerID, entries, results)[0], timings
+	}
+	firstTicket, cold := enqueue(testFixedAdmissionEnqueueEntry(t, "confirmed-head-first"))
+	if cold[fixedEnqueueHeadStage] <= 0 || confirmedHead.version <= 0 || firstTicket.Sequence != 1 {
+		t.Fatalf("initial batch did not record its confirmed head: %+v, %+v", cold, confirmedHead)
+	}
+	secondTicket, warm := enqueue(testFixedAdmissionEnqueueEntry(t, "confirmed-head-second"))
+	if warm[fixedEnqueueHeadStage] != 0 || warm[fixedEnqueueCASStage] <= 0 ||
+		warm[fixedEnqueueConflictStage] != 0 || secondTicket.Sequence != 2 {
+		t.Fatalf("uncontended batch did not reuse the confirmed head: %+v, %+v", warm, secondTicket)
+	}
+	if _, err := peer.Reserve(ctx, firstTicket, 1, fixedAdmissionTestOperation(t)); err != nil {
+		t.Fatal(err)
+	}
+	thirdEntry := testFixedAdmissionEnqueueEntry(t, "confirmed-head-third")
+	thirdTicket, refresh := enqueue(thirdEntry)
+	if refresh[fixedEnqueueHeadStage] <= 0 || refresh[fixedEnqueueConflictStage] <= 0 || thirdTicket.Sequence != 3 {
+		t.Fatalf("stale proposal did not fall back to the authoritative head: %+v, %+v", refresh, thirdTicket)
+	}
+	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 2, 1)
+	if head, found, err := peer.Head(ctx, runnerID); err != nil || !found || head != secondTicket {
+		t.Fatalf("peer reservation did not preserve FIFO: ticket=%+v found=%t err=%v", head, found, err)
+	}
+	replay, timings := enqueue(thirdEntry)
+	if replay != thirdTicket || timings[fixedEnqueueConflictStage] <= 0 || confirmedHead != (fixedAdmissionHead{}) {
+		t.Fatalf("replay changed the original receipt or carried an unconfirmed head: %+v, %+v, %+v", replay, timings, confirmedHead)
+	}
+	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 2, 1)
+}
+
 const fixedEnqueueBatchChildKeyspace = "MANTIS_EXECUTION_TEST_FIXED_ENQUEUE_BATCH_PEER_KEYSPACE"
 
 type fixedEnqueueBatchPeerEntry struct {

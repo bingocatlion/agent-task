@@ -112,7 +112,7 @@ func TestScyllaRecommissionFixtureSubmit(t *testing.T) {
 	runners := &RunnersRepo{session: session, registry: table(runnerRegistryTable), sessions: table(runnerSessionTable),
 		scopes: table(runnerByScopeTable), accounts: accounts, projects: projects}
 	queue := &FixedAdmissionQueue{session: session, table: table(fixedAdmissionQueueTable), heldIndex: true}
-	admission := &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners, coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatch)}
+	admission := &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners, coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead)}
 	runner, found := runners.Runner(workloadFixtureRunner)
 	if !found || runner.OwnerUserID != workloadFixtureOwner || !slices.Equal(runner.SharedProjectIDs, []string{dispatch.ProjectID}) ||
 		!runner.SupportsRecoverableWorkspaceCleanup() || runner.RunLimit != 1 {

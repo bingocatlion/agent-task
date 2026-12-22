@@ -18,7 +18,7 @@ func TestFixedAdmissionEnqueueCoalescerBatchesInArrivalOrder(t *testing.T) {
 		entered := make(chan []fixedAdmissionEnqueueEntry, 1)
 		release := make(chan struct{})
 		defer releaseEnqueueTestWrite(release)
-		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
 			entered <- entries
 			<-release
 			return enqueueTestReceipts(runnerID, entries)
@@ -53,13 +53,54 @@ func TestFixedAdmissionEnqueueCoalescerBatchesInArrivalOrder(t *testing.T) {
 	})
 }
 
+func TestFixedAdmissionEnqueueCoalescerDiscardsHeadWhenLaneDrains(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const runner = "batch-head-lane"
+		observed := make(chan int64, 3)
+		release := make(chan struct{})
+		defer releaseEnqueueTestWrite(release)
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string,
+			entries []fixedAdmissionEnqueueEntry, head *fixedAdmissionHead,
+		) []fixedAdmissionEnqueueResult {
+			observed <- head.version
+			<-release
+			head.version++
+			return enqueueTestReceipts(runnerID, entries)
+		})
+		ctx := context.Background()
+		first := startEnqueueTestCall(ctx, coalescer, runner, enqueueTestEntry(t, "head-first"))
+		if got := <-observed; got != 0 {
+			t.Fatalf("first batch got an existing head version %d", got)
+		}
+		second := startEnqueueTestCall(ctx, coalescer, runner, enqueueTestEntry(t, "head-second"))
+		synctest.Wait()
+		releaseEnqueueTestWrite(release)
+		if got := <-observed; got != 1 {
+			t.Fatalf("queued batch did not receive its lane's confirmed head: %d", got)
+		}
+		for _, result := range []<-chan fixedAdmissionEnqueueResult{first, second} {
+			if got := <-result; got.err != nil {
+				t.Fatal(got.err)
+			}
+		}
+		synctest.Wait()
+		third := startEnqueueTestCall(ctx, coalescer, runner, enqueueTestEntry(t, "head-next-lane"))
+		if got := <-observed; got != 0 {
+			t.Fatalf("new lane got the expired lane's head version %d", got)
+		}
+		if got := <-third; got.err != nil {
+			t.Fatal(got.err)
+		}
+	})
+}
+
 func TestFixedAdmissionEnqueueCoalescerRunnersFlushIndependently(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const runnerA, runnerB = "batch-a", "batch-b"
 		entered := make(chan string, 2)
 		release := make(chan struct{})
 		defer releaseEnqueueTestWrite(release)
-		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
 			entered <- runnerID
 			if runnerID == runnerA {
 				<-release
@@ -88,7 +129,7 @@ func TestFixedAdmissionEnqueueCoalescerReportsPerCallerWaitAndSharedWrite(t *tes
 		untimed := enqueueTestEntry(t, "untimed")
 		entered, release := make(chan struct{}), make(chan struct{})
 		defer releaseEnqueueTestWrite(release)
-		coalescer := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
 			timings, _ := ctx.Value(fixedAdmissionEnqueueTimingKey{}).(*fixedAdmissionEnqueueTimings)
 			if entries[0] == untimed {
 				if timings != nil {
@@ -152,7 +193,7 @@ func TestFixedAdmissionEnqueueCoalescerCancellationKeepsSharedWrite(t *testing.T
 		entered := make(chan context.Context, 1)
 		release := make(chan struct{})
 		defer releaseEnqueueTestWrite(release)
-		coalescer := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
 			entered <- ctx
 			<-release
 			return enqueueTestReceipts(runnerID, entries)
@@ -187,7 +228,7 @@ func TestFixedAdmissionEnqueueCoalescerCancellationKeepsSharedWrite(t *testing.T
 func TestFixedAdmissionEnqueueCoalescerReturnsOnlyMatchingReceipts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const runner = "batch-receipts"
-		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+		coalescer := newFixedAdmissionEnqueueCoalescer(func(_ context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry, _ *fixedAdmissionHead) []fixedAdmissionEnqueueResult {
 			results := enqueueTestReceipts(runnerID, entries)
 			results[0].ticket.OperationID = entries[1].op
 			results[1].err = ErrFixedAdmissionCommitUnknown

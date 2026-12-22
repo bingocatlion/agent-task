@@ -45,7 +45,7 @@ func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, 
 		return nil, err
 	}
 	return &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
-		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatch),
+		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead),
 		submitTargetOpens: closedReadCohort[string, fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]]{
 			prepareContext: fixedAdmissionRunnerReadContext,
 		},

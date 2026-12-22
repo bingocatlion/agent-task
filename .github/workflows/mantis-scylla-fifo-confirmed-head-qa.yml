@@ -1,0 +1,90 @@
+name: ScyllaDB FIFO confirmed head QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-fifo-confirmed-head-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  fifo-confirmed-head:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify FIFO batching and lane lifetime with the race detector
+        run: |
+          go test -mod=readonly -p=2 -race -count=1 -v ./internal/runstore/scylladb \
+            -run '^TestFixedAdmissionEnqueueCoalescer'
+      - name: Verify same-partition CAS, fallback and FIFO recovery on real ScyllaDB
+        run: bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/fifo" enqueue
+      - name: Preserve the real ScyllaDB verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: scylladb-fifo-confirmed-head-verdict
+          path: |
+            ${{ runner.temp }}/fifo/test-summary.json
+            ${{ runner.temp }}/fifo/test-plan.json
+            ${{ runner.temp }}/fifo/status.txt
+            ${{ runner.temp }}/fifo/provenance.txt
+          if-no-files-found: ignore
+      - name: Build and identify the release-mode Execution and Runner binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          test "$(go env GOVERSION)" = go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-capacity-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" | tee "$package/$name.buildinfo"
+            grep -F "vcs.revision=$GITHUB_SHA" "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then
+              printf 'Coverage instrumentation is invalid for capacity measurements.\n' >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\n' "$GITHUB_SHA" "$(git rev-parse 'HEAD^{tree}')"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -T2 -q -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - name: Publish the exact Linux capacity binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-fifo-confirmed-head-binaries
+          path: ${{ runner.temp }}/mantis-capacity-artifact
+          compression-level: 0
+          if-no-files-found: error

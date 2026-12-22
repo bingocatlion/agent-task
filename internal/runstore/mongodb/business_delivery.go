@@ -63,13 +63,8 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		in.Projects, in.Domains = projects, domains
 		return in, nil
 	}
-	in := analyticsreport.BusinessDeliveryInput{Filter: filter, Projects: projects, Domains: domains}
-	if r.insights != nil {
-		var err error
-		in.External, err = r.insights.readInsightExecutions(ctx, filter)
-		if err != nil {
-			return zero, err
-		}
+	if r.reportArchive.projectID != "" && slices.Contains(filter.ProjectIDs, r.reportArchive.projectID) {
+		return zero, unavailableBusinessReportHistory()
 	}
 	var issues []domain.Issue
 	issuesRepo := IssuesRepo{db: r.db}
@@ -78,7 +73,22 @@ func (r *DeliveryRepo) readBusinessDeliveryInput(ctx context.Context, filter dom
 		if err != nil {
 			return zero, err
 		}
+		// An Issue edit can move a source Issue while retaining its delivery
+		// fields. Its original identity comes from the verified stage proof.
+		for _, issue := range rows {
+			if _, imported := r.reportArchive.issueIDs[issue.ID]; imported {
+				return zero, unavailableBusinessReportHistory()
+			}
+		}
 		issues = append(issues, rows...)
+	}
+	in := analyticsreport.BusinessDeliveryInput{Filter: filter, Projects: projects, Domains: domains}
+	if r.insights != nil {
+		var err error
+		in.External, err = r.insights.readInsightExecutions(ctx, filter)
+		if err != nil {
+			return zero, err
+		}
 	}
 	states, err := r.readBusinessMRDocs(ctx, issues)
 	if err != nil {

@@ -18,6 +18,33 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+// A stage receipt identifies the source project and the original Issue
+// addresses, but the transfer contains neither the source MR nor Insight
+// ledger. A native report cannot fill those gaps from the archived Issue.
+type businessReportArchive struct {
+	projectID string
+	issueIDs  map[string]struct{}
+}
+
+func (stage mysqlMongoVerifiedStage) businessReportArchive() businessReportArchive {
+	if stage.ProjectID == "" {
+		return businessReportArchive{}
+	}
+	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(stage.proof.anchors)+1)}
+	if stage.proof.originalIssueID != "" {
+		archive.issueIDs[stage.proof.originalIssueID] = struct{}{}
+	}
+	for _, anchor := range stage.proof.anchors {
+		archive.issueIDs[anchor.ID] = struct{}{}
+	}
+	return archive
+}
+
+func unavailableBusinessReportHistory() error {
+	return apperr.New(apperr.Unavailable, "业务域报表缺少已验证的迁移历史").
+		With("code", "business_report_history_unavailable")
+}
+
 // BusinessDomainReport exposes the shared report only when its authorized
 // snapshot accounts for every material source used by the response.
 func (r *DeliveryRepo) BusinessDomainReport(ctx context.Context, selection string, filter domain.AnalyticsFilter, actor projectstore.BusinessReportActor) (domain.BusinessDomainReport, error) {
@@ -58,10 +85,6 @@ func (r *DeliveryRepo) BusinessReportInput(ctx context.Context, selection string
 		projects, domains, err := r.readBusinessReportScope(ctx, selection, actor)
 		if err != nil {
 			return zero, err
-		}
-		if len(projects) > 0 && r.businessReportHistoryUnavailable {
-			return zero, apperr.New(apperr.Unavailable, "业务域报表缺少已验证的迁移历史").
-				With("code", "business_report_history_unavailable")
 		}
 		scope := filter
 		scope.ProjectIDs = make([]string, 0, len(projects))

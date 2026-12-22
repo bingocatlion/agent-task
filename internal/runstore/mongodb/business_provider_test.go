@@ -92,9 +92,9 @@ func TestMongoBusinessNativeProviderThreeRepositories(t *testing.T) {
 		len(published.BusinessDomains) != 1 || published.BusinessDomains[0].Delivered != 1 {
 		t.Fatalf("complete provider report: %+v %v", published, err)
 	}
-	ledger.businessReportHistoryUnavailable = true
+	ledger.reportArchive = businessReportArchive{projectID: issue.ProjectID}
 	mustBeUnavailable("business_report_history_unavailable")
-	ledger.businessReportHistoryUnavailable = false
+	ledger.reportArchive = businessReportArchive{}
 
 	// Keep the same host key, URL, and merged state. A different local
 	// binding must remove both the merge clock sample and delivery proof.

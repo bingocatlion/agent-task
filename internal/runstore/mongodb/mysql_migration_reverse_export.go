@@ -116,7 +116,7 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 		if nativeIssues != nil {
 			format = executionstorage.MongoMySQLReverseNativeIssueFormat
 		}
-		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage, nativeIssues)
+		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage.MySQLMongoProjectReceipt, nativeIssues)
 		if err != nil {
 			return zero, err
 		}

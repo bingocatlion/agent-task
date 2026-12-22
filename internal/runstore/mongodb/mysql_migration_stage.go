@@ -60,6 +60,11 @@ type MySQLMongoProjectReceipt struct {
 	TargetWriteAuthorized      bool      `json:"targetWriteAuthorized" bson:"target_write_authorized"`
 }
 
+type mysqlMongoVerifiedStage struct {
+	MySQLMongoProjectReceipt
+	proof mysqlMongoIssueDispatchProof
+}
+
 type mysqlMongoJournalReceipt struct {
 	ID                       string `bson:"_id"`
 	MySQLMongoProjectReceipt `bson:",inline"`
@@ -223,45 +228,47 @@ func checkMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTar
 }
 
 func readMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoProjectMigration) (MySQLMongoProjectReceipt, error) {
-	return validateMySQLMongoProjectReceipt(ctx, target, intent, true)
+	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent, true)
+	return stage.MySQLMongoProjectReceipt, err
 }
 
 func validateMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoProjectMigration,
 	checkNative bool,
-) (MySQLMongoProjectReceipt, error) {
+) (mysqlMongoVerifiedStage, error) {
+	var zero mysqlMongoVerifiedStage
 	var record mysqlMongoJournalReceipt
 	err := target.journal.FindOne(ctx, idFilter(mysqlMongoReceiptID)).Decode(&record)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return MySQLMongoProjectReceipt{}, nil
+		return zero, nil
 	}
 	if err != nil || record.Kind != "mysql-mongodb-project-stage" || !record.validVersionCoverage() ||
 		target.catalogVersion == mysqlMongoLegacyCatalogVersion && record.Version != executionstorage.MySQLMongoProjectExportVersion ||
 		record.MySQLMongoProjectMigration != intent || record.TargetWriteAuthorized || !mongoMigrationSHA(record.NativeSHA256) ||
 		record.ProofRowCount <= 0 || record.CompletedAt.IsZero() {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration receipt conflicts with the exact candidate or source batch")
+		return zero, errors.New("MongoDB migration receipt conflicts with the exact candidate or source batch")
 	}
 	var claim mysqlMongoJournalClaim
 	if err := target.journal.FindOne(ctx, idFilter(mysqlMongoClaimID)).Decode(&claim); err != nil ||
 		claim.MySQLMongoProjectMigration != intent {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration candidate claim differs from its receipt")
+		return zero, errors.New("MongoDB migration candidate claim differs from its receipt")
 	}
 	proof, err := readMySQLMongoProof(ctx, target.journal, record.MySQLMongoProjectReceipt)
 	if err != nil {
-		return MySQLMongoProjectReceipt{}, err
+		return zero, err
 	}
 	if checkNative {
 		digest, err := digestMySQLMongoNative(ctx, target.execution, record.Version)
 		if err != nil || digest != record.NativeSHA256 {
-			return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration native candidate data differs from its receipt")
+			return zero, errors.New("MongoDB migration native candidate data differs from its receipt")
 		}
 		if err := verifyMySQLMongoIssueDispatchProof(ctx, target, record.MySQLMongoProjectReceipt, proof); err != nil {
-			return MySQLMongoProjectReceipt{}, err
+			return zero, err
 		}
 		if err := verifyMySQLMongoOriginalIssueArchiveReadback(ctx, target.execution, proof.issueArchive); err != nil {
-			return MySQLMongoProjectReceipt{}, err
+			return zero, err
 		}
 	}
-	return record.MySQLMongoProjectReceipt, nil
+	return mysqlMongoVerifiedStage{MySQLMongoProjectReceipt: record.MySQLMongoProjectReceipt, proof: proof}, nil
 }
 
 func (receipt MySQLMongoProjectReceipt) validVersionCoverage() bool {
@@ -500,6 +507,13 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 			issueProof.runIDs = append(issueProof.runIDs, runID)
 		case "dispatch":
 			dispatchCount++
+		case "issue_scope":
+			var project []string
+			if receipt.Version != executionstorage.MySQLMongoProjectExportVersion || row.SourceID == "" || issueProof.originalIssueID != "" ||
+				json.Unmarshal(row.Data, &project) != nil || len(project) != 1 || project[0] != receipt.ProjectID {
+				return issueProof, errors.New("MongoDB migration journal has an invalid original Issue scope")
+			}
+			issueProof.originalIssueID = row.SourceID
 		case "issue_dispatch_attempt", "issue_dispatch_task", "issue_dispatch_anchor":
 			if receipt.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || issueProof.collect(proofRow) != nil {
 				return issueProof, errors.New("MongoDB migration journal has invalid versioned Issue dispatch proof")

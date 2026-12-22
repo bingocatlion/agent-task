@@ -27,27 +27,28 @@ func (intent MySQLMongoRuntimeIntent) Validate() error {
 	return nil
 }
 
-func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, intent MySQLMongoRuntimeIntent, catalogVersion int) (int, error) {
+func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, intent MySQLMongoRuntimeIntent, catalogVersion int) (mysqlMongoVerifiedStage, error) {
+	var zero mysqlMongoVerifiedStage
 	if err := intent.Validate(); err != nil {
-		return 0, err
+		return zero, err
 	}
 	db = executionDatabase(db)
 	identity, err := IdentifyMySQLMongoCandidate(ctx, db, intent.JournalDatabase)
 	if err != nil || identity != intent.CandidateIdentitySHA256 {
-		return 0, errors.New("MongoDB candidate runtime identity differs from its configured SHA-256")
+		return zero, errors.New("MongoDB candidate runtime identity differs from its configured SHA-256")
 	}
 	if _, err := mysqlMongoCollectionUUID(ctx, db, mysqlMongoRuntimeFence); err != nil {
-		return 0, errors.New("MongoDB candidate runtime requires the preinstalled execution fence")
+		return zero, errors.New("MongoDB candidate runtime requires the preinstalled execution fence")
 	}
 	journalDB := executionDatabase(db.Client().Database(intent.JournalDatabase))
 	names, err := journalDB.ListCollectionNames(ctx, bson.D{})
 	if err != nil || !slices.Equal(names, []string{mysqlMongoJournal}) {
-		return 0, errors.New("MongoDB candidate runtime requires a dedicated migration journal database")
+		return zero, errors.New("MongoDB candidate runtime requires a dedicated migration journal database")
 	}
 	target := mongoMigrationTarget{execution: db, journal: journalDB.Collection(mysqlMongoJournal)}
 	type runtimeAuthorization struct {
-		decision     MySQLMongoHandoffReceipt
-		stageVersion int
+		decision MySQLMongoHandoffReceipt
+		stage    mysqlMongoVerifiedStage
 	}
 	authorization, err := transaction(ctx, db.Client(), func(ctx context.Context) (runtimeAuthorization, error) {
 		if err := checkMySQLMongoRuntimeFence(ctx, db, identity, intent.JournalDatabase); err != nil {
@@ -73,14 +74,14 @@ func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, inte
 		if err != nil {
 			return runtimeAuthorization{}, err
 		}
-		return runtimeAuthorization{decision: receipt, stageVersion: stage.Version}, nil
+		return runtimeAuthorization{decision: receipt, stage: stage}, nil
 	})
 	if err != nil {
-		return 0, err
+		return zero, err
 	}
 	collections, err := mysqlMongoCatalogCollections(catalogVersion)
 	if err != nil {
-		return 0, errors.New("could not verify the MongoDB candidate runtime execution catalog")
+		return zero, errors.New("could not verify the MongoDB candidate runtime execution catalog")
 	}
 	receipt := authorization.decision
 	candidate := receipt.Intent.Candidate
@@ -93,12 +94,15 @@ func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, inte
 		}
 		return allowedMySQLMongoRuntimePrivilege(candidate, collections, resource, action)
 	}); err != nil {
-		return 0, err
+		return zero, err
 	}
 	if !heartbeat["insert"] || !heartbeat["update"] || !heartbeat["remove"] {
-		return 0, errors.New("MongoDB candidate runtime lacks its exact Worker heartbeat privileges")
+		return zero, errors.New("MongoDB candidate runtime lacks its exact Worker heartbeat privileges")
 	}
-	return authorization.stageVersion, checkMySQLMongoDecisionIsolation(ctx, db, receipt, true)
+	if err := checkMySQLMongoDecisionIsolation(ctx, db, receipt, true); err != nil {
+		return zero, err
+	}
+	return authorization.stage, nil
 }
 
 func allowedMySQLMongoRuntimePrivilege(candidate MySQLMongoCandidate, collections map[string]bool, resource bson.Raw, action string) bool {

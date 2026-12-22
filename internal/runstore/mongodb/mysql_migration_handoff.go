@@ -279,17 +279,17 @@ func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQ
 
 func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
 	checkNative bool,
-) (MySQLMongoProjectReceipt, error) {
+) (mysqlMongoVerifiedStage, error) {
 	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent.Stage, checkNative)
 	if err != nil {
-		return MySQLMongoProjectReceipt{}, err
+		return mysqlMongoVerifiedStage{}, err
 	}
 	if stage.Kind == "" {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB handoff requires the exact committed project stage")
+		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff requires the exact committed project stage")
 	}
-	digest, err := hashMySQLMongoReport(stage)
+	digest, err := hashMySQLMongoReport(stage.MySQLMongoProjectReceipt)
 	if err != nil || intent.VerifiedStageSHA256 != digest {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")
+		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")
 	}
 	return stage, nil
 }

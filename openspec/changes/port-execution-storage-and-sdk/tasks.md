@@ -35,6 +35,7 @@
   - 同次 CI 的两项 ScyllaDB 恢复专项与四项 MySQL 并发派发用例已通过。PostgreSQL v2 在反向计划检查退出，未进入候选写入，资源已清理。将补充安全诊断字段复验具体断言。四类真实执行覆盖与既有汇总离线去重后新增 375 条，得到 82.2672% 的估算值。最新正式汇总仍为 82.0234%。 [MySQL 真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51167048114/job/158026943741) [PostgreSQL 失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51167048114/job/158026943915)
   - PostgreSQL v2 诊断版的四项真实检查均通过，覆盖反向计划、MySQL 候选写入、读回与资源清理。前一次失败在此次未复现。队头复用已并入发布候选 7c6ed3e4，整仓 Platform 和 Linux 团队包正在对同一提交验收。 [PostgreSQL 真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51172191888) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51174052859) [Linux 团队包](https://github.com/bingocatlion/agent-task/actions/runs/51173695263)
   - 同一提交的 Linux 团队包校验与 PostgreSQL Hub 容量已通过。两个 Docker 网络命名空间内的 Hub 经认证 TLS 直连 PostgreSQL，1,280 次写入全部成功，服务端写入 p95 为 72.94 ms。该夹具部署在同一台主机。物理 ScyllaDB 复验正在准备同一制品。 [团队包和容量](https://github.com/bingocatlion/agent-task/actions/runs/51173695263)
+  - 全浏览器独立验收覆盖 409/479 条路由，认证 API 和 Playwright 路径已通过，平台进程输出 set 模式 Go 覆盖资料。独立 MySQL 真库验收按预期完成 14 项测试事件，补充验证租约接管、旧租约围栏、产物断点上传和日志与遥测分页。 [浏览器验收](https://github.com/bingocatlion/agent-task/actions/runs/51172558270) [MySQL 真库](https://github.com/bingocatlion/agent-task/actions/runs/51175091153)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

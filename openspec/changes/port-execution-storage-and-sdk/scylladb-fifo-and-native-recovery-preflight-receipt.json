@@ -124,5 +124,20 @@
       }
     }
   },
-  "mysql_native_contract_coverage_run": 51175091153
+  "mysql_native_contract_coverage_run": 51175091153,
+  "browser_process_coverage": {
+    "run": 51172558270,
+    "routes_covered": 409,
+    "total_routes": 479,
+    "set_mode_profile_verified": true,
+    "isolated": true
+  },
+  "mysql_native_contract_coverage": {
+    "run": 51175091153,
+    "source": "aa1904469e72584a9137200f4cf01bdb0917f17a",
+    "passed_events": 14,
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "isolated": true
+  }
 }

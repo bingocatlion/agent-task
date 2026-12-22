@@ -23,7 +23,7 @@ jobs:
           test -s "$evidence/coverage.out"
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
           grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
-          test "$(jq '.required_tests_passed | unique | length' "$evidence/test-summary.json")" = 14
+          test "$(jq '.required_tests_passed | unique | length' "$evidence/test-summary.json")" = 22
           printf '%s\n' "$GITHUB_SHA" > "$evidence/candidate-sha.txt"
       - name: Retain real MySQL profile and safe verdict
         if: ${{ !cancelled() }}

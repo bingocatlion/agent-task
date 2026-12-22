@@ -177,7 +177,7 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, scenario mongoNotifi
 	request(http.MethodPost, "/api/notification-bots", botInput, owner, http.StatusOK, &bot)
 	botPath := "/api/notification-bots/" + bot.ID
 	var bindingID string
-	if bindThroughStream {
+	if scenario.bindThroughStream {
 		bindingID = testDingTalkExecutionBinding(t, ctx, provider, server.URL, botPath, owner, reviewer, viewer, outsider)
 		bot, err = stores.Notifications.NotificationBot(bot.ID)
 		if err != nil || bot.TenantState != domain.BotTenantLocked {

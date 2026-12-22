@@ -205,7 +205,15 @@ jobs:
           for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done
-          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min"
+          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
+      - name: Preserve per-file Go coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-go-file-coverage
+          path: ${{ runner.temp }}/go-file-coverage.tsv
+          if-no-files-found: ignore
+          overwrite: true
       - name: Preserve Go coverage profiles
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

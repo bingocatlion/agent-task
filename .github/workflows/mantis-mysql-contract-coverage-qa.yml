@@ -1,0 +1,39 @@
+name: Authenticated MySQL execution contract coverage QA
+on:
+  push:
+    branches: [codex/mantis-mysql-contract-coverage-qa]
+permissions:
+  contents: read
+jobs:
+  mysql-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify independently bootstrapped InnoDB execution contracts
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          bash e2e/mantis/execution-mysql-coverage-ci.sh "$evidence"
+          test -s "$evidence/coverage.out"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          test "$(jq '.required_tests_passed | unique | length' "$evidence/test-summary.json")" = 14
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/candidate-sha.txt"
+      - name: Retain real MySQL profile and safe verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-native-contract-coverage
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/coverage.out
+            ${{ runner.temp }}/execution-storage-coverage/candidate-sha.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/image.txt
+          if-no-files-found: error

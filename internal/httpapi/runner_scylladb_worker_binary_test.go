@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -18,6 +19,8 @@ import (
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
 	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
 )
 
 const scyllaBinaryWorkerPrefix = "fixture-native-scylla-worker"
@@ -373,15 +376,34 @@ func verifyScyllaWorkerBinaryLeavesUnsupportedQueued(t *testing.T, f *scyllaRunn
 		{ID: "shell", Type: "script", Script: "printf unsupported"},
 		{ID: "other", Type: "script", Script: "printf unsupported"},
 	}
+	workflow.Edges = nil
 	execution := original.ExecutionContext
 	execution.RunID, execution.TraceID = "", ""
-	run, created, err := admission.Submit(f.ctx, domain.Run{WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "queued",
+	proposed := domain.Run{WorkflowID: workflow.ID, WorkflowSnapshot: workflow, Status: "queued",
 		ExecutionContext: execution, Nodes: map[string]*domain.NodeRun{
 			"shell": {NodeID: "shell", Status: "pending"}, "other": {NodeID: "other", Status: "pending"},
-		},
-	}, runstore.Dispatch{ProjectID: scyllaRunnerProjectID, DispatchKey: "worker-binary-unsupported", Fingerprint: strings.Repeat("b", 64)})
+		}}
+	dispatch := runstore.Dispatch{ProjectID: scyllaRunnerProjectID, DispatchKey: "worker-binary-unsupported", Fingerprint: strings.Repeat("b", 64)}
+	if _, created, err := admission.Submit(f.ctx, proposed, dispatch); created || !errors.Is(err, scylladb.ErrFixedNativeScriptUnsupported) {
+		t.Fatalf("current admission accepted an unsupported workflow: created=%t error=%v", created, err)
+	}
+
+	// A retained queue offer can predate the current admission check. Install
+	// the original command and ticket in the fixture before checking the Worker.
+	run, created, err := f.runs.CreateFixedAdmissionRun(f.ctx, proposed, dispatch)
 	if err != nil || !created {
-		t.Fatalf("could not queue the valid but unsupported multi-node workflow: %v", err)
+		t.Fatalf("could not seed the retained unsupported run: %v", err)
+	}
+	operation, err := gocql.RandomUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := queue.Enqueue(f.ctx, execution.ExecutionRunnerID, run.ID, operation)
+	if err != nil {
+		t.Fatalf("could not seed the retained unsupported queue offer: %v", err)
+	}
+	if _, err := f.runs.AttachFixedRunTicket(f.ctx, queued); err != nil {
+		t.Fatalf("could not attach the retained unsupported queue offer: %v", err)
 	}
 	// Several configured Worker poll cycles allow the only queued head to
 	// be seen with a free Runner slot before we inspect its authority.

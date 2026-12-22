@@ -91,7 +91,48 @@
       }
     ],
     "verification_blocker": "native_cli_coverage_not_collected",
-    "native_cli_rerun": 51200845674
+    "native_cli_rerun": {
+      "run": 51200845674,
+      "candidate_sha": "76b11587e72b482cfb8a9ffe3c7ab25c2a495d87",
+      "results": [
+        {
+          "mode": "abort",
+          "job": 158143232721,
+          "test_events": 5,
+          "runtime_witnesses": 1,
+          "verified": true,
+          "cleanup_exit": 0,
+          "exact_cli_files": {
+            "agentflow/internal/executionstorage/mysql_migration_reverse_handoff.go": {
+              "covered": 137,
+              "statements": 182
+            },
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go": {
+              "covered": 22,
+              "statements": 112
+            }
+          }
+        },
+        {
+          "mode": "authorize",
+          "job": 158143232838,
+          "test_events": 5,
+          "runtime_witnesses": 1,
+          "verified": true,
+          "cleanup_exit": 0,
+          "exact_cli_files": {
+            "agentflow/internal/executionstorage/mysql_migration_reverse_handoff.go": {
+              "covered": 138,
+              "statements": 182
+            },
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go": {
+              "covered": 39,
+              "statements": 112
+            }
+          }
+        }
+      ]
+    }
   },
   "sharded_mongodb_rerun": {
     "run": 51200630475,
@@ -144,6 +185,24 @@
   },
   "offline_history_candidate": {
     "run": 51200935598,
-    "candidate_sha": "8a439c2dc3b2e5a1615b0eb20fad6d56b39dfa90"
+    "candidate_sha": "8a439c2dc3b2e5a1615b0eb20fad6d56b39dfa90",
+    "results": [
+      {
+        "history": "insight",
+        "job": 158143534179,
+        "selector": "TestMySQLMongoInsightHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 11
+      },
+      {
+        "history": "mr",
+        "job": 158143534794,
+        "selector": "TestMySQLMongoMRHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 9
+      }
+    ]
   }
 }

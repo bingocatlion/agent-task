@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package executionstorage
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"agentflow/internal/insightstore"
+)
+
+// MySQLMongoHistoryProof identifies the source snapshot and archive coverage
+// from the independently approved project stage.
+type MySQLMongoHistoryProof struct {
+	ProjectID       string
+	ProjectVersion  int
+	SourceSHA256    string
+	MRVersion       int
+	MRRowCount      int
+	InsightVersion  int
+	InsightRowCount int
+}
+
+// MySQLMongoProjectHistory preserves provenance independently of mutable
+// target Issues and Insight sources. A zero version means there was no archive
+// for that ledger. A nonzero version with zero rows is explicit empty coverage
+// of that version's extraction scope.
+type MySQLMongoProjectHistory struct {
+	ProjectID      string
+	SourceSHA256   string
+	MRVersion      int
+	MR             []MySQLMongoHistoricalMR
+	InsightVersion int
+	Insight        []MySQLMongoHistoricalInsight
+}
+
+// MySQLMongoHistoricalMR is an original Issue-linked row from MySQL.
+// Its state and clocks describe the source ledger. They cannot stand in for a
+// native provider poll, repository snapshot or confirmed delivery.
+type MySQLMongoHistoricalMR struct {
+	ProjectID    string
+	IssueID      string
+	MRProject    string
+	MRIID        int64
+	State        sql.NullString
+	TargetBranch sql.NullString
+	MergedAt     sql.NullTime
+	CheckedAt    sql.NullTime
+}
+
+// MySQLMongoHistoricalInsight preserves both same-source identity keys and
+// the as-ingested user. A destination source with a new ID needs separate
+// evidence of its relationship to this source before duplicate detection.
+type MySQLMongoHistoricalInsight struct {
+	Observation   insightstore.Execution
+	ExecutionKey  string
+	ContentSHA256 string
+	ReceivedAt    time.Time
+	URLOmitted    bool
+}
+
+// ReadMySQLMongoProjectHistory verifies the whole ordered source proof before
+// decoding either archive. expected must come from the verified stage intent,
+// outside the proof rows. Matching row shape alone cannot authorize the data.
+func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLMongoProofRow) (MySQLMongoProjectHistory, error) {
+	var zero MySQLMongoProjectHistory
+	if expected.ProjectID == "" || strings.TrimSpace(expected.ProjectID) != expected.ProjectID ||
+		!migrationDigestPattern.MatchString(expected.SourceSHA256) {
+		return zero, errors.New("MongoDB migration history requires an exact approved source proof")
+	}
+	digest, err := HashMySQLMongoProjectRowsForVersion(expected.ProjectVersion, rows)
+	if err != nil || digest != expected.SourceSHA256 {
+		return zero, errors.New("MongoDB migration typed source proof differs from its receipt")
+	}
+	history := MySQLMongoProjectHistory{
+		ProjectID: expected.ProjectID, SourceSHA256: expected.SourceSHA256,
+		MRVersion: expected.MRVersion, InsightVersion: expected.InsightVersion,
+	}
+	prefix, err := verifyMySQLMongoInsightHistoryProof(expected.ProjectID, expected.InsightVersion, expected.InsightRowCount, rows,
+		func(record mysqlMongoInsightHistoryExecution) {
+			history.Insight = append(history.Insight, MySQLMongoHistoricalInsight{
+				Observation: insightstore.Execution{ID: record.ID, SourceID: record.SourceID, ProjectID: record.ProjectID,
+					UserID: record.UserID, Value: record.Execution},
+				ExecutionKey: record.ExecutionKey, ContentSHA256: record.ContentSHA256,
+				ReceivedAt: record.ReceivedAt, URLOmitted: record.URLOmitted,
+			})
+		})
+	if err != nil {
+		return zero, err
+	}
+	err = verifyMySQLMongoMRHistoryProof(expected.ProjectID, expected.MRVersion, expected.MRRowCount, prefix,
+		func(row mysqlMongoMRHistoryState) {
+			history.MR = append(history.MR, MySQLMongoHistoricalMR{
+				ProjectID: row.ProjectID, IssueID: row.IssueID, MRProject: row.MRProject, MRIID: row.MRIID,
+				State: row.State, TargetBranch: row.TargetBranch, MergedAt: row.MergedAt, CheckedAt: row.CheckedAt,
+			})
+		})
+	if err != nil {
+		return zero, err
+	}
+	return history, nil
+}

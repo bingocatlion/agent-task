@@ -18,9 +18,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// A stage receipt identifies the source project and the original Issue
-// addresses, but the transfer contains neither the source MR nor Insight
-// ledger. A native report cannot fill those gaps from the archived Issue.
+// A stage can identify moved Issues even when their delivery evidence is
+// incomplete. Keep those Issues outside native-only reporting until a verified
+// historical projection can account for all material delivery evidence.
 type businessReportArchive struct {
 	projectID string
 	issueIDs  map[string]struct{}
@@ -30,12 +30,17 @@ func (stage mysqlMongoVerifiedStage) businessReportArchive() businessReportArchi
 	if stage.ProjectID == "" {
 		return businessReportArchive{}
 	}
-	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(stage.proof.anchors)+1)}
+	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(stage.proof.anchors)+len(stage.proof.history.MR)+1)}
 	if stage.proof.originalIssueID != "" {
 		archive.issueIDs[stage.proof.originalIssueID] = struct{}{}
 	}
 	for _, anchor := range stage.proof.anchors {
 		archive.issueIDs[anchor.ID] = struct{}{}
+	}
+	for _, observation := range stage.proof.history.MR {
+		if observation.ProjectID == stage.ProjectID {
+			archive.issueIDs[observation.IssueID] = struct{}{}
+		}
 	}
 	return archive
 }

@@ -528,17 +528,15 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 		len(issueProof.ledger.Attempts) != receipt.IssueDispatchAttemptCount || len(issueProof.ledger.Tasks) != receipt.IssueDispatchTaskCount {
 		return issueProof, errors.New("MongoDB migration journal proof row count differs from its receipt")
 	}
-	digest, err := executionstorage.HashMySQLMongoProjectRowsForVersion(receipt.Version, rows)
-	if err != nil || digest != receipt.SourceSHA256 {
-		return issueProof, errors.New("MongoDB migration typed source proof differs from its receipt")
-	}
-	legacyRows, err := executionstorage.VerifyMySQLMongoInsightHistoryProof(receipt.ProjectID, receipt.InsightHistoryVersion, receipt.InsightHistoryRowCount, rows)
+	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
+		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,
+		MRVersion: receipt.MRHistoryVersion, MRRowCount: receipt.MRHistoryRowCount,
+		InsightVersion: receipt.InsightHistoryVersion, InsightRowCount: receipt.InsightHistoryRowCount,
+	}, rows)
 	if err != nil {
-		return issueProof, err
+		return mysqlMongoIssueDispatchProof{}, err
 	}
-	if err := executionstorage.VerifyMySQLMongoMRHistoryProof(receipt.ProjectID, receipt.MRHistoryVersion, receipt.MRHistoryRowCount, legacyRows); err != nil {
-		return issueProof, err
-	}
+	issueProof.history = history
 	return issueProof, validateMySQLMongoOriginalIssueArchive(receipt, issueProof)
 }
 

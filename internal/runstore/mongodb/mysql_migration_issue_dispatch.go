@@ -159,6 +159,7 @@ func issueDispatchAnchorMatches(anchor executionstorage.MySQLIssueDispatchAnchor
 
 type mysqlMongoIssueDispatchProof struct {
 	originalIssueID string
+	history         executionstorage.MySQLMongoProjectHistory
 	issueArchive    []mysqlMongoOriginalIssueBSON
 	ledger          executionstorage.MySQLIssueDispatchLedger
 	anchors         []executionstorage.MySQLIssueDispatchAnchor

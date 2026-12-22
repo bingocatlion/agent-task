@@ -136,6 +136,10 @@ func (b *mysqlMongoProjectExportBuilder) collectMRHistory(ctx context.Context, p
 // VerifyMySQLMongoMRHistoryProof validates the exact archive trailer from a
 // separately read stage journal. The caller also verifies the source digest.
 func VerifyMySQLMongoMRHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow) error {
+	return verifyMySQLMongoMRHistoryProof(projectID, version, expected, rows, nil)
+}
+
+func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow, collect func(mysqlMongoMRHistoryState)) error {
 	if version == 0 {
 		for _, row := range rows {
 			if row.Kind == mysqlMongoMRHistoryHeader || row.Kind == mysqlMongoMRHistoryRow {
@@ -167,6 +171,9 @@ func VerifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 			return errors.New("MongoDB migration journal has unexpected MR history cells")
 		}
 		previous = payload[0]
+		if collect != nil {
+			collect(previous)
+		}
 	}
 	coverage := rows[len(rows)-1]
 	exact, err := json.Marshal([]any{version, mysqlMongoMRHistoryScope, expected})

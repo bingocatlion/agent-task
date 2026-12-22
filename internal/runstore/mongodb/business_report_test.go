@@ -4,6 +4,8 @@ package mongodb
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -173,6 +175,43 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	target := mongoMigrationTarget{execution: db, journal: db.Client().Database(journalDB.Name()).Collection(mysqlMongoJournal), catalogVersion: schemaVersion}
 	source := newMySQLMongoIssueDispatchSnapshot(t)
 	projectID := source.Project.ID
+	const mrOnlyIssueID = "mr-history-without-dispatch-anchor"
+	// A project can have linked MR rows for an Issue that was not in the
+	// dispatch archive. Stage that evidence without inventing a dispatch row.
+	mrSourceCell := struct {
+		ProjectID    string
+		IssueID      string
+		MRProject    string
+		MRIID        int64
+		URL          sql.NullString
+		State        sql.NullString
+		TargetBranch sql.NullString
+		RegisteredBy sql.NullInt64
+		MergedAt     sql.NullTime
+		CheckedAt    sql.NullTime
+		CreatedAt    sql.NullTime
+		UpdatedAt    sql.NullTime
+	}{ProjectID: projectID, IssueID: mrOnlyIssueID, MRProject: "forge/project", MRIID: 9,
+		State: sql.NullString{String: "opened", Valid: true}}
+	mrPayload, err := json.Marshal([]any{mrSourceCell})
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := json.Marshal([]any{executionstorage.MySQLMongoMRHistoryVersion, "source-project-issue-linked-mr-state", 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.ProofRows = append(source.ProofRows,
+		executionstorage.MySQLMongoProofRow{Kind: "mr_history_observation", ID: "13:forge/project:9", Encoded: mrPayload},
+		executionstorage.MySQLMongoProofRow{Kind: "mr_history_coverage", ID: projectID, Encoded: coverage},
+	)
+	source.Plan.MRHistoryVersion = executionstorage.MySQLMongoMRHistoryVersion
+	source.Plan.Counts.MRHistoryRows = 1
+	source.Plan.SourceSHA256, err = executionstorage.HashMySQLMongoProjectRowsForVersion(source.Plan.Version, source.ProofRows)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	const nativeID = "project-native"
 	if err := stores.Projects.PutProject(domain.Project{ID: projectID, Name: "Imported project"}); err != nil {
 		t.Fatal(err)
@@ -210,6 +249,11 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 		t.Fatalf("read verified stage for report: %+v %v", stage.MySQLMongoProjectReceipt, err)
 	}
 	stores.Deliveries.reportArchive = stage.businessReportArchive()
+	if len(stage.proof.history.MR) != 1 || stage.proof.history.MR[0].IssueID != mrOnlyIssueID ||
+		stage.proof.history.MR[0].ProjectID != projectID {
+		t.Fatalf("stage dropped the verified original MR address: %+v", stage.proof.history)
+	}
+
 	viewer, err := stores.Accounts.RefreshIdentity(domain.User{LoginName: "migration-report-viewer"})
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +326,27 @@ func TestMongoBusinessReportMigrationArchiveScope(t *testing.T) {
 	moveProject(projectID, "imported", "native")
 	unavailable("native", readOnly)
 	moveProject(projectID, "native", "imported")
+
+	// Materialize the previously uncopied Issue at its source address and move
+	// it by the supported mutation. Native report access to the destination
+	// does not make its original ledger a native observation.
+	if err := stores.Issues.PutIssue(domain.Issue{ID: mrOnlyIssueID, ProjectID: projectID, Title: "Issue linked only by the archive"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stores.Issues.PatchIssue(mrOnlyIssueID, func(issue *domain.Issue) error {
+		issue.ProjectID = nativeID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unavailable("native", readOnly)
+	if _, err := stores.Issues.PatchIssue(mrOnlyIssueID, func(issue *domain.Issue) error {
+		issue.ProjectID = projectID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nativeOnly("native", readOnly)
 
 	// This is a supported Issue edit. Current business-domain membership
 	// grants access to the moved Issue, but cannot establish its missing ledger.

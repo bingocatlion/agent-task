@@ -163,6 +163,10 @@ func (b *mysqlMongoProjectExportBuilder) collectInsightHistory(ctx context.Conte
 // VerifyMySQLMongoInsightHistoryProof validates only the Insight suffix
 // of the independently verified journal and returns the legacy/MR prefix.
 func VerifyMySQLMongoInsightHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow) ([]MySQLMongoProofRow, error) {
+	return verifyMySQLMongoInsightHistoryProof(projectID, version, expected, rows, nil)
+}
+
+func verifyMySQLMongoInsightHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow, collect func(mysqlMongoInsightHistoryExecution)) ([]MySQLMongoProofRow, error) {
 	if version == 0 && expected == 0 {
 		if containsInsightHistoryProof(rows) {
 			return nil, errors.New("unexpected Insight history in an unversioned MongoDB migration receipt")
@@ -204,6 +208,9 @@ func VerifyMySQLMongoInsightHistoryProof(projectID string, version, expected int
 			}
 		}
 		last = record.ID
+		if collect != nil {
+			collect(record)
+		}
 	}
 	coverage := rows[len(rows)-1]
 	exact, err := json.Marshal([]any{version, mysqlMongoInsightHistoryScope, expected})

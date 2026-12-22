@@ -261,6 +261,23 @@
       "fixed_http_passed": false,
       "isolated_fixed_http_passed_run": 51183624672
     },
-    "previous_diagnostic_setup_run": 51192900760
+    "previous_diagnostic_setup_run": 51192900760,
+    "scylla_diagnostic": {
+      "run": 51194221959,
+      "focused_job": 158120742858,
+      "focused_passed": true,
+      "full_shard_job": 158120743327,
+      "full_shard_state": "running"
+    },
+    "mongodb_diagnostic": {
+      "run": 51196300389,
+      "source": "f72e75c616569530e17973d3781498411302b217",
+      "state": "submitted",
+      "separate_runner_suites": [
+        "runstore",
+        "http"
+      ],
+      "liveness_and_memory_snapshot": true
+    }
   }
 }

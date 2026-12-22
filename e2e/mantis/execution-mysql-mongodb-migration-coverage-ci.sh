@@ -4,11 +4,16 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# < 1 || $# > 2 )) || [[ ${2:-forward} != forward && ${2:-forward} != reverse ]]; then
-  printf 'usage: %s evidence-directory [forward|reverse]\n' "${0##*/}" >&2
+mode=${2:-forward}
+if (( $# < 1 || $# > 2 )) || [[ $mode != forward && $mode != reverse && $mode != reverse-native-issue ]]; then
+  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue]\n' "${0##*/}" >&2
   exit 2
 fi
-mode=${2:-forward}
+reverse_stage=''
+case "$mode" in
+  reverse) reverse_stage=1 ;;
+  reverse-native-issue) reverse_stage=native-issue-dispatch ;;
+esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
 mkdir -- "$1"
@@ -129,7 +134,7 @@ GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixt
 GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
 
-if [[ $mode == reverse ]]; then
+if [[ -n $reverse_stage ]]; then
   phase=mysql-candidate
   candidate_db=mantis_test_reverse_e2e_mongodb
   candidate_root=$(openssl rand -hex 24)
@@ -240,6 +245,11 @@ func bootstrap() error {
 		"execution_run_entries", "execution_run_artifact_blobs", "execution_run_artifact_chunks"} {
 		stage = append(stage, privilege(database, name, "insert"))
 	}
+	if os.Getenv("FIXTURE_REVERSE_STAGE") == "native-issue-dispatch" {
+		for _, name := range []string{"execution_issue_dispatch_attempts", "execution_issue_dispatch_tasks"} {
+			stage = append(stage, privilege(database, name, "insert"))
+		}
+	}
 	if err := createRole(ctx, admin, "fixture_stage", stage); err != nil {
 		return err
 	}
@@ -274,6 +284,7 @@ GO
 bootstrap_status=0
 FIXTURE_MONGO_PORT="$mongo_port" FIXTURE_MONGO_REPLICA="$replica" FIXTURE_MONGO_DATABASE="$mongo_db" FIXTURE_MONGO_JOURNAL="$journal_db" \
   FIXTURE_MONGO_ADMIN="$mongo_admin" FIXTURE_MONGO_STAGER="$mongo_stager" FIXTURE_MONGO_READER="$mongo_reader" \
+  FIXTURE_REVERSE_STAGE="$reverse_stage" \
   go run -mod=readonly -p=2 "$scratch/bootstrap.go" >"$scratch/mongo-bootstrap.log" 2>&1 || bootstrap_status=$?
 grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{1,6})$' "$scratch/mongo-bootstrap.log" \
   | tee -a "$evidence/status-bootstrap.txt" || true
@@ -282,7 +293,7 @@ grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{
 selector=TestMySQLMongoProjectMigrationOffline
 cli=''
 reverse_settings=()
-if [[ $mode == reverse ]]; then
+if [[ -n $reverse_stage ]]; then
   phase=cli-build
   mkdir -- "$scratch/cli-counters"
   go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
@@ -299,7 +310,7 @@ SH
   chmod 700 "$cli"
   selector=TestMySQLMongoReverseCandidateCLI
   reverse_settings=(
-    MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=1
+    "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=$reverse_stage"
     MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_HANDOFF_MODE=
     "MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN=root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true"
   )
@@ -319,18 +330,18 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
-if [[ $mode == reverse && $test_status == 0 ]]; then
+if [[ -n $reverse_stage && $test_status == 0 ]]; then
   phase=cli-coverage
   go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$mode" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, mode = sys.argv[1:]
+directory, report, selector, status, reverse_stage = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
@@ -376,10 +387,15 @@ def summarize_profile(profile, files):
 
 
 cli_files = {}
-if mode == "reverse":
+if reverse_stage:
     candidate = "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go"
     test_targets = {candidate, "agentflow/internal/runstore/mongodb/mysql_migration_reverse_stage.go"}
     cli_targets = {candidate, "agentflow/internal/runstore/mongodb/mysql_migration_reverse_export.go"}
+    if reverse_stage == "native-issue-dispatch":
+        cli_targets.update({
+            "agentflow/internal/runstore/mongodb/mysql_migration_reverse_issue_rows.go",
+            "agentflow/internal/runstore/mongodb/mysql_migration_reverse_native_issues.go",
+        })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
@@ -389,8 +405,10 @@ verified = passed and all(file["covered"] > 0 for file in [*test_files.values(),
 summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
            "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
            "files": test_files, "verified": verified}
-if mode == "reverse":
+if reverse_stage:
     summary["cli_files"] = cli_files
+if reverse_stage == "native-issue-dispatch":
+    summary["reverse_stage"] = reverse_stage
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(summary))
 sys.exit(0 if verified else 1)

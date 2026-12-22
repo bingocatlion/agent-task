@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master, codex/mantis-platform-native-return-gate]
+    branches: [main, master, codex/mantis-platform-native-return-gate, codex/mantis-platform-recovery-coverage-gate]
 permissions:
   contents: read
 jobs:
@@ -347,9 +347,12 @@ jobs:
   execution-mysql-postgres-v2-coverage:
     uses: ./.github/workflows/mantis-mysql-postgres-v2-qa.yml
 
+  execution-scylla-recovery-coverage:
+    uses: ./.github/workflows/mantis-scylla-execution-recovery-coverage-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage]
+    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage, execution-mysql-postgres-v2-coverage, execution-scylla-recovery-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -387,6 +390,11 @@ jobs:
         run: |
           echo 'Required MySQL PostgreSQL v2 migration coverage is incomplete.' >&2
           exit 1
+      - name: Require native ScyllaDB rework and Worker recovery coverage
+        if: needs.execution-scylla-recovery-coverage.result != 'success'
+        run: |
+          echo 'Required native ScyllaDB recovery coverage is incomplete.' >&2
+          exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
         with:
@@ -412,6 +420,11 @@ jobs:
         with:
           name: execution-sql065-history-go-coverage-arm64
           path: ${{ runner.temp }}/execution-sql065-history-coverage
+      - name: Download this run's native ScyllaDB recovery profiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: execution-recovery-go-coverage-*
+          path: ${{ runner.temp }}/execution-recovery-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -428,6 +441,51 @@ jobs:
           done
           for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
+          done
+          for scenario in rework worker-recovery; do
+            evidence="$RUNNER_TEMP/execution-recovery-coverage/execution-recovery-go-coverage-$scenario"
+            test "$(<"$evidence/candidate-sha.txt")" = "$GITHUB_SHA"
+            grep -Fxq 'phase=complete' "$evidence/status.txt"
+            grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+            go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+            grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
+            python3 -B - "$scenario" "$evidence" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          scenario, evidence = sys.argv[1], Path(sys.argv[2])
+          required = {
+              "rework": ("TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint", (
+                  "agentflow/internal/httpapi/fixed_execution_workspace.go",
+                  "agentflow/internal/runstore/scylladb/fixed_native_rework.go",
+              )),
+              "worker-recovery": ("TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO", (
+                  "agentflow/internal/scyllaworker/service.go",
+                  "agentflow/internal/runstore/scylladb/fixed_admission_queue_writes.go",
+              )),
+          }
+          test, sources = required[scenario]
+          verdict = json.loads((evidence / "test-summary.json").read_text())
+          if (verdict.get("scenario") != scenario or verdict.get("test") != test
+                  or verdict.get("passed") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0):
+              sys.exit("Native ScyllaDB recovery job did not pass the exact candidate test.")
+          with (evidence / "coverage.out").open() as profile:
+              if profile.readline().strip() != "mode: set":
+                  sys.exit("Native ScyllaDB recovery coverage must be in set mode.")
+              observed = set()
+              for row in profile:
+                  block, statements, count = row.split()
+                  if int(statements) > 0 and int(count) > 0:
+                      observed.add(block.split(":", 1)[0])
+              if set(sources) - observed:
+                  sys.exit("Native ScyllaDB recovery profile omitted a required runtime path.")
+          PY
+            profiles+=(--profile "$evidence/coverage.out")
           done
           migration_profiles=(mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
             mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli

@@ -1,6 +1,7 @@
 name: ScyllaDB native execution recovery coverage QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-scylla-execution-recovery-coverage-qa]
 
@@ -21,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:

@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -14,6 +14,7 @@ case "$mode" in
   relay) selector=TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint ;;
   rework) selector=TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint ;;
   worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
+  git-checkout) selector=TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS ;;
   *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -52,7 +53,21 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-{ git rev-parse HEAD; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
+source_sha=$(git rev-parse HEAD)
+{ printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
+if [[ $mode == git-checkout ]]; then
+  go_version=$(go env GOVERSION)
+  for program in "agentflow/cmd/agentflow:$2" "agentflow/cmd/agentflow-runner:$3"; do
+    package=${program%%:*}
+    binary=${program#*:}
+    metadata=$(go version -m "$binary")
+    grep -Fxq "$binary: $go_version" <<< "$metadata"
+    grep -Fxq $'\tpath\t'"$package" <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.revision='"$source_sha" <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.modified=false' <<< "$metadata"
+    printf 'candidate_build=%s %s %s\n' "$package" "$go_version" "$source_sha" >>"$evidence/provenance.txt"
+  done
+fi
 test -S /var/run/docker.sock
 docker_local 5m pull --platform linux/amd64 "$SCYLLA_IMAGE" >"$scratch/docker-pull.log" 2>&1
 docker_local 30s run --detach --pull never --platform linux/amd64 --cidfile "$scratch/container.id" \
@@ -76,10 +91,13 @@ for ((attempt = 0; attempt < 30; attempt++)); do
   sleep 2
 done
 (( ready == 1 ))
-phase=test
+phase='test'
 export MANTIS_EXECUTION_BIN="$2"
 export MANTIS_RUNNER_BIN="$3"
 export GOCOVERDIR="$scratch/process-coverage"
+if [[ $mode == git-checkout ]]; then
+  export MANTIS_TEST_SCYLLADB_GIT_HTTPS=1
+fi
 mkdir -- "$GOCOVERDIR"
 test_exit=0
 go test -mod=readonly -p=1 -count=1 -timeout=6m -json ./internal/httpapi -run "^${selector}$" \
@@ -94,7 +112,9 @@ import sys
 source, output, selector, status, mode = sys.argv[1:]
 actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test)\.go:(\d+):")
+authenticated_checkouts = 0
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test)\.go:(\d+):")
+checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 with Path(source).open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -102,8 +122,11 @@ with Path(source).open() as stream:
             continue
         action, test = event.get("Action"), event.get("Test")
         if action == "output" and test == selector:
-            if match := pattern.match(event.get("Output", "")):
+            message = event.get("Output", "")
+            if match := pattern.match(message):
                 locations.add(f"{match[1]}.go:{match[2]}")
+            if mode == "git-checkout" and checkout_proof.search(message):
+                authenticated_checkouts += 1
         if action not in {"run", "pass", "skip", "fail"}:
             continue
         if test == selector:
@@ -113,10 +136,13 @@ with Path(source).open() as stream:
         else:
             unexpected.add(test)
 passed = (status == "0" and actions == Counter({"run": 1, "pass": 1})
-          and package_actions == Counter({"pass": 1}) and not unexpected)
+          and package_actions == Counter({"pass": 1}) and not unexpected
+          and (mode != "git-checkout" or authenticated_checkouts == 1))
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
+if mode == "git-checkout":
+    report["authenticated_checkouts"] = authenticated_checkouts
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)
@@ -143,6 +169,12 @@ files = {
     "worker-recovery": {
         "agentflow/internal/scyllaworker/service.go",
         "agentflow/internal/runstore/scylladb/fixed_admission_queue_writes.go",
+    },
+    "git-checkout": {
+        "agentflow/internal/httpapi/fixed_native_git_checkout.go",
+        "agentflow/internal/httpapi/runner_git_checkout.go",
+        "agentflow/internal/runner/verified_git_checkout.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_git_checkout.go",
     },
 }[mode]
 minimum_counter_files = 2 if mode == "worker-recovery" else 4

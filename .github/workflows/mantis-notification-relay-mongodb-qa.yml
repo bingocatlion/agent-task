@@ -1,0 +1,94 @@
+name: MongoDB notification relay duration QA
+on:
+  push:
+    branches: [codex/mantis-notification-relay-mongodb-qa]
+permissions:
+  contents: read
+jobs:
+  mantis-notification-relay:
+    name: Mantis Hub notification relay (${{ matrix.source }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: MongoDB
+            mongo_version: '8.0.32'
+            mongo_package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.source == 'MongoDB' && 20 || 10 }}
+    services:
+      mysql:
+        image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-root-only
+          MYSQL_DATABASE: mantis_test_notification_relay
+          MYSQL_USER: mantis_fixture
+          MYSQL_PASSWORD: fixture-password-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping --protocol=tcp --host=127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=3s --health-retries=15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Install the execution SDK WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build the embedded chatbot frontend
+        run: bash scripts/build-chatbot.sh
+      - name: Install PostgreSQL 16 server and client tools
+        if: matrix.source == 'SQLite and PostgreSQL'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 bubblewrap
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Verify real Runner review notifications and checklist writeback
+        if: matrix.source == 'SQLite and PostgreSQL'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash e2e/mantis/postgres-schema.sh --runner-notification
+      - name: Verify notification receipts with SQLite, PostgreSQL TLS and MySQL
+        if: matrix.source == 'SQLite and PostgreSQL'
+        env:
+          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
+        run: bash e2e/mantis/postgres-schema.sh --notification-relay
+
+      - name: Verify MySQL notification receipts and push trial settlement
+        if: matrix.source == 'SQLite and PostgreSQL'
+        env:
+          AGENTFLOW_TEST_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
+        run: go test -race -count=1 -v ./internal/repo -run '^TestMySQL(HubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked|NotificationRetryReceiptSerializes|BotRetentionPurge|PushTrialReservation|PushTrialSettlement|WeComTrialReceipt|NotificationTargetReceipt|StopBotPreservesOriginalTrialReceipts)$'
+
+      - name: Verify MongoDB TLS failover and MySQL notification receipts
+        if: matrix.source == 'MongoDB'
+        env:
+          MONGODB_VERSION: ${{ matrix.mongo_version }}
+          MONGODB_PACKAGE_SHA256: ${{ matrix.mongo_package_sha256 }}
+          MANTIS_TEST_HUB_RELAY_MYSQL_DSN: mantis_fixture:fixture-password-only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/mantis_test_notification_relay?parseTime=true
+        run: |
+          package="mongodb-org-server_${MONGODB_VERSION}_amd64.deb"
+          download="$RUNNER_TEMP/$package"
+          mongo_dir="$RUNNER_TEMP/mantis-notification-mongodb"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output "$download" "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$package"
+          printf '%s  %s\n' "$MONGODB_PACKAGE_SHA256" "$download" | sha256sum --check
+          dpkg-deb --extract "$download" "$mongo_dir"
+          go -C mantis build -trimpath -o "$RUNNER_TEMP/mantis-hub" ./cmd/mantis-hub
+          MANTIS_MONGO_NOTIFICATION_RELAY_ONLY=1 \
+            node e2e/mantis/mongodb-tls-fault.mjs "$mongo_dir/usr/bin/mongod" "$RUNNER_TEMP/mantis-hub"
+      - name: Verify ScyllaDB RF3 notification relay
+        if: matrix.source == 'ScyllaDB'
+        env:
+          MANTIS_SCYLLADB_FIXTURE_IMAGE: scylladb/scylla:2025.1.17@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
+        run: bash e2e/mantis/scylladb-team-atomicity.sh --notification-relay

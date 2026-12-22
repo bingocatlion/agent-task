@@ -147,3 +147,49 @@ func TestClosedReadCohortOverloadUsesDirectRead(t *testing.T) {
 		t.Fatalf("direct fallback gave %d, %v and %d pending cohorts", got, err, len(cohort.pending))
 	}
 }
+
+func TestFixedAdmissionRunnerReadAttributesWaitToCaller(t *testing.T) {
+	read := fixedAdmissionRunnerReadTiming{started: time.Now().Add(-20 * time.Millisecond), cql: 5 * time.Millisecond}
+	ctx := t.Context()
+	var early, late fixedAdmissionTargetTimings
+	early.recordRunnerRead(ctx, fixedTargetOpeningWaitStage, read.started.Add(-3*time.Millisecond), read)
+	late.recordRunnerRead(ctx, fixedTargetOpeningWaitStage, read.started.Add(-time.Millisecond), read)
+	if early[fixedTargetOpeningWaitStage] != 3*time.Millisecond || late[fixedTargetOpeningWaitStage] != time.Millisecond ||
+		early[fixedTargetOpeningCQLStage] != read.cql || late[fixedTargetOpeningCQLStage] != read.cql ||
+		early[fixedTargetOpeningOverheadStage] <= 0 || late[fixedTargetOpeningOverheadStage] <= 0 {
+		t.Fatalf("incorrect timing attribution for a shared physical read: early=%v late=%v", early, late)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	var discarded fixedAdmissionTargetTimings
+	discarded.recordRunnerRead(cancelled, fixedTargetOpeningWaitStage, read.started, read)
+	discarded.recordRunnerRead(ctx, fixedTargetClosingWaitStage, read.started, fixedAdmissionRunnerReadTiming{})
+	if discarded != (fixedAdmissionTargetTimings{}) {
+		t.Fatalf("cancelled or undispatched read contributed timing: %v", discarded)
+	}
+}
+
+func TestFixedAdmissionRunnerReadContextUsesOnlyLiveOptIn(t *testing.T) {
+	type requestValue struct{}
+	shared, stopShared := context.WithTimeout(t.Context(), time.Minute)
+	defer stopShared()
+	request, stopRequest := context.WithCancel(context.WithValue(t.Context(), requestValue{}, "request-only"))
+	defer stopRequest()
+	optedIn := WithFixedAdmissionSubmitDetails(request)
+
+	read := fixedAdmissionRunnerReadContext(shared, []context.Context{t.Context(), optedIn})
+	deadline, ok := read.Deadline()
+	want, _ := shared.Deadline()
+	if !fixedAdmissionSubmitDetails(read) || !ok || deadline != want || read.Value(requestValue{}) != nil {
+		t.Fatal("opted-in follower did not preserve the shared read context")
+	}
+	stopRequest()
+	if read.Err() != nil {
+		t.Fatalf("opting in attached request cancellation to the shared read: %v", read.Err())
+	}
+	quiet := fixedAdmissionRunnerReadContext(shared, []context.Context{t.Context(), optedIn})
+	if quiet != shared || startFixedAdmissionRunnerRead(quiet).started != (time.Time{}) {
+		t.Fatal("quiet or cancelled requests activated physical timing")
+	}
+}

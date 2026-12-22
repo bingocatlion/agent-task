@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|http}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|http|enqueue}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|enqueue) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
-  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1 or http.\n' >&2; exit 2 ;;
+  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, http or enqueue.\n' >&2; exit 2 ;;
 esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
@@ -135,8 +135,21 @@ anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
+    "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
 }
 anchor = anchors[shard]
+if shard == "enqueue":
+    required = {
+        anchor,
+        "TestScyllaExecutionFixedAdmissionEnqueueBatchReplayAndFIFO",
+        "TestScyllaExecutionFixedAdmissionEnqueueBatchIsolatesConflicts",
+        "TestScyllaExecutionFixedAdmissionEnqueueBatchAcrossProcesses",
+        "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
+        "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",
+    }
+    include = "^(" + "|".join(sorted(required)) + ")$"
+else:
+    required = {anchor} if shard == "http" else {anchors["store-0"], anchors["store-1"]}
 go = [
     "go", "test", "-mod=readonly", "-p=1", "-count=1", "-timeout=18m", "-json",
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
@@ -178,13 +191,12 @@ def collect_name(event):
 
 print(f"Compiling and listing Go tests for {shard} ({package}).")
 list_status = read_events(["-list", include], "test-list", collect_name)
-required = {anchor} if shard == "http" else {anchors["store-0"], anchors["store-1"]}
 if list_status or not required <= eligible:
     summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(required - eligible))
     write_json("test-summary.json", summary)
     sys.exit(list_status or "Go test listing omitted a required ScyllaDB test.")
 
-if shard == "http":
+if shard in {"http", "enqueue"}:
     selected = sorted(eligible)
 else:
     # Keep one required real test in each half as the eligible corpus grows.
@@ -264,7 +276,7 @@ summary.update(
     passed=sum(events[name]["pass"] for name in selected),
 )
 write_json("test-summary.json", summary)
-if test_status or package_result != "pass" or missing or failed or not anchor_passed:
+if test_status or package_result != "pass" or missing or failed or not anchor_passed or (shard == "enqueue" and optional_skips):
     if build_failure:
         print("Go reported a build failure. Diagnostics are in the private fixture logs.")
     elif not timeout_seen:

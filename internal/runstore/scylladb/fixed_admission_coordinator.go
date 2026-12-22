@@ -20,6 +20,7 @@ import (
 const fixedAdmissionRecoveryLimit = 32
 
 var ErrFixedAdmissionCleanupRequired = errors.New("fixed Runner slot requires a confirmed workspace cleanup")
+var ErrDispatchProjectChanged = errors.New("project changed during dispatch preparation")
 
 // FixedAdmissionCoordinator reconciles the durable Runner decisions into the
 // original run. Reserving a slot here does not issue a Worker execution lease.
@@ -28,8 +29,8 @@ type FixedAdmissionCoordinator struct {
 	queue              *FixedAdmissionQueue
 	runners            *RunnersRepo
 	coalescer          *fixedAdmissionEnqueueCoalescer
-	submitTargetOpens  closedReadCohort[string, fixedAdmissionTargetOpening]
-	submitTargetFences closedReadCohort[string, runnerRow]
+	submitTargetOpens  closedReadCohort[string, fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]]
+	submitTargetFences closedReadCohort[string, fixedAdmissionRunnerRead[runnerRow]]
 }
 
 func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, keyspace string,
@@ -44,26 +45,69 @@ func OpenFixedAdmissionCoordinator(ctx context.Context, session *gocql.Session, 
 		return nil, err
 	}
 	return &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
-		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatch)}, nil
+		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead),
+		submitTargetOpens: closedReadCohort[string, fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]]{
+			prepareContext: fixedAdmissionRunnerReadContext,
+		},
+		submitTargetFences: closedReadCohort[string, fixedAdmissionRunnerRead[runnerRow]]{
+			prepareContext: fixedAdmissionRunnerReadContext,
+		},
+	}, nil
 }
 
 func (c *FixedAdmissionCoordinator) Submit(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch) (domain.Run, bool, error) {
+	return c.SubmitWithProjectSnapshot(ctx, proposed, dispatch, nil)
+}
+
+// SubmitWithProjectSnapshot checks the captured settings revision during the
+// usual live target validation before it can create a command.
+func (c *FixedAdmissionCoordinator) SubmitWithProjectSnapshot(ctx context.Context, proposed domain.Run, dispatch runstore.Dispatch,
+	snapshot *DispatchProjectSnapshot,
+) (domain.Run, bool, error) {
 	if proposed.ExecutionContext.ProjectID != dispatch.ProjectID {
+		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
+	}
+	projects := c.runners.projects
+	if snapshot != nil && (snapshot.repo != projects || snapshot.row.id != dispatch.ProjectID ||
+		proposed.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto) {
 		return domain.Run{}, false, runstore.ErrRunDispatchForbidden
 	}
 	if proposed.ExecutionContext.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return c.submitProjectAuto(ctx, proposed, dispatch)
 	}
 	mark := fixedAdmissionSubmitTimer(ctx)
-	var targetTimings fixedAdmissionTargetTimings
-	_, err := c.targetLimitWithReads(ctx, proposed, fixedAdmissionTargetReads{
-		opening: c.readSubmitTargetOpening, membership: c.runners.projects.readMembershipCohort,
-		accountActive: c.readSubmitTargetAccountActive, closing: c.readSubmitTargetFence,
-	}, &targetTimings)
+	var targetTimings *fixedAdmissionTargetTimings
+	if fixedAdmissionSubmitObserver(ctx) != nil {
+		targetTimings = &fixedAdmissionTargetTimings{}
+	}
+	reads := fixedAdmissionTargetReads{
+		opening: func(ctx context.Context, id string) (fixedAdmissionTargetOpening, error) {
+			return c.readSubmitTargetOpening(ctx, id, targetTimings)
+		},
+		membership: projects.readMembershipCohort, accountActive: c.readSubmitTargetAccountActive,
+		closing: func(ctx context.Context, id string) (runnerRow, error) {
+			return c.readSubmitTargetFence(ctx, id, targetTimings)
+		},
+	}
+	projectMatches := snapshot == nil
+	if snapshot != nil {
+		reads.membership = func(ctx context.Context, id string) (domain.Project, bool, error) {
+			row, found, err := projects.readProjectCohort(ctx, id, &projects.membershipReads, 0)
+			if err != nil || !found {
+				return domain.Project{}, found, err
+			}
+			projectMatches = row.version == snapshot.row.version && row.operation == snapshot.row.operation
+			return row.membership(), true, nil
+		}
+	}
+	_, err := c.targetLimitWithReads(ctx, proposed, reads, targetTimings)
 	mark("target")
 	targetTimings.report(ctx)
 	if err != nil && !errors.Is(err, runstore.ErrRunTargetUnavailable) {
 		return domain.Run{}, false, err
+	}
+	if !projectMatches {
+		return domain.Run{}, false, ErrDispatchProjectChanged
 	}
 	run, created, err := c.runs.CreateFixedAdmissionRun(ctx, proposed, dispatch)
 	mark("command")
@@ -542,6 +586,10 @@ type fixedAdmissionTargetOpening struct {
 
 func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
 	row, err := c.runners.readRunner(ctx, runnerID, true)
+	return fixedTargetOpeningProjection(row, err)
+}
+
+func fixedTargetOpeningProjection(row runnerRow, err error) (fixedAdmissionTargetOpening, error) {
 	if err != nil {
 		return fixedAdmissionTargetOpening{}, err
 	}
@@ -556,10 +604,22 @@ func (c *FixedAdmissionCoordinator) readTargetOpening(ctx context.Context, runne
 	}, nil
 }
 
-func (c *FixedAdmissionCoordinator) readSubmitTargetOpening(ctx context.Context, runnerID string) (fixedAdmissionTargetOpening, error) {
-	opening, err := c.submitTargetOpens.Do(ctx, runnerID, c.readTargetOpening)
+func (c *FixedAdmissionCoordinator) readSubmitTargetOpening(ctx context.Context, runnerID string,
+	timings *fixedAdmissionTargetTimings,
+) (fixedAdmissionTargetOpening, error) {
+	started := timings.startRunnerRead(ctx)
+	read, err := c.submitTargetOpens.Do(ctx, runnerID, c.readMeasuredTargetOpening)
+	opening := read.value
 	opening.runner.SharedProjectIDs = slices.Clone(opening.runner.SharedProjectIDs)
+	timings.recordRunnerRead(ctx, fixedTargetOpeningWaitStage, started, read.timing)
 	return opening, err
+}
+
+func (c *FixedAdmissionCoordinator) readMeasuredTargetOpening(ctx context.Context, id string) (fixedAdmissionRunnerRead[fixedAdmissionTargetOpening], error) {
+	timing := startFixedAdmissionRunnerRead(ctx)
+	row, err := c.runners.readRunnerRecordTimed(ctx, id, true, false, timing.cqlSample())
+	opening, err := fixedTargetOpeningProjection(row, err)
+	return fixedAdmissionRunnerRead[fixedAdmissionTargetOpening]{value: opening, timing: timing}, err
 }
 
 func (c *FixedAdmissionCoordinator) readSubmitTargetAccountActive(ctx context.Context, userID int64) (bool, error) {
@@ -573,10 +633,21 @@ func (c *FixedAdmissionCoordinator) readTargetFence(ctx context.Context, runnerI
 	return c.runners.readRunner(ctx, runnerID, false)
 }
 
-func (c *FixedAdmissionCoordinator) readSubmitTargetFence(ctx context.Context, runnerID string) (runnerRow, error) {
+func (c *FixedAdmissionCoordinator) readSubmitTargetFence(ctx context.Context, runnerID string,
+	timings *fixedAdmissionTargetTimings,
+) (runnerRow, error) {
 	// The thin Runner read returns scalar authority fields only. Every
 	// submitter performs its own opening read and compares its own fence.
-	return c.submitTargetFences.Do(ctx, runnerID, c.readTargetFence)
+	started := timings.startRunnerRead(ctx)
+	read, err := c.submitTargetFences.Do(ctx, runnerID, c.readMeasuredTargetFence)
+	timings.recordRunnerRead(ctx, fixedTargetClosingWaitStage, started, read.timing)
+	return read.value, err
+}
+
+func (c *FixedAdmissionCoordinator) readMeasuredTargetFence(ctx context.Context, id string) (fixedAdmissionRunnerRead[runnerRow], error) {
+	timing := startFixedAdmissionRunnerRead(ctx)
+	row, err := c.runners.readRunnerRecordTimed(ctx, id, false, false, timing.cqlSample())
+	return fixedAdmissionRunnerRead[runnerRow]{value: row, timing: timing}, err
 }
 
 func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, run domain.Run, reads fixedAdmissionTargetReads,
@@ -625,6 +696,7 @@ func (c *FixedAdmissionCoordinator) targetLimitWithReads(ctx context.Context, ru
 		}
 		if latest.version != opening.version || latest.operation != opening.operation {
 			timings.record(fixedTargetRetryStage, attemptStarted)
+			traceRunnerAuthorityRetry(ctx, opening, latest)
 			continue
 		}
 		if latest.status != domain.RunnerStatusOnline || !latest.authorizedSession(opening.hash) || !opening.terminal ||

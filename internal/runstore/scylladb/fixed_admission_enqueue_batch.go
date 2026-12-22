@@ -28,6 +28,20 @@ type fixedAdmissionEnqueueResult struct {
 // in input order. A successful conditional batch makes the new tickets visible
 // together, with consecutive FIFO sequence numbers.
 func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult {
+	return q.enqueueBatchWithConfirmedHead(ctx, runnerID, entries, nil)
+}
+
+// The lane may offer its last acknowledged head as a proposal. The conditional
+// write still checks its version in the Runner partition before publishing.
+func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context, runnerID string,
+	entries []fixedAdmissionEnqueueEntry, confirmedHead *fixedAdmissionHead,
+) []fixedAdmissionEnqueueResult {
+	var proposal fixedAdmissionHead
+	if confirmedHead != nil {
+		proposal = *confirmedHead
+		*confirmedHead = fixedAdmissionHead{}
+	}
+	timings, _ := ctx.Value(fixedAdmissionEnqueueTimingKey{}).(*fixedAdmissionEnqueueTimings)
 	results := make([]fixedAdmissionEnqueueResult, len(entries))
 	pending := make([]int, 0, len(entries))
 	for i, entry := range entries {
@@ -43,18 +57,28 @@ func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string,
 		}
 		return results
 	}
-	for range fixedAdmissionCASAttempts {
-		if len(pending) == 0 {
-			return results
-		}
-		current, err := q.readHead(ctx, runnerID)
-		if err != nil {
-			return fail(err)
-		}
+	for attempts := 0; len(pending) > 0; {
 		candidates := distinctFixedAdmissionEnqueues(entries, pending)
 		width := int64(len(candidates))
-		if current.version > math.MaxInt64-width || current.sequence > math.MaxInt64-width || current.queued > int64(math.MaxInt)-width {
+		current := proposal
+		proposal = fixedAdmissionHead{}
+		if current.version == 0 || fixedEnqueueHeadAtLimit(current, width) {
+			if attempts == fixedAdmissionCASAttempts {
+				break
+			}
+			attempts++
+			started := timings.start()
+			var err error
+			current, err = q.readHead(ctx, runnerID)
+			timings.record(fixedEnqueueHeadStage, started)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		if fixedEnqueueHeadAtLimit(current, width) {
+			started := timings.start()
 			pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+			timings.record(fixedEnqueueConflictStage, started)
 			return fail(ErrFixedAdmissionConflict)
 		}
 		next := current
@@ -73,16 +97,31 @@ func (q *FixedAdmissionQueue) enqueueBatch(ctx context.Context, runnerID string,
 				return fail(err)
 			}
 		}
+		started := timings.start()
 		applied, err := q.executeAdmissionBatchCAS(batch)
+		timings.record(fixedEnqueueCASStage, started)
 		if applied || err != nil {
+			started = timings.start()
 			q.finishFixedEnqueueBatch(ctx, entries, pending, results, proofs, err != nil)
+			if err != nil {
+				timings.record(fixedEnqueueAmbiguousStage, started)
+			} else if confirmedHead != nil {
+				*confirmedHead = next
+			}
 			return results
 		}
 		// A rejected CAS did not publish any candidate. Resolve existing
 		// operations and retry only the entries still eligible to enqueue.
+		started = timings.start()
 		pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+		timings.record(fixedEnqueueConflictStage, started)
 	}
 	return fail(ErrFixedAdmissionConflict)
+}
+
+func fixedEnqueueHeadAtLimit(head fixedAdmissionHead, width int64) bool {
+	return head.version > math.MaxInt64-width || head.sequence > math.MaxInt64-width ||
+		head.queued > int64(math.MaxInt)-width
 }
 
 // Distinct candidates avoid writing two conditions for the same ticket or

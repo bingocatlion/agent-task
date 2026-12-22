@@ -234,12 +234,16 @@ func (r *RunnersRepo) writeRunner(ctx context.Context, current, next runnerRow, 
 		applied, err = (catalogDB{session: r.session}).catalogLWT(ctx, query, args...)
 	}
 	if err == nil {
+		if applied {
+			traceRunnerAuthorityCommit(ctx, current, next, false)
+		}
 		return applied, nil
 	}
 	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	row, readErr := r.readRunner(check, next.id, false)
 	if readErr == nil && row.version == next.version && row.operation == next.operation {
+		traceRunnerAuthorityCommit(ctx, current, next, true)
 		return true, nil
 	}
 	return false, ErrRunnerCommitUnknown

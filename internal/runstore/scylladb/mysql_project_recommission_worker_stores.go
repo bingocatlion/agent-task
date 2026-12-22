@@ -64,7 +64,7 @@ func (target *mySQLScyllaTarget) newRecommissionWorkerStores() (MySQLScyllaRecom
 
 	queue := &FixedAdmissionQueue{session: session, table: table(fixedAdmissionQueueTable), heldIndex: true}
 	admission := &FixedAdmissionCoordinator{runs: runs, queue: queue, runners: runners,
-		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatch)}
+		coalescer: newFixedAdmissionEnqueueCoalescer(queue.enqueueBatchWithConfirmedHead)}
 	claims, err := OpenFixedWorkerClaims(admission)
 	if err != nil {
 		return zero, err

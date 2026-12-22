@@ -2,17 +2,78 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
+  evaluateWriteGate, latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming, request,
 } from './execution-capacity.mjs';
-import { nativeRunnerProfile } from './execution-scylladb-capacity-fixture.mjs';
+import { nativeRunnerProfile, revokeFixtureToken } from './execution-scylladb-capacity-fixture.mjs';
+
+test('requires both strict ScyllaDB service percentiles on both POST operations', () => {
+  const measurements = {
+    dispatch_create: { service: { p95_ms: 149.999, p99_ms: 199.999 }},
+    dispatch_replay: { service: { p95_ms: 120, p99_ms: 150 }},
+  };
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).status, 'passed');
+  assert.equal(evaluateWriteGate('scylladb', measurements, 19, true).status, 'inconclusive');
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, false).reason, 'incomplete_evidence');
+  measurements.dispatch_create.service.p95_ms = 150;
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).operations.dispatch_create.passed, false);
+  measurements.dispatch_create.service.p95_ms = 149;
+  measurements.dispatch_replay.service.p99_ms = 200;
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).operations.dispatch_replay.passed, false);
+});
+
+test('preserves the existing p95-only policy on other backends', () => {
+  const measurements = {
+    dispatch_create: { service: { p95_ms: 99.999, p99_ms: 250 }},
+    dispatch_replay: { service: { p95_ms: 80, p99_ms: 250 }},
+  };
+  const passed = evaluateWriteGate('mongodb', measurements, 20, true);
+  assert.equal(passed.status, 'passed');
+  assert.equal(passed.service_p95_strictly_below_ms, 100);
+  assert.equal(passed.service_p99_strictly_below_ms, undefined);
+  measurements.dispatch_replay.service.p95_ms = 100;
+  assert.equal(evaluateWriteGate('mongodb', measurements, 20, true).status, 'failed');
+});
 
 test('keeps the Runner bootstrap scoped to the expected native sandbox on each host', () => {
   assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');
   assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').proof, 'scylladb-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').executablePath, '/usr/bin/bwrap');
+  assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').proof, 'scylladb-capacity-runner-proof');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').executablePath, '/usr/bin/bwrap');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').proof, 'mysql-capacity-runner-proof');
   assert.throws(() => nativeRunnerProfile('scylladb-macos', 'linux'), /must match its host/);
+  assert.throws(() => nativeRunnerProfile('scylladb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('mysql-linux', 'darwin'), /must match its host/);
+});
+
+test('fixture token cleanup falls back to the other API and requires a receipt', async () => {
+  const attempts = [];
+  const origins = ['http://127.0.0.1:1001', 'http://127.0.0.1:1002'];
+  const revoked = await revokeFixtureToken(origins, 'tok-fixture', {}, {
+    async call(origin, method, path) {
+      attempts.push(origin);
+      assert.equal(method, 'DELETE');
+      assert.equal(path, '/api/auth/tokens/tok-fixture');
+      if (origin === origins[0]) throw new Error('storage unavailable');
+    },
+  });
+  assert.equal(revoked, true);
+  assert.deepEqual(attempts, origins);
+});
+
+test('fixture token cleanup reports revocation failure when its deadline expires', async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  const revoked = await revokeFixtureToken(['http://127.0.0.1:1001'], 'tok-fixture', {}, {
+    signal: controller.signal,
+    async call() {
+      attempts++;
+      controller.abort();
+      throw new Error('storage unavailable');
+    },
+  });
+  assert.equal(revoked, false);
+  assert.equal(attempts, 1);
 });
 
 test('reads the fractional service duration from a combined Server-Timing header', () => {
@@ -77,6 +138,32 @@ test('reads only present native dispatch stages and keeps malformed diagnostics 
   });
 });
 
+test('reads optional Scylla enqueue wait, write and confirmation stages', () => {
+  assert.deepEqual(readNativeDispatchTiming('execution_dispatch_enqueue;dur=20.103, execution_dispatch_enqueue_wait;dur=8.000, ' +
+    'execution_dispatch_enqueue_batch;dur=12.103, execution_dispatch_enqueue_head;dur=2.000, ' +
+    'execution_dispatch_enqueue_cas;dur=7.000, execution_dispatch_enqueue_reconcile;dur=3.000, ' +
+    'execution_dispatch_enqueue_reconcile_conflict;dur=1.000, execution_dispatch_enqueue_reconcile_ambiguous;dur=2.000'), {
+    stages: { execution_dispatch_enqueue: 20.103, execution_dispatch_enqueue_wait: 8, execution_dispatch_enqueue_batch: 12.103,
+      execution_dispatch_enqueue_head: 2, execution_dispatch_enqueue_cas: 7, execution_dispatch_enqueue_reconcile: 3,
+      execution_dispatch_enqueue_reconcile_conflict: 1, execution_dispatch_enqueue_reconcile_ambiguous: 2 },
+    invalid: [],
+  });
+});
+
+test('requests detailed timing only for a dispatch POST', async t => {
+  const headers = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    headers.push(new Headers(options.headers));
+    return new Response('{}');
+  });
+  const config = { origin: 'http://127.0.0.1', token: 'fixture', timeoutMs: 1000 };
+  const run = { key: 'fixture' };
+  await request(config, run, '/api/runs/dispatch', '{}');
+  await request(config, run, '/api/runs/fixture/approve', '{}');
+  await request(config, run, '/api/runs/fixture');
+  assert.deepEqual(headers.map(entry => entry.get('X-Mantis-Execution-Dispatch-Timing')), ['1', null, null]);
+});
+
 test('records optional Mongo dispatch stages without changing the service gate', () => {
   const header = 'execution_system;dur=98.999, execution_dispatch_prepare;dur=5.115, ' +
     'execution_dispatch_engine;dur=81.300, execution_dispatch_engine_prepare;dur=2.200, ' +
@@ -105,4 +192,30 @@ test('reports unrounded nearest-rank percentiles and null for empty distribution
   assert.deepEqual(latencyDistribution([150, ...Array(18).fill(1.001), 99.999]),
     { samples: 20, p50_ms: 1.001, p95_ms: 99.999, p99_ms: 150, max_ms: 150 });
   assert.deepEqual(latencyDistribution([]), { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null });
+});
+
+test('reads both Runner read phases and rejects repeated or malformed durations', () => {
+  const prefix = 'execution_dispatch_target_';
+  const result = readNativeDispatchTiming([
+    'opening_wait;dur=0.725', 'opening_cql;dur=23.437', 'opening_overhead;dur=0.0',
+    'closing_wait;dur=0.512', 'closing_cql;dur=29.136', 'closing_overhead;dur=0.047',
+    'closing_attempts;dur=1',
+  ].map(entry => prefix + entry).join(', '));
+  assert.deepEqual(result, {
+    stages: {
+      execution_dispatch_target_opening_wait: 0.725,
+      execution_dispatch_target_opening_cql: 23.437,
+      execution_dispatch_target_opening_overhead: 0,
+      execution_dispatch_target_closing_wait: 0.512,
+      execution_dispatch_target_closing_cql: 29.136,
+      execution_dispatch_target_closing_overhead: 0.047,
+    },
+    invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming([
+    'opening_cql;dur=1', 'opening_cql;dur=2', 'closing_wait;dur=-1',
+  ].map(entry => prefix + entry).join(', ')), {
+    stages: {},
+    invalid: ['execution_dispatch_target_opening_cql', 'execution_dispatch_target_closing_wait'],
+  });
 });

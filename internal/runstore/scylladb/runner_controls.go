@@ -33,6 +33,7 @@ func (r *RunnersRepo) heartbeat(id, digest string, runtimes []domain.RunnerRunti
 	version = strings.TrimSpace(version)
 	ctx, cancel := context.WithTimeout(context.Background(), runnerRegistryTimeout)
 	defer cancel()
+	ctx = runnerAuthorityHeartbeatTraceContext(ctx)
 	_, err := r.changeRunner(ctx, id, digest, now, true, func(row *runnerRow) []string {
 		if now.UnixMilli() < row.seenMS {
 			return nil

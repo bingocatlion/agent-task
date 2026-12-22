@@ -24,7 +24,7 @@ var errFixedAdmissionEnqueueBusy = errors.New("ScyllaDB fixed admission enqueue 
 type fixedAdmissionEnqueueCoalescer struct {
 	mu      sync.Mutex
 	runners map[string]*fixedAdmissionEnqueueLane
-	write   func(context.Context, string, []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult
+	write   func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult
 }
 
 type fixedAdmissionEnqueueLane struct {
@@ -36,11 +36,18 @@ type fixedAdmissionEnqueueWaiter struct {
 	ctx    context.Context
 	entry  fixedAdmissionEnqueueEntry
 	queued time.Time
-	done   chan fixedAdmissionEnqueueResult
+	timed  bool
+	done   chan fixedAdmissionEnqueueCompletion
+}
+
+type fixedAdmissionEnqueueCompletion struct {
+	fixedAdmissionEnqueueResult
+	wait    time.Duration
+	timings *fixedAdmissionEnqueueTimings
 }
 
 func newFixedAdmissionEnqueueCoalescer(
-	write func(context.Context, string, []fixedAdmissionEnqueueEntry) []fixedAdmissionEnqueueResult,
+	write func(context.Context, string, []fixedAdmissionEnqueueEntry, *fixedAdmissionHead) []fixedAdmissionEnqueueResult,
 ) *fixedAdmissionEnqueueCoalescer {
 	return &fixedAdmissionEnqueueCoalescer{runners: make(map[string]*fixedAdmissionEnqueueLane), write: write}
 }
@@ -52,7 +59,11 @@ func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID s
 	if !validFixedAdmissionScope(runnerID, entry.runID) || entry.op == (gocql.UUID{}) {
 		return FixedAdmissionTicket{}, errFixedAdmissionInvalid
 	}
-	done := make(chan fixedAdmissionEnqueueResult, 1)
+	var observe func(string, time.Duration)
+	if fixedAdmissionSubmitDetails(ctx) {
+		observe = fixedAdmissionSubmitObserver(ctx)
+	}
+	done := make(chan fixedAdmissionEnqueueCompletion, 1)
 	c.mu.Lock()
 	lane := c.runners[runnerID]
 	if lane == nil {
@@ -68,7 +79,9 @@ func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID s
 		c.mu.Unlock()
 		return FixedAdmissionTicket{}, errFixedAdmissionEnqueueBusy
 	}
-	lane.pending = append(lane.pending, fixedAdmissionEnqueueWaiter{ctx: ctx, entry: entry, queued: time.Now(), done: done})
+	lane.pending = append(lane.pending, fixedAdmissionEnqueueWaiter{
+		ctx: ctx, entry: entry, queued: time.Now(), timed: observe != nil, done: done,
+	})
 	if lane.ready != nil && len(lane.pending) == fixedAdmissionEnqueueBatchLimit {
 		close(lane.ready)
 		lane.ready = nil
@@ -77,6 +90,11 @@ func (c *fixedAdmissionEnqueueCoalescer) enqueue(ctx context.Context, runnerID s
 
 	select {
 	case result := <-done:
+		// Report on the request goroutine. A shared write can outlive a
+		// request that has already stopped waiting for it.
+		if result.timings != nil {
+			result.timings.report(observe, result.wait)
+		}
 		return result.ticket, result.err
 	case <-ctx.Done():
 		return FixedAdmissionTicket{}, ctx.Err()
@@ -115,6 +133,7 @@ func (c *fixedAdmissionEnqueueCoalescer) nextBatch(runnerID string, lane *fixedA
 }
 
 func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixedAdmissionEnqueueLane) {
+	var confirmedHead fixedAdmissionHead
 	for {
 		batch := c.nextBatch(runnerID, lane)
 		if len(batch) == 0 {
@@ -124,17 +143,26 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 		// recovered by the Worker. A shared in-flight write has its own deadline.
 		live := batch[:0]
 		entries := make([]fixedAdmissionEnqueueEntry, 0, len(batch))
+		timed := false
 		for _, waiter := range batch {
 			if waiter.ctx.Err() == nil {
 				live = append(live, waiter)
 				entries = append(entries, waiter.entry)
+				timed = timed || waiter.timed
 			}
 		}
 		if len(entries) == 0 {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-		results := c.write(ctx, runnerID, entries)
+		var timings *fixedAdmissionEnqueueTimings
+		if timed {
+			timings = &fixedAdmissionEnqueueTimings{}
+			ctx = context.WithValue(ctx, fixedAdmissionEnqueueTimingKey{}, timings)
+		}
+		started := timings.start()
+		results := c.write(ctx, runnerID, entries, &confirmedHead)
+		timings.record(fixedEnqueueBatchStage, started)
 		cancel()
 		for index, waiter := range live {
 			result := fixedAdmissionEnqueueResult{err: errFixedAdmissionCorrupt}
@@ -148,7 +176,12 @@ func (c *fixedAdmissionEnqueueCoalescer) flushRunner(runnerID string, lane *fixe
 			if result.err != nil {
 				result.ticket = FixedAdmissionTicket{}
 			}
-			waiter.done <- result
+			completion := fixedAdmissionEnqueueCompletion{fixedAdmissionEnqueueResult: result}
+			if waiter.timed {
+				completion.wait = started.Sub(waiter.queued)
+				completion.timings = timings
+			}
+			waiter.done <- completion
 		}
 	}
 }

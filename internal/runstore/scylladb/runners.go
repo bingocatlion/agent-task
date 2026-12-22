@@ -134,6 +134,10 @@ func (r *RunnersRepo) readRunnerForChange(ctx context.Context, id string, profil
 }
 
 func (r *RunnersRepo) readRunnerRecord(ctx context.Context, id string, profile, guard bool) (runnerRow, error) {
+	return r.readRunnerRecordTimed(ctx, id, profile, guard, nil)
+}
+
+func (r *RunnersRepo) readRunnerRecordTimed(ctx context.Context, id string, profile, guard bool, cqlElapsed *time.Duration) (runnerRow, error) {
 	if !validRunnerID(id) {
 		return runnerRow{}, runnerstore.ErrNotFound
 	}
@@ -150,8 +154,16 @@ func (r *RunnersRepo) readRunnerRecord(ctx context.Context, id string, profile, 
 		fields += ", worker_claim_guard"
 		dest = append(dest, &row.workerClaim)
 	}
-	query := "SELECT " + fields + " FROM " + r.registry + " WHERE runner_id = ?"
-	err := r.session.QueryWithContext(ctx, query, id).Consistency(gocql.LocalSerial).Scan(dest...)
+	stmt := "SELECT " + fields + " FROM " + r.registry + " WHERE runner_id = ?"
+	query := r.session.QueryWithContext(ctx, stmt, id).Consistency(gocql.LocalSerial)
+	var started time.Time
+	if cqlElapsed != nil {
+		started = time.Now()
+	}
+	err := query.Scan(dest...)
+	if cqlElapsed != nil {
+		*cqlElapsed = time.Since(started)
+	}
 	if errors.Is(err, gocql.ErrNotFound) {
 		return runnerRow{}, runnerstore.ErrNotFound
 	}

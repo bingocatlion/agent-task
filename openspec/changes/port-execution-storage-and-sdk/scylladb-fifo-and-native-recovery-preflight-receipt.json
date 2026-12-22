@@ -237,12 +237,20 @@
   "next_platform_coverage": {
     "run": 51187139120,
     "source": "0ebbee06b4cf462624805350007314269ead0370",
-    "state": "running",
+    "state": "required_scylla_store_shard_failed",
     "isolated_successful_inputs": {
       "mysql_notification_receipts": 51182210897,
       "mongodb_http_and_scylla_git": 51183624672,
       "native_cli_transcript": 51186809825,
       "mongodb_notification_relay": 51180732809
+    },
+    "diagnostic_run": 51192900760,
+    "failure": {
+      "job": 158096495072,
+      "shard": "store-1",
+      "failed_test": "TestScyllaExecutionNativeWorkspaceCheckpointRework",
+      "passed_tests": 76,
+      "fixture_cleanup": true
     }
   }
 }

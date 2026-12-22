@@ -1,0 +1,68 @@
+name: ScyllaDB native execution recovery coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-execution-recovery-coverage-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  recovery-coverage:
+    name: Native recovery coverage (${{ matrix.scenario }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [rework, worker-recovery]
+    env:
+      RECOVERY_SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the native execution web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify recovery with instrumented Execution and Runner binaries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          evidence="$RUNNER_TEMP/execution-recovery-coverage"
+          bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
+            "$evidence" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$RECOVERY_SCENARIO"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s "$evidence/coverage.out"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/candidate-sha.txt"
+      - name: Publish the candidate-bound profiles
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-recovery-go-coverage-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/execution-recovery-coverage/coverage.out
+            ${{ runner.temp }}/execution-recovery-coverage/status.txt
+            ${{ runner.temp }}/execution-recovery-coverage/provenance.txt
+            ${{ runner.temp }}/execution-recovery-coverage/candidate-sha.txt
+            ${{ runner.temp }}/execution-recovery-coverage/test-summary.json
+            ${{ runner.temp }}/execution-recovery-coverage/coverage-summary.json
+          if-no-files-found: error

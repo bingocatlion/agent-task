@@ -4,10 +4,18 @@ set +x
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner\n' "${0##*/}" >&2
+if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery]\n' "${0##*/}" >&2
   exit 2
 fi
+
+mode=${4:-relay}
+case "$mode" in
+  relay) selector=TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint ;;
+  rework) selector=TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint ;;
+  worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
+  *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
+esac
 
 mkdir -- "$1"
 evidence=$(cd -- "$1" && pwd -P)
@@ -73,21 +81,20 @@ export MANTIS_EXECUTION_BIN="$2"
 export MANTIS_RUNNER_BIN="$3"
 export GOCOVERDIR="$scratch/process-coverage"
 mkdir -- "$GOCOVERDIR"
-selector=TestScyllaExecutionBinaryRelaysNativeRunnerCheckpoint
 test_exit=0
 go test -mod=readonly -p=1 -count=1 -timeout=6m -json ./internal/httpapi -run "^${selector}$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_exit=$?
-python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" <<'PY'
+python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$selector" "$test_exit" "$mode" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-source, output, selector, status = sys.argv[1:]
+source, output, selector, status, mode = sys.argv[1:]
 actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test)\.go:(\d+):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test)\.go:(\d+):")
 with Path(source).open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -107,7 +114,7 @@ with Path(source).open() as stream:
             unexpected.add(test)
 passed = (status == "0" and actions == Counter({"run": 1, "pass": 1})
           and package_actions == Counter({"pass": 1}) and not unexpected)
-report = {"test": selector, "go_test_exit": int(status), "test_events": dict(actions),
+report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
           "package_events": dict(package_actions), "unexpected_test_count": len(unexpected),
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -116,15 +123,29 @@ sys.exit(0 if passed else 1)
 PY
 phase=coverage
 go tool covdata textfmt -i="$GOCOVERDIR" -o="$scratch/coverage.out"
-python3 - "$scratch/coverage.out" "$GOCOVERDIR" "$evidence/coverage-summary.json" <<'PY'
+python3 - "$scratch/coverage.out" "$GOCOVERDIR" "$evidence/coverage-summary.json" "$mode" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import sys
 
-profile, process_coverage, output = map(Path, sys.argv[1:])
-files = {"agentflow/internal/httpapi/fixed_execution_workspace.go",
-         "agentflow/internal/httpapi/fixed_execution_workspace_peer.go"}
+profile, process_coverage, output = map(Path, sys.argv[1:4])
+mode = sys.argv[4]
+files = {
+    "relay": {
+        "agentflow/internal/httpapi/fixed_execution_workspace.go",
+        "agentflow/internal/httpapi/fixed_execution_workspace_peer.go",
+    },
+    "rework": {
+        "agentflow/internal/httpapi/fixed_execution_workspace.go",
+        "agentflow/internal/runstore/scylladb/fixed_native_rework.go",
+    },
+    "worker-recovery": {
+        "agentflow/internal/scyllaworker/service.go",
+        "agentflow/internal/runstore/scylladb/fixed_admission_queue_writes.go",
+    },
+}[mode]
+minimum_counter_files = 2 if mode == "worker-recovery" else 4
 covered, total = Counter(), Counter()
 with profile.open() as stream:
     if next(stream).strip() != "mode: set":
@@ -139,11 +160,11 @@ with profile.open() as stream:
 metadata = {path.name.split(".")[1] for path in process_coverage.glob("covmeta.*")}
 counters = list(process_coverage.glob("covcounters.*"))
 counter_builds = {path.name.split(".")[1] for path in counters}
-report = {"builds_with_counters": len(metadata & counter_builds), "counter_files": len(counters),
+report = {"scenario": mode, "builds_with_counters": len(metadata & counter_builds), "counter_files": len(counters),
           "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)}}
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
-if len(metadata & counter_builds) < 2 or len(counters) < 4 or not all(covered[name] > 0 for name in files):
-    sys.exit("Missing service/Runner counters or native workspace relay hits.")
+if len(metadata & counter_builds) < 2 or len(counters) < minimum_counter_files or not all(covered[name] > 0 for name in files):
+    sys.exit("Missing service/Runner counters or required scenario coverage.")
 PY
 phase=complete

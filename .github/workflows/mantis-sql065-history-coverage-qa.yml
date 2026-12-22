@@ -1,0 +1,195 @@
+name: SQL 065 historical restore coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-sql065-history-coverage-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  historical-restore:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    env:
+      SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
+      MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend with the pinned WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tools"
+          (
+            cd "$tools"
+            archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+            test "$("$tools/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.130'
+          )
+          export PATH="$tools:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Prepare the native Runner and authenticated database fixtures
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/arm64
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker pull --platform linux/arm64 "$SCYLLA_IMAGE"
+          docker pull --platform linux/arm64 "$MYSQL_IMAGE"
+      - name: Build the measured test, Execution and Runner binaries
+        run: |
+          work="$RUNNER_TEMP/sql065-history"
+          umask 077
+          mkdir -p "$work/evidence" "$work/native" "$work/process-counters"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          {
+            printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$GITHUB_SHA" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
+            go version
+          } > "$work/evidence/provenance.txt"
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$work/native/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$work/native/mantis-runner" ./cmd/agentflow-runner
+          go test -mod=readonly -p=2 -c -covermode=set -coverpkg=agentflow/internal/... \
+            -o "$work/agentflow-restore.test" ./cmd/agentflow
+          for binary in mantis-execution mantis-runner; do
+            cat > "$work/$binary" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          work=${0%/*}
+          export GOCOVERDIR="$work/process-counters"
+          exec "$work/native/${0##*/}" "$@"
+          SH
+            chmod 700 "$work/$binary"
+          done
+          cat > "$work/test-with-coverage" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          work=${0%/*}
+          exec "$work/agentflow-restore.test" "$@" -test.coverprofile="$work/test.cover"
+          SH
+          chmod 700 "$work/test-with-coverage"
+          (cd "$work" && sha256sum native/mantis-execution native/mantis-runner agentflow-restore.test) \
+            > "$work/evidence/binaries.sha256"
+      - name: Verify SQL 065 ordinary runtime and historical publication
+        env:
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REVERSE_RETURN: recovery
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_ORDINARY_RETURN: '1'
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_FIRST_WRITE_GRANT_RELEASE: '1'
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_AUTHORITY: '1'
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_PLAN: '1'
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RESTORE_COMMIT: '1'
+        run: |
+          work="$RUNNER_TEMP/sql065-history"
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RUNTIME_RUNNER_BINARY="$work/mantis-runner"
+          fixture_status=0
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --checkpoint-rework \
+            "$work/mantis-execution" "$work/test-with-coverage" "$work/fixture" > "$work/fixture.log" 2>&1 || fixture_status=$?
+          python3 - "$work" "$fixture_status" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          work = Path(sys.argv[1])
+          status = int(sys.argv[2])
+          test = "TestMySQLScyllaProjectReverseRows"
+          test_log = work / "fixture/test.log"
+          log = test_log.read_text(errors="replace") if test_log.is_file() else ""
+          test_passes = len(re.findall(r"^\s*--- PASS: " + re.escape(test) + r" \(", log, re.M))
+          skipped = len(re.findall(r"^\s*--- SKIP:", log, re.M))
+          markers = {
+              "ordinary_runtime": "SQL065 ordinary MySQL API and Worker verified real Runner execution",
+              "post_write_audit": "SQL065 fenced MySQL candidate audit verified first dispatch, settled rows and both original sources",
+              "history_applied": "SQL065 applied and replayed the exact additive native ScyllaDB rows in the isolated project",
+              "independent_readback": "SQL065 independently read back the preserved original rows and new dispatch, approval, Runner, artifact and checkpoint evidence",
+              "publication": "SQL065 independently verified historical publication, original dispatch and artifact bytes with both runtime writers fenced",
+          }
+          checks = {name: marker in log for name, marker in markers.items()}
+          cleanup_log = work / "fixture/cleanup.log"
+          cleanup = set(cleanup_log.read_text(errors="replace").splitlines()) if cleanup_log.is_file() else set()
+          clean = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0", "owned_mysql_containers_remaining=0",
+                   "owned_mysql_networks_remaining=0"} <= cleanup
+          passed = status == 0 and test_passes == 1 and skipped == 0 and clean and all(checks.values())
+          source = re.compile(r"^\s*(execution_(?:migration_scylladb_(?:reverse_rows|runtime_authority|runtime_restore_commit)_test|mysql_scylla_runtime_process_test))\.go:(\d+):", re.M)
+          locations = sorted({f"{match[1]}.go:{match[2]}" for match in source.finditer(log)})
+          result = {"test": test, "fixture_exit": status, "test_passes": test_passes, "skipped": skipped,
+                    "checks": checks, "cleaned_up": clean, "fixture_locations": [] if passed else locations, "passed": passed}
+          (work / "evidence/verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(result))
+          sys.exit(0 if passed else 1)
+          PY
+      - name: Verify coverage from the real command and runtime processes
+        run: |
+          work="$RUNNER_TEMP/sql065-history"
+          go tool covdata textfmt -i="$work/process-counters" -o="$work/process.cover"
+          python3 - "$work" <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          work = Path(sys.argv[1])
+          required = {
+              "agentflow/internal/executionstorage/mysql_migration_scylla_runtime_session.go",
+              "agentflow/internal/executionstorage/mysql_migration_scylla_runtime_post_write.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_runtime_restore_publication.go",
+          }
+          measured = required | {
+              "agentflow/internal/executionstorage/mysql_migration_scylla_recovery.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_runtime_restore_plan.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_runtime_restore_resume.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_runtime_restore_roles.go",
+          }
+          counts = {}
+          for profile in ("test.cover", "process.cover"):
+              hits, targets = Counter(), set()
+              with (work / profile).open() as stream:
+                  if stream.readline().strip() != "mode: set":
+                      sys.exit(f"Expected set-mode profile in {profile}.")
+                  for line in stream:
+                      block, statements, count = line.split()
+                      if int(count) > 0:
+                          filename = block.split(":", 1)[0]
+                          hits[filename] += int(statements)
+                          targets.add(filename)
+              if not any(name.startswith("agentflow/internal/") for name in targets):
+                  sys.exit(f"No reached internal code in {profile}.")
+              counts[profile] = {name: hits[name] for name in sorted(measured)}
+              if profile == "process.cover" and (not required <= targets or not any(name.startswith("agentflow/cmd/agentflow-runner/") for name in targets)):
+                  sys.exit("Missing reached SQL 065 runtime session, post-write audit, historical publication, or Runner code in native coverage.")
+          (work / "evidence/profile-summary.json").write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(counts))
+          PY
+      - name: Publish verified ARM64 SQL 065 profiles
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-sql065-history-go-coverage-arm64
+          path: |
+            ${{ runner.temp }}/sql065-history/test.cover
+            ${{ runner.temp }}/sql065-history/process.cover
+            ${{ runner.temp }}/sql065-history/evidence/provenance.txt
+            ${{ runner.temp }}/sql065-history/evidence/verdict.json
+          if-no-files-found: error
+      - name: Preserve safe acceptance evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-sql065-history-evidence
+          path: ${{ runner.temp }}/sql065-history/evidence/
+          if-no-files-found: ignore

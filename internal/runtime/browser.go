@@ -284,7 +284,7 @@ func waitDockerBrowserReady(ctx context.Context, name string) error {
 }
 
 func removeDockerBrowser(ctx context.Context, base string) {
-	_ = exec.CommandContext(ctx, "docker", "rm", "-f", dockerBrowserContainerName(base)).Run()
+	_ = dockerCleanupCommand(ctx, "rm", "-f", dockerBrowserContainerName(base)).Run()
 }
 
 // hostBrowser is a Chromium child of this process for drivers that run the

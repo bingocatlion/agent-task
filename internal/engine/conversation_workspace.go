@@ -409,7 +409,7 @@ func (e *Engine) noteConversationWorkspaceRebound(id, message string) {
 
 // claimIdleConversationWorkspace returns managed=true even on save failure, so
 // legacy immediate cleanup can never delete files that were not persisted.
-func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (managed, claimed bool, release func(), err error) {
+func (e *Engine) claimIdleConversationWorkspace(ctx context.Context, run domain.Run, now time.Time) (managed, claimed bool, release func(), err error) {
 	if sharesWorkspace(run) {
 		return false, false, nil, nil
 	}
@@ -501,7 +501,7 @@ func (e *Engine) claimIdleConversationWorkspace(run domain.Run, now time.Time) (
 		needsSave = heldWorkspaceCheckpointNeedsSave(meta, idleSince, now)
 	}
 	if needsSave {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		ctx = WithConversationWorkspaceToken(ctx, token, run.ID)
 		captureErr := e.saveConversationWorkspace(ctx, run, token)

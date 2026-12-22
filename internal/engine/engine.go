@@ -117,6 +117,7 @@ type Engine struct {
 	GenerateSOPWorkBranch        func(context.Context, SOPWorkBranchRequest) (string, error)
 	ResolveGitCommitIdentity     func(ctx context.Context, userID int64, cred domain.GitHTTPCredentialSecret) (name, email string)
 	maintenanceOnce              sync.Once
+	workspaceMaintenanceDone     <-chan struct{}
 }
 
 var ErrExecutionDisabled = errors.New("run execution is disabled on this instance")
@@ -268,8 +269,10 @@ func (e *Engine) knowledgeExecutor() *knowledge.Executor {
 // engine. New deliberately does not start goroutines: short-lived callers
 // (especially tests) can construct an Engine without leaving sweepers behind
 // after their Store has closed.
-func (e *Engine) StartMaintenance(ctx context.Context) {
+// The returned channel closes after workspace maintenance has stopped.
+func (e *Engine) StartMaintenance(ctx context.Context) <-chan struct{} {
 	e.startMaintenance(ctx, true)
+	return e.workspaceMaintenanceDone
 }
 
 // StartObservationMaintenance flushes API observations. A separate Worker owns
@@ -283,9 +286,15 @@ func (e *Engine) startMaintenance(ctx context.Context, maintainWorkspaces bool) 
 		ctx = context.Background()
 	}
 	e.maintenanceOnce.Do(func() {
+		done := make(chan struct{})
+		e.workspaceMaintenanceDone = done
 		if maintainWorkspaces {
-			go e.reclaimSandboxes()
-			go e.sandboxSweep(ctx)
+			go func() {
+				defer close(done)
+				e.sandboxSweep(ctx)
+			}()
+		} else {
+			close(done)
 		}
 		go e.observationFlushLoop(ctx)
 	})

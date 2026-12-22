@@ -79,29 +79,45 @@ func (e *Engine) ReleaseWorkspace(runID string) {
 func (e *Engine) sandboxSweep(ctx context.Context) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
-	for {
+	e.maintainSandboxes(ctx, ticker.C)
+}
+
+func (e *Engine) maintainSandboxes(ctx context.Context, ticks <-chan time.Time) {
+	defer e.checkpointTransfers.Close()
+	// Finish the startup scan before the periodic loop can run another.
+	e.reclaimSandboxes(ctx)
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			e.checkpointTransfers.Close()
 			return
-		case <-ticker.C:
+		case <-ticks:
+			if ctx.Err() != nil {
+				return
+			}
 			e.checkpointTransfers.Sweep(time.Now())
 			if e.preview != nil {
 				e.recoverBuiltPreviewArchives()
 				e.recoverMissingPreviewFinalizers()
 				e.preview.Reconcile()
 			}
-			e.reconcileTerminalWorkspaceCleanup()
-			e.reclaimSandboxes()
+			e.reconcileTerminalWorkspaceCleanupContext(ctx)
+			e.reclaimSandboxes(ctx)
 		}
 	}
 }
 
 func (e *Engine) reconcileTerminalWorkspaceCleanup() {
+	e.reconcileTerminalWorkspaceCleanupContext(context.Background())
+}
+
+func (e *Engine) reconcileTerminalWorkspaceCleanupContext(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	now := time.Now().UTC()
 	seen := map[string]bool{}
 	visit := func(run domain.Run) {
-		if seen[run.ID] {
+		if ctx.Err() != nil || seen[run.ID] {
 			return
 		}
 		seen[run.ID] = true
@@ -112,7 +128,7 @@ func (e *Engine) reconcileTerminalWorkspaceCleanup() {
 				return
 			}
 		}
-		e.cleanupWorkspace(run, now)
+		e.cleanupWorkspaceContext(ctx, run, now)
 	}
 	for _, run := range e.workspaces().TerminalWorkspaceCleanupRuns() {
 		visit(run)
@@ -184,7 +200,11 @@ func (e *Engine) cleanupRunWorkspace(runID string) {
 }
 
 func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
-	if run.Status == "running" || run.Status == "queued" || e.fixedRunnerRuntime && !domain.TerminalRunStatus(run.Status) {
+	e.cleanupWorkspaceContext(context.Background(), run, now)
+}
+
+func (e *Engine) cleanupWorkspaceContext(ctx context.Context, run domain.Run, now time.Time) {
+	if ctx.Err() != nil || run.Status == "running" || run.Status == "queued" || e.fixedRunnerRuntime && !domain.TerminalRunStatus(run.Status) {
 		return
 	}
 	if e.repo != nil && !e.repo.RunsRepo.ScyllaMySQLRuntimeRunWritable(run.ID) {
@@ -230,7 +250,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	var releaseCheckpoint func()
 	var checkpointErr error
 	if !e.fixedRunnerRuntime {
-		managed, checkpointClaimed, releaseCheckpoint, checkpointErr = e.claimIdleConversationWorkspace(run, now)
+		managed, checkpointClaimed, releaseCheckpoint, checkpointErr = e.claimIdleConversationWorkspace(ctx, run, now)
 	}
 	if releaseCheckpoint != nil {
 		defer releaseCheckpoint()
@@ -271,9 +291,9 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			return
 		}
 		meta, _ := e.workspaces().WorkspaceCheckpoint(run.ID)
-		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		reclaimCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 		defer stop()
-		response, err := e.requestWorkspaceCheckpoint(ctx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, Operation: domain.RunnerWorkspaceOperationReclaim, CheckpointLease: meta.LeaseToken})
+		response, err := e.requestWorkspaceCheckpoint(reclaimCtx, run, domain.RunnerWorkspaceRequest{RunID: run.ID, Operation: domain.RunnerWorkspaceOperationReclaim, CheckpointLease: meta.LeaseToken})
 		if err == nil {
 			err = workspaceCheckpointResponseError(response)
 		}
@@ -282,7 +302,7 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 			return
 		}
 	} else {
-		if err := e.reclaimLocalRunWorkspace(run.ID); err != nil {
+		if err := e.reclaimLocalRunWorkspace(ctx, run.ID); err != nil {
 			reset(err)
 			return
 		}
@@ -301,8 +321,8 @@ func (e *Engine) cleanupWorkspace(run domain.Run, now time.Time) {
 	log.Printf("cleaned workspace %s", run.ID)
 }
 
-func (e *Engine) reclaimLocalRunWorkspace(runID string) error {
-	if err := e.releaseRunEnvironment(runID, true); err != nil {
+func (e *Engine) reclaimLocalRunWorkspace(ctx context.Context, runID string) error {
+	if err := e.releaseRunEnvironmentContext(ctx, runID, true); err != nil {
 		return err
 	}
 	if e.sandboxes == nil {
@@ -501,40 +521,43 @@ func (e *Engine) settleDeletedRunTasks(run domain.Run) error {
 	return nil
 }
 
-func (e *Engine) reclaimSandboxes() {
-	if e.sandboxes == nil {
+func (e *Engine) reclaimSandboxes(ctx context.Context) {
+	if ctx.Err() != nil || e.sandboxes == nil {
 		return
 	}
 	var live []string
 	var keep []domain.DockerfileDefinition
 	if resources, ok := e.workspaces().(runstore.WorkspaceResourceReader); ok {
 		var err error
-		live, keep, err = resources.LiveWorkspaceResources(context.Background())
+		live, keep, err = resources.LiveWorkspaceResources(ctx)
 		if err != nil {
 			log.Printf("read live sandbox workspaces: %v", err)
 			return
 		}
 		live = e.includeManagedSandboxIDs(live)
-		if err := resources.SweepWorkspaceArchives(context.Background()); err != nil {
+		if err := resources.SweepWorkspaceArchives(ctx); err != nil {
 			log.Printf("reclaim retired workspace archives: %v", err)
 		}
 	} else {
 		live = e.liveSandboxRunIDs()
 		keep = e.workspaces().LiveSandboxDockerfiles()
 	}
-	n, err := e.sandboxes.ReclaimExcept(live)
+	if ctx.Err() != nil {
+		return
+	}
+	n, err := e.sandboxes.ReclaimExceptContext(ctx, live)
 	if err != nil {
 		log.Printf("reclaim sandboxes: %v", err)
 	} else if n > 0 {
 		log.Printf("reclaimed %d finished sandbox workspace(s)", n)
 	}
-	if e.fixedRunnerRuntime {
+	if ctx.Err() != nil || e.fixedRunnerRuntime {
 		return
 	}
 	// Containers outlive the directory sweep above: a run whose workspace was
 	// already reclaimed, or one deleted outright, still has a container holding
 	// gigabytes of writable layer that only an explicit docker rm can release.
-	containers, err := e.sandboxes.ReclaimDockerSandboxes(context.Background(), live)
+	containers, err := e.sandboxes.ReclaimDockerSandboxes(ctx, live)
 	if err != nil {
 		log.Printf("reclaim docker sandboxes: %v", err)
 		return
@@ -542,15 +565,18 @@ func (e *Engine) reclaimSandboxes() {
 	if containers > 0 {
 		log.Printf("reclaimed %d finished sandbox container(s)", containers)
 	}
-	if idle := e.discardIdleRunContainers(context.Background(), time.Now().UTC()); idle > 0 {
+	if idle := e.discardIdleRunContainers(ctx, time.Now().UTC()); idle > 0 {
 		log.Printf("discarded %d idle failed/waiting sandbox container(s)", idle)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	for _, profile := range e.repo.Sandboxes() {
 		if spec := domain.RunnerSandbox(profile); spec.Dockerfile != nil {
 			keep = append(keep, *spec.Dockerfile)
 		}
 	}
-	images, err := e.sandboxes.ReclaimCachedDockerImages(context.Background(), keep)
+	images, err := e.sandboxes.ReclaimCachedDockerImages(ctx, keep)
 	if err != nil {
 		log.Printf("reclaim cached docker images: %v", err)
 		return
@@ -572,7 +598,7 @@ const (
 )
 
 func (e *Engine) discardIdleRunContainers(ctx context.Context, now time.Time) int {
-	if !e.executes() || e.sandboxes == nil {
+	if ctx.Err() != nil || !e.executes() || e.sandboxes == nil {
 		return 0
 	}
 	candidates := e.workspaces().IdleSandboxRunIDs(now.Add(-idleFailedRunContainerTTL), now.Add(-idleWaitingRunContainerTTL))
@@ -621,6 +647,9 @@ func (e *Engine) discardLocalSandbox(runID string) {
 func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now time.Time) bool {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
 	run, ok := e.runLifecycle.RunState(runID)
 	// Keep preview's local-container reclamation for runs moved to a runner,
 	// while preserving active workspace operations and the new idle deadline.
@@ -633,7 +662,7 @@ func (e *Engine) discardIdleRunContainer(ctx context.Context, runID string, now 
 	if !ok || !runContainerIdle(run, now) || e.foreignWorkspaceBind(run) {
 		return false
 	}
-	if err := e.releaseRunEnvironment(runID, false); err != nil {
+	if err := e.releaseRunEnvironmentContext(ctx, runID, false); err != nil {
 		log.Printf("release idle run sandbox %s: %v", runID, err)
 	}
 	e.sandboxes.DiscardRunContainer(ctx, runID)

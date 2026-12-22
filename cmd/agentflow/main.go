@@ -483,10 +483,11 @@ func main() {
 
 	// Configure control endpoints and wire the API's Runner transport before
 	// claiming work: startup must not execute nodes against an unconfigured engine.
+	var workspaceMaintenanceDone <-chan struct{}
 	if db.scyllaMySQLRuntime.configured() && role == "api" {
 		e.StartObservationMaintenance(claimCtx)
 	} else {
-		e.StartMaintenance(claimCtx)
+		workspaceMaintenanceDone = e.StartMaintenance(claimCtx)
 	}
 	if executeRuns {
 		e.StartClaimLoop(claimCtx)
@@ -564,6 +565,7 @@ func main() {
 		if agentToolSrv != nil {
 			_ = agentToolSrv.Shutdown(shutdownCtx)
 		}
+		waitForWorkspaceMaintenance(workspaceMaintenanceDone)
 		close(stopped)
 	}()
 	displayAddr := srv.Addr
@@ -591,9 +593,25 @@ func main() {
 	if err := serve(); err != nil && err != http.ErrServerClosed && !handedOver.Load() {
 		stopClaim()
 		stopCLIUpdates() // log.Fatal bypasses deferred cleanup.
+		waitForWorkspaceMaintenance(workspaceMaintenanceDone)
 		log.Fatal(err)
 	}
 	<-stopped
+}
+
+func waitForWorkspaceMaintenance(done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	// Leave time for the embedded SQLite store to close within the desktop's
+	// three-second grace period if maintenance is waiting on filesystem I/O.
+	timeout := time.NewTimer(time.Second)
+	defer timeout.Stop()
+	select {
+	case <-done:
+	case <-timeout.C:
+		log.Print("timed out waiting for workspace maintenance to stop")
+	}
 }
 
 // resolveDrainTimeout bounds how long a stopping or handed-over process waits

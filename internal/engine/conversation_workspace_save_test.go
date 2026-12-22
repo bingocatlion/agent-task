@@ -141,7 +141,7 @@ func TestInterruptedBackgroundSaveIsRetriedBeforeIdleCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ := e.repo.RunState(id)
-	managed, claimed, _, err := e.claimIdleConversationWorkspace(run, now.Add(time.Second))
+	managed, claimed, _, err := e.claimIdleConversationWorkspace(t.Context(), run, now.Add(time.Second))
 	if err != nil || !managed || claimed {
 		t.Fatal("pending save was not retried safely", managed, claimed, err)
 	}

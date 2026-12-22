@@ -362,7 +362,7 @@ func (e *Engine) handleWorkspaceCheckpoint(w http.ResponseWriter, r *http.Reques
 				http.Error(w, "workspace cleanup not reserved", 409)
 				return
 			}
-			if err := e.reclaimLocalRunWorkspace(run.ID); err != nil {
+			if err := e.reclaimLocalRunWorkspace(r.Context(), run.ID); err != nil {
 				result.Error = err.Error()
 			} else {
 				result.Payload = json.RawMessage(`{"reclaimed":true}`)

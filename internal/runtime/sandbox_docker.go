@@ -83,13 +83,15 @@ func removeDockerSandbox(ctx context.Context, container, image string) {
 		_ = removeDockerWorkspaceContainers(ctx, container)
 	}
 	if ephemeralDockerImage(image) {
-		_ = exec.CommandContext(ctx, "docker", "rmi", "-f", image).Run()
+		_ = dockerCleanupCommand(ctx, "rmi", "-f", image).Run()
 	}
 }
 
 const (
-	dockerTeardownTimeout    = 60 * time.Second
-	legacyDockerScriptSuffix = "-scripts"
+	dockerTeardownTimeout     = 60 * time.Second
+	dockerCleanupProbeTimeout = 5 * time.Second
+	dockerCleanupWaitDelay    = 250 * time.Millisecond
+	legacyDockerScriptSuffix  = "-scripts"
 )
 
 func removeDockerWorkspaceContainers(ctx context.Context, container string) error {
@@ -102,11 +104,32 @@ func removeDockerWorkspaceContainers(ctx context.Context, container string) erro
 }
 
 func removeDockerContainer(ctx context.Context, name string) error {
-	out, err := exec.CommandContext(ctx, "docker", "rm", "-f", name).CombinedOutput()
+	out, err := dockerCleanupCommand(ctx, "rm", "-f", name).CombinedOutput()
 	if err != nil && !dockerObjectGone(string(out), err) {
 		return fmt.Errorf("remove Docker container %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// The maintenance caller waits for Run/Output to reap the CLI process.
+func dockerCleanupCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.WaitDelay = dockerCleanupWaitDelay
+	return cmd
+}
+
+func dockerCleanupOutput(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, dockerCleanupProbeTimeout)
+	defer cancel()
+	out, err := dockerCleanupCommand(ctx, args...).Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.Stderr, err
+	}
+	return out, err
 }
 
 // dockerAvailable keeps run teardown from spawning processes on control planes
@@ -655,7 +678,7 @@ func dockerSandboxesUnder(ctx context.Context, root string) (map[string]string, 
 	if err != nil {
 		return nil, err
 	}
-	ids, err := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", "name=^/"+dockerSandboxPrefix).Output()
+	ids, err := dockerCleanupOutput(ctx, "ps", "-aq", "--filter", "name=^/"+dockerSandboxPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("docker ps: %w", err)
 	}
@@ -676,7 +699,7 @@ const dockerSandboxMountFormat = `{{.Name}}` + "\t" + `{{range .Mounts}}{{if eq 
 func collectDockerSandboxMounts(ctx context.Context, ids []string) (string, error) {
 	var b strings.Builder
 	for _, id := range ids {
-		out, err := exec.CommandContext(ctx, "docker", "inspect", "-f", dockerSandboxMountFormat, id).CombinedOutput()
+		out, err := dockerCleanupOutput(ctx, "inspect", "-f", dockerSandboxMountFormat, id)
 		if err != nil {
 			if dockerObjectGone(string(out), err) {
 				continue
@@ -817,7 +840,10 @@ func reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (i
 	}
 	removed := 0
 	for _, image := range staleCachedDockerImages(listed, keep, inUse) {
-		if out, err := exec.CommandContext(ctx, "docker", "rmi", "-f", image).CombinedOutput(); err != nil {
+		removeCtx, cancel := context.WithTimeout(ctx, dockerTeardownTimeout)
+		out, err := dockerCleanupCommand(removeCtx, "rmi", "-f", image).CombinedOutput()
+		cancel()
+		if err != nil {
 			return removed, fmt.Errorf("docker rmi %s: %w: %s", image, err, strings.TrimSpace(string(out)))
 		}
 		removed++
@@ -826,7 +852,7 @@ func reclaimCachedDockerImages(ctx context.Context, keep map[string]struct{}) (i
 }
 
 func listCachedDockerImages(ctx context.Context) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "docker", "images", "--format", "{{.Repository}}", "--filter", "reference="+dockerCachedImagePrefix+"*").Output()
+	out, err := dockerCleanupOutput(ctx, "images", "--format", "{{.Repository}}", "--filter", "reference="+dockerCachedImagePrefix+"*")
 	if err != nil {
 		return nil, fmt.Errorf("docker images: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -834,7 +860,7 @@ func listCachedDockerImages(ctx context.Context) ([]string, error) {
 }
 
 func cachedDockerImagesInUse(ctx context.Context) (map[string]struct{}, error) {
-	out, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--format", "{{.Image}}").Output()
+	out, err := dockerCleanupOutput(ctx, "ps", "-a", "--format", "{{.Image}}")
 	if err != nil {
 		return nil, fmt.Errorf("docker ps: %w: %s", err, strings.TrimSpace(string(out)))
 	}

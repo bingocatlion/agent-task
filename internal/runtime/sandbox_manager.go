@@ -102,6 +102,14 @@ func (m *Manager) open(ctx context.Context, id, dir string, profile domain.Sandb
 // git checkout and any per-node directories. Artifacts must already be in the
 // store before calling this.
 func (m *Manager) DestroyRun(runID string) error {
+	return m.DestroyRunContext(context.Background(), runID)
+}
+
+// DestroyRunContext stops waiting for Docker when workspace cleanup is cancelled.
+func (m *Manager) DestroyRunContext(ctx context.Context, runID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return nil
 	}
@@ -112,8 +120,10 @@ func (m *Manager) DestroyRun(runID string) error {
 	// Removing the directory alone leaves the container running against a bind
 	// that no longer exists. Docker reports such a container as active, so no
 	// prune can reclaim its writable layer afterwards.
-	removeDockerSandbox(context.Background(), dockerContainerName(id), tempDockerImageName(id))
-	_, err := m.removeMatching(func(name string) bool {
+	if !m.workspaceInUse(id) {
+		removeDockerSandbox(ctx, dockerContainerName(id), tempDockerImageName(id))
+	}
+	_, err := m.removeMatching(ctx, func(name string) bool {
 		return name == id || strings.HasPrefix(name, id+"-") || name == "persist-"+id || strings.HasPrefix(name, "persist-"+id+"-")
 	})
 	return err
@@ -184,6 +194,9 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 	}
 	var removed int
 	for container, workspace := range staleSandboxContainers(found, liveRunIDs) {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
 		// The flock is held for as long as a sandbox is open, including by
 		// another process on this host. Reclaiming then would docker rm a
 		// container with an agent running inside it.
@@ -191,6 +204,9 @@ func (m *Manager) ReclaimDockerSandboxes(ctx context.Context, liveRunIDs []strin
 			continue
 		}
 		removeDockerSandbox(ctx, container, tempDockerImageName(workspace))
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
 		removed++
 	}
 	return removed, nil
@@ -235,6 +251,11 @@ func staleSandboxContainers(found map[string]string, liveRunIDs []string) map[st
 // ReclaimExcept deletes workspaces that do not belong to the given live run IDs.
 // Waiting/running checkouts are kept so an approval or resume can continue.
 func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
+	return m.ReclaimExceptContext(context.Background(), liveRunIDs)
+}
+
+// ReclaimExceptContext stops reclamation between workspace directories when cancelled.
+func (m *Manager) ReclaimExceptContext(ctx context.Context, liveRunIDs []string) (int, error) {
 	if m == nil || strings.TrimSpace(m.root) == "" {
 		return 0, nil
 	}
@@ -247,7 +268,7 @@ func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
 		keep[id] = struct{}{}
 		keep["persist-"+id] = struct{}{}
 	}
-	return m.removeMatching(func(name string) bool {
+	return m.removeMatching(ctx, func(name string) bool {
 		for prefix := range keep {
 			if name == prefix || strings.HasPrefix(name, prefix+"-") {
 				return false
@@ -257,7 +278,10 @@ func (m *Manager) ReclaimExcept(liveRunIDs []string) (int, error) {
 	})
 }
 
-func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
+func (m *Manager) removeMatching(ctx context.Context, match func(name string) bool) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	root, err := filepath.Abs(m.root)
 	if err != nil {
 		return 0, err
@@ -272,6 +296,9 @@ func (m *Manager) removeMatching(match func(name string) bool) (int, error) {
 	var first error
 	var removed int
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
 		name := entry.Name()
 		if name == sandboxLockDir || strings.HasPrefix(name, ".") {
 			continue

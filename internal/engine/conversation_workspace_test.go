@@ -547,7 +547,7 @@ func TestConversationWorkspaceRetriesFailedSaveBeforeIdleReclamation(t *testing.
 		t.Fatal("no retry scheduled")
 	}
 	run, _ := e.repo.RunState(id)
-	managed, claimed, _, err := e.claimIdleConversationWorkspace(run, meta.SaveRetryAt.Add(time.Second))
+	managed, claimed, _, err := e.claimIdleConversationWorkspace(t.Context(), run, meta.SaveRetryAt.Add(time.Second))
 	if err != nil || !managed || claimed {
 		t.Fatalf("retry/reclaim result: %v %v %v", managed, claimed, err)
 	}

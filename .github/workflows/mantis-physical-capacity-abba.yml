@@ -1,0 +1,83 @@
+name: Mantis matched Linux capacity candidate binaries
+
+on:
+  push:
+    branches: [codex/mantis-rf3-capacity-abba]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: control
+            source: 753d5e5d8f2d2badf3a6014b0e58c37c0087cea2
+          - variant: project-snapshot
+            source: 9d3b42e3d299e96321fd0c2ce3218ea06ec8ab5a
+    env:
+      SOURCE_SHA: ${{ matrix.source }}
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded assets from the pinned source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Build and identify the release-mode Execution and Runner binaries
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)/$(go env GOVERSION)" = linux/amd64/go1.26.12
+          git diff --exit-code -- '*.go' go.mod go.sum migrations
+          package="$RUNNER_TEMP/mantis-physical-capacity"
+          output="$RUNNER_TEMP/mantis-capacity-artifact"
+          mkdir -p "$package" "$output"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow" ./cmd/agentflow
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$package/agentflow-runner" ./cmd/agentflow-runner
+          for name in agentflow agentflow-runner; do
+            file "$package/$name" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$package/$name" | tee "$package/$name.buildinfo"
+            grep -F "vcs.revision=$SOURCE_SHA" "$package/$name.buildinfo"
+            if grep -F -e '-cover=' -e '-covermode=' "$package/$name.buildinfo"; then
+              printf 'Coverage instrumentation is invalid for capacity measurements.\n' >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'source_commit=%s\nsource_tree=%s\n' "$SOURCE_SHA" "$(git rev-parse 'HEAD^{tree}')"
+            go version
+            rustc --version
+            node --version
+          } > "$package/provenance.txt"
+          cd "$package"
+          sha256sum agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt > SHA256SUMS
+          tar -cf - agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS \
+            | zstd -T2 -q -o "$output/mantis-linux-amd64-capacity.tar.zst"
+          cd "$output"
+          sha256sum mantis-linux-amd64-capacity.tar.zst > ARCHIVE.SHA256
+          zstd -t mantis-linux-amd64-capacity.tar.zst
+          cp "$package/provenance.txt" "$output/provenance.txt"
+      - name: Publish the exact Linux capacity binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-linux-amd64-capacity-${{ matrix.variant }}
+          path: ${{ runner.temp }}/mantis-capacity-artifact
+          compression-level: 0
+          if-no-files-found: error

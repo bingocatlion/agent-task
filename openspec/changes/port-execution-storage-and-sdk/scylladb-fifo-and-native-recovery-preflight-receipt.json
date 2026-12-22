@@ -125,10 +125,61 @@
     "platform_run": 51174052859,
     "team_package_run": 51173695263,
     "physical_recovery": {
-      "state": "three_node_ring_verified_starting_execution_services",
+      "state": "capacity_and_quorum_recovery_passed",
       "job": "mantis-rf3-integrated-1797977200",
       "previous_fixture_startup_failed": "direct systemd execution of a private mode script",
-      "previous_fixture_owned_cleanup": true
+      "previous_fixture_owned_cleanup": true,
+      "physical_capacity_passed": true,
+      "original_runs_settled": 200,
+      "rounds": [
+        {
+          "event": "measured",
+          "time_utc": "2026-12-22T22:23:31.366817+00:00",
+          "label": "round-1",
+          "count": 100,
+          "status": "passed",
+          "operations": {
+            "dispatch_create": {
+              "service_p95_ms": 142.933,
+              "service_p99_ms": 149.472,
+              "passed": true
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 25.737,
+              "service_p99_ms": 30.73,
+              "passed": true
+            }
+          }
+        },
+        {
+          "event": "measured",
+          "time_utc": "2026-12-22T22:29:32.082125+00:00",
+          "label": "round-2",
+          "count": 100,
+          "status": "passed",
+          "operations": {
+            "dispatch_create": {
+              "service_p95_ms": 146.061,
+              "service_p99_ms": 148.659,
+              "passed": true
+            },
+            "dispatch_replay": {
+              "service_p95_ms": 24.099,
+              "service_p99_ms": 24.555,
+              "passed": true
+            }
+          }
+        }
+      ],
+      "recovery_started_utc": "2026-12-22T22:37:37Z",
+      "orchestration_note": "Corrected private fixture launch configuration and resumed quorum phase on the same measured writer.",
+      "final_receipt": "scylladb-rf3-integrated-linux-package-recovery-receipt.json",
+      "original_runs_verified_after_restore": 200,
+      "native_runs_settled_after_restore": 201,
+      "restored_original_members": true,
+      "same_writer": true,
+      "test_token_revoked": true,
+      "cleanup": true
     },
     "team_package": {
       "run": 51173695263,
@@ -182,5 +233,16 @@
     "source": "0b10324186fa4cdfa2d62085ad7b75f7fed3f455",
     "fixture_exit": 0,
     "cleanup_exit": 0
+  },
+  "next_platform_coverage": {
+    "run": 51187139120,
+    "source": "0ebbee06b4cf462624805350007314269ead0370",
+    "state": "running",
+    "isolated_successful_inputs": {
+      "mysql_notification_receipts": 51182210897,
+      "mongodb_http_and_scylla_git": 51183624672,
+      "native_cli_transcript": 51186809825,
+      "mongodb_notification_relay": 51180732809
+    }
   }
 }

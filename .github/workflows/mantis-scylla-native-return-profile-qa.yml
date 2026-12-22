@@ -1,6 +1,7 @@
 name: ScyllaDB native return coverage QA
 
 on:
+  workflow_call:
   push:
     branches: [codex/mantis-scylla-native-return-profile-qa]
 
@@ -17,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -118,13 +120,15 @@ jobs:
           checks = {name: marker in log for name, marker in markers.items()}
           cleanup_log = work / "fixture/cleanup.log"
           cleanup = set(cleanup_log.read_text(errors="replace").splitlines()) if cleanup_log.is_file() else set()
-          clean = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0", "owned_mysql_containers_remaining=0",
-                   "owned_mysql_networks_remaining=0"} <= cleanup
+          required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                              "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"}
+          clean = required_cleanup <= cleanup
           passed = status == 0 and len(passed_tests) == len(required) and skipped == 0 and clean and all(checks.values())
           source = re.compile(r"^\s*(execution_migration_scylladb_(?:reverse_native_issue|reverse_return_restore|cutover|cutover_runtime)_test)\.go:(\d+):", re.M)
           locations = sorted({f"{match[1]}.go:{match[2]}" for match in source.finditer(log)})
           result = {"test": test, "fixture_exit": status, "required_passes": sorted(passed_tests), "skipped": skipped,
-                    "checks": checks, "cleaned_up": clean, "fixture_locations": [] if passed else locations, "passed": passed}
+                    "checks": checks, "cleaned_up": clean, "cleanup_receipts": sorted(required_cleanup & cleanup),
+                    "fixture_locations": [] if passed else locations, "passed": passed}
           (work / "evidence/verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(result))
           sys.exit(0 if passed else 1)
@@ -179,6 +183,7 @@ jobs:
             ${{ runner.temp }}/scylla-native-return/evidence/provenance.txt
             ${{ runner.temp }}/scylla-native-return/evidence/verdict.json
           if-no-files-found: error
+          overwrite: true
       - name: Preserve safe acceptance evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -186,3 +191,4 @@ jobs:
           name: execution-scylla-native-return-evidence
           path: ${{ runner.temp }}/scylla-native-return/evidence/
           if-no-files-found: ignore
+          overwrite: true

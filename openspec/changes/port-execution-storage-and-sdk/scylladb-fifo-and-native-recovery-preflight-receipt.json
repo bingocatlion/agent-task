@@ -1,0 +1,51 @@
+{
+  "recorded_utc": "2026-12-22T20:49:59Z",
+  "fifo_fixture": {
+    "source": "58223b3e27fa0c3c7313b15867e892a64e47d7be",
+    "run": 51160967055,
+    "verified_tests": 6,
+    "required_test": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+    "cleanup_exit": 0
+  },
+  "physical_capacity": {
+    "job": "mantis-rf3-int-1797971324",
+    "state": "three_node_ring_verified_benchmark_started",
+    "comparison": "A/B/B/A",
+    "requests_per_round": 100,
+    "concurrency": 20,
+    "p95_ms_strictly_below": 150,
+    "p99_ms_strictly_below": 200,
+    "control_source": "5cba3cd27556abc87a1fe6ea4bc448fdf143cf97",
+    "fifo_source": "5c29a03b397977d23bba25ec7f85b142fb437f31",
+    "paired_build": 51161283735,
+    "passed": null
+  },
+  "mongodb_guarded_worker": {
+    "source": "2c5d83612634981aa7c0813a5af50448e4a89c91",
+    "run": 51162124788,
+    "test": "TestMySQLMongoReverseCandidateCLI",
+    "guarded_worker_witnesses": 1,
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
+  },
+  "scylla_native_rework": {
+    "source": "a8551b46a9504005c0da0a7b2b938b886359c6df",
+    "run": 51162420448,
+    "test": "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint",
+    "cleanup_exit": 0,
+    "admitted_to_platform": false
+  },
+  "scylla_worker_recovery": {
+    "source": "d2c5df2a10f743fadc4f90d8ea4df4e4eaf3334b",
+    "run": 51165101348,
+    "state": "awaiting_corrected_hosted_run"
+  },
+  "latest_completed_platform_coverage": {
+    "run": 51151499588,
+    "covered": 126184,
+    "total": 153839,
+    "percent": 82.0234,
+    "required_percent": 84.8,
+    "statements_missing": 4272
+  }
+}

@@ -128,6 +128,81 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+  execution-migration-coverage:
+    name: Execution migration Go coverage (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: forward
+            profile: mysql-mongodb-offline
+          - mode: reverse
+            profile: mysql-mongodb-reverse-test
+    env:
+      MIGRATION_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify authenticated offline migration and collect Go coverage
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/execution-migration-coverage"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
+          test -s "$evidence/coverage.out"
+          if [[ "$MIGRATION_MODE" == reverse ]]; then
+            test -s "$evidence/cli-coverage.out"
+          fi
+      - name: Publish execution migration test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/coverage.out
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+          if-no-files-found: error
+          overwrite: true
+      - name: Publish reverse migration CLI coverage
+        if: matrix.mode == 'reverse'
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-mysql-mongodb-reverse-cli
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/cli-coverage.out
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve safe execution migration verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-evidence-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/test-summary.json
+          if-no-files-found: ignore
+          overwrite: true
+
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -253,7 +328,7 @@ jobs:
           LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage]
+    needs: [core, execution-storage-coverage, execution-migration-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -265,6 +340,11 @@ jobs:
         if: needs.execution-storage-coverage.result != 'success'
         run: |
           echo 'Required execution storage coverage is incomplete.' >&2
+          exit 1
+      - name: Require both execution migration coverage jobs
+        if: needs.execution-migration-coverage.result != 'success'
+        run: |
+          echo 'Required execution migration coverage is incomplete.' >&2
           exit 1
       - name: Download core Go coverage inputs
         uses: actions/download-artifact@v8
@@ -292,6 +372,24 @@ jobs:
           done
           for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
+          done
+          for profile in mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli; do
+            artifact="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
+            filename=coverage.out
+            mode=reverse
+            if [[ "$profile" == mysql-mongodb-offline ]]; then
+              mode=forward
+            fi
+            if [[ "$profile" == mysql-mongodb-reverse-cli ]]; then
+              filename=cli-coverage.out
+            fi
+            test -s "$artifact/$filename"
+            grep -Fxq "commit=$GITHUB_SHA" "$artifact/provenance.txt"
+            grep -Fxq "mode=$mode" "$artifact/provenance.txt"
+            grep -Fxq 'phase=complete' "$artifact/status.txt"
+            grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+            profiles+=(--profile "$artifact/$filename")
           done
           bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
       - name: Preserve per-file Go coverage

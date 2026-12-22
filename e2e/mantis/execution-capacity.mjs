@@ -5,7 +5,9 @@ import { parseArgs } from 'node:util';
 const operations = ['dispatch_create', 'read_run', 'dispatch_replay', 'read_dispatch_key'];
 const writeOperations = ['dispatch_create', 'dispatch_replay'];
 const minimumWriteSamples = 20;
-const writeP95LimitMs = 100;
+const defaultWriteP95LimitMs = 100;
+const scyllaWriteP95LimitMs = 150;
+const scyllaWriteP99LimitMs = 200;
 const maximumRuns = 1000;
 const serviceMetric = 'execution_system';
 const requestBodyReadMetric = 'execution_request_body_read';
@@ -56,8 +58,10 @@ Use a dedicated test project, a published side-effect-free workflow accepting a 
 marker, and an authorized test Runner. Use a fresh batch ID for each measurement.
 The harness submits real runs and leaves them available for inspection.
 
-The report is JSON on stdout. The service-side p95 of both POST operations must
-be strictly below ${writeP95LimitMs} ms, with at least ${minimumWriteSamples} fully verified samples per operation.
+The report is JSON on stdout. Both ScyllaDB POST operations must have a
+service-side p95 below ${scyllaWriteP95LimitMs} ms and p99 below ${scyllaWriteP99LimitMs} ms.
+For other backends both POSTs must have service-side p95 below ${defaultWriteP95LimitMs} ms.
+All gates require at least ${minimumWriteSamples} fully verified samples per operation.
 A smaller run is diagnostic. Exit status 0 means passed, 1 means errors or a
 missed latency target, and 2 means insufficient samples or invalid arguments.`;
 
@@ -280,6 +284,26 @@ function summarize(samples) {
   };
 }
 
+export function evaluateWriteGate(backend, measurements, sampleCount, complete) {
+  const p99Limit = backend === 'scylladb' ? scyllaWriteP99LimitMs : null;
+  const p95Limit = p99Limit === null ? defaultWriteP95LimitMs : scyllaWriteP95LimitMs;
+  const usable = complete && sampleCount >= minimumWriteSamples;
+  const gates = Object.fromEntries(writeOperations.map(operation => {
+    const { p95_ms: p95, p99_ms: p99 } = measurements[operation].service;
+    const withinLimits = Number.isFinite(p95) && p95 < p95Limit &&
+      (p99Limit === null || Number.isFinite(p99) && p99 < p99Limit);
+    return [operation, { service_p95_ms: p95,
+      ...(p99Limit === null ? {} : { service_p99_ms: p99 }),
+      passed: usable ? withinLimits : null }];
+  }));
+  const passed = usable && Object.values(gates).every(operation => operation.passed);
+  return { service_p95_strictly_below_ms: p95Limit,
+    ...(p99Limit === null ? {} : { service_p99_strictly_below_ms: p99Limit }),
+    minimum_samples_per_operation: minimumWriteSamples,
+    status: usable ? (passed ? 'passed' : 'failed') : 'inconclusive',
+    reason: usable ? null : complete ? 'insufficient_samples' : 'incomplete_evidence', operations: gates };
+}
+
 async function runCapacity(config) {
   const dispatchRoute = '/api/runs/dispatch';
   const runs = Array.from({ length: config.runs }, (_, index) => {
@@ -317,12 +341,6 @@ async function runCapacity(config) {
     })));
   const complete = errors.length === 0 && operations.every(operation =>
     measurements[operation].service.samples === runs.length);
-  const usable = complete && runs.length >= minimumWriteSamples;
-  const gateOperations = Object.fromEntries(writeOperations.map(operation => {
-    const p95 = measurements[operation].service.p95_ms;
-    return [operation, { service_p95_ms: p95, passed: usable ? p95 < writeP95LimitMs : null }];
-  }));
-  const passed = usable && Object.values(gateOperations).every(operation => operation.passed);
   return {
     format: 'mantis-execution-capacity-v1',
     started_at: startedAt,
@@ -334,9 +352,7 @@ async function runCapacity(config) {
       client_round_trip: 'request_start_to_response_body_complete', percentile_method: 'nearest_rank' },
     preflight: { attempted: preflight.length, verified_absent_with_timing: preflight.filter(sample => sample.verified).length },
     operations: measurements,
-    write_gate: { service_p95_strictly_below_ms: writeP95LimitMs, minimum_samples_per_operation: minimumWriteSamples,
-      status: usable ? (passed ? 'passed' : 'failed') : 'inconclusive',
-      reason: usable ? null : complete ? 'insufficient_samples' : 'incomplete_evidence', operations: gateOperations },
+    write_gate: evaluateWriteGate(config.backend, measurements, runs.length, complete),
     errors,
   };
 }

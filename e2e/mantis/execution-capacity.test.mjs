@@ -2,9 +2,37 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
+  evaluateWriteGate, latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
 } from './execution-capacity.mjs';
 import { nativeRunnerProfile, revokeFixtureToken } from './execution-scylladb-capacity-fixture.mjs';
+
+test('requires both strict ScyllaDB service percentiles on both POST operations', () => {
+  const measurements = {
+    dispatch_create: { service: { p95_ms: 149.999, p99_ms: 199.999 }},
+    dispatch_replay: { service: { p95_ms: 120, p99_ms: 150 }},
+  };
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).status, 'passed');
+  assert.equal(evaluateWriteGate('scylladb', measurements, 19, true).status, 'inconclusive');
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, false).reason, 'incomplete_evidence');
+  measurements.dispatch_create.service.p95_ms = 150;
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).operations.dispatch_create.passed, false);
+  measurements.dispatch_create.service.p95_ms = 149;
+  measurements.dispatch_replay.service.p99_ms = 200;
+  assert.equal(evaluateWriteGate('scylladb', measurements, 20, true).operations.dispatch_replay.passed, false);
+});
+
+test('preserves the existing p95-only policy on other backends', () => {
+  const measurements = {
+    dispatch_create: { service: { p95_ms: 99.999, p99_ms: 250 }},
+    dispatch_replay: { service: { p95_ms: 80, p99_ms: 250 }},
+  };
+  const passed = evaluateWriteGate('mongodb', measurements, 20, true);
+  assert.equal(passed.status, 'passed');
+  assert.equal(passed.service_p95_strictly_below_ms, 100);
+  assert.equal(passed.service_p99_strictly_below_ms, undefined);
+  measurements.dispatch_replay.service.p95_ms = 100;
+  assert.equal(evaluateWriteGate('mongodb', measurements, 20, true).status, 'failed');
+});
 
 test('keeps the Runner bootstrap scoped to the expected native sandbox on each host', () => {
   assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');

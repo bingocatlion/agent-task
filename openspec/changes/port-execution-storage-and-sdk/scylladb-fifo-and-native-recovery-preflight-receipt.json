@@ -97,5 +97,19 @@
     "passed": true
   },
   "postgres_diagnostic_run": 51172191888,
-  "browser_process_coverage_run": 51172558270
+  "browser_process_coverage_run": 51172558270,
+  "postgres_diagnostic": {
+    "run": 51172191888,
+    "source": "ec5eb92be215926853f957daba39a6101353a769",
+    "passed": true,
+    "checks": 4,
+    "cleanup_exit": 0,
+    "prior_failure_root_cause_confirmed": false
+  },
+  "integrated_release_candidate": {
+    "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
+    "platform_run": 51174052859,
+    "team_package_run": 51173695263,
+    "physical_recovery": "awaiting_package_and_integrated_acceptance"
+  }
 }

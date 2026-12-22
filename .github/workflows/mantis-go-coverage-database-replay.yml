@@ -1,0 +1,141 @@
+name: Reconcile verified database Go coverage
+
+on:
+  push:
+    branches: [codex/mantis-go-coverage-database-replay]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BASELINE_RUN: '51083765860'
+      BASELINE_SHA: '6f329b21ae1f16bf08dd133375ea62f05bf666cd'
+      CONTRACT_RUN: '51086355249'
+      CONTRACT_SHA: '9141cb2414d6f7cb1634cbd7223184b8d4dd2c16'
+      ELECTION_RUN: '51098452732'
+      ELECTION_SHA: 'f3eed3a45a4132d87032ff875a8543da2c59d3b7'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the source and successful supplemental runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify_run() {
+            local run=$1 sha=$2 conclusion=$3
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_sha,.conclusion] | @tsv' \
+              | grep -Fx "$(printf '%s\t%s' "$sha" "$conclusion")"
+          }
+          verify_run "$BASELINE_RUN" "$BASELINE_SHA" cancelled
+          verify_run "$CONTRACT_RUN" "$CONTRACT_SHA" success
+          verify_run "$ELECTION_RUN" "$ELECTION_SHA" success
+          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "$CONTRACT_SHA" "$ELECTION_SHA"
+          for sha in "$CONTRACT_SHA" "$ELECTION_SHA" HEAD; do
+            git diff --exit-code "$BASELINE_SHA" "$sha" -- \
+              '*.go' ':(exclude)*_test.go' 'go.mod' 'go.sum'
+          done
+      - name: Download the complete baseline coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: platform-go-coverage
+          run-id: ${{ env.BASELINE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline
+      - name: Download the tested MongoDB and MySQL contract profiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: execution-storage-go-coverage-*
+          run-id: ${{ env.CONTRACT_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/contracts
+      - name: Download the tested MongoDB Runner election profile
+        uses: actions/download-artifact@v8
+        with:
+          name: execution-storage-go-coverage-mongodb-runner-election
+          run-id: ${{ env.ELECTION_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/election
+      - name: Compare the original and supplemented gates
+        run: |
+          base="$RUNNER_TEMP/baseline"
+          output="$RUNNER_TEMP/go-coverage-database-replay"
+          mkdir -p "$output"
+          profiles=(--profile "$base/go.cover" --profile "$base/go-browser.cover" --profile "$base/go-binary.cover")
+          for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
+            profiles+=(--profile "$base/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
+          done
+          additions=(
+            --profile "$RUNNER_TEMP/contracts/execution-storage-go-coverage-mongodb/coverage.out"
+            --profile "$RUNNER_TEMP/contracts/execution-storage-go-coverage-mysql/coverage.out"
+            --profile "$RUNNER_TEMP/election/coverage.out"
+          )
+          min=$(tr -d '[:space:]' < scripts/coverage-go.min)
+          run_gate() {
+            local name=$1 status=0
+            shift
+            bash scripts/coverage-go.sh "$@" --min "$min" --file-report "$output/$name.tsv" \
+              > "$output/$name.log" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$output/$name.exit"
+            test "$status" -le 1 && test -s "$output/$name.tsv"
+          }
+          run_gate baseline "${profiles[@]}"
+          grep -Fx 'FAIL: Go coverage 74.8289% (115116/153839 statements) is below the 84.8% threshold' "$output/baseline.log"
+          run_gate supplemented "${profiles[@]}" "${additions[@]}"
+          python3 - "$output" "$min" <<'PY'
+          import csv
+          from decimal import Decimal
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          output, minimum = Path(sys.argv[1]), Decimal(sys.argv[2])
+
+          def load_report(name):
+              with (output / f"{name}.tsv").open() as stream:
+                  return {row["file"]: (int(row["total"]), int(row["covered"]))
+                          for row in csv.DictReader(stream, delimiter="\t")}
+
+          baseline = load_report("baseline")
+          supplemented = load_report("supplemented")
+          if {name: total for name, (total, _) in baseline.items()} != {
+              name: total for name, (total, _) in supplemented.items()
+          }:
+              sys.exit("Database profiles changed the coverage denominator or file set")
+          if any(covered > supplemented[name][1] for name, (_, covered) in baseline.items()):
+              sys.exit("A database profile removed existing covered statements")
+          total = sum(statements for statements, _ in baseline.values())
+          previous = sum(covered for _, covered in baseline.values())
+          current = sum(covered for _, covered in supplemented.values())
+          threshold = int((total * minimum / 100).to_integral_value(rounding="ROUND_CEILING"))
+          gate = int((output / "supplemented.exit").read_text())
+          if gate != int(current < threshold):
+              sys.exit("Supplemented gate exit and statement counts disagree")
+          summary = {
+              "runs": {key: int(os.environ[key]) for key in ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN")},
+              "files": len(baseline),
+              "statements": total,
+              "baseline_covered": previous,
+              "supplemented_covered": current,
+              "additional_covered": current - previous,
+              "coverage_pct": str(round(Decimal(100 * current) / total, 4)),
+              "threshold_pct": str(minimum),
+              "statements_to_threshold": max(0, threshold - current),
+              "gate_exit": gate,
+          }
+          serialized = json.dumps(summary, indent=2) + "\n"
+          (output / "summary.json").write_text(serialized)
+          print(serialized)
+          PY
+      - name: Publish exact file counts and preserved gate results
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage-database-replay
+          path: ${{ runner.temp }}/go-coverage-database-replay
+          if-no-files-found: error

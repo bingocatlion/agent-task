@@ -1,0 +1,183 @@
+name: Mantis R18 macOS package QA
+
+on:
+  push:
+    branches: [codex/mantis-r18-macos-package-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  arm64-package:
+    runs-on: macos-26
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: 5b53ca0d2d9ae6a8c66a878347f6d754fe22aa49
+      SOURCE_TREE: 8fc37bf766c695d24e86d32fe6cc3d57e497fbd7
+      CARGO_BUILD_JOBS: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+      GOFLAGS: '-p=2 -mod=readonly'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 5b53ca0d2d9ae6a8c66a878347f6d754fe22aa49
+          persist-credentials: false
+      - name: Verify the candidate and runner
+        run: |
+          test "$GITHUB_REF" = refs/heads/codex/mantis-r18-macos-package-qa
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          df -h "$RUNNER_TEMP"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install the pinned Rust and WebAssembly tools
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked --root "$tools"
+          test "$("$tools/bin/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.130'
+          printf '%s\n' "$tools/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "CARGO_TARGET_DIR=$RUNNER_TEMP/mantis-r18-cargo" \
+            "GOCACHE=$RUNNER_TEMP/mantis-r18-go-cache" >> "$GITHUB_ENV"
+      - name: Build embedded assets and the ad-hoc macOS app
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          make mantis-package-desktop MANTIS_TAURI_FLAGS='--ci --bundles app --target aarch64-apple-darwin -- --locked'
+          if ! git diff --quiet HEAD; then
+            echo 'The package build changed a tracked candidate file.' >&2
+            exit 1
+          fi
+          df -h "$RUNNER_TEMP"
+      - name: Verify the signed app and create the compressed disk image
+        run: |
+          app="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/bundle/macos/Mantis.app"
+          output="$RUNNER_TEMP/mantis-r18-desktop-qa"
+          stage=$(mktemp -d "$RUNNER_TEMP/mantis-r18-dmg.XXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+          mkdir -p "$output"
+          test -d "$app"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$app"
+          signing_details=$(/usr/bin/codesign -dv --verbose=4 "$app" 2>&1)
+          grep -Fx 'Signature=adhoc' <<< "$signing_details"
+          for binary in mantis-desktop mantis-hub mantis-execution mantis-runner mantis-gate-mcp; do
+            test "$(/usr/bin/lipo -archs "$app/Contents/MacOS/$binary")" = arm64
+          done
+          mv "$app" "$stage/Mantis.app"
+          rm -rf -- "$RUNNER_TEMP/mantis-r18-cargo" "$RUNNER_TEMP/mantis-r18-go-cache"
+          ln -s /Applications "$stage/Applications"
+          dmg="$output/Mantis-R18-macos-arm64-adhoc.dmg"
+          /usr/bin/hdiutil create -volname 'Mantis R18' -srcfolder "$stage" -format UDZO "$dmg"
+          /usr/bin/hdiutil verify "$dmg"
+      - name: Install the disk image and verify the packaged Terminal Runner
+        run: |
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import secrets
+          import shlex
+          import subprocess
+          import sys
+          import tempfile
+
+          def security(*args, allow_no_default=False):
+              result = subprocess.run(["/usr/bin/security", *args], capture_output=True, text=True, timeout=20)
+              if result.returncode:
+                  if allow_no_default and "No keychain" in result.stderr:
+                      return ""
+                  raise RuntimeError(f"security {args[0]} failed with exit {result.returncode}")
+              return result.stdout
+
+          output = Path(os.environ["RUNNER_TEMP"]) / "mantis-r18-desktop-qa"
+          dmg = output / "Mantis-R18-macos-arm64-adhoc.dmg"
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="mantis-r18-verify-") as work:
+              root = Path(work)
+              keychain = str(root / "fixture.keychain-db")
+              password = secrets.token_hex(32)
+              before_search = shlex.split(security("list-keychains", "-d", "user"))
+              before_default = shlex.split(security("default-keychain", "-d", "user", allow_no_default=True))
+              security("create-keychain", "-p", password, keychain)
+              try:
+                  security("unlock-keychain", "-p", password, keychain)
+                  security("set-keychain-settings", "-lut", "900", keychain)
+                  security("list-keychains", "-d", "user", "-s", keychain)
+                  security("default-keychain", "-d", "user", "-s", keychain)
+                  command = [sys.executable, "-B", "e2e/mantis/desktop-package.py", str(dmg), "--verify-runner"]
+                  with (root / "report.json").open("w") as report_file:
+                      subprocess.run(command, check=True, stdout=report_file, timeout=420)
+                  report = json.loads((root / "report.json").read_text())
+              finally:
+                  try:
+                      security("list-keychains", "-d", "user", "-s", *before_search)
+                      if before_default:
+                          security("default-keychain", "-d", "user", "-s", before_default[0])
+                  finally:
+                      security("delete-keychain", keychain)
+
+          with dmg.open("rb") as image:
+              digest = hashlib.file_digest(image, "sha256").hexdigest()
+          required_checks = (
+              "relocated_after_dmg_install", "restart_ledger_unchanged", "package_served_web_assets",
+              "unauthenticated_access_rejected", "checksum_mismatch_rejected", "keychain_upgrade",
+              "restart_data_preserved", "installed_webview_selected_migrated_project",
+          )
+          if digest != report.get("image_sha256") or any(report.get(check) is not True for check in required_checks):
+              raise SystemExit("The package verifier did not confirm the expected DMG and install checks")
+          runner = report["runner"]
+          if (report.get("docker_available") is not False or runner["executor"] != "terminal"
+                  or runner["checklist"] != "synced" or runner["restart"] != "same-runner-port-and-records"
+                  or runner["migration_recovery"] != "uncommitted-ddl-rolled-back"
+                  or set(runner["startup_conflicts"]) != {"directory-lock", "port", "read-only"}):
+              raise SystemExit("The package verifier did not confirm the Docker-free Terminal Runner")
+
+          receipt = {
+              "candidate_sha": os.environ["SOURCE_SHA"],
+              "candidate_tree": os.environ["SOURCE_TREE"],
+              "workflow_commit": os.environ["GITHUB_SHA"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+              "runner_label": "macos-26",
+              "architecture": "arm64",
+              "signature": "ad-hoc",
+              "image_format": "UDZO",
+              "image_name": dmg.name,
+              "image_sha256": digest,
+              "image_size_bytes": dmg.stat().st_size,
+              "checks": {check: True for check in required_checks},
+              "hub_schema": {key: report[key] for key in ("fresh_schema", "upgraded_from", "upgraded_to", "old_migrations_preserved")},
+              "runner": {key: runner[key] for key in ("executor", "checklist", "restart", "migration_recovery", "startup_conflicts", "schema_versions")},
+              "docker_available": False,
+          }
+          (output / "SHA256SUMS").write_text(f"{digest}  {dmg.name}\n")
+          (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          print(f"Verified installed Mantis R18 macOS arm64 package, SHA-256 {digest}")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-r18-macos-arm64-adhoc
+          path: |
+            ${{ runner.temp }}/mantis-r18-desktop-qa/Mantis-R18-macos-arm64-adhoc.dmg
+            ${{ runner.temp }}/mantis-r18-desktop-qa/SHA256SUMS
+            ${{ runner.temp }}/mantis-r18-desktop-qa/receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

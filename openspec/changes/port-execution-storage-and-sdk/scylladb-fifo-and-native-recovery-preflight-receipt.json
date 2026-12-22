@@ -19,8 +19,8 @@
     "fifo_source": "5c29a03b397977d23bba25ec7f85b142fb437f31",
     "paired_build": 51161283735,
     "passed": null,
-    "last_observed_utc": "2026-12-22T20:55:59Z",
-    "last_observed_phase": "round-2.switch"
+    "last_observed_utc": "2026-12-22T21:10:02Z",
+    "last_observed_phase": "round-3.settle"
   },
   "mongodb_guarded_worker": {
     "source": "2c5d83612634981aa7c0813a5af50448e4a89c91",
@@ -56,13 +56,33 @@
   "combined_platform_coverage": {
     "run": 51167048114,
     "source": "8314aecdc1f4112e7f1dedf067f1e91d23113de3",
-    "status": "in_progress",
+    "status": "required_postgres_reverse_plan_fixture_failed",
     "includes": [
       "mongodb_guarded_worker",
       "scylla_native_rework",
       "scylla_worker_recovery",
       "mysql_bounded_dispatch"
     ],
-    "superseded_queued_run": 51166839982
+    "superseded_queued_run": 51166839982,
+    "successful_inputs": [
+      "scylla_native_rework",
+      "scylla_worker_recovery",
+      "mysql_bounded_dispatch"
+    ],
+    "postgres_failure": {
+      "job": 158026943915,
+      "phase": "reverse_plan",
+      "test_exit": 1,
+      "cleanup_exit": 0,
+      "reverse_candidate_started": false
+    }
+  },
+  "offline_projection": {
+    "percent": 82.2671754236572,
+    "covered": 126559,
+    "total": 153839,
+    "additional_statements": 375,
+    "remaining": 3897,
+    "same_run_gate": false
   }
 }

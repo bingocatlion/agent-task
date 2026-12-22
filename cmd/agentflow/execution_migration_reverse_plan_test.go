@@ -55,14 +55,14 @@ func TestPostgresMySQLReversePlanCLIRequiresDedicatedSource(t *testing.T) {
 func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, originalDSN, adminDSN, runtimeDSN, readerDSN, database, cutoverRole, runtimeRole, envPrefix string,
 	postgresAbandonment *issuestore.DispatchReservationAbandonReceipt,
 ) {
-	t.Helper()
+	// Keep this fixture's assertion lines visible in the hosted evidence.
 	ctx := t.Context()
 	execAdmin := func(query string, args ...any) {
 		t.Helper()
 		db := guardedPostgresReleaseConnection(t, adminDSN)
 		defer db.Close()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
+			failPostgresV2Reverse(t, "admin-sql", postgresV2ReverseFailureKind(err, ""))
 		}
 	}
 	u, err := url.Parse(readerDSN)
@@ -86,13 +86,13 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	connection.Close()
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Fatalf("reverse source credential was not read-only: %v", err)
+		failPostgresV2Reverse(t, "reader-write-denial", postgresV2ReverseFailureKind(err, ""))
 	}
 
 	const rootID, childID, taskID, issueID = "pg-reverse-root", "pg-reverse-child", "pg-reverse-task", "batch-fixture-issue"
 	workbench, err := repo.OpenPostgresExecution(ctx, runtimeDSN)
 	if err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-open", postgresV2ReverseFailureKind(err, ""))
 	}
 	defer workbench.Close()
 	leaf, found := workbench.Workflow("batch-workflow")
@@ -102,11 +102,11 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	family := domain.WorkflowDefinition{ID: "pg-reverse-family", ProjectID: plan.migrationProject, Name: "Reverse fixture LOOP", AutoSelectSandbox: true,
 		Nodes: []domain.WorkflowNode{{ID: "sub", Type: "sop", SOPWorkflowID: leaf.ID}}}
 	if err := workbench.PutWorkflow(family); err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
 	}
 	family, err = workbench.PublishWorkflow(family.ID)
 	if err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
 	}
 	execution := domain.TelemetryContext{ProjectID: plan.migrationProject, IssueID: issueID, TaskID: taskID, ResponsibleUserID: 41}
 	root := domain.Run{ID: rootID, WorkflowID: family.ID, WorkflowSnapshot: family, Status: "succeeded", AdmissionState: "released",
@@ -115,17 +115,20 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	if run, created, err := workbench.CreateDispatchedRun(root, runstore.Dispatch{
 		ProjectID: plan.migrationProject, DispatchKey: "postgres_origin", Fingerprint: strings.Repeat("e", 64),
 	}); err != nil || !created || run.ID != rootID {
-		t.Fatalf("activated ordinary runtime did not commit a new dispatch: %v", err)
+		if err != nil {
+			failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
+		}
+		failPostgresV2Reverse(t, "runtime-seed", "dispatch-mismatch")
 	}
 	execution.ParentRunID, execution.ParentNodeID, execution.WorkspaceRunID = rootID, "sub", rootID
 	child := domain.Run{ID: childID, WorkflowID: leaf.ID, WorkflowSnapshot: leaf, Status: "succeeded", AdmissionState: "released",
 		CreatedAt: time.Now().UTC(), ExecutionContext: execution,
 		Nodes: map[string]*domain.NodeRun{"review": {NodeID: "review", Status: "succeeded", Attempt: 1}}}
 	if err := workbench.PutRun(child); err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
 	}
 	if err := workbench.PutTask(domain.Task{ID: taskID, RunID: rootID, IssueID: issueID, WorkflowID: family.ID, Status: "completed", DispatchMode: "rerun"}); err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
 	}
 	issue, exists := workbench.Issue(issueID)
 	if !exists {
@@ -134,7 +137,7 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	issue.ID, issue.ProjectID, issue.WorkflowID = issueID, plan.migrationProject, family.ID
 	issue.LatestTaskID, issue.Status, issue.Title = taskID, "in_review", "Post-activation review"
 	if err := workbench.PutIssue(issue); err != nil {
-		t.Fatal(err)
+		failPostgresV2Reverse(t, "runtime-seed", postgresV2ReverseFailureKind(err, ""))
 	}
 
 	flags := []string{"-db-driver=postgres", "-db-action=" + migrationReversePlanAction, "-db-project=" + plan.migrationProject,
@@ -148,21 +151,30 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
+		if err != nil && deadline.Err() != nil {
+			err = deadline.Err()
+		}
 		return out, bytes.ReplaceAll(stderr.Bytes(), []byte(dsn), []byte("[redacted]")), err
 	}
 	reject := func(dsn, role, want string) {
 		t.Helper()
 		out, stderr, err := command(dsn, role)
-		if err == nil || len(out) != 0 || !strings.Contains(string(stderr), want) {
-			t.Fatalf("reverse plan expected %q without a receipt: %v %s", want, err, stderr)
+		if len(out) != 0 {
+			failPostgresV2Reverse(t, "cli-refusal", "unexpected-receipt")
+		}
+		if err == nil || !strings.Contains(string(stderr), want) {
+			failPostgresV2Reverse(t, "cli-refusal", postgresV2ReverseFailureKind(err, string(stderr)))
 		}
 	}
 	read := func() (executionstorage.PostgresMySQLReversePlan, string) {
 		t.Helper()
 		out, stderr, err := command(readerDSN, runtimeRole)
 		var result executionstorage.PostgresMySQLReversePlan
-		if err != nil || json.Unmarshal(out, &result) != nil {
-			t.Fatalf("reverse plan failed: %v %s", err, stderr)
+		if err != nil {
+			failPostgresV2Reverse(t, "cli-read", postgresV2ReverseFailureKind(err, string(stderr)))
+		}
+		if json.Unmarshal(out, &result) != nil {
+			failPostgresV2Reverse(t, "cli-read", "invalid-json")
 		}
 		return result, string(out)
 	}
@@ -256,8 +268,11 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 		}
 		return repo.CheckPostgresExecutionCatalog(ctx, tx)
 	})
-	if err != nil || verified.SourceSHA256 != original.SourceSHA256 {
-		t.Fatalf("read-only storage snapshot diverged from the CLI: %v", err)
+	if err != nil {
+		failPostgresV2Reverse(t, "storage-snapshot", postgresV2ReverseFailureKind(err, ""))
+	}
+	if verified.SourceSHA256 != original.SourceSHA256 {
+		failPostgresV2Reverse(t, "storage-snapshot", "digest-mismatch")
 	}
 	t.Logf("read-only reverse evidence: batch=%s runs=%d artifacts=%d digest=%s", original.BatchID,
 		original.Counts["runs"], original.Counts["run_artifacts"], original.SourceSHA256)
@@ -283,7 +298,6 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent executionstorage.MySQLPostgresCutover,
 	execAdmin func(string, ...any), read func() (executionstorage.PostgresMySQLReversePlan, string), grantWriter, revokeWriter string,
 ) {
-	t.Helper()
 	expected, encoded := read()
 	seen := make(map[string]int)
 	for table := range expected.Counts {
@@ -345,9 +359,12 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 			return nil
 		}, nil
 	})
-	if err != nil || !maps.Equal(seen, expected.Counts) || !dispatchTime || !jsonNull || !sqlNull ||
+	if err != nil {
+		failPostgresV2Reverse(t, "stage-input-export", postgresV2ReverseFailureKind(err, ""))
+	}
+	if !maps.Equal(seen, expected.Counts) || !dispatchTime || !jsonNull || !sqlNull ||
 		!bigID || !task || !firstChunk || !lastChunk {
-		t.Fatalf("reverse stage lost typed rows or content: %v counts=%v", err, seen)
+		failPostgresV2Reverse(t, "stage-input-export", "typed-rows-mismatch")
 	}
 
 	rejectStage := func(digest, reason string) {
@@ -357,8 +374,11 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 			prepared = true
 			return func(executionstorage.PostgresMySQLReverseStageRow) error { return nil }, nil
 		})
-		if err == nil || prepared || !strings.Contains(err.Error(), reason) {
-			t.Fatalf("expected refusal before preparing a destination for %q: %v", reason, err)
+		if prepared {
+			failPostgresV2Reverse(t, "stage-input-refusal", "unexpected-prepare")
+		}
+		if err == nil || !strings.Contains(err.Error(), reason) {
+			failPostgresV2Reverse(t, "stage-input-refusal", postgresV2ReverseFailureKind(err, ""))
 		}
 	}
 	rejectStage(strings.Repeat("f", 64), "source digest changed")
@@ -413,7 +433,7 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 		}, nil
 	})
 	if !errors.Is(err, visitorFailed) {
-		t.Fatalf("transfer did not return the recipient's failure: %v", err)
+		failPostgresV2Reverse(t, "stage-input-visitor", postgresV2ReverseFailureKind(err, ""))
 	}
 	emitted := 0
 	err = stage(expected.SourceSHA256, func(executionstorage.PostgresMySQLReverseStageInput) (func(executionstorage.PostgresMySQLReverseStageRow) error, error) {
@@ -424,10 +444,62 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 		}, nil
 	})
 	execAdmin(revokeWriter)
-	if emitted == 0 || err == nil || !strings.Contains(err.Error(), "source stopped being offline") {
-		t.Fatalf("stage did not recheck writer grants after streaming its snapshot: emitted=%d err=%v", emitted, err)
+	if emitted == 0 {
+		failPostgresV2Reverse(t, "stage-input-final-fence", "no-rows-emitted")
+	}
+	if err == nil || !strings.Contains(err.Error(), "source stopped being offline") {
+		failPostgresV2Reverse(t, "stage-input-final-fence", postgresV2ReverseFailureKind(err, ""))
 	}
 	if _, restored := read(); restored != encoded {
 		t.Fatal("source rows changed across stage-input success and refusal")
 	}
+}
+
+func failPostgresV2Reverse(t *testing.T, stage, kind string) {
+	t.Helper()
+	t.Fatalf("postgres-v2-failure=%s/%s", stage, kind)
+}
+
+// Map local errors and captured child stderr to fixed labels. Never emit their text.
+func postgresV2ReverseFailureKind(err error, detail string) string {
+	if err == nil {
+		return "unexpected-success"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline-exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context-canceled"
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return "postgres-error"
+	}
+	if detail == "" {
+		detail = err.Error()
+	}
+	if strings.Contains(detail, "drained primary with fsync enabled") {
+		if strings.Contains(detail, "source stopped being offline") {
+			return "fence-final-drained-primary"
+		}
+		return "fence-initial-drained-primary"
+	}
+	for _, entry := range []struct{ message, kind string }{
+		{"CONNECT revoked from PUBLIC", "fence-connect-grants"},
+		{"source stopped being offline", "fence-final"},
+		{"source is not offline", "fence-initial"},
+		{"restricted receipt privileges", "receipt-privileges"},
+		{"SELECT-only", "reader-privileges"},
+		{"runtime role conflicts", "runtime-role"},
+		{"different target database", "database-identity"},
+		{"active execution", "active-execution"},
+		{"source reservation to settle or be abandoned", "unsettled-reservation"},
+		{"artifact bytes disagree", "artifact-content"},
+		{"source digest changed", "source-digest"},
+	} {
+		if strings.Contains(detail, entry.message) {
+			return entry.kind
+		}
+	}
+	return "unclassified-error"
 }

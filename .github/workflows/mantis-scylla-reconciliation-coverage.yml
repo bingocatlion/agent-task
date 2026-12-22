@@ -57,14 +57,19 @@ jobs:
       - name: Build the covered Execution and Go test binaries
         run: |
           work="$RUNNER_TEMP/scylla-reconciliation-coverage"
-          mkdir -p "$work/evidence" "$work/cli-counters"
+          mkdir -p "$work/evidence" "$work/cli-counters" "$work/cli-smoke"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           {
             printf 'commit=%s\nscylla_image=%s\nmysql_image=%s\n' "$GITHUB_SHA" "$SCYLLA_IMAGE" "$MYSQL_IMAGE"
             go version
           } > "$work/evidence/provenance.txt"
-          go build -mod=readonly -cover -covermode=set -coverpkg=agentflow/internal/... \
+          # Instrument main so the standalone binary initializes the coverage writer.
+          go build -mod=readonly -cover -covermode=set -coverpkg=agentflow/cmd/agentflow,agentflow/internal/... \
             -o "$work/mantis-execution" ./cmd/agentflow
+          GOCOVERDIR="$work/cli-smoke" "$work/mantis-execution" -h >/dev/null 2>&1
+          go tool covdata textfmt -i="$work/cli-smoke" -o="$work/cli-smoke.cover"
+          grep -Eq '^agentflow/cmd/agentflow/.* [1-9][0-9]*$' "$work/cli-smoke.cover"
+          printf '%s\n' 'Standalone Execution emitted Go coverage during the isolated help probe.'
           go test -mod=readonly -c -covermode=set -coverpkg=agentflow/internal/... \
             -o "$work/agentflow-restore.test" ./cmd/agentflow
           (cd "$work" && sha256sum mantis-execution agentflow-restore.test) > "$work/evidence/binaries.sha256"
@@ -103,6 +108,10 @@ jobs:
         run: |
           work="$RUNNER_TEMP/scylla-reconciliation-coverage"
           go tool covdata textfmt -i="$work/cli-counters" -o="$work/cli.cover"
+          if [[ ! -s "$work/cli.cover" ]]; then
+            echo 'Reconciliation CLI invocations emitted no coverage after the standalone probe passed.' >&2
+            exit 1
+          fi
           bash scripts/coverage-go.sh --profile "$work/test.cover" --profile "$work/cli.cover" \
             --file-report "$work/by-file.tsv" > "$work/evidence/gate.log"
           python3 - "$work" <<'PY'

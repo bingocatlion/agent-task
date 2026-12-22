@@ -1,0 +1,37 @@
+name: ScyllaDB checkpoint rework diagnostics QA
+on:
+  push:
+    branches: [codex/mantis-scylla-checkpoint-diagnostics]
+permissions:
+  contents: read
+jobs:
+  storage:
+    name: ScyllaDB (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [checkpoint-rework, store-1]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test against pinned ScyllaDB and preserve scoped failure locations
+        run: bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/checkpoint-diagnostics" "$SHARD"
+      - name: Preserve safe fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: checkpoint-diagnostics-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/checkpoint-diagnostics/status.txt
+            ${{ runner.temp }}/checkpoint-diagnostics/test-summary.json
+            ${{ runner.temp }}/checkpoint-diagnostics/test-plan.json
+            ${{ runner.temp }}/checkpoint-diagnostics/coverage.out
+          if-no-files-found: error

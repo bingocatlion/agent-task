@@ -38,7 +38,7 @@ jobs:
         run: |
           docker pull --platform linux/arm64 scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --scylla-smoke "$EVIDENCE_DIR/scylla-smoke"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false

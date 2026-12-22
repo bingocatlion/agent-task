@@ -15,8 +15,16 @@ jobs:
       matrix:
         include:
           - backend: mongodb
-            profile: mongodb
-            shard: runstore
+            profile: mongodb-runstore-0
+            shard: runstore-0
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-runstore-1
+            shard: runstore-1
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-runstore-2
+            shard: runstore-2
             runner: ubuntu-24.04
           - backend: mongodb
             profile: mongodb-http
@@ -456,8 +464,10 @@ jobs:
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
           test -n "$min"
           python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
+          mongo="$RUNNER_TEMP/execution-storage-coverage"
+          python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb mongodb-http mongodb-runner-election scylladb-workspace; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-workspace; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -466,21 +476,15 @@ jobs:
             profiles+=(--profile "$evidence/coverage.out")
           done
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
-          mongo="$RUNNER_TEMP/execution-storage-coverage"
-          for suite in runstore http; do
-            profile=mongodb
-            if [[ "$suite" == http ]]; then
-              profile=mongodb-http
-            fi
-            evidence="$mongo/execution-storage-go-coverage-$profile"
+          for shard in runstore-{0..2} http; do
+            evidence="$mongo/execution-storage-go-coverage-mongodb-$shard"
             grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
-            grep -Fxq "suite=$suite" "$evidence/provenance.txt"
+            grep -Fxq "suite=${shard%%-*}" "$evidence/provenance.txt"
+            grep -Fxq "shard=$shard" "$evidence/provenance.txt"
             grep -Fxq "go version go$go_version linux/amd64" "$evidence/provenance.txt"
             grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
             grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
           done
-          jq -e '.suite == "runstore" and .passed == true' \
-            "$mongo/execution-storage-go-coverage-mongodb/test-summary.json"
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
           for profile in mysql scylladb-store-0 scylladb-store-1 scylladb-http; do

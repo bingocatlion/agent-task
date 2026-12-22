@@ -124,7 +124,12 @@
     "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
     "platform_run": 51174052859,
     "team_package_run": 51173695263,
-    "physical_recovery": "verified_wireguard_preflight_transferring_exact_archive_via_server3",
+    "physical_recovery": {
+      "state": "three_node_ring_verified_starting_execution_services",
+      "job": "mantis-rf3-integrated-1797977200",
+      "previous_fixture_startup_failed": "direct systemd execution of a private mode script",
+      "previous_fixture_owned_cleanup": true
+    },
     "team_package": {
       "run": 51173695263,
       "passed": true,
@@ -154,5 +159,28 @@
     "fixture_exit": 0,
     "cleanup_exit": 0,
     "isolated": true
+  },
+  "mongodb_notification_relay_rerun": {
+    "candidate": "46e936050ac50859d2a69c67d1c1f4c790681885",
+    "run": 51180732809,
+    "job": 158074311809,
+    "previous_cancelled_job": 158051097299,
+    "job_timeout_minutes_before": 10,
+    "job_timeout_minutes_after": 20,
+    "passed": true,
+    "named_tests": [
+      {
+        "test": "TestHubNotificationRelay_MongoDBAfterFailover",
+        "seconds": 3.06
+      }
+    ]
+  },
+  "mysql_notification_receipts": {
+    "run": 51182210897,
+    "verified_events": 22,
+    "new_notification_events": 8,
+    "source": "0b10324186fa4cdfa2d62085ad7b75f7fed3f455",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
   }
 }

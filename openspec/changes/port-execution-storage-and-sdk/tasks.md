@@ -37,6 +37,7 @@
   - 同一提交的 Linux 团队包校验与 PostgreSQL Hub 容量已通过。两个 Docker 网络命名空间内的 Hub 经认证 TLS 直连 PostgreSQL，1,280 次写入全部成功，服务端写入 p95 为 72.94 ms。该夹具部署在同一台主机。物理 ScyllaDB 复验正在准备同一制品。 [团队包和容量](https://github.com/bingocatlion/agent-task/actions/runs/51173695263)
   - 全浏览器独立验收覆盖 409/479 条路由，认证 API 和 Playwright 路径已通过，平台进程输出 set 模式 Go 覆盖资料。独立 MySQL 真库验收按预期完成 14 项测试事件，补充验证租约接管、旧租约围栏、产物断点上传和日志与遥测分页。 [浏览器验收](https://github.com/bingocatlion/agent-task/actions/runs/51172558270) [MySQL 真库](https://github.com/bingocatlion/agent-task/actions/runs/51175091153)
   - 集成候选 7c6ed3e4 的同次 Platform CI 汇总为 82.5635%（127,175/154,033）。相比上次正式汇总，覆盖语句增加 991 条，语句总数增加 194 条，距 84.8% 还差 3,445 条。MongoDB 通知中继作业被取消，完整发布门禁仍开放。 [同次 Go 覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/51174052859/job/158067148428) [MongoDB 通知中继作业](https://github.com/bingocatlion/agent-task/actions/runs/51174052859/job/158051097299) [覆盖率回执](platform-go-integrated-coverage-82-5635-receipt.json)
+  - MongoDB 通知中继在截止前已跑完故障切换用例，原作业在 10 分钟限制处被取消。为该作业预留 20 分钟后的独立复验已全程通过。另有八项通知回执、保留期和推送结算的 MySQL 真库回归通过。集成制品已在三台物理 ScyllaDB 上组环，正在启动执行服务，容量与恢复结果待回执。 [MongoDB 完整复验](https://github.com/bingocatlion/agent-task/actions/runs/51180732809) [MySQL 通知回执](https://github.com/bingocatlion/agent-task/actions/runs/51182210897)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

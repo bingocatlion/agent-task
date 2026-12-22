@@ -1,0 +1,38 @@
+name: Mantis Go security update QA
+
+on:
+  push:
+    branches: [codex/mantis-go-security-update]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify toolchain and resolved dependencies
+        run: |
+          test "$(go env GOVERSION)" = go1.26.12
+          test "$(go list -mod=readonly -m -f '{{.Version}}' golang.org/x/net)" = v0.64.0
+          go mod verify
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Run the unchanged Go vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

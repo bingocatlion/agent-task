@@ -65,7 +65,9 @@
     "covered": 127175,
     "statements": 154033,
     "percent": 82.5635,
-    "gate_percent": 84.8
+    "gate_percent": 84.8,
+    "pending_run": 51201750057,
+    "pending_sha": "1960f004db5c0247841505800e943038f1e5d6f5"
   },
   "postgresql_reverse_handoff": {
     "run": 51198708884,
@@ -91,7 +93,50 @@
     "verification_blocker": "native_cli_coverage_not_collected",
     "native_cli_rerun": 51200845674
   },
-  "sharded_mongodb_rerun": 51200630475,
+  "sharded_mongodb_rerun": {
+    "run": 51200630475,
+    "candidate_sha": "ce31fd9a4afe67e450da54d5d89d7e17fb180588",
+    "aggregate_verification_job": 158144453609,
+    "shards": [
+      {
+        "shard": "runstore-0",
+        "job": 158142512672,
+        "discovered": 188,
+        "selected": 63,
+        "passed": 63,
+        "separate_election_tests": [],
+        "cleanup_exit": 0
+      },
+      {
+        "shard": "runstore-1",
+        "job": 158142512886,
+        "discovered": 188,
+        "selected": 63,
+        "passed": 62,
+        "separate_election_tests": [
+          "TestMongoExecutionDecisionSurvivesPrimaryChange"
+        ],
+        "cleanup_exit": 0
+      },
+      {
+        "shard": "runstore-2",
+        "job": 158142512700,
+        "discovered": 188,
+        "selected": 62,
+        "passed": 60,
+        "separate_election_tests": [
+          "TestMongoExecutionDispatchSurvivesPrimaryChange",
+          "TestMongoRunnerTaskCompletionSurvivesPrimaryChange"
+        ],
+        "cleanup_exit": 0
+      }
+    ],
+    "http": {
+      "job": 158142512137,
+      "passed_events": 12,
+      "cleanup_exit": 0
+    }
+  },
   "business_regressions": {
     "run": 51198920431,
     "job": 158136681331,

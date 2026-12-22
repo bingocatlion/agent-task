@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|http|enqueue}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|http|enqueue|checkpoint-rework}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|enqueue) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|enqueue|checkpoint-rework) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
-  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, http or enqueue.\n' >&2; exit 2 ;;
+  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, http, enqueue or checkpoint-rework.\n' >&2; exit 2 ;;
 esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
@@ -136,9 +136,13 @@ anchors = {
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
     "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+    "checkpoint-rework": "TestScyllaExecutionNativeWorkspaceCheckpointRework",
 }
 anchor = anchors[shard]
-if shard == "enqueue":
+if shard == "checkpoint-rework":
+    required = {anchor}
+    include = "^" + anchor + "$"
+elif shard == "enqueue":
     required = {
         anchor,
         "TestScyllaExecutionFixedAdmissionEnqueueBatchReplayAndFIFO",
@@ -196,7 +200,7 @@ if list_status or not required <= eligible:
     write_json("test-summary.json", summary)
     sys.exit(list_status or "Go test listing omitted a required ScyllaDB test.")
 
-if shard in {"http", "enqueue"}:
+if shard in {"http", "enqueue", "checkpoint-rework"}:
     selected = sorted(eligible)
 else:
     # Keep one required real test in each half as the eligible corpus grows.
@@ -211,6 +215,7 @@ write_json("test-plan.json", {
 print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
 
 events = defaultdict(Counter)
+checkpoint_locations = set()
 selected_set = set(selected)
 active = set()
 timed_out = set()
@@ -241,6 +246,10 @@ def report(event):
     root, _, nested = name.partition("/")
     if root not in selected_set:
         return
+    if root == anchors["checkpoint-rework"] and action == "output":
+        match = re.match(r"^\s*([A-Za-z0-9_]+_test\.go:\d+):", event.get("Output", ""))
+        if match:
+            checkpoint_locations.add((name, match.group(1)))
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
@@ -275,8 +284,10 @@ summary.update(
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
+if anchors["checkpoint-rework"] in failed:
+    summary["checkpoint_failure_locations"] = sorted(checkpoint_locations)
 write_json("test-summary.json", summary)
-if test_status or package_result != "pass" or missing or failed or not anchor_passed or (shard == "enqueue" and optional_skips):
+if test_status or package_result != "pass" or missing or failed or not anchor_passed or (shard in {"enqueue", "checkpoint-rework"} and optional_skips):
     if build_failure:
         print("Go reported a build failure. Diagnostics are in the private fixture logs.")
     elif not timeout_seen:

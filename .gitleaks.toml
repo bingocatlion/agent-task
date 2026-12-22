@@ -8,3 +8,256 @@ paths = [
   '''(^|/)web/monaco/''',
   '''(^|/)web/vscode-web/''',
 ]
+
+# Reviewed receipt hash and dispatch-ID matches, plus one test variable expression.
+# Each match requires its original path and unchanged line content.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)internal/httpapi/run_dispatch_hub_mongodb_test\\.go$"]
+regexes = [
+  "^\\s*env := append\\(os\\.Environ\\(\\), \"MANTIS_TOKEN=\", \"MANTIS_OWNER_TOKEN=\"\\+ownerToken, \"MANTIS_LOOPFORGE_URL=\"\\+platformURL,\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/deliver-mantis-execution-desktop-web/chat-file-url-sdk-receipt\\.json$"]
+regexes = [
+  "^\\s*\"openApiSha256\": \"2d20fe97173ea23ee7eeb349a495b7e6b839876b5771e058ae4ddda27adf68ff\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/deliver-mantis-execution-desktop-web/database-recovery-receipt\\.json$"]
+regexes = [
+  "^\\s*\"dispatchKey\": \"d1_883deab6d7901e3e44dd49a0e2b220841b57467f4bfce2b238c91e2fa3adbadf\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/execution-api-inventory-receipt\\.json$"]
+regexes = [
+  "^\\s*\"openApiSha256\": \"2d20fe97173ea23ee7eeb349a495b7e6b839876b5771e058ae4ddda27adf68ff\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/git-host-trust-storage-contract-receipt\\.json$"]
+regexes = [
+  "^\\s*\"httpapi-cli-race\\.log\": \"256382c5e515e6259b46289ddcfd5e59b9774f8265382c0e0f7a60d9baffed6e\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/issue-dispatch-follow-up-final-verification-receipt\\.json$"]
+regexes = [
+  "^\\s*\"frontend-api-inventory\\.json\": \"8918803a90978313ccfd535ecd18382b57ba75c6b9186a49cca6c35386c10363\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/mongodb-execution-dispatch-receipt\\.json$"]
+regexes = [
+  "^\\s*\"httpapi\\.log\": \"7f970633c10575458ccaa798989f4c1fd92a0a0b2c047aad2fedf02de8f70eb0\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/mongodb-execution-rf3-grouped-majority-capacity-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64APIAndWorkerSHA256\": \"fc46dc653771083e1831805540b5cae8eb0fa3f4dd00289daedb6a955ceafd1f\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/mysql-scylladb-v24-guarded-worker-handoff-receipt\\.json$"]
+regexes = [
+  "^\\s*\"scylladb-v24-abort-api-worker-fence\\.log\": \"3e997b24dc7d3e257eb44a096654f20beacddeb4840e4c657da26bdaf679eaab\",\\s*$",
+  "^\\s*\"scylladb-v24-race-api-worker-fence\\.log\": \"0b170cc4c3b06ee77b9dcaff1f16d66450517cada8f9f336ea027b66fabebdcf\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/project-schedule-storage-contract-verification-receipt\\.json$"]
+regexes = [
+  "^\\s*\"internal/httpapi/project_write_access\\.go\": \"b2d9e4f018f36eee653f8424be51589b86d512c760575cc14f15679f44350c08\",\\s*$",
+  "^\\s*\"live\\.e2d1RA/httpapi\\.log\": \"50f9d16a19b02416a95621e0960478ea52db389ec8784ef3b30cd7cecbeb85d6\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/relational-execution-continuity-capacity-receipt\\.json$"]
+regexes = [
+  "^\\s*\"artifact/fixture/execution-api\\.log\": \"b938540aff66fe6e9e409e70ca7abd9d25a730e3cd23f05e1abd59fe1c507eba\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/runner-login-model-catalog-verification-receipt\\.json$"]
+regexes = [
+  "^\\s*\"httpapi\\.log\": \"a479d37458a291fe3f90599022b24a99acb7c27f285c0f88dc4194db662fa5bd\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/runner-runtime-preferences-verification-receipt\\.json$"]
+regexes = [
+  "^\\s*\"sqlite-httpapi\\.log\": \"66b7a5edb3b9cb7e349063e767c38d9a57b02b5c7ac0cd627dca90eb17efe3d8\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/rust-platform-contract-receipt\\.json$"]
+regexes = [
+  "^\\s*\"openApiSha256\": \"2d20fe97173ea23ee7eeb349a495b7e6b839876b5771e058ae4ddda27adf68ff\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-authority-read-cohort-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"acf6c7a79aef4c7f3265de977c29cf8866adeae3cab79b96eb971cf7eae46bca\",\\s*$",
+  "^\\s*\"dispatch_key\": \"execution-capacity-rf3-cohort-c20-0001\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-dispatch-authority-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"e3b89344ed948924594e2bf141976fb9a4ed71102d844c4a29396a98af203028\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-fixed-admission-batch-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"6e7c7db070340162bc3249ecba0d7f661a3d9472bd30b3365fb307b7ac9d4fc7\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"7585f4bb621ae9eef67acccb326946b7e54adf20ce7af7594149e391928b90fa\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-middle-authority-capacity-repeat-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"7585f4bb621ae9eef67acccb326946b7e54adf20ce7af7594149e391928b90fa\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-native-approval-and-hub-return-receipt\\.json$"]
+regexes = [
+  "^\\s*\"dispatchKey\": \"d1_353139361554f70bd73e3a2593c1a615377d93123aa062bc0084559b04fcc9e1\",\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_a2e0e3d1e87595b9e4296af0ac3437ae97cfd9b3f1531b9fc43de962110e03e2\"\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_1f024d9140a026b4719c74907e39e1dfc267d8d9b63a9f2d4a88129c14c3dfb2\"\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_309c64724c17e845fb8a910e75151ae5cf784c9f514a6d2e27186877685c0430\"\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_6148405405537478e20aa8525bd40f97af0d0301e652aa670729af7791d73809\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-rf3-capacity-recovery-receipt\\.json$"]
+regexes = [
+  "^\\s*\"key\": \"execution-capacity-rf3-diagnostic-c20-0098\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-sandbox-runner-opening-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"ec8d1401577b78e7f1d855703258ac2d9c29e03ea364c7c92a59c228c37f46e4\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-execution-workflow-runner-fence-receipt\\.json$"]
+regexes = [
+  "^\\s*\"linuxArm64CandidateApiAndWorkerSHA256\": \"5eca7c5ba88366406c0b1d451dfc950801bdefc132047953b43e2e74ba8e8da1\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-native-chain-verification-receipt\\.json$"]
+regexes = [
+  "^\\s*\"scylla-chain-gate-reverify\\.REp62S/httpapi\\.log\": \"47cf278a4233bf7ce3d7783b20211af0247a0f7bd3ab89a84e47ea0d655959c0\",\\s*$",
+  "^\\s*\"artifact/native-chain/httpapi\\.log\": \"0ff426a0595da61f04db536fcbd5c2a54b8bc1801031759511562663217b877f\",\\s*$",
+  "^\\s*\"artifact/native-chain/httpapi\\.log\": \"0968cb22473798d0703f0bec5b4647e51e00e441f6e6b9bb165eb7953f596bc6\",\\s*$",
+  "^\\s*\"httpapi\\.log\": \"fae713ba17a562fb6e28ba25df8a37ee8ef09417662c46fe6e31a2ef5f9b81d9\",\\s*$",
+  "^\\s*\"httpapi\\.log\": \"106ea92f74aeafaf20ee3231300d310829e07f6de1df07be7e0ecb4ac8ffdedb\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-v18-issue-dispatch-receipt\\.json$"]
+regexes = [
+  "^\\s*\"dispatchKey\": \"d1_5c4113115e7820c46a717949d53c96c719993a471371e424980c650eeaaea224\",\\s*$",
+  "^\\s*\"scylladb-v18-runner-auth-retry-preflight\\.log\": \"844b9d591abf5d6ab15a132f61f6d266b1418c567eba19169e7e6d21bdec7d68\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-v19-issue-deletion-receipt\\.json$"]
+regexes = [
+  "^\\s*\"dispatchKey\": \"d1_8e5796a959486eb366140c0efdf87a43e8f10fd798e1237287a5bae0c2b2f9ef\"\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-v21-project-auto-cancellation-receipt\\.json$"]
+regexes = [
+  "^\\s*\"httpapi\\.test\": \"00e4736bbbea217ca48e277e846b7e77b0015775e4a3d68bdf81a32d55e4ad10\",\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_0ee616baa952ff70c35d6d2168bd029645001cc3b067be197ba8f37a2431018a\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-v21-project-auto-runner-receipt\\.json$"]
+regexes = [
+  "^\\s*\"httpapi\\.test\": \"71e50158c9d0126f86cdf1c507c996a02570d8fe7197eeddcb16958a7cc26622\",\\s*$",
+  "^\\s*\"httpapi\\.test-auth-fixture-r1\": \"5de758ec382472e2c0320dc3d4f462a19c44102172b6ba46503e659a783dcbaf\"\\s*$",
+  "^\\s*\"dispatchKey\": \"d1_2bea3c5310d1cae7095f30032ba477596da84552ec1912e127b007633d1e2ac0\",\\s*$",
+]
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "line"
+paths = ["(^|/)openspec/changes/port-execution-storage-and-sdk/scylladb-v25-protected-git-https-receipt\\.json$"]
+regexes = [
+  "^\\s*\"cmd/agentflow/execution_scylla_api\\.go\": \"729e6caf07f7b6448512c102611eeb49b50f8eb5c99e9459beba4c8a9acdd2cf\",\\s*$",
+  "^\\s*\"internal/runstore/scylladb/git_https_credentials\\.go\": \"92d90247985d9594abf0bfe47c6aead189346203d3b1899ca16810fd1d86b472\",\\s*$",
+]

@@ -139,6 +139,7 @@ func (f mysqlMongoHandoffFixture) testMongoMySQLReverseHandoff(t *testing.T, can
 	assertSources()
 	assertMongoMySQLHandoffCount(t, candidate, 1)
 	candidate.exec(t, `ALTER USER 'reverse_e2e_runtime'@'%' ACCOUNT LOCK`)
+	t.Log("mongo_reverse_guarded_worker_handoff=verified")
 }
 
 func (f mysqlMongoHandoffFixture) grantMongoReverseWriteBlockInspector(t *testing.T) {

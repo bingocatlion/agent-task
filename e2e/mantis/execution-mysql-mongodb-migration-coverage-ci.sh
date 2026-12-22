@@ -5,14 +5,19 @@ set -euo pipefail
 umask 077
 
 mode=${2:-forward}
-if (( $# < 1 || $# > 2 )) || [[ $mode != forward && $mode != reverse && $mode != reverse-native-issue ]]; then
-  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue]\n' "${0##*/}" >&2
+if (( $# < 1 || $# > 2 )) || [[ $mode != forward && $mode != reverse && $mode != reverse-native-issue && $mode != reverse-native-issue-authorize ]]; then
+  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue|reverse-native-issue-authorize]\n' "${0##*/}" >&2
   exit 2
 fi
 reverse_stage=''
+reverse_handoff=''
 case "$mode" in
   reverse) reverse_stage=1 ;;
   reverse-native-issue) reverse_stage=native-issue-dispatch ;;
+  reverse-native-issue-authorize)
+    reverse_stage=native-issue-dispatch
+    reverse_handoff=authorize
+    ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -80,6 +85,9 @@ trap 'exit 143' TERM
   printf 'commit=%s\nmode=%s\nmysql_image=%s\nmongodb_package=%s\nmongodb_package_sha256=%s\n' \
     "$(git rev-parse HEAD)" "$mode" "$mysql_image" "$deb" "$deb_sha"
   go version
+  if [[ -n $reverse_handoff ]]; then
+    printf 'handoff_mode=%s\n' "$reverse_handoff"
+  fi
 } > "$evidence/provenance.txt"
 
 mysql_db=mantis_test_mysql_mongodb_source
@@ -311,7 +319,7 @@ SH
   selector=TestMySQLMongoReverseCandidateCLI
   reverse_settings=(
     "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=$reverse_stage"
-    MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_HANDOFF_MODE=
+    "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_HANDOFF_MODE=$reverse_handoff"
     "MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN=root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true"
   )
 fi
@@ -334,17 +342,18 @@ if [[ -n $reverse_stage && $test_status == 0 ]]; then
   phase=cli-coverage
   go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
+worker_witnesses = 0
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_fence|reverse_export)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test)\.go:(\d+):"
@@ -356,7 +365,10 @@ with (directory / "test.jsonl").open() as stream:
             continue
         test, action = event.get("Test"), event.get("Action")
         if action == "output" and test == selector:
-            if match := location.match(event.get("Output", "")):
+            output = event.get("Output", "")
+            if re.fullmatch(r"\s*execution_migration_mongodb_reverse_(?:stage|handoff)_test\.go:\d+: mongo_reverse_guarded_worker_handoff=verified\s*", output):
+                worker_witnesses += 1
+            if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
             continue
@@ -368,6 +380,7 @@ with (directory / "test.jsonl").open() as stream:
             others.add(test)
 
 passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package == Counter({"pass": 1}) and not others
+passed = passed and worker_witnesses == (1 if reverse_handoff else 0)
 
 
 def summarize_profile(profile, files):
@@ -396,6 +409,12 @@ if reverse_stage:
             "agentflow/internal/runstore/mongodb/mysql_migration_reverse_issue_rows.go",
             "agentflow/internal/runstore/mongodb/mysql_migration_reverse_native_issues.go",
         })
+    if reverse_handoff:
+        cli_targets.update({
+            "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go",
+            "agentflow/internal/runstore/mongodb/mysql_migration_reverse_handoff.go",
+        })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
@@ -409,6 +428,8 @@ if reverse_stage:
     summary["cli_files"] = cli_files
 if reverse_stage == "native-issue-dispatch":
     summary["reverse_stage"] = reverse_stage
+if reverse_handoff:
+    summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses)
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(summary))
 sys.exit(0 if verified else 1)

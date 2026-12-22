@@ -144,6 +144,9 @@ jobs:
           - mode: reverse-native-issue
             profile: mysql-mongodb-reverse-native-issue-test
             cli_profile: mysql-mongodb-reverse-native-issue-cli
+          - mode: reverse-native-issue-authorize
+            profile: mysql-mongodb-reverse-native-issue-authorize-test
+            cli_profile: mysql-mongodb-reverse-native-issue-authorize-cli
     env:
       MIGRATION_MODE: ${{ matrix.mode }}
     steps:
@@ -192,6 +195,7 @@ jobs:
             ${{ runner.temp }}/execution-migration-coverage/cli-coverage.out
             ${{ runner.temp }}/execution-migration-coverage/provenance.txt
             ${{ runner.temp }}/execution-migration-coverage/status.txt
+            ${{ runner.temp }}/execution-migration-coverage/test-summary.json
           if-no-files-found: error
           overwrite: true
       - name: Preserve safe execution migration verdicts
@@ -426,13 +430,15 @@ jobs:
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done
           migration_profiles=(mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
-            mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli)
+            mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
+            mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
           for profile in "${migration_profiles[@]}"; do
             artifact="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             filename=coverage.out
             mode=reverse
             case "$profile" in
               mysql-mongodb-offline) mode=forward ;;
+              mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
               mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
             esac
             if [[ "$profile" == *-cli ]]; then
@@ -451,6 +457,46 @@ jobs:
                   END { exit !covered }
                 ' "$artifact/$filename"
               done
+            fi
+            if [[ "$mode" == reverse-native-issue-authorize ]]; then
+              grep -Fxq 'handoff_mode=authorize' "$artifact/provenance.txt"
+              if [[ "$profile" == *-cli ]]; then
+                python3 -B - "$artifact/test-summary.json" "$artifact/$filename" <<'PYTHON'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test") != "TestMySQLMongoReverseCandidateCLI"
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []
+                  or verdict.get("reverse_stage") != "native-issue-dispatch"
+                  or verdict.get("handoff_mode") != "authorize" or verdict.get("guarded_worker_witnesses") != 1):
+              sys.exit("Required MongoDB reverse guarded Worker evidence is incomplete.")
+          required = (
+              "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
+              "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go",
+              "agentflow/internal/runstore/mongodb/mysql_migration_reverse_handoff.go",
+          )
+          coverage = {name: {"covered": 0, "statements": 0} for name in required}
+          with Path(sys.argv[2]).open(encoding="utf-8") as profile:
+              if profile.readline().strip() != "mode: set":
+                  sys.exit("Expected a set-mode MongoDB reverse handoff CLI profile.")
+              for row in profile:
+                  block, statements, hits = row.split()
+                  name = block.split(":", 1)[0]
+                  if name in coverage:
+                      count = int(statements)
+                      coverage[name]["statements"] += count
+                      if int(hits) > 0:
+                          coverage[name]["covered"] += count
+          claimed = verdict.get("cli_files", {})
+          if any(entry["covered"] <= 0 or claimed.get(name) != entry for name, entry in coverage.items()):
+              sys.exit("Required MongoDB reverse handoff files lack matching CLI statement coverage.")
+          PYTHON
+              fi
             fi
             profiles+=(--profile "$artifact/$filename")
           done

@@ -2,7 +2,7 @@ name: MongoDB native Issue v3 reverse migration QA
 
 on:
   push:
-    branches: [codex/mantis-mongodb-native-issue-v3-qa]
+    branches: [codex/mantis-mongodb-native-issue-v3-qa, codex/mantis-mongodb-v3-guarded-worker-qa]
 
 permissions:
   contents: read
@@ -11,6 +11,8 @@ jobs:
   reverse-native-issue:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      MIGRATION_MODE: ${{ github.ref_name == 'codex/mantis-mongodb-v3-guarded-worker-qa' && 'reverse-native-issue-authorize' || 'reverse-native-issue' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,11 +35,14 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           evidence="$RUNNER_TEMP/mongodb-native-issue-v3"
-          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" reverse-native-issue
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
           test -s "$evidence/coverage.out"
           test -s "$evidence/cli-coverage.out"
           grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
-          grep -Fxq 'mode=reverse-native-issue' "$evidence/provenance.txt"
+          grep -Fxq "mode=$MIGRATION_MODE" "$evidence/provenance.txt"
+          if [[ "$MIGRATION_MODE" == reverse-native-issue-authorize ]]; then
+            grep -Fxq 'handoff_mode=authorize' "$evidence/provenance.txt"
+          fi
           grep -Fxq 'phase=complete' "$evidence/status.txt"
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
           grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"

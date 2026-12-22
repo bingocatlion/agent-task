@@ -332,9 +332,12 @@ jobs:
   execution-scylla-native-return-coverage:
     uses: ./.github/workflows/mantis-scylla-native-return-profile-qa.yml
 
+  execution-sql065-history-coverage:
+    uses: ./.github/workflows/mantis-sql065-history-coverage-qa.yml
+
   go-coverage-required:
     name: Go statement coverage
-    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage]
+    needs: [core, execution-storage-coverage, execution-migration-coverage, execution-scylla-reconciliation-coverage, execution-scylla-native-return-coverage, execution-sql065-history-coverage]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -351,6 +354,11 @@ jobs:
         if: needs.execution-scylla-native-return-coverage.result != 'success'
         run: |
           echo 'Required ScyllaDB native return coverage is incomplete.' >&2
+          exit 1
+      - name: Require SQL 065 historical restore coverage
+        if: needs.execution-sql065-history-coverage.result != 'success'
+        run: |
+          echo 'Required SQL 065 historical restore coverage is incomplete.' >&2
           exit 1
       - name: Require all execution database coverage jobs
         if: needs.execution-storage-coverage.result != 'success'
@@ -382,6 +390,11 @@ jobs:
         with:
           name: execution-scylla-native-return-go-coverage-arm64
           path: ${{ runner.temp }}/execution-scylla-native-return-coverage
+      - name: Download this run's ARM64 SQL 065 coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: execution-sql065-history-go-coverage-arm64
+          path: ${{ runner.temp }}/execution-sql065-history-coverage
       - name: Go statement coverage gate
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
@@ -489,6 +502,52 @@ jobs:
             "${native_return_required[@]}" --out "$native_return_profile" > "$RUNNER_TEMP/go-native-return-arm64-admission.json"
           if grep -qv '^mode:' "$native_return_profile"; then
             profiles+=(--profile "$native_return_profile")
+            amd64+=(--amd64-profile "$native_return_profile")
+          fi
+
+          sql065="$RUNNER_TEMP/execution-sql065-history-coverage"
+          grep -Fxq "commit=$GITHUB_SHA" "$sql065/evidence/provenance.txt"
+          grep -Fxq "go version go$go_version linux/arm64" "$sql065/evidence/provenance.txt"
+          python3 -B - "$sql065/evidence/verdict.json" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          expected_checks = {"ordinary_runtime", "post_write_audit", "history_applied", "independent_readback", "publication"}
+          checks = verdict.get("checks", {})
+          cleanup = sorted(("test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                            "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"))
+          if (verdict.get("test") != "TestMySQLScyllaProjectReverseRows"
+                  or verdict.get("passed") is not True or verdict.get("cleaned_up") is not True
+                  or type(verdict.get("fixture_exit")) is not int or verdict["fixture_exit"] != 0
+                  or type(verdict.get("test_passes")) is not int or verdict["test_passes"] != 1
+                  or type(verdict.get("skipped")) is not int or verdict["skipped"] != 0
+                  or set(checks) != expected_checks or not all(checks[name] is True for name in expected_checks)
+                  or verdict.get("cleanup_receipts") != cleanup):
+              sys.exit("Required SQL 065 PASS, publication and cleanup evidence is incomplete.")
+          PY
+          awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$sql065/test.cover"
+          awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$sql065/process.cover"
+          sql065_required=()
+          for source in \
+            internal/executionstorage/mysql_migration_scylla_runtime_session.go \
+            internal/executionstorage/mysql_migration_scylla_runtime_post_write.go \
+            internal/runstore/scylladb/mysql_project_runtime_restore_publication.go; do
+            git ls-files --error-unmatch -- "$source" >/dev/null
+            file="agentflow/$source"
+            awk -v file="$file" '
+              index($1, file ":") == 1 && $2 > 0 && $3 > 0 { covered = 1 }
+              END { exit !covered }
+            ' "$sql065/process.cover"
+            sql065_required+=(--require-covered-file "$file")
+          done
+          sql065_profile="$RUNNER_TEMP/go-sql065-history-arm64.cover"
+          python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
+            --arm64-profile "$sql065/test.cover" --arm64-profile "$sql065/process.cover" \
+            "${sql065_required[@]}" --out "$sql065_profile" > "$RUNNER_TEMP/go-sql065-history-arm64-admission.json"
+          if grep -qv '^mode:' "$sql065_profile"; then
+            profiles+=(--profile "$sql065_profile")
           fi
           bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$RUNNER_TEMP/go-file-coverage.tsv"
       - name: Preserve ARM64 coverage admission
@@ -509,6 +568,16 @@ jobs:
           path: |
             ${{ runner.temp }}/go-native-return-arm64-admission.json
             ${{ runner.temp }}/go-scylla-native-return-arm64.cover
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Preserve ARM64 SQL 065 admission
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-go-arm64-sql065-history-admission
+          path: |
+            ${{ runner.temp }}/go-sql065-history-arm64-admission.json
+            ${{ runner.temp }}/go-sql065-history-arm64.cover
           if-no-files-found: ignore
           overwrite: true
       - name: Preserve per-file Go coverage

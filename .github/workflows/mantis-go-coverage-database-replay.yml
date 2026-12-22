@@ -19,6 +19,8 @@ jobs:
       CONTRACT_SHA: '9141cb2414d6f7cb1634cbd7223184b8d4dd2c16'
       ELECTION_RUN: '51098452732'
       ELECTION_SHA: 'f3eed3a45a4132d87032ff875a8543da2c59d3b7'
+      WORKSPACE_RUN: '51099956752'
+      WORKSPACE_SHA: 'f021d2862bbab6fceb01d0cd99191ecc0a7b5af0'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -35,8 +37,9 @@ jobs:
           verify_run "$BASELINE_RUN" "$BASELINE_SHA" cancelled
           verify_run "$CONTRACT_RUN" "$CONTRACT_SHA" success
           verify_run "$ELECTION_RUN" "$ELECTION_SHA" success
-          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "$CONTRACT_SHA" "$ELECTION_SHA"
-          for sha in "$CONTRACT_SHA" "$ELECTION_SHA" HEAD; do
+          verify_run "$WORKSPACE_RUN" "$WORKSPACE_SHA" success
+          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "$CONTRACT_SHA" "$ELECTION_SHA" "$WORKSPACE_SHA"
+          for sha in "$CONTRACT_SHA" "$ELECTION_SHA" "$WORKSPACE_SHA" HEAD; do
             git diff --exit-code "$BASELINE_SHA" "$sha" -- \
               '*.go' ':(exclude)*_test.go' 'go.mod' 'go.sum'
           done
@@ -61,6 +64,13 @@ jobs:
           run-id: ${{ env.ELECTION_RUN }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/election
+      - name: Download the tested ScyllaDB workspace relay process profile
+        uses: actions/download-artifact@v8
+        with:
+          name: scylla-workspace-relay-process-coverage
+          run-id: ${{ env.WORKSPACE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/workspace
       - name: Compare the original and supplemented gates
         run: |
           base="$RUNNER_TEMP/baseline"
@@ -74,6 +84,7 @@ jobs:
             --profile "$RUNNER_TEMP/contracts/execution-storage-go-coverage-mongodb/coverage.out"
             --profile "$RUNNER_TEMP/contracts/execution-storage-go-coverage-mysql/coverage.out"
             --profile "$RUNNER_TEMP/election/coverage.out"
+            --profile "$RUNNER_TEMP/workspace/coverage.out"
           )
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
           run_gate() {
@@ -118,7 +129,8 @@ jobs:
           if gate != int(current < threshold):
               sys.exit("Supplemented gate exit and statement counts disagree")
           summary = {
-              "runs": {key: int(os.environ[key]) for key in ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN")},
+              "runs": {key: int(os.environ[key]) for key in
+                       ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN", "WORKSPACE_RUN")},
               "files": len(baseline),
               "statements": total,
               "baseline_covered": previous,

@@ -49,6 +49,7 @@ const (
 	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
 	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
 	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
+	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
 	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
 	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
@@ -73,6 +74,7 @@ const (
 type mysqlMongoMigrationFlags struct {
 	includeMRHistory                                           bool
 	includeInsightHistory                                      bool
+	verifyFrozenSource                                         bool
 	includeIssueRoster                                         bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
@@ -87,6 +89,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	var settings mysqlMongoMigrationFlags
 	fs.BoolVar(&settings.includeMRHistory, mongoMRHistoryFlag, false, "include scoped raw MySQL MR history in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
+	fs.BoolVar(&settings.verifyFrozenSource, mongoVerifyFrozenSourceFlag, false, "compare the locked original MySQL source with the exact staged proof (migration-mongodb-verify only)")
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
@@ -172,6 +175,10 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 		case mongoMRHistoryFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
 			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
+				return
+			}
+		case mongoVerifyFrozenSourceFlag:
+			if action == migrationMongoVerifyAction {
 				return
 			}
 		case mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag:
@@ -277,6 +284,13 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 			Kind: "mysql-mongodb-candidate-identity", Version: 1, Database: settings.database, JournalDatabase: settings.journal,
 			CandidateIdentitySHA256: identity,
 		})
+	}
+	if action == migrationMongoVerifyAction && settings.verifyFrozenSource {
+		receipt, err := executionmongo.VerifyMySQLMongoFrozenSource(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
 	}
 	var receipt executionmongo.MySQLMongoProjectReceipt
 	if action == migrationMongoVerifyAction {

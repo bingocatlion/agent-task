@@ -9,6 +9,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().with_name('coverage-go.sh')
 PLAN_CHECK = SCRIPT.with_name('check-scylladb-coverage-plans.py')
+ARCH_CHECK = SCRIPT.with_name('admit-go-cross-arch.py')
 
 
 class CoverageGateTests(unittest.TestCase):
@@ -153,6 +154,58 @@ class CoverageGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn('file report aliases a coverage profile:', result.stderr)
         self.assertFalse(profile.exists())
+
+    def test_counts_only_new_hits_from_identical_architecture_block_maps(self):
+        shared = 'agentflow/internal/runtime/store.go'
+        mismatch = 'agentflow/internal/runtime/os.go'
+        amd = self.profile('amd.out', (
+            f'{shared}:1.1,2.2 6 1\n'
+            f'{shared}:3.1,4.2 3 0\n'
+            f'{mismatch}:1.1,2.2 9 0\n'
+            f'{mismatch}:7.1,8.2 1 0\n'
+        ))
+        arm = self.profile('arm.out', (
+            f'{shared}:1.1,2.2 6 1\n'
+            f'{shared}:3.1,4.2 3 1\n'
+            f'{mismatch}:1.1,2.2 9 1\n'
+            'agentflow/internal/runtime/arm.go:1.1,2.2 4 1\n'
+            'agentflow/cmd/fixture/main.go:1.1,2.2 2 1\n'
+        ))
+        overlay = self.root / 'new-hits.out'
+        result = subprocess.run([sys.executable, str(ARCH_CHECK),
+                                 '--amd64-profile', str(amd), '--arm64-profile', str(arm),
+                                 '--require-covered-file', shared, '--out', str(overlay)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(overlay.read_text(), f'mode: set\n{shared}:3.1,4.2 3 1\n')
+        report = json.loads(result.stdout)
+        self.assertEqual(report['unique_arm64_hits'], {
+            'added': {'blocks': 1, 'statements': 3},
+            'already_covered': {'blocks': 1, 'statements': 6},
+            'filtered_by_gate': {'blocks': 1, 'statements': 2},
+            'arm_only': {'blocks': 1, 'statements': 4},
+            'block_map_mismatch': {'blocks': 1, 'statements': 9},
+        })
+        self.assertEqual(report['added_by_file'], {shared: 3})
+        totals = self.gate(amd, overlay, minimum='0')
+        self.assertRegex(totals.stdout, r'total\s+19\s+9\s+10')
+
+    def test_required_arm_fixture_cannot_be_missing_or_incompatible(self):
+        target = 'agentflow/internal/runtime/store.go'
+        amd = self.profile('amd.out', f'{target}:1.1,2.2 5 0\n')
+        overlay = self.root / 'new-hits.out'
+        overlay.write_text('previous profile\n')
+        for block in ('agentflow/internal/runtime/other.go:1.1,2.2 5 1\n',
+                      f'{target}:1.1,2.2 4 1\n', f'{target}:1.1,2.2 5 0\n'):
+            with self.subTest(block=block):
+                arm = self.profile('arm.out', block)
+                result = subprocess.run([sys.executable, str(ARCH_CHECK),
+                                         '--amd64-profile', str(amd), '--arm64-profile', str(arm),
+                                         '--require-covered-file', target, '--out', str(overlay)],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('required ARM64 file has no compatible covered statements', result.stderr)
+                self.assertEqual(overlay.read_text(), 'previous profile\n')
 
     def scylla_plan(self, shard, eligible, selected):
         path = self.root / f'execution-storage-go-coverage-scylladb-{shard}' / 'test-plan.json'

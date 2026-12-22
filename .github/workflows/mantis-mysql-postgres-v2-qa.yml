@@ -2,6 +2,8 @@ name: Authenticated MySQL PostgreSQL v2 migration coverage
 
 on:
   workflow_call:
+  push:
+    branches: [codex/mantis-postgres-v2-diagnostics]
 
 permissions:
   contents: read

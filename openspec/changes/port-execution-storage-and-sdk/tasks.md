@@ -29,6 +29,7 @@
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
   - 单轮三机诊断以 100 项、并发 20 采样，原生 Runner 结算 100/100。新建派发服务端 p95 为 264.353 ms、p99 为 280.469 ms。最慢 11 项中有 10 项发生准入版本变更重试，重试中位数 77.439 ms。最慢 11 项的 FIFO 排队中位数 65.145 ms，共享批次 13.904 ms，CAS 4.845 ms。89 项无重试子集的 p95 为 216.869 ms。客户端额外耗时 p95 为 4.676 ms。诊断结束后令牌已撤销、专用服务已停止、AIO 上限已恢复。 [诊断回执](scylladb-rf3-dispatch-timing-diagnostic-receipt.json)
   - 同次 Platform Go 覆盖率为 81.1842%（124,893/153,839），达到 84.8% 尚差 5,563 条。Go 测试与安全扫描通过，第三方声明仍待复验。PostgreSQL v2 双向迁移独立通过。 [整仓覆盖回执](platform-go-database-coverage-81-1842-receipt.json)
+  - PostgreSQL v2 通过同次 CI 准入后，Go 整仓覆盖率为 82.0234%（126,184/153,839），新增 1,291 条，距 84.8% 还差 4,272 条。Go 依赖声明在该次 Platform CI 验证通过。原有扫描报告的 45 条告警均已按源码确认为验收摘要、幂等标识或测试变量。限定路径和原行后的正式 Gitleaks 复验通过，同一字段被替换和其它位置出现测试密钥的情况仍会报警。 [同次覆盖率回执](platform-go-database-coverage-82-0234-receipt.json) [限定规则复验](https://github.com/bingocatlion/agent-task/actions/runs/51158647319)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

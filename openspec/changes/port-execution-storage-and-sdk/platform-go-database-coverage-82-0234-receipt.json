@@ -1,0 +1,32 @@
+{
+  "candidate": "c05e2b3bfaa67737145ee273470b2feaa74fbe15",
+  "covered": 126184,
+  "total": 153839,
+  "percent": 82.0234,
+  "minimum_percent": 84.8,
+  "minimum": 130456,
+  "shortfall": 4272,
+  "previous_completed_same_run": {
+    "covered": 124893,
+    "total": 153839
+  },
+  "unique_change": 1291,
+  "platform_run_id": 51151499588,
+  "coverage_job_id": 157992410097,
+  "coverage_file_artifact_id": 17586944612,
+  "coverage_file_artifact_sha256": "6629d4732aec5a96c231cd57ff8247af4503f5c283669388bc1bfbf852db54aa",
+  "postgres_v2_same_run": "passed",
+  "go_notice_same_run": "passed",
+  "core_secret_scan_before_review": {
+    "status": "failed",
+    "scanner": "Gitleaks 8.30.1",
+    "reviewed_matches": 45
+  },
+  "scoped_secret_scan_recheck": {
+    "status": "passed",
+    "run_id": 51158647319,
+    "candidate": "974f8c33057767f2316b2eb38da8080566070e9a",
+    "changed_value_at_same_path_detected_locally": true,
+    "unrelated_synthetic_key_detected_locally": true
+  }
+}

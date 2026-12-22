@@ -2,7 +2,7 @@ name: platform
 on:
   pull_request:
   push:
-    branches: [main, master]
+    branches: [main, master, codex/mantis-platform-native-return-gate]
 permissions:
   contents: read
 jobs:

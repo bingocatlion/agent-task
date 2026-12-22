@@ -1,0 +1,118 @@
+name: Isolated MongoDB coverage and fixture liveness QA
+on:
+  push:
+    branches: [codex/mantis-mongo-isolated-coverage-qa]
+permissions:
+  contents: read
+jobs:
+  execution-storage-coverage:
+    name: Execution storage Go coverage (${{ matrix.profile }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.backend == 'scylladb' && 36 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: mongodb
+            profile: mongodb
+            shard: runstore
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-http
+            shard: http
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for database HTTP tests
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        env:
+          EXECUTION_BACKEND: ${{ matrix.backend }}
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          if [[ "$EXECUTION_BACKEND" == scylladb ]]; then
+            make mantis-execution-web
+          fi
+      - name: Exercise the execution adapter against a real database
+        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario
+        env:
+          EXECUTION_BACKEND: ${{ matrix.backend }}
+          EXECUTION_SHARD: ${{ matrix.shard || '' }}
+        run: |
+          args=("$RUNNER_TEMP/execution-storage-coverage")
+          if [[ -n "$EXECUTION_SHARD" ]]; then
+            args+=("$EXECUTION_SHARD")
+          fi
+          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - name: Verify MongoDB Runner completion through a real election
+        if: matrix.profile == 'mongodb-runner-election'
+        run: |
+          go mod download
+          package="$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+          url=https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/mongodb-org-server_8.0.32_amd64.deb
+          sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$package" "$url"
+          printf '%s  %s\n' "$sha" "$package" | sha256sum --check
+          bash e2e/mantis/execution-mongodb-failover-ci.sh \
+            "$RUNNER_TEMP/execution-storage-coverage" "$package" --runner-only
+      - name: Verify the native ScyllaDB scenario with a real Runner
+        if: matrix.native_scenario
+        env:
+          NATIVE_SCYLLA_SCENARIO: ${{ matrix.native_scenario }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
+            "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$NATIVE_SCYLLA_SCENARIO"
+      - name: Bind MongoDB and native ScyllaDB coverage to this candidate
+        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.native_scenario
+        run: |
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$GITHUB_SHA"
+          test -s "$evidence/coverage.out"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          printf '%s\n' "$sha" > "$evidence/candidate-sha.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/coverage.out
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/candidate-sha.txt
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve database fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-evidence-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/image.txt
+            ${{ runner.temp }}/execution-storage-coverage/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/coverage-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
+          if-no-files-found: ignore
+          overwrite: true

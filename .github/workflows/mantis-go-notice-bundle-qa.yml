@@ -1,0 +1,40 @@
+name: Mantis Go notice bundle QA
+
+on:
+  push:
+    branches: [codex/mantis-go-notice-bundle-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - name: Test the release notice collector
+        run: python3 scripts/test-collect-go-notices.py -v
+      - name: Generate and verify the release notice bundle
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/collect-go-notices.py --write
+          python3 scripts/collect-go-notices.py
+          git diff --exit-code -- go.mod go.sum mantis/go.mod mantis/go.sum
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-go-notice-bundle
+          path: third_party/go/THIRD_PARTY_NOTICES.txt
+          if-no-files-found: error
+          retention-days: 7

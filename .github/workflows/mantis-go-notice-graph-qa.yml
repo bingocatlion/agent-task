@@ -1,0 +1,159 @@
+name: Mantis Go notice graph QA
+
+on:
+  push:
+    branches: [codex/mantis-go-notice-graph-qa]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-notice-graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mantis/go.sum
+      - name: Inspect module graph and native package imports
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          subject = "github.com/bmizerany/assert"
+          prefixes = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS", "PATENTS")
+          checkout = Path.cwd()
+
+          class QueryFailed(Exception):
+              pass
+
+          def run(cwd, args, **env):
+              result = subprocess.run(args, cwd=cwd, env={**os.environ, **env},
+                                      text=True, capture_output=True)
+              if result.returncode:
+                  raise QueryFailed(f"{cwd.name}: {args!r} ({env!r}) exited {result.returncode}")
+              return result.stdout
+
+          def packages(raw):
+              decoder = json.JSONDecoder()
+              while raw.strip():
+                  package, end = decoder.raw_decode(raw.lstrip())
+                  yield package
+                  raw = raw.lstrip()[end:]
+
+          def scope(cwd, roots, *, tests, target):
+              flags = ["-deps", "-json=ImportPath,Module,ForTest"]
+              if tests:
+                  flags.append("-test")
+              modules, matches = {}, []
+              count = 0
+              test_variants = 0
+              for package in packages(run(cwd, ["go", "list", *flags, *roots], **target)):
+                  count += 1
+                  test_variants += bool(package.get("ForTest"))
+                  module = package.get("Module")
+                  if not module or module.get("Main"):
+                      continue
+                  source = module.get("Replace", module)
+                  key = module["Path"]
+                  if key == subject or source["Path"] == subject:
+                      matches.append(package["ImportPath"])
+                  if key in modules:
+                      continue
+                  if not source.get("Dir"):
+                      raise QueryFailed(f"missing resolved source directory for {key}")
+                  directories = Path(source["Dir"]).iterdir()
+                  modules[key] = {
+                      "module": key,
+                      "version": module.get("Version"),
+                      "source_module": source["Path"],
+                      "source_version": source.get("Version"),
+                      "root_notice_files": sorted(
+                          file.name for file in directories
+                          if file.is_file() and file.name.upper().startswith(prefixes)
+                      ),
+                  }
+              if not count or not modules or (tests and not test_variants):
+                  raise QueryFailed(f"empty dependency or test-variant receipt for {cwd.name} {target!r}")
+              return {
+                  "state": "complete",
+                  "roots": roots,
+                  "package_count": count,
+                  "test_variant_count": test_variants,
+                  "subject_packages": sorted(set(matches)),
+                  "modules": [modules[key] for key in sorted(modules)],
+                  "missing_root_notices": sorted(key for key, module in modules.items()
+                                                 if not module["root_notice_files"]),
+              }
+
+          sha = run(checkout, ["git", "rev-parse", "HEAD"]).strip()
+          if sha != os.environ["GITHUB_SHA"]:
+              raise SystemExit("checkout differs from workflow source")
+          report = {"source_sha": sha, "subject": subject,
+                    "go_version": run(checkout, ["go", "env", "GOVERSION"]).strip(),
+                    "modules": {}}
+          incomplete = False
+          for module_dir in (".", "mantis"):
+              cwd = checkout / module_dir
+              graph = [line.split() for line in run(cwd, ["go", "mod", "graph"]).splitlines()]
+              relevant = {subject, "github.com/hailocab/go-hostpool", "github.com/bitly/go-hostpool"}
+              observed = {
+                  "graph_edges": sorted([parent, child] for parent, child in graph
+                                        if parent.split("@")[0] in relevant
+                                        or child.split("@")[0] in relevant | {"github.com/gocql/gocql"}),
+                  "module_why": run(cwd, ["go", "mod", "why", "-m", subject]).strip().splitlines(),
+                  "module_why_vendor": run(cwd, ["go", "mod", "why", "-m", "-vendor", subject]).strip().splitlines(),
+                  "targets": {},
+              }
+              sidecars = ["./cmd/agentflow", "./cmd/agentflow-runner", "./cmd/agentflow-gate-mcp"]
+              targets = [(os_name, arch, "0") for os_name in ("linux", "darwin", "windows")
+                         for arch in ("amd64", "arm64")]
+              targets.append(("linux", "amd64", "1"))
+              for goos, arch, cgo in targets:
+                  target = {"GOOS": goos, "GOARCH": arch, "CGO_ENABLED": cgo}
+                  label = f"{goos}/{arch}/cgo{cgo}"
+                  if module_dir == "mantis":
+                      commands = ["./cmd/mantis-hub"]
+                  elif goos == "windows":
+                      commands = sidecars
+                  else:
+                      commands = [*sidecars, "./cmd/mantis-portal", "./cmd/agentflow-mcp", "./cmd/loopforge-account"]
+                  scopes = observed["targets"][label] = {}
+                  for name, roots in (("commands", commands), ("project_tests", ["./..."])):
+                      try:
+                          scopes[name] = scope(cwd, roots, tests=name == "project_tests", target=target)
+                      except QueryFailed as error:
+                          scopes[name] = {"state": "failed", "roots": roots, "reason": str(error)}
+                          incomplete = True
+                  print(f"{module_dir} {label}: " + ", ".join(
+                      f"{name}={result['state']}" for name, result in scopes.items()), flush=True)
+              report["modules"][module_dir] = observed
+
+          run(checkout, ["git", "diff", "--exit-code", "--", "go.mod", "go.sum",
+                         "mantis/go.mod", "mantis/go.sum"])
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "mantis-go-notice-graph.json"
+          evidence.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          if incomplete:
+              raise SystemExit("one or more native package inventories failed")
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mantis-go-notice-graph
+          path: ${{ runner.temp }}/mantis-go-notice-graph.json
+          if-no-files-found: error
+          retention-days: 7

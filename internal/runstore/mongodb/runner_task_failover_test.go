@@ -106,9 +106,12 @@ func TestMongoRunnerTaskCompletionSurvivesPrimaryChange(t *testing.T) {
 	}
 	run := createTransferRun(t, ctx, runs, "runner-election", "runner-election-run")
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	const owner = "runner-election-owner"
+	owner := run.ExecutionContext.ExecutionRunnerID
+	if owner == "" {
+		t.Fatal("failover run must be assigned to a Runner")
+	}
 	task := domain.RunnerTask{
-		ID: taskID, RunID: run.ID, NodeID: "build", Provider: "codex",
+		ID: taskID, RunID: run.ID, NodeID: "build", Provider: "codex", RunnerID: owner,
 		Prompt: "Produce a fixture report", CreatedAt: now, MaxAttempts: 2,
 		Invocation: mongoRunnerInvocation(run.ID),
 	}

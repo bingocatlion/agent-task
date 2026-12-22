@@ -167,20 +167,25 @@ MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CANDIDATE_DSN="root:$candidate_password@tcp(
   run_covered_tests tests "$storage_pkg" go-stderr.log
 require_passes tests "$storage_pkg" go-stderr.log "${storage_anchors[@]}"
 
-# The reverse candidate needs its own server. The other server can host a
-# separate, empty execution database after the codec tests have finished.
-issue_db=mantis_test_issue_dispatch_coverage
-codec_id=$(<"$scratch/codec.cid")
-# shellcheck disable=SC2016 # MySQL credentials expand only inside the container.
-printf 'CREATE DATABASE %s CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n' "$issue_db" |
-  docker_local exec -i "$codec_id" sh -ec '
-    export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
-    exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root
-  ' > "$evidence/mysql-issue-dispatch-init.log" 2>&1 || {
-  status=$?
-  print_test_diagnostics mysql-issue-dispatch-init.log || true
-  exit "$status"
+# The reverse candidate needs its own server. Once the codec tests finish, use
+# the codec server for the independently bootstrapped execution databases.
+create_fixture_database() {
+  local database=$1 logfile=$2 status codec_id
+  codec_id=$(<"$scratch/codec.cid")
+  # shellcheck disable=SC2016 # MySQL credentials expand only inside the container.
+  printf 'CREATE DATABASE %s CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n' "$database" |
+    docker_local exec -i "$codec_id" sh -ec '
+      export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+      exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root
+    ' > "$evidence/$logfile" 2>&1 || {
+    status=$?
+    print_test_diagnostics "$logfile" || true
+    return "$status"
+  }
 }
+
+issue_db=mantis_test_issue_dispatch_coverage
+create_fixture_database "$issue_db" mysql-issue-dispatch-init.log
 
 # Use the same installer and catalog check as the Execution CLI without building
 # the embedded web assets required by the full command.
@@ -254,7 +259,36 @@ AGENTFLOW_TEST_MYSQL_DSN="$issue_dsn" \
   run_covered_tests dispatch-batch-tests "$repo_pkg" dispatch-batch-stderr.log -run "^($batch_pattern)\$"
 require_passes dispatch-batch-tests "$repo_pkg" dispatch-batch-stderr.log "${batch_anchors[@]}"
 
-python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}" <<'PY'
+# The lease and artifact fixtures bootstrap their own models through Open. The
+# pages fixture requires an empty catalog and runs the audited installer itself.
+lease_db=mantis_test_run_lease_coverage
+create_fixture_database "$lease_db" mysql-run-lease-init.log
+lease_test=TestMySQLRunStoreContract
+lease_anchors=("$lease_test" "$lease_test/lease_handover" "$lease_test/expired_leases_cannot_renew_or_change_workspace_placement")
+MANTIS_EXECUTION_TEST_MYSQL_RUNSTORE_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$lease_db?parseTime=true" \
+  run_covered_tests run-lease-tests "$repo_pkg" run-lease-stderr.log \
+  -run '^TestMySQLRunStoreContract$/^(lease_handover|expired_leases_cannot_renew_or_change_workspace_placement)$'
+require_passes run-lease-tests "$repo_pkg" run-lease-stderr.log "${lease_anchors[@]}"
+
+artifact_db=mantis_test_artifact_upload_coverage
+create_fixture_database "$artifact_db" mysql-artifact-upload-init.log
+artifact_anchor=TestMySQLArtifactBlobInterruptedUpload
+MANTIS_EXECUTION_TEST_MYSQL_ARTIFACT_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$artifact_db?parseTime=true" \
+  run_covered_tests artifact-upload-tests "$repo_pkg" artifact-upload-stderr.log -run "^$artifact_anchor\$"
+require_passes artifact-upload-tests "$repo_pkg" artifact-upload-stderr.log "$artifact_anchor"
+
+pages_db=mantis_test_run_pages_coverage
+create_fixture_database "$pages_db" mysql-run-pages-init.log
+pages_test=TestMySQLExecutionRunPages
+pages_anchors=("$pages_test" "$pages_test/logs" "$pages_test/telemetry")
+MANTIS_EXECUTION_TEST_MYSQL_PAGES_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$pages_db?parseTime=true" \
+  run_covered_tests run-pages-tests "$repo_pkg" run-pages-stderr.log -run "^$pages_test\$"
+require_passes run-pages-tests "$repo_pkg" run-pages-stderr.log "${pages_anchors[@]}"
+
+passed_tests=("${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
+  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}")
+
+python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${passed_tests[@]}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -266,6 +300,9 @@ for name, required in (
     ("tests", f"{storage_pkg}/"),
     ("issue-dispatch-tests", f"{repo_pkg}/issue_dispatch_abandon.go:"),
     ("dispatch-batch-tests", f"{repo_pkg}/run_dispatch_mysql_batch.go:"),
+    ("run-lease-tests", "agentflow/internal/runstore/lease.go:"),
+    ("artifact-upload-tests", f"{repo_pkg}/run_artifact_blobs.go:"),
+    ("run-pages-tests", f"{repo_pkg}/runs.go:"),
 ):
     profile = scratch / (name + ".out")
     required_hit = False
@@ -276,7 +313,7 @@ for name, required in (
             block, count, hit = line.split()
             if hit not in {"0", "1"}:
                 sys.exit(f"Invalid set-mode count for {block} in {name}")
-            if block.startswith(required) and hit == "1":
+            if block.startswith(required) and int(count) > 0 and hit == "1":
                 required_hit = True
             previous_count, previous_hit = blocks.get(block, (count, "0"))
             if count != previous_count:
@@ -293,4 +330,4 @@ with (scratch / "coverage.out").open("w", encoding="utf-8") as output:
 PY
 mv -- "$scratch/coverage.out" "$evidence/coverage.out"
 mv -- "$scratch/test-summary.json" "$evidence/test-summary.json"
-printf 'PASS %s\n' "${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
+printf 'PASS %s\n' "${passed_tests[@]}"

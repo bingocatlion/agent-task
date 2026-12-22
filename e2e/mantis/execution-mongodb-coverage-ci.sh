@@ -24,8 +24,16 @@ deb_sha256=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
 deb_url="https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/$deb"
 replica_set=mantis-execution-coverage
 package=agentflow/internal/runstore/mongodb
-tapd_package=agentflow/internal/httpapi
-tapd_test=TestMongoFixedExecutionTAPDIssues
+http_package=agentflow/internal/httpapi
+http_tests=(
+  TestMongoFixedExecutionTAPDIssues
+  TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing
+  TestMongoFixedExecutionGateRejection
+  TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview
+  TestMongoFixedExecutionDingTalkBindingHTTP
+  TestMongoFixedExecutionBusinessDomains
+  TestMongoFixedExecutionBusinessReport
+)
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   printf 'The pinned MongoDB fixture binary requires Linux x86-64.\n' >&2
   exit 2
@@ -209,18 +217,19 @@ MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_CLI='' \
     -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/runstore.out" \
     ./internal/runstore/mongodb > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
 
-tapd_status=0
-# The fixed HTTP test creates its own MongoDB database and loopback TAPD MCP.
-# Keep its browser-only branch disabled for this HTTP contract run.
+http_status=0
+http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
+# Each fixed HTTP contract creates its own MongoDB database. Provider fixtures
+# use loopback only. Browser and external process suites run separately.
 MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
-  go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=3m -json \
-    -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/tapd-http.out" \
-    -run "^${tapd_test}\$" ./internal/httpapi \
-    > "$evidence/tapd-tests.jsonl" 2> "$evidence/tapd-go-test.stderr.log" || tapd_status=$?
+  go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=7m -json \
+    -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/fixed-http.out" \
+    -run "$http_pattern" ./internal/httpapi \
+    > "$evidence/http-tests.jsonl" 2> "$evidence/http-go-test.stderr.log" || http_status=$?
 
 report_status=0
 python3 - "$evidence" "$scratch" "$profile" "$package" "$test_status" \
-  "$tapd_package" "$tapd_test" "$tapd_status" <<'PY' || report_status=$?
+  "$http_package" "$http_status" "${http_tests[@]}" <<'PY' || report_status=$?
 import json
 from pathlib import Path
 import re
@@ -231,8 +240,31 @@ scratch = Path(sys.argv[2])
 coverage = Path(sys.argv[3])
 package = sys.argv[4]
 test_status = int(sys.argv[5])
-tapd_package, tapd_test = sys.argv[6:8]
-tapd_status = int(sys.argv[8])
+http_package = sys.argv[6]
+http_status = int(sys.argv[7])
+http_required = set(sys.argv[8:]) | {
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
+    "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/workflow_metrics",
+}
+http_files = (
+    http_package + "/business_domains.go",
+    http_package + "/fixed_execution_bindings.go",
+    http_package + "/fixed_execution_notifications.go",
+    http_package + "/fixed_issue_calendar.go",
+    http_package + "/git_http_credentials.go",
+    http_package + "/issue_fixed_dispatch.go",
+    http_package + "/run_gate_rejection.go",
+    package + "/business_report.go",
+    package + "/gate_rejection.go",
+    package + "/issue_calendar.go",
+    package + "/issue_dispatch_reads.go",
+    package + "/issue_tapd.go",
+    package + "/notification_binding_accounts.go",
+    package + "/notification_binding_trials.go",
+)
 required = {
     "TestDispatchCatalogReplicaSet",
     "TestMongoExecutionDispatch",
@@ -305,11 +337,11 @@ def coverage_counts(blocks, prefix):
 
 
 results, locations, _, package_result = read_events(evidence / "tests.jsonl", package)
-tapd_results, tapd_locations, tapd_runs, tapd_package_result = read_events(evidence / "tapd-tests.jsonl", tapd_package)
-tapd_passed = (tapd_status == 0 and tapd_package_result == "pass" and tapd_runs.get(tapd_test) == 1
-               and tapd_results.get(tapd_test) == "pass"
-               and all(action == "pass" and (name == tapd_test or name.startswith(tapd_test + "/"))
-                       for name, action in tapd_results.items()))
+http_results, http_locations, http_runs, http_package_result = read_events(evidence / "http-tests.jsonl", http_package)
+http_missing = sorted(name for name in http_required
+                      if http_results.get(name) != "pass" or http_runs.get(name) != 1)
+http_unexpected = sorted((http_results.keys() | http_runs.keys()) - http_required)
+http_passed = http_status == 0 and http_package_result == "pass" and not http_missing and not http_unexpected
 
 passed = sorted(name for name, action in results.items() if action == "pass")
 skipped = {name for name, action in results.items() if action == "skip"}
@@ -318,28 +350,13 @@ missing = sorted(required - set(passed))
 unexpected_skips = sorted(skipped - multi_member)
 
 blocks = read_profile(scratch / "runstore.out")
-tapd_blocks = read_profile(scratch / "tapd-http.out")
+http_blocks = read_profile(scratch / "fixed-http.out")
 statements, covered = coverage_counts(blocks, package + "/")
-tapd_statements, tapd_covered = coverage_counts(tapd_blocks, package + "/issue_tapd.go:")
-tapd_summary = {
-    "package": tapd_package,
-    "test": tapd_test,
-    "go_test_exit": tapd_status,
-    "package_result": tapd_package_result,
-    "test_result": tapd_results.get(tapd_test),
-    "passed": tapd_passed,
-    "failed_test_locations": {name: sorted(tapd_locations.get(name, ()))
-                              for name, action in tapd_results.items() if action == "fail"},
-    "mongo_tapd_statements": tapd_statements,
-    "mongo_tapd_covered_statements": tapd_covered,
-}
-if tapd_passed:
-    tapd_summary["passed_assertions"] = [
-        "Denied import leaves the provider untouched and revoked authority cannot commit",
-        "Provider failure and mismatched identity are rejected before a successful resync preserves the stored issue lifecycle",
-        "Repeated import and resync preserve the original identity and audit history",
-        "Concurrent cross-project import leaves exactly one issue and replay returns that issue without a second audit entry",
-    ]
+http_file_coverage = {}
+for source in http_files:
+    source_statements, source_covered = coverage_counts(http_blocks, source + ":")
+    http_file_coverage[source] = {"statements": source_statements, "covered": source_covered}
+http_uncovered = sorted(source for source, counts in http_file_coverage.items() if not counts["covered"])
 summary = {
     "package": package,
     "go_test_exit": test_status,
@@ -352,13 +369,26 @@ summary = {
     "required_tests_not_passed": missing,
     "package_statements": statements,
     "package_covered_statements": covered,
-    "tapd_http": tapd_summary,
+    "fixed_http": {
+        "package": http_package,
+        "go_test_exit": http_status,
+        "package_result": http_package_result,
+        "passed": http_passed and not http_uncovered,
+        "test_results": http_results,
+        "test_runs": http_runs,
+        "required_tests_not_passed_once": http_missing,
+        "unexpected_tests": http_unexpected,
+        "failed_test_locations": {name: sorted(http_locations.get(name, ()))
+                                  for name, action in http_results.items() if action == "fail"},
+        "files": http_file_coverage,
+        "files_without_hits": http_uncovered,
+    },
 }
 (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(f"{package}: {len(passed)} passed, {len(skipped)} skipped, {len(failed)} failed; "
       f"{covered}/{statements} package statements covered")
-print(f"{tapd_test}: {'PASS' if tapd_passed else 'required PASS not observed'}; "
-      f"{tapd_covered}/{tapd_statements} MongoDB TAPD statements covered")
+print(f"{http_package}: {len(http_required) - len(http_missing)}/{len(http_required)} "
+      "required fixed HTTP tests and subtests passed exactly once")
 if missing:
     print("Required tests without a PASS event: " + ", ".join(missing), file=sys.stderr)
 if unexpected_skips:
@@ -367,16 +397,17 @@ if failed:
     for name in failed:
         sources = ", ".join(sorted(locations.get(name, ()))) or "see private test log"
         print(f"Failed test {name} ({sources})", file=sys.stderr)
-if not tapd_passed:
-    for name, action in tapd_results.items():
-        if action != "pass":
-            sources = ", ".join(sorted(tapd_locations.get(name, ()))) or "see private test log"
-            print(f"TAPD test {name} returned {action} ({sources})", file=sys.stderr)
+if http_missing:
+    print("Fixed HTTP tests without exactly one run and a PASS: " + ", ".join(http_missing), file=sys.stderr)
+if http_unexpected:
+    print("Unexpected fixed HTTP tests: " + ", ".join(http_unexpected), file=sys.stderr)
+if http_uncovered:
+    print("Required fixed HTTP files without hits: " + ", ".join(http_uncovered), file=sys.stderr)
 if (test_status or package_result != "pass" or missing or unexpected_skips or failed or not covered
-        or not tapd_passed or not tapd_covered):
+        or not http_passed or http_uncovered):
     raise SystemExit(1)
 
-for location, (statements, hit) in tapd_blocks.items():
+for location, (statements, hit) in http_blocks.items():
     add_block(blocks, location, statements, hit)
 with coverage.open("w") as stream:
     stream.write("mode: set\n")
@@ -387,8 +418,8 @@ if (( test_status != 0 )); then
   printf 'go test exited %s. Local diagnostics are in tests.jsonl and go-test.stderr.log.\n' "$test_status" >&2
   exit "$test_status"
 fi
-if (( tapd_status != 0 )); then
-  printf 'TAPD go test exited %s. Local diagnostics are in tapd-tests.jsonl and tapd-go-test.stderr.log.\n' "$tapd_status" >&2
-  exit "$tapd_status"
+if (( http_status != 0 )); then
+  printf 'Fixed HTTP go test exited %s. Local diagnostics are in http-tests.jsonl and http-go-test.stderr.log.\n' "$http_status" >&2
+  exit "$http_status"
 fi
 exit "$report_status"

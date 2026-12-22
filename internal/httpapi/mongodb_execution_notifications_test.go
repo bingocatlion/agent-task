@@ -30,17 +30,26 @@ import (
 )
 
 func TestMongoFixedExecutionDeliversWorkflowNotificationsAndWritesBackHub(t *testing.T) {
-	testMongoFixedExecutionNotificationCycle(t, false)
+	testMongoFixedExecutionNotificationCycle(t, mongoNotificationScenario{verifyDelivery: true})
 }
 
 func TestMongoFixedExecutionBindsDingTalkAndDeliversWorkflow(t *testing.T) {
-	testMongoFixedExecutionNotificationCycle(t, true)
+	testMongoFixedExecutionNotificationCycle(t, mongoNotificationScenario{bindThroughStream: true, verifyDelivery: true})
 }
 
-func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bool) {
+func TestMongoFixedExecutionDingTalkBindingHTTP(t *testing.T) {
+	testMongoFixedExecutionNotificationCycle(t, mongoNotificationScenario{bindThroughStream: true})
+}
+
+type mongoNotificationScenario struct {
+	bindThroughStream bool
+	verifyDelivery    bool
+}
+
+func testMongoFixedExecutionNotificationCycle(t *testing.T, scenario mongoNotificationScenario) {
 	t.Helper()
 	runnerBin, hubBin := os.Getenv("MANTIS_RUNNER_BIN"), os.Getenv("MANTIS_HUB_BIN")
-	if runnerBin == "" || hubBin == "" {
+	if scenario.verifyDelivery && (runnerBin == "" || hubBin == "") {
 		t.Skip("provide MANTIS_RUNNER_BIN and MANTIS_HUB_BIN")
 	}
 	ctx, db := newHTTPMongoExecutionFixture(t)
@@ -70,7 +79,7 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 	t.Setenv("AGENTFLOW_BOT_WORKERS_ENABLED", "true")
 	t.Setenv("AGENTFLOW_PUBLIC_URL", "https://mantis.example.invalid")
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "mongo-notification-e2e-signing-fixture")
-	provider, channels := startDingTalkExecutionFixture(t, bindThroughStream)
+	provider, channels := startDingTalkExecutionFixture(t, scenario.bindThroughStream)
 	workCtx, stopWork := context.WithCancel(ctx)
 	storage := ExecutionHTTPStorage{
 		Runs: stores.Runs, Projects: stores.Projects, Accounts: stores.Accounts, Tokens: stores.Tokens,
@@ -78,7 +87,7 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 		Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs, GitHTTPS: stores.GitHTTPS,
 		Notifications: stores.Notifications, NotificationChannels: channels,
 	}
-	if bindThroughStream {
+	if scenario.bindThroughStream {
 		trial, err := notification.NewExecutionTrialService(stores.Notifications, channels)
 		if err != nil {
 			stopWork()
@@ -92,15 +101,20 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(router)
-	engine.ConfigureExecution("notification-e2e-execution", "notification-e2e-host", time.Minute, true)
-	engine.StartInstanceHeartbeat(workCtx)
-	engine.StartClaimLoop(workCtx)
-	var senders sync.WaitGroup
+	if scenario.verifyDelivery {
+		engine.ConfigureExecution("notification-e2e-execution", "notification-e2e-host", time.Minute, true)
+		engine.StartInstanceHeartbeat(workCtx)
+		engine.StartClaimLoop(workCtx)
+	}
+	var workers sync.WaitGroup
 	t.Cleanup(func() {
 		stopWork()
 		bg.Stop()
-		senders.Wait()
+		workers.Wait()
 		server.Close()
+		if !scenario.verifyDelivery {
+			return
+		}
 		drain, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		if err := engine.Drain(drain); err != nil {
@@ -108,17 +122,19 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 		}
 	})
 	for range 2 {
-		sender, err := notification.NewExecutionWorker(stores.Notifications, channels)
-		if err != nil {
-			t.Fatal(err)
+		if scenario.verifyDelivery {
+			sender, err := notification.NewExecutionWorker(stores.Notifications, channels)
+			if err != nil {
+				t.Fatal(err)
+			}
+			workers.Go(func() { sender.Run(workCtx) })
 		}
-		senders.Go(func() { sender.Run(workCtx) })
-		if bindThroughStream {
+		if scenario.bindThroughStream {
 			receiver, err := notification.NewExecutionReceiver(stores.Notifications, channels)
 			if err != nil {
 				t.Fatal(err)
 			}
-			senders.Go(func() { receiver.Run(workCtx) })
+			workers.Go(func() { receiver.Run(workCtx) })
 		}
 	}
 
@@ -153,7 +169,7 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 	}
 	botInput := map[string]any{"projectId": projectID, "name": "Fixture DingTalk", "channel": domain.BotChannelDingTalk,
 		"botId": dingExecutionFixtureApp, "secret": dingExecutionFixtureSecret, "tenantKey": "fixture-corp", "enabled": true}
-	if bindThroughStream {
+	if scenario.bindThroughStream {
 		botInput["interactionEnabled"] = true
 	}
 	request(http.MethodPost, "/api/notification-bots", botInput, viewer, http.StatusForbidden, nil)
@@ -178,6 +194,25 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 		t.Fatal("the management route omitted the verified recipient")
 	}
 	request(http.MethodPut, botPath, botInput, owner, http.StatusOK, &bot)
+	verifyRevocation := func() {
+		t.Helper()
+		request(http.MethodDelete, "/api/bot-bindings/"+bindingID, nil, owner, http.StatusNotFound, nil)
+		request(http.MethodDelete, "/api/bot-bindings/"+bindingID, nil, reviewer, http.StatusNoContent, nil)
+		var refreshed []domain.NotificationBot
+		request(http.MethodGet, "/api/notification-bots"+projectPath, nil, owner, http.StatusOK, &refreshed)
+		if len(refreshed) != 1 || refreshed[0].Target != nil {
+			t.Fatal("revoking the bound account left the previous target eligible")
+		}
+	}
+	if !scenario.verifyDelivery {
+		verifyRevocation()
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		if len(provider.messages) != 1 || !strings.HasPrefix(provider.messages[0], "平台通知试发") {
+			t.Fatal("the binding flow did not send exactly one recipient trial")
+		}
+		return
+	}
 	request(http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: sandboxID, Name: "Native", ProjectID: projectID, Driver: domain.SandboxDriverNative},
 		owner, http.StatusOK, nil)
 	flow := domain.WorkflowDefinition{ID: workflowID, Name: "Notification flow", ProjectID: projectID, SandboxProfileID: sandboxID,
@@ -278,14 +313,8 @@ func testMongoFixedExecutionNotificationCycle(t *testing.T, bindThroughStream bo
 		runBrowser("mongodb-execution-notifications.mjs",
 			"MANTIS_TEST_EXECUTION_OWNER="+owner.Value, "MANTIS_TEST_EXECUTION_WORKFLOW="+workflowID)
 	}
-	if bindThroughStream {
-		request(http.MethodDelete, "/api/bot-bindings/"+bindingID, nil, owner, http.StatusNotFound, nil)
-		request(http.MethodDelete, "/api/bot-bindings/"+bindingID, nil, reviewer, http.StatusNoContent, nil)
-		var refreshed []domain.NotificationBot
-		request(http.MethodGet, "/api/notification-bots"+projectPath, nil, owner, http.StatusOK, &refreshed)
-		if len(refreshed) != 1 || refreshed[0].Target != nil {
-			t.Fatal("revoking the bound account left the previous target eligible")
-		}
+	if scenario.bindThroughStream {
+		verifyRevocation()
 	}
 }
 

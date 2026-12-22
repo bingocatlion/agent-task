@@ -1,0 +1,83 @@
+name: Mantis MongoDB election QA
+
+on:
+  push:
+    branches: [codex/mantis-mongodb-election-qa]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  mongo-election:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Stage locked dependencies and the pinned MongoDB binary
+        run: |
+          go mod download
+          package="$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+          url=https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/mongodb-org-server_8.0.32_amd64.deb
+          sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$package" "$url"
+          printf '%s  %s\n' "$sha" "$package" | sha256sum --check
+      - name: Verify dispatch, decisions and Runner completion across elections
+        run: |
+          bash e2e/mantis/execution-mongodb-failover-ci.sh \
+            "$RUNNER_TEMP/execution-mongodb-failover" \
+            "$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+      - name: Preserve required election coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-mongodb-election
+          path: ${{ runner.temp }}/execution-mongodb-failover/coverage.out
+          if-no-files-found: error
+      - name: Preserve safe election test verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-evidence-mongodb-election
+          path: |
+            ${{ runner.temp }}/execution-mongodb-failover/test-summary.json
+            ${{ runner.temp }}/execution-mongodb-failover/status.txt
+            ${{ runner.temp }}/execution-mongodb-failover/provenance.txt
+          if-no-files-found: ignore
+
+  replay-coverage:
+    name: Replay full Go coverage and publish per-file gaps
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Download the complete recorded coverage run
+        uses: actions/download-artifact@v8
+        with:
+          name: platform-go-coverage
+          run-id: 51083765860
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/recorded-go-coverage
+      - name: Verify an exact replay preserves the failed gate
+        run: |
+          input="$RUNNER_TEMP/recorded-go-coverage"
+          output="$RUNNER_TEMP/go-file-coverage-replay"
+          mkdir -p "$output"
+          profiles=(--profile "$input/go.cover" --profile "$input/go-browser.cover" --profile "$input/go-binary.cover")
+          for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
+            profiles+=(--profile "$input/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
+          done
+          min=$(tr -d '[:space:]' < scripts/coverage-go.min)
+          status=0
+          bash scripts/coverage-go.sh "${profiles[@]}" --min "$min" --file-report "$output/files.tsv" > "$output/gate.log" 2>&1 || status=$?
+          test "$status" -eq 1
+          grep -Fx 'FAIL: Go coverage 74.8289% (115116/153839 statements) is below the 84.8% threshold' "$output/gate.log"
+          test -s "$output/files.tsv"
+          printf 'Recorded run %s, replayed Go gate exit %s\n' 51083765860 "$status" > "$output/provenance.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replayed-go-file-coverage
+          path: ${{ runner.temp }}/go-file-coverage-replay
+          if-no-files-found: error

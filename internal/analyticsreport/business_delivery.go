@@ -232,12 +232,35 @@ func mergedState(mr domain.MRDeliveryState) bool {
 	return mr.State == "merged" && mr.IssueID != domain.BaselinePromoteIssueID
 }
 
+type BusinessMergeClock uint8
+
+const (
+	BusinessMergeExcluded BusinessMergeClock = iota
+	BusinessMergeMissingTime
+	BusinessMergeInWindow
+)
+
+// ClassifyBusinessMergeClock applies the shared source-ledger merge rule to an
+// already scoped Issue. Unclocked merges count separately from the window.
+func ClassifyBusinessMergeClock(mr domain.MRDeliveryState, filter domain.AnalyticsFilter) BusinessMergeClock {
+	if !mergedState(mr) {
+		return BusinessMergeExcluded
+	}
+	if mr.MergedAt.IsZero() {
+		return BusinessMergeMissingTime
+	}
+	if businessTimeInWindow(mr.MergedAt, filter) {
+		return BusinessMergeInWindow
+	}
+	return BusinessMergeExcluded
+}
+
 // MergeCandidateRuns limits artifact reads to top-level runs for issues with
 // in-window merges. Adapters must first scope their evidence to visible projects.
 func (data DeliveryEvidence) MergeCandidateRuns(filter domain.AnalyticsFilter) []domain.Run {
 	candidates := map[string]bool{}
 	for _, mr := range data.States {
-		if mergedState(mr) && businessTimeInWindow(mr.MergedAt, filter) {
+		if ClassifyBusinessMergeClock(mr, filter) == BusinessMergeInWindow {
 			candidates[mr.IssueID] = true
 		}
 	}
@@ -353,17 +376,18 @@ func PopulateBusinessDeliveryMetrics(out *domain.BusinessDomainReport, filter do
 	statesByIssue := map[string]map[domain.MRDeliveryKey]domain.MRDeliveryState{}
 	for _, mr := range data.States {
 		item := items[mr.IssueID]
-		if item == nil || !mergedState(mr) {
+		if item == nil {
+			continue
+		}
+		clock := ClassifyBusinessMergeClock(mr, filter)
+		if clock == BusinessMergeExcluded {
 			continue
 		}
 		accs := []*businessDeliveryAccumulator{total, projects[item.issue.ProjectID], groups[projectDomains[item.issue.ProjectID]]}
-		if mr.MergedAt.IsZero() {
+		if clock == BusinessMergeMissingTime {
 			for _, acc := range accs {
 				acc.metrics.MergedMRsMissingTime++
 			}
-			continue
-		}
-		if !businessTimeInWindow(mr.MergedAt, filter) {
 			continue
 		}
 		for _, acc := range append(accs, trendAt(mr.MergedAt)) {

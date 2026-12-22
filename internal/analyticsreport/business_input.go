@@ -153,14 +153,13 @@ func (in BusinessDeliveryInput) populateExecutionOverview(out *domain.BusinessDo
 		}
 	}
 	for _, mr := range in.Evidence.States {
-		if _, ok := issues[mr.IssueID]; !ok || !mergedState(mr) {
+		if _, ok := issues[mr.IssueID]; !ok {
 			continue
 		}
-		if mr.MergedAt.IsZero() {
+		switch ClassifyBusinessMergeClock(mr, in.Filter) {
+		case BusinessMergeMissingTime:
 			snap.Summary.MergedMRsMissingTime++
-			continue
-		}
-		if businessTimeInWindow(mr.MergedAt, in.Filter) {
+		case BusinessMergeInWindow:
 			snap.Summary.MergedMRs++
 			stats.AddMerge(mr.MergedAt)
 		}

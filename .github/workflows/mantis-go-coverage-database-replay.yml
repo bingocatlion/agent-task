@@ -23,6 +23,10 @@ jobs:
       WORKSPACE_SHA: 'b273c4381cacde3cfbe4a08e3ec070446fa5c7a7'
       OFFLINE_EXPORT_RUN: '51106218154'
       OFFLINE_EXPORT_SHA: '1cbcfb9ad2a2fa5fdc54cd2a8cb1ecc8a47848a0'
+      AMD64_REPLAY_RUN: '51108510139'
+      AMD64_REPLAY_SHA: '4b3268529189c44281be546f30cebf1ad73bdf3d'
+      SCYLLA_RECONCILIATION_RUN: '51108228007'
+      SCYLLA_RECONCILIATION_SHA: 'ee1f0a4c3f39c7fc3a71abb279b3672c80f36bb6'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -41,12 +45,20 @@ jobs:
           verify_run "$ELECTION_RUN" "$ELECTION_SHA" success
           verify_run "$WORKSPACE_RUN" "$WORKSPACE_SHA" success
           verify_run "$OFFLINE_EXPORT_RUN" "$OFFLINE_EXPORT_SHA" success
+          verify_run "$AMD64_REPLAY_RUN" "$AMD64_REPLAY_SHA" success
+          verify_run "$SCYLLA_RECONCILIATION_RUN" "$SCYLLA_RECONCILIATION_SHA" success
           supplements=("$CONTRACT_SHA" "$ELECTION_SHA" "$WORKSPACE_SHA" "$OFFLINE_EXPORT_SHA")
-          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "${supplements[@]}"
+          git fetch --no-tags --depth=1 origin "$BASELINE_SHA" "${supplements[@]}" "$SCYLLA_RECONCILIATION_SHA"
           for sha in "${supplements[@]}" HEAD; do
             git diff --exit-code "$BASELINE_SHA" "$sha" -- \
               '*.go' ':(exclude)*_test.go' 'go.mod' 'go.sum'
           done
+          # Require parity for production sources and assets on the ARM64 candidate.
+          git diff --exit-code "$BASELINE_SHA" "$SCYLLA_RECONCILIATION_SHA" -- \
+            . ':(exclude,glob)**/*_test.go' ':(exclude).github/workflows' \
+            ':(exclude,glob)e2e/mantis/execution-*-coverage-ci.sh' \
+            ':(exclude)e2e/mantis/execution-mongodb-failover-ci.sh' \
+            ':(exclude)scripts/coverage-go.sh' ':(exclude)scripts/test-coverage-go.py'
       - name: Download the complete baseline coverage
         uses: actions/download-artifact@v8
         with:
@@ -82,6 +94,27 @@ jobs:
           run-id: ${{ env.OFFLINE_EXPORT_RUN }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/offline-export
+      - name: Download the verified amd64 replay receipt
+        uses: actions/download-artifact@v8
+        with:
+          name: go-coverage-database-replay
+          run-id: ${{ env.AMD64_REPLAY_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/verified-amd64
+      - name: Download the authenticated ARM64 reconciliation profiles
+        uses: actions/download-artifact@v8
+        with:
+          name: execution-scylla-reconciliation-go-coverage-arm64
+          run-id: ${{ env.SCYLLA_RECONCILIATION_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/scylla-reconciliation-arm64
+      - name: Download ARM64 reconciliation provenance
+        uses: actions/download-artifact@v8
+        with:
+          name: execution-scylla-reconciliation-evidence
+          run-id: ${{ env.SCYLLA_RECONCILIATION_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/scylla-reconciliation-evidence
       - name: Compare the original and supplemented gates
         run: |
           base="$RUNNER_TEMP/baseline"
@@ -109,6 +142,98 @@ jobs:
           }
           run_gate baseline "${profiles[@]}"
           grep -Fx 'FAIL: Go coverage 74.8289% (115116/153839 statements) is below the 84.8% threshold' "$output/baseline.log"
+          run_gate amd64 "${profiles[@]}" "${additions[@]}"
+          cmp "$output/amd64.tsv" "$RUNNER_TEMP/verified-amd64/supplemented.tsv"
+          cmp "$output/amd64.exit" "$RUNNER_TEMP/verified-amd64/supplemented.exit"
+          provenance="$RUNNER_TEMP/scylla-reconciliation-evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          grep -Fx "commit=$SCYLLA_RECONCILIATION_SHA" "$provenance"
+          grep -Fx "go version go$go_version linux/arm64" "$provenance"
+          grep -Fx 'test=TestMySQLScyllaProjectReverseRows' "$RUNNER_TEMP/scylla-reconciliation-evidence/verdict.txt"
+          grep -Fx 'test_exit=0 harness_exit=0 cleanup_exit=0' "$RUNNER_TEMP/scylla-reconciliation-evidence/verdict.txt"
+          python3 - "$output" "$RUNNER_TEMP/scylla-reconciliation-arm64" "${profiles[@]}" "${additions[@]}" <<'PY'
+          import argparse
+          from collections import Counter, defaultdict
+          import json
+          from pathlib import Path
+          import re
+
+          parser = argparse.ArgumentParser()
+          parser.add_argument("output", type=Path)
+          parser.add_argument("arm", type=Path)
+          parser.add_argument("--profile", action="append", required=True, type=Path)
+          args = parser.parse_args()
+          coordinates = re.compile(r"[1-9][0-9]*\.[1-9][0-9]*,[1-9][0-9]*\.[1-9][0-9]*")
+
+          def read_union(profiles):
+              files = defaultdict(dict)
+              for profile in profiles:
+                  with profile.open() as stream:
+                      if stream.readline().rstrip("\n") != "mode: set":
+                          raise SystemExit(f"Expected a set-mode profile: {profile.name}")
+                      blocks = 0
+                      for number, line in enumerate(stream, 2):
+                          try:
+                              location, statements, count = line.split()
+                              file, block = location.rsplit(":", 1)
+                              statements, count = int(statements), int(count)
+                              if not file.endswith(".go") or not coordinates.fullmatch(block) or min(statements, count) < 0:
+                                  raise ValueError
+                          except ValueError:
+                              raise SystemExit(f"Malformed coverage block: {profile.name}:{number}")
+                          previous, hit = files[file].get(block, (statements, False))
+                          if previous != statements:
+                              raise SystemExit(f"Coverage profiles disagree on statement count: {location}")
+                          files[file][block] = (statements, hit or count > 0)
+                          blocks += 1
+                      if not blocks:
+                          raise SystemExit(f"Profile contains no blocks: {profile.name}")
+              return files
+
+          amd64 = read_union(args.profile)
+          arm64 = read_union([args.arm / "test.cover", args.arm / "cli.cover"])
+          categories = ("added", "already_covered", "filtered_by_gate", "arm_only", "block_map_mismatch")
+          block_counts, statement_counts = Counter(), Counter()
+          added_by_file = Counter()
+          with (args.output / "arm64-compatible.cover").open("w") as stream:
+              stream.write("mode: set\n")
+              for file, arm_blocks in sorted(arm64.items()):
+                  if file.startswith(("agentflow/cmd/", "agentflow/deploy/")):
+                      excluded = "filtered_by_gate"
+                  elif file not in amd64:
+                      excluded = "arm_only"
+                  elif {block: count for block, (count, _) in arm_blocks.items()} != {
+                      block: count for block, (count, _) in amd64[file].items()
+                  }:
+                      excluded = "block_map_mismatch"
+                  else:
+                      excluded = None
+                  for block, (statements, hit) in sorted(arm_blocks.items()):
+                      if not hit:
+                          continue
+                      if excluded is not None:
+                          category = excluded
+                      elif amd64[file][block][1]:
+                          category = "already_covered"
+                      else:
+                          category = "added"
+                          stream.write(f"{file}:{block} {statements} 1\n")
+                          added_by_file[file] += statements
+                      block_counts[category] += 1
+                      statement_counts[category] += statements
+
+          report = {
+              "unique_arm64_hits": {
+                  category: {"blocks": block_counts[category], "statements": statement_counts[category]}
+                  for category in categories
+              },
+              "added_by_file": dict(sorted(added_by_file.items())),
+          }
+          (args.output / "arm64-admission.json").write_text(json.dumps(report, indent=2) + "\n")
+          PY
+          if grep -qv '^mode:' "$output/arm64-compatible.cover"; then
+            additions+=(--profile "$output/arm64-compatible.cover")
+          fi
           run_gate supplemented "${profiles[@]}" "${additions[@]}"
           python3 - "$output" "$min" <<'PY'
           import csv
@@ -126,27 +251,40 @@ jobs:
                           for row in csv.DictReader(stream, delimiter="\t")}
 
           baseline = load_report("baseline")
+          amd64 = load_report("amd64")
           supplemented = load_report("supplemented")
-          if {name: total for name, (total, _) in baseline.items()} != {
-              name: total for name, (total, _) in supplemented.items()
-          }:
+          admission = json.loads((output / "arm64-admission.json").read_text())
+          totals = {name: total for name, (total, _) in baseline.items()}
+          if any(totals != {name: total for name, (total, _) in report.items()} for report in (amd64, supplemented)):
               sys.exit("Database profiles changed the coverage denominator or file set")
-          if any(covered > supplemented[name][1] for name, (_, covered) in baseline.items()):
+          if any(covered > amd64[name][1] for name, (_, covered) in baseline.items()):
               sys.exit("A database profile removed existing covered statements")
+          added = admission["added_by_file"]
+          if not added.keys() <= amd64.keys() or any(
+              covered + added.get(name, 0) != supplemented[name][1] for name, (_, covered) in amd64.items()
+          ):
+              sys.exit("Coverage changes disagree with the exact admitted ARM64 blocks")
           total = sum(statements for statements, _ in baseline.values())
           previous = sum(covered for _, covered in baseline.values())
+          amd64_covered = sum(covered for _, covered in amd64.values())
           current = sum(covered for _, covered in supplemented.values())
+          if current - amd64_covered != admission["unique_arm64_hits"]["added"]["statements"]:
+              sys.exit("Total coverage changes disagree with the ARM64 admission report")
           threshold = int((total * minimum / 100).to_integral_value(rounding="ROUND_CEILING"))
           gate = int((output / "supplemented.exit").read_text())
           if gate != int(current < threshold):
               sys.exit("Supplemented gate exit and statement counts disagree")
           summary = {
               "runs": {key: int(os.environ[key]) for key in
-                       ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN", "WORKSPACE_RUN", "OFFLINE_EXPORT_RUN")},
+                       ("BASELINE_RUN", "CONTRACT_RUN", "ELECTION_RUN", "WORKSPACE_RUN", "OFFLINE_EXPORT_RUN",
+                        "AMD64_REPLAY_RUN", "SCYLLA_RECONCILIATION_RUN")},
               "files": len(baseline),
               "statements": total,
               "baseline_covered": previous,
+              "amd64_covered": amd64_covered,
               "supplemented_covered": current,
+              "arm64_additional_covered": current - amd64_covered,
+              "arm64_hits": admission["unique_arm64_hits"],
               "additional_covered": current - previous,
               "coverage_pct": str(round(Decimal(100 * current) / total, 4)),
               "threshold_pct": str(minimum),

@@ -49,6 +49,9 @@ cleanup() {
   done
   if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
     mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
+    if [[ $mode != stage ]]; then
+      mv -- "$scratch/cli-coverage.out" "$evidence/cli-coverage.out" || cleanup_status=$?
+    fi
   fi
   rm -rf -- "$scratch" || cleanup_status=$?
   printf 'phase=%s\nfixture_exit=%s\ncleanup_exit=%s\n' "$phase" "$result" "$cleanup_status" | tee "$evidence/status.txt"
@@ -210,6 +213,26 @@ postgres_url() {
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
 
+handoff_binary=''
+if [[ $mode != stage ]]; then
+  phase=cli-build
+  mkdir -- "$scratch/cli-counters" "$scratch/cli"
+  go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+    -o "$scratch/cli/mantis-execution" ./cmd/agentflow
+  revision=$(go version -m "$scratch/cli/mantis-execution" | awk '$2 ~ /^vcs\.revision=/ { sub(/^vcs\.revision=/, "", $2); print $2 }')
+  test "$revision" = "$(git rev-parse HEAD)"
+  printf 'cli_commit=%s\n' "$revision" >>"$evidence/provenance.txt"
+  # The fixture isolates subprocess environments. Set coverage in the wrapper
+  # that executes the exact native binary without changing its arguments or exit.
+  handoff_binary="$scratch/mantis-execution"
+  cat >"$handoff_binary" <<'SH'
+#!/bin/bash
+directory=${BASH_SOURCE[0]%/*}
+export GOCOVERDIR="$directory/cli-counters"
+exec "$directory/cli/mantis-execution" "$@"
+SH
+  chmod 700 "$handoff_binary"
+fi
 phase='test'
 selector=TestMySQLPostgresMigrationBatchIssueDispatch
 test_status=0
@@ -224,10 +247,14 @@ MANTIS_EXECUTION_TEST_DISPATCH_BATCH_MYSQL_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_RUNTIME_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_POSTGRES_REVERSE_DSN="$(postgres_url fixture_reader "$pg_reader")" \
   MANTIS_EXECUTION_TEST_DISPATCH_BATCH_CUTOVER_MODE=activate MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_MODE="$handoff_mode" \
-  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_BINARY='' \
+  MANTIS_EXECUTION_TEST_DISPATCH_BATCH_REVERSE_HANDOFF_BINARY="$handoff_binary" \
   go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
+if [[ $mode != stage && $test_status == 0 ]]; then
+  phase=cli-coverage
+  go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
+fi
 phase=verify-evidence
 python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$mode" <<'PY'
 from collections import Counter
@@ -308,26 +335,36 @@ files = {
         "postgres_migration_reverse_stage_input.go",
     )
 }
+cli_files = {}
 if mode != "stage":
-    files["mysql_migration_reverse_handoff.go"] = {"covered": 0, "statements": 0}
+    cli_files["mysql_migration_reverse_handoff.go"] = {"covered": 0, "statements": 0}
     if mode == "authorize":
-        files["mysql_migration_reverse_runtime.go"] = {"covered": 0, "statements": 0}
-if passed and (directory / "coverage.out").is_file():
-    with (directory / "coverage.out").open() as stream:
+        cli_files["mysql_migration_reverse_runtime.go"] = {"covered": 0, "statements": 0}
+
+
+def count_profile(profile, expected):
+    if not (passed and expected and profile.is_file()):
+        return
+    with profile.open() as stream:
         if stream.readline().strip() != "mode: set":
-            sys.exit("Expected a set-mode Go profile.")
+            sys.exit("unsupported coverage format")
         for line in stream:
             block, statements, hits = line.split()
-            filename = block.split(":", 1)[0]
-            prefix = "agentflow/internal/executionstorage/"
-            if filename.startswith(prefix) and (name := filename.removeprefix(prefix)) in files:
-                files[name]["statements"] += int(statements)
+            name = block.split(":", 1)[0].rsplit("/", 1)[-1]
+            if name in expected:
+                expected[name]["statements"] += int(statements)
                 if int(hits) > 0:
-                    files[name]["covered"] += int(statements)
-verified = passed and all(file["covered"] > 0 for file in files.values()) and (mode == "stage" or handoff_witnesses == 1)
+                    expected[name]["covered"] += int(statements)
+
+
+count_profile(directory / "coverage.out", files)
+count_profile(directory / "cli-coverage.out", cli_files)
+verified = (passed and all(file["covered"] > 0 for file in [*files.values(), *cli_files.values()])
+            and (mode == "stage" or handoff_witnesses == 1))
 summary = {
     "go_test_exit": int(status), "test_events": events, "package_events": package,
     "handoff": mode, "handoff_witnesses": handoff_witnesses,
+    "cli_files": cli_files,
     "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
     "reverse_failures": [] if events[reverse_plan_test]["fail"] == 0 else [
         {"location": source, "stage": stage, "kind": kind} for source, stage, kind in sorted(reverse_failures)

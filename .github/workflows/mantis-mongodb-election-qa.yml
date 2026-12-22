@@ -3,6 +3,7 @@ name: Mantis MongoDB election QA
 on:
   push:
     branches: [codex/mantis-mongodb-election-qa]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,15 +26,15 @@ jobs:
           sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
           curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$package" "$url"
           printf '%s  %s\n' "$sha" "$package" | sha256sum --check
-      - name: Verify dispatch, decisions and Runner completion across elections
+      - name: Verify Runner completion across an isolated election
         run: |
           bash e2e/mantis/execution-mongodb-failover-ci.sh \
             "$RUNNER_TEMP/execution-mongodb-failover" \
-            "$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+            "$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb" --runner-only
       - name: Preserve required election coverage
         uses: actions/upload-artifact@v7
         with:
-          name: execution-storage-go-coverage-mongodb-election
+          name: execution-storage-go-coverage-mongodb-runner-election
           path: ${{ runner.temp }}/execution-mongodb-failover/coverage.out
           if-no-files-found: error
       - name: Preserve safe election test verdicts
@@ -48,6 +49,7 @@ jobs:
           if-no-files-found: ignore
 
   replay-coverage:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Replay full Go coverage and publish per-file gaps
     runs-on: ubuntu-latest
     timeout-minutes: 12

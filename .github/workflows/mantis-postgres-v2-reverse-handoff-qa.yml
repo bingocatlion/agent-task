@@ -1,0 +1,63 @@
+name: Authenticated PostgreSQL reverse handoff QA
+
+on:
+  push:
+    branches: [codex/mantis-postgres-v2-reverse-handoff-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: PostgreSQL reverse handoff (${{ matrix.handoff }})
+    strategy:
+      fail-fast: false
+      matrix:
+        handoff: [authorize, abort]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the authenticated reverse handoff
+        env:
+          HANDOFF: ${{ matrix.handoff }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mysql-postgres-v2"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" "$HANDOFF"
+          test -s "$evidence/coverage.out"
+          grep -Fxq "handoff=$HANDOFF" "$evidence/provenance.txt"
+          jq -e --arg mode "$HANDOFF" '.verified and .handoff == $mode and .handoff_witnesses == 1' "$evidence/test-summary.json"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+      - name: Preserve safe fixture verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: postgres-reverse-handoff-${{ matrix.handoff }}
+          path: |
+            ${{ runner.temp }}/mysql-postgres-v2/coverage.out
+            ${{ runner.temp }}/mysql-postgres-v2/provenance.txt
+            ${{ runner.temp }}/mysql-postgres-v2/bootstrap.txt
+            ${{ runner.temp }}/mysql-postgres-v2/status.txt
+            ${{ runner.temp }}/mysql-postgres-v2/test-summary.json
+          if-no-files-found: error

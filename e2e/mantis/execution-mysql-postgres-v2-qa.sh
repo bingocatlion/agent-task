@@ -275,10 +275,10 @@ with (directory / "test.jsonl").open() as stream:
             continue
         test, action = event.get("Test"), event.get("Action")
         output = event.get("Output", "")
+        if action == "output" and test == handoff_test and witness_prefix and witness_prefix in output:
+            handoff_witnesses += 1
         if action == "output" and test in events and (match := location.match(output)):
             locations.add(match[1])
-            if test == handoff_test and witness_prefix and output[match.end():].strip().startswith(witness_prefix):
-                handoff_witnesses += 1
             if test == reverse_plan_test and match[1].startswith("execution_migration_reverse_plan_test.go:"):
                 marker = diagnostic.fullmatch(output[match.end():])
                 if marker and marker[1] in diagnostic_stages and marker[2] in diagnostic_kinds:

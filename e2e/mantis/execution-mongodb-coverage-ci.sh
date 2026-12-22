@@ -4,10 +4,11 @@ set +x
 set -euo pipefail
 umask 077
 
-if [[ $# != 1 ]]; then
-  printf 'usage: %s evidence-directory\n' "$0" >&2
+if [[ $# != 2 || ( $2 != runstore && $2 != http ) ]]; then
+  printf 'usage: %s evidence-directory runstore|http\n' "$0" >&2
   exit 2
 fi
+suite=$2
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p -- "$1"
@@ -42,26 +43,67 @@ fi
 scratch=$(mktemp -d "$evidence/.work.XXXXXX")
 profile="$evidence/.coverage-${scratch##*.}.out"
 mongo_pid=''
+cgroup_path=$(awk -F: '$1 == 0 && $2 == "" { print $3; exit }' /proc/self/cgroup)
+cgroup_dir="/sys/fs/cgroup${cgroup_path%/}"
+
+snapshot_resources() {
+  {
+    printf 'stage=%s\nelapsed_seconds=%s\n' "$1" "$SECONDS"
+    if [[ -z $mongo_pid ]]; then
+      printf 'mongod_running=not_started\n'
+    elif [[ $(jobs -pr) == "$mongo_pid" ]]; then
+      printf 'mongod_running=yes\n'
+      awk '/^State:/ { print "mongod_state=" $2 }
+           /^VmRSS:/ { print "mongod_rss_kib=" $2 }
+           /^VmHWM:/ { print "mongod_peak_rss_kib=" $2 }' "/proc/$mongo_pid/status" 2>/dev/null || true
+    else
+      printf 'mongod_running=no\n'
+    fi
+    if [[ -n $cgroup_path && -d $cgroup_dir ]]; then
+      local counter value
+      for counter in current peak max; do
+        if { read -r value < "$cgroup_dir/memory.$counter"; } 2>/dev/null && [[ $value =~ ^([0-9]+|max)$ ]]; then
+          printf 'cgroup_memory_%s=%s\n' "$counter" "$value"
+        fi
+      done
+      awk '$1 ~ /^(high|max|oom|oom_kill|oom_group_kill)$/ && $2 ~ /^[0-9]+$/ {
+             print "cgroup_memory_event_" $1 "=" $2
+           }' "$cgroup_dir/memory.events" 2>/dev/null || true
+    fi
+    awk '$1 == "oom_kill" && $2 ~ /^[0-9]+$/ { print "host_oom_kill=" $2 }' /proc/vmstat 2>/dev/null || true
+    printf '\n'
+  } >> "$evidence/fixture-resources.txt"
+}
 
 # shellcheck disable=SC2329  # Called by the EXIT trap.
 cleanup() {
-  local status=$? cleanup_status=0 attempt log
+  local status=$? cleanup_status=0 attempt log child_status=not_started shutdown=not_started
   trap - EXIT
   trap '' INT TERM
+  snapshot_resources before_cleanup
   if [[ -n $mongo_pid ]]; then
+    shutdown=already_exited
     if [[ $(jobs -pr) == "$mongo_pid" ]]; then
+      shutdown=term_requested
       kill -TERM "$mongo_pid" 2>/dev/null || true
       for ((attempt = 0; attempt < 15; attempt++)); do
         [[ $(jobs -pr) == "$mongo_pid" ]] || break
         sleep 1
       done
       if [[ $(jobs -pr) == "$mongo_pid" ]]; then
+        shutdown=kill_requested
         kill -KILL "$mongo_pid" 2>/dev/null || true
         cleanup_status=1
       fi
     fi
-    wait "$mongo_pid" || cleanup_status=$?
+    child_status=0
+    wait "$mongo_pid" || child_status=$?
+    if (( child_status != 0 )); then
+      cleanup_status=$child_status
+    fi
   fi
+  snapshot_resources after_mongod_wait
+  printf 'mongod_shutdown=%s\nmongod_wait_exit=%s\n' "$shutdown" "$child_status" >> "$evidence/fixture-resources.txt"
   for log in mongodb.log mongodb-process.log; do
     if [[ -f $scratch/$log ]]; then
       mv -- "$scratch/$log" "$evidence/$log" || cleanup_status=$?
@@ -82,10 +124,11 @@ trap 'cleanup' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+snapshot_resources before_startup
 {
   git rev-parse HEAD
   go version
-  printf 'package=%s\npackage_sha256=%s\n' "$deb_url" "$deb_sha256"
+  printf 'suite=%s\npackage=%s\npackage_sha256=%s\n' "$suite" "$deb_url" "$deb_sha256"
 } > "$evidence/provenance.txt"
 curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$scratch/$deb" "$deb_url"
 printf '%s  %s\n' "$deb_sha256" "$scratch/$deb" | sha256sum --check
@@ -106,47 +149,18 @@ PY
   --replSet "$replica_set" --wiredTigerCacheSizeGB 0.25 --setParameter enableTestCommands=1 \
   --logpath "$scratch/mongodb.log" > "$scratch/mongodb-process.log" 2>&1 &
 mongo_pid=$!
+snapshot_resources after_spawn
 
 startup_failed() {
-  local child_status=0
-  printf 'MongoDB fixture failed while %s. Raw diagnostics are in the private evidence directory.\n' "$1" >&2
-  if [[ $(jobs -pr) != "$mongo_pid" ]]; then
-    wait "$mongo_pid" || child_status=$?
-    printf 'mongod exited with status %s.\n' "$child_status" >&2
-    mongo_pid=''
-  fi
-  python3 - "$scratch/mongodb.log" <<'PY' >&2
-import json
-from pathlib import Path
-import re
-import sys
-
-log = Path(sys.argv[1])
-if log.is_file():
-    events = []
-    for line in log.read_text(errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if event.get("s") not in {"E", "F"}:
-            continue
-        message = re.sub(r"[^a-zA-Z0-9 ._():-]", "?", event.get("msg", ""))[:180]
-        detail = event.get("attr", {}).get("error", {})
-        code = detail.get("codeName", "") if isinstance(detail, dict) else ""
-        if not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_]*", code):
-            code = ""
-        events.append(f"mongod {event['s']}: {message}" + (f" ({code})" if code else ""))
-    if events:
-        print("\n".join(events[-5:]))
-PY
+  snapshot_resources "$1"
+  printf 'MongoDB fixture failed at %s. Process and memory snapshots are in fixture-resources.txt.\n' "$1" >&2
   exit 1
 }
 
 deadline=$((SECONDS + 60))
 until grep -Fq '"msg":"Waiting for connections"' "$scratch/mongodb.log" 2>/dev/null; do
   if (( SECONDS >= deadline )) || [[ $(jobs -pr) != "$mongo_pid" ]]; then
-    startup_failed 'starting the loopback server'
+    startup_failed listener_start_failed
   fi
   sleep 1
 done
@@ -203,33 +217,35 @@ func main() {
 }
 GO
 if ! go run -mod=readonly "$scratch/replica.go" "127.0.0.1:$port" "$replica_set" > "$evidence/fixture.log" 2>&1; then
-  startup_failed 'initializing the replica set and selecting its primary'
+  startup_failed replica_init_failed
 fi
+snapshot_resources replica_ready
 uri="mongodb://127.0.0.1:$port/?replicaSet=$replica_set"
 
 test_status=0
-# This private fixture permits the lost-commit fault and large-payload cases.
-# Primary-election cases require multiple members and keep their native skip.
-MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_CLI='' \
-  MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=0 \
-  MANTIS_MONGO_LARGE_ASSET_TEST=1 MANTIS_EXECUTION_TEST_MONGODB_LARGE_PAYLOAD=1 \
-  go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=12m -json \
-    -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/runstore.out" \
-    ./internal/runstore/mongodb > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
-
-http_status=0
-http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
-# Each fixed HTTP contract creates its own MongoDB database. Provider fixtures
-# use loopback only. Browser and external process suites run separately.
-MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
-  go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=7m -json \
-    -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/fixed-http.out" \
-    -run "$http_pattern" ./internal/httpapi \
-    > "$evidence/http-tests.jsonl" 2> "$evidence/http-go-test.stderr.log" || http_status=$?
+snapshot_resources before_tests
+if [[ $suite == runstore ]]; then
+  # Primary-election cases need multiple members and keep their native skip.
+  MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_TEST_MONGODB_CLI='' \
+    MANTIS_EXECUTION_TEST_MONGODB_FAULTS=1 MANTIS_EXECUTION_TEST_MONGODB_FAILOVER=0 \
+    MANTIS_MONGO_LARGE_ASSET_TEST=1 MANTIS_EXECUTION_TEST_MONGODB_LARGE_PAYLOAD=1 \
+    go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=12m -json \
+      -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/tests.out" \
+      ./internal/runstore/mongodb > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
+else
+  http_pattern=$(IFS='|'; printf '^(%s)$' "${http_tests[*]}")
+  # Provider fixtures use loopback only. Browser and process suites run separately.
+  MANTIS_EXECUTION_TEST_MONGODB_URI="$uri" MANTIS_EXECUTION_PLAYWRIGHT='' \
+    go test -mod=readonly -p=2 -parallel=1 -count=1 -timeout=7m -json \
+      -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/tests.out" \
+      -run "$http_pattern" ./internal/httpapi \
+      > "$evidence/tests.jsonl" 2> "$evidence/go-test.stderr.log" || test_status=$?
+fi
+snapshot_resources after_tests
 
 report_status=0
-python3 - "$evidence" "$scratch" "$profile" "$package" "$test_status" \
-  "$http_package" "$http_status" "${http_tests[@]}" <<'PY' || report_status=$?
+python3 - "$evidence" "$scratch" "$profile" "$suite" "$package" "$http_package" \
+  "$test_status" "${http_tests[@]}" <<'PY' || report_status=$?
 import json
 from pathlib import Path
 import re
@@ -238,10 +254,8 @@ import sys
 evidence = Path(sys.argv[1])
 scratch = Path(sys.argv[2])
 coverage = Path(sys.argv[3])
-package = sys.argv[4]
-test_status = int(sys.argv[5])
-http_package = sys.argv[6]
-http_status = int(sys.argv[7])
+suite, package, http_package = sys.argv[4:7]
+test_status = int(sys.argv[7])
 http_required = set(sys.argv[8:]) | {
     "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
@@ -336,79 +350,86 @@ def coverage_counts(blocks, prefix):
     return statements, covered
 
 
-results, locations, _, package_result = read_events(evidence / "tests.jsonl", package)
-http_results, http_locations, http_runs, http_package_result = read_events(evidence / "http-tests.jsonl", http_package)
-http_missing = sorted(name for name in http_required
-                      if http_results.get(name) != "pass" or http_runs.get(name) != 1)
-http_unexpected = sorted((http_results.keys() | http_runs.keys()) - http_required)
-http_passed = http_status == 0 and http_package_result == "pass" and not http_missing and not http_unexpected
+def runstore_summary(results, locations, package_result, blocks):
+    passed = sorted(name for name, action in results.items() if action == "pass")
+    skipped = {name for name, action in results.items() if action == "skip"}
+    failed = sorted(name for name, action in results.items() if action == "fail")
+    missing = sorted(required - set(passed))
+    unexpected_skips = sorted(skipped - multi_member)
+    statements, covered = coverage_counts(blocks, package + "/")
+    verdict = not (test_status or package_result != "pass" or missing or unexpected_skips or failed or not covered)
+    print(f"{package}: {len(passed)} passed, {len(skipped)} skipped, {len(failed)} failed; "
+          f"{covered}/{statements} package statements covered")
+    if missing:
+        print("Required tests without a PASS event: " + ", ".join(missing), file=sys.stderr)
+    if unexpected_skips:
+        print("Unexpected skips: " + ", ".join(unexpected_skips), file=sys.stderr)
+    return {
+        "suite": suite,
+        "package": package,
+        "go_test_exit": test_status,
+        "package_result": package_result,
+        "passed": verdict,
+        "passed_tests": passed,
+        "failed_tests": failed,
+        "failed_test_locations": locations,
+        "declared_topology_skips": sorted(skipped & multi_member),
+        "unexpected_skips": unexpected_skips,
+        "required_tests_not_passed": missing,
+        "package_statements": statements,
+        "package_covered_statements": covered,
+    }, verdict
 
-passed = sorted(name for name, action in results.items() if action == "pass")
-skipped = {name for name, action in results.items() if action == "skip"}
-failed = sorted(name for name, action in results.items() if action == "fail")
-missing = sorted(required - set(passed))
-unexpected_skips = sorted(skipped - multi_member)
 
-blocks = read_profile(scratch / "runstore.out")
-http_blocks = read_profile(scratch / "fixed-http.out")
-statements, covered = coverage_counts(blocks, package + "/")
-http_file_coverage = {}
-for source in http_files:
-    source_statements, source_covered = coverage_counts(http_blocks, source + ":")
-    http_file_coverage[source] = {"statements": source_statements, "covered": source_covered}
-http_uncovered = sorted(source for source, counts in http_file_coverage.items() if not counts["covered"])
-summary = {
-    "package": package,
-    "go_test_exit": test_status,
-    "package_result": package_result,
-    "passed_tests": passed,
-    "failed_tests": failed,
-    "failed_test_locations": {name: sorted(locations[name]) for name in failed if name in locations},
-    "declared_topology_skips": sorted(skipped & multi_member),
-    "unexpected_skips": unexpected_skips,
-    "required_tests_not_passed": missing,
-    "package_statements": statements,
-    "package_covered_statements": covered,
-    "fixed_http": {
+def http_summary(results, locations, runs, package_result, blocks):
+    missing = sorted(name for name in http_required
+                     if results.get(name) != "pass" or runs.get(name) != 1)
+    unexpected = sorted((results.keys() | runs.keys()) - http_required)
+    files = {}
+    for source in http_files:
+        statements, covered = coverage_counts(blocks, source + ":")
+        files[source] = {"statements": statements, "covered": covered}
+    uncovered = sorted(source for source, counts in files.items() if not counts["covered"])
+    verdict = not (test_status or package_result != "pass" or missing or unexpected or uncovered)
+    print(f"{http_package}: {len(http_required) - len(missing)}/{len(http_required)} "
+          "required fixed HTTP tests and subtests passed exactly once")
+    if missing:
+        print("Fixed HTTP tests without exactly one run and a PASS: " + ", ".join(missing), file=sys.stderr)
+    if unexpected:
+        print("Unexpected fixed HTTP tests: " + ", ".join(unexpected), file=sys.stderr)
+    if uncovered:
+        print("Required fixed HTTP files without hits: " + ", ".join(uncovered), file=sys.stderr)
+    return {"suite": suite, "fixed_http": {
         "package": http_package,
-        "go_test_exit": http_status,
-        "package_result": http_package_result,
-        "passed": http_passed and not http_uncovered,
-        "test_results": http_results,
-        "test_runs": http_runs,
-        "required_tests_not_passed_once": http_missing,
-        "unexpected_tests": http_unexpected,
-        "failed_test_locations": {name: sorted(http_locations.get(name, ()))
-                                  for name, action in http_results.items() if action == "fail"},
-        "files": http_file_coverage,
-        "files_without_hits": http_uncovered,
-    },
-}
+        "go_test_exit": test_status,
+        "package_result": package_result,
+        "passed": verdict,
+        "test_results": results,
+        "test_runs": runs,
+        "required_tests_not_passed_once": missing,
+        "unexpected_tests": unexpected,
+        "failed_test_locations": locations,
+        "files": files,
+        "files_without_hits": uncovered,
+    }}, verdict
+
+
+target_package = package if suite == "runstore" else http_package
+results, locations, runs, package_result = read_events(evidence / "tests.jsonl", target_package)
+failed_locations = {name: sorted(locations.get(name, ()))
+                    for name, action in results.items() if action == "fail"}
+for name, reported_locations in sorted(failed_locations.items()):
+    sources = ", ".join(reported_locations) or "see private test log"
+    print(f"Failed test {name} ({sources})", file=sys.stderr)
+blocks = read_profile(scratch / "tests.out")
+if suite == "runstore":
+    summary, passed = runstore_summary(results, failed_locations, package_result, blocks)
+else:
+    summary, passed = http_summary(results, failed_locations, runs, package_result, blocks)
 (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-print(f"{package}: {len(passed)} passed, {len(skipped)} skipped, {len(failed)} failed; "
-      f"{covered}/{statements} package statements covered")
-print(f"{http_package}: {len(http_required) - len(http_missing)}/{len(http_required)} "
-      "required fixed HTTP tests and subtests passed exactly once")
-if missing:
-    print("Required tests without a PASS event: " + ", ".join(missing), file=sys.stderr)
-if unexpected_skips:
-    print("Unexpected skips: " + ", ".join(unexpected_skips), file=sys.stderr)
-if failed:
-    for name in failed:
-        sources = ", ".join(sorted(locations.get(name, ()))) or "see private test log"
-        print(f"Failed test {name} ({sources})", file=sys.stderr)
-if http_missing:
-    print("Fixed HTTP tests without exactly one run and a PASS: " + ", ".join(http_missing), file=sys.stderr)
-if http_unexpected:
-    print("Unexpected fixed HTTP tests: " + ", ".join(http_unexpected), file=sys.stderr)
-if http_uncovered:
-    print("Required fixed HTTP files without hits: " + ", ".join(http_uncovered), file=sys.stderr)
-if (test_status or package_result != "pass" or missing or unexpected_skips or failed or not covered
-        or not http_passed or http_uncovered):
+if not passed:
     raise SystemExit(1)
 
-for location, (statements, hit) in http_blocks.items():
-    add_block(blocks, location, statements, hit)
 with coverage.open("w") as stream:
     stream.write("mode: set\n")
     for location, (statements, hit) in sorted(blocks.items()):
@@ -417,9 +438,5 @@ PY
 if (( test_status != 0 )); then
   printf 'go test exited %s. Local diagnostics are in tests.jsonl and go-test.stderr.log.\n' "$test_status" >&2
   exit "$test_status"
-fi
-if (( http_status != 0 )); then
-  printf 'Fixed HTTP go test exited %s. Local diagnostics are in http-tests.jsonl and http-go-test.stderr.log.\n' "$http_status" >&2
-  exit "$http_status"
 fi
 exit "$report_status"

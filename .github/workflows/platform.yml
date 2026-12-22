@@ -16,6 +16,11 @@ jobs:
         include:
           - backend: mongodb
             profile: mongodb
+            shard: runstore
+            runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-http
+            shard: http
             runner: ubuntu-24.04
           - backend: mongodb-election
             profile: mongodb-runner-election
@@ -49,11 +54,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@v7.1.0
-        if: matrix.backend == 'mongodb' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
         with:
           node-version: '22'
       - name: Build the embedded web assets for database HTTP tests
-        if: matrix.backend == 'mongodb' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
         run: |
@@ -102,7 +107,7 @@ jobs:
           bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$NATIVE_SCYLLA_SCENARIO"
       - name: Bind MongoDB and native ScyllaDB coverage to this candidate
-        if: matrix.profile == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.native_scenario
+        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.native_scenario
         run: |
           evidence="$RUNNER_TEMP/execution-storage-coverage"
           sha=$(git rev-parse HEAD)
@@ -135,6 +140,7 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/test-summary.json
             ${{ runner.temp }}/execution-storage-coverage/test-plan.json
             ${{ runner.temp }}/execution-storage-coverage/coverage-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/fixture-resources.txt
           if-no-files-found: ignore
           overwrite: true
 
@@ -451,7 +457,7 @@ jobs:
           test -n "$min"
           python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb mongodb-runner-election scylladb-workspace; do
+          for profile in mongodb mongodb-http mongodb-runner-election scylladb-workspace; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -459,6 +465,22 @@ jobs:
             fi
             profiles+=(--profile "$evidence/coverage.out")
           done
+          mongo="$RUNNER_TEMP/execution-storage-coverage"
+          for suite in runstore http; do
+            profile=mongodb
+            if [[ "$suite" == http ]]; then
+              profile=mongodb-http
+            fi
+            evidence="$mongo/execution-storage-go-coverage-$profile"
+            grep -Fxq "$GITHUB_SHA" "$evidence/provenance.txt"
+            grep -Fxq "suite=$suite" "$evidence/provenance.txt"
+            grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          done
+          jq -e '.suite == "runstore" and .passed == true' \
+            "$mongo/execution-storage-go-coverage-mongodb/test-summary.json"
+          jq -e '.suite == "http" and .fixed_http.passed == true' \
+            "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
           for profile in mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done

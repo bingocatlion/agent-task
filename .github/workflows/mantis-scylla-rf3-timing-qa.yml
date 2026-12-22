@@ -1,0 +1,70 @@
+name: ScyllaDB dispatch timing QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-rf3-timing-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  timing-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Verify dispatch timing for shared and canceled requests
+        run: |
+          go test -mod=readonly -p=2 -race -count=1 -v ./internal/runstore/scylladb \
+            -run '^TestFixedAdmission(EnqueueCoalescer|RunnerRead)'
+          node --test e2e/mantis/execution-capacity.test.mjs
+
+  scylla-real:
+    name: Real ScyllaDB dispatch (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [http, store-0, store-1]
+    env:
+      COVERAGE_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build native adapter web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify real database dispatch contracts
+        run: bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/timing-proof" "$COVERAGE_SHARD"
+      - name: Preserve database test evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: scylladb-dispatch-timing-${{ matrix.shard }}-verdict
+          path: |
+            ${{ runner.temp }}/timing-proof/test-summary.json
+            ${{ runner.temp }}/timing-proof/test-plan.json
+            ${{ runner.temp }}/timing-proof/status.txt
+            ${{ runner.temp }}/timing-proof/provenance.txt
+          if-no-files-found: ignore

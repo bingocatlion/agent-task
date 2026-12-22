@@ -22,6 +22,9 @@ type closedReadCohort[K comparable, V any] struct {
 	pending map[K]*closedReadBatch[V]
 	active  int
 	window  time.Duration
+	// prepareContext may add instrumentation after the batch is sealed. It
+	// must not inherit caller authority, deadlines or cancellation.
+	prepareContext func(context.Context, []context.Context) context.Context
 }
 
 type closedReadBatch[V any] struct {
@@ -132,6 +135,9 @@ func (c *closedReadCohort[K, V]) read(key K, batch *closedReadBatch[V], read fun
 		if waiter.Err() == nil && batch.ctx.Err() == nil {
 			ctx, cancel := context.WithTimeout(batch.ctx, commandTimeout)
 			defer cancel()
+			if c.prepareContext != nil {
+				ctx = c.prepareContext(ctx, batch.admitted)
+			}
 			batch.value, batch.err = read(ctx, key)
 			return
 		}

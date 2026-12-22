@@ -57,8 +57,15 @@ func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 		}()
 		return result
 	}
-	leader := submit(leaderCtx, "target-fence-cancelled")
-	follower := submit(ctx, "target-fence-stale-opening")
+	leaderStages, followerStages := map[string]time.Duration{}, map[string]time.Duration{}
+	leaderCtx = WithFixedAdmissionSubmitTiming(leaderCtx, func(stage string, elapsed time.Duration) {
+		leaderStages[stage] = elapsed
+	})
+	followerCtx := WithFixedAdmissionSubmitTiming(ctx, func(stage string, elapsed time.Duration) {
+		followerStages[stage] = elapsed
+	})
+	leader := submit(WithFixedAdmissionSubmitDetails(leaderCtx), "target-fence-cancelled")
+	follower := submit(WithFixedAdmissionSubmitDetails(followerCtx), "target-fence-stale-opening")
 	first := waitForFixedTargetCohort(t, f.ctx, cohort, coordinatorRunner, 2)
 	cancelLeader()
 	cancelled := waitForClosedReadSignal(t, leader)
@@ -79,6 +86,11 @@ func TestScyllaExecutionFixedAdmissionSubmitClosingFence(t *testing.T) {
 	denied := waitForClosedReadSignal(t, follower)
 	if !errors.Is(denied.err, runstore.ErrRunTargetDenied) || denied.created {
 		t.Fatalf("the submitter used an obsolete Runner project grant: %+v", denied)
+	}
+	for _, phase := range []string{"target_closing_wait", "target_closing_cql", "target_closing_overhead"} {
+		if _, emitted := leaderStages[phase]; emitted || followerStages[phase] <= 0 {
+			t.Fatalf("shared closing timing %s attributed to wrong caller: cancelled=%v follower=%v", phase, leaderStages, followerStages)
+		}
 	}
 	for _, result := range []submitResult{cancelled, denied} {
 		if _, err := f.peer.ReplayFixedDispatch(f.ctx, result.dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
@@ -131,7 +143,7 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 		}()
 		return done
 	}
-	owner := submit(ownerCtx, "target-opening-owner", f.owner)
+	owner := submit(WithFixedAdmissionSubmitDetails(ownerCtx), "target-opening-owner", f.owner)
 	viewer := submit(ctx, "target-opening-viewer", f.actor)
 	first := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 2)
 	first.ready <- struct{}{}
@@ -151,9 +163,21 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	if err := waitForClosedReadSignal(t, owner); !errors.Is(err, runstore.ErrRunTargetDenied) {
 		t.Fatalf("owner retained the revoked Runner grant across a retry: %v", err)
 	}
-	if len(ownerStages) != 5 || ownerStages["target"] != 1 || ownerStages["target_opening"] != 1 ||
-		ownerStages["target_project_accounts"] != 1 || ownerStages["target_closing"] != 1 || ownerStages["target_retry"] != 1 {
-		t.Fatalf("target retry did not aggregate stages exactly once: %v", ownerStages)
+	wantStages := []string{"target", "target_opening", "target_project_accounts", "target_closing", "target_retry",
+		"target_opening_wait", "target_opening_cql", "target_opening_overhead",
+		"target_closing_wait", "target_closing_cql", "target_closing_overhead"}
+	if len(ownerStages) != len(wantStages) {
+		t.Fatalf("target retry emitted unexpected stages: %v", ownerStages)
+	}
+	for _, stage := range wantStages {
+		if ownerStages[stage] != 1 {
+			t.Fatalf("target retry did not aggregate %s exactly once: %v", stage, ownerStages)
+		}
+	}
+	for _, phase := range []string{"target_opening", "target_closing"} {
+		if details := ownerDurations[phase+"_wait"] + ownerDurations[phase+"_cql"] + ownerDurations[phase+"_overhead"]; details > ownerDurations[phase] {
+			t.Fatalf("%s decomposition %v exceeded the phase total %v", phase, details, ownerDurations[phase])
+		}
 	}
 	if retry, total := ownerDurations["target_retry"], ownerDurations["target"]; retry <= 0 || retry >= total {
 		t.Fatalf("discarded bracket time %v was not a subset of total target time %v", retry, total)

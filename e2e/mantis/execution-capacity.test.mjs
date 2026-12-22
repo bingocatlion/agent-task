@@ -193,3 +193,29 @@ test('reports unrounded nearest-rank percentiles and null for empty distribution
     { samples: 20, p50_ms: 1.001, p95_ms: 99.999, p99_ms: 150, max_ms: 150 });
   assert.deepEqual(latencyDistribution([]), { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null });
 });
+
+test('reads both Runner read phases and rejects repeated or malformed durations', () => {
+  const prefix = 'execution_dispatch_target_';
+  const result = readNativeDispatchTiming([
+    'opening_wait;dur=0.725', 'opening_cql;dur=23.437', 'opening_overhead;dur=0.0',
+    'closing_wait;dur=0.512', 'closing_cql;dur=29.136', 'closing_overhead;dur=0.047',
+    'closing_attempts;dur=1',
+  ].map(entry => prefix + entry).join(', '));
+  assert.deepEqual(result, {
+    stages: {
+      execution_dispatch_target_opening_wait: 0.725,
+      execution_dispatch_target_opening_cql: 23.437,
+      execution_dispatch_target_opening_overhead: 0,
+      execution_dispatch_target_closing_wait: 0.512,
+      execution_dispatch_target_closing_cql: 29.136,
+      execution_dispatch_target_closing_overhead: 0.047,
+    },
+    invalid: [],
+  });
+  assert.deepEqual(readNativeDispatchTiming([
+    'opening_cql;dur=1', 'opening_cql;dur=2', 'closing_wait;dur=-1',
+  ].map(entry => prefix + entry).join(', ')), {
+    stages: {},
+    invalid: ['execution_dispatch_target_opening_cql', 'execution_dispatch_target_closing_wait'],
+  });
+});

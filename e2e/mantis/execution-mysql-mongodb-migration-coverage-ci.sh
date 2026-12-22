@@ -5,19 +5,42 @@ set -euo pipefail
 umask 077
 
 mode=${2:-forward}
-if (( $# < 1 || $# > 2 )) || [[ $mode != forward && $mode != reverse && $mode != reverse-native-issue && $mode != reverse-native-issue-authorize ]]; then
-  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue|reverse-native-issue-authorize]\n' "${0##*/}" >&2
+usage() {
+  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue|reverse-native-issue-authorize|history-mr|history-insight|issue-roster|frozen-legacy|frozen-empty|frozen-populated]\n' "${0##*/}" >&2
   exit 2
-fi
+}
+if (( $# < 1 || $# > 2 )); then usage; fi
+selector=TestMySQLMongoProjectMigrationOffline
 reverse_stage=''
 reverse_handoff=''
+history=''
+frozen_case=''
 case "$mode" in
+  forward) ;;
   reverse) reverse_stage=1 ;;
   reverse-native-issue) reverse_stage=native-issue-dispatch ;;
   reverse-native-issue-authorize)
     reverse_stage=native-issue-dispatch
     reverse_handoff=authorize
     ;;
+  history-mr)
+    history=mr
+    selector=TestMySQLMongoMRHistoryArchiveOffline
+    ;;
+  history-insight)
+    history=insight
+    selector=TestMySQLMongoInsightHistoryArchiveOffline
+    ;;
+  issue-roster)
+    history=issue-roster
+    selector=TestMySQLMongoIssueRosterArchiveOffline
+    ;;
+  frozen-legacy|frozen-empty|frozen-populated)
+    history=frozen-source
+    frozen_case=${mode#frozen-}
+    selector=TestMySQLMongoFrozenSourceReplayOffline
+    ;;
+  *) usage ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -81,10 +104,14 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+source_sha=$(git rev-parse HEAD)
 {
   printf 'commit=%s\nmode=%s\nmysql_image=%s\nmongodb_package=%s\nmongodb_package_sha256=%s\n' \
-    "$(git rev-parse HEAD)" "$mode" "$mysql_image" "$deb" "$deb_sha"
+    "$source_sha" "$mode" "$mysql_image" "$deb" "$deb_sha"
   go version
+  if [[ -n $frozen_case ]]; then
+    printf 'frozen_case=%s\n' "$frozen_case"
+  fi
   if [[ -n $reverse_handoff ]]; then
     printf 'handoff_mode=%s\n' "$reverse_handoff"
   fi
@@ -97,6 +124,8 @@ mysql_reader=$(openssl rand -hex 24)
 mysql_root_query() {
   local container=$1
   shift
+  # Expand the container's own MySQL settings there, keeping them out of argv.
+  # shellcheck disable=SC2016
   docker_local 15s exec -i "$container" sh -ec '
     export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
     exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root \
@@ -298,14 +327,22 @@ grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{
   | tee -a "$evidence/status-bootstrap.txt" || true
 (( bootstrap_status == 0 ))
 
-selector=TestMySQLMongoProjectMigrationOffline
 cli=''
 reverse_settings=()
-if [[ -n $reverse_stage ]]; then
-  phase=cli-build
+if [[ -n $reverse_stage || -n $history ]]; then
+  phase='cli-build'
   mkdir -- "$scratch/cli-counters"
   go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
     -o "$scratch/mantis-execution" ./cmd/agentflow
+  if [[ -n $history ]]; then
+    go_version=$(go env GOVERSION)
+    metadata=$(go version -m "$scratch/mantis-execution")
+    grep -Fxq "$scratch/mantis-execution: $go_version" <<< "$metadata"
+    grep -Fxq $'\tpath\tagentflow/cmd/agentflow' <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.revision='"$source_sha" <<< "$metadata"
+    grep -Fxq $'\tbuild\tvcs.modified=false' <<< "$metadata"
+    printf 'candidate_build=agentflow/cmd/agentflow %s %s\n' "$go_version" "$source_sha" >> "$evidence/provenance.txt"
+  fi
   # Several CLI subprocesses deliberately replace their environment. The
   # wrapper supplies only coverage output and preserves the executable's exit.
   cli="$scratch/mantis-execution-with-coverage"
@@ -316,6 +353,8 @@ export GOCOVERDIR="$directory/cli-counters"
 exec "$directory/mantis-execution" "$@"
 SH
   chmod 700 "$cli"
+fi
+if [[ -n $reverse_stage ]]; then
   selector=TestMySQLMongoReverseCandidateCLI
   reverse_settings=(
     "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=$reverse_stage"
@@ -323,7 +362,7 @@ SH
     "MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN=root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true"
   )
 fi
-phase=test
+phase='test'
 mongo_suffix="@127.0.0.1:$mongo_port/?replicaSet=$replica&authSource=admin"
 test_status=0
 MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
@@ -334,28 +373,32 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_DATABASE="$mongo_db" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_JOURNAL_DATABASE="$journal_db" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI="$cli" MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_SOURCE_CASE="$frozen_case" \
   env "${reverse_settings[@]}" go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
-if [[ -n $reverse_stage && $test_status == 0 ]]; then
-  phase=cli-coverage
+if [[ -n $cli && $test_status == 0 ]]; then
+  phase='cli-coverage'
   go tool covdata textfmt -i="$scratch/cli-counters" -o="$scratch/cli-coverage.out"
+  if [[ -n $history && -s $scratch/cli-coverage.out ]]; then
+    go tool cover -func="$scratch/cli-coverage.out" >"$scratch/cli-functions.txt"
+  fi
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage, reverse_handoff = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
 worker_witnesses = 0
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_fence|reverse_export)_test"
+    r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_fence|reverse_export|mr_history|insight_history|issue_roster|frozen_source)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test)\.go:(\d+):"
 )
 with (directory / "test.jsonl").open() as stream:
@@ -400,6 +443,7 @@ def summarize_profile(profile, files):
 
 
 cli_files = {}
+cli_functions = {}
 if reverse_stage:
     candidate = "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go"
     test_targets = {candidate, "agentflow/internal/runstore/mongodb/mysql_migration_reverse_stage.go"}
@@ -416,16 +460,65 @@ if reverse_stage:
             "agentflow/internal/runstore/mongodb/mysql_migration_reverse_handoff.go",
         })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
+elif history:
+    export = "agentflow/internal/executionstorage/mysql_mongodb_project_export.go"
+    mr = "agentflow/internal/executionstorage/mysql_mongodb_mr_history.go"
+    insight = "agentflow/internal/executionstorage/mysql_mongodb_insight_history.go"
+    stage = "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"
+    command = "agentflow/cmd/agentflow/execution_migration_mongodb.go"
+    roster = "agentflow/internal/executionstorage/mysql_mongodb_issue_roster.go"
+    frozen = "agentflow/internal/runstore/mongodb/mysql_migration_frozen_source.go"
+    mr_metrics = "agentflow/internal/runstore/mongodb/mysql_migration_historical_mr_metrics.go"
+    typed_history = "agentflow/internal/executionstorage/mysql_mongodb_report_history.go"
+    test_targets = {export}
+    functions = {
+        typed_history: {"ReadMySQLMongoProjectHistory"},
+        export: {"WithFrozenMySQLMongoProjectExportWithHistory"},
+        stage: {"StageMySQLMongoProjectFromSourceWithHistory", "insertMySQLMongoProject", "VerifyMySQLMongoProject"},
+        command: {"writeMySQLMongoMigration"},
+    }
+    if history != "frozen-source":
+        functions[export].add("PlanMySQLMongoProjectExportWithHistory")
+        functions[command].add("writeMySQLMongoMigrationPlan")
+        test_targets.add(mr)
+    if history in {"mr", "insight", "issue-roster"} or frozen_case in {"empty", "populated"}:
+        functions[mr] = {"collectMRHistory", "verifyMySQLMongoMRHistoryProof"}
+    if history in {"insight", "issue-roster"} or frozen_case in {"empty", "populated"}:
+        functions[insight] = {"collectInsightHistory", "verifyMySQLMongoInsightHistoryProof"}
+    if history == "insight":
+        test_targets.add(insight)
+    if history == "issue-roster":
+        test_targets.update({roster, mr_metrics})
+        functions[mr_metrics] = {"ReadMySQLMongoHistoricalMRMetrics", "projectMySQLMongoHistoricalMRMetrics"}
+    if history == "issue-roster" or frozen_case == "populated":
+        functions[roster] = {"collectIssueRoster", "readMySQLMongoIssueRoster"}
+    if history == "issue-roster" or frozen_case:
+        functions[frozen] = {"VerifyMySQLMongoFrozenSource", "readMySQLMongoFrozenSourceReplayStage"}
+    cli_files = summarize_profile(directory / "cli-coverage.out", functions)
+    cli_functions = {name: 0.0 for names in functions.values() for name in names}
+    function_report = directory / "cli-functions.txt"
+    if passed and function_report.is_file():
+        with function_report.open() as stream:
+            for line in stream:
+                origin, name, percentage = line.split()
+                filename = origin.split(":", 1)[0]
+                if name in functions.get(filename, ()):
+                    cli_functions[name] = float(percentage.removesuffix("%"))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
                     "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"}
 test_files = summarize_profile(directory / "coverage.out", test_targets)
-verified = passed and all(file["covered"] > 0 for file in [*test_files.values(), *cli_files.values()])
+verified = (passed and all(file["covered"] > 0 for file in [*test_files.values(), *cli_files.values()])
+            and all(percentage > 0 for percentage in cli_functions.values()))
 summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
            "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
            "files": test_files, "verified": verified}
-if reverse_stage:
+if reverse_stage or history:
     summary["cli_files"] = cli_files
+if history:
+    summary.update(history_mode=history, cli_functions=cli_functions)
+if frozen_case:
+    summary["frozen_case"] = frozen_case
 if reverse_stage == "native-issue-dispatch":
     summary["reverse_stage"] = reverse_stage
 if reverse_handoff:

@@ -1,0 +1,121 @@
+name: MySQL to MongoDB frozen source coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-mongodb-frozen-source-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  frozen-source-coverage:
+    name: Frozen source coverage (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: issue-roster
+            test: TestMySQLMongoIssueRosterArchiveOffline
+            history: issue-roster
+          - mode: frozen-legacy
+            test: TestMySQLMongoFrozenSourceReplayOffline
+            history: frozen-source
+            frozen_case: legacy
+          - mode: frozen-empty
+            test: TestMySQLMongoFrozenSourceReplayOffline
+            history: frozen-source
+            frozen_case: empty
+          - mode: frozen-populated
+            test: TestMySQLMongoFrozenSourceReplayOffline
+            history: frozen-source
+            frozen_case: populated
+    env:
+      SOURCE_MODE: ${{ matrix.mode }}
+      SOURCE_TEST: ${{ matrix.test }}
+      SOURCE_HISTORY: ${{ matrix.history }}
+      FROZEN_CASE: ${{ matrix.frozen_case }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify source evidence with authenticated fixtures and the candidate CLI
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/frozen-source-coverage"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SOURCE_MODE"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "mode=$SOURCE_MODE" "$evidence/provenance.txt"
+          if [[ -n $FROZEN_CASE ]]; then
+            grep -Fxq "frozen_case=$FROZEN_CASE" "$evidence/provenance.txt"
+          fi
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow $go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          for profile in coverage.out cli-coverage.out; do
+            test -s "$evidence/$profile"
+            test "$(head -n 1 "$evidence/$profile")" = 'mode: set'
+          done
+          python3 - "$evidence/test-summary.json" "$SOURCE_TEST" "$SOURCE_HISTORY" "$FROZEN_CASE" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test") != sys.argv[2] or verdict.get("history_mode") != sys.argv[3]
+                  or verdict.get("frozen_case", "") != sys.argv[4]
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+              sys.exit("The expected source evidence fixture did not pass exactly once.")
+          PY
+      - name: Publish verified source evidence test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-source-${{ matrix.mode }}-test-coverage
+          path: |
+            ${{ runner.temp }}/frozen-source-coverage/coverage.out
+            ${{ runner.temp }}/frozen-source-coverage/provenance.txt
+            ${{ runner.temp }}/frozen-source-coverage/status.txt
+            ${{ runner.temp }}/frozen-source-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Publish verified source evidence CLI coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-source-${{ matrix.mode }}-cli-coverage
+          path: |
+            ${{ runner.temp }}/frozen-source-coverage/cli-coverage.out
+            ${{ runner.temp }}/frozen-source-coverage/provenance.txt
+            ${{ runner.temp }}/frozen-source-coverage/status.txt
+            ${{ runner.temp }}/frozen-source-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Preserve safe source evidence verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-source-${{ matrix.mode }}-evidence
+          path: |
+            ${{ runner.temp }}/frozen-source-coverage/provenance.txt
+            ${{ runner.temp }}/frozen-source-coverage/status.txt
+            ${{ runner.temp }}/frozen-source-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/frozen-source-coverage/test-summary.json
+          if-no-files-found: ignore

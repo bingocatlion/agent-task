@@ -1,0 +1,41 @@
+name: Mantis execution business regression QA
+
+on:
+  push:
+    branches: [codex/mantis-execution-business-regressions-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Configure the native sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Verify browser-independent execution and assistant behavior
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go test -mod=readonly -count=1 -timeout=2m -v ./internal/engine ./internal/httpapi \
+            -run '^(TestLoopGateExhaustionPreservesEvidenceForApproval|TestNonFrontendRunSkipsPreviewAndKeepsDelivery|TestAssistantTurnRetainsItsProviderAfterDefaultChanges|TestAssistantSharedRunnerRequiresTheMemberProviderCredential)$'

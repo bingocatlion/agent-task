@@ -4,7 +4,33 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+
+	"mantis.local/mantis/hub/storage"
 )
+
+// Returned tasks keep an explicit submission revision. Local legacy tasks use their attempt.
+const currentSubmissionRevisionSQL = "COALESCE(t.return_submission_revision,t.attempt)"
+
+// ListPendingReviews selects only the current reviewable submissions after the page anchor.
+func ListPendingReviews(ctx context.Context, tx *sql.Tx, project, actor, after string, limit int) ([]storage.PendingTaskReview, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.title,`+currentSubmissionRevisionSQL+`
+		FROM tasks t WHERE t.project=? AND t.status='review' AND t.submitted_by<>'' AND t.submitted_by<>?
+		AND `+currentSubmissionRevisionSQL+`>0 AND t.id>?
+		ORDER BY t.id LIMIT ?`, project, actor, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pending []storage.PendingTaskReview
+	for rows.Next() {
+		entry := storage.PendingTaskReview{Project: project}
+		if err := rows.Scan(&entry.TaskID, &entry.Title, &entry.Revision); err != nil {
+			return nil, err
+		}
+		pending = append(pending, entry)
+	}
+	return pending, rows.Err()
+}
 
 // TaskSubmittedBy reports whether the actor authored the current submission.
 func TaskSubmittedBy(ctx context.Context, tx *sql.Tx, task, actor string) (bool, error) {

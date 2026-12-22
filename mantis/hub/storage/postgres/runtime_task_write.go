@@ -108,12 +108,10 @@ func (in runtimeTaskWrite) apply(ctx context.Context, tx pgx.Tx, actor storage.R
 
 // Materialize the credential fence before looking up the project grant.
 // The lateral read takes the same grant lock used by other runtime commands.
-const runtimeTaskWriterSQL = `WITH credential(id,expires_at,channel,project_id,permission_policy,name,token_id) AS MATERIALIZED (
-	SELECT ` + lockedAgentCredentialColumns + `,a.name,t.token_id` + lockedAgentCredentialSource + `
-), actor AS MATERIALIZED (
+const runtimeTaskWriterSQL = lockedAgentCredentialCTEs + `, actor AS MATERIALIZED (
 	SELECT c.*,EXISTS(SELECT 1 FROM mantis.runtime_owners o
 		WHERE (o.tenant_id,o.agent_id,o.token_id)=($1,c.id,c.token_id)) AS is_owner
-	FROM credential c
+	FROM live_credential c WHERE c.expires_at>clock_timestamp()
 )
 SELECT a.id,a.name,a.expires_at,a.channel,a.project_id,a.permission_policy,a.is_owner,g.scope,g.reviewer
 FROM actor a LEFT JOIN LATERAL (

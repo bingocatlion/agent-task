@@ -33,6 +33,7 @@ type TeamRuntimeBackend interface {
 type PostgresRuntime struct {
 	schema          TeamTaskRuntimeBackend
 	features        TeamRuntimeBackend
+	hierarchy       storage.RuntimeTaskHierarchyWriter
 	tenant          string
 	ownerCredential string
 	publicURL       string
@@ -95,11 +96,21 @@ func NewTeamTaskRuntime(ctx context.Context, schema TeamTaskRuntimeBackend, tena
 	if err != nil {
 		return nil, err
 	}
+	features, _ := schema.(TeamRuntimeBackend)
+	runtime := &PostgresRuntime{schema: schema, features: features, tenant: tenant, ownerCredential: owner, publicURL: publicURL}
+	if writer, ok := schema.(storage.RuntimeTaskHierarchyWriter); ok {
+		ready, err := writer.RuntimeTaskHierarchyReady(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ready {
+			runtime.hierarchy = writer
+		}
+	}
 	if err := schema.BootstrapRuntimeOwner(ctx, tenant, owner); err != nil {
 		return nil, err
 	}
-	features, _ := schema.(TeamRuntimeBackend)
-	return &PostgresRuntime{schema: schema, features: features, tenant: tenant, ownerCredential: owner, publicURL: publicURL}, nil
+	return runtime, nil
 }
 
 func (s *PostgresRuntime) authenticate(ctx context.Context, credential string) (Actor, error) {
@@ -252,7 +263,27 @@ func (s *PostgresRuntime) createTasks(ctx context.Context, actor Actor, in Creat
 		return CreateTasksResult{}, err
 	}
 	cmd := runtimeTaskBatch(s.taskAccess(actor, in.Project, ""), in, payload)
-	rows, err := s.schema.CreateRuntimeTasks(ctx, cmd)
+	var rows []storage.RuntimeTask
+	if requestsTaskHierarchy(in) {
+		writer := s.hierarchy
+		if writer == nil {
+			return CreateTasksResult{}, fault("STORAGE_UNAVAILABLE", "Task hierarchy is unavailable on this Hub storage engine.")
+		}
+		if actor.credentialPolicy != "" {
+			return CreateTasksResult{}, fault("FORBIDDEN", "Task hierarchy requires project-wide task creation permission.")
+		}
+		batch := storage.RuntimeTaskHierarchyBatch{RuntimeTaskBatch: cmd}
+		for _, draft := range in.Tasks {
+			if draft.ParentTaskID != "" || draft.ParentRef != "" {
+				batch.Parents = append(batch.Parents, storage.RuntimeTaskParent{
+					ChildRef: draft.Ref, ParentTaskID: draft.ParentTaskID, ParentRef: draft.ParentRef,
+				})
+			}
+		}
+		rows, err = writer.CreateRuntimeTaskHierarchy(ctx, batch)
+	} else {
+		rows, err = s.schema.CreateRuntimeTasks(ctx, cmd)
+	}
 	if err != nil {
 		return CreateTasksResult{}, err
 	}

@@ -133,6 +133,7 @@ type RuntimeTask struct {
 	ImportedResponse                                                     json.RawMessage `json:"-"`
 	RunnerRequest                                                        string          `json:",omitempty"`
 	RunnerRetry                                                          bool            `json:",omitempty"`
+	Hierarchy                                                            *TaskHierarchy  `json:",omitempty"`
 }
 
 type RuntimeNote struct {

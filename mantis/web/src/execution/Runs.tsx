@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ExecutionDownload } from "./ExecutionDownload";
+import { inboxRunIsCurrent } from "../actionInboxNavigation";
+import type { InboxRunFocus } from "../actionInboxNavigation";
 import type { FormEvent } from "react";
 import type { Project, Run, RunLog, RunTelemetry, components } from "@mantis/sdk";
 import {
@@ -39,9 +41,9 @@ function Status({ status }: { status?: string }) {
       status === "running" ? "primary" : status?.startsWith("waiting") ? "warning" : "default"} variant="outlined" />;
 }
 
-export function Runs({ id, project, projects, session, approvals = false, expectedProject, node = "", runHref = routeHref }: {
+export function Runs({ id, project, projects, session, approvals = false, expectedProject, node = "", runHref = routeHref, inboxFocus }: {
   id: string; project: string; projects: Project[]; session: Session; approvals?: boolean;
-  expectedProject?: string; node?: string; runHref?: RunHref;
+  expectedProject?: string; node?: string; runHref?: RunHref; inboxFocus?: InboxRunFocus;
 }) {
   const { t } = useShell();
   const [search, setSearch] = useState("");
@@ -54,8 +56,8 @@ export function Runs({ id, project, projects, session, approvals = false, expect
   const items = (runs.value ?? []).filter(run => (!approvals || run.status === "waiting") &&
     (!status || run.status === status) && [run.id, run.workflowId, run.workflowSnapshot?.name, run.input]
       .some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())));
-  if (id) return <RunDetail key={JSON.stringify([id, expectedProject, node, session.user?.id])} id={id} projects={projects}
-    session={session} approvals={approvals} expectedProject={expectedProject} node={node} runHref={runHref} />;
+  if (id) return <RunDetail key={JSON.stringify([id, expectedProject, node, session.user?.id, inboxFocus?.runRevision])} id={id} projects={projects}
+    session={session} approvals={approvals} expectedProject={expectedProject} node={node} runHref={runHref} inboxFocus={inboxFocus} />;
   return (
     <Stack spacing={2}>
       {approvals && <Alert severity="info">{t("这里处理工作流人工关卡。Hub 任务审核在任务中心完成。", "Workflow gates are handled here. Hub task reviews stay in the Hub.")}</Alert>}
@@ -238,6 +240,11 @@ function newer(current: Run | undefined, incoming: Run) {
   return incoming;
 }
 
+function effectiveRunProject(run: Run) {
+  const { effectiveProjectId } = run as Run & { effectiveProjectId?: unknown };
+  return typeof effectiveProjectId === "string" ? effectiveProjectId : runProject(run);
+}
+
 function useLiveRun(id: string, expectedProject?: string, node = "") {
   const [view, update] = useState<LiveState>(initial);
   const [refresh, renew] = useState(0);
@@ -257,7 +264,7 @@ function useLiveRun(id: string, expectedProject?: string, node = "") {
     }
     signal.addEventListener("abort", clearOldIdentity, { once: true });
     function verifyScope(candidate: Run) {
-      const scopeRejected = expectedProject && runProject(candidate) !== expectedProject ? "project" :
+      const scopeRejected = expectedProject && effectiveRunProject(candidate) !== expectedProject ? "project" :
         node && !Object.hasOwn(candidate.nodes ?? {}, node) && !candidate.workflowSnapshot?.nodes?.some(definition => definition.id === node)
           ? "node" : undefined;
       if (!scopeRejected) return true;
@@ -267,9 +274,9 @@ function useLiveRun(id: string, expectedProject?: string, node = "") {
     }
     async function authorize() {
       try {
-        const updated = newer(run, await executionApi.runs.get(id, { signal }));
-        if (!signal.aborted && verifyScope(updated)) {
-          run = updated;
+        const candidate = await executionApi.runs.get(id, { signal });
+        if (!signal.aborted && verifyScope(candidate)) {
+          run = newer(run, candidate);
           update(prev => ({ ...prev, run }));
         }
       } catch (error) {
@@ -302,8 +309,8 @@ function useLiveRun(id: string, expectedProject?: string, node = "") {
         for (;;) {
           try {
             for await (const frame of executionApi.runs.events(id, { signal, after, logsAfter, maxReconnects: 0 })) {
+              if (signal.aborted || !verifyScope(frame.run)) return;
               const updated = newer(run, frame.run);
-              if (signal.aborted || !verifyScope(updated)) return;
               const [logs, telemetry] = await Promise.all([
                 fillHistoryGap(frame.logDelta, logsAfter, async after => {
                   const page = await executionApi.runs.logs(id, { after, limit: 200 }, { signal });
@@ -364,20 +371,23 @@ function useLiveRun(id: string, expectedProject?: string, node = "") {
 
 type Decision = { action: RunAction; node?: Node; nodeId?: string; targetId?: string };
 
-function RunDetail({ id, projects, session, approvals, expectedProject, node, runHref }: {
+function RunDetail({ id, projects, session, approvals, expectedProject, node, runHref, inboxFocus }: {
   id: string; projects: Project[]; session: Session; approvals: boolean; expectedProject?: string; node: string; runHref: RunHref;
+  inboxFocus?: InboxRunFocus;
 }) {
   const { t } = useShell();
   const live = useLiveRun(id, expectedProject, node);
   const [tab, setTab] = useState("nodes");
   const [decision, decide] = useState<Decision>();
   const [artifact, setArtifact] = useState<Artifact>();
+  const [confirmFailure, setConfirmFailure] = useState(false);
   const run = live.run;
-  const projectId = run ? runProject(run) : "";
+  const projectId = run ? effectiveRunProject(run) : "";
+  const inboxCurrent = !inboxFocus || !!run && inboxRunIsCurrent(inboxFocus, run);
   const project = projects.find(project => project.id === projectId);
   const editable = !!run && (projectId ? canWrite(session, project) :
     session.authRequired === false || session.user?.isPlatformAdmin ||
-    session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace";
+    session.user?.id === run.executionContext?.responsibleUserId) && run.kind !== "workspace" && inboxCurrent;
   const fixedRunner = session.executionMode === "fixed-runner";
   const activeCancellation = session.activeRunCancellationEnabled === true;
   const scopedCancellation = session.runCancellationMode === "unstarted" || activeCancellation;
@@ -396,12 +406,15 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
     : Promise.resolve(undefined), [checkRework, checkCancel, id, revision, workspaceCleanedAt]));
   const fixedRework = !!checkRework && control.value?.runId === id && control.value.projectId === projectId &&
     control.value.status === "waiting" && Array.isArray(control.value.allowedActions) && control.value.allowedActions.includes("runs_reject");
-  if (live.scopeRejected) return <LoadFeedback error={live.scopeRejected === "project"
+  const backToInbox = inboxFocus && <Button onClick={inboxFocus.returnToInbox} sx={{ alignSelf: "flex-start" }}>
+    {t("返回待处理", "Back to action inbox")}
+  </Button>;
+  if (live.scopeRejected) return <Stack spacing={1}>{backToInbox}<LoadFeedback error={live.scopeRejected === "project"
     ? t("运行不属于当前项目。", "This run belongs to a different project.")
-    : t("审批节点不属于当前运行。", "This gate belongs to a different run.")} />;
-  if (!run) return <LoadFeedback loading={!live.error} error={isDenied(live.error)
+    : t("该节点不属于当前运行。", "This node belongs to a different run.")} /></Stack>;
+  if (!run) return <Stack spacing={1}>{backToInbox}<LoadFeedback loading={!live.error} error={isDenied(live.error)
     ? t("当前账号无法访问该运行。", "This run is no longer available to your account.")
-    : errorText(live.error)} retry={live.refresh} />;
+    : errorText(live.error)} retry={live.refresh} /></Stack>;
   const definitions = run.workflowSnapshot?.nodes ?? [];
   const ordered = new Set([...definitions.map(node => node.id), ...Object.keys(run.nodes ?? {})]);
   const selectedNodes = [...ordered].flatMap(nodeID => {
@@ -415,7 +428,10 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
   const { parentRunId, parentNodeId } = run.executionContext ?? {};
   return (
     <Stack spacing={2}>
-      <Link href={routeHref(approvals ? "approvals" : "runs", "", runProject(run))}>{approvals ? t("返回审批队列", "Back to approvals") : t("返回运行列表", "Back to runs")}</Link>
+      {backToInbox ?? <Link href={routeHref(approvals ? "approvals" : "runs", "", projectId)}>{approvals ? t("返回审批队列", "Back to approvals") : t("返回运行列表", "Back to runs")}</Link>}
+      {inboxFocus && !inboxCurrent && <Alert severity="info">
+        {t("此事项对应的运行或节点尝试已变更。请返回待处理列表刷新。", "The run or node attempt has changed. Refresh the action inbox.")}
+      </Alert>}
       <Paper variant="outlined" sx={{ p: 2.5 }}>
         <Stack spacing={1.25}>
           <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
@@ -426,7 +442,7 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
             </Typography>}
           </Stack>
           <Typography color="text.secondary" variant="body2" sx={{ overflowWrap: "anywhere" }}>{run.id} · {timestamp(run.createdAt)}</Typography>
-          {typeof parentRunId === "string" && parentRunId && <Link href={runHref("runs", parentRunId, runProject(run),
+          {typeof parentRunId === "string" && parentRunId && <Link href={runHref("runs", parentRunId, projectId,
             typeof parentNodeId === "string" ? parentNodeId : undefined)}>{t("返回父工作流节点", "Back to parent workflow node")}</Link>}
           {project && <Stack direction="row" spacing={1}>
             <Link href={routeHref("projects", project.id, project.id)}>{project.name}</Link>
@@ -443,6 +459,9 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
             </Button>}
             {!fixedRunner && active && run.status !== "queued" && <Button onClick={() => decide({ action: "refresh-sop" })}>{t("刷新 LOOP 版本", "Refresh LOOP version")}</Button>}
             {!fixedRunner && !active && <Button color="error" onClick={() => decide({ action: "delete" })}>{t("删除运行", "Delete run")}</Button>}
+            {inboxFocus?.acknowledge && <Button variant="outlined" onClick={() => setConfirmFailure(true)}>
+              {t("确认已处理失败", "Acknowledge failure")}
+            </Button>}
           </Stack>}
         </Stack>
       </Paper>
@@ -458,7 +477,7 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
         {selectedNodes.length === 0 && <Alert severity="info">{t("暂无节点记录", "No node records")}</Alert>}
         {selectedNodes.map(({ nodeID, node, definition }) =>
           <NodeCard key={nodeID} id={nodeID} node={node} definition={definition} editable={editable && run.status !== "queued"}
-            childHref={typeof node.childRunId === "string" && node.childRunId ? runHref("runs", node.childRunId, runProject(run)) : undefined}
+            childHref={typeof node.childRunId === "string" && node.childRunId ? runHref("runs", node.childRunId, projectId) : undefined}
             fixedRunner={fixedRunner} fixedRework={fixedRework} decide={decide} />)}
       </Stack>}
       {tab === "logs" && <Evidence kind="logs" id={id} view={live} />}
@@ -470,8 +489,15 @@ function RunDetail({ id, projects, session, approvals, expectedProject, node, ru
           { label: "SHA-256", render: item => <Typography variant="caption" sx={{ overflowWrap: "anywhere" }}>{item.sha256}</Typography> },
           { label: t("操作", "Action"), render: item => <ExecutionDownload runId={id} artifactId={item.id} filename={item.name} /> },
         ]} />}
-      {decision && editable && <DecisionDialog id={id} decision={decision} close={() => decide(undefined)}
-        done={() => { decide(undefined); live.refresh(); if (decision.action === "delete") location.hash = routeHref("runs", "", runProject(run)); }} />}
+      {decision && editable && <DecisionDialog id={id} decision={decision} inboxActorId={inboxFocus?.actorId} close={() => decide(undefined)}
+        done={() => {
+          decide(undefined);
+          live.refresh();
+          if (inboxFocus && ["approve", "reject", "retry", "delete"].includes(decision.action)) inboxFocus.settled();
+          else if (decision.action === "delete") location.hash = routeHref("runs", "", projectId);
+        }} />}
+      {confirmFailure && editable && inboxFocus?.acknowledge &&
+        <InboxFailureDialog acknowledge={inboxFocus.acknowledge} close={() => setConfirmFailure(false)} done={inboxFocus.settled} />}
       {artifact && <ArtifactDialog id={id} artifact={artifact} close={() => setArtifact(undefined)} />}
     </Stack>
   );
@@ -564,7 +590,9 @@ function actionName(action: RunAction, t: Translate) {
   return t(...labels[action]);
 }
 
-function DecisionDialog({ id, decision, close, done }: { id: string; decision: Decision; close(): void; done(): void }) {
+function DecisionDialog({ id, decision, inboxActorId, close, done }: {
+  id: string; decision: Decision; inboxActorId?: number; close(): void; done(): void;
+}) {
   const { t } = useShell();
   const titleId = useId();
   const [comment, setComment] = useState("");
@@ -583,15 +611,28 @@ function DecisionDialog({ id, decision, close, done }: { id: string; decision: D
     request.current = controller;
     latch.current = true; setBusy(true); setError("");
     const node = decision.node;
+    const signal = executionTransferSignal(controller.signal);
     try {
+      if (inboxActorId !== undefined && (await executionApi.session({ signal })).user?.id !== inboxActorId) {
+        setError(t("账号已变更。请返回待处理列表。", "The account changed. Return to the action inbox."));
+        return;
+      }
+      signal.throwIfAborted();
       await executionApi.runAction(id, decision.action, {
         nodeId: decision.nodeId, targetId: decision.targetId, reason: reject ? comment.trim() : undefined,
         context: context && !reject ? comment.trim() : undefined,
         expected: node?.status ? { status: node.status, attempt: node.attempt ?? 0, reworkCount: node.reworkCount ?? 0 } : undefined,
-      }, controller.signal, setRestoring);
-      done();
-    } catch (error) { setError(errorText(error) ?? ""); }
-    finally { latch.current = false; setBusy(false); setRestoring(false); }
+      }, signal, setRestoring);
+      if (inboxActorId !== undefined && (await executionApi.session({ signal })).user?.id !== inboxActorId) {
+        setError(t("账号已变更。请返回待处理列表。", "The account changed. Return to the action inbox."));
+        return;
+      }
+      if (!signal.aborted) done();
+    } catch (error) { if (!signal.aborted) setError(errorText(error) ?? ""); }
+    finally {
+      latch.current = false;
+      if (!controller.signal.aborted) { setBusy(false); setRestoring(false); }
+    }
   }
   return (
     <Dialog open fullWidth aria-labelledby={titleId} onClose={busy ? undefined : close}>
@@ -634,4 +675,50 @@ function ArtifactDialog({ id, artifact, close }: { id: string; artifact: Artifac
       </DialogActions>
     </Dialog>
   );
+}
+
+function InboxFailureDialog({ acknowledge, close, done }: {
+  acknowledge(signal: AbortSignal): Promise<unknown>;
+  close(): void;
+  done(): void;
+}) {
+  const { t } = useShell();
+  const title = useId();
+  const active = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => () => active.current?.abort(), []);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setBusy(true);
+    setError("");
+    const signal = executionTransferSignal(request.signal);
+    try {
+      await acknowledge(signal);
+      if (!signal.aborted) done();
+    } catch {
+      if (!signal.aborted) setError(t("无法确认此失败。请刷新并核对当前尝试。", "Could not acknowledge this failure. Refresh to check the current attempt."));
+    } finally {
+      if (!request.signal.aborted) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  return <Dialog open fullWidth maxWidth="xs" aria-labelledby={title} onClose={busy ? undefined : close}>
+    <Stack component="form" onSubmit={submit}>
+      <DialogTitle id={title}>{t("确认已处理失败", "Acknowledge failure")}</DialogTitle>
+      <DialogContent>
+        <Typography>{t("确认后，此失败事项会从待处理列表移除。", "Confirm to remove this failure from the action inbox.")}</Typography>
+        {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={close} disabled={busy}>{t("取消", "Cancel")}</Button>
+        <Button type="submit" variant="contained" disabled={busy}>{t("确认", "Confirm")}</Button>
+      </DialogActions>
+    </Stack>
+  </Dialog>;
 }

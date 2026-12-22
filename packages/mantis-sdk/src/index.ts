@@ -33,6 +33,15 @@ export type {
   StartRunInput,
   TelemetryFilters,
 } from "./platform.js";
+export type {
+  RunActionInboxFilters,
+  RunActionInboxItem,
+  RunActionInboxPage,
+  RunActionInboxWirePage,
+  RunFailureAcknowledgement,
+  RunFailureReceipt,
+} from "./action-inbox.js";
+export { confirmRunFailureReceipt, normalizeRunActionInboxPage, runFailureAcknowledgement } from "./action-inbox.js";
 export { memoryFileResolutionReceiptQuery, memoryFileSyncReceiptQuery } from "./hub.js";
 export { streamRunEvaluationWith, streamRunWith } from "./platform.js";
 export { readServerEvents } from "./sse.js";
@@ -127,6 +136,8 @@ export type {
   HubTaskRuleNotice,
   HubResumeTaskInput,
   HubReview,
+  HubPendingReview,
+  HubPendingReviewPage,
   HubBatchReviewInput,
   HubBatchReviewResult,
   HubRuleTarget,

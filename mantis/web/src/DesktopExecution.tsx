@@ -4,6 +4,7 @@ import type { FormEvent } from "react";
 import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
 import type { HubApi, HubProjectDispatch } from "@mantis/sdk";
+import type { InboxRunFocus } from "./actionInboxNavigation";
 import { LoadFeedback } from "./Shell";
 import { message } from "./taskPresentation";
 import { setExecutionSession } from "./execution/desktop";
@@ -20,10 +21,11 @@ const readConnection = () => invoke<DesktopConnection>("execution_connection");
 type LocalStatus = { address?: string; error?: string; runner_error?: string };
 const readLocalStatus = () => invoke<LocalStatus>("local_execution_status");
 
-export function DesktopExecution({ api, project, runs, openTask, showBoard }: {
+export function DesktopExecution({ api, project, runs, openTask, showBoard, inboxFocus }: {
   api: HubApi;
   project: string;
   runs: HubProjectDispatch[];
+  inboxFocus?: InboxRunFocus;
   openTask(id: string): void;
   showBoard(): void;
 }) {
@@ -178,19 +180,20 @@ export function DesktopExecution({ api, project, runs, openTask, showBoard }: {
       }} />}
     {canBrowse && selected && <Suspense fallback={<LoadFeedback loading />}>
       <ConnectedWorkspace key={`${connection.session}:${selected}`} session={connection.session!} project={selected} address={origin}
-        runHref={runHref} backToTask={linkedRun ? () => openTask(linkedRun.task_id) : undefined} showTaskBoard={showBoard} />
+        runHref={runHref} inboxFocus={inboxFocus} backToTask={linkedRun ? () => openTask(linkedRun.task_id) : undefined} showTaskBoard={showBoard} />
     </Suspense>}
   </Stack>;
 }
 
-function ConnectedWorkspace({ session, project, address, backToTask, showTaskBoard, runHref }: {
+function ConnectedWorkspace({ session, project, address, backToTask, showTaskBoard, runHref, inboxFocus }: {
   session: number;
   project: string;
   address: string;
   backToTask?: () => void;
   runHref: RunHref;
+  inboxFocus?: InboxRunFocus;
   showTaskBoard(): void;
 }) {
   setExecutionSession(session, address);
-  return <ExecutionWorkspace embeddedProject={project} backToTask={backToTask} showTaskBoard={showTaskBoard} runHref={runHref} />;
+  return <ExecutionWorkspace embeddedProject={project} backToTask={backToTask} showTaskBoard={showTaskBoard} runHref={runHref} inboxFocus={inboxFocus} />;
 }

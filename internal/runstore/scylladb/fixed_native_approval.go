@@ -229,6 +229,13 @@ func (r *RunsRepo) requireFixedNativeApprovalActor(ctx context.Context, projectI
 	return "", ErrFixedNativeApprovalScope
 }
 
+func (command runCommand) pendingNativeApprovalMatches(nodeID string, expected *domain.NodeDecisionExpectation) bool {
+	gate := command.nativeApproval
+	return command.run.Status == "waiting" && gate != nil && gate.Decision == nil && gate.NodeID == nodeID &&
+		command.nativeScript != nil && expected != nil && expected.Status == "waiting_approval" &&
+		expected.Attempt == command.nativeScript.nodeAttempt() && expected.ReworkCount == 0
+}
+
 // ApproveFixedNativeRun transitions a waiting gate under the command
 // CAS. Blob contents are immutable, and only the winning decision publishes
 // an artifact reference into the run. Current project authorization is read
@@ -279,9 +286,7 @@ func (r *RunsRepo) decideFixedNativeRun(ctx context.Context, runID, projectID st
 			return domain.Run{}, err
 		}
 		pending := command.nativeApproval
-		if command.run.Status != "waiting" || pending == nil || pending.Decision != nil || pending.NodeID != decision.NodeID ||
-			decision.Expected.Status != "waiting_approval" || decision.Expected.Attempt != command.nativeScript.nodeAttempt() ||
-			decision.Expected.ReworkCount != 0 {
+		if !command.pendingNativeApprovalMatches(decision.NodeID, decision.Expected) {
 			return domain.Run{}, runstore.ErrRunDecisionStale
 		}
 		if reject && !isChainTask(command.nativeScript.TaskID) {

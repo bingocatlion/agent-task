@@ -38,11 +38,15 @@ func (row runAccessRow) access() runstore.Access {
 // runAccessQuery reads scope and the legacy issue fallback in one snapshot.
 // Run payloads, input, snapshots, nodes, and credentials stay in the database.
 func (r *RunsRepo) runAccessQuery() *gorm.DB {
+	return r.runAccessQueryFor(r.DB)
+}
+
+func (r *RunsRepo) runAccessQueryFor(db *gorm.DB) *gorm.DB {
 	direct := r.sqlColumnJSONText("r.execution_context", "projectId")
 	owner := r.sqlColumnJSONText("r.execution_context", "responsibleUserId")
 	issue := r.sqlColumnJSONText("r.execution_context", "issueId")
 	legacyProject := r.sqlColumnJSONText("i.payload", "projectId")
-	return r.DB.Table("runs AS r").
+	return db.Table("runs AS r").
 		Select("r.id, COALESCE(r.kind, '') AS kind, " +
 			"COALESCE(NULLIF(" + direct + ", 'null'), '') AS direct_project_id, " +
 			"COALESCE(NULLIF(i.project_id, ''), NULLIF(" + legacyProject + ", 'null'), '') AS issue_project_id, " +

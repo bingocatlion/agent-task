@@ -126,7 +126,31 @@ type TaskWritebackRecord struct {
 	SQLiteFingerprint bool `json:",omitempty"`
 }
 
+const MaxPendingReviewPageSize = 100
+
+// PendingTaskReview is the minimal review queue entry for one current submission.
+type PendingTaskReview struct {
+	Project  string `json:"project"`
+	TaskID   string `json:"task_id"`
+	Title    string `json:"title"`
+	Revision int64  `json:"submission_revision"`
+}
+
+type PendingTaskReviewQuery struct {
+	ProjectKey
+	Credential string
+	Principal  string
+	AfterTask  string
+	PageSize   int
+}
+
+func (in PendingTaskReviewQuery) ValidPage() bool {
+	return in.PageSize > 0 && in.PageSize <= MaxPendingReviewPageSize &&
+		(in.AfterTask == "" || ValidRuntimeIdentifier(in.AfterTask))
+}
+
 type TaskReviews interface {
+	PendingReviews(context.Context, PendingTaskReviewQuery) ([]PendingTaskReview, error)
 	Review(context.Context, TaskReview) (TaskReviewResult, error)
 	ReviewBatch(context.Context, TaskReviewBatch) ([]TaskReviewItemResult, error)
 	PendingWriteback(context.Context, TaskWritebackAccess) ([]ApprovedTask, error)

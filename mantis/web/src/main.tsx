@@ -25,12 +25,21 @@ import {
 } from "@mui/material";
 import { createMantisClient, MantisSdkError } from "@mantis/sdk";
 import { TaskDispatchPanel } from "./TaskDispatchPanel";
+import { ActionInboxPage } from "./ActionInboxPage";
+import type { InboxViewState } from "./ActionInboxPage";
+import { useActionInbox } from "./ActionInboxRuntime";
+import type { InboxController } from "./ActionInboxRuntime";
+import type { ActionInboxItem } from "./actionInbox";
+import { inboxHref, inboxHubTaskHref, inboxRunHref, isInboxDestination } from "./actionInboxNavigation";
+import { InboxQuestionPanel } from "./InboxQuestionPanel";
+import { errorText, useQuery } from "./execution/query";
 import { DesktopDispatchCredential, desktopDispatchApi } from "./DesktopDispatchCredential";
 import { DesktopChecklistWriteback } from "./DesktopChecklistWriteback";
 import { hubWorkbench } from "./hubWorkbench";
 import { DesktopExecution } from "./DesktopExecution";
 import { PortalExecution } from "./PortalExecution";
 import { PortalSession } from "./PortalSession";
+import { PortalConsoleSessions } from "./PortalConsoleSessions";
 import type { TeamWorkspaceContext } from "./PortalSession";
 import { teamPortal, webBase } from "./portal";
 import { embeddedExecution as desktop } from "./execution/desktop";
@@ -45,6 +54,9 @@ import { TaskBoard } from "./TaskBoard";
 import { clearBoardCommand, loadBoardWrites, storeBoardCommand } from "./boardWriteJournal";
 import type { BoardCommand, BoardWrites, PendingBoardWrite } from "./boardWriteJournal";
 import { ProjectAudit, ProjectEventLog } from "./ProjectEventLog";
+import { TaskLinkActivity } from "./TaskLinkActivity";
+import { parseTaskLink } from "./taskLinks";
+import type { TaskLinkRef, LinkedTaskDetail } from "./taskLinks";
 import { clearPendingProjectCreation, projectIDPattern, readPendingProjectCreation, storePendingProjectCreation } from "./projectWriteJournal";
 import type { PendingProjectCreation } from "./projectWriteJournal";
 import { ReviewQueue } from "./ReviewQueue";
@@ -117,6 +129,7 @@ type View = {
 const emptyView: View = { tasks: [], agents: [], plans: [], events: [], runs: [] };
 
 const viewRoutes = {
+  inbox: "#/hub/inbox",
   tasks: "#/hub/tasks",
   agents: "#/hub/agents",
   plans: "#/hub/plans",
@@ -138,10 +151,15 @@ function currentView(): ProjectView {
 }
 
 function viewHref(view: ProjectView, project: string) {
+  if (view === "inbox") return inboxHref(project);
   return teamPortal && project
     ? viewRoutes[view] + "?" + new URLSearchParams({ hubProject: project })
     : viewRoutes[view];
 }
+
+type HubInboxItem = Extract<ActionInboxItem, { kind: "agent_question" | "hub_review" }>;
+type InboxDestination = { href: string; hubSessionKey: string; item: ActionInboxItem };
+const emptyInboxView: InboxViewState = { filter: "all", scrollY: 0 };
 
 type InitialBoard = { api: HubApi; project: string; board: HubProjectSnapshot };
 
@@ -388,6 +406,7 @@ function TaskDialog({
   onReview,
   refresh,
   openRun,
+  inbox,
 }: {
   api: HubApi;
   project: string;
@@ -405,7 +424,10 @@ function TaskDialog({
   onReview(): void;
   refresh(): void;
   openRun?: (run: HubDispatchSummary) => void;
+  inbox?: { item: HubInboxItem; controller: InboxController; actorId: string; settled(): void };
 }) {
+  const { t } = useShell();
+  const inboxPanel = useRef<HTMLDivElement>(null);
   const [dispatchAgent, setDispatchAgent] = useState<string | null>();
   const dispatchApi = useMemo(() => dispatchAgent ? desktopDispatchApi(project, dispatchAgent) : undefined, [project, dispatchAgent]);
   const [detailState, setDetailState] = useState<{
@@ -426,6 +448,9 @@ function TaskDialog({
       : undefined;
   const submissionRevision =
     detail?.status === "review" ? detail.submission_revision : undefined;
+  const linkedReview = inbox?.item.kind === "hub_review" ? inbox.item.review : undefined;
+  const currentReview = !linkedReview || submissionRevision === linkedReview.submission_revision;
+  const canSubmitReview = canReview && currentReview;
   const authorName = (id: string) =>
     agents.find((agent) => agent.agent_id === id)?.name ??
     (id === "system" ? "系统" : id);
@@ -440,9 +465,12 @@ function TaskDialog({
       });
     return () => controller.abort();
   }, [api, project, task.id, task.attempt, task.status, lastEvent]);
+  useEffect(() => {
+    if (inbox) inboxPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [inbox?.item.key, submissionRevision]);
   function review(verdict: "approve" | "reject") {
     const feedback = note.trim();
-    if (!canReview || !submissionRevision || pendingReview || reviewing.current || (verdict === "reject" && !feedback)) return;
+    if (!canSubmitReview || !submissionRevision || pendingReview || reviewing.current || (verdict === "reject" && !feedback)) return;
     const command: PendingTaskReview = {
       project, task_id: task.id, verdict, note: feedback, expected_submission_revision: submissionRevision,
       review_request_id: newRequestID("review"),
@@ -453,7 +481,8 @@ function TaskDialog({
   }
 
   async function submitReview(command: PendingTaskReview) {
-    if (!canReview || reviewing.current) return;
+    if (!canSubmitReview || reviewing.current ||
+        linkedReview && command.expected_submission_revision !== linkedReview.submission_revision) return;
     reviewing.current = true;
     setSaving(true);
     setError("");
@@ -464,7 +493,8 @@ function TaskDialog({
       }
       clearPendingTaskReview(scope, command);
       setPendingReview(undefined);
-      onReview();
+      if (inbox?.item.kind === "hub_review") inbox.settled();
+      else onReview();
     } catch (err) {
       if (!writeMayHaveCommitted(err)) {
         clearPendingTaskReview(scope, command);
@@ -488,7 +518,18 @@ function TaskDialog({
       <DialogContent dividers>
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
-          {canReview && pendingReview && (
+          {inbox?.item.kind === "agent_question" && <Box ref={inboxPanel}>
+            <InboxQuestionPanel controller={inbox.controller} item={inbox.item}
+              canAnswer={inbox.actorId === inbox.item.question.recipient_id} settled={inbox.settled} />
+          </Box>}
+          {linkedReview && <Box ref={inboxPanel}>
+            <Typography variant="subtitle2">{t("Hub 审核", "Hub review")}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t(`提交修订 ${linkedReview.submission_revision}`, `Submission revision ${linkedReview.submission_revision}`)}
+            </Typography>
+            {detail && !currentReview && <Alert severity="info">{t("此提交修订已变更或完成。", "This submission revision has changed or been reviewed.")}</Alert>}
+          </Box>}
+          {canSubmitReview && pendingReview && (
             <Alert severity="warning" action={(
               <Button color="inherit" size="small" disabled={saving} onClick={() => void submitReview(pendingReview)}>重试原审核</Button>
             )}>提交版本 {pendingReview.expected_submission_revision} 的{pendingReview.verdict === "approve" ? "批准" : "打回"}决定待核对。</Alert>
@@ -592,7 +633,7 @@ function TaskDialog({
               </Typography>
             )}
           </Box>
-          {canReview && task.status === "review" && !pendingReview && (
+          {canSubmitReview && task.status === "review" && !pendingReview && (
             <TextField
               label="审核意见"
               multiline
@@ -605,8 +646,8 @@ function TaskDialog({
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>关闭</Button>
-        {canReview && task.status === "review" && !pendingReview && (
+        <Button onClick={onClose}>{inbox ? t("返回待处理", "Back to action inbox") : t("关闭", "Close")}</Button>
+        {canSubmitReview && task.status === "review" && !pendingReview && (
           <>
             <Button
               color="error"
@@ -719,7 +760,7 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
   teamContext.current = team;
   const { t } = useShell();
   const [token, setToken] = useState("");
-  const [api, setApi] = useState<HubApi | null>(null);
+  const [api, setApi] = useState<ReturnType<typeof clientFor> | null>(null);
   const [boardWrites, setBoardWrites] = useState<BoardWrites>();
   const [who, setWho] = useState<HubIdentity>();
   const [projects, setProjects] = useState<HubProject[]>([]);
@@ -728,8 +769,14 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
   const [endpoint, setEndpoint] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState(currentView);
+  const [routeHash, setRouteHash] = useState(() => location.hash);
+  const [linkedTask, setLinkedTask] = useState<{ ref: TaskLinkRef; href: string; scope: string }>();
+  const [inboxDestination, setInboxDestination] = useState<InboxDestination>();
+  const [inboxView, setInboxView] = useState<{ scope: string; value: InboxViewState }>();
+  const [inboxError, setInboxError] = useState("");
+  const [hubConnectionRevision, setHubConnectionRevision] = useState(0);
   useEffect(() => {
-    const update = () => setTab(currentView());
+    const update = () => { setTab(currentView()); setRouteHash(location.hash); };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
@@ -749,14 +796,72 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
   useEffect(() => {
     if (desktop && api && project) void invoke("select_desktop_project", { project }).catch(() => undefined);
   }, [api, project]);
-  const task = view.tasks.find((entry) => entry.id === selected);
+  const inbox = useActionInbox(api, project, !!api && !!who && !connecting && !denied &&
+    (!team || team.project === project), hubConnectionRevision);
+  const inboxScope = JSON.stringify([inbox.hubSessionKey, project, inbox.scope?.execution?.address,
+    inbox.scope?.execution?.sessionKey, inbox.scope?.execution?.actorId, inbox.scope?.execution?.projectId]);
+  const liveInboxScope = useRef(inboxScope);
+  liveInboxScope.current = inboxScope;
+  const fromInbox = isInboxDestination(routeHash);
+  const opened = inboxDestination?.href === routeHash ? inboxDestination : undefined;
+  const openedItem = opened?.item;
+  const destinationMatches = !!opened && !!inbox.scope && opened.hubSessionKey === inbox.scope.hubSessionKey && opened.item.project === project &&
+    (!("target" in opened.item) || (opened.item.target.address === inbox.scope.execution?.address &&
+      opened.item.target.sessionKey === inbox.scope.execution?.sessionKey &&
+      opened.item.target.actorId === inbox.scope.execution?.actorId &&
+      (!inbox.scope.execution?.projectId || opened.item.target.projectId === inbox.scope.execution.projectId)));
+  const focusedTask = destinationMatches && openedItem && !("target" in openedItem) ? openedItem : undefined;
+  const taskId = focusedTask ? (focusedTask.kind === "agent_question" ? focusedTask.question.task_id : focusedTask.review.task_id) : "";
+  const originalTask = useQuery(useCallback(async (signal: AbortSignal) => {
+    if (!api || !taskId || offline) return;
+    const result: HubTaskDetail & { project?: string } = await api.task(project, taskId, { signal });
+    if (result.id !== taskId || result.project !== project) throw new Error("Task scope changed");
+    return result;
+  }, [api, project, taskId, offline, inbox.hubSessionKey]));
+  const scopedLinks = !!team;
+  const linkAudience = team?.projects ?? projects;
+  const linkProjects = useMemo(() => linkAudience.map(item => item.id), [linkAudience]);
+  const linkScope = JSON.stringify([boardWrites?.scope, hubConnectionRevision]);
+  const canReadLinks = !!api && !!who && !connecting && !offline && !denied && boardWrites?.api === api &&
+    linkProjects.includes(project) && (team ? team.project === project : who.owner);
+  const currentLinks = useRef({ canReadLinks, api, scope: linkScope, project, teamProject: team?.project });
+  currentLinks.current = { canReadLinks, api, scope: linkScope, project, teamProject: team?.project };
+  const readLinkTarget = useCallback(async (ref: TaskLinkRef, signal: AbortSignal): Promise<LinkedTaskDetail> => {
+    if (!api) throw new Error("Hub connection changed");
+    return (scopedLinks ? clientFor("", ref.project) : api).task(ref.project, ref.task_id, { signal });
+  }, [api, scopedLinks]);
+  const openLinkTarget = useCallback((ref: TaskLinkRef, sourceHash: string) => {
+    const live = currentLinks.current;
+    if (!live.canReadLinks || live.api !== api || live.scope !== linkScope || live.project !== project ||
+      location.hash !== sourceHash || !linkProjects.includes(ref.project)) return;
+    const href = viewHref("tasks", ref.project);
+    setLinkedTask({ ref, href, scope: linkScope });
+    setSelected("");
+    if (!live.teamProject) setProject(ref.project);
+    setRouteHash(href);
+    setTab("tasks");
+    location.hash = href;
+  }, [api, linkScope, linkProjects, project]);
+  useEffect(() => {
+    if (linkedTask && (linkedTask.href !== routeHash || linkedTask.scope !== linkScope)) setLinkedTask(undefined);
+  }, [linkedTask, routeHash, linkScope]);
+  const openedLink = canReadLinks && linkedTask?.href === routeHash &&
+    linkedTask.ref.project === project && linkedTask.scope === linkScope ? linkedTask.ref : undefined;
+  const linkedOriginal = useQuery(useCallback(async (signal: AbortSignal) => {
+    if (!api || !openedLink) return;
+    const result: LinkedTaskDetail = await api.task(project, openedLink.task_id, { signal });
+    if (result.project !== project || result.id !== openedLink.task_id) throw new Error("Task scope changed");
+    return result;
+  }, [api, project, openedLink]));
+  const task = focusedTask ? originalTask.value : openedLink ? linkedOriginal.value :
+    fromInbox ? undefined : view.tasks.find((entry) => entry.id === selected);
   const owner = who?.owner ?? false;
   const canEdit = owner || who?.scope === "write" || who?.scope === "admin";
   const canReview = owner || who?.reviewer === true;
   const selectedTab = (tab === "audit" && !owner) || (tab === "review" && !canReview) ? "tasks" : tab;
   const taskEvents = useMemo(
-    () => view.events.filter((entry) => entry.task_id === selected),
-    [view.events, selected],
+    () => view.events.filter((entry) => entry.task_id === (taskId || openedLink?.task_id || selected)),
+    [view.events, selected, taskId, openedLink],
   );
   const ruleEvent = useMemo(() => view.events.reduce<number | undefined>((latest, { kind, cursor }) =>
     kind === "rule.released" || kind === "rule.synced" || kind === "project.rules_changed" || kind === "rule.grant_changed" || kind === "rule.draft_changed" ? cursor : latest,
@@ -779,7 +884,7 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
           if (first && board) initialBoard.current = { api: next, project: first, board };
           setWho(identity);
           setProjects(visible);
-          const linked = teamPortal ? parseRoute(location.hash).hubProject : "";
+          const linked = parseTaskLink(location.hash)?.project ?? (teamPortal ? parseRoute(location.hash).hubProject : "");
           setProject(context?.project ?? visible.find(item => item.id === linked)?.id ?? first);
           setSelected("");
           const writes = loadBoardWrites(next, webBase, identity, visible);
@@ -806,7 +911,7 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
       const visible = context?.projects ?? audience;
       setWho(identity);
       setProjects(visible);
-      const linked = combinedExecution ? parseRoute(location.hash).hubProject : "";
+      const linked = parseTaskLink(location.hash)?.project ?? (combinedExecution ? parseRoute(location.hash).hubProject : "");
       setProject(context?.project ?? visible.find(item => item.id === linked)?.id ?? visible.find(item => item.id === savedProject)?.id ?? visible[0]?.id ?? "");
       setSelected("");
       const writes = loadBoardWrites(next, hubScope, identity, visible);
@@ -825,9 +930,9 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
   }, [connect, team?.project]);
 
   useEffect(() => {
-    if (!teamPortal || team || !api) return;
+    if (team || !api) return;
     const sync = () => {
-      const scoped = parseRoute(location.hash).hubProject;
+      const scoped = parseTaskLink(location.hash)?.project ?? (teamPortal ? parseRoute(location.hash).hubProject : "");
       if (scoped && scoped !== project && projects.some(item => item.id === scoped)) {
         setProject(scoped);
         setSelected("");
@@ -897,6 +1002,55 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
     }
   }
 
+  function openInboxItem(item: ActionInboxItem) {
+    setInboxError("");
+    if (!inbox.scope || item.project !== project) return;
+    let href: string | undefined;
+    if ("target" in item) {
+      const execution = inbox.scope.execution;
+      if (execution?.address === item.target.address && execution.sessionKey === item.target.sessionKey && execution.actorId === item.target.actorId &&
+          (!execution.projectId || item.target.projectId === execution.projectId)) {
+        href = inboxRunHref(project, item.target.projectId, item.target.address, item.run.runId,
+          item.run.nodeId ?? "", item.kind === "execution_approval");
+      }
+    } else {
+      href = item.kind === "agent_question" ? inboxHubTaskHref(project, item.question.task_id, item.question.question_id)
+        : inboxHubTaskHref(project, item.review.task_id);
+    }
+    if (!href) {
+      setInboxError(t("无法定位该事项，请刷新收件箱。", "This item could not be located. Refresh the inbox."));
+      return;
+    }
+    setSelected("");
+    setInboxDestination({ href, item, hubSessionKey: inbox.hubSessionKey });
+    location.hash = href;
+  }
+
+  function returnToInbox() {
+    setSelected("");
+    location.hash = inboxHref(project);
+  }
+
+  function inboxActionSettled() {
+    if (liveInboxScope.current !== inboxScope || location.hash !== opened?.href) return;
+    refresh();
+    void inbox.controller?.refresh().catch(() => undefined);
+    returnToInbox();
+  }
+
+  const runInboxFocus = destinationMatches && openedItem && "target" in openedItem && inbox.controller ? {
+    kind: openedItem.kind,
+    actorId: openedItem.target.actorId,
+    runRevision: openedItem.run.runRevision,
+    executionGeneration: openedItem.run.executionGeneration,
+    node: openedItem.run.nodeId,
+    expected: openedItem.run.expected,
+    returnToInbox,
+    settled: inboxActionSettled,
+    acknowledge: openedItem.kind === "failed_run" && openedItem.run.allowedActions.includes("acknowledge_failure") ?
+      (signal: AbortSignal) => inbox.controller!.acknowledgeFailure(openedItem, signal) : undefined,
+  } : undefined;
+
   function openRun(run: HubDispatchSummary) {
     if (!run.run_url || !run.run_id || !run.platform_project || !muiRunHref(run.run_url, run.run_id, run.platform_project)) return;
     setSelected("");
@@ -907,13 +1061,15 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
   return (
     <>
       <MantisHeader
-        active={tab === "execution" ? "execution" : "hub"}
+        active={tab === "execution" ? "execution" : tab === "inbox" ? "inbox" : "hub"}
         hubHref={viewHref("tasks", project)}
         executionHref={viewHref("execution", project)}
+        inbox={api && project && !denied ? { href: inboxHref(project), loaded: inbox.state?.count.loaded } : undefined}
       >
           {desktop && <TeamWorkspace />}
+          {team?.consoleSessions && team.login && <PortalConsoleSessions key={`${team.login}:${team.project}`} project={team.project} />}
           {desktop && <LocalConnectionSettings project={project || undefined} onHubRestart={() => {
-            if (api) refresh();
+            if (api) { setHubConnectionRevision(value => value + 1); refresh(); }
             else void connect("");
           }} />}
           {api && (
@@ -1029,7 +1185,8 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
                   const target = event.target.value;
                   if (!team) setProject(target);
                   setSelected("");
-                  if (teamPortal || selectedTab === "execution") window.location.hash = viewHref(selectedTab, target);
+                  setLinkedTask(undefined);
+                  if (teamPortal || selectedTab === "execution" || parseTaskLink(routeHash)) window.location.hash = viewHref(selectedTab, target);
                 }}
               >
                 {projects.map((item) => (
@@ -1063,8 +1220,25 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
             )}>项目 {pendingProject.project.id} 的创建结果待核对。</Alert>
           )}
           {!project && <Alert severity="info">暂无可访问项目</Alert>}
-          {project && offline && <OfflineTaskSnapshot tasks={view.tasks} syncedAt={syncedAt} />}
-          {project && !denied && !offline && (
+          {project && offline && selectedTab !== "inbox" && <OfflineTaskSnapshot tasks={view.tasks} syncedAt={syncedAt} />}
+          {project && !denied && selectedTab === "inbox" && <>
+            {inboxError && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setInboxError("")}>{inboxError}</Alert>}
+            <ActionInboxPage key={inboxScope} snapshot={inbox.state} controller={inbox.controller} tasks={offline ? [] : view.tasks}
+              view={inboxView?.scope === inboxScope ? inboxView.value : emptyInboxView}
+              changeView={value => setInboxView({ scope: inboxScope, value })}
+              open={openInboxItem} chooseProject={inbox.selectExecutionProject}
+              retryExecutionConnection={inbox.retryExecutionConnection} />
+          </>}
+          {fromInbox && !destinationMatches && <Alert severity="info" action={
+            <Button color="inherit" onClick={returnToInbox}>{t("返回待处理", "Back to action inbox")}</Button>
+          }>{t("账号或项目范围已变更，请从待处理列表重新打开。", "The account or project scope changed. Reopen this item from the inbox.")}</Alert>}
+          {focusedTask && !task && <LoadFeedback loading={originalTask.loading && !offline}
+            error={originalTask.error || offline ? t("无法访问原任务。", "The original task is no longer available.") : undefined}
+            retry={originalTask.refresh} />}
+          {openedLink && !task && <LoadFeedback loading={linkedOriginal.loading}
+            error={linkedOriginal.error ? t("无法访问原任务。", "The original task is unavailable.") : undefined}
+            retry={linkedOriginal.refresh} />}
+          {project && !denied && !offline && selectedTab !== "inbox" && (
             <>
               <Tabs
                 value={selectedTab}
@@ -1150,11 +1324,11 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
                   {selectedTab === "rules" && <RulesPanel key={project} api={api} project={project}
                     owner={owner} ruleEvent={ruleEvent} />}
                   {selectedTab === "documents" && <DocumentsPanel key={project} api={api} project={project} plans={view.plans} tasks={view.tasks} />}
-                  {selectedTab === "execution" && (combinedExecution ? (
-                    desktop ? <DesktopExecution key={project} api={api} project={project} runs={view.runs}
+                  {selectedTab === "execution" && (!fromInbox || destinationMatches) && (combinedExecution ? (
+                    desktop ? <DesktopExecution key={project} api={api} project={project} runs={view.runs} inboxFocus={runInboxFocus}
                       showBoard={() => { location.hash = viewHref("tasks", project); }}
                       openTask={id => { location.hash = viewHref("tasks", project); setSelected(id); }} />
-                      : <PortalExecution key={project} api={api} project={project} runs={view.runs} sharedSession={Boolean(team)}
+                      : <PortalExecution key={project} api={api} project={project} runs={view.runs} sharedSession={Boolean(team)} inboxFocus={runInboxFocus}
                         showBoard={() => { location.hash = viewHref("tasks", project); }}
                         openTask={id => { location.hash = viewHref("tasks", project); setSelected(id); }} />
                   ) : <ExecutionOverview runs={view.runs} openTask={setSelected} />)}
@@ -1162,9 +1336,12 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
                     <ReviewQueue key={JSON.stringify([...boardWrites.scope, project])} api={api} project={project}
                       scope={boardWrites.scope} tasks={view.tasks} onSelect={setSelected} refresh={refresh} />
                   )}
-                  {selectedTab === "activity" && (
+                  {selectedTab === "activity" && <>
+                    {canReadLinks && <TaskLinkActivity key={JSON.stringify([linkScope, project])} api={api}
+                      project={project} projects={linkProjects} scoped={scopedLinks} hash={routeHash}
+                      readTask={readLinkTarget} openTask={openLinkTarget} />}
                     <ProjectEventLog key={project} audit={false} events={view.events} tasks={view.tasks} agents={view.agents} onSelect={setSelected} />
-                  )}
+                  </>}
                   {selectedTab === "audit" && (
                     <ProjectAudit key={project} api={api} project={project} eventHead={view.events.at(-1)?.cursor} tasks={view.tasks}
                       agents={view.agents} onSelect={setSelected} />
@@ -1175,7 +1352,7 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
           )}
           {task && !offline && !denied && boardWrites?.api === api && (
             <TaskDialog
-              key={JSON.stringify([...boardWrites.scope, project, task.id])}
+              key={JSON.stringify([...boardWrites.scope, project, task.id, focusedTask?.key])}
               api={api}
               project={project}
               scope={boardWrites.scope}
@@ -1187,10 +1364,11 @@ function App({ team }: { team?: TeamWorkspaceContext } = {}) {
               canDispatch={!owner && canEdit}
               owner={owner}
               tasks={view.tasks}
-              onSelect={setSelected}
+              onSelect={id => { if (focusedTask) location.hash = viewHref("tasks", project); setLinkedTask(undefined); setSelected(id); }}
               openRun={combinedExecution ? openRun : undefined}
-              onClose={() => setSelected("")}
-              onReview={() => { setSelected((current) => current === task.id ? "" : current); refresh(); }}
+              inbox={focusedTask && inbox.controller && who ? { item: focusedTask, controller: inbox.controller, actorId: who.agent_id, settled: inboxActionSettled } : undefined}
+              onClose={focusedTask ? returnToInbox : () => { setLinkedTask(undefined); setSelected(""); }}
+              onReview={() => { setLinkedTask(undefined); setSelected((current) => current === task.id ? "" : current); refresh(); }}
               refresh={refresh}
             />
           )}

@@ -57,7 +57,18 @@ func (s *Store) GetTask(ctx context.Context, actor Actor, project, id string) (T
 	if err != nil {
 		return TaskDetail{}, err
 	}
-	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (TaskDetail, error) { return taskInTx(ctx, tx, project, id) })
+	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) (TaskDetail, error) {
+		detail, err := taskInTx(ctx, tx, project, id)
+		if err != nil || actor.credentialPolicy != "" {
+			return detail, err
+		}
+		hierarchy, err := sqlite.ReadTaskHierarchy(ctx, tx, project, id, "")
+		if err != nil {
+			return TaskDetail{}, err
+		}
+		applyTaskHierarchy(&detail.Task, hierarchy[id])
+		return detail, nil
+	})
 }
 
 func (s *Store) ListTasks(ctx context.Context, actor Actor, project string) ([]Task, error) {
@@ -72,16 +83,27 @@ func (s *Store) listTasks(ctx context.Context, actor Actor, in listTaskInput) ([
 		return nil, fault("VALIDATION", "Provide a valid change key.")
 	}
 	return authorizedRead(ctx, s, actor, func(tx *sql.Tx) ([]Task, error) {
-		return projectTasksWithDependencies(ctx, tx, in.Project, in.Change)
+		return projectTasksWithDependencies(ctx, tx, actor, in.Project, in.Change)
 	})
 }
 
-func projectTasksWithDependencies(ctx context.Context, tx *sql.Tx, project, change string) ([]Task, error) {
+func projectTasksWithDependencies(ctx context.Context, tx *sql.Tx, actor Actor, project, change string) ([]Task, error) {
 	rows, err := sqlite.ReadProjectTasks(ctx, tx, project, change)
 	if err != nil {
 		return nil, err
 	}
-	return runtimeTasks(rows), nil
+	tasks := runtimeTasks(rows)
+	if actor.credentialPolicy != "" {
+		return tasks, nil
+	}
+	hierarchy, err := sqlite.ReadTaskHierarchy(ctx, tx, project, "", change)
+	if err != nil {
+		return nil, err
+	}
+	for index := range tasks {
+		applyTaskHierarchy(&tasks[index], hierarchy[tasks[index].ID])
+	}
+	return tasks, nil
 }
 
 func note(ctx context.Context, tx *sql.Tx, task, author, kind, body string, at int64) error {

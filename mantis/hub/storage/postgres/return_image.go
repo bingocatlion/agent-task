@@ -144,6 +144,18 @@ func (s *Schema) readReturnImage(ctx context.Context, tx pgx.Tx, tenant, sourceI
 	if frozen == nil || frozen.Phase != "frozen" || frozen.Tenant != tenant || frozen.TargetID != sourceID || frozen.CutoverID != id || frozen.Epoch != epoch {
 		return errors.New("the PostgreSQL database does not match the frozen return source, tenant and epoch")
 	}
+	if err := requireTaskQuestionReturnSupport(ctx, tx, status.Version); err != nil {
+		return err
+	}
+	if err := requireTaskLinkReturnSupport(ctx, tx, status.Version); err != nil {
+		return err
+	}
+	if err := requireTaskHierarchyReturnSupport(ctx, tx, status.Version); err != nil {
+		return err
+	}
+	if err := requireManagedConsoleReturnSupport(ctx, tx, status.Version); err != nil {
+		return err
+	}
 	if err := requireCompletedKnowledgeRetention(ctx, tx); err != nil {
 		return err
 	}

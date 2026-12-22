@@ -17,10 +17,10 @@ const readRuntimeTaskDetailWithAuthoritySQL = projectSnapshotCredentialSQL + `$5
 SELECT ` + projectSnapshotActorColumns + `, CASE
 	WHEN active AND permission_policy='' AND (is_owner OR (scope IS NOT NULL AND project_id=$2))
 		AND (channel='both' OR (channel IN ('rest','mcp') AND channel=$6))
-	THEN (SELECT to_jsonb(detail) FROM (` + readRuntimeTaskDetailSQL + `) AS detail(
+	THEN (SELECT to_jsonb(detail) FROM (` + readRuntimeTaskDetailHierarchySQL + `) AS detail(
 		id,project,"Change","Key",title,status,source,description,holder,syncstatus,priority,
 		attempt,version,generation,revision,humanonly,leaseuntil,labels,
-		checkpoint_author,checkpoint_payload,checkpoint_saved_at,dependencies,notes))
+		checkpoint_author,checkpoint_payload,checkpoint_saved_at,dependencies,notes,"Hierarchy"))
 	END FROM authorized`
 
 // ReadRuntimeTaskDetail reads the committed response view. One SQL statement

@@ -191,7 +191,8 @@ func TestPostgresSchema_ConcurrentMigrationAndPreparedStageRecovery(t *testing.T
 			t.Fatalf("interrupted note index should remain pending: %+v (%v)", pending, err)
 		}
 		installed, err := b.Migrate(ctx)
-		if err != nil || installed.Version != taskNoteCursorIndexVersion || len(installed.Recorded) != 1 ||
+		if err != nil || installed.Version != latestSchemaVersion || len(installed.Recorded) != latestSchemaVersion-expiryBatchVersion ||
+			installed.Recorded[0].Version != taskNoteCursorIndexVersion ||
 			len(installed.Pending) != 0 || !slices.Equal(installed.History[:expiryBatchVersion], previous.History) {
 			t.Fatalf("the notes index did not converge or changed the migration ledger: %+v (%v)", installed, err)
 		}

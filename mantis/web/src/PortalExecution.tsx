@@ -2,6 +2,7 @@
 import { lazy, Suspense, useCallback, useEffect } from "react";
 import { Alert, Button, MenuItem, Stack, TextField } from "@mui/material";
 import type { HubApi, HubProjectDispatch } from "@mantis/sdk";
+import type { InboxRunFocus } from "./actionInboxNavigation";
 import { LoadFeedback, useShell } from "./Shell";
 import { readPortalConfig } from "./portal";
 import { baseAddress, useRoute, workbenchHref } from "./execution/navigation";
@@ -11,11 +12,12 @@ import { useExecutionScope } from "./execution/scope";
 const ExecutionWorkspace = lazy(() => import("./execution/ExecutionWorkspace")
   .then(module => ({ default: module.ExecutionWorkspace })));
 
-export function PortalExecution({ api, project, runs, showBoard, openTask, sharedSession }: {
+export function PortalExecution({ api, project, runs, showBoard, openTask, sharedSession, inboxFocus }: {
   api: HubApi;
   project: string;
   runs: HubProjectDispatch[];
   sharedSession?: boolean;
+  inboxFocus?: InboxRunFocus;
   showBoard(): void;
   openTask(id: string): void;
 }) {
@@ -60,7 +62,7 @@ export function PortalExecution({ api, project, runs, showBoard, openTask, share
     </Alert>}
     {selected && <Suspense fallback={<LoadFeedback loading />}>
       <ExecutionWorkspace key={selected} embeddedProject={selected} showTaskBoard={showBoard} sharedSession={sharedSession}
-        runHref={runHref} backToTask={linkedRun ? () => openTask(linkedRun.task_id) : undefined} />
+        runHref={runHref} inboxFocus={inboxFocus} backToTask={linkedRun ? () => openTask(linkedRun.task_id) : undefined} />
     </Suspense>}
   </Stack>;
 }

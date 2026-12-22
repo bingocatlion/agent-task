@@ -220,6 +220,18 @@ func (s Schema) changeCutoverInTx(ctx context.Context, tx *sql.Tx, version int, 
 		return current, errors.New("the cutover id or phase does not match the source state")
 	}
 	if phase == "frozen" {
+		if err := requireManagedConsoleCutoverSupport(ctx, tx, version); err != nil {
+			return current, err
+		}
+		if err := requireTaskHierarchyCutoverSupport(ctx, tx, version); err != nil {
+			return current, err
+		}
+		if err := requireTaskLinkCutoverSupport(ctx, tx, version); err != nil {
+			return current, err
+		}
+		if err := requireTaskQuestionCutoverSupport(ctx, tx, version); err != nil {
+			return current, err
+		}
 		if err := requireDrainedCutover(ctx, tx); err != nil {
 			return current, err
 		}

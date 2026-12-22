@@ -149,6 +149,18 @@ func ProjectCutoverImage(ctx context.Context, db *sql.DB, tenant, sourceKeyFile,
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return storage.CutoverImage{}, err
 	}
+	if err := requireManagedConsoleCutoverSupport(ctx, db, version); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if err := requireTaskHierarchyCutoverSupport(ctx, db, version); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if err := requireTaskLinkCutoverSupport(ctx, db, version); err != nil {
+		return storage.CutoverImage{}, err
+	}
+	if err := requireTaskQuestionCutoverSupport(ctx, db, version); err != nil {
+		return storage.CutoverImage{}, err
+	}
 	if version >= 62 {
 		var staged bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM mvp_stages)").Scan(&staged); err != nil {

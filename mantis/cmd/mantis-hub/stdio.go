@@ -32,6 +32,9 @@ type stdioReceiptResponseKey struct{}
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.token)
+	if window, ok := req.Context().Value(stdioWindowBearerKey{}).(string); ok {
+		req.Header.Set(hub.MCPWindowAuthorizationHeader, "Bearer "+window)
+	}
 	response, err := http.DefaultTransport.RoundTrip(req)
 	if err != nil || req.Context().Value(stdioReceiptResponseKey{}) == nil || response.StatusCode != http.StatusOK {
 		return response, err
@@ -248,8 +251,30 @@ func stdioProxy(ctx context.Context, args []string) error {
 		}()
 	}
 	state := &proxyLeases{active: time.Now(), leases: make(map[string]proxyLease)}
+	server := newStdioProxyServer(remote, state)
+	renewCtx, stopRenewing := context.WithCancel(ctx)
+	defer stopRenewing()
+	go func() {
+		defer stopRenewing()
+		_ = remote.Wait()
+	}()
+	go state.renewPeriodically(renewCtx, *heartbeat, func(ctx context.Context, lease hub.LeaseInput) error {
+		return renewMCPLease(ctx, remote, lease)
+	})
+	err = server.Run(ctx, stdioWindowTransport{&mcp.StdioTransport{}})
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+func newStdioProxyServer(remote *mcp.ClientSession, state *proxyLeases) *mcp.Server {
 	initialized := remote.InitializeResult()
 	capabilities := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+	windows := hub.SupportsMCPWindows(initialized.Capabilities.Experimental[hub.MCPWindowMeta])
+	if windows {
+		capabilities.Experimental = map[string]any{hub.MCPWindowMeta: hub.MCPWindowCapability()}
+	}
 	if initialized.Capabilities.Prompts != nil {
 		capabilities.Prompts = &mcp.PromptCapabilities{}
 	}
@@ -260,21 +285,8 @@ func stdioProxy(ctx context.Context, args []string) error {
 		Instructions: initialized.Instructions,
 		Capabilities: capabilities,
 	})
-	server.AddReceivingMiddleware(forwardStdioRequests(remote, state))
-	renewCtx, stopRenewing := context.WithCancel(ctx)
-	defer stopRenewing()
-	go func() {
-		defer stopRenewing()
-		_ = remote.Wait()
-	}()
-	go state.renewPeriodically(renewCtx, *heartbeat, func(ctx context.Context, lease hub.LeaseInput) error {
-		return renewMCPLease(ctx, remote, lease)
-	})
-	err = server.Run(ctx, &mcp.StdioTransport{})
-	if errors.Is(err, context.Canceled) {
-		return nil
-	}
-	return err
+	server.AddReceivingMiddleware(forwardStdioRequests(remote, state, windows))
+	return server
 }
 
 func renewMCPLease(ctx context.Context, remote *mcp.ClientSession, lease hub.LeaseInput) error {
@@ -389,9 +401,13 @@ func hasStdioToolReceipt(name string, arguments json.RawMessage) bool {
 
 // forwardStdioRequests delegates discovery and authorization to the Hub on each
 // request while preserving local tracking of successful lease operations.
-func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases) mcp.Middleware {
+func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases, windows bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			ctx, window, err := stdioWindowRequest(ctx, req, windows)
+			if err != nil {
+				return nil, err
+			}
 			switch method {
 			case "prompts/list":
 				return remote.ListPrompts(ctx, req.(*mcp.ListPromptsRequest).Params)
@@ -408,6 +424,9 @@ func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases) mcp.Mid
 			case "tools/call":
 				in := req.(*mcp.CallToolRequest).Params
 				params := &mcp.CallToolParams{Name: in.Name, Arguments: in.Arguments}
+				if window {
+					params.Meta = mcp.Meta{hub.MCPWindowMeta: true}
+				}
 				var result *mcp.CallToolResult
 				var err error
 				if hasStdioToolReceipt(in.Name, in.Arguments) {
@@ -421,9 +440,16 @@ func forwardStdioRequests(remote *mcp.ClientSession, state *proxyLeases) mcp.Mid
 				if result == nil {
 					return nil, errors.New("Hub returned no MCP tool result")
 				}
-				state.record(in.Name, in.Arguments, result)
+				// Shared-window hosts renew their own leases. The root's proxy
+				// must never remember a window lease or renew it as the root.
+				if !window {
+					state.record(in.Name, in.Arguments, result)
+				}
 				return result, nil
 			default:
+				if window {
+					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "This MCP method does not accept a window credential."}
+				}
 				return next(ctx, method, req)
 			}
 		}

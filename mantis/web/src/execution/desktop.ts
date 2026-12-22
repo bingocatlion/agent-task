@@ -9,11 +9,18 @@ export type DesktopConnection = { address?: string; session?: number };
 let currentSession: number | undefined;
 let currentAddress = "";
 let transferScope = new AbortController();
+const identityListeners = new Set<() => void>();
+
+export function subscribeExecutionIdentity(listener: () => void) {
+  identityListeners.add(listener);
+  return () => { identityListeners.delete(listener); };
+}
 
 export function invalidateExecutionTransfers() {
   const previous = transferScope;
   transferScope = new AbortController();
   previous.abort();
+  for (const listener of identityListeners) listener();
 }
 
 export function executionTransferSignal(signal?: AbortSignal) {

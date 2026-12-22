@@ -13,12 +13,12 @@ import (
 )
 
 func TestSQLiteReleaseSchemaLifecycle(t *testing.T) {
-	const releaseVersion = 2
+	const releaseVersion = 4
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "execution #1?.sqlite")
 	before, err := executionstorage.AuditSQLite(ctx, path)
 	if err != nil || before.Version != 0 || before.TargetVersion != releaseVersion || len(before.Pending) != releaseVersion ||
-		before.Pending[1].Filename != "002_issue_dispatch_attempts.sql" {
+		before.Pending[3].Filename != "004_run_failure_acknowledgements.sql" {
 		t.Fatalf("unexpected empty audit: %+v (%v)", before, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

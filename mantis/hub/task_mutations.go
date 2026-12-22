@@ -27,12 +27,13 @@ const (
 
 // TaskDraft describes a manually created work item.
 type TaskDraft struct {
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	Priority    int      `json:"priority,omitempty"`
-	Labels      []string `json:"labels,omitempty"`
-	HumanOnly   bool     `json:"human_only,omitempty"`
-	DependsOn   []string `json:"depends_on,omitempty"`
+	Title        string   `json:"title"`
+	Description  string   `json:"description,omitempty"`
+	Priority     int      `json:"priority,omitempty"`
+	Labels       []string `json:"labels,omitempty"`
+	HumanOnly    bool     `json:"human_only,omitempty"`
+	DependsOn    []string `json:"depends_on,omitempty"`
+	ParentTaskID string   `json:"parent_task_id,omitempty"`
 }
 
 // CreateTaskInput adds a standalone work item or attaches one to a plan.
@@ -47,6 +48,7 @@ type CreateTaskInput struct {
 type BatchTaskDraft struct {
 	Ref           string   `json:"ref"`
 	DependsOnRefs []string `json:"depends_on_refs,omitempty"`
+	ParentRef     string   `json:"parent_ref,omitempty"`
 	TaskDraft
 }
 
@@ -114,6 +116,10 @@ func (s *Store) CreateTasks(ctx context.Context, actor Actor, in CreateTasksInpu
 	if err != nil {
 		return CreateTasksResult{}, err
 	}
+	hierarchy := requestsTaskHierarchy(in)
+	if hierarchy && actor.credentialPolicy != "" {
+		return CreateTasksResult{}, credentialPermissionDenied()
+	}
 	key := storage.CommandKey{Project: in.Project, Principal: actor.ID, Kind: "create-tasks", RequestID: in.RequestID}
 	replay := func(tx *sql.Tx) (CreateTasksResult, bool, error) {
 		return replayReturnedPostgresCreation(ctx, tx, actor.ID, in, payload)
@@ -121,6 +127,15 @@ func (s *Store) CreateTasks(ctx context.Context, actor Actor, in CreateTasksInpu
 	return executeTaskCommandWithReplay(ctx, s, actor, key, payload, replay, func(tx *sql.Tx, now int64) (CreateTasksResult, error) {
 		if _, err := s.documentScope(ctx, tx, DocumentScope{Project: in.Project, Change: in.Change}); err != nil {
 			return CreateTasksResult{}, err
+		}
+		if hierarchy {
+			available, err := sqlite.TaskHierarchyAvailable(ctx, tx)
+			if err != nil {
+				return CreateTasksResult{}, err
+			}
+			if !available {
+				return CreateTasksResult{}, fault("STORAGE_UNAVAILABLE", "Task hierarchy requires SQLite migration 065.")
+			}
 		}
 		return insertTaskBatch(ctx, tx, actor.ID, in, now)
 	})
@@ -184,7 +199,7 @@ func validateTaskBatch(actor Actor, in CreateTasksInput) error {
 			}
 		}
 	}
-	return nil
+	return validateTaskParents(in, refs)
 }
 
 // authorizeTaskWrite fences a previously authenticated Agent before a mutation.
@@ -219,6 +234,15 @@ func insertTaskBatch(ctx context.Context, tx *sql.Tx, actor string, in CreateTas
 	}
 	for i, draft := range in.Tasks {
 		id := ids[draft.Ref]
+		parent := draft.ParentTaskID
+		if draft.ParentRef != "" {
+			parent = ids[draft.ParentRef]
+		}
+		if parent != "" {
+			if err := setCreatedTaskParent(ctx, tx, &out.Tasks[i].Task, parent); err != nil {
+				return CreateTasksResult{}, err
+			}
+		}
 		prerequisites := slices.Clone(draft.DependsOn)
 		for _, ref := range draft.DependsOnRefs {
 			prerequisites = append(prerequisites, ids[ref])

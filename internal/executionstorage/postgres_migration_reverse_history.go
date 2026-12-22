@@ -24,6 +24,15 @@ type postgresReverseRun struct {
 }
 
 func checkPostgresReverseClosure(ctx context.Context, tx *sql.Tx, staged postgresMigrationBatchRecord) error {
+	var hasFailureReceipts bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM mantis_execution.execution_run_failure_acknowledgements
+	)`).Scan(&hasFailureReceipts); err != nil {
+		return postgresMigrationStageError("check PostgreSQL reverse failure acknowledgements", err)
+	}
+	if hasFailureReceipts {
+		return errors.New("PostgreSQL reverse source retains Run failure acknowledgement receipts outside the settled-history manifest")
+	}
 	var scope, settled, portable bool
 	err := tx.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) = 1 AND bool_and(id = $1) FROM mantis_execution.projects)

@@ -114,6 +114,18 @@ func (s *Schema) changeReturnCutoverOn(ctx context.Context, writer transactionSt
 			}
 		}
 		if freeze {
+			if err := requireTaskQuestionReturnSupport(ctx, tx, version); err != nil {
+				return err
+			}
+			if err := requireTaskLinkReturnSupport(ctx, tx, version); err != nil {
+				return err
+			}
+			if err := requireTaskHierarchyReturnSupport(ctx, tx, version); err != nil {
+				return err
+			}
+			if err := requireManagedConsoleReturnSupport(ctx, tx, version); err != nil {
+				return err
+			}
 			if err := requireDrainedReturnCutover(ctx, tx); err != nil {
 				return err
 			}

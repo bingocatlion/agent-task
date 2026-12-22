@@ -160,24 +160,30 @@ func (d deps) requireProjectReader(c *gin.Context, projectIDs ...string) bool {
 	return true
 }
 
-func (d deps) requireRunProjectAccess(c *gin.Context, projectID string, write bool) bool {
-	if !d.authRequired() || d.isPlatformAdmin(c.Request) {
-		return true
+func (d deps) runProjectAllowed(r *http.Request, projectID string, write bool) (allowed, loginRequired bool) {
+	if !d.authRequired() || d.isPlatformAdmin(r) {
+		return true, false
 	}
-	user, ok := d.requestUser(c.Request, true)
+	user, ok := d.requestUser(r, true)
 	if !ok {
-		if d.fixedExecution {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
-		}
-		return !d.fixedExecution
+		return !d.fixedExecution, d.fixedExecution
 	}
 	project, found, err := d.projectAccessStore().ProjectMembership(projectID)
 	member := project.HasMember(user.ID)
 	if write {
 		member = project.HasWritableMember(user.ID)
 	}
-	if err == nil && found && (!d.fixedExecution && projectOpen(project) || member) {
+	return err == nil && found && (!d.fixedExecution && projectOpen(project) || member), false
+}
+
+func (d deps) requireRunProjectAccess(c *gin.Context, projectID string, write bool) bool {
+	allowed, loginRequired := d.runProjectAllowed(c.Request, projectID, write)
+	if allowed {
 		return true
+	}
+	if loginRequired {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return false
 	}
 	message := "只有项目成员、项目 Owner 或平台管理员可以查看该项目的内容"
 	if write {
@@ -200,6 +206,7 @@ var guardedRunWrites = map[string]bool{
 	"/api/runs/:id/reject":               true,
 	"/api/runs/:id/retry":                true,
 	"/api/runs/:id/decline-retry":        true,
+	"/api/runs/:id/acknowledge-failure":  true,
 	"/api/runs/:id/cancel":               true,
 	"/api/runs/:id/pause":                true,
 	"/api/runs/:id/resume":               true,

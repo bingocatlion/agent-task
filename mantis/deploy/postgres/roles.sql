@@ -61,4 +61,31 @@ SELECT to_regclass('mantis.legacy_rule_publish_receipts') IS NOT NULL AS has_leg
 \if :has_legacy_rule_receipts
 GRANT INSERT ON mantis.legacy_rule_publish_receipts TO :"runtime_role";
 \endif
+-- SQL 060 permits new provenance and question rows, session exit, and one answer.
+SELECT to_regclass('mantis.session_instances') IS NOT NULL
+    AND to_regclass('mantis.task_questions') IS NOT NULL AS has_task_questions \gset
+\if :has_task_questions
+GRANT INSERT (tenant_id, project_id, agent_id, owner_user_id, session_id, parent_agent_id,
+    registered_by, source, definition_id, started_at)
+ON mantis.session_instances TO :"runtime_role";
+GRANT UPDATE (exited_at) ON mantis.session_instances TO :"runtime_role";
+GRANT INSERT (tenant_id, project_id, id, task_id, attempt, lease_generation, author_id,
+    session_id, recipient_id, body, created_at)
+ON mantis.task_questions TO :"runtime_role";
+GRANT UPDATE (answer, answered_at) ON mantis.task_questions TO :"runtime_role";
+\endif
+-- Keep the role script usable before and after the task link migration.
+SELECT to_regclass('mantis.task_links') IS NOT NULL AS has_task_links \gset
+\if :has_task_links
+GRANT INSERT ON mantis.task_links TO :"runtime_role";
+GRANT UPDATE (revision, deleted_at, deleted_by) ON mantis.task_links TO :"runtime_role";
+\endif
+SELECT to_regclass('mantis.task_hierarchy') IS NOT NULL AS has_task_hierarchy \gset
+\if :has_task_hierarchy
+GRANT INSERT ON mantis.task_hierarchy TO :"runtime_role";
+\endif
+SELECT to_regclass('mantis.managed_console_sessions') IS NOT NULL AS has_managed_console_sessions \gset
+\if :has_managed_console_sessions
+GRANT INSERT ON mantis.managed_console_sessions TO :"runtime_role";
+\endif
 COMMIT;

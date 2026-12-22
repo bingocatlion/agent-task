@@ -11,8 +11,6 @@ import (
 	"mantis.local/mantis/repoidentity"
 )
 
-const writebackSubmissionRevision = "COALESCE(t.return_submission_revision,t.attempt)"
-
 // ReadPlanSource reads the repository binding in the caller's transaction.
 func ReadPlanSource(ctx context.Context, tx *sql.Tx, project, change string) (*storage.TaskPlanSource, error) {
 	var selected storage.TaskPlanSource
@@ -38,7 +36,7 @@ func ListPendingWriteback(ctx context.Context, tx *sql.Tx, project, change strin
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.spec_key,t.fingerprint,q.submission_revision
-		FROM tasks t JOIN writeback_outbox q ON q.task_id=t.id AND q.submission_revision=`+writebackSubmissionRevision+`
+		FROM tasks t JOIN writeback_outbox q ON q.task_id=t.id AND q.submission_revision=`+currentSubmissionRevisionSQL+`
 		WHERE t.project=? AND t.change_key=? AND t.status='done' AND t.source='openspec' AND t.spec_synced=0
 		ORDER BY t.position,t.id`, project, change)
 	if err != nil {
@@ -60,11 +58,11 @@ func ListPendingWriteback(ctx context.Context, tx *sql.Tx, project, change strin
 func ApplyPendingWriteback(ctx context.Context, tx *sql.Tx, project, change string, task storage.PendingTask, conflict bool) (bool, error) {
 	var synced, recordedConflict bool
 	var submission int
-	err := tx.QueryRowContext(ctx, `SELECT t.spec_synced,t.spec_sync_conflict,`+writebackSubmissionRevision+` FROM tasks t
-		LEFT JOIN writeback_outbox q ON q.task_id=t.id AND q.submission_revision=`+writebackSubmissionRevision+`
+	err := tx.QueryRowContext(ctx, `SELECT t.spec_synced,t.spec_sync_conflict,`+currentSubmissionRevisionSQL+` FROM tasks t
+		LEFT JOIN writeback_outbox q ON q.task_id=t.id AND q.submission_revision=`+currentSubmissionRevisionSQL+`
 		WHERE t.project=? AND t.change_key=? AND t.id=? AND t.spec_key=? AND t.fingerprint=?
 		AND t.status='done' AND t.source='openspec' AND (t.spec_synced=1 OR q.task_id IS NOT NULL)
-		AND (`+writebackSubmissionRevision+`=? OR (?=0 AND NOT EXISTS
+		AND (`+currentSubmissionRevisionSQL+`=? OR (?=0 AND NOT EXISTS
 			(SELECT 1 FROM task_notes WHERE task_id=t.id AND kind='review_reject')))`,
 		project, change, task.TaskID, task.Key, task.Fingerprint, task.SubmissionRevision, task.SubmissionRevision).
 		Scan(&synced, &recordedConflict, &submission)

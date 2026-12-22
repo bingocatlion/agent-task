@@ -53,6 +53,7 @@ type Actor struct {
 	rotationReceiptKey [32]byte
 	runtimeCredential  string
 	credentialPolicy   string
+	mcpWindow          *mcpWindowParent
 }
 
 type Project struct {
@@ -95,6 +96,8 @@ type Task struct {
 	Description        string            `json:"description,omitempty"`
 	Labels             []string          `json:"labels,omitempty"`
 	HumanOnly          bool              `json:"human_only,omitempty"`
+	ParentTaskID       string            `json:"parent_task_id,omitempty"`
+	ChildSummary       *TaskChildSummary `json:"child_summary,omitempty"`
 }
 
 type TaskDependency struct {

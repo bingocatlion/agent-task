@@ -269,23 +269,24 @@ func rejectBlockedIssueRun(d *deps, c *gin.Context, runID string) bool {
 		respond(c, err)
 		return true
 	}
-	if run.ID == "" {
-		return false
-	}
-	issueID := strings.TrimSpace(run.ExecutionContext.IssueID)
-	if issueID == "" {
-		return false
-	}
-	issue, found := d.issueStorage().Issue(issueID)
-	if !found {
-		return false
-	}
-	reason := issue.ExecutionBlockedReason()
+	reason := blockedRunIssueReason(d, run)
 	if reason == "" {
 		return false
 	}
 	c.JSON(409, map[string]string{"error": reason})
 	return true
+}
+
+func blockedRunIssueReason(d *deps, run domain.Run) string {
+	issueID := strings.TrimSpace(run.ExecutionContext.IssueID)
+	if run.ID == "" || issueID == "" {
+		return ""
+	}
+	issue, found := d.issueStorage().Issue(issueID)
+	if !found {
+		return ""
+	}
+	return issue.ExecutionBlockedReason()
 }
 
 func taskStatusFromRun(runStatus string) string {

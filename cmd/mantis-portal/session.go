@@ -144,6 +144,11 @@ func validProject(id string) bool {
 
 func (s *teamSessions) request(ctx context.Context, base *url.URL, path, method string, body []byte,
 	public *url.URL, cookie *http.Cookie, bearer string, result any) (int, []*http.Cookie, error) {
+	return s.requestWithConsoleBridge(ctx, base, path, method, body, public, cookie, bearer, result, "")
+}
+
+func (s *teamSessions) requestWithConsoleBridge(ctx context.Context, base *url.URL, path, method string, body []byte,
+	public *url.URL, cookie *http.Cookie, bearer string, result any, bridge string) (int, []*http.Cookie, error) {
 	route, err := url.ParseRequestURI(path)
 	if err != nil {
 		return 0, nil, err
@@ -165,6 +170,9 @@ func (s *teamSessions) request(ctx context.Context, base *url.URL, path, method 
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if bridge != "" {
+		req.Header.Set(consoleBridgeHeader, bridge)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -316,21 +324,39 @@ func (p *portal) teamSession(w http.ResponseWriter, r *http.Request) {
 	portalJSON(w, http.StatusOK, result)
 }
 
-func (p *portal) teamHub(w http.ResponseWriter, r *http.Request) {
-	project, route, found := strings.Cut(strings.TrimPrefix(r.URL.Path, teamHubPrefix), "/")
-	if !found || !validProject(project) || !strings.HasPrefix(route, "api/hub/v1/") {
-		http.NotFound(w, r)
-		return
+const taskLinkPeerHeader = "X-Mantis-Peer-Authorization"
+const taskLinkPeerSelector = "peer_project"
+
+func taskLinkPeerRead(method, route, project string) bool {
+	switch method {
+	case http.MethodPost:
+		return route == "api/hub/v1/projects/task-link-activity"
+	case http.MethodGet:
+		fields := strings.Split(route, "/")
+		return len(fields) == 9 && fields[3] == "projects" && fields[4] == project &&
+			fields[5] == "tasks" && validProject(fields[6]) && fields[7] == "links" && validProject(fields[8])
+	default:
+		return false
 	}
+}
+
+type teamHubProjectAccess struct {
+	user   executionIdentity
+	cookie *http.Cookie
+	member teamMember
+	token  string
+}
+
+func (p *portal) requireTeamHubProject(w http.ResponseWriter, r *http.Request, project string) (teamHubProjectAccess, bool) {
 	session, cookie, status := p.authorizeSession(r)
 	if status != http.StatusOK {
 		sessionError(w, status, "Sign in to the execution site")
-		return
+		return teamHubProjectAccess{}, false
 	}
 	member, err := p.sessions.member(session.User)
 	if err != nil {
 		sessionError(w, http.StatusServiceUnavailable, "Team membership is unavailable")
-		return
+		return teamHubProjectAccess{}, false
 	}
 	var grant projectGrant
 	for _, candidate := range member.Projects {
@@ -341,26 +367,63 @@ func (p *portal) teamHub(w http.ResponseWriter, r *http.Request) {
 	}
 	if grant.HubProject == "" {
 		sessionError(w, http.StatusForbidden, "Team project access denied")
-		return
+		return teamHubProjectAccess{}, false
 	}
 	status, _, err = p.sessions.request(r.Context(), p.sessions.execution, "/api/projects/"+grant.ExecutionProject,
 		http.MethodGet, nil, p.origin(r), cookie, "", nil)
 	if err != nil || status >= 500 {
 		sessionError(w, http.StatusBadGateway, "Execution project authorization is unavailable")
-		return
+		return teamHubProjectAccess{}, false
 	}
 	if status != http.StatusOK {
 		sessionError(w, http.StatusForbidden, "Team project access denied")
-		return
+		return teamHubProjectAccess{}, false
 	}
 	token, status := p.sessions.hubToken(r.Context(), grant)
 	if status != http.StatusOK {
 		sessionError(w, status, "Hub project access denied")
+		return teamHubProjectAccess{}, false
+	}
+	return teamHubProjectAccess{user: session.User, cookie: cookie, member: member, token: token}, true
+}
+
+func (p *portal) teamHub(w http.ResponseWriter, r *http.Request) {
+	project, route, found := strings.Cut(strings.TrimPrefix(r.URL.Path, teamHubPrefix), "/")
+	if !found || !validProject(project) || !strings.HasPrefix(route, "api/hub/v1/") {
+		http.NotFound(w, r)
+		return
+	}
+	access, ok := p.requireTeamHubProject(w, r, project)
+	if !ok {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	scoped := r.Clone(r.Context())
-	scoped.Header.Set("Authorization", "Bearer "+token)
+	scoped.Header.Set("Authorization", "Bearer "+access.token)
+	// Only the Portal may supply a peer credential. An unverified selector
+	// has the same upstream behavior as an omitted selector.
+	scoped.Header.Del(taskLinkPeerHeader)
+	query := scoped.URL.Query()
+	peers := query[taskLinkPeerSelector]
+	if len(peers) != 0 {
+		query.Del(taskLinkPeerSelector)
+		scoped.URL.RawQuery = query.Encode()
+	}
+	if len(peers) == 1 && peers[0] != project && validProject(peers[0]) && taskLinkPeerRead(r.Method, route, project) {
+		for _, peer := range access.member.Projects {
+			if peer.HubProject != peers[0] {
+				continue
+			}
+			status, _, err := p.sessions.request(r.Context(), p.sessions.execution, "/api/projects/"+peer.ExecutionProject,
+				http.MethodGet, nil, p.origin(r), access.cookie, "", nil)
+			if err == nil && status == http.StatusOK {
+				if peerToken, status := p.sessions.hubToken(r.Context(), peer); status == http.StatusOK {
+					scoped.Header.Set(taskLinkPeerHeader, "Bearer "+peerToken)
+				}
+			}
+			break
+		}
+	}
 	// The portal has already checked the browser origin and replaced its
 	// session with a scoped service credential for the internal Hub hop.
 	scoped.Header.Del("Origin")

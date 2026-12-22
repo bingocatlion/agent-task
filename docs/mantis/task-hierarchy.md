@@ -1,0 +1,9 @@
+# Task hierarchy in Mantis Hub
+
+The Hub advertises `task_hierarchy` in `GET /api/hub/v1/capabilities` after SQLite migration 065 or the audited PostgreSQL migration 062. Apply the PostgreSQL runtime roles after upgrading.
+
+Use the existing MCP tools `create_task` and `create_tasks`, or the REST commands `POST /api/hub/v1/tasks/create` and `POST /api/hub/v1/tasks/create-batch`. Set `parent_task_id` on a new task to attach it to an existing task in the same project. In a batch, `parent_ref` can instead name another draft's `ref`, including a draft later in the same batch. Supply one parent reference per child. Each relationship is written with the new task and its original command receipt. Reuse the original request ID and body after an uncertain response.
+
+The current task detail, project task list, and board snapshot can return `parent_task_id` and `child_summary`. The latter counts direct children by their current `todo`, `doing`, `review`, `done`, and `blocked` states. Its `status` is the first present state in the order `doing`, `blocked`, `todo`, `review`, `done`. A parent with no children has no summary. Each child still has its own status, claims, reviews, and dependencies. The parent keeps its own lifecycle. To wait for a child before acquiring its parent, declare the prerequisite explicitly.
+
+Relationships are assigned at creation and may span change groups within the project. Project-wide readers can see the relationships and counts. Exact-resource credential policies omit hierarchy fields, even when they authorize reading the returned task. Existing tasks retain their current fields and are eligible parents. MongoDB and ScyllaDB reject native parents. Cross-engine cutover refuses to omit SQLite or PostgreSQL hierarchy records. A PostgreSQL return also refuses to discard native creation receipts that contain those relationships.

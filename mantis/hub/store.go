@@ -176,6 +176,10 @@ func (s *Store) Authenticate(ctx context.Context, key, ownerKey string) (Actor, 
 	if subtle.ConstantTimeCompare([]byte(digest), []byte(hash(ownerKey))) == 1 {
 		return Actor{ID: "owner", Name: "Owner", Owner: true, rotationReceiptKey: storage.CredentialRotationKey(key)}, nil
 	}
+	return s.authenticateAgent(ctx, key, digest)
+}
+
+func (s *Store) authenticateAgent(ctx context.Context, key, digest string) (Actor, error) {
 	identity, err := sqlite.ReadAgentIdentity(ctx, s.db, digest, s.now().UnixMilli())
 	a := runtimeActor(identity.RuntimeActor, "")
 	a.credentialHash, a.claimReceiptKey = digest, claimReceiptKey(key)
@@ -314,8 +318,14 @@ func requireActive(ctx context.Context, tx *sql.Tx, actor Actor, now int64) erro
 	if errors.Is(err, sql.ErrNoRows) {
 		return fault("UNAUTHORIZED", "The Agent credential is no longer valid.")
 	}
-	if err == nil && !storage.AllowsCredentialOperation(ctx, policy, actor.Project) {
+	if err != nil {
+		return err
+	}
+	if !storage.AllowsCredentialOperation(ctx, policy, actor.Project) {
 		return credentialPermissionDenied()
 	}
-	return err
+	if actor.mcpWindow != nil {
+		return checkMCPWindow(ctx, tx, actor, now)
+	}
+	return nil
 }

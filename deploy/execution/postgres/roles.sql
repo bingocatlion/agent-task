@@ -21,6 +21,15 @@ REVOKE ALL ON mantis_execution.execution_migration_cutover FROM :"runtime_role";
 REVOKE ALL ON FUNCTION mantis_execution.execution_migration_runtime_allowed() FROM PUBLIC, :"backup_role";
 GRANT EXECUTE ON FUNCTION mantis_execution.execution_migration_runtime_allowed() TO :"runtime_role";
 \endif
+SELECT to_regclass('mantis_execution.execution_run_failure_acknowledgements') IS NOT NULL AS has_failure_acknowledgements \gset
+\if :has_failure_acknowledgements
+REVOKE INSERT, UPDATE, DELETE ON mantis_execution.execution_run_failure_episodes FROM :"runtime_role";
+REVOKE UPDATE, DELETE ON mantis_execution.execution_run_failure_acknowledgements FROM :"runtime_role";
+REVOKE ALL ON FUNCTION mantis_execution.execution_record_run_failure_episode(),
+    mantis_execution.execution_record_failed_node_change(),
+    mantis_execution.execution_lock_run_failure_episode(text) FROM PUBLIC, :"runtime_role", :"backup_role";
+GRANT EXECUTE ON FUNCTION mantis_execution.execution_lock_run_failure_episode(text) TO :"runtime_role";
+\endif
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA mantis_execution TO :"runtime_role";
 GRANT SELECT ON ALL TABLES IN SCHEMA mantis_execution TO :"backup_role";
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA mantis_execution TO :"backup_role";
@@ -34,6 +43,11 @@ REVOKE ALL ON SCHEMA mantis_execution FROM :"cutover_role";
 REVOKE ALL ON ALL TABLES IN SCHEMA mantis_execution FROM :"cutover_role";
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA mantis_execution FROM :"cutover_role";
 REVOKE ALL ON FUNCTION mantis_execution.execution_migration_runtime_allowed() FROM :"cutover_role";
+\if :has_failure_acknowledgements
+REVOKE ALL ON FUNCTION mantis_execution.execution_record_run_failure_episode(),
+    mantis_execution.execution_record_failed_node_change(),
+    mantis_execution.execution_lock_run_failure_episode(text) FROM :"cutover_role";
+\endif
 GRANT USAGE ON SCHEMA mantis_execution TO :"cutover_role";
 GRANT SELECT ON mantis_execution.mantis_execution_schema_history, mantis_execution.execution_migration_batches,
     mantis_execution.execution_migration_cutover TO :"cutover_role";

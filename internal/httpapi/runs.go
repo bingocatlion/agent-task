@@ -501,6 +501,21 @@ func (h *runsHandlers) fixedRunList(c *gin.Context) {
 	c.JSON(http.StatusOK, runSummaries(runs))
 }
 
+// runReadProjection describes the current authorized scope without changing
+// the frozen execution context on a historical Run.
+type runReadProjection struct {
+	domain.Run
+	EffectiveProjectID string `json:"effectiveProjectId,omitempty"`
+}
+
+func authorizedRunProject(c *gin.Context, runID string) string {
+	value, _ := c.Get(runAccessContextKey)
+	if access, ok := value.(runstore.Access); ok && access.ID == runID && !access.PersonalWorkspace {
+		return access.ProjectID
+	}
+	return ""
+}
+
 func (h *runsHandlers) run(c *gin.Context) {
 	id := c.Param("id")
 	if h.native != nil && c.FullPath() == "/api/runs/:id/approve" {
@@ -521,7 +536,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 				c.JSON(404, map[string]string{"error": "run not found"})
 				return
 			}
-			c.JSON(200, publicRun(v, false))
+			c.JSON(200, runReadProjection{Run: publicRun(v, false), EffectiveProjectID: authorizedRunProject(c, id)})
 			return
 		}
 		if err := h.engine.DeleteRun(id); err != nil {
@@ -625,7 +640,7 @@ func (h *runsHandlers) run(c *gin.Context) {
 		// interrupted response after access is revoked.
 		c.Writer.Header().Del("Content-Encoding")
 		c.Header("Cache-Control", "private, no-store, no-transform")
-		reader := authorizedArtifactReader{ReadSeeker: body, allowed: h.runTransferAccess(c.Request, id)}
+		reader := authorizedArtifactReader{ReadSeeker: body, allowed: h.runTransferAccess(c.Request, id, "")}
 		http.ServeContent(c.Writer, c.Request, artifactFileName(artifact), time.Time{}, reader)
 	case "/api/runs/:id/approve":
 		var req domain.HumanDecision

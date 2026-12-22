@@ -85,7 +85,11 @@ const (
 	runnerProgressObservationVersion  = 57
 	expiryBatchVersion                = 58
 	taskNoteCursorIndexVersion        = 59
-	latestSchemaVersion               = taskNoteCursorIndexVersion
+	taskQuestionsSchemaVersion        = 60
+	taskLinksSchemaVersion            = 61
+	taskHierarchySchemaVersion        = 62
+	managedConsoleSchemaVersion       = 63
+	latestSchemaVersion               = managedConsoleSchemaVersion
 )
 
 type Options struct {
@@ -413,6 +417,14 @@ func (s *Schema) applyTransactionalMigration(ctx context.Context, conn *pgx.Conn
 			check = checkRunnerProgressObservation
 		case expiryBatchVersion:
 			check = checkExpiryBatchCatalog
+		case taskQuestionsSchemaVersion:
+			check = checkTaskQuestionCatalog
+		case taskLinksSchemaVersion:
+			check = checkTaskLinkCatalog
+		case taskHierarchySchemaVersion:
+			check = checkTaskHierarchyCatalog
+		case managedConsoleSchemaVersion:
+			check = checkManagedConsoleCatalog
 		case cutoverNoteReceiptsVersion, cutoverCheckpointReceiptsVersion, cutoverHeartbeatReceiptsVersion:
 			check = func(ctx context.Context, db catalog) error { return checkCutoverTaskReceiptKinds(ctx, db, version) }
 		}

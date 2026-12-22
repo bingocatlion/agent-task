@@ -3,6 +3,7 @@ package hub
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -183,8 +184,12 @@ func validateContentType(w http.ResponseWriter, r *http.Request) bool {
 
 // boundMCPBody catches oversize chunked requests before the MCP SDK reads them.
 func boundMCPBody(w http.ResponseWriter, r *http.Request) bool {
+	window := len(r.Header.Values(MCPWindowAuthorizationHeader)) != 0
 	if r.Method != http.MethodPost {
-		return true
+		if window {
+			writeFault(w, invalidMCPWindow())
+		}
+		return !window
 	}
 	if r.ContentLength > mcpRequestBodyLimit {
 		writeFault(w, fault("TOO_LARGE", "MCP body exceeds the Hub limit."))
@@ -202,6 +207,54 @@ func boundMCPBody(w http.ResponseWriter, r *http.Request) bool {
 		}
 		return false
 	}
+	if mcpWindowControlRequest(raw, window) {
+		writeFault(w, invalidMCPWindow())
+		return false
+	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	return true
+}
+
+// The MCP transport handles some connection controls before method middleware.
+// Reject a marked control even when an upstream dropped the proof header.
+func mcpWindowControlRequest(raw []byte, proof bool) bool {
+	if !proof && !bytes.Contains(raw, []byte(MCPWindowMeta)) && bytes.IndexByte(raw, '\\') < 0 {
+		// Without the literal marker or a JSON escape it cannot be present.
+		return false
+	}
+	if body := bytes.TrimSpace(raw); len(body) > 0 && body[0] == '[' {
+		if proof {
+			return true
+		}
+		var batch []json.RawMessage
+		if json.Unmarshal(body, &batch) != nil {
+			return false
+		}
+		for _, item := range batch {
+			if _, marked := mcpWindowRequest(item); marked {
+				return true
+			}
+		}
+		return false
+	}
+	request, marked := mcpWindowRequest(raw)
+	return (proof || marked) && (!IsMCPWindowMethod(request.Method) ||
+		len(request.ID) == 0 || bytes.Equal(request.ID, []byte("null")))
+}
+
+type mcpWindowMessage struct {
+	Method string          `json:"method"`
+	ID     json.RawMessage `json:"id"`
+	Params json.RawMessage `json:"params"`
+}
+
+func mcpWindowRequest(raw []byte) (mcpWindowMessage, bool) {
+	var request mcpWindowMessage
+	_ = json.Unmarshal(raw, &request)
+	var params struct {
+		Meta map[string]json.RawMessage `json:"_meta"`
+	}
+	_ = json.Unmarshal(request.Params, &params)
+	_, marked := params.Meta[MCPWindowMeta]
+	return request, marked
 }

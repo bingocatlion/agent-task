@@ -15,8 +15,10 @@ func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.Project
 	err := retryTaskTransaction(ctx, func() error {
 		var authority pgx.Batch
 		authority.BeginTx(pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		var includeHierarchy bool
 		authority.Queue(projectSnapshotAuthorizationSQL, key.Tenant, credentialDigest(token)).QueryRow(func(row pgx.Row) error {
-			_, _, err := scanProjectSnapshotActor(ctx, key, row)
+			actor, _, err := scanProjectSnapshotActor(ctx, key, row)
+			includeHierarchy = err == nil && actor.CredentialPolicy == ""
 			return err
 		})
 
@@ -41,6 +43,11 @@ func (s *Schema) SnapshotRuntimeProject(ctx context.Context, key storage.Project
 				Query(func(rows pgx.Rows) error {
 					return attachRuntimeProjectDependencies(rows, board.Tasks)
 				})
+			if includeHierarchy {
+				batch.Queue(runtimeTaskHierarchyRowsSQL, key.Tenant, key.Project, "").Query(func(rows pgx.Rows) error {
+					return attachRuntimeTaskHierarchy(rows, board.Tasks)
+				})
+			}
 			// This batch only reads. If decoding fails, draining COMMIT cannot
 			// persist a partial mutation and the caller receives no snapshot.
 			batch.Queue("commit").Exec(func(tag pgconn.CommandTag) error {

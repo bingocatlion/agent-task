@@ -153,6 +153,8 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	var store *hub.Store
+	var teamConsoleRegistrar consoleSessionRegistrar
+	var postgresPortalRuntime *hub.PostgresRuntime
 	var handler http.Handler
 	var reapLeases func(context.Context) (int64, error)
 	var expireRegistrations func(context.Context) (int64, error)
@@ -216,6 +218,13 @@ func serve(ctx context.Context, args []string) error {
 		dispatchScheduler = schedule
 		handler, reapLeases = runtime.ManagedRunnerHandler(endpoint.base, process, verify), runtime.Reap
 		expireRegistrations = runtime.ExpireRegistrations
+		if *driver == "postgres" {
+			postgresPortalRuntime = runtime
+			ownerKey := os.Getenv("MANTIS_OWNER_TOKEN")
+			teamConsoleRegistrar = func(ctx context.Context, in hub.AgentInput, session hub.InstanceRegistration) (hub.IssuedAgent, error) {
+				return runtime.RegisterConsoleSession(ctx, ownerKey, in, session)
+			}
+		}
 	case "scylladb":
 		if *lease != hub.DefaultLease {
 			return errors.New("the ScyllaDB task runtime requires the default lease duration")
@@ -238,10 +247,27 @@ func serve(ctx context.Context, args []string) error {
 		return fmt.Errorf("unknown database driver %q", *driver)
 	}
 	if file := os.Getenv("MANTIS_CONSOLE_ACCOUNTS_FILE"); file != "" {
-		if store == nil {
-			return errors.New("console account registration currently requires SQLite")
+		switch {
+		case store != nil:
+			handler, err = consoleRegistrationHandler(store, os.Getenv("MANTIS_OWNER_TOKEN"), file, handler)
+		case teamConsoleRegistrar != nil:
+			handler, err = withConsoleRegistration(file, handler, teamConsoleRegistrar)
+		default:
+			return errors.New("console account registration currently requires SQLite or PostgreSQL")
 		}
-		handler, err = consoleRegistrationHandler(store, os.Getenv("MANTIS_OWNER_TOKEN"), file, handler)
+		if err != nil {
+			return err
+		}
+	}
+	if file := os.Getenv("MANTIS_CONSOLE_PORTAL_KEY_FILE"); file != "" {
+		switch {
+		case store != nil:
+			handler, err = hub.WithManagedConsolePortal(ctx, store, os.Getenv("MANTIS_OWNER_TOKEN"), file, handler)
+		case postgresPortalRuntime != nil:
+			handler, err = postgresPortalRuntime.WithManagedConsolePortal(ctx, file, handler)
+		default:
+			return errors.New("Portal console self-service currently requires SQLite or PostgreSQL")
+		}
 		if err != nil {
 			return err
 		}

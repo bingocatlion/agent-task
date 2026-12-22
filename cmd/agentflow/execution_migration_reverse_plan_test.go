@@ -185,6 +185,14 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	reject(readerDSN, runtimeRole, "active execution")
 	execAdmin(`UPDATE mantis_execution.runs SET owner_instance_id = NULL, lease_until = NULL WHERE id = $1`, rootID)
 
+	// Audit receipts can survive a settled Run and have no representation in
+	// the frozen reverse manifest. Refuse until the source has a portable path.
+	execAdmin(`INSERT INTO mantis_execution.execution_run_failure_acknowledgements
+		(project_id, run_id, failure_id, node_id, node_attempt, rework_count, actor_id, execution_generation, run_revision, acknowledged_at)
+		VALUES ($1, $2, repeat('a', 32), '', 0, 0, 41, 0, 1, clock_timestamp())`, plan.migrationProject, rootID)
+	reject(readerDSN, runtimeRole, "Run failure acknowledgement receipts outside the settled-history manifest")
+	execAdmin(`DELETE FROM mantis_execution.execution_run_failure_acknowledgements WHERE run_id = $1`, rootID)
+
 	original, encoded := read()
 	wantFormat, wantTasks, wantAttempts := "sha256/sql-settled-history-manifest-v1", 1, 0
 	if postgresAbandonment != nil {

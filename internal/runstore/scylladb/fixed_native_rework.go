@@ -63,8 +63,7 @@ func (r *RunsRepo) RejectFixedNativeRun(ctx context.Context, runID, projectID st
 			return domain.Run{}, err
 		}
 		previous, gate := command.nativeScript, command.nativeApproval
-		if command.run.Status != "waiting" || gate == nil || gate.Decision != nil || previous == nil || previous.Result == nil || gate.NodeID != req.NodeID ||
-			req.Expected.Status != "waiting_approval" || req.Expected.Attempt != previous.nodeAttempt() || req.Expected.ReworkCount != 0 {
+		if !command.pendingNativeApprovalMatches(req.NodeID, req.Expected) || previous.Result == nil {
 			return domain.Run{}, runstore.ErrRunDecisionStale
 		}
 		// A chain gate has no return edge. A targeted request must never be

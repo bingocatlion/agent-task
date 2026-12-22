@@ -5,6 +5,7 @@ import {
 } from "@mui/material";
 import { LoadFeedback, MantisHeader, useShell } from "../Shell";
 import { teamPortal } from "../portal";
+import type { InboxRunFocus } from "../actionInboxNavigation";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { executionApi } from "./api";
 import { PortalSignIn } from "./PortalSignIn";
@@ -32,12 +33,13 @@ const sessionLoad = async (signal: AbortSignal) => {
 
 const loadEmbeddedSession = (signal: AbortSignal) => executionApi.session({ signal });
 
-export function ExecutionWorkspace({ embeddedProject, backToTask, showTaskBoard, sharedSession = false, runHref }: {
+export function ExecutionWorkspace({ embeddedProject, backToTask, showTaskBoard, sharedSession = false, runHref, inboxFocus }: {
   embeddedProject?: string;
   backToTask?: () => void;
   showTaskBoard?: () => void;
   sharedSession?: boolean;
   runHref?: RunHref;
+  inboxFocus?: InboxRunFocus;
 } = {}) {
   const { t } = useShell();
   const route = useRoute();
@@ -45,6 +47,7 @@ export function ExecutionWorkspace({ embeddedProject, backToTask, showTaskBoard,
   const session = useQuery(embedded && !teamPortal ? loadEmbeddedSession : sessionLoad, 6000);
   const signedIn = Boolean(session.value?.user && !session.value.user.isGuest);
   const allowed = session.value && (session.value.authRequired === false || signedIn);
+  const inboxActorChanged = inboxFocus?.actorId !== undefined && session.value?.user?.id !== inboxFocus.actorId;
   const sessionKey = allowed ? String(session.value?.user?.id ?? "local") : "";
   const projects = useQuery(useCallback((signal: AbortSignal) => sessionKey
     ? executionApi.projects.list({ signal }) : Promise.resolve([]), [sessionKey]), sessionKey ? 4000 : 0);
@@ -86,7 +89,11 @@ export function ExecutionWorkspace({ embeddedProject, backToTask, showTaskBoard,
               </Stack>
             </Paper>
           )}
-          {allowed && (
+          {allowed && inboxActorChanged && <Stack spacing={1}>
+            <LoadFeedback error={t("账号已变更。请返回待处理列表。", "The account changed. Return to the action inbox.")} />
+            <Button onClick={inboxFocus?.returnToInbox} sx={{ alignSelf: "flex-start" }}>{t("返回待处理", "Back to action inbox")}</Button>
+          </Stack>}
+          {allowed && !inboxActorChanged && (
             <>
               <Stack direction={{ xs: "column", md: "row" }} spacing={1.5}
                 sx={{ justifyContent: "space-between", alignItems: { md: "end" } }}>
@@ -132,7 +139,7 @@ export function ExecutionWorkspace({ embeddedProject, backToTask, showTaskBoard,
                 {!unavailableScope && visibleProjects && (!embedded || project) && session.value && (route.section === "runs" || route.section === "approvals") &&
                   <Runs key={route.section} approvals={route.section === "approvals"} id={route.id}
                     session={session.value} project={project} projects={visibleProjects}
-                    expectedProject={embeddedProject} node={route.node} runHref={runHref} />}
+                    expectedProject={embeddedProject} node={route.node} runHref={runHref} inboxFocus={inboxFocus} />}
               </Box>
             </>
           )}

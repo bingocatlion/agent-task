@@ -589,3 +589,24 @@ test("TypeScript SDK reads the original workspace sync receipt after losing the 
     error instanceof MantisSdkError && error.status === 409 && error.code === "CONFLICT");
   assert.deepEqual(await owner.events(project, beforeReviewLookup), { items: [], next_cursor: beforeReviewLookup });
 });
+
+test("reads the project pending reviews page with its cursor and cancellation signal", async () => {
+  const controller = new AbortController();
+  const page = {
+    items: [{ project: "demo", task_id: "task-2", title: "Submitted", submission_revision: 3 }],
+    next_cursor: "second-page",
+  };
+  const { hub } = createMantisClient({
+    baseUrl: "https://example.test",
+    fetch: async (url, options) => {
+      const path = new URL(url);
+      assert.equal(path.pathname, "/api/hub/v1/projects/demo/pending-reviews");
+      assert.equal(path.searchParams.get("cursor"), "first-page");
+      assert.equal(path.searchParams.get("limit"), "20");
+      assert.equal(options.method, "GET");
+      assert.equal(options.signal.aborted, false);
+      return Response.json(page);
+    },
+  });
+  assert.deepEqual(await hub.pendingReviews("demo", { cursor: "first-page", limit: 20 }, { signal: controller.signal }), page);
+});

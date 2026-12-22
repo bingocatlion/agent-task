@@ -12,6 +12,8 @@ import { portalSignInHref, readPortalConfig, readPortalSession, teamPortalProtoc
 export type TeamWorkspaceContext = {
   project: string;
   projects: HubProject[];
+  login: string;
+  consoleSessions: boolean;
   logout(): Promise<void>;
 };
 
@@ -25,10 +27,13 @@ export function PortalSession({ render }: { render(team?: TeamWorkspaceContext):
       "This team workbench uses an incompatible protocol. Check the web and server versions.",
     )} retry={setup.refresh} />;
   }
-  return setup.value.team_session ? <SignedPortal render={render} /> : render();
+  return setup.value.team_session ? <SignedPortal render={render} consoleSessions={setup.value.console_sessions === true} /> : render();
 }
 
-function SignedPortal({ render }: { render(team: TeamWorkspaceContext): React.ReactNode }) {
+function SignedPortal({ render, consoleSessions }: {
+  render(team: TeamWorkspaceContext): React.ReactNode;
+  consoleSessions: boolean;
+}) {
   const { t } = useShell();
   const session = useQuery(readPortalSession, 5000);
   const [hash, setHash] = useState(location.hash);
@@ -63,7 +68,7 @@ function SignedPortal({ render }: { render(team: TeamWorkspaceContext): React.Re
   const projects = session.value?.projects ?? [];
   const project = requested ? projects.find(item => item.id === requested)?.id : projects[0]?.id;
   if (session.value?.authenticated && project && !signingOut && !error) {
-    return render({ project, projects, logout });
+    return render({ project, projects, login: session.value.login ?? "", consoleSessions, logout });
   }
 
   return <>

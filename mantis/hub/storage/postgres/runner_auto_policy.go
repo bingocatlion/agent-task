@@ -11,10 +11,10 @@ import (
 
 const scheduledRunnerAgent = `FROM mantis.project_grants g
 	JOIN mantis.agents a ON (a.tenant_id,a.id)=(g.tenant_id,g.agent_id)
-	JOIN mantis.agent_tokens c ON (c.tenant_id,c.agent_id)=(a.tenant_id,a.id)
+	JOIN mantis.agent_tokens c ON (c.tenant_id,c.agent_id)=(a.tenant_id,a.id)` + managedConsoleCredentialReadJoins + `
 	WHERE g.enabled AND NOT g.is_owner AND NOT g.reviewer AND g.scope IN ('write','admin')
 	AND COALESCE(c.project_id,a.home_project)=g.project_id AND c.channel IN ('both','rest') AND c.permission_policy=''
-	AND a.disabled_at IS NULL AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp()`
+	AND a.disabled_at IS NULL AND c.revoked_at IS NULL AND ` + managedConsoleSubjectDeadlineSQL + `>clock_timestamp()`
 
 func (s *Schema) ReadRunnerAutoPolicy(ctx context.Context, key storage.ProjectKey, credential string) (storage.AutoDispatchPolicy, error) {
 	var out storage.AutoDispatchPolicy

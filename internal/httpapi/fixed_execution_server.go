@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/cipher"
 	"errors"
 	"io/fs"
 	"net"
@@ -290,6 +291,15 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		}
 	}
 	g.GET("/api/runs", run.runs)
+	var actionInboxCursor cipher.AEAD
+	if _, nativeInbox := native.(*scyllaFixedRunCommands); nativeInbox && sessionSecret != "" {
+		var err error
+		actionInboxCursor, err = runInboxCursorCipher(sessionSecret)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	g.GET("/api/runs/action-inbox", run.runActionInbox(actionInboxCursor))
 	g.POST("/api/runs", run.runs)
 	g.POST("/api/runs/dispatch", run.runs)
 	g.GET("/api/runs/by-dispatch-key/:key", run.runByDispatchKey)

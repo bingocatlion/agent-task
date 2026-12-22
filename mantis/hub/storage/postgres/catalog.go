@@ -260,6 +260,26 @@ func (s *Schema) inspect(ctx context.Context, db catalog) (storage.MigrationStat
 			return status, err
 		}
 	}
+	if status.Version >= taskQuestionsSchemaVersion {
+		if err := checkTaskQuestionCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	}
+	if status.Version >= taskLinksSchemaVersion {
+		if err := checkTaskLinkCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	}
+	if status.Version >= managedConsoleSchemaVersion {
+		if err := checkManagedConsoleCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	}
+	if status.Version >= taskHierarchySchemaVersion {
+		if err := checkTaskHierarchyCatalog(ctx, db); err != nil {
+			return status, err
+		}
+	}
 	if status.Version >= taskNoteCursorIndexVersion {
 		if err := taskNotesCursorIndex.require(ctx, db); err != nil {
 			return status, err

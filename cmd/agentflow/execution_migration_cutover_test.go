@@ -116,6 +116,9 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		} {
 			execAdmin(sql)
 		}
+		for _, statement := range postgresFailureFixtureRuntimeGrants(roleName) {
+			execAdmin(statement)
+		}
 	}
 	grantRuntime(runtimeRole)
 	for _, sql := range []string{

@@ -16,6 +16,9 @@ func replayReturnedPostgresCreation(ctx context.Context, tx *sql.Tx, principal s
 	if err != nil || !found {
 		return CreateTasksResult{}, false, err
 	}
+	if requestsTaskHierarchy(in) {
+		return CreateTasksResult{}, true, fault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
 	batch := runtimeTaskBatch(storage.TaskAccess{ProjectKey: storage.ProjectKey{Tenant: tenant, Project: in.Project}}, in, payload)
 	fingerprint, single, err := batch.CreationReceiptFingerprint()
 	if err != nil {

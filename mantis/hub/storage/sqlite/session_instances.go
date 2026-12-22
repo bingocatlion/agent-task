@@ -62,3 +62,23 @@ func MarkInstanceExit(ctx context.Context, tx *sql.Tx, id string, now int64) err
 	_, err := tx.ExecContext(ctx, "UPDATE session_instances SET exited_at=? WHERE agent_id=?", now, id)
 	return err
 }
+
+// CheckLiveWindowPair binds two current primary credentials to the same live
+// account session. IDs and other host metadata alone never grant this access.
+func CheckLiveWindowPair(ctx context.Context, tx *sql.Tx, project, rootID, rootDigest, windowID, windowDigest string, now int64) error {
+	var valid int
+	return tx.QueryRowContext(ctx, `SELECT 1
+		FROM session_instances w
+		JOIN session_instances p ON p.agent_id=w.parent_agent_id AND p.project=w.project
+			AND p.owner_user_id=w.owner_user_id AND p.session_id=w.session_id
+		JOIN agents wa ON wa.id=w.agent_id
+		JOIN agents pa ON pa.id=p.agent_id
+		JOIN agent_credential_access wc ON wc.agent_id=w.agent_id AND wc.project=w.project AND wc.token_hash=wa.token_hash
+		JOIN agent_credential_access pc ON pc.agent_id=p.agent_id AND pc.project=p.project AND pc.token_hash=pa.token_hash
+		WHERE w.agent_id=? AND w.project=? AND p.agent_id=? AND p.parent_agent_id IS NULL
+			AND w.exited_at IS NULL AND p.exited_at IS NULL AND wc.token_hash=? AND pc.token_hash=?
+			AND wc.expires>? AND pc.expires>? AND wc.channel IN ('both','mcp') AND pc.channel IN ('both','mcp')
+			AND wc.scope=pc.scope AND wc.reviewer=0 AND pc.reviewer=0
+			AND wc.permission_policy='' AND pc.permission_policy=''`,
+		windowID, project, rootID, windowDigest, rootDigest, now, now).Scan(&valid)
+}

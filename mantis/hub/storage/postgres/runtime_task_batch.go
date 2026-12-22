@@ -17,9 +17,26 @@ func (s *Schema) CreateRuntimeTasks(ctx context.Context, in storage.RuntimeTaskB
 }
 
 func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionStarter, in storage.RuntimeTaskBatch) ([]storage.RuntimeTask, error) {
+	return s.createRuntimeTaskBatchOn(ctx, writer, in, nil)
+}
+
+func (s *Schema) createRuntimeTaskBatchOn(ctx context.Context, writer transactionStarter, in storage.RuntimeTaskBatch,
+	parents []storage.RuntimeTaskParent,
+) ([]storage.RuntimeTask, error) {
 	fingerprint, single, err := in.CreationReceiptFingerprint()
+	if len(parents) != 0 {
+		fingerprint, err = hierarchyTaskCreationFingerprint(in.InputSHA256, parents)
+		single = false
+	}
 	if err != nil {
 		return nil, err
+	}
+	authorize := func(tx pgx.Tx) (storage.RuntimeActor, time.Time, error) {
+		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
+		if err == nil && len(parents) != 0 && actor.CredentialPolicy != "" {
+			err = claimFault("FORBIDDEN", "Task hierarchy requires project-wide task creation permission.")
+		}
+		return actor, expires, err
 	}
 	receiptKey := func(actor storage.RuntimeActor) storage.CommandKey {
 		// Keep single and batch commands in the same durable key namespace.
@@ -31,13 +48,13 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 		if err != nil || !found {
 			return nil, found, err
 		}
-		result, err := decodeRuntimeTaskBatchReceipt(prior, in, fingerprint, single)
+		result, err := decodeRuntimeTaskBatchReceipt(prior, in, fingerprint, single, len(parents) != 0)
 		return result, true, err
 	}
 
 	var out []storage.RuntimeTask
 	err = taskCommand(ctx, writer, func(tx pgx.Tx) error {
-		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
+		actor, expires, err := authorize(tx)
 		if err != nil {
 			return err
 		}
@@ -52,7 +69,7 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 			return claimFault("UNAUTHORIZED", "An active Agent credential is required.")
 		}
 		if prior != nil {
-			out, err = decodeRuntimeTaskBatchReceipt(*prior, in, fingerprint, single)
+			out, err = decodeRuntimeTaskBatchReceipt(*prior, in, fingerprint, single, len(parents) != 0)
 			return err
 		}
 		if err := requireTaskBatchPlan(ctx, tx, in); err != nil {
@@ -61,7 +78,7 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 		if err := checkTaskBatchGraph(in.Drafts); err != nil {
 			return err
 		}
-		out, err = insertRuntimeTaskBatch(ctx, tx, in, actor.ID, now)
+		out, err = insertRuntimeTaskBatch(ctx, tx, in, actor.ID, now, parents)
 		if err != nil {
 			return err
 		}
@@ -76,7 +93,7 @@ func (s *Schema) createRuntimeTasksOn(ctx context.Context, writer transactionSta
 		return receipts.Save(ctx, key, storage.Receipt{Fingerprint: fingerprint, Body: body})
 	})
 	return recoverTaskCommandReceipt(ctx, s.pool, in.RequestID, out, err, func(tx pgx.Tx) ([]storage.RuntimeTask, error) {
-		actor, expires, err := authorizeRuntimeTaskBatch(ctx, tx, in)
+		actor, expires, err := authorize(tx)
 		if err != nil {
 			return nil, err
 		}
@@ -96,7 +113,10 @@ func authorizeRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.Runtim
 	return actor, expires, err
 }
 
-func decodeRuntimeTaskBatchReceipt(prior taskCommandReceipt, in storage.RuntimeTaskBatch, fingerprint string, single bool) ([]storage.RuntimeTask, error) {
+func decodeRuntimeTaskBatchReceipt(prior taskCommandReceipt, in storage.RuntimeTaskBatch, fingerprint string, single, hierarchy bool) ([]storage.RuntimeTask, error) {
+	if hierarchy && prior.origin != taskReceiptNative {
+		return nil, claimFault("CONFLICT", "Request ID was already used with different command parameters.")
+	}
 	expected := fingerprint
 	if prior.origin == taskReceiptSQLite {
 		expected = in.InputSHA256
@@ -171,7 +191,9 @@ func checkTaskBatchGraph(drafts []storage.RuntimeTaskDraft) error {
 	return nil
 }
 
-func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTaskBatch, actor string, now time.Time) ([]storage.RuntimeTask, error) {
+func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTaskBatch, actor string, now time.Time,
+	parents []storage.RuntimeTaskParent,
+) ([]storage.RuntimeTask, error) {
 	var position int64
 	err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(position),0) FROM mantis.tasks WHERE tenant_id=$1 AND project_id=$2 AND change_key=$3`,
 		in.Tenant, in.Project, in.Change).Scan(&position)
@@ -197,6 +219,11 @@ func insertRuntimeTaskBatch(ctx context.Context, tx pgx.Tx, in storage.RuntimeTa
 	}
 	if err := tx.SendBatch(ctx, &batch).Close(); err != nil {
 		return nil, err
+	}
+	if len(parents) != 0 {
+		if err := insertRuntimeTaskParents(ctx, tx, in.ProjectKey, rows, ids, parents); err != nil {
+			return nil, err
+		}
 	}
 	addedDependencies, err := insertTaskBatchDependencies(ctx, tx, in, ids)
 	if err != nil {

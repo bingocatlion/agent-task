@@ -92,11 +92,16 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 	// The task, notes and dependencies share an MVCC snapshot. Keep the
 	// credential/grant locks, without waiting on the project's writer lock.
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if err := authorizeProjectSnapshot(ctx, tx, in.ProjectKey, in.Credential); err != nil {
+		actor, _, err := projectSnapshotActor(ctx, tx, in.ProjectKey, in.Credential)
+		if err != nil {
 			return err
 		}
-		var err error
-		out, err = readTaskInTx(ctx, tx, in)
+		if actor.CredentialPolicy == "" {
+			out, err = scanRuntimeTaskDetailProjection(
+				tx.QueryRow(ctx, readRuntimeTaskDetailHierarchySQL, in.Tenant, in.Project, in.TaskID, 100), true)
+		} else {
+			out, err = readTaskInTx(ctx, tx, in)
+		}
 		return err
 	})
 	if err != nil {
@@ -107,13 +112,13 @@ func (s *Schema) ReadRuntimeTask(ctx context.Context, in storage.TaskAccess) (st
 
 // The credential and grant are locked in order in the repeatable-read
 // snapshot. Check the clock after waiting for both locks.
-const projectSnapshotCredentialSQL = `WITH task_read_credential(id,expires_at,channel,project_id,permission_policy,name,is_owner) AS MATERIALIZED (
-	SELECT ` + lockedAgentCredentialColumns + `,a.name,EXISTS (
-		SELECT 1 FROM mantis.runtime_owners o
-		WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)
-	)` + lockedAgentCredentialPrefix
+const projectSnapshotCredentialSQL = lockedAgentCredentialPrefix
 
-const projectSnapshotReaderSQL = lockedAgentCredentialSuffix + `
+const projectSnapshotReaderSQL = lockedAgentCredentialSuffix + `,
+task_read_credential AS MATERIALIZED (
+	SELECT c.*,EXISTS (
+		SELECT 1 FROM mantis.runtime_owners o WHERE (o.tenant_id,o.agent_id,o.token_id)=($1,c.id,c.token_id)
+	) AS is_owner FROM live_credential c WHERE c.expires_at>clock_timestamp()
 ), reader AS MATERIALIZED (
 	SELECT c.*,g.scope,g.reviewer FROM task_read_credential c LEFT JOIN LATERAL (
 		SELECT g.scope,g.reviewer FROM mantis.project_grants g
@@ -176,24 +181,37 @@ func runtimeTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (sto
 
 // One statement keeps the task, checkpoint, dependencies and notes on the
 // same MVCC snapshot even when the containing write uses Read Committed.
-const readRuntimeTaskDetailSQL = `SELECT ` + runtimeTaskColumns + `, c.author_id,c.payload,c.saved_at,
+const readRuntimeTaskDetailFieldsSQL = `SELECT ` + runtimeTaskColumns + `, c.author_id,c.payload,c.saved_at,
 	COALESCE((SELECT jsonb_agg(deps ORDER BY deps.position,deps."ID")
 		FROM (SELECT ` + runtimeDependencyFields + `,t.position ` + runtimeDependencySource + ` AND d.task_id=$3)
 		AS deps("ID","Change","Key","Title","Status","Satisfied",position)), '[]'::jsonb),
 	COALESCE((SELECT jsonb_agg(notes ORDER BY notes."ID")
-		FROM (` + runtimeTaskNotesSQL + `) AS notes("ID","Author","Kind","Body","Created")), '[]'::jsonb)
+		FROM (` + runtimeTaskNotesSQL + `) AS notes("ID","Author","Kind","Body","Created")), '[]'::jsonb)`
+
+const readRuntimeTaskDetailSourceSQL = `
 	FROM mantis.tasks t LEFT JOIN LATERAL (` + readTaskCheckpointSQL + `) c ON true WHERE ` + taskPointPredicate
+
+const readRuntimeTaskDetailSQL = readRuntimeTaskDetailFieldsSQL + readRuntimeTaskDetailSourceSQL
+const readRuntimeTaskDetailHierarchySQL = readRuntimeTaskDetailFieldsSQL + `,(` + runtimeTaskHierarchyPointSQL + `)` + readRuntimeTaskDetailSourceSQL
 
 func readTaskInTx(ctx context.Context, tx pgx.Tx, in storage.TaskAccess) (storage.RuntimeTask, error) {
 	return scanRuntimeTaskDetail(tx.QueryRow(ctx, readRuntimeTaskDetailSQL, in.Tenant, in.Project, in.TaskID, 100))
 }
 
 func scanRuntimeTaskDetail(row pgx.Row) (storage.RuntimeTask, error) {
+	return scanRuntimeTaskDetailProjection(row, false)
+}
+
+func scanRuntimeTaskDetailProjection(row pgx.Row, hierarchy bool) (storage.RuntimeTask, error) {
 	var out storage.RuntimeTask
 	var author *string
 	var saved *time.Time
 	var payload []byte
-	err := row.Scan(append(runtimeTaskScanTargets(&out), &author, &payload, &saved, &out.Dependencies, &out.Notes)...)
+	targets := append(runtimeTaskScanTargets(&out), &author, &payload, &saved, &out.Dependencies, &out.Notes)
+	if hierarchy {
+		targets = append(targets, &out.Hierarchy)
+	}
+	err := row.Scan(targets...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, claimFault("NOT_FOUND", "Task not found.")
 	}
@@ -249,15 +267,24 @@ func (s *Schema) ListRuntimeTasks(ctx context.Context, key storage.ProjectKey, t
 	}
 	var out []storage.RuntimeTask
 	err := taskCommandWithIsolation(ctx, s.pool, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if _, err := readProjectSnapshotCursor(ctx, tx, key, token); err != nil {
+		actor, _, err := projectSnapshotActor(ctx, tx, key, token)
+		if err != nil {
 			return err
 		}
-		var err error
+		if _, err := scanProjectSnapshotCursor(tx.QueryRow(ctx, projectSnapshotCursorSQL, key.Tenant, key.Project)); err != nil {
+			return err
+		}
 		out, err = listRuntimeTasks(ctx, tx, key, change)
 		if err != nil {
 			return err
 		}
-		return loadRuntimeProjectDependencies(ctx, tx, key, out)
+		if err := loadRuntimeProjectDependencies(ctx, tx, key, out); err != nil {
+			return err
+		}
+		if actor.CredentialPolicy == "" {
+			return loadRuntimeTaskHierarchy(ctx, tx, key, change, out)
+		}
+		return nil
 	})
 	return out, err
 }

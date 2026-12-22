@@ -24,5 +24,7 @@ func OpenSQLite(ctx context.Context, path string) (*Store, error) {
 		conn.Close()
 		return nil, err
 	}
-	return newStore(db), nil
+	store := newStore(db)
+	store.RunsRepo.sqliteActionInbox = true
+	return store, nil
 }

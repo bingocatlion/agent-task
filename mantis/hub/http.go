@@ -15,6 +15,7 @@ import (
 
 	"mantis.local/mantis/hub/storage"
 	"mantis.local/mantis/hub/storage/scylladb"
+	"mantis.local/mantis/hub/storage/sqlite"
 )
 
 const hubAPIVersion = "v1"
@@ -94,10 +95,16 @@ func newHandler(api *httpAPI) (http.Handler, error) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle(hubMCPPath, api.withActor(accessMCP, registry.handler()))
+	mux.Handle(hubMCPPath, api.withActor(accessMCP, withTaskLinkPeer(registry.handler())))
 	mux.Handle("GET "+APIPrefix+"/capabilities", api.withActor(accessREST, readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (Capabilities, error) {
 		capabilities, err := registry.capabilities(ctx, actor)
+		capabilities.TaskLinks = true
 		capabilities.MVPStages = true
+		if err != nil {
+			return capabilities, err
+		}
+		capabilities.TaskHierarchy, err = sqlite.TaskHierarchyAvailable(ctx, store.db)
+		capabilities.TaskQuestions = true
 		capabilities.RegistrationApproval = actor.Owner
 		capabilities.CredentialLifecycle = actor.Owner
 		capabilities.IndependentCredentials = actor.Owner
@@ -249,6 +256,7 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/repositories/{id}", read(func(ctx context.Context, actor Actor, r *http.Request) (RepositoryBinding, error) {
 		return s.GetRepository(ctx, actor, r.PathValue("project"), r.PathValue("id"))
 	}))
+	registerTaskLinkRoutes(m, s)
 	registerRepositoryBranchRoutes(m, s)
 	registerRepositoryGraphRoutes(m, s)
 
@@ -285,11 +293,13 @@ func (a *httpAPI) restRoutes() *http.ServeMux {
 	m.HandleFunc("POST "+APIPrefix+"/tasks/resume", credentialAction("resume_task", s.ResumeTask))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/heartbeat", credentialAction("heartbeat", s.heartbeatWithRules))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/notes", credentialAction("add_note", s.AddTaskNote))
+	registerTaskQuestionRoutes(m, s)
 	m.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", credentialAction("save_snapshot", s.SaveSnapshot))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/release", credentialAction("release_task", s.ReleaseTask))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/handoff", credentialAction("handoff", s.Handoff))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/review", credentialAction("review_task", s.Review))
 	m.HandleFunc("POST "+APIPrefix+"/tasks/review-batch", action(s.ReviewBatch))
+	registerPendingReviewRoute(m, "", s.pendingReviews)
 	m.HandleFunc("POST "+APIPrefix+"/dispatches/bindings", action(s.PutDispatchBinding))
 	m.HandleFunc("POST "+APIPrefix+"/dispatches/auto-policy", action(s.PutAutoDispatchPolicy))
 	m.HandleFunc("GET "+APIPrefix+"/projects/{project}/dispatch-auto", read(func(ctx context.Context, a Actor, r *http.Request) (AutoDispatchPolicy, error) {

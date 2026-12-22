@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 pub mod access;
+pub mod action_inbox;
 pub mod admin;
 mod asset_files;
 pub mod assistant;
@@ -23,6 +24,7 @@ mod uploads;
 pub mod workflow;
 pub mod workspace;
 use access::AccessCall;
+use action_inbox::{RunActionInboxFilters, RunActionInboxItem};
 use admin::AdminCall;
 pub use asset_files::AssetFile;
 use assistant::AssistantCall;
@@ -57,6 +59,18 @@ pub enum WorkbenchCall {
     },
     GetTeamPortalConfig,
     GetTeamPortalSession,
+    IssuePortalConsoleSession {
+        project_id: String,
+        request_id: String,
+    },
+    ListPortalConsoleSessions {
+        project_id: String,
+        after: Option<String>,
+    },
+    RevokePortalConsoleSession {
+        project_id: String,
+        instance_id: String,
+    },
     GetSignupStatus,
     GetSession {
         return_url: Option<String>,
@@ -104,6 +118,14 @@ pub enum WorkbenchCall {
     ListRuns {
         project_id: Option<String>,
         responsible: Option<String>,
+    },
+    ListRunActionInbox {
+        project_id: String,
+        #[serde(default)]
+        filters: RunActionInboxFilters,
+    },
+    AcknowledgeRunFailure {
+        item: RunActionInboxItem,
     },
     StartRun {
         input: StartRun,
@@ -333,7 +355,7 @@ pub struct NodeDecision {
     pub expected: Option<NodeDecisionExpectation>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeDecisionExpectation {
     pub status: String,
@@ -574,6 +596,38 @@ impl WorkbenchCall {
             Self::GetTeamPortalSession => {
                 (Operation::GetTeamPortalSession, None, None, None, false)
             }
+            Self::IssuePortalConsoleSession {
+                project_id,
+                request_id,
+            } => (
+                Operation::IssuePortalConsoleSession,
+                Some(project_id.as_str()),
+                None,
+                Some(encode_body(&serde_json::json!({"request_id": request_id}))?),
+                false,
+            ),
+            Self::ListPortalConsoleSessions { project_id, after } => (
+                Operation::ListPortalConsoleSessions,
+                Some(project_id.as_str()),
+                None,
+                Some(encode_body(&after.as_ref().map_or_else(
+                    || serde_json::json!({}),
+                    |cursor| serde_json::json!({"after": cursor}),
+                ))?),
+                false,
+            ),
+            Self::RevokePortalConsoleSession {
+                project_id,
+                instance_id,
+            } => (
+                Operation::RevokePortalConsoleSession,
+                Some(project_id.as_str()),
+                None,
+                Some(encode_body(
+                    &serde_json::json!({"instance_id": instance_id}),
+                )?),
+                false,
+            ),
             Self::GetSignupStatus => (Operation::GetExecutionSignupStatus, None, None, None, false),
             Self::GetSession { return_url } => (
                 Operation::GetExecutionSession,
@@ -670,6 +724,15 @@ impl WorkbenchCall {
                 }
                 return Ok(request);
             }
+            Self::ListRunActionInbox {
+                project_id,
+                filters,
+            } => {
+                return action_inbox::inbox_request(base, project_id, filters);
+            }
+            Self::AcknowledgeRunFailure { item } => {
+                return action_inbox::acknowledgement_request(base, item);
+            }
             Self::StartRun { input } => (
                 Operation::StartRun,
                 None,
@@ -751,7 +814,14 @@ impl WorkbenchCall {
             url,
             body,
             prefer_async,
-            no_store: matches!(self, Self::GetTeamPortalConfig | Self::GetTeamPortalSession),
+            no_store: matches!(
+                self,
+                Self::GetTeamPortalConfig
+                    | Self::GetTeamPortalSession
+                    | Self::IssuePortalConsoleSession { .. }
+                    | Self::ListPortalConsoleSessions { .. }
+                    | Self::RevokePortalConsoleSession { .. }
+            ),
             accept: "application/json",
             streaming: false,
             range: None,
@@ -1074,6 +1144,42 @@ mod tests {
         assert_eq!(sign_out.method, "POST");
         assert_eq!(sign_out.url.path(), "/team/mantis/api/auth/logout");
         assert!(sign_out.body.is_none());
+    }
+
+    #[test]
+    fn portal_console_operations_are_project_scoped_and_never_cached() {
+        for (input, suffix, body) in [
+            (
+                r#"{"operation":"issuePortalConsoleSession","projectId":"alpha","requestId":"issue-1"}"#,
+                "",
+                r#"{"request_id":"issue-1"}"#,
+            ),
+            (
+                r#"{"operation":"listPortalConsoleSessions","projectId":"alpha"}"#,
+                "/list",
+                "{}",
+            ),
+            (
+                r#"{"operation":"listPortalConsoleSessions","projectId":"alpha","after":"cursor"}"#,
+                "/list",
+                r#"{"after":"cursor"}"#,
+            ),
+            (
+                r#"{"operation":"revokePortalConsoleSession","projectId":"alpha","instanceId":"instance-1"}"#,
+                "/revoke",
+                r#"{"instance_id":"instance-1"}"#,
+            ),
+        ] {
+            let call = request(input);
+            assert_eq!(call.method, "POST");
+            assert_eq!(
+                call.url.path(),
+                format!("/team/mantis/api/mantis-portal/console/alpha/sessions{suffix}")
+            );
+            assert!(call.url.query().is_none());
+            assert_eq!(call.body.as_deref(), Some(body));
+            assert!(call.no_store);
+        }
     }
 
     #[test]

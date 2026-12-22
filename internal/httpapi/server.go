@@ -3,6 +3,7 @@ package httpapi
 import (
 	"compress/gzip"
 	"context"
+	"crypto/cipher"
 	"crypto/subtle"
 	"flag"
 	"io"
@@ -724,6 +725,17 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	// --- runs ---
 	g.GET("/api/runs", api.runs.runs)
+	var actionInboxCursor cipher.AEAD
+	if runs, ok := d.runHTTPStorage().(*repo.RunsRepo); ok && (runs.SQLiteActionInboxAvailable() || runs.PostgresActionInboxAvailable()) && d.executionProjectID == "" {
+		secret := strings.TrimSpace(os.Getenv("AGENTFLOW_SESSION_SECRET"))
+		if secret == "" {
+			secret = strings.TrimSpace(os.Getenv("SESSION_SECRET"))
+		}
+		if secret != "" {
+			actionInboxCursor, _ = runInboxCursorCipher(secret)
+		}
+	}
+	g.GET("/api/runs/action-inbox", api.runs.runActionInbox(actionInboxCursor))
 	g.POST("/api/runs", api.runs.runs)
 	g.POST("/api/runs/dispatch", api.runs.runs)
 	g.GET("/api/runs/by-dispatch-key/:key", api.runs.runByDispatchKey)
@@ -751,6 +763,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/runs/:id/approve", api.runs.run)
 	g.POST("/api/runs/:id/reject", api.runs.run)
 	g.POST("/api/runs/:id/retry", api.runs.run)
+	g.POST("/api/runs/:id/acknowledge-failure", api.runs.acknowledgeRunFailure)
 	g.POST("/api/runs/:id/decline-retry", api.runs.run)
 	g.POST("/api/runs/:id/cancel", api.runs.run)
 	g.POST("/api/runs/:id/pause", api.runs.run)

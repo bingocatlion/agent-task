@@ -18,6 +18,9 @@ const hubMCPPath = "/mcp"
 
 // Capabilities describes the installed Hub API and tools visible to a caller.
 type Capabilities struct {
+	TaskHierarchy          bool     `json:"task_hierarchy,omitempty"`
+	TaskLinks              bool     `json:"task_links,omitempty"`
+	TaskQuestions          bool     `json:"task_questions,omitempty"`
 	MVPStages              bool     `json:"mvp_stages,omitempty"`
 	APIVersion             string   `json:"api_version"`
 	MCPPath                string   `json:"mcp_path"`
@@ -64,18 +67,26 @@ func (t toolAccess) permits(actor Actor) bool {
 }
 
 type mcpRegistry struct {
-	server     *mcp.Server
-	access     map[string]toolAccess
-	ruleGrants func(context.Context, Actor) (bool, bool, error)
+	server        *mcp.Server
+	access        map[string]toolAccess
+	ruleGrants    func(context.Context, Actor) (bool, bool, error)
+	resolveWindow mcpWindowResolver
 }
 
 // newMCPRegistry builds the shared schema registry. Each authenticated HTTP
 // request uses its own actor when filtering the current tool list.
-func newMCPRegistry(grants func(context.Context, Actor) (bool, bool, error), instructions string) *mcpRegistry {
+func newMCPRegistry(grants func(context.Context, Actor) (bool, bool, error), instructions string, windows mcpWindowResolver) *mcpRegistry {
+	options := &mcp.ServerOptions{Instructions: instructions}
+	if windows != nil {
+		options.Capabilities = &mcp.ServerCapabilities{
+			Logging: &mcp.LoggingCapabilities{}, Experimental: map[string]any{MCPWindowMeta: MCPWindowCapability()},
+		}
+	}
 	r := &mcpRegistry{
-		server:     mcp.NewServer(&mcp.Implementation{Name: "mantis-hub", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: instructions}),
-		access:     make(map[string]toolAccess),
-		ruleGrants: grants,
+		server:        mcp.NewServer(&mcp.Implementation{Name: "mantis-hub", Version: "0.1.0"}, options),
+		access:        make(map[string]toolAccess),
+		ruleGrants:    grants,
+		resolveWindow: windows,
 	}
 	r.server.AddReceivingMiddleware(r.filterTools)
 	return r
@@ -85,6 +96,13 @@ func newMCPRegistry(grants func(context.Context, Actor) (bool, bool, error), ins
 // shared tool metadata. The SDK keeps ownership of its pagination cursor.
 func (r *mcpRegistry) filterTools(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		ctx, release, err := r.mcpWindowContext(ctx, method, req)
+		if err != nil {
+			return nil, PublicFault(err)
+		}
+		if release != nil {
+			defer release()
+		}
 		actor := getActor(ctx)
 		if actor.credentialPolicy != "" && (strings.HasPrefix(method, "prompts/") || strings.HasPrefix(method, "resources/")) {
 			return nil, credentialPermissionDenied()
@@ -164,10 +182,12 @@ func (r *mcpRegistry) handler() http.Handler {
 
 // registerHubTools registers the published schemas and their authorization roles.
 func registerHubTools(s *Store) *mcpRegistry {
-	srv := newMCPRegistry(s.discoverRuleGrants, hubInstructions)
+	srv := newMCPRegistry(s.discoverRuleGrants, hubInstructions, s.resolveMCPWindow)
 	registerHubSession(srv.server, mcpHubSession{instructions: hubInstructions, readRules: s.readPromptRules,
 		readResume: s.readMCPResumeContext, rulesResource: s.mcpRulesResource})
 	registerCollaborationTools(srv, s)
+	registerTaskQuestionTools(srv, s)
+	registerTaskLinkTools(srv, s)
 	tool(srv, workerTool, "instance_heartbeat", "Report liveness for this registered instance.", func(ctx context.Context, a Actor, _ empty) (empty, error) { return s.instanceLifecycle(ctx, a, false) })
 	tool(srv, workerTool, "exit_instance", "Close this instance and invalidate its credential. Submit or release work first.", func(ctx context.Context, a Actor, _ empty) (empty, error) { return s.instanceLifecycle(ctx, a, true) })
 	tool(srv, readerTool, "whoami", "Return the current Hub identity. Supply request_id with machine or model to retry a presence update safely.", s.reportIdentityInput)
@@ -315,7 +335,11 @@ var credentialTaskTools = map[string]string{
 	"add_note": storage.CredentialTaskNote, "save_snapshot": storage.CredentialTaskSnapshot,
 	"prepare_resume": storage.CredentialTaskResume, "resume_task": storage.CredentialTaskResume,
 	"release_task": storage.CredentialTaskRelease, "handoff": storage.CredentialTaskHandoff,
-	"review_task": storage.CredentialTaskReview,
+	"review_task":       storage.CredentialTaskReview,
+	askTaskQuestionTool: storage.CredentialTaskAsk, answerTaskQuestionTool: storage.CredentialTaskAnswer,
+	listTaskQuestionsTool: storage.CredentialTaskRead,
+	createTaskLinkTool:    storage.CredentialTaskLink, deleteTaskLinkTool: storage.CredentialTaskLink,
+	listTaskLinksTool: storage.CredentialTaskRead,
 }
 
 // authorizeCredentialTool checks the decoded object even for previously discovered tools.
@@ -358,6 +382,18 @@ func authorizeCredentialTool(ctx context.Context, actor Actor, name string, in a
 			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
 		case TaskNoteInput:
 			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
+		case AskTaskQuestionInput:
+			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
+		case AnswerTaskQuestionInput:
+			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
+		case ListTaskQuestionsInput:
+			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
+		case CreateTaskLinkInput:
+			return authorizeTaskCredential(ctx, actor, in.Source.Project, in.Source.TaskID, action)
+		case DeleteTaskLinkInput:
+			return authorizeTaskCredential(ctx, actor, in.Source.Project, in.Source.TaskID, action)
+		case ListTaskLinksInput:
+			return authorizeTaskCredential(ctx, actor, in.Anchor.Project, in.Anchor.TaskID, action)
 		case SnapshotInput:
 			return authorizeTaskCredential(ctx, actor, in.Project, in.TaskID, action)
 		case PrepareResumeInput:

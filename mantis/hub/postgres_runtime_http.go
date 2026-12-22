@@ -18,9 +18,12 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 	if hasRuleRenderer {
 		session.rulesResource = s.mcpRulesResource
 	}
-	registry := newMCPRegistry(s.discoverRuntimeRuleGrants, session.instructions)
+	registry := newMCPRegistry(s.discoverRuntimeRuleGrants, session.instructions, nil)
 	registerHubSession(registry.server, session)
 	s.registerTaskTools(registry)
+	if s.taskLinks() != nil {
+		registerTaskLinkTools(registry, s)
+	}
 	if hasRuleRenderer {
 		tool(registry, readerTool, "get_rules", "Render the effective rules for a project, repository, or task.", s.rules)
 	}
@@ -67,10 +70,19 @@ func (s *PostgresRuntime) ManagedRunnerHandler(platform string, process RunnerDi
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	root.Handle(hubMCPPath, withHubActor(accessMCP, registry.handler(), s.authenticate))
+	mcpHandler := registry.handler()
+	if s.taskLinks() != nil {
+		mcpHandler = withTaskLinkPeer(mcpHandler)
+	}
+	root.Handle(hubMCPPath, withHubActor(accessMCP, mcpHandler, s.authenticate))
 	root.Handle(APIPrefix+"/", withHubActor(accessREST, rest, s.authenticate))
 	s.registerTaskRoutes(rest, registry)
 	s.registerKnowledgeOperations(rest, registry)
+	if s.taskLinks() != nil {
+		registerTaskLinkRoutes(rest, s)
+	} else {
+		registerUnavailableTaskLinkRoutes(rest)
+	}
 	if hasRuleRenderer {
 		rest.HandleFunc("POST "+APIPrefix+"/rules/resolve", action(s.rules))
 	}
@@ -242,6 +254,9 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 	rest.HandleFunc("POST "+APIPrefix+"/whoami", action(s.reportIdentityInput))
 	rest.HandleFunc("GET "+APIPrefix+"/capabilities", readResponse(func(ctx context.Context, actor Actor, _ *http.Request) (Capabilities, error) {
 		capabilities, err := registry.capabilities(ctx, actor)
+		capabilities.TaskQuestions = s.taskQuestions() != nil
+		capabilities.TaskLinks = s.taskLinks() != nil
+		capabilities.TaskHierarchy = s.hierarchy != nil
 		if s.independentCredentials() != nil && actor.Owner {
 			capabilities.IndependentCredentials = true
 			capabilities.CredentialChannels = true
@@ -300,6 +315,15 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/claim", credentialAction("claim_task", s.claimTask))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/heartbeat", credentialAction("heartbeat", s.heartbeat))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/notes", credentialAction("add_note", s.addTaskNote))
+	if s.taskQuestions() != nil {
+		registerTaskQuestionRoutes(rest, s)
+		registerTaskQuestionTools(registry, s)
+	} else {
+		registerUnavailableTaskQuestionRoutes(rest)
+	}
+	if s.sessionInstances() != nil {
+		registerRuntimeSessionTools(registry, s)
+	}
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/release", credentialAction("release_task", s.releaseTask))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/snapshot", credentialAction("save_snapshot", s.saveSnapshot))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/resume/prepare", credentialAction("prepare_resume", s.prepareResume))
@@ -307,6 +331,7 @@ func (s *PostgresRuntime) registerTaskRoutes(rest *http.ServeMux, registry *mcpR
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/handoff", credentialAction("handoff", s.handoff))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/review", credentialAction("review_task", s.review))
 	rest.HandleFunc("POST "+APIPrefix+"/tasks/review-batch", action(s.reviewBatch))
+	registerPendingReviewRoute(rest, s.tenant, s.pendingReviews)
 }
 
 func (s *PostgresRuntime) registerTeamTools(registry *mcpRegistry) {

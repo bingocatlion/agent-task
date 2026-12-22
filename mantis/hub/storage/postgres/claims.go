@@ -296,18 +296,27 @@ func scanClaimActor(ctx context.Context, expectedProject string, row pgx.Row, ex
 	return agent, expiry, policy, nil
 }
 
-const lockedAgentCredentialColumns = `a.id,t.expires_at,t.channel,COALESCE(t.project_id,a.home_project,''),t.permission_policy`
-
-const lockedAgentCredentialPrefix = ` FROM mantis.agent_tokens t
-		JOIN mantis.agents a ON a.tenant_id=t.tenant_id AND a.id=t.agent_id
-		WHERE t.tenant_id=$1 AND t.token_hash=`
+// Materialize the direct token lock first. Managed token authority then
+// locks the project grant and exact sponsor before a command can mutate.
+const lockedAgentCredentialPrefix = `WITH direct_credential AS MATERIALIZED (
+	SELECT a.id,a.name,t.tenant_id,t.agent_id,t.token_id,t.expires_at,t.channel,
+		COALESCE(t.project_id,a.home_project,'') AS project_id,t.permission_policy
+	FROM mantis.agent_tokens t JOIN mantis.agents a ON (a.tenant_id,a.id)=(t.tenant_id,t.agent_id)
+	WHERE t.tenant_id=$1 AND t.token_hash=`
 
 const lockedAgentCredentialSuffix = ` AND t.revoked_at IS NULL AND a.disabled_at IS NULL
-		AND t.expires_at>clock_timestamp() FOR SHARE OF t,a`
+		AND t.expires_at>clock_timestamp() FOR SHARE OF t,a
+), live_credential AS MATERIALIZED (
+	SELECT c.id,` + managedConsoleDeadlineSQL + ` AS expires_at,c.channel,c.project_id,c.permission_policy,c.name,c.token_id
+	FROM direct_credential c` + managedConsoleCredentialLockJoins + `
+)`
 
-const lockedAgentCredentialSource = lockedAgentCredentialPrefix + `$2` + lockedAgentCredentialSuffix
+const lockedAgentCredentialCTEs = lockedAgentCredentialPrefix + `$2` + lockedAgentCredentialSuffix
 
-const lockAgentCredentialSQL = `SELECT ` + lockedAgentCredentialColumns + lockedAgentCredentialSource
+const lockedAgentCredentialColumns = `id,expires_at,channel,project_id,permission_policy`
+
+const lockAgentCredentialSQL = lockedAgentCredentialCTEs + `
+	SELECT ` + lockedAgentCredentialColumns + ` FROM live_credential WHERE expires_at>clock_timestamp()`
 
 func lockAgentCredential(ctx context.Context, tx pgx.Tx, tenant, digest string, authenticationOnly bool) (string, string, string, time.Time, error) {
 	var agent, project, channel, policy string
@@ -370,14 +379,16 @@ const claimEligibilitySQL = ` AND t.status='todo' AND NOT t.human_only
 	AND ($5='' OR t.change_key=$5) AND t.labels @> $6::text[]
 	AND ` + noOccupation + ` AND NOT ` + claimDependencyPredicate + `w.policy` + claimDependencyStatus + `
 	AND (t.preferred_agent_id IS NULL OR t.preferred_agent_id=$7 OR t.preferred_until<=w.at OR NOT EXISTS (
-		SELECT 1 FROM mantis.agents a JOIN mantis.agent_tokens token
-			ON token.tenant_id=a.tenant_id AND token.agent_id=a.id
-		JOIN mantis.project_grants g ON g.tenant_id=a.tenant_id AND g.agent_id=a.id AND g.project_id=t.project_id
+		SELECT 1 FROM mantis.agents a JOIN mantis.agent_tokens c
+			ON c.tenant_id=a.tenant_id AND c.agent_id=a.id
+		JOIN mantis.project_grants g ON g.tenant_id=a.tenant_id AND g.agent_id=a.id AND g.project_id=t.project_id` +
+	managedConsoleCredentialReadJoins + `
 		WHERE a.tenant_id=t.tenant_id AND a.id=t.preferred_agent_id AND a.disabled_at IS NULL
-			AND COALESCE(token.project_id,a.home_project)=t.project_id AND g.enabled
-			AND (token.permission_policy='' OR NULLIF(token.permission_policy,'')::jsonb @> jsonb_build_array(
+			AND COALESCE(c.project_id,a.home_project)=t.project_id AND g.enabled
+			AND (c.permission_policy='' OR NULLIF(c.permission_policy,'')::jsonb @> jsonb_build_array(
 				jsonb_build_object('resource','task','resource_id',t.id,'action','claim')))
-			AND token.revoked_at IS NULL AND token.expires_at>w.at AND g.scope IN ('write','admin') AND NOT g.reviewer))`
+			AND c.revoked_at IS NULL AND ` + managedConsoleSubjectDeadlineSQL + `>w.at
+			AND g.scope IN ('write','admin') AND NOT g.reviewer))`
 
 const claimCandidateSQL = `SELECT t.id FROM mantis.tasks t CROSS JOIN claim_window w WHERE `
 const pointClaimCandidateSQL = claimCandidateSQL + taskPointPredicate + claimEligibilitySQL + ` FOR UPDATE OF t`

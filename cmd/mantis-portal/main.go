@@ -23,17 +23,19 @@ type portalConfig struct {
 	Mount           string `json:"mount"`
 	ExecutionSite   string `json:"execution_site"`
 	TeamSession     bool   `json:"team_session"`
+	ConsoleSessions bool   `json:"console_sessions,omitempty"`
 	ProtocolVersion int    `json:"protocol_version"`
 }
 
 type portal struct {
-	config       portalConfig
-	publicOrigin string
-	hub          *httputil.ReverseProxy
-	execution    *httputil.ReverseProxy
-	assets       http.Handler
-	index        []byte
-	sessions     *teamSessions
+	config        portalConfig
+	publicOrigin  string
+	hub           *httputil.ReverseProxy
+	execution     *httputil.ReverseProxy
+	assets        http.Handler
+	index         []byte
+	sessions      *teamSessions
+	consoleBridge string
 }
 
 var mountSegment = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
@@ -107,6 +109,7 @@ func serviceProxy(upstream *url.URL, mount, publicOrigin string, hub bool) *http
 			}
 			if hub {
 				r.Out.Header.Del("Cookie")
+				r.Out.Header.Del(consoleBridgeHeader)
 			}
 		},
 		ModifyResponse: func(r *http.Response) error {
@@ -206,6 +209,12 @@ func (p *portal) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p.sessions != nil && urlPath == "/api/mantis-portal/session":
 		p.teamSession(w, r)
+	case strings.HasPrefix(urlPath, consolePortalPrefix):
+		if p.consoleBridge == "" || p.sessions == nil {
+			http.NotFound(w, r)
+			return
+		}
+		p.teamConsoleSessions(w, r)
 	case p.sessions != nil && strings.HasPrefix(urlPath, teamHubPrefix):
 		p.teamHub(w, r)
 	case p.sessions != nil && urlPath == "/api/auth/exchange":
@@ -325,6 +334,19 @@ func run() error {
 			return errors.New("invalid team membership configuration")
 		}
 		handler.config.TeamSession = true
+	}
+	if file := os.Getenv("MANTIS_CONSOLE_PORTAL_KEY_FILE"); file != "" {
+		if handler.sessions == nil {
+			return errors.New("console self-service requires the Portal team session")
+		}
+		if ip := net.ParseIP(hub.Hostname()); hub.Scheme != "https" && hub.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return errors.New("console self-service requires HTTPS for a non-loopback Hub")
+		}
+		handler.consoleBridge, err = readPortalConsoleBridge(file)
+		if err != nil {
+			return err
+		}
+		handler.config.ConsoleSessions = true
 	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {

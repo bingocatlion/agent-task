@@ -66,6 +66,9 @@ func testPostgresMigrationStage(t *testing.T, source *sql.DB, actor int64, tail 
 	pgExec(`REVOKE ALL ON mantis_execution.execution_migration_batches FROM ` + role)
 	pgExec(`REVOKE ALL ON mantis_execution.execution_migration_cutover FROM ` + role)
 	pgExec(`GRANT EXECUTE ON FUNCTION mantis_execution.execution_migration_runtime_allowed() TO ` + role)
+	for _, statement := range postgresFailureFixtureRuntimeGrants(role) {
+		pgExec(statement)
+	}
 	pgExec(`INSERT INTO mantis_execution.users (id, login_name) VALUES ($1, 'fixture-owner-secret'), ($2, 'fixture-viewer-secret')`, actor, stageViewerID)
 	pgExec(`INSERT INTO mantis_execution.projects (id, owner_user_id, payload) VALUES
 		('stage-project', $1, '{"workflowId":"stage-workflow","id":"stage-project"}'::jsonb)`, actor)

@@ -587,6 +587,18 @@ export interface HubReview {
   review_request_id?: string;
 }
 
+export interface HubPendingReview {
+  project: string;
+  task_id: string;
+  title: string;
+  submission_revision: number;
+}
+
+export interface HubPendingReviewPage {
+  items: HubPendingReview[];
+  next_cursor?: string;
+}
+
 export interface HubBatchReviewInput {
   project: string;
   items: (Omit<HubReview, "project" | "expected_submission_revision" | "review_request_id"> & {
@@ -822,6 +834,10 @@ export function createHubApi(http: HttpClient) {
       http.json<{ items: HubEvent[]; next_cursor: number }>(
         `${projectPath(project)}/audit`, { ...options, query: { after } },
       ),
+    pendingReviews: (project: string, page?: { cursor?: string; limit?: number }, options?: CallOptions) =>
+      http.json<HubPendingReviewPage>(`${projectPath(project)}/pending-reviews`, {
+        ...options, query: { cursor: page?.cursor, limit: page?.limit },
+      }),
     reviewBatch: (input: HubBatchReviewInput, options?: CallOptions) =>
       http.json<{ results: HubBatchReviewResult[] }>(`${api}/tasks/review-batch`, { ...options, method: "POST", json: input }),
     review: (input: HubReview) =>

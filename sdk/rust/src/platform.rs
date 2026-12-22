@@ -1,6 +1,11 @@
 use crate::{
     Error, Transport,
-    execution::{RunHistoryFilters, WorkbenchCall},
+    execution::{
+        RunHistoryFilters, WorkbenchCall,
+        action_inbox::{
+            RunActionInboxFilters, RunActionInboxItem, RunActionInboxPage, RunFailureReceipt,
+        },
+    },
     execution_routes::Operation,
 };
 use reqwest::Method;
@@ -140,10 +145,54 @@ impl PlatformClient {
         self.check_project(run)
     }
 
+    /// Read a bounded inbox page for this client's execution project.
+    pub async fn run_action_inbox(
+        &self,
+        filters: RunActionInboxFilters,
+    ) -> Result<RunActionInboxPage, Error> {
+        let page: RunActionInboxPage = self
+            .open_workbench_request(WorkbenchCall::ListRunActionInbox {
+                project_id: self.project.clone(),
+                filters,
+            })
+            .await?
+            .json()
+            .await
+            .map_err(Error::Transport)?;
+        if page
+            .items
+            .iter()
+            .any(|item| item.project_id != self.project)
+        {
+            return Err(Error::ProjectMismatch);
+        }
+        Ok(page)
+    }
+
+    /// Confirm a failure only when its source advertised the action for this project.
+    pub async fn acknowledge_run_failure(
+        &self,
+        item: &RunActionInboxItem,
+    ) -> Result<RunFailureReceipt, Error> {
+        if item.project_id != self.project {
+            return Err(Error::ProjectMismatch);
+        }
+        let receipt: RunFailureReceipt = self
+            .open_workbench_request(WorkbenchCall::AcknowledgeRunFailure { item: item.clone() })
+            .await?
+            .json()
+            .await
+            .map_err(Error::Transport)?;
+        if item.failure_id.as_deref() != Some(receipt.failure_id.as_str()) {
+            return Err(Error::RunMismatch);
+        }
+        Ok(receipt)
+    }
+
     /// Read one run and check that it belongs to the configured project.
     pub async fn get_run(&self, id: &str) -> Result<PlatformRun, Error> {
         let run = self
-            .open_run_read(WorkbenchCall::GetRun { run_id: id.into() })
+            .open_workbench_request(WorkbenchCall::GetRun { run_id: id.into() })
             .await?
             .json()
             .await
@@ -163,7 +212,7 @@ impl PlatformClient {
     ) -> Result<RunLogPage, Error> {
         self.get_run(run_id).await?;
         let page: RunLogPage = self
-            .open_run_read(WorkbenchCall::RunLogs {
+            .open_workbench_request(WorkbenchCall::RunLogs {
                 run_id: run_id.into(),
                 filters,
             })
@@ -191,7 +240,7 @@ impl PlatformClient {
         {
             return Err(Error::ArtifactNotFound);
         }
-        self.open_run_read(WorkbenchCall::GetRunArtifact {
+        self.open_workbench_request(WorkbenchCall::GetRunArtifact {
             run_id: run_id.into(),
             artifact_id: artifact_id.into(),
             range: None,
@@ -199,16 +248,27 @@ impl PlatformClient {
         .await
     }
 
-    async fn open_run_read(&self, call: WorkbenchCall) -> Result<reqwest::Response, Error> {
+    async fn open_workbench_request(
+        &self,
+        call: WorkbenchCall,
+    ) -> Result<reqwest::Response, Error> {
         let request = call.request(&self.transport.base)?;
         let method = Method::from_bytes(request.method.as_bytes())
             .map_err(|_| Error::Configuration("invalid execution request method"))?;
-        let upstream = self
+        let mut upstream = self
             .transport
             .http
             .request(method, request.url)
             .bearer_auth(&self.transport.token)
             .header("Accept", request.accept);
+        if request.no_store {
+            upstream = upstream.header("Cache-Control", "no-store");
+        }
+        if let Some(body) = request.body {
+            upstream = upstream
+                .header("Content-Type", "application/json")
+                .body(body);
+        }
         self.transport.send(upstream).await
     }
 
@@ -227,6 +287,93 @@ impl PlatformClient {
 mod tests {
     use super::*;
     use crate::test_support::{serve_once, serve_replies};
+
+    #[tokio::test]
+    async fn action_inbox_preserves_null_page_cursor_and_unavailable_counts() {
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"items":null,"nextCursor":"opaque+/=?","pageCount":0,"countStatus":"unavailable","total":null,"counts":null}"#,
+            ),
+            |line, headers, body| {
+                assert_eq!(
+                    line,
+                    "GET /mantis/api/runs/action-inbox?projectId=stage%2Fwest&kind=failed_run&limit=1&cursor=opaque%2B%2F%3D%3F HTTP/1.1"
+                );
+                assert!(headers.contains("authorization: Bearer platform-credential\r\n"));
+                assert!(headers.contains("cache-control: no-store\r\n"));
+                assert!(body.is_empty());
+            },
+        );
+        let client = PlatformClient::new(
+            &format!("{base}/mantis"),
+            "platform-credential",
+            "stage/west",
+        )
+        .unwrap();
+        let page = client
+            .run_action_inbox(RunActionInboxFilters {
+                kind: Some(crate::execution::action_inbox::RunActionInboxKind::FailedRun),
+                limit: Some(1),
+                cursor: Some("opaque+/=?".into()),
+            })
+            .await
+            .unwrap();
+        assert!(page.items.is_empty());
+        assert_eq!(page.next_cursor, "opaque+/=?");
+        assert!(page.total.is_none() && page.counts.is_none());
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn failure_acknowledgement_requires_advertised_exact_identity_and_posts_only_that_identity()
+     {
+        const FAILURE: &str = "0123456789abcdef0123456789abcdef";
+        let (base, server) = serve_once(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                r#"{"failureId":"0123456789abcdef0123456789abcdef","acknowledgedAt":"2026-12-16T01:00:00Z"}"#,
+            ),
+            |line, headers, body| {
+                assert_eq!(
+                    line,
+                    "POST /mantis/api/runs/run%2Ffailed/acknowledge-failure HTTP/1.1"
+                );
+                assert!(headers.contains("content-type: application/json\r\n"));
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(body).unwrap(),
+                    serde_json::json!({
+                        "projectId": "stage", "failureId": FAILURE, "runRevision": 12, "executionGeneration": 0,
+                        "nodeId": "test", "expected": {"status": "failed", "attempt": 3, "reworkCount": 1},
+                    })
+                );
+            },
+        );
+        let client =
+            PlatformClient::new(&format!("{base}/mantis"), "platform-credential", "stage").unwrap();
+        let mut item: RunActionInboxItem = serde_json::from_value(serde_json::json!({
+            "kind": "failed_run", "projectId": "stage", "runId": "run/failed", "failureId": FAILURE,
+            "runRevision": 12, "executionGeneration": 0, "nodeId": "test",
+            "expected": {"status": "failed", "attempt": 3, "reworkCount": 1},
+            "createdAt": "2026-12-15T01:00:00Z", "updatedAt": "2026-12-16T01:00:00Z",
+            "summary": "Failed", "allowedActions": ["open"],
+        }))
+        .unwrap();
+        assert!(matches!(
+            client.acknowledge_run_failure(&item).await,
+            Err(Error::Configuration(_))
+        ));
+        item.allowed_actions.push("acknowledge_failure".into());
+        assert_eq!(
+            client
+                .acknowledge_run_failure(&item)
+                .await
+                .unwrap()
+                .failure_id,
+            FAILURE
+        );
+        server.join().unwrap();
+    }
 
     #[tokio::test]
     async fn dispatch_sends_a_stable_key_and_the_bound_project() {

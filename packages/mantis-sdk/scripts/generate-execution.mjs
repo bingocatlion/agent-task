@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { readFile, writeFile } from "node:fs/promises";
 import { load } from "js-yaml";
+import openapiTS, { astToString } from "openapi-typescript";
 
 const specFile = new URL("../../../docs/api/openapi.yaml", import.meta.url);
 const outputFile = new URL("../../../sdk/rust/src/execution_routes.rs", import.meta.url);
+const actionInboxTypes = new URL("../src/generated/execution-action-inbox.ts", import.meta.url);
 const spec = load(await readFile(specFile, "utf8"));
 
+const actionInboxOperations = ["listRunActionInbox", "acknowledgeRunFailure"];
 const supported = new Set([
+  ...actionInboxOperations,
   "interactWithRunBrowser", "invokeExecutionMcp", "invokeTeamExecutionMcp", "streamRunBrowser",
   "getTeamPortalConfig", "getTeamPortalSession", "getEmployeePhoto", "startTeamPortalSignIn",
+  "issuePortalConsoleSession", "listPortalConsoleSessions", "revokePortalConsoleSession",
   "listPlatformGitHTTPHosts", "createPlatformGitHTTPHost", "deletePlatformGitHTTPHost",
   "listPlatformGitHTTPSHosts", "createPlatformGitHTTPSHost", "previewPlatformGitHTTPSHost",
   "updatePlatformGitHTTPSHost", "deletePlatformGitHTTPSHost",
@@ -135,8 +140,30 @@ ${lines.join("\n")}
     }
 }
 `;
-if (process.argv.includes("--check")) {
-  if ((await readFile(outputFile, "utf8")) !== generated) throw new Error("Execution routes are out of date.");
-} else {
-  await writeFile(outputFile, generated);
+// This first-party subset follows the local execution manifest. The upstream
+// LoopForge type artifact remains pinned to its upstream revision.
+const inboxPaths = Object.fromEntries(Object.entries(spec.paths).filter(([, path]) =>
+  Object.values(path).some(operation => actionInboxOperations.includes(operation?.operationId)),
+));
+const schemas = ["NodeDecisionExpectation", "Error", "RunActionInboxError", "RunActionInboxItem",
+  "RunActionInboxKind", "RunActionInboxPage", "RunFailureAcknowledgement", "RunFailureReceipt"];
+const responses = ["BadRequest", "Unauthorized", "Forbidden", "NotFound", "Conflict"];
+const inboxSpec = {
+  openapi: spec.openapi,
+  info: spec.info,
+  paths: inboxPaths,
+  components: {
+    schemas: Object.fromEntries(schemas.map(name => [name, spec.components.schemas[name]])),
+    responses: Object.fromEntries(responses.map(name => [name, spec.components.responses[name]])),
+    parameters: { RunId: spec.components.parameters.RunId },
+  },
+};
+const inboxTypes = "// Generated from docs/api/openapi.yaml by generate-execution.mjs.\n"
+  + astToString(await openapiTS(inboxSpec));
+for (const [file, expected] of [[outputFile, generated], [actionInboxTypes, inboxTypes]]) {
+  if (process.argv.includes("--check")) {
+    if ((await readFile(file, "utf8")) !== expected) throw new Error(`Execution bindings are out of date: ${file.pathname}`);
+  } else {
+    await writeFile(file, expected);
+  }
 }

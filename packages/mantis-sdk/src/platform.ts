@@ -1,3 +1,5 @@
+import { confirmRunFailureReceipt, normalizeRunActionInboxPage, runFailureAcknowledgement } from "./action-inbox.js";
+import type { RunActionInboxFilters, RunActionInboxItem, RunActionInboxWirePage, RunFailureReceipt } from "./action-inbox.js";
 import type { components, operations } from "./generated/loopforge.js";
 import { readServerEvents, retryDelay } from "./sse.js";
 import type { SseFrame } from "./sse.js";
@@ -38,6 +40,7 @@ export type ExecutionSession = {
   readonly activeRunCancellationEnabled?: boolean;
   readonly runnerAutoAssignmentEnabled?: boolean;
   readonly issueDispatchEnabled?: boolean;
+  readonly issueSopsEnabled?: boolean;
   readonly issueClosureEnabled?: boolean;
   readonly issueTAPDSyncEnabled?: boolean;
   readonly issueDeletionEnabled?: boolean;
@@ -281,6 +284,18 @@ export function createPlatformApi(http: HttpClient) {
         http.json<unknown>(`/api/auth/tokens/${encodePathSegment(id)}`, { ...options, method: "DELETE" }),
     },
     runs: {
+      actionInbox: async (filters: RunActionInboxFilters, options?: CallOptions) =>
+        normalizeRunActionInboxPage(await http.json<RunActionInboxWirePage>("/api/runs/action-inbox", {
+          ...options, query: filters,
+        }), filters.projectId),
+      acknowledgeFailure: async (item: RunActionInboxItem, options?: CallOptions) => {
+        const identity = runFailureAcknowledgement(item);
+        if (!identity) throw new MantisSdkError("protocol", "This execution inbox item cannot be acknowledged.");
+        const receipt = await http.json<RunFailureReceipt>(`${runPath(item.runId)}/acknowledge-failure`, {
+          ...options, method: "POST", json: identity,
+        });
+        return confirmRunFailureReceipt(receipt, identity.failureId);
+      },
       list: (options?: CallOptions) => http.json<Reply<"listRuns", 200>>("/api/runs", options),
       get: (id: string, options?: CallOptions) => http.json<Reply<"getRun", 200>>(runPath(id), options),
       start: (input: StartRunInput, options?: CallOptions) =>

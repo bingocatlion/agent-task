@@ -80,6 +80,30 @@ func TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup
 	outsider := FixedNativeApprovalActor{UserID: runnerAccount(t, f.peer.runners, "approval-outsider"), Login: "approval-outsider"}
 	decision := domain.HumanDecision{NodeID: approvalID, Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1},
 		Context: "请核对实际输出。\n保留这条审批记录。", Reason: "审批通过"}
+	for _, test := range []struct {
+		name, project string
+		actor         *FixedNativeApprovalActor
+		want          int
+	}{
+		{"member", coordinatorProject, &member, 1},
+		{"owner", coordinatorProject, &owner, 1},
+		{"other project", "another-project", &member, 0},
+		{"outsider", coordinatorProject, &outsider, 0},
+		{"no approval identity", coordinatorProject, nil, 0},
+	} {
+		page, err := f.peer.runs.ReadRunActionInboxPage(f.ctx, test.project, RunActionInboxApproval, RunActionInboxSeek{}, 1, test.actor,
+			func(domain.Run) bool { return true })
+		if err != nil || len(page.Items) != test.want {
+			t.Fatalf("%s inbox gate = %+v, %v, want %d item", test.name, page, err, test.want)
+		}
+		if test.want == 1 {
+			item := page.Items[0]
+			if item.RunID != waiting.ID || item.ProjectID != coordinatorProject || item.NodeID != approvalID ||
+				item.Expected == nil || *item.Expected != *decision.Expected || item.RunRevision != waiting.Revision {
+				t.Fatalf("inbox lost the exact current gate: %+v", item)
+			}
+		}
+	}
 	if _, err := f.peer.runs.ApproveFixedNativeRun(f.ctx, waiting.ID, "another-project", decision, member, f.peerBlobs); !errors.Is(err, ErrFixedNativeApprovalScope) {
 		t.Fatalf("cross-project approval: %v", err)
 	}
@@ -125,6 +149,11 @@ func TestScyllaExecutionFixedNativeApprovalFencesDecisionAndReleasesAfterCleanup
 		approved.Artifacts[0].BlobID != output.ID || approved.Artifacts[1].NodeID != approvalID ||
 		approved.Events[len(approved.Events)-1].Type != "gate.approved" {
 		t.Fatalf("concurrent approvals did not produce exactly one authoritative result: stale=%d run=%+v", staleCount, approved)
+	}
+	page, err := f.peer.runs.ReadRunActionInboxPage(f.ctx, coordinatorProject, RunActionInboxApproval, RunActionInboxSeek{}, 1, &owner,
+		func(domain.Run) bool { return true })
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("committed approval remained pending: %+v, %v", page, err)
 	}
 	artifact, reader, err := f.peerBlobs.OpenArtifactContent(f.ctx, approved.ID, approved.Artifacts[1].ID)
 	if err != nil {

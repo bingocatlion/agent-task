@@ -135,10 +135,11 @@ export function MantisTheme({ children }: { children: ReactNode }) {
   );
 }
 
-export function MantisHeader({ active, hubHref, executionHref, children }: {
-  active: "hub" | "execution";
+export function MantisHeader({ active, hubHref, executionHref, inbox, children }: {
+  active: "hub" | "execution" | "inbox";
   hubHref?: string;
   executionHref?: string;
+  inbox?: { href: string; loaded?: number };
   children?: ReactNode;
 }) {
   const preferences = useShell();
@@ -159,6 +160,15 @@ export function MantisHeader({ active, hubHref, executionHref, children }: {
               color={active === section ? "primary" : "inherit"}
               sx={theme => ({ bgcolor: active === section ? alpha(theme.palette.primary.main, 0.1) : undefined })}>{name}</Button>
           ) : active === section ? <Typography key={section} sx={{ px: 1, alignSelf: "center" }}>{name}</Typography> : null)}
+          {inbox && <Button href={inbox.href} aria-current={active === "inbox" ? "page" : undefined}
+            aria-label={inbox.loaded ? t(`待处理，已加载 ${inbox.loaded} 项`, `Action inbox, ${inbox.loaded} loaded`) : undefined}
+            color={active === "inbox" ? "primary" : "inherit"}
+            sx={theme => ({ bgcolor: active === "inbox" ? alpha(theme.palette.primary.main, 0.1) : undefined })}>
+            {t("待处理", "Action inbox")}
+            {Boolean(inbox.loaded) && <Box component="span" aria-hidden="true" sx={{ ml: 0.75, fontVariantNumeric: "tabular-nums", color: "text.secondary" }}>
+              {inbox.loaded}+
+            </Box>}
+          </Button>}
         </Stack>
         <Box sx={{ flex: 1 }} />
         {children}

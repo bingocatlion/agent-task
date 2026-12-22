@@ -65,7 +65,8 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
-	allowed := h.runTransferAccess(r, runID)
+	projectID := authorizedRunProject(c, runID)
+	allowed := h.runTransferAccess(r, runID, projectID)
 	access := time.NewTicker(runTransferAccessInterval)
 	defer access.Stop()
 	after, _ := strconv.ParseInt(c.Query("after"), 10, 64)
@@ -103,7 +104,11 @@ func (h *streamHandlers) streamRun(c *gin.Context) {
 				logDelta = logDelta[len(logDelta)-80:]
 			}
 			run = publicLiveRun(run)
-			raw, _ := json.Marshal(map[string]any{"run": run, "telemetryDelta": delta, "logDelta": logDelta})
+			raw, _ := json.Marshal(map[string]any{
+				"run":            runReadProjection{Run: run, EffectiveProjectID: projectID},
+				"telemetryDelta": delta,
+				"logDelta":       logDelta,
+			})
 			_, _ = fmt.Fprintf(w, "id: %d\nevent: run\ndata: %s\n\n", run.Revision, raw)
 			c.Writer.Flush()
 		case <-ping.C:

@@ -319,7 +319,7 @@ func (h *runsHandlers) streamRunEval(c *gin.Context) {
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
-	stillAllowed := h.runTransferAccess(c.Request, id)
+	stillAllowed := h.runTransferAccess(c.Request, id, "")
 	access := time.NewTicker(runTransferAccessInterval)
 	defer access.Stop()
 	for _, ev := range replay {

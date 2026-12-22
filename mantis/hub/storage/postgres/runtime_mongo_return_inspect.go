@@ -127,6 +127,18 @@ func (s *Schema) inspectMongoReturnSnapshot(ctx context.Context, tx pgx.Tx, expe
 	if err := authenticateFrozenRuntimeOwner(ctx, tx, expected.Tenant, owner); err != nil {
 		return report, err
 	}
+	if err := requireTaskQuestionReturnSupport(ctx, tx, status.Version); err != nil {
+		return report, err
+	}
+	if err := requireTaskLinkReturnSupport(ctx, tx, status.Version); err != nil {
+		return report, err
+	}
+	if err := requireTaskHierarchyReturnSupport(ctx, tx, status.Version); err != nil {
+		return report, err
+	}
+	if err := requireManagedConsoleReturnSupport(ctx, tx, status.Version); err != nil {
+		return report, err
+	}
 	if err := requireDrainedReturnCutover(ctx, tx); err != nil {
 		return report, err
 	}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { openBoundResponse, readBoundBlob, readBoundJson, streamRunWith } from "@mantis/sdk";
-import type { CallOptions, Issue, IssueFilters, LogFilters, Project, RunStreamOptions, StartRunInput, TelemetryFilters, operations } from "@mantis/sdk";
+import type { CallOptions, Issue, IssueFilters, LogFilters, Project, RunActionInboxFilters, RunActionInboxItem, RunStreamOptions, StartRunInput, TelemetryFilters, operations } from "@mantis/sdk";
 import { webBase } from "../portal-location";
 import type { AccessCall } from "./admin/access-api";
 import type { ConnectionsCall, NotificationCall } from "./admin/connections-api";
@@ -27,9 +27,22 @@ export type ExecutionAssetFile = { asset: "skill" | "mcp"; assetId: string; path
 export type TAPDImportInput = operations["importTAPDIssue"]["requestBody"]["content"]["application/json"];
 
 type AssetDownload = { operation: "downloadAssetFile"; file: ExecutionAssetFile };
+export type IssueSopBinding = {
+  workflowId: string;
+  id?: string;
+  order?: number;
+  assigneeUserId?: number;
+  dependsOn?: string[];
+  handoff?: string[];
+};
+
+export type IssueSopsUpdate = { playbookId: string } | { bindings: IssueSopBinding[] };
+
 type IssueCall =
   | { action: "list"; filters: IssueFilters }
   | { action: "get" | "runs" | "close" | "reopen" | "resyncTapd"; issueId: string }
+  | { action: "sops"; issueId: string }
+  | { action: "setSops"; issueId: string; input: IssueSopsUpdate }
   | { action: "delete"; issueId: string; force?: boolean }
   | { action: "create" | "save"; input: Issue }
   | { action: "importTapd"; input: TAPDImportInput }
@@ -37,6 +50,9 @@ type IssueCall =
 
 type WorkbenchCall =
   | { operation: "getTeamPortalConfig" | "getTeamPortalSession" }
+  | { operation: "issuePortalConsoleSession"; projectId: string; requestId: string }
+  | { operation: "listPortalConsoleSessions"; projectId: string; after?: string | undefined }
+  | { operation: "revokePortalConsoleSession"; projectId: string; instanceId: string }
   | { operation: "getSession"; returnUrl?: string }
   | { operation: "passwordSignIn"; input: { login: string; password: string } }
   | { operation: "exchangeCode"; code: string }
@@ -44,6 +60,8 @@ type WorkbenchCall =
   | { operation: "getProject"; projectId: string }
   | { operation: "createProject" | "updateProject"; input: Project }
   | { operation: "listRuns"; projectId: string }
+  | { operation: "listRunActionInbox"; projectId: string; filters: Omit<RunActionInboxFilters, "projectId"> }
+  | { operation: "acknowledgeRunFailure"; item: RunActionInboxItem }
   | { operation: "startRun"; input: StartRunInput & { runnerId?: string; dispatchKey?: string } }
   | { operation: "getRun" | "getRunControl" | "workspaceRestoreStatus"; runId: string }
   | { operation: "runLogs"; runId: string; filters: LogFilters }

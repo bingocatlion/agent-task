@@ -69,7 +69,8 @@ func validCredentialPermission(item storage.CredentialPermission) bool {
 	switch item.Resource {
 	case "task":
 		return validID(item.ResourceID) && slices.Contains([]string{readTaskPermission, updateTaskPermission, storage.CredentialTaskClaim,
-			storage.CredentialTaskHeartbeat, storage.CredentialTaskNote, storage.CredentialTaskSnapshot, storage.CredentialTaskResume,
+			storage.CredentialTaskHeartbeat, storage.CredentialTaskNote, storage.CredentialTaskAsk, storage.CredentialTaskAnswer,
+			storage.CredentialTaskSnapshot, storage.CredentialTaskResume, storage.CredentialTaskLink,
 			storage.CredentialTaskRelease, storage.CredentialTaskHandoff, storage.CredentialTaskReview}, item.Action)
 	case "document":
 		return validDocumentPermission(item)

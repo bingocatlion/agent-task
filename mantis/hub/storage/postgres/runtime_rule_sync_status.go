@@ -75,8 +75,9 @@ func readRuntimeRuleSyncReporter(ctx context.Context, tx pgx.Tx, key storage.Pro
 	err := tx.QueryRow(ctx, `SELECT a.id,g.scope,g.reviewer FROM mantis.agents a
 		JOIN mantis.project_grants g ON g.tenant_id=a.tenant_id AND g.agent_id=a.id
 		WHERE a.tenant_id=$1 AND a.id=$2 AND a.disabled_at IS NULL AND g.project_id=$3 AND g.enabled AND NOT g.is_owner
-		AND EXISTS(SELECT 1 FROM mantis.agent_tokens t WHERE t.tenant_id=a.tenant_id AND t.agent_id=a.id AND t.revoked_at IS NULL
-			AND t.expires_at>clock_timestamp() AND COALESCE(t.project_id,a.home_project)=$3 AND t.permission_policy='')`,
+		AND EXISTS(SELECT 1 FROM mantis.agent_tokens c`+managedConsoleCredentialReadJoins+`
+			WHERE c.tenant_id=a.tenant_id AND c.agent_id=a.id AND c.revoked_at IS NULL AND c.permission_policy=''
+			AND COALESCE(c.project_id,a.home_project)=$3 AND `+managedConsoleSubjectDeadlineSQL+`>clock_timestamp())`,
 		key.Tenant, id, key.Project).Scan(&actor.ID, &actor.Scope, &actor.Reviewer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storage.RuntimeActor{}, nil

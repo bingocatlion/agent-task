@@ -179,13 +179,16 @@ type AssistantRepo struct {
 // run leases and workflow metrics.
 type RunsRepo struct {
 	*deps
-	mysqlDispatch      mysqlDispatchLanes
-	scyllaMySQLRuntime *scyllaMySQLRunScope
-	assistant          *AssistantRepo
-	issues             *IssuesRepo
-	catalog            *CatalogRepo
-	runners            *RunnersRepo
-	notifications      *NotificationsRepo
+	sqliteActionInbox               bool
+	postgresActionInbox             bool
+	postgresFailureAcknowledgements bool
+	mysqlDispatch                   mysqlDispatchLanes
+	scyllaMySQLRuntime              *scyllaMySQLRunScope
+	assistant                       *AssistantRepo
+	issues                          *IssuesRepo
+	catalog                         *CatalogRepo
+	runners                         *RunnersRepo
+	notifications                   *NotificationsRepo
 	*BotInteractionsRepo
 }
 

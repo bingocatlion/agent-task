@@ -37,7 +37,10 @@ func OpenPostgresExecution(ctx context.Context, dsn string) (*Store, error) {
 		conn.Close()
 		return nil, err
 	}
-	return newStore(db), nil
+	store := newStore(db)
+	store.RunsRepo.postgresActionInbox = true
+	store.RunsRepo.postgresFailureAcknowledgements = true
+	return store, nil
 }
 
 func postgresExecutionGorm(conn gorm.ConnPool) (*gorm.DB, error) {
@@ -74,7 +77,8 @@ func CheckPostgresExecutionRuntime(ctx context.Context, tx *sql.Tx) error {
 	var inaccessible string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT c.relname FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'mantis_execution'
-		AND ((c.relkind IN ('r','p') AND c.relname NOT IN ('mantis_execution_schema_history','execution_migration_batches','execution_migration_cutover') AND NOT (
+		AND ((c.relkind IN ('r','p') AND c.relname NOT IN ('mantis_execution_schema_history','execution_migration_batches','execution_migration_cutover',
+			'execution_run_failure_episodes','execution_run_failure_acknowledgements') AND NOT (
 			has_table_privilege(c.oid, 'SELECT') AND has_table_privilege(c.oid, 'INSERT') AND
 			has_table_privilege(c.oid, 'UPDATE') AND
 			(c.relname = 'issue_dispatch_attempts' OR has_table_privilege(c.oid, 'DELETE'))))
@@ -84,7 +88,10 @@ func CheckPostgresExecutionRuntime(ctx context.Context, tx *sql.Tx) error {
 	if inaccessible != "" {
 		return fmt.Errorf("execution PostgreSQL runtime grants are incomplete for %s", inaccessible)
 	}
-	return CheckPostgresExecutionCatalog(ctx, tx)
+	if err := CheckPostgresExecutionCatalog(ctx, tx); err != nil {
+		return err
+	}
+	return checkPostgresFailureAcknowledgementRuntime(ctx, tx)
 }
 
 // CheckPostgresExecutionCatalog is also called from the release transaction,
@@ -213,7 +220,10 @@ func CheckPostgresExecutionCatalog(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 	}
-	return nil
+	if err := checkPostgresActionInboxCatalog(ctx, tx); err != nil {
+		return err
+	}
+	return checkPostgresFailureAcknowledgementCatalog(ctx, tx)
 }
 
 func compatiblePostgresType(actual string, field *schema.Field) bool {

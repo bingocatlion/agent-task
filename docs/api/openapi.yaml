@@ -82,6 +82,7 @@ paths:
                   execution_site: {type: string}
                   team_session: {type: boolean}
                   protocol_version: {type: integer}
+                  console_sessions: {type: boolean}
   /api/mantis-portal/session:
     get:
       tags: [System]
@@ -117,6 +118,105 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+  /api/mantis-portal/console/{projectId}/sessions:
+    parameters:
+      - {name: projectId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [System]
+      operationId: issuePortalConsoleSession
+      summary: Issue one short-lived console credential for the signed-in project member
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id]
+              properties:
+                request_id: {type: string}
+                session: {type: string}
+      responses:
+        "200":
+          description: Session metadata and the initial credential. A keyed replay omits the credential.
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session: {$ref: "#/components/schemas/PortalConsoleSession"}
+                  token: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/mantis-portal/console/{projectId}/sessions/list:
+    parameters:
+      - {name: projectId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [System]
+      operationId: listPortalConsoleSessions
+      summary: List the signed-in member's console sessions for one project
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                after: {type: string}
+      responses:
+        "200":
+          description: A page of owned session metadata
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions: {type: array, items: {$ref: "#/components/schemas/PortalConsoleSession"}}
+                  next_cursor: {type: string}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /api/mantis-portal/console/{projectId}/sessions/revoke:
+    parameters:
+      - {name: projectId, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [System]
+      operationId: revokePortalConsoleSession
+      summary: Revoke one console instance owned by the signed-in member
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [instance_id]
+              properties:
+                instance_id: {type: string}
+      responses:
+        "200":
+          description: Revoked session metadata
+          headers:
+            Cache-Control: {schema: {type: string, example: no-store}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalConsoleSession"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /api/mantis-portal/sso/start:
     get:
       tags: [System]
@@ -6536,6 +6636,48 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/runs/action-inbox:
+    get:
+      tags: [Runs]
+      operationId: listRunActionInbox
+      description: |
+        List the current account's actionable execution items for one project.
+        Continue with nextCursor even when items is null or empty. An empty
+        nextCursor ends the scan. Project-wide counts are unavailable.
+      parameters:
+        - in: query
+          name: projectId
+          required: true
+          schema: {type: string, minLength: 1}
+        - in: query
+          name: kind
+          schema: {$ref: "#/components/schemas/RunActionInboxKind"}
+        - in: query
+          name: limit
+          schema: {type: integer, minimum: 1, maximum: 8, default: 8}
+        - in: query
+          name: cursor
+          description: Opaque continuation for the same account, project and kind.
+          schema: {type: string}
+      responses:
+        "200":
+          description: Bounded page of actionable execution items
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunActionInboxPage"}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          description: Execution source unavailable
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunActionInboxError"}
   /api/runs/dispatch:
     post:
       tags: [Runs]
@@ -7300,6 +7442,46 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/runs/{runId}/acknowledge-failure:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    post:
+      tags: [Runs]
+      operationId: acknowledgeRunFailure
+      description: |
+        Confirm the exact current failed attempt for the project without
+        changing the Run. Submit only an item advertising acknowledge_failure.
+        The action is supported by audited SQLite and PostgreSQL execution stores. An exact current replay by
+        an authorized writer returns the existing acknowledgement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RunFailureAcknowledgement"}
+      responses:
+        "200":
+          description: Original acknowledgement receipt
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunFailureReceipt"}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The displayed failure is no longer current
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunActionInboxError"}
+        "503":
+          description: Execution source or acknowledgement unavailable
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RunActionInboxError"}
   /api/runs/{runId}/approve:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -9538,6 +9720,64 @@ components:
       properties:
         id: {type: string}
       additionalProperties: true
+    RunActionInboxKind:
+      type: string
+      enum: [execution_approval, failed_run]
+    RunActionInboxItem:
+      type: object
+      required: [kind, projectId, runId, runRevision, executionGeneration, createdAt, updatedAt, summary, allowedActions]
+      properties:
+        kind: {$ref: "#/components/schemas/RunActionInboxKind"}
+        projectId: {type: string}
+        runId: {type: string}
+        failureId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        runRevision: {type: integer, minimum: 0}
+        executionGeneration: {type: integer, minimum: 0}
+        nodeId: {type: string}
+        expected: {$ref: "#/components/schemas/NodeDecisionExpectation"}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        summary: {type: string}
+        allowedActions:
+          type: array
+          items: {type: string}
+    RunActionInboxPage:
+      type: object
+      required: [items, nextCursor, pageCount, countStatus, total, counts]
+      properties:
+        items:
+          type: [array, "null"]
+          items: {$ref: "#/components/schemas/RunActionInboxItem"}
+        nextCursor: {type: string}
+        pageCount: {type: integer, minimum: 0}
+        countStatus: {type: string, const: unavailable}
+        total: {type: "null"}
+        counts: {type: "null"}
+    RunFailureAcknowledgement:
+      type: object
+      required: [projectId, failureId, runRevision, executionGeneration]
+      dependentRequired:
+        nodeId: [expected]
+        expected: [nodeId]
+      properties:
+        projectId: {type: string, minLength: 1}
+        failureId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        runRevision: {type: integer, minimum: 0}
+        executionGeneration: {type: integer, minimum: 0}
+        nodeId: {type: string}
+        expected: {$ref: "#/components/schemas/NodeDecisionExpectation"}
+    RunFailureReceipt:
+      type: object
+      required: [failureId, acknowledgedAt]
+      properties:
+        failureId: {type: string, pattern: "^[0-9a-f]{32}$"}
+        acknowledgedAt: {type: string, format: date-time}
+    RunActionInboxError:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        code: {type: string}
     NodeDecisionExpectation:
       type: object
       description: Version of the node displayed at the time of the decision.
@@ -9990,6 +10230,16 @@ components:
               name: {type: string}
               family: {type: string}
               credits: {type: string}
+    PortalConsoleSession:
+      type: object
+      required: [id, project, session_id, started_at, expires_at, state]
+      properties:
+        id: {type: string}
+        project: {type: string}
+        session_id: {type: string}
+        started_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        state: {type: string, enum: [active, revoked, expired, inactive]}
     ExecutionSession:
       type: object
       required: [user]
@@ -10021,6 +10271,10 @@ components:
           type: boolean
           readOnly: true
           description: Whether the fixed runtime supports manual issue dispatch and associated Run reads.
+        issueSopsEnabled:
+          type: boolean
+          readOnly: true
+          description: Whether the fixed runtime supports reading issue LOOP bindings and updating them with project writer access.
         issueClosureEnabled:
           type: boolean
           readOnly: true
@@ -10722,6 +10976,10 @@ components:
           type: string
         workflowId:
           type: string
+        effectiveProjectId:
+          type: string
+          readOnly: true
+          description: Current authorized project on run detail and stream responses. Legacy runs can inherit it from the linked issue.
         kind:
           type: string
           readOnly: true

@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"bufio"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -49,6 +51,11 @@ func TestRunTransfersStopAfterRevocation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Use a historical Run without the project stamp assigned by PutRun.
+	if err := h.repo.DB.Exec(`UPDATE runs SET execution_context = json_remove(execution_context, '$.projectId'),
+		quota_project_id = NULL WHERE id = 'revoke-test'`).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	firstWrite, resume := make(chan struct{}), make(chan struct{})
 	var unblock sync.Once
@@ -91,19 +98,67 @@ func TestRunTransfersStopAfterRevocation(t *testing.T) {
 		t.Cleanup(func() { _ = response.Body.Close() })
 		return response
 	}
-	openStream := func(bearer string) *bufio.Reader {
+	// Decode the wire fields explicitly. Embedding domain.Run promotes its
+	// UnmarshalJSON method and bypasses decoding effectiveProjectId.
+	type projection struct {
+		EffectiveProjectID string                  `json:"effectiveProjectId"`
+		ExecutionContext   domain.TelemetryContext `json:"executionContext"`
+	}
+	expectProjection := func(view projection, expectedProject, expectedStamp string) {
+		t.Helper()
+		if view.EffectiveProjectID != expectedProject || view.ExecutionContext.ProjectID != expectedStamp {
+			t.Fatalf("unexpected authorized project %q or frozen stamp %q",
+				view.EffectiveProjectID, view.ExecutionContext.ProjectID)
+		}
+	}
+	expectDetail := func(path, bearer, expectedProject, expectedStamp string) {
+		t.Helper()
+		response := request(path, bearer, "")
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("run detail status %d", response.StatusCode)
+		}
+		if encoding := response.Header.Get("Content-Encoding"); encoding != "gzip" {
+			t.Fatalf("run detail Content-Encoding = %q, want gzip", encoding)
+		}
+		compressed, err := gzip.NewReader(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer compressed.Close()
+		var detail projection
+		if err := json.NewDecoder(compressed).Decode(&detail); err != nil {
+			t.Fatal(err)
+		}
+		expectProjection(detail, expectedProject, expectedStamp)
+	}
+	openStream := func(bearer, expectedProject string) *bufio.Reader {
 		t.Helper()
 		response := request(runPath+"/stream", bearer, "")
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("open stream status %d", response.StatusCode)
 		}
 		reader := bufio.NewReader(response.Body)
+		sawRun := false
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil {
 				t.Fatal(err)
 			}
+			if data, found := strings.CutPrefix(line, "data: "); found {
+				var frame struct {
+					Run projection `json:"run"`
+				}
+				if err := json.Unmarshal([]byte(data), &frame); err != nil {
+					t.Fatal(err)
+				}
+				expectProjection(frame.Run, expectedProject, "")
+				sawRun = true
+			}
 			if line == "\n" {
+				if !sawRun {
+					t.Fatal("first stream message did not include the authorized run projection")
+				}
 				return reader
 			}
 		}
@@ -121,7 +176,8 @@ func TestRunTransfersStopAfterRevocation(t *testing.T) {
 		download.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("unexpected download headers: %d, %+v", download.StatusCode, download.Header)
 	}
-	stream := openStream("")
+	expectDetail(runPath, "", project.ID, "")
+	stream := openStream("", project.ID)
 	project, _ = h.repo.Project(project.ID)
 	project.Members = []domain.ProjectMember{}
 	if err := h.repo.PutProject(project); err != nil {
@@ -149,7 +205,31 @@ func TestRunTransfersStopAfterRevocation(t *testing.T) {
 	if err := h.repo.PutAPIToken(domain.APIToken{ID: "transfer-token", UserID: viewer.ID, TokenHash: hex.EncodeToString(hash[:])}); err != nil {
 		t.Fatal(err)
 	}
-	stream = openStream(bearer)
+	// A current viewer of both projects must still leave the old stream when the
+	// legacy Issue is moved. The frozen direct Run does not follow that Issue.
+	const movedProject = "moved-transfer-project"
+	if err := h.repo.PutProject(domain.Project{
+		ID: movedProject, Name: "Moved project",
+		Members: []domain.ProjectMember{{UserID: viewer.ID, Role: "viewer"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const stampedRunID = "stamped-transfer-run"
+	if err := h.repo.PutRun(domain.Run{
+		ID: stampedRunID, Status: "running",
+		ExecutionContext: domain.TelemetryContext{IssueID: "revoke-issue", ProjectID: project.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stream = openStream(bearer, project.ID)
+	if err := h.repo.PutIssue(domain.Issue{ID: "revoke-issue", ProjectID: movedProject, Title: "Moved legacy issue"}); err != nil {
+		t.Fatal(err)
+	}
+	expectClosed(stream)
+	expectDetail(runPath, bearer, movedProject, "")
+	expectDetail("/api/runs/"+stampedRunID, bearer, project.ID, project.ID)
+
+	stream = openStream(bearer, movedProject)
 	if !h.repo.RevokeAPIToken("transfer-token", viewer.ID, time.Now().UTC()) {
 		t.Fatal("token was not revoked")
 	}

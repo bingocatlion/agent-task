@@ -15,6 +15,7 @@ const AgentCreationKind = "agent-creation"
 type RuntimeAgentCreation struct {
 	RuntimeAgentDraft
 	RequestID string
+	Session   *RuntimeSessionRegistration
 }
 
 // InitialAgentCredential gives all backends the same response for the first credential generation.
@@ -40,7 +41,8 @@ func (cmd RuntimeAgentCreation) Record(ctx context.Context, receipts ReceiptWrit
 	params, err := json.Marshal(struct {
 		Name, Scope string
 		Reviewer    bool
-	}{cmd.Name, cmd.Scope, cmd.Reviewer})
+		Session     *RuntimeSessionRegistration `json:"Session,omitempty"`
+	}{cmd.Name, cmd.Scope, cmd.Reviewer, cmd.Session})
 	if err != nil {
 		return empty, err
 	}

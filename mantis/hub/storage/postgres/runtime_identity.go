@@ -176,15 +176,19 @@ func (s *Schema) AuthenticateRuntime(ctx context.Context, tenant, token string) 
 	// still revalidate and lock the token and grant in their own transactions.
 	var actor storage.RuntimeActor
 	var channel string
-	err := s.pool.QueryRow(ctx, `SELECT a.id,a.name,COALESCE(t.project_id,a.home_project,''),t.channel,t.permission_policy,
-		EXISTS(SELECT 1 FROM mantis.runtime_owners o
-			WHERE (o.tenant_id,o.agent_id,o.token_id)=(t.tenant_id,t.agent_id,t.token_id)),
-		COALESCE(g.scope,''),COALESCE(g.reviewer,false)
+	err := s.pool.QueryRow(ctx, `WITH direct_credential AS MATERIALIZED (
+		SELECT t.tenant_id,t.agent_id,t.token_id,t.expires_at,t.channel,t.permission_policy,a.name,
+			COALESCE(t.project_id,a.home_project,'') AS project_id
 		FROM mantis.agent_tokens t JOIN mantis.agents a ON (a.tenant_id,a.id)=(t.tenant_id,t.agent_id)
-		LEFT JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id,g.project_id)=(a.tenant_id,a.id,COALESCE(t.project_id,a.home_project))
-			AND g.enabled AND NOT g.is_owner
 		WHERE t.tenant_id=$1 AND t.token_hash=$2 AND t.revoked_at IS NULL AND a.disabled_at IS NULL
-			AND t.expires_at>clock_timestamp()`, tenant, credentialDigest(token)).
+			AND t.expires_at>clock_timestamp()
+	) SELECT c.agent_id,c.name,c.project_id,c.channel,c.permission_policy,
+		EXISTS(SELECT 1 FROM mantis.runtime_owners o WHERE (o.tenant_id,o.agent_id,o.token_id)=(c.tenant_id,c.agent_id,c.token_id)),
+		COALESCE(g.scope,''),COALESCE(g.reviewer,false)
+	FROM direct_credential c`+managedConsoleCredentialReadJoins+`
+	LEFT JOIN mantis.project_grants g ON (g.tenant_id,g.agent_id,g.project_id)=(c.tenant_id,c.agent_id,c.project_id)
+		AND g.enabled AND NOT g.is_owner
+	WHERE `+managedConsoleDeadlineSQL+`>clock_timestamp()`, tenant, credentialDigest(token)).
 		Scan(&actor.ID, &actor.Name, &actor.Project, &channel, &actor.CredentialPolicy, &actor.Owner, &actor.Scope, &actor.Reviewer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storage.RuntimeActor{}, claimFault("UNAUTHORIZED", "An active Agent credential is required.")
@@ -341,8 +345,14 @@ func (s *Schema) CreateRuntimeAgentWithReceipt(ctx context.Context, in storage.R
 }
 
 func (s *Schema) createRuntimeAgentWithReceiptOn(ctx context.Context, writer transactionStarter, in storage.RuntimeAgentCreation) (storage.RuntimeIssuedCredential, error) {
+	if in.Session != nil {
+		if err := validateRuntimeSessionRegistration(in, *in.Session); err != nil {
+			return storage.RuntimeIssuedCredential{}, err
+		}
+	}
 	return runKeyedReceiptCommand(ctx, s, writer, in.Tenant, in.RequestID, func(tx pgx.Tx, receipts storage.ReceiptWriter) (storage.RuntimeIssuedCredential, error) {
-		if _, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential); err != nil {
+		owner, err := requireRuntimeOwner(ctx, tx, in.Tenant, in.OwnerCredential)
+		if err != nil {
 			return storage.RuntimeIssuedCredential{}, err
 		}
 		_, at, err := lockTaskProject(ctx, tx, in.ProjectKey)
@@ -351,9 +361,16 @@ func (s *Schema) createRuntimeAgentWithReceiptOn(ctx context.Context, writer tra
 		}
 		return in.Record(ctx, receipts, storage.CredentialRotationKey(in.OwnerCredential),
 			func(prior storage.RuntimeIssuedCredential) (bool, error) {
-				return createdPrimaryCredentialActive(ctx, tx, in.ProjectKey, prior, at)
+				active, err := createdPrimaryCredentialActive(ctx, tx, in.ProjectKey, prior, at)
+				if err != nil || !active || in.Session == nil {
+					return active, err
+				}
+				return runtimeSessionMatches(ctx, tx, in.ProjectKey, prior.Actor.ID, *in.Session)
 			}, func() (storage.RuntimeIssuedCredential, error) {
 				actor, expires, err := insertRuntimeAgent(ctx, tx, in.RuntimeAgentDraft)
+				if err == nil && in.Session != nil {
+					err = insertRuntimeSession(ctx, tx, in.ProjectKey, actor.ID, owner.ID, *in.Session, at)
+				}
 				if err == nil && in.RequestID != "" {
 					_, err = appendTaskEvent(ctx, tx, in.ProjectKey, "", actor.ID, "agent_created", "active", at)
 				}
@@ -412,10 +429,10 @@ func (s *Schema) ListRuntimeAgents(ctx context.Context, key storage.ProjectKey, 
 			CROSS JOIN observed
 			LEFT JOIN mantis.agent_presence p ON (p.tenant_id,p.agent_id)=(a.tenant_id,a.id)
 			LEFT JOIN LATERAL (
-				SELECT t.expires_at,(t.revoked_at IS NULL AND t.expires_at>observed.at) AS active
-				FROM mantis.agent_tokens t WHERE (t.tenant_id,t.agent_id)=(a.tenant_id,a.id)
-					AND COALESCE(t.project_id,a.home_project)=g.project_id
-				ORDER BY active DESC,t.generation DESC,t.token_id LIMIT 1
+				SELECT c.expires_at,(c.revoked_at IS NULL AND `+managedConsoleSubjectDeadlineSQL+`>observed.at) AS active
+				FROM mantis.agent_tokens c`+managedConsoleCredentialReadJoins+`
+				WHERE (c.tenant_id,c.agent_id)=(a.tenant_id,a.id) AND COALESCE(c.project_id,a.home_project)=g.project_id
+				ORDER BY active DESC,c.generation DESC,c.token_id LIMIT 1
 			) token ON true
 			LEFT JOIN LATERAL (
 				SELECT t.id FROM mantis.tasks t WHERE t.tenant_id=g.tenant_id AND t.project_id=g.project_id

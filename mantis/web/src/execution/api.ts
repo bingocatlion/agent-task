@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { MantisSdkError } from "@mantis/sdk";
-import type { CallOptions, ExecutionSession, Issue, IssueDeletionPending, IssueDetail, LogFilters, PlatformApi, PlatformTask, Project, Run, StartRunInput, TelemetryFilters, components } from "@mantis/sdk";
+import { MantisSdkError, confirmRunFailureReceipt, normalizeRunActionInboxPage, runFailureAcknowledgement } from "@mantis/sdk";
+import type { CallOptions, ExecutionSession, Issue, IssueDeletionPending, IssueDetail, LogFilters, PlatformApi, PlatformTask, Project, Run, RunActionInboxFilters, RunActionInboxItem, RunActionInboxWirePage, RunFailureReceipt, StartRunInput, TelemetryFilters, components } from "@mantis/sdk";
 
 import { embeddedExecution } from "./desktop";
 import { executionBlob, executionEvents, executionJson } from "./sdk";
-import type { NodeDecision, RunAction, TAPDImportInput } from "./sdk";
+import type { IssueSopBinding, IssueSopsUpdate, NodeDecision, RunAction, TAPDImportInput } from "./sdk";
 import { workflows } from "./workflow-api";
 
 export type { RunAction } from "./sdk";
@@ -23,6 +23,16 @@ export const executionApi = {
   repositories: (options?: CallOptions) =>
     executionJson<components["schemas"]["Repository"][]>({ operation: "projectCatalog", call: { action: "listRepositories" } }, options),
   runs: {
+    actionInbox: async ({ projectId, ...filters }: RunActionInboxFilters, options?: CallOptions) =>
+      normalizeRunActionInboxPage(await executionJson<RunActionInboxWirePage>({
+        operation: "listRunActionInbox", projectId, filters,
+      }, options), projectId),
+    acknowledgeFailure: async (item: RunActionInboxItem, options?: CallOptions) => {
+      const identity = runFailureAcknowledgement(item);
+      if (!identity) throw new MantisSdkError("protocol", "此失败项当前无法确认。");
+      const receipt = await executionJson<RunFailureReceipt>({ operation: "acknowledgeRunFailure", item }, options);
+      return confirmRunFailureReceipt(receipt, identity.failureId);
+    },
     get: (runId: string, options?: CallOptions) => executionJson<Run>({ operation: "getRun", runId }, options),
     control: (runId: string, options?: CallOptions) => executionJson<RunControl>({ operation: "getRunControl", runId }, options),
     logs: (runId: string, filters: LogFilters = {}, options?: CallOptions) =>
@@ -55,6 +65,14 @@ export const executionApi = {
   },
   issue: async (issueId: string, options?: CallOptions) =>
     (await executionJson<IssueDetail>({ operation: "issue", call: { action: "get", issueId } }, options)).issue,
+  issueSops: (issueId: string, options?: CallOptions) =>
+    executionJson<{
+      playbookId: string;
+      playbooks: { id: string; name: string; default?: boolean; bindings?: IssueSopBinding[] }[] | null;
+      bindings: IssueSopBinding[] | null;
+    }>({ operation: "issue", call: { action: "sops", issueId } }, options),
+  setIssueSops: (issueId: string, input: IssueSopsUpdate) =>
+    executionJson<Issue>({ operation: "issue", call: { action: "setSops", issueId, input } }),
   issueRuns: (issueId: string, options?: CallOptions) =>
     executionJson<Run[]>({ operation: "issue", call: { action: "runs", issueId } }, options),
   saveIssue: (input: Issue) =>

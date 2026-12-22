@@ -19,7 +19,7 @@ import (
 )
 
 func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
-	const releaseVersion = 6
+	const releaseVersion = 8
 	db := executionDatabase{driver: "postgres",
 		postgres:          os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_RUNTIME_DSN"),
 		postgresMigration: os.Getenv("MANTIS_EXECUTION_TEST_POSTGRES_MIGRATOR_DSN"),
@@ -131,6 +131,9 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 		REVOKE ALL ON mantis_execution.execution_migration_cutover FROM ` + role + `;
 		GRANT EXECUTE ON FUNCTION mantis_execution.execution_migration_runtime_allowed() TO ` + role + `;
 		COMMIT;`)
+	for _, statement := range postgresFailureFixtureRuntimeGrants(role) {
+		execute(statement)
+	}
 	store, err := db.open(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -181,12 +184,49 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	rejectStartup(db, "runtime grants are incomplete for issue_dispatch_attempts")
 	execute(`GRANT UPDATE ON mantis_execution.issue_dispatch_attempts TO ` + role)
 
+	execute(`DROP INDEX mantis_execution.idx_execution_inbox_failed_node;
+		CREATE INDEX idx_execution_inbox_failed_node ON mantis_execution.run_nodes
+			(run_id COLLATE "C", node_id COLLATE "C" DESC) WHERE status = 'failed';`)
+	rejectStartup(db, "idx_execution_inbox_failed_node differs from the required ordered seek")
+	execute(`DROP INDEX mantis_execution.idx_execution_inbox_failed_node;
+		CREATE INDEX idx_execution_inbox_failed_node ON mantis_execution.run_nodes
+			(run_id COLLATE "C", node_id COLLATE "C") WHERE status = 'failed';`)
+
+	execute(`ALTER TABLE mantis_execution.runs DISABLE TRIGGER execution_failure_run_update`)
+	rejectStartup(db, "failure trigger execution_failure_run_update differs")
+	execute(`ALTER TABLE mantis_execution.runs ENABLE TRIGGER execution_failure_run_update`)
+	execute(`GRANT UPDATE ON mantis_execution.execution_run_failure_acknowledgements TO ` + role)
+	rejectStartup(db, "append-only failure acknowledgements")
+	execute(`REVOKE UPDATE ON mantis_execution.execution_run_failure_acknowledgements FROM ` + role)
+	if _, err := runtime.ExecContext(ctx, `UPDATE mantis_execution.execution_run_failure_episodes SET failure_id = NULL`); err == nil {
+		t.Fatal("runtime role modified the current failure episode directly")
+	}
+	if _, err := runtime.ExecContext(ctx, `DELETE FROM mantis_execution.execution_run_failure_acknowledgements`); err == nil {
+		t.Fatal("runtime role deleted failure acknowledgement history")
+	}
+
 	// Reconstruct the released v4 catalog and insert a v4-format receipt.
 	// The explicit upgrade must retain it with absent source provenance.
 	execute(`BEGIN;
 		DROP FUNCTION mantis_execution.execution_migration_runtime_allowed();
 		DROP TABLE mantis_execution.execution_migration_cutover;
 		DROP TABLE mantis_execution.issue_dispatch_attempts;
+		DROP TRIGGER execution_failure_run_insert ON mantis_execution.runs;
+		DROP TRIGGER execution_failure_run_update ON mantis_execution.runs;
+		DROP TRIGGER execution_failure_run_delete ON mantis_execution.runs;
+		DROP TRIGGER execution_failure_node_insert ON mantis_execution.run_nodes;
+		DROP TRIGGER execution_failure_node_update ON mantis_execution.run_nodes;
+		DROP TRIGGER execution_failure_node_delete ON mantis_execution.run_nodes;
+		DROP FUNCTION mantis_execution.execution_record_run_failure_episode(), mantis_execution.execution_record_failed_node_change(),
+			mantis_execution.execution_lock_run_failure_episode(text);
+		DROP TABLE mantis_execution.execution_run_failure_episodes, mantis_execution.execution_run_failure_acknowledgements;
+		DROP INDEX mantis_execution.idx_execution_inbox_direct, mantis_execution.idx_execution_inbox_legacy,
+			mantis_execution.idx_execution_inbox_issue_scope, mantis_execution.idx_execution_inbox_approval_node,
+			mantis_execution.idx_execution_inbox_failed_node;
+		DROP FUNCTION mantis_execution.execution_inbox_run_project(jsonb), mantis_execution.execution_inbox_run_issue(jsonb),
+			mantis_execution.execution_inbox_issue_project(text,jsonb), mantis_execution.execution_inbox_run_candidate(text,text);
+		INSERT INTO mantis_execution.runs(id,status,revision,execution_generation,execution_context,created_at,updated_at)
+			VALUES ('pre-inbox-run','failed',12,4,'{"projectId":" legacy-fixture "}'::jsonb,clock_timestamp(),clock_timestamp());
 		ALTER TABLE mantis_execution.execution_migration_batches
 			DROP COLUMN source_identity_sha256, DROP COLUMN anchor_sha256;
 		DELETE FROM mantis_execution.mantis_execution_schema_history WHERE version >= 5;
@@ -196,17 +236,32 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 			'{}', '[]', '2026-12-01 09:00:00+00');
 		COMMIT;`)
 	old, err := admin("status")
-	if err != nil || old.Version != 4 || old.TargetVersion != releaseVersion || len(old.Pending) != 2 ||
+	if err != nil || old.Version != 4 || old.TargetVersion != releaseVersion || len(old.Pending) != 4 ||
 		old.Pending[0].Filename != "005_execution_migration_cutover.sql" || old.Pending[1].Filename != "006_issue_dispatch_attempts.sql" ||
+		old.Pending[2].Filename != "007_run_action_inbox.sql" || old.Pending[3].Filename != "008_run_failure_acknowledgements.sql" ||
 		!reflect.DeepEqual(old.History, first.audit.History[:4]) {
-		t.Fatalf("expected the audited v4 catalog and both explicit upgrade steps: %+v (%v)", old, err)
+		t.Fatalf("expected the audited v4 catalog and four explicit upgrade steps: %+v (%v)", old, err)
 	}
-	rejectStartup(db, "schema version 4, need 6")
+	rejectStartup(db, "schema version 4, need 8")
 	upgraded, err := admin("upgrade")
 	if err != nil || upgraded.Version != releaseVersion || len(upgraded.Pending) != 0 || len(upgraded.History) != releaseVersion ||
 		!reflect.DeepEqual(upgraded.History[:4], old.History) || upgraded.History[4].BatchID == old.History[3].BatchID ||
-		upgraded.History[5].BatchID != upgraded.History[4].BatchID {
-		t.Fatalf("v4 to v6 upgrade changed old history or lost the new release receipts: %+v (%v)", upgraded, err)
+		upgraded.History[5].BatchID != upgraded.History[4].BatchID || upgraded.History[6].BatchID != upgraded.History[4].BatchID ||
+		upgraded.History[7].BatchID != upgraded.History[4].BatchID {
+		t.Fatalf("v4 to v8 upgrade changed old history or lost the new release receipts: %+v (%v)", upgraded, err)
+	}
+	var preservedRunProject string
+	if err := runtime.QueryRowContext(ctx, `SELECT mantis_execution.execution_inbox_run_project(execution_context)
+		FROM mantis_execution.runs WHERE id='pre-inbox-run' AND status='failed'`).Scan(&preservedRunProject); err != nil ||
+		preservedRunProject != "legacy-fixture" {
+		t.Fatalf("pre-inbox Run was changed or lost its effective project: %q (%v)", preservedRunProject, err)
+	}
+	var backfilled bool
+	if err := owner.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM mantis_execution.execution_run_failure_episodes
+		WHERE run_id = 'pre-inbox-run' AND execution_generation = 4 AND failure_id ~ '^[0-9a-f]{32}$'
+	)`).Scan(&backfilled); err != nil || !backfilled {
+		t.Fatalf("pre-inbox failed Run lacks its backfilled episode: %v", err)
 	}
 	var oldReceiptPreserved bool
 	if err := owner.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mantis_execution.execution_migration_batches
@@ -219,7 +274,7 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	var accountID int64
 	if err := runtime.QueryRowContext(ctx, `SELECT id FROM mantis_execution.users WHERE id = $1 AND login_name = 'release-owner'`, account.ID).
 		Scan(&accountID); err != nil || accountID != account.ID {
-		t.Fatalf("v4 runtime account was changed by the v6 release: %v", err)
+		t.Fatalf("v4 runtime account was changed by the v8 release: %v", err)
 	}
 	var hasReceiptAccess bool
 	if err := runtime.QueryRowContext(ctx, `SELECT has_table_privilege('mantis_execution.execution_migration_batches',
@@ -231,11 +286,24 @@ func TestPostgresExecutionReleaseLifecycle(t *testing.T) {
 	execute(`DELETE FROM mantis_execution.execution_migration_batches WHERE batch_id = 'v4-preserve-batch'`)
 	rejectStartup(db, "runtime grants are incomplete for issue_dispatch_attempts")
 	execute(`GRANT SELECT, INSERT, UPDATE ON mantis_execution.issue_dispatch_attempts TO ` + role)
+	execute(`GRANT SELECT ON mantis_execution.execution_run_failure_episodes TO ` + role)
+	execute(`GRANT SELECT, INSERT ON mantis_execution.execution_run_failure_acknowledgements TO ` + role)
+	for _, statement := range postgresFailureFixtureRuntimeGrants(role) {
+		execute(statement)
+	}
 	store, err = db.open(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	store.Close()
+}
+
+func postgresFailureFixtureRuntimeGrants(role string) []string {
+	return []string{
+		"REVOKE INSERT, UPDATE, DELETE ON mantis_execution.execution_run_failure_episodes FROM " + role,
+		"REVOKE UPDATE, DELETE ON mantis_execution.execution_run_failure_acknowledgements FROM " + role,
+		"GRANT EXECUTE ON FUNCTION mantis_execution.execution_lock_run_failure_episode(text) TO " + role,
+	}
 }
 
 func guardedPostgresReleaseConnection(t *testing.T, dsn string) *sql.DB {

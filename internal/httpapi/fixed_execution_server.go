@@ -174,7 +174,11 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	// Authentication reads the direct peer when checking loopback login.
 	_ = g.SetTrustedProxies(nil)
 	g.Use(gin.Recovery(), logging(), securityHeaders(), cors(), gzipMaybe())
-	g.Use(executionRequestTiming(time.Now, true), tokens.userAccessAuth())
+	g.Use(executionRequestTiming(time.Now, true))
+	if storage.Ready != nil {
+		g.Use(requireExecutionReady(storage.Ready))
+	}
+	g.Use(tokens.userAccessAuth())
 	if storage.BasicUser != "" {
 		checkBasic := basicAuth(storage.BasicUser, storage.BasicPass)
 		g.Use(func(c *gin.Context) {

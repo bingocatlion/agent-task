@@ -110,6 +110,19 @@
     "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
     "platform_run": 51174052859,
     "team_package_run": 51173695263,
-    "physical_recovery": "awaiting_package_and_integrated_acceptance"
-  }
+    "physical_recovery": "awaiting_verified_archive_transfer",
+    "team_package": {
+      "run": 51173695263,
+      "passed": true,
+      "artifact_id": 17596366994,
+      "archive_digest": "sha256:f8427c78785dffd9e6ae2bd56b1782c3dd724c8e1996c531387c8e2d3b462589",
+      "hub_postgres_two_network_namespaces_one_host": {
+        "write_requests_passed": 1280,
+        "service_write_p95_ms": 72.94,
+        "database_tls": "verify-full",
+        "peer_tls_protocol": "TLSv1.3"
+      }
+    }
+  },
+  "mysql_native_contract_coverage_run": 51175091153
 }

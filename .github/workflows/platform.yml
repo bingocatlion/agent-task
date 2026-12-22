@@ -7,18 +7,30 @@ permissions:
   contents: read
 jobs:
   execution-storage-coverage:
-    name: Execution storage Go coverage (${{ matrix.backend }})
+    name: Execution storage Go coverage (${{ matrix.profile }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.backend == 'scylladb' && 36 || 30 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - backend: mongodb
+            profile: mongodb
             runner: ubuntu-24.04
           - backend: scylladb
+            profile: scylladb-store-0
+            shard: store-0
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-store-1
+            shard: store-1
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-http
+            shard: http
             runner: ubuntu-latest
           - backend: mysql
+            profile: mysql
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -40,23 +52,32 @@ jobs:
       - name: Exercise the execution adapter against a real database
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
-        run: bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "$RUNNER_TEMP/execution-storage-coverage"
+          EXECUTION_SHARD: ${{ matrix.shard || '' }}
+        run: |
+          args=("$RUNNER_TEMP/execution-storage-coverage")
+          if [[ -n "$EXECUTION_SHARD" ]]; then
+            args+=("$EXECUTION_SHARD")
+          fi
+          bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
       - uses: actions/upload-artifact@v7
         with:
-          name: execution-storage-go-coverage-${{ matrix.backend }}
-          path: ${{ runner.temp }}/execution-storage-coverage/coverage.out
+          name: execution-storage-go-coverage-${{ matrix.profile }}
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/coverage.out
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
           if-no-files-found: error
           overwrite: true
       - name: Preserve database fixture verdicts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: execution-storage-evidence-${{ matrix.backend }}
+          name: execution-storage-evidence-${{ matrix.profile }}
           path: |
             ${{ runner.temp }}/execution-storage-coverage/status.txt
             ${{ runner.temp }}/execution-storage-coverage/image.txt
             ${{ runner.temp }}/execution-storage-coverage/provenance.txt
             ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
           if-no-files-found: ignore
           overwrite: true
 
@@ -174,9 +195,10 @@ jobs:
         run: |
           min=$(tr -d '[:space:]' < scripts/coverage-go.min)
           test -n "$min"
+          python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for backend in mongodb scylladb mysql; do
-            profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$backend/coverage.out")
+          for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
+            profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done
           bash scripts/coverage-go.sh "${profiles[@]}" --min "$min"
       - name: Preserve Go coverage profiles

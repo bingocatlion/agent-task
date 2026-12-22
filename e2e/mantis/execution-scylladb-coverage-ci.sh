@@ -4,10 +4,16 @@ set +x
 set -euo pipefail
 umask 077
 
-if (( $# != 1 )); then
-  printf 'usage: %s evidence-directory\n' "${0##*/}" >&2
+if (( $# != 2 )); then
+  printf 'usage: %s evidence-directory {store-0|store-1|http}\n' "${0##*/}" >&2
   exit 2
 fi
+shard=$2
+case "$shard" in
+  store-0|store-1) package=agentflow/internal/runstore/scylladb ;;
+  http) package=agentflow/internal/httpapi ;;
+  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1 or http.\n' >&2; exit 2 ;;
+esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
 repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -16,21 +22,10 @@ if [[ -n $(ls -Aq -- "$evidence") ]]; then
   printf 'Use an empty evidence directory so previous results cannot be mistaken for this run.\n' >&2
   exit 2
 fi
-if [[ $(go env GOOS GOARCH | paste -sd / -) != linux/amd64 ]]; then
-  printf 'Use native Linux amd64 to match the platform coverage profiles.\n' >&2
-  exit 2
-fi
-go version > "$evidence/go-version.txt"
-
 # This 2025.1.17 manifest list is shared with the native-chain acceptance.
 # Its linux/amd64 child is sha256:eb60bcdd04cc234395d8cacae6f82eee80fea707e4e9035eae0cc3e93283b354.
 image=scylladb/scylla@sha256:2d7aedec565b377035a0f254968c2020064cc6bde4cac59afe1c819dc7995682
 docker_socket=${MANTIS_SCYLLADB_COVERAGE_DOCKER_SOCKET:-/var/run/docker.sock}
-if [[ $docker_socket != /* || ! -S $docker_socket ]]; then
-  printf 'The ScyllaDB coverage fixture needs a local Docker Unix socket.\n' >&2
-  exit 2
-fi
-
 docker_local() {
   local limit=$1
   shift
@@ -39,6 +34,7 @@ docker_local() {
 }
 
 scratch=$(mktemp -d)
+phase=prerequisites
 cleanup() {
   local result=$? cleanup_status=0
   trap - EXIT
@@ -51,6 +47,9 @@ cleanup() {
   fi
   rm -rf -- "$scratch" || cleanup_status=$?
   printf 'fixture_exit=%s\ncleanup_exit=%s\n' "$result" "$cleanup_status" > "$evidence/status.txt"
+  if [[ ! -f $evidence/test-summary.json ]]; then
+    printf '{"shard":"%s","phase":"%s","fixture_exit":%s}\n' "$shard" "$phase" "$result" > "$evidence/test-summary.json"
+  fi
   if (( result != 0 )); then
     exit "$result"
   fi
@@ -60,10 +59,28 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [[ $(go env GOOS GOARCH | paste -sd / -) != linux/amd64 ]]; then
+  printf 'Use native Linux amd64 to match the platform coverage profiles.\n' >&2
+  exit 2
+fi
+if [[ $docker_socket != /* || ! -S $docker_socket ]]; then
+  printf 'The ScyllaDB coverage fixture needs a local Docker Unix socket.\n' >&2
+  exit 2
+fi
+{
+  printf 'shard=%s\npackage=%s\ncommit=%s\n' "$shard" "$package" "$(git rev-parse HEAD)"
+  go version
+} > "$evidence/provenance.txt"
+go version > "$evidence/go-version.txt"
+
+phase=image
+printf 'Pulling the pinned ScyllaDB image for %s.\n' "$shard"
 docker_local 5m pull --platform linux/amd64 "$image" > "$evidence/image-pull.log" 2>&1
 printf 'reference=%s\n' "$image" > "$evidence/image.txt"
 docker_local 15s image inspect "$image" --format '{{.Os}}/{{.Architecture}} {{.Id}} {{json .RepoDigests}}' >> "$evidence/image.txt"
 grep -q '^linux/amd64 ' "$evidence/image.txt"
+phase=startup
+printf 'Starting the loopback ScyllaDB fixture for %s.\n' "$shard"
 docker_local 30s run --detach --pull never --platform linux/amd64 --cidfile "$scratch/container.id" \
   --publish 127.0.0.1::9042 "$image" \
   --rpc-address 0.0.0.0 --broadcast-rpc-address 127.0.0.1 \
@@ -78,6 +95,7 @@ export MANTIS_EXECUTION_TEST_SCYLLADB_HOST=127.0.0.1
 export MANTIS_EXECUTION_TEST_SCYLLADB_PORT=${BASH_REMATCH[1]}
 export MANTIS_EXECUTION_TEST_SCYLLADB_DATACENTER=datacenter1
 
+phase=readiness
 ready=0
 for ((attempt = 0; attempt < 30; attempt++)); do
   if docker_local 5s exec "$container" cqlsh -e 'SELECT data_center, rpc_address FROM system.local;' > "$scratch/readiness" 2>&1 &&
@@ -94,6 +112,7 @@ if (( ready != 1 )); then
   printf 'ScyllaDB fixture did not advertise and accept its loopback endpoint.\n' >&2
   exit 1
 fi
+printf 'ScyllaDB CQL and the published loopback port are ready for %s.\n' "$shard"
 
 # These tests call the Execution HTTP transport and repository in the
 # instrumented process. The separately packaged service/Runner tests remain in
@@ -101,51 +120,162 @@ fi
 tests='^(TestScyllaExecution|TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput$|TestScyllaFixedExecutionMCPConfigurationRoutes$|TestScyllaIssueCalendar)'
 external='^TestScyllaExecution(Binary|WorkerBinary|NativeWorkerProcessTakeover$|NativeRunner(PersistsTerminalOutput|MaintenanceThroughFixedHTTP|UsesFrozenSandboxAndCurrentCredential|RemovesOriginalRunWorkspace)$|NativeWorkspaceCleanupAndReleaseRecovery$|FixedAdmissionEnqueueBatchProcessPeer$)'
 unset MANTIS_EXECUTION_PLAYWRIGHT
-test_status=0
-go test -mod=readonly -p=1 -count=1 -timeout=18m -json \
-  -covermode=set -coverpkg=agentflow/internal/... -coverprofile="$scratch/coverage.out" \
-  -run "$tests" -skip "$external" ./internal/runstore/scylladb ./internal/httpapi \
-  > "$evidence/tests.jsonl" 2> "$evidence/tests.stderr.log" || test_status=$?
-if (( test_status != 0 )); then
-  # Verbose fixture output can contain ephemeral session or receipt values.
-  printf 'ScyllaDB Go tests failed (exit %s). See private tests.jsonl and tests.stderr.log.\n' "$test_status" >&2
-  exit "$test_status"
-fi
-
-python3 - "$evidence/tests.jsonl" <<'PY'
+phase=go-tests
+python3 -u - "$evidence" "$scratch" "$shard" "$package" "$tests" "$external" <<'PY'
 import json
+import re
+import subprocess
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
+from pathlib import Path
 
-required = {
-    ("agentflow/internal/httpapi", "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput"),
-    ("agentflow/internal/runstore/scylladb", "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume"),
+evidence, scratch = map(Path, sys.argv[1:3])
+shard, package, include, exclude = sys.argv[3:]
+anchors = {
+    "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
+    "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
+    "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
 }
-events = {}
-skipped = []
-with open(sys.argv[1], encoding="utf-8") as stream:
-    for line in stream:
-        event = json.loads(line)
-        test = event.get("Test")
-        action = event.get("Action")
-        package = event.get("Package")
-        if test and action == "skip":
-            root_test = test.split("/", 1)[0]
-            if (package, root_test) in required:
-                raise SystemExit(f"Required real ScyllaDB test skipped: {package}::{root_test}")
-            skipped.append((package, root_test))
-        key = (package, test)
-        if key in required:
-            events.setdefault(key, Counter())[action] += 1
-if skipped:
-    print(f"Optional ScyllaDB skip events: {len(skipped)} (details in private tests.jsonl)")
-for key in sorted(required):
-    actual = events.get(key, {})
-    if actual.get("run") != 1 or actual.get("pass") != 1 or actual.get("fail"):
-        raise SystemExit(f"Required real ScyllaDB test did not run and pass: {key[0]}::{key[1]}")
-    print(f"Verified real ScyllaDB PASS: {key[0]}::{key[1]}")
+anchor = anchors[shard]
+go = [
+    "go", "test", "-mod=readonly", "-p=1", "-count=1", "-timeout=18m", "-json",
+    "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
+]
+target = "./" + package.removeprefix("agentflow/")
+summary = {"shard": shard, "package": package, "required_test": anchor}
+
+
+def write_json(filename, value):
+    (evidence / filename).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+def read_events(arguments, log_name, handle):
+    # Test and build output can contain fixture credentials and absolute paths.
+    with (evidence / (log_name + ".jsonl")).open("wb") as raw, \
+         (evidence / (log_name + ".stderr.log")).open("wb") as stderr:
+        with subprocess.Popen(go + arguments + [target], stdout=subprocess.PIPE, stderr=stderr) as process:
+            for line in process.stdout:
+                raw.write(line)
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                handle(event)
+            return process.wait()
+
+
+eligible = set()
+test_name = re.compile(r"Test[A-Za-z0-9_]+")
+
+
+def collect_name(event):
+    if event.get("Package") != package or event.get("Action") != "output":
+        return
+    name = event.get("Output", "").strip()
+    if test_name.fullmatch(name) and re.search(include, name) and not re.search(exclude, name):
+        eligible.add(name)
+
+
+print(f"Compiling and listing Go tests for {shard} ({package}).")
+list_status = read_events(["-list", include], "test-list", collect_name)
+required = {anchor} if shard == "http" else {anchors["store-0"], anchors["store-1"]}
+if list_status or not required <= eligible:
+    summary.update(phase="list", go_exit=list_status, missing_anchors=sorted(required - eligible))
+    write_json("test-summary.json", summary)
+    sys.exit(list_status or "Go test listing omitted a required ScyllaDB test.")
+
+if shard == "http":
+    selected = sorted(eligible)
+else:
+    # Keep one required real test in each half as the eligible corpus grows.
+    offset = int(shard[-1])
+    selected = sorted([anchor, *sorted(eligible - required)[offset::2]])
+write_json("test-plan.json", {
+    "shard": shard,
+    "package": package,
+    "eligible_tests": sorted(eligible),
+    "selected_tests": selected,
+})
+print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
+
+events = defaultdict(Counter)
+selected_set = set(selected)
+active = set()
+timed_out = set()
+optional_skips = 0
+package_result = None
+timeout_seen = False
+build_failure = False
+
+
+def report(event):
+    global optional_skips, package_result, timeout_seen, build_failure
+    action = event.get("Action")
+    if action == "build-fail":
+        build_failure = True
+    if event.get("Package") != package:
+        return
+    if action == "output" and event.get("Output", "").startswith("panic: test timed out after "):
+        timeout_seen = True
+        timed_out.update(active)
+        print("Go test executable reached its timeout." +
+              (f" Active tests: {', '.join(sorted(active))}." if active else ""))
+        return
+    name = event.get("Test")
+    if not name:
+        if action in {"pass", "fail", "skip"}:
+            package_result = action
+        return
+    root, _, nested = name.partition("/")
+    if root not in selected_set:
+        return
+    if action == "skip":
+        if root == anchor:
+            events[root]["required_skip"] += 1
+        else:
+            optional_skips += 1
+    if nested or action not in {"run", "pass", "fail", "skip"}:
+        return
+    events[root][action] += 1
+    if action == "run":
+        active.add(root)
+        print(f"RUN {root}")
+    else:
+        active.discard(root)
+        elapsed = event.get("Elapsed")
+        duration = f" ({elapsed:.2f}s)" if type(elapsed) in (int, float) else ""
+        print(f"{action.upper()} {root}{duration}")
+
+
+run_selection = "^(" + "|".join(selected) + ")$"
+test_status = read_events(["-run", run_selection, "-coverprofile", str(scratch / "coverage.out")], "tests", report)
+missing = [
+    name for name in selected
+    if events[name]["run"] != 1 or sum(events[name][result] for result in ("pass", "fail", "skip")) != 1
+]
+failed = [name for name in selected if events[name]["fail"]]
+anchor_passed = (events[anchor]["run"] == 1 and events[anchor]["pass"] == 1 and
+                 not events[anchor]["fail"] and not events[anchor]["required_skip"])
+summary.update(
+    phase="tests", go_exit=test_status, package_result=package_result,
+    build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
+    failed_tests=failed, missing_results=missing, optional_skip_events=optional_skips,
+    required_test_passed=anchor_passed,
+    passed=sum(events[name]["pass"] for name in selected),
+)
+write_json("test-summary.json", summary)
+if test_status or package_result != "pass" or missing or failed or not anchor_passed:
+    if build_failure:
+        print("Go reported a build failure. Diagnostics are in the private fixture logs.")
+    elif not timeout_seen:
+        print("The ScyllaDB shard did not complete successfully. Diagnostics are in the private fixture logs.")
+    if not anchor_passed:
+        print(f"Required real test did not run and pass without skips: {anchor}")
+    sys.exit(test_status or 1)
+print(f"Verified real ScyllaDB PASS: {package}::{anchor}")
 PY
 
+phase=profile
 if ! grep -qx 'mode: set' "$scratch/coverage.out" ||
   ! grep -Eq '^agentflow/internal/runstore/scylladb/.* [1-9][0-9]*$' "$scratch/coverage.out"; then
   printf 'Expected set-mode coverage containing an exercised ScyllaDB storage block.\n' >&2

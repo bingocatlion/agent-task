@@ -1,0 +1,55 @@
+name: Native CLI transcript resilience QA
+on:
+  push:
+    branches: [codex/mantis-native-cli-resilience-qa]
+permissions:
+  contents: read
+jobs:
+  transcript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TEST_NAMES: TestConversationProcessReplaysCodexTailAfterLostPoll|TestOpenCodeStreamRetainsToolTranscriptThroughFinalAnswer|TestOpenCodeStreamReportsNestedProviderError
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify replay, complete transcript and terminal error
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/native-cli-resilience"
+          mkdir "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/candidate-sha.txt"
+          go test -mod=readonly -p=2 -json -count=1 -timeout=120s ./internal/runtime \
+            -run "^($TEST_NAMES)$" -covermode=set -coverpkg=agentflow/internal/runtime \
+            -coverprofile="$evidence/coverage.out" | tee "$evidence/test-events.jsonl"
+          python3 -B - "$evidence" <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          evidence = Path(sys.argv[1])
+          required = set(os.environ["TEST_NAMES"].split("|"))
+          events = collections.Counter()
+          for line in (evidence / "test-events.jsonl").read_text().splitlines():
+              row = json.loads(line)
+              test = row.get("Test")
+              action = row.get("Action")
+              if test and "/" not in test and action in ("pass", "fail", "skip"):
+                  events[test, action] += 1
+          assert events == collections.Counter({(test, "pass"): 1 for test in required})
+          (evidence / "test-summary.json").write_text(json.dumps({"passed": sorted(required)}, indent=2) + "\n")
+          PY
+      - name: Retain tested paths and verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-cli-resilience-go-coverage
+          path: ${{ runner.temp }}/native-cli-resilience
+          if-no-files-found: ignore

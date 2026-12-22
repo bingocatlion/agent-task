@@ -15,7 +15,7 @@ if [[ -n $(ls -Aq -- "$evidence") ]]; then
   echo 'The evidence directory must be empty.' >&2
   exit 2
 fi
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 
 image=mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
 docker_socket=${MANTIS_MYSQL_COVERAGE_DOCKER_SOCKET:-/var/run/docker.sock}
@@ -29,7 +29,8 @@ docker_local() {
     docker --host "unix://$docker_socket" "$@"
 }
 
-scratch=$(mktemp -d)
+# Keep the temporary schema installer inside the module for Go internal imports.
+scratch=$(mktemp -d "$PWD/.mantis-mysql-coverage.XXXXXX")
 cleanup() {
   local status=$? cleanup_status=0 kind id
   trap - EXIT
@@ -104,7 +105,7 @@ codec_port=$(start_mysql codec "$codec_db" "$codec_password")
 candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_password")
 
 print_test_diagnostics() {
-  CODEC_PASSWORD="$codec_password" CANDIDATE_PASSWORD="$candidate_password" python3 - "$evidence" <<'PY' >&2
+  CODEC_PASSWORD="$codec_password" CANDIDATE_PASSWORD="$candidate_password" python3 - "$evidence" "$@" <<'PY' >&2
 import os
 from pathlib import Path
 import re
@@ -113,7 +114,7 @@ import sys
 root = Path(sys.argv[1])
 # The candidate test also generates role passwords with crypto/rand.Text.
 role_password = re.compile(r"(?<![A-Z2-7])[A-Z2-7]{26}(?![A-Z2-7])")
-for name in ("tests.jsonl", "go-stderr.log"):
+for name in sys.argv[2:]:
     text = (root / name).read_text(encoding="utf-8", errors="replace")
     for key in ("CODEC_PASSWORD", "CANDIDATE_PASSWORD"):
         text = text.replace(os.environ[key], "[redacted]")
@@ -123,43 +124,155 @@ for name in ("tests.jsonl", "go-stderr.log"):
 PY
 }
 
-profile=$scratch/coverage.out
-MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CODEC_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$codec_db?parseTime=true" \
-MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CANDIDATE_DSN="root:$candidate_password@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true" \
+run_covered_tests() {
+  local suite=$1 package=$2 stderr=$3 status
+  shift 3
   go test -mod=readonly -count=1 -timeout=10m -covermode=set -coverpkg=agentflow/internal/... \
-    -coverprofile="$profile" -json ./internal/executionstorage > "$evidence/tests.jsonl" 2> "$evidence/go-stderr.log" || {
-  status=$?
-  print_test_diagnostics || true
-  exit "$status"
+    -coverprofile="$scratch/$suite.out" -json "./${package#agentflow/}" "$@" \
+    > "$evidence/$suite.jsonl" 2> "$evidence/$stderr" || {
+    status=$?
+    print_test_diagnostics "$suite.jsonl" "$stderr" || true
+    return "$status"
+  }
 }
 
-anchors=(TestMySQLReverseManifestRowsLive TestMySQLReverseCandidateJournalLive)
-if ! python3 - "$evidence/tests.jsonl" "${anchors[@]}" <<'PY'
+require_passes() {
+  local suite=$1 package=$2 stderr=$3
+  shift 3
+  if ! python3 - "$evidence/$suite.jsonl" "$package" "$@" <<'PY'
 import json
 import sys
 
-required = set(sys.argv[2:])
+required = set(sys.argv[3:])
 passed = set()
 with open(sys.argv[1], encoding="utf-8") as events:
     for line in events:
         event = json.loads(line)
-        if event.get("Package") == "agentflow/internal/executionstorage" and event.get("Action") == "pass":
+        if event.get("Package") == sys.argv[2] and event.get("Action") == "pass":
             passed.add(event.get("Test"))
 
 if missing := required - passed:
     sys.exit("Missing MySQL fixture test passes: " + ", ".join(sorted(missing)))
 PY
-then
-  print_test_diagnostics || true
-  exit 1
-fi
-# Reject a profile that lacks exercised blocks from the selected package.
-if ! awk 'NR == 1 && $0 != "mode: set" { exit 1 }
-  $1 ~ /^agentflow\/internal\/executionstorage\// && $3 == 1 { hit = 1 }
-  END { exit !hit }' "$profile"; then
-  echo 'MySQL fixture did not produce a set-mode profile with execution storage coverage.' >&2
-  print_test_diagnostics || true
-  exit 1
-fi
-mv -- "$profile" "$evidence/coverage.out"
-printf 'PASS %s\n' "${anchors[@]}"
+  then
+    print_test_diagnostics "$suite.jsonl" "$stderr" || true
+    return 1
+  fi
+}
+
+storage_pkg=agentflow/internal/executionstorage
+storage_anchors=(TestMySQLReverseManifestRowsLive TestMySQLReverseCandidateJournalLive)
+MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CODEC_DSN="root:$codec_password@tcp(127.0.0.1:$codec_port)/$codec_db?parseTime=true" \
+MANTIS_EXECUTION_TEST_REVERSE_MYSQL_CANDIDATE_DSN="root:$candidate_password@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true" \
+  run_covered_tests tests "$storage_pkg" go-stderr.log
+require_passes tests "$storage_pkg" go-stderr.log "${storage_anchors[@]}"
+
+# The reverse candidate needs its own server. The other server can host a
+# separate, empty execution database after the codec tests have finished.
+issue_db=mantis_test_issue_dispatch_coverage
+codec_id=$(<"$scratch/codec.cid")
+# shellcheck disable=SC2016 # MySQL credentials expand only inside the container.
+printf 'CREATE DATABASE %s CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n' "$issue_db" |
+  docker_local exec -i "$codec_id" sh -ec '
+    export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+    exec mysql --connect-timeout=2 --protocol=tcp --host=127.0.0.1 --user=root
+  ' > "$evidence/mysql-issue-dispatch-init.log" 2>&1 || {
+  status=$?
+  print_test_diagnostics mysql-issue-dispatch-init.log || true
+  exit "$status"
+}
+
+# Use the same installer and catalog check as the Execution CLI without building
+# the embedded web assets required by the full command.
+cat > "$scratch/mysql-init.go" <<'GO'
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
+)
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	dsn := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN")
+	if dsn == "" {
+		log.Fatal("MySQL issue dispatch fixture DSN is required")
+	}
+	db, err := executionstorage.ConnectMySQL(ctx, dsn, true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := executionstorage.ApplyMySQL(ctx, db, true, repo.PrepareMySQLExecution); err != nil {
+		log.Fatal(err)
+	}
+	audit, err := executionstorage.AuditMySQL(ctx, db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if audit.Version == 0 || audit.Version != audit.TargetVersion || len(audit.Pending) != 0 {
+		log.Fatalf("incomplete MySQL release audit: version %d/%d, pending %d", audit.Version, audit.TargetVersion, len(audit.Pending))
+	}
+	if err := repo.CheckMySQLExecutionCatalog(ctx, db); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Audited MySQL execution catalog %d/%d\n", audit.Version, audit.TargetVersion)
+}
+GO
+
+issue_dsn="root:$codec_password@tcp(127.0.0.1:$codec_port)/$issue_db?parseTime=true"
+MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN="$issue_dsn" \
+  go run -mod=readonly "$scratch/mysql-init.go" >> "$evidence/mysql-issue-dispatch-init.log" 2>&1 || {
+  status=$?
+  print_test_diagnostics mysql-issue-dispatch-init.log || true
+  exit "$status"
+}
+
+repo_pkg=agentflow/internal/repo
+issue_anchor=TestSQLIssueDispatchAbandonLedger/mysql
+MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN="$issue_dsn" \
+  run_covered_tests issue-dispatch-tests "$repo_pkg" issue-dispatch-stderr.log -run '^TestSQLIssueDispatchAbandonLedger$/^mysql$'
+require_passes issue-dispatch-tests "$repo_pkg" issue-dispatch-stderr.log "$issue_anchor"
+
+python3 - "$scratch" "$storage_pkg/" "$repo_pkg/issue_dispatch_abandon.go:" "${storage_anchors[@]}" "$issue_anchor" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+scratch = Path(sys.argv[1])
+blocks = {}
+for name, required in (("tests", sys.argv[2]), ("issue-dispatch-tests", sys.argv[3])):
+    profile = scratch / (name + ".out")
+    required_hit = False
+    with profile.open(encoding="utf-8") as lines:
+        if next(lines, "").strip() != "mode: set":
+            sys.exit(f"Expected set-mode coverage for {name}")
+        for line in lines:
+            block, count, hit = line.split()
+            if hit not in {"0", "1"}:
+                sys.exit(f"Invalid set-mode count for {block} in {name}")
+            if block.startswith(required) and hit == "1":
+                required_hit = True
+            previous_count, previous_hit = blocks.get(block, (count, "0"))
+            if count != previous_count:
+                sys.exit(f"Coverage profiles disagree on the statement count for {block}")
+            blocks[block] = (count, max(previous_hit, hit))
+    if not required_hit:
+        sys.exit(f"MySQL fixture did not exercise required coverage blocks for {required}")
+
+with (scratch / "coverage.out").open("w", encoding="utf-8") as output:
+    print("mode: set", file=output)
+    for block, (count, hit) in sorted(blocks.items()):
+        print(block, count, hit, file=output)
+(scratch / "test-summary.json").write_text(json.dumps({"required_tests_passed": sys.argv[4:]}, indent=2) + "\n")
+PY
+mv -- "$scratch/coverage.out" "$evidence/coverage.out"
+mv -- "$scratch/test-summary.json" "$evidence/test-summary.json"
+printf 'PASS %s\n' "${storage_anchors[@]}" "$issue_anchor"

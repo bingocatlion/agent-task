@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -154,6 +155,89 @@ func TestConversationProcessEOFAfterExit(t *testing.T) {
 		Operation: "write", ID: start.ID, EOF: true,
 	}, nil); err != nil {
 		t.Fatalf("close stdin after process exit: %v", err)
+	}
+}
+
+func TestConversationProcessReplaysCodexTailAfterLostPoll(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("native Codex approval requires python3")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const delta = `{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"message-1","delta":"%d"}}`
+	const tool = `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"mcpToolCall","id":"tool-1","server":"notes","tool":"read","arguments":{"path":"项目/notes.txt"},"status":"completed","result":{"content":[{"type":"text","text":"第一行\n第二行"}]}}}}`
+	const answer = `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-1","text":"已读取项目记录。"}}}`
+	const diagnostic = "fixture transport closed mid-turn"
+	// Leave the last stdout frame and stderr diagnostic without line endings.
+	// exec.Cmd must drain both streams before the pool publishes completion.
+	script := `i=0
+while [ "$i" -lt 256 ]; do
+  printf "$1\n" "$i"
+  i=$((i+1))
+done
+printf '%s\n' "$2"
+printf '%s' "$3"
+printf '%s' "$4" >&2
+exit 23`
+	root := t.TempDir()
+	pool := &ConversationProcessPool{}
+	start, err := pool.Handle(ctx, root, "", nil, ConversationProcessRequest{
+		Operation: "start",
+		Command: &ConversationCommand{Provider: "codex", Argv: []string{
+			"sh", "-c", script, "fixture-codex", delta, tool, answer, diagnostic,
+		}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.mu.Lock()
+	finished := pool.entries[start.ID].finished
+	pool.mu.Unlock()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	poll := func(after int64) (ConversationProcessResult, error) {
+		return pool.Handle(ctx, root, "", nil, ConversationProcessRequest{Operation: "poll", ID: start.ID, After: after}, nil)
+	}
+	page, err := poll(0)
+	if err != nil || page.Done || page.Sequence != 256 || len(page.Events) != 256 {
+		t.Fatalf("first poll: done=%t sequence=%d events=%d err=%v", page.Done, page.Sequence, len(page.Events), err)
+	}
+	for i, event := range page.Events {
+		if want := fmt.Sprintf(delta, i); event.Name != "process.stdout" || event.Message != want {
+			t.Fatalf("delta %d: got %s %q, want process.stdout %q", i, event.Name, event.Message, want)
+		}
+	}
+
+	// The first tail response was lost. Reconnecting with the same acknowledged
+	// cursor must replay the original tool result, reply, and exit diagnostic.
+	if _, err := poll(page.Sequence); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []int64{page.Sequence - 1, page.Sequence + 4} {
+		if _, err := poll(invalid); err == nil {
+			t.Fatalf("out-of-range cursor %d was accepted", invalid)
+		}
+	}
+	tail, err := poll(page.Sequence)
+	if err != nil || !tail.Done || tail.Sequence != 259 || len(tail.Events) != 3 || tail.Error != "exit status 23" || tail.NotStarted || tail.ErrorCode != "" {
+		t.Fatalf("replayed tail: %+v err=%v", tail, err)
+	}
+	for i, want := range []struct{ name, message string }{
+		{"process.stdout", tool},
+		{"process.stdout", answer},
+		{"process.stderr", diagnostic},
+	} {
+		if got := tail.Events[i]; got.Name != want.name || got.Message != want.message {
+			t.Fatalf("tail event %d: got %s %q, want %s %q", i, got.Name, got.Message, want.name, want.message)
+		}
+	}
+	acked, err := poll(tail.Sequence)
+	if err != nil || !acked.Done || acked.Sequence != tail.Sequence || len(acked.Events) != 0 || acked.Error != tail.Error {
+		t.Fatalf("acknowledged tail: %+v err=%v", acked, err)
 	}
 }
 

@@ -22,6 +22,21 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for database HTTP tests
+        env:
+          EXECUTION_BACKEND: scylladb
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          if [[ "$EXECUTION_BACKEND" == scylladb ]]; then
+            make mantis-execution-web
+          fi
       - name: Test against pinned ScyllaDB and preserve scoped failure locations
         run: bash e2e/mantis/execution-scylladb-coverage-ci.sh "$RUNNER_TEMP/checkpoint-diagnostics" "$SHARD"
       - name: Preserve safe fixture verdicts

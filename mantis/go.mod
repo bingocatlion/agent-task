@@ -1,6 +1,6 @@
 module mantis.local/mantis
 
-go 1.26.1
+go 1.26.12
 
 require (
 	github.com/gocql/gocql v1.20.0

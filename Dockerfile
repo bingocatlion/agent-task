@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/root/.npm npm --prefix packages/mantis-sdk ci --n
  && npm --prefix packages/mantis-sdk run build \
  && npm --prefix mantis/web ci --no-audit --no-fund \
  && npm --prefix mantis/web run build:execution
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src

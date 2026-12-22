@@ -285,8 +285,28 @@ MANTIS_EXECUTION_TEST_MYSQL_PAGES_DSN="root:$codec_password@tcp(127.0.0.1:$codec
   run_covered_tests run-pages-tests "$repo_pkg" run-pages-stderr.log -run "^$pages_test\$"
 require_passes run-pages-tests "$repo_pkg" run-pages-stderr.log "${pages_anchors[@]}"
 
+# Run the same MySQL receipt contracts as the notification relay race step.
+# A fresh schema keeps the set-mode run independent of its committed receipts.
+notification_db=mantis_test_notification_coverage
+create_fixture_database "$notification_db" mysql-notification-init.log
+notification_dsn="root:$codec_password@tcp(127.0.0.1:$codec_port)/$notification_db?parseTime=true"
+notification_anchors=(
+  TestMySQLHubNoticeReplayReadsCommittedReceiptWhileBotConfigIsLocked
+  TestMySQLNotificationRetryReceiptSerializes
+  TestMySQLBotRetentionPurge
+  TestMySQLPushTrialReservation
+  TestMySQLPushTrialSettlement
+  TestMySQLWeComTrialReceipt
+  TestMySQLNotificationTargetReceipt
+  TestMySQLStopBotPreservesOriginalTrialReceipts
+)
+notification_pattern=$(IFS='|'; printf '%s' "${notification_anchors[*]}")
+AGENTFLOW_TEST_MYSQL_DSN="$notification_dsn" AGENTFLOW_BOT_TEST_MYSQL_DSN="$notification_dsn" \
+  run_covered_tests notification-tests "$repo_pkg" notification-stderr.log -run "^($notification_pattern)\$"
+require_passes notification-tests "$repo_pkg" notification-stderr.log "${notification_anchors[@]}"
+
 passed_tests=("${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"
-  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}")
+  "${lease_anchors[@]}" "$artifact_anchor" "${pages_anchors[@]}" "${notification_anchors[@]}")
 
 python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${passed_tests[@]}" <<'PY'
 import json
@@ -296,16 +316,18 @@ import sys
 scratch_path, storage_pkg, repo_pkg, *passed_tests = sys.argv[1:]
 scratch = Path(scratch_path)
 blocks = {}
-for name, required in (
+for name, *required in (
     ("tests", f"{storage_pkg}/"),
     ("issue-dispatch-tests", f"{repo_pkg}/issue_dispatch_abandon.go:"),
     ("dispatch-batch-tests", f"{repo_pkg}/run_dispatch_mysql_batch.go:"),
     ("run-lease-tests", "agentflow/internal/runstore/lease.go:"),
     ("artifact-upload-tests", f"{repo_pkg}/run_artifact_blobs.go:"),
     ("run-pages-tests", f"{repo_pkg}/runs.go:"),
+    ("notification-tests", f"{repo_pkg}/notification_delivery_receipts.go:",
+     f"{repo_pkg}/notification_target_receipts.go:"),
 ):
     profile = scratch / (name + ".out")
-    required_hit = False
+    missing = set(required)
     with profile.open(encoding="utf-8") as lines:
         if next(lines, "").strip() != "mode: set":
             sys.exit(f"Expected set-mode coverage for {name}")
@@ -313,14 +335,14 @@ for name, required in (
             block, count, hit = line.split()
             if hit not in {"0", "1"}:
                 sys.exit(f"Invalid set-mode count for {block} in {name}")
-            if block.startswith(required) and int(count) > 0 and hit == "1":
-                required_hit = True
+            if int(count) > 0 and hit == "1":
+                missing.difference_update(prefix for prefix in required if block.startswith(prefix))
             previous_count, previous_hit = blocks.get(block, (count, "0"))
             if count != previous_count:
                 sys.exit(f"Coverage profiles disagree on the statement count for {block}")
             blocks[block] = (count, max(previous_hit, hit))
-    if not required_hit:
-        sys.exit(f"MySQL fixture did not exercise required coverage blocks for {required}")
+    if missing:
+        sys.exit(f"MySQL fixture did not exercise required coverage blocks for {', '.join(sorted(missing))}")
 
 with (scratch / "coverage.out").open("w", encoding="utf-8") as output:
     print("mode: set", file=output)

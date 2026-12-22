@@ -235,15 +235,36 @@ events = {selector + suffix: Counter() for suffix in paths}
 package = Counter()
 unexpected = set()
 locations = set()
+reverse_failures = set()
+reverse_plan_test = selector + "/cutover_activate/reverse_plan"
 location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate)_test\.go:\d+):")
+diagnostic = re.compile(r" postgres-v2-failure=([a-z-]+)/([a-z-]+)\n?")
+diagnostic_stages = {
+    "admin-sql", "reader-write-denial", "runtime-open", "runtime-seed", "cli-refusal", "cli-read",
+    "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
+}
+diagnostic_kinds = {
+    "unexpected-success", "deadline-exceeded", "context-canceled", "postgres-error", "dispatch-mismatch", "unexpected-receipt",
+    "invalid-json", "digest-mismatch", "typed-rows-mismatch", "unexpected-prepare", "no-rows-emitted",
+    "fence-initial-drained-primary", "fence-final-drained-primary", "fence-connect-grants", "fence-final", "fence-initial", "receipt-privileges",
+    "reader-privileges", "runtime-role", "database-identity", "active-execution", "unsettled-reservation",
+    "artifact-content", "source-digest", "unclassified-error",
+}
 with (directory / "test.jsonl").open() as stream:
     for line in stream:
         event = json.loads(line)
         if event.get("Package") != "agentflow/cmd/agentflow":
             continue
         test, action = event.get("Test"), event.get("Action")
-        if action == "output" and test in events and (match := location.match(event.get("Output", ""))):
+        output = event.get("Output", "")
+        if action == "output" and test in events and (match := location.match(output)):
             locations.add(match[1])
+            if test == reverse_plan_test and match[1].startswith("execution_migration_reverse_plan_test.go:"):
+                marker = diagnostic.fullmatch(output[match.end():])
+                if marker and marker[1] in diagnostic_stages and marker[2] in diagnostic_kinds:
+                    reverse_failures.add((match[1], marker[1], marker[2]))
+                elif not output[match.end():].startswith(" read-only reverse evidence:"):
+                    reverse_failures.add((match[1], "reverse-plan", "fixture-assertion"))
         if action not in {"run", "pass", "fail", "skip"}:
             continue
         if test in events:
@@ -283,6 +304,9 @@ verified = passed and all(file["covered"] > 0 for file in files.values())
 summary = {
     "go_test_exit": int(status), "test_events": events, "package_events": package,
     "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
+    "reverse_failures": [] if events[reverse_plan_test]["fail"] == 0 else [
+        {"location": source, "stage": stage, "kind": kind} for source, stage, kind in sorted(reverse_failures)
+    ],
     "files": files, "verified": verified,
 }
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

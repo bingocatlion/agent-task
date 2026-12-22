@@ -241,14 +241,32 @@ MANTIS_EXECUTION_TEST_MYSQL_ISSUE_DISPATCH_DSN="$issue_dsn" \
   run_covered_tests issue-dispatch-tests "$repo_pkg" issue-dispatch-stderr.log -run '^TestSQLIssueDispatchAbandonLedger$/^mysql$'
 require_passes issue-dispatch-tests "$repo_pkg" issue-dispatch-stderr.log "$issue_anchor"
 
-python3 - "$scratch" "$storage_pkg/" "$repo_pkg/issue_dispatch_abandon.go:" "${storage_anchors[@]}" "$issue_anchor" <<'PY'
+# The abandonment test requires an untouched catalog, so run it before the
+# batch tests. The batch fixture creates its own project and Runner per test.
+batch_anchors=(
+  TestMySQLDispatchBatchesWaitingPinnedStarts
+  TestMySQLDispatchBatchResolvesSealedAndDuplicateKeysAfterRollback
+  TestMySQLDispatchBatchHonorsArchiveAndRollsBackReceipts
+  TestMySQLDispatchBatchDoesNotRetryWithoutCommitReply
+)
+batch_pattern=$(IFS='|'; printf '%s' "${batch_anchors[*]}")
+AGENTFLOW_TEST_MYSQL_DSN="$issue_dsn" \
+  run_covered_tests dispatch-batch-tests "$repo_pkg" dispatch-batch-stderr.log -run "^($batch_pattern)\$"
+require_passes dispatch-batch-tests "$repo_pkg" dispatch-batch-stderr.log "${batch_anchors[@]}"
+
+python3 - "$scratch" "$storage_pkg" "$repo_pkg" "${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-scratch = Path(sys.argv[1])
+scratch_path, storage_pkg, repo_pkg, *passed_tests = sys.argv[1:]
+scratch = Path(scratch_path)
 blocks = {}
-for name, required in (("tests", sys.argv[2]), ("issue-dispatch-tests", sys.argv[3])):
+for name, required in (
+    ("tests", f"{storage_pkg}/"),
+    ("issue-dispatch-tests", f"{repo_pkg}/issue_dispatch_abandon.go:"),
+    ("dispatch-batch-tests", f"{repo_pkg}/run_dispatch_mysql_batch.go:"),
+):
     profile = scratch / (name + ".out")
     required_hit = False
     with profile.open(encoding="utf-8") as lines:
@@ -271,8 +289,8 @@ with (scratch / "coverage.out").open("w", encoding="utf-8") as output:
     print("mode: set", file=output)
     for block, (count, hit) in sorted(blocks.items()):
         print(block, count, hit, file=output)
-(scratch / "test-summary.json").write_text(json.dumps({"required_tests_passed": sys.argv[4:]}, indent=2) + "\n")
+(scratch / "test-summary.json").write_text(json.dumps({"required_tests_passed": passed_tests}, indent=2) + "\n")
 PY
 mv -- "$scratch/coverage.out" "$evidence/coverage.out"
 mv -- "$scratch/test-summary.json" "$evidence/test-summary.json"
-printf 'PASS %s\n' "${storage_anchors[@]}" "$issue_anchor"
+printf 'PASS %s\n' "${storage_anchors[@]}" "$issue_anchor" "${batch_anchors[@]}"

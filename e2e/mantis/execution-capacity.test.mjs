@@ -4,15 +4,48 @@ import { test } from 'node:test';
 import {
   latencyDistribution, readExecutionTiming, readNativeDispatchTiming, readRequestBodyTiming,
 } from './execution-capacity.mjs';
-import { nativeRunnerProfile } from './execution-scylladb-capacity-fixture.mjs';
+import { nativeRunnerProfile, revokeFixtureToken } from './execution-scylladb-capacity-fixture.mjs';
 
 test('keeps the Runner bootstrap scoped to the expected native sandbox on each host', () => {
   assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');
   assert.equal(nativeRunnerProfile('scylladb-macos', 'darwin').proof, 'scylladb-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').executablePath, '/usr/bin/bwrap');
+  assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').proof, 'scylladb-capacity-runner-proof');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').executablePath, '/usr/bin/bwrap');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').proof, 'mysql-capacity-runner-proof');
   assert.throws(() => nativeRunnerProfile('scylladb-macos', 'linux'), /must match its host/);
+  assert.throws(() => nativeRunnerProfile('scylladb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('mysql-linux', 'darwin'), /must match its host/);
+});
+
+test('fixture token cleanup falls back to the other API and requires a receipt', async () => {
+  const attempts = [];
+  const origins = ['http://127.0.0.1:1001', 'http://127.0.0.1:1002'];
+  const revoked = await revokeFixtureToken(origins, 'tok-fixture', {}, {
+    async call(origin, method, path) {
+      attempts.push(origin);
+      assert.equal(method, 'DELETE');
+      assert.equal(path, '/api/auth/tokens/tok-fixture');
+      if (origin === origins[0]) throw new Error('storage unavailable');
+    },
+  });
+  assert.equal(revoked, true);
+  assert.deepEqual(attempts, origins);
+});
+
+test('fixture token cleanup reports revocation failure when its deadline expires', async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  const revoked = await revokeFixtureToken(['http://127.0.0.1:1001'], 'tok-fixture', {}, {
+    signal: controller.signal,
+    async call() {
+      attempts++;
+      controller.abort();
+      throw new Error('storage unavailable');
+    },
+  });
+  assert.equal(revoked, false);
+  assert.equal(attempts, 1);
 });
 
 test('reads the fractional service duration from a combined Server-Timing header', () => {

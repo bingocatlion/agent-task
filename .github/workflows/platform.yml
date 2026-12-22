@@ -17,6 +17,9 @@ jobs:
           - backend: mongodb
             profile: mongodb
             runner: ubuntu-24.04
+          - backend: mongodb-election
+            profile: mongodb-runner-election
+            runner: ubuntu-24.04
           - backend: scylladb
             profile: scylladb-store-0
             shard: store-0
@@ -28,6 +31,9 @@ jobs:
           - backend: scylladb
             profile: scylladb-http
             shard: http
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-workspace
             runner: ubuntu-latest
           - backend: mysql
             profile: mysql
@@ -55,6 +61,7 @@ jobs:
             make mantis-execution-web
           fi
       - name: Exercise the execution adapter against a real database
+        if: matrix.profile != 'mongodb-runner-election' && matrix.profile != 'scylladb-workspace'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
           EXECUTION_SHARD: ${{ matrix.shard || '' }}
@@ -64,12 +71,46 @@ jobs:
             args+=("$EXECUTION_SHARD")
           fi
           bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - name: Verify MongoDB Runner completion through a real election
+        if: matrix.profile == 'mongodb-runner-election'
+        run: |
+          go mod download
+          package="$RUNNER_TEMP/mongodb-org-server_8.0.32_amd64.deb"
+          url=https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-amd64/mongodb-org-server_8.0.32_amd64.deb
+          sha=a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 --output "$package" "$url"
+          printf '%s  %s\n' "$sha" "$package" | sha256sum --check
+          bash e2e/mantis/execution-mongodb-failover-ci.sh \
+            "$RUNNER_TEMP/execution-storage-coverage" "$package" --runner-only
+      - name: Verify the ScyllaDB workspace relay with a real Runner
+        if: matrix.profile == 'scylladb-workspace'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+            -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+            -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+          bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
+            "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner"
+      - name: Bind the election and workspace coverage to this candidate
+        if: matrix.profile == 'mongodb-runner-election' || matrix.profile == 'scylladb-workspace'
+        run: |
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$GITHUB_SHA"
+          test -s "$evidence/coverage.out"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          printf '%s\n' "$sha" > "$evidence/candidate-sha.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: execution-storage-go-coverage-${{ matrix.profile }}
           path: |
             ${{ runner.temp }}/execution-storage-coverage/coverage.out
             ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/candidate-sha.txt
           if-no-files-found: error
           overwrite: true
       - name: Preserve database fixture verdicts
@@ -83,6 +124,7 @@ jobs:
             ${{ runner.temp }}/execution-storage-coverage/provenance.txt
             ${{ runner.temp }}/execution-storage-coverage/test-summary.json
             ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/coverage-summary.json
           if-no-files-found: ignore
           overwrite: true
 
@@ -240,6 +282,14 @@ jobs:
           test -n "$min"
           python3 -B scripts/check-scylladb-coverage-plans.py "$RUNNER_TEMP/execution-storage-coverage"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
+          for profile in mongodb-runner-election scylladb-workspace; do
+            evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
+            if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
+              echo "Required coverage is missing matching candidate provenance for $profile." >&2
+              exit 1
+            fi
+            profiles+=(--profile "$evidence/coverage.out")
+          done
           for profile in mongodb mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
             profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
           done

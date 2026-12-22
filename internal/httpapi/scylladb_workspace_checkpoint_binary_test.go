@@ -155,6 +155,11 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		assertScyllaWorkspaceCaptureBusy(t, ctx, workspaceAPI, checkpoint, owner)
+		current, leaseProject, err := runs.ResolveNativeWorkspaceCheckpointLease(ctx, run.ID, lease.ID, lease.Generation, scylladb.NativeWorkspaceCapture)
+		if err != nil || current != lease || leaseProject != projectID {
+			t.Fatalf("concurrent capture changed the active lease: %v", err)
+		}
 		probe := map[string]any{"actorId": ownerID, "runId": run.ID, "operation": domain.RunnerWorkspaceOperationCheckpointExport,
 			"leaseId": lease.ID.String(), "generation": lease.Generation}
 		assertScyllaWorkspacePeerResponse(t, ctx, primary, "incorrect-peer-token", probe, http.StatusUnauthorized)
@@ -173,8 +178,17 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 	}
 	call(workspaceAPI, http.MethodPost, checkpoint, nil, owner, http.StatusOK, nil)
 	stored, found, err := runs.ReadNativeWorkspaceCheckpoint(ctx, run.ID)
-	if err != nil || !found || stored.Status != "saved" || stored.Archive == nil || stored.Archive.Size < 10<<20 {
+	if err != nil || !found || stored.Status != "saved" || stored.SavedAt == nil || stored.Archive == nil || stored.Archive.Size < 10<<20 {
 		t.Fatalf("capture did not publish the durable original archive: %+v (%v)", stored, err)
+	}
+	var replay scylladb.NativeWorkspaceCheckpoint
+	call(statusAPI, http.MethodPost, checkpoint, nil, owner, http.StatusOK, &replay)
+	if replay.Status != "saved" || replay.SavedAt == nil || !replay.SavedAt.Equal(*stored.SavedAt) {
+		t.Fatalf("capture replay through the other API did not return the original saved checkpoint: %+v", replay)
+	}
+	afterReplay, found, err := runs.ReadNativeWorkspaceCheckpoint(ctx, run.ID)
+	if err != nil || !found || afterReplay.Archive == nil || *afterReplay.Archive != *stored.Archive || afterReplay.Generation != stored.Generation {
+		t.Fatalf("capture replay changed the durable archive or generation: %v", err)
 	}
 	if peer {
 		var chunkRun string
@@ -319,6 +333,28 @@ func testScyllaExecutionBinaryNativeWorkspace(t *testing.T, peer, rework bool) {
 		t.Fatal("revoking the Runner's current project grant changed the durable restore receipt")
 	}
 	t.Logf("native run %s peer=%t restored archive sha256=%s size=%d, original file sha256=%x, observer retained approval and released admission", run.ID, peer, final.Archive.SHA256, final.Archive.Size, expected)
+}
+
+func assertScyllaWorkspaceCaptureBusy(t *testing.T, ctx context.Context, origin, path string, owner *http.Cookie) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Origin", origin)
+	request.AddCookie(owner)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if retryAfter := response.Header.Get("Retry-After"); response.StatusCode != http.StatusConflict || retryAfter != "1" {
+		t.Fatalf("concurrent capture returned HTTP %d with Retry-After %q", response.StatusCode, retryAfter)
+	}
+	var failure struct{ Code string }
+	if err := json.NewDecoder(response.Body).Decode(&failure); err != nil || failure.Code != domain.WorkspaceErrorBusy {
+		t.Fatalf("concurrent capture returned code %q, want %q: %v", failure.Code, domain.WorkspaceErrorBusy, err)
+	}
 }
 
 func assertScyllaWorkspacePeerResponse(t *testing.T, ctx context.Context, origin, token string, payload any, want int) {

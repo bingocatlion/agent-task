@@ -4,8 +4,8 @@ set +x
 set -euo pipefail
 umask 077
 
-if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory mongodb-org-server_8.0.32_amd64.deb\n' "$0" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# == 3 && $3 != --runner-only ) ]]; then
+  printf 'usage: %s evidence-directory mongodb-org-server_8.0.32_amd64.deb [--runner-only]\n' "$0" >&2
   exit 2
 fi
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -51,7 +51,8 @@ cleanup() {
       kill -TERM "$pid" 2>/dev/null || true
     fi
   done
-  for ((attempt = 0; attempt < 15; attempt++)); do
+  # A replica-set member can stay in its quiesce phase after SIGTERM.
+  for ((attempt = 0; attempt < 45; attempt++)); do
     [[ -n $(jobs -pr) ]] || break
     sleep 1
   done
@@ -221,6 +222,9 @@ tests=(
   TestMongoExecutionDecisionSurvivesPrimaryChange
   TestMongoRunnerTaskCompletionSurvivesPrimaryChange
 )
+if [[ ${3:-} == --runner-only ]]; then
+  tests=(TestMongoRunnerTaskCompletionSurvivesPrimaryChange)
+fi
 for index in "${!tests[@]}"; do
   name=${tests[index]}
   status=0
@@ -241,6 +245,7 @@ python3 - "$evidence" "$scratch" "$profile" "${tests[@]}" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import sys
 
 evidence, scratch, output = map(Path, sys.argv[1:4])
@@ -248,13 +253,25 @@ tests = sys.argv[4:]
 package = "agentflow/internal/runstore/mongodb"
 actions = Counter()
 package_actions = Counter()
+failure_locations = {}
+test_location = re.compile(
+    r"^\s*(dispatch_test|run_transitions_test|runner_task_failover_test|runner_tasks_test)"
+    r"\.go:(\d+):"
+)
 with (evidence / "tests.jsonl").open() as stream:
     for line in stream:
         event = json.loads(line)
         action = event.get("Action")
-        if event.get("Package") != package or action not in {"run", "pass", "skip", "fail"}:
+        if event.get("Package") != package:
             continue
-        if name := event.get("Test"):
+        name = event.get("Test")
+        if name in tests and action == "output":
+            if match := test_location.match(event.get("Output", "")):
+                source, line_number = match.groups()
+                failure_locations.setdefault(name, set()).add(f"{source}.go:{line_number}")
+        if action not in {"run", "pass", "skip", "fail"}:
+            continue
+        if name:
             actions[name, action] += 1
         else:
             package_actions[action] += 1
@@ -264,7 +281,9 @@ for name in tests:
     status = int((scratch / (name + ".exit")).read_text())
     observed = {action: actions[name, action] for action in ("run", "pass", "skip", "fail")}
     passed = status == 0 and observed == {"run": 1, "pass": 1, "skip": 0, "fail": 0}
-    cases.append({"test": name, "go_test_exit": status, "events": observed, "passed": passed})
+    locations = [] if passed else sorted(failure_locations.get(name, ()))
+    cases.append({"test": name, "go_test_exit": status, "events": observed,
+                  "fixture_locations": locations, "passed": passed})
 unexpected = sorted({name for name, _ in actions} - set(tests))
 required_passes = (all(case["passed"] for case in cases) and not unexpected
                    and package_actions == Counter({"pass": len(tests)}))
@@ -304,6 +323,8 @@ summary = {
 (evidence / "test-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 for case in cases:
     print(f"{case['test']}: {'PASS' if case['passed'] else 'required PASS not observed'}")
+    if case["fixture_locations"]:
+        print(f"  Fixture locations: {', '.join(case['fixture_locations'])}")
 if not passed:
     sys.exit(profile_error or "Election validation failed. See the private test logs.")
 with output.open("w") as stream:

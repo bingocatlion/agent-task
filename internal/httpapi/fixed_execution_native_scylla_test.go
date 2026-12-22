@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +29,24 @@ import (
 type nativeHTTPRunnerStore struct {
 	*scylladb.RunnersRepo
 	*scylladb.RunnerTasksRepo
+}
+
+type nativeDispatchSnapshotProjects struct {
+	*scylladb.ProjectsRepo
+	afterSnapshot atomic.Pointer[func() error]
+}
+
+func (p *nativeDispatchSnapshotProjects) ReadDispatchProject(ctx context.Context, id string) (*scylladb.DispatchProjectSnapshot, error) {
+	snapshot, err := p.ProjectsRepo.ReadDispatchProject(ctx, id)
+	if err != nil || snapshot == nil {
+		return snapshot, err
+	}
+	if change := p.afterSnapshot.Swap(nil); change != nil {
+		if err := (*change)(); err != nil {
+			return nil, err
+		}
+	}
+	return snapshot, nil
 }
 
 func requireNativeHTTPStore[T any](t *testing.T, open func() (T, error)) T {
@@ -87,8 +107,9 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	actions := requireNativeHTTPStore(t, func() (NativeFixedRunCommands, error) {
 		return NewScyllaFixedRunCommands(runs, blobs, admission, tasks, nil)
 	})
+	dispatchProjects := &nativeDispatchSnapshotProjects{ProjectsRepo: projects}
 	router, background, err := NewScyllaExecutionServer(ctx, ExecutionHTTPStorage{
-		Runs: httpRuns, Projects: projects, Accounts: accounts, Tokens: tokens, Workflows: workflows, Issues: issues, IssueClosure: issueClosure,
+		Runs: httpRuns, Projects: dispatchProjects, Accounts: accounts, Tokens: tokens, Workflows: workflows, Issues: issues, IssueClosure: issueClosure,
 		Repositories: repositories, ProjectCredentials: credentials, Assets: assets, Sandboxes: sandboxes,
 	}, nativeHTTPRunnerStore{runners, tasks}, actions)
 	if err != nil {
@@ -286,6 +307,56 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 			t.Fatalf("%s dispatch replay changed the cancelled run", key)
 		}
 	}
+	currentProject := func() domain.Project {
+		t.Helper()
+		project, found := projects.Project(projectID)
+		if !found {
+			t.Fatal("missing the test project")
+		}
+		return project
+	}
+	membership := currentProject().Members
+	for _, tc := range []struct {
+		key, code string
+		status    int
+		change    func(*domain.Project)
+	}{
+		{"settings-changed-after-snapshot", "dispatch_project_changed", http.StatusConflict, func(p *domain.Project) {
+			p.Description = "changed after the dispatch snapshot"
+		}},
+		{"member-revoked-after-snapshot", "dispatch_project_denied", http.StatusForbidden, func(p *domain.Project) {
+			p.Members = slices.DeleteFunc(p.Members, func(m domain.ProjectMember) bool { return m.UserID == memberID })
+		}},
+	} {
+		change := func() error {
+			project, found := projects.Project(projectID)
+			if !found {
+				return errors.New("missing project during snapshot fixture update")
+			}
+			tc.change(&project)
+			return projects.PutProject(project)
+		}
+		dispatchProjects.afterSnapshot.Store(&change)
+		var failure struct{ Code string }
+		request(http.MethodPost, dispatchPath, map[string]string{"workflowId": workflowID, "projectId": projectID,
+			"runnerId": machine.RunnerID, "dispatchKey": tc.key}, member, tc.status, &failure)
+		if failure.Code != tc.code || dispatchProjects.afterSnapshot.Load() != nil {
+			t.Fatalf("%s did not reject the changed project snapshot: %+v", tc.key, failure)
+		}
+		id, err := scylladb.RunIDForDispatch(projectID, tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found, err := runs.ReadFixedRunAdmission(ctx, id); err != nil || found {
+			t.Fatalf("%s created a run after the snapshot changed: found=%t err=%v", tc.key, found, err)
+		}
+		request(http.MethodGet, "/api/runs/by-dispatch-key/"+tc.key+"?projectId="+projectID, nil, owner, http.StatusNotFound, nil)
+	}
+	restored := currentProject()
+	restored.Members = membership
+	if err := projects.PutProject(restored); err != nil {
+		t.Fatal(err)
+	}
 	const key = "native-http-linked-run"
 	byKey := "/api/runs/by-dispatch-key/" + key + "?projectId=" + projectID
 	dispatch := map[string]string{"workflowId": workflowID, "projectId": projectID, "runnerId": machine.RunnerID, "dispatchKey": key, "input": "hub input"}
@@ -297,6 +368,20 @@ func TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput(t *testing
 	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &run)
 	if run.ID == "" || run.ExecutionContext.ResponsibleUserID != memberID || run.Status != "queued" {
 		t.Fatalf("unexpected dispatch receipt: id=%s status=%s actor=%d", run.ID, run.Status, run.ExecutionContext.ResponsibleUserID)
+	}
+	archivedAt := time.Now().UTC()
+	if err := projects.SetProjectArchived(projectID, &archivedAt, ownerID); err != nil {
+		t.Fatal(err)
+	}
+	var archivedReplay domain.Run
+	request(http.MethodPost, dispatchPath, dispatch, hub, http.StatusCreated, &archivedReplay)
+	if archivedReplay.ID != run.ID {
+		t.Fatalf("archived dispatch replay returned %q, want %q", archivedReplay.ID, run.ID)
+	}
+	request(http.MethodPost, dispatchPath, map[string]string{"workflowId": workflowID, "projectId": projectID,
+		"runnerId": machine.RunnerID, "dispatchKey": "archived-project-no-new-run"}, member, http.StatusForbidden, nil)
+	if err := projects.SetProjectArchived(projectID, nil, ownerID); err != nil {
+		t.Fatal(err)
 	}
 	request(http.MethodGet, byKey, nil, outsider, http.StatusForbidden, nil)
 	runPath := "/api/runs/" + run.ID

@@ -47,6 +47,14 @@ const (
 const (
 	mongoCandidateDatabaseFlag     = "db-mongodb-candidate-database"
 	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
+	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
+	mongoMRLineageFlag             = "db-mongodb-include-mr-lineage"
+	mongoMRRepositoryAnchorsFlag   = "db-mongodb-include-mr-repository-anchors"
+	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
+	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
+	mongoFrozenInsightCoverageFlag = "db-mongodb-verify-frozen-insight-coverage"
+	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
+	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
 	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
 	mongoAdminAccountFlag          = "db-mongodb-candidate-admin-account"
@@ -68,6 +76,15 @@ const (
 )
 
 type mysqlMongoMigrationFlags struct {
+	includeMRHistory                                           bool
+	includeMRLineage                                           bool
+	includeMRRepositoryAnchors                                 bool
+	includeInsightHistory                                      bool
+	verifyFrozenSource                                         bool
+	verifyFrozenInsightCoverage                                bool
+	frozenInsightExportFile, frozenInsightExportSHA            string
+	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
+	includeIssueRoster                                         bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
 	runtimeAccount, verifiedStage                              string
@@ -79,6 +96,25 @@ type mysqlMongoMigrationFlags struct {
 
 func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
 	var settings mysqlMongoMigrationFlags
+	fs.BoolVar(&settings.includeMRHistory, mongoMRHistoryFlag, false, "include scoped raw MySQL MR history in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeMRLineage, mongoMRLineageFlag, false, "include MySQL MR history with explicit Issue repository references in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeMRRepositoryAnchors, mongoMRRepositoryAnchorsFlag, false, "verify the complete original MR ledger and repository coordinates against the isolated candidate")
+	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
+	fs.BoolVar(&settings.verifyFrozenSource, mongoVerifyFrozenSourceFlag, false, "compare the locked original MySQL source with the exact staged proof (migration-mongodb-verify only)")
+	fs.BoolVar(&settings.verifyFrozenInsightCoverage, mongoFrozenInsightCoverageFlag, false, "verify complete frozen Insight source and execution coverage (migration-mongodb-verify only)")
+	fs.StringVar(&settings.frozenInsightExportFile, mongoFrozenInsightExportFlag, "", "approved frozen Insight coverage receipt file for exporting original identities (migration-mongodb-verify only)")
+	fs.StringVar(&settings.frozenInsightExportSHA, mongoFrozenInsightExportSHAFlag, "", "SHA-256 of the approved frozen Insight coverage receipt including its newline")
+	fs.Func(mongoHistoricalMRMetricsFlag, "read verified historical MR ledger metrics for FROM,TO,GRAIN,TIMEZONE (migration-mongodb-verify only)", func(value string) error {
+		if settings.historicalMRMetricsWindow != nil {
+			return errors.New("historical MR metrics window can be specified only once")
+		}
+		window, err := parseMySQLMongoHistoricalMRWindow(value)
+		if err == nil {
+			settings.historicalMRMetricsWindow = &window
+		}
+		return err
+	})
+	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
 	fs.StringVar(&settings.sourceIdentity, mongoSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-mongodb-plan")
@@ -159,6 +195,36 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			return
 		case "db-project":
 			if action != migrationMongoIdentityAction {
+				return
+			}
+		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoMRRepositoryAnchorsFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
+			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
+				return
+			}
+		case mongoVerifyFrozenSourceFlag:
+			if action == migrationMongoVerifyAction {
+				return
+			}
+		case mongoFrozenInsightCoverageFlag:
+			if action == migrationMongoVerifyAction {
+				if frozen := fs.Lookup(mongoVerifyFrozenSourceFlag); frozen != nil && option.Value.String() == "true" && frozen.Value.String() == "true" {
+					result = fmt.Errorf("-%s cannot be used with -%s", option.Name, mongoVerifyFrozenSourceFlag)
+				}
+				return
+			}
+		case mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag:
+			if action == migrationMongoVerifyAction {
+				result = validateMySQLMongoFrozenInsightExportFlags(fs)
+				return
+			}
+		case mongoHistoricalMRMetricsFlag:
+			if action == migrationMongoVerifyAction {
+				for _, incompatible := range []string{mongoVerifyFrozenSourceFlag, mongoFrozenInsightCoverageFlag} {
+					if other := fs.Lookup(incompatible); other != nil && other.Value.String() == "true" {
+						result = fmt.Errorf("-%s cannot be used with -%s", option.Name, incompatible)
+						break
+					}
+				}
 				return
 			}
 		case mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag:
@@ -242,9 +308,17 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 	}
 	var intent executionmongo.MySQLMongoProjectMigration
 	var candidate executionmongo.MySQLMongoCandidate
+	var approvedInsight executionmongo.MySQLMongoFrozenInsightVerification
 	if action != migrationMongoIdentityAction {
 		var err error
 		intent, candidate, err = db.mysqlMongoCandidateIntent()
+		if err != nil {
+			return fmt.Errorf("%s: %w", action, err)
+		}
+	}
+	if settings.frozenInsightExportFile != "" {
+		var err error
+		approvedInsight, err = readInsightReportPreflight(settings.frozenInsightExportFile, settings.frozenInsightExportSHA)
 		if err != nil {
 			return fmt.Errorf("%s: %w", action, err)
 		}
@@ -265,11 +339,43 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 			CandidateIdentitySHA256: identity,
 		})
 	}
+	if action == migrationMongoVerifyAction && settings.verifyFrozenInsightCoverage {
+		receipt, err := executionmongo.VerifyMySQLMongoFrozenInsightCoverage(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
+	}
+	if action == migrationMongoVerifyAction && settings.frozenInsightExportFile != "" {
+		report, err := executionmongo.ExportMySQLMongoFrozenInsightIdentities(ctx, target, candidate, intent,
+			approvedInsight, settings.frozenInsightExportSHA, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, report)
+	}
+	if action == migrationMongoVerifyAction && settings.verifyFrozenSource {
+		receipt, err := executionmongo.VerifyMySQLMongoFrozenSource(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
+	}
+	if action == migrationMongoVerifyAction && settings.historicalMRMetricsWindow != nil {
+		metrics, err := executionmongo.ReadMySQLMongoHistoricalMRMetrics(ctx, target, candidate, intent, *settings.historicalMRMetricsWindow)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, mysqlMongoHistoricalMRMetricsReport{
+			Kind: "mysql-mongodb-historical-mr-metrics", Version: 1, Metrics: metrics,
+		})
+	}
 	var receipt executionmongo.MySQLMongoProjectReceipt
 	if action == migrationMongoVerifyAction {
 		receipt, err = executionmongo.VerifyMySQLMongoProject(ctx, target, candidate, intent)
 	} else {
-		receipt, err = executionmongo.StageMySQLMongoProjectFromSource(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		receipt, err = executionmongo.StageMySQLMongoProjectFromSourceWithHistory(ctx, target, candidate, intent,
+			openMySQLMongoExportSource, settings.offlineHistory())
 	}
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(action, err)
@@ -363,11 +469,19 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 		return err
 	}
 	defer source.Close()
-	plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, source, db.migrationProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, source, db.migrationProject,
+		db.mongoOfflineMigration.offlineHistory())
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(migrationMongoPlanAction, err)
 	}
 	return writeExecutionMigrationReport(out, migrationMongoPlanAction, plan)
+}
+
+func (settings mysqlMongoMigrationFlags) offlineHistory() executionstorage.MySQLMongoOfflineHistory {
+	return executionstorage.MySQLMongoOfflineHistory{
+		MR: settings.includeMRHistory, MRLineage: settings.includeMRLineage, MRRepositoryAnchors: settings.includeMRRepositoryAnchors,
+		Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster,
+	}
 }
 
 func openMySQLMongoExportSource(ctx context.Context) (*sql.DB, error) {

@@ -18,6 +18,42 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+// A stage can identify moved Issues even when their delivery evidence is
+// incomplete. Keep those Issues outside native-only reporting until a verified
+// historical projection can account for all material delivery evidence.
+type businessReportArchive struct {
+	projectID string
+	issueIDs  map[string]struct{}
+}
+
+func (stage mysqlMongoVerifiedStage) businessReportArchive() businessReportArchive {
+	if stage.ProjectID == "" {
+		return businessReportArchive{}
+	}
+	history := stage.proof.history
+	archive := businessReportArchive{projectID: stage.ProjectID, issueIDs: make(map[string]struct{}, len(history.IssueIDs)+len(stage.proof.anchors)+len(history.MR)+1)}
+	if stage.proof.originalIssueID != "" {
+		archive.issueIDs[stage.proof.originalIssueID] = struct{}{}
+	}
+	for _, anchor := range stage.proof.anchors {
+		archive.issueIDs[anchor.ID] = struct{}{}
+	}
+	for _, observation := range history.MR {
+		if observation.ProjectID == stage.ProjectID {
+			archive.issueIDs[observation.IssueID] = struct{}{}
+		}
+	}
+	for _, issueID := range history.IssueIDs {
+		archive.issueIDs[issueID] = struct{}{}
+	}
+	return archive
+}
+
+func unavailableBusinessReportHistory() error {
+	return apperr.New(apperr.Unavailable, "业务域报表缺少已验证的迁移历史").
+		With("code", "business_report_history_unavailable")
+}
+
 // BusinessDomainReport exposes the shared report only when its authorized
 // snapshot accounts for every material source used by the response.
 func (r *DeliveryRepo) BusinessDomainReport(ctx context.Context, selection string, filter domain.AnalyticsFilter, actor projectstore.BusinessReportActor) (domain.BusinessDomainReport, error) {
@@ -59,10 +95,6 @@ func (r *DeliveryRepo) BusinessReportInput(ctx context.Context, selection string
 		if err != nil {
 			return zero, err
 		}
-		if len(projects) > 0 && r.businessReportHistoryUnavailable {
-			return zero, apperr.New(apperr.Unavailable, "业务域报表缺少已验证的迁移历史").
-				With("code", "business_report_history_unavailable")
-		}
 		scope := filter
 		scope.ProjectIDs = make([]string, 0, len(projects))
 		for _, project := range projects {
@@ -73,18 +105,11 @@ func (r *DeliveryRepo) BusinessReportInput(ctx context.Context, selection string
 }
 
 func (r *DeliveryRepo) readBusinessReportScope(ctx context.Context, selection string, actor projectstore.BusinessReportActor) ([]domain.Project, []domain.BusinessDomain, error) {
-	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
-	if actor.UserID <= 0 || accountstore.CanonicalLogin(actor.LoginName) == "" {
-		return nil, nil, denied
-	}
-	user, found, err := (&AccountsRepo{db: r.db}).readIdentity(ctx, idFilter(actor.UserID))
+	admin, err := r.businessReportActorAuthority(ctx, actor)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !found || accountstore.CanonicalLogin(user.LoginName) != accountstore.CanonicalLogin(actor.LoginName) {
-		return nil, nil, denied
-	}
-	admin := actor.AllowlistedAdmin || domain.IsPlatformAdmin(user)
+	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
 	domains, err := r.readBusinessReportDomains(ctx, selection, actor.UserID, admin)
 	if err != nil {
 		return nil, nil, err
@@ -121,6 +146,21 @@ func (r *DeliveryRepo) readBusinessReportScope(ctx context.Context, selection st
 	}
 	slices.SortFunc(projects, compareBusinessReportProjects)
 	return projects, domains, nil
+}
+
+func (r *DeliveryRepo) businessReportActorAuthority(ctx context.Context, actor projectstore.BusinessReportActor) (bool, error) {
+	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
+	if actor.UserID <= 0 || accountstore.CanonicalLogin(actor.LoginName) == "" {
+		return false, denied
+	}
+	user, found, err := (&AccountsRepo{db: r.db}).readIdentity(ctx, idFilter(actor.UserID))
+	if err != nil {
+		return false, err
+	}
+	if !found || accountstore.CanonicalLogin(user.LoginName) != accountstore.CanonicalLogin(actor.LoginName) {
+		return false, denied
+	}
+	return actor.AllowlistedAdmin || domain.IsPlatformAdmin(user), nil
 }
 
 func (r *DeliveryRepo) readBusinessReportDomains(ctx context.Context, selection string, userID int64, admin bool) ([]domain.BusinessDomain, error) {

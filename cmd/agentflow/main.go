@@ -249,6 +249,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
+	frozenInsightConfigured := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv)) != "" ||
+		strings.TrimSpace(os.Getenv(mongoHistoricalInsightSHAEnv)) != ""
+	if historicalURI != "" || frozenInsightConfigured {
+		if historicalURI == "" || db.driver != "mongodb" || role != "api" || *credentialAction != "" || *desktopSidecar || flag.NArg() != 0 ||
+			*basicUser != "" || *basicPass != "" || db.mongoURI != "" ||
+			strings.TrimSpace(os.Getenv(mongoHandoffRuntimeURIEnv)) != "" || stagedMongoReturnWorkerConfigured() {
+			log.Fatal("historical MR HTTP requires a dedicated MongoDB -role api process with only its read-only URI")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		err := db.runMongoHistoricalReportAPI(ctx, historicalURI, *addr, *tlsCert, *tlsKey)
+		stop()
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *credentialAction == "" {
 		db.mysqlReverseRuntimeIntent.ProcessRole = role
 	}

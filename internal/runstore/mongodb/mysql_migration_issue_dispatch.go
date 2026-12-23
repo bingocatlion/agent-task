@@ -158,10 +158,12 @@ func issueDispatchAnchorMatches(anchor executionstorage.MySQLIssueDispatchAnchor
 }
 
 type mysqlMongoIssueDispatchProof struct {
-	issueArchive []mysqlMongoOriginalIssueBSON
-	ledger       executionstorage.MySQLIssueDispatchLedger
-	anchors      []executionstorage.MySQLIssueDispatchAnchor
-	runIDs       []string
+	originalIssueID string
+	history         executionstorage.MySQLMongoProjectHistory
+	issueArchive    []mysqlMongoOriginalIssueBSON
+	ledger          executionstorage.MySQLIssueDispatchLedger
+	anchors         []executionstorage.MySQLIssueDispatchAnchor
+	runIDs          []string
 }
 
 func verifyMySQLMongoIssueDispatchProof(ctx context.Context, target mongoMigrationTarget, receipt MySQLMongoProjectReceipt,

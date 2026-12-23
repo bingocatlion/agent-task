@@ -46,12 +46,13 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 	if err != nil {
 		return nil, audit, err
 	}
-	var stageVersion int
+	var stage mysqlMongoVerifiedStage
 	if len(candidate) == 1 {
-		if stageVersion, err = checkMySQLMongoRuntimeStartup(ctx, db, candidate[0], audit.Version); err != nil {
+		if stage, err = checkMySQLMongoRuntimeStartup(ctx, db, candidate[0], audit.Version); err != nil {
 			return nil, executionstorage.Audit{}, err
 		}
 	}
+	stageVersion := stage.Version
 	guardedStage := stageVersion == executionstorage.MySQLMongoProjectExportVersion ||
 		audit.Version >= mysqlMongoIssueDispatchCatalogVersion && stageVersion == executionstorage.MySQLMongoIssueDispatchExportVersion
 	if len(audit.Pending) != 0 && (!guardedStage || !mySQLMongoLegacyCatalog(ctx, db, audit)) {
@@ -74,9 +75,7 @@ func OpenExecutionStores(ctx context.Context, db *mongo.Database, keys *credcryp
 		ProjectSchedules: &ProjectSchedulesRepo{db: db},
 	}
 	if audit.Version >= 24 {
-		// The guarded migration transfer does not carry the source MR
-		// ledger. Its archive cannot establish a complete native report.
-		stores.Deliveries = &DeliveryRepo{db: db, businessReportHistoryUnavailable: stageVersion != 0}
+		stores.Deliveries = &DeliveryRepo{db: db, reportArchive: stage.businessReportArchive()}
 	}
 	if audit.Version >= 25 {
 		stores.Insights = &InsightsRepo{db: db}

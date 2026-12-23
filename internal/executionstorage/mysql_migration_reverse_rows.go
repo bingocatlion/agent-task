@@ -175,6 +175,10 @@ func compatibleMySQLReverseRelationColumn(table, column, kind, datatype, definit
 	// frozen snapshot encodes the stored time exactly at either precision.
 	if kind == "d" && datatype == "datetime" && precision == 3 {
 		switch table {
+		case "repositories":
+			return column == "created_at" || column == "updated_at"
+		case "mr_delivery_states":
+			return slices.Contains([]string{"merged_at", "checked_at", "created_at", "updated_at"}, column)
 		case "run_asset_pins":
 			return column == "created_at"
 		case "engine_instances":

@@ -113,10 +113,15 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 		if err != nil {
 			return zero, err
 		}
-		if nativeIssues != nil {
+		if original.OriginalDeliverySHA != "" {
+			if nativeIssues != nil {
+				return zero, errors.New("MongoDB inverse of original MR history does not accept new native Issue receipts")
+			}
+			format = executionstorage.MongoMySQLReverseOriginalDeliveryFormat
+		} else if nativeIssues != nil {
 			format = executionstorage.MongoMySQLReverseNativeIssueFormat
 		}
-		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage, nativeIssues)
+		originalIssues, err = verifyMongoReverseOriginalIssueDispatch(ctx, target, original, stage.MySQLMongoProjectReceipt, nativeIssues)
 		if err != nil {
 			return zero, err
 		}
@@ -130,6 +135,7 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 		return zero, err
 	}
 	rows := slices.Clone(baseline)
+	rows = append(rows, original.OriginalDeliveryRows...)
 	if metadataChanged {
 		if err := patchMongoReverseProject(rows, project); err != nil {
 			return zero, err
@@ -148,7 +154,7 @@ func collectMongoMySQLReverseRows(ctx context.Context, target mongoMigrationTarg
 	}
 	rows = append(rows, codec.rows...)
 	planVersion := stage.Version
-	if nativeIssues != nil {
+	if format != 0 {
 		planVersion = format
 	}
 	plan := MongoMySQLReversePlan{Kind: "mongodb-mysql-reverse-plan", Version: planVersion,

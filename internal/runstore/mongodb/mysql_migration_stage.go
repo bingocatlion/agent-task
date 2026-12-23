@@ -52,8 +52,20 @@ type MySQLMongoProjectReceipt struct {
 	IssueDispatchAttemptCount  int       `json:"issueDispatchAttemptCount,omitempty" bson:"issue_dispatch_attempt_count,omitempty"`
 	IssueDispatchTaskCount     int       `json:"issueDispatchTaskCount,omitempty" bson:"issue_dispatch_task_count,omitempty"`
 	NativeIssueArchiveSHA256   string    `json:"nativeIssueArchiveSha256,omitempty" bson:"native_issue_archive_sha256,omitempty"`
+	MRHistoryVersion           int       `json:"mrHistoryVersion,omitempty" bson:"mr_history_version,omitempty"`
+	MRHistoryRowCount          int       `json:"mrHistoryRowCount,omitempty" bson:"mr_history_row_count,omitempty"`
+	MRRepositoryAnchorCount    int       `json:"mrRepositoryAnchorCount,omitempty" bson:"mr_repository_anchor_count,omitempty"`
+	InsightHistoryVersion      int       `json:"insightHistoryVersion,omitempty" bson:"insight_history_version,omitempty"`
+	InsightHistoryRowCount     int       `json:"insightHistoryRowCount,omitempty" bson:"insight_history_row_count,omitempty"`
+	IssueRosterVersion         int       `json:"issueRosterVersion,omitempty" bson:"issue_roster_version,omitempty"`
+	IssueRosterRowCount        int       `json:"issueRosterRowCount,omitempty" bson:"issue_roster_row_count,omitempty"`
 	CompletedAt                time.Time `json:"completedAt" bson:"completed_at"`
 	TargetWriteAuthorized      bool      `json:"targetWriteAuthorized" bson:"target_write_authorized"`
+}
+
+type mysqlMongoVerifiedStage struct {
+	MySQLMongoProjectReceipt
+	proof mysqlMongoIssueDispatchProof
 }
 
 type mysqlMongoJournalReceipt struct {
@@ -92,7 +104,7 @@ func (intent MySQLMongoProjectMigration) Validate(candidate MySQLMongoCandidate)
 func StageMySQLMongoProject(ctx context.Context, source *sql.DB, db *mongo.Database, candidate MySQLMongoCandidate,
 	intent MySQLMongoProjectMigration,
 ) (MySQLMongoProjectReceipt, error) {
-	return stageMySQLMongoProject(ctx, source, nil, db, candidate, intent)
+	return stageMySQLMongoProject(ctx, source, nil, db, candidate, intent, executionstorage.MySQLMongoOfflineHistory{})
 }
 
 // StageMySQLMongoProjectFromSource opens a source connection only after the
@@ -101,11 +113,25 @@ func StageMySQLMongoProject(ctx context.Context, source *sql.DB, db *mongo.Datab
 func StageMySQLMongoProjectFromSource(ctx context.Context, db *mongo.Database, candidate MySQLMongoCandidate,
 	intent MySQLMongoProjectMigration, openSource func(context.Context) (*sql.DB, error),
 ) (MySQLMongoProjectReceipt, error) {
-	return stageMySQLMongoProject(ctx, nil, openSource, db, candidate, intent)
+	return stageMySQLMongoProject(ctx, nil, openSource, db, candidate, intent, executionstorage.MySQLMongoOfflineHistory{})
+}
+
+// StageMySQLMongoProjectFromSourceWithMRHistory stages the opt-in source
+// proof. Archived SQL observations are not live MR rows or a handoff approval.
+func StageMySQLMongoProjectFromSourceWithMRHistory(ctx context.Context, db *mongo.Database, candidate MySQLMongoCandidate,
+	intent MySQLMongoProjectMigration, openSource func(context.Context) (*sql.DB, error),
+) (MySQLMongoProjectReceipt, error) {
+	return StageMySQLMongoProjectFromSourceWithHistory(ctx, db, candidate, intent, openSource, executionstorage.MySQLMongoOfflineHistory{MR: true})
+}
+
+func StageMySQLMongoProjectFromSourceWithHistory(ctx context.Context, db *mongo.Database, candidate MySQLMongoCandidate,
+	intent MySQLMongoProjectMigration, openSource func(context.Context) (*sql.DB, error), history executionstorage.MySQLMongoOfflineHistory,
+) (MySQLMongoProjectReceipt, error) {
+	return stageMySQLMongoProject(ctx, nil, openSource, db, candidate, intent, history)
 }
 
 func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func(context.Context) (*sql.DB, error),
-	db *mongo.Database, candidate MySQLMongoCandidate, intent MySQLMongoProjectMigration,
+	db *mongo.Database, candidate MySQLMongoCandidate, intent MySQLMongoProjectMigration, history executionstorage.MySQLMongoOfflineHistory,
 ) (MySQLMongoProjectReceipt, error) {
 	if err := intent.Validate(candidate); err != nil {
 		return MySQLMongoProjectReceipt{}, err
@@ -115,8 +141,26 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		return MySQLMongoProjectReceipt{}, err
 	}
 	existing, err := checkMySQLMongoProjectReceipt(ctx, target, intent)
-	if err != nil || existing.Kind != "" {
-		return existing, err
+	if err != nil {
+		return MySQLMongoProjectReceipt{}, err
+	}
+	if existing.Kind != "" {
+		if history.MRRepositoryAnchors && existing.MRHistoryVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR repository anchors")
+		}
+		if history.MRLineage && !history.MRRepositoryAnchors && existing.MRHistoryVersion != executionstorage.MySQLMongoMRLineageVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR lineage")
+		}
+		if history.MR && existing.MRHistoryVersion == 0 {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR history")
+		}
+		if history.Insight && existing.InsightHistoryVersion == 0 {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include Insight history")
+		}
+		if history.IssueRoster && existing.IssueRosterVersion == 0 {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include the original Issue roster")
+		}
+		return existing, nil
 	}
 	if target.catalogVersion != schemaVersion {
 		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration requires the current audited execution catalog before a new stage")
@@ -138,7 +182,7 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		defer source.Close()
 	}
 	var receipt MySQLMongoProjectReceipt
-	err = executionstorage.WithFrozenMySQLMongoProjectExportWithIssueDispatch(ctx, source, intent.ProjectID, intent.SourceIdentitySHA256, intent.SourceSHA256,
+	err = executionstorage.WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, intent.ProjectID, intent.SourceIdentitySHA256, intent.SourceSHA256, history,
 		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 			native, err := projectMySQLMongoSnapshot(snapshot)
 			if err != nil {
@@ -196,45 +240,50 @@ func checkMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTar
 }
 
 func readMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoProjectMigration) (MySQLMongoProjectReceipt, error) {
-	return validateMySQLMongoProjectReceipt(ctx, target, intent, true)
+	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent, true)
+	return stage.MySQLMongoProjectReceipt, err
 }
 
 func validateMySQLMongoProjectReceipt(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoProjectMigration,
 	checkNative bool,
-) (MySQLMongoProjectReceipt, error) {
+) (mysqlMongoVerifiedStage, error) {
+	var zero mysqlMongoVerifiedStage
 	var record mysqlMongoJournalReceipt
 	err := target.journal.FindOne(ctx, idFilter(mysqlMongoReceiptID)).Decode(&record)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return MySQLMongoProjectReceipt{}, nil
+		return zero, nil
 	}
 	if err != nil || record.Kind != "mysql-mongodb-project-stage" || !record.validVersionCoverage() ||
 		target.catalogVersion == mysqlMongoLegacyCatalogVersion && record.Version != executionstorage.MySQLMongoProjectExportVersion ||
 		record.MySQLMongoProjectMigration != intent || record.TargetWriteAuthorized || !mongoMigrationSHA(record.NativeSHA256) ||
 		record.ProofRowCount <= 0 || record.CompletedAt.IsZero() {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration receipt conflicts with the exact candidate or source batch")
+		return zero, errors.New("MongoDB migration receipt conflicts with the exact candidate or source batch")
 	}
 	var claim mysqlMongoJournalClaim
 	if err := target.journal.FindOne(ctx, idFilter(mysqlMongoClaimID)).Decode(&claim); err != nil ||
 		claim.MySQLMongoProjectMigration != intent {
-		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration candidate claim differs from its receipt")
+		return zero, errors.New("MongoDB migration candidate claim differs from its receipt")
 	}
 	proof, err := readMySQLMongoProof(ctx, target.journal, record.MySQLMongoProjectReceipt)
 	if err != nil {
-		return MySQLMongoProjectReceipt{}, err
+		return zero, err
 	}
 	if checkNative {
+		if err := verifyMySQLMongoMRRepositoryAnchors(ctx, target.execution, proof.history); err != nil {
+			return zero, err
+		}
 		digest, err := digestMySQLMongoNative(ctx, target.execution, record.Version)
 		if err != nil || digest != record.NativeSHA256 {
-			return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration native candidate data differs from its receipt")
+			return zero, errors.New("MongoDB migration native candidate data differs from its receipt")
 		}
 		if err := verifyMySQLMongoIssueDispatchProof(ctx, target, record.MySQLMongoProjectReceipt, proof); err != nil {
-			return MySQLMongoProjectReceipt{}, err
+			return zero, err
 		}
 		if err := verifyMySQLMongoOriginalIssueArchiveReadback(ctx, target.execution, proof.issueArchive); err != nil {
-			return MySQLMongoProjectReceipt{}, err
+			return zero, err
 		}
 	}
-	return record.MySQLMongoProjectReceipt, nil
+	return mysqlMongoVerifiedStage{MySQLMongoProjectReceipt: record.MySQLMongoProjectReceipt, proof: proof}, nil
 }
 
 func (receipt MySQLMongoProjectReceipt) validVersionCoverage() bool {
@@ -288,6 +337,10 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		ProofRowCount: len(source.ProofRows), DispatchCount: len(source.Dispatches),
 		RootCount: source.Plan.Counts.RootRuns, IssueDispatchAttemptCount: len(source.IssueDispatch.Attempts),
 		IssueDispatchTaskCount: len(source.IssueDispatch.Tasks),
+		MRHistoryVersion:       source.Plan.MRHistoryVersion, MRHistoryRowCount: source.Plan.Counts.MRHistoryRows,
+		MRRepositoryAnchorCount: source.Plan.Counts.MRRepositoryAnchors,
+		InsightHistoryVersion:   source.Plan.InsightHistoryVersion, InsightHistoryRowCount: source.Plan.Counts.InsightHistoryRows,
+		IssueRosterVersion: source.Plan.IssueRosterVersion, IssueRosterRowCount: source.Plan.Counts.IssueRosterRows,
 	}}
 	if !record.validVersionCoverage() {
 		return MySQLMongoProjectReceipt{}, errors.New("MongoDB migration source does not match the stage proof version")
@@ -309,6 +362,9 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if err := verifyMySQLMongoIssueDispatchProof(ctx, target, record.MySQLMongoProjectReceipt, proof); err != nil {
+		return MySQLMongoProjectReceipt{}, err
+	}
+	if err := verifyMySQLMongoMRRepositoryAnchors(ctx, target.execution, proof.history); err != nil {
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if err := checkMySQLMongoDispatchReadback(ctx, target.execution, source); err != nil {
@@ -471,6 +527,13 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 			issueProof.runIDs = append(issueProof.runIDs, runID)
 		case "dispatch":
 			dispatchCount++
+		case "issue_scope":
+			var project []string
+			if receipt.Version != executionstorage.MySQLMongoProjectExportVersion || row.SourceID == "" || issueProof.originalIssueID != "" ||
+				json.Unmarshal(row.Data, &project) != nil || len(project) != 1 || project[0] != receipt.ProjectID {
+				return issueProof, errors.New("MongoDB migration journal has an invalid original Issue scope")
+			}
+			issueProof.originalIssueID = row.SourceID
 		case "issue_dispatch_attempt", "issue_dispatch_task", "issue_dispatch_anchor":
 			if receipt.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || issueProof.collect(proofRow) != nil {
 				return issueProof, errors.New("MongoDB migration journal has invalid versioned Issue dispatch proof")
@@ -485,10 +548,27 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 		len(issueProof.ledger.Attempts) != receipt.IssueDispatchAttemptCount || len(issueProof.ledger.Tasks) != receipt.IssueDispatchTaskCount {
 		return issueProof, errors.New("MongoDB migration journal proof row count differs from its receipt")
 	}
-	digest, err := executionstorage.HashMySQLMongoProjectRowsForVersion(receipt.Version, rows)
-	if err != nil || digest != receipt.SourceSHA256 {
-		return issueProof, errors.New("MongoDB migration typed source proof differs from its receipt")
+	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
+		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,
+		MRVersion: receipt.MRHistoryVersion, MRRowCount: receipt.MRHistoryRowCount, MRRepositoryAnchorCount: receipt.MRRepositoryAnchorCount,
+		InsightVersion: receipt.InsightHistoryVersion, InsightRowCount: receipt.InsightHistoryRowCount,
+		IssueRosterVersion: receipt.IssueRosterVersion, IssueRosterRowCount: receipt.IssueRosterRowCount,
+	}, rows)
+	if err != nil {
+		return mysqlMongoIssueDispatchProof{}, err
 	}
+	if history.IssueRosterVersion != 0 {
+		if _, found := slices.BinarySearch(history.IssueIDs, issueProof.originalIssueID); issueProof.originalIssueID != "" && !found {
+			return mysqlMongoIssueDispatchProof{}, errors.New("MongoDB migration verified Issue roster omits the original linked Issue")
+		}
+		for _, anchor := range issueProof.anchors {
+			_, found := slices.BinarySearch(history.IssueIDs, anchor.ID)
+			if found != anchor.Exists {
+				return mysqlMongoIssueDispatchProof{}, errors.New("MongoDB migration verified Issue roster disagrees with an original dispatch Issue")
+			}
+		}
+	}
+	issueProof.history = history
 	return issueProof, validateMySQLMongoOriginalIssueArchive(receipt, issueProof)
 }
 

@@ -28,10 +28,11 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	if scenario == "" {
 		t.Skip("requires fresh isolated original MySQL, authorized MongoDB, and MySQL candidate fixtures")
 	}
-	if scenario != "1" && scenario != "issue-dispatch" && scenario != "native-issue-dispatch" {
-		t.Fatal("set the reverse stage test to 1, issue-dispatch or native-issue-dispatch on fresh stores")
+	if scenario != "1" && scenario != "issue-dispatch" && scenario != "native-issue-dispatch" && scenario != "mr-original-delivery" {
+		t.Fatal("set the reverse stage test to 1, issue-dispatch, native-issue-dispatch, or mr-original-delivery on fresh stores")
 	}
 	ledger, native := scenario != "1", scenario == "native-issue-dispatch"
+	originalDelivery := scenario == "mr-original-delivery"
 	candidateDSN := os.Getenv("MANTIS_EXECUTION_TEST_BATCH_MYSQL_REVERSE_CANDIDATE_DSN")
 	if candidateDSN == "" {
 		t.Fatal("missing the disposable isolated MySQL reverse candidate installer DSN")
@@ -40,14 +41,29 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	if ledger {
 		forwardScenario = "issue-dispatch"
 	}
+	if originalDelivery {
+		forwardScenario = scenario
+	}
 	f := prepareMySQLMongoHandoffFixture(t, forwardScenario)
 	if ledger {
 		f.checkMongoOriginalIssueArchive(t)
 	}
 	f.narrowStager(t)
-	_, authorization, err := f.decision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), f.client.source, f.intent)
+	if originalDelivery {
+		setMongoOriginalDeliveryRepositoryName(t, f, "changed after independent stage")
+		f.rejectDecision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), f.client.source, "complete frozen original definition")
+		f.assertDecisionCount(t, 0)
+		setMongoOriginalDeliveryRepositoryName(t, f, mongoOriginalDeliveryFixtureName)
+	}
+	handoff, authorization, err := f.decision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), f.client.source, f.intent)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if originalDelivery {
+		if len(handoff.OriginalDeliverySHA256) != 64 || len(handoff.NativeRepositoriesSHA256) != 64 {
+			t.Fatal("normal authorization did not bind both immutable delivery images")
+		}
+		f.assertExactDecision(t, migrationMongoHandoffVerify, authorization)
 	}
 	fence := executionmongo.MySQLMongoReverseFenceIntent{Handoff: f.intent,
 		AuthorizationSHA256: mongoReverseFixtureSHA(authorization), ReplicaSetID: mongoReverseFixtureReplicaSetID(t, f.admin)}
@@ -60,6 +76,24 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 		runtimeURI = f.installRuntime(t)
 	}
 	f.grantReverseExportFixtureWriter(t)
+	if originalDelivery {
+		role := f.createRole(t, "fixture_original_repository_write", bson.A{
+			mongoHandoffFixturePrivilege(f.intent.Candidate.Database, "execution_repositories", "update"),
+		})
+		account := f.intent.RuntimeAccount
+		runtimeDB := f.admin.Client().Database(account.Database)
+		changeRole := func(command string) {
+			t.Helper()
+			if err := runtimeDB.RunCommand(t.Context(), bson.D{{Key: command, Value: account.User},
+				{Key: "roles", Value: role}, {Key: "writeConcern", Value: mongoHandoffFixtureMajority()}}).Err(); err != nil {
+				t.Fatal("could not temporarily exercise the original repository runtime privilege gate")
+			}
+		}
+		changeRole("grantRolesToUser")
+		f.rejectWorker(t, "", runtimeURI, f.intent.Candidate.IdentitySHA256, fence.AuthorizationSHA256,
+			"worker", "outside its dedicated scope")
+		changeRole("revokeRolesFromUser")
+	}
 	f.runWorker(t, runtimeURI, fence.AuthorizationSHA256)
 	runtime, _ := mongoMigrationFixtureClient(t, runtimeURI, f.intent.Candidate.Database)
 	project := bson.D{{Key: "_id", Value: myMongoFixtureProject}}
@@ -74,6 +108,21 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 		nativeProofs = f.publishMongoReverseNativeIssueDispatches(t, runtime, fence.AuthorizationSHA256)
 	}
 	f.dropReverseFixtureUser(t, f.intent.RuntimeAccount)
+	if originalDelivery {
+		setMongoOriginalDeliveryRepositoryName(t, f, "changed after writer authorization")
+		f.rejectReverseFence(t, migrationMongoReverseFence, fence, "", f.client.source, "authorized repository BSON")
+		f.assertReverseFenceCount(t, 0)
+		setMongoOriginalDeliveryRepositoryName(t, f, mongoOriginalDeliveryFixtureName)
+		changeSourceClock := func(clock string) {
+			f.unfreezeSource(t)
+			mysqlExecFixture(t, f.sourceAdmin, "UPDATE repositories SET created_at=? WHERE id=?", clock, mongoOriginalDeliveryFixtureRepository)
+			mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+		}
+		changeSourceClock("2026-10-03 08:09:10.124")
+		f.rejectReverseFence(t, migrationMongoReverseFence, fence, "", f.client.source, "coverage differs from the frozen original MySQL proof")
+		f.assertReverseFenceCount(t, 0)
+		changeSourceClock("2026-10-03 08:09:10.123")
+	}
 	sealed, err := f.reverseFence(t, migrationMongoReverseFence, fence, "", f.client.source)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +147,12 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 			t.Fatalf("reverse plan omitted MongoDB-owned or original SQL history: %v", plan.Counts)
 		}
 	}
+	if originalDelivery {
+		wantVersion = executionstorage.MongoMySQLReverseOriginalDeliveryFormat
+		if plan.Counts["repositories"] != 1 || plan.Counts["mr_delivery_states"] != 2 {
+			t.Fatalf("inverse omitted original delivery: %+v", plan.Counts)
+		}
+	}
 	if plan.Version != wantVersion {
 		t.Fatalf("unexpected MongoDB reverse plan version %d", plan.Version)
 	}
@@ -113,6 +168,11 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 		candidate.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(candidate.binding.Database)+
 			".issue_dispatch_attempts TO 'reverse_e2e_writer'@'%'")
 	}
+	if originalDelivery {
+		for _, relation := range []string{"repositories", "mr_delivery_states"} {
+			candidate.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(candidate.binding.Database)+"."+relation+" TO 'reverse_e2e_writer'@'%'")
+		}
+	}
 	intent := fence.MySQLReverseCandidateIntent(candidate.binding, fenceSHA, plan.SourceSHA256)
 	if ledger {
 		intent.Source.Format = wantVersion
@@ -126,6 +186,9 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 	var evidenceTables []string
 	if native {
 		evidenceTables = []string{"execution_mongodb_return_issue_evidence"}
+	}
+	if originalDelivery {
+		evidenceTables = []string{"repositories", "mr_delivery_states"}
 	}
 	assertEmptyMongoReverseCandidateFixture(t, candidate, evidenceTables...)
 	f.assertMongoReverseLateFailureRollback(t, candidate, fence, intent)
@@ -181,6 +244,12 @@ func TestMySQLMongoReverseCandidateCLI(t *testing.T) {
 		candidate.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '2026-10-03T09:18:07.654912346Z' WHERE task_id = '`+mongoDispatchRecoveryTask+`'`)
 		f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseVerify, true, "content differs from the exact typed MongoDB manifest")
 		candidate.exec(t, `UPDATE issue_dispatch_attempts SET finished_at = '`+mongoDispatchFinishedAt+`' WHERE task_id = '`+mongoDispatchRecoveryTask+`'`)
+	}
+	if originalDelivery {
+		assertMongoOriginalDeliveryFixtureRows(t, f.sourceReader, candidate.admin)
+		candidate.exec(t, "UPDATE mr_delivery_states SET checked_at = merged_at WHERE mr_iid = 7")
+		f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseVerify, true, "content differs from the exact typed MongoDB manifest")
+		candidate.exec(t, "UPDATE mr_delivery_states SET checked_at = NULL WHERE mr_iid = 7")
 	}
 	candidate.exec(t, `UPDATE run_artifact_blob_chunks SET data = X'00F62A00' WHERE run_id = 'reverse-fixture-native-run' AND sequence = 0`)
 	f.rejectMongoReverseCandidate(t, candidate, fence, intent, migrationMongoReverseVerify, true, "content differs from the exact typed MongoDB manifest")

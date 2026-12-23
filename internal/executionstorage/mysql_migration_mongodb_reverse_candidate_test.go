@@ -149,6 +149,11 @@ func TestMongoMySQLReverseIssueDispatchStageGrant(t *testing.T) {
 		{"INSERT", "`candidate`.`execution_mongodb_return_issue_evidence`", false, 3, false},
 		{"UPDATE", "`candidate`.`execution_mongodb_return_issue_evidence`", true, 3, false},
 		{"INSERT", "`candidate`.`execution_mongodb_return_issue_schema`", true, 3, false},
+		{"INSERT", "`candidate`.`repositories`", true, MongoMySQLReverseOriginalDeliveryFormat, true},
+		{"INSERT", "`candidate`.`mr_delivery_states`", true, MongoMySQLReverseOriginalDeliveryFormat, true},
+		{"INSERT", "`candidate`.`repositories`", true, MongoMySQLReverseNativeIssueFormat, false},
+		{"INSERT, UPDATE", "`candidate`.`mr_delivery_states`", true, MongoMySQLReverseOriginalDeliveryFormat, false},
+		{"INSERT", "`candidate`.`mr_delivery_states`", false, MongoMySQLReverseOriginalDeliveryFormat, false},
 	} {
 		grant := "GRANT " + tc.privileges + " ON " + tc.object + " TO `fixture`@`%`"
 		if got := mongoMySQLCandidateStageGrant(grant, tc.privileges, tc.object, "candidate", tc.staging, tc.format); got != tc.allowed {

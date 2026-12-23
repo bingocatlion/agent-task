@@ -40,25 +40,47 @@ func AuditCatalog(ctx context.Context, session *gocql.Session, keyspace string) 
 // creating the marked ledger in an empty keyspace. Every other DDL statement
 // requires a durable prepared receipt for the embedded CQL that owns it.
 func ApplyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool) (executionstorage.Audit, error) {
-	return applyCatalog(ctx, session, keyspace, initialize, false)
+	return applyCatalog(ctx, session, keyspace, initialize, "")
 }
 
 // ApplyCatalogWithMySQLIssueDispatch advances an existing dedicated candidate
 // to the Issue dispatch import catalog while the execution Worker is offline.
 func ApplyCatalogWithMySQLIssueDispatch(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
-	return applyCatalog(ctx, session, keyspace, false, true)
+	return applyCatalog(ctx, session, keyspace, false, mysqlIssueDispatchCatalogFile)
 }
 
-func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize, issueDispatchImport bool) (executionstorage.Audit, error) {
+// ApplyBusinessDomainCatalog installs the business domain tables on a current
+// ordinary or Issue import catalog while the execution Worker is offline.
+func ApplyBusinessDomainCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessDomainCatalogSuffix)
+}
+
+func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
 		return audit, err
 	}
-	if issueDispatchImport && len(plan) < catalogMySQLIssueDispatchVersion {
-		plan, err = readMySQLIssueDispatchCatalogPlan(plan)
-		if err != nil {
-			return audit, err
+	switch extension {
+	case mysqlIssueDispatchCatalogFile:
+		if len(plan) < catalogMySQLIssueDispatchVersion {
+			plan, err = readMySQLIssueDispatchCatalogPlan(plan)
+		} else if plan[catalogMySQLIssueDispatchVersion-1].Filename != mysqlIssueDispatchCatalogFile {
+			return audit, errors.New("ScyllaDB Issue dispatch import requires its dedicated catalog lineage")
 		}
+	case businessDomainCatalogSuffix:
+		if !isBusinessDomainCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business domains require a fully upgraded execution catalog")
+			}
+			plan, err = extendBusinessDomainCatalogPlan(plan)
+		}
+	}
+	if err != nil {
+		return audit, err
 	}
 	state, err := db.inspect(ctx, plan)
 	if err != nil {
@@ -92,8 +114,11 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "project automatic assignment"
 		case catalogMySQLRunHistoryVersion, catalogMySQLProjectStageVersion, catalogMySQLHandoffVersion:
 			exclusiveUpgrade = "historical MySQL dispatch identities"
-		case catalogMySQLIssueDispatchVersion:
+		}
+		if step.Filename == mysqlIssueDispatchCatalogFile {
 			exclusiveUpgrade = "historical MySQL Issue dispatch ledger"
+		} else if isBusinessDomainCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business domain catalog"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -206,14 +231,23 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		return db, plan, audit, err
 	}
 	filename, err := db.optionalReleaseFilename(ctx, catalogMySQLIssueDispatchVersion)
-	if err != nil || filename != mysqlIssueDispatchCatalogFile {
-		return db, plan, audit, err
-	}
-	extended, err := readMySQLIssueDispatchCatalogPlan(plan)
 	if err != nil {
 		return db, plan, audit, err
 	}
-	return db, extended, newCatalogAudit(extended), nil
+	if filename == mysqlIssueDispatchCatalogFile {
+		plan, err = readMySQLIssueDispatchCatalogPlan(plan)
+		if err != nil {
+			return db, plan, audit, err
+		}
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+	}
+	if filename == businessDomainCatalogFilename(len(plan)+1) {
+		plan, err = extendBusinessDomainCatalogPlan(plan)
+	}
+	return db, plan, newCatalogAudit(plan), err
 }
 
 func (db catalogDB) inspect(ctx context.Context, plan []catalogMigration) (catalogInspection, error) {

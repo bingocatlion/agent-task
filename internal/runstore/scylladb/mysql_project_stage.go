@@ -138,7 +138,7 @@ func (target *mySQLScyllaTarget) stage(ctx context.Context, intent MySQLScyllaPr
 	}
 	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion {
 		audit, err := AuditCatalog(ctx, target.runs.session, target.candidate.Administrator.Keyspace)
-		if err != nil || audit.Version != audit.TargetVersion || audit.Version < catalogMySQLIssueDispatchVersion {
+		if err != nil || audit.Version != audit.TargetVersion || !hasMySQLIssueDispatchCatalog(audit) {
 			return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB Issue dispatch staging requires the audited v26 execution catalog")
 		}
 	}

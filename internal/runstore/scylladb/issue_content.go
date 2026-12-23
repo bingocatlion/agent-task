@@ -60,7 +60,7 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 		authority: qualifiedTable(keyspace, issueContentTable), index: qualifiedTable(keyspace, issueIndexTable),
 		imageChunks: qualifiedTable(keyspace, issueImageTable), counters: qualifiedTable(keyspace, issueCounterTable),
 		commentIDs: qualifiedTable(keyspace, issueCommentIDTable), deletionEnabled: audit.Version >= catalogIssueDeletionVersion}
-	if audit.Version >= catalogMySQLIssueDispatchVersion {
+	if hasMySQLIssueDispatchCatalog(audit) {
 		repo.dispatchImports = qualifiedTable(keyspace, mysqlIssueDispatchImportTable)
 		repo.dispatchImportPublication = qualifiedTable(keyspace, mySQLRunPublicationTable)
 	}

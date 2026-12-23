@@ -15,11 +15,12 @@ import (
 
 const executionScyllaEnv = "MANTIS_EXECUTION_SCYLLADB_"
 const executionScyllaIssueDispatchUpgrade = "upgrade-scylladb-issue-dispatch"
+const executionScyllaBusinessDomainUpgrade = "upgrade-scylladb-business-domains"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
-	if action != "status" && action != "init" && action != "upgrade" && action != executionScyllaIssueDispatchUpgrade {
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, or " + executionScyllaIssueDispatchUpgrade)
+	if action != "status" && action != "init" && action != "upgrade" && action != executionScyllaIssueDispatchUpgrade && action != executionScyllaBusinessDomainUpgrade {
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", or " + executionScyllaBusinessDomainUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -35,6 +36,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaIssueDispatchUpgrade {
 		return scylladb.ApplyCatalogWithMySQLIssueDispatch(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessDomainUpgrade {
+		return scylladb.ApplyBusinessDomainCatalog(ctx, session, config.Keyspace)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

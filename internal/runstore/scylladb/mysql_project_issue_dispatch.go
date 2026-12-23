@@ -126,7 +126,7 @@ func (target *mySQLScyllaTarget) writeMySQLIssueDispatchLedger(ctx context.Conte
 		return nil
 	}
 	audit, err := AuditCatalog(ctx, target.runs.session, target.candidate.Administrator.Keyspace)
-	if err != nil || audit.Version != audit.TargetVersion || audit.Version < catalogMySQLIssueDispatchVersion {
+	if err != nil || audit.Version != audit.TargetVersion || !hasMySQLIssueDispatchCatalog(audit) {
 		return errors.New("ScyllaDB Issue dispatch staging requires the audited v26 execution catalog")
 	}
 	rows, err := projectMySQLScyllaIssueDispatchLedger(intent.ProjectID, source.Plan.Counts, source.ProofRows)

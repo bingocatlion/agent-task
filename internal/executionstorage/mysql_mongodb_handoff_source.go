@@ -30,7 +30,7 @@ type MySQLMongoHandoffSource struct {
 func WithMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, false, nil,
+	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, false, nil, nil,
 		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			return consume(snapshot, checkFence)
 		})
@@ -51,10 +51,31 @@ type MySQLMongoHandoffHistory func(context.Context) (MySQLMongoOfflineHistory, e
 func WithMySQLMongoHandoffSourceWithHistory(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize bool,
 	readHistory MySQLMongoHandoffHistory, consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, true, readHistory,
+	return withMySQLMongoHandoffSource(ctx, source, intent, authorize, true, readHistory, nil,
 		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			return consume(snapshot, checkFence)
 		})
+}
+
+// WithMySQLMongoHandoffSourceWithApprovedInsight admits the two original
+// Insight tables only after their whole-source census matches independent
+// approval. The caller still holds the original binding and frozen source
+// lock through the target transaction.
+func WithMySQLMongoHandoffSourceWithApprovedInsight(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	readHistory MySQLMongoHandoffHistory, approved MySQLMongoFrozenInsightCoverage,
+	consume func(MySQLMongoProjectSnapshot, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
+) error {
+	var roster []MySQLMongoFrozenInsightSource
+	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, readHistory, coverage,
+		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			return consume(snapshot, roster, checkFence)
+		})
+}
+
+type mysqlMongoHandoffInsightCoverage struct {
+	approved MySQLMongoFrozenInsightCoverage
+	roster   *[]MySQLMongoFrozenInsightSource
 }
 
 // WithMySQLMongoReverseBaseline reads exact original SQL cells while retaining
@@ -111,7 +132,7 @@ func withMySQLReverseBaselineRelease(ctx context.Context, source *sql.DB, intent
 	readHistory MySQLMongoHandoffHistory,
 	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
-	return withMySQLMongoHandoffSource(ctx, source, intent, true, allowLedger, readHistory,
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, allowLedger, readHistory, nil,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			if checkRelease {
 				if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
@@ -142,7 +163,7 @@ func withMySQLReverseBaselineRelease(ctx context.Context, source *sql.DB, intent
 }
 
 func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, authorize, allowLedger bool,
-	readHistory MySQLMongoHandoffHistory,
+	readHistory MySQLMongoHandoffHistory, insight *mysqlMongoHandoffInsightCoverage,
 	consume func(*sql.Conn, MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
 	conn, checkFence, err := pinMySQLMongoSource(ctx, source, intent.IdentitySHA256)
@@ -179,7 +200,19 @@ func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MyS
 		if err := readMySQLMongoOriginalDelivery(ctx, conn, &snapshot); err != nil {
 			return err
 		}
-		if err := checkMySQLMongoHandoffScope(ctx, conn, snapshot); err != nil {
+		var approvedCoverage *MySQLMongoFrozenInsightCoverage
+		if insight != nil {
+			*insight.roster = make([]MySQLMongoFrozenInsightSource, 0)
+			coverage, err := readMySQLMongoFrozenInsightCoverage(ctx, conn, snapshot.Plan, insight.roster)
+			if err != nil {
+				return err
+			}
+			if coverage != insight.approved {
+				return errors.New("frozen Insight handoff differs from its independently approved source roster and executions")
+			}
+			approvedCoverage = &coverage
+		}
+		if err := checkMySQLMongoHandoffScope(ctx, conn, snapshot, approvedCoverage); err != nil {
 			return err
 		}
 	}
@@ -261,11 +294,19 @@ func checkMySQLMongoHandoffBinding(ctx context.Context, conn *sql.Conn, intent M
 	return nil
 }
 
-func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot) error {
-	return checkMySQLMongoBoundedSourceScope(ctx, conn, snapshot, nil)
+func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot,
+	insight *MySQLMongoFrozenInsightCoverage,
+) error {
+	return checkMySQLMongoSourceScope(ctx, conn, snapshot, nil, insight)
 }
 
 func checkMySQLMongoBoundedSourceScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, offlineRunnerCounts map[string]int) error {
+	return checkMySQLMongoSourceScope(ctx, conn, snapshot, offlineRunnerCounts, nil)
+}
+
+func checkMySQLMongoSourceScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, offlineRunnerCounts map[string]int,
+	insight *MySQLMongoFrozenInsightCoverage,
+) error {
 	counts := snapshot.Plan.Counts
 	covered := map[string]int{
 		"projects": 1, "project_members": counts.ProjectMembers,
@@ -277,6 +318,10 @@ func checkMySQLMongoBoundedSourceScope(ctx context.Context, conn *sql.Conn, snap
 	if snapshot.OriginalDeliverySHA != "" {
 		covered["repositories"] = counts.MRRepositoryAnchors
 		covered["mr_delivery_states"] = counts.MRHistoryRows
+	}
+	if insight != nil {
+		covered["insight_sources"] = insight.SourceCount
+		covered["insight_executions"] = insight.ExecutionCount
 	}
 	for _, account := range snapshot.Accounts {
 		if account.Exists {
@@ -346,9 +391,9 @@ func checkMySQLMongoBoundedSourceScope(ctx context.Context, conn *sql.Conn, snap
 			return errors.New("MongoDB handoff source is missing a covered relation")
 		}
 	}
-	// The original delivery transfer contributes counts only after its
-	// complete typed baseline was validated. Other unsupported relations
-	// (including Insight sources and executions) keep their zero bounds.
+	// Original delivery and Insight contribute counts only after their
+	// complete typed snapshots have been checked. Unsupported relations
+	// keep their zero bounds.
 	for _, name := range relations {
 		if name == "mantis_execution_schema_history" || name == mysqlMongoHandoffSourceTable {
 			continue

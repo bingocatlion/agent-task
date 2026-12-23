@@ -40,6 +40,7 @@ type MySQLMongoHandoffIntent struct {
 	Candidate           MySQLMongoCandidate        `json:"candidate" bson:"candidate"`
 	VerifiedStageSHA256 string                     `json:"verifiedStageSha256" bson:"verified_stage_sha256"`
 	RuntimeAccount      MongoMigrationAccount      `json:"runtimeAccount" bson:"runtime_account"`
+	FrozenInsightSHA256 string                     `json:"frozenInsightSha256,omitempty" bson:"frozen_insight_sha256,omitempty"`
 }
 
 func (intent MySQLMongoHandoffIntent) Validate() error {
@@ -47,6 +48,9 @@ func (intent MySQLMongoHandoffIntent) Validate() error {
 		return err
 	}
 	candidate := intent.Candidate
+	if intent.FrozenInsightSHA256 != "" && !mongoMigrationSHA(intent.FrozenInsightSHA256) {
+		return errors.New("MongoDB handoff requires the exact approved frozen Insight coverage SHA-256")
+	}
 	if !mongoMigrationSHA(intent.VerifiedStageSHA256) || !validMySQLMongoAccount(intent.RuntimeAccount) ||
 		slices.Contains([]MongoMigrationAccount{candidate.Administrator, candidate.Stager, candidate.Reader}, intent.RuntimeAccount) {
 		return errors.New("MongoDB handoff requires the exact verified stage SHA-256 and a separate exact runtime account")
@@ -85,6 +89,18 @@ type mysqlMongoFenceRecord struct {
 func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQLMongoHandoffAction,
 	intent MySQLMongoHandoffIntent, openSource func(context.Context) (*sql.DB, error),
 ) (MySQLMongoHandoffReceipt, error) {
+	return applyMySQLMongoHandoff(ctx, db, action, intent, nil, openSource)
+}
+
+func ApplyMySQLMongoHandoffWithApprovedInsight(ctx context.Context, db *mongo.Database,
+	intent MySQLMongoHandoffIntent, approved MySQLMongoFrozenInsightVerification, openSource func(context.Context) (*sql.DB, error),
+) (MySQLMongoHandoffReceipt, error) {
+	return applyMySQLMongoHandoff(ctx, db, AuthorizeMySQLMongoHandoff, intent, &approved, openSource)
+}
+
+func applyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQLMongoHandoffAction,
+	intent MySQLMongoHandoffIntent, insight *MySQLMongoFrozenInsightVerification, openSource func(context.Context) (*sql.DB, error),
+) (MySQLMongoHandoffReceipt, error) {
 	var zero MySQLMongoHandoffReceipt
 	if err := intent.Validate(); err != nil {
 		return zero, err
@@ -94,6 +110,12 @@ func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQ
 		state = "aborted"
 	} else if action != AuthorizeMySQLMongoHandoff {
 		return zero, errors.New("unknown MongoDB migration handoff action")
+	}
+	if action == AbortMySQLMongoHandoff && intent.FrozenInsightSHA256 != "" {
+		return zero, errors.New("MongoDB abort cannot authorize frozen Insight coverage")
+	}
+	if err := validateMySQLMongoHandoffInsightApproval(intent, insight); err != nil {
+		return zero, err
 	}
 	candidate := intent.Candidate
 	target, err := openMySQLMongoCandidateWithAccount(ctx, db, candidate, candidate.Stager, func(resource bson.Raw, action string) bool {
@@ -142,20 +164,29 @@ func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQ
 			return stage.frozenSourceHistory(), err
 		})
 	}
-	err = executionstorage.WithMySQLMongoHandoffSourceWithHistory(ctx, source, sourceIntent, state == "authorized", readHistory,
-		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-			journal := true
-			concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
-			result, err = transactionWithWriteConcern(ctx, target.execution.Client(), concern,
-				func(tx context.Context) (MySQLMongoHandoffReceipt, error) {
-					decision, err := readExactMySQLMongoHandoff(tx, target, intent, state)
-					if err != nil || decision.Kind != "" {
-						return decision, err
-					}
-					return insertMySQLMongoHandoff(ctx, tx, target, intent, state, snapshot, checkSource)
-				})
-			return err
-		})
+	commit := func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+		journal := true
+		concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
+		result, err = transactionWithWriteConcern(ctx, target.execution.Client(), concern,
+			func(tx context.Context) (MySQLMongoHandoffReceipt, error) {
+				decision, err := readExactMySQLMongoHandoff(tx, target, intent, state)
+				if err != nil || decision.Kind != "" {
+					return decision, err
+				}
+				return insertMySQLMongoHandoff(ctx, tx, target, intent, state, snapshot, checkSource)
+			})
+		return err
+	}
+	if insight == nil {
+		err = executionstorage.WithMySQLMongoHandoffSourceWithHistory(ctx, source, sourceIntent, state == "authorized", readHistory, commit)
+	} else {
+		err = executionstorage.WithMySQLMongoHandoffSourceWithApprovedInsight(ctx, source, sourceIntent, readHistory, insight.Coverage,
+			func(snapshot executionstorage.MySQLMongoProjectSnapshot, _ []executionstorage.MySQLMongoFrozenInsightSource,
+				checkSource func(context.Context) error,
+			) error {
+				return commit(snapshot, checkSource)
+			})
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -313,6 +344,7 @@ func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQ
 	if err != nil || record.Kind != mysqlMongoHandoffKind || record.Version != 1 || record.Scope != mysqlMongoHandoffScope ||
 		record.DecidedAt.IsZero() || record.State != "authorized" && record.State != "aborted" ||
 		record.RuntimeWriterAuthorized != (record.State == "authorized") || record.Intent.Validate() != nil ||
+		record.Intent.FrozenInsightSHA256 != "" && !record.RuntimeWriterAuthorized ||
 		(record.OriginalDeliverySHA256 != "" || record.NativeRepositoriesSHA256 != "") &&
 			(!record.RuntimeWriterAuthorized || !mongoMigrationSHA(record.OriginalDeliverySHA256) || !mongoMigrationSHA(record.NativeRepositoriesSHA256)) {
 		return MySQLMongoHandoffReceipt{}, errors.New("MongoDB migration candidate has an invalid handoff record")
@@ -329,6 +361,9 @@ func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarg
 	}
 	if stage.Kind == "" {
 		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff requires the exact committed project stage")
+	}
+	if intent.FrozenInsightSHA256 != "" && stage.InsightHistoryVersion != executionstorage.MySQLMongoInsightHistoryVersion {
+		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff requires a verified archive for approved frozen Insight coverage")
 	}
 	if stage.Version == executionstorage.MySQLMongoSettledFamilyExportVersion {
 		return mysqlMongoVerifiedStage{}, errors.New("MongoDB settled family stage supports offline verification only")

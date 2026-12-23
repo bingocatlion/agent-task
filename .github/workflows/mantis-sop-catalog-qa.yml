@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     env:
-      SOURCE_COMMIT: 11dd54623798e6f1f8cb99b2ec28b45efefbfc5a
+      SOURCE_COMMIT: 513bd374a99009f8efc44ae3ce5a40b47664c4b6
     steps:
       - uses: actions/checkout@v7.0.1
         with:

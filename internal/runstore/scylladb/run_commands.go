@@ -537,6 +537,11 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 		}
 		columns, bindings, values = columns+", run_header", bindings+", ?", append(values, header)
 	}
+	if r.reportRuns != nil {
+		if err := r.reportRuns.prepareCandidate(ctx, next.projectID, next.address); err != nil {
+			return runCommand{}, false, err
+		}
+	}
 	if next.fixedAdmission != nil {
 		if next.fixedAdmission.Auto != nil {
 			if err := r.stageProjectAutoCandidate(ctx, next.run, next.key); err != nil {
@@ -548,11 +553,6 @@ func (r *RunsRepo) reserveAuthorizedCommandOnce(ctx context.Context, dispatch ru
 			return runCommand{}, false, err
 		}
 		columns, bindings, values = columns+", fixed_admission", bindings+", ?", append(values, encoded)
-	}
-	if r.reportRuns != nil {
-		if err := r.reportRuns.prepareCandidate(ctx, next.projectID, next.address); err != nil {
-			return runCommand{}, false, err
-		}
 	}
 	query := "INSERT INTO " + r.table + " (" + columns + ") VALUES (" + bindings + ") IF NOT EXISTS"
 	if replaceAbandoned {

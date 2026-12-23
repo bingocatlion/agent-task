@@ -56,13 +56,8 @@ func (r *BusinessInsightEvidenceRepo) ReadBusinessInsightEvidence(ctx context.Co
 	if err != nil {
 		return zero, err
 	}
-	if len(filter.ProjectIDs) != 0 || filter.ProjectID != "" || filter.WorkflowID != "" || filter.UserID != "" ||
-		filter.Scope != "" || filter.IssueSource != "" || filter.Origin != "" || filter.RequirementsOnly ||
-		filter.IncludeDashboard || filter.IncludeEvolutionReplays {
-		return zero, apperr.New(apperr.Invalid, "业务域报表只能按业务域和时间范围查询")
-	}
-	if !filter.From.IsZero() && !filter.To.IsZero() && filter.To.Before(filter.From) {
-		return zero, apperr.New(apperr.Invalid, "业务域报表时间范围无效")
+	if err := validateScyllaBusinessReportFilter(filter); err != nil {
+		return zero, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
 	defer cancel()
@@ -91,6 +86,18 @@ func (r *BusinessInsightEvidenceRepo) ReadBusinessInsightEvidence(ctx context.Co
 		return zero, err
 	}
 	return BusinessInsightEvidence{Scope: scope.scope, Filter: filter, External: rows}, nil
+}
+
+func validateScyllaBusinessReportFilter(filter domain.AnalyticsFilter) error {
+	if len(filter.ProjectIDs) != 0 || filter.ProjectID != "" || filter.WorkflowID != "" || filter.UserID != "" ||
+		filter.Scope != "" || filter.IssueSource != "" || filter.Origin != "" || filter.RequirementsOnly ||
+		filter.IncludeDashboard || filter.IncludeEvolutionReplays {
+		return apperr.New(apperr.Invalid, "业务域报表只能按业务域和时间范围查询")
+	}
+	if !filter.From.IsZero() && !filter.To.IsZero() && filter.To.Before(filter.From) {
+		return apperr.New(apperr.Invalid, "业务域报表时间范围无效")
+	}
+	return nil
 }
 
 func (r *BusinessInsightEvidenceRepo) captureProjectSources(ctx context.Context, scope BusinessReportScope,

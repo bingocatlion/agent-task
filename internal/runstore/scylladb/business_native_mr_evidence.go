@@ -189,6 +189,9 @@ func (r *BusinessNativeMREvidenceRepo) readAttempt(ctx context.Context, issue sc
 	if err != nil || command.version != attempt.attempt.RunVersion || command.operation != attempt.operation {
 		return zero, false, errors.Join(errBusinessNativeMRUnavailable, err)
 	}
+	if len(attempt.proofs) == 0 && businessNativeRunNeverExecuted(command) {
+		return zero, false, nil
+	}
 	required, err := businessNativeMRRequired(command.run)
 	if err != nil || !required {
 		return zero, false, err

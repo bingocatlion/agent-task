@@ -25,15 +25,28 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 		return out, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
 	run := command.run
-	if command.state != commandActive || issueExecutionLinkFor(command) != link || command.mySQLOrigin != nil ||
-		run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.IsEvolutionReplay() ||
-		!domain.TerminalRunStatus(run.Status) || !fixedRunDrained(command) || run.OwnerInstanceID != "" || !run.LeaseUntil.IsZero() ||
-		command.fixedAdmission == nil || command.fixedAdmission.Settled == nil || !issueRunKeyPattern.MatchString(link.DispatchKey) {
+	if issueExecutionLinkFor(command) != link || !issueRunKeyPattern.MatchString(link.DispatchKey) {
 		return out, errBusinessNativeIssueUnavailable
 	}
 	if err := r.runs.requireIssueDispatchPublication(ctx, run); err != nil {
 		return out, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
+	return r.readSettledBusinessNativeAttempt(ctx, command)
+}
+
+func validBusinessNativeTerminalRun(command runCommand) bool {
+	run := command.run
+	return command.state == commandActive && command.mySQLOrigin == nil &&
+		!run.IsWorkspace() && run.ExecutionContext.ParentRunID == "" && !run.ExecutionContext.IsEvolutionReplay() &&
+		domain.TerminalRunStatus(run.Status) && fixedRunDrained(command) && run.OwnerInstanceID == "" && run.LeaseUntil.IsZero()
+}
+
+func (r *BusinessNativeIssueEvidenceRepo) readSettledBusinessNativeAttempt(ctx context.Context, command runCommand) (businessNativeAttemptRead, error) {
+	var out businessNativeAttemptRead
+	if !validBusinessNativeTerminalRun(command) || command.fixedAdmission == nil || command.fixedAdmission.Settled == nil {
+		return out, errBusinessNativeIssueUnavailable
+	}
+	run := command.run
 	settled := *command.fixedAdmission.Settled
 	if err := r.verifyBusinessNativeQueue(ctx, settled); err != nil {
 		return out, err
@@ -50,7 +63,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 	if err != nil {
 		return out, err
 	}
-	out = businessNativeAttemptRead{address: address, operation: command.operation, settled: settled, proofs: proofs, attempt: BusinessNativeIssueAttempt{
+	out = businessNativeAttemptRead{address: command.address, operation: command.operation, settled: settled, proofs: proofs, attempt: BusinessNativeIssueAttempt{
 		Run: projection, RunVersion: command.version, SettlementVersion: settled.Version, SettlementStatus: settled.State,
 		RunnerTasks: make([]BusinessNativeRunnerTask, 0, len(tasks)),
 	}}

@@ -99,13 +99,17 @@ func (r *BusinessReportRunCatalogRepo) ReadBusinessReportRunCatalog(ctx context.
 }
 
 func (r *BusinessReportRunCatalogRepo) readProject(ctx context.Context, projectID string) (map[string]businessReportRunHead, error) {
+	var total atomic.Int64
+	return r.readProjectWithBudget(ctx, projectID, &total)
+}
+
+func (r *BusinessReportRunCatalogRepo) readProjectWithBudget(ctx context.Context, projectID string, total *atomic.Int64) (map[string]businessReportRunHead, error) {
 	// The offline import claim precedes every staging write and remains in
 	// the keyspace across reverse and restore. Those historical publishers
 	// do not contribute to this native census, even after recommissioning.
 	if err := RequireMySQLScyllaRuntimeAllowed(ctx, r.runs.session, r.keyspace); err != nil {
 		return nil, errors.Join(errBusinessReportRunCatalog, err)
 	}
-	var total atomic.Int64
 	reserve := func(count int64) error {
 		if count > businessReportRunMaxCandidates || total.Add(count) > businessReportRunMaxCandidates {
 			return errBusinessReportRunLimit

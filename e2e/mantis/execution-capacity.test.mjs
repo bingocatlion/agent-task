@@ -41,6 +41,11 @@ test('keeps the Runner bootstrap scoped to the expected native sandbox on each h
   assert.equal(nativeRunnerProfile('scylladb-linux', 'linux').proof, 'scylladb-capacity-runner-proof');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').executablePath, '/usr/bin/bwrap');
   assert.equal(nativeRunnerProfile('mysql-linux', 'linux').proof, 'mysql-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('mongodb-macos', 'darwin').executablePath, '/usr/bin/sandbox-exec');
+  assert.equal(nativeRunnerProfile('mongodb-linux', 'linux').executablePath, '/usr/bin/bwrap');
+  assert.equal(nativeRunnerProfile('mongodb-macos', 'darwin').proof, 'mongodb-capacity-runner-proof');
+  assert.equal(nativeRunnerProfile('mongodb-linux', 'linux').proof, 'mongodb-capacity-runner-proof');
+  assert.throws(() => nativeRunnerProfile('mongodb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('scylladb-macos', 'linux'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('scylladb-linux', 'darwin'), /must match its host/);
   assert.throws(() => nativeRunnerProfile('mysql-linux', 'darwin'), /must match its host/);

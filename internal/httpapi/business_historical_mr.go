@@ -74,7 +74,7 @@ func (h *historicalReportHandlers) report(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	user, err := h.resolveRequestCredential(c.Request, false, false)
 	if err != nil {
-		writeCredentialLookupUnavailable(c)
+		respondCredentialLookupUnavailable(c)
 		return
 	}
 	if user == nil || user.ID <= 0 {

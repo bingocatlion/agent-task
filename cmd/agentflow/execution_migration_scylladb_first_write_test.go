@@ -20,7 +20,7 @@ const scyllaFirstWriteGrantFixtureEnv = scyllaMigrationFixturePrefix + "FIRST_WR
 func (f mysqlScyllaHandoffFixture) testScyllaFirstWriteGrantCommands(t *testing.T, c reverseCandidateFixture, reader, operator, api, worker string,
 	verifiedDecision []byte, scopedArgs []string, invoke func(string, bool, ...string) ([]byte, error),
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "first-write-grants")
 	const table = "execution_scylladb_first_write_grants"
 	const ordinaryTable = "execution_scylladb_ordinary_return_decision"
 	db := quoteReverseCandidateFixtureName(c.binding.Database)

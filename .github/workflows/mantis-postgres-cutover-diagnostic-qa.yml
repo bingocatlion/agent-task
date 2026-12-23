@@ -1,0 +1,54 @@
+name: Mantis PostgreSQL cutover diagnostic QA
+
+on:
+  push:
+    branches: [codex/mantis-postgres-cutover-diagnostic-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-authorize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: 4721f0fbe0459e5490733edf6b30f78e8af17ad5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the authenticated PostgreSQL reverse handoff
+        run: |
+          evidence="$RUNNER_TEMP/postgres-cutover-diagnostic-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" authorize
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx 'mode=postgres-issue-dispatch-v2' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and .handoff == "authorize" and .handoff_witnesses == 1' "$evidence/test-summary.json"
+      - name: Release the sanitized fixture evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: postgres-cutover-authorize-diagnostic-verdict
+          path: |
+            ${{ runner.temp }}/postgres-cutover-diagnostic-evidence/provenance.txt
+            ${{ runner.temp }}/postgres-cutover-diagnostic-evidence/bootstrap.txt
+            ${{ runner.temp }}/postgres-cutover-diagnostic-evidence/status.txt
+            ${{ runner.temp }}/postgres-cutover-diagnostic-evidence/test-summary.json
+          if-no-files-found: ignore

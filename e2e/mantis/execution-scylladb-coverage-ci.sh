@@ -175,6 +175,7 @@ elif shard == "business-domains":
         "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
         "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
         "TestScyllaExecutionBusinessNativeProjectEvidenceRequiresEverySettledIssue",
+        "TestScyllaExecutionInsightSourceRegistryPreservesCatalogLineages",
     }
 else:
     required = {anchor} if shard == "http" else set(storage_anchors.values())

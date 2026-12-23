@@ -1,0 +1,90 @@
+{
+  "candidate": "66a273ec2713519206c611034696ed9b8d0380e1",
+  "workflow_run": "https://github.com/bingocatlion/agent-task/actions/runs/51391567052",
+  "scope": "isolated authenticated MySQL and MongoDB fixtures on GitHub-hosted runners",
+  "jobs": {
+    "offline-native-family-handoff": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51391567052/job/158787267953",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "package_events": {
+        "pass": 1
+      },
+      "witness": {
+        "native_family_sql_dedicated_worker_process_verified": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 66a273ec2713519206c611034696ed9b8d0380e1",
+      "launcher_coverage": {
+        "covered": 36,
+        "statements": 46
+      },
+      "worker_session_verified": true,
+      "authorization_verified_with_runtime_locked": true
+    },
+    "offline-native-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51391567052/job/158787267899",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "package_events": {
+        "pass": 1
+      },
+      "witness": {
+        "native_family_sql_runner_daemon_without_authorization": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 66a273ec2713519206c611034696ed9b8d0380e1"
+    },
+    "offline-settled-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51391567052/job/158787267974",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "package_events": {
+        "pass": 1
+      },
+      "witness": {
+        "offline_settled_family_return_verified_and_replayed": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 66a273ec2713519206c611034696ed9b8d0380e1"
+    },
+    "reverse-native-issue-authorize": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51391567052/job/158787267215",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "package_events": {
+        "pass": 1
+      },
+      "witness": {
+        "guarded_worker_witnesses": 1
+      }
+    }
+  },
+  "open": [
+    "dedicated execution API authority",
+    "dedicated Worker and Runner real business execution and approval",
+    "production write enablement",
+    "integrated release gates"
+  ]
+}

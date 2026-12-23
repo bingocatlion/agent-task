@@ -90,7 +90,7 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 func verifyScyllaInsightHTTP(t *testing.T, ctx context.Context, writer *gocql.Session, keyspace, base, project string,
 	ownerID int64, owner *http.Cookie, register func(string) (*http.Cookie, int64),
 ) {
-	t.Helper()
+	// Keep assertion locations inside the real HTTP sequence for the sanitized CI receipt.
 	call := mongoExecutionHTTPCall(t, ctx)
 	maintainer, maintainerID := register("source-maintainer")
 	viewer, viewerID := register("source-viewer")
@@ -103,9 +103,16 @@ func verifyScyllaInsightHTTP(t *testing.T, ctx context.Context, writer *gocql.Se
 	if err := accounts.SetUserPlatformRole(adminID, domain.PlatformRoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	call(base, http.MethodPut, "/api/projects", domain.Project{ID: project, Name: "Insight", OwnerID: ownerID, Members: []domain.ProjectMember{
-		{UserID: maintainerID, Role: domain.ProjectRoleMaintainer}, {UserID: viewerID, Role: domain.ProjectRoleViewer},
-	}}, owner, http.StatusOK, nil)
+	var current domain.Project
+	call(base, http.MethodGet, "/api/projects/"+project, nil, owner, http.StatusOK, &current)
+	if current.ID != project || current.OwnerID != ownerID || current.MembersVersion == "" {
+		t.Fatal("project read did not expose the live roster revision")
+	}
+	current.Members = []domain.ProjectMember{
+		{UserID: maintainerID, Role: domain.ProjectRoleMaintainer},
+		{UserID: viewerID, Role: domain.ProjectRoleViewer},
+	}
+	call(base, http.MethodPut, "/api/projects", current, owner, http.StatusOK, nil)
 	call(base, http.MethodPut, "/api/projects", domain.Project{ID: "foreign", Name: "Foreign", OwnerID: foreignID},
 		foreign, http.StatusOK, nil)
 	const sources = "/api/insights/v1/sources"

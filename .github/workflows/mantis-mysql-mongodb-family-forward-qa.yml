@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [offline-native-family-handoff, offline-native-family-return, offline-settled-family-return, reverse-native-issue-authorize]
     env:
-      SOURCE_COMMIT: 7104eee1b765238d1877afd91fab6684cbf3d988
+      SOURCE_COMMIT: c237b183ff1f84108ca76ec7c59530f05711915b
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -50,7 +50,7 @@ jobs:
           evidence="$RUNNER_TEMP/mongodb-forward-evidence"
           bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
-          if [[ "$SCENARIO" != forward ]]; then
+          if [[ "$SCENARIO" != forward && "$SCENARIO" != reverse-native-issue-authorize ]]; then
             go_version=$(go env GOVERSION)
             grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
           fi
@@ -98,7 +98,9 @@ jobs:
               (.native_family_sql_runner_daemon_without_authorization == false) and
               .cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0' "$evidence/test-summary.json"
           elif [[ "$SCENARIO" == reverse-native-issue-authorize ]]; then
-            jq -e '.handoff_mode == "authorize" and .guarded_worker_witnesses == 1' "$evidence/test-summary.json"
+            grep -Fx 'handoff_mode=authorize' "$evidence/provenance.txt"
+            jq -e '.test == "TestMySQLMongoReverseCandidateCLI" and .handoff_mode == "authorize" and
+              .guarded_worker_witnesses == 1 and .cli_files["agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go"].covered > 0' "$evidence/test-summary.json"
           fi
       - name: Preserve the sanitized fixture verdict
         if: ${{ !cancelled() }}

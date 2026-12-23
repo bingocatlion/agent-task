@@ -8,6 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
+  - 定时任务的执行权限也已接入选定的项目存储。绑定的执行人失去写权限时停止任务，旧任务从同一存储查当前负责人。项目权限查询失败会在打开会话前停止。双 SQLite 权限和旧任务回归待托管验收。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.

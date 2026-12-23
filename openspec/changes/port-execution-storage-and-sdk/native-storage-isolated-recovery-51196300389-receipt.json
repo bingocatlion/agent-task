@@ -375,5 +375,11 @@
     "verified": true,
     "passed_top_level_tests": 5,
     "job": 158179085153
+  },
+  "scheduled_project_authority_candidate": {
+    "source_commit": "43e92eed564164e0974eb68831335e973890c487",
+    "candidate_sha": "ccdc1bdb47ac0591b163413c0e21f4af13f17825",
+    "run": 51215592409,
+    "verified": false
   }
 }

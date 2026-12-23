@@ -358,9 +358,17 @@ package = Counter()
 unexpected = set()
 locations = set()
 reverse_failures = set()
+cutover_failures = set()
+cutover_test = selector + "/cutover_activate"
 reverse_plan_test = selector + "/cutover_activate/reverse_plan"
 location = re.compile(r"^\s*(execution_migration_(?:batch|cutover|reverse_plan|reverse_candidate|reverse_handoff)_test\.go:\d+):")
 diagnostic = re.compile(r" postgres-v2-failure=([a-z-]+)/([a-z-]+)\n?")
+cutover_diagnostic = re.compile(r" postgres-v2-cutover-stage=([a-z-]+)\n?")
+cutover_stages = {
+    "fixture-roles", "initial-worker-fence", "source-freeze", "source-provenance", "prepare-replay", "prepared-worker-fence",
+    "abort-replay", "activate-replay", "activated-role-fences", "runtime-heartbeat", "runtime-shutdown", "first-write-fences",
+    "issue-dispatch", "reverse-plan",
+}
 diagnostic_stages = {
     "admin-sql", "reader-write-denial", "runtime-open", "runtime-seed", "cli-refusal", "cli-read",
     "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
@@ -383,6 +391,10 @@ with (directory / "test.jsonl").open() as stream:
             handoff_witnesses += 1
         if action == "output" and test in events and (match := location.match(output)):
             locations.add(match[1])
+            if test == cutover_test and match[1].startswith("execution_migration_cutover_test.go:"):
+                marker = cutover_diagnostic.fullmatch(output[match.end():])
+                if marker and marker[1] in cutover_stages:
+                    cutover_failures.add(marker[1])
             if test == reverse_plan_test and match[1].startswith("execution_migration_reverse_plan_test.go:"):
                 marker = diagnostic.fullmatch(output[match.end():])
                 if marker and marker[1] in diagnostic_stages and marker[2] in diagnostic_kinds:
@@ -443,6 +455,7 @@ summary = {
     "handoff": mode, "handoff_witnesses": handoff_witnesses,
     "cli_files": cli_files,
     "unexpected_test_count": len(unexpected), "failure_locations": [] if passed else sorted(locations),
+    "cutover_failure_stages": sorted(cutover_failures) if events[cutover_test]["fail"] else [],
     "reverse_failures": [] if events[reverse_plan_test]["fail"] == 0 else [
         {"location": source, "stage": stage, "kind": kind} for source, stage, kind in sorted(reverse_failures)
     ],

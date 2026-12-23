@@ -56,7 +56,12 @@ func cutoverProcess(t *testing.T, ctx context.Context, env []string, flags ...st
 func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB, sourceDSN string,
 	plan executionDatabase, adminDSN, stageRole, envPrefix string, withIssueDispatch bool,
 ) {
-	t.Helper()
+	phase := "fixture-roles"
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("postgres-v2-cutover-stage=%s", phase)
+		}
+	})
 	operatorDSN := os.Getenv(envPrefix + "POSTGRES_CUTOVER_DSN")
 	runtimeDSN := os.Getenv(envPrefix + "POSTGRES_RUNTIME_DSN")
 	if operatorDSN == "" || runtimeDSN == "" || mode != "activate" && mode != "abort" {
@@ -152,6 +157,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 				err, bytes.ReplaceAll(output, []byte(dsn), []byte("[redacted]")))
 		}
 	}
+	phase = "initial-worker-fence"
 	assertWorkerFenced(runtimeDSN, runtimeRole)
 
 	flags := []string{"-db-driver=mysql", "-db-project=" + plan.migrationProject, "-db-migration-batch=" + plan.migrationBatch,
@@ -187,6 +193,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		return string(out)
 	}
 	const prepare, activate, abort = "migration-prepare-activation", "migration-activate", "migration-abort"
+	phase = "source-freeze"
 	reject(activate, "prepared")
 	reject(prepare, "persisted MySQL super_read_only")
 	var previouslyPersisted bool
@@ -204,6 +211,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		}
 	})
 
+	phase = "source-provenance"
 	admin = openAdmin()
 	var sourceIdentity, anchor string
 	if err := admin.QueryRowContext(ctx, `SELECT source_identity_sha256, anchor_sha256
@@ -217,13 +225,16 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 	reject(prepare, "source identity")
 	execAdmin(`UPDATE mantis_execution.execution_migration_batches SET source_identity_sha256 = $2 WHERE batch_id = $1`, plan.migrationBatch, sourceIdentity)
 
+	phase = "prepare-replay"
 	prepared := read(prepare, sourceDSN, "prepared")
 	if replay := read(prepare, sourceDSN, "prepared"); replay != prepared {
 		t.Fatal("exact prepare replay changed the durable cutover receipt")
 	}
+	phase = "prepared-worker-fence"
 	assertWorkerFenced(runtimeDSN, runtimeRole)
 	const unavailableSource = "invalid and unreachable source DSN"
 	if mode == "abort" {
+		phase = "abort-replay"
 		aborted := read(abort, unavailableSource, "aborted")
 		if replay := read(abort, unavailableSource, "aborted"); replay != aborted {
 			t.Fatal("exact abort replay did not recover its receipt")
@@ -242,6 +253,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		return
 	}
 
+	phase = "activate-replay"
 	execAdmin(`UPDATE mantis_execution.users SET login_name = 'changed-cutover-account' WHERE id = 41`)
 	reject(activate, "anchors differ")
 	execAdmin(`UPDATE mantis_execution.users SET login_name = 'batch-fixture-writer' WHERE id = 41`)
@@ -254,6 +266,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		store.Close()
 		t.Fatal("activation attestation unexpectedly granted database CONNECT")
 	}
+	phase = "activated-role-fences"
 	execAdmin("GRANT CONNECT ON DATABASE " + dbName + " TO " + runtimeName)
 	execAdmin(`UPDATE mantis_execution.execution_migration_cutover SET target_database_oid = 0`)
 	assertWorkerFenced(runtimeDSN, runtimeRole)
@@ -264,6 +277,7 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 	grantRuntime(stageRole)
 	assertWorkerFenced(plan.postgresStaging, stageRole)
 
+	phase = "runtime-heartbeat"
 	workerCtx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
 	worker := cutoverProcess(t, workerCtx, []string{"MANTIS_EXECUTION_POSTGRES_DSN=" + runtimeDSN, "AGENTFLOW_INSTANCE_ID=fixture-cutover-worker"},
@@ -297,10 +311,12 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	phase = "runtime-shutdown"
 	_ = worker.Process.Signal(syscall.SIGTERM)
 	if err := worker.Wait(); err != nil {
 		t.Fatalf("activated worker shutdown: %v %s", err, bytes.ReplaceAll(output.Bytes(), []byte(runtimeDSN), []byte("[redacted]")))
 	}
+	phase = "first-write-fences"
 	if _, err := source.ExecContext(ctx, "UPDATE projects SET name = 'must not write' WHERE id = ?", plan.migrationProject); err == nil {
 		t.Fatal("MySQL source still accepted writes after the target worker started")
 	}
@@ -312,9 +328,11 @@ func testMySQLPostgresMigrationCutover(t *testing.T, mode string, source *sql.DB
 	reverseDSN := os.Getenv(envPrefix + "POSTGRES_REVERSE_DSN")
 	var postgresAbandonment *issuestore.DispatchReservationAbandonReceipt
 	if withIssueDispatch {
+		phase = "issue-dispatch"
 		postgresAbandonment = assertCutoverIssueDispatch(t, runtimeDSN, reverseDSN != "")
 	}
 	if reverseDSN != "" {
+		phase = "reverse-plan"
 		target.Close()
 		t.Run("reverse_plan", func(t *testing.T) {
 			testPostgresMySQLReversePlan(t, plan, sourceDSN, adminDSN, runtimeDSN, reverseDSN, database, operatorRole, runtimeRole, envPrefix, postgresAbandonment)

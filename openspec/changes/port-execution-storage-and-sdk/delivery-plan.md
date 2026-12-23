@@ -2088,6 +2088,12 @@ GitHub Actions 运行 50445873327 的 ScyllaDB 存储任务通过。单节点合
 
 Platform 候选 `83062412186470ac0d0f38e5e4135fff78fe858b` 的九份独立回执均已核对提交、测试结果及夹具清理。SQL 065 覆盖普通 MySQL Run、写后审计、历史导入、独立读回与发布。检查点对账覆盖最终源围栏与日志写入拒绝后的回滚、精确重放、SQL 060 和 SQL 062 读回。原生需求回切验证 Runner HTTP、限定授权、越权拒绝及重启。原生 Worker 接手复现原 Runner 执行并释放 FIFO，检查点返工使用同提交的独立进程。PostgreSQL v2 迁移暂存通过四个测试事件，回切授权及撤销各通过五个事件并取得一份原生 CLI 回执。MongoDB 冻结 Issue v2 在认证双库上验证原归属、生命周期、冻结回放和目标复核。这些托管回执证明对应迁移或恢复场景。整仓发布准入和物理三节点容量继续按原门槛执行。 [认证复验回执](platform-83062412-authenticated-recovery-receipt.json) [Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
 
+### 4.4 MongoDB 已结算父子运行的迁移范围
+
+候选 `2035b418` 在真实 MySQL 和 MongoDB 上核对了现有正向归档边界。夹具构造两层子运行、共享 Runner 工作区与旧版父运行列为空的情况。悬空和出现在其他项目中的子引用均被拒绝。恢复有效父子链并持久冻结源库后，现有 v1 暂存拒绝这组运行，独立连接确认候选库没有留下回执和执行写入。原有的普通派发档案仍可暂存、独立校验和离线重放。 [认证双库作业](https://github.com/bingocatlion/agent-task/actions/runs/51277293920/job/158396124208)
+
+正向移植需增加独立版本的冻结清单及证明。清单保留原 Run ID、父运行和节点身份、当前子尝试与历史尝试、共享工作区身份、原派发键和清理回执。已发布的归档版本及回执格式保持兼容。MongoDB 投影按原身份读取父子链，并把全量子运行纳入暂存、源库断开后的重放检查和候选端篡改检查。反向导出仍需独立核对全部原子运行与工作区关系。验收覆盖别的项目引用、历史尝试、同工作区读取、产物与时间线、独立核验和受控回退。
+
 ### 4.2 ScyllaDB 需求历史专项复验
 
 候选 18cb1b86 的专项通过 8 项，原需求双尝试用例失败，夹具清理成功。定位到派发夹具继承了一条没有时间戳的启动事件。e711ae1e 改用带时间戳的排队事件，并核对报表保留事件与脱敏结果。原报表校验保持严格，修订候选 e711ae1e 的九项单节点用例均通过，无跳过，已清理夹具。 [首次回执](scylladb-18cb1b86-native-issue-test-result.json) [专项复验](https://github.com/bingocatlion/agent-task/actions/runs/51247530325) [九项通过回执](scylladb-e711ae1e-native-issue-candidate-receipt.json)

@@ -8,11 +8,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: mantis-domain-scope-candidate-qa
+  group: mantis-domain-catalog-and-replay-candidate-qa
   cancel-in-progress: true
 
 env:
-  CANDIDATE: e711ae1e6ec0e8d30372d1beb9bd25d643ce81be
+  CANDIDATE: 1196f5ff9a8379643583b3f91996f6f9811c7510
 
 jobs:
   sqlite-scope:
@@ -60,7 +60,7 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Exercise the HTTP report error and nine ScyllaDB storage test cases
+      - name: Exercise the HTTP report error and eleven ScyllaDB storage test cases
         run: |
           go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
             -run '^TestBusinessReportInjectedScope$' > "$RUNNER_TEMP/http-scope.jsonl"
@@ -70,7 +70,7 @@ jobs:
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.passed == 9 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          jq -e '.passed == 11 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
           grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
       - name: Upload only sanitized fixture evidence
         if: ${{ !cancelled() }}
@@ -82,4 +82,69 @@ jobs:
             ${{ runner.temp }}/business-domain-evidence/status.txt
             ${{ runner.temp }}/business-domain-evidence/test-plan.json
             ${{ runner.temp }}/business-domain-evidence/test-summary.json
+          if-no-files-found: ignore
+
+  mongodb-insight:
+    name: Verify approved MongoDB Insight replay evidence (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [insight-http-empty, insight-http-populated]
+    env:
+      MIGRATION_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets used by the native CLI
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify authentic MySQL and MongoDB archive replay
+        run: |
+          evidence="$RUNNER_TEMP/insight-replay-evidence"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          python3 -B scripts/verify-mantis-mongodb-history-coverage.py "$evidence" \
+            --mode "$MIGRATION_MODE" --sha "$CANDIDATE" --version "$go_version" --run "$GITHUB_RUN_ID" >/dev/null
+          jq -e '.cli_functions.ExportMySQLMongoFrozenInsightReplayEvidence > 0' "$evidence/test-summary.json"
+          if [[ "$MIGRATION_MODE" == insight-http-populated ]]; then
+            jq -e '.cli_functions.frozenInsightReplayFactsDigest > 0' "$evidence/test-summary.json"
+          fi
+      - name: Verify frozen replay evidence normalization and ownership
+        if: matrix.mode == 'insight-http-populated'
+        run: |
+          evidence="$RUNNER_TEMP/insight-replay-evidence"
+          go test -mod=readonly -count=1 -timeout=2m -json ./internal/runstore/mongodb \
+            -run '^TestFrozenInsightReplay(FactsDigest|EvidenceRequiresVerifiedOriginalKeys)$' > "$RUNNER_TEMP/insight-replay-unit.jsonl"
+          jq -se '[.[] | select(.Action == "pass") | .Test] as $passed |
+             ["TestFrozenInsightReplayFactsDigest", "TestFrozenInsightReplayEvidenceRequiresVerifiedOriginalKeys"] |
+             all(. as $name | [$passed[] | select(. == $name)] | length == 1)' "$RUNNER_TEMP/insight-replay-unit.jsonl"
+          jq -n '{passed: 2}' > "$evidence/unit-summary.json"
+      - name: Preserve safe authenticated migration verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mongodb-frozen-insight-replay-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/insight-replay-evidence/provenance.txt
+            ${{ runner.temp }}/insight-replay-evidence/status.txt
+            ${{ runner.temp }}/insight-replay-evidence/status-bootstrap.txt
+            ${{ runner.temp }}/insight-replay-evidence/test-summary.json
+            ${{ runner.temp }}/insight-replay-evidence/unit-summary.json
           if-no-files-found: ignore

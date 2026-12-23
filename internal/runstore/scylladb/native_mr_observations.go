@@ -40,8 +40,9 @@ func OpenNativeMRObservationsRepo(ctx context.Context, session *gocql.Session, k
 ) (*NativeMRObservationsRepo, error) {
 	if native == nil || native.issues == nil || native.issues.accounts == nil || native.runs == nil || repositories == nil ||
 		repositories.projects == nil || artifacts == nil || artifacts.runs == nil || native.runs.session != session ||
-		repositories.session != session || artifacts.session != session || native.runs.table != qualifiedTable(keyspace, runCommandTable) ||
-		artifacts.runs.table != native.runs.table || repositories.projects.projects != qualifiedTable(keyspace, projectTable) ||
+		repositories.session != session || artifacts.runs.session != session || native.runs.table != qualifiedTable(keyspace, runCommandTable) ||
+		artifacts.runs.table != native.runs.table || artifacts.blobs != qualifiedTable(keyspace, artifactBlobTable) ||
+		artifacts.chunks != qualifiedTable(keyspace, artifactChunkTable) || repositories.projects.projects != qualifiedTable(keyspace, projectTable) ||
 		repositories.directory != qualifiedTable(keyspace, repositoryDirectoryTable) {
 		return nil, errNativeMRUnavailable
 	}

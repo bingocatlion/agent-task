@@ -160,6 +160,9 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		if history.IssueRoster && existing.IssueRosterVersion == 0 {
 			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include the original Issue roster")
 		}
+		if history.IssueReportHistory && existing.IssueRosterVersion != executionstorage.MySQLMongoIssueReportHistoryVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include frozen Issue report evidence")
+		}
 		return existing, nil
 	}
 	if target.catalogVersion != schemaVersion {

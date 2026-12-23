@@ -95,7 +95,7 @@ func projectMySQLMongoHistoricalMRMetrics(stage mysqlMongoVerifiedStage, window 
 		history.ProjectID != stage.ProjectID || !mongoMigrationSHA(stage.SourceSHA256) || history.SourceSHA256 != stage.SourceSHA256 ||
 		(history.MRVersion != executionstorage.MySQLMongoMRHistoryVersion && history.MRVersion != executionstorage.MySQLMongoMRLineageVersion &&
 			history.MRVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion) ||
-		history.IssueRosterVersion != executionstorage.MySQLMongoIssueRosterVersion ||
+		!executionstorage.HasMySQLMongoIssueRoster(history.IssueRosterVersion) ||
 		history.MRVersion != stage.MRHistoryVersion || history.IssueRosterVersion != stage.IssueRosterVersion ||
 		history.IssueIDs == nil || len(history.MR) != stage.MRHistoryRowCount || len(history.IssueIDs) != stage.IssueRosterRowCount {
 		return zero, ErrMySQLMongoHistoricalMRMetricsUnavailable

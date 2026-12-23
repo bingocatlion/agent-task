@@ -43,6 +43,9 @@ type MySQLMongoProjectHistory struct {
 	// IssueIDs is the sorted roster at the source snapshot. All addresses are
 	// owned by ProjectID, regardless of their current destination assignment.
 	IssueIDs []string
+	// IssueReports is non-nil only for verified report coverage. An empty
+	// projection is meaningful only when the v2 roster footer proves it.
+	IssueReports []MySQLMongoHistoricalIssueReport
 }
 
 // MySQLMongoHistoricalMR is an original Issue-linked row from MySQL.
@@ -89,11 +92,11 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 		MRVersion: expected.MRVersion, InsightVersion: expected.InsightVersion,
 		IssueRosterVersion: expected.IssueRosterVersion,
 	}
-	prefix, ids, err := readMySQLMongoIssueRoster(expected.ProjectID, expected.IssueRosterVersion, expected.IssueRosterRowCount, rows)
+	prefix, ids, issues, err := readMySQLMongoIssueRoster(expected.ProjectID, expected.IssueRosterVersion, expected.IssueRosterRowCount, rows)
 	if err != nil {
 		return zero, err
 	}
-	history.IssueIDs = ids
+	history.IssueIDs, history.IssueReports = ids, issues
 	prefix, err = verifyMySQLMongoInsightHistoryProof(expected.ProjectID, expected.InsightVersion, expected.InsightRowCount, prefix,
 		func(record mysqlMongoInsightHistoryExecution) {
 			history.Insight = append(history.Insight, MySQLMongoHistoricalInsight{
@@ -130,7 +133,7 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 		return zero, err
 	}
 	if history.MRVersion == MySQLMongoMRRepositoryAnchorsVersion {
-		if conflict || len(repositories) != expected.MRRepositoryAnchorCount || history.IssueRosterVersion != MySQLMongoIssueRosterVersion {
+		if conflict || len(repositories) != expected.MRRepositoryAnchorCount || !HasMySQLMongoIssueRoster(history.IssueRosterVersion) {
 			return zero, errors.New("MongoDB migration MR repository anchors lack exact original scope")
 		}
 		for _, anchor := range repositories {

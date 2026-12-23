@@ -164,6 +164,7 @@ type MySQLMongoOfflineHistory struct {
 	MRRepositoryAnchors bool
 	Insight             bool
 	IssueRoster         bool
+	IssueReportHistory  bool
 }
 
 func PlanMySQLMongoProjectExportWithHistory(ctx context.Context, source *sql.DB, projectID string, history MySQLMongoOfflineHistory) (MySQLMongoProjectExportPlan, error) {
@@ -300,6 +301,9 @@ func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.C
 			if err := builder.collectInsightHistory(ctx, project); err != nil {
 				return err
 			}
+		}
+		if history.IssueReportHistory {
+			return builder.collectIssueReportHistory(ctx, project)
 		}
 		if history.IssueRoster || history.MRRepositoryAnchors {
 			return builder.collectIssueRoster(ctx, project)

@@ -114,7 +114,7 @@ func TestReadMySQLMongoProjectHistory(t *testing.T) {
 	rosterProof.SourceSHA256 = hash(withRoster)
 	result, err := ReadMySQLMongoProjectHistory(rosterProof, withRoster)
 	if err != nil || !slices.Equal(result.IssueIDs, []string{original.IssueID, "never-dispatched-or-linked"}) ||
-		result.IssueRosterVersion != MySQLMongoIssueRosterVersion || len(result.MR) != 1 || len(result.Insight) != 1 {
+		result.IssueRosterVersion != MySQLMongoIssueRosterVersion || result.IssueReports != nil || len(result.MR) != 1 || len(result.Insight) != 1 {
 		t.Fatalf("verified roster changed the other archives: %+v %v", result, err)
 	}
 	hiddenRoster := proof

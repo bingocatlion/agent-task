@@ -74,7 +74,7 @@ func (r *HistoricalMRReportsRepo) readStage(ctx context.Context) (mysqlMongoVeri
 		return zero, errors.New("historical MR reports require the exact authorization receipt SHA-256")
 	}
 	if stage.MRHistoryVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion ||
-		stage.IssueRosterVersion != executionstorage.MySQLMongoIssueRosterVersion {
+		!executionstorage.HasMySQLMongoIssueRoster(stage.IssueRosterVersion) {
 		return zero, ErrMySQLMongoHistoricalMRMetricsUnavailable
 	}
 	// The nonempty handoff's authorized BSON digest already guards this

@@ -76,41 +76,71 @@ func validIssueRosterID(id string) bool {
 	return id != "" && strings.TrimSpace(id) == id && utf8.ValidString(id)
 }
 
-func readMySQLMongoIssueRoster(projectID string, version, count int, rows []MySQLMongoProofRow) ([]MySQLMongoProofRow, []string, error) {
-	if version != 0 && version != MySQLMongoIssueRosterVersion ||
+// HasMySQLMongoIssueRoster identifies the archives that attest to every
+// original Issue address regardless of whether lifecycle evidence is present.
+func HasMySQLMongoIssueRoster(version int) bool {
+	return version == MySQLMongoIssueRosterVersion || version == MySQLMongoIssueReportHistoryVersion
+}
+
+func readMySQLMongoIssueRoster(projectID string, version, count int, rows []MySQLMongoProofRow) ([]MySQLMongoProofRow, []string, []MySQLMongoHistoricalIssueReport, error) {
+	if version != 0 && !HasMySQLMongoIssueRoster(version) ||
 		count < 0 || count > mysqlMongoMaxIssueRoster || version == 0 && count != 0 ||
 		version != 0 && (len(rows) <= count || !validIssueRosterID(projectID)) {
-		return nil, nil, errors.New("invalid MongoDB migration Issue roster coverage")
+		return nil, nil, nil, errors.New("invalid MongoDB migration Issue roster coverage")
 	}
 	first := len(rows)
 	if version != 0 {
 		first -= count + 1
 	}
 	for _, row := range rows[:first] {
-		if row.Kind == mysqlMongoIssueRosterFooter || row.Kind == mysqlMongoIssueRosterRow {
-			return nil, nil, errors.New("MongoDB migration journal has Issue roster evidence outside its declared archive")
+		if row.Kind == mysqlMongoIssueRosterFooter || row.Kind == mysqlMongoIssueRosterRow || row.Kind == mysqlMongoIssueReportHistoryRow {
+			return nil, nil, nil, errors.New("MongoDB migration journal has Issue roster evidence outside its declared archive")
 		}
 	}
 	if version == 0 {
-		return rows, nil, nil
+		return rows, nil, nil, nil
+	}
+	scope, kind := mysqlMongoIssueRosterScope, mysqlMongoIssueRosterRow
+	var reports []MySQLMongoHistoricalIssueReport
+	if version == MySQLMongoIssueReportHistoryVersion {
+		scope, kind = mysqlMongoIssueReportHistoryScope, mysqlMongoIssueReportHistoryRow
+		reports = make([]MySQLMongoHistoricalIssueReport, 0, count)
 	}
 	footer := rows[len(rows)-1]
-	exact, err := json.Marshal([]any{version, mysqlMongoIssueRosterScope, count})
+	exact, err := json.Marshal([]any{version, scope, count})
 	if err != nil || footer.Kind != mysqlMongoIssueRosterFooter || footer.ID != projectID || !bytes.Equal(footer.Encoded, exact) {
-		return nil, nil, errors.New("MongoDB migration journal lacks exact original Issue roster coverage")
+		return nil, nil, nil, errors.New("MongoDB migration journal lacks exact original Issue roster coverage")
 	}
 	projectCell, err := json.Marshal([]string{projectID})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ids := make([]string, 0, count)
 	previous := ""
 	for _, row := range rows[first : len(rows)-1] {
-		if row.Kind != mysqlMongoIssueRosterRow || !validIssueRosterID(row.ID) || row.ID <= previous || !bytes.Equal(row.Encoded, projectCell) {
-			return nil, nil, errors.New("MongoDB migration journal has mismatched original Issue roster identity or scope")
+		if row.Kind != kind || !validIssueRosterID(row.ID) || row.ID <= previous {
+			return nil, nil, nil, errors.New("MongoDB migration journal has mismatched original Issue roster identity or scope")
+		}
+		if reports != nil {
+			var tuple []MySQLMongoHistoricalIssueReport
+			if err := json.Unmarshal(row.Encoded, &tuple); err != nil || len(tuple) != 1 || tuple[0].ID != row.ID || tuple[0].ProjectID != projectID {
+				return nil, nil, nil, errors.New("MongoDB migration journal has mismatched frozen Issue report identity or scope")
+			}
+			exact, err := json.Marshal(tuple)
+			if err != nil || !bytes.Equal(row.Encoded, exact) {
+				return nil, nil, nil, errors.New("MongoDB migration journal has noncanonical frozen Issue report evidence")
+			}
+			for _, mr := range tuple[0].MRs {
+				if !mr.valid() {
+					return nil, nil, nil, errors.New("MongoDB migration journal has invalid frozen Issue MR reference")
+				}
+			}
+			reports = append(reports, tuple[0])
+		} else if !bytes.Equal(row.Encoded, projectCell) {
+			return nil, nil, nil, errors.New("MongoDB migration journal has mismatched original Issue roster project")
 		}
 		ids = append(ids, row.ID)
 		previous = row.ID
 	}
-	return rows[:first], ids, nil
+	return rows[:first], ids, reports, nil
 }

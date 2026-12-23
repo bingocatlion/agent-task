@@ -98,6 +98,7 @@ func (stage MySQLMongoProjectReceipt) frozenSourceHistory() executionstorage.MyS
 		MRRepositoryAnchors: stage.MRHistoryVersion == executionstorage.MySQLMongoMRRepositoryAnchorsVersion,
 		Insight:             stage.InsightHistoryVersion != 0,
 		IssueRoster:         stage.IssueRosterVersion != 0,
+		IssueReportHistory:  stage.IssueRosterVersion == executionstorage.MySQLMongoIssueReportHistoryVersion,
 	}
 }
 

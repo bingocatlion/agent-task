@@ -42,6 +42,7 @@ type MySQLMongoProjectExportPlan struct {
 type MySQLMongoProjectCounts struct {
 	RootRuns              int `json:"rootRuns,omitempty"`
 	MRHistoryRows         int `json:"mrHistoryRows,omitempty"`
+	MRRepositoryAnchors   int `json:"mrRepositoryAnchors,omitempty"`
 	InsightHistoryRows    int `json:"insightHistoryRows,omitempty"`
 	IssueRosterRows       int `json:"issueRosterRows,omitempty"`
 	IssueDispatchAttempts int `json:"issueDispatchAttempts,omitempty"`
@@ -156,10 +157,11 @@ func PlanMySQLMongoProjectExportWithMRHistory(ctx context.Context, source *sql.D
 // MySQLMongoOfflineHistory selects additional historical evidence to archive.
 // These options archive evidence for offline verification.
 type MySQLMongoOfflineHistory struct {
-	MR          bool
-	MRLineage   bool
-	Insight     bool
-	IssueRoster bool
+	MR                  bool
+	MRLineage           bool
+	MRRepositoryAnchors bool
+	Insight             bool
+	IssueRoster         bool
 }
 
 func PlanMySQLMongoProjectExportWithHistory(ctx context.Context, source *sql.DB, projectID string, history MySQLMongoOfflineHistory) (MySQLMongoProjectExportPlan, error) {
@@ -274,8 +276,8 @@ func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.C
 		} else if err := builder.collect(ctx, project); err != nil {
 			return err
 		}
-		if history.MR || history.MRLineage {
-			if err := builder.collectMRHistory(ctx, project, history.MRLineage); err != nil {
+		if history.MR || history.MRLineage || history.MRRepositoryAnchors {
+			if err := builder.collectMRHistory(ctx, project, history); err != nil {
 				return err
 			}
 		}
@@ -284,7 +286,7 @@ func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.C
 				return err
 			}
 		}
-		if history.IssueRoster {
+		if history.IssueRoster || history.MRRepositoryAnchors {
 			return builder.collectIssueRoster(ctx, project)
 		}
 		return nil

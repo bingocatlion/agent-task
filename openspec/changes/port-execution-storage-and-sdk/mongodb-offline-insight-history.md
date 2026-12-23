@@ -21,3 +21,13 @@
 `migration-mongodb-authorize` 使用 `-db-mongodb-verified-receipt-sha256` 绑定的独立暂存回执，在冻结锁内按证明版本重读 MySQL，检查总摘要、各归档版本和条数。原命令参数和授权回执格式保持一致。反向封存和只读核验按原授权绑定的暂存版本重放。明确空的 MR 与 Insight 归档可以随现有范围内的需求清单一起进入 Worker 授权。
 
 单项目整库范围检查仍要求原 MR 台账、仓库、Insight 来源和执行关系为空。源端存在无对应迁移锚点的需求、未关联的 MR 或未产生执行的 Insight 来源时，均会阻止授权。目标端仍执行原有围栏、权限和完整性检查。线上报表和非空业务数据交接继续依赖独立验收。
+
+## 第三版 MR 仓库坐标证明
+
+计划和暂存命令可使用 `-db-mongodb-include-mr-repository-anchors`。该选项同时纳入原需求清单。冻结 MySQL 快照必须覆盖整个 MR 台账及仓库清单。每条 MR 都须有精确的原需求仓库引用，仓库归属与其载荷须一致。第三版只接受台账键明确编码的 GitHub 或 GitLab 坐标以及与之完全相同的规范 HTTPS 克隆地址。重复仓库身份、孤立台账记录、未被原需求引用的仓库及无法核实的坐标会阻止导出。旧版计划和证明格式保持兼容。
+
+候选 DBA 须事先配置完全相同的仓库标识、项目归属、目录提供商和托管坐标。暂存和独立核验在各自的候选快照中核对整张仓库清单，并要求原生 MR 台账为空。源冻结重读继续使用 `migration-mongodb-verify -db-mongodb-verify-frozen-source`。暂存账号与独立核验账号沿用现有授权，均没有修改候选仓库或 MR 台账的权限。命令回执仅输出覆盖数量及摘要。
+
+原表缺少托管端不可变仓库 ID 和原执行尝试，证明将托管端 ID 保持为空。坐标匹配只用于候选核对，不提供跨来源去重、线上汇总或回迁所需的完整业务数据。非空 MR 和仓库仍被原运行交接及回迁门槛拒绝。
+
+认证双库用例 `TestMySQLMongoMRRepositoryAnchorsOffline` 使用 `MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MR_REPOSITORY_ANCHORS=empty` 或 `populated`。每种情况使用独立的空夹具。

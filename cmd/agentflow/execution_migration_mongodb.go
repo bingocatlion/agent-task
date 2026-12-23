@@ -49,6 +49,7 @@ const (
 	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
 	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
 	mongoMRLineageFlag             = "db-mongodb-include-mr-lineage"
+	mongoMRRepositoryAnchorsFlag   = "db-mongodb-include-mr-repository-anchors"
 	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
 	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
 	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
@@ -76,6 +77,7 @@ const (
 type mysqlMongoMigrationFlags struct {
 	includeMRHistory                                           bool
 	includeMRLineage                                           bool
+	includeMRRepositoryAnchors                                 bool
 	includeInsightHistory                                      bool
 	verifyFrozenSource                                         bool
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
@@ -93,6 +95,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	var settings mysqlMongoMigrationFlags
 	fs.BoolVar(&settings.includeMRHistory, mongoMRHistoryFlag, false, "include scoped raw MySQL MR history in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeMRLineage, mongoMRLineageFlag, false, "include MySQL MR history with explicit Issue repository references in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeMRRepositoryAnchors, mongoMRRepositoryAnchorsFlag, false, "verify the complete original MR ledger and repository coordinates against the isolated candidate")
 	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
 	fs.BoolVar(&settings.verifyFrozenSource, mongoVerifyFrozenSourceFlag, false, "compare the locked original MySQL source with the exact staged proof (migration-mongodb-verify only)")
 	fs.Func(mongoHistoricalMRMetricsFlag, "read verified historical MR ledger metrics for FROM,TO,GRAIN,TIMEZONE (migration-mongodb-verify only)", func(value string) error {
@@ -188,7 +191,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action != migrationMongoIdentityAction {
 				return
 			}
-		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
+		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoMRRepositoryAnchorsFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
 			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
 				return
 			}
@@ -432,7 +435,8 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 
 func (settings mysqlMongoMigrationFlags) offlineHistory() executionstorage.MySQLMongoOfflineHistory {
 	return executionstorage.MySQLMongoOfflineHistory{
-		MR: settings.includeMRHistory, MRLineage: settings.includeMRLineage, Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster,
+		MR: settings.includeMRHistory, MRLineage: settings.includeMRLineage, MRRepositoryAnchors: settings.includeMRRepositoryAnchors,
+		Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster,
 	}
 }
 

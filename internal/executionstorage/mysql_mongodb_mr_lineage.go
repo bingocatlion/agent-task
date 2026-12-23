@@ -71,8 +71,8 @@ func (l MySQLMongoMRSourceLineage) withRemoteNamespace(mrProject string) MySQLMo
 	return l
 }
 
-func (b *mysqlMongoProjectExportBuilder) collectMRLineage(ctx context.Context, project *mysqlFrozenMigrationProject, observations []mysqlMongoMRHistoryState) error {
-	if len(observations) == 0 {
+func (b *mysqlMongoProjectExportBuilder) collectMRLineage(ctx context.Context, project *mysqlFrozenMigrationProject, observations []mysqlMongoMRHistoryState, repositoryAnchors bool) error {
+	if len(observations) == 0 && !repositoryAnchors {
 		return nil
 	}
 	byIssue := make(map[string][]int)
@@ -99,6 +99,9 @@ func (b *mysqlMongoProjectExportBuilder) collectMRLineage(ctx context.Context, p
 	}
 	slices.Sort(repositoryIDs)
 	repositoryIDs = slices.Compact(repositoryIDs)
+	if repositoryAnchors {
+		return b.collectMRRepositoryAnchors(ctx, project, observations, lineage, repositoryIDs)
+	}
 	repositories, err := readMySQLMongoMRRepositories(ctx, project, repositoryIDs)
 	if err != nil {
 		return err
@@ -225,14 +228,21 @@ func readMySQLMongoMRRepositories(ctx context.Context, project *mysqlFrozenMigra
 		}
 	}
 	if len(ids) > 0 {
-		// The SELECT acquired a metadata lock that protects this check.
-		var transactional bool
-		err := project.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.TABLES
-			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'repositories'
-				AND TABLE_TYPE = 'BASE TABLE' AND ENGINE = 'InnoDB')`).Scan(&transactional)
-		if err != nil || !transactional {
-			return nil, errors.New("MySQL MR lineage requires an InnoDB repository table")
+		if err := requireMySQLMongoMRRepositoryTable(ctx, project.tx); err != nil {
+			return nil, err
 		}
 	}
 	return repositories, nil
+}
+
+func requireMySQLMongoMRRepositoryTable(ctx context.Context, tx *sql.Tx) error {
+	// The SELECT acquired a metadata lock that protects this check.
+	var transactional bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'repositories'
+			AND TABLE_TYPE = 'BASE TABLE' AND ENGINE = 'InnoDB')`).Scan(&transactional)
+	if err != nil || !transactional {
+		return errors.New("MySQL MR lineage requires an InnoDB repository table")
+	}
+	return nil
 }

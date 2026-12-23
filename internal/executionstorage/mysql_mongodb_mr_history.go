@@ -15,13 +15,15 @@ import (
 )
 
 const (
-	MySQLMongoMRHistoryVersion = 1
-	MySQLMongoMRLineageVersion = 2
-	mysqlMongoMRLineageScope   = "source-project-issue-linked-mr-state-and-repository-reference"
-	mysqlMongoMRHistoryScope   = "source-project-issue-linked-mr-state"
-	mysqlMongoMRHistoryHeader  = "mr_history_coverage"
-	mysqlMongoMRHistoryRow     = "mr_history_observation"
-	mysqlMongoMaxMRHistoryRows = 10_000
+	MySQLMongoMRHistoryVersion           = 1
+	MySQLMongoMRLineageVersion           = 2
+	MySQLMongoMRRepositoryAnchorsVersion = 3
+	mysqlMongoMRRepositoryAnchorsScope   = "source-project-mr-and-repository-anchor-census"
+	mysqlMongoMRLineageScope             = "source-project-issue-linked-mr-state-and-repository-reference"
+	mysqlMongoMRHistoryScope             = "source-project-issue-linked-mr-state"
+	mysqlMongoMRHistoryHeader            = "mr_history_coverage"
+	mysqlMongoMRHistoryRow               = "mr_history_observation"
+	mysqlMongoMaxMRHistoryRows           = 10_000
 )
 
 // mysqlMongoMRHistoryState holds the relational cells as stored. In particular,
@@ -74,7 +76,8 @@ func validMRHistoryIdentity(id string) bool {
 	return id != "" && strings.TrimSpace(id) == id && utf8.ValidString(id)
 }
 
-func (b *mysqlMongoProjectExportBuilder) collectMRHistory(ctx context.Context, project *mysqlFrozenMigrationProject, includeLineage bool) error {
+func (b *mysqlMongoProjectExportBuilder) collectMRHistory(ctx context.Context, project *mysqlFrozenMigrationProject, history MySQLMongoOfflineHistory) error {
+	includeLineage := history.MRLineage || history.MRRepositoryAnchors
 	// Retain the source's indexed project and Issue joins. Recheck both byte
 	// identities below so permissive source collations cannot bind a case alias.
 	rows, err := project.tx.QueryContext(ctx, `SELECT issue.project_id, issue.id, mr.issue_id,
@@ -133,7 +136,10 @@ func (b *mysqlMongoProjectExportBuilder) collectMRHistory(ctx context.Context, p
 	version, scope := MySQLMongoMRHistoryVersion, mysqlMongoMRHistoryScope
 	if includeLineage {
 		version, scope = MySQLMongoMRLineageVersion, mysqlMongoMRLineageScope
-		if err := b.collectMRLineage(ctx, project, observations); err != nil {
+		if history.MRRepositoryAnchors {
+			version, scope = MySQLMongoMRRepositoryAnchorsVersion, mysqlMongoMRRepositoryAnchorsScope
+		}
+		if err := b.collectMRLineage(ctx, project, observations, history.MRRepositoryAnchors); err != nil {
 			return err
 		}
 	}
@@ -151,7 +157,7 @@ func VerifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 	return verifyMySQLMongoMRHistoryProof(projectID, version, expected, rows, nil)
 }
 
-func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow, collect func(mysqlMongoMRHistoryState, *MySQLMongoMRSourceLineage)) error {
+func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, rows []MySQLMongoProofRow, collect func(mysqlMongoMRHistoryState, *MySQLMongoMRSourceLineage, *MySQLMongoMRRepositoryAnchor)) error {
 	if version == 0 {
 		for _, row := range rows {
 			if row.Kind == mysqlMongoMRHistoryHeader || row.Kind == mysqlMongoMRHistoryRow {
@@ -162,11 +168,18 @@ func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 			return nil
 		}
 	}
-	scope := mysqlMongoMRHistoryScope
-	if version == MySQLMongoMRLineageVersion {
+	var scope string
+	switch version {
+	case MySQLMongoMRHistoryVersion:
+		scope = mysqlMongoMRHistoryScope
+	case MySQLMongoMRLineageVersion:
 		scope = mysqlMongoMRLineageScope
+	case MySQLMongoMRRepositoryAnchorsVersion:
+		scope = mysqlMongoMRRepositoryAnchorsScope
+	default:
+		return errors.New("invalid MongoDB migration MR history coverage")
 	}
-	if (version != MySQLMongoMRHistoryVersion && version != MySQLMongoMRLineageVersion) || expected < 0 || expected > mysqlMongoMaxMRHistoryRows || len(rows) <= expected {
+	if expected < 0 || expected > mysqlMongoMaxMRHistoryRows || len(rows) <= expected {
 		return errors.New("invalid MongoDB migration MR history coverage")
 	}
 	first := len(rows) - expected - 1
@@ -180,7 +193,7 @@ func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 		if row.Kind != mysqlMongoMRHistoryRow {
 			return errors.New("MongoDB migration journal has a mismatched MR history identity or scope")
 		}
-		state, lineage, err := readMySQLMongoMRHistoryObservation(version, row.Encoded)
+		state, lineage, anchor, err := readMySQLMongoMRHistoryObservation(version, row.Encoded)
 		if err != nil {
 			return err
 		}
@@ -189,7 +202,7 @@ func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 		}
 		previous = state
 		if collect != nil {
-			collect(state, lineage)
+			collect(state, lineage, anchor)
 		}
 	}
 	coverage := rows[len(rows)-1]
@@ -200,28 +213,33 @@ func verifyMySQLMongoMRHistoryProof(projectID string, version, expected int, row
 	return nil
 }
 
-func readMySQLMongoMRHistoryObservation(version int, encoded []byte) (mysqlMongoMRHistoryState, *MySQLMongoMRSourceLineage, error) {
+func readMySQLMongoMRHistoryObservation(version int, encoded []byte) (mysqlMongoMRHistoryState,
+	*MySQLMongoMRSourceLineage, *MySQLMongoMRRepositoryAnchor, error,
+) {
 	var state mysqlMongoMRHistoryState
 	var lineage *MySQLMongoMRSourceLineage
+	var anchor *MySQLMongoMRRepositoryAnchor
 	var payload []json.RawMessage
 	invalid := errors.New("MongoDB migration journal has unexpected MR history cells")
-	count := 1
-	if version == MySQLMongoMRLineageVersion {
-		count = 2
-	}
-	if json.Unmarshal(encoded, &payload) != nil || len(payload) != count || json.Unmarshal(payload[0], &state) != nil {
-		return state, nil, invalid
+	if json.Unmarshal(encoded, &payload) != nil || len(payload) != version || json.Unmarshal(payload[0], &state) != nil {
+		return state, nil, nil, invalid
 	}
 	cells := []any{state}
-	if version == MySQLMongoMRLineageVersion {
+	if version >= MySQLMongoMRLineageVersion {
 		if json.Unmarshal(payload[1], &lineage) != nil || lineage == nil || !lineage.valid(state.MRProject) {
-			return state, nil, invalid
+			return state, nil, nil, invalid
 		}
 		cells = append(cells, lineage)
 	}
+	if version == MySQLMongoMRRepositoryAnchorsVersion {
+		if json.Unmarshal(payload[2], &anchor) != nil || anchor == nil || !anchor.matchesObservation(state, *lineage) {
+			return state, nil, nil, invalid
+		}
+		cells = append(cells, anchor)
+	}
 	exact, err := json.Marshal(cells)
 	if err != nil || !bytes.Equal(encoded, exact) {
-		return state, nil, invalid
+		return state, nil, nil, invalid
 	}
-	return state, lineage, nil
+	return state, lineage, anchor, nil
 }

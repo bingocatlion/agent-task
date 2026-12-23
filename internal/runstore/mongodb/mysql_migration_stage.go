@@ -54,6 +54,7 @@ type MySQLMongoProjectReceipt struct {
 	NativeIssueArchiveSHA256   string    `json:"nativeIssueArchiveSha256,omitempty" bson:"native_issue_archive_sha256,omitempty"`
 	MRHistoryVersion           int       `json:"mrHistoryVersion,omitempty" bson:"mr_history_version,omitempty"`
 	MRHistoryRowCount          int       `json:"mrHistoryRowCount,omitempty" bson:"mr_history_row_count,omitempty"`
+	MRRepositoryAnchorCount    int       `json:"mrRepositoryAnchorCount,omitempty" bson:"mr_repository_anchor_count,omitempty"`
 	InsightHistoryVersion      int       `json:"insightHistoryVersion,omitempty" bson:"insight_history_version,omitempty"`
 	InsightHistoryRowCount     int       `json:"insightHistoryRowCount,omitempty" bson:"insight_history_row_count,omitempty"`
 	IssueRosterVersion         int       `json:"issueRosterVersion,omitempty" bson:"issue_roster_version,omitempty"`
@@ -144,7 +145,10 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if existing.Kind != "" {
-		if history.MRLineage && existing.MRHistoryVersion != executionstorage.MySQLMongoMRLineageVersion {
+		if history.MRRepositoryAnchors && existing.MRHistoryVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR repository anchors")
+		}
+		if history.MRLineage && !history.MRRepositoryAnchors && existing.MRHistoryVersion != executionstorage.MySQLMongoMRLineageVersion {
 			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR lineage")
 		}
 		if history.MR && existing.MRHistoryVersion == 0 {
@@ -265,6 +269,9 @@ func validateMySQLMongoProjectReceipt(ctx context.Context, target mongoMigration
 		return zero, err
 	}
 	if checkNative {
+		if err := verifyMySQLMongoMRRepositoryAnchors(ctx, target.execution, proof.history); err != nil {
+			return zero, err
+		}
 		digest, err := digestMySQLMongoNative(ctx, target.execution, record.Version)
 		if err != nil || digest != record.NativeSHA256 {
 			return zero, errors.New("MongoDB migration native candidate data differs from its receipt")
@@ -331,7 +338,8 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		RootCount: source.Plan.Counts.RootRuns, IssueDispatchAttemptCount: len(source.IssueDispatch.Attempts),
 		IssueDispatchTaskCount: len(source.IssueDispatch.Tasks),
 		MRHistoryVersion:       source.Plan.MRHistoryVersion, MRHistoryRowCount: source.Plan.Counts.MRHistoryRows,
-		InsightHistoryVersion: source.Plan.InsightHistoryVersion, InsightHistoryRowCount: source.Plan.Counts.InsightHistoryRows,
+		MRRepositoryAnchorCount: source.Plan.Counts.MRRepositoryAnchors,
+		InsightHistoryVersion:   source.Plan.InsightHistoryVersion, InsightHistoryRowCount: source.Plan.Counts.InsightHistoryRows,
 		IssueRosterVersion: source.Plan.IssueRosterVersion, IssueRosterRowCount: source.Plan.Counts.IssueRosterRows,
 	}}
 	if !record.validVersionCoverage() {
@@ -354,6 +362,9 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if err := verifyMySQLMongoIssueDispatchProof(ctx, target, record.MySQLMongoProjectReceipt, proof); err != nil {
+		return MySQLMongoProjectReceipt{}, err
+	}
+	if err := verifyMySQLMongoMRRepositoryAnchors(ctx, target.execution, proof.history); err != nil {
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if err := checkMySQLMongoDispatchReadback(ctx, target.execution, source); err != nil {
@@ -539,7 +550,7 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	}
 	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
 		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,
-		MRVersion: receipt.MRHistoryVersion, MRRowCount: receipt.MRHistoryRowCount,
+		MRVersion: receipt.MRHistoryVersion, MRRowCount: receipt.MRHistoryRowCount, MRRepositoryAnchorCount: receipt.MRRepositoryAnchorCount,
 		InsightVersion: receipt.InsightHistoryVersion, InsightRowCount: receipt.InsightHistoryRowCount,
 		IssueRosterVersion: receipt.IssueRosterVersion, IssueRosterRowCount: receipt.IssueRosterRowCount,
 	}, rows)

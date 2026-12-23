@@ -15,15 +15,16 @@ import (
 // MySQLMongoHistoryProof identifies the source snapshot and archive coverage
 // from the independently approved project stage.
 type MySQLMongoHistoryProof struct {
-	ProjectID           string
-	ProjectVersion      int
-	SourceSHA256        string
-	MRVersion           int
-	MRRowCount          int
-	InsightVersion      int
-	InsightRowCount     int
-	IssueRosterVersion  int
-	IssueRosterRowCount int
+	ProjectID               string
+	ProjectVersion          int
+	SourceSHA256            string
+	MRVersion               int
+	MRRowCount              int
+	MRRepositoryAnchorCount int
+	InsightVersion          int
+	InsightRowCount         int
+	IssueRosterVersion      int
+	IssueRosterRowCount     int
 }
 
 // MySQLMongoProjectHistory preserves provenance independently of mutable
@@ -31,13 +32,14 @@ type MySQLMongoHistoryProof struct {
 // for that ledger. A nonzero version with zero rows is explicit empty coverage
 // of that version's extraction scope.
 type MySQLMongoProjectHistory struct {
-	ProjectID          string
-	SourceSHA256       string
-	MRVersion          int
-	MR                 []MySQLMongoHistoricalMR
-	InsightVersion     int
-	Insight            []MySQLMongoHistoricalInsight
-	IssueRosterVersion int
+	ProjectID           string
+	SourceSHA256        string
+	MRVersion           int
+	MR                  []MySQLMongoHistoricalMR
+	MRRepositoryAnchors []MySQLMongoMRRepositoryAnchor
+	InsightVersion      int
+	Insight             []MySQLMongoHistoricalInsight
+	IssueRosterVersion  int
 	// IssueIDs is the sorted roster at the source snapshot. All addresses are
 	// owned by ProjectID, regardless of their current destination assignment.
 	IssueIDs []string
@@ -104,8 +106,21 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 	if err != nil {
 		return zero, err
 	}
+	repositories := make(map[string]MySQLMongoMRRepositoryAnchor)
+	remotes := make(map[string]string)
+	var conflict bool
 	err = verifyMySQLMongoMRHistoryProof(expected.ProjectID, expected.MRVersion, expected.MRRowCount, prefix,
-		func(row mysqlMongoMRHistoryState, lineage *MySQLMongoMRSourceLineage) {
+		func(row mysqlMongoMRHistoryState, lineage *MySQLMongoMRSourceLineage, anchor *MySQLMongoMRRepositoryAnchor) {
+			if anchor != nil {
+				remote := anchor.Host + "/" + anchor.RemoteRepository
+				if previous, found := repositories[anchor.RepositoryID]; found && previous != *anchor {
+					conflict = true
+				}
+				if previous, found := remotes[remote]; found && previous != anchor.RepositoryID {
+					conflict = true
+				}
+				repositories[anchor.RepositoryID], remotes[remote] = *anchor, anchor.RepositoryID
+			}
 			history.MR = append(history.MR, MySQLMongoHistoricalMR{
 				ProjectID: row.ProjectID, IssueID: row.IssueID, MRProject: row.MRProject, MRIID: row.MRIID,
 				State: row.State, TargetBranch: row.TargetBranch, MergedAt: row.MergedAt, CheckedAt: row.CheckedAt, Lineage: lineage,
@@ -113,6 +128,19 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 		})
 	if err != nil {
 		return zero, err
+	}
+	if history.MRVersion == MySQLMongoMRRepositoryAnchorsVersion {
+		if conflict || len(repositories) != expected.MRRepositoryAnchorCount || history.IssueRosterVersion != MySQLMongoIssueRosterVersion {
+			return zero, errors.New("MongoDB migration MR repository anchors lack exact original scope")
+		}
+		for _, anchor := range repositories {
+			history.MRRepositoryAnchors = append(history.MRRepositoryAnchors, anchor)
+		}
+		slices.SortFunc(history.MRRepositoryAnchors, func(a, b MySQLMongoMRRepositoryAnchor) int {
+			return strings.Compare(a.RepositoryID, b.RepositoryID)
+		})
+	} else if expected.MRRepositoryAnchorCount != 0 {
+		return zero, errors.New("MongoDB migration stage declares MR repository anchors without their proof version")
 	}
 	if history.IssueRosterVersion != 0 {
 		for _, mr := range history.MR {

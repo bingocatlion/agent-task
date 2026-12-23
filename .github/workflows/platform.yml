@@ -66,6 +66,15 @@ jobs:
             runner: ubuntu-latest
           - backend: relational-workbench
             profile: relational-workbench
+            relational_mode: space-artifacts
+            runner: ubuntu-24.04
+          - backend: relational-workbench
+            profile: relational-space-timeline
+            relational_mode: space-timeline
+            runner: ubuntu-24.04
+          - backend: relational-workbench
+            profile: relational-insight-replay
+            relational_mode: insight-replay
             runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -100,11 +109,13 @@ jobs:
             args+=("$EXECUTION_SHARD")
           fi
           bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
-      - name: Verify collaboration artifact writes on the relational release fixtures
+      - name: Verify the relational workbench storage contract
         if: matrix.backend == 'relational-workbench'
+        env:
+          RELATIONAL_CONTRACT: ${{ matrix.relational_mode }}
         run: |
           evidence="$RUNNER_TEMP/execution-storage-coverage"
-          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" space-artifacts
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" "$RELATIONAL_CONTRACT"
           printf 'run_id=%s\n' "$GITHUB_RUN_ID" >> "$evidence/provenance.txt"
       - name: Verify MongoDB Runner completion through a real election
         if: matrix.profile == 'mongodb-runner-election'
@@ -179,6 +190,9 @@ jobs:
         include:
           - mode: forward
             profile: mysql-mongodb-offline
+          - mode: forward-settled-families
+            profile: mysql-mongodb-settled-families-test
+            cli_profile: mysql-mongodb-settled-families-cli
           - mode: reverse
             profile: mysql-mongodb-reverse-test
             cli_profile: mysql-mongodb-reverse-cli
@@ -332,7 +346,7 @@ jobs:
             ${{ runner.temp }}/execution-migration-coverage/status.txt
           if-no-files-found: error
           overwrite: true
-      - name: Publish reverse migration CLI coverage
+      - name: Publish execution migration CLI coverage
         if: ${{ matrix.cli_profile != '' }}
         uses: actions/upload-artifact@v7
         with:
@@ -616,15 +630,24 @@ jobs:
             .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
             .catalog_cases.with_management == {"run": 1, "pass": 1}' "$insight/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
-          workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-workbench"
-          test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
-          grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
-          grep -Fxq "run_id=$GITHUB_RUN_ID" "$workbench/provenance.txt"
-          grep -Fxq 'mode=space-artifact-contract' "$workbench/provenance.txt"
-          grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
-          cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
-          jq -e '.verified and (.passed | length == 7) and .failed == [] and .skipped == []' "$workbench/test-summary.json"
-          profiles+=(--profile "$workbench/coverage.out")
+          for contract in workbench space-timeline insight-replay; do
+            workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"
+            mode="$contract-contract"
+            test_count=5
+            if [[ "$contract" == workbench ]]; then
+              mode=space-artifact-contract
+              test_count=7
+            fi
+            test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
+            grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
+            grep -Fxq "run_id=$GITHUB_RUN_ID" "$workbench/provenance.txt"
+            grep -Fxq "mode=$mode" "$workbench/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
+            cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+            jq -e --argjson count "$test_count" '.verified and (.passed | length == $count) and .failed == [] and .skipped == []' \
+              "$workbench/test-summary.json"
+            profiles+=(--profile "$workbench/coverage.out")
+          done
           for scenario in rework worker-recovery git-checkout; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"
@@ -684,7 +707,8 @@ jobs:
           PY
             profiles+=(--profile "$evidence/coverage.out")
           done
-          migration_profiles=(mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
+          migration_profiles=(mysql-mongodb-offline mysql-mongodb-settled-families-test mysql-mongodb-settled-families-cli
+            mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
             mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
             mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
           for profile in "${migration_profiles[@]}"; do
@@ -693,6 +717,7 @@ jobs:
             mode=reverse
             case "$profile" in
               mysql-mongodb-offline) mode=forward ;;
+              mysql-mongodb-settled-families-*) mode=forward-settled-families ;;
               mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
               mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
             esac
@@ -705,6 +730,11 @@ jobs:
             grep -Fxq 'phase=complete' "$artifact/status.txt"
             grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
             grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+            if [[ "$profile" == mysql-mongodb-settled-families-cli ]]; then
+              grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+              jq -e '.verified and .settled_family_stage_verified_and_replayed and
+                .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1}' "$artifact/test-summary.json"
+            fi
             if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then
               for file in mysql_migration_reverse_issue_rows.go mysql_migration_reverse_native_issues.go; do
                 awk -v file="agentflow/internal/runstore/mongodb/$file" '

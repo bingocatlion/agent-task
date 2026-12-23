@@ -15,6 +15,7 @@
   - 候选 6418bd2a 的预算托管验收通过四项用例。默认执行库的账务读取失败时返回 503，后台暂停进化任务。已选执行库、配额唤醒和审核修正的回归均通过。0398db77 复验四项通过。默认库的运行表及历史节点用量表分别不可读时，HTTP 拒绝更新配置并保留原预算，后台自动回放暂停。 [复验回执](mantis-concurrent-insight-provision-and-budget-51307628112-receipt.json) [当前验收](mantis-sql065-mr-alias-and-budget-51305815733-receipt.json)
   - 候选 96168117 将灰度与发布后观察证据绑定选定的 Run 仓储。未配置原生沙箱的首轮单独作业通过九项。相同提交补齐标准沙箱后十项全部通过，覆盖认证双库、正常 HTTP、回放、发布和回滚。 [标准环境复验](https://github.com/bingocatlion/agent-task/actions/runs/51318796945) [原作业](https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638265) [本批回执](mantis-native-census-and-insight-reconciliation-51316455681-receipt.json)
   - 候选 c33f8c94 的项目 LOOP 列表、详情、策略和基线读取使用选定工作流目录。真实双库与正常 HTTP 的十项回归通过。旧快照不能绕过移出项目的现行目录，读库失败时保存与基线重置返回 503。 [托管回归](https://github.com/bingocatlion/agent-task/actions/runs/51325333392) [本批回执](mantis-v6-tracker-and-sop-catalog-51325333392-receipt.json)
+  - 候选 bd9c1134 的 13 项定向回归通过。LOOP 详情和诊断按所选执行库读取人工评测与自动检测。双 SQLite 夹具注入同 ID 的主库记录，详情仍显示所选库的检测结果。执行库的评测表失效时，列表、详情和诊断均返回 503，已有问题保持原状态。 [双库及兼容回归](https://github.com/bingocatlion/agent-task/actions/runs/51331764682)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.

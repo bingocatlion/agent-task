@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
 )
 
 type evoFindingRunsResponse struct {
@@ -87,4 +90,70 @@ func TestEvolutionFindingRunsLegacy(t *testing.T) {
 	if res.Complete || res.Total != 5 || len(res.Items) != 1 {
 		t.Fatalf("legacy must not claim completeness: %+v", res)
 	}
+}
+
+func TestEvolutionFindingRunsUsesSelectedStorage(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	const issueID = "shared-issue-id"
+	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+	must(env.store.PutProject(project))
+	must(selected.PutProject(project))
+	must(env.store.PutIssue(domain.Issue{ID: issueID, ProjectID: projectID, Title: "Primary issue"}))
+	must(selected.PutIssue(domain.Issue{ID: issueID, ProjectID: projectID, Title: "Selected issue"}))
+	primary := env.seedRun(t, "finding-shared-run-id", "failed", "failed", "primary-only details")
+	primary.ExecutionContext.IssueID = issueID
+	must(env.store.PutRun(primary))
+	current := primary
+	current.Status = "succeeded"
+	current.WorkflowSnapshot.Name = "Selected workflow snapshot"
+	current.Nodes = map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded", ReworkCount: 1}}
+	current.ExecutionContext.ProjectID = ""
+	must(selected.PutRun(current))
+
+	moved := env.seedRun(t, "finding-moved-run-id", "failed", "failed", "private moved evidence")
+	moved.ExecutionContext.ProjectID = "different-project"
+	must(selected.PutRun(moved))
+	primaryOnly := env.seedRun(t, "finding-primary-only-run-id", "failed", "failed", "private primary evidence")
+	finding := domain.EvoFinding{ID: "selected-finding", ProjectID: projectID,
+		AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, Status: domain.EvoFindingOpen,
+		Clusters: []domain.EvoSignalCluster{{ID: "build", NodeID: "code", Runs: 3, Occurrences: []domain.EvoClusterOccurrence{
+			{RunID: current.ID, Detail: "Build output required rework"},
+			{RunID: moved.ID, Detail: "private moved evidence"},
+			{RunID: primaryOnly.ID, Detail: "private primary evidence"},
+		}}},
+	}
+	must(env.store.PutEvoFinding(finding))
+	d := &deps{repo: env.store}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Issues: selected.IssuesRepo}.configure(d)
+	router := gin.New()
+	registerEvolutionRoutes(router, newEvolutionHandlers(d))
+	const path = "/api/evolution/findings/selected-finding/runs?cluster=build"
+	res := requestJSONAuthed[evoFindingRunsResponse](t, router, env.user, http.MethodGet, path, nil, http.StatusOK)
+	if !res.Complete || len(res.Items) != 3 {
+		t.Fatalf("missing finding occurrences: %+v", res)
+	}
+	for _, item := range res.Items {
+		if item.RunID == current.ID {
+			if item.Unavailable || item.WorkflowName != current.WorkflowSnapshot.Name || item.IssueTitle != "Selected issue" || item.Status != "reworked" {
+				t.Fatalf("finding did not read the selected run and issue: %+v", item)
+			}
+		} else if !item.Unavailable || item.Detail != "" || item.IssueTitle != "" {
+			t.Fatalf("finding exposed unavailable run evidence: %+v", item)
+		}
+	}
+	must(selected.DB.Exec("ALTER TABLE runs RENAME TO temporarily_unavailable_runs").Error)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodGet, path, nil, http.StatusServiceUnavailable)
 }

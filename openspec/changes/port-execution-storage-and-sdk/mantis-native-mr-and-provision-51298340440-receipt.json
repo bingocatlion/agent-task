@@ -1,0 +1,44 @@
+{
+  "native_mr_receipt": {
+    "source_revision": "6da6a7648650196ba7893d3b59ab451ba296e392",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51298340440/job/158466745212",
+    "passed": true,
+    "cleanup_exit": 0,
+    "test": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
+    "skipped": 0,
+    "scope": "exact settled run, approved single checkout and direct default branch; both catalog lineages"
+  },
+  "insight_provision": {
+    "original_job": "https://github.com/bingocatlion/agent-task/actions/runs/51298340440/job/158466744640",
+    "failure_locations": [
+      "execution_migration_mongodb_insight_provision_test.go:156"
+    ],
+    "cleanup_exit": 0,
+    "fixture_cause": "provision command omitted exact MongoDB driver and scope flags before authentication",
+    "corrected_source_revision": "3e0b9f6696e8dc1b82243c9bd4f47bb66abc00d4",
+    "retry": "https://github.com/bingocatlion/agent-task/actions/runs/51301088957"
+  },
+  "child_authority": {
+    "source_revision": "cdddada5e338b02733c02d9f34e21875ac28a6ee",
+    "retry": "https://github.com/bingocatlion/agent-task/actions/runs/51300682562"
+  },
+  "platform_baseline": {
+    "source_revision": "3f8a5f5afa75e843525dc8ceaba781037c0f1f99",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51297558406",
+    "historical_restore": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51297558406/job/158464039377",
+      "passed": false,
+      "checks": {
+        "ordinary_runtime": false,
+        "post_write_audit": false,
+        "history_applied": false,
+        "independent_readback": false,
+        "publication": false
+      },
+      "failure_locations": [
+        "execution_migration_scylladb_reverse_rows_test.go:114"
+      ],
+      "cleanup": true
+    }
+  }
+}

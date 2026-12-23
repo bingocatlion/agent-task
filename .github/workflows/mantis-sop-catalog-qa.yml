@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     env:
-      SOURCE_COMMIT: c33f8c9455ca8a87d5ab7e46b15f37d77d026f75
+      SOURCE_COMMIT: bd9c11344a4020eb181b6a0e4772c4f395076e15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,7 +47,9 @@ jobs:
           evidence="$RUNNER_TEMP/storage-contract-evidence"
             mkdir -p "$evidence"
             printf 'commit=%s\n' "$SOURCE_COMMIT" > "$evidence/provenance.txt"
-            tests=(TestEvolutionSOPUsesSelectedWorkflowCatalog TestEvolutionSOPDetectionSelectedStorage
+            tests=(TestEvolutionSOPUsesSelectedWorkflowCatalog TestEvolutionSOPEvaluationUsesSelectedRunStore
+              TestEvolutionSOPDetectionSelectedStorage TestEvolutionDiagnoseMergesSnoozesAndArchives
+              TestEvolutionSingleFeedbackIsVisibleWithoutSeparateDiagnosis
               TestSOPAssertionsGenerateSaveAndAutoReleaseGuard TestWorkflowMetricsSelectedStoreProjectScope
               TestEvolutionSOPWorkbenchEndpoints TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize
               TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation TestEvolutionTrialAndWatchUseSelectedRunEvidence

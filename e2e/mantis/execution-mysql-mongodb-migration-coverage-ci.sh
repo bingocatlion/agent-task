@@ -6,7 +6,7 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
@@ -39,6 +39,10 @@ case "$mode" in
   issue-roster)
     history=issue-roster
     selector=TestMySQLMongoIssueRosterArchiveOffline
+    ;;
+  issue-report-history)
+    history=issue-report-history
+    selector=TestMySQLMongoIssueReportHistoryArchiveOffline
     ;;
   frozen-legacy|frozen-empty|frozen-populated)
     history=frozen-source
@@ -540,6 +544,7 @@ elif history:
     stage = "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"
     command = "agentflow/cmd/agentflow/execution_migration_mongodb.go"
     roster = "agentflow/internal/executionstorage/mysql_mongodb_issue_roster.go"
+    issue_report = "agentflow/internal/executionstorage/mysql_mongodb_issue_report_history.go"
     frozen = "agentflow/internal/runstore/mongodb/mysql_migration_frozen_source.go"
     mr_metrics = "agentflow/internal/runstore/mongodb/mysql_migration_historical_mr_metrics.go"
     typed_history = "agentflow/internal/executionstorage/mysql_mongodb_report_history.go"
@@ -553,7 +558,8 @@ elif history:
     if history != "frozen-source" and not http_case:
         functions[export].add("PlanMySQLMongoProjectExportWithHistory")
         functions[command].add("writeMySQLMongoMigrationPlan")
-        test_targets.add(mr)
+        if history != "issue-report-history":
+            test_targets.add(mr)
     if history in {"mr", "insight", "issue-roster"} or archive_case or frozen_case in {"empty", "populated"}:
         functions[mr] = {"collectMRHistory", "verifyMySQLMongoMRHistoryProof"}
     if history in {"insight", "issue-roster"} or frozen_case in {"empty", "populated"}:
@@ -563,9 +569,12 @@ elif history:
     if history == "issue-roster":
         test_targets.update({roster, mr_metrics})
         functions[mr_metrics] = {"ReadMySQLMongoHistoricalMRMetrics", "projectMySQLMongoHistoricalMRMetrics"}
+    if history == "issue-report-history":
+        test_targets.update({roster, issue_report})
+        functions[issue_report] = {"collectIssueReportHistory", "projectMySQLMongoHistoricalIssueReport"}
     if history == "issue-roster" or archive_case or frozen_case == "populated":
         functions[roster] = {"collectIssueRoster", "readMySQLMongoIssueRoster"}
-    if history == "issue-roster" or archive_case or frozen_case:
+    if history in {"issue-roster", "issue-report-history"} or archive_case or frozen_case:
         functions[frozen] = {"VerifyMySQLMongoFrozenSource", "readMySQLMongoFrozenSourceReplayStage"}
     if archive_case:
         lineage = "agentflow/internal/executionstorage/mysql_mongodb_mr_lineage.go"

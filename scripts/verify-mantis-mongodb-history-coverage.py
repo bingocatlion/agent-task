@@ -20,6 +20,9 @@ SCENARIOS = {
     "history-mr": ("MRHistoryArchiveOffline", {"history_mode": "mr"}, "collectMRHistory"),
     "history-insight": ("InsightHistoryArchiveOffline", {"history_mode": "insight"}, "collectInsightHistory"),
     "issue-roster": ("IssueRosterArchiveOffline", {"history_mode": "issue-roster"}, "collectIssueRoster"),
+    "issue-report-history": (
+        "IssueReportHistoryArchiveOffline", {"history_mode": "issue-report-history"}, "collectIssueReportHistory"
+    ),
     "reverse-mr-original-delivery": (
         "ReverseCandidateCLI", {"reverse_stage": "mr-original-delivery"}, "verifyMySQLMongoOriginalDelivery"
     ),

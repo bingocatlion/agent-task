@@ -181,6 +181,8 @@ jobs:
             historical: true
           - mode: issue-roster
             historical: true
+          - mode: issue-report-history
+            historical: true
           - mode: frozen-legacy
             historical: true
           - mode: frozen-empty

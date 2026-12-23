@@ -3,6 +3,7 @@
 package mongodb
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -50,6 +51,55 @@ type MySQLMongoInsightAliasApprovalReceipt struct {
 type mysqlMongoInsightAliasApprovalRecord struct {
 	ID                                    string `bson:"_id"`
 	MySQLMongoInsightAliasApprovalReceipt `bson:",inline"`
+}
+
+func decodeMySQLMongoInsightAliasApprovalRecord(raw bson.Raw) (mysqlMongoInsightAliasApprovalRecord, error) {
+	var record mysqlMongoInsightAliasApprovalRecord
+	bad := errors.New("MongoDB migration journal has invalid Insight alias approval metadata")
+	if err := bson.Unmarshal(raw, &record); err != nil {
+		return record, bad
+	}
+	exact, err := bson.Marshal(record)
+	if err != nil || !bytes.Equal(raw, exact) || record.ID != mysqlMongoInsightAliasApprovalID ||
+		record.Kind != mysqlMongoInsightAliasApprovalKind || record.Version != 1 || record.Status != "approved" ||
+		record.TargetWriteAuthorized || record.OwnerUserID <= 0 || record.ApprovedAt.IsZero() ||
+		record.Intent.Validate() != nil || record.Intent.FrozenInsightSHA256 == "" ||
+		len(record.Pairs) < 1 || len(record.Pairs) > mysqlMongoInsightProvisionLimit {
+		return record, bad
+	}
+	for _, digest := range []string{record.HandoffSHA256, record.ProposalSHA256, record.EvidenceSHA256,
+		record.QualificationSHA256, record.NativeSnapshotSHA256, record.ApprovalSHA256} {
+		if !mongoMigrationSHA(digest) {
+			return record, bad
+		}
+	}
+	oldSources, liveSources := make(map[string]bool, len(record.Pairs)), make(map[string]bool, len(record.Pairs))
+	for _, pair := range record.Pairs {
+		if !preciseInsightProvisionID(pair.ArchivedSourceID) || oldSources[pair.ArchivedSourceID] || liveSources[pair.LiveSourceID] ||
+			pair.LiveSourceID != MySQLMongoInsightTargetSourceID(record.HandoffSHA256, record.Intent.Stage.ProjectID, pair.ArchivedSourceID) {
+			return record, bad
+		}
+		oldSources[pair.ArchivedSourceID], liveSources[pair.LiveSourceID] = true, true
+	}
+	for source := range liveSources {
+		if oldSources[source] {
+			return record, bad
+		}
+	}
+	return record, nil
+}
+
+func verifyMySQLMongoInsightAliasApprovalJournalScope(ctx context.Context, journal *mongo.Collection,
+	stage MySQLMongoProjectReceipt, approval MySQLMongoInsightAliasApprovalReceipt,
+) error {
+	handoff, err := readMySQLMongoHandoff(ctx, journal)
+	if err != nil || handoff.Kind == "" || handoff.State != "authorized" || !handoff.RuntimeWriterAuthorized ||
+		handoff.Intent != approval.Intent || approval.Intent.Stage != stage.MySQLMongoProjectMigration ||
+		approval.ApprovedAt.Before(handoff.DecidedAt) || !matchesInsightAliasArtifact(stage, approval.Intent.VerifiedStageSHA256) ||
+		!matchesInsightAliasArtifact(handoff, approval.HandoffSHA256) {
+		return errors.New("MongoDB migration journal Insight alias approval differs from its handoff or frozen stage")
+	}
+	return nil
 }
 
 func ApproveMySQLMongoInsightAlias(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
@@ -231,13 +281,16 @@ func resolveMySQLMongoInsightAliasApproval(ctx context.Context, journal *mongo.C
 	checkSource func(context.Context) error, write bool,
 ) (MySQLMongoInsightAliasApprovalReceipt, error) {
 	var zero MySQLMongoInsightAliasApprovalReceipt
-	var existing mysqlMongoInsightAliasApprovalRecord
-	err := journal.FindOne(ctx, idFilter(mysqlMongoInsightAliasApprovalID)).Decode(&existing)
+	raw, err := journal.FindOne(ctx, idFilter(mysqlMongoInsightAliasApprovalID)).Raw()
 	want := MySQLMongoInsightAliasApprovalReceipt{Kind: mysqlMongoInsightAliasApprovalKind, Version: 1, Status: "approved", Intent: intent,
 		OwnerUserID: approval.OwnerUserID, HandoffSHA256: approval.HandoffSHA256, ProposalSHA256: req.ProposalSHA256,
 		EvidenceSHA256: req.EvidenceSHA256, QualificationSHA256: approval.QualificationSHA256, NativeSnapshotSHA256: approval.Qualification.NativeSnapshotSHA256,
 		ApprovalSHA256: approvalSHA, Pairs: req.Proposal.Pairs}
 	if err == nil {
+		existing, err := decodeMySQLMongoInsightAliasApprovalRecord(raw)
+		if err != nil {
+			return zero, err
+		}
 		want.ApprovedAt = existing.ApprovedAt
 		digest, err := hashMySQLMongoReport(existing.MySQLMongoInsightAliasApprovalReceipt)
 		if err != nil || existing.ApprovedAt.IsZero() || existing.ApprovedAt.Before(approval.Handoff.DecidedAt) ||

@@ -113,25 +113,65 @@ func exerciseMySQLMongoInsightAliasApproval(t *testing.T, f mysqlMongoHandoffFix
 	reject(f, migrationMongoApproveInsightAliases, request, "closed by its reverse source fence")
 	_, err = fences.DeleteOne(t.Context(), reverseFence)
 	must(err == nil, "reverse-fence-fixture-cleanup")
+	invalidRows := []struct {
+		id, message string
+	}{
+		{"fixture-unexpected-proof-row", "incomplete or unexpected proof rows"},
+		{approvalID, "invalid Insight alias approval metadata"},
+	}
+	for _, row := range invalidRows {
+		_, err := f.journal.InsertOne(t.Context(), bson.M{"_id": row.id})
+		must(err == nil, "invalid-journal-row-fixture")
+		reject(f, migrationMongoApproveInsightAliases, request, row.message)
+		_, err = f.journal.DeleteOne(t.Context(), bson.M{"_id": row.id})
+		must(err == nil, "invalid-journal-row-fixture-cleanup")
+	}
 	count, err := f.journal.CountDocuments(t.Context(), bson.D{})
 	must(err == nil && count == initial, "all-refusals-left-journal-unchanged")
 
 	type response struct {
-		raw []byte
-		err error
+		worker int
+		raw    []byte
+		err    error
 	}
 	responses := make(chan response, 2)
 	start := make(chan struct{})
-	for range 2 {
+	var results [2]response
+	for worker := range results {
 		go func() {
 			<-start
 			raw, err := run(f, migrationMongoApproveInsightAliases, request)
-			responses <- response{raw: raw, err: err}
+			responses <- response{worker: worker, raw: raw, err: err}
 		}()
 	}
 	close(start)
-	first, second := <-responses, <-responses
-	must(first.err == nil && second.err == nil && bytes.Equal(first.raw, second.raw), "concurrent-one-shot-approval")
+	for range results {
+		result := <-responses
+		results[result.worker] = result
+	}
+	first, second := results[0], results[1]
+	firstOutcome, secondOutcome := insightAliasApprovalFixtureOutcome(first.raw, first.err), insightAliasApprovalFixtureOutcome(second.raw, second.err)
+	comparison := "unavailable"
+	if firstOutcome == "receipt" && secondOutcome == "receipt" {
+		comparison = "different"
+		if bytes.Equal(first.raw, second.raw) {
+			comparison = "exact"
+		}
+	}
+	count, err = f.journal.CountDocuments(t.Context(), bson.D{})
+	journal := "unavailable"
+	if err == nil {
+		switch count - initial {
+		case 0:
+			journal = "unchanged"
+		case 1:
+			journal = "one_added"
+		default:
+			journal = "unexpected"
+		}
+	}
+	t.Logf("mongo_insight_alias_approval_concurrent worker1=%s worker2=%s receipt=%s journal=%s", firstOutcome, secondOutcome, comparison, journal)
+	must(comparison == "exact" && journal == "one_added", "concurrent-one-shot-approval")
 	var receipt executionmongo.MySQLMongoInsightAliasApprovalReceipt
 	must(json.Unmarshal(first.raw, &receipt) == nil && receipt.Kind == "mysql-mongodb-insight-alias-approval" &&
 		receipt.Status == "approved" && receipt.Intent == f.intent && !receipt.TargetWriteAuthorized &&
@@ -181,4 +221,42 @@ func exerciseMySQLMongoInsightAliasApproval(t *testing.T, f mysqlMongoHandoffFix
 	must(err == nil && bytes.Equal(afterRecord, record), "exact-journal-row-remained-unchanged")
 	afterNative, err := executions.FindOne(t.Context(), bson.M{"_id": nativeID}).Raw()
 	must(err == nil && bytes.Equal(afterNative, beforeNative), "exact-native-execution-remained-unchanged")
+}
+
+func insightAliasApprovalFixtureOutcome(raw []byte, err error) string {
+	if err == nil && len(raw) != 0 {
+		return "receipt"
+	}
+	if err == nil {
+		return "output"
+	}
+	for _, item := range []struct{ message, outcome string }{
+		{"unexpected proof rows", "frozen_stage"},
+		{"proof row count", "frozen_stage"},
+		{"invalid Insight alias approval metadata", "approval_metadata"},
+		{"approval differs from its handoff or frozen stage", "approval_scope"},
+		{"different or invalid Insight alias approval", "approval_scope"},
+		{"independently approved qualification", "qualification"},
+		{"terminal decision lock", "source_lock"},
+		{"global read lock", "source_lock"},
+		{"super_read_only", "source_fence"},
+		{"no live API or Worker", "candidate_fence"},
+		{"reverse source fence", "candidate_fence"},
+		{"reverse target binding", "candidate_fence"},
+		{"candidate lease state", "candidate_fence"},
+		{"dedicated operation login", "candidate_account"},
+		{"outside its dedicated scope", "candidate_account"},
+		{"exact journal insert privilege", "candidate_account"},
+		{"candidate write failed", "journal_write"},
+		{"database connection or request failed", "database_request"},
+		{"context deadline exceeded", "timeout"},
+		{"signal: killed", "timeout"},
+		{"printed a", "output"},
+		{"stdout must contain", "output"},
+	} {
+		if strings.Contains(err.Error(), item.message) {
+			return item.outcome
+		}
+	}
+	return "other"
 }

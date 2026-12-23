@@ -531,6 +531,16 @@ provision_concurrent = re.compile(
     r"\s*execution_migration_mongodb_insight_provision_test\.go:\d+: mongo_insight_provision_concurrent "
     rf"worker1={provision_worker_outcome} worker2={provision_worker_outcome} receipt=(exact|different|unavailable)\s*"
 )
+alias_approval_concurrent_results = []
+alias_approval_worker_outcome = (
+    r"(receipt|output|frozen_stage|approval_metadata|approval_scope|qualification|source_lock|source_fence|"
+    r"candidate_fence|candidate_account|journal_write|database_request|timeout|other)"
+)
+alias_approval_concurrent = re.compile(
+    r"\s*execution_migration_mongodb_insight_alias_approval_test\.go:\d+: mongo_insight_alias_approval_concurrent "
+    rf"worker1={alias_approval_worker_outcome} worker2={alias_approval_worker_outcome} "
+    r"receipt=(exact|different|unavailable) journal=(one_added|unchanged|unexpected|unavailable)\s*"
+)
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|insight_alias_approval|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
@@ -577,6 +587,9 @@ with (directory / "test.jsonl").open() as stream:
             if match := provision_concurrent.fullmatch(output):
                 first, second, comparison = match.groups()
                 provision_concurrent_results.append({"worker1": first, "worker2": second, "receipt": comparison})
+            if match := alias_approval_concurrent.fullmatch(output):
+                first, second, comparison, journal = match.groups()
+                alias_approval_concurrent_results.append({"worker1": first, "worker2": second, "receipt": comparison, "journal": journal})
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_alias=verified_replayed_conflicts_refused\s*", output):
                 insight_alias_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_reconciliation=complete_deduplicated_totals\s*", output):
@@ -622,6 +635,11 @@ expected_provision_concurrent = (
     [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}] if forward_handoff == "insight-provision" else []
 )
 passed = passed and provision_concurrent_results == expected_provision_concurrent
+expected_alias_approval_concurrent = (
+    [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact", "journal": "one_added"}]
+    if forward_handoff == "insight-alias-approval" else []
+)
+passed = passed and alias_approval_concurrent_results == expected_alias_approval_concurrent
 
 
 def summarize_profile(profile, files):
@@ -713,7 +731,7 @@ elif forward_handoff:
             command + "execution_migration_mongodb_insight_alias.go",
         })
     if forward_handoff == "insight-alias-approval":
-        cli_targets.add(mongo + "mysql_migration_insight_alias_approval.go")
+        cli_targets.update({mongo + "mysql_migration_insight_alias_approval.go", mongo + "mysql_migration_stage.go"})
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 elif history:
     export = "agentflow/internal/executionstorage/mysql_mongodb_project_export.go"
@@ -859,6 +877,7 @@ if forward_handoff:
                    insight_reconciliation_witnesses=insight_reconciliation_witnesses)
 if forward_handoff == "insight-alias-approval":
     summary["insight_alias_approval_witnesses"] = insight_alias_approval_witnesses
+    summary["insight_alias_approval_concurrent"] = alias_approval_concurrent_results
 if forward_handoff == "insight-provision":
     summary["insight_source_provision_concurrent"] = provision_concurrent_results
 if history:

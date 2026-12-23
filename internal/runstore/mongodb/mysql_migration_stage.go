@@ -516,10 +516,19 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	}
 	defer cursor.Close(ctx)
 	var rows []executionstorage.MySQLMongoProofRow
+	var aliasApproval *MySQLMongoInsightAliasApprovalReceipt
 	dispatchCount := 0
 	families := receipt.Version == executionstorage.MySQLMongoSettledFamilyExportVersion
 	archiveBudget := mysqlMongoIssueArchiveLimit
 	for cursor.Next(ctx) {
+		if id, ok := cursor.Current.Lookup("_id").StringValueOK(); ok && id == mysqlMongoInsightAliasApprovalID {
+			record, err := decodeMySQLMongoInsightAliasApprovalRecord(cursor.Current)
+			if err != nil || aliasApproval != nil || receipt.InsightHistoryVersion != executionstorage.MySQLMongoInsightHistoryVersion {
+				return issueProof, errors.New("MongoDB migration journal has invalid Insight alias approval metadata")
+			}
+			aliasApproval = &record.MySQLMongoInsightAliasApprovalReceipt
+			continue
+		}
 		if key, ok := cursor.Current.Lookup("_id").DocumentOK(); ok {
 			var archived mysqlMongoOriginalIssueBSON
 			idFields, idErr := key.Elements()
@@ -580,6 +589,13 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	if err := cursor.Err(); err != nil || len(rows) != receipt.ProofRowCount || len(issueProof.runIDs) != wantRuns || dispatchCount != receipt.DispatchCount ||
 		len(issueProof.ledger.Attempts) != receipt.IssueDispatchAttemptCount || len(issueProof.ledger.Tasks) != receipt.IssueDispatchTaskCount {
 		return issueProof, errors.New("MongoDB migration journal proof row count differs from its receipt")
+	}
+	// The one terminal Insight approval is journal metadata. Recognize it
+	// independently of the frozen proof count only for its exact handoff.
+	if aliasApproval != nil {
+		if err := verifyMySQLMongoInsightAliasApprovalJournalScope(ctx, journal, receipt, *aliasApproval); err != nil {
+			return issueProof, err
+		}
 	}
 	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
 		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,

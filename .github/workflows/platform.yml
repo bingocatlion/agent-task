@@ -42,6 +42,10 @@ jobs:
             shard: store-1
             runner: ubuntu-latest
           - backend: scylladb
+            profile: scylladb-store-2
+            shard: store-2
+            runner: ubuntu-latest
+          - backend: scylladb
             profile: scylladb-http
             shard: http
             runner: ubuntu-latest
@@ -114,8 +118,8 @@ jobs:
             -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$NATIVE_SCYLLA_SCENARIO"
-      - name: Bind MongoDB and native ScyllaDB coverage to this candidate
-        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.native_scenario
+      - name: Bind MongoDB and ScyllaDB coverage to this candidate
+        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.backend == 'scylladb'
         run: |
           evidence="$RUNNER_TEMP/execution-storage-coverage"
           sha=$(git rev-parse HEAD)
@@ -570,7 +574,7 @@ jobs:
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-workspace; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-store-{0..2} scylladb-http scylladb-workspace; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -590,9 +594,7 @@ jobs:
           done
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
-          for profile in mysql scylladb-store-0 scylladb-store-1 scylladb-http; do
-            profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile/coverage.out")
-          done
+          profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
           for scenario in rework worker-recovery git-checkout; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"

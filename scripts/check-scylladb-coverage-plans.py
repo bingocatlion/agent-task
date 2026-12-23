@@ -32,16 +32,23 @@ def read_plan(root, shard, package):
 
 def main(root):
     package = "agentflow/internal/runstore/scylladb"
-    eligible0, selected0 = read_plan(root, "store-0", package)
-    eligible1, selected1 = read_plan(root, "store-1", package)
-    if eligible0 != eligible1:
-        raise ValueError("ScyllaDB storage shards disagree about eligible tests")
-    if selected0 & selected1 or (selected0 | selected1) != eligible0:
+    inventory = None
+    accounted = set()
+    for offset in range(3):
+        eligible, selected = read_plan(root, f"store-{offset}", package)
+        if inventory is None:
+            inventory = eligible
+        if inventory != eligible:
+            raise ValueError("ScyllaDB storage shards disagree about eligible tests")
+        if accounted & selected:
+            raise ValueError("ScyllaDB storage shards must partition all eligible tests exactly once")
+        accounted.update(selected)
+    if accounted != inventory:
         raise ValueError("ScyllaDB storage shards must partition all eligible tests exactly once")
     eligible_http, selected_http = read_plan(root, "http", "agentflow/internal/httpapi")
     if selected_http != eligible_http:
         raise ValueError("ScyllaDB HTTP shard must include every eligible test")
-    print(f"Verified ScyllaDB coverage plans for {len(eligible0)} storage and {len(eligible_http)} HTTP tests")
+    print(f"Verified ScyllaDB coverage plans for {len(accounted)} storage and {len(eligible_http)} HTTP tests")
 
 
 if __name__ == "__main__":

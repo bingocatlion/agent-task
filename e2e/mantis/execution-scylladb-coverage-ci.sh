@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|http|enqueue}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|enqueue) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
-  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, http or enqueue.\n' >&2; exit 2 ;;
+  *) printf 'Unknown ScyllaDB coverage shard. Use store-0, store-1, store-2, http or enqueue.\n' >&2; exit 2 ;;
 esac
 mkdir -p "$1"
 evidence=$(cd "$1" && pwd -P)
@@ -131,9 +131,13 @@ from pathlib import Path
 
 evidence, scratch = map(Path, sys.argv[1:3])
 shard, package, include, exclude = sys.argv[3:]
-anchors = {
+storage_anchors = {
     "store-0": "TestScyllaExecutionFixedNativeIntermediateApprovalFencesResume",
     "store-1": "TestScyllaExecutionAccountsConcurrentBootstrapAndPrivacy",
+    "store-2": "TestScyllaExecutionWorkflowGenericBundlePrecedenceAndHistory",
+}
+anchors = {
+    **storage_anchors,
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
     "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
 }
@@ -149,7 +153,7 @@ if shard == "enqueue":
     }
     include = "^(" + "|".join(sorted(required)) + ")$"
 else:
-    required = {anchor} if shard == "http" else {anchors["store-0"], anchors["store-1"]}
+    required = {anchor} if shard == "http" else set(storage_anchors.values())
 go = [
     "go", "test", "-mod=readonly", "-p=1", "-count=1", "-timeout=18m", "-json",
     "-covermode=set", "-coverpkg=agentflow/internal/...", "-skip", exclude,
@@ -199,9 +203,10 @@ if list_status or not required <= eligible:
 if shard in {"http", "enqueue"}:
     selected = sorted(eligible)
 else:
-    # Keep one required real test in each half as the eligible corpus grows.
-    offset = int(shard[-1])
-    selected = sorted([anchor, *sorted(eligible - required)[offset::2]])
+    # Each shard owns a real test and one disjoint share of the remaining inventory.
+    offset = list(storage_anchors).index(shard)
+    remaining = sorted(eligible - required)
+    selected = sorted([anchor, *remaining[offset::len(storage_anchors)]])
 write_json("test-plan.json", {
     "shard": shard,
     "package": package,

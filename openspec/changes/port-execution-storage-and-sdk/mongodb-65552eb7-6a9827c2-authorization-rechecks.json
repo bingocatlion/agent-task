@@ -1,0 +1,24 @@
+{
+  "mantis-mongodb-storage-contract": {
+    "source": "65552eb77017ac303c1957aaecf1a655e727e268",
+    "topology": "mongodb-three-member-loopback-tls-after-loss",
+    "passed": 7,
+    "skipped": 0,
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51250212335/job/158307499272"
+  },
+  "mantis-mongodb-auth-quorum-storage-contract": {
+    "source": "65552eb77017ac303c1957aaecf1a655e727e268",
+    "topology": "mongodb-three-member-loopback-x509-scram-after-quorum-recovery",
+    "passed": 7,
+    "skipped": 0,
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51250212335/job/158307499272"
+  },
+  "reverse_authorize": {
+    "source": "6a9827c22c8eff503802664dc982c5c671c3a2eb",
+    "passed": 1,
+    "skipped": 0,
+    "worker_witnesses": 1,
+    "cleanup_exit": 0,
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51253658137/job/158318799934"
+  }
+}

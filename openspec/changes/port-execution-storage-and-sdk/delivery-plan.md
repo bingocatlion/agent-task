@@ -2100,12 +2100,14 @@ Platform 候选 `83062412186470ac0d0f38e5e4135fff78fe858b` 的九份独立回执
 
 有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 
-候选 83062412 的 ScyllaDB 首分片完成了全部用例。51 项通过，3 项均失败于专用键空间清理，容器清理成功。3b946b28 对可恢复的 DROP 短故障仅重试一次，并复查键空间消失。回执增加脱敏故障类别。新候选真库复验待结果。 [分片回执](scylladb-83062412-storage-shard-cleanup-result.json)
+候选 83062412 的 ScyllaDB 首分片完成了全部用例。51 项通过，3 项均失败于专用键空间清理，容器清理成功。3b946b28 对可恢复的 DROP 短故障仅重试一次，并复查键空间消失。回执增加脱敏故障类别。修订后的真库首分片 56 项均通过，清理无异常。新候选真库复验待结果。 [修订分片回执](scylladb-65552eb7-storage-shard-pass-receipt.json) [原分片回执](scylladb-83062412-storage-shard-cleanup-result.json)
 
-Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲突。用例当时尚未执行篡改检查。65552eb7 只在夹具中重试该错误，仍要求实际失败码与两份并发成功回执匹配。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627611) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/51250212335)
+Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲突。用例当时尚未执行篡改检查。65552eb7 只在夹具中重试该错误，仍要求实际失败码与两份并发成功回执匹配。65552eb7 已通过两套三成员 Hub 联测，各七项。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627611) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/51250212335)
 
 两轮物理测试中，第一轮 12 项达到或超过 150 ms，均触发 Runner 版本变化重读。第二轮有 13 项，其中 12 项触发重读。候选 65552eb7 将更新后的 Runner 快照用于下一轮派发授权检查。每轮仍重新校验项目、账户和 Runner 版本。关闭阶段会读取完整 Runner 投影。容量收益仍需与匹配制品实测。候选的四项 Runner 授权竞态已通过单节点真库测试，无跳过，夹具已清理。控制组和候选的 Linux 制品均已构建并核对提交。 [逐请求统计](scylladb-physical-dispatch-retry-tail-receipt.json) [授权竞态与对照制品](https://github.com/bingocatlion/agent-task/actions/runs/51250297812)
 
-候选 a73883d8 加入项目级原生执行证据读取。它复核需求清单、权限和执行版本。证据不完整或超出单次核验范围时，整次读取失败。MR 与 Insight 的交付归因仍待补齐。 [项目证据专项](https://github.com/bingocatlion/agent-task/actions/runs/51252240693)
+候选 a73883d8 加入项目级原生执行证据读取。它复核需求清单、权限和执行版本。证据不完整或超出单次核验范围时，整次读取失败。MR 与 Insight 的交付归因仍待补齐。ScyllaDB 单节点专项通过 12 项，无跳过，已清理夹具。 [项目证据回执](scylladb-a73883d8-native-project-evidence-receipt.json)
 
-候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。 [固定派发专项](https://github.com/bingocatlion/agent-task/actions/runs/51252240693)
+候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。MongoDB 单成员专项通过三项，覆盖权限撤销、混合重放和事务回滚。 [专项回执](mongodb-a73883d8-fixed-dispatch-fence-receipt.json) [容量制品](https://github.com/bingocatlion/agent-task/actions/runs/51253214086)
+
+原生 Issue 反向迁移授权在候选 65552eb7 首次复验失败。添加脱敏定位后，6a9827c2 的专项通过，并取得真实 Worker 授权回执。 [双库复验回执](mongodb-65552eb7-6a9827c2-authorization-rechecks.json)

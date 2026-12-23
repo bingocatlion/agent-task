@@ -14,7 +14,6 @@ import (
 	"agentflow/internal/spacetimelinestore"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var _ spacetimelinestore.Store = (*SpacesRepo)(nil)
@@ -75,16 +74,9 @@ func readSpaceThread(db *gorm.DB, roomID, id string) (domain.SpaceThread, error)
 }
 
 func (r *SpacesRepo) EnsureSpaceThread(ctx context.Context, projectID string, proposed domain.SpaceThread) (domain.SpaceThread, error) {
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Lock the room before resolving either anchor. There is no unique
-		// constraint on run_id or the legacy message anchor in payload.
-		room, err := collaborationRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), proposed.SpaceID)
-		if err != nil {
-			return timelineReadError(err)
-		}
-		if room.ProjectID != projectID {
-			return spacetimelinestore.ErrNotFound
-		}
+	// Serialize both anchor lookups as the legacy schema has no unique
+	// constraint on run_id or the message anchor stored in payload.
+	err := writeCollaborationRoom(r.DB.WithContext(ctx), proposed.SpaceID, projectID, func(tx *gorm.DB, room domain.ChatRoom) error {
 		proposed.Title = strings.TrimSpace(proposed.Title)
 		if proposed.MessageID != "" {
 			existing, title, err := resolveMessageThread(tx, room.ID, proposed.MessageID)
@@ -121,7 +113,7 @@ func (r *SpacesRepo) EnsureSpaceThread(ctx context.Context, projectID string, pr
 			Payload: mustJSON(proposed), Created: timePtr(proposed.CreatedAt)}).Error
 	})
 	if err != nil {
-		return domain.SpaceThread{}, err
+		return domain.SpaceThread{}, timelineReadError(err)
 	}
 	return proposed, nil
 }
@@ -251,14 +243,7 @@ func decodeSpaceTimelineMessage(row chatMessageRow) (domain.ChatMessage, error) 
 }
 
 func (r *SpacesRepo) PostSpaceMessage(ctx context.Context, projectID string, msg domain.ChatMessage) (domain.ChatMessage, error) {
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		room, err := collaborationRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), msg.RoomID)
-		if err != nil {
-			return timelineReadError(err)
-		}
-		if room.ProjectID != projectID {
-			return spacetimelinestore.ErrNotFound
-		}
+	err := writeCollaborationRoom(r.DB.WithContext(ctx), msg.RoomID, projectID, func(tx *gorm.DB, room domain.ChatRoom) error {
 		if msg.ThreadID != "" {
 			if _, err := readSpaceThread(tx, room.ID, msg.ThreadID); err != nil {
 				return err
@@ -275,7 +260,7 @@ func (r *SpacesRepo) PostSpaceMessage(ctx context.Context, projectID string, msg
 			IssueID: msg.IssueID, ThreadID: msg.ThreadID, Payload: mustJSON(msg), Created: timePtr(msg.CreatedAt)}).Error
 	})
 	if err != nil {
-		return domain.ChatMessage{}, err
+		return domain.ChatMessage{}, timelineReadError(err)
 	}
 	return msg, nil
 }

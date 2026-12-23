@@ -3,12 +3,17 @@
 package repo
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/spaceartifactstore"
 	"agentflow/internal/spacetimelinestore"
+
+	"gorm.io/gorm/clause"
 )
 
 func TestSQLiteSpaceTimelineContract(t *testing.T) {
@@ -44,6 +49,9 @@ func testSpaceTimelineContract(t *testing.T, open func() (*Store, error)) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("reject_wrong_project_with_room_locked", func(t *testing.T) {
+		testCollaborationWritesRejectWrongProject(t, first, peer, roomID, strings.ToUpper(projectID))
+	})
 	stamp := time.Date(2026, 2, 3, 16, 0, 0, 0, time.UTC)
 	// An older main-timeline row may have a NULL thread column.
 	origin := domain.ChatMessage{ID: "contract-origin", RoomID: roomID, Body: "Older main message", Kind: domain.ChatKindText, CreatedAt: stamp}
@@ -160,5 +168,32 @@ func testSpaceTimelineContract(t *testing.T, open func() (*Store, error)) {
 	msg.ID = "contract-thread-new"
 	if _, err := store.PostSpaceMessage(ctx, projectID, msg); err != nil {
 		t.Fatalf("post recovered after new message ID: %v", err)
+	}
+}
+
+func testCollaborationWritesRejectWrongProject(t *testing.T, first, peer *Store, roomID, wrongProject string) {
+	t.Helper()
+	held := first.DB.WithContext(t.Context()).Begin()
+	if held.Error != nil {
+		t.Fatal(held.Error)
+	}
+	defer held.Rollback()
+	if _, err := collaborationRoom(held.Clauses(clause.Locking{Strength: "UPDATE"}), roomID); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	thread := domain.SpaceThread{ID: "denied-thread", SpaceID: roomID, Title: "Denied"}
+	if _, err := peer.EnsureSpaceThread(ctx, wrongProject, thread); !errors.Is(err, spacetimelinestore.ErrNotFound) {
+		t.Fatalf("wrong project thread write waited for the locked room or changed it: %v", err)
+	}
+	message := domain.ChatMessage{ID: "denied-message", RoomID: roomID, Kind: domain.ChatKindText, Body: "Denied"}
+	if _, err := peer.PostSpaceMessage(ctx, wrongProject, message); !errors.Is(err, spacetimelinestore.ErrNotFound) {
+		t.Fatalf("wrong project message write waited for the locked room or changed it: %v", err)
+	}
+	artifact := domain.SpaceArtifact{ID: "denied-artifact", SpaceID: roomID, Kind: "doc", Title: "Denied"}
+	if _, err := peer.WriteSpaceArtifact(ctx, wrongProject, artifact, 0, nil); !errors.Is(err, spaceartifactstore.ErrNotFound) {
+		t.Fatalf("wrong project artifact write waited for the locked room or changed it: %v", err)
 	}
 }

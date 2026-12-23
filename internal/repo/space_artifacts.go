@@ -92,18 +92,10 @@ func spaceArtifactReadError(err error) error {
 }
 
 func (r *SpacesRepo) WriteSpaceArtifact(ctx context.Context, projectID string, item domain.SpaceArtifact, baseVersion int, announcement *domain.ChatMessage) (domain.SpaceArtifact, error) {
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		room, err := collaborationRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), item.SpaceID)
-		if err != nil {
-			return spaceArtifactReadError(err)
-		}
-		if room.ProjectID != projectID {
-			return spaceartifactstore.ErrNotFound
-		}
-
+	err := writeCollaborationRoom(r.DB.WithContext(ctx), item.SpaceID, projectID, func(tx *gorm.DB, room domain.ChatRoom) error {
 		now := time.Now().UTC()
 		var row spaceArtifactRow
-		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", item.ID).Take(&row).Error
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", item.ID).Take(&row).Error
 		creating := errors.Is(err, gorm.ErrRecordNotFound)
 		switch {
 		case creating:
@@ -143,7 +135,7 @@ func (r *SpacesRepo) WriteSpaceArtifact(ctx context.Context, projectID string, i
 		return touchCollaborationRoom(tx, room, now)
 	})
 	if err != nil {
-		return domain.SpaceArtifact{}, err
+		return domain.SpaceArtifact{}, spaceArtifactReadError(err)
 	}
 	return item, nil
 }

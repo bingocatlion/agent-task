@@ -9,6 +9,7 @@ import (
 	"agentflow/internal/domain"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // RoomsRepo stores project group chats and their messages.
@@ -66,6 +67,31 @@ func collaborationRoom(db *gorm.DB, id string) (domain.ChatRoom, error) {
 		return domain.ChatRoom{}, fmt.Errorf("collaboration room %q has inconsistent scope", id)
 	}
 	return room, nil
+}
+
+// writeCollaborationRoom rejects a wrong project before opening a write
+// transaction, then rechecks that scope on the locked room. The audited
+// SQLite writer begins IMMEDIATE before its first read. MySQL and PostgreSQL
+// acquire a row lock before the command reads its dependent state.
+func writeCollaborationRoom(db *gorm.DB, roomID, projectID string, write func(*gorm.DB, domain.ChatRoom) error) error {
+	if _, err := projectCollaborationRoom(db, roomID, projectID); err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		room, err := projectCollaborationRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), roomID, projectID)
+		if err != nil {
+			return err
+		}
+		return write(tx, room)
+	})
+}
+
+func projectCollaborationRoom(db *gorm.DB, roomID, projectID string) (domain.ChatRoom, error) {
+	room, err := collaborationRoom(db.Where("project_id = ?", projectID), roomID)
+	if err == nil && room.ProjectID != projectID {
+		return domain.ChatRoom{}, gorm.ErrRecordNotFound
+	}
+	return room, err
 }
 
 func touchCollaborationRoom(db *gorm.DB, room domain.ChatRoom, now time.Time) error {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"agentflow/internal/accountstore"
@@ -37,6 +38,7 @@ type BusinessReportScopesRepo struct {
 	assignments *BusinessDomainAssignmentsRepo
 	accounts    *AccountsRepo
 	owners      string
+	catalog     *businessReportProjectIndex
 }
 
 func OpenBusinessReportScopesRepo(ctx context.Context, session *gocql.Session, keyspace string) (*BusinessReportScopesRepo, error) {
@@ -48,7 +50,11 @@ func OpenBusinessReportScopesRepo(ctx context.Context, session *gocql.Session, k
 	if err != nil {
 		return nil, err
 	}
-	return &BusinessReportScopesRepo{assignments: assignments, accounts: accounts, owners: qualifiedTable(keyspace, projectCandidateTable)}, nil
+	repo := &BusinessReportScopesRepo{assignments: assignments, accounts: accounts, owners: qualifiedTable(keyspace, projectCandidateTable)}
+	if assignments.domains.reportCatalog {
+		repo.catalog = newBusinessReportProjectIndex(session, keyspace)
+	}
+	return repo, nil
 }
 
 type businessReportRevision struct {
@@ -126,13 +132,14 @@ func (r *BusinessReportScopesRepo) readScope(ctx context.Context, selection stri
 	}
 	result.account = businessReportRevision{version: account.version, operation: account.operation, nonce: account.nonce}
 	admin := actor.AllowlistedAdmin || domain.IsPlatformAdmin(account.identity())
-	if admin && (selection == "all" || selection == "unclassified") {
+	global := admin && (selection == "all" || selection == "unclassified")
+	if global && r.catalog == nil {
 		return result, errBusinessReportProjectCatalog
 	}
 	if err := r.readReportDomains(ctx, selection, actor.UserID, admin, &result); err != nil {
 		return result, err
 	}
-	if err := r.readReportProjects(ctx, selection, actor.UserID, &result); err != nil {
+	if err := r.readReportProjects(ctx, selection, actor.UserID, global, &result); err != nil {
 		return result, errors.Join(errBusinessReportScopeUnavailable, err)
 	}
 	return result, nil
@@ -190,32 +197,18 @@ func (r *BusinessReportScopesRepo) readReportDomains(ctx context.Context, select
 	return nil
 }
 
-func (r *BusinessReportScopesRepo) readReportProjects(ctx context.Context, selection string, user int64, result *businessReportScopeRead) error {
+func (r *BusinessReportScopesRepo) readReportProjects(ctx context.Context, selection string, user int64, global bool, result *businessReportScopeRead) error {
+	if global {
+		if err := r.readProjectCatalog(ctx, result); err != nil {
+			return err
+		}
+	} else if err := r.readScopedProjectCandidates(ctx, selection, user, result); err != nil {
+		return err
+	}
 	all := make(map[string]struct{})
-	collect := func(scope, query string, key any) error {
-		rows := r.assignments.session.QueryWithContext(ctx, query, key).Consistency(gocql.LocalQuorum).
-			RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(projectPageSize).Iter()
-		var id string
-		ids := make([]string, 0)
-		for rows.Scan(&id) {
-			if !validProjectID(id) {
-				return errors.Join(errBusinessDomainState, rows.Close())
-			}
-			ids = append(ids, id)
+	for _, ids := range result.candidates {
+		for _, id := range ids {
 			all[id] = struct{}{}
-		}
-		slices.Sort(ids)
-		result.candidates[scope] = ids
-		return rows.Close()
-	}
-	if selection == "all" || selection == "unclassified" {
-		if err := collect("unclassified", "SELECT project_id FROM "+r.owners+" WHERE user_id=?", user); err != nil {
-			return err
-		}
-	}
-	for _, value := range result.scope.Domains {
-		if err := collect(value.ID, "SELECT project_id FROM "+r.assignments.candidates+" WHERE domain_id=?", value.ID); err != nil {
-			return err
 		}
 	}
 	ids := slices.Collect(maps.Keys(all))
@@ -241,20 +234,20 @@ func (r *BusinessReportScopesRepo) readReportProjects(ctx context.Context, selec
 		if project.version == 0 || !project.archived.IsZero() {
 			continue
 		}
-		if project.currentDomain == "" {
-			if selection != "all" && selection != "unclassified" || project.owner != user {
+		if global {
+			if selection == "unclassified" && project.currentDomain != "" {
 				continue
 			}
-			if _, listed := slices.BinarySearch(result.candidates["unclassified"], id); !listed {
+			if _, known := result.domains[project.currentDomain]; project.currentDomain != "" && !known {
 				return errBusinessDomainState
 			}
 		} else {
-			candidates, authorized := result.candidates[project.currentDomain]
-			if !authorized {
-				continue
+			listed, err := reportProjectVisibleInScopedCandidates(result.candidates, selection, user, id, project)
+			if err != nil {
+				return err
 			}
-			if _, listed := slices.BinarySearch(candidates, id); !listed {
-				return errBusinessDomainState
+			if !listed {
+				continue
 			}
 		}
 		result.scope.Projects = append(result.scope.Projects, domain.Project{ID: id, Name: project.name, BusinessDomainID: project.currentDomain})
@@ -263,4 +256,69 @@ func (r *BusinessReportScopesRepo) readReportProjects(ctx context.Context, selec
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
 	return nil
+}
+
+func (r *BusinessReportScopesRepo) readProjectCatalog(ctx context.Context, result *businessReportScopeRead) error {
+	var buckets [businessReportProjectBuckets][]string
+	group, readCtx := errgroup.WithContext(ctx)
+	group.SetLimit(projectReadParallelism)
+	for bucket := range buckets {
+		group.Go(func() error {
+			return r.catalog.walkBucket(readCtx, bucket, func(id string) { buckets[bucket] = append(buckets[bucket], id) })
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	for bucket, ids := range buckets {
+		result.candidates[strconv.Itoa(bucket)] = ids
+	}
+	return nil
+}
+
+func (r *BusinessReportScopesRepo) readScopedProjectCandidates(ctx context.Context, selection string, user int64, result *businessReportScopeRead) error {
+	collect := func(scope, query string, key any) error {
+		rows := r.assignments.session.QueryWithContext(ctx, query, key).Consistency(gocql.LocalQuorum).
+			RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(projectPageSize).Iter()
+		var id string
+		ids := make([]string, 0)
+		for rows.Scan(&id) {
+			if !validProjectID(id) {
+				return errors.Join(errBusinessDomainState, rows.Close())
+			}
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		result.candidates[scope] = ids
+		return rows.Close()
+	}
+	if selection == "all" || selection == "unclassified" {
+		if err := collect("unclassified", "SELECT project_id FROM "+r.owners+" WHERE user_id=?", user); err != nil {
+			return err
+		}
+	}
+	for _, value := range result.scope.Domains {
+		if err := collect(value.ID, "SELECT project_id FROM "+r.assignments.candidates+" WHERE domain_id=?", value.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func reportProjectVisibleInScopedCandidates(candidates map[string][]string, selection string, user int64, id string, project businessDomainProject) (bool, error) {
+	key := project.currentDomain
+	if key == "" {
+		if (selection != "all" && selection != "unclassified") || project.owner != user {
+			return false, nil
+		}
+		key = "unclassified"
+	}
+	list, authorized := candidates[key]
+	if !authorized {
+		return false, nil
+	}
+	if _, listed := slices.BinarySearch(list, id); !listed {
+		return false, errBusinessDomainState
+	}
+	return true, nil
 }

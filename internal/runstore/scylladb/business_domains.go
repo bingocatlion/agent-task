@@ -36,9 +36,10 @@ var (
 // configuration is low-churn metadata; co-locating ID and exact-name entries
 // keeps a rename and both name claims in one bounded conditional batch.
 type BusinessDomainsRepo struct {
-	session     *gocql.Session
-	table       string
-	assignments bool
+	session       *gocql.Session
+	table         string
+	assignments   bool
+	reportCatalog bool
 }
 
 var _ projectstore.BusinessDomainCatalog = (*BusinessDomainsRepo)(nil)
@@ -52,11 +53,12 @@ func OpenBusinessDomainsRepo(ctx context.Context, session *gocql.Session, keyspa
 		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")
 	}
 	last := audit.History[audit.Version-1]
-	assignments := isBusinessDomainAssignmentCatalogRelease(last)
+	reportCatalog := isBusinessReportProjectCatalogRelease(last)
+	assignments := isBusinessDomainAssignmentCatalogRelease(last) || reportCatalog
 	if !assignments && !isBusinessDomainCatalogRelease(last) {
 		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")
 	}
-	return &BusinessDomainsRepo{session: session, table: qualifiedTable(keyspace, businessDomainTable), assignments: assignments}, nil
+	return &BusinessDomainsRepo{session: session, table: qualifiedTable(keyspace, businessDomainTable), assignments: assignments, reportCatalog: reportCatalog}, nil
 }
 
 type businessDomainRecord struct {

@@ -27,15 +27,15 @@ func assignmentCAS(session *gocql.Session, ctx context.Context, query string, ar
 		DefaultTimestamp(false).RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).MapScanCAS(make(map[string]any))
 }
 
-func (r *BusinessDomainsRepo) assignmentBatch(ctx context.Context) *gocql.Batch {
-	batch := r.session.BatchWithContext(ctx, gocql.LoggedBatch).SerialConsistency(gocql.LocalSerial).
+func newBusinessCatalogBatch(session *gocql.Session, ctx context.Context) *gocql.Batch {
+	batch := session.BatchWithContext(ctx, gocql.LoggedBatch).SerialConsistency(gocql.LocalSerial).
 		DefaultTimestamp(false).RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0})
 	batch.SetConsistency(gocql.LocalQuorum)
 	return batch
 }
 
-func (r *BusinessDomainsRepo) applyAssignmentBatch(batch *gocql.Batch) (bool, error) {
-	applied, rows, err := r.session.MapExecuteBatchCAS(batch, make(map[string]any))
+func applyBusinessCatalogBatch(session *gocql.Session, batch *gocql.Batch) (bool, error) {
+	applied, rows, err := session.MapExecuteBatchCAS(batch, make(map[string]any))
 	if rows != nil {
 		err = errors.Join(err, rows.Close())
 	}
@@ -73,12 +73,12 @@ func (r *BusinessDomainsRepo) reserveAssignment(ctx context.Context, request Bus
 	if found {
 		return errBusinessDomainReservation
 	}
-	batch := r.assignmentBatch(ctx)
+	batch := newBusinessCatalogBatch(r.session, ctx)
 	batch.Query("UPDATE "+r.table+" SET assignment_reservation=? WHERE catalog=? AND entry_kind=? AND entry_key=? IF active=true AND assignment_reservation=null",
 		payload, businessDomainPartition, businessDomainEntry, request.TargetID)
 	batch.Query("INSERT INTO "+r.table+" (catalog,entry_kind,entry_key,payload,active) VALUES (?,?,?,?,true) IF NOT EXISTS",
 		businessDomainPartition, businessDomainAssignmentReservation, request.reservationID(), payload)
-	applied, err := r.applyAssignmentBatch(batch)
+	applied, err := applyBusinessCatalogBatch(r.session, batch)
 	if applied && err == nil {
 		return nil
 	}
@@ -113,12 +113,12 @@ func (r *BusinessDomainsRepo) finishAssignment(ctx context.Context, request Busi
 			applied, err = assignmentCAS(r.session, ctx, "INSERT INTO "+r.table+" (catalog,entry_kind,entry_key,payload,active) VALUES (?,?,?,?,false) IF NOT EXISTS",
 				businessDomainPartition, businessDomainAssignmentReservation, request.reservationID(), payload)
 		} else {
-			batch := r.assignmentBatch(ctx)
+			batch := newBusinessCatalogBatch(r.session, ctx)
 			batch.Query("UPDATE "+r.table+" SET assignment_reservation=null WHERE catalog=? AND entry_kind=? AND entry_key=? IF assignment_reservation=?",
 				businessDomainPartition, businessDomainEntry, request.TargetID, payload)
 			batch.Query("UPDATE "+r.table+" SET active=false WHERE catalog=? AND entry_kind=? AND entry_key=? IF payload=? AND active=true",
 				businessDomainPartition, businessDomainAssignmentReservation, request.reservationID(), payload)
-			applied, err = r.applyAssignmentBatch(batch)
+			applied, err = applyBusinessCatalogBatch(r.session, batch)
 		}
 		if applied && err == nil {
 			return nil

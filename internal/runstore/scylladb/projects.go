@@ -42,6 +42,7 @@ type ProjectsRepo struct {
 	resourceIDs         string
 	repositoryDirectory string
 	workerClaims        workerClaimAuthority
+	reportCatalog       *businessReportProjectIndex
 	membershipReads     closedReadCohort[string, projectRecordRead]
 	projectReads        closedReadCohort[string, projectRecordRead]
 }
@@ -54,10 +55,14 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 	if audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB execution project catalog requires explicit upgrade")
 	}
-	return &ProjectsRepo{session: session, projects: qualifiedTable(keyspace, projectTable),
+	repo := &ProjectsRepo{session: session, projects: qualifiedTable(keyspace, projectTable),
 		candidates: qualifiedTable(keyspace, projectCandidateTable), resourceIDs: qualifiedTable(keyspace, projectResourceIDsTable),
 		repositoryDirectory: qualifiedTable(keyspace, repositoryDirectoryTable),
-		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version)}, nil
+		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version)}
+	if audit.Version > 0 && audit.Version == len(audit.History) && isBusinessReportProjectCatalogRelease(audit.History[audit.Version-1]) {
+		repo.reportCatalog = newBusinessReportProjectIndex(session, keyspace)
+	}
+	return repo, nil
 }
 
 type projectRecord struct {

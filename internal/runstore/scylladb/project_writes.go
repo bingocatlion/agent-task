@@ -188,6 +188,11 @@ func (r *ProjectsRepo) replaceProject(ctx context.Context, current, next project
 		return false, err
 	}
 	if current.version == 0 {
+		if r.reportCatalog != nil {
+			if err := r.reportCatalog.prepareCandidate(ctx, next.id); err != nil {
+				return false, err
+			}
+		}
 		query := `INSERT INTO ` + r.projects + ` (project_id, owner_user_id, members, roster_version, project_version,
 			operation_id, archived_at, archived_by, created_at, updated_at, settings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) IF NOT EXISTS`
 		return r.commitProject(ctx, next, query, next.id, next.ownerID, members, next.rosterVersion, next.version, next.operation,

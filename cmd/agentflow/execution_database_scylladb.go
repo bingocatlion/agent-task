@@ -17,13 +17,14 @@ const executionScyllaEnv = "MANTIS_EXECUTION_SCYLLADB_"
 const executionScyllaIssueDispatchUpgrade = "upgrade-scylladb-issue-dispatch"
 const executionScyllaBusinessDomainUpgrade = "upgrade-scylladb-business-domains"
 const executionScyllaBusinessDomainAssignmentUpgrade = "upgrade-scylladb-business-domain-assignments"
+const executionScyllaBusinessReportProjectUpgrade = "upgrade-scylladb-business-report-project-catalog"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
 	switch action {
-	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade:
+	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", or " + executionScyllaBusinessDomainAssignmentUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", or " + executionScyllaBusinessReportProjectUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -45,6 +46,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaBusinessDomainAssignmentUpgrade {
 		return scylladb.ApplyBusinessDomainAssignmentCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaBusinessReportProjectUpgrade {
+		return scylladb.ApplyBusinessReportProjectCatalog(ctx, session, config.Keyspace)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

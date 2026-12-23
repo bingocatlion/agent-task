@@ -1,0 +1,31 @@
+{
+  "previous_platform_run": 51221116856,
+  "previous_candidate": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+  "previous_store_0_job": 158211142421,
+  "previous_coverage_job": 158228233186,
+  "matched_pass_control_job": 158189284648,
+  "previous_inventory": 155,
+  "previous_shard_selected": 78,
+  "previous_shard_passed": 71,
+  "previous_shard_failed_tests": [
+    "TestScyllaExecutionAssetMCPBatchAndPackageScope",
+    "TestScyllaExecutionFixedNativeCancelTakeover",
+    "TestScyllaExecutionProjectAutoCancellationRecoversUnobservedHeldReceipt",
+    "TestScyllaExecutionRunnerSessionRotationAndCurrentDaemonFence"
+  ],
+  "previous_shard_missing_results": 3,
+  "suite_timeout_minutes": 18,
+  "timeout_active_test": "TestScyllaExecutionWorkflowGenericBundlePrecedenceAndHistory",
+  "timeout_active_test_elapsed_seconds_approx": 11,
+  "coverage_aggregate_produced": false,
+  "next_candidate": "2b3e8d34a8902b2b0632993643ad48e16673ea56",
+  "next_platform_run": 51236426810,
+  "archived_inventory_split": [
+    52,
+    52,
+    51
+  ],
+  "local_runner_contract_tests_passed": 14,
+  "go_statement_gate_percent": 84.8,
+  "same_candidate_verification_pending": true
+}

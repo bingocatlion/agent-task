@@ -9,6 +9,7 @@
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
   - 定时任务权限的 5 项双库与兼容回归已通过。绑定执行人失去当前项目写权限、或权限库读失败时，任务会在打开会话前停止。旧任务从选定库查当前负责人。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
+  - 候选 68389d48 把关系库业务域报表的项目范围读取改用可返回错误的仓储接口。空范围继续显示零值汇总。项目目录不可用或数据损坏时返回 503，即使此前已有缓存。SQLite 发布库用例和 HTTP 回归已纳入下一次 Platform CI。
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -31,6 +32,8 @@
   - 历史报表和原始交付逆向回迁首轮在 CLI 构建中止。归档补丁调用的凭据错误函数名与 Platform 基线不一致。已改用现有的 503 响应函数，两组真库验收已重新提交。 [历史报表双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208357742) [原始交付三库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208356846)
   - 历史报表原生 CLI 已通过构建和参数校验。CLI 拒绝混用历史 MR 指标与冻结 Insight 身份导出。同时核对三项回迁 Worker 配置均会在连接数据库前拒绝报表启动。候选 69a5ff08 的 20 个认证迁移作业已通过。新增的 16 项历史迁移与回迁和原有 4 项一同通过，包括 5 项历史 HTTP 场景与原始交付逆向回迁。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970/job/158185014412) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51214566801)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - 候选 ee80ef38 实现业务域目录并增加显式审计升级。普通目录与已导入 Issue 的历史目录各使用独立升级路径。权威目录通过同分区条件写校验当前版本与名称唯一性。项目归属、报表与 API 接线仍开放。
+  - 候选 2d714d99 加入 ScyllaDB 项目归属持久化。目标域预留与停用互斥，项目行条件写同时提交新归属和待归档审计。原操作可以幂等归档或在项目行记录中止后释放预留。可选目录升级沿用发布审计，项目归属与报表暂未登记 HTTP 和 SDK 路由。两组归属及迁移回归待同候选真库复验。 [Platform 复验](https://github.com/bingocatlion/agent-task/actions/runs/51237389599)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -62,6 +65,7 @@
   - 候选 13d0b723 的 Linux Execution 与 Runner 已在三台物理 MongoDB 8.0.32 节点实测。100 项并发 20 的原运行和同键重放全部核对，新派发服务端 p95 为 103.983 ms，同键重放 15.871 ms。严格低于 100 ms 的容量门禁仍未通过。新派发的准入等待 p95 为 71.774 ms，MongoDB 事务 p95 为 21.664 ms。停主后同一观察 API 读回原运行，失去多数派时四类请求均收到结构化 503，恢复后同一 Runner 共结算 102 项。令牌撤销与三机夹具清理已经验证。 [三机验收回执](mongodb-rf3-13d0b723-package-capacity-and-recovery-receipt.json)
   - 同一候选在三台物理 ScyllaDB RF3 节点完成两轮 100 项、并发 20。夹具每节点使用 6 GiB、4 分片。新派发服务端 p95 为 165.494、173.814 ms，超过 150 ms。p99 为 173.301、179.470 ms，均低于 200 ms，同键重放也达标。两轮 200 项全部按原 Run ID 结算。失去多数派时四类请求返回结构化 503。恢复后同一 Writer 和 Runner 共核对 201 项结算。令牌撤销、原节点身份、三机清理与 AIO 恢复均已验证。 [三机验收回执](scylladb-rf3-13d0b723-package-capacity-and-recovery-receipt.json)
   - MongoDB 预热对照在准备制品时因 WireGuard 跳板断连而中止，未启动第二套数据库。隧道恢复后核对三机临时目录已移除，同时清理本批次在 Server3 创建的三个制品缓存。两库恢复验收可追溯，容量门禁维持开放，本批次验收机可以释放。 [服务器释放回执](rf3-13d0b723-server-release-receipt.json)
+  - 候选 13d0b723 的 ScyllaDB 存储分片在整组 18 分钟超时前通过 71 项，另有 4 项提前失败、3 项未产生结果。最后活跃用例启动约 11 秒，并无该用例单独卡住的证据。此次 Go 汇总未生成。下一候选按完整清单拆成三个分片，仅回传失败源文件名和行号。14 项分片校验通过，84.8% 门槛及测试超时保持。 [诊断回执](scylladb-coverage-three-shard-diagnostics-receipt.json) [同一候选 Platform 复验](https://github.com/bingocatlion/agent-task/actions/runs/51236426810)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
   - PostgreSQL 回切授权与撤销的同提交原生 CLI 验收均通过，各 5 个测试事件，夹具均正常清理。授权核对真实 Worker 心跳和候选写入。撤销核对两套 MySQL 保持停写时，PostgreSQL 恢复写入。两套覆盖资料已核对到执行存储的确切源码路径，整仓汇总配置通过原回执复核。正式纳入同次 Platform CI 待新候选复验。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)

@@ -61,14 +61,18 @@
     }
   },
   "whole_repository": {
-    "latest_aggregated_run": 51174052859,
-    "covered": 127175,
+    "run": 51201750057,
+    "job": 158162184706,
+    "candidate_sha": "1960f004db5c0247841505800e943038f1e5d6f5",
+    "covered": 127990,
     "statements": 154033,
-    "percent": 82.5635,
+    "percent": 83.0926,
     "gate_percent": 84.8,
-    "pending_run": 51201750057,
-    "pending_sha": "1960f004db5c0247841505800e943038f1e5d6f5",
-    "pending_run_notification": {
+    "remaining_statements": 2630,
+    "covered_increase": 815,
+    "previous_run": 51174052859,
+    "per_file_sha256": "aded9aad8011988840835b7f6317b3c2ab531fa85ce292d1e502295630476443",
+    "relay_issue": {
       "job": 158146289039,
       "real_runner_review_and_checklist": "success",
       "sqlite_postgresql_tls_mysql_receipts": "success",
@@ -77,7 +81,9 @@
       "job_time_budget_minutes": 10,
       "next_candidate_mitigation": "dad60a96",
       "next_candidate_time_budget_minutes": 20
-    }
+    },
+    "next_integrated_run": 51207132581,
+    "next_integrated_sha": "dad60a9642113aab2f13182bb2b5e2ec3ded7506"
   },
   "postgresql_reverse_handoff": {
     "run": 51198708884,
@@ -268,6 +274,55 @@
       "v2-populated",
       "v3-empty",
       "v3-populated"
+    ],
+    "results": [
+      {
+        "mode": "mr-lineage-populated",
+        "job": 158155904285,
+        "test": "TestMySQLMongoMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 20
+      },
+      {
+        "mode": "mr-lineage-empty",
+        "job": 158155904731,
+        "test": "TestMySQLMongoEmptyMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 17
+      },
+      {
+        "mode": "mr-repository-anchors-empty",
+        "job": 158155904760,
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 17
+      },
+      {
+        "mode": "mr-repository-anchors-populated",
+        "job": 158155904762,
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 22
+      }
     ]
+  },
+  "history_http_candidate": {
+    "run": 51206957998,
+    "candidate_sha": "45501279250703c1cb74059b15d1756cab85fe40",
+    "modes": [
+      "mr-empty",
+      "mr-populated",
+      "mr-older",
+      "insight-empty",
+      "insight-populated"
+    ]
+  },
+  "original_delivery_inverse_candidate": {
+    "run": 51206714074,
+    "candidate_sha": "88040dda61afbd600738930bf314ded9e3f769c5"
   }
 }

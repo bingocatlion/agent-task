@@ -25,7 +25,8 @@
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
   - MySQL 到 MongoDB 的 MR 与 Insight 离线历史归档均通过认证双库验收。同提交原生 CLI 验证原始记录范围、暂存重放、独立核验和篡改拒绝。报表接线、原需求清单和冻结源重放已形成研发候选。原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
-  - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景已启动复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
+  - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景均已通过认证双库复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
+  - 历史 MR 与冻结 Insight 的 HTTP 接入已形成干净源码候选，5 种独立双库场景已启动。原始交付证据的逆向回迁另启三库真测。 [历史报表真库验证](https://github.com/bingocatlion/agent-task/actions/runs/51206957998) [原始交付回迁](https://github.com/bingocatlion/agent-task/actions/runs/51206714074)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -46,6 +47,7 @@
   - ScyllaDB 检查点返工专项通过，原存储分片 77 项通过，两个夹具均正常清理。MongoDB 隔离 HTTP 有 12 项通过事件，14 个指定文件均有覆盖。隔离存储套件记录 172 项通过事件。另有 11 项失败均触及测试数据库删除超时。测试结束时 mongod 仍在运行，两组 OOM 计数均为 0。夹具在 15 秒退出等待到期后主动强制终止。三分片使用全新副本集，185 项通过。另有 3 项主节点切换用例由多成员作业负责。汇总核对 188 项全量清单，各夹具清理通过。整仓 Platform CI 已对 1960f004 启动，Go 门槛保持 84.8%。 [ScyllaDB 原分片](https://github.com/bingocatlion/agent-task/actions/runs/51194221959/job/158120743327) [MongoDB 诊断](https://github.com/bingocatlion/agent-task/actions/runs/51196300389) [MongoDB 三分片复验](https://github.com/bingocatlion/agent-task/actions/runs/51200630475) [下一轮整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51201750057) [隔离复验回执](native-storage-isolated-recovery-51196300389-receipt.json)
   - 执行引擎和助手通过 4 项 Linux 回归。已验证自修正耗尽后进入审批、跳过预览时保留交付物。也验证了会话保持原模型提供方、共享 Runner 使用当前成员凭据。 [定向回归](https://github.com/bingocatlion/agent-task/actions/runs/51198920431/job/158136681331)
   - 本轮整仓 CI 的真实 Runner 回写和三库通知回执已通过。最后一组 MySQL 竞态用例启动 27 秒后，作业在 10 分钟总时限处取消。后续候选把这条组合流程的预算调整为 20 分钟，全部验收用例保留。 [通知作业](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158146289039)
+  - 候选 1960f004 的同次 Platform CI 汇总为 83.0926%（127,990/154,033）。新增 815 条覆盖语句，距 84.8% 门槛还差 2,630 条。新候选 dad60a96 已启动同次复验，纳入 PostgreSQL 回切授权与撤销覆盖率及通知时限修正。 [覆盖率汇总](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158162184706) [下一轮整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51207132581) [逐文件统计回执](platform-go-integrated-coverage-83-0926-receipt.json)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
   - PostgreSQL 回切授权与撤销的同提交原生 CLI 验收均通过，各 5 个测试事件，夹具均正常清理。授权核对真实 Worker 心跳和候选写入。撤销核对两套 MySQL 保持停写时，PostgreSQL 恢复写入。两套覆盖资料已核对到执行存储的确切源码路径，整仓汇总配置通过原回执复核。正式纳入同次 Platform CI 待新候选复验。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)
 

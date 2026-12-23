@@ -57,3 +57,17 @@ type Store interface {
 	ExecutionWriter
 	InsightExecutions(context.Context, domain.AnalyticsFilter) ([]Execution, error)
 }
+
+// ManagementActor comes from authenticated server identity and local admin policy.
+type ManagementActor struct {
+	UserID           int64
+	LoginName        string
+	AllowlistedAdmin bool
+}
+
+// AuthorizedSourceManagement rechecks the actor in the selected authority.
+type AuthorizedSourceManagement interface {
+	InsightSourcesForActor(context.Context, ManagementActor, string) ([]domain.InsightSource, error)
+	CreateInsightSourceForActor(context.Context, ManagementActor, domain.InsightSource, string) error
+	RevokeInsightSourceForActor(context.Context, ManagementActor, string, time.Time) error
+}

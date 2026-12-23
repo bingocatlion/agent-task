@@ -32,6 +32,10 @@ func isInsightProjectHistoryCatalogRelease(release executionstorage.Migration) b
 	return release.Filename == insightProjectHistoryCatalogFilename(release.Version)
 }
 
+func hasInsightProjectHistoryCatalogRelease(last executionstorage.Migration) bool {
+	return isInsightProjectHistoryCatalogRelease(last) || isInsightManagementCatalogRelease(last)
+}
+
 func extendInsightProjectHistoryCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isInsightSourceHistoryCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB Insight project history catalog predecessor")

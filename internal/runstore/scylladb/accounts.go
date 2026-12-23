@@ -47,6 +47,7 @@ type AccountsRepo struct {
 	session               *gocql.Session
 	table, bootstrapTable string
 	bootstrapClosed       atomic.Bool
+	insightManagement     *insightManagementAuthority
 	identityReads         closedReadCohort[int64, accountIdentitySnapshot]
 }
 
@@ -58,8 +59,12 @@ func OpenAccountsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 	if audit.Version < 2 || audit.Version != audit.TargetVersion {
 		return nil, errors.New("ScyllaDB execution accounts require a current execution catalog")
 	}
-	return &AccountsRepo{session: session, table: qualifiedTable(keyspace, accountsTable),
-		bootstrapTable: qualifiedTable(keyspace, accountBootstrapTable)}, nil
+	repo := &AccountsRepo{session: session, table: qualifiedTable(keyspace, accountsTable),
+		bootstrapTable: qualifiedTable(keyspace, accountBootstrapTable)}
+	if audit.Version == len(audit.History) && isInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
+		repo.insightManagement = newInsightManagementAuthority(session, keyspace)
+	}
+	return repo, nil
 }
 
 type accountProfile struct {
@@ -294,6 +299,13 @@ func (r *AccountsRepo) writeAccount(ctx context.Context, row accountRow, credent
 		}
 	}
 	var applied bool
+	var insightCondition string
+	if r.insightManagement != nil && row.version > 0 {
+		if err := r.insightManagement.settle(ctx, r.insightManagement.accountSlot(row.id)); err != nil {
+			return false, err
+		}
+		insightCondition = " AND insight_management_guard=null"
+	}
 	switch {
 	case row.version == 0:
 		query := `INSERT INTO ` + r.table + ` (account_id, canonical_login, account_kind, account_state, account_version,
@@ -301,11 +313,11 @@ func (r *AccountsRepo) writeAccount(ctx context.Context, row accountRow, credent
 		applied, err = r.cas(ctx, query, row.id, row.canonical, row.kind, row.state, int64(1), row.nonce, operation, profile, row.hash)
 	case credentials:
 		query := `UPDATE ` + r.table + ` SET account_kind = ?, account_state = ?, account_version = ?, account_nonce = ?,
-			operation_id = ?, profile = ?, password_hash = ? WHERE account_id = ? IF account_version = ? AND canonical_login = ?`
+			operation_id = ?, profile = ?, password_hash = ? WHERE account_id = ? IF account_version = ? AND canonical_login = ?` + insightCondition
 		applied, err = r.cas(ctx, query, row.kind, row.state, row.version+1, row.nonce, operation, profile, row.hash, row.id, row.version, row.canonical)
 	default:
 		query := `UPDATE ` + r.table + ` SET account_state = ?, account_version = ?, operation_id = ?, profile = ?
-			WHERE account_id = ? IF account_version = ? AND account_nonce = ?`
+			WHERE account_id = ? IF account_version = ? AND account_nonce = ?` + insightCondition
 		applied, err = r.cas(ctx, query, row.state, row.version+1, operation, profile, row.id, row.version, row.nonce)
 	}
 	if err == nil {

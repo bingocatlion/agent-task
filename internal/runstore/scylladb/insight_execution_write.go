@@ -52,7 +52,7 @@ func OpenInsightExecutionWriter(ctx context.Context, session *gocql.Session, key
 	if err != nil || audit.Version == 0 || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) ||
 		!hasInsightExecutionWriteCatalogRelease(audit.History[audit.Version-1]) ||
 		hasInsightSourceHistoryCatalogRelease(audit.History[audit.Version-1]) != sources.tracksHistory ||
-		isInsightProjectHistoryCatalogRelease(audit.History[audit.Version-1]) != (sources.roster != nil) {
+		hasInsightProjectHistoryCatalogRelease(audit.History[audit.Version-1]) != (sources.roster != nil) {
 		return nil, errInsightExecutionWriteUnavailable
 	}
 	return &InsightExecutionWriter{sources: sources}, nil

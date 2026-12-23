@@ -5,13 +5,17 @@ package scylladb
 import (
 	"context"
 	"crypto/sha256"
+	"slices"
 	"strconv"
 
 	"github.com/gocql/gocql"
 	"golang.org/x/sync/errgroup"
 )
 
-const insightProjectSourceBuckets = 8
+const (
+	insightProjectSourceBuckets     = 8
+	insightProjectHistoryMaxSources = 128
+)
 
 type insightProjectSourceIndex struct {
 	session *gocql.Session
@@ -44,4 +48,23 @@ func (r *insightProjectSourceIndex) initializeProject(ctx context.Context, proje
 		group.Go(func() error { return r.bucket(project, bucket).initialize(groupCtx) })
 	}
 	return group.Wait()
+}
+
+func (r *insightProjectSourceIndex) readSourceIDs(ctx context.Context, project string) ([]string, error) {
+	var ids []string
+	var remaining int64 = insightProjectHistoryMaxSources
+	reserve := func(count int64) error {
+		if count > remaining {
+			return errInsightProjectHistoryUnavailable
+		}
+		remaining -= count
+		return nil
+	}
+	for bucket := range insightProjectSourceBuckets {
+		if err := r.bucket(project, bucket).walkWithBudget(ctx, reserve, func(id string) { ids = append(ids, id) }); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }

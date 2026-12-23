@@ -14,8 +14,6 @@ import (
 	"agentflow/internal/projectstore"
 )
 
-const insightProjectHistoryMaxSources = 128
-
 var errInsightProjectHistoryUnavailable = apperr.New(apperr.Unavailable, "项目 Insight 历史完整性不可验证").
 	With("code", "insight_project_history_unavailable")
 
@@ -87,27 +85,8 @@ func (r *InsightProjectHistoryRepo) ReadInsightProjectHistory(ctx context.Contex
 	return out, nil
 }
 
-func (r *InsightProjectHistoryRepo) readSourceIDs(ctx context.Context, project string) ([]string, error) {
-	var ids []string
-	var remaining int64 = insightProjectHistoryMaxSources
-	reserve := func(count int64) error {
-		if count > remaining {
-			return errInsightProjectHistoryUnavailable
-		}
-		remaining -= count
-		return nil
-	}
-	for bucket := range insightProjectSourceBuckets {
-		if err := r.roster.bucket(project, bucket).walkWithBudget(ctx, reserve, func(id string) { ids = append(ids, id) }); err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(ids)
-	return ids, nil
-}
-
 func (r *InsightProjectHistoryRepo) collectSourceHeads(ctx context.Context, project string, budget *insightHistoryBudget) ([]insightSourceRecord, error) {
-	ids, err := r.readSourceIDs(ctx, project)
+	ids, err := r.roster.readSourceIDs(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +121,7 @@ func (r *InsightProjectHistoryRepo) revalidateSources(ctx context.Context, proje
 			return errors.Join(errInsightProjectHistoryUnavailable, err)
 		}
 	}
-	ids, err := r.readSourceIDs(ctx, project)
+	ids, err := r.roster.readSourceIDs(ctx, project)
 	if err != nil || !slices.EqualFunc(ids, before, func(id string, head insightSourceRecord) bool { return id == head.source.ID }) {
 		return errors.Join(errInsightProjectHistoryUnavailable, err)
 	}

@@ -52,8 +52,10 @@ func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspac
 		return nil, errInsightSourceUnavailable
 	}
 	last := audit.History[audit.Version-1]
-	hasRoster := isInsightProjectHistoryCatalogRelease(last)
-	if hasRoster != (projects.insightSources != nil) {
+	hasRoster := hasInsightProjectHistoryCatalogRelease(last)
+	hasManagement := isInsightManagementCatalogRelease(last)
+	if hasRoster != (projects.insightSources != nil) || hasManagement != (projects.insightManagement != nil) ||
+		hasManagement != (accounts.insightManagement != nil) {
 		return nil, errInsightSourceUnavailable
 	}
 	return &InsightSourcesRepo{session: session, projects: projects, accounts: accounts, roster: projects.insightSources,
@@ -262,6 +264,9 @@ func (r *InsightSourcesRepo) validateMappedAccounts(ctx context.Context, project
 }
 
 func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, hash string) error {
+	if r.projects.insightManagement != nil {
+		return errInsightManagementUnavailable
+	}
 	hash = canonicalSHA256(hash)
 	if hash == "" || !validInsightSourceBase(source) || !validInsightSourceMappings(source.UserMappings) {
 		return errInsightSourceInvalid
@@ -296,6 +301,14 @@ func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, ha
 		_, err = bucket.count(ctx)
 		return err
 	}
+	if err := r.prepareInsightSource(ctx, row); err != nil {
+		return err
+	}
+	return r.publishInsightSource(ctx, row)
+}
+
+func (r *InsightSourcesRepo) prepareInsightSource(ctx context.Context, row insightSourceRecord) error {
+	source := row.source
 	if err := r.reserveInsightSourceHash(ctx, row); err != nil {
 		if errors.Is(err, insightstore.ErrConflict) {
 			// The other hash owner is immutable. This reservation cannot
@@ -310,7 +323,10 @@ func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, ha
 	if err := r.prepareInsightSourceProject(ctx, source.ProjectID, source.ID); err != nil {
 		return err
 	}
-	return r.publishInsightSource(ctx, row)
+	if r.roster != nil {
+		return r.roster.sourceBucket(source.ProjectID, source.ID).prepareCandidate(ctx, source.ID)
+	}
+	return nil
 }
 
 func (r *InsightSourcesRepo) prepareInsightSourceProject(ctx context.Context, projectID, id string) error {
@@ -366,11 +382,6 @@ func (r *InsightSourcesRepo) reserveInsightSourceHash(ctx context.Context, row i
 }
 
 func (r *InsightSourcesRepo) publishInsightSource(ctx context.Context, row insightSourceRecord) error {
-	if r.roster != nil {
-		if err := r.roster.sourceBucket(row.source.ProjectID, row.source.ID).prepareCandidate(ctx, row.source.ID); err != nil {
-			return err
-		}
-	}
 	initialHistory := ""
 	if r.tracksHistory {
 		initialHistory = ",history_count=0,history_complete=true"
@@ -391,6 +402,9 @@ func (r *InsightSourcesRepo) publishInsightSource(ctx context.Context, row insig
 }
 
 func (r *InsightSourcesRepo) RevokeInsightSource(id string, now time.Time) error {
+	if r.projects.insightManagement != nil {
+		return errInsightManagementUnavailable
+	}
 	if !validProjectID(id) || !validInsightTime(now) {
 		return errInsightSourceInvalid
 	}

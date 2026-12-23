@@ -33,6 +33,7 @@ const (
 
 var (
 	_ workflowstore.Store         = (*WorkflowsRepo)(nil)
+	_ workflowstore.ContextReader = (*WorkflowsRepo)(nil)
 	_ workflowstore.Templates     = (*WorkflowsRepo)(nil)
 	_ workflowstore.BundleReader  = (*WorkflowsRepo)(nil)
 	_ workflowstore.SnapshotStore = (*WorkflowsRepo)(nil)
@@ -314,20 +315,29 @@ func (r *WorkflowsRepo) WorkflowsContext(ctx context.Context) ([]domain.Workflow
 }
 
 func (r *WorkflowsRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), workflowTimeout)
+	wf, found, _ := r.WorkflowContext(context.Background(), id)
+	return wf, found
+}
+
+func (r *WorkflowsRepo) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, workflowTimeout)
 	defer cancel()
 	id = strings.TrimSpace(id)
 	if !validProjectID(id) {
-		return domain.WorkflowDefinition{}, false
+		return domain.WorkflowDefinition{}, false, nil
 	}
 	heads, err := r.currentReads.Do(ctx, id, r.heads)
 	if err != nil {
-		return domain.WorkflowDefinition{}, false
+		return domain.WorkflowDefinition{}, false, err
 	}
 	// The cohort shares only the raw rows. Each definition is decoded afresh,
 	// so edits to nested workflow data cannot affect another caller.
-	wf, err := heads.effective().definition()
-	return wf, err == nil
+	effective := heads.effective()
+	if !effective.live() {
+		return domain.WorkflowDefinition{}, false, nil
+	}
+	wf, err := effective.definition()
+	return wf, err == nil, err
 }
 
 func (r *WorkflowsRepo) GenericWorkflowByID(id string) (domain.WorkflowDefinition, bool) {

@@ -44,10 +44,10 @@ func (h *evolutionHandlers) wakeSOP(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
-	wf, exists := h.resolveSOPWorkflow(req.ProjectID, workflowID, nil)
-	if !exists {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		wf, exists = h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, exists, err := h.resolveSOPWorkflow(c.Request.Context(), req.ProjectID, workflowID, nil)
+	if err != nil {
+		respondEvoError(c, err)
+		return
 	}
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
@@ -176,10 +176,10 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
-	wf, exists := h.resolveSOPWorkflow(req.ProjectID, workflowID, nil)
-	if !exists {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		wf, exists = h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, exists, err := h.resolveSOPWorkflow(c.Request.Context(), req.ProjectID, workflowID, nil)
+	if err != nil {
+		respondEvoError(c, err)
+		return
 	}
 	if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在或不属于当前项目"})
@@ -256,7 +256,11 @@ func (h *evolutionHandlers) putSOPPolicy(c *gin.Context) {
 		cur.Model = model
 	}
 	if cur.ScoreBaseline == nil || !cur.ScoreBaseline.BaselineReady {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+		runs, err := h.queryEvolutionWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+			return
+		}
 		if b := evolution.ComputeSOPScoreBaseline(filterRunsByWorkflow(runs, wf.ID), cur.BatchSize); b != nil && b.BaselineReady {
 			cur.ScoreBaseline = b
 		}
@@ -393,8 +397,8 @@ func (h *evolutionHandlers) checkSOPBatchAutoTriggerWithRuns(policy domain.EvoSO
 		return
 	}
 	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
-	wf, ok := h.resolveSOPWorkflow(policy.ProjectID, policy.WorkflowID, runs)
-	if !ok {
+	wf, ok, err := h.resolveSOPWorkflow(context.Background(), policy.ProjectID, policy.WorkflowID, runs)
+	if err != nil || !ok {
 		return
 	}
 	sopRuns := filterRunsByWorkflow(runs, wf.ID)
@@ -546,8 +550,10 @@ func hasSOPPreferenceNote(summary string) bool {
 }
 
 func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID, workflowID, requestedModel string, user domain.User, isAuto bool) (domain.EvoProposal, *domain.EvoQueueItem, bool, error) {
-	runs := h.loadWindowRuns(projectID, evoDefaultWindowDays, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(ctx, projectID, workflowID)
+	if err != nil {
+		return domain.EvoProposal{}, nil, false, err
+	}
 	if !ok {
 		return domain.EvoProposal{}, nil, false, &evoError{status: http.StatusNotFound, msg: "LOOP 不存在"}
 	}
@@ -846,7 +852,10 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget
 	policies := h.repo.EvoSOPPolicies(projectID)
 	projectModel := h.sopDetectionModel(projectID)
 
-	wfs := h.projectSOPWorkflows(projectID, runs)
+	wfs, err := h.projectSOPWorkflows(projectID, runs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.EvoSOPSummary, 0, len(wfs))
 	for _, wf := range wfs {
 		policy, ok := policies[wf.ID]
@@ -880,7 +889,10 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	if err != nil {
 		return domain.EvoSOPDetail{}, false, err
 	}
-	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
+	wf, ok, err := h.resolveSOPWorkflow(context.Background(), projectID, workflowID, runs)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 	if !ok {
 		return domain.EvoSOPDetail{}, false, nil
 	}
@@ -1470,57 +1482,6 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		})
 	}
 	return rounds, nil
-}
-
-func (h *evolutionHandlers) projectSOPWorkflows(projectID string, runs []domain.Run) []domain.WorkflowDefinition {
-	byID := map[string]domain.WorkflowDefinition{}
-	order := []string{}
-	add := func(wf domain.WorkflowDefinition) {
-		if strings.TrimSpace(wf.ID) == "" || wf.Status == "archived" {
-			return
-		}
-		if _, exists := byID[wf.ID]; !exists {
-			order = append(order, wf.ID)
-		}
-		byID[wf.ID] = wf
-	}
-	for _, wf := range h.repo.Workflows() {
-		if wf.ProjectID == projectID {
-			add(wf)
-		}
-	}
-	for _, run := range runs {
-		if strings.TrimSpace(run.WorkflowID) == "" {
-			continue
-		}
-		if _, exists := byID[run.WorkflowID]; exists {
-			continue
-		}
-		if wf, ok := h.repo.Workflow(run.WorkflowID); ok {
-			add(wf)
-		} else if run.WorkflowSnapshot.ID != "" {
-			add(run.WorkflowSnapshot)
-		}
-	}
-	out := make([]domain.WorkflowDefinition, 0, len(order))
-	for _, id := range order {
-		out = append(out, byID[id])
-	}
-	return out
-}
-
-func (h *evolutionHandlers) resolveSOPWorkflow(projectID, workflowID string, runs []domain.Run) (domain.WorkflowDefinition, bool) {
-	if wf, ok := h.repo.Workflow(workflowID); ok {
-		if wf.ProjectID == "" || wf.ProjectID == projectID || wf.Shared {
-			return wf, true
-		}
-	}
-	for _, run := range runs {
-		if run.WorkflowID == workflowID && run.WorkflowSnapshot.ID != "" {
-			return run.WorkflowSnapshot, true
-		}
-	}
-	return domain.WorkflowDefinition{}, false
 }
 
 func (h *evolutionHandlers) loadSOPRunEvals(runs []domain.Run) (map[string]domain.RunEvalRecord, map[string]domain.RunEvalRecord) {

@@ -254,7 +254,10 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 			if err != nil || !found || config.Enabled && !config.EnabledAt.IsZero() {
 				continue
 			}
-			wf, _ := h.resolveSOPWorkflow(projectID, run.WorkflowID, []domain.Run{run})
+			wf, found, err := h.resolveSOPWorkflow(ctx, projectID, run.WorkflowID, []domain.Run{run})
+			if err != nil || !found {
+				continue
+			}
 			_, resolvedModel, ok := h.applySOPModelCredentials(ctx, user, firstNonEmpty(strings.TrimSpace(policy.Model), strings.TrimSpace(config.Model)), wf, evoAutoAllowSharedKey())
 			if !ok {
 				continue

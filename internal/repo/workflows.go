@@ -2,9 +2,11 @@
 package repo
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 
 var _ workflowstore.Store = (*CatalogRepo)(nil)
 var _ workflowstore.EvaluationWorkflows = (*CatalogRepo)(nil)
+var _ workflowstore.ContextReader = (*CatalogRepo)(nil)
 
 // catalogWrite runs a read-modify-write command with a fresh transaction on
 // a retriable deadlock. The caller locks the affected catalog row before reads.
@@ -50,14 +53,57 @@ func (r *CatalogRepo) lockStoredWorkflow(id string) (domain.WorkflowDefinition, 
 }
 
 func (r *CatalogRepo) ReadWorkflowForEvaluation(id string) (domain.WorkflowDefinition, bool, error) {
-	if template, found, err := readGenericTemplate(r.DB, id); err != nil || found {
-		return template.Workflow, found, err
+	return r.WorkflowContext(context.Background(), id)
+}
+
+func (r *CatalogRepo) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	db := r.DB.WithContext(ctx)
+	if template, found, err := readGenericTemplate(db, id); err != nil || found {
+		if err == nil && template.Workflow.ID != strings.TrimSpace(id) {
+			err = errors.New("generic workflow definition disagrees with its catalog key")
+		}
+		return template.Workflow, found && err == nil, err
 	}
-	workflow, storedID, err := readCatalogAsset[domain.WorkflowDefinition](r.DB, "workflows", id)
+	workflow, storedID, err := readCatalogAsset[domain.WorkflowDefinition](db, "workflows", id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return domain.WorkflowDefinition{}, false, nil
 	}
 	return workflowstore.NormalizeDefinition(workflow), storedID != "" && err == nil, err
+}
+
+func (r *CatalogRepo) WorkflowsContext(ctx context.Context) ([]domain.WorkflowDefinition, error) {
+	db := r.DB.WithContext(ctx)
+	var templates []genericTemplateRow
+	if err := db.Select("id", "payload").Order("id").Find(&templates).Error; err != nil {
+		return nil, err
+	}
+	reserved := make(map[string]bool, len(templates))
+	generic := make([]domain.WorkflowDefinition, 0, len(templates))
+	for _, row := range templates {
+		template, err := decodeGenericTemplate(row.Payload)
+		if err != nil || template.Workflow.ID != row.ID {
+			return nil, errors.New("invalid catalog template workflow")
+		}
+		reserved[row.ID] = true
+		generic = append(generic, template.Workflow)
+	}
+	var rows []workflowRow
+	if err := db.Select("id", "payload").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	stored := make([]domain.WorkflowDefinition, 0, len(rows)+len(templates))
+	for _, row := range rows {
+		if reserved[row.ID] {
+			continue
+		}
+		var wf domain.WorkflowDefinition
+		if err := json.Unmarshal(row.Payload, &wf); err != nil || wf.ID != row.ID {
+			return nil, errors.New("invalid stored workflow definition")
+		}
+		stored = append(stored, workflowstore.NormalizeDefinition(wf))
+	}
+	sort.SliceStable(stored, func(i, j int) bool { return stored[i].UpdatedAt.After(stored[j].UpdatedAt) })
+	return append(stored, generic...), nil
 }
 
 func (r *CatalogRepo) SaveWorkflowForEvaluation(v, previous domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {

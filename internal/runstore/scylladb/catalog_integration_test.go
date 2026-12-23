@@ -25,6 +25,11 @@ import (
 // Mutation commands in this package use the real native loopback test endpoint.
 func testScyllaCatalog(t *testing.T) (context.Context, *gocql.Session, string) {
 	t.Helper()
+	return testScyllaCatalogWithReplication(t, 1)
+}
+
+func testScyllaCatalogWithReplication(t *testing.T, replication int) (context.Context, *gocql.Session, string) {
+	t.Helper()
 	keyspace := "mantis_exec_test_" + strings.ToLower(rand.Text())
 	cfg := testScyllaConnection(t, keyspace)
 	cluster, err := cfg.cluster()
@@ -39,8 +44,8 @@ func testScyllaCatalog(t *testing.T) (context.Context, *gocql.Session, string) {
 	t.Cleanup(session.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
-	ddl := fmt.Sprintf(`CREATE KEYSPACE "%s" WITH replication = {'class':'NetworkTopologyStrategy','%s':1}
-		AND durable_writes = true AND tablets = {'enabled':false}`, keyspace, cfg.DataCenter)
+	ddl := fmt.Sprintf(`CREATE KEYSPACE "%s" WITH replication = {'class':'NetworkTopologyStrategy','%s':%d}
+		AND durable_writes = true AND tablets = {'enabled':false}`, keyspace, cfg.DataCenter, replication)
 	if err := session.QueryWithContext(ctx, ddl).DefaultTimestamp(false).Exec(); err != nil {
 		t.Fatalf("provision dedicated ScyllaDB execution fixture: %v", err)
 	}

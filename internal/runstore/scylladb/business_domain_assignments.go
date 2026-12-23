@@ -55,6 +55,7 @@ type businessDomainProject struct {
 	archived           time.Time
 	settings           []byte
 	repositoryTransfer string
+	name               string
 	currentDomain      string
 	command            businessDomainCommand
 }
@@ -110,7 +111,7 @@ func (r *BusinessDomainAssignmentsRepo) readProject(ctx context.Context, id stri
 	if json.Unmarshal(row.settings, &settings) != nil || settings.ID != id || row.version <= 0 || row.operation == (gocql.UUID{}) {
 		return row, errBusinessDomainState
 	}
-	row.currentDomain = settings.BusinessDomainID
+	row.name, row.currentDomain = settings.Name, settings.BusinessDomainID
 	if len(payload) != 0 {
 		if json.Unmarshal(payload, &row.command) != nil || !validBusinessDomainCommand(row.command, id) {
 			return row, errBusinessDomainState

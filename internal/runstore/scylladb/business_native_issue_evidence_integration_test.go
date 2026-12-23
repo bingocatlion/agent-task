@@ -54,6 +54,7 @@ func TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttemp
 	const issueID = "business-native-issue"
 	f.seedIssue(t, issueID)
 	command, draft := f.prepareFixtureDispatch(t, issueID, "original-attempt", "primary", f.actor)
+	draft.Events = []domain.RunEvent{{ID: "original-queued", Type: "run.queued", Message: "Disposable queue details", Timestamp: time.Now().UTC()}}
 	first, err := f.left.CreateIssueDispatchedRun(ctx, command, draft)
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +65,7 @@ func TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttemp
 	settleScyllaIssueFixtureRun(t, ctx, f.peer.queue, f.peer.runs, f.ticket(t, first.Run, FixedAdmissionQueued))
 	f.reconcileFixtureIssue(t, issueID)
 	rerun, rerunDraft := f.prepareFixtureDispatch(t, issueID, "second-attempt", "rerun", f.actor)
+	rerunDraft.Events = []domain.RunEvent{{ID: "rerun-queued", Type: "run.queued", Message: "Disposable queue details", Timestamp: time.Now().UTC()}}
 	second, err := f.left.CreateIssueDispatchedRun(ctx, rerun, rerunDraft)
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +88,10 @@ func TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttemp
 			attempt.Run.ExecutionContext.ExecutionRunnerID != coordinatorRunner || attempt.Run.Status != "failed" ||
 			attempt.Run.Input != "" || len(attempt.Run.Artifacts) != 0 || len(attempt.RunnerTasks) != 0 {
 			t.Fatalf("unexpected native attribution or report projection for %q", attempt.Run.ID)
+		}
+		if len(attempt.Run.Events) == 0 || attempt.Run.Events[0].Type != "run.queued" ||
+			attempt.Run.Events[0].RunID != attempt.Run.ID || attempt.Run.Events[0].Message != "" || attempt.Run.Events[0].Timestamp.IsZero() {
+			t.Fatalf("queued event was omitted, undated or leaked its details for %q", attempt.Run.ID)
 		}
 	}
 

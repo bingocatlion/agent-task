@@ -129,6 +129,9 @@ func TestEvolutionFeedbackAndSamplesUseSelectedRunStore(t *testing.T) {
 	const projectID = "evo-p"
 	const issueID = "selected-feedback-issue"
 	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+	owner := domain.User{ID: env.user.ID + 10000, StaffID: 3852, LoginName: "selected-feedback-owner"}
+	must(selected.PutUser(domain.User{ID: env.user.ID, StaffID: env.user.StaffID, LoginName: env.user.LoginName}))
+	must(selected.PutUser(owner))
 	must(env.store.PutProject(project))
 	must(selected.PutProject(project))
 	must(env.store.PutIssue(domain.Issue{ID: issueID, ProjectID: "foreign-project", Title: "Primary issue"}))
@@ -162,7 +165,11 @@ func TestEvolutionFeedbackAndSamplesUseSelectedRunStore(t *testing.T) {
 		t.Fatalf("unexpected sample scope: %+v", sample)
 	}
 
-	project.OwnerID = env.user.ID + 10000
+	project, found := selected.Project(projectID)
+	if !found || project.MembersVersion == "" {
+		t.Fatal("missing persisted project roster version")
+	}
+	project.OwnerID = owner.ID
 	project.Members = []domain.ProjectMember{{UserID: env.user.ID, Role: domain.ProjectRoleViewer}}
 	must(selected.PutProject(project))
 	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodDelete, pinPath, nil, http.StatusForbidden)

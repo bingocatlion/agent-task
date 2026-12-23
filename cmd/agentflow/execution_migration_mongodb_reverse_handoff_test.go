@@ -29,7 +29,8 @@ func (f mysqlMongoHandoffFixture) testMongoMySQLReverseHandoff(t *testing.T, can
 	fence executionmongo.MySQLMongoReverseFenceIntent, stage executionstorage.MongoMySQLReverseCandidateIntent,
 	verifiedStage []byte, oldRuntimeURI, mode string,
 ) {
-	t.Helper()
+	// The CI receipt retains source locations without test output. Keep this
+	// fixture as the reporting boundary so a failed check identifies its step.
 	if mode != "authorize" && mode != "abort" {
 		t.Fatal("set the MongoDB reverse handoff mode to authorize or abort on fresh stores")
 	}

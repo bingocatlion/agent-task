@@ -450,7 +450,7 @@ case, package, locations = Counter(), Counter(), set()
 others = set()
 worker_witnesses = 0
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )

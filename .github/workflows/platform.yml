@@ -310,7 +310,7 @@ jobs:
           npm --prefix chatbot run build
           make mantis-execution-web
       - name: Prepare the native sandbox for the MySQL family Runner
-        if: matrix.mode == 'offline-native-family-return'
+        if: matrix.mode == 'offline-native-family-return' || matrix.mode == 'offline-native-family-handoff'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
@@ -905,6 +905,7 @@ jobs:
                   .native_family_sql_handoff_authorized_with_runtime_locked and
                   .native_family_sql_dedicated_runtime_session_verified and
                   .native_family_sql_dedicated_worker_process_verified and
+                  .native_family_sql_dedicated_worker_business_verified and
                   (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
                   (.cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0) and
                   (.cli_files["agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go"].covered > 0) and

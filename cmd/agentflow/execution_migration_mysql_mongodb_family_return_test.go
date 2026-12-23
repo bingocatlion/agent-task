@@ -231,7 +231,7 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 			t.Fatal("could not close the candidate verifier before isolated SQL publication")
 		}
 		if os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_HANDOFF") == "1" {
-			testMySQLNativeFamilyHandoff(t, cli, original, target, mongoReader, back.Proof.SourceSHA256, verifiedSHA, continuity)
+			testMySQLNativeFamilyHandoff(t, cli, original, target, dsn, mongoReader, back.Proof.SourceSHA256, verifiedSHA, continuity)
 		} else {
 			testMySQLNativeFamilyChildLifecycle(t, dsn, target, continuity)
 		}

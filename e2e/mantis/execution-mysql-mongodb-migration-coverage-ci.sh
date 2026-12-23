@@ -519,6 +519,7 @@ native_family_sql_runner_daemon_runs = 0
 native_family_sql_handoffs = 0
 native_family_sql_runtime_sessions = 0
 native_family_sql_worker_processes = 0
+native_family_sql_worker_business = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -604,6 +605,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_runtime_sessions += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat[ \t]*\n?", output):
                 native_family_sql_worker_processes += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_worker_business=real_runner_original_run_approved[ \t]*\n?", output):
+                native_family_sql_worker_business += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -667,6 +670,7 @@ passed = passed and all(witness == native_family_runtime_witnesses for witness i
 passed = passed and native_family_sql_handoffs == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_runtime_sessions == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_processes == (1 if native_family_handoff else 0)
+passed = passed and native_family_sql_worker_business == (1 if native_family_handoff else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -976,6 +980,7 @@ if family_return:
         summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["native_family_sql_dedicated_worker_process_verified"] = native_family_sql_worker_processes == 1
+        summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

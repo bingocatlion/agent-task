@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -141,7 +143,7 @@ func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigratio
 }
 
 func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
-	target reverseCandidateFixture, mongoReader *mongo.Database, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
+	target reverseCandidateFixture, fixtureDSN string, mongoReader *mongo.Database, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
 ) {
 	target.handoffDSN = prepareMongoMySQLReverseHandoffFixture(t, target)
 	const operator = "'reverse_e2e_handoff'@'%'"
@@ -193,12 +195,12 @@ func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureC
 	}
 	testMySQLNativeFamilyLegacyRuntimeRejected(t, target, receipt, mongoReverseFixtureSHA(first))
 	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
-	testMySQLNativeFamilyRuntimeStartup(t, target, cli, mongoReader, original, planSHA, receipt, mongoReverseFixtureSHA(first))
+	testMySQLNativeFamilyRuntimeStartup(t, target, cli, fixtureDSN, mongoReader, original, planSHA, receipt, readback, mongoReverseFixtureSHA(first))
 }
 
-func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI,
+func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,
 	mongoReader *mongo.Database, original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA string,
-	receipt executionstorage.MongoMySQLReverseHandoffReceipt, authorizationSHA string,
+	receipt executionstorage.MongoMySQLReverseHandoffReceipt, readback repo.MySQLMongoNativeFamilyReadback, authorizationSHA string,
 ) {
 	ctx := t.Context()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -273,18 +275,19 @@ func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFi
 	if err := sourceSQL.Close(); err != nil {
 		t.Fatal("close the original MySQL fixture reader")
 	}
-	runMySQLNativeFamilyWorkerProcess(t, target, cli, mysqlNativeFamilyWorkerPlan{
+	runMySQLNativeFamilyWorkerProcess(t, target, cli, fixtureDSN, mysqlNativeFamilyWorkerPlan{
 		Version: 1, CandidateIdentitySHA256: receipt.CandidateIdentitySHA256, AuthorizationSHA256: authorizationSHA,
 		ReturnPlanSHA256: planSHA, Source: original,
-	})
+	}, readback)
 	t.Log("mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat")
+	t.Log("mongo_native_family_sql_worker_business=real_runner_original_run_approved")
 }
 
-func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI,
-	plan mysqlNativeFamilyWorkerPlan,
+func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,
+	plan mysqlNativeFamilyWorkerPlan, readback repo.MySQLMongoNativeFamilyReadback,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	const instanceID = "v6-dedicated-mysql-worker-process"
 	workspaces := t.TempDir()
@@ -405,6 +408,7 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 	if denied.StatusCode != http.StatusUnauthorized {
 		t.Fatal("dedicated Worker control endpoint accepted an unauthenticated mutation request")
 	}
+	verifyMySQLNativeFamilyWorkerBusiness(t, ctx, fixtureDSN, readback, instanceID)
 	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("stop dedicated mantis-execution Worker: %v", err)
 	}
@@ -417,6 +421,152 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 		t.Fatal("dedicated mantis-execution Worker printed fixture secrets")
 	}
 	assertNoMySQLNativeFamilyWorkerInstance(t, target.admin, instanceID)
+}
+
+// The HTTP API is an isolated fixture control plane. It publishes the catalog
+// and serves real Runner transport and user approval. Only the Worker process
+// may claim the run and execute its workflow under the dedicated SQL account.
+func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fixtureDSN string, proof repo.MySQLMongoNativeFamilyReadback, instanceID string) {
+	t.Helper()
+	store, err := repo.OpenMySQLExecution(ctx, fixtureDSN)
+	if err != nil {
+		t.Fatal("open isolated SQL fixture control plane")
+	}
+	defer store.Close()
+	publishMySQLNativeFamilyFixtureWorkflows(t, store, proof.ProjectID, true)
+	lifecycle, err := repo.NewMySQLNativeFamilyWorkerLifecycle(store, proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := engine.NewWithExecutionRuntime(store, runtime.NewManager(t.TempDir()), store.CatalogRepo, store.CatalogRepo,
+		engine.ExecutionConfiguration{Runners: lifecycle.RunnerBackend()}, engine.ExecutionRuntimeStores{Lifecycle: lifecycle})
+	api.ConfigureExecution("native-family-fixture-api", "", time.Minute, false)
+	const approverLogin = "native-family-fixture-owner"
+	approver, exists := store.User(myMongoFixtureUser)
+	if !exists {
+		approver = domain.User{ID: myMongoFixtureUser, LoginName: approverLogin}
+		if err := store.PutUser(approver); err != nil {
+			t.Fatal("install the isolated project owner account")
+		}
+	}
+	token := "af_test_" + rand.Text()
+	digest := sha256.Sum256([]byte(token))
+	if err := store.PutAPIToken(domain.APIToken{ID: "native-family-approval", UserID: approver.ID, TokenHash: hex.EncodeToString(digest[:])}); err != nil {
+		t.Fatal("install the isolated owner approval credential")
+	}
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	runnerID, url, stopRunner := startMySQLNativeFamilyRunner(t, store, api, proof.ProjectID)
+	defer stopRunner()
+
+	scope := domain.TelemetryContext{ProjectID: proof.ProjectID, ResponsibleUserID: approver.ID, ExecutionPinned: true,
+		ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
+	dispatch := runstore.Dispatch{ProjectID: proof.ProjectID, DispatchKey: "sql-family-dedicated-worker-dispatch", Fingerprint: strings.Repeat("f", 64)}
+	original, err := api.StartDispatchedRun(ctx, mysqlFamilyRoot, "fixture", nil, scope, dispatch)
+	if err != nil || original.ID == "" || original.OwnerInstanceID != "" && original.OwnerInstanceID != instanceID {
+		t.Fatalf("isolated control plane did not persist the original dispatch: %v", err)
+	}
+	middleID := runstore.NativeRunnerChildRunID(original.ID, mysqlFamilyDelegate, 1)
+	leafID := runstore.NativeRunnerChildRunID(middleID, mysqlFamilyDelegate, 1)
+	waiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "waiting", mysqlFamilyGate, "waiting_approval")
+	gate := waiting.Nodes[mysqlFamilyGate]
+	decision := domain.HumanDecision{NodeID: gate.NodeID, Context: "dedicated Worker business fixture approval",
+		Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
+	body, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/api/runs/"+original.ID+"/approve", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal("construct scoped approval request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal("fixture API approval request did not reach the control plane")
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("fixture API did not accept the owner's approval: HTTP %d", res.StatusCode)
+	}
+
+	final := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "succeeded", mysqlFamilyFinalize, "succeeded")
+	middle, err := store.RunWithNodes(middleID)
+	if err != nil {
+		t.Fatal("read the dedicated Worker's nested workflow")
+	}
+	leaf, err := store.RunWithNodes(leafID)
+	if err != nil {
+		t.Fatal("read the dedicated Worker's Runner leaf")
+	}
+	approval := final.Nodes[mysqlFamilyGate].Approval
+	if final.Generation <= waiting.Generation || approval == nil || approval.UserID != approver.ID ||
+		approval.Login != approver.LoginName || approval.Attempt != gate.Attempt ||
+		final.Nodes[mysqlFamilyDelegate].ChildRunID != middleID || middle.Nodes[mysqlFamilyDelegate].ChildRunID != leafID ||
+		middle.Status != "succeeded" || leaf.Status != "succeeded" || leaf.ExecutionContext.WorkspaceRunID != original.ID {
+		t.Fatal("SQL readback did not preserve the original dispatch, nested links and owner approval")
+	}
+	approvalIndex := slices.IndexFunc(final.Artifacts, func(artifact domain.Artifact) bool {
+		return artifact.Name == "decision" && artifact.NodeID == mysqlFamilyGate && artifact.Attempt == gate.Attempt
+	})
+	if approvalIndex < 0 {
+		t.Fatal("SQL readback did not find the approval artifact on the original run")
+	}
+	_, approvalBody, err := store.OpenArtifactContent(ctx, original.ID, final.Artifacts[approvalIndex].ID)
+	if err != nil {
+		t.Fatal("read the original Run's approval artifact")
+	}
+	defer approvalBody.Close()
+	note, err := io.ReadAll(approvalBody)
+	if err != nil || !bytes.Contains(note, []byte(decision.Context)) {
+		t.Fatal("SQL readback did not find the submitted approval context")
+	}
+	expected := map[string]string{mysqlFamilyPrepare: original.ID, mysqlFamilyCheck: leafID, mysqlFamilyFinalize: original.ID}
+	seen := make(map[string]bool, len(expected))
+	for _, task := range store.RunnerTasks() {
+		if expected[task.NodeID] != task.RunID || task.RunID == "" || task.RunnerID != runnerID {
+			continue
+		}
+		if seen[task.NodeID] || task.Provider != "terminal" || task.Status != domain.RunnerTaskSuccess || task.Attempt != 1 ||
+			task.Workspace != "runs/"+original.ID+"/workspace" {
+			t.Fatal("real Runner task did not execute once in the original workspace")
+		}
+		if (task.NodeID == mysqlFamilyCheck || task.NodeID == mysqlFamilyFinalize) && !strings.Contains(task.Result, mysqlFamilyWitness) {
+			t.Fatal("real Runner task did not read the original workspace file")
+		}
+		if task.NodeID == mysqlFamilyCheck && (task.ExecutionLeaseOwner != instanceID ||
+			task.ExecutionLeaseGeneration <= 0 || task.ExecutionNodeAttempt != 1) {
+			t.Fatal("nested Runner result lacks the dedicated Worker lease")
+		}
+		seen[task.NodeID] = true
+	}
+	if len(seen) != len(expected) {
+		t.Fatal("SQL readback did not find all real Runner tasks")
+	}
+}
+
+func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string) domain.Run {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(75 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		run, _ := store.RunState(runID)
+		node := run.Nodes[nodeID]
+		if run.Status == status && node != nil && node.Status == nodeStatus {
+			return run
+		}
+		if domain.TerminalRunStatus(run.Status) || node != nil && node.Status == "failed" {
+			t.Fatalf("dedicated SQL Worker settled before %s/%s: run=%s node=%+v", status, nodeStatus, run.Status, node)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("dedicated SQL Worker did not reach %s/%s: run=%s node=%+v", status, nodeStatus, run.Status, node)
+		case <-ticker.C:
+		}
+	}
 }
 
 func assertNoMySQLNativeFamilyWorkerInstance(t *testing.T, admin *sql.DB, instanceID string) {
@@ -844,48 +994,64 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	testMySQLNativeFamilyWorkerRestart(t, store, receipt)
 }
 
-func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt repo.MySQLMongoNativeFamilyReadback) {
+const (
+	mysqlFamilySandbox  = "sql-family-worker-native"
+	mysqlFamilyRoot     = "sql-family-worker-root"
+	mysqlFamilyMiddle   = "sql-family-worker-middle"
+	mysqlFamilyLeaf     = "sql-family-worker-leaf"
+	mysqlFamilyDelegate = "delegate"
+	mysqlFamilyGate     = "review"
+	mysqlFamilyPrepare  = "prepare"
+	mysqlFamilyCheck    = "check"
+	mysqlFamilyFinalize = "finalize"
+	mysqlFamilyWitness  = "mysql-native-family-shared-runner-workspace"
+)
+
+func publishMySQLNativeFamilyFixtureWorkflows(t *testing.T, store *repo.Store, project string, rootApproval bool) {
 	t.Helper()
-	ctx := t.Context()
-	const sandboxID = "sql-family-worker-native"
-	const rootFlow = "sql-family-worker-root"
-	const childFlow = "sql-family-worker-middle"
-	const leafFlow = "sql-family-worker-leaf"
-	const delegate = "delegate"
-	const gate = "review"
-	const prepare = "prepare"
-	const check = "check"
-	const witness = "mysql-native-family-shared-runner-workspace"
-	const note = "SQL child approved following Worker restart"
-	if err := store.PutSandbox(domain.SandboxProfile{ID: sandboxID, Name: sandboxID, ProjectID: receipt.ProjectID,
+	if err := store.PutSandbox(domain.SandboxProfile{ID: mysqlFamilySandbox, Name: mysqlFamilySandbox, ProjectID: project,
 		Driver: domain.SandboxDriverNative}); err != nil {
 		t.Fatal(err)
 	}
-	for _, flow := range []struct {
-		id    string
-		nodes []domain.WorkflowNode
-		edges []domain.WorkflowEdge
-	}{
-		{leafFlow, []domain.WorkflowNode{
-			{ID: check, Name: "Read shared workspace", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
-				Script: "set -eu\ntest \"$(cat runner-witness.txt)\" = '" + witness + "'\ncat runner-witness.txt"},
-			{ID: gate, Name: "Approval", Type: "approval"},
-		}, []domain.WorkflowEdge{{ID: "check-gate", Source: check, Target: gate, When: "success"}}},
-		{childFlow, []domain.WorkflowNode{{ID: delegate, Name: "Delegate", Type: "sop", SOPWorkflowID: leafFlow}}, nil},
-		{rootFlow, []domain.WorkflowNode{
-			{ID: prepare, Name: "Prepare shared workspace", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
-				Script: "printf '%s' '" + witness + "' > runner-witness.txt"},
-			{ID: delegate, Name: "Delegate", Type: "sop", SOPWorkflowID: childFlow},
-		}, []domain.WorkflowEdge{{ID: "prepare-delegate", Source: prepare, Target: delegate, When: "success"}}},
-	} {
-		if _, err := store.SaveWorkflow(domain.WorkflowDefinition{ID: flow.id, Name: flow.id, ProjectID: receipt.ProjectID,
-			SandboxProfileID: sandboxID, Nodes: flow.nodes, Edges: flow.edges}); err != nil {
-			t.Fatalf("save SQL Worker fixture workflow %s: %v", flow.id, err)
+	gate := domain.WorkflowNode{ID: mysqlFamilyGate, Name: "Approval", Type: "approval"}
+	leaf := domain.WorkflowDefinition{ID: mysqlFamilyLeaf, Nodes: []domain.WorkflowNode{
+		{ID: mysqlFamilyCheck, Name: "Read shared workspace", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+			Script: "set -eu\ntest \"$(cat runner-witness.txt)\" = '" + mysqlFamilyWitness + "'\ncat runner-witness.txt"},
+	}}
+	middle := domain.WorkflowDefinition{ID: mysqlFamilyMiddle, Nodes: []domain.WorkflowNode{
+		{ID: mysqlFamilyDelegate, Name: "Delegate", Type: "sop", SOPWorkflowID: mysqlFamilyLeaf},
+	}}
+	root := domain.WorkflowDefinition{ID: mysqlFamilyRoot, Nodes: []domain.WorkflowNode{
+		{ID: mysqlFamilyPrepare, Name: "Prepare shared workspace", Type: "script", ScriptLanguage: "shell", MaxAttempts: 1,
+			Script: "printf '%s' '" + mysqlFamilyWitness + "' > runner-witness.txt"},
+		{ID: mysqlFamilyDelegate, Name: "Delegate", Type: "sop", SOPWorkflowID: mysqlFamilyMiddle},
+	}, Edges: []domain.WorkflowEdge{{ID: "prepare-delegate", Source: mysqlFamilyPrepare, Target: mysqlFamilyDelegate, When: "success"}}}
+	if rootApproval {
+		root.Nodes = append(root.Nodes, gate, domain.WorkflowNode{ID: mysqlFamilyFinalize, Name: "Finish after approval",
+			Type: "script", ScriptLanguage: "shell", MaxAttempts: 1, Script: "cat runner-witness.txt"})
+		root.Edges = append(root.Edges,
+			domain.WorkflowEdge{ID: "delegate-review", Source: mysqlFamilyDelegate, Target: mysqlFamilyGate, When: "success"},
+			domain.WorkflowEdge{ID: "review-finalize", Source: mysqlFamilyGate, Target: mysqlFamilyFinalize, When: "success"})
+	} else {
+		leaf.Nodes = append(leaf.Nodes, gate)
+		leaf.Edges = []domain.WorkflowEdge{{ID: "check-gate", Source: mysqlFamilyCheck, Target: mysqlFamilyGate, When: "success"}}
+	}
+	for _, flow := range []domain.WorkflowDefinition{leaf, middle, root} {
+		flow.Name, flow.ProjectID, flow.SandboxProfileID = flow.ID, project, mysqlFamilySandbox
+		if _, err := store.SaveWorkflow(flow); err != nil {
+			t.Fatalf("save SQL Worker fixture workflow %s: %v", flow.ID, err)
 		}
-		if _, err := store.PublishWorkflow(flow.id); err != nil {
-			t.Fatalf("publish SQL Worker fixture workflow %s: %v", flow.id, err)
+		if _, err := store.PublishWorkflow(flow.ID); err != nil {
+			t.Fatalf("publish SQL Worker fixture workflow %s: %v", flow.ID, err)
 		}
 	}
+}
+
+func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt repo.MySQLMongoNativeFamilyReadback) {
+	t.Helper()
+	ctx := t.Context()
+	const note = "SQL child approved following Worker restart"
+	publishMySQLNativeFamilyFixtureWorkflows(t, store, receipt.ProjectID, false)
 	workspace := runtime.NewManager(t.TempDir())
 	newWorker := func(id string) *engine.Engine {
 		t.Helper()
@@ -900,17 +1066,18 @@ func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt
 		return worker
 	}
 	first := newWorker("sql-family-engine-first")
-	runnerID := startMySQLNativeFamilyRunner(t, store, first, receipt.ProjectID)
+	runnerID, _, stopRunner := startMySQLNativeFamilyRunner(t, store, first, receipt.ProjectID)
+	defer stopRunner()
 	scope := domain.TelemetryContext{ProjectID: receipt.ProjectID, ResponsibleUserID: myMongoFixtureUser,
 		ExecutionPinned: true, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID,
 		RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
 	dispatch := runstore.Dispatch{ProjectID: receipt.ProjectID, DispatchKey: "sql-family-real-worker-dispatch", Fingerprint: strings.Repeat("f", 64)}
-	root, err := first.StartDispatchedRun(ctx, rootFlow, "fixture", nil, scope, dispatch)
+	root, err := first.StartDispatchedRun(ctx, mysqlFamilyRoot, "fixture", nil, scope, dispatch)
 	if err != nil {
 		t.Fatalf("dispatch real SQL Worker fixture: %v", err)
 	}
-	childID := runstore.NativeRunnerChildRunID(root.ID, delegate, 1)
-	leafID := runstore.NativeRunnerChildRunID(childID, delegate, 1)
+	childID := runstore.NativeRunnerChildRunID(root.ID, mysqlFamilyDelegate, 1)
+	leafID := runstore.NativeRunnerChildRunID(childID, mysqlFamilyDelegate, 1)
 	await := func(runID, status, nodeID, nodeStatus string) domain.Run {
 		t.Helper()
 		deadline, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -931,27 +1098,27 @@ func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt
 				parent, _ := store.RunState(root.ID)
 				child, _ := store.RunState(childID)
 				t.Fatalf("SQL Worker did not reach %s/%s: root=%s %+v, child=%s %+v, observed=%s %+v",
-					status, nodeStatus, parent.Status, parent.Nodes[delegate], child.Status, child.Nodes[delegate], run.Status, node)
+					status, nodeStatus, parent.Status, parent.Nodes[mysqlFamilyDelegate], child.Status, child.Nodes[mysqlFamilyDelegate], run.Status, node)
 			case <-ticker.C:
 			}
 		}
 	}
-	before := await(leafID, "waiting", gate, "waiting_approval")
+	before := await(leafID, "waiting", mysqlFamilyGate, "waiting_approval")
 	drainMySQLNativeFamilyWorker(t, first)
 	second := newWorker("sql-family-engine-replacement")
-	if err := second.ApproveAs(leafID, gate, note, myMongoFixtureUser, "fixture-approver"); err != nil {
+	if err := second.ApproveAs(leafID, mysqlFamilyGate, note, myMongoFixtureUser, "fixture-approver"); err != nil {
 		t.Fatalf("approve the original leaf on the replacement SQL Worker: %v", err)
 	}
 	second.ResumeInterruptedRuns()
-	finished := await(root.ID, "succeeded", delegate, "succeeded")
+	finished := await(root.ID, "succeeded", mysqlFamilyDelegate, "succeeded")
 	leaf, err := store.RunWithNodes(leafID)
-	if err != nil || leaf.Nodes[gate] == nil || leaf.Generation <= before.Generation || leaf.Nodes[gate].Approval == nil ||
-		leaf.Nodes[gate].Approval.UserID != myMongoFixtureUser || leaf.ExecutionContext.WorkspaceRunID != root.ID {
+	if err != nil || leaf.Nodes[mysqlFamilyGate] == nil || leaf.Generation <= before.Generation || leaf.Nodes[mysqlFamilyGate].Approval == nil ||
+		leaf.Nodes[mysqlFamilyGate].Approval.UserID != myMongoFixtureUser || leaf.ExecutionContext.WorkspaceRunID != root.ID {
 		t.Fatalf("replacement Worker did not preserve the original approval and workspace: %v", err)
 	}
 	child, err := store.RunWithNodes(childID)
-	if err != nil || child.Nodes[delegate] == nil || child.Nodes[delegate].ChildRunID != leafID ||
-		finished.Nodes[delegate].ChildRunID != childID {
+	if err != nil || child.Nodes[mysqlFamilyDelegate] == nil || child.Nodes[mysqlFamilyDelegate].ChildRunID != leafID ||
+		finished.Nodes[mysqlFamilyDelegate].ChildRunID != childID {
 		t.Fatalf("SQL Worker restart did not retain the original nested attachments: %v", err)
 	}
 	decision := slices.IndexFunc(finished.Artifacts, func(a domain.Artifact) bool { return a.Name == "decision" })
@@ -972,10 +1139,10 @@ func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt
 		if task.RunnerID != runnerID || task.Provider != "terminal" || task.Status != domain.RunnerTaskSuccess || task.Attempt != 1 {
 			continue
 		}
-		if task.RunID == root.ID && task.NodeID == prepare && task.ExecutionLeaseOwner == "" {
+		if task.RunID == root.ID && task.NodeID == mysqlFamilyPrepare && task.ExecutionLeaseOwner == "" {
 			rootTask = true
 		}
-		if task.RunID == leafID && task.NodeID == check && strings.Contains(task.Result, witness) &&
+		if task.RunID == leafID && task.NodeID == mysqlFamilyCheck && strings.Contains(task.Result, mysqlFamilyWitness) &&
 			task.ExecutionLeaseOwner == "sql-family-engine-first" && task.ExecutionLeaseGeneration > 0 &&
 			task.ExecutionNodeAttempt == 1 && task.Workspace == "runs/"+root.ID+"/workspace" {
 			leafTask = true
@@ -988,7 +1155,7 @@ func testMySQLNativeFamilyWorkerRestart(t *testing.T, store *repo.Store, receipt
 	t.Log("mongo_native_family_sql_worker_restart=original_nested_approval_settled")
 }
 
-func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engine.Engine, projectID string) string {
+func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engine.Engine, projectID string) (string, string, func()) {
 	t.Helper()
 	if !runtime.NativeSandboxAvailable(domain.SandboxDriverNative) {
 		t.Fatal("SQL native family Runner fixture requires the native sandbox")
@@ -1000,10 +1167,11 @@ func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engin
 	bootstrap := hex.EncodeToString(random[:])
 	t.Setenv("AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN", bootstrap)
 	ctx, stop := context.WithCancel(t.Context())
-	router, _ := httpapi.NewWithNotificationsAndBackground(ctx, store, worker, nil, "", "", notification.New(store),
+	router, background := httpapi.NewWithNotificationsAndBackground(ctx, store, worker, nil, "", "", notification.New(store),
 		httpapi.BackgroundOptions{ExecutionProjectID: projectID})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
+	t.Cleanup(background.Stop)
 	state := filepath.Join(t.TempDir(), "runner-state.json")
 	daemon, err := executionrunner.New(executionrunner.Config{
 		ServerURL: server.URL, BootstrapToken: bootstrap, Name: "sql-native-family-terminal",
@@ -1016,7 +1184,7 @@ func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engin
 	}
 	done := make(chan error, 1)
 	go func() { done <- daemon.Run(ctx) }()
-	t.Cleanup(func() {
+	cleanup := sync.OnceFunc(func() {
 		stop()
 		select {
 		case err := <-done:
@@ -1026,7 +1194,10 @@ func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engin
 		case <-time.After(8 * time.Second):
 			t.Error("SQL Runner daemon did not stop")
 		}
+		server.Close()
+		background.Stop()
 	})
+	t.Cleanup(cleanup)
 	deadline := time.NewTimer(20 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -1038,7 +1209,7 @@ func startMySQLNativeFamilyRunner(t *testing.T, store *repo.Store, worker *engin
 		if raw, err := os.ReadFile(state); err == nil && json.Unmarshal(raw, &registration) == nil {
 			if runner, ok := store.Runner(registration.RunnerID); ok && runner.Status == domain.RunnerStatusOnline &&
 				runner.SupportsProvider("terminal") && runner.SupportsNativeSandbox(domain.SandboxDriverNative) {
-				return runner.ID
+				return runner.ID, server.URL, cleanup
 			}
 		}
 		select {

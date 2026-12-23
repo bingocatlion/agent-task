@@ -1327,7 +1327,9 @@ jobs:
             mongo_package_sha256: a6f0d74f63fa232a8cada49580368f4c29022d6b13ec157a7a816aaa8ce4203b
           - source: ScyllaDB
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.source == 'MongoDB' && 20 || 10 }}
+    # The relational case builds the web assets and verifies both the Runner
+    # writeback and the database receipts before running MySQL race tests.
+    timeout-minutes: ${{ matrix.source == 'ScyllaDB' && 10 || 20 }}
     services:
       mysql:
         image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5

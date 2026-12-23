@@ -85,6 +85,8 @@
   - 候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)
   - 集成候选 ee6a812f 的 Go 汇总为 83.1616%，覆盖 130,503 / 156,927 条语句，距 84.8% 门槛还差 2,572 条。 [同次 Go 覆盖率作业](https://github.com/bingocatlion/agent-task/actions/runs/51266386280/job/158374663479)
   - 为缩短同一 Runner 的派发队列占用，候选 b8eeafdd 将兼容请求的派发键与 Run ID 预留合并到同一事务查询。每次重试重新读取，继续执行独立的权限检查和 Runner 会话检查。MongoDB 单成员真库通过五项回归，覆盖原键重放优先级、事务回滚和跨项目竞争。该候选的三节点容量仍待复验。 [同提交 MongoDB 真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51271705033/job/158377803523)
+  - MongoDB 同一构建作业已生成优化前 db6e44fb 与优化后 b8eeafdd 的 Linux amd64 执行服务和 Runner 制品。核对精确提交、干净版本、二进制架构、归档、内部摘要及无覆盖率插桩。新物理复验将使用这一对制品。 [对照制品回执](mongodb-batched-reservations-capacity-binaries-51273299895-receipt.json) [同次制品作业](https://github.com/bingocatlion/agent-task/actions/runs/51273299895)
+  - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
   - 候选 46f556a8 的 SQL 065 已取得普通 MySQL Run 首写回执，随后 Run 在审批前进入终态。同一候选的 ScyllaDB Worker 恢复作业在前后两个 Worker 均就绪后读取租约出错，尚未核对原 Runner 尝试的恢复。验收脚本现独立记录资源清理和业务通过状态，并增加脱敏的终态及租约错误类别，仍需真库复验确认根因。 [SQL 065 作业](https://github.com/bingocatlion/agent-task/actions/runs/51234793007/job/158256611608) [Worker 恢复作业](https://github.com/bingocatlion/agent-task/actions/runs/51234793007/job/158256611764)

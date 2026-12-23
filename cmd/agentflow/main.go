@@ -120,6 +120,11 @@ func main() {
 	credentialAction := flag.String("credential-action", "", "Bot credential administration: status or reencrypt; exits without starting services")
 	desktopSidecar := flag.Bool("desktop-sidecar", false, "serve on a private SQLite loopback listener and stop when stdin closes")
 	flag.Parse()
+	nativeFamilyWorker := loadMySQLNativeFamilyWorkerSettings()
+	if nativeFamilyWorker.configured() && (*desktopSidecar || *dbAction != "" || *browserImage ||
+		*credentialAction != "" || *cliAction != "" || *cliProvider != "" || flag.NArg() != 0) {
+		log.Fatal("native family MySQL Worker cannot start with administration or desktop options")
+	}
 	if err := validateMySQLScyllaCommandFlags(flag.CommandLine, *dbAction); err != nil {
 		log.Fatal(err)
 	}
@@ -158,7 +163,7 @@ func main() {
 	if (isMySQLMigrationAction(*dbAction) || reverseAction) && flag.NArg() != 0 {
 		log.Fatalf("%s does not accept positional arguments", *dbAction)
 	}
-	if !*desktopSidecar && !mongoMigrationAction {
+	if !*desktopSidecar && !mongoMigrationAction && !nativeFamilyWorker.configured() {
 		loadDotEnv()
 	}
 	db := executionDatabase{
@@ -198,6 +203,12 @@ func main() {
 		mongoURI:              strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_URI")),
 		mongoMigrationURI:     strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_MIGRATION_URI")),
 		mongoDatabase:         strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_DATABASE")),
+	}
+	if nativeFamilyWorker.configured() && (db.driver != "mysql" || db.mysql != "" || strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN")) != "" ||
+		db.reverseRuntimeConfigured() || db.scyllaMySQLRuntime.configured() || db.mongoURI != "" ||
+		db.mongoMigrationURI != "" || db.mongoDatabase != "" ||
+		strings.TrimSpace(os.Getenv(mongoReverseMySQLCandidateAdminEnv)) != "") {
+		log.Fatal("native family MySQL Worker requires a dedicated process with only its dedicated runtime and source settings")
 	}
 	if *desktopSidecar {
 		if err := validateDesktopSidecar(db, *addr, *roleFlag, *tlsCert, *tlsKey); err != nil {
@@ -248,6 +259,10 @@ func main() {
 	role, err := resolveRole(*roleFlag)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if nativeFamilyWorker.configured() && (role != "worker" || *basicUser != "" || *basicPass != "" ||
+		*tlsCert != "" || *tlsKey != "") {
+		log.Fatal("native family MySQL runtime requires a dedicated -role worker process")
 	}
 	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
 	frozenInsightConfigured := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv)) != "" ||
@@ -318,7 +333,14 @@ func main() {
 	var mongoStores *executionmongo.ExecutionStores
 	var e *engine.Engine
 	manager := runtime.NewManagerWithLimit(root, *workerConcurrency)
-	if db.driver == "mongodb" {
+	if nativeFamilyWorker.configured() {
+		s, e, err = nativeFamilyWorker.open(context.Background(), db, manager)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer s.Close()
+		s.SetCredentialKeyring(keyring)
+	} else if db.driver == "mongodb" {
 		if *credentialAction != "" {
 			log.Fatal("MongoDB fixed Runner mode does not support Bot credential administration")
 		}
@@ -373,7 +395,7 @@ func main() {
 		}
 	}
 	e.ConfigureExecution(instanceID, host, leaseTTL, executeRuns)
-	if s != nil {
+	if s != nil && !nativeFamilyWorker.configured() {
 		e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{
 			Label:    os.Getenv("AGENTFLOW_CLOUD_RUNNER_LABEL"),
 			Projects: engine.ParseCloudRunnerProjects(os.Getenv("AGENTFLOW_CLOUD_RUNNER_PROJECTS")),
@@ -411,6 +433,12 @@ func main() {
 			endpoints.APIBase = config.LoopbackURL(endpoints.ListenAddr)
 		}
 	}
+	if nativeFamilyWorker.configured() {
+		if endpoints.ControlURL == config.LoopbackURL(endpoints.ListenAddr) {
+			endpoints.ControlURL = config.LoopbackURL(mainLn.Addr().String())
+		}
+		endpoints.ListenAddr = mainLn.Addr().String()
+	}
 	if mongoStores != nil {
 		endpoints = mongoExecutionEndpoints(endpoints, mainLn.Addr().String(), mongoTLS != nil)
 	}
@@ -439,7 +467,9 @@ func main() {
 		defer stopNotifications()
 		defer background.Stop()
 	case role == "worker":
-		httpapi.ConfigureWorkerSOPHelpers(s, e)
+		if !nativeFamilyWorker.configured() {
+			httpapi.ConfigureWorkerSOPHelpers(s, e)
+		}
 		e.ConfigureControl(engine.ControlConfig{Role: role, URL: endpoints.ControlURL, Token: endpoints.ControlToken, APIURL: endpoints.APIBase})
 		e.StartInstanceHeartbeat(claimCtx)
 		srv = &http.Server{Addr: endpoints.ListenAddr, Handler: workerHandler(e), ReadHeaderTimeout: 10 * time.Second}
@@ -509,7 +539,7 @@ func main() {
 	if executeRuns {
 		e.StartClaimLoop(claimCtx)
 	}
-	stopCLIUpdates := startManagedCLIUpdates(claimCtx, role, executeRuns && mongoStores == nil && !db.scyllaMySQLRuntime.configured())
+	stopCLIUpdates := startManagedCLIUpdates(claimCtx, role, executeRuns && mongoStores == nil && !db.scyllaMySQLRuntime.configured() && !nativeFamilyWorker.configured())
 	defer stopCLIUpdates()
 	var handedOver atomic.Bool
 	stopped := make(chan struct{})

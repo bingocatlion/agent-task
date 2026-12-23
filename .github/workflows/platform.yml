@@ -904,6 +904,8 @@ jobs:
                   .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
                   .native_family_sql_handoff_authorized_with_runtime_locked and
                   .native_family_sql_dedicated_runtime_session_verified and
+                  .native_family_sql_dedicated_worker_process_verified and
+                  (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
                   (.cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0) and
                   (.cli_files["agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go"].covered > 0) and
                   (.native_family_sql_runner_daemon_without_authorization == false) and .fenced_native_family_return_plan_failure == null' "$artifact/test-summary.json"

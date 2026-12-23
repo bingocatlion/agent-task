@@ -11,11 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -266,6 +269,147 @@ func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFi
 		t.Fatalf("dedicated Worker could not clear its lease record: %v", err)
 	}
 	t.Log("mongo_native_family_sql_runtime_session=dedicated_worker_project_and_grants_verified")
+	store.Close()
+	if err := sourceSQL.Close(); err != nil {
+		t.Fatal("close the original MySQL fixture reader")
+	}
+	runMySQLNativeFamilyWorkerProcess(t, target, cli, mysqlNativeFamilyWorkerPlan{
+		Version: 1, CandidateIdentitySHA256: receipt.CandidateIdentitySHA256, AuthorizationSHA256: authorizationSHA,
+		ReturnPlanSHA256: planSHA, Source: original,
+	})
+	t.Log("mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat")
+}
+
+func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI,
+	plan mysqlNativeFamilyWorkerPlan,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	const instanceID = "v6-dedicated-mysql-worker-process"
+	workspaces := t.TempDir()
+	planPath := filepath.Join(workspaces, "worker.json")
+	writePlan := func(plan mysqlNativeFamilyWorkerPlan) {
+		t.Helper()
+		body, err := json.Marshal(plan)
+		if err != nil || os.WriteFile(planPath, body, 0600) != nil {
+			t.Fatal("write isolated dedicated Worker plan")
+		}
+	}
+	secret := rand.Text()
+	controlToken := rand.Text()
+	command := func(role string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, cli.binary, "-db-driver=mysql", "-role="+role, "-addr=127.0.0.1:0", "-workspaces="+workspaces)
+		cmd.Dir, cmd.WaitDelay = cli.workdir, 2*time.Second
+		cmd.Env = []string{mysqlNativeFamilyWorkerDSNEnv + "=" + target.runtimeDSN, mysqlNativeFamilyWorkerPlanEnv + "=" + planPath,
+			mongoMigrationSourceEnv + "=" + cli.source, mongoMigrationReaderEnv + "=" + cli.reader,
+			"AGENTFLOW_SESSION_SECRET=" + secret, "AGENTFLOW_CONTROL_TOKEN=" + controlToken, "AGENTFLOW_INSTANCE_ID=" + instanceID,
+			"AGENTFLOW_RUN_LEASE_TTL=6s", "AGENTFLOW_DRAIN_TIMEOUT=2s", "AGENTFLOW_SCHEDULER_ENABLED=false"}
+		return cmd
+	}
+	redact := reverseHandoffFixtureRedactor([]string{target.runtimeDSN, cli.source, cli.reader, secret, controlToken})
+	reject := func(cmd *exec.Cmd, want string) {
+		t.Helper()
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.Contains(out, []byte(want)) {
+			t.Fatalf("dedicated Worker binary did not refuse an invalid startup: %v %s", err, redact.Replace(string(out)))
+		}
+		assertNoMySQLNativeFamilyWorkerInstance(t, target.admin, instanceID)
+	}
+	writePlan(plan)
+	reject(command("api"), "requires a dedicated -role worker process")
+	ambiguous := command("worker")
+	ambiguous.Env = append(ambiguous.Env, "AGENTFLOW_MYSQL_DSN="+target.runtimeDSN)
+	reject(ambiguous, "requires a dedicated process with only its dedicated runtime and source settings")
+	wrong := plan
+	wrong.AuthorizationSHA256 = strings.Repeat("0", 64)
+	writePlan(wrong)
+	reject(command("worker"), "exact authorized Worker account, candidate and project")
+
+	writePlan(plan)
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	worker := command("worker")
+	var output bytes.Buffer
+	worker.Stdout, worker.Stderr = &output, &output
+	if err := worker.Start(); err != nil {
+		t.Fatalf("start dedicated mantis-execution Worker: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- worker.Wait() }()
+	finished := false
+	defer func() {
+		if !finished {
+			_ = worker.Process.Kill()
+			<-done
+		}
+	}()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var initial time.Time
+	var controlURL string
+	for {
+		var observed time.Time
+		err := target.admin.QueryRowContext(ctx, `SELECT heartbeat_at, control_url FROM engine_instances
+			WHERE instance_id = ? AND role = 'worker' AND lease_until > UTC_TIMESTAMP()`, instanceID).Scan(&observed, &controlURL)
+		if err == nil {
+			if initial.IsZero() {
+				initial = observed
+			} else if observed.After(initial) {
+				break
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("inspect dedicated Worker heartbeat: %v", err)
+		}
+		select {
+		case err := <-done:
+			finished = true
+			t.Fatalf("dedicated Worker exited before renewing its heartbeat: %v %s", err, redact.Replace(output.String()))
+		case <-ctx.Done():
+			t.Fatal("dedicated Worker did not write and renew its heartbeat")
+		case <-tick.C:
+		}
+	}
+	if !strings.HasPrefix(controlURL, "http://127.0.0.1:") || strings.HasSuffix(controlURL, ":0") {
+		t.Fatal("dedicated Worker did not publish its bound loopback control address")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, controlURL+"/api/health", nil)
+	if err != nil {
+		t.Fatal("construct the dedicated Worker health request")
+	}
+	response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+	if err != nil {
+		t.Fatalf("dedicated Worker health endpoint: %v", err)
+	}
+	defer response.Body.Close()
+	var health struct {
+		Status string
+		Role   string
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&health) != nil ||
+		health.Status != "ok" || health.Role != "worker" {
+		t.Fatal("dedicated Worker did not serve its live health endpoint")
+	}
+	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("stop dedicated mantis-execution Worker: %v", err)
+	}
+	err = <-done
+	finished = true
+	if err != nil {
+		t.Fatalf("dedicated mantis-execution Worker did not drain cleanly: %v %s", err, redact.Replace(output.String()))
+	}
+	if text := output.String(); redact.Replace(text) != text {
+		t.Fatal("dedicated mantis-execution Worker printed fixture secrets")
+	}
+	assertNoMySQLNativeFamilyWorkerInstance(t, target.admin, instanceID)
+}
+
+func assertNoMySQLNativeFamilyWorkerInstance(t *testing.T, admin *sql.DB, instanceID string) {
+	t.Helper()
+	var count int
+	if err := admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM engine_instances WHERE instance_id=?", instanceID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("dedicated Worker heartbeat remained after refusal or shutdown: count=%d err=%v", count, err)
+	}
 }
 
 func testMySQLNativeFamilyLegacyRuntimeRejected(t *testing.T, target reverseCandidateFixture,

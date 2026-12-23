@@ -20,7 +20,7 @@ import (
 	"github.com/gocql/gocql"
 )
 
-func TestScyllaNativeMRObservationKeepsExactSettledAuthority(t *testing.T) {
+func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing.T) {
 	replication := 1
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {
 		replication = 3

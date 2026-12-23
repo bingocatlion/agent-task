@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -143,9 +143,10 @@ anchors = {
     "target-fence": "TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange",
     "business-domains": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
     "insight-management": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
+    "native-mr": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
 }
 anchor = anchors[shard]
-focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management"}
+focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "native-mr"}
 if shard == "enqueue":
     required = {
         anchor,
@@ -162,6 +163,8 @@ elif shard == "target-fence":
         "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
         "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
     }
+elif shard == "native-mr":
+    required = {anchor}
 elif shard == "insight-management":
     required = {anchor, "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow"}
 elif shard == "business-domains":

@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/runnerstore"
 	"agentflow/internal/runnertaskstore"
+	"agentflow/internal/runstore"
 	"gorm.io/gorm"
 )
 
@@ -555,6 +556,9 @@ func (r *RunnersRepo) MarkRunnerOffline(id string, now time.Time) error {
 var _ runnertaskstore.Store = (*RunnersRepo)(nil)
 
 func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
+	if r.mysqlNativeFamily != nil && strings.HasPrefix(v.RunID, runstore.NativeRunnerChildRunPrefix) {
+		return r.mysqlNativeFamily.PutRunnerTask(v)
+	}
 	if strings.TrimSpace(v.ID) == "" {
 		return fmt.Errorf("runner task id is required")
 	}
@@ -623,14 +627,13 @@ func (r *RunnersRepo) RunnerTaskAvailable(runnerID string, providers []string, a
 	if strings.TrimSpace(runnerID) == "" || len(providers) == 0 {
 		return false, nil
 	}
-	allowed := make([]string, 0, len(providers))
-	for _, provider := range providers {
-		if provider = strings.TrimSpace(provider); provider != "" {
-			allowed = append(allowed, provider)
-		}
-	}
+	allowed := runnerClaimProviders(providers)
 	if len(allowed) == 0 {
 		return false, nil
+	}
+	if r.mysqlNativeFamily != nil {
+		_, available, err := r.mysqlNativeFamily.selectRunnerTask(runnerID, allowed, time.Time{}, 0, allowReclaimed, true)
+		return available, err
 	}
 	var rows []runnerTaskRow
 	err := r.scopedRunnerTaskQuery(queuedRunnerTasks(r.DB, runnerID, allowed, allowReclaimed)).Select("id").Limit(1).Find(&rows).Error
@@ -675,6 +678,12 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	allowed := runnerClaimProviders(providers)
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
+	}
+	if r.mysqlNativeFamily != nil {
+		if leaseTTL <= 0 {
+			return domain.RunnerTask{}, false, fmt.Errorf("runner task lease duration must be positive")
+		}
+		return r.mysqlNativeFamily.selectRunnerTask(runnerID, allowed, now, leaseTTL, allowReclaimed, true)
 	}
 	var claimed domain.RunnerTask
 	var found bool

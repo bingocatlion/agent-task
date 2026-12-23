@@ -102,15 +102,26 @@ func (l *MySQLNativeFamilyChildLifecycle) enqueueFamilyRunnerTask(tx *gorm.DB, t
 // Recheck the original Worker authority before acquiring the independent
 // Runner lease. A stale entry cannot hide subsequent eligible work.
 func (l *MySQLNativeFamilyChildLifecycle) ClaimRunnerTask(runnerID string, providers []string, now time.Time, ttl time.Duration, allowReclaimed bool) (domain.RunnerTask, bool, error) {
-	var empty domain.RunnerTask
 	allowed := runnerClaimProviders(providers)
 	if strings.TrimSpace(runnerID) == "" || len(allowed) == 0 || ttl <= 0 {
-		return empty, false, nil
+		return domain.RunnerTask{}, false, nil
 	}
+	return l.selectRunnerTask(runnerID, allowed, now, ttl, allowReclaimed, false)
+}
+
+// A zero TTL checks eligibility without leasing the row. Including root tasks
+// keeps the same queue order and project scope across both kinds of work.
+func (l *MySQLNativeFamilyChildLifecycle) selectRunnerTask(runnerID string, providers []string, now time.Time, ttl time.Duration, allowReclaimed, includeRoots bool) (domain.RunnerTask, bool, error) {
+	var empty domain.RunnerTask
 	ctx := context.Background()
 	scope := func(db *gorm.DB) *gorm.DB {
-		return queuedRunnerTasks(db, runnerID, allowed, allowReclaimed).Where(
-			"runner_id = ? AND created_at IS NOT NULL AND JSON_EXTRACT(payload, '$.sqlNativeFamilyFence') IS NOT NULL", runnerID)
+		query := queuedRunnerTasks(db, runnerID, providers, allowReclaimed).Where("runner_id = ? AND created_at IS NOT NULL", runnerID)
+		if !includeRoots {
+			return query.Where("JSON_EXTRACT(payload, '$.sqlNativeFamilyFence') IS NOT NULL")
+		}
+		return query.Where(`EXISTS (SELECT 1 FROM runs WHERE
+			CAST(runs.id AS BINARY)=CAST(JSON_UNQUOTE(JSON_EXTRACT(runner_tasks.payload, '$.runId')) AS BINARY)
+			AND CAST(runs.quota_project_id AS BINARY)=CAST(? AS BINARY))`, l.proof.ProjectID)
 	}
 	const batchSize = 16
 	var cursor runnerTaskRow
@@ -141,8 +152,14 @@ func (l *MySQLNativeFamilyChildLifecycle) claimFamilyRunnerTask(ctx context.Cont
 	err := RetryDeadlock(func() error {
 		claimed = domain.RunnerTask{}
 		return l.runs.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := l.lockFamilyRunnerTaskAuthority(ctx, tx, runnerTaskFromRow(queued)); err != nil {
-				return err
+			task := runnerTaskFromRow(queued)
+			if task.RunID == "" {
+				return runnertaskstore.ErrTaskConflict
+			}
+			if strings.HasPrefix(task.RunID, runstore.NativeRunnerChildRunPrefix) || task.ExecutionLeaseOwner != "" {
+				if err := l.lockFamilyRunnerTaskAuthority(ctx, tx, task); err != nil {
+					return err
+				}
 			}
 			var row runnerTaskRow
 			if err := scope(l.runs.locking(tx)).Where("id = ?", queued.ID).Take(&row).Error; err != nil {
@@ -150,6 +167,9 @@ func (l *MySQLNativeFamilyChildLifecycle) claimFamilyRunnerTask(ctx context.Cont
 			}
 			if !bytes.Equal(queued.Payload, row.Payload) {
 				return runnertaskstore.ErrTaskConflict
+			}
+			if ttl == 0 {
+				return nil
 			}
 			until := now.Add(ttl)
 			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", row.ID).Updates(map[string]any{

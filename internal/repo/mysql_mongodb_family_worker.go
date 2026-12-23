@@ -32,6 +32,14 @@ func NewMySQLNativeFamilyWorkerLifecycle(store *Store, proof MySQLMongoNativeFam
 
 func (l *mysqlNativeFamilyWorkerLifecycle) RequiresDispatchKey() bool { return true }
 
+// RunnerBackend binds the Worker and Runner HTTP transport to the same
+// candidate queue without changing the ordinary SQL registry.
+func (l *mysqlNativeFamilyWorkerLifecycle) RunnerBackend() *RunnersRepo {
+	runners := *l.RunsRepo.runners
+	runners.mysqlNativeFamily = l.MySQLNativeFamilyChildLifecycle
+	return &runners
+}
+
 func (l *mysqlNativeFamilyWorkerLifecycle) RunsForRecovery() ([]domain.Run, error) {
 	runs, err := l.RunsRepo.RunsForRecovery()
 	if err != nil {

@@ -194,6 +194,7 @@ type RunnersRepo struct {
 	*deps
 	projects             *ProjectsRepo
 	scyllaMySQLProjectID string
+	mysqlNativeFamily    *MySQLNativeFamilyChildLifecycle
 }
 
 // DeliveryRepo owns MR delivery state and the delivery locking that follows.

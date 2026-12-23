@@ -306,6 +306,12 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
+      - name: Prepare the native sandbox for the MySQL family Runner
+        if: matrix.mode == 'offline-native-family-return'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Verify authenticated offline migration and collect Go coverage
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -883,6 +889,7 @@ jobs:
                   .native_family_sql_runner_enqueue_fenced_without_authorization and
                   .native_family_sql_runner_claim_fenced_without_authorization and
                   .native_family_sql_worker_restart_without_authorization and
+                  .native_family_sql_runner_daemon_without_authorization and
                   .fenced_native_family_return_plan_failure == null and
                   .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"]' "$artifact/test-summary.json"
                 ;;

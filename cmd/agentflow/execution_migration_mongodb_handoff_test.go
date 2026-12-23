@@ -285,7 +285,8 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	f.journal = journal.Collection(myMongoFixtureJournal)
 	seedMySQLMongoProjectFixture(t, f.sourceAdmin, admin)
-	if scenario == "issue-dispatch" || scenario == "mr-original-delivery" {
+	historicalHTTP := scenario == "mr-http-empty" || scenario == "mr-http-populated"
+	if scenario == "issue-dispatch" || scenario == "mr-original-delivery" || historicalHTTP {
 		seedMySQLMongoIssueDispatch(t, f.sourceAdmin, admin)
 	}
 	if scenario != "abort" {
@@ -303,8 +304,13 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	var history executionstorage.MySQLMongoOfflineHistory
 	var stageFlags []string
-	if scenario == "mr-original-delivery" {
-		seedMySQLMongoOriginalDelivery(t, f)
+	if scenario == "mr-original-delivery" || historicalHTTP {
+		if scenario != "mr-http-empty" {
+			seedMySQLMongoOriginalDelivery(t, f)
+		}
+		if historicalHTTP {
+			seedMongoHistoricalMRReportAccess(t, f, scenario == "mr-http-populated")
+		}
 		history.MRRepositoryAnchors = true
 		stageFlags = []string{"-" + mongoMRRepositoryAnchorsFlag}
 	}

@@ -223,10 +223,11 @@ func businessReportTimeInWindow(at time.Time, filter domain.AnalyticsFilter) boo
 	return (filter.From.IsZero() || !at.Before(filter.From)) && (filter.To.IsZero() || !at.After(filter.To))
 }
 
+var errBusinessReportScopeChanged = errors.New("business report project scope changed")
+
 func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID int64, admin bool) ([]domain.Project, []domain.BusinessDomain, error) {
 	var projects []domain.Project
 	var domainIDs []string
-	denied := errors.New("business report project scope changed")
 	opts := options.Find().SetProjection(bson.M{"_id": 1, "owner_user_id": 1, "business_domain_id": 1, "name": 1})
 	for batch := range slices.Chunk(ids, projectReadBatchSize) {
 		cursor, err := r.db.Collection(projectEntries).Find(ctx, bson.M{"_id": bson.M{"$in": batch}, "archived_at_ns": nil}, opts)
@@ -238,13 +239,13 @@ func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID i
 			return nil, nil, err
 		}
 		if len(docs) != len(batch) {
-			return nil, nil, denied
+			return nil, nil, errBusinessReportScopeChanged
 		}
 		for _, doc := range docs {
 			if doc.BusinessDomainID != "" {
 				domainIDs = append(domainIDs, doc.BusinessDomainID)
 			} else if !admin && (userID <= 0 || doc.OwnerID != userID) {
-				return nil, nil, denied
+				return nil, nil, errBusinessReportScopeChanged
 			}
 			projects = append(projects, domain.Project{ID: doc.ID, Name: doc.Name, BusinessDomainID: doc.BusinessDomainID})
 		}
@@ -261,11 +262,11 @@ func (r *DeliveryRepo) deliveryScope(ctx context.Context, ids []string, userID i
 			return nil, nil, err
 		}
 		if !admin && len(docs) != len(batch) {
-			return nil, nil, denied
+			return nil, nil, errBusinessReportScopeChanged
 		}
 		for _, doc := range docs {
 			if !admin && (userID <= 0 || !slices.Contains(doc.ViewerIDs, userID) && !slices.Contains(doc.ManagerIDs, userID)) {
-				return nil, nil, denied
+				return nil, nil, errBusinessReportScopeChanged
 			}
 			domains = append(domains, domain.BusinessDomain{ID: doc.ID, Name: doc.Name, Active: doc.Active})
 		}

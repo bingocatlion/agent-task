@@ -42,3 +42,20 @@
 反向封存和计划重新核对两端摘要。专用反向格式 v4 将两张原 SQL 表的原始值随需求派发和运行数据转入单独的 MySQL 候选，旧反向格式及其权限保持兼容。暂存账号仅在 v4 可获这两张表的单表 INSERT。独立暂存核验按同一类型化清单读回，包含 SQL NULL、原始精度和完整仓库定义。
 
 使用隔离三库夹具运行 `MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_STAGE=mr-original-delivery go test ./cmd/agentflow -run '^TestMySQLMongoReverseCandidateCLI$' -count=1`。
+
+## 只读历史 MR HTTP 接口
+
+迁移候选经正式交接授权后，可单独运行 `mantis-execution -db-driver mongodb -role api -addr 127.0.0.1:18091`。设置 `MANTIS_EXECUTION_MONGODB_HISTORICAL_REPORT_URI` 为已声明的独立核验账号连接，使用目标执行库名称、原 Worker 交接的账本库和候选及授权摘要。变量与正式交接一致。
+
+- `MANTIS_EXECUTION_MONGODB_DATABASE`
+- `MANTIS_EXECUTION_MONGODB_RUNTIME_JOURNAL_DATABASE`
+- `MANTIS_EXECUTION_MONGODB_RUNTIME_CANDIDATE_SHA256`
+- `MANTIS_EXECUTION_MONGODB_RUNTIME_AUTHORIZATION_SHA256`
+
+使用现有签名会话发行服务的 `AGENTFLOW_SESSION_SECRET` 或 `SESSION_SECRET`。可由同源反向代理仅转发下列读取路由。监听非回环地址时使用现有 `-tls-cert` 和 `-tls-key`。此进程要求候选独立核验账号，不启动引擎，也无需 MySQL 连接或运行写账号。
+
+`GET /api/business-domain-report/historical-mr?projectId=<原项目>` 接受恰好一个项目 ID，支持 `from`、`to`、`grain`（day、week、month）和 `timeZone`。使用既有签名登录态和当前报表权限。未分类项目由当前所有者或平台管理员读取，分类项目使用当前业务域授权。权限不足返回 403，证据或围栏发生漂移返回 503。完整业务域报表继续由原有 API 提供。
+
+成功响应的 `scope` 为 `frozen-source-project-issue-linked-mr-ledger`。`issueCount` 是冻结时原项目需求清单的总数。`mergedMrs` 和 `trend` 使用包含边界的原始合并时间窗口，`mergedMrsMissingTime` 记录原台账已合并但缺少合并时间的条数。响应还含 `projectId`、`from`、`to`、`grain` 和 `timeZone`。`trend` 的各项只有 `date` 与 `mergedMrs`。此范围只提供原始历史台账聚合。托管端不可变仓库 ID、执行尝试、原生历史合并与完整交付归因仍需各自的证据。
+
+使用隔离认证双库夹具运行 `MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP=empty go test ./cmd/agentflow -run '^TestMySQLMongoHistoricalMRReportHTTP$' -count=1`。`populated` 与 `older` 分别使用新的夹具。后者核验当前入口会拒绝缺少完整范围证明的第二版归档。

@@ -105,18 +105,11 @@ func (r *DeliveryRepo) BusinessReportInput(ctx context.Context, selection string
 }
 
 func (r *DeliveryRepo) readBusinessReportScope(ctx context.Context, selection string, actor projectstore.BusinessReportActor) ([]domain.Project, []domain.BusinessDomain, error) {
-	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
-	if actor.UserID <= 0 || accountstore.CanonicalLogin(actor.LoginName) == "" {
-		return nil, nil, denied
-	}
-	user, found, err := (&AccountsRepo{db: r.db}).readIdentity(ctx, idFilter(actor.UserID))
+	admin, err := r.businessReportActorAuthority(ctx, actor)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !found || accountstore.CanonicalLogin(user.LoginName) != accountstore.CanonicalLogin(actor.LoginName) {
-		return nil, nil, denied
-	}
-	admin := actor.AllowlistedAdmin || domain.IsPlatformAdmin(user)
+	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
 	domains, err := r.readBusinessReportDomains(ctx, selection, actor.UserID, admin)
 	if err != nil {
 		return nil, nil, err
@@ -153,6 +146,21 @@ func (r *DeliveryRepo) readBusinessReportScope(ctx context.Context, selection st
 	}
 	slices.SortFunc(projects, compareBusinessReportProjects)
 	return projects, domains, nil
+}
+
+func (r *DeliveryRepo) businessReportActorAuthority(ctx context.Context, actor projectstore.BusinessReportActor) (bool, error) {
+	denied := apperr.New(apperr.Forbidden, "未授权查看该业务域汇总")
+	if actor.UserID <= 0 || accountstore.CanonicalLogin(actor.LoginName) == "" {
+		return false, denied
+	}
+	user, found, err := (&AccountsRepo{db: r.db}).readIdentity(ctx, idFilter(actor.UserID))
+	if err != nil {
+		return false, err
+	}
+	if !found || accountstore.CanonicalLogin(user.LoginName) != accountstore.CanonicalLogin(actor.LoginName) {
+		return false, denied
+	}
+	return actor.AllowlistedAdmin || domain.IsPlatformAdmin(user), nil
 }
 
 func (r *DeliveryRepo) readBusinessReportDomains(ctx context.Context, selection string, userID int64, admin bool) ([]domain.BusinessDomain, error) {

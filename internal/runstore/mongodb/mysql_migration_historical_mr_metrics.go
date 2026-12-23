@@ -54,10 +54,7 @@ type MySQLMongoHistoricalMRArchive struct {
 	IssueRosterRowCount  int    `json:"issueRosterRowCount"`
 }
 
-type MySQLMongoHistoricalMRMergePoint struct {
-	Date      string `json:"date"`
-	MergedMRs int    `json:"mergedMrs"`
-}
+type MySQLMongoHistoricalMRMergePoint = domain.BusinessHistoricalMRPoint
 
 // ReadMySQLMongoHistoricalMRMetrics uses the offline candidate's authenticated
 // independent reader and exact approved migration intent. It re-verifies the
@@ -122,7 +119,7 @@ func projectMySQLMongoHistoricalMRMetrics(stage mysqlMongoVerifiedStage, window 
 	}
 	filter := domain.AnalyticsFilter{From: window.From, To: window.To}
 	metrics := MySQLMongoHistoricalMRMetrics{
-		Scope: "frozen-source-project-issue-linked-mr-ledger", ProjectID: stage.ProjectID, SourceSHA256: stage.SourceSHA256,
+		Scope: domain.FrozenSourceMRReportScope, ProjectID: stage.ProjectID, SourceSHA256: stage.SourceSHA256,
 		From: window.From.UTC(), To: window.To.UTC(), Grain: grain, TimeZone: location.String(), IssueCount: len(history.IssueIDs),
 		Archive: MySQLMongoHistoricalMRArchive{
 			BatchID: stage.BatchID, SourceIdentitySHA256: stage.SourceIdentitySHA256, TargetIdentitySHA256: stage.TargetIdentitySHA256,

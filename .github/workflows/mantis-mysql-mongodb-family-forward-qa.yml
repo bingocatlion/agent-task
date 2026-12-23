@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [offline-native-family-return, offline-settled-family-return]
     env:
-      SOURCE_COMMIT: 56066753c0ae850c686afa5659bf72c0def1d125
+      SOURCE_COMMIT: 3b36bee109f35bb7d9962f1f61169a140c04e0c3
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -78,6 +78,7 @@ jobs:
               .native_family_sql_child_writes_fenced_without_authorization and
               .native_family_sql_runner_enqueue_fenced_without_authorization and
               .native_family_sql_runner_claim_fenced_without_authorization and
+              .native_family_sql_worker_restart_without_authorization and
               .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"] and
               .fenced_native_family_return_plan_failure == null and
               .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"].covered > 0' "$evidence/test-summary.json"

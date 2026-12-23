@@ -1,0 +1,19 @@
+{
+  "failed_candidate": {
+    "revision": "49f25e1b8504364744787830274a714ba3ce2156",
+    "platform_run": "https://github.com/bingocatlion/agent-task/actions/runs/51289263829",
+    "build_job": "https://github.com/bingocatlion/agent-task/actions/runs/51289263829/job/158436024705",
+    "diagnostic_locations": [
+      "internal/repo/rooms.go:68:76",
+      "internal/repo/rooms.go:80:88"
+    ],
+    "compiler_failure": "undefined_room_id_in_extracted_decoder",
+    "cancel_requested": true
+  },
+  "corrected_candidate": {
+    "revision": "9b6edd174ff4b9aaff64acfe5f740a7e62d8a873",
+    "compile_and_affected_fixture_run": "https://github.com/bingocatlion/agent-task/actions/runs/51291070480",
+    "compile_job": "https://github.com/bingocatlion/agent-task/actions/runs/51291070480/job/158442168467"
+  },
+  "production_branch_advanced": false
+}

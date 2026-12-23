@@ -2104,4 +2104,8 @@ Platform 候选 `83062412186470ac0d0f38e5e4135fff78fe858b` 的九份独立回执
 
 Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲突。用例当时尚未执行篡改检查。65552eb7 只在夹具中重试该错误，仍要求实际失败码与两份并发成功回执匹配。 [原失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627611) [整仓复验](https://github.com/bingocatlion/agent-task/actions/runs/51250212335)
 
-两轮物理测试中，第一轮 12 项达到或超过 150 ms，均触发 Runner 版本变化重读。第二轮有 13 项，其中 12 项触发重读。候选 65552eb7 将更新后的 Runner 快照用于下一轮派发授权检查。每轮仍重新校验项目、账户和 Runner 版本。关闭阶段会读取完整 Runner 投影。容量收益仍需与匹配制品实测。 [逐请求统计](scylladb-physical-dispatch-retry-tail-receipt.json) [授权竞态与对照制品](https://github.com/bingocatlion/agent-task/actions/runs/51250297812)
+两轮物理测试中，第一轮 12 项达到或超过 150 ms，均触发 Runner 版本变化重读。第二轮有 13 项，其中 12 项触发重读。候选 65552eb7 将更新后的 Runner 快照用于下一轮派发授权检查。每轮仍重新校验项目、账户和 Runner 版本。关闭阶段会读取完整 Runner 投影。容量收益仍需与匹配制品实测。候选的四项 Runner 授权竞态已通过单节点真库测试，无跳过，夹具已清理。控制组和候选的 Linux 制品均已构建并核对提交。 [逐请求统计](scylladb-physical-dispatch-retry-tail-receipt.json) [授权竞态与对照制品](https://github.com/bingocatlion/agent-task/actions/runs/51250297812)
+
+候选 a73883d8 加入项目级原生执行证据读取。它复核需求清单、权限和执行版本。证据不完整或超出单次核验范围时，整次读取失败。MR 与 Insight 的交付归因仍待补齐。 [项目证据专项](https://github.com/bingocatlion/agent-task/actions/runs/51252240693)
+
+候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。 [固定派发专项](https://github.com/bingocatlion/agent-task/actions/runs/51252240693)

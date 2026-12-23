@@ -1,4 +1,4 @@
-name: Mantis MySQL MongoDB settled family migration QA
+name: Mantis MySQL MongoDB settled family lineage and compatibility QA
 
 on:
   push:
@@ -9,10 +9,16 @@ permissions:
 
 jobs:
   forward:
+    name: ${{ matrix.scenario }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [forward, forward-settled-families, offline-settled-family-return]
     env:
-      SOURCE_COMMIT: 2035b418d1003e919db2a5278f4c0812d253a4fd
+      SOURCE_COMMIT: ac43fc5f1684c81e5c1873344175107741a59b3a
+      SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,19 +39,34 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Verify that settled family refusal leaves the candidate empty
+      - name: Verify exact lineage or cross-version behavior on the isolated fixture
         run: |
           evidence="$RUNNER_TEMP/mongodb-forward-evidence"
-          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" forward
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          if [[ "$SCENARIO" != forward ]]; then
+            go_version=$(go env GOVERSION)
+            grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
+          fi
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.settled_family_refused_without_writes == true' "$evidence/test-summary.json"
+          case "$SCENARIO" in
+            forward)
+              witness=settled_family_refused_without_writes
+              ;;
+            forward-settled-families)
+              witness=settled_family_stage_verified_and_replayed
+              ;;
+            offline-settled-family-return)
+              witness=offline_settled_family_return_verified_and_replayed
+              ;;
+          esac
+          jq -e --arg witness "$witness" '.verified and .[$witness] and .test_events == {"run":1,"pass":1}' "$evidence/test-summary.json"
       - name: Preserve the sanitized fixture verdict
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mysql-mongodb-settled-family-forward-verdict
+          name: mysql-mongodb-${{ matrix.scenario }}-verdict
           path: |
             ${{ runner.temp }}/mongodb-forward-evidence/provenance.txt
             ${{ runner.temp }}/mongodb-forward-evidence/bootstrap.txt

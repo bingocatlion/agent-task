@@ -234,7 +234,12 @@ print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}
 
 events = defaultdict(Counter)
 log_locations = defaultdict(set)
+keyspace_cleanup = defaultdict(set)
 go_test_location = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:[0-9]{1,6}):")
+cleanup_marker = re.compile(
+    r"^\s+[A-Za-z0-9_]+_test\.go:[0-9]{1,6}: ScyllaDB test keyspace cleanup (retry|failed) "
+    r"category=(driver_timeout|connection|cleanup_deadline|server_unavailable|server_timeout|still_present|other)\s*$"
+)
 selected_set = set(selected)
 active = set()
 timed_out = set()
@@ -265,11 +270,13 @@ def report(event):
     root, _, nested = name.partition("/")
     if root not in selected_set:
         return
-    if action == "output" and len(log_locations[root]) < 8:
-        # Export only Go source locations. Database diagnostics can include secrets.
-        location = go_test_location.match(event.get("Output", ""))
-        if location:
+    if action == "output":
+        # Export source locations and exact synthetic cleanup markers only.
+        output = event.get("Output", "")
+        if len(log_locations[root]) < 8 and (location := go_test_location.match(output)):
             log_locations[root].add(location[1])
+        if cleanup := cleanup_marker.fullmatch(output):
+            keyspace_cleanup[root].add(f"{cleanup[1]}:{cleanup[2]}")
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
@@ -304,6 +311,7 @@ summary.update(
     build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
     failed_tests=failed, missing_results=missing, optional_skip_events=optional_skips,
     failed_test_log_locations={name: sorted(log_locations[name]) for name in failed if log_locations[name]},
+    keyspace_cleanup={name: sorted(keyspace_cleanup[name]) for name in selected if keyspace_cleanup[name]},
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )

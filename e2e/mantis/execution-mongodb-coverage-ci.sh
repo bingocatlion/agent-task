@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 ]]; then
-  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|http\n' "$0" >&2
+  printf 'usage: %s evidence-directory runstore-0|runstore-1|runstore-2|fixed-dispatch|http\n' "$0" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  runstore-[0-2]) suite=runstore ;;
+  runstore-[0-2]|fixed-dispatch) suite=runstore ;;
   http) suite=http ;;
   *) printf 'Unknown MongoDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -173,9 +173,18 @@ with listing.open() as stream:
             eligible.add(name)
 if missing := set(anchors) - eligible:
     sys.exit("MongoDB runstore inventory misses payload tests: " + ", ".join(sorted(missing)))
-offset = int(shard[-1])
-# Distribute the larger payload tests across fresh database processes first.
-selected = sorted([anchors[offset], *sorted(eligible - set(anchors))[offset::len(anchors)]])
+if shard == "fixed-dispatch":
+    selected = sorted({
+        "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+        "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+        "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+    })
+    if missing := set(selected) - eligible:
+        sys.exit("MongoDB runstore inventory misses fixed dispatch tests: " + ", ".join(sorted(missing)))
+else:
+    offset = int(shard[-1])
+    # Distribute the larger payload tests across fresh database processes first.
+    selected = sorted([anchors[offset], *sorted(eligible - set(anchors))[offset::len(anchors)]])
 plan.write_text(json.dumps({
     "shard": shard, "package": package,
     "eligible_tests": sorted(eligible), "selected_tests": selected,
@@ -341,6 +350,8 @@ required = {
     "TestMongoExecutionDispatchRetriesLostCommitReply",
     "TestMongoExecutionAccountsBootstrapAndProfileIsolation",
     "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
+    "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",
     "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
     "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",

@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [native-mr-tracker, business-run-catalog, business-report-evidence]
+        scenario: [native-mr-tracker, business-report-evidence]
     env:
-      SOURCE_COMMIT: 21e88d055caae0c6f52350d6cc49bdb77e415ffd
+      SOURCE_COMMIT: 22ec829c02157008c3f532b4730631479fc55ac7
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1

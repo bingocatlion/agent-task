@@ -79,7 +79,8 @@ func readMySQLOfflineFamilyRunnerEvidence(ctx context.Context, conn *sql.Conn, s
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT id, runner_id, status, lease_owner, lease_until IS NOT NULL,
+	rows, err := conn.QueryContext(ctx, `SELECT id, runner_id, provider, status, lease_owner, lease_until IS NOT NULL,
+		desired_state, attempt, max_attempts, created_at, updated_at,
 		JSON_UNQUOTE(JSON_EXTRACT(payload, '$.runId')),
 		COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.action')), 'null'), ''),
 		COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.workspace')), 'null'), '')
@@ -91,9 +92,12 @@ func readMySQLOfflineFamilyRunnerEvidence(ctx context.Context, conn *sql.Conn, s
 	var evidence []MySQLReverseStageRow
 	for rows.Next() {
 		var id, runner, status, run, action, workspace string
-		var owner sql.NullString
+		var provider, owner, desiredState sql.NullString
+		var attempt, maxAttempts sql.NullInt64
+		var created, updated sql.NullTime
 		var leased bool
-		if err := rows.Scan(&id, &runner, &status, &owner, &leased, &run, &action, &workspace); err != nil {
+		if err := rows.Scan(&id, &runner, &provider, &status, &owner, &leased, &desiredState, &attempt, &maxAttempts,
+			&created, &updated, &run, &action, &workspace); err != nil {
 			return nil, nil, err
 		}
 		if len(evidence) == maxEvidence || !safeMySQLMigrationRunnerPathID(id) || runner == "" ||
@@ -107,12 +111,13 @@ func readMySQLOfflineFamilyRunnerEvidence(ctx context.Context, conn *sql.Conn, s
 		if err != nil {
 			return nil, nil, err
 		}
-		var ownerCell any
-		if owner.Valid {
-			ownerCell = owner.String
-		}
 		row, err := NewMySQLReverseStageRowForFormat(MongoMySQLReverseOfflineFamilyFormat, reverseMongoFamilyRunnerEvidence.name,
-			map[string]any{"id": id, "runner_id": runner, "status": status, "lease_owner": ownerCell, "lease_until": nil, "payload": json.RawMessage(payload)})
+			map[string]any{"id": id, "runner_id": runner, "provider": mySQLOfflineNullable(provider.Valid, provider.String),
+				"status": status, "lease_owner": mySQLOfflineNullable(owner.Valid, owner.String), "lease_until": nil,
+				"desired_state": mySQLOfflineNullable(desiredState.Valid, desiredState.String),
+				"attempt":       mySQLOfflineNullable(attempt.Valid, attempt.Int64), "max_attempts": mySQLOfflineNullable(maxAttempts.Valid, maxAttempts.Int64),
+				"created_at": mySQLOfflineNullable(created.Valid, created.Time), "updated_at": mySQLOfflineNullable(updated.Valid, updated.Time),
+				"payload": json.RawMessage(payload)})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -122,4 +127,11 @@ func readMySQLOfflineFamilyRunnerEvidence(ctx context.Context, conn *sql.Conn, s
 		return nil, nil, err
 	}
 	return evidence, map[string]int{"runners": runnerCount, "runner_tasks": len(evidence)}, nil
+}
+
+func mySQLOfflineNullable[T any](valid bool, value T) any {
+	if !valid {
+		return nil
+	}
+	return value
 }

@@ -35,7 +35,8 @@ var reverseMongoNativeIssueEvidenceRelation = reverseManifestRelation{
 }
 
 var reverseMongoFamilyRunnerEvidence = reverseManifestRelation{
-	name: "runner_tasks", columns: "id:s runner_id:s status:s lease_owner:s lease_until:d payload:j", order: "id",
+	name: "runner_tasks", order: "id",
+	columns: "id:s runner_id:s provider:s status:s lease_owner:s lease_until:d desired_state:s attempt:i max_attempts:i payload:j created_at:d updated_at:d",
 }
 
 func mongoMySQLReverseDigestFormat(format int) string {

@@ -42,16 +42,19 @@ func withMySQLMongoBoundedFamilyBaseline(ctx context.Context, source *sql.DB, in
 	history := MySQLMongoOfflineHistory{SettledFamilies: true}
 	return withFrozenMySQLMongoProjectExportSession(ctx, source, intent.ProjectID, intent.IdentitySHA256, intent.ExportSHA256, false, history,
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
-			if err := checkMySQLMongoSourceAccount(ctx, conn); err != nil {
-				return err
-			}
-			if sourceReader != "" {
-				var actual string
-				if err := conn.QueryRowContext(ctx, "SELECT CURRENT_USER()").Scan(&actual); err != nil || actual != sourceReader {
-					return errors.New("MongoDB family handoff requires the exact original MySQL source reader")
+			checkBinding := func(ctx context.Context) error {
+				if err := checkMySQLMongoSourceAccount(ctx, conn); err != nil {
+					return err
 				}
+				if sourceReader != "" {
+					var actual string
+					if err := conn.QueryRowContext(ctx, "SELECT CURRENT_USER()").Scan(&actual); err != nil || actual != sourceReader {
+						return errors.New("MongoDB family handoff requires the exact original MySQL source reader")
+					}
+				}
+				return checkMySQLMongoHandoffBinding(ctx, conn, intent)
 			}
-			if err := checkMySQLMongoHandoffBinding(ctx, conn, intent); err != nil {
+			if err := checkBinding(ctx); err != nil {
 				return err
 			}
 			var uuid string
@@ -68,6 +71,15 @@ func withMySQLMongoBoundedFamilyBaseline(ctx context.Context, source *sql.DB, in
 			baseline, err := readMySQLReverseBaseline(ctx, conn)
 			if err != nil {
 				return err
+			}
+			if sourceReader != "" {
+				verifyFence := checkFence
+				checkFence = func(ctx context.Context) error {
+					if err := checkBinding(ctx); err != nil {
+						return err
+					}
+					return verifyFence(ctx)
+				}
 			}
 			return consume(uuid, snapshot, append(baseline, workspaceRows...), checkFence)
 		})

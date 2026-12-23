@@ -174,7 +174,6 @@ func testMySQLMongoFamilyHandoffPreflight(t *testing.T, source, sourceReader *sq
 	cli *mysqlMongoMigrationFixtureCLI, candidate executionmongo.MySQLMongoCandidate, stage executionmongo.MySQLMongoProjectMigration,
 	forwardReceipt []byte,
 ) {
-	t.Helper()
 	var sourceAccount, sourceUUID string
 	if err := sourceReader.QueryRowContext(t.Context(), "SELECT CURRENT_USER(), @@GLOBAL.server_uuid").Scan(&sourceAccount, &sourceUUID); err != nil {
 		t.Fatal("could not identify the dedicated frozen MySQL source reader")

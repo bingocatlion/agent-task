@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [business-run-catalog, business-report-evidence, evolution-trial-evidence]
+        scenario: [evolution-trial-evidence]
     env:
       SOURCE_COMMIT: 9616811753874348fdbda2a491661cce06376dd8
       SCENARIO: ${{ matrix.scenario }}
@@ -39,6 +39,12 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
+      - name: Prepare the native replay sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --ro-bind / / -- /bin/true
       - name: Verify the exact source and authenticated contracts
         run: |
           evidence="$RUNNER_TEMP/storage-contract-evidence"

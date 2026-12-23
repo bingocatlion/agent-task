@@ -40,18 +40,22 @@ func TestMySQLMongoInsightAliasOptions(t *testing.T) {
 	}
 	args := []string{"-" + mongoInsightAliasProposalFlag + "=alias.json", "-" + mongoInsightAliasEvidenceFlag + "=evidence.json",
 		"-" + mongoInsightAliasEvidenceSHAFlag + "=approved", "-" + mongoHandoffInsightSHAFlag + "=frozen"}
+	reconcile := "-" + mongoInsightReconcileFlag
 	for _, tc := range []struct {
 		action string
 		args   []string
 		ok     bool
 	}{
 		{migrationMongoHandoffVerify, args, true},
+		{migrationMongoHandoffVerify, append(append([]string{}, args...), reconcile), true},
+		{migrationMongoHandoffVerify, []string{reconcile}, false},
 		{migrationMongoHandoffVerify, args[:3], false},
 		{migrationMongoHandoffVerify, args[1:], false},
 		{migrationMongoHandoffVerify, args[3:], true},
 		{migrationMongoHandoffVerify, nil, true},
 		{string(executionmongo.AuthorizeMySQLMongoHandoff), args, false},
 		{migrationMongoProvisionInsight, args, false},
+		{migrationMongoProvisionInsight, []string{reconcile}, false},
 		{migrationMongoVerifyAction, args, false},
 		{"", args, false},
 	} {
@@ -167,7 +171,7 @@ func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 		}
 		if json.Unmarshal(raw, &receipt) != nil || receipt.Kind != "mysql-mongodb-insight-alias-candidate" ||
 			receipt.Version != 1 || receipt.Status != "candidate" || receipt.ProjectID != proposal.ProjectID ||
-			receipt.HandoffSHA256 != handoffSHA || receipt.TargetWriteAuthorized ||
+			receipt.HandoffSHA256 != handoffSHA || receipt.TargetWriteAuthorized || receipt.Reconciled != nil ||
 			len(receipt.Mappings) != 1 || receipt.Mappings[0].MySQLMongoInsightAliasPair != pair || receipt.Mappings[0].OverlapCount != count ||
 			bytes.Contains(raw, []byte(credentialDigest)) || bytes.Contains(raw, []byte(original.RecordID)) {
 			t.Fatal("unexpected or unsafe alias candidate receipt")
@@ -211,6 +215,26 @@ func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 	if json.Unmarshal(payload, &value) != nil {
 		t.Fatal("invalid disposable original observation")
 	}
+	var archivedTokens int64
+	for _, usage := range value.Usage {
+		archivedTokens += usage.InputTokens + usage.OutputTokens
+	}
+	reconciledFlags := append(append([]string{}, flags...), "-"+mongoInsightReconcileFlag)
+	expectReconciled := func(nativeCount, overlapCount, executionCount int, tokens int64) []byte {
+		t.Helper()
+		raw, err := verify(f, reconciledFlags)
+		var receipt executionmongo.MySQLMongoInsightAliasReceipt
+		want := executionmongo.MySQLMongoInsightReconciledMetrics{
+			SourceCount: 2, ArchivedExecutionCount: 1, NativeExecutionCount: nativeCount,
+			OverlapExecutionCount: overlapCount, ExecutionCount: executionCount, TotalTokens: tokens,
+		}
+		if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.TargetWriteAuthorized || receipt.Reconciled == nil ||
+			*receipt.Reconciled != want || bytes.Contains(raw, []byte(credentialDigest)) || bytes.Contains(raw, []byte(original.RecordID)) {
+			t.Fatalf("unexpected reconciled candidate totals: %+v, expected %+v: %v", receipt.Reconciled, want, err)
+		}
+		return raw
+	}
+	expectReconciled(0, 0, 1, archivedTokens)
 	// Only the quarantined fixture admin can arrange native observations.
 	// This models post-handoff data without activating the guarded runtime.
 	value.URL, value.Workflow.Name = "https://example.invalid/disposable-fixture", "Native presentation"
@@ -241,6 +265,31 @@ func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 	if !bytes.Equal(first, expect(1)) {
 		t.Fatal("read-only alias verification did not reproduce the receipt")
 	}
+	expectReconciled(1, 1, 1, archivedTokens)
+	extra := value
+	extra.ID, extra.ExternalExecutionID = "disposable-native-only-record", "disposable-native-only-execution"
+	extra.FinishedAt = proof.Receipt.CreatedAt.Truncate(time.Millisecond)
+	extra.StartedAt = extra.FinishedAt.Add(-time.Second)
+	extra.ExecutionDurationMs = nil
+	extra.Usage = []domain.InsightUsage{{Provider: "fixture", Model: "test", InputTokens: 13, OutputTokens: 5, CostStatus: "unknown"}}
+	extraPayload, err := json.Marshal(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraID := insightAliasFileSHA([]byte(target + "\x00" + extra.ID))
+	insert(bson.M{"_id": extraID, "execution_key": insightAliasFileSHA([]byte(target + "\x00" + extra.ExternalExecutionID)),
+		"source_id": target, "project_id": proposal.ProjectID, "user_id": int64(0),
+		"finished_at_ns": extra.FinishedAt.UnixNano(), "received_at_ns": native["received_at_ns"],
+		"payload": extraPayload, "content_hash": insightAliasFileSHA(extraPayload)})
+	reconciled := expectReconciled(2, 1, 2, archivedTokens+18)
+	if !bytes.Equal(reconciled, expectReconciled(2, 1, 2, archivedTokens+18)) {
+		t.Fatal("reconciliation did not reproduce the exact mixed-project receipt")
+	}
+	if _, err := executions.UpdateOne(t.Context(), bson.M{"_id": extraID}, bson.M{"$set": bson.M{"project_id": "other-project"}}); err != nil {
+		t.Fatal(err)
+	}
+	reject(f, reconciledFlags, "outside the exact project and source")
+	remove(extraID)
 	nativeID := native["_id"].(string)
 	beforeNative, err := executions.FindOne(t.Context(), bson.M{"_id": nativeID}).Raw()
 	if err != nil {
@@ -292,4 +341,5 @@ func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 	}
 	f.assertExactDecision(t, migrationMongoHandoffVerify, authorized)
 	t.Log("mongo_forward_insight_alias=verified_replayed_conflicts_refused")
+	t.Log("mongo_forward_insight_reconciliation=complete_deduplicated_totals")
 }

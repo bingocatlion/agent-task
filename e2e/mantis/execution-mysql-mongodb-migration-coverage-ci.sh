@@ -503,6 +503,7 @@ family_lineage_phases = []
 family_lineage_phase = re.compile(r"[ \t]*execution_migration_mysql_mongodb_settled_family_test\.go:[0-9]+:"
                                   r" mongo_family_lineage_phase=([a-z-]+)[ \t]*\n?")
 approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = insight_alias_witnesses = 0
+insight_reconciliation_witnesses = 0
 provision_concurrent_results = []
 provision_worker_outcome = (
     r"(receipt|source_lock|source_fence|source_proof|candidate_lease|candidate_account|candidate_owner|candidate_source|"
@@ -551,6 +552,8 @@ with (directory / "test.jsonl").open() as stream:
                 provision_concurrent_results.append({"worker1": first, "worker2": second, "receipt": comparison})
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_alias=verified_replayed_conflicts_refused\s*", output):
                 insight_alias_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_reconciliation=complete_deduplicated_totals\s*", output):
+                insight_reconciliation_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -580,6 +583,7 @@ passed = passed and approved_insight_witnesses == (1 if forward_handoff == "appr
 passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
 passed = passed and provision_witnesses == (1 if forward_handoff == "insight-provision" else 0)
 passed = passed and insight_alias_witnesses == (1 if forward_handoff == "insight-alias" else 0)
+passed = passed and insight_reconciliation_witnesses == (1 if forward_handoff == "insight-alias" else 0)
 expected_provision_concurrent = (
     [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}] if forward_handoff == "insight-provision" else []
 )
@@ -671,6 +675,7 @@ elif forward_handoff:
         cli_targets.update({
             mongo + "mysql_migration_frozen_insight_export.go",
             mongo + "mysql_migration_insight_alias.go",
+            mongo + "mysql_migration_insight_reconcile.go",
             command + "execution_migration_mongodb_insight_alias.go",
         })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
@@ -808,7 +813,8 @@ if forward_handoff:
                    approved_insight_handoff_witnesses=approved_insight_witnesses,
                    legacy_insight_handoff_witnesses=legacy_insight_witnesses,
                    insight_source_provision_witnesses=provision_witnesses,
-                   insight_alias_witnesses=insight_alias_witnesses)
+                   insight_alias_witnesses=insight_alias_witnesses,
+                   insight_reconciliation_witnesses=insight_reconciliation_witnesses)
 if forward_handoff == "insight-provision":
     summary["insight_source_provision_concurrent"] = provision_concurrent_results
 if history:

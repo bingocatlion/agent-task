@@ -23,10 +23,12 @@ const (
 	mongoInsightAliasProposalFlag    = "db-mongodb-insight-alias-proposal"
 	mongoInsightAliasEvidenceFlag    = "db-mongodb-insight-alias-evidence"
 	mongoInsightAliasEvidenceSHAFlag = "db-mongodb-insight-alias-evidence-sha256"
+	mongoInsightReconcileFlag        = "db-mongodb-insight-reconcile"
 )
 
 type mysqlMongoInsightAliasFlags struct {
 	proposal, evidence, evidenceSHA string
+	reconcile                       bool
 }
 
 func validateMySQLMongoInsightAliasFlags(fs *flag.FlagSet) error {
@@ -69,7 +71,11 @@ func (db executionDatabase) writeMySQLMongoInsightAlias(ctx context.Context,
 		return err
 	}
 	defer closeTarget()
-	receipt, err := executionmongo.VerifyMySQLMongoInsightAliases(ctx, target, intent, proposal,
+	verify := executionmongo.VerifyMySQLMongoInsightAliases
+	if settings.reconcile {
+		verify = executionmongo.ReconcileMySQLMongoInsight
+	}
+	receipt, err := verify(ctx, target, intent, proposal,
 		insightAliasFileSHA(proposalData), evidence, settings.evidenceSHA)
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(action, err)

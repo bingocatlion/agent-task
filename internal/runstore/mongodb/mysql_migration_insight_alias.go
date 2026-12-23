@@ -53,21 +53,37 @@ type MySQLMongoInsightAliasMapping struct {
 }
 
 type MySQLMongoInsightAliasReceipt struct {
-	Kind                  string                          `json:"kind"`
-	Version               int                             `json:"version"`
-	Status                string                          `json:"status"`
-	ProjectID             string                          `json:"projectId"`
-	HandoffSHA256         string                          `json:"handoffSha256"`
-	ProposalSHA256        string                          `json:"proposalSha256"`
-	EvidenceSHA256        string                          `json:"evidenceSha256"`
-	Mappings              []MySQLMongoInsightAliasMapping `json:"mappings"`
-	TargetWriteAuthorized bool                            `json:"targetWriteAuthorized"`
+	Kind                  string                              `json:"kind"`
+	Version               int                                 `json:"version"`
+	Status                string                              `json:"status"`
+	ProjectID             string                              `json:"projectId"`
+	HandoffSHA256         string                              `json:"handoffSha256"`
+	ProposalSHA256        string                              `json:"proposalSha256"`
+	EvidenceSHA256        string                              `json:"evidenceSha256"`
+	Mappings              []MySQLMongoInsightAliasMapping     `json:"mappings"`
+	Reconciled            *MySQLMongoInsightReconciledMetrics `json:"reconciled,omitempty"`
+	TargetWriteAuthorized bool                                `json:"targetWriteAuthorized"`
 }
 
 // VerifyMySQLMongoInsightAliases qualifies a candidate alias relation from the
 // independent login. The result describes only the verified read snapshot.
 func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
 	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
+) (MySQLMongoInsightAliasReceipt, error) {
+	return verifyMySQLMongoInsightAliases(ctx, db, intent, proposal, proposalSHA, evidence, evidenceSHA, false)
+}
+
+// ReconcileMySQLMongoInsight includes the mixed project totals from the same
+// authenticated snapshot that qualifies every overlap.
+func ReconcileMySQLMongoInsight(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
+	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
+) (MySQLMongoInsightAliasReceipt, error) {
+	return verifyMySQLMongoInsightAliases(ctx, db, intent, proposal, proposalSHA, evidence, evidenceSHA, true)
+}
+
+func verifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
+	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
+	reconcile bool,
 ) (MySQLMongoInsightAliasReceipt, error) {
 	var zero MySQLMongoInsightAliasReceipt
 	if err := intent.Validate(); err != nil {
@@ -103,8 +119,9 @@ func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 	}
 
 	type observation struct {
-		leases   string
-		mappings []MySQLMongoInsightAliasMapping
+		leases     string
+		mappings   []MySQLMongoInsightAliasMapping
+		reconciled *MySQLMongoInsightReconciledMetrics
 	}
 	result, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (observation, error) {
 		var zero observation
@@ -137,11 +154,20 @@ func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 		if err := readInsightAliasNativeSources(tx, target.execution.Collection(insightSources), proposal, proofs); err != nil {
 			return zero, err
 		}
-		mappings, err := qualifyInsightAliasExecutions(tx, target.execution.Collection(insightExecutions), proposal, identities, proofs)
+		executions := target.execution.Collection(insightExecutions)
+		mappings, err := qualifyInsightAliasExecutions(tx, executions, proposal, identities, proofs)
 		if err != nil {
 			return zero, err
 		}
-		return observation{leases: leases, mappings: mappings}, nil
+		result := observation{leases: leases, mappings: mappings}
+		if reconcile {
+			metrics, err := reconcileInsightAliasSnapshot(tx, executions, proposal, stage, original, mappings, proofs)
+			if err != nil {
+				return zero, err
+			}
+			result.reconciled = &metrics
+		}
+		return result, nil
 	})
 	if err != nil {
 		return zero, err
@@ -168,7 +194,7 @@ func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 	}
 	return MySQLMongoInsightAliasReceipt{Kind: "mysql-mongodb-insight-alias-candidate", Version: 1,
 		Status: "candidate", ProjectID: proposal.ProjectID, HandoffSHA256: proposal.HandoffSHA256,
-		ProposalSHA256: proposalSHA, EvidenceSHA256: evidenceSHA, Mappings: result.mappings}, nil
+		ProposalSHA256: proposalSHA, EvidenceSHA256: evidenceSHA, Mappings: result.mappings, Reconciled: result.reconciled}, nil
 }
 
 func validateInsightAliasSources(intent MySQLMongoHandoffIntent, proposal MySQLMongoInsightAliasProposal,
@@ -398,25 +424,12 @@ func qualifyInsightAliasExecutions(ctx context.Context, collection *mongo.Collec
 func verifyInsightAliasExecution(doc insightExecutionDoc, original MySQLMongoFrozenInsightExecutionIdentity,
 	proof MySQLMongoInsightProvisionReceipt,
 ) error {
-	if doc.SourceID != proof.TargetSourceID || doc.ProjectID != proof.ProjectID {
-		return errors.New("Insight alias found a native execution outside the exact project and source")
+	v, err := readInsightAliasExecution(doc, proof)
+	if err != nil {
+		return err
 	}
-	var v domain.InsightExecution
-	received := time.Unix(0, doc.ReceivedAtNS)
-	if doc.ReceivedAtNS <= 0 || received.Before(proof.CreatedAt) || !received.Before(proof.ExpiresAt) ||
-		json.Unmarshal(doc.Payload, &v) != nil || digestBytes(doc.Payload) != doc.ContentHash || v.FinishedAt.UnixNano() != doc.FinishedAtNS ||
-		v.ID != original.RecordID || v.ExternalExecutionID != original.ExternalExecutionID ||
-		doc.ID != insightKey(doc.SourceID, v.ID) || doc.ExecutionKey != insightKey(doc.SourceID, v.ExternalExecutionID) {
+	if v.ID != original.RecordID || v.ExternalExecutionID != original.ExternalExecutionID {
 		return errors.New("Insight alias found inconsistent native execution evidence")
-	}
-	exact, err := json.Marshal(v)
-	if err != nil || !bytes.Equal(exact, doc.Payload) {
-		return errors.New("Insight alias found noncanonical native execution evidence")
-	}
-	// Approved provisioning installs an empty attribution map. Native
-	// observations must match this source authority as well as archived facts.
-	if v.ExternalUserID != "" || doc.UserID != 0 {
-		return errors.New("Insight alias found a native execution without independently approved attribution")
 	}
 	facts, err := frozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
 		ProjectID: doc.ProjectID, UserID: doc.UserID, Value: v})
@@ -424,4 +437,27 @@ func verifyInsightAliasExecution(doc insightExecutionDoc, original MySQLMongoFro
 		return errors.New("Insight alias found conflicting archived and native execution facts")
 	}
 	return nil
+}
+
+func readInsightAliasExecution(doc insightExecutionDoc, proof MySQLMongoInsightProvisionReceipt) (domain.InsightExecution, error) {
+	var v domain.InsightExecution
+	if doc.SourceID != proof.TargetSourceID || doc.ProjectID != proof.ProjectID {
+		return v, errors.New("Insight alias found a native execution outside the exact project and source")
+	}
+	received := time.Unix(0, doc.ReceivedAtNS)
+	if doc.ReceivedAtNS <= 0 || received.Before(proof.CreatedAt) || !received.Before(proof.ExpiresAt) ||
+		json.Unmarshal(doc.Payload, &v) != nil || digestBytes(doc.Payload) != doc.ContentHash || v.FinishedAt.UnixNano() != doc.FinishedAtNS ||
+		doc.ID != insightKey(doc.SourceID, v.ID) || doc.ExecutionKey != insightKey(doc.SourceID, v.ExternalExecutionID) {
+		return v, errors.New("Insight alias found inconsistent native execution evidence")
+	}
+	exact, err := json.Marshal(v)
+	if err != nil || !bytes.Equal(exact, doc.Payload) {
+		return v, errors.New("Insight alias found noncanonical native execution evidence")
+	}
+	// Approved provisioning installs an empty attribution map. Native
+	// observations must match this source authority as well as archived facts.
+	if v.ExternalUserID != "" || doc.UserID != 0 {
+		return v, errors.New("Insight alias found a native execution without independently approved attribution")
+	}
+	return v, nil
 }

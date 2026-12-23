@@ -137,6 +137,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.insightAlias.proposal, mongoInsightAliasProposalFlag, "", "exact source-pair proposal for read-only handoff alias verification")
 	fs.StringVar(&settings.insightAlias.evidence, mongoInsightAliasEvidenceFlag, "", "exact bundle of independent Insight receipts for the proposed source pairs")
 	fs.StringVar(&settings.insightAlias.evidenceSHA, mongoInsightAliasEvidenceSHAFlag, "", "independently approved SHA-256 of the Insight alias evidence including its newline")
+	fs.BoolVar(&settings.insightAlias.reconcile, mongoInsightReconcileFlag, false, "verify deduplicated historical and native Insight totals in the authenticated alias snapshot")
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
@@ -263,7 +264,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				result = validateMySQLMongoFrozenInsightExportFlags(fs)
 				return
 			}
-		case mongoInsightAliasProposalFlag, mongoInsightAliasEvidenceFlag, mongoInsightAliasEvidenceSHAFlag:
+		case mongoInsightAliasProposalFlag, mongoInsightAliasEvidenceFlag, mongoInsightAliasEvidenceSHAFlag, mongoInsightReconcileFlag:
 			if action == migrationMongoHandoffVerify {
 				result = validateMySQLMongoInsightAliasFlags(fs)
 				return

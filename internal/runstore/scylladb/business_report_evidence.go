@@ -31,12 +31,16 @@ type BusinessReportExecutionEvidence struct {
 	Filter   domain.AnalyticsFilter
 	Delivery analyticsreport.DeliveryEvidence
 	External []insightstore.Execution
+	// TrackerEvidence is populated for the direct native MR cohort on the
+	// audited Tracker release. It does not cover independent trackers.
+	TrackerEvidence []NativeMRTrackerEvidence
 }
 
 type BusinessReportExecutionEvidenceRepo struct {
 	catalog *BusinessReportRunCatalogRepo
 	mrs     *BusinessNativeMREvidenceRepo
 	insight *BusinessInsightEvidenceRepo
+	tracker *NativeMRTrackerRepo
 }
 
 func NewBusinessReportExecutionEvidenceRepo(catalog *BusinessReportRunCatalogRepo, mrs *BusinessNativeMREvidenceRepo,
@@ -52,13 +56,27 @@ func NewBusinessReportExecutionEvidenceRepo(catalog *BusinessReportRunCatalogRep
 		catalog.runs.session != insightScope.session || catalog.scopes.assignments.projects != insightScope.projects {
 		return nil, errBusinessReportEvidenceUnavailable
 	}
-	return &BusinessReportExecutionEvidenceRepo{catalog: catalog, mrs: mrs, insight: insight}, nil
+	if catalog.runs.nativeMRTracker != mrs.observations.TrackerWitnessAvailable() {
+		return nil, errBusinessReportEvidenceUnavailable
+	}
+	repo := &BusinessReportExecutionEvidenceRepo{catalog: catalog, mrs: mrs, insight: insight}
+	if catalog.runs.nativeMRTracker {
+		// Tracker reads use revision authority only. No provider token is opened.
+		hosts := newGitHTTPSRepo(catalog.runs.session, catalog.keyspace, native.issues.accounts, nil)
+		tracker, err := NewNativeMRTrackerRepo(catalog.keyspace, mrs.observations, hosts)
+		if err != nil {
+			return nil, errors.Join(errBusinessReportEvidenceUnavailable, err)
+		}
+		repo.tracker = tracker
+	}
+	return repo, nil
 }
 
 type businessReportProjectExecutionRead struct {
 	issues     businessNativeMRProjectRead
 	commands   map[string]businessReportRunHead
 	standalone []businessReportStandaloneRunRead
+	tracker    []nativeMRTrackerReceipt
 }
 
 type businessReportExecutionRead struct {
@@ -120,6 +138,9 @@ func (r *BusinessReportExecutionEvidenceRepo) readScope(ctx context.Context, sco
 		Issues: []domain.Issue{}, Runs: []domain.Run{}, States: []domain.MRDeliveryState{},
 		Events: make(map[string][]domain.RunEvent), Refs: make(map[string][]domain.DeliveryMR),
 	}}
+	if r.tracker != nil {
+		result.TrackerEvidence = []NativeMRTrackerEvidence{}
+	}
 	issueBudget := businessNativeProjectBudget{attempts: businessNativeProjectMaxAttempts}
 	var commandBudget atomic.Int64
 	seen := make(map[domain.MRDeliveryKey]struct{})
@@ -137,7 +158,18 @@ func (r *BusinessReportExecutionEvidenceRepo) readScope(ctx context.Context, sco
 		if err != nil {
 			return zero, err
 		}
-		reads = append(reads, businessReportProjectExecutionRead{issues: issues, commands: commands, standalone: standalone})
+		read := businessReportProjectExecutionRead{issues: issues, commands: commands, standalone: standalone}
+		if r.tracker != nil {
+			for _, native := range issues.receipts {
+				witness, err := r.tracker.captureWitness(ctx, native)
+				if err != nil {
+					return zero, err
+				}
+				read.tracker = append(read.tracker, witness)
+				result.TrackerEvidence = append(result.TrackerEvidence, witness.evidence(native))
+			}
+		}
+		reads = append(reads, read)
 	}
 	result.External, err = r.insight.readWindow(ctx, sources, filter, &sourceBudget)
 	if err != nil {
@@ -209,6 +241,18 @@ func (r *BusinessReportExecutionEvidenceRepo) revalidate(ctx context.Context, be
 	}
 	if err := r.insight.revalidateProjectSources(ctx, before.sources); err != nil {
 		return err
+	}
+	if r.tracker != nil {
+		for _, project := range before.projects {
+			if len(project.tracker) != len(project.issues.receipts) {
+				return errNativeMRTrackerUnavailable
+			}
+			for i, witness := range project.tracker {
+				if err := r.tracker.revalidateWitness(ctx, project.issues.receipts[i], witness); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return RequireMySQLScyllaRuntimeAllowed(ctx, r.catalog.runs.session, r.catalog.keyspace)
 }

@@ -70,6 +70,7 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 	left, _, repositories, leftBlobs, rightBlobs := openCurrent()
 	const host, repositoryPath = "mr-authority.example.invalid", "native-mr/private"
 	const reviewURL = "https://" + host + "/" + repositoryPath + "/-/merge_requests/34"
+	const secondReviewURL = "https://" + host + "/" + repositoryPath + "/-/merge_requests/35"
 	repository, err := repositories.SaveRepository(ctx, domain.Repository{ID: "tracker-fixture-repository", ProjectID: f.project.ID,
 		Name: "Tracker fixture", CloneURL: "https://" + host + "/" + repositoryPath + ".git", Provider: domain.RepositoryProviderHTTPS,
 		DefaultBranch: "main"}, domain.Repository{}, repositorystore.Actor{UserID: f.owner})
@@ -77,18 +78,60 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 		t.Fatal(err)
 	}
 	input := settleNativeMRFixtureRun(t, f, repository, leftBlobs, rightBlobs, reviewURL)
+	secondDispatch, secondDraft := prepareNativeMRFixtureDispatch(t, f, repository, "native-mr-second-issue", "native-mr-second-attempt")
+	secondDraft.Repository.WorkBranch = "tracker-fixture-second-work"
+	secondDraft.Repositories[0] = secondDraft.Repository
+	secondInput := settleNativeMRFixtureDraft(t, f, secondDispatch, secondDraft, leftBlobs, rightBlobs, secondReviewURL)
 	poll, err := left.PrepareNativeMRPoll(ctx, input)
 	if err != nil {
 		logNativeMRFailureStage(t, err)
 		t.Fatal(err)
 	}
 	mergedAt := time.Now().UTC()
-	if err := left.RecordNativeMRObservation(ctx, poll, poll.Remote(), poll.Claim().WorkBranch,
-		deliverystore.MRObservation{State: "merged", Target: "main", CheckedAt: mergedAt, MergedAt: mergedAt}); err != nil {
+	secondLegacy, err := left.PrepareNativeMRPoll(ctx, secondInput)
+	if err != nil {
+		logNativeMRFailureStage(t, err)
 		t.Fatal(err)
+	}
+	for _, legacy := range []NativeMRPoll{poll, secondLegacy} {
+		if err := left.RecordNativeMRObservation(ctx, legacy, legacy.Remote(), legacy.Claim().WorkBranch,
+			deliverystore.MRObservation{State: "merged", Target: "main", CheckedAt: mergedAt, MergedAt: mergedAt}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if left.TrackerWitnessAvailable() {
 		t.Fatal("predecessor catalog advertised Tracker evidence")
+	}
+	owner := projectstore.BusinessReportActor{UserID: f.owner, LoginName: "fixed-admission-owner"}
+	openReport := func(ledger *NativeMRObservationsRepo) (*BusinessReportExecutionEvidenceRepo, error) {
+		t.Helper()
+		catalog, err := OpenBusinessReportRunCatalogRepo(ctx, session, keyspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mrs, err := NewBusinessNativeMREvidenceRepo(ledger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		history, err := NewInsightProjectHistoryRepo(openInsightWriteFixture(t, ctx, session, keyspace), catalog.scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		insights, err := NewBusinessInsightEvidenceRepo(history)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewBusinessReportExecutionEvidenceRepo(catalog, mrs, insights)
+	}
+	filter := domain.AnalyticsFilter{From: mergedAt.Add(-time.Hour), To: mergedAt.Add(time.Hour)}
+	legacyReport, err := openReport(left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previous, err := legacyReport.ReadBusinessReportExecutionEvidence(ctx, "unclassified", filter, owner); err != nil ||
+		len(previous.Delivery.States) != 2 || previous.TrackerEvidence != nil {
+		logNativeMRFailureStage(t, err)
+		t.Fatalf("older catalog changed its primary MR reporting contract: %v", err)
 	}
 	installed, err := ApplyNativeMRTrackerCatalog(ctx, session, keyspace)
 	assertScyllaCatalogInstalled(t, installed, 38, err)
@@ -96,6 +139,26 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 		t.Fatal("Tracker release changed a preceding MR audit")
 	}
 	primary, poller, _, _, _ := openCurrent()
+	if _, err := openReport(left); !errors.Is(err, errBusinessReportEvidenceUnavailable) {
+		t.Fatalf("a stale predecessor MR reader could bypass the audited Tracker requirement: %v", err)
+	}
+	combined, err := openReport(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readReport := func() (BusinessReportExecutionEvidence, error) {
+		return combined.ReadBusinessReportExecutionEvidence(ctx, "unclassified", filter, owner)
+	}
+	expectReportUnavailable := func() {
+		t.Helper()
+		result, err := readReport()
+		if !errors.Is(err, errBusinessReportEvidenceUnavailable) || !errors.Is(err, errNativeMRTrackerUnavailable) ||
+			result.TrackerEvidence != nil || result.Delivery.States != nil || result.Delivery.Runs != nil || result.External != nil {
+			logNativeMRFailureStage(t, err)
+			t.Fatalf("incomplete Tracker authority released part of the combined scope: %v", err)
+		}
+	}
+	expectReportUnavailable()
 	keyring, err := credcrypt.Parse("fixture:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +189,6 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := projectstore.BusinessReportActor{UserID: f.owner, LoginName: "fixed-admission-owner"}
 	if legacy, err := primary.ReadNativeMRObservation(ctx, "unclassified", owner, input); err != nil || !legacy.MergedAt.Equal(mergedAt) {
 		t.Fatalf("installing Tracker evidence discarded the predecessor MR receipt: %v", err)
 	}
@@ -146,18 +208,29 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 	provider := tracker.NewDirectMRService(nativeMRFixtureTransport(func(request *http.Request) (*http.Response, error) {
 		calls++
 		if request.Method != http.MethodGet || request.URL.Scheme != "https" || request.URL.Host != host ||
-			request.URL.EscapedPath() != "/api/v4/projects/native-mr%2Fprivate/merge_requests/34" || request.Header.Get("PRIVATE-TOKEN") != secret.Token {
+			request.Header.Get("PRIVATE-TOKEN") != secret.Token {
 			t.Error("direct provider request did not use the original authorized credential and exact MR")
 			return nil, errors.New("unexpected fixture request")
 		}
-		body := fmt.Sprintf(`{"source_project_id":%d,"target_project_id":%d,"iid":34,"state":"merged","source_branch":%q,"target_branch":"main","merged_at":%q}`,
-			providerID, providerID, poll.Claim().WorkBranch, mergedAt.Format(time.RFC3339Nano))
+		var iid int
+		var branch string
+		switch request.URL.EscapedPath() {
+		case "/api/v4/projects/native-mr%2Fprivate/merge_requests/34":
+			iid, branch = 34, poll.Claim().WorkBranch
+		case "/api/v4/projects/native-mr%2Fprivate/merge_requests/35":
+			iid, branch = 35, secondDraft.Repository.WorkBranch
+		default:
+			return nil, errors.New("unexpected fixture MR path")
+		}
+		body := fmt.Sprintf(`{"source_project_id":%d,"target_project_id":%d,"iid":%d,"state":"merged","source_branch":%q,"target_branch":"main","merged_at":%q}`,
+			providerID, providerID, iid, branch, mergedAt.Format(time.RFC3339Nano))
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
 	next := func(expected int) []NativeMRPoll {
 		t.Helper()
 		cursor := NativeMRDiscoveryCursor{bucket: nativeMRCandidateBucket(input.RunID)}
 		polls, err := trackerStore.NextPolls(ctx, &cursor, time.Now().UTC().Add(-NativeMRObservationRefreshAge))
+		polls = slices.DeleteFunc(polls, func(p NativeMRPoll) bool { return p.Claim().RunID != input.RunID })
 		if err != nil || len(polls) != expected {
 			logNativeMRFailureStage(t, err)
 			t.Fatalf("unexpected native Tracker recovery candidates: %d %v", len(polls), err)
@@ -193,6 +266,35 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 		!proved.State.MergedAt.Equal(mergedAt) || calls != 2 {
 		t.Fatalf("Tracker evidence lost the original project, Run, repository, or provider outcome: %v", err)
 	}
+	expectReportUnavailable()
+	refresh := func(input NativeMRRun) {
+		t.Helper()
+		poll, err := poller.PrepareNativeMRPoll(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := trackerStore.Record(ctx, poll, observe(poll)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(secondInput)
+	assertFullReport := func() {
+		t.Helper()
+		full, err := readReport()
+		if err != nil || len(full.TrackerEvidence) != 2 || len(full.Delivery.States) != 2 || len(full.Delivery.Refs) != 2 {
+			logNativeMRFailureStage(t, err)
+			t.Fatalf("complete project did not return two native Tracker observations: %v", err)
+		}
+		for _, run := range []NativeMRRun{input, secondInput} {
+			if !slices.ContainsFunc(full.TrackerEvidence, func(proof NativeMRTrackerEvidence) bool {
+				return proof.ProjectID == run.ProjectID && proof.RunID == run.RunID && proof.State.IssueID == run.IssueID &&
+					proof.RepositoryID == repository.ID && proof.ProviderRepositoryID == 17 && proof.State.MergedAt.Equal(mergedAt)
+			}) {
+				t.Fatal("project Tracker evidence lost the exact Run, Issue or provider binding")
+			}
+		}
+	}
+	assertFullReport()
 	next(0)
 	wrongActor := projectstore.BusinessReportActor{UserID: f.actor, LoginName: owner.LoginName}
 	if result, err := trackerStore.ReadEvidence(ctx, "unclassified", wrongActor, input); !errors.Is(err, errBusinessReportDenied) || result != (NativeMRTrackerEvidence{}) {
@@ -206,9 +308,48 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 	if err := trackerStore.Record(ctx, current, observe(current)); !errors.Is(err, errNativeMRTrackerUnavailable) {
 		t.Fatalf("a replacement provider repository inherited the frozen Run receipt: %v", err)
 	}
+	providerID = 17
+	snapshot := func() businessReportExecutionRead {
+		t.Helper()
+		scope, err := combined.catalog.scopes.readScope(ctx, "unclassified", owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := combined.readScope(ctx, scope.scope, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return before
+	}
+	expectChanged := func(before businessReportExecutionRead) {
+		t.Helper()
+		if err := combined.revalidate(ctx, before); !errors.Is(err, errNativeMRTrackerUnavailable) {
+			t.Fatalf("changed tracker authority survived the combined read bracket: %v", err)
+		}
+		expectReportUnavailable()
+	}
+	before := snapshot()
+	secret.Token = "tracker-synthetic-next-credential"
+	if err := hosts.SaveGitHTTPCredential(ctx, f.actor, credentialID, secret); err != nil {
+		t.Fatal(err)
+	}
+	expectChanged(before)
+	refresh(input)
+	expectReportUnavailable()
+	refresh(secondInput)
+	assertFullReport()
+	before = snapshot()
+	second := secondLegacy.binding.Origin
+	applyInsightRosterFixtureCAS(t, ctx, session, "DELETE FROM "+primary.trackerTable+" WHERE provider_project=? AND review_iid=? IF EXISTS",
+		second.ProviderProject, int64(second.IID))
+	expectChanged(before)
+	refresh(secondInput)
+	assertFullReport()
+	before = snapshot()
 	if err := hosts.DeletePlatformGitHTTPSHost(ctx, host, policy.Revision); err != nil {
 		t.Fatal(err)
 	}
+	expectChanged(before)
 	expectUnavailable()
 }
 

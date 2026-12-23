@@ -77,3 +77,5 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 共享报表的执行输入在同一授权读取中比对 Run 清册和 Issue 原派发的修订，再核对提供方回执与 Insight 来源。已结算且确证没有 MR 输出的独立 Run、在执行前取消或拒绝的 Run 也保留在执行量中。恢复 Worker 写入自动分配的放弃标记前同样登记 Run 清册。任何尚未结算的 Run、历史导入、不能验证的已删除 Run 或未获覆盖的独立交付都会使整个所选范围不可用。公开报表仍需独立 Tracker 的归属和历史证据。[共同证据读取](../../../internal/runstore/scylladb/business_report_evidence.go)
 
 普通目录 v038 与 Issue 导入目录 v039 可显式安装原生 Tracker 回执。Worker 对单一冻结 checkout 的直接 MR 记录经过同仓校验的提供方仓库 ID，并把凭据与主机批准的版本摘要绑定到原生回执的确切版本。升级保留旧回执，Worker 重新查询获得 Tracker 证明。读取重新核对发现条目、原 Run、项目权限及当前凭据和主机授权。跨仓、过期凭据或提供方仓库替换都会阻止归属。独立登记、历史迁入和间接进入主线的 MR 仍待证明，公开聚合报表保持关闭。升级入口为 `make mantis-execution-db-upgrade-scylladb-native-mr-tracker`。[原生 Tracker 证据](../../../internal/runstore/scylladb/native_mr_tracker.go)
+
+启用 Tracker 目录后，共同证据读取要求范围内每条直接 MR 都带有匹配的 Tracker 回执。读取同时收集原生派发、提供方证明和 Insight，在释放数据前复核原生回执及所有凭据或主机版本。任一证明缺失或权限改变都会阻止整个范围返回。未安装 Tracker 目录的版本继续提供原有原生 MR 输入。[共同证据读取](../../../internal/runstore/scylladb/business_report_evidence.go)

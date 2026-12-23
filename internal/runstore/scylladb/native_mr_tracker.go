@@ -199,6 +199,22 @@ func (r *NativeMRTrackerRepo) revalidate(ctx context.Context, native nativeMRRec
 	if err := r.ledger.revalidateNativeMRReceipt(ctx, native); err != nil {
 		return err
 	}
+	return r.revalidateWitness(ctx, native, witness)
+}
+
+func (r *NativeMRTrackerRepo) captureWitness(ctx context.Context, native nativeMRReceiptRead) (nativeMRTrackerReceipt, error) {
+	witness, err := r.readWitness(ctx, native.read.binding.Origin)
+	if err != nil || !witness.receipt.matches(native.row) {
+		return nativeMRTrackerReceipt{}, errors.Join(errNativeMRTrackerUnavailable, err)
+	}
+	if err := r.currentAuthorization(ctx, native.read.binding, witness.receipt.AuthorizationDigest); err != nil {
+		return nativeMRTrackerReceipt{}, err
+	}
+	return witness.receipt, nil
+}
+
+// The caller must also revalidate the native receipt and candidate used by the witness.
+func (r *NativeMRTrackerRepo) revalidateWitness(ctx context.Context, native nativeMRReceiptRead, witness nativeMRTrackerReceipt) error {
 	current, err := r.readWitness(ctx, native.read.binding.Origin)
 	if err != nil || current.receipt != witness || !witness.matches(native.row) {
 		return errors.Join(errNativeMRTrackerUnavailable, err)
@@ -212,6 +228,12 @@ type NativeMRTrackerEvidence struct {
 	ProjectID, RunID, RepositoryID string
 	ProviderRepositoryID           int64
 	State                          domain.MRDeliveryState
+}
+
+func (p nativeMRTrackerReceipt) evidence(native nativeMRReceiptRead) NativeMRTrackerEvidence {
+	origin := native.read.binding.Origin
+	return NativeMRTrackerEvidence{ProjectID: origin.Run.ProjectID, RunID: origin.Run.RunID, RepositoryID: origin.Repository,
+		ProviderRepositoryID: p.ProviderRepositoryID, State: native.deliveryState()}
 }
 
 func (r *NativeMRTrackerRepo) ReadEvidence(ctx context.Context, selection string, actor projectstore.BusinessReportActor,
@@ -246,14 +268,11 @@ func (r *NativeMRTrackerRepo) ReadEvidence(ctx context.Context, selection string
 	if !currentBusinessNativeMRState(state, time.Now().UTC()) {
 		return zero, errNativeMRTrackerUnavailable
 	}
-	witness, err := r.readWitness(ctx, native.read.binding.Origin)
-	if err != nil || !witness.receipt.matches(native.row) {
-		return zero, errors.Join(errNativeMRTrackerUnavailable, err)
-	}
-	if err := r.currentAuthorization(ctx, native.read.binding, witness.receipt.AuthorizationDigest); err != nil {
+	witness, err := r.captureWitness(ctx, native)
+	if err != nil {
 		return zero, err
 	}
-	if err := r.revalidate(ctx, native, witness.receipt); err != nil {
+	if err := r.revalidate(ctx, native, witness); err != nil {
 		return zero, err
 	}
 	if err := scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
@@ -262,6 +281,5 @@ func (r *NativeMRTrackerRepo) ReadEvidence(ctx context.Context, selection string
 	if err := RequireMySQLScyllaRuntimeAllowed(ctx, r.ledger.session, r.keyspace); err != nil {
 		return zero, errors.Join(errNativeMRTrackerUnavailable, err)
 	}
-	return NativeMRTrackerEvidence{ProjectID: run.ProjectID, RunID: run.RunID, RepositoryID: native.read.binding.Origin.Repository,
-		ProviderRepositoryID: witness.receipt.ProviderRepositoryID, State: state}, nil
+	return witness.evidence(native), nil
 }

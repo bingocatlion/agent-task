@@ -202,6 +202,7 @@ func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, reposi
 	const issueID, dispatch, path, approvalID = "native-mr-issue", "mr-authority-attempt", "mr-body.md", "mr-approval"
 	f.seedIssue(t, issueID)
 	input, draft := f.prepareFixtureDispatch(t, issueID, dispatch, "primary", f.actor)
+	draft.Events = []domain.RunEvent{{ID: "native-mr-queued", Type: "run.queued", Timestamp: time.Now().UTC()}}
 	checkout := domain.RepositoryContext{RepositoryID: repository.ID, Name: repository.Name, Provider: repository.Provider, CloneURL: repository.CloneURL,
 		DefaultBranch: "main", BaseBranch: "main", WorkBranch: "mr-authority-fixture", WorkspaceDir: "review"}
 	draft.Repository, draft.Repositories = checkout, []domain.RepositoryContext{checkout}

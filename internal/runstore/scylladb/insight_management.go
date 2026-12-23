@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 
 	"agentflow/internal/apperr"
@@ -247,7 +248,7 @@ func (r *InsightManagementRepo) InsightSourcesForActor(ctx context.Context, acto
 	if err != nil {
 		return nil, err
 	}
-	ids, err := r.sources.roster.readSourceIDs(ctx, projectID)
+	ids, err := r.sources.roster.readSourceIDs(ctx, projectID, math.MaxInt64)
 	if err != nil {
 		return nil, err
 	}

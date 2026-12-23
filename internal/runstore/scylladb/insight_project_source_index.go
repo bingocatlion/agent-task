@@ -50,9 +50,8 @@ func (r *insightProjectSourceIndex) initializeProject(ctx context.Context, proje
 	return group.Wait()
 }
 
-func (r *insightProjectSourceIndex) readSourceIDs(ctx context.Context, project string) ([]string, error) {
+func (r *insightProjectSourceIndex) readSourceIDs(ctx context.Context, project string, remaining int64) ([]string, error) {
 	var ids []string
-	var remaining int64 = insightProjectHistoryMaxSources
 	reserve := func(count int64) error {
 		if count > remaining {
 			return errInsightProjectHistoryUnavailable

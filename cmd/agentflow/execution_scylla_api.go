@@ -243,6 +243,11 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 	if err != nil {
 		return result, err
 	}
+	result.storage.InsightManagement, result.storage.InsightIntake, err =
+		scylladb.OpenInsightHTTPStorage(ctx, session, keyspace, core.projects, core.accounts)
+	if err != nil {
+		return result, fmt.Errorf("open ScyllaDB Insight source management and intake: %w", err)
+	}
 	checkpoints, err := scylladb.OpenCheckpointArchivesRepo(ctx, session, keyspace)
 	if err != nil {
 		return result, err

@@ -30,6 +30,7 @@ type ExecutionHTTPStorage struct {
 	BusinessDomains      projectstore.BusinessDomainCatalog
 	BusinessReports      scopedBusinessReportReader
 	InsightSources       insightstore.SourceManagement
+	InsightManagement    insightstore.AuthorizedSourceManagement
 	InsightIntake        insightstore.Intake
 	Accounts             accountstore.Store
 	Tokens               tokenstore.Store

@@ -86,7 +86,7 @@ func (r *InsightProjectHistoryRepo) ReadInsightProjectHistory(ctx context.Contex
 }
 
 func (r *InsightProjectHistoryRepo) collectSourceHeads(ctx context.Context, project string, budget *insightHistoryBudget) ([]insightSourceRecord, error) {
-	ids, err := r.roster.readSourceIDs(ctx, project)
+	ids, err := r.roster.readSourceIDs(ctx, project, insightProjectHistoryMaxSources)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (r *InsightProjectHistoryRepo) revalidateSources(ctx context.Context, proje
 			return errors.Join(errInsightProjectHistoryUnavailable, err)
 		}
 	}
-	ids, err := r.roster.readSourceIDs(ctx, project)
+	ids, err := r.roster.readSourceIDs(ctx, project, insightProjectHistoryMaxSources)
 	if err != nil || !slices.EqualFunc(ids, before, func(id string, head insightSourceRecord) bool { return id == head.source.ID }) {
 		return errors.Join(errInsightProjectHistoryUnavailable, err)
 	}

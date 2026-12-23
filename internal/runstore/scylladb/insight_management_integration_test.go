@@ -42,6 +42,9 @@ func TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers(t *testing.T
 				base = next
 			}
 			old := openInsightWriteFixture(t, ctx, session, keyspace)
+			if manager, intake, err := OpenInsightHTTPStorage(ctx, session, keyspace, old.sources.projects, old.sources.accounts); err != nil || manager != nil || intake != nil {
+				t.Fatalf("predecessor unexpectedly opened Insight HTTP: %v", err)
+			}
 			if _, err := OpenInsightManagementRepo(ctx, session, keyspace, old.sources); !errors.Is(err, errInsightManagementUnavailable) {
 				t.Fatalf("old release exposed guarded source management: %v", err)
 			}
@@ -76,6 +79,12 @@ func TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers(t *testing.T
 			defer peer.Close()
 			writer := openInsightWriteFixture(t, ctx, session, keyspace)
 			other := openInsightWriteFixture(t, ctx, peer, keyspace)
+			if _, _, err := OpenInsightHTTPStorage(ctx, session, keyspace, old.sources.projects, old.sources.accounts); !errors.Is(err, errInsightSourceUnavailable) {
+				t.Fatalf("new audited release silently accepted stale authority adapters: %v", err)
+			}
+			if sources, intake, err := OpenInsightHTTPStorage(ctx, session, keyspace, writer.sources.projects, writer.sources.accounts); err != nil || sources == nil || intake == nil {
+				t.Fatalf("new audited release did not open both live Insight capabilities: %v", err)
+			}
 			manager, err := OpenInsightManagementRepo(ctx, session, keyspace, writer.sources)
 			if err != nil {
 				t.Fatal(err)

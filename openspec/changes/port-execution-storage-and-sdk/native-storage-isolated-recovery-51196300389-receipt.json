@@ -367,7 +367,133 @@
     "build_guard_qa_job": 158185014412,
     "build_guard_qa_verified": true,
     "matched_cli_flags": true,
-    "rejected_staged_worker_settings": 3
+    "rejected_staged_worker_settings": 3,
+    "migration_verified": 20,
+    "migration_cases": [
+      {
+        "mode": "frozen-empty",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "frozen-legacy",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "frozen-populated",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "history-insight",
+        "test": "TestMySQLMongoInsightHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "history-mr",
+        "test": "TestMySQLMongoMRHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "insight-http-empty",
+        "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "insight-http-populated",
+        "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "issue-roster",
+        "test": "TestMySQLMongoIssueRosterArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-empty",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-older",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-populated",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-lineage-empty",
+        "test": "TestMySQLMongoEmptyMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-lineage-populated",
+        "test": "TestMySQLMongoMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-repository-anchors-empty",
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-repository-anchors-populated",
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "forward",
+        "test": "TestMySQLMongoProjectMigrationOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-mr-original-delivery",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-native-issue-authorize",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-native-issue",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      }
+    ],
+    "exact_package_run": 51217589055,
+    "exact_package_verified": false,
+    "notify_relay_failed_job": 158189284309
   },
   "scheduled_reference_storage_qa": {
     "change": "8d29900b0f2e64c87e4208e5140005477f68a1bb",
@@ -380,6 +506,15 @@
     "source_commit": "43e92eed564164e0974eb68831335e973890c487",
     "candidate_sha": "ccdc1bdb47ac0591b163413c0e21f4af13f17825",
     "run": 51215592409,
-    "verified": false
+    "verified": true,
+    "job": 158192704367,
+    "passed_top_level_tests": 5
+  },
+  "next_capacity_candidate": {
+    "base_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+    "candidate_sha": "45f992f0",
+    "quorum_verifier_source": "b06b723c6da1e71f8875f80b9127eb0de438adb1",
+    "admission_snapshot_source": "cf2bb1b6857b8bb5201dc9251b51e90ec6aaf59c",
+    "node_regressions_passed": 29
   }
 }

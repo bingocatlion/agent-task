@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
-  - 定时任务的执行权限也已接入选定的项目存储。绑定的执行人失去写权限时停止任务，旧任务从同一存储查当前负责人。项目权限查询失败会在打开会话前停止。双 SQLite 权限和旧任务回归待托管验收。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
+  - 定时任务权限的 5 项双库与兼容回归已通过。绑定执行人失去当前项目写权限、或权限库读失败时，任务会在打开会话前停止。旧任务从选定库查当前负责人。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -29,8 +29,9 @@
   - MySQL 到 MongoDB 的 MR 与 Insight 离线历史归档均通过认证双库验收。同提交原生 CLI 验证原始记录范围、暂存重放、独立核验和篡改拒绝。报表接线、原需求清单和冻结源重放已形成研发候选。原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
   - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景均已通过认证双库复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
   - 历史报表和原始交付逆向回迁首轮在 CLI 构建中止。归档补丁调用的凭据错误函数名与 Platform 基线不一致。已改用现有的 503 响应函数，两组真库验收已重新提交。 [历史报表双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208357742) [原始交付三库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208356846)
-  - 历史报表原生 CLI 已通过构建和参数校验。CLI 拒绝混用历史 MR 指标与冻结 Insight 身份导出。同时核对三项回迁 Worker 配置均会在连接数据库前拒绝报表启动。16 项历史迁移与回迁已纳入候选 69a5ff08 的同次 Platform CI。真库结果和覆盖率待汇总。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970/job/158185014412) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51214566801)
+  - 历史报表原生 CLI 已通过构建和参数校验。CLI 拒绝混用历史 MR 指标与冻结 Insight 身份导出。同时核对三项回迁 Worker 配置均会在连接数据库前拒绝报表启动。候选 69a5ff08 的 20 个认证迁移作业已通过。新增的 16 项历史迁移与回迁和原有 4 项一同通过，包括 5 项历史 HTTP 场景与原始交付逆向回迁。整仓覆盖率仍待汇总。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970/job/158185014412) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51214566801)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
+  - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
   - 单轮三机诊断以 100 项、并发 20 采样，原生 Runner 结算 100/100。新建派发服务端 p95 为 264.353 ms、p99 为 280.469 ms。最慢 11 项中有 10 项发生准入版本变更重试，重试中位数 77.439 ms。最慢 11 项的 FIFO 排队中位数 65.145 ms，共享批次 13.904 ms，CAS 4.845 ms。89 项无重试子集的 p95 为 216.869 ms。客户端额外耗时 p95 为 4.676 ms。诊断结束后令牌已撤销、专用服务已停止、AIO 上限已恢复。 [诊断回执](scylladb-rf3-dispatch-timing-diagnostic-receipt.json)
@@ -52,6 +53,8 @@
   - 本轮整仓 CI 的真实 Runner 回写和三库通知回执已通过。最后一组 MySQL 竞态用例启动 27 秒后，作业在 10 分钟总时限处取消。后续候选把这条组合流程的预算调整为 20 分钟，全部验收用例保留。 [通知作业](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158146289039)
   - 候选 1960f004 的同次 Platform CI 汇总为 83.0926%（127,990/154,033）。新增 815 条覆盖语句，距 84.8% 门槛还差 2,630 条。新候选 dad60a96 已启动同次复验，纳入 PostgreSQL 回切授权与撤销覆盖率及通知时限修正。 [覆盖率汇总](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158162184706) [下一轮整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51207132581) [逐文件统计回执](platform-go-integrated-coverage-83-0926-receipt.json)
   - 候选 dad60a96 的同次 Platform CI 汇总为 83.1822%（128,128/154,033）。比前一轮新增 138 条，距 84.8% 还差 2,492 条。PostgreSQL 回切授权和撤销、MongoDB 与 ScyllaDB 通知中继、关系库组合通知均通过。 [Go 覆盖率](https://github.com/bingocatlion/agent-task/actions/runs/51207132581/job/158176830153) [Platform 作业](https://github.com/bingocatlion/agent-task/actions/runs/51207132581) [逐文件统计回执](platform-go-integrated-coverage-83-1822-receipt.json)
+  - MongoDB 原生故障与恢复验证器已纳入下一候选。29 项 Node 回归已通过。它核对同一观察 API、原派发键和 Runner 结算。准入快照优化也进入下一候选。原三机测量支持该优化，本次制品仍待重新测量。候选 69a5ff08 的 Linux 团队包及 PostgreSQL 容量已启动。 [团队制品作业](https://github.com/bingocatlion/agent-task/actions/runs/51217589055)
+  - 同次 Platform CI 的 MongoDB 通知中继作业失败。正在核对真实夹具退出原因。 [通知作业](https://github.com/bingocatlion/agent-task/actions/runs/51214566801/job/158189284309)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
   - PostgreSQL 回切授权与撤销的同提交原生 CLI 验收均通过，各 5 个测试事件，夹具均正常清理。授权核对真实 Worker 心跳和候选写入。撤销核对两套 MySQL 保持停写时，PostgreSQL 恢复写入。两套覆盖资料已核对到执行存储的确切源码路径，整仓汇总配置通过原回执复核。正式纳入同次 Platform CI 待新候选复验。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)

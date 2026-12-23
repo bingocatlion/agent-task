@@ -60,17 +60,20 @@ jobs:
           - backend: mysql
             profile: mysql
             runner: ubuntu-latest
+          - backend: relational-workbench
+            profile: relational-workbench
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@v7.1.0
-        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
         with:
           node-version: '22'
       - name: Build the embedded web assets for database HTTP tests
-        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
         run: |
@@ -79,11 +82,11 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
-          if [[ "$EXECUTION_BACKEND" == scylladb ]]; then
+          if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench ]]; then
             make mantis-execution-web
           fi
       - name: Exercise the execution adapter against a real database
-        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario
+        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario && matrix.backend != 'relational-workbench'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
           EXECUTION_SHARD: ${{ matrix.shard || '' }}
@@ -93,6 +96,12 @@ jobs:
             args+=("$EXECUTION_SHARD")
           fi
           bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - name: Verify collaboration artifact writes on the relational release fixtures
+        if: matrix.backend == 'relational-workbench'
+        run: |
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" space-artifacts
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >> "$evidence/provenance.txt"
       - name: Verify MongoDB Runner completion through a real election
         if: matrix.profile == 'mongodb-runner-election'
         run: |
@@ -118,8 +127,8 @@ jobs:
             -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$NATIVE_SCYLLA_SCENARIO"
-      - name: Bind MongoDB and ScyllaDB coverage to this candidate
-        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.backend == 'scylladb'
+      - name: Bind database coverage to this candidate
+        if: matrix.backend != 'mysql'
         run: |
           evidence="$RUNNER_TEMP/execution-storage-coverage"
           sha=$(git rev-parse HEAD)
@@ -597,6 +606,15 @@ jobs:
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
+          workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-workbench"
+          test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
+          grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
+          grep -Fxq "run_id=$GITHUB_RUN_ID" "$workbench/provenance.txt"
+          grep -Fxq 'mode=space-artifact-contract' "$workbench/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
+          cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and (.passed | length == 7) and .failed == [] and .skipped == []' "$workbench/test-summary.json"
+          profiles+=(--profile "$workbench/coverage.out")
           for scenario in rework worker-recovery git-checkout; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"

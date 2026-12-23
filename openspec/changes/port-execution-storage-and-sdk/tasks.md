@@ -10,6 +10,7 @@
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
   - 定时任务权限的 5 项双库与兼容回归已通过。绑定执行人失去当前项目写权限、或权限库读失败时，任务会在打开会话前停止。旧任务从选定库查当前负责人。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
   - 候选 68389d48 把关系库业务域报表的项目范围读取改用可返回错误的仓储接口。空范围继续显示零值汇总。项目目录不可用或数据损坏时返回 503，即使此前已有缓存。SQLite 发布库范围回归与 HTTP 错误处理均在精确候选 3563cb77 的专项 CI 通过。 [SQLite 范围验收](https://github.com/bingocatlion/agent-task/actions/runs/51242051452/job/158280612807)
+  - 候选 ed3cc151 将协作空间产物的常规 HTTP 和助手 MCP 发布接到同一存储合同。产物、不可变修订、公告及会话时间在同一事务提交。SQLite、MySQL 8.4.13 和 PostgreSQL 16.15 TLS 通过持久化合同，HTTP 核对原路由、跨空间和存储故障，合计 7 项，无跳过。修订冲突时事务完整回滚，可按原请求重试。该真库作业已纳入 Platform 覆盖率配置，继续按 2.1 核对其余领域边界。 [三库及 HTTP 专项](https://github.com/bingocatlion/agent-task/actions/runs/51276542140/job/158393685910)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -45,6 +46,7 @@
   - 候选 d0f94678 加入 ScyllaDB Insight 来源登记。凭据仅存摘要，撤销后保留来源历史。两种目录迁移均通过，单节点专项合计 13 项，无跳过。 [来源登记回执](scylladb-d0f94678-insight-source-registry-receipt.json)
   - 候选 848ebd2e 在同一来源分区写入执行事实和两个幂等凭据。写入同步核验撤销状态和数据库时间。两种迁移路径与原 HTTP 校验已通过 CI。项目级计数、分页与公开上报仍待完成。 [执行写入回执](scylladb-848ebd2e-insight-execution-write-receipt.json)
   - 候选 db6e44fb 增加单来源 Insight 历史核验。读取按序逐页核对原记录与两套幂等凭据，在返回前再次复核项目权限和来源版本。缺少完整性证据的历史拒绝返回。两条迁移链路及错项目、撤销、缺记录和冲突凭据均纳入回归。单节点真库专项的 15 项用例全部通过，无跳过，夹具已清理。项目级汇总与公开 API 继续开发。 [同提交真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51267447011/job/158363892353)
+  - 候选 8c8ed95f 通过项目级原生 Insight 历史读回。普通目录 v033、Issue 导入目录 v034 均从权威来源回填并校验项目清单。读取核对有权限的项目、所有来源及两套执行凭据，保留已撤销来源历史。发现漏来源、缺少空桶凭证或版本变化时拒绝整次读取。16 项单节点真库用例通过，无跳过，夹具已清理。执行数据库命令已构建。来源管理、公开上报和完整业务域报表仍待接入。 [项目来源目录回执](scylladb-8c8ed95f-insight-project-roster-receipt.json) [同提交真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51275278561/job/158389519071)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)

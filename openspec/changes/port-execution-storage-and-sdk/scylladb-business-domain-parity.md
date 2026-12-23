@@ -8,6 +8,8 @@
 
 MongoDB 在同一事务内重新核对项目负责人、预期归属和目标域当前启用状态，再提交项目归属和历史。ScyllaDB 的项目负责人和成员以项目分区为准。按用户索引只提供候选，读取时仍要核对当前负责人和成员。直接从业务域分区查启用状态再更新项目分区，会在并发停用、负责人转移或请求超时时留下竞态。[MongoDB 归属事务](../../../internal/runstore/mongodb/project_business_domain.go) · [ScyllaDB 项目权限](../../../internal/runstore/scylladb/projects.go)
 
+项目级原生 Insight 历史已在候选 `8c8ed95f` 通过单节点真库验证。显式升级 `make mantis-execution-db-upgrade-scylladb-insight-project-history` 对应普通目录 v033 和 Issue 导入目录 v034。沿用前置目录的停写升级方式，从来源权威记录回填并双向核对目录，验证已撤销来源、缺失候选、未完成的历史和升级续跑。读路径按项目校验来源及观测，返回前复核权限、目录及来源版本。完整业务域报告仍需同范围的 MR 与交付证据，来源管理需在写入提交时绑定有效的项目授权。 [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51275278561/job/158389519071)
+
 ## 1. 目录与变更协议
 
 - 业务域 ID 是当前名称、启用状态、管理员和查看者的权威键。目录写入支持以空版本只创建，以及以当前版本更新。角色须有效、去重并互斥。域名唯一性须核对现有 SQL 和 MongoDB 的兼容数据及规则。若采用单独的名称键，先预留名称再发布目录。只有已提交或已中止的确切目录版本才允许回收预留，延迟提交不能重新占用已回收的名称。

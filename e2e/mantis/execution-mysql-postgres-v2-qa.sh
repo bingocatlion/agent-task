@@ -5,14 +5,17 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|insight-replay]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
+relational_contract=''
 case "$mode" in
-  stage|space-artifacts) handoff_mode='' ;;
+  stage) handoff_mode='' ;;
+  space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
+  insight-replay) handoff_mode='' ; relational_contract=insight-replay-contract ;;
   authorize|abort) handoff_mode=$mode ;;
-  *) printf 'Choose stage, authorize, abort, or space-artifacts.\n' >&2; exit 2 ;;
+  *) printf 'Choose stage, authorize, abort, space-artifacts, or insight-replay.\n' >&2; exit 2 ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -63,8 +66,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 {
-  if [[ $mode == space-artifacts ]]; then
-    printf 'commit=%s\nmode=space-artifact-contract\n' "$(git rev-parse HEAD)"
+  if [[ -n $relational_contract ]]; then
+    printf 'commit=%s\nmode=%s\n' "$(git rev-parse HEAD)" "$relational_contract"
   else
     printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nhandoff=%s\n' "$(git rev-parse HEAD)" "$mode"
   fi
@@ -127,7 +130,7 @@ GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
 
 phase=mysql-candidate
-if [[ $mode != space-artifacts ]]; then
+if [[ -z $relational_contract ]]; then
   candidate_db=mantis_test_reverse_e2e_postgres
   candidate_root=$(openssl rand -hex 24)
   candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
@@ -218,29 +221,38 @@ postgres_url() {
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
 
-if [[ $mode == space-artifacts ]]; then
-  phase=artifact-schema
+if [[ -n $relational_contract ]]; then
+  phase=contract-schema
   MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
     go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
-    >"$scratch/artifact-schema.log" 2>&1
+    >"$scratch/contract-schema.log" 2>&1
   docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
     -U fixture_admin -d "$pg_db" -X -qAt -v ON_ERROR_STOP=1 \
     -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
-    <deploy/execution/postgres/roles.sql >"$scratch/artifact-roles.log" 2>&1
+    <deploy/execution/postgres/roles.sql >"$scratch/contract-roles.log" 2>&1
 
-  phase=artifact-tests
-  tests=(TestSQLiteSpaceArtifactContract TestMySQLSpaceArtifactContract TestPostgresSpaceArtifactContract
-    TestSpaceArtifactStorageScopeAndReadFailures TestSpaceArtifactStorageAtomicAnnouncement
-    TestSpaceFeaturesArtifactsRawAndPublishing TestSpaceFeaturesLanesCatalogFlowAndUsage)
+  phase=contract-tests
+  contract_mysql_dsn="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true"
+  contract_postgres_dsn="$(postgres_url fixture_runtime "$pg_runtime")"
+  if [[ $mode == space-artifacts ]]; then
+    tests=(TestSQLiteSpaceArtifactContract TestMySQLSpaceArtifactContract TestPostgresSpaceArtifactContract
+      TestSpaceArtifactStorageScopeAndReadFailures TestSpaceArtifactStorageAtomicAnnouncement
+      TestSpaceFeaturesArtifactsRawAndPublishing TestSpaceFeaturesLanesCatalogFlowAndUsage)
+    export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_POSTGRES_DSN="$contract_postgres_dsn"
+  else
+    tests=(TestSQLiteInsightReplayContract TestMySQLInsightReplayContract TestPostgresInsightReplayContract
+      TestInsightsValidationAndHTTP TestInsightIngressPermissionsAndValidation)
+    export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_INSIGHT_REPLAY_POSTGRES_DSN="$contract_postgres_dsn"
+  fi
   pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
   test_status=0
-  MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
-    MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_POSTGRES_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
-    go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+  go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
     -coverprofile="$scratch/coverage.out" ./internal/repo ./internal/httpapi -run "$pattern" \
     >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
 
-  phase=artifact-evidence
+  phase=contract-evidence
   python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$test_status" "${tests[@]}" <<'PY'
 import json
 from collections import Counter

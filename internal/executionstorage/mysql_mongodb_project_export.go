@@ -213,7 +213,20 @@ func WithFrozenMySQLMongoProjectExportWithHistory(ctx context.Context, source *s
 func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string, allowLedger bool, history MySQLMongoOfflineHistory,
 	consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
 ) error {
-	if consume == nil || !migrationDigestPattern.MatchString(sourceIdentity) || !migrationDigestPattern.MatchString(sourceSHA) {
+	if consume == nil {
+		return errors.New("MongoDB migration stage requires an in-process consumer")
+	}
+	return withFrozenMySQLMongoProjectExportSession(ctx, source, projectID, sourceIdentity, sourceSHA, allowLedger, history,
+		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			return consume(snapshot, checkFence)
+		})
+}
+
+func withFrozenMySQLMongoProjectExportSession(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	allowLedger bool, history MySQLMongoOfflineHistory,
+	consume func(*sql.Conn, MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	if !migrationDigestPattern.MatchString(sourceIdentity) || !migrationDigestPattern.MatchString(sourceSHA) {
 		return errors.New("MongoDB migration stage requires the exact MySQL export identity and digest")
 	}
 	pinned, checkFence, err := pinMySQLMongoSource(ctx, source, sourceIdentity)
@@ -228,7 +241,7 @@ func withFrozenMySQLMongoProjectExport(ctx context.Context, source *sql.DB, proj
 	if snapshot.Plan.SourceSHA256 != sourceSHA {
 		return errors.New("MySQL export source digest changed since the offline project plan")
 	}
-	return consume(snapshot, checkFence)
+	return consume(pinned, snapshot, checkFence)
 }
 
 func pinMySQLMongoSource(ctx context.Context, source *sql.DB, sourceIdentity string) (*sql.Conn, func(context.Context) error, error) {

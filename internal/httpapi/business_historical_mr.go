@@ -24,27 +24,53 @@ type HistoricalMRReportReader interface {
 	HistoricalMRReport(context.Context, string, domain.AnalyticsFilter, projectstore.BusinessReportActor) (domain.BusinessHistoricalMRReport, error)
 }
 
-type historicalMRReportHandlers struct {
+type HistoricalInsightReportReader interface {
+	HistoricalInsightReport(context.Context, string, domain.AnalyticsFilter, projectstore.BusinessReportActor) (domain.BusinessHistoricalInsightReport, error)
+}
+
+type historicalReportHandlers struct {
 	*deps
-	reader HistoricalMRReportReader
+	read func(context.Context, string, domain.AnalyticsFilter, projectstore.BusinessReportActor) (any, error)
 }
 
 // NewHistoricalMRReportHandler serves the independently authorized read
 // projection with the existing execution session and no login/write routes.
 func NewHistoricalMRReportHandler(accounts accountstore.Store, reader HistoricalMRReportReader, sessionSecret string) (http.Handler, error) {
-	if accounts == nil || reader == nil || strings.TrimSpace(sessionSecret) == "" {
-		return nil, errors.New("historical MR HTTP requires its reader, account store, and configured session secret")
+	if reader == nil {
+		return nil, errors.New("historical MR HTTP requires its reader")
 	}
-	h := &historicalMRReportHandlers{deps: &deps{
+	return newHistoricalReportHandler(accounts, sessionSecret, "/api/business-domain-report/historical-mr",
+		func(ctx context.Context, projectID string, filter domain.AnalyticsFilter, actor projectstore.BusinessReportActor) (any, error) {
+			return reader.HistoricalMRReport(ctx, projectID, filter, actor)
+		})
+}
+
+func NewHistoricalInsightReportHandler(accounts accountstore.Store, reader HistoricalInsightReportReader, sessionSecret string) (http.Handler, error) {
+	if reader == nil {
+		return nil, errors.New("historical Insight HTTP requires its reader")
+	}
+	return newHistoricalReportHandler(accounts, sessionSecret, "/api/business-domain-report/historical-insight",
+		func(ctx context.Context, projectID string, filter domain.AnalyticsFilter, actor projectstore.BusinessReportActor) (any, error) {
+			return reader.HistoricalInsightReport(ctx, projectID, filter, actor)
+		})
+}
+
+func newHistoricalReportHandler(accounts accountstore.Store, sessionSecret, path string,
+	read func(context.Context, string, domain.AnalyticsFilter, projectstore.BusinessReportActor) (any, error),
+) (http.Handler, error) {
+	if accounts == nil || strings.TrimSpace(sessionSecret) == "" {
+		return nil, errors.New("historical report HTTP requires its account store and configured session secret")
+	}
+	h := &historicalReportHandlers{deps: &deps{
 		fixedExecution: true, accountStore: accounts, authClient: auth.NewClient(auth.Config{SessionSecret: sessionSecret}),
-	}, reader: reader}
+	}, read: read}
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
-	router.GET("/api/business-domain-report/historical-mr", h.report)
+	router.GET(path, h.report)
 	return router, nil
 }
 
-func (h *historicalMRReportHandlers) report(c *gin.Context) {
+func (h *historicalReportHandlers) report(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	user, err := h.resolveRequestCredential(c.Request, false, false)
 	if err != nil {
@@ -67,10 +93,10 @@ func (h *historicalMRReportHandlers) report(c *gin.Context) {
 	}
 	actor := projectstore.BusinessReportActor{UserID: user.ID, LoginName: user.LoginName,
 		AllowlistedAdmin: repo.IsAllowlistedPlatformAdmin(user.LoginName)}
-	report, err := h.reader.HistoricalMRReport(c.Request.Context(), query.Get("projectId"), filter, actor)
+	report, err := h.read(c.Request.Context(), query.Get("projectId"), filter, actor)
 	if err != nil {
 		if _, ok := apperr.As(err); !ok {
-			err = apperr.New(apperr.Unavailable, "历史 MR 报表数据不可用").With("code", "business_report_history_unavailable")
+			err = apperr.New(apperr.Unavailable, "历史报表数据不可用").With("code", "business_report_history_unavailable")
 		}
 		respond(c, err)
 		return

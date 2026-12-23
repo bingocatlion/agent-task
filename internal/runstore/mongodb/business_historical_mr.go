@@ -96,16 +96,8 @@ func (r *HistoricalMRReportsRepo) HistoricalMRReport(ctx context.Context, projec
 	}
 	db := r.target.execution
 	result, err := transaction(ctx, db.Client(), func(tx context.Context) (domain.BusinessHistoricalMRReport, error) {
-		delivery := DeliveryRepo{db: db}
-		admin, err := delivery.businessReportActorAuthority(tx, actor)
-		if err != nil {
+		if err := historicalReportProjectAccess(tx, db, projectID, actor); err != nil {
 			return zero, err
-		}
-		if _, _, err := delivery.deliveryScope(tx, []string{projectID}, actor.UserID, admin); err != nil {
-			if errors.Is(err, errBusinessReportScopeChanged) {
-				return zero, apperr.New(apperr.Forbidden, "未授权查看该项目的历史汇总")
-			}
-			return zero, unavailableBusinessReportHistory()
 		}
 		stage, err := r.readStage(tx)
 		if err != nil {
@@ -133,4 +125,19 @@ func (r *HistoricalMRReportsRepo) HistoricalMRReport(ctx context.Context, projec
 		return zero, unavailableBusinessReportHistory()
 	}
 	return result, nil
+}
+
+func historicalReportProjectAccess(ctx context.Context, db *mongo.Database, projectID string, actor projectstore.BusinessReportActor) error {
+	delivery := DeliveryRepo{db: db}
+	admin, err := delivery.businessReportActorAuthority(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if _, _, err := delivery.deliveryScope(ctx, []string{projectID}, actor.UserID, admin); err != nil {
+		if errors.Is(err, errBusinessReportScopeChanged) {
+			return apperr.New(apperr.Forbidden, "未授权查看该项目的历史汇总")
+		}
+		return unavailableBusinessReportHistory()
+	}
+	return nil
 }

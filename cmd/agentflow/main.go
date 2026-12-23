@@ -249,8 +249,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv)); historicalURI != "" {
-		if db.driver != "mongodb" || role != "api" || *credentialAction != "" || *desktopSidecar || flag.NArg() != 0 ||
+	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
+	frozenInsightConfigured := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv)) != "" ||
+		strings.TrimSpace(os.Getenv(mongoHistoricalInsightSHAEnv)) != ""
+	if historicalURI != "" || frozenInsightConfigured {
+		if historicalURI == "" || db.driver != "mongodb" || role != "api" || *credentialAction != "" || *desktopSidecar || flag.NArg() != 0 ||
 			*basicUser != "" || *basicPass != "" || db.mongoURI != "" ||
 			strings.TrimSpace(os.Getenv(mongoHandoffRuntimeURIEnv)) != "" || stagedMongoReturnWorkerConfigured() {
 			log.Fatal("historical MR HTTP requires a dedicated MongoDB -role api process with only its read-only URI")

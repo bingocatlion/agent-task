@@ -36,3 +36,20 @@
 复用 `MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI` 和现有独立账号。该流程需在账本库现有的 `execution_mysql_migration_v1` 以及执行库的 `execution_mysql_migration_runtime_fence_v1`、`execution_insight_sources`、`execution_insight_executions` 上具有 `find`。原核验使用的执行及账本目录读取、集合与索引检查和集群身份检查同样适用。现有部署约定的库级只读权限与夹具角色覆盖这些读取。检查不需要 MySQL 连接、写权限或新的数据库角色。 [候选账号检查](../../../internal/runstore/mongodb/mysql_migration_candidate.go) · [既有核验角色](../../../cmd/agentflow/execution_migration_mongodb_handoff_test.go)
 
 验收覆盖有效候选回执、缺项目或错误交接摘要、重复或歧义来源映射、其他项目中的同 ID、只命中一个执行键、归档和实时证据一致或冲突，以及未传参数时原回执逐字节一致。正式交接范围变更另行验收，候选清单核验不启用线上统计或回迁。
+
+## 已接入的交接前历史 Insight 读取
+
+独立账号可在 `migration-mongodb-verify` 上选择 `-db-mongodb-verify-frozen-insight-coverage`。核验在原 MySQL 冻结锁内重放版本化执行归档，核对整张执行表，并生成包含未使用来源的整张来源清单摘要。来源必须都有精确的原项目归属。清单取原 ID、项目及原生命周期字段。名称、地址、令牌和映射凭据不进入清单摘要或 HTTP 输出。该命令要求独立核验账号、精确暂存及候选停写，并在目标同一读快照确认两张原生 Insight 表为空。原核验命令回执格式保持兼容。
+
+保存核验命令的完整回执行，包括换行，单独批准该文件的 SHA-256。运行独立 `mantis-execution -db-driver mongodb -role api -addr 127.0.0.1:18091`，按下列设置启动历史读取进程。
+
+- `MANTIS_EXECUTION_MONGODB_DATABASE` 为已核验的候选执行库。
+- `MANTIS_EXECUTION_MONGODB_HISTORICAL_REPORT_URI` 为原独立核验账号连接。
+- `MANTIS_EXECUTION_MYSQL_MONGODB_SOURCE_DSN` 为原冻结 MySQL 的专用读取连接。
+- `MANTIS_EXECUTION_MONGODB_HISTORICAL_INSIGHT_PREFLIGHT_FILE` 为核验回执本地文件。
+- `MANTIS_EXECUTION_MONGODB_HISTORICAL_INSIGHT_PREFLIGHT_SHA256` 为独立批准的原回执行摘要。
+- `AGENTFLOW_SESSION_SECRET` 或 `SESSION_SECRET` 复用当前签名登录会话的发行配置。
+
+`GET /api/business-domain-report/historical-insight?projectId=<原项目>` 仅提供冻结源的外部执行聚合。接口使用当前有权查看该项目汇总的签名会话。它支持 `from`、`to`、`grain` 和 `timeZone`，执行按原结束时间落入包含两端的窗口。响应的 `scope` 为 `frozen-source-project-insight-executions`，含完整原来源数 `sourceCount`、窗口内执行数 `executionCount`、包含式输入与输出令牌合计 `totalTokens` 和按请求时区分桶的 `trend`。趋势点只含 `date`、`executions`、`tokens`。仓储重新检查源冻结、两表覆盖、当前权限、精确暂存、候选身份及原生表为空。漂移或出现交接决议时停止发布。
+
+当前入口使用冻结源支持原始归档统计。源 ID 与未来目标 ID 的连续性批准、原生来源配置、交接写入和混合报表仍需完整独立证据，业务域完整汇总继续使用原有范围保护。认证双库用例为 `MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_INSIGHT_HTTP=empty go test ./cmd/agentflow -run '^TestMySQLMongoFrozenInsightCoverageHTTP$' -count=1`。`populated` 模式需使用另一套新库。

@@ -238,6 +238,11 @@ func startHistoricalMRFixtureAPI(t *testing.T, f mysqlMongoHandoffFixture, autho
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd := historicalMRFixtureCommand(t, ctx, f, "api", f.client.reader, authority, secret)
+	return startHistoricalReportFixtureAPI(t, cmd, cancel, "historical MR API listening on ", f.client.reader, secret)
+}
+
+func startHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context.CancelFunc, ready string, credentials ...string) string {
+	t.Helper()
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		cancel()
@@ -253,7 +258,7 @@ func startHistoricalMRFixtureAPI(t *testing.T, f mysqlMongoHandoffFixture, autho
 	go func() {
 		scanner := bufio.NewScanner(io.TeeReader(stderr, &output))
 		for scanner.Scan() {
-			if _, observed, ok := strings.Cut(scanner.Text(), "historical MR API listening on "); ok {
+			if _, observed, ok := strings.Cut(scanner.Text(), ready); ok {
 				address <- observed
 			}
 		}
@@ -262,17 +267,17 @@ func startHistoricalMRFixtureAPI(t *testing.T, f mysqlMongoHandoffFixture, autho
 	t.Cleanup(func() {
 		cancel()
 		<-finished
-		checkMongoHandoffWorkerOutput(t, output.Bytes(), f.client.reader, secret)
+		checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
 	})
 	select {
 	case observed := <-address:
 		return "http://" + observed
 	case err := <-finished:
 		finished <- err
-		checkMongoHandoffWorkerOutput(t, output.Bytes(), f.client.reader, secret)
-		t.Fatalf("historical MR API did not bind its listener: %v (%s)", err, output.Bytes())
+		checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
+		t.Fatalf("historical report API did not bind its listener: %v (%s)", err, output.Bytes())
 	case <-time.After(time.Minute):
-		t.Fatal("historical MR API did not publish readiness")
+		t.Fatal("historical report API did not publish readiness")
 	}
 	return ""
 }

@@ -3,8 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -18,7 +23,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const mongoHistoricalReportURIEnv = "MANTIS_EXECUTION_MONGODB_HISTORICAL_REPORT_URI"
+const (
+	mongoHistoricalReportURIEnv      = "MANTIS_EXECUTION_MONGODB_HISTORICAL_REPORT_URI"
+	mongoHistoricalInsightReceiptEnv = "MANTIS_EXECUTION_MONGODB_HISTORICAL_INSIGHT_PREFLIGHT_FILE"
+	mongoHistoricalInsightSHAEnv     = "MANTIS_EXECUTION_MONGODB_HISTORICAL_INSIGHT_PREFLIGHT_SHA256"
+)
 
 func (db executionDatabase) runMongoHistoricalReportAPI(ctx context.Context, uri, address, certPath, keyPath string) error {
 	address = strings.TrimSpace(address)
@@ -52,15 +61,39 @@ func (db executionDatabase) runMongoHistoricalReportAPI(ctx context.Context, uri
 		return err
 	}
 	defer disconnect()
-	reports, accounts, err := executionmongo.OpenHistoricalMRReports(startup, selected, intent)
-	if err != nil {
-		return sanitizeMySQLMongoCLIError("historical MR API startup", err)
-	}
 	gin.SetMode(gin.ReleaseMode)
-	handler, err := httpapi.NewHistoricalMRReportHandler(accounts, reports, secret)
-	if err != nil {
-		return err
+	var handler http.Handler
+	service := "historical MR API"
+	path := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv))
+	proofSHA := strings.TrimSpace(os.Getenv(mongoHistoricalInsightSHAEnv))
+	if path != "" || proofSHA != "" {
+		if intent != (executionmongo.MySQLMongoRuntimeIntent{}) {
+			return errors.New("frozen Insight preflight and runtime handoff receipt settings cannot be combined")
+		}
+		approved, err := readInsightReportPreflight(path, proofSHA)
+		if err != nil {
+			return err
+		}
+		reports, accounts, err := executionmongo.OpenFrozenInsightReports(startup, selected, approved, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError("historical Insight API startup", err)
+		}
+		handler, err = httpapi.NewHistoricalInsightReportHandler(accounts, reports, secret)
+		if err != nil {
+			return err
+		}
+		service = "historical Insight API"
+	} else {
+		reports, accounts, err := executionmongo.OpenHistoricalMRReports(startup, selected, intent)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError("historical MR API startup", err)
+		}
+		handler, err = httpapi.NewHistoricalMRReportHandler(accounts, reports, secret)
+		if err != nil {
+			return err
+		}
 	}
+	cancel()
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
@@ -74,7 +107,7 @@ func (db executionDatabase) runMongoHistoricalReportAPI(ctx context.Context, uri
 	})
 	defer shutdown()
 
-	log.Printf("historical MR API listening on %s", listener.Addr())
+	log.Printf("%s listening on %s", service, listener.Addr())
 	if tlsConfig == nil {
 		err = server.Serve(listener)
 	} else {
@@ -84,4 +117,31 @@ func (db executionDatabase) runMongoHistoricalReportAPI(ctx context.Context, uri
 		return nil
 	}
 	return err
+}
+
+func readInsightReportPreflight(path, approvedSHA string) (executionmongo.MySQLMongoFrozenInsightVerification, error) {
+	var zero executionmongo.MySQLMongoFrozenInsightVerification
+	if path == "" || len(approvedSHA) != 64 {
+		return zero, errors.New("historical Insight API requires its preflight file and approved SHA-256")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return zero, errors.New("could not open the configured historical Insight preflight")
+	}
+	defer file.Close()
+	const maxSize = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	digest := sha256.Sum256(body)
+	if err != nil || len(body) > maxSize || hex.EncodeToString(digest[:]) != approvedSHA {
+		return zero, errors.New("historical Insight preflight differs from the approved SHA-256")
+	}
+	var receipt executionmongo.MySQLMongoFrozenInsightVerification
+	if err := json.Unmarshal(body, &receipt); err != nil {
+		return zero, errors.New("historical Insight preflight is malformed")
+	}
+	exact, err := json.Marshal(receipt)
+	if err != nil || !bytes.Equal(body, append(exact, '\n')) {
+		return zero, errors.New("historical Insight preflight must be the exact independent CLI receipt")
+	}
+	return receipt, nil
 }

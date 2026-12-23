@@ -52,6 +52,7 @@ const (
 	mongoMRRepositoryAnchorsFlag   = "db-mongodb-include-mr-repository-anchors"
 	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
 	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
+	mongoFrozenInsightCoverageFlag = "db-mongodb-verify-frozen-insight-coverage"
 	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
 	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
@@ -80,6 +81,7 @@ type mysqlMongoMigrationFlags struct {
 	includeMRRepositoryAnchors                                 bool
 	includeInsightHistory                                      bool
 	verifyFrozenSource                                         bool
+	verifyFrozenInsightCoverage                                bool
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
 	includeIssueRoster                                         bool
 	database, journal, sourceIdentity, candidateIdentity       string
@@ -98,6 +100,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.BoolVar(&settings.includeMRRepositoryAnchors, mongoMRRepositoryAnchorsFlag, false, "verify the complete original MR ledger and repository coordinates against the isolated candidate")
 	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
 	fs.BoolVar(&settings.verifyFrozenSource, mongoVerifyFrozenSourceFlag, false, "compare the locked original MySQL source with the exact staged proof (migration-mongodb-verify only)")
+	fs.BoolVar(&settings.verifyFrozenInsightCoverage, mongoFrozenInsightCoverageFlag, false, "verify complete frozen Insight source and execution coverage (migration-mongodb-verify only)")
 	fs.Func(mongoHistoricalMRMetricsFlag, "read verified historical MR ledger metrics for FROM,TO,GRAIN,TIMEZONE (migration-mongodb-verify only)", func(value string) error {
 		if settings.historicalMRMetricsWindow != nil {
 			return errors.New("historical MR metrics window can be specified only once")
@@ -199,10 +202,20 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action == migrationMongoVerifyAction {
 				return
 			}
+		case mongoFrozenInsightCoverageFlag:
+			if action == migrationMongoVerifyAction {
+				if frozen := fs.Lookup(mongoVerifyFrozenSourceFlag); frozen != nil && option.Value.String() == "true" && frozen.Value.String() == "true" {
+					result = fmt.Errorf("-%s cannot be used with -%s", option.Name, mongoVerifyFrozenSourceFlag)
+				}
+				return
+			}
 		case mongoHistoricalMRMetricsFlag:
 			if action == migrationMongoVerifyAction {
-				if frozen := fs.Lookup(mongoVerifyFrozenSourceFlag); frozen != nil && frozen.Value.String() == "true" {
-					result = fmt.Errorf("-%s cannot be used with -%s", option.Name, mongoVerifyFrozenSourceFlag)
+				for _, incompatible := range []string{mongoVerifyFrozenSourceFlag, mongoFrozenInsightCoverageFlag} {
+					if other := fs.Lookup(incompatible); other != nil && other.Value.String() == "true" {
+						result = fmt.Errorf("-%s cannot be used with -%s", option.Name, incompatible)
+						break
+					}
 				}
 				return
 			}
@@ -309,6 +322,13 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 			Kind: "mysql-mongodb-candidate-identity", Version: 1, Database: settings.database, JournalDatabase: settings.journal,
 			CandidateIdentitySHA256: identity,
 		})
+	}
+	if action == migrationMongoVerifyAction && settings.verifyFrozenInsightCoverage {
+		receipt, err := executionmongo.VerifyMySQLMongoFrozenInsightCoverage(ctx, target, candidate, intent, openMySQLMongoExportSource)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
 	}
 	if action == migrationMongoVerifyAction && settings.verifyFrozenSource {
 		receipt, err := executionmongo.VerifyMySQLMongoFrozenSource(ctx, target, candidate, intent, openMySQLMongoExportSource)

@@ -27,7 +27,10 @@ func TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation(t *testing.T) {
 			}
 		}
 		must(env.store.PutUser(formerWriter))
-		project, _ := env.store.Project(projectID)
+		project, ok := env.store.Project(projectID)
+		if !ok {
+			t.Fatal("fixture project missing")
+		}
 		project.OwnerID = env.user.ID
 		project.Members = []domain.ProjectMember{{UserID: formerWriter.ID, Role: domain.ProjectRoleMember}}
 		must(env.store.PutProject(project))
@@ -61,8 +64,16 @@ func TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation(t *testing.T) {
 		})
 
 		// The monitor processes the replay result after the proposal author loses write access.
-		project.Members[0].Role = domain.ProjectRoleViewer
+		project, ok = env.store.Project(projectID)
+		if !ok || !project.HasWritableMember(formerWriter.ID) {
+			t.Fatal("proposal author did not start as a project writer")
+		}
+		project.Members = []domain.ProjectMember{{UserID: formerWriter.ID, Role: domain.ProjectRoleViewer}}
 		must(env.store.PutProject(project))
+		project, ok = env.store.Project(projectID)
+		if !ok || !project.HasMember(formerWriter.ID) || project.HasWritableMember(formerWriter.ID) {
+			t.Fatal("proposal author must retain read access after losing write access")
+		}
 		calls := make(chan int64, 1)
 		setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, actor domain.User) (string, error) {
 			select {

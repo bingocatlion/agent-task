@@ -330,6 +330,11 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 				VALUES ('gitlab:reviews.example.test/team/repository',3,?,'opened')`, myMongoFixtureIssue)
 		}
 	}
+	if scenario == "insight-coverage" {
+		history.Insight = true
+		stageFlags = []string{"-" + mongoInsightHistoryFlag}
+		seedMySQLMongoHandoffInsight(t, f.sourceAdmin)
+	}
 	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, f.sourceReader, myMongoFixtureProject, history)
 	if err != nil {
 		t.Fatal(err)
@@ -367,13 +372,17 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	return f
 }
 
-func (f mysqlMongoHandoffFixture) decision(t *testing.T, action, source string, intent executionmongo.MySQLMongoHandoffIntent) (executionmongo.MySQLMongoHandoffReceipt, []byte, error) {
+func (f mysqlMongoHandoffFixture) decision(t *testing.T, action, source string, intent executionmongo.MySQLMongoHandoffIntent, extra ...string) (executionmongo.MySQLMongoHandoffReceipt, []byte, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	flags := append(mysqlMongoMigrationCLIArgs(action, intent.Candidate, intent.Stage),
 		"-"+mongoRuntimeAccountFlag+"="+mongoMigrationFixtureAccount(intent.RuntimeAccount),
 		"-"+mongoVerifiedStageFlag+"="+intent.VerifiedStageSHA256)
+	if intent.FrozenInsightSHA256 != "" {
+		flags = append(flags, "-"+mongoHandoffInsightSHAFlag+"="+intent.FrozenInsightSHA256)
+	}
+	flags = append(flags, extra...)
 	cmd := exec.CommandContext(ctx, f.client.binary, flags...)
 	cmd.Dir = f.client.workdir
 	cmd.Env = []string{"MANTIS_MONGODB_URI=", "MANTIS_MONGODB_DATABASE=", mongoMigrationSourceEnv + "=" + source,

@@ -87,6 +87,7 @@ type mysqlMongoMigrationFlags struct {
 	verifyFrozenInsightCoverage                                bool
 	frozenInsightExportFile, frozenInsightExportSHA            string
 	frozenInsightReplayEvidence                                bool
+	handoffInsightFile, handoffInsightSHA                      string
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
 	includeIssueRoster                                         bool
 	includeIssueReportHistory                                  bool
@@ -122,6 +123,8 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 		}
 		return err
 	})
+	fs.StringVar(&settings.handoffInsightFile, mongoHandoffInsightFileFlag, "", "exact independently approved frozen Insight coverage receipt (migration-mongodb-authorize only)")
+	fs.StringVar(&settings.handoffInsightSHA, mongoHandoffInsightSHAFlag, "", "approved frozen Insight coverage receipt SHA-256 including its trailing newline")
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
@@ -227,6 +230,16 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 		case mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag, mongoFrozenInsightReplayEvidenceFlag:
 			if action == migrationMongoVerifyAction {
 				result = validateMySQLMongoFrozenInsightExportFlags(fs)
+				return
+			}
+		case mongoHandoffInsightFileFlag:
+			if action == string(executionmongo.AuthorizeMySQLMongoHandoff) {
+				result = validateMySQLMongoHandoffInsightFlags(fs, action)
+				return
+			}
+		case mongoHandoffInsightSHAFlag:
+			if action == string(executionmongo.AuthorizeMySQLMongoHandoff) || action == migrationMongoHandoffVerify {
+				result = validateMySQLMongoHandoffInsightFlags(fs, action)
 				return
 			}
 		case mongoHistoricalMRMetricsFlag:
@@ -450,6 +463,7 @@ func (db executionDatabase) mysqlMongoHandoffIntent() (executionmongo.MySQLMongo
 	}
 	intent := executionmongo.MySQLMongoHandoffIntent{
 		Stage: stage, Candidate: candidate, RuntimeAccount: runtime, VerifiedStageSHA256: settings.verifiedStage,
+		FrozenInsightSHA256: settings.handoffInsightSHA,
 	}
 	return intent, intent.Validate()
 }
@@ -458,6 +472,14 @@ func (db executionDatabase) writeMySQLMongoHandoff(ctx context.Context, action s
 	intent, err := db.mysqlMongoHandoffIntent()
 	if err != nil {
 		return err
+	}
+	var approved executionmongo.MySQLMongoFrozenInsightVerification
+	includeInsight := db.mongoOfflineMigration.handoffInsightFile != ""
+	if includeInsight {
+		approved, err = readInsightReportPreflight(db.mongoOfflineMigration.handoffInsightFile, intent.FrozenInsightSHA256)
+		if err != nil {
+			return fmt.Errorf("%s: %w", action, err)
+		}
 	}
 	setting := mongoMigrationHandoffEnv
 	if action == migrationMongoHandoffVerify {
@@ -471,6 +493,8 @@ func (db executionDatabase) writeMySQLMongoHandoff(ctx context.Context, action s
 	var receipt executionmongo.MySQLMongoHandoffReceipt
 	if action == migrationMongoHandoffVerify {
 		receipt, err = executionmongo.VerifyMySQLMongoHandoff(ctx, target, intent)
+	} else if includeInsight {
+		receipt, err = executionmongo.ApplyMySQLMongoHandoffWithApprovedInsight(ctx, target, intent, approved, openMySQLMongoExportSource)
 	} else {
 		receipt, err = executionmongo.ApplyMySQLMongoHandoff(ctx, target, executionmongo.MySQLMongoHandoffAction(action), intent, openMySQLMongoExportSource)
 	}

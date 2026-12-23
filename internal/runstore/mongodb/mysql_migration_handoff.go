@@ -139,6 +139,13 @@ func applyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQ
 		}
 		return existing, nil
 	}
+	if insight != nil {
+		for _, name := range []string{insightSources, insightExecutions} {
+			if _, err := mysqlMongoCollectionUUID(ctx, target.execution, name); err != nil {
+				return zero, errors.New("MongoDB frozen Insight handoff requires the audited native Insight collections")
+			}
+		}
+	}
 	if err := checkMySQLMongoIsolation(ctx, target.execution, candidate, nil, false); err != nil {
 		return zero, err
 	}
@@ -219,6 +226,13 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 		repositorySHA, err = verifyMySQLMongoOriginalDelivery(tx, target.execution, snapshot)
 		if err != nil {
 			return zero, err
+		}
+		if intent.FrozenInsightSHA256 != "" {
+			for _, name := range []string{insightSources, insightExecutions} {
+				if err := requireEmptyMySQLMongoCollection(tx, target.execution.Collection(name)); err != nil {
+					return zero, errors.New("MongoDB frozen Insight handoff requires empty native Insight sources and executions")
+				}
+			}
 		}
 		if err := checkMySQLMongoHandoffTargetScope(tx, target.execution, snapshot, target.catalogVersion); err != nil {
 			return zero, err

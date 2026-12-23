@@ -4,13 +4,35 @@
 
 暂存支持独立验证有版本的 Insight 归档。归档保留原项目、原来源、记录键、执行键和实际用户归属。目标数据源创建时分配新 ID，现有记录缺少新旧来源的关系字段。 [类型化归档](../../../internal/executionstorage/mysql_mongodb_report_history.go) · [目标来源创建](../../../internal/httpapi/insights.go)
 
-交接授权在 MySQL 保持冻结时按独立批准的暂存证明版本重读原快照，并要求摘要完全一致。明确的零条归档仍产生覆盖证明。交接范围检查将两张 Insight 表的允许行数视为零，包括尚未产生执行的来源。当前授权运行入口仅启动 Worker，目标 Insight 来源须另有受控的配置入口。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
+交接授权在 MySQL 保持冻结时按独立批准的暂存证明版本重读原快照，并要求摘要完全一致。明确的零条归档仍产生覆盖证明。默认交接仍将两张 Insight 表的允许行数设为零，包括尚未产生执行的来源。要授权保留冻结归档的单项目交接，需附上经独立批准的覆盖证明。当前授权运行入口仅启动 Worker，目标 Insight 来源须另有受控的配置入口。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
 
 离线 `migration-mongodb-verify` 也使用独立账号，验证阶段要求候选没有活动 API 或 Worker，并检查精确的原生暂存摘要。该流程没有配置目标 Insight 来源的步骤。当前暂存权限无法写入 Insight 集合，运行 API 创建来源又超出这一步的边界。仅用夹具 DBA 插入目标来源可以构造技术对照，无法验证现有运维入口。 [离线核验](../../../internal/runstore/mongodb/mysql_migration_stage.go) · [暂存权限](../../../internal/runstore/mongodb/mysql_migration_candidate.go)
 
 ## 源快照重读与范围
 
-正式授权与独立核验共用暂存回执中的历史版本和条数。授权在原 MySQL 冻结锁内重建全量摘要，再执行单项目整库范围检查。原需求清单中的地址须落在原有目标锚点范围内。带明确空归档的证明可以进入同一个 Worker 授权流程。Insight 来源和执行记录的完整移交、目标来源的配置与候选核验、线上统计仍需各自的证据。
+正式授权与独立核验共用暂存回执中的历史版本和条数。授权在原 MySQL 冻结锁内重建全量摘要，再执行单项目整库范围检查。原需求清单中的地址须落在原有目标锚点范围内。带明确空归档的证明可以进入同一个 Worker 授权流程。附带批准的冻结 Insight 证明后，源范围以核验过的两表计数为界，目标两张原生表仍必须存在且为空。Insight 来源和执行记录的原生移交、目标来源的配置与候选核验、线上统计仍需各自的证据。
+
+## 授权保留冻结 Insight 归档
+
+在候选仍停写且尚无交接决定时，以独立读账号运行
+`migration-mongodb-verify -db-mongodb-verify-frozen-insight-coverage`。
+保存原始 JSON 行（包括换行），独立批准其 SHA-256。
+按现有交接命令保留精确项目、批次、候选、原库、独立暂存回执、
+预装围栏和交接账号参数。授予交接账号的权限照旧。
+
+```sh
+./mantis-execution -db-action migration-mongodb-authorize "${handoff_args[@]}" \
+  -db-mongodb-handoff-frozen-insight-coverage "$coverage_receipt" \
+  -db-mongodb-handoff-frozen-insight-sha256 "$approved_coverage_sha256"
+./mantis-execution -db-action migration-mongodb-handoff-verify "${handoff_args[@]}" \
+  -db-mongodb-handoff-frozen-insight-sha256 "$approved_coverage_sha256"
+```
+
+授权在同一原 MySQL 冻结锁内重新核对来源清单、原执行归档、全库范围及
+交接绑定。独立读回校验回执中 `intent.frozenInsightSha256` 与预先批准的值；
+省略可选项的交接回执保持原格式。批准文件仅用于授权，阶段核验和中止命令
+拒绝这组参数。此交接只批准原有 Worker 范围。来源凭据不进入批准证明或交接回执，
+目标来源开通与原 ID 到目标 ID 的连续性批准仍需另外的受控操作。
 
 ## 拟议的只读入口
 

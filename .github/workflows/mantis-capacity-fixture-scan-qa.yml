@@ -1,0 +1,26 @@
+name: Mantis capacity fixture scan QA
+
+on:
+  push:
+    branches: [codex/mantis-capacity-fixture-scan-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  scan-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_COMMIT: d70d95ec137479b8b3b45d1fe30ea809310ff730
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - name: Scan the exact candidate with the pinned scanner
+        env:
+          LOOPFORGE_GITLEAKS_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          bash scripts/scan-secrets.sh

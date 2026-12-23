@@ -1,0 +1,81 @@
+name: Mantis selected storage business report QA
+
+on:
+  push:
+    branches: [codex/mantis-domain-scope-candidate-qa]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+
+jobs:
+  sqlite-scope:
+    name: Verify SQLite business report project authority
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify selected project data and failure propagation
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/repo \
+            -run '^TestSQLiteBusinessReportProjectScope$' > "$RUNNER_TEMP/sqlite-scope.jsonl"
+          jq -se '[.[] | select(.Action == "pass" and .Test == "TestSQLiteBusinessReportProjectScope")] | length == 1' \
+            "$RUNNER_TEMP/sqlite-scope.jsonl"
+          printf 'Exact candidate %s, SQLite project scope passed without skips.\n' "$CANDIDATE"
+
+  scylla-scope:
+    name: Verify ScyllaDB directory, assignment and report authority
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets used by the Go packages
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Exercise the actual HTTP report error and all five ScyllaDB test cases
+        run: |
+          go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
+            -run '^TestBusinessReportInjectedScope$' > "$RUNNER_TEMP/http-scope.jsonl"
+          jq -se '[.[] | select(.Action == "pass" and .Test == "TestBusinessReportInjectedScope")] | length == 1' \
+            "$RUNNER_TEMP/http-scope.jsonl"
+          evidence="$RUNNER_TEMP/business-domain-evidence"
+          bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          jq -e '.passed == 5 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
+      - name: Upload only sanitized fixture evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: business-domain-exact-candidate-qa
+          path: |
+            ${{ runner.temp }}/business-domain-evidence/provenance.txt
+            ${{ runner.temp }}/business-domain-evidence/status.txt
+            ${{ runner.temp }}/business-domain-evidence/test-plan.json
+            ${{ runner.temp }}/business-domain-evidence/test-summary.json
+          if-no-files-found: ignore

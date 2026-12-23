@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/spacetimelinestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,11 +31,6 @@ type spaceMemberView struct {
 	ProjectRole string `json:"projectRole,omitempty"`
 }
 
-type spaceThreadView struct {
-	domain.SpaceThread
-	Count int `json:"count"`
-}
-
 // spaceRequirement summarises the issue a conversation carries.
 type spaceRequirement struct {
 	ID       string    `json:"id"`
@@ -45,15 +43,15 @@ type spaceRequirement struct {
 
 type spaceView struct {
 	domain.RequirementSpace
-	Title            string                 `json:"title"`
-	Requirement      *spaceRequirement      `json:"requirement,omitempty"`
-	ProjectName      string                 `json:"projectName,omitempty"`
-	Members          []spaceMemberView      `json:"members"`
-	Artifacts        []domain.SpaceArtifact `json:"artifacts"`
-	Threads          []spaceThreadView      `json:"threads"`
-	Lanes            []spaceLane            `json:"lanes"`
-	PendingApprovals int                    `json:"pendingApprovals"`
-	LiveRuns         int                    `json:"liveRuns"`
+	Title            string                             `json:"title"`
+	Requirement      *spaceRequirement                  `json:"requirement,omitempty"`
+	ProjectName      string                             `json:"projectName,omitempty"`
+	Members          []spaceMemberView                  `json:"members"`
+	Artifacts        []domain.SpaceArtifact             `json:"artifacts"`
+	Threads          []spacetimelinestore.ThreadSummary `json:"threads"`
+	Lanes            []spaceLane                        `json:"lanes"`
+	PendingApprovals int                                `json:"pendingApprovals"`
+	LiveRuns         int                                `json:"liveRuns"`
 }
 
 type spaceListItem struct {
@@ -63,12 +61,37 @@ type spaceListItem struct {
 	repo.RoomSignal
 }
 
+const spaceTimelineFailure = "暂时无法访问会话消息或子线程"
+
+func (d *deps) spaceTimelineStorage() spacetimelinestore.Store {
+	if d == nil || d.fixedExecution || d.repo == nil {
+		return nil
+	}
+	return d.repo.SpacesRepo
+}
+
+func respondSpaceTimelineError(c *gin.Context, err error, missing string) {
+	switch {
+	case errors.Is(err, spacetimelinestore.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": missing})
+	case errors.Is(err, spacetimelinestore.ErrInvalidOrigin), errors.Is(err, spacetimelinestore.ErrInvalidRun), errors.Is(err, spacetimelinestore.ErrInvalidTitle):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": spaceTimelineFailure})
+	}
+}
+
 // loadSpace resolves the room behind :id and checks access. Rooms created
 // before spaces existed read as a plain conversation.
 func (h *spacesHandlers) loadSpace(c *gin.Context, write bool) (domain.ChatRoom, domain.RequirementSpace, bool) {
-	room, ok := h.repo.Room(c.Param("id"))
-	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "会话不存在"})
+	storage := h.spaceTimelineStorage()
+	if storage == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": spaceTimelineFailure})
+		return domain.ChatRoom{}, domain.RequirementSpace{}, false
+	}
+	room, err := storage.TimelineRoom(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		respondSpaceTimelineError(c, err, "会话不存在")
 		return room, domain.RequirementSpace{}, false
 	}
 	if !h.rooms.roomAccess(c, room.ProjectID, write) {
@@ -107,19 +130,12 @@ func (h *spacesHandlers) requirementOf(space domain.RequirementSpace) *spaceRequ
 	return &spaceRequirement{ID: issue.ID, Number: issue.Number, Title: issue.Title, Status: issue.Status, Priority: issue.Priority, Updated: issue.UpdatedAt}
 }
 
-func (h *spacesHandlers) post(room domain.ChatRoom, msg domain.ChatMessage) (domain.ChatMessage, error) {
+func (h *spacesHandlers) post(ctx context.Context, room domain.ChatRoom, msg domain.ChatMessage) (domain.ChatMessage, error) {
 	if msg.ID == "" {
 		msg.ID = newChatID("msg")
 	}
 	msg.RoomID = room.ID
-	if msg.CreatedAt.IsZero() {
-		msg.CreatedAt = time.Now().UTC()
-	}
-	if err := h.repo.PutMessage(msg); err != nil {
-		return msg, err
-	}
-	h.rooms.touchRoom(room)
-	return msg, nil
+	return h.spaceTimelineStorage().PostSpaceMessage(ctx, room.ProjectID, msg)
 }
 
 func (h *spacesHandlers) spaces(c *gin.Context) {
@@ -204,8 +220,8 @@ func (h *spacesHandlers) createSpace(c *gin.Context) {
 		}
 		if existing, ok := h.repo.SpaceByIssue(issue.ID); ok {
 			if room, ok := h.repo.Room(existing.ID); ok {
-				if artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID); ok {
-					h.respondSpaceView(c, room, http.StatusOK, artifacts)
+				if view, ok := h.loadSpaceView(c, room.ID); ok {
+					h.respondSpaceView(c, room, http.StatusOK, view)
 				}
 				return
 			}
@@ -247,10 +263,12 @@ func (h *spacesHandlers) createSpace(c *gin.Context) {
 		_ = h.repo.PutSpaceMember(domain.SpaceMember{SpaceID: room.ID, UserID: m.UserID, Name: roster[m.UserID].Name, Title: roomTrim(m.Title, 20), AddedBy: userID})
 	}
 	if req := h.requirementOf(space); req != nil {
-		_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, IssueID: req.ID, IssueNumber: req.Number, IssueTitle: req.Title,
+		_, _ = h.post(c.Request.Context(), room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, IssueID: req.ID, IssueNumber: req.Number, IssueTitle: req.Title,
 			Body: fmt.Sprintf("为需求 #%d「%s」开了这个会话", req.Number, req.Title)})
 	}
-	h.respondSpaceView(c, room, http.StatusCreated, []domain.SpaceArtifact{})
+	h.respondSpaceView(c, room, http.StatusCreated, spaceViewData{
+		artifacts: []domain.SpaceArtifact{}, threads: []spacetimelinestore.ThreadSummary{},
+	})
 }
 
 func (h *spacesHandlers) rosterIndex(projectID string) map[int64]domain.ChatMember {
@@ -269,24 +287,47 @@ func (h *spacesHandlers) memberViews(room domain.ChatRoom, roster map[int64]doma
 	return out
 }
 
-func (h *spacesHandlers) threadViews(room domain.ChatRoom) []spaceThreadView {
-	counts := h.repo.ThreadMessageCounts(room.ID)
-	out := []spaceThreadView{}
-	for _, t := range h.repo.SpaceThreads(room.ID) {
-		out = append(out, spaceThreadView{SpaceThread: t, Count: counts[t.ID]})
-	}
-	return out
+type spaceViewData struct {
+	artifacts  []domain.SpaceArtifact
+	threads    []spacetimelinestore.ThreadSummary
+	dispatches []domain.ChatMessage
 }
 
-func (h *spacesHandlers) respondSpaceView(c *gin.Context, room domain.ChatRoom, status int, artifacts []domain.SpaceArtifact) {
+func (h *spacesHandlers) loadSpaceView(c *gin.Context, roomID string) (spaceViewData, bool) {
+	artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), roomID)
+	if !ok {
+		return spaceViewData{}, false
+	}
+	timeline, err := h.loadSpaceTimeline(c.Request.Context(), roomID)
+	if err != nil {
+		respondSpaceTimelineError(c, err, "会话不存在")
+		return spaceViewData{}, false
+	}
+	timeline.artifacts = artifacts
+	return timeline, true
+}
+
+func (h *spacesHandlers) loadSpaceTimeline(ctx context.Context, roomID string) (spaceViewData, error) {
+	storage := h.spaceTimelineStorage()
+	threads, err := storage.SpaceThreadSummaries(ctx, roomID)
+	if err != nil {
+		return spaceViewData{}, err
+	}
+	dispatches, err := storage.SpaceDispatches(ctx, roomID)
+	if err != nil {
+		return spaceViewData{}, err
+	}
+	return spaceViewData{threads: threads, dispatches: dispatches}, nil
+}
+
+func (h *spacesHandlers) respondSpaceView(c *gin.Context, room domain.ChatRoom, status int, data spaceViewData) {
 	space := h.spaceFor(room)
-	v := spaceView{RequirementSpace: space, Title: room.Name, Requirement: h.requirementOf(space), Artifacts: artifacts}
+	v := spaceView{RequirementSpace: space, Title: room.Name, Requirement: h.requirementOf(space), Artifacts: data.artifacts, Threads: data.threads}
 	if project, ok := h.repo.Project(room.ProjectID); ok {
 		v.ProjectName = project.Name
 	}
 	v.Members = h.memberViews(room, h.rosterIndex(room.ProjectID))
-	v.Threads = h.threadViews(room)
-	v.Lanes = h.lanes(room, space)
+	v.Lanes = h.lanes(space, data)
 	sig := h.repo.RoomSignals([]string{room.ID})[room.ID]
 	v.PendingApprovals, v.LiveRuns = sig.PendingApprovals, sig.LiveRuns
 	c.JSON(status, v)
@@ -299,8 +340,8 @@ func (h *spacesHandlers) space(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		if artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID); ok {
-			h.respondSpaceView(c, room, http.StatusOK, artifacts)
+		if view, ok := h.loadSpaceView(c, room.ID); ok {
+			h.respondSpaceView(c, room, http.StatusOK, view)
 		}
 	case http.MethodPatch:
 		var req struct {
@@ -311,7 +352,7 @@ func (h *spacesHandlers) space(c *gin.Context) {
 		if !decode(c, &req) {
 			return
 		}
-		artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID)
+		view, ok := h.loadSpaceView(c, room.ID)
 		if !ok {
 			return
 		}
@@ -342,7 +383,7 @@ func (h *spacesHandlers) space(c *gin.Context) {
 			return
 		}
 		room, _ = h.repo.Room(room.ID)
-		h.respondSpaceView(c, room, http.StatusOK, artifacts)
+		h.respondSpaceView(c, room, http.StatusOK, view)
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 	}
@@ -386,7 +427,7 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "优先级只能是 urgent、high、medium 或 low"})
 		return
 	}
-	artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID)
+	view, ok := h.loadSpaceView(c, room.ID)
 	if !ok {
 		return
 	}
@@ -401,10 +442,10 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone,
+	_, _ = h.post(c.Request.Context(), room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone,
 		IssueID: issue.ID, IssueNumber: issue.Number, IssueTitle: issue.Title,
 		Body: fmt.Sprintf("建了需求 #%d「%s」", issue.Number, issue.Title)})
-	h.respondSpaceView(c, room, http.StatusCreated, artifacts)
+	h.respondSpaceView(c, room, http.StatusCreated, view)
 }
 
 func (h *spacesHandlers) createIssue(room domain.ChatRoom, title, description, priority string, userID int64, author string) (domain.Issue, error) {
@@ -467,7 +508,7 @@ func (h *spacesHandlers) members(c *gin.Context) {
 			if t := roomTrim(req.Title, 20); t != "" {
 				body += "（" + t + "）"
 			}
-			_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, Body: body})
+			_, _ = h.post(c.Request.Context(), room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, Body: body})
 		}
 		c.JSON(http.StatusOK, h.memberViews(room, roster))
 	case http.MethodDelete:
@@ -493,7 +534,12 @@ func (h *spacesHandlers) threads(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(http.StatusOK, h.threadViews(room))
+		list, err := h.spaceTimelineStorage().SpaceThreadSummaries(c.Request.Context(), room.ID)
+		if err != nil {
+			respondSpaceTimelineError(c, err, "会话不存在")
+			return
+		}
+		c.JSON(http.StatusOK, list)
 	case http.MethodPost:
 		var req struct {
 			Title     string `json:"title"`
@@ -503,33 +549,10 @@ func (h *spacesHandlers) threads(c *gin.Context) {
 		if !decode(c, &req) {
 			return
 		}
-		if id := strings.TrimSpace(req.MessageID); id != "" {
-			origin, ok := h.repo.Message(room.ID, id)
-			if !ok || origin.ThreadID != "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "只能从主线消息开子线程"})
-				return
-			}
-			for _, t := range h.repo.SpaceThreads(room.ID) {
-				if t.MessageID == id {
-					c.JSON(http.StatusOK, t)
-					return
-				}
-			}
-			if strings.TrimSpace(req.Title) == "" {
-				req.Title = roomTrim(strings.Join(strings.Fields(origin.Body), " "), 40)
-			}
-		}
-		thread, err := h.ensureThread(c, room, strings.TrimSpace(req.Title), strings.TrimSpace(req.RunID))
-		if err != "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err})
+		thread, err := h.ensureThread(c, room, req.Title, req.RunID, req.MessageID)
+		if err != nil {
+			respondSpaceTimelineError(c, err, "会话不存在")
 			return
-		}
-		if req.MessageID != "" && thread.RunID == "" {
-			thread.MessageID = strings.TrimSpace(req.MessageID)
-			if err := h.repo.PutSpaceThread(thread); err != nil {
-				respond(c, err)
-				return
-			}
 		}
 		c.JSON(http.StatusOK, thread)
 	default:
@@ -537,30 +560,12 @@ func (h *spacesHandlers) threads(c *gin.Context) {
 	}
 }
 
-// ensureThread returns the run's thread when runID is set (creating it on
-// first use) or opens a new discussion thread.
-func (h *spacesHandlers) ensureThread(c *gin.Context, room domain.ChatRoom, title, runID string) (domain.SpaceThread, string) {
+func (h *spacesHandlers) ensureThread(c *gin.Context, room domain.ChatRoom, title, runID, originID string) (domain.SpaceThread, error) {
 	userID, _ := h.rooms.roomActor(c)
-	if runID != "" {
-		if t, ok := h.repo.SpaceRunThread(room.ID, runID); ok {
-			return t, ""
-		}
-		dispatch, ok := h.repo.DispatchMessage(room.ID, runID)
-		if !ok {
-			return domain.SpaceThread{}, "这个运行不是从当前会话派发的"
-		}
-		if title == "" {
-			title = fallbackName(dispatch.WorkflowName, dispatch.WorkflowID)
-		}
-	}
-	if title == "" || len([]rune(title)) > 80 {
-		return domain.SpaceThread{}, "子线程标题需要 1 到 80 个字"
-	}
-	t := domain.SpaceThread{ID: newChatID("thr"), SpaceID: room.ID, Title: title, RunID: runID, CreatedBy: userID}
-	if err := h.repo.PutSpaceThread(t); err != nil {
-		return t, err.Error()
-	}
-	return t, ""
+	return h.spaceTimelineStorage().EnsureSpaceThread(c.Request.Context(), room.ProjectID, domain.SpaceThread{
+		ID: newChatID("thr"), SpaceID: room.ID, Title: title, RunID: strings.TrimSpace(runID),
+		MessageID: strings.TrimSpace(originID), CreatedBy: userID,
+	})
 }
 
 func (h *spacesHandlers) messages(c *gin.Context) {
@@ -568,18 +573,19 @@ func (h *spacesHandlers) messages(c *gin.Context) {
 	if !ok {
 		return
 	}
-	threadID := strings.TrimSpace(c.Query("threadId"))
 	switch c.Request.Method {
 	case http.MethodGet:
-		if threadID != "" {
-			if _, ok := h.repo.SpaceThread(room.ID, threadID); !ok {
-				c.JSON(http.StatusNotFound, gin.H{"error": "子线程不存在"})
-				return
-			}
-			c.JSON(http.StatusOK, h.reconcileAI(room, h.repo.TimelineMessages(room.ID, threadID, 200)))
+		threadID := strings.TrimSpace(c.Query("threadId"))
+		page, err := h.spaceTimelineStorage().SpaceTimeline(c.Request.Context(), room.ID, threadID, 200)
+		if err != nil {
+			respondSpaceTimelineError(c, err, "子线程不存在")
 			return
 		}
-		synced := h.rooms.syncRoomRuns(room, h.repo.TimelineMessages(room.ID, "", 200))
+		if threadID != "" {
+			c.JSON(http.StatusOK, h.reconcileAI(room, page))
+			return
+		}
+		synced := h.rooms.syncRoomRuns(room, page)
 		main := synced[:0:0]
 		for _, m := range synced {
 			if m.ThreadID == "" {
@@ -615,13 +621,7 @@ func (h *spacesHandlers) messages(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "消息不能超过 4000 个字"})
 			return
 		}
-		threadID = strings.TrimSpace(req.ThreadID)
-		if threadID != "" {
-			if _, ok := h.repo.SpaceThread(room.ID, threadID); !ok {
-				c.JSON(http.StatusNotFound, gin.H{"error": "子线程不存在"})
-				return
-			}
-		}
+		threadID := strings.TrimSpace(req.ThreadID)
 		userID, author := h.rooms.roomActor(c)
 		var attachments []domain.AssistantAttachment
 		for _, a := range req.Attachments {
@@ -632,9 +632,9 @@ func (h *spacesHandlers) messages(c *gin.Context) {
 			}
 			attachments = append(attachments, record.AssistantAttachment)
 		}
-		msg, err := h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: "text", Body: body, ThreadID: threadID, ToAI: req.ToAI, Attachments: attachments})
+		msg, err := h.post(c.Request.Context(), room, domain.ChatMessage{UserID: userID, Author: author, Kind: "text", Body: body, ThreadID: threadID, ToAI: req.ToAI, Attachments: attachments})
 		if err != nil {
-			respond(c, err)
+			respondSpaceTimelineError(c, err, "子线程不存在")
 			return
 		}
 		out := gin.H{"message": msg}

@@ -18,22 +18,8 @@ import (
 var _ spaceartifactstore.Store = (*SpacesRepo)(nil)
 
 func (r *SpacesRepo) ArtifactRoom(ctx context.Context, roomID string) (domain.ChatRoom, error) {
-	return artifactRoom(r.DB.WithContext(ctx), strings.TrimSpace(roomID))
-}
-
-func artifactRoom(db *gorm.DB, id string) (domain.ChatRoom, error) {
-	var row chatRoomRow
-	if err := db.Where("id = ?", id).Take(&row).Error; err != nil {
-		return domain.ChatRoom{}, spaceArtifactReadError(err)
-	}
-	var room domain.ChatRoom
-	if err := json.Unmarshal(row.Payload, &room); err != nil {
-		return domain.ChatRoom{}, fmt.Errorf("decode artifact room %q: %w", id, err)
-	}
-	if room.ID != row.ID || room.ProjectID != row.ProjectID {
-		return domain.ChatRoom{}, fmt.Errorf("artifact room %q has inconsistent scope", id)
-	}
-	return room, nil
+	room, err := collaborationRoom(r.DB.WithContext(ctx), strings.TrimSpace(roomID))
+	return room, spaceArtifactReadError(err)
 }
 
 func (r *SpacesRepo) SpaceArtifacts(ctx context.Context, spaceID string) ([]domain.SpaceArtifact, error) {
@@ -107,9 +93,9 @@ func spaceArtifactReadError(err error) error {
 
 func (r *SpacesRepo) WriteSpaceArtifact(ctx context.Context, projectID string, item domain.SpaceArtifact, baseVersion int, announcement *domain.ChatMessage) (domain.SpaceArtifact, error) {
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		room, err := artifactRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), item.SpaceID)
+		room, err := collaborationRoom(tx.Clauses(clause.Locking{Strength: "UPDATE"}), item.SpaceID)
 		if err != nil {
-			return err
+			return spaceArtifactReadError(err)
 		}
 		if room.ProjectID != projectID {
 			return spaceartifactstore.ErrNotFound
@@ -154,9 +140,7 @@ func (r *SpacesRepo) WriteSpaceArtifact(ctx context.Context, projectID string, i
 		if err := putChatMessage(tx, msg); err != nil {
 			return err
 		}
-		room.UpdatedAt = now
-		return tx.Model(&chatRoomRow{}).Where("id = ?", room.ID).
-			Updates(map[string]any{"payload": mustJSON(room), "updated_at": timePtr(now)}).Error
+		return touchCollaborationRoom(tx, room, now)
 	})
 	if err != nil {
 		return domain.SpaceArtifact{}, err

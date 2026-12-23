@@ -169,8 +169,8 @@ func TestSpaceFeaturesThreadsMessagesAndDefaults(t *testing.T) {
 			t.Fatalf("thread %d = %d want %d: %s", i, rec.Code, tc.want, rec.Body.String())
 		}
 	}
-	threads := f.s.SpaceThreads(room.ID)
-	if len(threads) != 1 || threads[0].MessageID != main.ID {
+	threads, err := f.s.SpaceThreadSummaries(t.Context(), room.ID)
+	if err != nil || len(threads) != 1 || threads[0].MessageID != main.ID {
 		t.Fatalf("threads = %+v", threads)
 	}
 	threadID := threads[0].ID
@@ -371,7 +371,7 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 	if err := closedSpaces.saveSpace(room, domain.RequirementSpace{ID: room.ID, ProjectID: room.ProjectID}); err == nil {
 		t.Error("saveSpace on closed store succeeded")
 	}
-	if _, err := closedSpaces.post(room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
+	if _, err := closedSpaces.post(t.Context(), room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
 		t.Error("post on closed store succeeded")
 	}
 	if _, err := closedSpaces.createIssue(room, "title", "description", "medium", 0, "actor"); err == nil {
@@ -450,7 +450,7 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	thread := domain.SpaceThread{ID: "cvb-lane-thread", SpaceID: room.ID, RunID: runID, Title: "Run thread", CreatedBy: f.user.ID}
-	if err := f.s.PutSpaceThread(thread); err != nil {
+	if _, err := f.s.EnsureSpaceThread(t.Context(), room.ProjectID, thread); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/spaces/" + room.ID
@@ -567,8 +567,8 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 	d := &deps{repo: f.s}
 	h := &spacesHandlers{deps: d, rooms: &roomsHandlers{deps: d}}
 	threadContext, _ := cvBMiscContext(http.MethodPost, "/direct")
-	if got, message := h.ensureThread(threadContext, room, "", runID); message != "" || got.ID != thread.ID {
-		t.Fatalf("existing run thread = %+v, %q", got, message)
+	if got, err := h.ensureThread(threadContext, room, "", runID, ""); err != nil || got.ID != thread.ID {
+		t.Fatalf("existing run thread = %+v, %v", got, err)
 	}
 	if _, message := h.flowWorkflow(room, spaceFlowRequest{WorkflowID: "missing", Name: "x", Nodes: []spaceFlowNode{{ID: "x", Type: "script"}}}); message == "" {
 		t.Fatal("missing workflow accepted")

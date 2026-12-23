@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -116,10 +117,21 @@ func (h *spacesHandlers) agentNamer() func(string) string {
 	}
 }
 
-func (h *spacesHandlers) lanes(room domain.ChatRoom, space domain.RequirementSpace) []spaceLane {
+func (data spaceViewData) runThreads() map[string]string {
+	threadIDs := map[string]string{}
+	for _, t := range data.threads {
+		if t.RunID != "" && threadIDs[t.RunID] == "" {
+			threadIDs[t.RunID] = t.ID
+		}
+	}
+	return threadIDs
+}
+
+func (h *spacesHandlers) lanes(space domain.RequirementSpace, data spaceViewData) []spaceLane {
+	threadIDs := data.runThreads()
 	agentName := h.agentNamer()
 	out := []spaceLane{}
-	for _, d := range h.repo.DispatchMessages(room.ID) {
+	for _, d := range data.dispatches {
 		lane := spaceLane{RunID: d.RunID, IssueID: d.IssueID, MessageID: d.ID, WorkflowID: d.WorkflowID, WorkflowName: fallbackName(d.WorkflowName, d.WorkflowID),
 			Status: "pending", DispatchError: d.DispatchError, OwnerID: d.UserID, OwnerName: d.Author, StartedAt: d.CreatedAt, Nodes: []spaceLaneNode{}, Edges: []spaceLaneEdge{}, Workspace: spaceLaneWorkspace{State: "none"}}
 		if d.DispatchError != "" {
@@ -127,9 +139,7 @@ func (h *spacesHandlers) lanes(room domain.ChatRoom, space domain.RequirementSpa
 		}
 		lane.Inputs = space.LaneInputs[d.RunID]
 		if d.RunID != "" {
-			if t, ok := h.repo.SpaceRunThread(room.ID, d.RunID); ok {
-				lane.ThreadID = t.ID
-			}
+			lane.ThreadID = threadIDs[d.RunID]
 			if run, ok := h.repo.RunView(d.RunID); ok {
 				fillLane(&lane, run, agentName)
 				lane.Workspace = h.laneWorkspace(run)
@@ -202,7 +212,12 @@ func (h *spacesHandlers) laneList(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, h.lanes(room, space))
+	data, err := h.loadSpaceTimeline(c.Request.Context(), room.ID)
+	if err != nil {
+		respondSpaceTimelineError(c, err, "会话不存在")
+		return
+	}
+	c.JSON(http.StatusOK, h.lanes(space, data))
 }
 
 func (h *spacesHandlers) lane(c *gin.Context) {
@@ -211,8 +226,19 @@ func (h *spacesHandlers) lane(c *gin.Context) {
 		return
 	}
 	runID := c.Param("runId")
-	dispatch, found := h.repo.DispatchMessage(room.ID, runID)
-	if !found {
+	data, err := h.loadSpaceTimeline(c.Request.Context(), room.ID)
+	if err != nil {
+		respondSpaceTimelineError(c, err, "会话不存在")
+		return
+	}
+	var dispatch domain.ChatMessage
+	for i := len(data.dispatches) - 1; i >= 0; i-- {
+		if data.dispatches[i].RunID == runID {
+			dispatch = data.dispatches[i]
+			break
+		}
+	}
+	if dispatch.ID == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "这个运行不是从当前需求空间派发的"})
 		return
 	}
@@ -224,9 +250,7 @@ func (h *spacesHandlers) lane(c *gin.Context) {
 	detail := spaceLaneDetail{spaceLane: spaceLane{RunID: runID, IssueID: dispatch.IssueID, MessageID: dispatch.ID, WorkflowID: dispatch.WorkflowID,
 		WorkflowName: dispatch.WorkflowName, OwnerID: dispatch.UserID, OwnerName: dispatch.Author, StartedAt: dispatch.CreatedAt, Inputs: space.LaneInputs[runID],
 		Nodes: []spaceLaneNode{}, Edges: []spaceLaneEdge{}}, Events: []spaceLaneEvent{}, Artifacts: []spaceLaneArtifact{}}
-	if t, ok := h.repo.SpaceRunThread(room.ID, runID); ok {
-		detail.ThreadID = t.ID
-	}
+	detail.ThreadID = data.runThreads()[runID]
 	fillLane(&detail.spaceLane, run, h.agentNamer())
 	if view, ok := h.repo.RunView(runID); ok {
 		// RunState carries raw usage only; RunView aggregates it.
@@ -327,7 +351,11 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 		if len(refs) > 0 {
 			space.LaneInputs[msg.RunID] = refs
 		}
-		_, _ = h.ensureThread(c, room, "", msg.RunID)
+		if _, err := h.ensureThread(c, room, "", msg.RunID, ""); err != nil {
+			// Dispatch has already committed. A subsequent request can reopen
+			// the run's thread from its dispatch card.
+			log.Printf("ensure thread for room %q run %q: %v", room.ID, msg.RunID, err)
+		}
 	}
 	if space.IssueID == "" {
 		space.IssueID = result.Issue.ID
@@ -593,7 +621,12 @@ func (h *spacesHandlers) usage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	lanes := h.lanes(room, space)
+	data, err := h.loadSpaceTimeline(c.Request.Context(), room.ID)
+	if err != nil {
+		respondSpaceTimelineError(c, err, "会话不存在")
+		return
+	}
+	lanes := h.lanes(space, data)
 	days := map[string]map[string]int64{}
 	type laneUsage struct {
 		RunID     string          `json:"runId"`

@@ -102,8 +102,8 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 		var err error
 		content, err = h.aiPrompt(c.Request.Context(), room, space, msg)
 		if err != nil {
-			reply.AIStatus, reply.AIError = domain.AIStatusFailed, spaceArtifactStoreFailure
-			stored, postErr := h.post(room, reply)
+			reply.AIStatus, reply.AIError = domain.AIStatusFailed, "暂时无法读取会话上下文"
+			stored, postErr := h.post(c.Request.Context(), room, reply)
 			if postErr != nil {
 				return reply
 			}
@@ -127,9 +127,9 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 	} else {
 		reply.AISessionID = sessionID
 	}
-	stored, err := h.post(room, reply)
+	stored, err := h.post(c.Request.Context(), room, reply)
 	if err != nil {
-		reply.AIStatus, reply.AIError = domain.AIStatusFailed, err.Error()
+		reply.AIStatus, reply.AIError = domain.AIStatusFailed, spaceTimelineFailure
 		return reply
 	}
 	return stored
@@ -139,6 +139,14 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 // same requirement, artifacts, LOOPs and recent discussion the members see.
 func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, space domain.RequirementSpace, msg domain.ChatMessage) (string, error) {
 	artifacts, err := h.spaceArtifactStorage().SpaceArtifacts(ctx, room.ID)
+	if err != nil {
+		return "", err
+	}
+	data, err := h.loadSpaceTimeline(ctx, room.ID)
+	if err != nil {
+		return "", err
+	}
+	history, err := h.spaceTimelineStorage().SpaceTimeline(ctx, room.ID, msg.ThreadID, 30)
 	if err != nil {
 		return "", err
 	}
@@ -183,7 +191,7 @@ func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, spa
 			}
 		}
 	}
-	if lanes := h.lanes(room, space); len(lanes) > 0 {
+	if lanes := h.lanes(space, data); len(lanes) > 0 {
 		b.WriteString("\nLOOP：\n")
 		for _, l := range lanes {
 			fmt.Fprintf(&b, "- %s：%s", l.WorkflowName, laneStatusText(l.Status))
@@ -195,7 +203,6 @@ func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, spa
 			b.WriteString("\n")
 		}
 	}
-	history := h.repo.TimelineMessages(room.ID, msg.ThreadID, 30)
 	b.WriteString("\n最近的对话：\n")
 	for _, m := range history {
 		if m.ID == msg.ID || (m.Kind != "text" && m.Kind != domain.ChatKindAI && m.Kind != domain.ChatKindMilestone && m.Kind != domain.ChatKindDecision) {

@@ -401,15 +401,19 @@ func TestKnowledgeMCPFilesSpacesAndAssistantTasks(t *testing.T) {
 	if revision, err := s.SpaceArtifactRevision(ctx, space.ID, artifact.ID, 1); err != nil || revision.Body != "v1" {
 		t.Fatalf("revision = %+v, %v", revision, err)
 	}
-	thread := domain.SpaceThread{ID: "cve-thread", SpaceID: space.ID, RunID: "run", Title: "Thread"}
-	if err := s.PutSpaceThread(thread); err != nil {
+	if err := s.PutMessage(domain.ChatMessage{ID: "cve-dispatch", RoomID: space.ID, Kind: domain.ChatKindDispatch, RunID: "run"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.SpaceThreads(space.ID); len(got) != 1 {
-		t.Fatalf("threads = %+v", got)
+	thread := domain.SpaceThread{ID: "cve-thread", SpaceID: space.ID, RunID: "run", Title: "Thread"}
+	if _, err := s.EnsureSpaceThread(ctx, space.ProjectID, thread); err != nil {
+		t.Fatal(err)
 	}
-	if got, ok := s.SpaceRunThread(space.ID, "run"); !ok || got.ID != thread.ID {
-		t.Fatalf("run thread = %+v %v", got, ok)
+	if got, err := s.SpaceThreadSummaries(ctx, space.ID); err != nil || len(got) != 1 {
+		t.Fatalf("threads = %+v, %v", got, err)
+	}
+	thread.ID = "another-thread-id"
+	if got, err := s.EnsureSpaceThread(ctx, space.ProjectID, thread); err != nil || got.ID != "cve-thread" {
+		t.Fatalf("run thread = %+v %v", got, err)
 	}
 	if err := s.DeleteSpaceArtifact(ctx, space.ID, artifact.ID); err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package repo
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -48,6 +49,29 @@ func (r *RoomsRepo) Rooms(projectID string) []domain.ChatRoom {
 func (r *RoomsRepo) Room(id string) (domain.ChatRoom, bool) {
 	item, ok := payloadOne[domain.ChatRoom](r.DB, "chat_rooms", strings.TrimSpace(id))
 	return item, ok
+}
+
+// collaborationRoom keeps the indexed and serialized room scope in sync
+// when a command owns the room row.
+func collaborationRoom(db *gorm.DB, id string) (domain.ChatRoom, error) {
+	var row chatRoomRow
+	if err := db.Where("id = ?", id).Take(&row).Error; err != nil {
+		return domain.ChatRoom{}, err
+	}
+	var room domain.ChatRoom
+	if err := json.Unmarshal(row.Payload, &room); err != nil {
+		return domain.ChatRoom{}, fmt.Errorf("decode collaboration room %q: %w", id, err)
+	}
+	if room.ID != row.ID || room.ProjectID != row.ProjectID {
+		return domain.ChatRoom{}, fmt.Errorf("collaboration room %q has inconsistent scope", id)
+	}
+	return room, nil
+}
+
+func touchCollaborationRoom(db *gorm.DB, room domain.ChatRoom, now time.Time) error {
+	room.UpdatedAt = now
+	return db.Model(&chatRoomRow{}).Where("id = ?", room.ID).
+		Updates(map[string]any{"payload": mustJSON(room), "updated_at": timePtr(now)}).Error
 }
 
 func (r *RoomsRepo) PutRoom(v domain.ChatRoom) error {
@@ -105,8 +129,6 @@ func (r *RoomsRepo) DispatchMessage(roomID, runID string) (domain.ChatMessage, b
 	return domain.ChatMessage{}, false
 }
 
-// TimelineMessages returns the newest page of one timeline: the main one when
-// threadID is empty, otherwise that thread.
 // MessageWithAttachment finds the room message that carries an attachment.
 func (r *RoomsRepo) MessageWithAttachment(roomID, attachmentID string) (domain.ChatMessage, bool) {
 	if r == nil || r.DB == nil || roomID == "" || attachmentID == "" || strings.ContainsAny(attachmentID, "%_\\") {
@@ -134,64 +156,6 @@ func (r *RoomsRepo) MessageWithAttachment(roomID, attachmentID string) (domain.C
 // carries; the AI reply to a room message reuses the poster's attachments.
 func (r *RoomsRepo) RoomAttachmentsInUse(ids []string) (map[string]bool, error) {
 	return payloadMentions(r.DB, "chat_messages", ids)
-}
-
-func (r *RoomsRepo) TimelineMessages(roomID, threadID string, limit int) []domain.ChatMessage {
-	roomID, threadID = strings.TrimSpace(roomID), strings.TrimSpace(threadID)
-	if roomID == "" {
-		return []domain.ChatMessage{}
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 200
-	}
-	q := r.DB.Table("chat_messages").Where("room_id = ?", roomID)
-	if threadID == "" {
-		q = q.Where("(thread_id = '' OR thread_id IS NULL)")
-	} else {
-		q = q.Where("thread_id = ?", threadID)
-	}
-	var rows []chatMessageRow
-	if err := q.Order("created_at desc").Order("id desc").Limit(limit).Find(&rows).Error; err != nil {
-		return []domain.ChatMessage{}
-	}
-	return decodeChatMessagesReversed(rows)
-}
-
-// ThreadMessageCounts returns how many messages each thread of roomID holds.
-func (r *RoomsRepo) ThreadMessageCounts(roomID string) map[string]int {
-	type row struct {
-		ThreadID string
-		N        int
-	}
-	var rows []row
-	out := map[string]int{}
-	if err := r.DB.Table("chat_messages").Select("thread_id, COUNT(*) AS n").Where("room_id = ? AND thread_id <> ''", strings.TrimSpace(roomID)).Group("thread_id").Scan(&rows).Error; err != nil {
-		return out
-	}
-	for _, item := range rows {
-		out[item.ThreadID] = item.N
-	}
-	return out
-}
-
-// DispatchMessages returns every dispatch card of roomID, oldest first.
-func (r *RoomsRepo) DispatchMessages(roomID string) []domain.ChatMessage {
-	var rows []chatMessageRow
-	if err := r.DB.Table("chat_messages").Where("room_id = ? AND kind = ?", strings.TrimSpace(roomID), domain.ChatKindDispatch).Order("created_at").Order("id").Find(&rows).Error; err != nil {
-		return []domain.ChatMessage{}
-	}
-	out := make([]domain.ChatMessage, 0, len(rows))
-	for _, row := range rows {
-		var item domain.ChatMessage
-		if json.Unmarshal(row.Payload, &item) != nil {
-			continue
-		}
-		if item.ID == "" {
-			item.ID = row.ID
-		}
-		out = append(out, item)
-	}
-	return out
 }
 
 // RoomSignal summarises what needs attention in a room.

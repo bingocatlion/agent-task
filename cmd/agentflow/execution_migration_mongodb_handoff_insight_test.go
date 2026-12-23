@@ -161,9 +161,10 @@ func TestMySQLMongoApprovedFrozenInsightHandoff(t *testing.T) {
 		t.Fatal("could not remove the disposable ambiguous native sources")
 	}
 	f.assertSourceFrozen(t)
-	// Refuse even independently approved coverage while the original fixture
-	// is writable. Restore the durable fence before attempting authorization.
+	// Refuse an unfrozen source and a freeze that would disappear on restart.
 	f.unfreezeSource(t)
+	reject(f, intent, file, "migration-stage requires MySQL super_read_only and performance_schema")
+	mysqlExecFixture(t, f.sourceAdmin, "SET GLOBAL super_read_only = ON")
 	reject(f, intent, file, "requires persisted MySQL super_read_only")
 	mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
 	f.assertSourceFrozen(t)

@@ -162,6 +162,8 @@ elif shard == "business-domains":
         "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
         "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
         "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+        "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+        "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
     }
 else:
     required = {anchor} if shard == "http" else set(storage_anchors.values())

@@ -188,7 +188,20 @@ func (e *Engine) resumeInterruptedRuns(ctx context.Context) []string {
 		// A scheduled run still has to push into the integration branch after
 		// the last node succeeds. Settling here deletes that checkout mid-push.
 		if done && !(status == "succeeded" && scheduledIntegratePending(r)) {
-			e.finishAt(r.ID, r.Generation, status, msg)
+			// A native child approved by the control plane has no Worker lease.
+			// Claim it before terminal writes even when the gate was its last node.
+			if strings.HasPrefix(r.ID, runstore.NativeRunnerChildRunPrefix) && !e.ownsRun(r) {
+				acquired, err := e.acquireLease(r)
+				if err == nil {
+					result, reason, complete := settleStatusForCompletedGraph(workflowForRun(e.repo, acquired), acquired)
+					if complete && !(result == "succeeded" && scheduledIntegratePending(acquired)) {
+						e.finishAt(acquired.ID, acquired.Generation, result, reason)
+					}
+					_ = e.runLifecycle.ReleaseRunLease(acquired.ID, e.instanceID, acquired.Generation)
+				}
+			} else {
+				e.finishAt(r.ID, r.Generation, status, msg)
+			}
 			continue
 		}
 		if r.OwnerInstanceID != "" && r.LeaseUntil.After(time.Now().UTC()) {

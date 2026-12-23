@@ -522,6 +522,7 @@ native_family_sql_worker_processes = 0
 native_family_sql_worker_business = 0
 native_family_business_phases = []
 expected_native_family_business_phases = ["worker-ready", "catalog-published", "runner-registered", "dispatch-written",
+                                          "child-waiting-approval", "child-stale-rejected", "child-owner-approved", "child-settled",
                                           "waiting-approval", "owner-approved", "original-settled", "runner-results"]
 native_family_business_phase = re.compile(
     r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_native_family_sql_worker_business_phase=([a-z-]+)\s*"

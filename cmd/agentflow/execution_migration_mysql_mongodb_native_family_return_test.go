@@ -459,7 +459,7 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	defer store.Close()
 	publishMySQLNativeFamilyFixtureWorkflows(t, store, proof.ProjectID, true)
 	t.Log("mongo_native_family_sql_worker_business_phase=catalog-published")
-	lifecycle, err := repo.NewMySQLNativeFamilyWorkerLifecycle(store, proof)
+	lifecycle, err := repo.NewMySQLNativeFamilyControlLifecycle(store, proof)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,32 +495,47 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	t.Log("mongo_native_family_sql_worker_business_phase=dispatch-written")
 	middleID := runstore.NativeRunnerChildRunID(original.ID, mysqlFamilyDelegate, 1)
 	leafID := runstore.NativeRunnerChildRunID(middleID, mysqlFamilyDelegate, 1)
-	waiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "waiting", mysqlFamilyGate, "waiting_approval")
+	childWaiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "waiting", mysqlFamilyGate, "waiting_approval", false)
+	t.Log("mongo_native_family_sql_worker_business_phase=child-waiting-approval")
+	childGate := childWaiting.Nodes[mysqlFamilyGate]
+	childDecision := domain.HumanDecision{NodeID: childGate.NodeID, Context: "native child approved through the fixture API",
+		Expected: &domain.NodeDecisionExpectation{Status: childGate.Status, Attempt: childGate.Attempt, ReworkCount: childGate.ReworkCount}}
+	stale := childDecision
+	stale.Expected = &domain.NodeDecisionExpectation{Status: childGate.Status, Attempt: childGate.Attempt + 1, ReworkCount: childGate.ReworkCount}
+	if result := mysqlNativeFamilyApproveRequest(t, ctx, url, token, leafID, stale); result != http.StatusConflict {
+		t.Fatalf("fixture API accepted the wrong child gate attempt: HTTP %d", result)
+	}
+	if result := mysqlNativeFamilyApproveRequest(t, ctx, url, "", leafID, childDecision); result != http.StatusUnauthorized {
+		t.Fatalf("fixture API did not reject anonymous child approval: HTTP %d", result)
+	}
+	t.Log("mongo_native_family_sql_worker_business_phase=child-stale-rejected")
+	childWaiting = awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "waiting", mysqlFamilyGate, "waiting_approval", true)
+	if result := mysqlNativeFamilyApproveRequest(t, ctx, url, token, leafID, childDecision); result != http.StatusOK {
+		t.Fatalf("fixture API did not accept the owner's child approval: HTTP %d", result)
+	}
+	if result := mysqlNativeFamilyApproveRequest(t, ctx, url, token, leafID, childDecision); result != http.StatusConflict {
+		t.Fatalf("fixture API accepted the completed child gate again: HTTP %d", result)
+	}
+	t.Log("mongo_native_family_sql_worker_business_phase=child-owner-approved")
+	childDone := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "succeeded", mysqlFamilyGate, "succeeded", false)
+	childApproval := childDone.Nodes[mysqlFamilyGate].Approval
+	if childDone.Generation <= childWaiting.Generation || childApproval == nil || childApproval.UserID != approver.ID ||
+		childApproval.Login != approver.LoginName || childApproval.Attempt != childGate.Attempt {
+		t.Fatal("child approval did not settle under the next dedicated Worker generation")
+	}
+	assertMySQLNativeFamilyApprovalArtifact(t, ctx, store, childDone, childGate, childDecision.Context)
+	t.Log("mongo_native_family_sql_worker_business_phase=child-settled")
+	waiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "waiting", mysqlFamilyGate, "waiting_approval", false)
 	t.Log("mongo_native_family_sql_worker_business_phase=waiting-approval")
 	gate := waiting.Nodes[mysqlFamilyGate]
 	decision := domain.HumanDecision{NodeID: gate.NodeID, Context: "dedicated Worker business fixture approval",
 		Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
-	body, err := json.Marshal(decision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/api/runs/"+original.ID+"/approve", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal("construct scoped approval request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		t.Fatal("fixture API approval request did not reach the control plane")
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("fixture API did not accept the owner's approval: HTTP %d", res.StatusCode)
+	if result := mysqlNativeFamilyApproveRequest(t, ctx, url, token, original.ID, decision); result != http.StatusOK {
+		t.Fatalf("fixture API did not accept the owner's approval: HTTP %d", result)
 	}
 
 	t.Log("mongo_native_family_sql_worker_business_phase=owner-approved")
-	final := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "succeeded", mysqlFamilyFinalize, "succeeded")
+	final := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "succeeded", mysqlFamilyFinalize, "succeeded", false)
 	t.Log("mongo_native_family_sql_worker_business_phase=original-settled")
 	middle, err := store.RunWithNodes(middleID)
 	if err != nil {
@@ -537,21 +552,7 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 		middle.Status != "succeeded" || leaf.Status != "succeeded" || leaf.ExecutionContext.WorkspaceRunID != original.ID {
 		t.Fatal("SQL readback did not preserve the original dispatch, nested links and owner approval")
 	}
-	approvalIndex := slices.IndexFunc(final.Artifacts, func(artifact domain.Artifact) bool {
-		return artifact.Name == "decision" && artifact.NodeID == mysqlFamilyGate && artifact.Attempt == gate.Attempt
-	})
-	if approvalIndex < 0 {
-		t.Fatal("SQL readback did not find the approval artifact on the original run")
-	}
-	_, approvalBody, err := store.OpenArtifactContent(ctx, original.ID, final.Artifacts[approvalIndex].ID)
-	if err != nil {
-		t.Fatal("read the original Run's approval artifact")
-	}
-	defer approvalBody.Close()
-	note, err := io.ReadAll(approvalBody)
-	if err != nil || !bytes.Contains(note, []byte(decision.Context)) {
-		t.Fatal("SQL readback did not find the submitted approval context")
-	}
+	assertMySQLNativeFamilyApprovalArtifact(t, ctx, store, final, gate, decision.Context)
 	expected := map[string]string{mysqlFamilyPrepare: original.ID, mysqlFamilyCheck: leafID, mysqlFamilyFinalize: original.ID}
 	seen := make(map[string]bool, len(expected))
 	for _, task := range store.RunnerTasks() {
@@ -577,7 +578,50 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	t.Log("mongo_native_family_sql_worker_business_phase=runner-results")
 }
 
-func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string) domain.Run {
+func mysqlNativeFamilyApproveRequest(t *testing.T, ctx context.Context, url, token, runID string, decision domain.HumanDecision) int {
+	t.Helper()
+	body, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/api/runs/"+runID+"/approve", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal("construct scoped approval request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal("fixture API approval request did not reach the control plane")
+	}
+	defer res.Body.Close()
+	return res.StatusCode
+}
+
+func assertMySQLNativeFamilyApprovalArtifact(t *testing.T, ctx context.Context, store *repo.Store,
+	run domain.Run, gate *domain.NodeRun, note string,
+) {
+	t.Helper()
+	approval := slices.IndexFunc(run.Artifacts, func(artifact domain.Artifact) bool {
+		return artifact.Name == "decision" && artifact.NodeID == gate.NodeID && artifact.Attempt == gate.Attempt
+	})
+	if approval < 0 {
+		t.Fatal("SQL readback did not find the approval artifact on the approved run")
+	}
+	_, body, err := store.OpenArtifactContent(ctx, run.ID, run.Artifacts[approval].ID)
+	if err != nil {
+		t.Fatal("read the approved Run's decision artifact")
+	}
+	defer body.Close()
+	value, err := io.ReadAll(body)
+	if err != nil || !bytes.Contains(value, []byte(note)) {
+		t.Fatal("SQL readback did not find the submitted approval context")
+	}
+}
+
+func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string, requireReleasedLease bool) domain.Run {
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(75 * time.Millisecond)
@@ -585,7 +629,8 @@ func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, stor
 	for {
 		run, _ := store.RunState(runID)
 		node := run.Nodes[nodeID]
-		if run.Status == status && node != nil && node.Status == nodeStatus {
+		if run.Status == status && node != nil && node.Status == nodeStatus &&
+			(!requireReleasedLease || run.OwnerInstanceID == "" && run.LeaseUntil.IsZero()) {
 			return run
 		}
 		if domain.TerminalRunStatus(run.Status) || node != nil && node.Status == "failed" {
@@ -1056,15 +1101,14 @@ func publishMySQLNativeFamilyFixtureWorkflows(t *testing.T, store *repo.Store, p
 			Script: "printf '%s' '" + mysqlFamilyWitness + "' > runner-witness.txt"},
 		{ID: mysqlFamilyDelegate, Name: "Delegate", Type: "sop", SOPWorkflowID: mysqlFamilyMiddle},
 	}, Edges: []domain.WorkflowEdge{{ID: "prepare-delegate", Source: mysqlFamilyPrepare, Target: mysqlFamilyDelegate, When: "success"}}}
+	leaf.Nodes = append(leaf.Nodes, gate)
+	leaf.Edges = []domain.WorkflowEdge{{ID: "check-gate", Source: mysqlFamilyCheck, Target: mysqlFamilyGate, When: "success"}}
 	if rootApproval {
 		root.Nodes = append(root.Nodes, gate, domain.WorkflowNode{ID: mysqlFamilyFinalize, Name: "Finish after approval",
 			Type: "script", ScriptLanguage: "shell", MaxAttempts: 1, Script: "cat runner-witness.txt"})
 		root.Edges = append(root.Edges,
 			domain.WorkflowEdge{ID: "delegate-review", Source: mysqlFamilyDelegate, Target: mysqlFamilyGate, When: "success"},
 			domain.WorkflowEdge{ID: "review-finalize", Source: mysqlFamilyGate, Target: mysqlFamilyFinalize, When: "success"})
-	} else {
-		leaf.Nodes = append(leaf.Nodes, gate)
-		leaf.Edges = []domain.WorkflowEdge{{ID: "check-gate", Source: mysqlFamilyCheck, Target: mysqlFamilyGate, When: "success"}}
 	}
 	for _, flow := range []domain.WorkflowDefinition{leaf, middle, root} {
 		flow.Name, flow.ProjectID, flow.SandboxProfileID = flow.ID, project, mysqlFamilySandbox

@@ -90,11 +90,15 @@ func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing
 			read := func() (domain.MRDeliveryState, error) {
 				return right.ReadNativeMRObservation(ctx, "unclassified", reportActor, input)
 			}
-			if result, err := read(); !errors.Is(err, errNativeMRUnavailable) || result != (domain.MRDeliveryState{}) {
-				t.Fatalf("missing trusted observation yielded native evidence: %v", err)
+			result, err := read()
+			var missing nativeMRProofError
+			if result != (domain.MRDeliveryState{}) || !errors.As(err, &missing) || missing.stage != "receipt_missing" {
+				logNativeMRFailureStage(t, err)
+				t.Fatalf("expected a proved binding with no trusted observation: %v", err)
 			}
 			first, err := left.PrepareNativeMRPoll(ctx, input)
 			if err != nil || first.Claim().Row.MRURL != reviewURL {
+				logNativeMRFailureStage(t, err)
 				t.Fatalf("frozen native MR claim unavailable: %v", err)
 			}
 			now := time.Now().UTC()
@@ -158,6 +162,14 @@ func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing
 				t.Fatalf("remapped repository inherited a historical observation: %v", err)
 			}
 		})
+	}
+}
+
+func logNativeMRFailureStage(t *testing.T, err error) {
+	t.Helper()
+	var failure nativeMRProofError
+	if errors.As(err, &failure) {
+		t.Logf("ScyllaDB native MR proof failed stage=%s", failure.stage)
 	}
 }
 

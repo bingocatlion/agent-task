@@ -254,10 +254,18 @@ print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}
 events = defaultdict(Counter)
 log_locations = defaultdict(set)
 keyspace_cleanup = defaultdict(set)
+native_mr_proof = defaultdict(set)
 go_test_location = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:[0-9]{1,6}):")
 cleanup_marker = re.compile(
     r"^\s+[A-Za-z0-9_]+_test\.go:[0-9]{1,6}: ScyllaDB test keyspace cleanup (retry|failed) "
     r"category=(driver_timeout|connection|cleanup_deadline|server_unavailable|server_timeout|still_present|other)\s*$"
+)
+native_mr_proof_marker = re.compile(
+    r"^\s+native_mr_observations_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
+    r"(coordinates|issue_head|dispatch_receipt|settled_attempt|run_command|verified_checkout|direct_target|"
+    r"project_authority|account_authority|poll_grant|repository_head|repository_catalog|repository_identity|"
+    r"approved_mr_output|runner_artifact_receipt|artifact_open|artifact_digest|provider_identity|binding|"
+    r"receipt_read|receipt_missing|receipt_stale|receipt_recheck|binding_recheck|attempt_recheck)\s*$"
 )
 selected_set = set(selected)
 active = set()
@@ -290,12 +298,14 @@ def report(event):
     if root not in selected_set:
         return
     if action == "output":
-        # Export source locations and exact synthetic cleanup markers only.
+        # Export source locations and allowlisted synthetic markers only.
         output = event.get("Output", "")
         if len(log_locations[root]) < 8 and (location := go_test_location.match(output)):
             log_locations[root].add(location[1])
         if cleanup := cleanup_marker.fullmatch(output):
             keyspace_cleanup[root].add(f"{cleanup[1]}:{cleanup[2]}")
+        if shard == "native-mr" and (proof := native_mr_proof_marker.fullmatch(output)):
+            native_mr_proof[root].add(proof[1])
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
@@ -314,6 +324,8 @@ def report(event):
         print(f"{action.upper()} {root}{duration}")
         if action == "fail" and log_locations[root]:
             print(f"Test log locations: {', '.join(sorted(log_locations[root]))}")
+        if action == "fail" and native_mr_proof[root]:
+            print(f"Native MR proof stages: {', '.join(sorted(native_mr_proof[root]))}")
 
 
 run_selection = "^(" + "|".join(selected) + ")$"
@@ -334,6 +346,10 @@ summary.update(
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
+if shard == "native-mr":
+    summary["native_mr_proof_stages"] = {
+        name: sorted(native_mr_proof[name]) for name in failed if native_mr_proof[name]
+    }
 write_json("test-summary.json", summary)
 if test_status or package_result != "pass" or missing or failed or not anchor_passed or (focused and optional_skips):
     if build_failure:

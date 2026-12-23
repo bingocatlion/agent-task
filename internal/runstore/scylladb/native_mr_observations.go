@@ -149,7 +149,7 @@ func (r *NativeMRObservationsRepo) PrepareNativeMRPoll(ctx context.Context, run 
 	}
 	previous, err := r.readReceipt(ctx, binding.binding.Origin)
 	if err != nil {
-		return NativeMRPoll{}, err
+		return NativeMRPoll{}, nativeMRProofFailure("receipt_read", err)
 	}
 	if previous.revision > 0 && previous.receipt.Binding.Origin != binding.binding.Origin {
 		return NativeMRPoll{}, errNativeMRChanged
@@ -238,10 +238,16 @@ func (r *NativeMRObservationsRepo) writeReceipt(ctx context.Context, previous na
 
 func (r *NativeMRObservationsRepo) revalidateBinding(ctx context.Context, before nativeMRRead, polling bool) error {
 	after, err := r.readBinding(ctx, before.binding.Origin.Run, polling)
-	if err != nil || after.binding != before.binding {
-		return errors.Join(errNativeMRUnavailable, err)
+	if err != nil {
+		return err
 	}
-	return r.native.revalidateBusinessNativeAttempt(ctx, before.attempt)
+	if after.binding != before.binding {
+		return nativeMRProofFailure("binding_recheck", nil)
+	}
+	if err := r.native.revalidateBusinessNativeAttempt(ctx, before.attempt); err != nil {
+		return nativeMRProofFailure("attempt_recheck", err)
+	}
+	return nil
 }
 
 // ReadNativeMRObservation proves one exact native direct-mainline receipt. An
@@ -269,15 +275,21 @@ func (r *NativeMRObservationsRepo) ReadNativeMRObservation(ctx context.Context, 
 		return zero, err
 	}
 	row, err := r.readReceipt(ctx, before.binding.Origin)
-	if err != nil || row.revision == 0 || row.receipt.Binding != before.binding {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+	if err != nil {
+		return zero, nativeMRProofFailure("receipt_read", err)
+	}
+	if row.revision == 0 {
+		return zero, nativeMRProofFailure("receipt_missing", nil)
+	}
+	if row.receipt.Binding != before.binding {
+		return zero, nativeMRProofFailure("receipt_stale", nil)
 	}
 	if err := r.revalidateBinding(ctx, before, false); err != nil {
 		return zero, err
 	}
 	after, err := r.readReceipt(ctx, before.binding.Origin)
 	if err != nil || after != row {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("receipt_recheck", err)
 	}
 	if err := r.native.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
 		return zero, err

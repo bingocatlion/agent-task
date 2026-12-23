@@ -50,86 +50,100 @@ type nativeMRRead struct {
 
 const nativeMRArtifactLimit = 8192
 
+// The stage is a fixed, non-sensitive label. Keep the underlying error
+// available to errors.Is without exposing row or transport contents in logs.
+type nativeMRProofError struct {
+	stage string
+	cause error
+}
+
+func (e nativeMRProofError) Error() string { return "native MR proof unavailable at " + e.stage }
+func (e nativeMRProofError) Unwrap() error { return e.cause }
+
+func nativeMRProofFailure(stage string, cause error) error {
+	return nativeMRProofError{stage: stage, cause: errors.Join(errNativeMRUnavailable, cause)}
+}
+
 func (r *NativeMRObservationsRepo) readBinding(ctx context.Context, input NativeMRRun, polling bool) (nativeMRRead, error) {
 	var zero nativeMRRead
 	if !validProjectID(input.ProjectID) || !validProjectID(input.IssueID) || !validProjectID(input.DispatchKey) {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("coordinates", nil)
 	}
 	issue, found, err := r.native.issues.issueRecord(ctx, input.IssueID, businessNativeIssueWitnessFields|issuePayload)
 	if err != nil || !found || issue.project != input.ProjectID || issue.deletionState != "" || issue.executionPending != 0 || issue.dispatchKey != "" {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("issue_head", err)
 	}
 	receipt, found, err := r.native.issues.readIssueDispatch(ctx, input.IssueID, input.DispatchKey)
 	if err != nil || !found || receipt.State != issueDispatchPublished || receipt.Intent.ProjectID != input.ProjectID || receipt.Calendar != nil ||
 		receipt.ImportedGeneration != nil || receipt.Task.TriggerOrigin != "manual" || receipt.Task.RunID != input.RunID || receipt.Intent.ActorID <= 0 {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("dispatch_receipt", err)
 	}
 	attempt, err := r.native.readBusinessNativeAttempt(ctx, receipt.link())
 	if err != nil || attempt.attempt.Run.Status != "succeeded" {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("settled_attempt", err)
 	}
 	command, err := r.native.runs.readCommand(ctx, attempt.address)
 	if err != nil || command.version != attempt.attempt.RunVersion || command.operation != attempt.operation ||
 		!receipt.matchesRun(command.run) {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("run_command", err)
 	}
 	if !verifiedNativeMRCheckout(command.run, command.nativeScript) {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("verified_checkout", nil)
 	}
 	repository, ok := directNativeMRCheckout(command.run)
 	if !ok {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("direct_target", nil)
 	}
 	project, found, err := r.repositories.readRepositoryProject(ctx, input.ProjectID)
 	if err != nil || !found || !project.archived.IsZero() || project.repositoryTransfer != "" {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("project_authority", err)
 	}
 	actor, err := r.native.issues.accounts.readAccount(ctx, receipt.Intent.ActorID, false)
 	if err != nil || actor.version <= 0 {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("account_authority", err)
 	}
 	if polling {
 		value, issueErr := issue.issue()
 		if issueErr != nil || actor.state != accountActive || !project.membership().HasWritableMember(receipt.Intent.ActorID) ||
 			value.LatestTaskID != receipt.Task.ID {
-			return zero, errors.Join(errNativeMRUnavailable, issueErr)
+			return zero, nativeMRProofFailure("poll_grant", issueErr)
 		}
 	}
 	head, found, err := r.repositories.currentRepositoryDirectory(ctx, repository.RepositoryID)
 	if err != nil || !found || head.projectID != input.ProjectID {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("repository_head", err)
 	}
 	catalog, err := readRepositoryCatalog(project)
 	if err != nil {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("repository_catalog", err)
 	}
 	current, found := repositoryEntry(catalog, head)
 	remote := canonicalNativeMRRemote(repository.CloneURL)
 	if !found || remote == "" || canonicalNativeMRRemote(current.CloneURL) != remote ||
 		current.Provider != repository.Provider || current.GongfengProjectID != repository.GongfengProjectID ||
 		domain.NormalizeBranchName(current.DefaultBranch) != repository.DefaultBranch {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("repository_identity", nil)
 	}
 	approval, artifact, ok := nativeMRRunProof(command)
 	if !ok {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("approved_mr_output", nil)
 	}
 	if err := r.verifyNativeMRArtifactTask(ctx, attempt, artifact); err != nil {
-		return zero, err
+		return zero, nativeMRProofFailure("runner_artifact_receipt", err)
 	}
 	resolved, body, err := r.artifacts.OpenArtifactContent(ctx, input.RunID, artifact.ID)
 	if err != nil {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("artifact_open", err)
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(body, nativeMRArtifactLimit+1))
 	if err := errors.Join(readErr, body.Close()); err != nil || resolved != artifact ||
 		int64(len(raw)) != artifact.Size || artifactDigest(raw) != artifact.SHA256 {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+		return zero, nativeMRProofFailure("artifact_digest", err)
 	}
 	rawURL := strings.TrimSpace(string(raw))
 	provider, iid, canonical, ok := domain.ParseDeliveryMRURL(rawURL)
 	if !ok || rawURL != canonical || nativeMRProviderRemote(provider) != remote {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("provider_identity", nil)
 	}
 	binding := nativeMRBinding{Origin: nativeMROrigin{Run: input, Repository: repository.RepositoryID, Task: receipt.Task.ID,
 		ProviderProject: provider, IID: iid, URL: canonical, Remote: remote, Target: repository.BaseBranch, Work: repository.WorkBranch,
@@ -139,7 +153,7 @@ func (r *NativeMRObservationsRepo) readBinding(ctx context.Context, input Native
 		DispatchOperation: receipt.operation, Approval: approval, RepositoryOperation: head.op, ProjectOperation: project.operation,
 		ActorOperation: actor.operation, ArtifactID: artifact.ID, ArtifactDigest: artifact.SHA256, RegisteredBy: receipt.Intent.ActorID}
 	if !binding.valid() {
-		return zero, errNativeMRUnavailable
+		return zero, nativeMRProofFailure("binding", nil)
 	}
 	return nativeMRRead{binding: binding, attempt: attempt}, nil
 }

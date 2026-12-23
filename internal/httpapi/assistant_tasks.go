@@ -275,17 +275,12 @@ func (h *assistantHandlers) executeScheduledTurn(ctx context.Context, user domai
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if refs, err := h.normalizeScheduledReferencesIn(ctx, task.ProjectID, task.References); err != nil {
-		task.LastStatus, task.LastError = "error", err.Error()
-		return err
-	} else {
-		task.References = refs
-	}
-	messageReferences, err := h.scheduledMessageReferences(task.ProjectID, task.References)
+	messageReferences, err := h.resolveScheduledReferences(ctx, task.ProjectID, task.References)
 	if err != nil {
 		task.LastStatus, task.LastError = "error", err.Error()
 		return err
 	}
+	task.References = scheduledReferenceIDs(messageReferences)
 	ctx = withAssistantExecMode(ctx, assistantExecModeForApproval(AssistantApprovalAuto))
 	mode := assistantExecModeFrom(ctx)
 

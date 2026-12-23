@@ -2098,7 +2098,7 @@ Platform 候选 `83062412186470ac0d0f38e5e4135fff78fe858b` 的九份独立回执
 
 已新增可选的冻结 Insight v2 离线导出。它沿用独立批准的冻结归档，校验原范围和两个原始标识，并提供逐条可复算的业务数据摘要。v1 维持原校验。跨来源统计仍需独立的别名授权。
 
-有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档的真库测试本身通过，首次 QA 汇总缺少单测回执。补齐单测步骤后已启动精确候选复验。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
+有数据的归档在 MySQL 与 MongoDB 双库通过，并核对真实 CLI 执行 v2 导出和摘要生成。空归档也通过同候选双库复验，附带两项参数与审批校验回执。 [空归档复验](https://github.com/bingocatlion/agent-task/actions/runs/51250117133) [专项回执](platform-1196f5ff-domain-and-replay-receipt.json)
 
 候选 83062412 的 ScyllaDB 首分片完成了全部用例。51 项通过，3 项均失败于专用键空间清理，容器清理成功。3b946b28 对可恢复的 DROP 短故障仅重试一次，并复查键空间消失。回执增加脱敏故障类别。新候选真库复验待结果。 [分片回执](scylladb-83062412-storage-shard-cleanup-result.json)
 

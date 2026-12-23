@@ -34,7 +34,22 @@
       "export_cli_statement_coverage_pct": 100.0,
       "workflow_pass": false,
       "missing_job_verifier_input": "unit-summary.json for original flag and approval checks",
-      "rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51250117133"
+      "rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51250117133",
+      "rerun_verdict": {
+        "job": "https://github.com/bingocatlion/agent-task/actions/runs/51250117133/job/158307174998",
+        "files": [
+          "provenance.txt",
+          "status.txt",
+          "status-bootstrap.txt",
+          "test-summary.json",
+          "unit-summary.json"
+        ],
+        "local_subdir": "empty-archive-51250117133-verified",
+        "fixture_pass": true,
+        "unit_passed": 2,
+        "workflow_pass": true,
+        "cleanup_exit": 0
+      }
     },
     "insight-http-populated": {
       "job": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549/job/158301872242",

@@ -102,6 +102,11 @@ type insightHistoryBudget struct {
 	remainingBytes int
 }
 
+type insightHistoryReceipt struct {
+	operation gocql.UUID
+	digest    string
+}
+
 func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head insightSourceRecord, budget *insightHistoryBudget) ([]insightstore.Execution, error) {
 	source := r.writer.sources
 	count := *head.historyCount
@@ -112,8 +117,8 @@ func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head ins
 	// CQL clustering uses immutable operation IDs. Fill by sequence to prove
 	// that every accepted sequence exists exactly once regardless of page order.
 	out := make([]insightstore.Execution, count)
-	records := make(map[string]gocql.UUID, count)
-	executions := make(map[string]gocql.UUID, count)
+	records := make(map[string]insightHistoryReceipt, count)
+	executions := make(map[string]insightHistoryReceipt, count)
 	query := "SELECT entry_id FROM " + source.authority + " WHERE source_id=? AND entry_kind=?"
 	rows := source.session.QueryWithContext(ctx, query, head.source.ID, insightExecutionFact).Consistency(gocql.LocalQuorum).
 		RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(insightSourceHistoryPageSize).Iter()
@@ -132,8 +137,9 @@ func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head ins
 			return nil, errInsightSourceHistoryUnavailable
 		}
 		budget.remainingBytes -= len(fact.payload)
-		records[fact.value.ID] = op
-		executions[fact.value.ExternalExecutionID] = op
+		proof := insightHistoryReceipt{operation: op, digest: insightExecutionFingerprint(*fact.sequence, fact.payload)}
+		records[fact.value.ID] = proof
+		executions[fact.value.ExternalExecutionID] = proof
 		out[*fact.sequence-1] = insightstore.Execution{ID: insightHistoricalExecutionID(head.source.ID, fact.value.ID),
 			SourceID: head.source.ID, ProjectID: head.source.ProjectID, UserID: fact.userID, Value: fact.value}
 		seen++
@@ -151,18 +157,20 @@ func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head ins
 }
 
 func (r *InsightSourceHistoryRepo) verifyReceiptDirectory(ctx context.Context, head domain.InsightSource, kind int,
-	expected map[string]gocql.UUID,
+	expected map[string]insightHistoryReceipt,
 ) error {
 	source := r.writer.sources
-	query := "SELECT entry_id,project_id,operation_id FROM " + source.authority + " WHERE source_id=? AND entry_kind=?"
+	query := "SELECT entry_id,project_id,operation_id,payload FROM " + source.authority + " WHERE source_id=? AND entry_kind=?"
 	rows := source.session.QueryWithContext(ctx, query, head.ID, kind).Consistency(gocql.LocalQuorum).
 		RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(insightSourceHistoryPageSize).Iter()
 	defer rows.Close()
 	var id, project, prev string
 	var op gocql.UUID
+	var digest []byte
 	var seen int
-	for rows.Scan(&id, &project, &op) {
-		if id <= prev || project != head.ProjectID || op == (gocql.UUID{}) || op != expected[id] {
+	for rows.Scan(&id, &project, &op, &digest) {
+		proof, ok := expected[id]
+		if id <= prev || project != head.ProjectID || !ok || op != proof.operation || string(digest) != proof.digest {
 			return errInsightSourceHistoryUnavailable
 		}
 		prev = id

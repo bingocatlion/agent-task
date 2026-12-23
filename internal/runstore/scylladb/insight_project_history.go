@@ -86,7 +86,13 @@ func (r *InsightProjectHistoryRepo) ReadInsightProjectHistory(ctx context.Contex
 }
 
 func (r *InsightProjectHistoryRepo) collectSourceHeads(ctx context.Context, project string, budget *insightHistoryBudget) ([]insightSourceRecord, error) {
-	ids, err := r.roster.readSourceIDs(ctx, project, insightProjectHistoryMaxSources)
+	return r.collectSourceHeadsWithLimit(ctx, project, insightProjectHistoryMaxSources, budget)
+}
+
+func (r *InsightProjectHistoryRepo) collectSourceHeadsWithLimit(ctx context.Context, project string, remainingSources int64,
+	budget *insightHistoryBudget,
+) ([]insightSourceRecord, error) {
+	ids, err := r.roster.readSourceIDs(ctx, project, remainingSources)
 	if err != nil {
 		return nil, err
 	}

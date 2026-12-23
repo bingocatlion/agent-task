@@ -1348,7 +1348,11 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 				if err != nil {
 					return err.Error()
 				}
-				st, verdict := evolution.JudgeWatchWithHealthyRuns(w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(occ))
+				healthyRuns, err := h.proposalSOPWatchHealthyRuns(occ)
+				if err != nil {
+					return err.Error()
+				}
+				st, verdict := evolution.JudgeWatchWithHealthyRuns(w, now.Sub(w.StartedAt), healthyRuns)
 				if st == domain.EvoWatchWatching || st == domain.EvoWatchDegraded {
 					return fmt.Sprintf("关联角色「%s」正处于 v%d 发布后观察期（%s），观察结束后可开启下一轮", firstNonEmpty(asset.Name, asset.ID), w.Version, firstNonEmpty(verdict, "观察中"))
 				}

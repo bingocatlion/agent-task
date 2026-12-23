@@ -20,6 +20,58 @@ type trialProjectFixture struct {
 	unavailable bool
 }
 
+func TestEvolutionWatchBatchUsesSelectedWorkflowCatalog(t *testing.T) {
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	project, _ := env.store.Project(projectID)
+	must(selected.PutProject(project))
+	primaryOnly := env.wf
+	primaryOnly.ID = "primary-only-watch-workflow"
+	must(env.store.PutWorkflow(primaryOnly))
+	wf := env.wf
+	wf.ID = "selected-watch-workflow"
+	must(selected.PutWorkflow(wf))
+	must(env.store.PutEvoSOPPolicy(domain.EvoSOPPolicy{ProjectID: projectID, WorkflowID: primaryOnly.ID, Enabled: true, BatchSize: 6}))
+	must(env.store.PutEvoSOPPolicy(domain.EvoSOPPolicy{ProjectID: projectID, WorkflowID: wf.ID, Enabled: true, BatchSize: 11}))
+	d := &deps{repo: env.store}
+	ExecutionHTTPStorage{Workflows: selected.CatalogRepo}.configure(d)
+	h := newEvolutionHandlers(d)
+	p := env.seedPendingProposal(t, "evp-watch-selected-policy")
+	for _, id := range []string{"", wf.ID} {
+		p.WorkflowID = id
+		if count, err := h.proposalSOPWatchHealthyRuns(p); count != 11 || err != nil {
+			t.Fatalf("workflow %q watch threshold = %d, %v", id, count, err)
+		}
+	}
+	wf.ProjectID = "different-project"
+	must(selected.PutWorkflow(wf))
+	if count, err := h.proposalSOPWatchHealthyRuns(p); count != 0 || err != nil {
+		t.Fatalf("moved and unselected workflows set threshold %d, %v", count, err)
+	}
+	asset, found := h.loadAsset(p.AssetKind, p.AssetID)
+	if !found {
+		t.Fatal("missing disposable release asset")
+	}
+	must(selected.DB.Exec("ALTER TABLE workflows RENAME TO temporarily_unavailable_workflows").Error)
+	if _, err := h.releaseProposal(p, asset, env.user.ID, "test release", false); !errors.Is(err, errEvolutionWorkflowUnavailable) {
+		t.Fatalf("release with unavailable workflow catalog: %v", err)
+	}
+	if saved, found := env.store.EvoProposal(p.ID); !found || saved.Status != p.Status || saved.Watch != nil {
+		t.Fatal("release changed the proposal after a workflow read error")
+	}
+}
+
 func (s *trialProjectFixture) Project(id string) (domain.Project, bool) {
 	if s.unavailable {
 		return domain.Project{}, false

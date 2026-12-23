@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strconv"
@@ -300,8 +301,13 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 		log.Printf("evolution watch %s evidence: %v", p.ID, err)
 		return p
 	}
+	healthyRuns, err := h.proposalSOPWatchHealthyRuns(p)
+	if err != nil {
+		log.Printf("evolution watch %s workflow: %v", p.ID, err)
+		return p
+	}
 	*w = evidence
-	status, verdict := evolution.JudgeWatchWithHealthyRuns(*w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(p))
+	status, verdict := evolution.JudgeWatchWithHealthyRuns(*w, now.Sub(w.StartedAt), healthyRuns)
 	w.Status, w.Verdict = status, verdict
 	if status == domain.EvoWatchHealthy || status == domain.EvoWatchEnded {
 		w.EndedAt = now
@@ -337,28 +343,35 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 // proposalSOPWatchHealthyRuns aligns post-release watch completion with the
 // governing SOP's batchSize so completing one full SOP batch without degradation
 // settles the watch and unlocks the next optimization round immediately.
-func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) int {
+func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) (int, error) {
 	if strings.TrimSpace(p.ProjectID) == "" {
-		return 0
+		return 0, nil
 	}
-	checkWF := func(wfID string) int {
+	readWorkflow := func(wfID string) (domain.WorkflowDefinition, bool, error) {
+		return h.resolveSOPWorkflow(context.Background(), p.ProjectID, wfID, []domain.Run{})
+	}
+	checkWF := func(wfID string) (int, error) {
 		wfID = strings.TrimSpace(wfID)
 		if wfID == "" {
-			return 0
+			return 0, nil
 		}
 		if pol, stored := h.repo.EvoSOPPolicyStored(p.ProjectID, wfID); stored && pol.Enabled {
-			return evolution.NormalizeSOPBatchSize(pol.BatchSize)
+			_, found, err := readWorkflow(wfID)
+			if err != nil || !found {
+				return 0, err
+			}
+			return evolution.NormalizeSOPBatchSize(pol.BatchSize), nil
 		}
-		return 0
+		return 0, nil
 	}
-	if n := checkWF(p.WorkflowID); n > 0 {
-		return n
+	if n, err := checkWF(p.WorkflowID); err != nil || n > 0 {
+		return n, err
 	}
 	if strings.TrimSpace(p.FindingID) != "" {
-		if f, ok := h.repo.EvoFinding(p.FindingID); ok {
+		if f, ok := h.repo.EvoFinding(p.FindingID); ok && f.ProjectID == p.ProjectID {
 			for _, wfID := range f.WorkflowIDs {
-				if n := checkWF(wfID); n > 0 {
-					return n
+				if n, err := checkWF(wfID); err != nil || n > 0 {
+					return n, err
 				}
 			}
 		}
@@ -371,7 +384,10 @@ func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) in
 		if !pol.Enabled {
 			continue
 		}
-		wf, ok := h.repo.Workflow(wfID)
+		wf, ok, err := readWorkflow(wfID)
+		if err != nil {
+			return 0, err
+		}
 		if !ok {
 			continue
 		}
@@ -402,7 +418,7 @@ func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) in
 			}
 		}
 	}
-	return minBatch
+	return minBatch, nil
 }
 
 // rollbackTo writes a stored version back into the live asset, appends a

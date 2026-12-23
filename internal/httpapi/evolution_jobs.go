@@ -1090,7 +1090,11 @@ func (h *evolutionHandlers) releaseProposal(p domain.EvoProposal, asset evoAsset
 		return p, evoConflict("灰度尚未通过，不能发布")
 	}
 	watchMinRuns := evolution.DefaultWatchMinRuns
-	if sopRuns := h.proposalSOPWatchHealthyRuns(p); sopRuns > 0 && sopRuns < watchMinRuns {
+	sopRuns, err := h.proposalSOPWatchHealthyRuns(p)
+	if err != nil {
+		return p, err
+	}
+	if sopRuns > 0 && sopRuns < watchMinRuns {
 		watchMinRuns = sopRuns
 	}
 	released, err := h.repo.ReleaseEvoProposal(p, userID, note, force, watchMinRuns)

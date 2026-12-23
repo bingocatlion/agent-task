@@ -7,8 +7,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mantis-domain-scope-candidate-qa
+  cancel-in-progress: true
+
 env:
-  CANDIDATE: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+  CANDIDATE: 3563cb777a23c631408bfa4e63aa535a0b512dd0
 
 jobs:
   sqlite-scope:
@@ -18,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+          ref: ${{ env.CANDIDATE }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -39,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: cbef3e43064bf5f0091f83c67504d1cb4beaddee
+          ref: ${{ env.CANDIDATE }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -56,7 +60,7 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Exercise the actual HTTP report error and all five ScyllaDB test cases
+      - name: Exercise the actual HTTP report error and all seven ScyllaDB test cases
         run: |
           go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
             -run '^TestBusinessReportInjectedScope$' > "$RUNNER_TEMP/http-scope.jsonl"
@@ -66,7 +70,7 @@ jobs:
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.passed == 5 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          jq -e '.passed == 7 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
           grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
       - name: Upload only sanitized fixture evidence
         if: ${{ !cancelled() }}

@@ -73,9 +73,8 @@ func (r *NativeMRObservationsRepo) readBinding(ctx context.Context, input Native
 		!receipt.matchesRun(command.run) {
 		return zero, errors.Join(errNativeMRUnavailable, err)
 	}
-	draft, err := receipt.draftRun()
-	if err != nil || !slices.Equal(draft.RepositoryContexts(), command.run.RepositoryContexts()) {
-		return zero, errors.Join(errNativeMRUnavailable, err)
+	if !verifiedNativeMRCheckout(command.run, command.nativeScript) {
+		return zero, errNativeMRUnavailable
 	}
 	repository, ok := directNativeMRCheckout(command.run)
 	if !ok {
@@ -143,6 +142,25 @@ func (r *NativeMRObservationsRepo) readBinding(ctx context.Context, input Native
 		return zero, errNativeMRUnavailable
 	}
 	return nativeMRRead{binding: binding, attempt: attempt}, nil
+}
+
+// Published Issue receipts release their draft. The settled command's first
+// Runner invocation retains the authorized checkout that was actually used.
+func verifiedNativeMRCheckout(run domain.Run, script *fixedNativeScriptEvidence) bool {
+	if script == nil {
+		return false
+	}
+	first := script
+	if len(first.Prior) > 0 {
+		first = &first.Prior[0]
+	}
+	task, err := first.task(run.ID)
+	frozen, shapeErr := fixedNativeGitRepositories(run)
+	if err != nil || shapeErr != nil || task.Invocation == nil || !task.Invocation.VerifiedGitHTTPS {
+		return false
+	}
+	return task.Invocation.GitHTTPUserID == run.ExecutionContext.ResponsibleUserID &&
+		slices.Equal(task.Invocation.Repositories, frozen)
 }
 
 // A fixed native output carries no checkout directory. Bind only a run with

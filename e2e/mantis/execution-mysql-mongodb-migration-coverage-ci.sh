@@ -890,16 +890,23 @@ elif families:
         }))
     if native_family_return:
         native_family_codec = "agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"
-        test_targets.update({
-            native_family_codec,
-            "agentflow/internal/executionstorage/mysql_mongodb_family_child_publication.go",
-            "agentflow/internal/repo/mysql_mongodb_family_child_lifecycle.go",
-            "agentflow/internal/repo/mysql_mongodb_family_child_lease.go",
-            "agentflow/internal/repo/mysql_mongodb_family_child_write.go",
-        })
+        test_targets.add(native_family_codec)
         cli_files.update(summarize_profile(directory / "cli-coverage.out", {
             native_family_codec, "agentflow/internal/repo/mysql_mongodb_family_readback.go",
         }))
+        if native_family_handoff:
+            test_targets.add("agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go")
+            cli_files.update(summarize_profile(directory / "cli-coverage.out", {
+                "agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go",
+                "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
+            }))
+        else:
+            test_targets.update({
+                "agentflow/internal/executionstorage/mysql_mongodb_family_child_publication.go",
+                "agentflow/internal/repo/mysql_mongodb_family_child_lifecycle.go",
+                "agentflow/internal/repo/mysql_mongodb_family_child_lease.go",
+                "agentflow/internal/repo/mysql_mongodb_family_child_write.go",
+            })
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
                     "agentflow/internal/executionstorage/mysql_migration_settled_family.go",

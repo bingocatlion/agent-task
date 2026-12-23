@@ -31,10 +31,15 @@ type Sources interface {
 	RevokeInsightSource(string, time.Time) error
 }
 
-type Store interface {
-	Sources
+// ExecutionWriter accepts observations independently of analytics read access.
+type ExecutionWriter interface {
 	// CommitInsightExecution reauthenticates inside the write transaction.
 	// The boolean indicates an exact replay of a committed execution.
 	CommitInsightExecution(ctx context.Context, sourceID, tokenHash string, execution domain.InsightExecution) (bool, error)
+}
+
+type Store interface {
+	Sources
+	ExecutionWriter
 	InsightExecutions(context.Context, domain.AnalyticsFilter) ([]Execution, error)
 }

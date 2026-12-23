@@ -82,6 +82,12 @@ func ApplyInsightSourcesCatalog(ctx context.Context, session *gocql.Session, key
 	return applyCatalog(ctx, session, keyspace, false, insightSourcesCatalogSuffix)
 }
 
+// ApplyInsightExecutionWriteCatalog enables only the internal append-only
+// write capability. Stop execution processes before advancing the audit history.
+func ApplyInsightExecutionWriteCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightExecutionWriteCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -140,7 +146,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendBusinessReportIssueCatalogPlan(plan)
 		}
 	case insightSourcesCatalogSuffix:
-		if !isInsightSourcesCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasInsightSourcesCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -149,6 +155,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB Insight sources require a fully upgraded Issue catalog")
 			}
 			plan, err = extendInsightSourcesCatalogPlan(plan)
+		}
+	case insightExecutionWriteCatalogSuffix:
+		if !isInsightExecutionWriteCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight execution writes require a fully upgraded source catalog")
+			}
+			plan, err = extendInsightExecutionWriteCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -199,6 +216,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "business report Issue catalog"
 		} else if isInsightSourcesCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "Insight sources"
+		} else if isInsightExecutionWriteCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight execution writes"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -375,6 +394,16 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 					}
 					if filename == insightSourcesCatalogFilename(len(plan)+1) {
 						plan, err = extendInsightSourcesCatalogPlan(plan)
+						if err != nil {
+							return db, plan, newCatalogAudit(plan), err
+						}
+						filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+						if err != nil {
+							return db, plan, newCatalogAudit(plan), err
+						}
+						if filename == insightExecutionWriteCatalogFilename(len(plan)+1) {
+							plan, err = extendInsightExecutionWriteCatalogPlan(plan)
+						}
 					}
 				}
 			}

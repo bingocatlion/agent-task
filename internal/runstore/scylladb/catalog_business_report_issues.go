@@ -32,7 +32,7 @@ func isBusinessReportIssueCatalogRelease(release executionstorage.Migration) boo
 }
 
 func hasBusinessReportIssueCatalogRelease(last executionstorage.Migration) bool {
-	return isBusinessReportIssueCatalogRelease(last) || isInsightSourcesCatalogRelease(last)
+	return isBusinessReportIssueCatalogRelease(last) || hasInsightSourcesCatalogRelease(last)
 }
 
 func extendBusinessReportIssueCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

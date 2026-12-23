@@ -46,7 +46,7 @@ func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspac
 	}
 	audit, err := AuditCatalog(ctx, session, keyspace)
 	if err != nil || audit.Version == 0 || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) ||
-		!isInsightSourcesCatalogRelease(audit.History[audit.Version-1]) {
+		!hasInsightSourcesCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, errInsightSourceUnavailable
 	}
 	return &InsightSourcesRepo{session: session, projects: projects, accounts: accounts,
@@ -84,13 +84,27 @@ func validInsightSourceMappings(mappings map[string]int64) bool {
 }
 
 func (r *InsightSourcesRepo) readSource(ctx context.Context, id string) (insightSourceRecord, error) {
+	return r.readSourceWithClock(ctx, id, nil)
+}
+
+type insightSourceClock struct {
+	nowMS          int64
+	intakeExpiryMS *int64
+}
+
+func (r *InsightSourcesRepo) readSourceWithClock(ctx context.Context, id string, clock *insightSourceClock) (insightSourceRecord, error) {
 	var row insightSourceRecord
 	var project string
 	var expires, revoked *int64
 	var published *bool
-	query := "SELECT project_id,token_hash,payload,expires_ns,revoked_ns,published,operation_id FROM " + r.authority +
-		" WHERE source_id=? AND entry_kind=0 AND entry_id=''"
-	err := assignmentRead(r.session, ctx, query, id).Scan(&project, &row.hash, &row.payload, &expires, &revoked, &published, &row.operation)
+	columns := "project_id,token_hash,payload,expires_ns,revoked_ns,published,operation_id"
+	dest := []any{&project, &row.hash, &row.payload, &expires, &revoked, &published, &row.operation}
+	if clock != nil {
+		columns += ",toUnixTimestamp(now()),intake_expires_ms"
+		dest = append(dest, &clock.nowMS, &clock.intakeExpiryMS)
+	}
+	query := "SELECT " + columns + " FROM " + r.authority + " WHERE source_id=? AND entry_kind=0 AND entry_id=''"
+	err := assignmentRead(r.session, ctx, query, id).Scan(dest...)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return insightSourceRecord{}, insightstore.ErrNotFound
 	}

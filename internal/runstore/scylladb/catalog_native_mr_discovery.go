@@ -32,6 +32,10 @@ func isNativeMRDiscoveryCatalogRelease(release executionstorage.Migration) bool 
 	return release.Filename == nativeMRDiscoveryCatalogFilename(release.Version)
 }
 
+func hasNativeMRDiscoveryCatalogRelease(release executionstorage.Migration) bool {
+	return isNativeMRDiscoveryCatalogRelease(release) || isBusinessReportRunCatalogRelease(release)
+}
+
 func extendNativeMRDiscoveryCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isNativeMRObservationsCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB native MR discovery catalog predecessor")

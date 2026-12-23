@@ -119,6 +119,12 @@ func ApplyNativeMRDiscoveryCatalog(ctx context.Context, session *gocql.Session, 
 	return applyCatalog(ctx, session, keyspace, false, nativeMRDiscoveryCatalogSuffix)
 }
 
+// ApplyBusinessReportRunCatalog certifies Run command membership. Stop all
+// execution and maintenance writers until the new roster is sealed.
+func ApplyBusinessReportRunCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessReportRunCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -243,7 +249,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendNativeMRObservationsCatalogPlan(plan)
 		}
 	case nativeMRDiscoveryCatalogSuffix:
-		if !isNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -252,6 +258,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB native MR discovery requires the fully upgraded native observation catalog")
 			}
 			plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
+		}
+	case businessReportRunCatalogSuffix:
+		if !isBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business report Run catalog requires fully upgraded native MR discovery")
+			}
+			plan, err = extendBusinessReportRunCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -314,10 +331,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "native MR observations"
 		} else if isNativeMRDiscoveryCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "native MR discovery"
+		} else if isBusinessReportRunCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business report Run catalog"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 				return state.audit, err
+			}
+		}
+		if isBusinessReportRunCatalogRelease(step.Migration) {
+			if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+				return state.audit, errors.Join(errBusinessReportRunCatalog, err)
 			}
 		}
 		row, err := db.prepare(ctx, step)
@@ -416,6 +440,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				}
 				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 					return state.audit, err
+				}
+			}
+			if isBusinessReportRunCatalogRelease(step.Migration) {
+				if err := db.populateBusinessReportRuns(ctx, step.Version-1); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its Run catalog: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+				if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+					return state.audit, errors.Join(errBusinessReportRunCatalog, err)
 				}
 			}
 			if err := db.seal(ctx, row); err != nil {
@@ -582,6 +617,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 					}
 				}
 			}
+		}
+	}
+	if err == nil && isNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == businessReportRunCatalogFilename(len(plan)+1) {
+			plan, err = extendBusinessReportRunCatalogPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

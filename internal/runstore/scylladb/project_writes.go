@@ -198,6 +198,11 @@ func (r *ProjectsRepo) replaceProject(ctx context.Context, current, next project
 				return false, err
 			}
 		}
+		if r.reportRuns != nil {
+			if err := r.reportRuns.initializeProject(ctx, next.id); err != nil {
+				return false, err
+			}
+		}
 		if r.reportCatalog != nil {
 			if err := r.reportCatalog.prepareCandidate(ctx, next.id); err != nil {
 				return false, err

@@ -44,6 +44,7 @@ type ProjectsRepo struct {
 	workerClaims        workerClaimAuthority
 	reportCatalog       *businessReportProjectIndex
 	reportIssues        *businessReportIssueIndex
+	reportRuns          *businessReportRunIndex
 	insightSources      *insightProjectSourceIndex
 	insightManagement   *insightManagementAuthority
 	membershipReads     closedReadCohort[string, projectRecordRead]
@@ -69,6 +70,9 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		}
 		if hasBusinessReportIssueCatalogRelease(last) {
 			repo.reportIssues = newBusinessReportIssueIndex(session, keyspace)
+		}
+		if isBusinessReportRunCatalogRelease(last) {
+			repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
 		}
 		if hasInsightProjectHistoryCatalogRelease(last) {
 			repo.insightSources = newInsightProjectSourceIndex(session, keyspace)

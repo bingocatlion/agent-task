@@ -29,7 +29,7 @@ func isNativeMRObservationsCatalogRelease(release executionstorage.Migration) bo
 }
 
 func hasNativeMRObservationsCatalogRelease(release executionstorage.Migration) bool {
-	return isNativeMRObservationsCatalogRelease(release) || isNativeMRDiscoveryCatalogRelease(release)
+	return isNativeMRObservationsCatalogRelease(release) || hasNativeMRDiscoveryCatalogRelease(release)
 }
 
 func extendNativeMRObservationsCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

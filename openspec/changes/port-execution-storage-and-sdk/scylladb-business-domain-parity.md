@@ -71,3 +71,5 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 完整清册还需要核对多仓 checkout 的输出归属、integration 分支实际进入主线的证明、其他提供方以及历史迁入 MR。工作队列仅用于发现和恢复查询，不能作为项目范围完整性证明。上述证据齐备前，项目原生 MR 项仍不能把缺失的观测计为零，完整业务域报表不登记。
 
 原生 Issue 交付输入从授权项目的 Issue 清册和原派发的已结算 Run 开始。对可能导出 MR 的 Run，按原 Run 点读发现条目取得原请求键，再独立核对派发、冻结 checkout、归档制品和提供方回执。输出保留 Run 与实际合并时间，供共享交付聚合使用。读取结束前重新核对整个所选范围、清册和回执。历史迁入痕迹、已移动或删除的 Issue、未归属的 Issue MR 链接、多 checkout 或过期的非终态观测都会使该范围不可用。[原生 Issue 交付输入](../../../internal/runstore/scylladb/business_native_mr_evidence.go)
+
+普通目录 v037 和 Issue 导入目录 v038 增加项目 Run 命令清册。停写升级从 Run 命令权威分页建立并双向验证每个项目的计数清册。新项目在发布前创建空分桶，普通独立派发、项目自动分配和 Issue 派发在公开命令前登记候选。读取核对命令状态和操作版本，并保留原生 Run、封存和删除记录。任何未解决的候选或不一致的分桶会阻止读取。已有离线导入占用的候选 keyspace 拒绝此升级，读取也复核该占用记录。既有迁入与 SQL 065 恢复沿用现有已审计路径。清册支持后续核对未关联 Issue 的原生 Run，独立登记的 MR、迁入后的 MR 及交付归属仍需要提供方或原始快照证明。原生升级入口为 `make mantis-execution-db-upgrade-scylladb-business-report-run-catalog`。[项目 Run 清册](../../../internal/runstore/scylladb/business_report_run_catalog.go)

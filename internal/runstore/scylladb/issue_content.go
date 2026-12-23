@@ -68,7 +68,7 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 		}
 		repo.reportCatalog = projects.reportIssues
 	}
-	if audit.Version == len(audit.History) && isNativeMRDiscoveryCatalogRelease(audit.History[audit.Version-1]) {
+	if audit.Version == len(audit.History) && hasNativeMRDiscoveryCatalogRelease(audit.History[audit.Version-1]) {
 		repo.nativeMRCandidates = newNativeMRCandidates(session, keyspace)
 	}
 	if hasMySQLIssueDispatchCatalog(audit) {

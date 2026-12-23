@@ -300,6 +300,9 @@ func (l *MySQLNativeFamilyChildLifecycle) checkNewWorkflow(tx *gorm.DB, proposed
 	}
 	// The caller can freeze the parent's selected SandboxSnapshot on the proposal.
 	proposed.SandboxSnapshot = current.SandboxSnapshot
+	if len(proposed.ExecutorDefaults) == 0 && len(current.ExecutorDefaults) == 0 {
+		proposed.ExecutorDefaults = current.ExecutorDefaults
+	}
 	if !found || current.ID != proposed.ID || current.Generic || current.Status != "published" ||
 		!domain.CatalogVisible(current.ProjectID, current.Shared, l.proof.ProjectID) ||
 		!reflect.DeepEqual(current, workflowstore.NormalizeDefinition(proposed)) {

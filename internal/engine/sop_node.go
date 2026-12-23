@@ -27,7 +27,8 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node))
 	}
 	readRun := e.runLifecycle.RunState
-	if e.fixedRunnerRuntime {
+	atomicChild := e.fixedRunnerRuntime || e.NestedRunnerWorkflowsAvailable()
+	if atomicChild {
 		readRun = e.runLifecycle.RunProgress
 	}
 	parent, ok := readRun(runID)
@@ -44,7 +45,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(err)
 		return
 	}
-	if !e.fixedRunnerRuntime {
+	if !atomicChild {
 		if _, found := e.workflowDefinition(childID); !found {
 			fail(fmt.Errorf("LOOP 流程 %q 不存在", childID))
 			return
@@ -66,7 +67,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		// fresh child clear ChildRunID.
 		var prev domain.Run
 		var found bool
-		if e.fixedRunnerRuntime {
+		if atomicChild {
 			lifecycle, ok := e.runLifecycle.(runstore.ChildLifecycle)
 			if !ok || !e.ownsRun(parent) || parent.Generation != generation {
 				fail(runstore.ErrRunLeaseLost)
@@ -83,7 +84,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			prev, found = readRun(nr.ChildRunID)
 		}
 		if found {
-			if e.fixedRunnerRuntime && !fixedChildMatches(parent, prev, node.ID) {
+			if atomicChild && !fixedChildMatches(parent, prev, node.ID) {
 				fail(fmt.Errorf("子 LOOP 的项目、节点或工作区与父流程不一致"))
 				return
 			}
@@ -115,7 +116,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		exec.RunID = ""
 		exec.TraceID = parent.ExecutionContext.TraceID
 		var started domain.Run
-		if e.fixedRunnerRuntime {
+		if atomicChild {
 			started, err = e.startFixedChild(ctx, parent, node, exec, generation, attempt)
 		} else {
 			started, err = e.StartWithRepositories(ctx, childID, sopChildInput(parent, node), parent.RepositoryContexts(), exec)
@@ -125,7 +126,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			return
 		}
 		child = started
-		if !e.fixedRunnerRuntime {
+		if !atomicChild {
 			e.updateRun(runID, func(r *domain.Run) {
 				if nr := r.Nodes[node.ID]; nr != nil {
 					nr.ChildRunID = child.ID
@@ -167,7 +168,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	var imported []domain.Artifact
-	if e.fixedRunnerRuntime {
+	if atomicChild {
 		imported, err = importChildArtifactsWithCopy(parent.ID, node, attempt, finished, func(source domain.Artifact, target *domain.Artifact) error {
 			return e.copyFixedChildArtifact(ctx, source, target)
 		})

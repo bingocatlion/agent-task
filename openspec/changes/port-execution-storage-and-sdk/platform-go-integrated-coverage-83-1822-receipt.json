@@ -1,0 +1,24 @@
+{
+  "run": 51207132581,
+  "job": 158176830153,
+  "candidate_sha": "dad60a9642113aab2f13182bb2b5e2ec3ded7506",
+  "covered": 128128,
+  "statements": 154033,
+  "percent": 83.1822,
+  "gate_percent": 84.8,
+  "remaining_statements": 2492,
+  "covered_increase": 138,
+  "previous_run": 51201750057,
+  "per_file_sha256": "8b1cc57790a322f1de394f86672fb3a2850c741387c3d5812b958312c8fec2aa",
+  "postgresql_reverse_handoff": {
+    "abort": 158164345497,
+    "authorize": 158164345644,
+    "verified": true
+  },
+  "notification_relay_jobs": {
+    "mongodb": 158164345331,
+    "scylladb": 158164345347,
+    "sqlite_postgresql_mysql": 158164345620
+  },
+  "notification_relay_verified": true
+}

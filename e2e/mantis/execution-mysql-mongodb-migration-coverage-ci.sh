@@ -517,6 +517,7 @@ native_family_sql_runner_claims = 0
 native_family_sql_worker_restarts = 0
 native_family_sql_runner_daemon_runs = 0
 native_family_sql_handoffs = 0
+native_family_sql_runtime_sessions = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -598,6 +599,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_runner_daemon_runs += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked[ \t]*\n?", output):
                 native_family_sql_handoffs += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runtime_session=dedicated_worker_project_and_grants_verified[ \t]*\n?", output):
+                native_family_sql_runtime_sessions += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -659,6 +662,7 @@ passed = passed and all(witness == native_family_runtime_witnesses for witness i
     native_family_sql_worker_restarts, native_family_sql_runner_daemon_runs,
 ))
 passed = passed and native_family_sql_handoffs == (1 if native_family_handoff else 0)
+passed = passed and native_family_sql_runtime_sessions == (1 if native_family_handoff else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -895,7 +899,10 @@ elif families:
             native_family_codec, "agentflow/internal/repo/mysql_mongodb_family_readback.go",
         }))
         if native_family_handoff:
-            test_targets.add("agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go")
+            test_targets.update({
+                "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go",
+                "agentflow/internal/executionstorage/mysql_mongodb_family_runtime_session.go",
+            })
             cli_files.update(summarize_profile(directory / "cli-coverage.out", {
                 "agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go",
                 "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
@@ -962,6 +969,7 @@ if family_return:
         summary["native_family_sql_worker_restart_without_authorization"] = native_family_sql_worker_restarts == 1
         summary["native_family_sql_runner_daemon_without_authorization"] = native_family_sql_runner_daemon_runs == 1
         summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
+        summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

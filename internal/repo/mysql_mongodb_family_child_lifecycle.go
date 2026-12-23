@@ -22,8 +22,9 @@ import (
 // MySQLNativeFamilyChildLifecycle publishes native SQL children for a verified
 // v6 candidate. Runtime startup does not install this adapter.
 type MySQLNativeFamilyChildLifecycle struct {
-	runs  *RunsRepo
-	proof MySQLMongoNativeFamilyReadback
+	runs             *RunsRepo
+	proof            MySQLMongoNativeFamilyReadback
+	runtimeAuthority *executionstorage.MongoMySQLReverseHandoffReceipt
 }
 
 var (
@@ -205,6 +206,11 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(ctx context.Context,
 }
 
 func (l *MySQLNativeFamilyChildLifecycle) checkPublicationBinding(ctx context.Context, tx *gorm.DB) (time.Time, error) {
+	if l.runtimeAuthority != nil {
+		if err := executionstorage.CheckMongoMySQLNativeFamilyRuntimeBinding(ctx, tx.Statement.ConnPool, *l.runtimeAuthority); err != nil {
+			return time.Time{}, err
+		}
+	}
 	return executionstorage.CheckMongoMySQLFamilyPublicationBinding(ctx, tx.Statement.ConnPool, l.proof.ProjectID,
 		l.proof.CandidateIdentitySHA256, l.proof.VerifiedStageSHA256)
 }

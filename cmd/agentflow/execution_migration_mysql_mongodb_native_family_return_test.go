@@ -138,7 +138,7 @@ func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigratio
 }
 
 func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
-	target reverseCandidateFixture, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
+	target reverseCandidateFixture, mongoReader *mongo.Database, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
 ) {
 	target.handoffDSN = prepareMongoMySQLReverseHandoffFixture(t, target)
 	const operator = "'reverse_e2e_handoff'@'%'"
@@ -190,6 +190,82 @@ func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureC
 	}
 	testMySQLNativeFamilyLegacyRuntimeRejected(t, target, receipt, mongoReverseFixtureSHA(first))
 	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
+	testMySQLNativeFamilyRuntimeStartup(t, target, cli, mongoReader, original, planSHA, receipt, mongoReverseFixtureSHA(first))
+}
+
+func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI,
+	mongoReader *mongo.Database, original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA string,
+	receipt executionstorage.MongoMySQLReverseHandoffReceipt, authorizationSHA string,
+) {
+	ctx := t.Context()
+	const reader = "'reverse_e2e_reader'@'%'"
+	const runtimeAccount = "'reverse_e2e_runtime'@'%'"
+	database := quoteReverseCandidateFixtureName(target.binding.Database)
+	target.exec(t, executionstorage.MongoMySQLLiveFamilyAttemptsDDL)
+	target.exec(t, "REVOKE UPDATE (name) ON "+database+".projects FROM "+runtimeAccount)
+	for table, privileges := range executionstorage.MongoMySQLNativeFamilyWorkerGrants() {
+		target.exec(t, "GRANT "+strings.Join(privileges, ", ")+" ON "+database+"."+quoteReverseCandidateFixtureName(table)+" TO "+runtimeAccount)
+	}
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+runtimeAccount+" ACCOUNT UNLOCK")
+	defer func() {
+		target.exec(t, "ALTER USER "+runtimeAccount+" ACCOUNT LOCK")
+		target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	}()
+	sourceSQL := guardedBatchMySQL(t, cli.source)
+	defer sourceSQL.Close()
+	sources := func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
+		return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, mongoReader, sourceSQL, original, planSHA, consume)
+	}
+	intent := executionstorage.MongoMySQLNativeFamilyRuntimeIntent{
+		ProjectID: receipt.Source.ProjectID, CandidateIdentitySHA256: receipt.CandidateIdentitySHA256,
+		AuthorizationSHA256: authorizationSHA, ProcessRole: "worker",
+	}
+	reject := func(config executionstorage.MongoMySQLNativeFamilyRuntimeIntent, want string) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, target.admin)
+		opened, _, err := repo.OpenMySQLNativeFamilyWorker(ctx, target.runtimeDSN, config, sources)
+		if opened != nil {
+			opened.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("dedicated MySQL Worker did not reject the invalid startup: %v", err)
+		}
+	}
+	wrong := intent
+	wrong.ProjectID = "unrelated-native-family-project"
+	reject(wrong, "exact authorized Worker account, candidate and project")
+	wrong = intent
+	wrong.AuthorizationSHA256 = strings.Repeat("0", 64)
+	reject(wrong, "exact authorized Worker account, candidate and project")
+	wrong = intent
+	wrong.ProcessRole = "api"
+	reject(wrong, "exact authorized Worker account, candidate and project")
+	target.exec(t, "REVOKE INSERT ON "+database+"."+executionstorage.MongoMySQLLiveFamilyAttemptsTable+" FROM "+runtimeAccount)
+	reject(intent, "missing required Worker table privileges")
+	target.exec(t, "GRANT INSERT ON "+database+"."+executionstorage.MongoMySQLLiveFamilyAttemptsTable+" TO "+runtimeAccount)
+	target.exec(t, "GRANT UPDATE ON "+database+".projects TO "+runtimeAccount)
+	reject(intent, "privileges outside its operation role")
+	target.exec(t, "REVOKE UPDATE ON "+database+".projects FROM "+runtimeAccount)
+
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	store, lifecycle, err := repo.OpenMySQLNativeFamilyWorker(ctx, target.runtimeDSN, intent, sources)
+	if err != nil || store == nil || lifecycle == nil || !lifecycle.RequiresDispatchKey() {
+		t.Fatalf("could not open the exact dedicated native-family Worker store: %v", err)
+	}
+	defer store.Close()
+	const workerID = "v6-dedicated-mysql-worker"
+	if err := store.HeartbeatEngineInstance(repo.EngineInstance{InstanceID: workerID, Role: "worker", WorkspaceHost: "native-family-fixture"}, time.Minute); err != nil {
+		t.Fatalf("dedicated Worker could not write its normal heartbeat: %v", err)
+	}
+	var role string
+	if err := target.admin.QueryRowContext(ctx, "SELECT role FROM engine_instances WHERE instance_id=?", workerID).Scan(&role); err != nil || role != "worker" {
+		t.Fatal("independent SQL reader did not observe the dedicated Worker heartbeat")
+	}
+	if err := store.DeleteEngineInstance(workerID); err != nil {
+		t.Fatalf("dedicated Worker could not clear its lease record: %v", err)
+	}
+	t.Log("mongo_native_family_sql_runtime_session=dedicated_worker_project_and_grants_verified")
 }
 
 func testMySQLNativeFamilyLegacyRuntimeRejected(t *testing.T, target reverseCandidateFixture,

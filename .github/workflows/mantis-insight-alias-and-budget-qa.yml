@@ -1,4 +1,4 @@
-name: Mantis approved Insight provisioning and replay budget QA
+name: Mantis deduplicated MongoDB Insight totals QA
 
 on:
   push:
@@ -9,16 +9,11 @@ permissions:
 
 jobs:
   storage-contract:
-    name: ${{ matrix.scenario }}
+    name: insight-alias-verify
     runs-on: ubuntu-24.04
     timeout-minutes: 38
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [approved-insight-provision, evolution-budget]
     env:
-      SOURCE_COMMIT: 0398db77393369ee5aea19866253839d9f4557df
-      SCENARIO: ${{ matrix.scenario }}
+      SOURCE_COMMIT: 423395569a709262db3b0a3121e03e702209e74a
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -39,67 +34,26 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Compile affected production and fixture packages
-        run: go test -mod=readonly -p=2 -run '^$' ./cmd/agentflow ./internal/httpapi ./internal/runstore/scylladb
-      - name: Verify the exact source and authenticated fixtures
+      - name: Verify exact alias, reconciliation and CLI options
         run: |
+          scenario=insight-alias-verify
           evidence="$RUNNER_TEMP/storage-contract-evidence"
-          case "$SCENARIO" in
-            approved-insight-provision)
-              bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
-              go_version=$(go env GOVERSION)
-              grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
-              grep -Fx "mode=$SCENARIO" "$evidence/provenance.txt"
-              jq -e '.verified and .forward_handoff_mode == "insight-provision" and .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent == [{worker1:"receipt",worker2:"receipt",receipt:"exact"}]' "$evidence/test-summary.json"
-              ;;
-            evolution-budget)
-              mkdir -p "$evidence"
-              printf 'commit=%s\n' "$SOURCE_COMMIT" > "$evidence/provenance.txt"
-              tests=(TestEvolutionBudgetPrimaryUsageFailure TestEvolutionBudgetSelectedStorage
-                TestEvolutionP0BudgetPrecheckSleepAndWake TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict)
-              pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
-              test_exit=0
-              go test -mod=readonly -p=2 -count=1 -timeout=6m -json -run "$pattern" ./internal/httpapi \
-                > "$RUNNER_TEMP/evolution-budget-fixture.jsonl" || test_exit=$?
-              python3 - "$RUNNER_TEMP/evolution-budget-fixture.jsonl" "$evidence/test-summary.json" "$test_exit" "${tests[@]}" <<'PY'
-          from collections import Counter
-          import json
-          from pathlib import Path
-          import sys
-
-          source, report, status, *expected = sys.argv[1:]
-          observed = {name: Counter() for name in expected}
-          package = Counter()
-          unexpected = 0
-          for line in Path(source).read_text().splitlines():
-              event = json.loads(line)
-              if event.get("Package") != "agentflow/internal/httpapi":
-                  continue
-              name, action = event.get("Test"), event.get("Action")
-              if name is None:
-                  if action in {"pass", "fail", "skip"}:
-                      package[action] += 1
-              elif action in {"run", "pass", "fail", "skip"}:
-                  if name in observed:
-                      observed[name][action] += 1
-                  elif action in {"fail", "skip"} or not any(name.startswith(test + "/") for test in expected):
-                      unexpected += 1
-          valid = Counter({"run": 1, "pass": 1})
-          passed = status == "0" and package == {"pass": 1} and not unexpected and all(events == valid for events in observed.values())
-          Path(report).write_text(json.dumps({"verified": passed, "tests": observed, "unexpected": unexpected, "go_exit": int(status)}, indent=2)+"\n")
-          sys.exit(0 if passed else 1)
-          PY
-              exit 0
-              ;;
-          esac
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$scenario"
+          go_version=$(go env GOVERSION)
+          grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx "mode=$scenario" "$evidence/provenance.txt"
+          jq -e '.verified and .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1 and
+            .insight_reconciliation_witnesses == 1 and
+            .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_insight_reconcile.go"].covered > 0' "$evidence/test-summary.json"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          go test -mod=readonly -p=2 -count=1 -run '^TestMySQLMongoInsightAliasOptions$' ./cmd/agentflow
       - name: Upload sanitized result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: storage-contract-${{ matrix.scenario }}
+          name: storage-contract-insight-alias-verify
           path: |
             ${{ runner.temp }}/storage-contract-evidence/provenance.txt
             ${{ runner.temp }}/storage-contract-evidence/bootstrap.txt

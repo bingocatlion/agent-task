@@ -2,6 +2,8 @@
 package repo
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -30,6 +32,46 @@ func TestSQLiteProjectStoreContract(t *testing.T) {
 	t.Cleanup(store.Close)
 	testProjectStoreContract(t, store.ProjectsRepo)
 	t.Run("SOP detection", func(t *testing.T) { testSOPDetectionPersistence(t, store) })
+}
+
+func TestSQLiteBusinessReportProjectScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "execution.sqlite")
+	if _, err := executionstorage.MigrateSQLite(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSQLite(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	projects := store.ProjectsRepo
+	if rows, err := projects.BusinessReportProjects(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("initial scope: %#v, %v", rows, err)
+	}
+	archivedAt := time.Now().UTC()
+	owner := int64(7)
+	rows := []projectRow{
+		{ID: "current", OwnerUserID: &owner, BusinessDomainID: "selected", Payload: mustJSON(domain.Project{ID: "current", Name: "Live", OwnerID: 99, BusinessDomainID: "stale"})},
+		{ID: "archived", OwnerUserID: &owner, BusinessDomainID: "selected", Payload: mustJSON(domain.Project{ID: "archived", ArchivedAt: &archivedAt})},
+	}
+	if err := projects.DB.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := projects.BusinessReportProjects(t.Context())
+	if err != nil || len(got) != 1 || got[0].ID != "current" || got[0].Name != "Live" || got[0].OwnerID != owner || got[0].BusinessDomainID != "selected" {
+		t.Fatalf("authorized report attributes: %#v, %v", got, err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if rows, err := projects.BusinessReportProjects(cancelled); rows != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled scope read: %#v, %v", rows, err)
+	}
+	if err := projects.DB.Create(&projectRow{ID: "invalid", Payload: mustJSON(domain.Project{ID: "different"})}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := projects.BusinessReportProjects(t.Context()); rows != nil || err == nil {
+		t.Fatalf("corrupt scope was accepted: %#v, %v", rows, err)
+	}
 }
 
 func TestPostgresProjectStoreContract(t *testing.T) {

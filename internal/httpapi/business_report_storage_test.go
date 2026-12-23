@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,9 +19,10 @@ import (
 
 type businessReportProbe struct {
 	projectstore.BusinessDomainCatalog
-	filters    []domain.AnalyticsFilter
-	projectIDs [][]string
-	domainIDs  [][]string
+	filters        []domain.AnalyticsFilter
+	projectIDs     [][]string
+	domainIDs      [][]string
+	projectReadErr error
 }
 
 func (*businessReportProbe) BusinessDomains() ([]domain.BusinessDomain, error) {
@@ -31,14 +33,17 @@ func (*businessReportProbe) BusinessDomains() ([]domain.BusinessDomain, error) {
 	}, nil
 }
 
-func (*businessReportProbe) Projects() []domain.Project {
+func (p *businessReportProbe) BusinessReportProjects(context.Context) ([]domain.Project, error) {
+	if p.projectReadErr != nil {
+		return nil, p.projectReadErr
+	}
 	return []domain.Project{
 		{ID: "a", BusinessDomainID: "managed"},
 		{ID: "b", BusinessDomainID: "shared"},
 		{ID: "c", BusinessDomainID: "private", OwnerID: 7},
 		{ID: "mine", OwnerID: 7},
 		{ID: "other", OwnerID: 8},
-	}
+	}, nil
 }
 
 func (p *businessReportProbe) BusinessDomainReport(filter domain.AnalyticsFilter, projects []domain.Project, domains []domain.BusinessDomain) (domain.BusinessDomainReport, error) {
@@ -76,6 +81,9 @@ func TestBusinessReportInjectedScope(t *testing.T) {
 	registerBusinessDomainRoutes(router, h, &projectsHandlers{})
 	request(router, 7, "private", http.StatusForbidden)
 	request(router, 7, "all", http.StatusOK)
+	probe.projectReadErr = errors.New("cannot read the project scope")
+	request(router, 7, "all", http.StatusServiceUnavailable)
+	probe.projectReadErr = nil
 	request(router, 7, "all", http.StatusOK)
 	request(router, 7, "unclassified", http.StatusOK)
 	request(router, 9, "all", http.StatusOK)

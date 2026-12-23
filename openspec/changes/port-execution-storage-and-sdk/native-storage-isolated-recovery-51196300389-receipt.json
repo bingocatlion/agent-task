@@ -67,7 +67,17 @@
     "percent": 82.5635,
     "gate_percent": 84.8,
     "pending_run": 51201750057,
-    "pending_sha": "1960f004db5c0247841505800e943038f1e5d6f5"
+    "pending_sha": "1960f004db5c0247841505800e943038f1e5d6f5",
+    "pending_run_notification": {
+      "job": 158146289039,
+      "real_runner_review_and_checklist": "success",
+      "sqlite_postgresql_tls_mysql_receipts": "success",
+      "mysql_race": "cancelled",
+      "mysql_race_elapsed_seconds_before_cancelled": 27,
+      "job_time_budget_minutes": 10,
+      "next_candidate_mitigation": "dad60a96",
+      "next_candidate_time_budget_minutes": 20
+    }
   },
   "postgresql_reverse_handoff": {
     "run": 51198708884,
@@ -132,7 +142,8 @@
           }
         }
       ]
-    }
+    },
+    "platform_integration_candidate": "a8af87e8cd6158168b9433558251104b1a045d21"
   },
   "sharded_mongodb_rerun": {
     "run": 51200630475,
@@ -203,6 +214,16 @@
         "cleanup_exit": 0,
         "verified_cli_functions": 9
       }
+    ]
+  },
+  "frozen_source_candidate": {
+    "run": 51202931315,
+    "candidate_sha": "ccadad62830ffed2904c82a742deeb779798631d",
+    "modes": [
+      "issue-roster",
+      "legacy",
+      "empty",
+      "populated"
     ]
   }
 }

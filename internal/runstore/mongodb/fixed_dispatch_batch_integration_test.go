@@ -229,7 +229,7 @@ func TestMongoFixedDispatchGroupAdmissionSnapshotScope(t *testing.T) {
 
 func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.T) {
 	var armed atomic.Bool
-	var queueReads, heldCounts, runnerFences atomic.Int64
+	var queueReads, heldCounts, projectFences, runnerFences atomic.Int64
 	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
 		if !armed.Load() {
 			return
@@ -243,22 +243,24 @@ func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.
 			}
 		case cmd.CommandName == "aggregate" && collection == runSnapshots:
 			heldCounts.Add(1)
+		case cmd.CommandName == "findAndModify" && collection == projectEntries:
+			projectFences.Add(1)
 		case cmd.CommandName == "findAndModify" && collection == runnerRegistryEntries:
 			runnerFences.Add(1)
 		}
 	}}
 	f := newMongoFixedTargetFixture(t, monitor)
 	const project, runner = "snapshot-admission-project", "snapshot-admission-runner"
-	const owner int64 = 30
-	f.project(t, project, owner)
+	const owner, member int64 = 30, 31
+	f.project(t, project, owner, domain.ProjectMember{UserID: member, Role: domain.ProjectRoleMember})
 	f.runner(t, runner, owner, 2)
 	f.share(t, runner, owner, project)
 
-	original := f.create(t, "snapshot-admission-original", project, runner, owner, FixedTargetSettings{}, "running")
+	original := f.create(t, "snapshot-admission-original", project, runner, member, FixedTargetSettings{}, "running")
 	group := []*fixedDispatchRequest{
-		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-first", "snapshot-admission-first", runner, owner),
-		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-replay-candidate", original.ID, runner, owner),
-		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-third", "snapshot-admission-third", runner, owner),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-first", "snapshot-admission-first", runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-replay-candidate", original.ID, runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-third", "snapshot-admission-third", runner, member),
 	}
 	if width := fixedDispatchGroupWidth(group); width != 3 {
 		t.Fatalf("requests are incompatible with one real admission group: width=%d", width)
@@ -280,9 +282,9 @@ func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.
 	if err != nil || attempts != 2 || len(results) != 3 {
 		t.Fatalf("retried group results=%d attempts=%d err=%v", len(results), attempts, err)
 	}
-	if queueReads.Load() != 2 || heldCounts.Load() != 2 || runnerFences.Load() != 4 {
-		t.Fatalf("each attempt should read occupancy once and fence both creates: queue=%d held=%d Runner=%d",
-			queueReads.Load(), heldCounts.Load(), runnerFences.Load())
+	if queueReads.Load() != 2 || heldCounts.Load() != 2 || projectFences.Load() != 2 || runnerFences.Load() != 4 {
+		t.Fatalf("each attempt should read occupancy and fence project once and fence both Runner creates: queue=%d held=%d project=%d Runner=%d",
+			queueReads.Load(), heldCounts.Load(), projectFences.Load(), runnerFences.Load())
 	}
 	if first, replay, third := results[0], results[1], results[2]; !first.created || first.run.ID != group[0].run.ID ||
 		first.run.AdmissionState != "held" || replay.created || replay.run.ID != original.ID ||
@@ -291,6 +293,18 @@ func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.
 	}
 
 	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	f.projectRole(t, project, member, domain.ProjectRoleViewer)
+	revoked := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-revoked-replay", original.ID, runner, member),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-revoked-create", "snapshot-admission-revoked-create", runner, member),
+	}
+	f.runs.executeFixedDispatchGroup(bucket, revoked)
+	for _, request := range revoked {
+		outcome := waitForFixedDispatchResult(t, request.done)
+		if !errors.Is(outcome.err, runstore.ErrRunDispatchForbidden) || outcome.result.created || outcome.result.run.ID != "" {
+			t.Fatalf("a new transaction reused project access after revocation for %q: %+v", request.run.ID, outcome)
+		}
+	}
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, 3)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 2)

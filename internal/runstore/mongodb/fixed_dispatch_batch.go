@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
 )
 
@@ -94,8 +95,9 @@ func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDis
 	results := make([]dispatchResult, len(group))
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
+	var lockedProject domain.Project
 	for i, request := range group {
-		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission)
+		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission, &lockedProject)
 		result, err := r.applyDispatchInTransaction(tx, request.entry, authorize, prepare)
 		if err != nil {
 			if rejectedFixedDispatch(err) {

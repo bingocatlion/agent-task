@@ -49,17 +49,34 @@ func (r *RunsRepo) lockDispatchProject(ctx context.Context, projectID string, us
 	return project, err
 }
 
+// A grouped dispatch can reuse the project projection only after writing the
+// same authority document in this transaction. Project membership and archive
+// changes contend on that document. A retried transaction starts without it.
+func (r *RunsRepo) lockFixedDispatchProject(ctx context.Context, projectID string, actor int64, locked *domain.Project) (domain.Project, error) {
+	if locked != nil && locked.ID == projectID && projectID != "" {
+		if actor <= 0 || !runnerstore.WritableProject(*locked, projectID, actor) {
+			return domain.Project{}, runstore.ErrRunDispatchForbidden
+		}
+		return *locked, nil
+	}
+	project, err := r.lockDispatchProject(ctx, projectID, actor)
+	if err == nil && locked != nil {
+		*locked = project
+	}
+	return project, err
+}
+
 // fixedTargetAdmission runs under the bucket lock. Project and Runner write
 // fences prevent a committed membership or grant change from being missed by
 // a dispatch or promotion using an earlier snapshot.
-func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, settings FixedTargetSettings) (dispatchAdmission, error) {
+func (r *RunsRepo) fixedTargetAdmission(ctx context.Context, run domain.Run, settings FixedTargetSettings, lockedProject *domain.Project) (dispatchAdmission, error) {
 	var zero dispatchAdmission
 	target := run.ExecutionContext
 	if !target.ExecutionPinned || target.ExecutionMode != domain.ExecutionModeRunner || target.ExecutionRunnerID == "" ||
 		target.ExecutionRunnerID != strings.TrimSpace(target.ExecutionRunnerID) {
 		return zero, runstore.ErrRunTargetDenied
 	}
-	project, err := r.lockDispatchProject(ctx, target.ProjectID, target.ResponsibleUserID)
+	project, err := r.lockFixedDispatchProject(ctx, target.ProjectID, target.ResponsibleUserID, lockedProject)
 	if err != nil {
 		return zero, err
 	}

@@ -49,7 +49,7 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 			if r.settings.bucket(run.ExecutionContext.ExecutionRunnerID) != observed.AdmissionBucket {
 				decisionErr = runstore.ErrRunTargetDenied
 			} else {
-				policy, decisionErr = r.fixedTargetAdmission(ctx, run, r.settings)
+				policy, decisionErr = r.fixedTargetAdmission(ctx, run, r.settings, nil)
 			}
 			if decisionErr != nil && !errors.Is(decisionErr, runstore.ErrRunDispatchForbidden) &&
 				!errors.Is(decisionErr, runstore.ErrRunTargetDenied) && !errors.Is(decisionErr, runstore.ErrRunTargetUnavailable) {

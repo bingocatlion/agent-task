@@ -230,7 +230,7 @@ func (r *FixedTargetLifecycle) CreateIssueDispatchedRun(ctx context.Context, com
 		}
 		bucketLocked := true
 		request := fixedDispatchRequest{run: prepared, dispatch: dispatch, settings: r.settings, entry: newDispatchCommand(prepared, dispatch)}
-		authorize, prepare := r.dispatchActions(&request, &bucketLocked, nil)
+		authorize, prepare := r.dispatchActions(&request, &bucketLocked, nil, nil)
 		stored, err := r.applyDispatchInTransaction(ctx, request.entry, authorize, prepare)
 		if err != nil {
 			return zero, err

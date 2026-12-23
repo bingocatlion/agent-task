@@ -194,14 +194,16 @@ func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, disp
 }
 
 func (r *RunsRepo) applyDispatchRequest(ctx context.Context, request *fixedDispatchRequest) (dispatchResult, error) {
-	authorize, prepare := r.dispatchActions(request, nil, nil)
+	authorize, prepare := r.dispatchActions(request, nil, nil, nil)
 	return r.applyDispatch(ctx, request.entry, authorize, prepare)
 }
 
-func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool, batch *dispatchAdmissionSnapshot) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
+func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool, batch *dispatchAdmissionSnapshot,
+	lockedProject *domain.Project,
+) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
 	run, dispatch, settings := request.run, request.dispatch, request.settings
 	recheckProject := func(ctx context.Context) error {
-		_, err := r.lockDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID)
+		_, err := r.lockFixedDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID, lockedProject)
 		return err
 	}
 	prepare := func(ctx context.Context) (createDispatchRun, error) {
@@ -223,7 +225,7 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 				*bucketLocked = true
 			}
 		}
-		policy, err := r.fixedTargetAdmission(ctx, run, settings)
+		policy, err := r.fixedTargetAdmission(ctx, run, settings, lockedProject)
 		if err != nil {
 			return nil, err
 		}

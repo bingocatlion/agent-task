@@ -494,6 +494,7 @@ build_location = re.compile(
     r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
+family_handoff_preflight_witnesses = 0
 expected_family_lineage_phases = [
     "original-stage", "original-tamper", "pristine-lineage", "native-dispatch", "native-first-attempt",
     "native-first-settlement", "native-next-attempt", "mixed-lineage", "native-tamper", "native-restoration",
@@ -534,6 +535,8 @@ with (directory / "test.jsonl").open() as stream:
                 family_stage_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test\.go:\d+: mongo_offline_settled_family_return=verified_and_replayed\s*", output):
                 family_return_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mysql_mongodb_family_return_test\.go:\d+: mongo_family_handoff_preflight=verified_without_authorization\s*", output):
+                family_handoff_preflight_witnesses += 1
             if families and not family_return and (match := family_lineage_phase.fullmatch(output)):
                 if match[1] in expected_family_lineage_phases:
                     family_lineage_phases.append(match[1])
@@ -568,6 +571,7 @@ passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package ==
 passed = passed and worker_witnesses == (1 if reverse_handoff else 0)
 forward = selector == "TestMySQLMongoProjectMigrationOffline"
 passed = passed and family_witnesses == (1 if forward and not families else 0)
+passed = passed and family_handoff_preflight_witnesses == (1 if family_return else 0)
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
 if families and not family_return:
@@ -784,6 +788,8 @@ elif families:
         })
         cli_files.update(summarize_profile(directory / "cli-coverage.out", {
             "agentflow/cmd/agentflow/execution_migration_mongodb_offline_family_return.go",
+            "agentflow/cmd/agentflow/execution_migration_mongodb_family_handoff.go",
+            "agentflow/internal/runstore/mongodb/mysql_migration_family_handoff.go",
         }))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
@@ -823,6 +829,7 @@ if reverse_handoff:
     summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses)
 if family_return:
     summary["offline_settled_family_return_verified_and_replayed"] = family_return_witnesses == 1
+    summary["settled_family_handoff_preflight_without_authorization"] = family_handoff_preflight_witnesses == 1
 elif families:
     summary["settled_family_stage_verified_and_replayed"] = family_stage_witnesses == 1
     summary["settled_family_lineage_phases"] = family_lineage_phases

@@ -814,7 +814,8 @@ jobs:
                 grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
                 jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
                   (if $mode == "forward-settled-families" then .settled_family_stage_verified_and_replayed
-                   elif $mode == "offline-settled-family-return" then .offline_settled_family_return_verified_and_replayed
+                   elif $mode == "offline-settled-family-return" then .offline_settled_family_return_verified_and_replayed and
+                        .settled_family_handoff_preflight_without_authorization
                    elif $mode == "legacy-insight-handoff" then .forward_handoff_mode == "legacy" and
                         .legacy_insight_handoff_witnesses == 1 and .approved_insight_handoff_witnesses == 0
                    else .forward_handoff_mode == "approved-insight" and

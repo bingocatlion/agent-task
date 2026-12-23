@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	executionmongo "agentflow/internal/runstore/mongodb"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -180,8 +181,9 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		t.Fatalf("independent SQL verifier differs from the offline family stage: %v", err)
 	}
 	verifiedSHA := mongoReverseFixtureSHA(stagedJSON)
+	var continuity repo.MySQLMongoNativeFamilyReadback
 	if native {
-		testMySQLNativeFamilyOrdinaryReadback(t, cli, original, target, back.Proof.SourceSHA256, verifiedSHA)
+		continuity = testMySQLNativeFamilyOrdinaryReadback(t, cli, original, target, back.Proof.SourceSHA256, verifiedSHA)
 	}
 	reader := openReverseCandidateFixture(t, target.readerDSN)
 	defer reader.Close()
@@ -221,6 +223,14 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	}
 	t.Log("mongo_offline_settled_family_return=verified_and_replayed")
 	if native {
+		mysqlExecFixture(t, target.admin, `UPDATE runs SET quota_parent_run_id = NULL WHERE id = ?`, myMongoFamilyGrandchild)
+		if restored, err := repo.VerifyMySQLMongoNativeFamilyReadback(ctx, reader, intent, verifiedSHA); err != nil || restored != continuity {
+			t.Fatalf("could not restore the exact native family archive before SQL publication: %v", err)
+		}
+		if err := reader.Close(); err != nil {
+			t.Fatal("could not close the candidate verifier before isolated SQL publication")
+		}
+		testMySQLNativeFamilyChildLifecycle(t, dsn, target, continuity)
 		t.Log("mongo_native_family_return=verified_and_replayed")
 	}
 }

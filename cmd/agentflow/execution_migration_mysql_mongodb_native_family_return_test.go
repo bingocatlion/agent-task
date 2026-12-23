@@ -6,15 +6,19 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/repo"
+	"agentflow/internal/runstore"
 	executionmongo "agentflow/internal/runstore/mongodb"
 
+	"github.com/go-sql-driver/mysql"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -92,7 +96,7 @@ func settleMySQLMongoNativeFamilyForReturn(t *testing.T, admin *mongo.Database, 
 
 func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
 	target reverseCandidateFixture, planSHA, stageSHA string,
-) {
+) repo.MySQLMongoNativeFamilyReadback {
 	ctx := t.Context()
 	verify := func(sha string) ([]byte, error) {
 		return offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseVerify, planSHA, true,
@@ -117,6 +121,186 @@ func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigratio
 		t.Fatalf("source-free ordinary MySQL family readback changed on exact replay: %v", err)
 	}
 	t.Log("mongo_native_family_mysql_readback=verified_without_authorization")
+	return receipt
+}
+
+func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target reverseCandidateFixture, receipt repo.MySQLMongoNativeFamilyReadback) {
+	ctx := t.Context()
+	target.exec(t, executionstorage.MongoMySQLLiveFamilyAttemptsDDL)
+	if s, err := repo.OpenMySQLExecutionForStartup(ctx, dsn, nil); err == nil {
+		s.Close()
+		t.Fatal("ordinary SQL startup accepted the family publication candidate")
+	} else if !strings.Contains(err.Error(), "native family MySQL candidate is fenced") {
+		t.Fatalf("unexpected SQL startup fence: %v", err)
+	}
+	const archive = executionstorage.MongoMySQLNativeFamilyAttemptsTable
+	target.exec(t, "RENAME TABLE "+archive+" TO fixture_retained_native_family_attempts, "+
+		mongoReverseCandidateFixtureJournal+" TO fixture_retained_live_family_stage")
+	fenced := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, target.admin, nil)
+	target.exec(t, "RENAME TABLE fixture_retained_native_family_attempts TO "+archive+
+		", fixture_retained_live_family_stage TO "+mongoReverseCandidateFixtureJournal)
+	if fenced == nil || !strings.Contains(fenced.Error(), "native family MySQL candidate is fenced") {
+		t.Fatalf("SQL startup ignored the child publication marker on its own: %v", fenced)
+	}
+	store, err := repo.OpenMySQLExecution(ctx, dsn)
+	if err != nil {
+		t.Fatal("open authenticated fixture maintenance store")
+	}
+	defer store.Close()
+	children, err := repo.NewMySQLNativeFamilyChildLifecycle(store, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rootID, nodeID, owner, runnerID = "sql-native-family-root", "first", "sql-family-fixture-worker", "sql-family-fixture-runner"
+	if err := store.RegisterRunner(domain.Runner{ID: runnerID, Status: domain.RunnerStatusOnline, SessionTokenHash: strings.Repeat("c", 64)}, false); err != nil {
+		t.Fatalf("could not register an isolated SQL Runner: %v", err)
+	}
+	rootWorkflow, found, err := store.WorkflowContext(ctx, "mysql-family-root-workflow")
+	if err != nil || !found {
+		t.Fatal("could not read the restored root workflow")
+	}
+	childWorkflow, found, err := store.WorkflowContext(ctx, "mysql-family-child-workflow")
+	if err != nil || !found || len(childWorkflow.Nodes) != 1 {
+		t.Fatal("could not read the restored child workflow")
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	root := domain.Run{
+		ID: rootID, WorkflowID: rootWorkflow.ID, WorkflowSnapshot: rootWorkflow, Status: "running", CreatedAt: now,
+		OwnerInstanceID: owner, Generation: 1, LeaseUntil: now.Add(2 * time.Minute),
+		ExecutionContext: domain.TelemetryContext{ProjectID: receipt.ProjectID, ResponsibleUserID: myMongoFixtureUser, RunID: rootID,
+			TraceID: rootID, ExecutionPinned: true, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID,
+			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared},
+		Nodes:  map[string]*domain.NodeRun{nodeID: {NodeID: nodeID, Status: "running", Attempt: 1, StartedAt: now}},
+		Events: []domain.RunEvent{{ID: "sql-family-root-start", RunID: rootID, Type: "run.started", Timestamp: now}},
+	}
+	if _, created, err := store.CreateDispatchedRunContext(ctx, root, runstore.Dispatch{ProjectID: receipt.ProjectID,
+		DispatchKey: "sql-family-fixture-root-key", Fingerprint: strings.Repeat("c", 64)}); err != nil || !created {
+		t.Fatalf("could not dispatch the SQL continuation root: %v", err)
+	}
+	node := childWorkflow.Nodes[0].ID
+	proposed := domain.Run{WorkflowID: childWorkflow.ID, WorkflowSnapshot: childWorkflow, Status: "running",
+		ExecutionContext: root.ExecutionContext, Nodes: map[string]*domain.NodeRun{node: {NodeID: node, Status: "pending"}}}
+	proposed.ExecutionContext.ParentRunID, proposed.ExecutionContext.ParentNodeID, proposed.ExecutionContext.WorkspaceRunID = rootID, nodeID, rootID
+	foreign := proposed
+	foreign.ExecutionContext.ProjectID = "unrelated-sql-project"
+	if _, _, err := children.CreateOrAttachChildRun(ctx, foreign, owner, 1, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("SQL child publication accepted a foreign project: %v", err)
+	}
+	foreign = proposed
+	foreign.ExecutionContext.WorkspaceRunID = myMongoFamilyRoot
+	if _, _, err := children.CreateOrAttachChildRun(ctx, foreign, owner, 1, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("SQL child publication accepted a different workspace owner: %v", err)
+	}
+	wrong := receipt
+	wrong.VerifiedStageSHA256 = strings.Repeat("0", 64)
+	mismatched, err := repo.NewMySQLNativeFamilyChildLifecycle(store, wrong)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mismatched.CreateOrAttachChildRun(ctx, proposed, owner, 1, 1); err == nil ||
+		!strings.Contains(err.Error(), "differs from its independently verified stage") {
+		t.Fatalf("SQL child publication accepted a different stage receipt: %v", err)
+	}
+	older, created, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 1)
+	if err != nil || !created || older.ID != runstore.NativeRunnerChildRunID(rootID, nodeID, 1) ||
+		older.ExecutionContext.WorkspaceRunID != rootID || older.OwnerInstanceID != "" || older.Generation != 0 {
+		t.Fatalf("could not publish the exact unowned SQL child: %v", err)
+	}
+	if retry, created, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 1); err != nil || created || retry.ID != older.ID {
+		t.Fatalf("SQL publication replay did not return the exact canonical child: %v", err)
+	}
+	if err := store.TryAcquireRunLease(older.ID, owner, 0, time.Minute); err != nil {
+		t.Fatalf("could not acquire the newly published SQL child lease: %v", err)
+	}
+	older, err = store.RunWithNodes(older.ID)
+	if err != nil || older.Nodes[node] == nil {
+		t.Fatalf("normal SQL read lost the published child projection: %v", err)
+	}
+	older.Status = "succeeded"
+	older.Nodes[node].Status, older.Nodes[node].Attempt = "succeeded", 1
+	if err := store.PutRunAtRevision(older, older.Revision); err != nil {
+		t.Fatalf("normal SQL settlement failed for the published child: %v", err)
+	}
+	if err := store.ReleaseRunLease(older.ID, owner, older.Generation); err != nil {
+		t.Fatalf("could not release the settled SQL child lease: %v", err)
+	}
+	setParentAttempt := func(attempt int, childID string) {
+		t.Helper()
+		parent, err := store.RunWithNodes(rootID)
+		if err != nil || parent.Nodes[nodeID] == nil {
+			t.Fatalf("normal SQL read lost the parent node: %v", err)
+		}
+		parent.Nodes[nodeID].Attempt, parent.Nodes[nodeID].ChildRunID = attempt, childID
+		if err := store.PutRunAtRevision(parent, parent.Revision); err != nil {
+			t.Fatalf("could not advance SQL publication fixture: %v", err)
+		}
+	}
+	setParentAttempt(1, "")
+	if _, _, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("SQL publication reused a reserved detached attempt: %v", err)
+	}
+	setParentAttempt(2, older.ID)
+	if carried, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, older.ID, owner, 1, 2); err != nil || carried.ID != older.ID ||
+		carried.Status != "succeeded" {
+		t.Fatalf("SQL recovery lost the still-current child from a prior attempt: %v", err)
+	}
+	if _, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, older.ID, owner, 1, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("SQL child attached under a stale parent attempt: %v", err)
+	}
+	if _, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, older.ID, owner, 2, 2); !errors.Is(err, runstore.ErrRunLeaseLost) {
+		t.Fatalf("SQL child attached under a stale parent generation: %v", err)
+	}
+	setParentAttempt(2, "")
+	secondID := runstore.NativeRunnerChildRunID(rootID, nodeID, 2)
+	beforeRollback, err := store.RunWithNodes(rootID)
+	if err != nil {
+		t.Fatalf("could not read the parent revision before the SQL rollback: %v", err)
+	}
+	// The parent event insert is the last write in publication. A real
+	// database failure must roll back the receipt, child and parent pointer.
+	target.exec(t, "ALTER TABLE run_events ADD CONSTRAINT fixture_reject_family_event CHECK (event_id <> 'sop-"+secondID+"')")
+	var server *mysql.MySQLError
+	if _, _, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 2); !errors.As(err, &server) || server.Number != 3819 {
+		t.Fatalf("SQL publication did not hit the fixture's last-write failure: %v", err)
+	}
+	var pending int
+	if err := target.admin.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM runs WHERE id=?)
+		+ (SELECT COUNT(*) FROM run_nodes WHERE run_id=?)
+		+ (SELECT COUNT(*) FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` WHERE child_run_id=?)
+		+ (SELECT COUNT(*) FROM run_nodes WHERE run_id=? AND node_id=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.childRunId'))=?)`,
+		secondID, secondID, secondID, rootID, nodeID, secondID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("failed SQL publication left permanent child or parent evidence: %v", err)
+	}
+	if parent, err := store.RunWithNodes(rootID); err != nil || parent.Revision != beforeRollback.Revision {
+		t.Fatalf("failed SQL publication changed the parent revision: %v", err)
+	}
+	target.exec(t, "ALTER TABLE run_events DROP CHECK fixture_reject_family_event")
+	current, created, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 2)
+	if err != nil || !created || current.ID != secondID {
+		t.Fatalf("the same SQL child attempt could not retry after rollback: %v", err)
+	}
+	if _, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, older.ID, owner, 1, 2); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("SQL child recovery accepted a historical child instead of the current pointer: %v", err)
+	}
+	if attached, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, current.ID, owner, 1, 2); err != nil || attached.ID != current.ID {
+		t.Fatalf("SQL child recovery lost the new current attachment: %v", err)
+	}
+	var currentRows, historicalRows, archiveRows int
+	if err := target.admin.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(a.attempt=2 AND a.child_run_id=?),0), COALESCE(SUM(a.attempt=1 AND a.child_run_id=?),0),
+		(SELECT COUNT(*) FROM `+executionstorage.MongoMySQLNativeFamilyAttemptsTable+`)
+		FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` a
+		JOIN runs c ON c.id=a.child_run_id AND c.quota_parent_run_id=a.parent_run_id AND c.quota_project_id=a.project_id
+		WHERE a.parent_run_id=? AND a.parent_node_id=? AND a.project_id=?
+		AND JSON_UNQUOTE(JSON_EXTRACT(c.execution_context,'$.workspaceRunId'))=a.workspace_run_id AND a.workspace_run_id=a.parent_run_id
+		AND a.verified_stage_sha256=? AND a.run_readback_sha256=?
+		AND NOT EXISTS(SELECT 1 FROM run_dispatch_keys d WHERE d.run_id=c.id)`,
+		current.ID, older.ID, rootID, nodeID, receipt.ProjectID, receipt.VerifiedStageSHA256,
+		receipt.RunReadbackSHA256).Scan(&currentRows, &historicalRows, &archiveRows); err != nil ||
+		currentRows != 1 || historicalRows != 1 || archiveRows != 2 {
+		t.Fatalf("SQL publication changed native child identity or archived evidence: %v", err)
+	}
+	t.Log("mongo_native_family_sql_child_lifecycle=published_reattached_and_rolled_back")
 }
 
 func verifyMySQLMongoNativeFamilySQL(t *testing.T, admin, reader *sql.DB, intent executionstorage.MongoMySQLReverseCandidateIntent, nativeIDs []string, stageSHA string) {

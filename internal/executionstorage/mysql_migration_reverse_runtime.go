@@ -40,12 +40,12 @@ func CheckMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.DB, intent *
 			AND TABLE_NAME IN ('execution_reverse_migration_batches', 'execution_reverse_handoff')),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?)),
-		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?),
+		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)),
 		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only,
 		CURRENT_ROLE() = 'NONE' AND @@GLOBAL.mandatory_roles = ''`, mongoMySQLReverseCandidateJournal, mongoMySQLReverseHandoffJournal,
-		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable, MongoMySQLNativeFamilyAttemptsTable,
+		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable, MongoMySQLNativeFamilyAttemptsTable, MongoMySQLLiveFamilyAttemptsTable,
 		scyllaMySQLReverseCatalogLedger, scyllaMySQLReverseJournal, scyllaMySQLReverseNativeTable,
 		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal, scyllaMySQLReturnIssueSchemaTable,
 		scyllaCheckpointLedger, recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable,

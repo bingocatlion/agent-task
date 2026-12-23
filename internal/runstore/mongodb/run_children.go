@@ -4,10 +4,8 @@ package mongodb
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,7 +22,7 @@ import (
 
 const (
 	runChildren     = "execution_run_children"
-	nestedRunPrefix = "run-sop-"
+	nestedRunPrefix = runstore.NativeRunnerChildRunPrefix
 	maxSOPLineage   = 6
 )
 
@@ -58,8 +56,7 @@ type childAncestor struct {
 func isNestedRunID(id string) bool { return strings.HasPrefix(id, nestedRunPrefix) }
 
 func (key childAttemptKey) runID() string {
-	digest := sha256.Sum256(fmt.Appendf(nil, "%q/%q/%d", key.ParentID, key.NodeID, key.Attempt))
-	return fmt.Sprintf("%s%x", nestedRunPrefix, digest[:20])
+	return runstore.NativeRunnerChildRunID(key.ParentID, key.NodeID, key.Attempt)
 }
 
 // matchesNativeChild binds a receipt to the immutable identity of a child

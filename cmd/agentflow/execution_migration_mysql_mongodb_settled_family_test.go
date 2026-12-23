@@ -36,11 +36,11 @@ func insertMySQLMongoFamilyFixtureDoc(t *testing.T, db *mongo.Database, collecti
 func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin, verifier, journal *mongo.Database,
 	cli *mysqlMongoMigrationFixtureCLI, candidate executionmongo.MySQLMongoCandidate,
 ) {
-	t.Helper()
 	if cli == nil {
 		t.Fatal("settled family fixture requires the separately linked production migration CLI")
 	}
 	ctx := t.Context()
+	t.Log("mongo_family_lineage_phase=original-stage")
 	familyFlag := "-" + mongoSettledFamiliesFlag
 	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, myMongoFamilyProject,
 		executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
@@ -153,6 +153,7 @@ func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin,
 		testMySQLMongoOfflineFamilyReturn(t, returnDSN, source, reader, admin, verifier, cli, candidate, intent, plan, out)
 		return
 	}
+	t.Log("mongo_family_lineage_phase=original-tamper")
 	archivedRun := bson.D{{Key: "_id", Value: myMongoFamilyGrandchild}}
 	var original bson.Raw
 	if err := admin.Collection("execution_run_snapshots").FindOne(ctx, archivedRun).Decode(&original); err != nil {
@@ -176,7 +177,6 @@ func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin,
 func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
 	run func(string, string, ...string) ([]byte, error), flags []string, originalSHA string,
 ) {
-	t.Helper()
 	ctx := t.Context()
 	read := func(current, history int) []byte {
 		t.Helper()
@@ -196,6 +196,7 @@ func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
 			t.Fatalf("expected safe family witness refusal for %q: %v", message, err)
 		}
 	}
+	t.Log("mongo_family_lineage_phase=pristine-lineage")
 	read(0, 0)
 	reject("exact verified v3 stage SHA-256", flags[0])
 	reject("differs from the exact independently verified v3 stage", flags[0], "-"+mongoVerifiedStageFlag+"="+strings.Repeat("0", 64))
@@ -204,10 +205,12 @@ func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
 	// Use the real fixed lifecycle on this disposable candidate through the
 	// fixture DBA. The v3 handoff and ordinary runtime still have no write grant.
 	current := publishMySQLMongoFamilyFixtureNativeChildren(t, admin)
+	t.Log("mongo_family_lineage_phase=mixed-lineage")
 	first := read(1, 1)
 	if replay := read(1, 1); !bytes.Equal(first, replay) {
 		t.Fatal("independent native family witness changed on the exact same snapshot")
 	}
+	t.Log("mongo_family_lineage_phase=native-tamper")
 	receipts := admin.Collection("execution_run_children")
 	filter := bson.D{{Key: "child_run_id", Value: current.ID}}
 	var receipt bson.Raw
@@ -222,6 +225,7 @@ func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
 		t.Fatalf("could not withdraw the native attempt receipt: %v", err)
 	}
 	reject("native child is missing its attempt receipt", flags...)
+	t.Log("mongo_family_lineage_phase=native-restoration")
 	if _, err := receipts.InsertOne(ctx, receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +235,7 @@ func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
 }
 
 func publishMySQLMongoFamilyFixtureNativeChildren(t *testing.T, admin *mongo.Database) domain.Run {
-	t.Helper()
+	t.Log("mongo_family_lineage_phase=native-dispatch")
 	const runnerID = "family-native-fixture-runner"
 	const instance = "family-native-fixture-worker"
 	const rootID = "family-new-native-root"
@@ -280,10 +284,12 @@ func publishMySQLMongoFamilyFixtureNativeChildren(t *testing.T, admin *mongo.Dat
 		ExecutionContext: root.ExecutionContext,
 		Nodes:            map[string]*domain.NodeRun{childWorkflow.Nodes[0].ID: {NodeID: childWorkflow.Nodes[0].ID, Status: "pending"}}}
 	proposed.ExecutionContext.ParentRunID, proposed.ExecutionContext.ParentNodeID, proposed.ExecutionContext.WorkspaceRunID = root.ID, nodeID, root.ID
+	t.Log("mongo_family_lineage_phase=native-first-attempt")
 	older, created, err := store.CreateOrAttachChildRun(ctx, proposed, root.OwnerInstanceID, root.Generation, 1)
 	if err != nil || !created {
 		t.Fatalf("could not publish the first native child attempt: %t %v", created, err)
 	}
+	t.Log("mongo_family_lineage_phase=native-first-settlement")
 	if err := store.TryAcquireRunLease(older.ID, instance, older.Generation, time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -303,6 +309,7 @@ func publishMySQLMongoFamilyFixtureNativeChildren(t *testing.T, admin *mongo.Dat
 	if err := store.PutRun(root); err != nil {
 		t.Fatal(err)
 	}
+	t.Log("mongo_family_lineage_phase=native-next-attempt")
 	current, created, err := store.CreateOrAttachChildRun(ctx, proposed, root.OwnerInstanceID, root.Generation, 2)
 	if err != nil || !created || current.ID == older.ID || current.ExecutionContext.WorkspaceRunID != root.ID {
 		t.Fatalf("could not publish an independent second native child attempt: %t %v", created, err)

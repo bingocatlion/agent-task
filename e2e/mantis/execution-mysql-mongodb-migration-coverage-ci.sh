@@ -494,6 +494,13 @@ build_location = re.compile(
     r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
+expected_family_lineage_phases = [
+    "original-stage", "original-tamper", "pristine-lineage", "native-dispatch", "native-first-attempt",
+    "native-first-settlement", "native-next-attempt", "mixed-lineage", "native-tamper", "native-restoration",
+]
+family_lineage_phases = []
+family_lineage_phase = re.compile(r"[ \t]*execution_migration_mysql_mongodb_settled_family_test\.go:[0-9]+:"
+                                  r" mongo_family_lineage_phase=([a-z-]+)[ \t]*\n?")
 approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = insight_alias_witnesses = 0
 provision_concurrent_results = []
 provision_worker_outcome = (
@@ -527,6 +534,9 @@ with (directory / "test.jsonl").open() as stream:
                 family_stage_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test\.go:\d+: mongo_offline_settled_family_return=verified_and_replayed\s*", output):
                 family_return_witnesses += 1
+            if families and not family_return and (match := family_lineage_phase.fullmatch(output)):
+                if match[1] in expected_family_lineage_phases:
+                    family_lineage_phases.append(match[1])
             if re.fullmatch(r"\s*execution_migration_mongodb_handoff_insight_test\.go:\d+: mongo_forward_approved_insight_handoff=verified\s*", output):
                 approved_insight_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mongodb_handoff_test\.go:\d+: mongo_forward_legacy_insight_handoff=byte_compatible\s*", output):
@@ -560,6 +570,8 @@ forward = selector == "TestMySQLMongoProjectMigrationOffline"
 passed = passed and family_witnesses == (1 if forward and not families else 0)
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
+if families and not family_return:
+    passed = passed and family_lineage_phases == expected_family_lineage_phases
 passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
 passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
 passed = passed and provision_witnesses == (1 if forward_handoff == "insight-provision" else 0)
@@ -813,6 +825,7 @@ if family_return:
     summary["offline_settled_family_return_verified_and_replayed"] = family_return_witnesses == 1
 elif families:
     summary["settled_family_stage_verified_and_replayed"] = family_stage_witnesses == 1
+    summary["settled_family_lineage_phases"] = family_lineage_phases
 elif forward:
     summary["settled_family_refused_without_writes"] = family_witnesses == 1
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

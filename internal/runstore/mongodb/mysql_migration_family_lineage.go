@@ -299,6 +299,9 @@ func witnessMongoFamilyNativeAttempts(stage mysqlMongoVerifiedStage, verifiedSta
 		if run.ExecutionContext.ParentRunID != "" && attempts[run.ID].ChildID == "" {
 			return zero, errors.New("MongoDB settled family native child is missing its attempt receipt")
 		}
+	}
+	for _, item := range runs {
+		run := item.run
 		for nodeID, node := range run.Nodes {
 			if node == nil || node.NodeID != nodeID {
 				return zero, errors.New("MongoDB settled family native Run node has an invalid identity")

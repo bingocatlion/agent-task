@@ -69,3 +69,5 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 普通目录 v036 与 Issue 导入目录 v037 加入原生观测发现。迁移从原生 Issue 派发回执及当前 Run 权威回填候选，两次核对后封存。正常派发在公开 Run 前登记可恢复候选。普通 ScyllaDB Worker 分页读取候选，对已结算的受支持派发使用原账号的精确主机凭据执行 GitHub、GitHub Enterprise 或 GitLab 查询。凭据或主机批准在请求期间改变时丢弃响应。受迁移授权约束的 Worker 不启动原生 MR 观察。候选和回执跨进程保留，轮询进程重启后从候选重新发现，已验证的终态仍参与去重。显式升级入口为 `make mantis-execution-db-upgrade-scylladb-native-mr-discovery`。
 
 完整清册还需要核对多仓 checkout 的输出归属、integration 分支实际进入主线的证明、其他提供方以及历史迁入 MR。工作队列仅用于发现和恢复查询，不能作为项目范围完整性证明。上述证据齐备前，项目原生 MR 项仍不能把缺失的观测计为零，完整业务域报表不登记。
+
+原生 Issue 交付输入从授权项目的 Issue 清册和原派发的已结算 Run 开始。对可能导出 MR 的 Run，按原 Run 点读发现条目取得原请求键，再独立核对派发、冻结 checkout、归档制品和提供方回执。输出保留 Run 与实际合并时间，供共享交付聚合使用。读取结束前重新核对整个所选范围、清册和回执。历史迁入痕迹、已移动或删除的 Issue、未归属的 Issue MR 链接、多 checkout 或过期的非终态观测都会使该范围不可用。[原生 Issue 交付输入](../../../internal/runstore/scylladb/business_native_mr_evidence.go)

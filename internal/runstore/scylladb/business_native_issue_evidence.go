@@ -117,6 +117,12 @@ type businessNativeIssueRead struct {
 	links    []issueExecutionLink
 	attempts []businessNativeAttemptRead
 	result   BusinessNativeIssueEvidence
+	delivery businessNativeIssueDelivery
+}
+
+type businessNativeIssueDelivery struct {
+	refs             []domain.DeliveryMR
+	legacyURL, label string
 }
 
 const businessNativeIssueWitnessFields = issueExecution | issueDispatch
@@ -154,6 +160,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, p
 		return zero, errBusinessNativeIssueUnavailable
 	}
 	read := businessNativeIssueRead{head: row, links: links, attempts: make([]businessNativeAttemptRead, 0, len(links)),
+		delivery: businessNativeIssueDelivery{refs: issue.DeliveryMRs, legacyURL: issue.DeliveryMRURL, label: issue.DeliveryMRState},
 		result: BusinessNativeIssueEvidence{Issue: businessNativeIssueProjection(issue), IssueRevision: row.revision,
 			Attempts: make([]BusinessNativeIssueAttempt, 0, len(links))}}
 	for _, link := range links {

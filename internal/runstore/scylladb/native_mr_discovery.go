@@ -106,14 +106,22 @@ func (r *nativeMRCandidates) stage(ctx context.Context, run NativeMRRun) error {
 }
 
 func (r *nativeMRCandidates) require(ctx context.Context, run NativeMRRun) error {
-	var observed NativeMRRun
-	query := "SELECT run_id,project_id,issue_id,request_key FROM " + r.table + " WHERE bucket=? AND run_id=?"
-	err := assignmentRead(r.session, ctx, query, nativeMRCandidateBucket(run.RunID), run.RunID).
-		Scan(&observed.RunID, &observed.ProjectID, &observed.IssueID, &observed.DispatchKey)
+	observed, err := r.lookup(ctx, run.RunID)
 	if err != nil || observed != run {
 		return errors.Join(errNativeMRUnavailable, err)
 	}
 	return nil
+}
+
+func (r *nativeMRCandidates) lookup(ctx context.Context, runID string) (NativeMRRun, error) {
+	var observed NativeMRRun
+	query := "SELECT run_id,project_id,issue_id,request_key FROM " + r.table + " WHERE bucket=? AND run_id=?"
+	err := assignmentRead(r.session, ctx, query, nativeMRCandidateBucket(runID), runID).
+		Scan(&observed.RunID, &observed.ProjectID, &observed.IssueID, &observed.DispatchKey)
+	if err != nil || observed.RunID != runID || !validNativeMRCandidate(observed) {
+		return NativeMRRun{}, errors.Join(errNativeMRUnavailable, err)
+	}
+	return observed, nil
 }
 
 // NativeMRDiscoveryCursor is only a bounded scan position. The candidate and

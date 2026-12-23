@@ -49,12 +49,11 @@ func runScyllaNativeMRObserver(ctx context.Context, ledger *scylladb.NativeMRObs
 	provider *tracker.Service,
 ) {
 	const pageInterval = 5 * time.Second
-	const staleAfter = 5 * time.Minute
 	ticker := time.NewTicker(pageInterval)
 	defer ticker.Stop()
 	var cursor scylladb.NativeMRDiscoveryCursor
 	for ctx.Err() == nil {
-		polls, err := ledger.NextNativeMRPolls(ctx, &cursor, time.Now().UTC().Add(-staleAfter))
+		polls, err := ledger.NextNativeMRPolls(ctx, &cursor, time.Now().UTC().Add(-scylladb.NativeMRObservationRefreshAge))
 		if err != nil && ctx.Err() == nil {
 			log.Print("ScyllaDB native MR observer: some candidates could not be verified")
 		}

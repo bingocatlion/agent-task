@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -145,9 +145,11 @@ anchors = {
     "insight-management": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
     "native-mr": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
     "native-mr-discovery": "TestScyllaExecutionNativeMRDiscoveryRecoversAuthorizedPolls",
+    "native-mr-report": "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
 }
 anchor = anchors[shard]
-focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "native-mr", "native-mr-discovery"}
+native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report"}
+focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management"} | native_mr_shards
 if shard == "enqueue":
     required = {
         anchor,
@@ -164,7 +166,7 @@ elif shard == "target-fence":
         "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
         "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
     }
-elif shard == "native-mr":
+elif shard in {"native-mr", "native-mr-report"}:
     required = {anchor}
 elif shard == "native-mr-discovery":
     required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}
@@ -265,7 +267,7 @@ cleanup_marker = re.compile(
     r"category=(driver_timeout|connection|cleanup_deadline|server_unavailable|server_timeout|still_present|other)\s*$"
 )
 native_mr_proof_marker = re.compile(
-    r"^\s+native_mr_observations_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
+    r"^\s+(?:native_mr_observations|business_native_mr_evidence)_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
     r"(coordinates|issue_head|dispatch_receipt|settled_attempt|run_command|verified_checkout|direct_target|"
     r"project_authority|account_authority|poll_grant|repository_head|repository_catalog|repository_identity|"
     r"approved_mr_output|runner_artifact_receipt|artifact_open|artifact_digest|provider_identity|binding|"
@@ -308,7 +310,7 @@ def report(event):
             log_locations[root].add(location[1])
         if cleanup := cleanup_marker.fullmatch(output):
             keyspace_cleanup[root].add(f"{cleanup[1]}:{cleanup[2]}")
-        if shard in {"native-mr", "native-mr-discovery"} and (proof := native_mr_proof_marker.fullmatch(output)):
+        if shard in native_mr_shards and (proof := native_mr_proof_marker.fullmatch(output)):
             native_mr_proof[root].add(proof[1])
     if action == "skip":
         if root == anchor:
@@ -352,7 +354,7 @@ summary.update(
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
-if shard in {"native-mr", "native-mr-discovery"}:
+if shard in native_mr_shards:
     summary["native_mr_proof_stages"] = {
         name: sorted(native_mr_proof[name]) for name in failed if native_mr_proof[name]
     }

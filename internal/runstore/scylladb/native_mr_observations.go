@@ -35,6 +35,9 @@ type NativeMRObservationsRepo struct {
 	table        string
 }
 
+// NativeMRObservationRefreshAge is the maximum age of a nonterminal provider observation.
+const NativeMRObservationRefreshAge = 5 * time.Minute
+
 func OpenNativeMRObservationsRepo(ctx context.Context, session *gocql.Session, keyspace string,
 	native *BusinessNativeIssueEvidenceRepo, repositories *RepositoriesRepo, artifacts *ArtifactsRepo,
 ) (*NativeMRObservationsRepo, error) {
@@ -270,6 +273,31 @@ func (r *NativeMRObservationsRepo) ReadNativeMRObservation(ctx context.Context, 
 	if !slices.ContainsFunc(scope.scope.Projects, func(project domain.Project) bool { return project.ID == input.ProjectID }) {
 		return zero, errBusinessReportDenied
 	}
+	receipt, err := r.readNativeMRReceipt(ctx, input)
+	if err != nil {
+		return zero, err
+	}
+	if err := r.revalidateNativeMRReceipt(ctx, receipt); err != nil {
+		return zero, err
+	}
+	if err := r.native.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
+		return zero, err
+	}
+	return receipt.deliveryState(), nil
+}
+
+type nativeMRReceiptRead struct {
+	read nativeMRRead
+	row  nativeMRObservationRow
+}
+
+func (r nativeMRReceiptRead) deliveryState() domain.MRDeliveryState {
+	poll := NativeMRPoll{binding: r.read.binding, previous: r.row}
+	return poll.Claim().Row
+}
+
+func (r *NativeMRObservationsRepo) readNativeMRReceipt(ctx context.Context, input NativeMRRun) (nativeMRReceiptRead, error) {
+	var zero nativeMRReceiptRead
 	before, err := r.readBinding(ctx, input, false)
 	if err != nil {
 		return zero, err
@@ -284,16 +312,16 @@ func (r *NativeMRObservationsRepo) ReadNativeMRObservation(ctx context.Context, 
 	if row.receipt.Binding != before.binding {
 		return zero, nativeMRProofFailure("receipt_stale", nil)
 	}
-	if err := r.revalidateBinding(ctx, before, false); err != nil {
-		return zero, err
+	return nativeMRReceiptRead{read: before, row: row}, nil
+}
+
+func (r *NativeMRObservationsRepo) revalidateNativeMRReceipt(ctx context.Context, before nativeMRReceiptRead) error {
+	if err := r.revalidateBinding(ctx, before.read, false); err != nil {
+		return err
 	}
-	after, err := r.readReceipt(ctx, before.binding.Origin)
-	if err != nil || after != row {
-		return zero, nativeMRProofFailure("receipt_recheck", err)
+	after, err := r.readReceipt(ctx, before.read.binding.Origin)
+	if err != nil || after != before.row {
+		return nativeMRProofFailure("receipt_recheck", err)
 	}
-	if err := r.native.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
-		return zero, err
-	}
-	poll := NativeMRPoll{binding: before.binding, previous: row}
-	return poll.Claim().Row, nil
+	return nil
 }

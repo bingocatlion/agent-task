@@ -301,6 +301,13 @@ func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, reposi
 	t.Helper()
 	const issueID, dispatch = "native-mr-issue", "mr-authority-attempt"
 	input, draft := prepareNativeMRFixtureDispatch(t, f, repository, issueID, dispatch)
+	return settleNativeMRFixtureDraft(t, f, input, draft, leftBlobs, rightBlobs, reviewURL)
+}
+
+func settleNativeMRFixtureDraft(t *testing.T, f scyllaIssueDispatchFixture, input issuestore.DispatchCommand, draft domain.Run,
+	leftBlobs, rightBlobs *ArtifactsRepo, reviewURL string,
+) NativeMRRun {
+	t.Helper()
 	created, err := f.left.CreateIssueDispatchedRun(f.ctx, input, draft)
 	if err != nil {
 		t.Fatal(err)
@@ -355,6 +362,6 @@ func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, reposi
 	}
 	cleanupCheckpointFixture(t, fixedNativeScriptFixture{coordinatorFixture: f.coordinatorFixture, firstTasks: f.left.tasks,
 		peerTasks: f.right.tasks, firstBlobs: leftBlobs, peerBlobs: rightBlobs, task: task, fence: fence}, run.ID, identity)
-	f.reconcileFixtureIssue(t, issueID)
-	return NativeMRRun{ProjectID: f.project.ID, IssueID: issueID, RunID: run.ID, DispatchKey: dispatch}
+	f.reconcileFixtureIssue(t, input.IssueID)
+	return NativeMRRun{ProjectID: f.project.ID, IssueID: input.IssueID, RunID: run.ID, DispatchKey: input.Key}
 }

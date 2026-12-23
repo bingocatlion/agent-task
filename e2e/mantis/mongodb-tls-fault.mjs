@@ -967,6 +967,16 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     })
   }
 
+  async function runPostgresTransfer(args, env) {
+    for (let attempt = 1; ; attempt++) {
+      const result = await runTransfer(args, env)
+      const busy = result.status === 1 && result.stdout === '' &&
+        result.stderr.includes('CONFLICT: PostgreSQL business tables are busy. Retry when in-flight writes finish.')
+      if (!busy || attempt === 10) return result
+      await delay(200)
+    }
+  }
+
   async function verifyReadyTarget() {
     const readyTenant = 'ready-check-team', readyProject = 'ready-project', readyOperation = 'ready-operation'
     const previousRunnerRetryHub = process.env.MANTIS_MONGO_RUNNER_RETRY_PREVIOUS_HUB
@@ -1733,6 +1743,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const activate = ['db-mongo-activate', ...winnerArgs.slice(1)]
     const winnerStatus = () => JSON.parse(execFileSync(binary, ['db-cutover', 'target-status'], winnerOptions))
     const winnerEnv = winnerOptions.env
+    const deniedActivation = async code => {
+      const result = await runPostgresTransfer(activate, winnerEnv)
+      assert.equal(result.status, 1, code.toString())
+      assert.match(result.stderr, code)
+      assert.equal(result.stdout, '')
+    }
     const loserOptions = success === 0 ? peerOptions : options
     const loser = success === 0 ? peerStage : stage
     denied(activate.map(v => v === winner.target_id ? loser.target_id : v), /SOURCE_SEALED/, loserOptions.env)
@@ -1744,7 +1760,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     winnerSQL(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_import_conflicts SET reviewed_by='different-owner' WHERE ${reviewedFilter};
       ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*plan_import_conflicts/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*plan_import_conflicts/)
     winnerSQL(`ALTER TABLE mantis.plan_import_conflicts DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_import_conflicts SET reviewed_by='owner' WHERE ${reviewedFilter};
       ALTER TABLE mantis.plan_import_conflicts ENABLE TRIGGER mantis_staged_write_fence`)
@@ -1753,14 +1769,14 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     winnerSQL(`ALTER TABLE mantis.repository_graph_targets DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.repository_graph_targets SET current_snapshot_id='${oldGraphID}' WHERE branch='main';
       ALTER TABLE mantis.repository_graph_targets ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*repository_graph_targets/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*repository_graph_targets/)
     winnerSQL(`ALTER TABLE mantis.repository_graph_targets DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.repository_graph_targets SET current_snapshot_id='${newGraphID}' WHERE branch='main';
       ALTER TABLE mantis.repository_graph_targets ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.memory_file_pins DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.memory_file_pins SET pinned_at=pinned_at+interval '1 second';
       ALTER TABLE mantis.memory_file_pins ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*memory_file_pins/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*memory_file_pins/)
     winnerSQL(`ALTER TABLE mantis.memory_file_pins DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.memory_file_pins SET pinned_at=pinned_at-interval '1 second';
       ALTER TABLE mantis.memory_file_pins ENABLE TRIGGER mantis_staged_write_fence`)
@@ -1769,7 +1785,7 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       UPDATE mantis.memory_tombstones SET through_version=1 WHERE ${indexFilter};
       ALTER TABLE mantis.memory_tombstones ENABLE TRIGGER memory_search_delete_change;
       ALTER TABLE mantis.memory_tombstones ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*memory_tombstones/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*memory_tombstones/)
     winnerSQL(`ALTER TABLE mantis.memory_tombstones DISABLE TRIGGER mantis_staged_write_fence;
       ALTER TABLE mantis.memory_tombstones DISABLE TRIGGER memory_search_delete_change;
       UPDATE mantis.memory_tombstones SET through_version=2 WHERE ${indexFilter};
@@ -1778,49 +1794,49 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     winnerSQL(`ALTER TABLE mantis.plan_documents DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_documents SET media_type='application/octet-stream' WHERE ${historyFilter} AND version=1;
       ALTER TABLE mantis.plan_documents ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*plan_documents/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*plan_documents/)
     winnerSQL(`ALTER TABLE mantis.plan_documents DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_documents SET media_type='text/plain' WHERE ${historyFilter} AND version=1;
       ALTER TABLE mantis.plan_documents ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.tasks SET title='Drift after source seal' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*tasks/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*tasks/)
     winnerSQL(`ALTER TABLE mantis.tasks DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.tasks SET title='Ready target preserves original title' WHERE id='${task.id}';
       ALTER TABLE mantis.tasks ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.plan_stage_files DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_stage_files SET path='design.md';
       ALTER TABLE mantis.plan_stage_files ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*plan_stage_files/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*plan_stage_files/)
     winnerSQL(`ALTER TABLE mantis.plan_stage_files DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.plan_stage_files SET path='tasks.md';
       ALTER TABLE mantis.plan_stage_files ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.rules DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.rules SET body=convert_to('Drift after the source seal','UTF8') WHERE slug='${ruleSlug}' AND version=2;
       ALTER TABLE mantis.rules ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*rules/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*rules/)
     winnerSQL(`ALTER TABLE mantis.rules DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.rules SET body=decode('${Buffer.from(latestRule.body).toString('hex')}','hex') WHERE slug='${ruleSlug}' AND version=2;
       ALTER TABLE mantis.rules ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.rule_sync_states DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.rule_sync_states SET manifest_digest=repeat('0',64);
       ALTER TABLE mantis.rule_sync_states ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*rule_sync_states/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*rule_sync_states/)
     winnerSQL(`ALTER TABLE mantis.rule_sync_states DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.rule_sync_states SET manifest_digest='${modern.receipts[1].manifest_digest}';
       ALTER TABLE mantis.rule_sync_states ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.repository_ref_grants DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.repository_ref_grants SET branch='review';
       ALTER TABLE mantis.repository_ref_grants ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*repository_ref_grants/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*repository_ref_grants/)
     winnerSQL(`ALTER TABLE mantis.repository_ref_grants DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.repository_ref_grants SET branch='feature/ref';
       ALTER TABLE mantis.repository_ref_grants ENABLE TRIGGER mantis_staged_write_fence`)
     winnerSQL(`ALTER TABLE mantis.mongo_project_grant_epochs DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.mongo_project_grant_epochs SET epoch=3;
       ALTER TABLE mantis.mongo_project_grant_epochs ENABLE TRIGGER mantis_staged_write_fence`)
-    denied(activate, /TARGET_MISMATCH.*mongo_project_grant_epochs/, winnerEnv)
+    await deniedActivation(/TARGET_MISMATCH.*mongo_project_grant_epochs/)
     assert.deepEqual(winnerStatus(), winner)
     winnerSQL(`ALTER TABLE mantis.mongo_project_grant_epochs DISABLE TRIGGER mantis_staged_write_fence;
       UPDATE mantis.mongo_project_grant_epochs SET epoch=2;
@@ -1835,12 +1851,12 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
       END $$;
       CREATE TRIGGER fixture_fail_activation BEFORE UPDATE ON mantis.cutover_target_stage
       FOR EACH STATEMENT EXECUTE FUNCTION mantis.fixture_fail_activation()`)
-    denied(activate, /SQLSTATE P0471/, winnerEnv)
+    await deniedActivation(/SQLSTATE P0471/)
     winnerSQL('DROP TRIGGER fixture_fail_activation ON mantis.cutover_target_stage; DROP FUNCTION mantis.fixture_fail_activation()')
     assert.deepEqual(winnerStatus(), winner)
     const afterSeal = {...args, request_id: 'new-target-write', title: 'First write after activation'}
     assert.equal((await api(winnerHub, '/tasks/create', owner, afterSeal, 409)).code, 'STORAGE_FROZEN')
-    const activations = await Promise.all([runTransfer(activate, winnerEnv), runTransfer(activate, winnerEnv)])
+    const activations = await Promise.all([runPostgresTransfer(activate, winnerEnv), runPostgresTransfer(activate, winnerEnv)])
     for (const result of activations) assert.equal(result.status, 0, result.stderr)
     const activation = JSON.parse(activations[0].stdout)
     assert.deepEqual(JSON.parse(activations[1].stdout), activation)
@@ -2289,14 +2305,9 @@ async function verifyMongoWriteFreeze(first, second, boot, env, owner, fixtureAd
     const returnFlags = ['-return-driver', 'mongodb', '-id', 'prepare-mongo-return', '-target-id', winner.target_id]
     const returnArgs = (action, epoch) => ['db-cutover', action, ...returnFlags, '-expected-epoch', String(epoch)]
     const changeReturn = async (action, epoch) => {
-      const attempts = 10
-      for (let attempt = 1; attempt <= attempts; attempt++) {
-        const result = spawnSync(binary, returnArgs(action, epoch), winnerOptions)
-        if (result.status === 0) return JSON.parse(result.stdout)
-        const inFlight = result.status === 1 && result.stdout === '' && /CONFLICT: PostgreSQL business tables are busy/.test(result.stderr)
-        if (!inFlight || attempt === attempts) throw new Error(`${action} failed: ${result.error?.message ?? result.stderr}`)
-        await delay(200)
-      }
+      const result = await runPostgresTransfer(returnArgs(action, epoch), winnerEnv)
+      if (result.status === 0) return JSON.parse(result.stdout)
+      throw new Error(`${action} failed: ${result.stderr}`)
     }
     const freezeReturn = returnArgs('freeze-return', seal.sealed_epoch)
     denied(freezeReturn.slice(0, 2).concat(freezeReturn.slice(4)), /SQLite return protocol/, winnerEnv)

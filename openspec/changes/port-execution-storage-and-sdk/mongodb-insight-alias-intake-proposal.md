@@ -53,3 +53,18 @@
 `GET /api/business-domain-report/historical-insight?projectId=<原项目>` 仅提供冻结源的外部执行聚合。接口使用当前有权查看该项目汇总的签名会话。它支持 `from`、`to`、`grain` 和 `timeZone`，执行按原结束时间落入包含两端的窗口。响应的 `scope` 为 `frozen-source-project-insight-executions`，含完整原来源数 `sourceCount`、窗口内执行数 `executionCount`、包含式输入与输出令牌合计 `totalTokens` 和按请求时区分桶的 `trend`。趋势点只含 `date`、`executions`、`tokens`。仓储重新检查源冻结、两表覆盖、当前权限、精确暂存、候选身份及原生表为空。漂移或出现交接决议时停止发布。
 
 当前入口使用冻结源支持原始归档统计。源 ID 与未来目标 ID 的连续性批准、原生来源配置、交接写入和混合报表仍需完整独立证据，业务域完整汇总继续使用原有范围保护。认证双库用例为 `MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_INSIGHT_HTTP=empty go test ./cmd/agentflow -run '^TestMySQLMongoFrozenInsightCoverageHTTP$' -count=1`。`populated` 模式需使用另一套新库。
+
+## 交接前原始身份导出
+
+使用原 `migration-mongodb-verify` 的候选、账本、批次和原项目参数，继续使用冻结 MySQL 与独立 MongoDB 核验账号。提供下列两个参数以读取已批准的原始身份。
+
+```text
+-db-mongodb-export-frozen-insight-identities=<预检回执文件>
+-db-mongodb-approved-frozen-insight-coverage-sha256=<回执整行 SHA-256>
+```
+
+文件须为 `-db-mongodb-verify-frozen-insight-coverage` 原始输出，包含尾随换行。提供文件及批准摘要时，使用当前冻结原库重验两表完整范围和原生集合为空。同一核验内检查候选停写、原项目、原证明与原账号。结果为一行 JSON，`kind` 为 `mysql-mongodb-frozen-insight-identities`，`version` 为 1。记录原项目、批次、源与候选摘要、批准预检摘要及覆盖计数。成功重放的输出一致。
+
+`sources` 按原来源 ID 排列，包含全部来源的 `sourceId`、`expiresAt` 与 `revokedAt`，保留空时间和未使用来源。`executions` 按原记录键排列，每条包含原 `sourceId`、`recordId`、`externalExecutionId` 及原来源限定的 `recordKey` 和 `executionKey`。空归档输出空数组。导出省略名称、链接、提供商、用户身份、令牌、用量和原载荷摘要。
+
+此清单提供来源所有者申请身份连续性批准所需的原始标识。配置目标来源需要受控入口、明确的目标项目和身份、独立保管的目标凭据及停写期间的独立核验。正式交接还需扩大两张 Insight 表的批准范围，核对原生目标证明，并验证跨库回退。导出回执中的 `targetWriteAuthorized` 固定为 `false`。

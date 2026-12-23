@@ -44,7 +44,7 @@ func VerifyMySQLMongoFrozenInsightCoverage(ctx context.Context, db *mongo.Databa
 	if err != nil {
 		return MySQLMongoFrozenInsightVerification{}, err
 	}
-	return reports.read(ctx, nil, nil)
+	return reports.read(ctx, false, nil, nil)
 }
 
 func openFrozenInsightReader(ctx context.Context, db *mongo.Database, candidate MySQLMongoCandidate,
@@ -74,7 +74,7 @@ func OpenFrozenInsightReports(ctx context.Context, db *mongo.Database, approved 
 		return nil, nil, err
 	}
 	r.approved = approved
-	if _, err := r.read(ctx, nil, nil); err != nil {
+	if _, err := r.read(ctx, false, nil, nil); err != nil {
 		return nil, nil, err
 	}
 	return r, &AccountsRepo{db: r.target.execution}, nil
@@ -112,8 +112,8 @@ func (r *FrozenInsightReportsRepo) readStage(ctx context.Context, authorize func
 	return stage, nil
 }
 
-func (r *FrozenInsightReportsRepo) read(ctx context.Context, authorize func(context.Context) error,
-	consume func(mysqlMongoVerifiedStage, executionstorage.MySQLMongoFrozenInsightCoverage) error,
+func (r *FrozenInsightReportsRepo) read(ctx context.Context, includeRoster bool, authorize func(context.Context) error,
+	consume func(mysqlMongoVerifiedStage, executionstorage.MySQLMongoFrozenInsightCoverage, []executionstorage.MySQLMongoFrozenInsightSource) error,
 ) (MySQLMongoFrozenInsightVerification, error) {
 	var zero MySQLMongoFrozenInsightVerification
 	db := r.target.execution
@@ -137,9 +137,9 @@ func (r *FrozenInsightReportsRepo) read(ctx context.Context, authorize func(cont
 	defer source.Close()
 	var result MySQLMongoFrozenInsightVerification
 	err = executionstorage.WithFrozenMySQLMongoInsightCoverage(ctx, source, r.intent.ProjectID,
-		r.intent.SourceIdentitySHA256, r.intent.SourceSHA256, stage.frozenSourceHistory(),
+		r.intent.SourceIdentitySHA256, r.intent.SourceSHA256, stage.frozenSourceHistory(), includeRoster,
 		func(plan executionstorage.MySQLMongoProjectExportPlan, coverage executionstorage.MySQLMongoFrozenInsightCoverage,
-			checkFence func(context.Context) error,
+			roster []executionstorage.MySQLMongoFrozenInsightSource, checkFence func(context.Context) error,
 		) error {
 			current, err := transaction(ctx, db.Client(), readStage)
 			if err != nil {
@@ -158,7 +158,7 @@ func (r *FrozenInsightReportsRepo) read(ctx context.Context, authorize func(cont
 				return errors.New("frozen Insight proof differs from its independently approved coverage receipt")
 			}
 			if consume != nil {
-				if err := consume(current, coverage); err != nil {
+				if err := consume(current, coverage, roster); err != nil {
 					return err
 				}
 			}
@@ -178,9 +178,11 @@ func (r *FrozenInsightReportsRepo) HistoricalInsightReport(ctx context.Context, 
 		return zero, apperr.New(apperr.Forbidden, "未授权查看该项目的历史汇总")
 	}
 	var out domain.BusinessHistoricalInsightReport
-	_, err := r.read(ctx, func(tx context.Context) error {
+	_, err := r.read(ctx, false, func(tx context.Context) error {
 		return historicalReportProjectAccess(tx, r.target.execution, projectID, actor)
-	}, func(stage mysqlMongoVerifiedStage, coverage executionstorage.MySQLMongoFrozenInsightCoverage) error {
+	}, func(stage mysqlMongoVerifiedStage, coverage executionstorage.MySQLMongoFrozenInsightCoverage,
+		_ []executionstorage.MySQLMongoFrozenInsightSource,
+	) error {
 		var err error
 		out, err = projectFrozenInsightReport(projectID, filter, stage.proof.history.Insight, coverage)
 		return err

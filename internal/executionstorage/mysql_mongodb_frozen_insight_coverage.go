@@ -10,23 +10,32 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // MySQLMongoFrozenInsightCoverage attests to the physical, whole-instance
-// source roster and execution count. Source IDs do not leave this read.
+// source roster and execution count. The census receipt contains no source IDs.
 type MySQLMongoFrozenInsightCoverage struct {
 	SourceCount     int    `json:"sourceCount"`
 	ExecutionCount  int    `json:"executionCount"`
 	SourceRosterSHA string `json:"sourceRosterSha256"`
 }
 
+// MySQLMongoFrozenInsightSource is the credential-free projection used to
+// compute the frozen source roster digest. Nil timestamps preserve SQL NULL.
+type MySQLMongoFrozenInsightSource struct {
+	ID        string     `json:"sourceId"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+	RevokedAt *time.Time `json:"revokedAt"`
+}
+
 // WithFrozenMySQLMongoInsightCoverage replays the approved typed project
 // proof and keeps the original lock through both-table coverage and the
 // consumer's independent destination read.
 func WithFrozenMySQLMongoInsightCoverage(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
-	history MySQLMongoOfflineHistory,
-	consume func(MySQLMongoProjectExportPlan, MySQLMongoFrozenInsightCoverage, func(context.Context) error) error,
+	history MySQLMongoOfflineHistory, includeRoster bool,
+	consume func(MySQLMongoProjectExportPlan, MySQLMongoFrozenInsightCoverage, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
 ) error {
 	if !history.Insight || consume == nil {
 		return errors.New("frozen Insight coverage requires a verified dated execution archive")
@@ -36,16 +45,20 @@ func WithFrozenMySQLMongoInsightCoverage(ctx context.Context, source *sql.DB, pr
 			if err := checkMySQLMongoSourceAccount(ctx, conn); err != nil {
 				return err
 			}
-			coverage, err := readMySQLMongoFrozenInsightCoverage(ctx, conn, snapshot.Plan)
+			var roster []MySQLMongoFrozenInsightSource
+			if includeRoster {
+				roster = make([]MySQLMongoFrozenInsightSource, 0)
+			}
+			coverage, err := readMySQLMongoFrozenInsightCoverage(ctx, conn, snapshot.Plan, &roster)
 			if err != nil {
 				return err
 			}
-			return consume(snapshot.Plan, coverage, checkFence)
+			return consume(snapshot.Plan, coverage, roster, checkFence)
 		})
 }
 
 func readMySQLMongoFrozenInsightCoverage(ctx context.Context, conn *sql.Conn,
-	plan MySQLMongoProjectExportPlan,
+	plan MySQLMongoProjectExportPlan, roster *[]MySQLMongoFrozenInsightSource,
 ) (MySQLMongoFrozenInsightCoverage, error) {
 	var zero MySQLMongoFrozenInsightCoverage
 	if plan.InsightHistoryVersion != MySQLMongoInsightHistoryVersion {
@@ -88,6 +101,16 @@ func readMySQLMongoFrozenInsightCoverage(ctx context.Context, conn *sql.Conn,
 		expiresAt.Time, revokedAt.Time = expiresAt.Time.UTC(), revokedAt.Time.UTC()
 		if err := writer.Encode([]any{id, projectID, expiresAt, revokedAt}); err != nil {
 			return zero, err
+		}
+		if *roster != nil {
+			entry := MySQLMongoFrozenInsightSource{ID: id}
+			if expiresAt.Valid {
+				entry.ExpiresAt = &expiresAt.Time
+			}
+			if revokedAt.Valid {
+				entry.RevokedAt = &revokedAt.Time
+			}
+			*roster = append(*roster, entry)
 		}
 		previous = id
 		sourceCount++

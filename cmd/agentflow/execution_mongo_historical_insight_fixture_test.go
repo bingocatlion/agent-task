@@ -27,7 +27,10 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-const unusedFrozenInsightFixtureSource = "insight-unused-source"
+const (
+	unusedFrozenInsightFixtureSource = "insight-unused-source"
+	usedFrozenInsightFixtureSource   = "insight-original-used-source"
+)
 
 func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 	mode := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_INSIGHT_HTTP")
@@ -88,6 +91,63 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	proofSHA := sha256.Sum256(preflight)
+	approvedSHA := hex.EncodeToString(proofSHA[:])
+	exportFlag := "-" + mongoFrozenInsightExportFlag + "=" + path
+	approvalFlag := "-" + mongoFrozenInsightExportSHAFlag + "="
+	export := func(client *mysqlMongoMigrationFixtureCLI, sha string, request executionmongo.MySQLMongoProjectMigration) ([]byte, error) {
+		return client.run(ctx, migrationMongoVerifyAction, request, client.source, exportFlag, approvalFlag+sha)
+	}
+	rejectExport := func(client *mysqlMongoMigrationFixtureCLI, sha string, request executionmongo.MySQLMongoProjectMigration, want string) {
+		t.Helper()
+		if body, err := export(client, sha, request); err == nil || len(body) != 0 || !strings.Contains(err.Error(), want) {
+			t.Fatalf("frozen Insight identity export accepted a rejected condition %q: %v", want, err)
+		}
+	}
+	raw, err := export(cli, approvedSHA, intent)
+	var identities executionmongo.MySQLMongoFrozenInsightIdentityExport
+	if err != nil || json.Unmarshal(raw, &identities) != nil || identities.Kind != "mysql-mongodb-frozen-insight-identities" ||
+		identities.Version != 1 || identities.MySQLMongoProjectMigration != intent || identities.ApprovedCoverageSHA256 != approvedSHA ||
+		identities.Coverage != receipt.Coverage || identities.TargetWriteAuthorized ||
+		identities.Sources == nil || len(identities.Sources) != wantSources ||
+		identities.Executions == nil || len(identities.Executions) != wantExecutions {
+		t.Fatalf("frozen Insight identity export differs from approved coverage: %v", err)
+	}
+	if populated {
+		hash := func(raw string) string {
+			sum := sha256.Sum256([]byte(raw))
+			return hex.EncodeToString(sum[:])
+		}
+		at := time.Date(2026, 10, 3, 9, 9, 10, 123000000, time.UTC)
+		for idx, id := range []string{usedFrozenInsightFixtureSource, unusedFrozenInsightFixtureSource} {
+			source := identities.Sources[idx]
+			if source.ID != id || source.ExpiresAt == nil || !source.ExpiresAt.Equal(at) || source.RevokedAt != nil {
+				t.Fatalf("missing exact original roster entry %d", idx)
+			}
+		}
+		if identities.Executions[0] != (executionmongo.MySQLMongoFrozenInsightExecutionIdentity{
+			SourceID: usedFrozenInsightFixtureSource, RecordID: "insight-execution-id", ExternalExecutionID: "original-external-event",
+			RecordKey:    hash(usedFrozenInsightFixtureSource + "\x00" + "insight-execution-id"),
+			ExecutionKey: hash(usedFrozenInsightFixtureSource + "\x00" + "original-external-event"),
+		}) {
+			t.Fatal("identity export did not preserve the original source-bound execution keys")
+		}
+	}
+	for _, private := range []string{"name is not a mapping", "prefix", "fixture.example.test", "payload-token-marker",
+		"original-workflow", "contentSha256", "inputTokens", "userMappings", "tokenHash"} {
+		if bytes.Contains(raw, []byte(private)) {
+			t.Fatal("identity export leaked non-identity source or execution fields")
+		}
+	}
+	if replay, err := export(cli, approvedSHA, intent); err != nil || !bytes.Equal(replay, raw) {
+		t.Fatalf("frozen Insight identities changed on replay: %v", err)
+	}
+	rejectExport(cli, strings.Repeat("a", 64), intent, "differs from the approved SHA-256")
+	wrongBatch := intent
+	wrongBatch.BatchID = "different-frozen-insight"
+	rejectExport(cli, approvedSHA, wrongBatch, "exact candidate and source batch")
+	wrongReader := *cli
+	wrongReader.reader = cli.stager
+	rejectExport(&wrongReader, approvedSHA, intent, "exact dedicated operation login")
 	secret := rand.Text()
 	command := func(ctx context.Context, approvedSHA string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, cli.binary, "-db-driver=mongodb", "-role=api", "-addr=127.0.0.1:0")
@@ -110,7 +170,7 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		t.Fatal("historical Insight server accepted the wrong preflight approval")
 	}
 	serverCtx, cancel := context.WithCancel(ctx)
-	cmd := command(serverCtx, hex.EncodeToString(proofSHA[:]))
+	cmd := command(serverCtx, approvedSHA)
 	base := startHistoricalReportFixtureAPI(t, cmd, cancel, "historical Insight API listening on ", cli.reader, cli.source, secret)
 	signer := auth.NewClient(auth.Config{SessionSecret: secret})
 	sign := func(id int64, login string) string {
@@ -180,6 +240,7 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		if _, err := collection.InsertOne(ctx, row); err != nil {
 			t.Fatal(err)
 		}
+		rejectExport(cli, approvedSHA, intent, "empty native Insight sources and executions")
 		body := request(route+query, owner, http.StatusServiceUnavailable)
 		if !bytes.Contains(body, []byte("business_report_history_unavailable")) || bytes.Contains(body, []byte("totalTokens")) {
 			t.Fatal("mixed native custody returned partial archive totals")
@@ -193,6 +254,7 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		mysqlExecFixture(t, source, `UPDATE insight_sources SET id = 'unused-replacement',
 			payload = JSON_SET(payload, '$.id', 'unused-replacement') WHERE id = ?`, unusedFrozenInsightFixtureSource)
 		freeze()
+		rejectExport(cli, approvedSHA, intent, "differs from its independently approved coverage receipt")
 		request(route+query, owner, http.StatusServiceUnavailable)
 		thaw()
 		mysqlExecFixture(t, source, `UPDATE insight_sources SET id = ?, payload = JSON_SET(payload, '$.id', ?) WHERE id = 'unused-replacement'`,
@@ -205,6 +267,7 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		VALUES ('out-of-scope-insight-source','unrelated-sql-project',REPEAT('e',64),
 			JSON_OBJECT('id','out-of-scope-insight-source','projectId','unrelated-sql-project'))`)
 	freeze()
+	rejectExport(cli, approvedSHA, intent, "out-of-scope original identities")
 	if raw, err := cli.run(ctx, migrationMongoVerifyAction, intent, cli.source, flag); err == nil || len(raw) != 0 ||
 		!strings.Contains(err.Error(), "out-of-scope original identities") {
 		t.Fatalf("independent preflight accepted a foreign unused source: %v", err)
@@ -214,7 +277,7 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 
 func seedFrozenInsightFixture(t *testing.T, source *sql.DB) {
 	t.Helper()
-	const usedSource = "insight-original-used-source"
+	const usedSource = usedFrozenInsightFixtureSource
 	project := myMongoFixtureProject
 	at := time.Date(2026, 10, 3, 8, 9, 10, 123000000, time.UTC)
 	hash := func(raw string) string {

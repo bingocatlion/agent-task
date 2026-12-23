@@ -125,6 +125,43 @@ func insightProvisionFixtureApproval(t *testing.T, value executionmongo.MySQLMon
 	return []string{"-" + mongoInsightProvisionApprovalFlag + "=" + path, "-" + mongoInsightProvisionApprovalSHAFlag + "=" + digest}
 }
 
+func insightProvisionConcurrentOutcome(raw []byte, err error) string {
+	if err == nil && len(raw) != 0 {
+		return "receipt"
+	}
+	if err == nil {
+		return "output_refused"
+	}
+	for _, diagnostic := range []struct {
+		marker  string
+		outcome string
+	}{
+		{"could not acquire the MySQL global read lock", "source_lock"},
+		{"super_read_only", "source_fence"},
+		{"original frozen MySQL", "source_proof"},
+		{"source proof changed", "source_proof"},
+		{"source digest changed", "source_proof"},
+		{"no live API or Worker", "candidate_lease"},
+		{"exact dedicated operation login", "candidate_account"},
+		{"outside its dedicated scope", "candidate_account"},
+		{"exact native source insert privilege", "candidate_account"},
+		{"exact active approved owner", "candidate_owner"},
+		{"unapproved native Insight source", "candidate_source"},
+		{"differs from its exact owner approval", "candidate_source"},
+		{"could not provision the approved native Insight source", "native_insert"},
+		{"database connection or request failed", "database_request"},
+		{"context deadline exceeded", "deadline"},
+		{"signal: killed", "process_killed"},
+		{"printed a", "output_refused"},
+		{"stdout must contain", "output_refused"},
+	} {
+		if strings.Contains(err.Error(), diagnostic.marker) {
+			return diagnostic.outcome
+		}
+	}
+	return "other"
+}
+
 func TestMySQLMongoInsightSourceProvision(t *testing.T) {
 	const env = "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_INSIGHT_SOURCE_PROVISION"
 	if mode := os.Getenv(env); mode == "" {
@@ -265,22 +302,38 @@ func TestMySQLMongoInsightSourceProvision(t *testing.T) {
 		t.Fatal("could not count the exact candidate journal")
 	}
 	type result struct {
-		raw []byte
-		err error
+		worker int
+		raw    []byte
+		err    error
 	}
 	start := make(chan struct{})
 	resultCh := make(chan result, 2)
-	for range 2 {
+	var results [2]result
+	for worker := range results {
 		go func() {
 			<-start
 			raw, err := cli.run(t, migrationMongoProvisionInsight, runtimeURI, approval...)
-			resultCh <- result{raw, err}
+			resultCh <- result{worker: worker, raw: raw, err: err}
 		}()
 	}
 	close(start)
-	a, b := <-resultCh, <-resultCh
-	if a.err != nil || b.err != nil || !bytes.Equal(a.raw, b.raw) {
-		t.Fatalf("concurrent approved provisioning did not replay exact bytes: %v, %v", a.err, b.err)
+	for range results {
+		result := <-resultCh
+		results[result.worker] = result
+	}
+	a, b := results[0], results[1]
+	first := insightProvisionConcurrentOutcome(a.raw, a.err)
+	second := insightProvisionConcurrentOutcome(b.raw, b.err)
+	comparison := "unavailable"
+	if first == "receipt" && second == "receipt" {
+		comparison = "different"
+		if bytes.Equal(a.raw, b.raw) {
+			comparison = "exact"
+		}
+	}
+	t.Logf("mongo_insight_provision_concurrent worker1=%s worker2=%s receipt=%s", first, second, comparison)
+	if comparison != "exact" {
+		t.Fatal("concurrent approved provisioning did not replay exact bytes")
 	}
 	var receipt executionmongo.MySQLMongoInsightProvisionReceipt
 	if err := json.Unmarshal(a.raw, &receipt); err != nil || receipt.ProjectID != approved.ProjectID ||

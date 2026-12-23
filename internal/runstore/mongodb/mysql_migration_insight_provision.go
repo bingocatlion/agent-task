@@ -360,6 +360,11 @@ func resolveMySQLMongoInsightProvision(ctx context.Context, collection *mongo.Co
 			if mongo.IsDuplicateKeyError(err) {
 				return zero, errWriteRace
 			}
+			// A competing insert can abort this snapshot before uniqueness is
+			// checked. Preserve the server label so the whole transaction rereads.
+			if mongoErrorLabel(err, "TransientTransactionError") {
+				return zero, err
+			}
 			return zero, errors.New("could not provision the approved native Insight source")
 		}
 	}

@@ -495,6 +495,15 @@ build_location = re.compile(
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = insight_alias_witnesses = 0
+provision_concurrent_results = []
+provision_worker_outcome = (
+    r"(receipt|source_lock|source_fence|source_proof|candidate_lease|candidate_account|candidate_owner|candidate_source|"
+    r"native_insert|database_request|deadline|process_killed|output_refused|other)"
+)
+provision_concurrent = re.compile(
+    r"\s*execution_migration_mongodb_insight_provision_test\.go:\d+: mongo_insight_provision_concurrent "
+    rf"worker1={provision_worker_outcome} worker2={provision_worker_outcome} receipt=(exact|different|unavailable)\s*"
+)
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
@@ -524,6 +533,9 @@ with (directory / "test.jsonl").open() as stream:
                 legacy_insight_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_provision_test\.go:\d+: mongo_forward_insight_source_provision=verified_and_replayed\s*", output):
                 provision_witnesses += 1
+            if match := provision_concurrent.fullmatch(output):
+                first, second, comparison = match.groups()
+                provision_concurrent_results.append({"worker1": first, "worker2": second, "receipt": comparison})
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_alias=verified_replayed_conflicts_refused\s*", output):
                 insight_alias_witnesses += 1
             if match := location.match(output):
@@ -552,6 +564,10 @@ passed = passed and approved_insight_witnesses == (1 if forward_handoff == "appr
 passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
 passed = passed and provision_witnesses == (1 if forward_handoff == "insight-provision" else 0)
 passed = passed and insight_alias_witnesses == (1 if forward_handoff == "insight-alias" else 0)
+expected_provision_concurrent = (
+    [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}] if forward_handoff == "insight-provision" else []
+)
+passed = passed and provision_concurrent_results == expected_provision_concurrent
 
 
 def summarize_profile(profile, files):
@@ -775,6 +791,8 @@ if forward_handoff:
                    legacy_insight_handoff_witnesses=legacy_insight_witnesses,
                    insight_source_provision_witnesses=provision_witnesses,
                    insight_alias_witnesses=insight_alias_witnesses)
+if forward_handoff == "insight-provision":
+    summary["insight_source_provision_concurrent"] = provision_concurrent_results
 if history:
     summary.update(history_mode=history, cli_functions=cli_functions)
 if frozen_case:

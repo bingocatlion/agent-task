@@ -113,8 +113,11 @@ source, output, selector, status, mode = sys.argv[1:]
 actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
 authenticated_checkouts = 0
+worker_read_errors = set()
 pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
+read_error = re.compile(r"^\s*runner_scylladb_worker_binary_test\.go:[0-9]+: worker recovery lease read kind="
+                        r"(cql-request code=[0-9]{1,6}|timeout|context-canceled|cql-client|command-validation)\s*$")
 with Path(source).open() as stream:
     for line in stream:
         event = json.loads(line)
@@ -127,6 +130,8 @@ with Path(source).open() as stream:
                 locations.add(f"{match[1]}.go:{match[2]}")
             if mode == "git-checkout" and checkout_proof.search(message):
                 authenticated_checkouts += 1
+            if mode == "worker-recovery" and (match := read_error.match(message)):
+                worker_read_errors.add(match[1])
         if action not in {"run", "pass", "skip", "fail"}:
             continue
         if test == selector:
@@ -143,6 +148,8 @@ report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test
           "failure_locations": [] if passed else sorted(locations), "passed": passed}
 if mode == "git-checkout":
     report["authenticated_checkouts"] = authenticated_checkouts
+if mode == "worker-recovery":
+    report["lease_read_error_categories"] = sorted(worker_read_errors)
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)

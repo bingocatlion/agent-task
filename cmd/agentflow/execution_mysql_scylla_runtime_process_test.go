@@ -282,6 +282,19 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLRuntimeWorkload(t *testing.T, 
 			var taskError string
 			_ = c.admin.QueryRowContext(ctx, `SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.error')),'')
 				FROM runner_tasks WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.runId'))=? AND provider='terminal' LIMIT 1`, id).Scan(&taskError)
+			diagnostic := strings.ToLower(message + "\n" + taskError)
+			kind := "other"
+			switch {
+			case strings.Contains(diagnostic, "permission denied"), strings.Contains(diagnostic, "operation not permitted"):
+				kind = "permission"
+			case strings.Contains(diagnostic, "sandbox"), strings.Contains(diagnostic, "bwrap"):
+				kind = "sandbox"
+			case strings.Contains(diagnostic, "timed out"), strings.Contains(diagnostic, "timeout"), strings.Contains(diagnostic, "deadline exceeded"):
+				kind = "timeout"
+			case strings.Contains(diagnostic, "no eligible runner"), strings.Contains(diagnostic, "runner unavailable"):
+				kind = "runner-unavailable"
+			}
+			t.Logf("SQL065 failure before approval status=%s kind=%s", run.Status, kind)
 			t.Fatalf("Run terminated before approval: %s: %s, Runner: %s", run.Status, redact.Replace(message), redact.Replace(taskError))
 		}
 		return run.Nodes["review"] != nil && run.Nodes["review"].Status == "waiting_approval"

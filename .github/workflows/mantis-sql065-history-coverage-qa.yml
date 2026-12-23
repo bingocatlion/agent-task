@@ -125,14 +125,24 @@ jobs:
           checks = {name: marker in log for name, marker in markers.items()}
           cleanup_log = work / "fixture/cleanup.log"
           cleanup = set(cleanup_log.read_text(errors="replace").splitlines()) if cleanup_log.is_file() else set()
-          required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
-                              "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"}
-          clean = required_cleanup <= cleanup
-          passed = status == 0 and test_passes == 1 and skipped == 0 and clean and all(checks.values())
+          required_cleanup = {"scylla_cleanup=0", "owned_mysql_containers_remaining=0",
+                              "owned_mysql_networks_remaining=0"}
+          exit_lines = [(line, match.groups()) for line in cleanup
+                        if (match := re.fullmatch(r"test_exit=(\d+) harness_exit=(\d+) cleanup_exit=(\d+)", line))]
+          exit_line, exit_codes = exit_lines[0] if len(exit_lines) == 1 else (None, ())
+          clean = required_cleanup <= cleanup and bool(exit_codes) and int(exit_codes[2]) == 0
+          passed = (status == 0 and test_passes == 1 and skipped == 0 and clean
+                    and exit_codes == ("0", "0", "0") and all(checks.values()))
           source = re.compile(r"^\s*(execution_(?:migration_scylladb_(?:reverse_rows|runtime_authority|runtime_restore_commit)_test|mysql_scylla_runtime_process_test))\.go:(\d+):", re.M)
           locations = sorted({f"{match[1]}.go:{match[2]}" for match in source.finditer(log)})
+          cleanup_receipts = required_cleanup & cleanup
+          if exit_line is not None:
+              cleanup_receipts.add(exit_line)
+          runtime_failure = re.findall(r"SQL065 failure before approval status=(succeeded|failed|cancelled|canceled) kind="
+                                       r"(sandbox|permission|timeout|runner-unavailable|other)\s*$", log, re.M)
           result = {"test": test, "fixture_exit": status, "test_passes": test_passes, "skipped": skipped,
-                    "checks": checks, "cleaned_up": clean, "cleanup_receipts": sorted(required_cleanup & cleanup),
+                    "checks": checks, "cleaned_up": clean, "cleanup_receipts": sorted(cleanup_receipts),
+                    "runtime_failures": [{"status": state, "kind": kind} for state, kind in sorted(set(runtime_failure))],
                     "fixture_locations": [] if passed else locations, "passed": passed}
           (work / "evidence/verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(result))

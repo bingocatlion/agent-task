@@ -266,6 +266,20 @@ func TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO(t *testi
 		runner.requireRunning(t)
 		lease, found, err := f.runs.ReadFixedWorkerLease(f.ctx, before.Fence.FirstClaim)
 		if err != nil {
+			var coded interface{ Code() int }
+			var timed interface{ Timeout() bool }
+			switch {
+			case errors.As(err, &coded):
+				t.Logf("worker recovery lease read kind=cql-request code=%d", coded.Code())
+			case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timed) && timed.Timeout():
+				t.Log("worker recovery lease read kind=timeout")
+			case errors.Is(err, context.Canceled):
+				t.Log("worker recovery lease read kind=context-canceled")
+			case strings.Contains(err.Error(), "read ScyllaDB run command:"):
+				t.Log("worker recovery lease read kind=cql-client")
+			default:
+				t.Log("worker recovery lease read kind=command-validation")
+			}
 			t.Fatal(err)
 		}
 		return found && lease.Live && lease.Fence.WorkerID == secondID && lease.Fence.Generation == 2 && lease.Ticket == held

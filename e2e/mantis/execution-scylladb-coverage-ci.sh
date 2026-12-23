@@ -163,7 +163,7 @@ elif shard == "target-fence":
         "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
     }
 elif shard == "insight-management":
-    required = {anchor}
+    required = {anchor, "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow"}
 elif shard == "business-domains":
     required = {
         anchor,

@@ -73,6 +73,10 @@ jobs:
             relational_mode: space-timeline
             runner: ubuntu-24.04
           - backend: relational-workbench
+            profile: relational-space-registration
+            relational_mode: space-registration
+            runner: ubuntu-24.04
+          - backend: relational-workbench
             profile: relational-insight-replay
             relational_mode: insight-replay
             runner: ubuntu-24.04
@@ -630,13 +634,15 @@ jobs:
             .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
             .catalog_cases.with_management == {"run": 1, "pass": 1}' "$insight/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
-          for contract in workbench space-timeline insight-replay; do
+          for contract in workbench space-timeline space-registration insight-replay; do
             workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"
             mode="$contract-contract"
             test_count=5
             if [[ "$contract" == workbench ]]; then
               mode=space-artifact-contract
               test_count=7
+            elif [[ "$contract" == space-registration ]]; then
+              test_count=12
             fi
             test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
             grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"

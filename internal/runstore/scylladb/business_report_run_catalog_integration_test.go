@@ -215,8 +215,8 @@ func TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := current.RequestRunCancel(fresh.ID); err != nil {
-				t.Fatal(err)
+			if cancelled, err := current.CancelQueuedRun(fresh.ID); err != nil || !cancelled {
+				t.Fatalf("could not change the queued Run authority before revalidation: %v", err)
 			}
 			if err := reader.revalidateProject(ctx, f.project.ID, before); !errors.Is(err, errBusinessReportRunCatalog) {
 				t.Fatalf("a changed Run authority passed the census bracket: %v", err)

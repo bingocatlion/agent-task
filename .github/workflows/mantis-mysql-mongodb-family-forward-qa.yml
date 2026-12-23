@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [offline-native-family-return]
+        scenario: [offline-native-family-return, offline-settled-family-return]
     env:
-      SOURCE_COMMIT: dc196605e398ef2d658fb7bc02ca565f585e77bd
+      SOURCE_COMMIT: 21e88d055caae0c6f52350d6cc49bdb77e415ffd
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -71,6 +71,7 @@ jobs:
               .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_family_handoff.go"].covered > 0' "$evidence/test-summary.json"
           elif [[ "$SCENARIO" == offline-native-family-return ]]; then
             jq -e '.settled_family_handoff_preflight_without_authorization and
+              .native_family_mysql_readback_without_authorization and
               .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"] and
               .fenced_native_family_return_plan_failure == null and
               .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"].covered > 0' "$evidence/test-summary.json"

@@ -1,0 +1,166 @@
+name: MySQL to MongoDB frozen history HTTP QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-mongodb-frozen-history-http-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  frozen-history-http:
+    name: Frozen history HTTP (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: mr-history-http-empty
+            test: TestMySQLMongoHistoricalMRReportHTTP
+            history: historical-mr-http
+            historical_http_case: empty
+          - mode: mr-history-http-populated
+            test: TestMySQLMongoHistoricalMRReportHTTP
+            history: historical-mr-http
+            historical_http_case: populated
+          - mode: mr-history-http-older
+            test: TestMySQLMongoHistoricalMRReportHTTP
+            history: historical-mr-http
+            historical_http_case: older
+          - mode: insight-http-empty
+            test: TestMySQLMongoFrozenInsightCoverageHTTP
+            history: frozen-insight-http
+            historical_http_case: empty
+          - mode: insight-http-populated
+            test: TestMySQLMongoFrozenInsightCoverageHTTP
+            history: frozen-insight-http
+            historical_http_case: populated
+    env:
+      HISTORY_MODE: ${{ matrix.mode }}
+      HISTORY_TEST: ${{ matrix.test }}
+      HISTORY_SCOPE: ${{ matrix.history }}
+      HTTP_CASE: ${{ matrix.historical_http_case }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify frozen history HTTP and the candidate CLI with authenticated fixtures
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/frozen-history-http"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$HISTORY_MODE"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "mode=$HISTORY_MODE" "$evidence/provenance.txt"
+          grep -Fxq "historical_http_case=$HTTP_CASE" "$evidence/provenance.txt"
+          case "$HISTORY_MODE" in
+            mr-history-http-empty|mr-history-http-populated) issue_dispatch=1 ;;
+            *) issue_dispatch=0 ;;
+          esac
+          grep -Fxq "stage_native_issue_dispatch=$issue_dispatch" "$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow $go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          for profile in coverage.out cli-coverage.out; do
+            test -s "$evidence/$profile"
+            test "$(head -n 1 "$evidence/$profile")" = 'mode: set'
+          done
+          python3 - "$evidence/test-summary.json" "$HISTORY_TEST" "$HISTORY_SCOPE" "$HTTP_CASE" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          outcome = "older_archive_startup_refused" if sys.argv[4] == "older" else "route_assertions_passed"
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test") != sys.argv[2] or verdict.get("history_mode") != sys.argv[3]
+                  or verdict.get("historical_http_case") != sys.argv[4]
+                  or verdict.get("http_fixture_result") != outcome
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+              sys.exit("The expected frozen history HTTP fixture did not pass exactly once.")
+          PY
+      - name: Verify frozen Insight flag and approval validation
+        if: ${{ matrix.mode == 'insight-http-empty' }}
+        shell: bash
+        run: |
+          summary="$RUNNER_TEMP/frozen-history-http/unit-summary.json"
+          go test -mod=readonly -p=2 -json -count=1 -timeout=2m ./cmd/agentflow \
+            -run '^TestMySQLMongoFrozenInsightIdentityExport(Flags|ApprovalBytes)$' \
+            | python3 -c '
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          package = "agentflow/cmd/agentflow"
+          tests = {name: Counter() for name in (
+              "TestMySQLMongoFrozenInsightIdentityExportFlags",
+              "TestMySQLMongoFrozenInsightIdentityExportApprovalBytes",
+          )}
+          package_events = Counter()
+          for line in sys.stdin:
+              row = json.loads(line)
+              action, name = row.get("Action"), row.get("Test")
+              if row.get("Package") != package or action not in {"run", "pass", "skip", "fail"}:
+                  continue
+              if name in tests:
+                  tests[name][action] += 1
+              elif name is None:
+                  package_events[action] += 1
+              elif "/" not in name or name.split("/", 1)[0] not in tests or action in {"skip", "fail"}:
+                  sys.exit("Unexpected or incomplete frozen Insight unit test")
+          if any(events != {"run": 1, "pass": 1} for events in tests.values()) or package_events != {"pass": 1}:
+              sys.exit("Both exact frozen Insight unit tests must pass once")
+          Path(sys.argv[1]).write_text(json.dumps(tests, indent=2) + "\n", encoding="utf-8")
+          ' "$summary"
+      - name: Publish verified frozen history HTTP test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-history-http-${{ matrix.mode }}-test-coverage
+          path: |
+            ${{ runner.temp }}/frozen-history-http/coverage.out
+            ${{ runner.temp }}/frozen-history-http/provenance.txt
+            ${{ runner.temp }}/frozen-history-http/status.txt
+            ${{ runner.temp }}/frozen-history-http/test-summary.json
+          if-no-files-found: error
+      - name: Publish verified frozen history HTTP CLI coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-history-http-${{ matrix.mode }}-cli-coverage
+          path: |
+            ${{ runner.temp }}/frozen-history-http/cli-coverage.out
+            ${{ runner.temp }}/frozen-history-http/provenance.txt
+            ${{ runner.temp }}/frozen-history-http/status.txt
+            ${{ runner.temp }}/frozen-history-http/test-summary.json
+          if-no-files-found: error
+      - name: Preserve safe frozen history verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-history-http-${{ matrix.mode }}-evidence
+          path: |
+            ${{ runner.temp }}/frozen-history-http/provenance.txt
+            ${{ runner.temp }}/frozen-history-http/status.txt
+            ${{ runner.temp }}/frozen-history-http/status-bootstrap.txt
+            ${{ runner.temp }}/frozen-history-http/unit-summary.json
+            ${{ runner.temp }}/frozen-history-http/test-summary.json
+          if-no-files-found: ignore

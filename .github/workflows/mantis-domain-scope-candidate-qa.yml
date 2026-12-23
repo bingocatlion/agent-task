@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CANDIDATE: b8eeafdd8e9f452093a8838a7a0986c7828f8ee5
+  CANDIDATE: 8c8ed95f93336758e9fba7397f2660f50d210853
 
 jobs:
   sqlite-scope:
@@ -60,7 +60,7 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Exercise the HTTP report error and fifteen ScyllaDB storage test cases
+      - name: Exercise the HTTP report error and sixteen ScyllaDB storage test cases
         run: |
           go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
             -run '^Test(BusinessReportInjectedScope|InsightsValidationAndHTTP|InsightIngressPermissionsAndValidation|InsightUsageContract|ValidateInsightUsageAmounts|ValidateInsightExecutionDuplicateBeforeAmounts)$' \
@@ -73,8 +73,13 @@ jobs:
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.passed == 15 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          jq -e '.passed == 16 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
           grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
+      - name: Compile the execution database administration entry point
+        run: |
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+          make -n mantis-execution-db-upgrade-scylladb-insight-project-history | \
+            grep -F 'upgrade-scylladb-insight-project-history'
       - name: Upload only sanitized fixture evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

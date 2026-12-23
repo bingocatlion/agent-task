@@ -203,6 +203,9 @@ jobs:
           - mode: legacy-insight-handoff
             profile: mysql-mongodb-legacy-insight-handoff-test
             cli_profile: mysql-mongodb-legacy-insight-handoff-cli
+          - mode: approved-insight-handoff
+            profile: mysql-mongodb-approved-insight-handoff-test
+            cli_profile: mysql-mongodb-approved-insight-handoff-cli
           - mode: reverse
             profile: mysql-mongodb-reverse-test
             cli_profile: mysql-mongodb-reverse-cli
@@ -723,6 +726,7 @@ jobs:
           migration_profiles=(mysql-mongodb-offline mysql-mongodb-settled-families-test mysql-mongodb-settled-families-cli
             mysql-mongodb-offline-family-return-test mysql-mongodb-offline-family-return-cli
             mysql-mongodb-legacy-insight-handoff-test mysql-mongodb-legacy-insight-handoff-cli
+            mysql-mongodb-approved-insight-handoff-test mysql-mongodb-approved-insight-handoff-cli
             mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
             mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
             mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
@@ -735,6 +739,7 @@ jobs:
               mysql-mongodb-settled-families-*) mode=forward-settled-families ;;
               mysql-mongodb-offline-family-return-*) mode=offline-settled-family-return ;;
               mysql-mongodb-legacy-insight-handoff-*) mode=legacy-insight-handoff ;;
+              mysql-mongodb-approved-insight-handoff-*) mode=approved-insight-handoff ;;
               mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
               mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
             esac
@@ -748,13 +753,15 @@ jobs:
             grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
             grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
             case "$profile" in
-              mysql-mongodb-settled-families-cli|mysql-mongodb-offline-family-return-cli|mysql-mongodb-legacy-insight-handoff-cli)
+              mysql-mongodb-settled-families-cli|mysql-mongodb-offline-family-return-cli|mysql-mongodb-legacy-insight-handoff-cli|mysql-mongodb-approved-insight-handoff-cli)
                 grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
                 jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
                   (if $mode == "forward-settled-families" then .settled_family_stage_verified_and_replayed
                    elif $mode == "offline-settled-family-return" then .offline_settled_family_return_verified_and_replayed
-                   else .forward_handoff_mode == "legacy" and .legacy_insight_handoff_witnesses == 1 and
-                        .approved_insight_handoff_witnesses == 0 end)' "$artifact/test-summary.json"
+                   elif $mode == "legacy-insight-handoff" then .forward_handoff_mode == "legacy" and
+                        .legacy_insight_handoff_witnesses == 1 and .approved_insight_handoff_witnesses == 0
+                   else .forward_handoff_mode == "approved-insight" and
+                        .approved_insight_handoff_witnesses == 1 and .legacy_insight_handoff_witnesses == 0 end)' "$artifact/test-summary.json"
                 ;;
             esac
             if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then

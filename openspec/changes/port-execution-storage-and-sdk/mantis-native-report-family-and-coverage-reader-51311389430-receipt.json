@@ -35,7 +35,21 @@
     "fixture_cleanup_exit": 0,
     "v3_rerun": {
       "source_commit": "a639035385ae9aa07afcb1201c8e5db70bfd81b8",
-      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51311637577"
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51311637577",
+      "verified": true,
+      "phases": [
+        "original-stage",
+        "original-tamper",
+        "pristine-lineage",
+        "native-dispatch",
+        "native-first-attempt",
+        "native-first-settlement",
+        "native-next-attempt",
+        "mixed-lineage",
+        "native-tamper",
+        "native-restoration"
+      ],
+      "fixture_cleanup_exit": 0
     }
   },
   "platform_coverage_baseline": {
@@ -56,6 +70,19 @@
       "actual_percent": 83.1537,
       "minimum_covered_statements": 135307,
       "missing_covered_statements_at_unchanged_total": 2627
-    }
+    },
+    "per_file_artifact": "https://github.com/bingocatlion/agent-task/actions/runs/51313050761"
+  },
+  "independent_mongodb_family_handoff_preflight": {
+    "source_commit": "8b7d381e032576d1a04a32e4fcad9cb99f530891",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51312811909",
+    "runtime_writer_authorized": false,
+    "fixture_verified_in_this_receipt": false
+  },
+  "scylladb_native_run_census": {
+    "source_commit": "c7d1d11ee529726bb9991bccab6737778d751547",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51313477764",
+    "separate_historical_writer_contracts_preserved": true,
+    "fixture_verified_in_this_receipt": false
   }
 }

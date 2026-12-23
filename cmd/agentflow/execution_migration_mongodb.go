@@ -89,6 +89,7 @@ type mysqlMongoMigrationFlags struct {
 	frozenInsightReplayEvidence                                bool
 	handoffInsightFile, handoffInsightSHA                      string
 	insightProvision                                           mysqlMongoInsightProvisionFlags
+	insightAlias                                               mysqlMongoInsightAliasFlags
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
 	includeIssueRoster                                         bool
 	includeIssueReportHistory                                  bool
@@ -130,6 +131,9 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.insightProvision.approvalSHA, mongoInsightProvisionApprovalSHAFlag, "", "SHA-256 of the exact owner-approved Insight mapping file including its newline")
 	fs.StringVar(&settings.insightProvision.handoff, mongoInsightProvisionHandoffFlag, "", "exact authorized handoff output from the independent verifier")
 	fs.StringVar(&settings.insightProvision.handoffSHA, mongoInsightProvisionHandoffSHAFlag, "", "independently approved SHA-256 of the handoff output including its newline")
+	fs.StringVar(&settings.insightAlias.proposal, mongoInsightAliasProposalFlag, "", "exact source-pair proposal for read-only handoff alias verification")
+	fs.StringVar(&settings.insightAlias.evidence, mongoInsightAliasEvidenceFlag, "", "exact bundle of independent Insight receipts for the proposed source pairs")
+	fs.StringVar(&settings.insightAlias.evidenceSHA, mongoInsightAliasEvidenceSHAFlag, "", "independently approved SHA-256 of the Insight alias evidence including its newline")
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
@@ -236,6 +240,11 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 		case mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag, mongoFrozenInsightReplayEvidenceFlag:
 			if action == migrationMongoVerifyAction {
 				result = validateMySQLMongoFrozenInsightExportFlags(fs)
+				return
+			}
+		case mongoInsightAliasProposalFlag, mongoInsightAliasEvidenceFlag, mongoInsightAliasEvidenceSHAFlag:
+			if action == migrationMongoHandoffVerify {
+				result = validateMySQLMongoInsightAliasFlags(fs)
 				return
 			}
 		case mongoHandoffInsightFileFlag, mongoHandoffInsightSHAFlag, mongoInsightProvisionApprovalFlag, mongoInsightProvisionApprovalSHAFlag,
@@ -486,6 +495,9 @@ func (db executionDatabase) writeMySQLMongoHandoff(ctx context.Context, action s
 	intent, err := db.mysqlMongoHandoffIntent()
 	if err != nil {
 		return err
+	}
+	if action == migrationMongoHandoffVerify && db.mongoOfflineMigration.insightAlias.proposal != "" {
+		return db.writeMySQLMongoInsightAlias(ctx, intent, out)
 	}
 	var approved executionmongo.MySQLMongoFrozenInsightVerification
 	includeInsight := db.mongoOfflineMigration.handoffInsightFile != ""

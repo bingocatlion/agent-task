@@ -90,9 +90,17 @@ provision_proofs=(
 回执只包含来源标识、时间和批准文件摘要。普通 API 仍受交接围栏限制，
 跨新旧来源的执行合并和报表需要后续独立验证。
 
-## 拟议的只读入口
+## 候选别名只读核验
 
-候选别名核验拟由 `migration-mongodb-handoff-verify` 接收可选文件参数 `-db-mongodb-insight-alias-proposal <path>`。文件最多 64 KiB，包含一个 JSON 对象和 1 至 100 个来源对。解析要求版本、字段及类型精确，拒绝重复字段、未知字段和尾随值。此参数仅用于独立核验。原命令在省略参数时仍输出原回执的精确 JSON 行，供摘要校验。
+使用原 `migration-mongodb-handoff-verify` 的候选、账本、批次、项目、账号和已批准冻结 Insight 摘要参数，附上下列三个参数。省略三个参数时，输出与原交接回执逐字节一致。
+
+```text
+-db-mongodb-insight-alias-proposal=<来源对提案文件>
+-db-mongodb-insight-alias-evidence=<独立证据文件>
+-db-mongodb-insight-alias-evidence-sha256=<已独立批准的证据文件 SHA-256，包含换行>
+```
+
+提案最多 64 KiB，包含一个 JSON 对象和 1 至 100 个来源对。字段名、版本及类型须精确，重复字段、未知字段和尾随值会被拒绝。
 
 ```json
 {
@@ -105,15 +113,24 @@ provision_proofs=(
 }
 ```
 
-核验在同一个只读候选快照中重新读取精确的授权回执、与其绑定的原项目证明、目标来源及重叠执行。回执摘要绑定项目、批次、MySQL 源身份、冻结源摘要、MongoDB 目标身份和暂存回执摘要。每对须有原归档中的精确来源 ID 和同项目的目标来源 ID。拒绝多重映射、重复映射、目标来源与另一原来源身份冲突，以及一个原来源同时有同 ID 和新 ID 两个目标的情形。
+证据文件使用紧凑 Go JSON 编码并保留一个尾随换行，最多 32 MiB。按以下顺序组装对象字段，原回执作为原始 JSON 对象嵌入，保留其字段顺序及数值精度。
 
-在目标项目内使用目标来源限定的记录键和执行键查询候选重叠，覆盖所有归档键，避免按报表时间窗筛选而遗漏时钟冲突。两个键须指向同一个实时执行，时间、任务状态、工作流 ID、用户归属和用量须一致。名称、URL、凭据值及凭据摘要不作为关系或去重证据。回执只给出 `status: "candidate"`、项目、交接及提案摘要、映射和重叠计数。来源所有者对身份连续性的独立批准须另行取得。
+- `version` 为 `1`。
+- `coverage` 是交接绑定的独立冻结覆盖回执。
+- `originalIdentities` 是交接前独立导出的完整 v2 身份及重放证据。生成时需要 `-db-mongodb-include-frozen-insight-replay-evidence`。
+- `provisions` 每对来源都有一个对象，按 `receipt`、`receiptSha256` 顺序。前者来自独立执行 `migration-mongodb-verify-insight-source-provision` 的回执，后者为其原回执行含换行的 SHA-256。保存后独立批准整份证据的摘要。证据无需提供来源凭据或其摘要。
+
+核验在同一个只读候选快照中重新读取精确授权回执、批次归档和目标项目。它用冻结覆盖摘要重算包含未使用来源的完整原始来源承诺，用暂存归档重算全部原执行身份和重放事实。候选原生来源清单须与本次提交的已开通目标来源逐条匹配，来源 ID、项目及原来源关联须与各自的独立读回证据一致。拒绝其他项目、缺失、重复、歧义来源及原 ID 在原生来源中的冲突。集合身份变更、反向围栏、活跃 API/Worker 租约和核验前后的租约状态漂移都会使核验失败。
+
+核验查询完整归档的原记录键和原执行键，也为每个映射来源查询目标来源限定的两个新键。查询跨越整个归档时间范围，按键检查其他项目的冲突。原键进入原生表、只命中一个新键、两键指向不同记录、来源或项目不符、重放事实冲突时都会拒绝。两个新键都不存在时计为零重叠。两个新键均指向同一原生记录时，时间、状态、工作流 ID、用户归属和用量须与冻结证据一致。名称、URL 和凭据不参与重放事实比较。当前来源开通不建立用户映射，带用户归属的原记录与匿名原生记录不能通过重叠核验。
+
+回执只包含 `status: "candidate"`、项目、交接及证据和提案摘要、映射和重叠计数，以及固定为 `false` 的 `targetWriteAuthorized`。成功重放输出相同。来源所有者对身份连续性的独立批准仍须另行取得。
 
 ## 读取权限与验收
 
 复用 `MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI` 和现有独立账号。该流程需在账本库现有的 `execution_mysql_migration_v1` 以及执行库的 `execution_mysql_migration_runtime_fence_v1`、`execution_insight_sources`、`execution_insight_executions` 上具有 `find`。原核验使用的执行及账本目录读取、集合与索引检查和集群身份检查同样适用。现有部署约定的库级只读权限与夹具角色覆盖这些读取。检查不需要 MySQL 连接、写权限或新的数据库角色。 [候选账号检查](../../../internal/runstore/mongodb/mysql_migration_candidate.go) · [既有核验角色](../../../cmd/agentflow/execution_migration_mongodb_handoff_test.go)
 
-验收覆盖有效候选回执、缺项目或错误交接摘要、重复或歧义来源映射、其他项目中的同 ID、只命中一个执行键、归档和实时证据一致或冲突，以及未传参数时原回执逐字节一致。正式交接范围变更另行验收，候选清单核验不启用线上统计或回迁。
+认证夹具使用 `e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh <evidence-directory> insight-alias-verify`。夹具在隔离候选中放入原生执行样例，验证零重叠、匹配重放、完整证据、错误账号、跨项目碰撞、单键碰撞、事实冲突、原键冲突、活跃租约，以及无提案时原回执逐字节一致。夹具保留 Worker 围栏。此入口不会合并执行历史，也不会启用线上统计或回迁。
 
 ## 已接入的交接前历史 Insight 读取
 

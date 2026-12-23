@@ -61,7 +61,7 @@ func OpenAccountsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 	}
 	repo := &AccountsRepo{session: session, table: qualifiedTable(keyspace, accountsTable),
 		bootstrapTable: qualifiedTable(keyspace, accountBootstrapTable)}
-	if audit.Version == len(audit.History) && isInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
+	if audit.Version == len(audit.History) && hasInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
 		repo.insightManagement = newInsightManagementAuthority(session, keyspace)
 	}
 	return repo, nil

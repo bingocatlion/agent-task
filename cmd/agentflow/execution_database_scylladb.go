@@ -24,13 +24,14 @@ const executionScyllaInsightExecutionWriteUpgrade = "upgrade-scylladb-insight-ex
 const executionScyllaInsightSourceHistoryUpgrade = "upgrade-scylladb-insight-source-history"
 const executionScyllaInsightProjectHistoryUpgrade = "upgrade-scylladb-insight-project-history"
 const executionScyllaInsightManagementUpgrade = "upgrade-scylladb-insight-management"
+const executionScyllaNativeMRUpgrade = "upgrade-scylladb-native-mr-observations"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
 	switch action {
-	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade:
+	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", or " + executionScyllaInsightManagementUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", or " + executionScyllaNativeMRUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {
@@ -73,6 +74,9 @@ func administerScyllaDB(ctx context.Context, action string) (executionstorage.Au
 	}
 	if action == executionScyllaInsightManagementUpgrade {
 		return scylladb.ApplyInsightManagementCatalog(ctx, session, config.Keyspace)
+	}
+	if action == executionScyllaNativeMRUpgrade {
+		return scylladb.ApplyNativeMRObservationsCatalog(ctx, session, config.Keyspace)
 	}
 	return scylladb.ApplyCatalog(ctx, session, config.Keyspace, action == "init")
 }

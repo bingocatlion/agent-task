@@ -37,7 +37,7 @@ func OpenInsightManagementRepo(ctx context.Context, session *gocql.Session, keys
 	}
 	audit, err := AuditCatalog(ctx, session, keyspace)
 	if err != nil || audit.Version == 0 || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) ||
-		!isInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
+		!hasInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, errInsightManagementUnavailable
 	}
 	return &InsightManagementRepo{sources: sources, authority: sources.projects.insightManagement}, nil

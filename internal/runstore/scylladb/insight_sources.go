@@ -53,7 +53,7 @@ func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspac
 	}
 	last := audit.History[audit.Version-1]
 	hasRoster := hasInsightProjectHistoryCatalogRelease(last)
-	hasManagement := isInsightManagementCatalogRelease(last)
+	hasManagement := hasInsightManagementCatalogRelease(last)
 	if hasRoster != (projects.insightSources != nil) || hasManagement != (projects.insightManagement != nil) ||
 		hasManagement != (accounts.insightManagement != nil) {
 		return nil, errInsightSourceUnavailable

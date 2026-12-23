@@ -25,7 +25,7 @@ func OpenInsightHTTPStorage(ctx context.Context, session *gocql.Session, keyspac
 	if err != nil || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) {
 		return nil, nil, errors.Join(errInsightManagementUnavailable, err)
 	}
-	if audit.Version == 0 || !isInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
+	if audit.Version == 0 || !hasInsightManagementCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, nil, nil
 	}
 	sources, err := OpenInsightSourcesRepo(ctx, session, keyspace, projects, accounts)

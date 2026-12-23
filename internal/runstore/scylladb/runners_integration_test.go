@@ -20,7 +20,12 @@ import (
 
 func testExecutionRunners(t *testing.T) (context.Context, *gocql.Session, string, *RunnersRepo, *RunnersRepo) {
 	t.Helper()
-	ctx, session, keyspace := testScyllaCatalog(t)
+	return testExecutionRunnersWithReplication(t, 1)
+}
+
+func testExecutionRunnersWithReplication(t *testing.T, replication int) (context.Context, *gocql.Session, string, *RunnersRepo, *RunnersRepo) {
+	t.Helper()
+	ctx, session, keyspace := testScyllaCatalogWithReplication(t, replication)
 	if _, err := ApplyCatalog(ctx, session, keyspace, true); err != nil {
 		t.Fatal(err)
 	}

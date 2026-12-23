@@ -25,6 +25,10 @@ func isInsightManagementCatalogRelease(release executionstorage.Migration) bool 
 	return release.Filename == insightManagementCatalogFilename(release.Version)
 }
 
+func hasInsightManagementCatalogRelease(release executionstorage.Migration) bool {
+	return isInsightManagementCatalogRelease(release) || isNativeMRObservationsCatalogRelease(release)
+}
+
 func extendInsightManagementCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isInsightProjectHistoryCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB Insight management catalog predecessor")

@@ -73,7 +73,7 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		if hasInsightProjectHistoryCatalogRelease(last) {
 			repo.insightSources = newInsightProjectSourceIndex(session, keyspace)
 		}
-		if isInsightManagementCatalogRelease(last) {
+		if hasInsightManagementCatalogRelease(last) {
 			repo.insightManagement = newInsightManagementAuthority(session, keyspace)
 		}
 	}

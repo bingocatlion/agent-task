@@ -34,6 +34,7 @@
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
   - 候选 ee80ef38 实现业务域目录并增加显式审计升级。普通目录与已导入 Issue 的历史目录各使用独立升级路径。权威目录通过同分区条件写校验当前版本与名称唯一性。项目归属、报表与 API 接线仍开放。
   - 候选 2d714d99 加入 ScyllaDB 项目归属持久化。目标域预留与停用互斥，项目行条件写同时提交新归属和待归档审计。原操作可以幂等归档或在项目行记录中止后释放预留。可选目录升级沿用发布审计，项目归属与报表暂未登记 HTTP 和 SDK 路由。两组归属及迁移回归待同候选真库复验。 [Platform 复验](https://github.com/bingocatlion/agent-task/actions/runs/51237389599)
+  - 候选 997da614 对指定业务域及普通用户有权查询的范围，在读取报表证据前后复核账号、域角色、完整候选集合与项目当前版本。遇到授权变化时拒绝返回数据。平台管理员的全局或未分类范围仍缺完整项目目录，返回明确的不可用错误。项目归属目录、授权范围和 SQLite 项目查询均在精确候选 cbef3e43 的专项验收排队。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51239078884)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -68,6 +69,7 @@
   - 候选 13d0b723 的 ScyllaDB 存储分片在整组 18 分钟超时前通过 71 项，另有 4 项提前失败、3 项未产生结果。最后活跃用例启动约 11 秒，并无该用例单独卡住的证据。此次 Go 汇总未生成。下一候选按完整清单拆成三个分片，仅回传失败源文件名和行号。14 项分片校验通过，84.8% 门槛及测试超时保持。 [诊断回执](scylladb-coverage-three-shard-diagnostics-receipt.json) [同一候选 Platform 复验](https://github.com/bingocatlion/agent-task/actions/runs/51236426810)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - 候选 46f556a8 的 SQL 065 已取得普通 MySQL Run 首写回执，随后 Run 在审批前进入终态。同一候选的 ScyllaDB Worker 恢复作业在前后两个 Worker 均就绪后读取租约出错，尚未核对原 Runner 尝试的恢复。验收脚本现独立记录资源清理和业务通过状态，并增加脱敏的终态及租约错误类别，仍需真库复验确认根因。 [SQL 065 作业](https://github.com/bingocatlion/agent-task/actions/runs/51234793007/job/158256611608) [Worker 恢复作业](https://github.com/bingocatlion/agent-task/actions/runs/51234793007/job/158256611764)
   - PostgreSQL 回切授权与撤销的同提交原生 CLI 验收均通过，各 5 个测试事件，夹具均正常清理。授权核对真实 Worker 心跳和候选写入。撤销核对两套 MySQL 保持停写时，PostgreSQL 恢复写入。两套覆盖资料已核对到执行存储的确切源码路径，整仓汇总配置通过原回执复核。正式纳入同次 Platform CI 待新候选复验。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

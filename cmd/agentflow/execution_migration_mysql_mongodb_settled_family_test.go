@@ -298,7 +298,13 @@ func publishMySQLMongoFamilyFixtureNativeChildren(t *testing.T, admin *mongo.Dat
 		t.Fatal("lost the first native child attempt before settlement")
 	}
 	older.Status = "succeeded"
+	for _, node := range older.Nodes {
+		node.Status, node.Attempt = "succeeded", 1
+	}
 	if err := store.PutRun(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseRunLease(older.ID, older.OwnerInstanceID, older.Generation); err != nil {
 		t.Fatal(err)
 	}
 	root, ok = store.RunState(root.ID)

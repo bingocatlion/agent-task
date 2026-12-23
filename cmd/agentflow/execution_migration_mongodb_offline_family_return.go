@@ -25,7 +25,8 @@ func (db executionDatabase) writeMySQLMongoOfflineFamilyReturn(ctx context.Conte
 		return err
 	}
 	original := executionmongo.MySQLMongoOfflineFamilyReturn{Stage: stage, Candidate: candidate,
-		VerifiedStageSHA256: settings.verifiedStage, ReplicaSetID: settings.reverseReplicaSet}
+		VerifiedStageSHA256: settings.verifiedStage, ReplicaSetID: settings.reverseReplicaSet,
+		VerifiedNativeLineageSHA256: settings.familyHandoffVerifiedLineage}
 	open := func(ctx context.Context, consume func(*mongo.Database, *sql.DB) error) error {
 		source, closeSource, err := db.connectMongoExecution(strings.TrimSpace(os.Getenv(mongoMigrationReaderEnv)),
 			mongoMigrationReaderEnv, action, "mantis-execution-mongodb-offline-family-return")

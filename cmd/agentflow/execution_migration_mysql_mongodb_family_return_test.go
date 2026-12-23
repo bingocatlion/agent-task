@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -59,14 +60,26 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 ) {
 	ctx := t.Context()
 	testMySQLMongoFamilyHandoffPreflight(t, source, sourceReader, admin, cli, candidate, stage, forwardReceipt)
+	native := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_RETURN") == "1"
+	var nativeIDs []string
+	var lineageSHA string
+	if native {
+		nativeIDs, lineageSHA = settleMySQLMongoNativeFamilyForReturn(t, admin, cli, stage, forwardReceipt)
+	}
 	var originalUUID string
 	if err := source.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
 		t.Fatal("read the frozen original source UUID")
 	}
 	target := prepareMongoReverseCandidateFixture(t, dsn, originalUUID)
 	target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+".runner_tasks TO 'reverse_e2e_writer'@'%'")
+	if native {
+		target.exec(t, executionstorage.MongoMySQLNativeFamilyAttemptsDDL)
+		target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+"."+
+			quoteReverseCandidateFixtureName(executionstorage.MongoMySQLNativeFamilyAttemptsTable)+" TO 'reverse_e2e_writer'@'%'")
+	}
 	original := executionmongo.MySQLMongoOfflineFamilyReturn{Stage: stage, Candidate: candidate,
-		VerifiedStageSHA256: mongoReverseFixtureSHA(forwardReceipt), ReplicaSetID: mongoReverseFixtureReplicaSetID(t, admin)}
+		VerifiedStageSHA256: mongoReverseFixtureSHA(forwardReceipt), ReplicaSetID: mongoReverseFixtureReplicaSetID(t, admin),
+		VerifiedNativeLineageSHA256: lineageSHA}
 	roles := mysqlMongoHandoffFixture{admin: admin, intent: executionmongo.MySQLMongoHandoffIntent{Candidate: candidate}}
 	roles.configureReverseFenceRoles(t)
 	roles.grantMongoReverseWriteBlockInspector(t)
@@ -81,11 +94,23 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		t.Fatalf("offline return accepted MongoDB without a durable write block: %v", err)
 	}
 	roles.enableMongoReverseFixtureWriteBlock(t)
+	if native {
+		wrong := original
+		wrong.VerifiedNativeLineageSHA256 = strings.Repeat("0", 64)
+		if _, err := executionmongo.PlanMySQLMongoOfflineFamilyReturn(ctx, mongoReader, sourceReader, wrong); err == nil ||
+			!strings.Contains(err.Error(), "requires the exact independent lineage receipt") {
+			t.Fatalf("native family return accepted a foreign lineage witness: %v", err)
+		}
+	}
 	back, err := plan()
 	wantIDs := []string{myMongoFamilyChild, myMongoFamilyGrandchild, myMongoFamilyDetached, myMongoFamilyRoot}
-	if err != nil || back.Version != executionstorage.MongoMySQLReverseOfflineFamilyFormat ||
-		!slices.Equal(back.OriginalRunIDs, wantIDs) || back.Counts["runs"] != 4 || back.Counts["runner_tasks"] != 2 ||
-		back.Counts["run_dispatch_keys"] != 1 || back.Proof.AuthorizationSHA256 != "" {
+	wantVersion, wantDispatches, wantAttempts := executionstorage.MongoMySQLReverseOfflineFamilyFormat, 1, 0
+	if native {
+		wantVersion, wantDispatches, wantAttempts = executionstorage.MongoMySQLReverseNativeFamilyFormat, 2, 2
+	}
+	if err != nil || back.Version != wantVersion || !slices.Equal(back.OriginalRunIDs, wantIDs) || !slices.Equal(back.NativeRunIDs, nativeIDs) ||
+		back.Counts["runs"] != len(wantIDs)+len(nativeIDs) || back.Counts["runner_tasks"] != 2 || back.Counts["run_dispatch_keys"] != wantDispatches ||
+		back.Counts[executionstorage.MongoMySQLNativeFamilyAttemptsTable] != wantAttempts || back.Proof.AuthorizationSHA256 != "" {
 		t.Fatalf("unexpected offline settled family return plan: %+v %v", back, err)
 	}
 	intent := original.MySQLCandidateIntent(target.binding, back.Proof.SourceSHA256)
@@ -118,7 +143,11 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	if closeErr != nil {
 		t.Fatal("could not close the rollback fixture writer before the CLI stage")
 	}
-	assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks")
+	if native {
+		assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks", executionstorage.MongoMySQLNativeFamilyAttemptsTable)
+	} else {
+		assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks")
+	}
 	roles.enableMongoReverseFixtureWriteBlock(t)
 	var staged executionstorage.MongoMySQLReverseCandidateReceipt
 	stagedJSON, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseStage, back.Proof.SourceSHA256, false)
@@ -137,10 +166,14 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	}
 	reader := openReverseCandidateFixture(t, target.readerDSN)
 	defer reader.Close()
-	returned, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, stage.ProjectID,
-		executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
-	if err != nil || returned.SourceSHA256 != forward.SourceSHA256 || returned.Counts != forward.Counts {
-		t.Fatalf("the isolated MySQL return changed the exact original family export: %+v %v", returned, err)
+	if native {
+		verifyMySQLMongoNativeFamilySQL(t, target.admin, reader, intent, nativeIDs)
+	} else {
+		returned, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, stage.ProjectID,
+			executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
+		if err != nil || returned.SourceSHA256 != forward.SourceSHA256 || returned.Counts != forward.Counts {
+			t.Fatalf("the isolated MySQL return changed the exact original family export: %+v %v", returned, err)
+		}
 	}
 	var runnerRows, runtimeRows int
 	var readback struct {
@@ -168,6 +201,9 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		t.Fatalf("independent SQL verifier accepted changed physical parent evidence: %+v %v", checked, err)
 	}
 	t.Log("mongo_offline_settled_family_return=verified_and_replayed")
+	if native {
+		t.Log("mongo_native_family_return=verified_and_replayed")
+	}
 }
 
 func testMySQLMongoFamilyHandoffPreflight(t *testing.T, source, sourceReader *sql.DB, admin *mongo.Database,
@@ -273,6 +309,9 @@ func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixture
 	args[0] = "-db-action=" + action
 	args = append(args, "-"+mongoOfflineFamilyReturnFlag, "-"+mongoVerifiedStageFlag+"="+original.VerifiedStageSHA256,
 		"-"+mongoReverseReplicaSetFlag+"="+original.ReplicaSetID)
+	if original.VerifiedNativeLineageSHA256 != "" {
+		args = append(args, "-"+mongoFamilyHandoffLineageFlag+"="+original.VerifiedNativeLineageSHA256)
+	}
 	if action != migrationMongoReversePlan {
 		args = append(args, "-"+mongoReverseStageSourceFlag+"="+planSHA,
 			"-"+mongoReverseTargetUUIDFlag+"="+target.binding.ServerUUID, "-"+mongoReverseTargetDBFlag+"="+target.binding.Database,

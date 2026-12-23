@@ -202,7 +202,8 @@ func reverseOriginalMongoFilter(name string, original executionstorage.MySQLMong
 }
 
 func reverseOriginalMongoRunIDs(original executionstorage.MySQLMongoProjectSnapshot) []string {
-	if original.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion {
+	if original.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion &&
+		original.Plan.Version != executionstorage.MySQLMongoSettledFamilyExportVersion {
 		return []string{original.Plan.OriginalRunID}
 	}
 	ids := make([]string, 0, len(original.Roots))
@@ -213,7 +214,8 @@ func reverseOriginalMongoRunIDs(original executionstorage.MySQLMongoProjectSnaps
 }
 
 func reverseMongoRunFilter(field string, original executionstorage.MySQLMongoProjectSnapshot, include bool) bson.D {
-	if original.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion {
+	if original.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion &&
+		original.Plan.Version != executionstorage.MySQLMongoSettledFamilyExportVersion {
 		if include {
 			return bson.D{{Key: field, Value: original.Plan.OriginalRunID}}
 		}

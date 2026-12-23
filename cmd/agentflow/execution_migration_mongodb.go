@@ -311,8 +311,14 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if isMySQLMongoHandoffAction(action) || action == migrationMongoFamilyHandoffPreflight {
 				return
 			}
-		case mongoFamilyHandoffSourceReaderFlag, mongoFamilyHandoffLineageFlag:
+		case mongoFamilyHandoffSourceReaderFlag:
 			if action == migrationMongoFamilyHandoffPreflight {
+				return
+			}
+		case mongoFamilyHandoffLineageFlag:
+			offline := fs.Lookup(mongoOfflineFamilyReturnFlag)
+			if action == migrationMongoFamilyHandoffPreflight ||
+				offline != nil && offline.Value.String() == "true" && (action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action)) {
 				return
 			}
 		case mongoOfflineFamilyReturnFlag:

@@ -17,10 +17,11 @@ import (
 // MySQLMongoOfflineFamilyReturn pins an independent v3 stage receipt from an
 // unactivated candidate. It neither carries nor issues runtime authority.
 type MySQLMongoOfflineFamilyReturn struct {
-	Stage               MySQLMongoProjectMigration
-	Candidate           MySQLMongoCandidate
-	VerifiedStageSHA256 string
-	ReplicaSetID        string
+	Stage                       MySQLMongoProjectMigration
+	Candidate                   MySQLMongoCandidate
+	VerifiedStageSHA256         string
+	ReplicaSetID                string
+	VerifiedNativeLineageSHA256 string
 }
 
 type MongoMySQLOfflineFamilyReturnPlan struct {
@@ -29,6 +30,7 @@ type MongoMySQLOfflineFamilyReturnPlan struct {
 	Proof               executionstorage.MongoMySQLReverseSourceProof `json:"source"`
 	MongoSnapshotSHA256 string                                        `json:"mongoSnapshotSha256"`
 	OriginalRunIDs      []string                                      `json:"originalRunIds"`
+	NativeRunIDs        []string                                      `json:"nativeRunIds,omitempty"`
 	Counts              map[string]int                                `json:"counts"`
 }
 
@@ -39,6 +41,9 @@ func (intent MySQLMongoOfflineFamilyReturn) validate() error {
 	replica, err := bson.ObjectIDFromHex(intent.ReplicaSetID)
 	if err != nil || replica.IsZero() || replica.Hex() != intent.ReplicaSetID || !mongoMigrationSHA(intent.VerifiedStageSHA256) {
 		return errors.New("offline settled family return requires the exact v3 receipt hash and MongoDB replica-set ID")
+	}
+	if intent.VerifiedNativeLineageSHA256 != "" && !mongoMigrationSHA(intent.VerifiedNativeLineageSHA256) {
+		return errors.New("native family return requires the exact verified lineage receipt hash")
 	}
 	return nil
 }
@@ -51,10 +56,14 @@ func (intent MySQLMongoOfflineFamilyReturn) MySQLCandidateIntent(candidate execu
 
 func (intent MySQLMongoOfflineFamilyReturn) sourceProof(sourceSHA256 string) executionstorage.MongoMySQLReverseSourceProof {
 	stage := intent.Stage
+	format := executionstorage.MongoMySQLReverseOfflineFamilyFormat
+	if intent.VerifiedNativeLineageSHA256 != "" {
+		format = executionstorage.MongoMySQLReverseNativeFamilyFormat
+	}
 	return executionstorage.MongoMySQLReverseSourceProof{ProjectID: stage.ProjectID, ForwardBatchID: stage.BatchID,
 		OriginalMySQLIdentitySHA256: stage.SourceIdentitySHA256, OriginalMySQLSHA256: stage.SourceSHA256,
 		MongoCandidateSHA256: stage.TargetIdentitySHA256, MongoReplicaSetID: intent.ReplicaSetID,
-		OfflineStageSHA256: intent.VerifiedStageSHA256, SourceSHA256: sourceSHA256, Format: executionstorage.MongoMySQLReverseOfflineFamilyFormat}
+		OfflineStageSHA256: intent.VerifiedStageSHA256, FamilyLineageSHA256: intent.VerifiedNativeLineageSHA256, SourceSHA256: sourceSHA256, Format: format}
 }
 
 func PlanMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, original *sql.DB,
@@ -100,24 +109,26 @@ func withMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, 
 		func(uuid string, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
 			checkOriginal func(context.Context) error,
 		) error {
-			readSnapshot := func(ctx context.Context) (string, error) {
+			readSnapshot := func(ctx context.Context) (mongoOfflineFamilyReturnSnapshot, error) {
+				var zero mongoOfflineFamilyReturnSnapshot
 				if err := checkMySQLMongoNativeWriteBlock(ctx, target.execution); err != nil {
-					return "", err
+					return zero, err
 				}
-				digest, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (string, error) {
+				observed, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (mongoOfflineFamilyReturnSnapshot, error) {
 					return verifyOfflineFamilyReturnSnapshot(tx, target, intent, original, before.Collections)
 				})
 				if err != nil {
-					return "", err
+					return zero, err
 				}
-				return digest, checkMySQLMongoNativeWriteBlock(ctx, target.execution)
+				return observed, checkMySQLMongoNativeWriteBlock(ctx, target.execution)
 			}
-			digest, err := readSnapshot(ctx)
+			observed, err := readSnapshot(ctx)
 			if err != nil {
 				return err
 			}
 			proof := intent.sourceProof("")
-			digestPlan, counts, rows, err := executionstorage.BindMySQLReverseStageRowsForFormat(proof.Format, proof.DigestBinding(digest), baseline)
+			digestPlan, counts, rows, err := executionstorage.BindMySQLReverseStageRowsForFormat(proof.Format, proof.DigestBinding(observed.sha),
+				append(baseline, observed.nativeRows...))
 			if err != nil {
 				return err
 			}
@@ -130,7 +141,7 @@ func withMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, 
 				ids = append(ids, root.Root.Run.ID)
 			}
 			plan = MongoMySQLOfflineFamilyReturnPlan{Kind: "mongodb-mysql-offline-family-return-plan", Version: proof.Format,
-				Proof: proof, MongoSnapshotSHA256: digest, OriginalRunIDs: ids, Counts: counts}
+				Proof: proof, MongoSnapshotSHA256: observed.sha, OriginalRunIDs: ids, NativeRunIDs: observed.nativeIDs, Counts: counts}
 			recheck := func(ctx context.Context) error {
 				after, err := inspectMySQLMongoClosedSource(ctx, target, intent.Candidate, intent.ReplicaSetID, MongoMigrationAccount{}, false)
 				if err != nil {
@@ -146,7 +157,7 @@ func withMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, 
 				if err != nil {
 					return err
 				}
-				if confirmed != digest {
+				if confirmed.sha != observed.sha {
 					return errors.New("offline settled family MongoDB source changed before return commit")
 				}
 				return checkOriginal(ctx)
@@ -155,7 +166,7 @@ func withMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, 
 				return err
 			}
 			return consume(executionstorage.MongoMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: uuid,
-				MongoSnapshotSHA256: digest, Counts: counts, Rows: rows}, recheck)
+				MongoSnapshotSHA256: observed.sha, Counts: counts, Rows: rows}, recheck)
 		})
 	if err != nil {
 		return MongoMySQLOfflineFamilyReturnPlan{}, err
@@ -163,40 +174,53 @@ func withMySQLMongoOfflineFamilyReturn(ctx context.Context, db *mongo.Database, 
 	return plan, nil
 }
 
+type mongoOfflineFamilyReturnSnapshot struct {
+	sha        string
+	nativeRows []executionstorage.MySQLReverseStageRow
+	nativeIDs  []string
+}
+
 func verifyOfflineFamilyReturnSnapshot(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoOfflineFamilyReturn,
 	original executionstorage.MySQLMongoProjectSnapshot, collections []mysqlMongoReverseCollection,
-) (string, error) {
+) (mongoOfflineFamilyReturnSnapshot, error) {
+	var result mongoOfflineFamilyReturnSnapshot
 	if err := checkMySQLMongoRuntimeStopped(ctx, target.execution); err != nil {
-		return "", err
+		return result, err
 	}
 	if err := checkMySQLMongoRuntimeFence(ctx, target.execution, intent.Candidate.IdentitySHA256, intent.Candidate.JournalDatabase); err != nil {
-		return "", err
+		return result, err
 	}
 	if count, err := target.execution.Collection(mysqlMongoRuntimeFence).CountDocuments(ctx, bson.D{}, options.Count().SetLimit(2)); err != nil || count != 1 {
-		return "", errors.New("offline settled family return requires only the original offline runtime fence")
+		return result, errors.New("offline settled family return requires only the original offline runtime fence")
 	}
 	if decision, err := readMySQLMongoHandoff(ctx, target.journal); err != nil || decision.Kind != "" {
-		return "", errors.New("offline settled family return requires a candidate without a handoff decision")
+		return result, errors.New("offline settled family return requires a candidate without a handoff decision")
 	}
-	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent.Stage, true)
+	native := intent.VerifiedNativeLineageSHA256 != ""
+	stage, err := validateMySQLMongoProjectReceipt(ctx, target, intent.Stage, !native)
 	if err != nil {
-		return "", err
+		return result, err
 	}
 	sum, err := hashMySQLMongoReport(stage.MySQLMongoProjectReceipt)
 	if err != nil || sum != intent.VerifiedStageSHA256 || stage.Version != executionstorage.MySQLMongoSettledFamilyExportVersion ||
 		!stage.matchesFrozenSourceHistory(original.Plan) || stage.OriginalRunID != original.Plan.OriginalRunID {
-		return "", errors.New("offline settled family return differs from the exact independently verified v3 stage")
+		return result, errors.New("offline settled family return differs from the exact independently verified v3 stage")
 	}
 	if err := checkMySQLMongoReverseProjectScope(ctx, target.execution, intent.Stage.ProjectID); err != nil {
-		return "", err
+		return result, err
 	}
-	if err := requireEmptyMySQLMongoCollection(ctx, target.execution.Collection(admissionGates)); err != nil {
-		return "", errors.New("offline settled family return requires no native runtime admission history")
+	if native {
+		result.nativeRows, result.nativeIDs, err = collectMongoNativeFamilyReturn(ctx, target, original, stage, sum, intent.VerifiedNativeLineageSHA256)
+	} else {
+		if err := requireEmptyMySQLMongoCollection(ctx, target.execution.Collection(admissionGates)); err != nil {
+			return result, errors.New("offline settled family return requires no native runtime admission history")
+		}
+		err = newMongoReverseCodec(target.execution, original, executionstorage.MongoMySQLReverseOfflineFamilyFormat).checkCoverage(ctx, target.catalogVersion)
 	}
-	if err := newMongoReverseCodec(target.execution, original, executionstorage.MongoMySQLReverseOfflineFamilyFormat).
-		checkCoverage(ctx, target.catalogVersion); err != nil {
-		return "", err
+	if err != nil {
+		return result, err
 	}
 	observed, err := digestMySQLMongoReverseSnapshot(ctx, target.execution, collections)
-	return observed.SnapshotSHA256, err
+	result.sha = observed.SnapshotSHA256
+	return result, err
 }

@@ -29,6 +29,9 @@ func (intent MongoMySQLReverseHandoffIntent) Validate() error {
 	if err := intent.Stage.Validate(); err != nil {
 		return err
 	}
+	if intent.Stage.Source.Format == MongoMySQLReverseNativeFamilyFormat {
+		return errors.New("MongoDB fenced native family return has no MySQL runtime write authority")
+	}
 	candidate := intent.Stage.Candidate
 	accounts := []string{candidate.WriterAccount, candidate.ReaderAccount, intent.OperatorAccount, intent.RuntimeAccount}
 	seen := make(map[string]bool, len(accounts))
@@ -258,7 +261,7 @@ func verifyMongoMySQLHandoffStage(ctx context.Context, tx *sql.Tx,
 	if !found {
 		return zero, errors.New("MongoDB reverse handoff requires a committed MySQL candidate stage")
 	}
-	if staged.Source.Format == MongoMySQLReverseOfflineFamilyFormat {
+	if staged.Source.offlineFamily() {
 		return zero, errors.New("MongoDB offline settled family return has no MySQL runtime write authority")
 	}
 	digest, err := mysqlReverseReceiptSHA256(staged)
@@ -324,7 +327,7 @@ func checkMongoMySQLHandoffReplay(intent MongoMySQLReverseHandoffIntent, receipt
 
 func mongoMySQLDecisionMatchesStage(decision MongoMySQLReverseHandoffReceipt, stage MongoMySQLReverseCandidateReceipt) bool {
 	digest, err := mysqlReverseReceiptSHA256(stage)
-	return err == nil && stage.Source.Format != MongoMySQLReverseOfflineFamilyFormat &&
+	return err == nil && !stage.Source.offlineFamily() &&
 		validMongoMySQLStageReceiptFormat(stage) && decision.Version == stage.Version &&
 		decision.VerifiedStageSHA256 == digest && decision.Source == stage.Source &&
 		decision.MongoSnapshotSHA256 == stage.MongoSnapshotSHA256 && decision.OriginalMySQLServerSHA256 == stage.OriginalMySQLServerSHA256 &&

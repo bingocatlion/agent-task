@@ -6,13 +6,14 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|offline-native-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
 selector=TestMySQLMongoProjectMigrationOffline
 families=''
 family_return=''
+native_family_return=''
 family_return_dsn=''
 forward_handoff=''
 approved_insight_handoff=''
@@ -51,6 +52,7 @@ case "$mode" in
     ;;
   forward-settled-families) families=1 ;;
   offline-settled-family-return) families=1; family_return=1 ;;
+  offline-native-family-return) families=1; family_return=1; native_family_return=1 ;;
   reverse) reverse_stage=1 ;;
   reverse-native-issue) reverse_stage=native-issue-dispatch ;;
   reverse-native-issue-authorize)
@@ -460,6 +462,7 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI="$cli" MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SETTLED_FAMILIES="$families" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_OFFLINE_FAMILY_RETURN_DSN="$family_return_dsn" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_RETURN="$native_family_return" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_SOURCE_CASE="$frozen_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MR_REPOSITORY_ANCHORS="$repository_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP="$historical_report" \
@@ -479,14 +482,14 @@ if [[ -n $cli && $test_status == 0 ]]; then
     go tool cover -func="$scratch/cli-coverage.out" >"$scratch/cli-functions.txt"
   fi
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" "$forward_handoff" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" "$forward_handoff" "$native_family_return" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return, forward_handoff = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return, forward_handoff, native_family_return = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others, build_locations = set(), set()
@@ -495,6 +498,7 @@ build_location = re.compile(
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 family_handoff_preflight_witnesses = 0
+native_family_return_witnesses = 0
 expected_family_lineage_phases = [
     "original-stage", "original-tamper", "pristine-lineage", "native-dispatch", "native-first-attempt",
     "native-first-settlement", "native-next-attempt", "mixed-lineage", "native-tamper", "native-restoration",
@@ -514,7 +518,7 @@ provision_concurrent = re.compile(
     rf"worker1={provision_worker_outcome} worker2={provision_worker_outcome} receipt=(exact|different|unavailable)\s*"
 )
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -536,6 +540,8 @@ with (directory / "test.jsonl").open() as stream:
                 family_stage_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test\.go:\d+: mongo_offline_settled_family_return=verified_and_replayed\s*", output):
                 family_return_witnesses += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_family_return_test\.go:[0-9]+: mongo_native_family_return=verified_and_replayed[ \t]*\n?", output):
+                native_family_return_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb_family_return_test\.go:\d+: mongo_family_handoff_preflight=verified_without_authorization\s*", output):
                 family_handoff_preflight_witnesses += 1
             if families and not family_return and (match := family_lineage_phase.fullmatch(output)):
@@ -577,6 +583,7 @@ passed = passed and family_witnesses == (1 if forward and not families else 0)
 passed = passed and family_handoff_preflight_witnesses == (1 if family_return else 0)
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
+passed = passed and native_family_return_witnesses == (1 if native_family_return else 0)
 if families and not family_return:
     passed = passed and family_lineage_phases == expected_family_lineage_phases
 passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
@@ -796,6 +803,10 @@ elif families:
             "agentflow/cmd/agentflow/execution_migration_mongodb_family_handoff.go",
             "agentflow/internal/runstore/mongodb/mysql_migration_family_handoff.go",
         }))
+    if native_family_return:
+        native_family_codec = "agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"
+        test_targets.add(native_family_codec)
+        cli_files.update(summarize_profile(directory / "cli-coverage.out", {native_family_codec}))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
                     "agentflow/internal/executionstorage/mysql_migration_settled_family.go",
@@ -836,6 +847,8 @@ if reverse_handoff:
 if family_return:
     summary["offline_settled_family_return_verified_and_replayed"] = family_return_witnesses == 1
     summary["settled_family_handoff_preflight_without_authorization"] = family_handoff_preflight_witnesses == 1
+    if native_family_return:
+        summary["fenced_native_family_return_verified_and_replayed"] = native_family_return_witnesses == 1
 elif families:
     summary["settled_family_stage_verified_and_replayed"] = family_stage_witnesses == 1
     summary["settled_family_lineage_phases"] = family_lineage_phases

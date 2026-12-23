@@ -77,7 +77,20 @@ func VerifyMySQLMongoFamilyLineage(ctx context.Context, db *mongo.Database, cand
 func verifyMySQLMongoFamilyLineage(ctx context.Context, db *mongo.Database, stage mysqlMongoVerifiedStage,
 	verifiedStage string,
 ) (MySQLMongoFamilyLineageReceipt, error) {
-	var zero MySQLMongoFamilyLineageReceipt
+	lineage, err := readMySQLMongoFamilyLineage(ctx, db, stage, verifiedStage)
+	return lineage.receipt, err
+}
+
+type mysqlMongoNativeFamilyLineage struct {
+	receipt  MySQLMongoFamilyLineageReceipt
+	runs     map[string]mongoFamilyNativeRun
+	attempts map[string]childRunReceipt
+}
+
+func readMySQLMongoFamilyLineage(ctx context.Context, db *mongo.Database, stage mysqlMongoVerifiedStage,
+	verifiedStage string,
+) (mysqlMongoNativeFamilyLineage, error) {
+	var zero mysqlMongoNativeFamilyLineage
 	proof := stage.proof.families
 	keys := make([]dispatchID, 0, len(proof.dispatches))
 	for _, command := range proof.dispatches {
@@ -113,7 +126,11 @@ func verifyMySQLMongoFamilyLineage(ctx context.Context, db *mongo.Database, stag
 	if err != nil {
 		return zero, err
 	}
-	return witnessMongoFamilyNativeAttempts(stage, verifiedStage, graphSHA, runs, attempts, dispatches)
+	receipt, err := witnessMongoFamilyNativeAttempts(stage, verifiedStage, graphSHA, runs, attempts, dispatches)
+	if err != nil {
+		return zero, err
+	}
+	return mysqlMongoNativeFamilyLineage{receipt: receipt, runs: runs, attempts: attempts}, nil
 }
 
 // Dispatch and child publication increment database-local locks on the

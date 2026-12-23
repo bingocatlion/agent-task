@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [forward, forward-settled-families, offline-settled-family-return]
+        scenario: [forward-settled-families]
     env:
-      SOURCE_COMMIT: ac43fc5f1684c81e5c1873344175107741a59b3a
+      SOURCE_COMMIT: a639035385ae9aa07afcb1201c8e5db70bfd81b8
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1

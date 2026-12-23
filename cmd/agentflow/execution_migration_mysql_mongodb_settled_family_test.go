@@ -4,9 +4,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -151,13 +153,161 @@ func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin,
 		testMySQLMongoOfflineFamilyReturn(t, returnDSN, source, reader, admin, verifier, cli, candidate, intent, plan, out)
 		return
 	}
+	archivedRun := bson.D{{Key: "_id", Value: myMongoFamilyGrandchild}}
+	var original bson.Raw
+	if err := admin.Collection("execution_run_snapshots").FindOne(ctx, archivedRun).Decode(&original); err != nil {
+		t.Fatal(err)
+	}
 	if result, err := admin.Collection("execution_run_snapshots").UpdateOne(ctx,
-		bson.D{{Key: "_id", Value: myMongoFamilyGrandchild}}, bson.D{{Key: "$set", Value: bson.D{{Key: "parent_run_id", Value: myMongoFamilyRoot}}}}); err != nil ||
+		archivedRun, bson.D{{Key: "$set", Value: bson.D{{Key: "parent_run_id", Value: myMongoFamilyRoot}}}}); err != nil ||
 		result.ModifiedCount != 1 {
 		t.Fatalf("could not simulate candidate family lineage drift: %v", err)
 	}
 	reject(migrationMongoVerifyAction, mongoMigrationInvalidFixtureSecret, "native candidate data differs")
+	lineageFlags := []string{"-" + mongoVerifyFamilyLineageFlag, fmt.Sprintf("-%s=%x", mongoVerifiedStageFlag, sha256.Sum256(out))}
+	reject(migrationMongoVerifyAction, mongoMigrationInvalidFixtureSecret, "original native bytes differ", lineageFlags...)
+	if result, err := admin.Collection("execution_run_snapshots").ReplaceOne(ctx, archivedRun, original); err != nil || result.ModifiedCount != 1 {
+		t.Fatalf("could not restore the exact archived candidate family: %v", err)
+	}
+	testMySQLMongoFamilyLineageCLI(t, admin, run, lineageFlags, receipt.NativeSHA256)
 	t.Log("mongo_forward_settled_family=staged_verified_replayed")
+}
+
+func testMySQLMongoFamilyLineageCLI(t *testing.T, admin *mongo.Database,
+	run func(string, string, ...string) ([]byte, error), flags []string, originalSHA string,
+) {
+	t.Helper()
+	ctx := t.Context()
+	read := func(current, history int) []byte {
+		t.Helper()
+		raw, err := run(migrationMongoVerifyAction, mongoMigrationInvalidFixtureSecret, flags...)
+		var witness executionmongo.MySQLMongoFamilyLineageReceipt
+		if err != nil || json.Unmarshal(raw, &witness) != nil || witness.Kind != "mysql-mongodb-settled-family-lineage" || witness.Version != 1 ||
+			witness.ProjectID != myMongoFamilyProject || witness.VerifiedStageSHA256 != strings.TrimPrefix(flags[1], "-"+mongoVerifiedStageFlag+"=") ||
+			witness.OriginalNativeSHA256 != originalSHA || witness.OriginalRoots != 1 || witness.OriginalChildren != 3 ||
+			witness.NativeCurrentChildren != current || witness.NativeHistoricalChildren != history || len(witness.NativeLineageSHA256) != 64 {
+			t.Fatalf("unexpected archived/native family witness: %+v %v", witness, err)
+		}
+		return raw
+	}
+	reject := func(message string, extra ...string) {
+		t.Helper()
+		if raw, err := run(migrationMongoVerifyAction, mongoMigrationInvalidFixtureSecret, extra...); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), message) {
+			t.Fatalf("expected safe family witness refusal for %q: %v", message, err)
+		}
+	}
+	read(0, 0)
+	reject("exact verified v3 stage SHA-256", flags[0])
+	reject("differs from the exact independently verified v3 stage", flags[0], "-"+mongoVerifiedStageFlag+"="+strings.Repeat("0", 64))
+	reject("cannot be used with", flags[0], flags[1], "-"+mongoVerifyFrozenSourceFlag)
+
+	// Use the real fixed lifecycle on this disposable candidate through the
+	// fixture DBA. The v3 handoff and ordinary runtime still have no write grant.
+	current := publishMySQLMongoFamilyFixtureNativeChildren(t, admin)
+	first := read(1, 1)
+	if replay := read(1, 1); !bytes.Equal(first, replay) {
+		t.Fatal("independent native family witness changed on the exact same snapshot")
+	}
+	receipts := admin.Collection("execution_run_children")
+	filter := bson.D{{Key: "child_run_id", Value: current.ID}}
+	var receipt bson.Raw
+	if err := receipts.FindOne(ctx, filter).Decode(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := receipts.UpdateOne(ctx, filter, bson.D{{Key: "$set", Value: bson.D{{Key: "workspace_run_id", Value: myMongoFamilyRoot}}}}); err != nil || result.ModifiedCount != 1 {
+		t.Fatalf("could not substitute an archived workspace into the native attempt: %v", err)
+	}
+	reject("native attempt crosses the original archive boundary", flags...)
+	if result, err := receipts.DeleteOne(ctx, filter); err != nil || result.DeletedCount != 1 {
+		t.Fatalf("could not withdraw the native attempt receipt: %v", err)
+	}
+	reject("native child is missing its attempt receipt", flags...)
+	if _, err := receipts.InsertOne(ctx, receipt); err != nil {
+		t.Fatal(err)
+	}
+	if restored := read(1, 1); !bytes.Equal(first, restored) {
+		t.Fatal("independent native family witness changed after exact receipt restoration")
+	}
+}
+
+func publishMySQLMongoFamilyFixtureNativeChildren(t *testing.T, admin *mongo.Database) domain.Run {
+	t.Helper()
+	const runnerID = "family-native-fixture-runner"
+	const instance = "family-native-fixture-worker"
+	const rootID = "family-new-native-root"
+	const nodeID = "first"
+	ctx := t.Context()
+	runs, err := executionmongo.OpenRunsRepo(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners, err := executionmongo.OpenRunnersRepo(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runners.RegisterRunner(domain.Runner{ID: runnerID, Status: domain.RunnerStatusOnline,
+		SessionTokenHash: strings.Repeat("b", 64)}, false); err != nil {
+		t.Fatal(err)
+	}
+	store, err := executionmongo.NewFixedTargetLifecycle(runs, executionmongo.FixedTargetSettings{PlatformRunnerIDs: []string{runnerID}, PlatformRunLimit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := executionmongo.OpenWorkflowsRepo(ctx, admin, executionmongo.WorkflowLookups{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootWorkflow, foundRoot := catalog.Workflow("mysql-family-root-workflow")
+	childWorkflow, foundChild := catalog.Workflow("mysql-family-child-workflow")
+	if !foundRoot || !foundChild || len(childWorkflow.Nodes) != 1 {
+		t.Fatal("native family fixture lost its staged workflow anchors")
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	root := domain.Run{ID: rootID, WorkflowID: rootWorkflow.ID, WorkflowSnapshot: rootWorkflow, Status: "running",
+		OwnerInstanceID: instance, Generation: 1, LeaseUntil: now.Add(2 * time.Minute), CreatedAt: now, UpdatedAt: now,
+		ExecutionContext: domain.TelemetryContext{ProjectID: myMongoFamilyProject, ResponsibleUserID: myMongoFixtureUser, RunID: rootID,
+			TraceID: rootID, ExecutionPinned: true, ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID,
+			RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared},
+		Nodes:  map[string]*domain.NodeRun{nodeID: {NodeID: nodeID, Status: "running", Attempt: 1, StartedAt: now}},
+		Events: []domain.RunEvent{{ID: "family-native-start", RunID: rootID, Type: "run.started", Timestamp: now}},
+	}
+	root, created, err := store.CreateDispatchedRunContext(ctx, root, runstore.Dispatch{ProjectID: myMongoFamilyProject,
+		DispatchKey: "family-native-dispatch", Fingerprint: strings.Repeat("b", 64)})
+	if err != nil || !created || root.AdmissionState != "held" {
+		t.Fatalf("could not dispatch the new native family root: %t %v", created, err)
+	}
+	proposed := domain.Run{WorkflowID: childWorkflow.ID, WorkflowSnapshot: childWorkflow, Status: "running",
+		ExecutionContext: root.ExecutionContext,
+		Nodes:            map[string]*domain.NodeRun{childWorkflow.Nodes[0].ID: {NodeID: childWorkflow.Nodes[0].ID, Status: "pending"}}}
+	proposed.ExecutionContext.ParentRunID, proposed.ExecutionContext.ParentNodeID, proposed.ExecutionContext.WorkspaceRunID = root.ID, nodeID, root.ID
+	older, created, err := store.CreateOrAttachChildRun(ctx, proposed, root.OwnerInstanceID, root.Generation, 1)
+	if err != nil || !created {
+		t.Fatalf("could not publish the first native child attempt: %t %v", created, err)
+	}
+	if err := store.TryAcquireRunLease(older.ID, instance, older.Generation, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	older, ok := store.RunState(older.ID)
+	if !ok {
+		t.Fatal("lost the first native child attempt before settlement")
+	}
+	older.Status = "succeeded"
+	if err := store.PutRun(older); err != nil {
+		t.Fatal(err)
+	}
+	root, ok = store.RunState(root.ID)
+	if !ok || root.Nodes[nodeID] == nil || root.Nodes[nodeID].ChildRunID != older.ID {
+		t.Fatal("lost the native parent pointer before publishing the next attempt")
+	}
+	root.Nodes[nodeID].ChildRunID, root.Nodes[nodeID].Attempt = "", 2
+	if err := store.PutRun(root); err != nil {
+		t.Fatal(err)
+	}
+	current, created, err := store.CreateOrAttachChildRun(ctx, proposed, root.OwnerInstanceID, root.Generation, 2)
+	if err != nil || !created || current.ID == older.ID || current.ExecutionContext.WorkspaceRunID != root.ID {
+		t.Fatalf("could not publish an independent second native child attempt: %t %v", created, err)
+	}
+	return current
 }
 
 func checkMySQLMongoFamilyNormalReads(t *testing.T, db *mongo.Database) {

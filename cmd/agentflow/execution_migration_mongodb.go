@@ -57,6 +57,7 @@ const (
 	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
 	mongoIssueReportHistoryFlag    = "db-mongodb-include-issue-report-history"
 	mongoSettledFamiliesFlag       = "db-mongodb-include-settled-families"
+	mongoVerifyFamilyLineageFlag   = "db-mongodb-verify-settled-family-lineage"
 	mongoOfflineFamilyReturnFlag   = "db-mongodb-offline-settled-family-return"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
 	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
@@ -94,6 +95,7 @@ type mysqlMongoMigrationFlags struct {
 	includeIssueRoster                                         bool
 	includeIssueReportHistory                                  bool
 	includeSettledFamilies                                     bool
+	verifyFamilyLineage                                        bool
 	offlineFamilyReturn                                        bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
@@ -137,6 +139,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
+	fs.BoolVar(&settings.verifyFamilyLineage, mongoVerifyFamilyLineageFlag, false, "verify original v3 archives and native child attempt lineage in the isolated candidate")
 	fs.BoolVar(&settings.offlineFamilyReturn, mongoOfflineFamilyReturnFlag, false, "return an independently verified, unactivated settled MongoDB Run family to isolated MySQL")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
@@ -191,6 +194,8 @@ func isMySQLMongoReverseCandidateAction(action string) bool {
 
 func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 	migration := isMySQLMongoMigrationAction(action)
+	lineage := fs.Lookup(mongoVerifyFamilyLineageFlag)
+	verifyLineage := lineage != nil && lineage.Value.String() == "true"
 	if migration && fs.NArg() != 0 {
 		return fmt.Errorf("%s does not accept positional arguments", action)
 	}
@@ -214,6 +219,14 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 		}
+		if verifyLineage {
+			switch option.Name {
+			case mongoVerifyFrozenSourceFlag, mongoFrozenInsightCoverageFlag, mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag,
+				mongoFrozenInsightReplayEvidenceFlag, mongoHistoricalMRMetricsFlag:
+				result = fmt.Errorf("-%s cannot be used with -%s", option.Name, mongoVerifyFamilyLineageFlag)
+				return
+			}
+		}
 		switch option.Name {
 		case "db-driver", "db-action":
 			return
@@ -227,6 +240,10 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 		case mongoVerifyFrozenSourceFlag:
+			if action == migrationMongoVerifyAction {
+				return
+			}
+		case mongoVerifyFamilyLineageFlag:
 			if action == migrationMongoVerifyAction {
 				return
 			}
@@ -281,7 +298,11 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action == migrationMongoStageAction || action == migrationMongoVerifyAction || isMySQLMongoHandoffAction(action) {
 				return
 			}
-		case mongoRuntimeAccountFlag, mongoVerifiedStageFlag:
+		case mongoVerifiedStageFlag:
+			if isMySQLMongoHandoffAction(action) || (action == migrationMongoVerifyAction && verifyLineage) {
+				return
+			}
+		case mongoRuntimeAccountFlag:
 			if isMySQLMongoHandoffAction(action) {
 				return
 			}
@@ -390,6 +411,13 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 			Kind: "mysql-mongodb-candidate-identity", Version: 1, Database: settings.database, JournalDatabase: settings.journal,
 			CandidateIdentitySHA256: identity,
 		})
+	}
+	if action == migrationMongoVerifyAction && settings.verifyFamilyLineage {
+		receipt, err := executionmongo.VerifyMySQLMongoFamilyLineage(ctx, target, candidate, intent, settings.verifiedStage)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
 	}
 	if action == migrationMongoVerifyAction && settings.verifyFrozenInsightCoverage {
 		receipt, err := executionmongo.VerifyMySQLMongoFrozenInsightCoverage(ctx, target, candidate, intent, openMySQLMongoExportSource)

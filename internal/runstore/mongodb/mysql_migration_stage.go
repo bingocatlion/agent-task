@@ -624,25 +624,32 @@ func mysqlMongoProofRunID(row executionstorage.MySQLMongoProofRow, version int) 
 }
 
 func digestMySQLMongoNative(ctx context.Context, db *mongo.Database, version int) (string, error) {
+	return digestFilteredMySQLMongoNative(ctx, db, version, nil, nil)
+}
+
+func digestFilteredMySQLMongoNative(ctx context.Context, db *mongo.Database, version int, selectRows func(string) bson.D,
+	projectRow func(string, bson.Raw) (bson.Raw, error),
+) (string, error) {
 	digest := sha256.New()
 	writer := json.NewEncoder(digest)
 	for _, name := range mysqlMongoNativeProofCollections(version) {
 		if err := writer.Encode(name); err != nil {
 			return "", err
 		}
-		cursor, err := db.Collection(name).Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
-		if err != nil {
-			return "", err
+		filter := bson.D{}
+		if selectRows != nil {
+			filter = selectRows(name)
 		}
-		for cursor.Next(ctx) {
-			if err := writer.Encode([]byte(cursor.Current)); err != nil {
-				cursor.Close(ctx)
-				return "", err
+		if err := walkMongoReverseDocuments(ctx, db, name, filter, func(raw bson.Raw) error {
+			if projectRow != nil {
+				var err error
+				raw, err = projectRow(name, raw)
+				if err != nil {
+					return err
+				}
 			}
-		}
-		err = cursor.Err()
-		cursor.Close(ctx)
-		if err != nil {
+			return writer.Encode([]byte(raw))
+		}); err != nil {
 			return "", err
 		}
 	}

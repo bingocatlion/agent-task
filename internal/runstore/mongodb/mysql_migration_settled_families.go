@@ -134,6 +134,9 @@ func (proof mysqlMongoFamilyProof) verifyNative(ctx context.Context, db *mongo.D
 	if err := verifyMySQLMongoIssueDispatchRuns(ctx, db, runIDs); err != nil {
 		return err
 	}
+	if err := requireEmptyMySQLMongoCollection(ctx, db.Collection(runChildren)); err != nil {
+		return errors.New("MongoDB offline settled family candidate contains native child attempt receipts")
+	}
 	if err := requireEmptyMySQLMongoCollection(ctx, db.Collection(issueDispatchReceipts)); err != nil {
 		return errors.New("MongoDB settled family candidate contains unrelated Issue dispatch commands")
 	}

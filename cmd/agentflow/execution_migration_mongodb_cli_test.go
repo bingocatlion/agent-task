@@ -125,7 +125,7 @@ func mysqlMongoMigrationCLIArgs(action string, candidate executionmongo.MySQLMon
 			"-" + mongoJournalDatabaseFlag + "=" + candidate.JournalDatabase}
 	case migrationMongoStageAction, migrationMongoVerifyAction, migrationMongoHandoffVerify,
 		string(executionmongo.AuthorizeMySQLMongoHandoff), string(executionmongo.AbortMySQLMongoHandoff),
-		migrationMongoProvisionInsight, migrationMongoVerifyInsightProvision:
+		migrationMongoProvisionInsight, migrationMongoVerifyInsightProvision, migrationMongoFamilyHandoffPreflight:
 		return []string{"-db-action=" + action, "-db-driver=mongodb",
 			"-db-project=" + intent.ProjectID, "-db-migration-batch=" + intent.BatchID, "-db-migration-source-sha256=" + intent.SourceSHA256,
 			"-" + mongoSourceIdentityFlag + "=" + intent.SourceIdentitySHA256, "-" + mongoCandidateIdentityFlag + "=" + intent.TargetIdentitySHA256,
@@ -169,14 +169,18 @@ func (cli *mysqlMongoMigrationFixtureCLI) environment(action, source string) []s
 	switch action {
 	case migrationMongoStageAction:
 		stager = cli.stager
-	case migrationMongoVerifyAction, migrationMongoIdentityAction:
+	case migrationMongoVerifyAction, migrationMongoIdentityAction, migrationMongoFamilyHandoffPreflight:
 		reader = cli.reader
 	}
-	return []string{
+	env := []string{
 		"AGENTFLOW_MYSQL_DSN=" + mongoMigrationInvalidFixtureSecret, "MANTIS_EXECUTION_MONGODB_URI=" + mongoMigrationInvalidFixtureSecret,
 		"MANTIS_EXECUTION_MONGODB_MIGRATION_URI=" + mongoMigrationInvalidFixtureSecret, "MANTIS_MONGODB_URI=", "MANTIS_MONGODB_DATABASE=",
 		mongoMigrationSourceEnv + "=" + source, mongoMigrationStagerEnv + "=" + stager, mongoMigrationReaderEnv + "=" + reader,
 	}
+	if action == migrationMongoFamilyHandoffPreflight {
+		env = append(env, mongoMigrationHandoffEnv+"="+cli.stager)
+	}
+	return env
 }
 
 func (cli *mysqlMongoMigrationFixtureCLI) run(ctx context.Context, action string, intent executionmongo.MySQLMongoProjectMigration,

@@ -16,7 +16,27 @@ import (
 func WithMySQLMongoOfflineFamilyBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
-	if consume == nil || intent.BatchID == "" || !migrationDigestPattern.MatchString(intent.CandidateSHA256) {
+	if consume == nil {
+		return errors.New("offline settled family baseline requires an exact source and candidate binding")
+	}
+	return withMySQLMongoBoundedFamilyBaseline(ctx, source, intent, "", consume)
+}
+
+// WithMySQLMongoFamilyHandoffBaseline uses the dedicated, explicitly named
+// source reader while the original instance remains durably frozen and locked.
+func WithMySQLMongoFamilyHandoffBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, sourceReader string,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	if sourceReader == "" || consume == nil {
+		return errors.New("MongoDB family handoff requires the exact original MySQL source reader")
+	}
+	return withMySQLMongoBoundedFamilyBaseline(ctx, source, intent, sourceReader, consume)
+}
+
+func withMySQLMongoBoundedFamilyBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource, sourceReader string,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	if intent.BatchID == "" || !migrationDigestPattern.MatchString(intent.CandidateSHA256) {
 		return errors.New("offline settled family baseline requires an exact source and candidate binding")
 	}
 	history := MySQLMongoOfflineHistory{SettledFamilies: true}
@@ -24,6 +44,12 @@ func WithMySQLMongoOfflineFamilyBaseline(ctx context.Context, source *sql.DB, in
 		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
 			if err := checkMySQLMongoSourceAccount(ctx, conn); err != nil {
 				return err
+			}
+			if sourceReader != "" {
+				var actual string
+				if err := conn.QueryRowContext(ctx, "SELECT CURRENT_USER()").Scan(&actual); err != nil || actual != sourceReader {
+					return errors.New("MongoDB family handoff requires the exact original MySQL source reader")
+				}
 			}
 			if err := checkMySQLMongoHandoffBinding(ctx, conn, intent); err != nil {
 				return err

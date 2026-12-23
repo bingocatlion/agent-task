@@ -96,6 +96,7 @@ type mysqlMongoMigrationFlags struct {
 	includeIssueReportHistory                                  bool
 	includeSettledFamilies                                     bool
 	verifyFamilyLineage                                        bool
+	familyHandoffSourceReader, familyHandoffVerifiedLineage    string
 	offlineFamilyReturn                                        bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
@@ -140,6 +141,8 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
 	fs.BoolVar(&settings.verifyFamilyLineage, mongoVerifyFamilyLineageFlag, false, "verify original v3 archives and native child attempt lineage in the isolated candidate")
+	fs.StringVar(&settings.familyHandoffSourceReader, mongoFamilyHandoffSourceReaderFlag, "", "exact original MySQL source reader CURRENT_USER() account")
+	fs.StringVar(&settings.familyHandoffVerifiedLineage, mongoFamilyHandoffLineageFlag, "", "SHA-256 of the independent v3 family lineage receipt including its newline")
 	fs.BoolVar(&settings.offlineFamilyReturn, mongoOfflineFamilyReturnFlag, false, "return an independently verified, unactivated settled MongoDB Run family to isolated MySQL")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
@@ -166,7 +169,8 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 
 func isMySQLMongoMigrationAction(action string) bool {
 	switch action {
-	case migrationMongoPlanAction, migrationMongoIdentityAction, migrationMongoStageAction, migrationMongoVerifyAction, migrationMongoReverseCandidateInit:
+	case migrationMongoPlanAction, migrationMongoIdentityAction, migrationMongoStageAction, migrationMongoVerifyAction,
+		migrationMongoReverseCandidateInit, migrationMongoFamilyHandoffPreflight:
 		return true
 	default:
 		return isMySQLMongoHandoffAction(action)
@@ -295,15 +299,19 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 		case "db-migration-batch", "db-migration-source-sha256", mongoSourceIdentityFlag,
 			mongoCandidateIdentityFlag, mongoAdminAccountFlag, mongoStagerAccountFlag, mongoReaderAccountFlag:
-			if action == migrationMongoStageAction || action == migrationMongoVerifyAction || isMySQLMongoHandoffAction(action) {
+			if action == migrationMongoStageAction || action == migrationMongoVerifyAction || action == migrationMongoFamilyHandoffPreflight || isMySQLMongoHandoffAction(action) {
 				return
 			}
 		case mongoVerifiedStageFlag:
-			if isMySQLMongoHandoffAction(action) || (action == migrationMongoVerifyAction && verifyLineage) {
+			if isMySQLMongoHandoffAction(action) || action == migrationMongoFamilyHandoffPreflight || (action == migrationMongoVerifyAction && verifyLineage) {
 				return
 			}
 		case mongoRuntimeAccountFlag:
-			if isMySQLMongoHandoffAction(action) {
+			if isMySQLMongoHandoffAction(action) || action == migrationMongoFamilyHandoffPreflight {
+				return
+			}
+		case mongoFamilyHandoffSourceReaderFlag, mongoFamilyHandoffLineageFlag:
+			if action == migrationMongoFamilyHandoffPreflight {
 				return
 			}
 		case mongoOfflineFamilyReturnFlag:
@@ -360,6 +368,9 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 		return fmt.Errorf("%s requires two distinct exact database names via -%s and -%s", action, mongoCandidateDatabaseFlag, mongoJournalDatabaseFlag)
 	}
 	db.mongoDatabase = settings.database
+	if action == migrationMongoFamilyHandoffPreflight {
+		return db.writeMySQLMongoFamilyHandoffPreflight(ctx, out)
+	}
 	targetEnv := mongoMigrationReaderEnv
 	if action == migrationMongoStageAction {
 		targetEnv = mongoMigrationStagerEnv

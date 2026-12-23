@@ -58,6 +58,7 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	forwardReceipt []byte,
 ) {
 	ctx := t.Context()
+	testMySQLMongoFamilyHandoffPreflight(t, source, sourceReader, admin, cli, candidate, stage, forwardReceipt)
 	var originalUUID string
 	if err := source.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
 		t.Fatal("read the frozen original source UUID")
@@ -167,6 +168,99 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		t.Fatalf("independent SQL verifier accepted changed physical parent evidence: %+v %v", checked, err)
 	}
 	t.Log("mongo_offline_settled_family_return=verified_and_replayed")
+}
+
+func testMySQLMongoFamilyHandoffPreflight(t *testing.T, source, sourceReader *sql.DB, admin *mongo.Database,
+	cli *mysqlMongoMigrationFixtureCLI, candidate executionmongo.MySQLMongoCandidate, stage executionmongo.MySQLMongoProjectMigration,
+	forwardReceipt []byte,
+) {
+	t.Helper()
+	var sourceAccount, sourceUUID string
+	if err := sourceReader.QueryRowContext(t.Context(), "SELECT CURRENT_USER(), @@GLOBAL.server_uuid").Scan(&sourceAccount, &sourceUUID); err != nil {
+		t.Fatal("could not identify the dedicated frozen MySQL source reader")
+	}
+	stageSHA := mongoReverseFixtureSHA(forwardReceipt)
+	lineage, err := cli.run(t.Context(), migrationMongoVerifyAction, stage, mongoMigrationInvalidFixtureSecret,
+		"-"+mongoVerifyFamilyLineageFlag, "-"+mongoVerifiedStageFlag+"="+stageSHA)
+	if err != nil {
+		t.Fatalf("independent verifier did not attest to the pristine v3 lineage: %v", err)
+	}
+	stager, _ := mongoMigrationFixtureClient(t, cli.stager, candidate.Database)
+	handoff := executionmongo.MySQLMongoHandoffIntent{Stage: stage, Candidate: candidate, VerifiedStageSHA256: stageSHA,
+		RuntimeAccount: executionmongo.MongoMigrationAccount{User: mongoHandoffFixtureRuntime, Database: "admin"}}
+	intent := executionmongo.MySQLMongoFamilyHandoffPreflightIntent{Handoff: handoff, SourceReaderAccount: sourceAccount,
+		VerifiedLineageSHA256: mongoReverseFixtureSHA(lineage)}
+	fixture := mysqlMongoHandoffFixture{client: cli, admin: admin, stage: stager, intent: handoff,
+		journal: admin.Client().Database(candidate.JournalDatabase).Collection(myMongoFixtureJournal)}
+	preflight := func(client *mysqlMongoMigrationFixtureCLI, request executionmongo.MySQLMongoFamilyHandoffPreflightIntent) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		return client.run(ctx, migrationMongoFamilyHandoffPreflight, request.Handoff.Stage, cli.source,
+			"-"+mongoRuntimeAccountFlag+"="+mongoMigrationFixtureAccount(request.Handoff.RuntimeAccount),
+			"-"+mongoVerifiedStageFlag+"="+request.Handoff.VerifiedStageSHA256,
+			"-"+mongoFamilyHandoffSourceReaderFlag+"="+request.SourceReaderAccount,
+			"-"+mongoFamilyHandoffLineageFlag+"="+request.VerifiedLineageSHA256)
+	}
+	reject := func(client *mysqlMongoMigrationFixtureCLI, request executionmongo.MySQLMongoFamilyHandoffPreflightIntent, reason string) {
+		t.Helper()
+		if raw, err := preflight(client, request); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected v3 family handoff preflight to refuse with %q: %v", reason, err)
+		}
+		fixture.assertDecisionCount(t, 0)
+	}
+	reject(cli, intent, "privileges outside its dedicated scope")
+	readOnlyRole := fixture.createRole(t, "fixture_mongo_family_readonly_stager", fixture.commonPrivileges())
+	if err := admin.Client().Database(candidate.Stager.Database).RunCommand(t.Context(),
+		bson.D{{Key: "updateUser", Value: candidate.Stager.User}, {Key: "roles", Value: readOnlyRole},
+			{Key: "writeConcern", Value: mongoHandoffFixtureMajority()}}).Err(); err != nil {
+		t.Fatal("could not remove the disposable stager's journal insert privilege")
+	}
+	reject(cli, intent, "dedicated append-only journal privilege")
+	fixture.narrowStager(t)
+	wrongWriter := *cli
+	wrongWriter.stager = cli.reader
+	reject(&wrongWriter, intent, "exact dedicated operation login")
+	wrongReader := *cli
+	wrongReader.reader = cli.stager
+	reject(&wrongReader, intent, "exact dedicated operation login")
+	wrongSource := intent
+	wrongSource.SourceReaderAccount = "other-reader@%"
+	reject(cli, wrongSource, "exact original MySQL source reader")
+	badBinding := intent
+	badBinding.Handoff.Stage.BatchID += "-other"
+	reject(cli, badBinding, "source binding differs")
+	badStage := intent
+	badStage.Handoff.VerifiedStageSHA256 = strings.Repeat("0", 64)
+	reject(cli, badStage, "differs from the exact verified v3 stage")
+	badLineage := intent
+	badLineage.VerifiedLineageSHA256 = strings.Repeat("0", 64)
+	reject(cli, badLineage, "differs from the exact independent lineage receipt")
+	mysqlExecFixture(t, source, "RESET PERSIST IF EXISTS super_read_only")
+	reject(cli, intent, "requires persisted MySQL super_read_only")
+	mysqlExecFixture(t, source, "SET PERSIST super_read_only = ON")
+
+	gate := admin.Collection("execution_admission_gates")
+	gateID := bson.D{{Key: "_id", Value: "fixture-unexpected-admission-gate"}}
+	if _, err := gate.InsertOne(t.Context(), append(gateID, bson.E{Key: "version", Value: 1})); err != nil {
+		t.Fatal("could not simulate unexpected candidate runtime data")
+	}
+	reject(cli, intent, "candidate contains data outside the one-project handoff")
+	if result, err := gate.DeleteOne(t.Context(), gateID); err != nil || result.DeletedCount != 1 {
+		t.Fatal("could not restore the isolated candidate before preflight")
+	}
+	raw, err := preflight(cli, intent)
+	var receipt executionmongo.MySQLMongoFamilyHandoffPreflight
+	if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.Kind != "mysql-mongodb-family-handoff-preflight" ||
+		receipt.Version != 1 || receipt.RuntimeWriterAuthorized || receipt.Intent != intent || receipt.SourceServerUUID != sourceUUID ||
+		len(receipt.SourceBaselineSHA256) != 64 || len(receipt.CandidateCatalogSHA256) != 64 {
+		t.Fatalf("unexpected authenticated v3 family handoff preflight: %+v %v", receipt, err)
+	}
+	if replay, err := preflight(cli, intent); err != nil || !bytes.Equal(raw, replay) {
+		t.Fatalf("authenticated v3 family handoff preflight changed on the exact same source and candidate: %v", err)
+	}
+	fixture.rejectDecision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), cli.source, "settled family stage supports offline verification only")
+	fixture.assertDecisionCount(t, 0)
+	t.Log("mongo_family_handoff_preflight=verified_without_authorization")
 }
 
 func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,

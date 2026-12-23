@@ -443,6 +443,8 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 				anchors[issueCounters] = 1
 			}
 		}
+	} else if snapshot.Plan.Version == executionstorage.MySQLMongoSettledFamilyExportVersion {
+		anchors[issueEntries] = int64(len(snapshot.FamilyIssues))
 	} else if snapshot.IssueID != "" {
 		anchors[issueEntries] = 1
 	}

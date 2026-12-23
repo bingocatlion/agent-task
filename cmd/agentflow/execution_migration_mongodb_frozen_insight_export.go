@@ -19,10 +19,23 @@ func validateMySQLMongoFrozenInsightExportFlags(fs *flag.FlagSet) error {
 		return fmt.Errorf("-%s and -%s are both required for frozen Insight identity export",
 			mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag)
 	}
-	for _, incompatible := range []string{mongoVerifyFrozenSourceFlag, mongoFrozenInsightCoverageFlag, mongoHistoricalMRMetricsFlag} {
-		if other := fs.Lookup(incompatible); other != nil && other.Value.String() != "" && other.Value.String() != "false" {
-			return fmt.Errorf("-%s cannot be used with -%s", mongoFrozenInsightExportFlag, incompatible)
+	var conflictingFlag string
+	fs.Visit(func(option *flag.Flag) {
+		if conflictingFlag != "" {
+			return
 		}
+		switch option.Name {
+		case mongoHistoricalMRMetricsFlag:
+			// The callback-backed flag does not retain its parsed window in Value.String.
+			conflictingFlag = option.Name
+		case mongoVerifyFrozenSourceFlag, mongoFrozenInsightCoverageFlag:
+			if option.Value.String() == "true" {
+				conflictingFlag = option.Name
+			}
+		}
+	})
+	if conflictingFlag != "" {
+		return fmt.Errorf("-%s cannot be used with -%s", mongoFrozenInsightExportFlag, conflictingFlag)
 	}
 	return nil
 }

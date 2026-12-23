@@ -10,10 +10,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/repo"
+	"agentflow/internal/spaceartifactstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -32,18 +31,64 @@ type spaceArtifactRequest struct {
 
 var spaceArtifactFormats = map[string]bool{"": true, "markdown": true, "html": true, "json": true, "text": true, "png": true, "jpeg": true, "gif": true, "webp": true}
 
+const spaceArtifactStoreFailure = "暂时无法访问产物"
+
+func (d *deps) spaceArtifactStorage() spaceartifactstore.Store {
+	// Collaboration artifacts and room membership share the legacy relational
+	// authority. The standalone execution router has no collaboration store.
+	if d == nil || d.fixedExecution || d.repo == nil {
+		return nil
+	}
+	return d.repo.SpacesRepo
+}
+
+func respondSpaceArtifactError(c *gin.Context, err error, missing string) {
+	switch {
+	case errors.Is(err, spaceartifactstore.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": missing})
+	case errors.Is(err, spaceartifactstore.ErrConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": spaceArtifactStoreFailure})
+	}
+}
+
+func (h *spacesHandlers) loadArtifactRoom(c *gin.Context, storage spaceartifactstore.Store, write bool) (domain.ChatRoom, bool) {
+	if storage == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": spaceArtifactStoreFailure})
+		return domain.ChatRoom{}, false
+	}
+	room, err := storage.ArtifactRoom(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		respondSpaceArtifactError(c, err, "会话不存在")
+		return domain.ChatRoom{}, false
+	}
+	return room, h.rooms.roomAccess(c, room.ProjectID, write)
+}
+
+func loadArtifactMetadata(c *gin.Context, storage spaceartifactstore.Store, roomID string) ([]domain.SpaceArtifact, bool) {
+	list, err := storage.SpaceArtifacts(c.Request.Context(), roomID)
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
+		return nil, false
+	}
+	for i := range list {
+		list[i].Body = ""
+	}
+	return list, true
+}
+
 func (h *spacesHandlers) artifacts(c *gin.Context) {
-	room, _, ok := h.loadSpace(c, c.Request.Method != http.MethodGet)
+	storage := h.spaceArtifactStorage()
+	room, ok := h.loadArtifactRoom(c, storage, c.Request.Method != http.MethodGet)
 	if !ok {
 		return
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		list := h.repo.SpaceArtifacts(room.ID)
-		for i := range list {
-			list[i].Body = ""
+		if list, ok := loadArtifactMetadata(c, storage, room.ID); ok {
+			c.JSON(http.StatusOK, list)
 		}
-		c.JSON(http.StatusOK, list)
 	case http.MethodPost:
 		var req spaceArtifactRequest
 		if !decode(c, &req) {
@@ -56,13 +101,15 @@ func (h *spacesHandlers) artifacts(c *gin.Context) {
 }
 
 func (h *spacesHandlers) artifact(c *gin.Context) {
-	room, _, ok := h.loadSpace(c, c.Request.Method != http.MethodGet)
+	storage := h.spaceArtifactStorage()
+	room, ok := h.loadArtifactRoom(c, storage, c.Request.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	current, found := h.repo.SpaceArtifact(room.ID, c.Param("artifactId"))
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": "产物不存在"})
+	ctx := c.Request.Context()
+	current, err := storage.SpaceArtifact(ctx, room.ID, c.Param("artifactId"))
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
 		return
 	}
 	switch c.Request.Method {
@@ -78,8 +125,8 @@ func (h *spacesHandlers) artifact(c *gin.Context) {
 		}
 		h.writeArtifact(c, room, current, req, req.BaseVersion, req.Announce)
 	case http.MethodDelete:
-		if err := h.repo.DeleteSpaceArtifact(room.ID, current.ID); err != nil {
-			respond(c, err)
+		if err := storage.DeleteSpaceArtifact(ctx, room.ID, current.ID); err != nil {
+			respondSpaceArtifactError(c, err, "产物不存在")
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -102,21 +149,19 @@ func (h *spacesHandlers) writeArtifact(c *gin.Context, room domain.ChatRoom, bas
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	saved, err := h.repo.PutSpaceArtifact(a, baseVersion)
-	if errors.Is(err, repo.ErrArtifactConflict) {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-		return
-	}
-	if err != nil {
-		respond(c, err)
-		return
-	}
+	var announcement *domain.ChatMessage
 	if announce {
 		verb := "发布了"
-		if saved.Version > 1 {
+		if baseVersion > 0 {
 			verb = "更新了"
 		}
-		_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindArtifact, ArtifactID: saved.ID, ArtifactVersion: saved.Version, Body: fmt.Sprintf("%s「%s」v%d", verb, saved.Title, saved.Version)})
+		announcement = &domain.ChatMessage{ID: newChatID("msg"), UserID: userID, Author: author,
+			Kind: domain.ChatKindArtifact, Body: fmt.Sprintf("%s「%s」v%d", verb, a.Title, baseVersion+1)}
+	}
+	saved, err := h.spaceArtifactStorage().WriteSpaceArtifact(c.Request.Context(), room.ProjectID, a, baseVersion, announcement)
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
+		return
 	}
 	status := http.StatusOK
 	if saved.Version == 1 {
@@ -126,10 +171,12 @@ func (h *spacesHandlers) writeArtifact(c *gin.Context, room domain.ChatRoom, bas
 }
 
 func (h *spacesHandlers) artifactRevisions(c *gin.Context) {
-	room, _, ok := h.loadSpace(c, false)
+	storage := h.spaceArtifactStorage()
+	room, ok := h.loadArtifactRoom(c, storage, false)
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
 	id := c.Param("artifactId")
 	if v := c.Param("version"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -137,35 +184,42 @@ func (h *spacesHandlers) artifactRevisions(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "version 无效"})
 			return
 		}
-		item, ok := h.repo.SpaceArtifactRevision(room.ID, id, n)
-		if !ok {
-			c.JSON(http.StatusNotFound, gin.H{"error": "版本不存在"})
+		item, err := storage.SpaceArtifactRevision(ctx, room.ID, id, n)
+		if err != nil {
+			respondSpaceArtifactError(c, err, "版本不存在")
 			return
 		}
 		c.JSON(http.StatusOK, item)
 		return
 	}
-	c.JSON(http.StatusOK, h.repo.SpaceArtifactRevisions(room.ID, id))
+	revisions, err := storage.SpaceArtifactRevisions(ctx, room.ID, id)
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
+		return
+	}
+	c.JSON(http.StatusOK, revisions)
 }
 
 // artifactRaw serves one artifact version as a document. HTML prototypes run
 // in an opaque-origin sandbox: their scripts can drive the prototype but can
 // never reach the platform's cookies, storage or API.
 func (h *spacesHandlers) artifactRaw(c *gin.Context) {
-	room, _, ok := h.loadSpace(c, false)
+	storage := h.spaceArtifactStorage()
+	room, ok := h.loadArtifactRoom(c, storage, false)
 	if !ok {
 		return
 	}
+	ctx := c.Request.Context()
 	id := c.Param("artifactId")
-	item, found := h.repo.SpaceArtifact(room.ID, id)
-	if v := strings.TrimSpace(c.Query("version")); v != "" {
-		n, err := strconv.Atoi(v)
-		if err == nil {
-			item, found = h.repo.SpaceArtifactRevision(room.ID, id, n)
-		}
+	var item domain.SpaceArtifact
+	var err error
+	if version, parseErr := strconv.Atoi(strings.TrimSpace(c.Query("version"))); parseErr == nil {
+		item, err = storage.SpaceArtifactRevision(ctx, room.ID, id, version)
+	} else {
+		item, err = storage.SpaceArtifact(ctx, room.ID, id)
 	}
-	if !found {
-		c.JSON(http.StatusNotFound, gin.H{"error": "产物不存在"})
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -240,7 +294,7 @@ func looksLikeLocalPath(s string) bool {
 // publishWorkbenchArtifact stores a demo, slide deck, image or document on
 // the conversation so the browser can open it. A path on this machine is not
 // something the user can see.
-func (h *agentToolGateway) publishWorkbenchArtifact(session *AgentToolSession, raw json.RawMessage) (map[string]any, error) {
+func (h *agentToolGateway) publishWorkbenchArtifact(ctx context.Context, session *AgentToolSession, raw json.RawMessage) (map[string]any, error) {
 	if session == nil || session.Mode != AgentToolAssistant || strings.TrimSpace(session.SpaceID) == "" || session.terminalToolsOnly() {
 		return mcpToolTextResult("当前会话不能发布产物", true), nil
 	}
@@ -256,9 +310,16 @@ func (h *agentToolGateway) publishWorkbenchArtifact(session *AgentToolSession, r
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return mcpToolTextResult("参数不是 JSON", true), nil
 	}
-	room, ok := h.repo.Room(session.SpaceID)
-	if !ok || room.ProjectID != session.ProjectID {
+	storage := h.spaceArtifactStorage()
+	if storage == nil {
+		return mcpToolTextResult(spaceArtifactStoreFailure, true), nil
+	}
+	room, err := storage.ArtifactRoom(ctx, session.SpaceID)
+	if errors.Is(err, spaceartifactstore.ErrNotFound) || (err == nil && room.ProjectID != session.ProjectID) {
 		return mcpToolTextResult("当前会话不存在，不能发布", true), nil
+	}
+	if err != nil {
+		return mcpToolTextResult(spaceArtifactStoreFailure, true), nil
 	}
 	title := strings.TrimSpace(args.Title)
 	if title == "" {
@@ -320,18 +381,14 @@ func (h *agentToolGateway) publishWorkbenchArtifact(session *AgentToolSession, r
 	if err := item.Validate(); err != nil {
 		return mcpToolTextResult(err.Error(), true), nil
 	}
-	saved, err := h.repo.PutSpaceArtifact(item, 0)
-	if err != nil {
-		return mcpToolTextResult(err.Error(), true), nil
+	announcement := domain.ChatMessage{
+		ID: newChatID("msg"), UserID: session.UserID, Author: spaceAIAuthor,
+		Kind: domain.ChatKindArtifact, Body: fmt.Sprintf("发布了「%s」", item.Title),
 	}
-	now := time.Now().UTC()
-	_ = h.repo.PutMessage(domain.ChatMessage{
-		ID: newChatID("msg"), RoomID: room.ID, UserID: session.UserID, Author: spaceAIAuthor,
-		Kind: domain.ChatKindArtifact, ArtifactID: saved.ID, ArtifactVersion: saved.Version,
-		Body: fmt.Sprintf("发布了「%s」", saved.Title), CreatedAt: now,
-	})
-	room.UpdatedAt = now
-	_ = h.repo.PutRoom(room)
+	saved, err := storage.WriteSpaceArtifact(ctx, room.ProjectID, item, 0, &announcement)
+	if err != nil {
+		return mcpToolTextResult(spaceArtifactStoreFailure, true), nil
+	}
 	preview := "/api/spaces/" + room.ID + "/artifacts/" + saved.ID + "/raw"
 	text := fmt.Sprintf("已发布到当前会话，用户可以在侧边栏打开。\n标题：%s\n类型：%s\n预览：%s\n回复里只提标题，不要再给本机路径。", saved.Title, saved.Kind, preview)
 	return mcpToolTextResult(text, false), nil
@@ -372,7 +429,7 @@ func (h *agentToolGateway) publishArtifact(ctx context.Context, session *AgentTo
 	}
 	_ = json.Unmarshal(raw, &args)
 	if strings.TrimSpace(args.Path) == "" {
-		return h.publishWorkbenchArtifact(session, raw)
+		return h.publishWorkbenchArtifact(ctx, session, raw)
 	}
 	if session == nil || session.RuntimeMode != domain.AssistantModeWorkspace || session.workspaceRun() == "" {
 		return mcpToolTextResult("path 只能在已打开的工作区里使用；先用 workbench_workspace_open 打开工作区", true), nil

@@ -204,7 +204,9 @@ func (h *spacesHandlers) createSpace(c *gin.Context) {
 		}
 		if existing, ok := h.repo.SpaceByIssue(issue.ID); ok {
 			if room, ok := h.repo.Room(existing.ID); ok {
-				c.JSON(http.StatusOK, h.view(room))
+				if artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID); ok {
+					h.respondSpaceView(c, room, http.StatusOK, artifacts)
+				}
 				return
 			}
 		}
@@ -248,7 +250,7 @@ func (h *spacesHandlers) createSpace(c *gin.Context) {
 		_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, IssueID: req.ID, IssueNumber: req.Number, IssueTitle: req.Title,
 			Body: fmt.Sprintf("为需求 #%d「%s」开了这个会话", req.Number, req.Title)})
 	}
-	c.JSON(http.StatusCreated, h.view(room))
+	h.respondSpaceView(c, room, http.StatusCreated, []domain.SpaceArtifact{})
 }
 
 func (h *spacesHandlers) rosterIndex(projectID string) map[int64]domain.ChatMember {
@@ -259,32 +261,35 @@ func (h *spacesHandlers) rosterIndex(projectID string) map[int64]domain.ChatMemb
 	return out
 }
 
-func (h *spacesHandlers) view(room domain.ChatRoom) spaceView {
+func (h *spacesHandlers) memberViews(room domain.ChatRoom, roster map[int64]domain.ChatMember) []spaceMemberView {
+	out := []spaceMemberView{}
+	for _, m := range h.repo.SpaceMembers(room.ID) {
+		out = append(out, spaceMemberView{SpaceMember: m, ProjectRole: roster[m.UserID].Role})
+	}
+	return out
+}
+
+func (h *spacesHandlers) threadViews(room domain.ChatRoom) []spaceThreadView {
+	counts := h.repo.ThreadMessageCounts(room.ID)
+	out := []spaceThreadView{}
+	for _, t := range h.repo.SpaceThreads(room.ID) {
+		out = append(out, spaceThreadView{SpaceThread: t, Count: counts[t.ID]})
+	}
+	return out
+}
+
+func (h *spacesHandlers) respondSpaceView(c *gin.Context, room domain.ChatRoom, status int, artifacts []domain.SpaceArtifact) {
 	space := h.spaceFor(room)
-	v := spaceView{RequirementSpace: space, Title: room.Name, Requirement: h.requirementOf(space)}
+	v := spaceView{RequirementSpace: space, Title: room.Name, Requirement: h.requirementOf(space), Artifacts: artifacts}
 	if project, ok := h.repo.Project(room.ProjectID); ok {
 		v.ProjectName = project.Name
 	}
-	roster := h.rosterIndex(room.ProjectID)
-	for _, m := range h.repo.SpaceMembers(room.ID) {
-		v.Members = append(v.Members, spaceMemberView{SpaceMember: m, ProjectRole: roster[m.UserID].Role})
-	}
-	if v.Members == nil {
-		v.Members = []spaceMemberView{}
-	}
-	v.Artifacts = h.repo.SpaceArtifacts(room.ID)
-	for i := range v.Artifacts {
-		v.Artifacts[i].Body = ""
-	}
-	counts := h.repo.ThreadMessageCounts(room.ID)
-	v.Threads = []spaceThreadView{}
-	for _, t := range h.repo.SpaceThreads(room.ID) {
-		v.Threads = append(v.Threads, spaceThreadView{SpaceThread: t, Count: counts[t.ID]})
-	}
+	v.Members = h.memberViews(room, h.rosterIndex(room.ProjectID))
+	v.Threads = h.threadViews(room)
 	v.Lanes = h.lanes(room, space)
 	sig := h.repo.RoomSignals([]string{room.ID})[room.ID]
 	v.PendingApprovals, v.LiveRuns = sig.PendingApprovals, sig.LiveRuns
-	return v
+	c.JSON(status, v)
 }
 
 func (h *spacesHandlers) space(c *gin.Context) {
@@ -294,7 +299,9 @@ func (h *spacesHandlers) space(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(http.StatusOK, h.view(room))
+		if artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID); ok {
+			h.respondSpaceView(c, room, http.StatusOK, artifacts)
+		}
 	case http.MethodPatch:
 		var req struct {
 			Title   *string `json:"title"`
@@ -302,6 +309,10 @@ func (h *spacesHandlers) space(c *gin.Context) {
 			Pinned  *bool   `json:"pinned"`
 		}
 		if !decode(c, &req) {
+			return
+		}
+		artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID)
+		if !ok {
 			return
 		}
 		if req.Title != nil {
@@ -331,7 +342,7 @@ func (h *spacesHandlers) space(c *gin.Context) {
 			return
 		}
 		room, _ = h.repo.Room(room.ID)
-		c.JSON(http.StatusOK, h.view(room))
+		h.respondSpaceView(c, room, http.StatusOK, artifacts)
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 	}
@@ -375,6 +386,10 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "优先级只能是 urgent、high、medium 或 low"})
 		return
 	}
+	artifacts, ok := loadArtifactMetadata(c, h.spaceArtifactStorage(), room.ID)
+	if !ok {
+		return
+	}
 	userID, author := h.rooms.roomActor(c)
 	issue, err := h.createIssue(room, req.Title, req.Description, req.Priority, userID, author)
 	if err != nil {
@@ -389,7 +404,7 @@ func (h *spacesHandlers) requirement(c *gin.Context) {
 	_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone,
 		IssueID: issue.ID, IssueNumber: issue.Number, IssueTitle: issue.Title,
 		Body: fmt.Sprintf("建了需求 #%d「%s」", issue.Number, issue.Title)})
-	c.JSON(http.StatusCreated, h.view(room))
+	h.respondSpaceView(c, room, http.StatusCreated, artifacts)
 }
 
 func (h *spacesHandlers) createIssue(room domain.ChatRoom, title, description, priority string, userID int64, author string) (domain.Issue, error) {
@@ -425,7 +440,7 @@ func (h *spacesHandlers) members(c *gin.Context) {
 		for _, id := range ids {
 			list = append(list, roster[id])
 		}
-		c.JSON(http.StatusOK, gin.H{"members": h.view(room).Members, "roster": list})
+		c.JSON(http.StatusOK, gin.H{"members": h.memberViews(room, roster), "roster": list})
 	case http.MethodPost:
 		var req spaceMemberRequest
 		if !decode(c, &req) {
@@ -454,7 +469,7 @@ func (h *spacesHandlers) members(c *gin.Context) {
 			}
 			_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindMilestone, Body: body})
 		}
-		c.JSON(http.StatusOK, h.view(room).Members)
+		c.JSON(http.StatusOK, h.memberViews(room, roster))
 	case http.MethodDelete:
 		id, err := strconv.ParseInt(c.Query("userId"), 10, 64)
 		if err != nil || id <= 0 {
@@ -465,7 +480,7 @@ func (h *spacesHandlers) members(c *gin.Context) {
 			respond(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, h.view(room).Members)
+		c.JSON(http.StatusOK, h.memberViews(room, roster))
 	default:
 		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 	}
@@ -478,7 +493,7 @@ func (h *spacesHandlers) threads(c *gin.Context) {
 	}
 	switch c.Request.Method {
 	case http.MethodGet:
-		c.JSON(http.StatusOK, h.view(room).Threads)
+		c.JSON(http.StatusOK, h.threadViews(room))
 	case http.MethodPost:
 		var req struct {
 			Title     string `json:"title"`

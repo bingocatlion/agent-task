@@ -1,11 +1,13 @@
 package repo
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/spaceartifactstore"
 )
 
 func cvEStore(t *testing.T) *Store {
@@ -373,27 +375,31 @@ func TestKnowledgeMCPFilesSpacesAndAssistantTasks(t *testing.T) {
 	if err := s.DeleteSpaceMember(space.ID, member.UserID); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.PutRoom(domain.ChatRoom{ID: space.ID, ProjectID: space.ProjectID, Name: "Artifact room"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
 	artifact := domain.SpaceArtifact{ID: "cve-art", SpaceID: space.ID, Kind: "doc", Title: "Document", Body: "v1"}
-	artifact, err := s.PutSpaceArtifact(artifact, 0)
+	artifact, err := s.WriteSpaceArtifact(ctx, space.ProjectID, artifact, 0, nil)
 	if err != nil || artifact.Version != 1 {
 		t.Fatalf("artifact = %+v %v", artifact, err)
 	}
-	if _, err := s.PutSpaceArtifact(artifact, 0); err != ErrArtifactConflict {
+	if _, err := s.WriteSpaceArtifact(ctx, space.ProjectID, artifact, 0, nil); !errors.Is(err, spaceartifactstore.ErrConflict) {
 		t.Fatalf("stale artifact = %v", err)
 	}
 	artifact.Body = "v2"
-	artifact, err = s.PutSpaceArtifact(artifact, 1)
+	artifact, err = s.WriteSpaceArtifact(ctx, space.ProjectID, artifact, 1, nil)
 	if err != nil || artifact.Version != 2 {
 		t.Fatalf("artifact v2 = %+v %v", artifact, err)
 	}
-	if got := s.SpaceArtifacts(space.ID); len(got) != 1 {
-		t.Fatalf("artifacts = %+v", got)
+	if got, err := s.SpaceArtifacts(ctx, space.ID); err != nil || len(got) != 1 {
+		t.Fatalf("artifacts = %+v, %v", got, err)
 	}
-	if revisions := s.SpaceArtifactRevisions(space.ID, artifact.ID); len(revisions) != 2 || revisions[0].Body != "" {
-		t.Fatalf("revisions = %+v", revisions)
+	if revisions, err := s.SpaceArtifactRevisions(ctx, space.ID, artifact.ID); err != nil || len(revisions) != 2 || revisions[0].Body != "" {
+		t.Fatalf("revisions = %+v, %v", revisions, err)
 	}
-	if revision, ok := s.SpaceArtifactRevision(space.ID, artifact.ID, 1); !ok || revision.Body != "v1" {
-		t.Fatalf("revision = %+v %v", revision, ok)
+	if revision, err := s.SpaceArtifactRevision(ctx, space.ID, artifact.ID, 1); err != nil || revision.Body != "v1" {
+		t.Fatalf("revision = %+v, %v", revision, err)
 	}
 	thread := domain.SpaceThread{ID: "cve-thread", SpaceID: space.ID, RunID: "run", Title: "Thread"}
 	if err := s.PutSpaceThread(thread); err != nil {
@@ -405,10 +411,10 @@ func TestKnowledgeMCPFilesSpacesAndAssistantTasks(t *testing.T) {
 	if got, ok := s.SpaceRunThread(space.ID, "run"); !ok || got.ID != thread.ID {
 		t.Fatalf("run thread = %+v %v", got, ok)
 	}
-	if err := s.DeleteSpaceArtifact(space.ID, artifact.ID); err != nil {
+	if err := s.DeleteSpaceArtifact(ctx, space.ID, artifact.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.SpaceArtifact(space.ID, artifact.ID); ok {
+	if _, err := s.SpaceArtifact(ctx, space.ID, artifact.ID); !errors.Is(err, spaceartifactstore.ErrNotFound) {
 		t.Fatal("artifact remained")
 	}
 

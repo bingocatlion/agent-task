@@ -355,7 +355,7 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 		{session, `{"title":"large","imageBase64":"` + base64.StdEncoding.EncodeToString(pngLarge) + `"}`},
 		{session, `{"title":"ppt","kind":"ppt","body":"slides"}`},
 	} {
-		result, err := gateway.publishWorkbenchArtifact(tc.session, json.RawMessage(tc.raw))
+		result, err := gateway.publishWorkbenchArtifact(t.Context(), tc.session, json.RawMessage(tc.raw))
 		if err != nil || result == nil {
 			t.Errorf("publish %d = %#v, %v", i, result, err)
 		}
@@ -475,8 +475,8 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 	if rec := cvBRequest(t, f, http.MethodPost, base+"/sops", "{", true); rec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed LOOP input = %d: %s", rec.Code, rec.Body.String())
 	}
-	input, err := f.s.PutSpaceArtifact(domain.SpaceArtifact{ID: "cvb-sop-input", SpaceID: room.ID, Kind: "doc", Title: "Specification",
-		Summary: "summary", Format: "markdown", Body: "# body"}, 0)
+	input, err := f.s.WriteSpaceArtifact(t.Context(), room.ProjectID, domain.SpaceArtifact{ID: "cvb-sop-input", SpaceID: room.ID, Kind: "doc", Title: "Specification",
+		Summary: "summary", Format: "markdown", Body: "# body"}, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
 )
 
 // RoomsRepo stores project group chats and their messages.
@@ -268,10 +270,14 @@ func decodeChatMessagesReversed(rows []chatMessageRow) []domain.ChatMessage {
 }
 
 func (r *RoomsRepo) PutMessage(v domain.ChatMessage) error {
+	return putChatMessage(r.DB, v)
+}
+
+func putChatMessage(db *gorm.DB, v domain.ChatMessage) error {
 	if v.CreatedAt.IsZero() {
 		v.CreatedAt = time.Now().UTC()
 	}
-	return upsert(r.DB, "chat_messages", map[string]any{
+	return upsert(db, "chat_messages", map[string]any{
 		"id": v.ID, "room_id": v.RoomID, "user_id": v.UserID, "kind": v.Kind, "issue_id": v.IssueID,
 		"thread_id": v.ThreadID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})

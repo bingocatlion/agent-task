@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/spaceartifactstore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -268,9 +270,13 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 	var refs []domain.ArtifactRef
 	var lines []string
 	for _, id := range req.Inputs {
-		a, ok := h.repo.SpaceArtifact(room.ID, id)
-		if !ok {
+		a, err := h.spaceArtifactStorage().SpaceArtifact(c.Request.Context(), room.ID, id)
+		if errors.Is(err, spaceartifactstore.ErrNotFound) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "输入产物不存在"})
+			return
+		}
+		if err != nil {
+			respondSpaceArtifactError(c, err, "输入产物不存在")
 			return
 		}
 		refs = append(refs, domain.ArtifactRef{ID: a.ID, Version: a.Version})
@@ -441,6 +447,24 @@ func (h *spacesHandlers) saveFlow(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
 		return
 	}
+	ctx := c.Request.Context()
+	storage := h.spaceArtifactStorage()
+	id := req.ArtifactID
+	base := 0
+	if id == "" {
+		id = newChatID("art")
+	} else {
+		old, err := storage.SpaceArtifact(ctx, room.ID, id)
+		if errors.Is(err, spaceartifactstore.ErrNotFound) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "产物不存在"})
+			return
+		}
+		if err != nil {
+			respondSpaceArtifactError(c, err, "产物不存在")
+			return
+		}
+		base = old.Version
+	}
 	status, raw := h.internalCall(c, http.MethodPut, "/api/workflows", wf)
 	if status >= 400 {
 		c.JSON(status, gin.H{"error": apiError(raw, "保存 LOOP 失败")})
@@ -453,28 +477,19 @@ func (h *spacesHandlers) saveFlow(c *gin.Context) {
 	}
 	userID, author := h.rooms.roomActor(c)
 	body, _ := json.Marshal(gin.H{"nodes": req.Nodes, "edges": req.Edges, "sandboxProfileId": stored.SandboxProfileID, "autoSelectSandbox": stored.AutoSelectSandbox})
-	art := domain.SpaceArtifact{ID: req.ArtifactID, SpaceID: room.ID, Kind: "sop", Title: req.Name, Summary: roomTrim(req.Description, 300), Format: "json",
+	art := domain.SpaceArtifact{ID: id, SpaceID: room.ID, Kind: "sop", Title: req.Name, Summary: roomTrim(req.Description, 300), Format: "json",
 		Body: string(body), WorkflowID: stored.ID, AuthorID: userID, AuthorName: author}
-	base := 0
-	if art.ID == "" {
-		art.ID = newChatID("art")
-	} else if old, ok := h.repo.SpaceArtifact(room.ID, art.ID); ok {
-		base = old.Version
-	} else {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "产物不存在"})
-		return
-	}
-	saved, err := h.repo.PutSpaceArtifact(art, base)
-	if err != nil {
-		respond(c, err)
-		return
-	}
 	verb := "保存了编排"
 	if base > 0 {
 		verb = "更新了编排"
 	}
-	_, _ = h.post(room, domain.ChatMessage{UserID: userID, Author: author, Kind: domain.ChatKindFlow, ArtifactID: saved.ID, ArtifactVersion: saved.Version, WorkflowID: stored.ID,
-		WorkflowName: stored.Name, Body: fmt.Sprintf("%s「%s」v%d，可以直接启动", verb, saved.Title, saved.Version)})
+	announcement := domain.ChatMessage{ID: newChatID("msg"), UserID: userID, Author: author, Kind: domain.ChatKindFlow,
+		WorkflowID: stored.ID, WorkflowName: stored.Name, Body: fmt.Sprintf("%s「%s」v%d，可以直接启动", verb, art.Title, base+1)}
+	saved, err := storage.WriteSpaceArtifact(ctx, room.ProjectID, art, base, &announcement)
+	if err != nil {
+		respondSpaceArtifactError(c, err, "产物不存在")
+		return
+	}
 	saved.Body = ""
 	c.JSON(http.StatusOK, gin.H{"artifact": saved, "workflow": gin.H{"id": stored.ID, "name": stored.Name, "revision": stored.Revision, "status": stored.Status}})
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -96,8 +97,19 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 	if len(prior) > 180 {
 		prior = prior[len(prior)-180:]
 	}
-	content := h.aiPrompt(room, space, msg)
-	if len(prior) > 0 {
+	var content string
+	if len(prior) == 0 {
+		var err error
+		content, err = h.aiPrompt(c.Request.Context(), room, space, msg)
+		if err != nil {
+			reply.AIStatus, reply.AIError = domain.AIStatusFailed, spaceArtifactStoreFailure
+			stored, postErr := h.post(room, reply)
+			if postErr != nil {
+				return reply
+			}
+			return stored
+		}
+	} else {
 		content = fmt.Sprintf("会话里又有人发言。%s：%s%s\n请接着这个会话回复。需要写入平台时按当前审批模式处理：先问我就提交草稿，帮我批准就直接调用写入工具由 AI 独立终审，完全访问就直接执行。%s", msg.Author, msg.Body, attachmentNote(msg.Attachments), spaceDeliverablePrompt)
 	}
 	prior = append(prior, assistantMessage{Role: "user", Content: content, Attachments: msg.Attachments})
@@ -125,7 +137,11 @@ func (h *spacesHandlers) askAI(c *gin.Context, room domain.ChatRoom, space domai
 
 // aiPrompt gives the assistant the conversation as context: it sees the
 // same requirement, artifacts, LOOPs and recent discussion the members see.
-func (h *spacesHandlers) aiPrompt(room domain.ChatRoom, space domain.RequirementSpace, msg domain.ChatMessage) string {
+func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, space domain.RequirementSpace, msg domain.ChatMessage) (string, error) {
+	artifacts, err := h.spaceArtifactStorage().SpaceArtifacts(ctx, room.ID)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "你是会话「%s」里的 AI 协作者。回答要具体、简洁，用中文；不确定就直说。\n", room.Name)
 	if req := h.requirementOf(space); req != nil {
@@ -152,9 +168,9 @@ func (h *spacesHandlers) aiPrompt(room domain.ChatRoom, space domain.Requirement
 		}
 		b.WriteString("\n")
 	}
-	if arts := h.repo.SpaceArtifacts(room.ID); len(arts) > 0 {
+	if len(artifacts) > 0 {
 		b.WriteString("\n产物：\n")
-		for _, a := range arts {
+		for _, a := range artifacts {
 			fmt.Fprintf(&b, "- [%s] %s v%d", a.Kind, a.Title, a.Version)
 			if a.Summary != "" {
 				b.WriteString("：" + roomTrim(a.Summary, 200))
@@ -191,7 +207,7 @@ func (h *spacesHandlers) aiPrompt(room domain.ChatRoom, space domain.Requirement
 		fmt.Fprintf(&b, "%s：%s%s\n", m.Author, roomTrim(m.Body, 600), attachmentNote(m.Attachments))
 	}
 	fmt.Fprintf(&b, "\n现在 %s 对你说：\n%s%s\n\n%s", msg.Author, msg.Body, attachmentNote(msg.Attachments), spaceDeliverablePrompt)
-	return b.String()
+	return b.String(), nil
 }
 
 func indent(s string) string {

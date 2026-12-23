@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 )
 
 const maxSOPNesting = 6
@@ -63,7 +64,25 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		// child kept going (or finished); keep following that child, including
 		// its outcome, instead of starting the LOOP over. Reset paths that want a
 		// fresh child clear ChildRunID.
-		if prev, ok := readRun(nr.ChildRunID); ok {
+		var prev domain.Run
+		var found bool
+		if e.fixedRunnerRuntime {
+			lifecycle, ok := e.runLifecycle.(runstore.ChildLifecycle)
+			if !ok || !e.ownsRun(parent) || parent.Generation != generation {
+				fail(runstore.ErrRunLeaseLost)
+				return
+			}
+			var err error
+			prev, err = lifecycle.ReadAttachedChildRun(ctx, parent.ID, node.ID, nr.ChildRunID, parent.OwnerInstanceID, generation, attempt)
+			if err != nil {
+				fail(fmt.Errorf("验证子 LOOP 回执：%w", err))
+				return
+			}
+			found = true
+		} else {
+			prev, found = readRun(nr.ChildRunID)
+		}
+		if found {
 			if e.fixedRunnerRuntime && !fixedChildMatches(parent, prev, node.ID) {
 				fail(fmt.Errorf("子 LOOP 的项目、节点或工作区与父流程不一致"))
 				return

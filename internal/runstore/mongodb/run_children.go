@@ -62,6 +62,33 @@ func (key childAttemptKey) runID() string {
 	return fmt.Sprintf("%s%x", nestedRunPrefix, digest[:20])
 }
 
+// matchesNativeChild binds a receipt to the immutable identity of a child
+// created here. An imported Run can retain lineage without acquiring a native
+// attempt identity.
+func (receipt childRunReceipt) matchesNativeChild(child domain.Run) bool {
+	scope := child.ExecutionContext
+	return receipt.ID.ParentID != "" && receipt.ID.NodeID != "" && receipt.ID.Attempt > 0 &&
+		receipt.ID.ParentID == scope.ParentRunID && receipt.ID.NodeID == scope.ParentNodeID &&
+		receipt.ChildID == child.ID && receipt.ID.runID() == child.ID && scope.RunID == child.ID &&
+		receipt.WorkflowID != "" && receipt.WorkflowID == child.WorkflowID &&
+		receipt.ProjectID != "" && receipt.ProjectID == scope.ProjectID &&
+		receipt.WorkspaceID != "" && receipt.WorkspaceID == scope.WorkspaceRunID &&
+		!receipt.CreatedAt.IsZero() && receipt.CreatedAt.Equal(child.CreatedAt)
+}
+
+func decodeNativeChildHeader(snapshot runSnapshot) (domain.Run, error) {
+	child, err := snapshot.decodeHeader()
+	if err != nil {
+		return domain.Run{}, err
+	}
+	scope := child.ExecutionContext
+	if snapshot.ParentRunID == "" || snapshot.ParentRunID != scope.ParentRunID ||
+		snapshot.WorkspaceRunID == "" || snapshot.WorkspaceRunID != scope.WorkspaceRunID {
+		return domain.Run{}, runstore.ErrRunChildConflict
+	}
+	return child, nil
+}
+
 // CreateOrAttachChildRun commits the new graph and the canonical pointer under
 // the parent's live generation. The attempt receipt also fences retries after
 // a child was deleted or its node link explicitly reset.
@@ -92,8 +119,14 @@ func (r *FixedTargetLifecycle) CreateOrAttachChildRun(ctx context.Context, propo
 			return zero, runstore.ErrRunChildConflict
 		}
 		if node.ChildRunID != "" {
-			existing, err := r.readLinkedChild(ctx, root, parent.run, node, proposed.WorkflowID)
-			return childRunResult{run: existing}, err
+			existing, err := r.readLinkedChild(ctx, root, parent.run, node)
+			if err != nil {
+				return zero, err
+			}
+			if existing.WorkflowID != proposed.WorkflowID {
+				return zero, runstore.ErrRunChildConflict
+			}
+			return childRunResult{run: existing}, nil
 		}
 		if err := r.lockChildWorkflow(ctx, proposed.WorkflowSnapshot, root.ExecutionContext.ProjectID); err != nil {
 			return zero, err
@@ -122,6 +155,44 @@ func (r *FixedTargetLifecycle) CreateOrAttachChildRun(ctx context.Context, propo
 		return childRunResult{run: child, created: true}, nil
 	})
 	return result.run, result.created, err
+}
+
+// ReadAttachedChildRun verifies the published receipt and the parent's live
+// lease. Worker recovery can follow an existing child without the workflow's
+// current catalog entry and without granting authority to archived links.
+func (r *FixedTargetLifecycle) ReadAttachedChildRun(ctx context.Context, parentID, nodeID, childID, parentOwner string,
+	parentGeneration, parentAttempt int,
+) (domain.Run, error) {
+	if parentOwner == "" || parentGeneration <= 0 {
+		return domain.Run{}, runstore.ErrRunLeaseLost
+	}
+	if parentID == "" || nodeID == "" || childID == "" || parentAttempt <= 0 {
+		return domain.Run{}, runstore.ErrRunChildConflict
+	}
+	return transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.Run, error) {
+		ancestors, err := r.readChildAncestors(ctx, parentID, true)
+		if err != nil {
+			return domain.Run{}, err
+		}
+		parent, root := ancestors[len(ancestors)-1], ancestors[0].run
+		lease := runstore.Lease(parent.snapshot.LeaseState.Lease)
+		if !lease.HeldBy(parentOwner, parentGeneration, parent.snapshot.LeaseState.LeaseReadAt) {
+			return domain.Run{}, runstore.ErrRunLeaseLost
+		}
+		_, node, err := r.readParentNode(ctx, parent, nodeID)
+		if err != nil {
+			return domain.Run{}, err
+		}
+		if node.Attempt != parentAttempt || node.Status != "running" || node.ChildRunID != childID {
+			return domain.Run{}, runstore.ErrRunChildConflict
+		}
+		if !slices.ContainsFunc(parent.run.WorkflowSnapshot.Nodes, func(definition domain.WorkflowNode) bool {
+			return definition.ID == nodeID && definition.Type == "sop"
+		}) {
+			return domain.Run{}, runstore.ErrRunChildConflict
+		}
+		return r.readLinkedChild(ctx, root, parent.run, node)
+	})
 }
 
 // Use the catalog's generic precedence and write fence only for a new child.
@@ -331,47 +402,69 @@ func (r *RunsRepo) checkCanonicalChildNode(ctx context.Context, parent childAnce
 	if err != nil {
 		return err
 	}
-	if node.ChildRunID != child.ID || !slices.ContainsFunc(parent.run.WorkflowSnapshot.Nodes, func(definition domain.WorkflowNode) bool {
+	if !slices.ContainsFunc(parent.run.WorkflowSnapshot.Nodes, func(definition domain.WorkflowNode) bool {
 		return definition.ID == node.NodeID && definition.Type == "sop" && strings.TrimSpace(definition.SOPWorkflowID) == child.WorkflowID
 	}) {
 		return runstore.ErrRunChildConflict
 	}
 	// Parent recovery may momentarily restore this node to pending while its
 	// previously linked child is still independently executable.
-	return nil
+	return r.checkCurrentChildReceipt(ctx, parent.run.ID, node, child)
 }
 
 func (r *RunsRepo) checkStoredChildAttachment(ctx context.Context, child domain.Run, lock bool) error {
-	var receipt childRunReceipt
-	filter := bson.D{{Key: "child_run_id", Value: child.ID}}
-	if err := r.db.Collection(runChildren).FindOne(ctx, filter).Decode(&receipt); err != nil {
-		return childLookupError(err)
-	}
-	if receipt.ID.ParentID != child.ExecutionContext.ParentRunID || receipt.ID.NodeID != child.ExecutionContext.ParentNodeID ||
-		receipt.ID.runID() != child.ID || receipt.WorkflowID != child.WorkflowID || receipt.ProjectID != child.ExecutionContext.ProjectID {
+	parentID := child.ExecutionContext.ParentRunID
+	if parentID == "" {
 		return runstore.ErrRunChildConflict
 	}
-	ancestors, err := r.readChildAncestors(ctx, receipt.ID.ParentID, lock)
+	ancestors, err := r.readChildAncestors(ctx, parentID, lock)
 	if err != nil {
 		return err
 	}
 	root, parent := ancestors[0].run, ancestors[len(ancestors)-1]
-	if receipt.WorkspaceID != root.ID || !childMatchesWorkspace(root, child) {
+	if !childMatchesWorkspace(root, child) {
 		return runstore.ErrRunChildConflict
 	}
 	return r.checkCanonicalChildNode(ctx, parent, child)
 }
 
-func (r *RunsRepo) readLinkedChild(ctx context.Context, root, parent domain.Run, node domain.NodeRun, workflowID string) (domain.Run, error) {
-	child, err := r.readRun(ctx, node.ChildRunID, nodesOnly)
-	if err != nil {
+func (r *RunsRepo) readLinkedChild(ctx context.Context, root, parent domain.Run, node domain.NodeRun) (domain.Run, error) {
+	var snapshot runSnapshot
+	if err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(node.ChildRunID)).Decode(&snapshot); err != nil {
 		return domain.Run{}, childLookupError(err)
 	}
-	if child.WorkflowID != workflowID || child.ExecutionContext.ParentRunID != parent.ID || child.ExecutionContext.ParentNodeID != node.NodeID ||
+	child, err := decodeNativeChildHeader(snapshot)
+	if err != nil {
+		return domain.Run{}, err
+	}
+	if snapshot.ParentRunID != parent.ID || child.ExecutionContext.ParentNodeID != node.NodeID ||
 		!childMatchesWorkspace(root, child) {
 		return domain.Run{}, runstore.ErrRunChildConflict
 	}
+	if err := r.checkCurrentChildReceipt(ctx, parent.ID, node, child); err != nil {
+		return domain.Run{}, err
+	}
+	if err := r.loadRunEntries(ctx, &child, snapshot, nodesOnly); err != nil {
+		return domain.Run{}, err
+	}
 	return child, nil
+}
+
+func (r *RunsRepo) checkCurrentChildReceipt(ctx context.Context, parentID string, node domain.NodeRun, child domain.Run) error {
+	if node.ChildRunID != child.ID || node.Attempt <= 0 {
+		return runstore.ErrRunChildConflict
+	}
+	var receipt childRunReceipt
+	if err := r.db.Collection(runChildren).FindOne(ctx, bson.D{{Key: "child_run_id", Value: child.ID}}).Decode(&receipt); err != nil {
+		return childLookupError(err)
+	}
+	// Resuming a parent can advance the node counter while keeping its child.
+	// The receipt continues to identify the original publication attempt.
+	if receipt.ID.ParentID != parentID || receipt.ID.NodeID != node.NodeID || receipt.ID.Attempt > node.Attempt ||
+		!receipt.matchesNativeChild(child) {
+		return runstore.ErrRunChildConflict
+	}
+	return nil
 }
 
 func (r *RunsRepo) publishChildLink(ctx context.Context, parent childAncestor, row runEntry, node domain.NodeRun, nodeName, workflowID string) error {
@@ -414,9 +507,9 @@ func (r *RunsRepo) ensureChildCanQueue(ctx context.Context, task domain.RunnerTa
 	if err := r.db.Collection(runSnapshots).FindOne(ctx, idFilter(task.RunID)).Decode(&observed); err != nil {
 		return childTaskConflict(err)
 	}
-	child, err := observed.decodeHeader()
+	child, err := decodeNativeChildHeader(observed)
 	if err != nil {
-		return err
+		return childTaskConflict(err)
 	}
 	workspaceID := child.ExecutionContext.WorkspaceRunID
 	if strings.ContainsAny(workspaceID, "/\\") || task.Workspace != "runs/"+workspaceID+"/workspace" ||

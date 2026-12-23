@@ -99,9 +99,10 @@ type KeyedDispatchIDAllocator interface {
 
 // ChildLifecycle starts an SOP node's workflow under its parent's live lease.
 // A successful call publishes the child and the canonical parent link together.
-// The returned ID is authoritative and the child starts without a worker lease.
+// Worker reattachment independently checks the same published child receipt.
 type ChildLifecycle interface {
 	CreateOrAttachChildRun(ctx context.Context, run domain.Run, parentOwner string, parentGeneration, parentAttempt int) (stored domain.Run, created bool, err error)
+	ReadAttachedChildRun(ctx context.Context, parentID, nodeID, childID, parentOwner string, parentGeneration, parentAttempt int) (domain.Run, error)
 }
 
 // Decisions commits a run decision and its control flag changes only if

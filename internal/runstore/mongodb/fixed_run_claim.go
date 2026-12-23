@@ -59,7 +59,7 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 
 		var childAttachment error
 		if needsChildClaimAuthorization(observed) {
-			child, err := observed.decodeHeader()
+			child, err := decodeNativeChildHeader(observed)
 			if err != nil {
 				return fixedLeaseResult{}, err
 			}
@@ -71,6 +71,12 @@ func (r *FixedTargetLifecycle) TryAcquireRunLease(id, instanceID string, generat
 		var locked runSnapshot
 		if err := r.lockRun(ctx, id, nil, &locked); err != nil {
 			return fixedLeaseResult{}, err
+		}
+		if locked.ParentRunID != "" && !isNestedRunID(locked.ID) && liveStatus(locked.LeaseState.Status) {
+			return fixedLeaseResult{}, runstore.ErrRunChildConflict
+		}
+		if needsChildClaimAuthorization(locked) && !needsChildClaimAuthorization(observed) {
+			return fixedLeaseResult{}, errWriteRace
 		}
 		now := locked.LeaseState.LeaseReadAt
 		lease, err := runstore.Lease(locked.LeaseState.Lease).Acquire(locked.LeaseState.Status, instanceID, generation, now, ttl)

@@ -141,7 +141,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 		concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
 		result, err = transactionWithWriteConcern(ctx, target.execution.Client(), concern,
 			func(tx context.Context) (MySQLMongoReverseFenceReceipt, error) {
-				fence, err := snapshotMySQLMongoReverseFence(tx, target, intent, original.Plan, before.Collections, fenceSHA256, seal, checkSource)
+				fence, err := snapshotMySQLMongoReverseFence(tx, target, intent, original, before.Collections, fenceSHA256, seal, checkSource)
 				if err != nil || consume == nil {
 					return fence, err
 				}
@@ -163,7 +163,7 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 			}
 			observed, err := transactionWithWriteConcern(ctx, target.execution.Client(), concern,
 				func(tx context.Context) (MySQLMongoReverseFenceReceipt, error) {
-					return snapshotMySQLMongoReverseFence(tx, target, intent, original.Plan, before.Collections, fenceSHA256, false, checkSource)
+					return snapshotMySQLMongoReverseFence(tx, target, intent, original, before.Collections, fenceSHA256, false, checkSource)
 				})
 			if err != nil {
 				return err
@@ -245,7 +245,7 @@ func readMySQLMongoReverseForwardHandoff(ctx context.Context, target mongoMigrat
 }
 
 func snapshotMySQLMongoReverseFence(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoReverseFenceIntent,
-	source executionstorage.MySQLMongoProjectExportPlan, collections []mysqlMongoReverseCollection, fenceSHA256 string, seal bool,
+	source executionstorage.MySQLMongoProjectSnapshot, collections []mysqlMongoReverseCollection, fenceSHA256 string, seal bool,
 	checkSource func(context.Context) error,
 ) (MySQLMongoReverseFenceReceipt, error) {
 	var zero MySQLMongoReverseFenceReceipt
@@ -253,11 +253,17 @@ func snapshotMySQLMongoReverseFence(ctx context.Context, target mongoMigrationTa
 	if err != nil {
 		return zero, err
 	}
-	if !stage.matchesFrozenSourceHistory(source) {
+	if !stage.matchesFrozenSourceHistory(source.Plan) || source.OriginalDeliverySHA != handoff.OriginalDeliverySHA256 {
 		return zero, errors.New("MongoDB reverse forward stage coverage differs from the frozen original MySQL proof")
 	}
 	if err := checkMySQLMongoRuntimeStopped(ctx, target.execution); err != nil {
 		return zero, err
+	}
+	if handoff.OriginalDeliverySHA256 != "" {
+		digest, err := verifyMySQLMongoOriginalDelivery(ctx, target.execution, source)
+		if err != nil || digest != handoff.NativeRepositoriesSHA256 {
+			return zero, errors.New("MongoDB reverse original delivery differs from the authorized repository BSON")
+		}
 	}
 	if err := checkMySQLMongoReverseProjectScope(ctx, target.execution, intent.Handoff.Stage.ProjectID); err != nil {
 		return zero, err

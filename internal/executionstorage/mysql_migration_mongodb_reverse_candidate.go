@@ -17,12 +17,15 @@ import (
 )
 
 const (
-	mongoMySQLReverseCandidateJournal          = "execution_mongodb_reverse_migration_batches"
-	MongoMySQLReverseDigestFormat              = "mongodb-mysql-typed-settled-history-v1"
-	MongoMySQLReverseIssueDispatchDigestFormat = "mongodb-mysql-typed-settled-history-v2"
-	MongoMySQLReverseNativeIssueDigestFormat   = "mongodb-mysql-typed-settled-history-v3"
-	MongoMySQLReverseNativeIssueFormat         = 3
-	mongoMySQLReverseStageKind                 = "mongodb-mysql-reverse-stage"
+	mongoMySQLReverseCandidateJournal             = "execution_mongodb_reverse_migration_batches"
+	MongoMySQLReverseDigestFormat                 = "mongodb-mysql-typed-settled-history-v1"
+	MongoMySQLReverseIssueDispatchDigestFormat    = "mongodb-mysql-typed-settled-history-v2"
+	MongoMySQLReverseNativeIssueDigestFormat      = "mongodb-mysql-typed-settled-history-v3"
+	MongoMySQLReverseNativeIssueFormat            = 3
+	MongoMySQLReverseOriginalDeliveryFormat       = 4
+	MongoMySQLReverseOriginalDeliveryDigestFormat = "mongodb-mysql-typed-original-delivery-v4"
+	mongoMySQLReversePendingGrantFormat           = -1
+	mongoMySQLReverseStageKind                    = "mongodb-mysql-reverse-stage"
 )
 
 var reverseMongoNativeIssueEvidenceRelation = reverseManifestRelation{
@@ -37,6 +40,8 @@ func mongoMySQLReverseDigestFormat(format int) string {
 		return MongoMySQLReverseIssueDispatchDigestFormat
 	case MongoMySQLReverseNativeIssueFormat:
 		return MongoMySQLReverseNativeIssueDigestFormat
+	case MongoMySQLReverseOriginalDeliveryFormat:
+		return MongoMySQLReverseOriginalDeliveryDigestFormat
 	default:
 		return ""
 	}
@@ -51,6 +56,9 @@ func mysqlMongoReverseRelationsForFormat(format int) ([]mysqlReverseRelation, er
 	case MongoMySQLReverseNativeIssueFormat:
 		manifest := reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
 		return mysqlReverseRelationsFor(append(manifest, reverseMongoNativeIssueEvidenceRelation)), nil
+	case MongoMySQLReverseOriginalDeliveryFormat:
+		manifest := reverseManifestRelationsForFormat(postgresReverseIssueDispatchMigrationFormat)
+		return mysqlReverseRelationsFor(append(manifest, mysqlMongoOriginalDeliveryManifest...)), nil
 	default:
 		return nil, errors.New("unsupported MongoDB reverse migration digest format")
 	}
@@ -183,7 +191,7 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	defer release()
 	// Before the source or receipt establishes the exact format, only the
 	// union of the individually scoped writer grant sets is allowed.
-	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, MongoMySQLReverseNativeIssueFormat); err != nil {
+	if err := checkMongoMySQLCandidateFence(ctx, conn, intent.Candidate, staging, false, mongoMySQLReversePendingGrantFormat); err != nil {
 		return zero, err
 	}
 	steps, err := mysqlPlan()
@@ -238,7 +246,7 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	if err := checkMongoMySQLCandidateClosure(ctx, tx, nil, true, nativeCatalog); err != nil {
 		return zero, err
 	}
-	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, MongoMySQLReverseNativeIssueFormat); err != nil {
+	if err := checkMongoMySQLCandidateFence(ctx, tx, intent.Candidate, true, true, mongoMySQLReversePendingGrantFormat); err != nil {
 		return zero, err
 	}
 	committed := false
@@ -415,6 +423,14 @@ func validMongoMySQLStageReceiptFormat(receipt MongoMySQLReverseCandidateReceipt
 func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts map[string]int) bool {
 	count, present := counts[reverseIssueDispatchManifestRelation.name]
 	evidence, hasEvidence := counts[mongoMySQLReturnIssueEvidenceTable]
+	repositories, hasRepositories := counts["repositories"]
+	mrs, hasMRs := counts["mr_delivery_states"]
+	if proof.Format == MongoMySQLReverseOriginalDeliveryFormat {
+		return present && count > 0 && !hasEvidence && repositories > 0 && mrs >= repositories
+	}
+	if hasRepositories || hasMRs {
+		return false
+	}
 	switch proof.Format {
 	case MongoMySQLReverseNativeIssueFormat:
 		return present && count > 0 && hasEvidence && evidence > 0
@@ -447,9 +463,18 @@ func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries
 func mongoMySQLCandidateStageGrant(grant, privileges, object, database string, staging bool, format int) bool {
 	if staging && mysqlReverseCandidateInsertGrant(privileges) {
 		prefix := quoteMySQLReverseName(database) + "."
-		if (format == 2 || format == MongoMySQLReverseNativeIssueFormat) && object == prefix+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) ||
-			format == MongoMySQLReverseNativeIssueFormat && object == prefix+quoteMySQLReverseName(mongoMySQLReturnIssueEvidenceTable) {
+		if (format == 2 || format == MongoMySQLReverseNativeIssueFormat || format == MongoMySQLReverseOriginalDeliveryFormat || format == mongoMySQLReversePendingGrantFormat) &&
+			object == prefix+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) ||
+			(format == MongoMySQLReverseNativeIssueFormat || format == mongoMySQLReversePendingGrantFormat) &&
+				object == prefix+quoteMySQLReverseName(mongoMySQLReturnIssueEvidenceTable) {
 			return true
+		}
+		if format == MongoMySQLReverseOriginalDeliveryFormat || format == mongoMySQLReversePendingGrantFormat {
+			for _, relation := range mysqlMongoOriginalDeliveryManifest {
+				if object == prefix+quoteMySQLReverseName(relation.name) {
+					return true
+				}
+			}
 		}
 	}
 	return mongoMySQLCandidateGrant(grant, privileges, object, database, staging)

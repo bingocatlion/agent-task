@@ -55,13 +55,15 @@ func (intent MySQLMongoHandoffIntent) Validate() error {
 }
 
 type MySQLMongoHandoffReceipt struct {
-	Kind                    string                  `json:"kind" bson:"kind"`
-	Version                 int                     `json:"version" bson:"version"`
-	Scope                   string                  `json:"scope" bson:"scope"`
-	State                   string                  `json:"state" bson:"state"`
-	Intent                  MySQLMongoHandoffIntent `json:"intent" bson:"intent"`
-	DecidedAt               time.Time               `json:"decidedAt" bson:"decided_at"`
-	RuntimeWriterAuthorized bool                    `json:"runtimeWriterAuthorized" bson:"runtime_writer_authorized"`
+	Kind                     string                  `json:"kind" bson:"kind"`
+	Version                  int                     `json:"version" bson:"version"`
+	Scope                    string                  `json:"scope" bson:"scope"`
+	State                    string                  `json:"state" bson:"state"`
+	Intent                   MySQLMongoHandoffIntent `json:"intent" bson:"intent"`
+	DecidedAt                time.Time               `json:"decidedAt" bson:"decided_at"`
+	RuntimeWriterAuthorized  bool                    `json:"runtimeWriterAuthorized" bson:"runtime_writer_authorized"`
+	OriginalDeliverySHA256   string                  `json:"originalDeliverySha256,omitempty" bson:"original_delivery_sha256,omitempty"`
+	NativeRepositoriesSHA256 string                  `json:"nativeRepositoriesSha256,omitempty" bson:"native_repositories_sha256,omitempty"`
 }
 
 const mysqlMongoHandoffScope = "isolated-settled-project-worker"
@@ -172,6 +174,7 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 	if err != nil {
 		return zero, err
 	}
+	var repositorySHA string
 	if authorize {
 		if !stage.matchesFrozenSourceHistory(snapshot.Plan) {
 			return zero, errors.New("MySQL frozen source coverage differs from the verified MongoDB stage")
@@ -180,6 +183,10 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 			return zero, err
 		}
 		if err := checkMySQLMongoDispatchReadback(tx, target.execution, snapshot); err != nil {
+			return zero, err
+		}
+		repositorySHA, err = verifyMySQLMongoOriginalDelivery(tx, target.execution, snapshot)
+		if err != nil {
 			return zero, err
 		}
 		if err := checkMySQLMongoHandoffTargetScope(tx, target.execution, snapshot, target.catalogVersion); err != nil {
@@ -200,6 +207,7 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 	decision := MySQLMongoHandoffReceipt{
 		Kind: mysqlMongoHandoffKind, Version: 1, Scope: mysqlMongoHandoffScope, State: state, Intent: intent,
 		DecidedAt: time.Now().UTC().Truncate(time.Millisecond), RuntimeWriterAuthorized: authorize,
+		OriginalDeliverySHA256: snapshot.OriginalDeliverySHA, NativeRepositoriesSHA256: repositorySHA,
 	}
 	if _, err := target.journal.InsertOne(tx, mysqlMongoHandoffRecord{ID: mysqlMongoDecisionID, MySQLMongoHandoffReceipt: decision}); err != nil {
 		return zero, classifyMySQLMongoWrite(err)
@@ -278,7 +286,22 @@ func readExactMySQLMongoHandoffWithStage(ctx context.Context, target mongoMigrat
 	if err != nil {
 		return zero, mysqlMongoVerifiedStage{}, err
 	}
+	if !receipt.matchesOriginalDeliveryStage(stage) {
+		return zero, mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff original delivery authority differs from its stage")
+	}
+	if receipt.OriginalDeliverySHA256 != "" {
+		digest, err := digestMySQLMongoOriginalRepositories(ctx, target.execution, stage.MRRepositoryAnchorCount, nil)
+		if err != nil || digest != receipt.NativeRepositoriesSHA256 {
+			return zero, mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff differs from the authorized repository BSON or empty native MR ledger")
+		}
+	}
 	return receipt, stage, nil
+}
+
+func (receipt MySQLMongoHandoffReceipt) matchesOriginalDeliveryStage(stage mysqlMongoVerifiedStage) bool {
+	want := receipt.RuntimeWriterAuthorized && stage.MRHistoryVersion == executionstorage.MySQLMongoMRRepositoryAnchorsVersion && stage.MRHistoryRowCount > 0
+	return (receipt.OriginalDeliverySHA256 != "") == want && (!want ||
+		stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion && stage.MRRepositoryAnchorCount > 0)
 }
 
 func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQLMongoHandoffReceipt, error) {
@@ -289,7 +312,9 @@ func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQ
 	}
 	if err != nil || record.Kind != mysqlMongoHandoffKind || record.Version != 1 || record.Scope != mysqlMongoHandoffScope ||
 		record.DecidedAt.IsZero() || record.State != "authorized" && record.State != "aborted" ||
-		record.RuntimeWriterAuthorized != (record.State == "authorized") || record.Intent.Validate() != nil {
+		record.RuntimeWriterAuthorized != (record.State == "authorized") || record.Intent.Validate() != nil ||
+		(record.OriginalDeliverySHA256 != "" || record.NativeRepositoriesSHA256 != "") &&
+			(!record.RuntimeWriterAuthorized || !mongoMigrationSHA(record.OriginalDeliverySHA256) || !mongoMigrationSHA(record.NativeRepositoriesSHA256)) {
 		return MySQLMongoHandoffReceipt{}, errors.New("MongoDB migration candidate has an invalid handoff record")
 	}
 	return record.MySQLMongoHandoffReceipt, nil
@@ -344,6 +369,9 @@ func checkMySQLMongoHandoffTargetScope(ctx context.Context, db *mongo.Database, 
 	counts := snapshot.Plan.Counts
 	anchors := map[string]int64{projectEntries: 1, workflowEntries: int64(counts.WorkflowIDs),
 		workflowRevisions: int64(counts.WorkflowRevisions), accountEntries: 0, issueEntries: 0}
+	if snapshot.OriginalDeliverySHA != "" {
+		anchors[repositoryEntries] = int64(counts.MRRepositoryAnchors)
+	}
 	for _, account := range snapshot.Accounts {
 		if account.Exists {
 			anchors[accountEntries]++

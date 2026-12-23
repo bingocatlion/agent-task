@@ -285,7 +285,7 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	f.journal = journal.Collection(myMongoFixtureJournal)
 	seedMySQLMongoProjectFixture(t, f.sourceAdmin, admin)
-	if scenario == "issue-dispatch" {
+	if scenario == "issue-dispatch" || scenario == "mr-original-delivery" {
 		seedMySQLMongoIssueDispatch(t, f.sourceAdmin, admin)
 	}
 	if scenario != "abort" {
@@ -303,6 +303,11 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	}
 	var history executionstorage.MySQLMongoOfflineHistory
 	var stageFlags []string
+	if scenario == "mr-original-delivery" {
+		seedMySQLMongoOriginalDelivery(t, f)
+		history.MRRepositoryAnchors = true
+		stageFlags = []string{"-" + mongoMRRepositoryAnchorsFlag}
+	}
 	if strings.HasPrefix(scenario, "history-") {
 		history.MR = scenario == "history-v1"
 		history.MRLineage = !history.MR

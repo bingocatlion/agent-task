@@ -173,6 +173,9 @@ func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MyS
 		if snapshot.Plan.SourceSHA256 != intent.ExportSHA256 {
 			return errors.New("MySQL export source digest changed since the offline project plan")
 		}
+		if err := readMySQLMongoOriginalDelivery(ctx, conn, &snapshot); err != nil {
+			return err
+		}
 		if err := checkMySQLMongoHandoffScope(ctx, conn, snapshot); err != nil {
 			return err
 		}
@@ -264,6 +267,10 @@ func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot M
 		"run_logs": counts.Logs, "run_telemetry": counts.Telemetry, "run_artifacts": counts.Artifacts,
 		"run_artifact_blobs": 0, "run_artifact_blob_chunks": 0,
 	}
+	if snapshot.OriginalDeliverySHA != "" {
+		covered["repositories"] = counts.MRRepositoryAnchors
+		covered["mr_delivery_states"] = counts.MRHistoryRows
+	}
 	for _, account := range snapshot.Accounts {
 		if account.Exists {
 			covered["users"]++
@@ -323,9 +330,9 @@ func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot M
 			return errors.New("MongoDB handoff source is missing a covered relation")
 		}
 	}
-	// The archive is source proof. Only relations with native handoff
-	// coverage may be nonempty. In particular, the MR ledger, repository
-	// catalog and Insight relations must still be empty.
+	// The original delivery transfer contributes counts only after its
+	// complete typed baseline was validated. Other unsupported relations
+	// (including Insight sources and executions) keep their zero bounds.
 	for _, name := range relations {
 		if name == "mantis_execution_schema_history" || name == mysqlMongoHandoffSourceTable {
 			continue

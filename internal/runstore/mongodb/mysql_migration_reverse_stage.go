@@ -58,7 +58,7 @@ func WithMongoMySQLReverseCandidateSource(ctx context.Context, db *mongo.Databas
 			proof := mongoReverseStageSourceProof(intent, fenceSHA256, sourceSHA256)
 			switch input.Plan.Version {
 			case 1:
-			case executionstorage.MySQLMongoIssueDispatchExportVersion, executionstorage.MongoMySQLReverseNativeIssueFormat:
+			case executionstorage.MySQLMongoIssueDispatchExportVersion, executionstorage.MongoMySQLReverseNativeIssueFormat, executionstorage.MongoMySQLReverseOriginalDeliveryFormat:
 				proof.Format = input.Plan.Version
 			default:
 				return errors.New("unsupported MongoDB reverse source plan version")

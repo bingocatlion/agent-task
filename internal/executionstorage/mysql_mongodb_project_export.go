@@ -77,6 +77,8 @@ type MySQLMongoProjectSnapshot struct {
 	Roots                []MySQLMongoProjectRoot       `json:"-"`
 	IssueDispatch        MySQLIssueDispatchLedger      `json:"-"`
 	IssueDispatchAnchors []MySQLIssueDispatchAnchor    `json:"-"`
+	OriginalDeliverySHA  string                        `json:"-"`
+	OriginalDeliveryRows []MySQLReverseStageRow        `json:"-"`
 }
 
 type MySQLIssueDispatchLedger = issueDispatchMigrationLedger

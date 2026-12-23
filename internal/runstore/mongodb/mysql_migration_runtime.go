@@ -74,6 +74,18 @@ func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, inte
 		if err != nil {
 			return runtimeAuthorization{}, err
 		}
+		if !receipt.matchesOriginalDeliveryStage(stage) {
+			return runtimeAuthorization{}, errors.New("MongoDB handoff original delivery authority differs from its stage")
+		}
+		if receipt.OriginalDeliverySHA256 != "" {
+			if err := verifyMySQLMongoMRRepositoryAnchors(ctx, db, stage.proof.history); err != nil {
+				return runtimeAuthorization{}, err
+			}
+			digest, err := digestMySQLMongoOriginalRepositories(ctx, db, stage.MRRepositoryAnchorCount, nil)
+			if err != nil || digest != receipt.NativeRepositoriesSHA256 {
+				return runtimeAuthorization{}, errors.New("MongoDB runtime repository bytes differ from the authorized original delivery")
+			}
+		}
 		return runtimeAuthorization{decision: receipt, stage: stage}, nil
 	})
 	if err != nil {
@@ -91,6 +103,11 @@ func checkMySQLMongoRuntimeStartup(ctx context.Context, db *mongo.Database, inte
 		collection, _ := resource.Lookup("collection").StringValueOK()
 		if database == candidate.Database && collection == engineInstances {
 			heartbeat[action] = true
+		}
+		if receipt.OriginalDeliverySHA256 != "" && database == candidate.Database &&
+			slices.Contains([]string{repositoryEntries, mrDeliveryStates, issueDispatchReceipts}, collection) &&
+			slices.Contains([]string{"insert", "update", "remove"}, action) {
+			return false
 		}
 		return allowedMySQLMongoRuntimePrivilege(candidate, collections, resource, action)
 	}); err != nil {

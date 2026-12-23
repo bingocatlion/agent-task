@@ -103,6 +103,11 @@ func (codec *mongoReverseCodec) checkCoverage(ctx context.Context, catalogVersio
 	}
 	protected := mysqlMongoNativeProofCollections(codec.original.Plan.Version)
 	for _, collection := range slices.Sorted(maps.Keys(known)) {
+		if codec.format == executionstorage.MongoMySQLReverseOriginalDeliveryFormat && collection == repositoryEntries {
+			// The inverse source transaction already matched the entire
+			// repository collection to the forward BSON authorization.
+			continue
+		}
 		if codec.issueHistory != nil && (collection == issueDispatchReceipts || collection == runnerRegistryEntries) {
 			continue
 		}

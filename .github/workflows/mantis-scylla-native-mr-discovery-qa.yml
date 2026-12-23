@@ -1,4 +1,4 @@
-name: Mantis native report and evolution evidence QA
+name: Mantis native ScyllaDB Tracker attribution QA
 
 on:
   push:
@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [evolution-trial-evidence]
+        scenario: [native-mr-tracker, native-mr-discovery, business-report-evidence]
     env:
-      SOURCE_COMMIT: 9616811753874348fdbda2a491661cce06376dd8
+      SOURCE_COMMIT: f28c28edbba9af074877888890f4501886d6aec3
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -39,80 +39,23 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Prepare the native replay sandbox
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bwrap --unshare-user --ro-bind / / -- /bin/true
-      - name: Verify the exact source and authenticated contracts
+      - name: Compile the production Worker adapter
+        run: go test -mod=readonly -p=2 -run '^$' ./cmd/agentflow
+      - name: Verify Tracker, discovery and report compatibility with ScyllaDB
         run: |
           evidence="$RUNNER_TEMP/storage-contract-evidence"
-          if [[ "$SCENARIO" == evolution-trial-evidence ]]; then
-            mkdir -p "$evidence"
-            printf 'commit=%s\n' "$SOURCE_COMMIT" > "$evidence/provenance.txt"
-            tests=(TestEvolutionTrialAndWatchUseSelectedRunEvidence TestEvolutionPinLedgerFailureBlocksReplayPlanAndGrayHistory
-              TestEvolutionCanaryPromoteThenWatchDegradesAndAutoRollsBack TestEvolutionCanaryStopsWhenWorseOrEdited
-              TestEvolutionL3StartsTrialAndReleasesItself TestEvolutionTrialStatsExcludeForeignProjects TestEvolutionSOPWorkbenchEndpoints
-              TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns TestEvolutionReplayPlanAndMonitorUseSelectedStorage
-              TestEvolutionBudgetSelectedStorage)
-            pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
-            test_exit=0
-            go test -mod=readonly -p=2 -count=1 -timeout=8m -json -run "$pattern" ./internal/httpapi \
-              > "$RUNNER_TEMP/evolution-trial-fixture.jsonl" || test_exit=$?
-            python3 -B - "$RUNNER_TEMP/evolution-trial-fixture.jsonl" "$evidence/test-summary.json" "$test_exit" "${tests[@]}" <<'PYTHON'
-          from collections import Counter
-          import json
-          from pathlib import Path
-          import re
-          import sys
-
-          source, report, status, *expected = sys.argv[1:]
-          observed = {name: Counter() for name in expected}
-          failed_locations = {name: set() for name in expected}
-          package = Counter()
-          unexpected = 0
-          location = re.compile(r"^\s*(evolution_[a-z0-9_]+_test\.go:[0-9]+):")
-          for line in Path(source).read_text().splitlines():
-              event = json.loads(line)
-              if event.get("Package") != "agentflow/internal/httpapi":
-                  continue
-              name, action = event.get("Test"), event.get("Action")
-              if name is None:
-                  if action in {"pass", "fail", "skip"}:
-                      package[action] += 1
-              elif name in expected and action == "output":
-                  if match := location.match(event.get("Output", "")):
-                      failed_locations[name].add(match[1])
-              elif action in {"run", "pass", "fail", "skip"}:
-                  if name in observed:
-                      observed[name][action] += 1
-                  elif action in {"fail", "skip"} or not any(name.startswith(test + "/") for test in expected):
-                      unexpected += 1
-          valid = Counter({"run": 1, "pass": 1})
-          passed = status == "0" and package == {"pass": 1} and not unexpected and all(events == valid for events in observed.values())
-          Path(report).write_text(json.dumps({
-              "verified": passed, "tests": observed, "package": package, "unexpected": unexpected, "go_exit": int(status),
-              "failure_locations": {name: sorted(locs) for name, locs in failed_locations.items() if locs and observed[name]["fail"]},
-          }, indent=2) + "\n")
-          sys.exit(0 if passed else 1)
-          PYTHON
-            exit 0
-          fi
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" "$SCENARIO"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          if [[ "$SCENARIO" == business-run-catalog ]]; then
-            jq -e '.required_test_passed and
-              .required_test == "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership" and
-              .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == [] and
-              .catalog_lineages == {ordinary:{"run":1,"pass":1},"issue-import":{"run":1,"pass":1}}' "$evidence/test-summary.json"
-          else
-            jq -e '.required_test_passed and
-              .required_test == "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight" and
-              .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
-          fi
+          case "$SCENARIO" in
+            native-mr-tracker) anchor=TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority; count=1 ;;
+            native-mr-discovery) anchor=TestScyllaExecutionNativeMRDiscoveryRecoversAuthorizedPolls; count=2 ;;
+            business-report-evidence) anchor=TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight; count=1 ;;
+          esac
+          jq -e --arg anchor "$anchor" --argjson count "$count" '.required_test_passed and
+            .required_test == $anchor and .passed == $count and .optional_skip_events == 0 and
+            .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
       - name: Upload sanitized result
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

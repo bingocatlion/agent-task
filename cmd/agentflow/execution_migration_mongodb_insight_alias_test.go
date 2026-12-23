@@ -41,6 +41,8 @@ func TestMySQLMongoInsightAliasOptions(t *testing.T) {
 	args := []string{"-" + mongoInsightAliasProposalFlag + "=alias.json", "-" + mongoInsightAliasEvidenceFlag + "=evidence.json",
 		"-" + mongoInsightAliasEvidenceSHAFlag + "=approved", "-" + mongoHandoffInsightSHAFlag + "=frozen"}
 	reconcile := "-" + mongoInsightReconcileFlag
+	qualify := "-" + mongoInsightReconcileProofFlag
+	approvals := append(append([]string{}, args...), "-"+mongoInsightAliasApprovalFlag+"=owner.json", "-"+mongoInsightAliasApprovalSHAFlag+"=approved")
 	for _, tc := range []struct {
 		action string
 		args   []string
@@ -48,6 +50,14 @@ func TestMySQLMongoInsightAliasOptions(t *testing.T) {
 	}{
 		{migrationMongoHandoffVerify, args, true},
 		{migrationMongoHandoffVerify, append(append([]string{}, args...), reconcile), true},
+		{migrationMongoHandoffVerify, append(append([]string{}, args...), reconcile, qualify), true},
+		{migrationMongoHandoffVerify, append(append([]string{}, args...), qualify), false},
+		{migrationMongoHandoffVerify, approvals, false},
+		{migrationMongoApproveInsightAliases, approvals, true},
+		{migrationMongoVerifyInsightAliasApproval, approvals, true},
+		{migrationMongoApproveInsightAliases, args, false},
+		{migrationMongoApproveInsightAliases, append(append([]string{}, approvals...), reconcile), false},
+		{migrationMongoVerifyInsightAliasApproval, nil, false},
 		{migrationMongoHandoffVerify, []string{reconcile}, false},
 		{migrationMongoHandoffVerify, args[:3], false},
 		{migrationMongoHandoffVerify, args[1:], false},
@@ -73,10 +83,11 @@ func TestMySQLMongoInsightAliasOptions(t *testing.T) {
 
 func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 	const env = "MANTIS_EXECUTION_TEST_MYSQL_MONGODB_INSIGHT_ALIAS"
-	if mode := os.Getenv(env); mode == "" {
+	mode := os.Getenv(env)
+	if mode == "" {
 		t.Skip("requires a clean authenticated MySQL/MongoDB alias fixture")
-	} else if mode != "1" {
-		t.Fatalf("set %s=1 for a fresh fixture", env)
+	} else if mode != "1" && mode != "approve" {
+		t.Fatalf("set %s to 1 or approve for a fresh fixture", env)
 	}
 	f := prepareMySQLMongoHandoffFixture(t, "insight-coverage")
 	coverage, err := f.client.run(t.Context(), migrationMongoVerifyAction, f.intent.Stage, f.client.source, "-"+mongoFrozenInsightCoverageFlag)
@@ -284,6 +295,11 @@ func TestMySQLMongoInsightAliasVerification(t *testing.T) {
 	reconciled := expectReconciled(2, 1, 2, archivedTokens+18)
 	if !bytes.Equal(reconciled, expectReconciled(2, 1, 2, archivedTokens+18)) {
 		t.Fatal("reconciliation did not reproduce the exact mixed-project receipt")
+	}
+	if mode == "approve" {
+		exerciseMySQLMongoInsightAliasApproval(t, f, flags, authorized, reconciled, extraID, extra, credentialDigest)
+		f.rejectWorker(t, "", runtimeURI, f.intent.Candidate.IdentitySHA256, handoffSHA, "worker", "lacks its exact Worker heartbeat privileges")
+		t.Log("mongo_forward_insight_alias_approval=committed_and_independently_replayed")
 	}
 	if _, err := executions.UpdateOne(t.Context(), bson.M{"_id": extraID}, bson.M{"$set": bson.M{"project_id": "other-project"}}); err != nil {
 		t.Fatal(err)

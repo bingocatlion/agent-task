@@ -255,7 +255,7 @@ func runMySQLMongoInsightProvision(ctx context.Context, db *mongo.Database, inte
 					if !current.matchesFrozenSourceHistory(snapshot.Plan) {
 						return zero, errors.New("Insight provisioning source proof changed under the original fence")
 					}
-					if err := checkMySQLMongoInsightProvisionOwner(tx, target.execution, intent.Approval); err != nil {
+					if err := checkMySQLMongoInsightOwner(tx, target.execution, intent.Approval.ProjectID, intent.Approval.OwnerUserID); err != nil {
 						return zero, err
 					}
 					if err := requireEmptyMySQLMongoCollection(tx, target.execution.Collection(insightExecutions)); err != nil {
@@ -275,17 +275,17 @@ func runMySQLMongoInsightProvision(ctx context.Context, db *mongo.Database, inte
 	return receipt, nil
 }
 
-func checkMySQLMongoInsightProvisionOwner(ctx context.Context, db *mongo.Database, approved MySQLMongoInsightSourceApproval) error {
+func checkMySQLMongoInsightOwner(ctx context.Context, db *mongo.Database, projectID string, ownerUserID int64) error {
 	var doc projectDoc
-	if err := db.Collection(projectEntries).FindOne(ctx, idFilter(approved.ProjectID)).Decode(&doc); err != nil {
+	if err := db.Collection(projectEntries).FindOne(ctx, idFilter(projectID)).Decode(&doc); err != nil {
 		return errors.New("candidate is missing the exact approved Insight project")
 	}
 	project, err := doc.fullProject()
-	if err != nil || project.ID != approved.ProjectID || project.OwnerID != approved.OwnerUserID || project.ArchivedAt != nil {
+	if err != nil || project.ID != projectID || project.OwnerID != ownerUserID || project.ArchivedAt != nil {
 		return errors.New("candidate Insight project does not have the exact active approved owner")
 	}
 	accounts := AccountsRepo{db: db}
-	if _, exists, err := accounts.readIdentity(ctx, idFilter(approved.OwnerUserID)); err != nil || !exists {
+	if _, exists, err := accounts.readIdentity(ctx, idFilter(ownerUserID)); err != nil || !exists {
 		return errors.New("candidate Insight project does not have the exact active approved owner")
 	}
 	return nil

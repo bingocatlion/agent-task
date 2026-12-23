@@ -138,6 +138,9 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.insightAlias.evidence, mongoInsightAliasEvidenceFlag, "", "exact bundle of independent Insight receipts for the proposed source pairs")
 	fs.StringVar(&settings.insightAlias.evidenceSHA, mongoInsightAliasEvidenceSHAFlag, "", "independently approved SHA-256 of the Insight alias evidence including its newline")
 	fs.BoolVar(&settings.insightAlias.reconcile, mongoInsightReconcileFlag, false, "verify deduplicated historical and native Insight totals in the authenticated alias snapshot")
+	fs.BoolVar(&settings.insightAlias.qualify, mongoInsightReconcileProofFlag, false, "include the exact snapshot proof required for independent Insight alias approval")
+	fs.StringVar(&settings.insightAlias.approval, mongoInsightAliasApprovalFlag, "", "exact detached owner approval and independent Insight alias qualification")
+	fs.StringVar(&settings.insightAlias.approvalSHA, mongoInsightAliasApprovalSHAFlag, "", "independently approved SHA-256 of the exact Insight alias approval JSON line")
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
@@ -181,7 +184,7 @@ func isMySQLMongoMigrationAction(action string) bool {
 func isMySQLMongoHandoffAction(action string) bool {
 	return action == migrationMongoHandoffVerify || action == string(executionmongo.AuthorizeMySQLMongoHandoff) ||
 		action == string(executionmongo.AbortMySQLMongoHandoff) || isMySQLMongoReverseFenceAction(action) ||
-		isMySQLMongoInsightProvisionAction(action)
+		isMySQLMongoInsightProvisionAction(action) || isMySQLMongoInsightAliasApprovalAction(action)
 }
 
 func isMySQLMongoReverseFenceAction(action string) bool {
@@ -203,6 +206,11 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 	verifyLineage := lineage != nil && lineage.Value.String() == "true"
 	if migration && fs.NArg() != 0 {
 		return fmt.Errorf("%s does not accept positional arguments", action)
+	}
+	if isMySQLMongoInsightAliasApprovalAction(action) {
+		if err := validateMySQLMongoInsightAliasApprovalFlags(fs); err != nil {
+			return err
+		}
 	}
 	var result error
 	fs.Visit(func(option *flag.Flag) {
@@ -264,9 +272,18 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				result = validateMySQLMongoFrozenInsightExportFlags(fs)
 				return
 			}
-		case mongoInsightAliasProposalFlag, mongoInsightAliasEvidenceFlag, mongoInsightAliasEvidenceSHAFlag, mongoInsightReconcileFlag:
+		case mongoInsightAliasProposalFlag, mongoInsightAliasEvidenceFlag, mongoInsightAliasEvidenceSHAFlag:
+			if action == migrationMongoHandoffVerify || isMySQLMongoInsightAliasApprovalAction(action) {
+				result = validateMySQLMongoInsightAliasFlags(fs)
+				return
+			}
+		case mongoInsightReconcileFlag, mongoInsightReconcileProofFlag:
 			if action == migrationMongoHandoffVerify {
 				result = validateMySQLMongoInsightAliasFlags(fs)
+				return
+			}
+		case mongoInsightAliasApprovalFlag, mongoInsightAliasApprovalSHAFlag:
+			if isMySQLMongoInsightAliasApprovalAction(action) {
 				return
 			}
 		case mongoHandoffInsightFileFlag, mongoHandoffInsightSHAFlag, mongoInsightProvisionApprovalFlag, mongoInsightProvisionApprovalSHAFlag,
@@ -280,7 +297,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 			if option.Name == mongoHandoffInsightSHAFlag &&
-				(action == string(executionmongo.AuthorizeMySQLMongoHandoff) || action == migrationMongoHandoffVerify) {
+				(action == string(executionmongo.AuthorizeMySQLMongoHandoff) || action == migrationMongoHandoffVerify || isMySQLMongoInsightAliasApprovalAction(action)) {
 				result = validateMySQLMongoHandoffInsightFlags(fs, action)
 				return
 			}
@@ -393,6 +410,9 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 	}
 	if isMySQLMongoInsightProvisionAction(action) {
 		return db.writeMySQLMongoInsightProvision(ctx, action, out)
+	}
+	if isMySQLMongoInsightAliasApprovalAction(action) {
+		return db.writeMySQLMongoInsightAliasApproval(ctx, action, out)
 	}
 	if isMySQLMongoHandoffAction(action) {
 		return db.writeMySQLMongoHandoff(ctx, action, out)

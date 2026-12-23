@@ -22,8 +22,8 @@ import (
 )
 
 type MySQLMongoInsightAliasPair struct {
-	ArchivedSourceID string `json:"archivedSourceId"`
-	LiveSourceID     string `json:"liveSourceId"`
+	ArchivedSourceID string `json:"archivedSourceId" bson:"archived_source_id"`
+	LiveSourceID     string `json:"liveSourceId" bson:"live_source_id"`
 }
 
 type MySQLMongoInsightAliasProposal struct {
@@ -65,12 +65,40 @@ type MySQLMongoInsightAliasReceipt struct {
 	TargetWriteAuthorized bool                                `json:"targetWriteAuthorized"`
 }
 
+type MySQLMongoInsightAliasRequest struct {
+	Proposal       MySQLMongoInsightAliasProposal
+	ProposalSHA256 string
+	Evidence       MySQLMongoInsightAliasEvidence
+	EvidenceSHA256 string
+}
+
+// The qualification is the independently read proof for a detached approval.
+// The ordinary candidate reconciliation receipt keeps its existing format.
+type MySQLMongoInsightAliasQualification struct {
+	Kind                 string                        `json:"kind"`
+	Version              int                           `json:"version"`
+	Stage                MySQLMongoProjectMigration    `json:"stage"`
+	VerifiedStageSHA256  string                        `json:"verifiedStageSha256"`
+	NativeSnapshotSHA256 string                        `json:"nativeSnapshotSha256"`
+	Reconciliation       MySQLMongoInsightAliasReceipt `json:"reconciliation"`
+}
+
+const mysqlMongoInsightQualificationKind = "mysql-mongodb-insight-alias-qualification"
+
+type insightAliasObservation struct {
+	leases, nativeSHA string
+	handoff           MySQLMongoHandoffReceipt
+	receipt           MySQLMongoInsightAliasReceipt
+}
+
 // VerifyMySQLMongoInsightAliases qualifies a candidate alias relation from the
 // independent login. The result describes only the verified read snapshot.
 func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
 	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
 ) (MySQLMongoInsightAliasReceipt, error) {
-	return verifyMySQLMongoInsightAliases(ctx, db, intent, proposal, proposalSHA, evidence, evidenceSHA, false)
+	req := MySQLMongoInsightAliasRequest{Proposal: proposal, ProposalSHA256: proposalSHA, Evidence: evidence, EvidenceSHA256: evidenceSHA}
+	read, err := readMySQLMongoInsightAlias(ctx, db, intent, req, false, false)
+	return read.receipt, err
 }
 
 // ReconcileMySQLMongoInsight includes the mixed project totals from the same
@@ -78,38 +106,58 @@ func VerifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 func ReconcileMySQLMongoInsight(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
 	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
 ) (MySQLMongoInsightAliasReceipt, error) {
-	return verifyMySQLMongoInsightAliases(ctx, db, intent, proposal, proposalSHA, evidence, evidenceSHA, true)
+	req := MySQLMongoInsightAliasRequest{Proposal: proposal, ProposalSHA256: proposalSHA, Evidence: evidence, EvidenceSHA256: evidenceSHA}
+	read, err := readMySQLMongoInsightAlias(ctx, db, intent, req, true, false)
+	return read.receipt, err
 }
 
-func verifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
-	proposal MySQLMongoInsightAliasProposal, proposalSHA string, evidence MySQLMongoInsightAliasEvidence, evidenceSHA string,
-	reconcile bool,
-) (MySQLMongoInsightAliasReceipt, error) {
-	var zero MySQLMongoInsightAliasReceipt
-	if err := intent.Validate(); err != nil {
-		return zero, err
+func QualifyMySQLMongoInsightAlias(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
+	req MySQLMongoInsightAliasRequest,
+) (MySQLMongoInsightAliasQualification, error) {
+	read, err := readMySQLMongoInsightAlias(ctx, db, intent, req, true, true)
+	if err != nil {
+		return MySQLMongoInsightAliasQualification{}, err
 	}
+	return read.qualification(intent), nil
+}
+
+func (read insightAliasObservation) qualification(intent MySQLMongoHandoffIntent) MySQLMongoInsightAliasQualification {
+	return MySQLMongoInsightAliasQualification{Kind: mysqlMongoInsightQualificationKind, Version: 1, Stage: intent.Stage,
+		VerifiedStageSHA256: intent.VerifiedStageSHA256, NativeSnapshotSHA256: read.nativeSHA, Reconciliation: read.receipt}
+}
+
+func validateInsightAliasRequest(intent MySQLMongoHandoffIntent, req MySQLMongoInsightAliasRequest) (map[string]MySQLMongoInsightProvisionReceipt, error) {
+	if err := intent.Validate(); err != nil {
+		return nil, err
+	}
+	proposal := req.Proposal
 	if proposal.Version != 1 || proposal.ProjectID != intent.Stage.ProjectID ||
 		!preciseInsightProvisionID(proposal.ProjectID) || !mongoMigrationSHA(proposal.HandoffSHA256) ||
-		!mongoMigrationSHA(proposalSHA) || len(proposal.Pairs) == 0 || len(proposal.Pairs) > mysqlMongoInsightProvisionLimit {
-		return zero, errors.New("Insight alias requires one exact project, handoff and 1 to 100 source pairs")
+		!mongoMigrationSHA(req.ProposalSHA256) || len(proposal.Pairs) == 0 || len(proposal.Pairs) > mysqlMongoInsightProvisionLimit {
+		return nil, errors.New("Insight alias requires one exact project, handoff and 1 to 100 source pairs")
 	}
-	if err := validateMySQLMongoHandoffInsightApproval(intent, &evidence.Coverage); err != nil {
-		return zero, err
+	if err := validateMySQLMongoHandoffInsightApproval(intent, &req.Evidence.Coverage); err != nil {
+		return nil, err
 	}
-	digest, err := hashMySQLMongoReport(evidence)
-	if err != nil || evidence.Version != 1 || !mongoMigrationSHA(evidenceSHA) || digest != evidenceSHA {
-		return zero, errors.New("Insight alias evidence differs from its independently approved SHA-256")
+	digest, err := hashMySQLMongoReport(req.Evidence)
+	if err != nil || req.Evidence.Version != 1 || !mongoMigrationSHA(req.EvidenceSHA256) || digest != req.EvidenceSHA256 {
+		return nil, errors.New("Insight alias evidence differs from its independently approved SHA-256")
 	}
-	proofs, err := validateInsightAliasSources(intent, proposal, evidence)
+	return validateInsightAliasSources(intent, proposal, req.Evidence)
+}
+
+func readMySQLMongoInsightAlias(ctx context.Context, db *mongo.Database, intent MySQLMongoHandoffIntent,
+	req MySQLMongoInsightAliasRequest, reconcile, qualify bool,
+) (insightAliasObservation, error) {
+	var zero insightAliasObservation
+	proofs, err := validateInsightAliasRequest(intent, req)
 	if err != nil {
 		return zero, err
 	}
 	candidate := intent.Candidate
-	allowed := func(resource bson.Raw, action string) bool {
+	target, err := openMySQLMongoCandidateWithAccount(ctx, db, candidate, candidate.Reader, func(resource bson.Raw, action string) bool {
 		return allowedMySQLMongoPrivilege(candidate, resource, action, false)
-	}
-	target, err := openMySQLMongoCandidateWithAccount(ctx, db, candidate, candidate.Reader, allowed)
+	})
 	if err != nil {
 		return zero, err
 	}
@@ -117,71 +165,96 @@ func verifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 	if err != nil {
 		return zero, err
 	}
-
-	type observation struct {
-		leases     string
-		mappings   []MySQLMongoInsightAliasMapping
-		reconciled *MySQLMongoInsightReconciledMetrics
+	var snapshot *[2]string
+	if qualify {
+		snapshot = &collections
 	}
-	result, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (observation, error) {
-		var zero observation
-		leases, err := readInsightAliasLeases(tx, target.execution)
-		if err != nil {
-			return zero, err
-		}
-		if err := rejectMySQLMongoReverseFence(tx, target.execution); err != nil {
-			return zero, err
-		}
-		handoff, stage, err := readExactMySQLMongoHandoffWithStage(tx, target, intent, "authorized")
-		if err != nil {
-			return zero, err
-		}
-		digest, err := hashMySQLMongoReport(handoff)
-		if err != nil || digest != proposal.HandoffSHA256 {
-			return zero, errors.New("Insight alias proposal differs from the exact authorized handoff")
-		}
-		if err := checkInsightAliasProject(tx, target.execution, proposal.ProjectID); err != nil {
-			return zero, err
-		}
-		// Validate every archived key and fact against the independently
-		// approved stage, including observations outside any report window.
-		archived := stage.proof.history.Insight
-		original := evidence.OriginalIdentities
-		identities, err := frozenInsightExecutionIdentities(proposal.ProjectID, original.Sources, archived, evidence.Coverage.Coverage, true)
-		if err != nil || !slices.Equal(identities, original.Executions) {
-			return zero, errors.New("Insight alias evidence does not cover the complete original execution archive")
-		}
-		if err := readInsightAliasNativeSources(tx, target.execution.Collection(insightSources), proposal, proofs); err != nil {
-			return zero, err
-		}
-		executions := target.execution.Collection(insightExecutions)
-		mappings, err := qualifyInsightAliasExecutions(tx, executions, proposal, identities, proofs)
-		if err != nil {
-			return zero, err
-		}
-		result := observation{leases: leases, mappings: mappings}
-		if reconcile {
-			metrics, err := reconcileInsightAliasSnapshot(tx, executions, proposal, stage, original, mappings, proofs)
-			if err != nil {
-				return zero, err
-			}
-			result.reconciled = &metrics
-		}
-		return result, nil
+	result, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (insightAliasObservation, error) {
+		return observeMySQLMongoInsightAlias(tx, target, intent, req, proofs, reconcile, snapshot)
 	})
 	if err != nil {
 		return zero, err
 	}
-	if err := checkMySQLMongoIsolation(ctx, target.execution, candidate, &intent.RuntimeAccount, false); err != nil {
+	if err := checkInsightAliasBoundary(ctx, target, intent, collections, result.leases); err != nil {
 		return zero, err
+	}
+	return result, nil
+}
+
+func observeMySQLMongoInsightAlias(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
+	req MySQLMongoInsightAliasRequest, proofs map[string]MySQLMongoInsightProvisionReceipt, reconcile bool, collections *[2]string,
+) (insightAliasObservation, error) {
+	var zero insightAliasObservation
+	leases, err := readInsightAliasLeases(ctx, target.execution)
+	if err != nil {
+		return zero, err
+	}
+	if err := rejectMySQLMongoReverseFence(ctx, target.execution); err != nil {
+		return zero, err
+	}
+	handoff, stage, err := readExactMySQLMongoHandoffWithStage(ctx, target, intent, "authorized")
+	if err != nil {
+		return zero, err
+	}
+	proposal := req.Proposal
+	digest, err := hashMySQLMongoReport(handoff)
+	if err != nil || handoff.Kind == "" || digest != proposal.HandoffSHA256 {
+		return zero, errors.New("Insight alias proposal differs from the exact authorized handoff")
+	}
+	if err := checkInsightAliasProject(ctx, target.execution, proposal.ProjectID); err != nil {
+		return zero, err
+	}
+	archived := stage.proof.history.Insight
+	original := req.Evidence.OriginalIdentities
+	identities, err := frozenInsightExecutionIdentities(proposal.ProjectID, original.Sources, archived, req.Evidence.Coverage.Coverage, true)
+	if err != nil || !slices.Equal(identities, original.Executions) {
+		return zero, errors.New("Insight alias evidence does not cover the complete original execution archive")
+	}
+	if err := readInsightAliasNativeSources(ctx, target.execution.Collection(insightSources), proposal, proofs); err != nil {
+		return zero, err
+	}
+	executions := target.execution.Collection(insightExecutions)
+	mappings, err := qualifyInsightAliasExecutions(ctx, executions, proposal, identities, proofs)
+	if err != nil {
+		return zero, err
+	}
+	result := insightAliasObservation{leases: leases, handoff: handoff, receipt: MySQLMongoInsightAliasReceipt{
+		Kind: "mysql-mongodb-insight-alias-candidate", Version: 1, Status: "candidate", ProjectID: proposal.ProjectID,
+		HandoffSHA256: proposal.HandoffSHA256, ProposalSHA256: req.ProposalSHA256, EvidenceSHA256: req.EvidenceSHA256, Mappings: mappings,
+	}}
+	if reconcile {
+		nativeDigest := sha256.New()
+		var writer *json.Encoder
+		if collections != nil {
+			writer = json.NewEncoder(nativeDigest)
+			if err := writer.Encode([]any{"mysql-mongodb-insight-native-qualification-v1", intent.Stage, *collections}); err != nil {
+				return zero, err
+			}
+		}
+		metrics, err := reconcileInsightAliasSnapshot(ctx, executions, proposal, stage, original, mappings, proofs, writer)
+		if err != nil {
+			return zero, err
+		}
+		result.receipt.Reconciled = &metrics
+		if writer != nil {
+			result.nativeSHA = hex.EncodeToString(nativeDigest.Sum(nil))
+		}
+	}
+	return result, nil
+}
+
+func checkInsightAliasBoundary(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent, collections [2]string, expectedLeases string) error {
+	candidate := intent.Candidate
+	if err := checkMySQLMongoIsolation(ctx, target.execution, candidate, &intent.RuntimeAccount, false); err != nil {
+		return err
 	}
 	identity, err := IdentifyMySQLMongoCandidate(ctx, target.execution, candidate.JournalDatabase)
 	if err != nil || identity != candidate.IdentitySHA256 {
-		return zero, errors.New("Insight alias candidate identity changed")
+		return errors.New("Insight alias candidate identity changed")
 	}
 	currentCollections, err := insightAliasCollectionIdentities(ctx, target.execution)
 	if err != nil || currentCollections != collections {
-		return zero, errors.New("Insight alias native collection identity changed")
+		return errors.New("Insight alias native collection identity changed")
 	}
 	leases, err := transaction(ctx, target.execution.Client(), func(tx context.Context) (string, error) {
 		if err := rejectMySQLMongoReverseFence(tx, target.execution); err != nil {
@@ -189,12 +262,10 @@ func verifyMySQLMongoInsightAliases(ctx context.Context, db *mongo.Database, int
 		}
 		return readInsightAliasLeases(tx, target.execution)
 	})
-	if err != nil || leases != result.leases {
-		return zero, errors.New("Insight alias candidate lease state changed during verification")
+	if err != nil || leases != expectedLeases {
+		return errors.New("Insight alias candidate lease state changed during verification")
 	}
-	return MySQLMongoInsightAliasReceipt{Kind: "mysql-mongodb-insight-alias-candidate", Version: 1,
-		Status: "candidate", ProjectID: proposal.ProjectID, HandoffSHA256: proposal.HandoffSHA256,
-		ProposalSHA256: proposalSHA, EvidenceSHA256: evidenceSHA, Mappings: result.mappings, Reconciled: result.reconciled}, nil
+	return nil
 }
 
 func validateInsightAliasSources(intent MySQLMongoHandoffIntent, proposal MySQLMongoInsightAliasProposal,

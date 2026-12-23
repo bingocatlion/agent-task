@@ -6,7 +6,7 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|offline-native-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|insight-alias-approve|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|offline-native-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
@@ -43,6 +43,11 @@ case "$mode" in
   insight-alias-verify)
     forward_handoff=insight-alias
     insight_alias_verify=1
+    selector=TestMySQLMongoInsightAliasVerification
+    ;;
+  insight-alias-approve)
+    forward_handoff=insight-alias-approval
+    insight_alias_verify=approve
     selector=TestMySQLMongoInsightAliasVerification
     ;;
   legacy-insight-handoff)
@@ -515,7 +520,7 @@ family_lineage_phases = []
 family_lineage_phase = re.compile(r"[ \t]*execution_migration_mysql_mongodb_settled_family_test\.go:[0-9]+:"
                                   r" mongo_family_lineage_phase=([a-z-]+)[ \t]*\n?")
 approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = insight_alias_witnesses = 0
-insight_reconciliation_witnesses = 0
+insight_reconciliation_witnesses = insight_alias_approval_witnesses = 0
 provision_concurrent_results = []
 provision_worker_outcome = (
     r"(receipt|source_lock|source_fence|source_proof|candidate_lease|candidate_account|candidate_owner|candidate_source|"
@@ -526,7 +531,7 @@ provision_concurrent = re.compile(
     rf"worker1={provision_worker_outcome} worker2={provision_worker_outcome} receipt=(exact|different|unavailable)\s*"
 )
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|insight_alias_approval|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -573,6 +578,8 @@ with (directory / "test.jsonl").open() as stream:
                 insight_alias_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_reconciliation=complete_deduplicated_totals\s*", output):
                 insight_reconciliation_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mongodb_insight_alias_test\.go:\d+: mongo_forward_insight_alias_approval=committed_and_independently_replayed\s*", output):
+                insight_alias_approval_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -604,8 +611,9 @@ if families and not family_return:
 passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
 passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
 passed = passed and provision_witnesses == (1 if forward_handoff == "insight-provision" else 0)
-passed = passed and insight_alias_witnesses == (1 if forward_handoff == "insight-alias" else 0)
-passed = passed and insight_reconciliation_witnesses == (1 if forward_handoff == "insight-alias" else 0)
+passed = passed and insight_alias_witnesses == (1 if forward_handoff in {"insight-alias", "insight-alias-approval"} else 0)
+passed = passed and insight_reconciliation_witnesses == (1 if forward_handoff in {"insight-alias", "insight-alias-approval"} else 0)
+passed = passed and insight_alias_approval_witnesses == (1 if forward_handoff == "insight-alias-approval" else 0)
 expected_provision_concurrent = (
     [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}] if forward_handoff == "insight-provision" else []
 )
@@ -687,19 +695,21 @@ elif forward_handoff:
             mongo + "mysql_migration_handoff_insight.go",
             command + "execution_migration_mongodb_handoff_insight.go",
         })
-    if forward_handoff in {"insight-provision", "insight-alias"}:
+    if forward_handoff in {"insight-provision", "insight-alias", "insight-alias-approval"}:
         cli_targets.update({
             execution + "mysql_mongodb_frozen_insight_coverage.go",
             mongo + "mysql_migration_insight_provision.go",
             command + "execution_migration_mongodb_insight_provision.go",
         })
-    if forward_handoff == "insight-alias":
+    if forward_handoff in {"insight-alias", "insight-alias-approval"}:
         cli_targets.update({
             mongo + "mysql_migration_frozen_insight_export.go",
             mongo + "mysql_migration_insight_alias.go",
             mongo + "mysql_migration_insight_reconcile.go",
             command + "execution_migration_mongodb_insight_alias.go",
         })
+    if forward_handoff == "insight-alias-approval":
+        cli_targets.add(mongo + "mysql_migration_insight_alias_approval.go")
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 elif history:
     export = "agentflow/internal/executionstorage/mysql_mongodb_project_export.go"
@@ -841,6 +851,8 @@ if forward_handoff:
                    insight_source_provision_witnesses=provision_witnesses,
                    insight_alias_witnesses=insight_alias_witnesses,
                    insight_reconciliation_witnesses=insight_reconciliation_witnesses)
+if forward_handoff == "insight-alias-approval":
+    summary["insight_alias_approval_witnesses"] = insight_alias_approval_witnesses
 if forward_handoff == "insight-provision":
     summary["insight_source_provision_concurrent"] = provision_concurrent_results
 if history:

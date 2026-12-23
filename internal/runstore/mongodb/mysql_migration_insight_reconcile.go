@@ -4,6 +4,7 @@ package mongodb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"time"
@@ -29,7 +30,7 @@ type MySQLMongoInsightReconciledMetrics struct {
 
 func reconcileInsightAliasSnapshot(ctx context.Context, executions *mongo.Collection, proposal MySQLMongoInsightAliasProposal,
 	stage mysqlMongoVerifiedStage, original MySQLMongoFrozenInsightIdentityExport, mappings []MySQLMongoInsightAliasMapping,
-	proofs map[string]MySQLMongoInsightProvisionReceipt,
+	proofs map[string]MySQLMongoInsightProvisionReceipt, snapshot *json.Encoder,
 ) (MySQLMongoInsightReconciledMetrics, error) {
 	var zero MySQLMongoInsightReconciledMetrics
 	archived, err := projectFrozenInsightReport(proposal.ProjectID, domain.AnalyticsFilter{Grain: "all", TimeZone: "UTC"},
@@ -55,7 +56,11 @@ func reconcileInsightAliasSnapshot(ctx context.Context, executions *mongo.Collec
 	// All native sources in this isolated candidate were checked with the
 	// exact provision proofs. Scan the entire bounded collection so a row
 	// with tampered scope indexes cannot go missing from the totals.
-	cursor, err := executions.Find(ctx, bson.D{}, options.Find().SetLimit(maxReconciledNativeInsightExecutions+1))
+	find := options.Find().SetLimit(maxReconciledNativeInsightExecutions + 1)
+	if snapshot != nil {
+		find.SetSort(bson.D{{Key: "_id", Value: 1}})
+	}
+	cursor, err := executions.Find(ctx, bson.D{}, find)
 	if err != nil {
 		return zero, err
 	}
@@ -81,6 +86,16 @@ func reconcileInsightAliasSnapshot(ctx context.Context, executions *mongo.Collec
 			return zero, errors.New("Insight reconciliation found a repeated native execution key")
 		}
 		seenExecutionKeys[doc.ExecutionKey] = struct{}{}
+		if snapshot != nil {
+			facts, err := frozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
+				ProjectID: doc.ProjectID, UserID: doc.UserID, Value: value})
+			if err != nil {
+				return zero, err
+			}
+			if err := snapshot.Encode([]any{doc.ID, doc.ExecutionKey, doc.SourceID, doc.ReceivedAtNS, facts}); err != nil {
+				return zero, err
+			}
+		}
 		report.NativeExecutionCount++
 		if _, archived := archivedNativeKeys[doc.ID]; archived {
 			// The alias verifier already compared both immutable keys and

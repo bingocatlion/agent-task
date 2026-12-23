@@ -132,6 +132,32 @@ provision_proofs=(
 
 认证夹具使用 `e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh <evidence-directory> insight-alias-verify`。夹具在隔离候选中放入原生执行样例，验证零重叠、匹配重放、完整证据、错误账号、跨项目碰撞、单键碰撞、事实冲突、原键冲突、活跃租约，以及无提案时原回执逐字节一致。夹具保留 Worker 围栏。此入口不会合并执行历史，也不会启用线上统计或回迁。
 
+## 记录独立批准的别名关系
+
+在候选停写期间，用独立核验账号和同一份提案及证据运行下列命令。保存包含尾随换行的原始 JSON 行。资格回执绑定暂存、候选、交接、提案、完整来源证据和去重后的对账结果。原生快照指纹还覆盖来源及执行集合身份、两种原生键、接收时间和逐条类型化事实。总数相同的记录替换会改变指纹。原有不带 `-db-mongodb-insight-reconcile-proof` 的回执格式维持原样。
+
+```sh
+./mantis-execution -db-action migration-mongodb-handoff-verify "${handoff_args[@]}" "${alias_args[@]}" \
+  -db-mongodb-insight-reconcile -db-mongodb-insight-reconcile-proof
+```
+
+由原项目所有者单独批准精确 JSON 行的 SHA-256。按顺序写入 `kind`、`version`、`ownerUserId`、`handoff`、`handoffSha256`、`qualification`、`qualificationSha256`。其中 `kind` 是 `mysql-mongodb-insight-alias-owner-approval`，`version` 为 1。嵌入独立读回的授权回执和资格回执原对象，并分别计算原行含换行的 SHA-256。保留原字段顺序及数字精度。
+
+下列命令都使用同一套候选范围参数、冻结覆盖摘要、来源对提案及独立证据。两个命令均要求原 MySQL 仍由专用读取账号持有可核验的冻结。批准使用 `MANTIS_EXECUTION_MONGODB_HANDOFF_URI` 的现有交接专员，其唯一写权限是既有账本的追加。读回使用 `MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI` 的独立只读账号。
+
+```sh
+./mantis-execution -db-action migration-mongodb-approve-insight-alias "${handoff_args[@]}" "${alias_args[@]}" \
+  -db-mongodb-insight-alias-approval "$owner_approval" \
+  -db-mongodb-insight-alias-approval-sha256 "$approved_owner_approval_sha256"
+./mantis-execution -db-action migration-mongodb-verify-insight-alias-approval "${handoff_args[@]}" "${alias_args[@]}" \
+  -db-mongodb-insight-alias-approval "$owner_approval" \
+  -db-mongodb-insight-alias-approval-sha256 "$approved_owner_approval_sha256"
+```
+
+提交前，在原源全局读锁及同一会话的终态决策锁内核对来源、项目所有者、独立交接和暂存。MongoDB 在追加账本的同一快照中重算资格与映射。反向封存共用终态决策锁，已存在反向围栏或活跃租约时拒绝批准和读回。每个隔离交接账本仅追加一个别名批准记录。精确重放和独立读回产生字节相同的批准回执。记录不含凭据、原执行载荷或对账汇总，`targetWriteAuthorized` 固定为 `false`。该步骤不会开启线上报表、原生写入或反向回迁。
+
+认证夹具使用 `e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh <evidence-directory> insight-alias-approve`。
+
 ## 已接入的交接前历史 Insight 读取
 
 独立账号可在 `migration-mongodb-verify` 上选择 `-db-mongodb-verify-frozen-insight-coverage`。核验在原 MySQL 冻结锁内重放版本化执行归档，核对整张执行表，并生成包含未使用来源的整张来源清单摘要。来源必须都有精确的原项目归属。清单取原 ID、项目及原生命周期字段。名称、地址、令牌和映射凭据不进入清单摘要或 HTTP 输出。该命令要求独立核验账号、精确暂存及候选停写，并在目标同一读快照确认两张原生 Insight 表为空。原核验命令回执格式保持兼容。

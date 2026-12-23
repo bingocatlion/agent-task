@@ -448,7 +448,7 @@ directory, report, selector, status, reverse_stage, reverse_handoff, history, fr
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
-worker_witnesses = 0
+worker_witnesses = family_witnesses = 0
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
@@ -464,6 +464,8 @@ with (directory / "test.jsonl").open() as stream:
             output = event.get("Output", "")
             if re.fullmatch(r"\s*execution_migration_mongodb_reverse_(?:stage|handoff)_test\.go:\d+: mongo_reverse_guarded_worker_handoff=verified\s*", output):
                 worker_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mysql_mongodb_test\.go:\d+: mongo_forward_settled_family=refused_without_writes\s*", output):
+                family_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -477,6 +479,8 @@ with (directory / "test.jsonl").open() as stream:
 
 passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package == Counter({"pass": 1}) and not others
 passed = passed and worker_witnesses == (1 if reverse_handoff else 0)
+forward = selector == "TestMySQLMongoProjectMigrationOffline"
+passed = passed and family_witnesses == (1 if forward else 0)
 
 
 def summarize_profile(profile, files):
@@ -637,6 +641,7 @@ elif history:
                     cli_functions[name] = float(percentage.removesuffix("%"))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
+                    "agentflow/internal/executionstorage/mysql_migration_settled_family.go",
                     "agentflow/internal/runstore/mongodb/mysql_migration_stage.go"}
 test_files = summarize_profile(directory / "coverage.out", test_targets)
 verified = (passed and all(file["covered"] > 0 for file in [*test_files.values(), *cli_files.values()])
@@ -662,6 +667,8 @@ if reverse_stage == "mr-original-delivery":
     summary["cli_functions"] = cli_functions
 if reverse_handoff:
     summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses)
+if forward:
+    summary["settled_family_refused_without_writes"] = family_witnesses == 1
 Path(report).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(summary))
 sys.exit(0 if verified else 1)

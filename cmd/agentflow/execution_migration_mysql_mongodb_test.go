@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore"
 	executionmongo "agentflow/internal/runstore/mongodb"
@@ -34,6 +35,7 @@ const (
 	myMongoFixtureBlob     = "original-sql-blob"
 	myMongoFixtureUser     = int64(9007199254741031)
 	myMongoFixtureJournal  = "execution_mysql_migration_v1"
+	myMongoFamilyExclusion = "MongoDB migration export v1 excludes unkeyed and nested runs"
 )
 
 func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
@@ -140,6 +142,8 @@ func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
 			t.Fatalf("the production CLI opened the source before selecting the exact MongoDB candidate: %v", err)
 		}
 	}
+	familyIntent := seedMySQLMongoSettledFamilyFixture(t, source, reader)
+	familyIntent.TargetIdentitySHA256 = candidateID
 	reject(intent, "super_read_only")
 	mysqlExecFixture(t, source, "SET PERSIST super_read_only = ON")
 	t.Cleanup(func() {
@@ -155,17 +159,29 @@ func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
 		t.Fatal("original MySQL allowed writes after the persisted freeze")
 	}
 
+	executionCollections := []*mongo.Collection{admin.Collection("execution_run_snapshots"), admin.Collection("execution_run_entries"),
+		admin.Collection("execution_dispatch_commands"), admin.Collection("execution_dispatch_keys"),
+		admin.Collection("execution_run_artifact_blobs"), admin.Collection("execution_run_artifact_chunks"), journal.Collection(myMongoFixtureJournal)}
+	requireEmpty := func(phase string) {
+		t.Helper()
+		for _, coll := range executionCollections {
+			if count, err := coll.CountDocuments(ctx, bson.D{}); err != nil || count != 0 {
+				t.Fatalf("%s leaked %d records in %s: %v", phase, count, coll.Name(), err)
+			}
+		}
+	}
+	reject(familyIntent, myMongoFamilyExclusion)
+	if out, err := verify(familyIntent); err == nil || !strings.Contains(err.Error(), "not committed") || out.Kind != "" {
+		t.Fatalf("independent verifier found a receipt for the unsupported family: %+v %v", out, err)
+	}
+	requireEmpty("settled family refusal")
+	t.Log("mongo_forward_settled_family=refused_without_writes")
+
 	badDigest := intent
 	badDigest.SourceSHA256 = strings.Repeat("1", 64)
 	reject(badDigest, "source digest changed")
 	reject(intent, "candidate write failed")
-	for _, coll := range []*mongo.Collection{admin.Collection("execution_run_snapshots"), admin.Collection("execution_run_entries"),
-		admin.Collection("execution_dispatch_commands"), admin.Collection("execution_dispatch_keys"),
-		admin.Collection("execution_run_artifact_blobs"), admin.Collection("execution_run_artifact_chunks"), journal.Collection(myMongoFixtureJournal)} {
-		if count, err := coll.CountDocuments(ctx, bson.D{}); err != nil || count != 0 {
-			t.Fatalf("the final receipt failure leaked %d records in %s: %v", count, coll.Name(), err)
-		}
-	}
+	requireEmpty("final receipt failure")
 	if err := journal.RunCommand(ctx, bson.D{{Key: "collMod", Value: myMongoFixtureJournal},
 		{Key: "validator", Value: bson.D{}}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}}}}).Err(); err != nil {
 		t.Fatal(err)
@@ -414,6 +430,94 @@ func seedMySQLMongoProjectFixture(t *testing.T, source *sql.DB, target *mongo.Da
 		{Key: "generic", Value: false}, {Key: "generation", Value: int64(1)}, {Key: "project_id", Value: myMongoFixtureProject},
 		{Key: "version", Value: 1}, {Key: "revision", Value: 1}, {Key: "payload", Value: []byte(workflow)}, {Key: "created_at_ns", Value: at.UnixNano()}})
 	return body
+}
+
+func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) executionmongo.MySQLMongoProjectMigration {
+	t.Helper()
+	const (
+		project    = "mysql-family-project"
+		root       = "mysql-family-original-root"
+		child      = "mysql-family-original-child"
+		grandchild = "mysql-family-original-grandchild"
+		rootFlow   = "mysql-family-root-workflow"
+		childFlow  = "mysql-family-child-workflow"
+		leafFlow   = "mysql-family-leaf-workflow"
+		runner     = "mysql-family-runner"
+		at         = "2026-10-03 09:08:07.654"
+	)
+	my := func(query string, args ...any) { t.Helper(); mysqlExecFixture(t, source, query, args...) }
+	my(`INSERT INTO projects (id, owner_user_id, payload) VALUES (?, ?, JSON_OBJECT('id', ?, 'workflowId', ?))`,
+		project, myMongoFixtureUser, project, rootFlow)
+	my("INSERT INTO runners (id) VALUES (?)", runner)
+	for _, workflow := range []struct{ id, nodes string }{
+		{rootFlow, fmt.Sprintf(`[{"id":"first","type":"sop","sopWorkflowId":%q}]`, childFlow)},
+		{childFlow, fmt.Sprintf(`[{"id":"more","type":"sop","sopWorkflowId":%q}]`, leafFlow)},
+		{leafFlow, `[{"id":"approve","type":"approval"}]`},
+	} {
+		payload := fmt.Sprintf(`{"id":%q,"projectId":%q,"status":"published","version":1,"revision":1,"nodes":%s}`,
+			workflow.id, project, workflow.nodes)
+		my("INSERT INTO workflows (id, version, revision, status, payload) VALUES (?, 1, 1, 'published', ?)", workflow.id, payload)
+	}
+	my(`INSERT INTO runs (id, workflow_id, status, admission_state, revision, snapshot, execution_context, workspace_cleaned_at, created_at, updated_at)
+		SELECT ?, id, 'succeeded', 'released', 2, payload,
+			JSON_OBJECT('projectId', ?, 'runId', ?, 'workflowId', id, 'workflowVersion', 1, 'traceId', ?,
+				'responsibleUserId', CAST(? AS SIGNED), 'executionRunnerId', ?, 'runnerWorkspaceLayout', ?), ?, ?, ?
+		FROM workflows WHERE id = ?`, root, project, root, root, myMongoFixtureUser, runner, domain.RunnerWorkspaceLayoutShared, at, at, at, rootFlow)
+	my(`INSERT INTO runner_tasks (id, runner_id, status, payload)
+		VALUES (?, ?, 'success', JSON_OBJECT('runId', ?, 'action', 'cleanup_run', 'workspace', ?))`,
+		"rt-cleanup-"+root, runner, root, "runs/"+root)
+	my(`INSERT INTO run_nodes (run_id, node_id, status, attempt, payload)
+		VALUES (?, 'first', 'succeeded', 2, '{"nodeId":"first","status":"succeeded","attempt":2}')`, root)
+	my(`INSERT INTO run_dispatch_keys (project_id, dispatch_key, fingerprint, run_id, created_at)
+		VALUES (?, 'family-original-key', ?, ?, ?)`, project, strings.Repeat("a", 64), root, at)
+	// Use a real same-project digest from before the children were added. The
+	// older plan must not let a frozen stage bypass the new family evidence.
+	plan, err := executionstorage.PlanMySQLMongoProjectExport(t.Context(), reader, project)
+	if err != nil || plan.OriginalRunID != root || plan.Counts.PresentDispatches != 1 {
+		t.Fatalf("could not plan the original keyed source before adding its settled children: %+v %v", plan, err)
+	}
+
+	for _, descendant := range []struct {
+		id, workflow, parent, node string
+		quotaParent                any
+	}{
+		{child, childFlow, root, "first", root},
+		{grandchild, leafFlow, child, "more", nil},
+	} {
+		my(`INSERT INTO runs (id, workflow_id, status, admission_state, revision, quota_parent_run_id, snapshot, execution_context, created_at, updated_at)
+			SELECT ?, id, 'succeeded', 'released', 2, ?, payload, JSON_OBJECT('projectId', ?, 'runId', ?, 'workflowId', id,
+				'workflowVersion', 1, 'traceId', ?, 'responsibleUserId', CAST(? AS SIGNED), 'parentRunId', ?, 'parentNodeId', ?,
+				'workspaceRunId', ?, 'executionRunnerId', ?, 'runnerWorkspaceLayout', ?), ?, ?
+			FROM workflows WHERE id = ?`, descendant.id, descendant.quotaParent, project, descendant.id, root, myMongoFixtureUser,
+			descendant.parent, descendant.node, root, runner, domain.RunnerWorkspaceLayoutShared, at, at, descendant.workflow)
+	}
+	my(`UPDATE run_nodes SET payload = JSON_SET(payload, '$.childRunId', ?) WHERE run_id = ? AND node_id = 'first'`, child, root)
+	my(`INSERT INTO run_nodes (run_id, node_id, status, attempt, payload)
+		VALUES (?, 'more', 'succeeded', 1, JSON_OBJECT('nodeId', 'more', 'status', 'succeeded', 'attempt', 1, 'childRunId', ?)),
+			(?, 'approve', 'succeeded', 1, '{"nodeId":"approve","status":"succeeded","attempt":1}')`, child, grandchild, grandchild)
+	my(`INSERT INTO runner_tasks (id, runner_id, status, payload)
+		VALUES ('fixture-mysql-family-nested-work', ?, 'success', JSON_OBJECT('runId', ?, 'workspace', ?))`,
+		runner, grandchild, "runs/"+root+"/workspace")
+
+	requirePlanRefusal := func(message string) {
+		t.Helper()
+		out, err := executionstorage.PlanMySQLMongoProjectExport(t.Context(), reader, project)
+		if err == nil || !strings.Contains(err.Error(), message) || out != (executionstorage.MySQLMongoProjectExportPlan{}) {
+			t.Fatalf("expected source family planning to refuse with %q: %+v %v", message, out, err)
+		}
+	}
+	requirePlanRefusal(myMongoFamilyExclusion)
+	my(`UPDATE run_nodes SET payload = JSON_SET(payload, '$.childRunId', 'missing-grandchild') WHERE run_id = ? AND node_id = 'more'`, child)
+	requirePlanRefusal("current child reference disagrees with original parent, node, or project")
+	my(`UPDATE run_nodes SET payload = JSON_SET(payload, '$.childRunId', ?) WHERE run_id = ? AND node_id = 'more'`, grandchild, child)
+	my(`INSERT INTO run_nodes (run_id, node_id, status, attempt, payload)
+		VALUES (?, 'foreign-loop', 'succeeded', 1, JSON_OBJECT('nodeId', 'foreign-loop', 'status', 'succeeded', 'attempt', 1, 'childRunId', ?))`,
+		myMongoFixtureRun, grandchild)
+	requirePlanRefusal("external or inexact inbound child reference")
+	my(`DELETE FROM run_nodes WHERE run_id = ? AND node_id = 'foreign-loop'`, myMongoFixtureRun)
+	requirePlanRefusal(myMongoFamilyExclusion)
+	return executionmongo.MySQLMongoProjectMigration{BatchID: "mysql-mongo-settled-family", ProjectID: project,
+		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256}
 }
 
 func checkMySQLMongoFixtureNormalReads(t *testing.T, db *mongo.Database, artifact []byte) {

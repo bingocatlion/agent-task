@@ -32,7 +32,8 @@
   "paired_artifacts": "https://github.com/bingocatlion/agent-task/actions/runs/51250297812",
   "control": "3b946b28dc3e67b7fcb2e23e1acc9f550260061e",
   "candidate": "65552eb77017ac303c1957aaecf1a655e727e268",
-  "controlled_capacity_verification": "pending",
+  "controlled_capacity_verification": "passed",
+  "controlled_capacity_recovery_receipt": "scylladb-65552eb7-physical-capacity-and-recovery-receipt.json",
   "authorization_regression": {
     "candidate": "65552eb77017ac303c1957aaecf1a655e727e268",
     "job": "https://github.com/bingocatlion/agent-task/actions/runs/51250297812/job/158307785712",

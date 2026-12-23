@@ -357,12 +357,17 @@
   "historical_platform_integration": {
     "source_and_gate_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
     "migration_modes": 16,
-    "pushed": false,
+    "pushed": true,
     "build_guard_qa_run": 51213289970,
     "build_guard_product_fix": "8f5888b5",
     "initial_build_qa_run": 51211399617,
     "initial_build_cli_test_failed": "MR metrics and frozen Insight identity export allowed together",
-    "flag_exclusivity_product_fix": "1331c965"
+    "flag_exclusivity_product_fix": "1331c965",
+    "run": 51214566801,
+    "build_guard_qa_job": 158185014412,
+    "build_guard_qa_verified": true,
+    "matched_cli_flags": true,
+    "rejected_staged_worker_settings": 3
   },
   "scheduled_reference_storage_qa": {
     "change": "8d29900b0f2e64c87e4208e5140005477f68a1bb",

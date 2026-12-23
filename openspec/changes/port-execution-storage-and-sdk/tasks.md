@@ -28,7 +28,7 @@
   - MySQL 到 MongoDB 的 MR 与 Insight 离线历史归档均通过认证双库验收。同提交原生 CLI 验证原始记录范围、暂存重放、独立核验和篡改拒绝。报表接线、原需求清单和冻结源重放已形成研发候选。原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
   - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景均已通过认证双库复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
   - 历史报表和原始交付逆向回迁首轮在 CLI 构建中止。归档补丁调用的凭据错误函数名与 Platform 基线不一致。已改用现有的 503 响应函数，两组真库验收已重新提交。 [历史报表双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208357742) [原始交付三库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208356846)
-  - 历史报表补齐回迁 Worker 配置检查后，Go 已完成编译。命令用例发现历史 MR 指标与冻结 Insight 身份导出可同时指定。已按实际传入的参数拒绝混用，正在复验原生二进制与独立启动保护。16 项历史迁移与回迁已纳入集成候选。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970)
+  - 历史报表原生 CLI 已通过构建和参数校验。CLI 拒绝混用历史 MR 指标与冻结 Insight 身份导出。同时核对三项回迁 Worker 配置均会在连接数据库前拒绝报表启动。16 项历史迁移与回迁已纳入候选 69a5ff08 的同次 Platform CI。真库结果和覆盖率待汇总。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970/job/158185014412) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51214566801)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)

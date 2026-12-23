@@ -57,6 +57,10 @@ jobs:
             profile: scylladb-git-checkout
             native_scenario: git-checkout
             runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-insight-boundary
+            native_scenario: insight-boundary
+            runner: ubuntu-latest
           - backend: mysql
             profile: mysql
             runner: ubuntu-latest
@@ -113,7 +117,7 @@ jobs:
           printf '%s  %s\n' "$sha" "$package" | sha256sum --check
           bash e2e/mantis/execution-mongodb-failover-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$package" --runner-only
-      - name: Verify the native ScyllaDB scenario with a real Runner
+      - name: Verify the native ScyllaDB scenario
         if: matrix.native_scenario
         env:
           NATIVE_SCYLLA_SCENARIO: ${{ matrix.native_scenario }}
@@ -585,7 +589,7 @@ jobs:
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-store-{0..2} scylladb-http scylladb-workspace; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -605,6 +609,11 @@ jobs:
           done
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
+          insight="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-insight-boundary"
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$insight/provenance.txt"
+          jq -e '.passed and .scenario == "insight-boundary" and
+            .catalog_cases.ordinary == {"run": 1, "pass": 1} and
+            .catalog_cases.with_project_history == {"run": 1, "pass": 1}' "$insight/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
           workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-workbench"
           test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"

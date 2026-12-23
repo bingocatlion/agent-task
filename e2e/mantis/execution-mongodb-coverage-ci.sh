@@ -39,6 +39,7 @@ http_tests=(
   TestMongoFixedExecutionDingTalkBindingHTTP
   TestMongoFixedExecutionBusinessDomains
   TestMongoFixedExecutionBusinessReport
+  TestMongoFixedExecutionInsights
 )
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
   printf 'The pinned MongoDB fixture binary requires Linux x86-64.\n' >&2

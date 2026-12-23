@@ -9,6 +9,10 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/runstore"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func (outcome *fixedDispatchOutcome) record(stage string, elapsed time.Duration) {
@@ -88,17 +92,84 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 	}
 }
 
-// applyFixedDispatchGroup runs within one transaction callback. Only successful
-// snapshot inserts change its admission view. Replay reads do not change it,
-// and a retried transaction starts with a new view.
+type fixedDispatchReservations struct {
+	byKey   map[dispatchID]bson.Raw
+	byRunID map[string]dispatchID
+}
+
+func readFixedDispatchReservations(ctx context.Context, commands *mongo.Collection, group []*fixedDispatchRequest) (fixedDispatchReservations, error) {
+	keys := make([]dispatchID, 0, len(group))
+	runIDs := make([]string, 0, len(group))
+	for _, request := range group {
+		keys = append(keys, request.entry.ID)
+		runIDs = append(runIDs, request.entry.RunID)
+	}
+	// The audited unique indexes bound each branch. Keep the non-empty
+	// predicate from the partial run-ID index. A positive limit keeps large
+	// historical records readable if they spill into a second batch.
+	filter := bson.D{{Key: "$or", Value: bson.A{
+		idFilter(bson.D{{Key: "$in", Value: keys}}),
+		dispatchRunIDFilter("$in", runIDs),
+	}}}
+	rows, err := commands.Find(ctx, filter, options.Find().SetLimit(int64(2*len(group))))
+	if err != nil {
+		return fixedDispatchReservations{}, err
+	}
+	var matches []bson.Raw
+	if err := rows.All(ctx, &matches); err != nil {
+		return fixedDispatchReservations{}, err
+	}
+	if len(matches) == 0 {
+		return fixedDispatchReservations{}, nil
+	}
+	reservations := fixedDispatchReservations{
+		byKey:   make(map[dispatchID]bson.Raw, len(matches)),
+		byRunID: make(map[string]dispatchID, len(matches)),
+	}
+	for _, match := range matches {
+		var id dispatchID
+		if err := match.Lookup("_id").Unmarshal(&id); err != nil {
+			return fixedDispatchReservations{}, err
+		}
+		reservations.byKey[id] = match
+		if runID, ok := match.Lookup("run_id").StringValueOK(); ok && runID != "" {
+			reservations.byRunID[runID] = id
+		}
+	}
+	return reservations, nil
+}
+
+func (s fixedDispatchReservations) forEntry(entry dispatchCommand) (dispatchReservations, error) {
+	match, found := s.byKey[entry.ID]
+	id, reserved := s.byRunID[entry.RunID]
+	result := dispatchReservations{found: found, runIDReserved: reserved && id != entry.ID}
+	if found {
+		err := bson.Unmarshal(match, &result.existing)
+		return result, err
+	}
+	return result, nil
+}
+
+// The lane groups distinct command keys and proposed run IDs. No group
+// insert can satisfy a later member's reservation predicates. Known races
+// still retry the whole callback with a fresh reservation and admission view.
 func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDispatchRequest) ([]dispatchResult, error) {
+	commands := r.db.Collection(dispatchCommands)
+	reservations, err := readFixedDispatchReservations(tx, commands, group)
+	if err != nil {
+		return nil, err
+	}
 	results := make([]dispatchResult, len(group))
 	bucketLocked := false
 	var admission dispatchAdmissionSnapshot
 	var lockedProject domain.Project
 	for i, request := range group {
+		reservation, err := reservations.forEntry(request.entry)
+		if err != nil {
+			return nil, err
+		}
 		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission, &lockedProject)
-		result, err := r.applyDispatchInTransaction(tx, request.entry, authorize, prepare)
+		result, err := r.applyDispatchWithReservations(tx, commands, request.entry, reservation, authorize, prepare)
 		if err != nil {
 			if rejectedFixedDispatch(err) {
 				return nil, fixedDispatchGroupRejection{err}

@@ -78,7 +78,7 @@ func readDispatchReservations(ctx context.Context, commands *mongo.Collection, e
 	}
 	// The audited partial run-ID index covers non-empty IDs. Both OR
 	// branches match at most one row, so all results fit in one batch.
-	runID := bson.D{{Key: "run_id", Value: bson.D{{Key: "$eq", Value: entry.RunID}, {Key: "$gt", Value: ""}}}}
+	runID := dispatchRunIDFilter("$eq", entry.RunID)
 	filter := bson.D{{Key: "$or", Value: bson.A{key, runID}}}
 	rows, err := commands.Find(ctx, filter, options.Find().SetLimit(-2))
 	if err != nil {
@@ -103,6 +103,10 @@ func readDispatchReservations(ctx context.Context, commands *mongo.Collection, e
 		}
 	}
 	return result, nil
+}
+
+func dispatchRunIDFilter(operator string, value any) bson.D {
+	return bson.D{{Key: "run_id", Value: bson.D{{Key: operator, Value: value}, {Key: "$gt", Value: ""}}}}
 }
 
 func (r *RunsRepo) RunForDispatch(projectID, key, fingerprint string) (domain.Run, error) {
@@ -302,6 +306,12 @@ func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatc
 	if err != nil {
 		return dispatchResult{}, err
 	}
+	return r.applyDispatchWithReservations(ctx, commands, entry, reservations, authorizeReplay, prepare)
+}
+
+func (r *RunsRepo) applyDispatchWithReservations(ctx context.Context, commands *mongo.Collection, entry dispatchCommand,
+	reservations dispatchReservations, authorizeReplay func(context.Context) error, prepare func(context.Context) (createDispatchRun, error),
+) (dispatchResult, error) {
 	if reservations.found {
 		existing := reservations.existing
 		if authorizeReplay != nil {
@@ -316,6 +326,7 @@ func (r *RunsRepo) applyDispatchInTransaction(ctx context.Context, entry dispatc
 		return dispatchResult{command: existing, run: run}, err
 	}
 	var create createDispatchRun
+	var err error
 	if prepare != nil {
 		create, err = prepare(ctx)
 		if err != nil {

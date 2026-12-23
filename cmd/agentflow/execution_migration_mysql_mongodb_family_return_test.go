@@ -179,10 +179,14 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		!bytes.Equal(verified, stagedJSON) {
 		t.Fatalf("independent SQL verifier differs from the offline family stage: %v", err)
 	}
+	verifiedSHA := mongoReverseFixtureSHA(stagedJSON)
+	if native {
+		testMySQLNativeFamilyOrdinaryReadback(t, cli, original, target, back.Proof.SourceSHA256, verifiedSHA)
+	}
 	reader := openReverseCandidateFixture(t, target.readerDSN)
 	defer reader.Close()
 	if native {
-		verifyMySQLMongoNativeFamilySQL(t, target.admin, reader, intent, nativeIDs)
+		verifyMySQLMongoNativeFamilySQL(t, target.admin, reader, intent, nativeIDs, verifiedSHA)
 	} else {
 		returned, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, stage.ProjectID,
 			executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
@@ -341,7 +345,7 @@ func testMySQLMongoFamilyHandoffPreflight(t *testing.T, source, sourceReader *sq
 }
 
 func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
-	target reverseCandidateFixture, action, planSHA string, noSources bool,
+	target reverseCandidateFixture, action, planSHA string, noSources bool, extra ...string,
 ) ([]byte, error) {
 	t.Helper()
 	awaitReverseCandidateFixtureClients(t, target.admin)
@@ -359,6 +363,7 @@ func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixture
 			"-"+mongoReverseTargetUUIDFlag+"="+target.binding.ServerUUID, "-"+mongoReverseTargetDBFlag+"="+target.binding.Database,
 			"-"+mongoReverseTargetWriterFlag+"="+target.binding.WriterAccount, "-"+mongoReverseTargetReaderFlag+"="+target.binding.ReaderAccount)
 	}
+	args = append(args, extra...)
 	source, mongoReader := cli.source, cli.reader
 	if noSources {
 		source, mongoReader = mongoMigrationInvalidFixtureSecret, mongoMigrationInvalidFixtureSecret

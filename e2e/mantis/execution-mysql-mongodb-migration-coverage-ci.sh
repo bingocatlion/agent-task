@@ -504,6 +504,7 @@ build_location = re.compile(
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 family_handoff_preflight_witnesses = 0
 native_family_return_witnesses = 0
+native_family_mysql_readbacks = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -555,6 +556,8 @@ with (directory / "test.jsonl").open() as stream:
                 family_return_witnesses += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_family_return_test\.go:[0-9]+: mongo_native_family_return=verified_and_replayed[ \t]*\n?", output):
                 native_family_return_witnesses += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_mysql_readback=verified_without_authorization[ \t]*\n?", output):
+                native_family_mysql_readbacks += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -604,6 +607,7 @@ passed = passed and family_handoff_preflight_witnesses == (1 if family_return el
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
 passed = passed and native_family_return_witnesses == (1 if native_family_return else 0)
+passed = passed and native_family_mysql_readbacks == (1 if native_family_return else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -831,7 +835,9 @@ elif families:
     if native_family_return:
         native_family_codec = "agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"
         test_targets.add(native_family_codec)
-        cli_files.update(summarize_profile(directory / "cli-coverage.out", {native_family_codec}))
+        cli_files.update(summarize_profile(directory / "cli-coverage.out", {
+            native_family_codec, "agentflow/internal/repo/mysql_mongodb_family_readback.go",
+        }))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
                     "agentflow/internal/executionstorage/mysql_migration_settled_family.go",
@@ -876,6 +882,7 @@ if family_return:
     summary["settled_family_handoff_preflight_without_authorization"] = family_handoff_preflight_witnesses == 1
     if native_family_return:
         summary["fenced_native_family_return_verified_and_replayed"] = native_family_return_witnesses == 1
+        summary["native_family_mysql_readback_without_authorization"] = native_family_mysql_readbacks == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

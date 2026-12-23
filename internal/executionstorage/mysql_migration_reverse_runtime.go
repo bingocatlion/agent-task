@@ -34,24 +34,28 @@ func CheckMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.DB, intent *
 	}
 	defer pinned.Close()
 	var uuid, database, account string
-	var marked, mongoMarked, scyllaMarked, writable, noRoles bool
+	var marked, mongoMarked, mongoFamilyMarked, scyllaMarked, writable, noRoles bool
 	err = pinned.QueryRowContext(ctx, `SELECT @@GLOBAL.server_uuid, DATABASE(), CURRENT_USER(),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN ('execution_reverse_migration_batches', 'execution_reverse_handoff')),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?)),
+		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?),
 		EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
 			AND TABLE_NAME IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)),
 		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only,
 		CURRENT_ROLE() = 'NONE' AND @@GLOBAL.mandatory_roles = ''`, mongoMySQLReverseCandidateJournal, mongoMySQLReverseHandoffJournal,
-		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable,
+		mongoMySQLReturnIssueSchemaTable, mongoMySQLReturnIssueEvidenceTable, MongoMySQLNativeFamilyAttemptsTable,
 		scyllaMySQLReverseCatalogLedger, scyllaMySQLReverseJournal, scyllaMySQLReverseNativeTable,
 		scyllaMySQLRunnerHistoryLedger, scyllaMySQLReconciliationJournal, scyllaMySQLReturnJournal, scyllaMySQLReturnIssueSchemaTable,
 		scyllaCheckpointLedger, recoveryGrantTable, recoveryReceiptTable, scyllaMySQLActivationBaselineTable, scyllaMySQLOrdinaryReturnTable,
 		scyllaMySQLFirstWriteTable).
-		Scan(&uuid, &database, &account, &marked, &mongoMarked, &scyllaMarked, &writable, &noRoles)
+		Scan(&uuid, &database, &account, &marked, &mongoMarked, &mongoFamilyMarked, &scyllaMarked, &writable, &noRoles)
 	if err != nil {
 		return sanitizeMySQLReverseCandidateError(err)
+	}
+	if mongoFamilyMarked {
+		return errors.New("MongoDB native family MySQL candidate is fenced for offline staging")
 	}
 	if scyllaMarked {
 		if marked || mongoMarked {

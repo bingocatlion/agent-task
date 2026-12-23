@@ -58,8 +58,8 @@ func (c ordinaryReturnFenceTestConnection) QueryContext(_ context.Context, query
 	}
 	if strings.Contains(query, "SELECT @@GLOBAL.server_uuid") {
 		return &ordinaryReturnFenceTestRow{
-			columns: []string{"uuid", "database", "account", "marked", "mongo", "scylla", "writable", "no_roles"},
-			values:  []driver.Value{"server-uuid", "candidate", "prospective@%", false, false, marked, true, true},
+			columns: []string{"uuid", "database", "account", "marked", "mongo", "mongo_family", "scylla", "writable", "no_roles"},
+			values:  []driver.Value{"server-uuid", "candidate", "prospective@%", false, false, false, marked, true, true},
 		}, nil
 	}
 	if strings.Contains(query, "FROM information_schema.TABLES") {

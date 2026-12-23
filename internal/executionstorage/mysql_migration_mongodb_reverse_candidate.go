@@ -234,17 +234,35 @@ type MongoMySQLReverseCandidateSource func(context.Context,
 func StageMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
 	source MongoMySQLReverseCandidateSource,
 ) (MongoMySQLReverseCandidateReceipt, error) {
-	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, source, true)
+	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, source, true, nil)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
 func VerifyMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent) (MongoMySQLReverseCandidateReceipt, error) {
-	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false)
+	receipt, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false, nil)
 	return receipt, sanitizeMySQLReverseCandidateError(err)
 }
 
+// WithVerifiedMongoMySQLNativeFamilyStage exposes the exact fenced v6 rows
+// to a readback while the independent candidate reader owns the transaction.
+func WithVerifiedMongoMySQLNativeFamilyStage(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
+	stageSHA256 string, readback func(*sql.Tx, MongoMySQLReverseCandidateReceipt) error,
+) error {
+	if intent.Source.Format != MongoMySQLReverseNativeFamilyFormat || !migrationDigestPattern.MatchString(stageSHA256) || readback == nil {
+		return errors.New("MongoDB native family MySQL readback requires the exact independently verified v6 stage SHA-256")
+	}
+	_, err := processMongoMySQLReverseCandidate(ctx, candidate, intent, nil, false, func(tx *sql.Tx, receipt MongoMySQLReverseCandidateReceipt) error {
+		digest, err := mysqlReverseReceiptSHA256(receipt)
+		if err != nil || digest != stageSHA256 {
+			return errors.New("MongoDB native family MySQL readback differs from the independently verified v6 stage")
+		}
+		return readback(tx, receipt)
+	})
+	return sanitizeMySQLReverseCandidateError(err)
+}
+
 func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, intent MongoMySQLReverseCandidateIntent,
-	source MongoMySQLReverseCandidateSource, staging bool,
+	source MongoMySQLReverseCandidateSource, staging bool, readback func(*sql.Tx, MongoMySQLReverseCandidateReceipt) error,
 ) (MongoMySQLReverseCandidateReceipt, error) {
 	var zero MongoMySQLReverseCandidateReceipt
 	if err := intent.Validate(); err != nil {
@@ -293,6 +311,11 @@ func processMongoMySQLReverseCandidate(ctx context.Context, candidate *sql.DB, i
 	if found {
 		if err := verifyMongoMySQLCandidateReceipt(ctx, tx, intent, receipt); err != nil {
 			return zero, err
+		}
+		if readback != nil {
+			if err := readback(tx, receipt); err != nil {
+				return zero, err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return zero, err

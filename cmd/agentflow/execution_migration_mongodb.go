@@ -45,38 +45,39 @@ const (
 )
 
 const (
-	mongoCandidateDatabaseFlag     = "db-mongodb-candidate-database"
-	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
-	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
-	mongoMRLineageFlag             = "db-mongodb-include-mr-lineage"
-	mongoMRRepositoryAnchorsFlag   = "db-mongodb-include-mr-repository-anchors"
-	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
-	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
-	mongoFrozenInsightCoverageFlag = "db-mongodb-verify-frozen-insight-coverage"
-	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
-	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
-	mongoIssueReportHistoryFlag    = "db-mongodb-include-issue-report-history"
-	mongoSettledFamiliesFlag       = "db-mongodb-include-settled-families"
-	mongoVerifyFamilyLineageFlag   = "db-mongodb-verify-settled-family-lineage"
-	mongoOfflineFamilyReturnFlag   = "db-mongodb-offline-settled-family-return"
-	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
-	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
-	mongoAdminAccountFlag          = "db-mongodb-candidate-admin-account"
-	mongoStagerAccountFlag         = "db-mongodb-candidate-stage-account"
-	mongoReaderAccountFlag         = "db-mongodb-candidate-reader-account"
-	mongoRuntimeAccountFlag        = "db-mongodb-candidate-runtime-account"
-	mongoVerifiedStageFlag         = "db-mongodb-verified-receipt-sha256"
-	mongoReverseAuthorizationFlag  = "db-mongodb-reverse-authorization-sha256"
-	mongoReverseReplicaSetFlag     = "db-mongodb-reverse-replica-set-id"
-	mongoReverseFenceProofFlag     = "db-mongodb-reverse-fence-sha256"
-	mongoReverseStageSourceFlag    = "db-mongodb-reverse-source-sha256"
-	mongoReverseTargetUUIDFlag     = "db-mongodb-reverse-mysql-server-uuid"
-	mongoReverseTargetDBFlag       = "db-mongodb-reverse-mysql-database"
-	mongoReverseTargetWriterFlag   = "db-mongodb-reverse-mysql-writer-account"
-	mongoReverseTargetReaderFlag   = "db-mongodb-reverse-mysql-reader-account"
-	mongoReverseTargetOperatorFlag = "db-mongodb-reverse-mysql-operator-account"
-	mongoReverseTargetRuntimeFlag  = "db-mongodb-reverse-mysql-runtime-account"
-	mongoReverseVerifiedStageFlag  = "db-mongodb-reverse-verified-stage-sha256"
+	mongoCandidateDatabaseFlag       = "db-mongodb-candidate-database"
+	mongoJournalDatabaseFlag         = "db-mongodb-journal-database"
+	mongoMRHistoryFlag               = "db-mongodb-include-mr-history"
+	mongoMRLineageFlag               = "db-mongodb-include-mr-lineage"
+	mongoMRRepositoryAnchorsFlag     = "db-mongodb-include-mr-repository-anchors"
+	mongoInsightHistoryFlag          = "db-mongodb-include-insight-history"
+	mongoVerifyFrozenSourceFlag      = "db-mongodb-verify-frozen-source"
+	mongoFrozenInsightCoverageFlag   = "db-mongodb-verify-frozen-insight-coverage"
+	mongoHistoricalMRMetricsFlag     = "db-mongodb-historical-mr-metrics"
+	mongoIssueRosterFlag             = "db-mongodb-include-issue-roster"
+	mongoIssueReportHistoryFlag      = "db-mongodb-include-issue-report-history"
+	mongoSettledFamiliesFlag         = "db-mongodb-include-settled-families"
+	mongoVerifyFamilyLineageFlag     = "db-mongodb-verify-settled-family-lineage"
+	mongoOfflineFamilyReturnFlag     = "db-mongodb-offline-settled-family-return"
+	mongoVerifyFamilySQLReadbackFlag = "db-mongodb-verify-family-mysql-readback"
+	mongoSourceIdentityFlag          = "db-mongodb-source-identity-sha256"
+	mongoCandidateIdentityFlag       = "db-mongodb-candidate-identity-sha256"
+	mongoAdminAccountFlag            = "db-mongodb-candidate-admin-account"
+	mongoStagerAccountFlag           = "db-mongodb-candidate-stage-account"
+	mongoReaderAccountFlag           = "db-mongodb-candidate-reader-account"
+	mongoRuntimeAccountFlag          = "db-mongodb-candidate-runtime-account"
+	mongoVerifiedStageFlag           = "db-mongodb-verified-receipt-sha256"
+	mongoReverseAuthorizationFlag    = "db-mongodb-reverse-authorization-sha256"
+	mongoReverseReplicaSetFlag       = "db-mongodb-reverse-replica-set-id"
+	mongoReverseFenceProofFlag       = "db-mongodb-reverse-fence-sha256"
+	mongoReverseStageSourceFlag      = "db-mongodb-reverse-source-sha256"
+	mongoReverseTargetUUIDFlag       = "db-mongodb-reverse-mysql-server-uuid"
+	mongoReverseTargetDBFlag         = "db-mongodb-reverse-mysql-database"
+	mongoReverseTargetWriterFlag     = "db-mongodb-reverse-mysql-writer-account"
+	mongoReverseTargetReaderFlag     = "db-mongodb-reverse-mysql-reader-account"
+	mongoReverseTargetOperatorFlag   = "db-mongodb-reverse-mysql-operator-account"
+	mongoReverseTargetRuntimeFlag    = "db-mongodb-reverse-mysql-runtime-account"
+	mongoReverseVerifiedStageFlag    = "db-mongodb-reverse-verified-stage-sha256"
 )
 
 type mysqlMongoMigrationFlags struct {
@@ -98,6 +99,7 @@ type mysqlMongoMigrationFlags struct {
 	verifyFamilyLineage                                        bool
 	familyHandoffSourceReader, familyHandoffVerifiedLineage    string
 	offlineFamilyReturn                                        bool
+	verifyFamilySQLReadback                                    bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
 	runtimeAccount, verifiedStage                              string
@@ -148,6 +150,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.familyHandoffSourceReader, mongoFamilyHandoffSourceReaderFlag, "", "exact original MySQL source reader CURRENT_USER() account")
 	fs.StringVar(&settings.familyHandoffVerifiedLineage, mongoFamilyHandoffLineageFlag, "", "SHA-256 of the independent v3 family lineage receipt including its newline")
 	fs.BoolVar(&settings.offlineFamilyReturn, mongoOfflineFamilyReturnFlag, false, "return an independently verified, unactivated settled MongoDB Run family to isolated MySQL")
+	fs.BoolVar(&settings.verifyFamilySQLReadback, mongoVerifyFamilySQLReadbackFlag, false, "verify ordinary MySQL family reads from an exact fenced v6 stage")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
 	fs.StringVar(&settings.sourceIdentity, mongoSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-mongodb-plan")
@@ -204,6 +207,8 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 	migration := isMySQLMongoMigrationAction(action)
 	lineage := fs.Lookup(mongoVerifyFamilyLineageFlag)
 	verifyLineage := lineage != nil && lineage.Value.String() == "true"
+	familyReturn, familySQLReadback := fs.Lookup(mongoOfflineFamilyReturnFlag), fs.Lookup(mongoVerifyFamilySQLReadbackFlag)
+	familySQLVerify := action == migrationMongoReverseVerify && familyReturn != nil && familyReturn.Value.String() == "true"
 	if migration && fs.NArg() != 0 {
 		return fmt.Errorf("%s does not accept positional arguments", action)
 	}
@@ -342,6 +347,10 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action) {
 				return
 			}
+		case mongoVerifyFamilySQLReadbackFlag:
+			if familySQLVerify {
+				return
+			}
 		case mongoReverseAuthorizationFlag, mongoReverseReplicaSetFlag:
 			if isMySQLMongoReverseFenceAction(action) {
 				return
@@ -355,7 +364,11 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if isMySQLMongoReverseCandidateAction(action) || isMySQLMongoReverseHandoffAction(action) {
 				return
 			}
-		case mongoReverseTargetOperatorFlag, mongoReverseTargetRuntimeFlag, mongoReverseVerifiedStageFlag:
+		case mongoReverseVerifiedStageFlag:
+			if isMySQLMongoReverseHandoffAction(action) || familySQLVerify && familySQLReadback != nil && familySQLReadback.Value.String() == "true" {
+				return
+			}
+		case mongoReverseTargetOperatorFlag, mongoReverseTargetRuntimeFlag:
 			if isMySQLMongoReverseHandoffAction(action) {
 				return
 			}

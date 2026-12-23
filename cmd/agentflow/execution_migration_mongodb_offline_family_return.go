@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	executionmongo "agentflow/internal/runstore/mongodb"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -66,6 +67,13 @@ func (db executionDatabase) writeMySQLMongoOfflineFamilyReturn(ctx context.Conte
 		return err
 	}
 	defer target.Close()
+	if settings.verifyFamilySQLReadback {
+		receipt, err := repo.VerifyMySQLMongoNativeFamilyReadback(ctx, target, intent, settings.reverseVerifiedStage)
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
+	}
 	var receipt executionstorage.MongoMySQLReverseCandidateReceipt
 	if action == migrationMongoReverseVerify {
 		receipt, err = executionstorage.VerifyMongoMySQLReverseCandidate(ctx, target, intent)

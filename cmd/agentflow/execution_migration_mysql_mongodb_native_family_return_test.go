@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	executionmongo "agentflow/internal/runstore/mongodb"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -88,7 +90,36 @@ func settleMySQLMongoNativeFamilyForReturn(t *testing.T, admin *mongo.Database, 
 	return ids, mongoReverseFixtureSHA(lineage)
 }
 
-func verifyMySQLMongoNativeFamilySQL(t *testing.T, admin, reader *sql.DB, intent executionstorage.MongoMySQLReverseCandidateIntent, nativeIDs []string) {
+func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
+	target reverseCandidateFixture, planSHA, stageSHA string,
+) {
+	ctx := t.Context()
+	verify := func(sha string) ([]byte, error) {
+		return offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseVerify, planSHA, true,
+			"-"+mongoVerifyFamilySQLReadbackFlag, "-"+mongoReverseVerifiedStageFlag+"="+sha)
+	}
+	if raw, err := verify(strings.Repeat("0", 64)); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "differs from the independently verified v6 stage") {
+		t.Fatalf("ordinary MySQL family readback accepted an unrelated stage receipt: %v", err)
+	}
+	if got, err := repo.VerifyMySQLMongoNativeFamilyReadback(ctx, target.admin, original.MySQLCandidateIntent(target.binding, planSHA), stageSHA); err == nil ||
+		got.Kind != "" || !strings.Contains(err.Error(), "differs from its explicit identity") {
+		t.Fatalf("ordinary MySQL family readback accepted the DBA instead of the dedicated verifier: %v", err)
+	}
+	first, err := verify(stageSHA)
+	var receipt repo.MySQLMongoNativeFamilyReadback
+	if err != nil || json.Unmarshal(first, &receipt) != nil || receipt.Kind != "mongodb-mysql-native-family-readback" || receipt.Version != 1 ||
+		receipt.ProjectID != original.Stage.ProjectID || receipt.VerifiedStageSHA256 != stageSHA || len(receipt.CandidateIdentitySHA256) != 64 ||
+		len(receipt.RunReadbackSHA256) != 64 || receipt.Runs != 7 || receipt.Dispatches != 2 || receipt.NativeCurrentChildren != 1 ||
+		receipt.NativeHistoricalChildren != 1 || receipt.RuntimeWriterAuthorized {
+		t.Fatalf("unexpected independently authenticated ordinary MySQL family readback: %+v %v", receipt, err)
+	}
+	if replay, err := verify(stageSHA); err != nil || !bytes.Equal(replay, first) {
+		t.Fatalf("source-free ordinary MySQL family readback changed on exact replay: %v", err)
+	}
+	t.Log("mongo_native_family_mysql_readback=verified_without_authorization")
+}
+
+func verifyMySQLMongoNativeFamilySQL(t *testing.T, admin, reader *sql.DB, intent executionstorage.MongoMySQLReverseCandidateIntent, nativeIDs []string, stageSHA string) {
 	ctx := t.Context()
 	var children, current, older int
 	var rootID string
@@ -115,10 +146,28 @@ func verifyMySQLMongoNativeFamilySQL(t *testing.T, admin, reader *sql.DB, intent
 	if _, err := executionstorage.DecideMongoMySQLReverseHandoff(ctx, reader, executionstorage.MongoMySQLReverseHandoffIntent{Stage: intent}, true, nil); err == nil || !strings.Contains(err.Error(), "no MySQL runtime write authority") {
 		t.Fatalf("a native family stage acquired reverse runtime authority without a production handoff: %v", err)
 	}
+	if err := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, reader, nil); err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("ordinary SQL startup accepted the isolated v6 readback candidate: %v", err)
+	}
+	mysqlExecFixture(t, admin, "RENAME TABLE "+mongoReverseCandidateFixtureJournal+" TO fixture_retained_mongo_reverse_stage")
+	startupErr := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, reader, nil)
+	configuredStartupErr := executionstorage.CheckMySQLReverseRuntimeStartup(ctx, reader, &executionstorage.MySQLReverseRuntimeIntent{
+		CandidateIdentitySHA256: strings.Repeat("a", 64), AuthorizationSHA256: stageSHA, ProcessRole: "worker",
+	})
+	mysqlExecFixture(t, admin, "RENAME TABLE fixture_retained_mongo_reverse_stage TO "+mongoReverseCandidateFixtureJournal)
+	for _, err := range []error{startupErr, configuredStartupErr} {
+		if err == nil || !strings.Contains(err.Error(), "native family MySQL candidate is fenced for offline staging") {
+			t.Fatalf("SQL startup ignored the durable v6 attempt marker with the stage journal absent: %v", err)
+		}
+	}
 	mysqlExecFixture(t, admin, "UPDATE "+evidence+" SET parent_attempt=2 WHERE current_attachment=1")
 	if checked, err := executionstorage.VerifyMongoMySQLReverseCandidate(ctx, reader, intent); err == nil || checked.Kind != "" ||
 		!strings.Contains(err.Error(), "content differs from the exact typed MongoDB manifest") {
 		t.Fatalf("SQL verification accepted modified parent attempt evidence: %v", err)
+	}
+	if checked, err := repo.VerifyMySQLMongoNativeFamilyReadback(ctx, reader, intent, stageSHA); err == nil || checked.Kind != "" ||
+		!strings.Contains(err.Error(), "content differs from the exact typed MongoDB manifest") {
+		t.Fatalf("ordinary MySQL family readback accepted modified parent attempt evidence: %v", err)
 	}
 	mysqlExecFixture(t, admin, "UPDATE "+evidence+" SET parent_attempt=3 WHERE current_attachment=1")
 }

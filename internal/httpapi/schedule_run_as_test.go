@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -300,4 +301,131 @@ func TestScheduleJobEnabledTogglesOnlyTheFlag(t *testing.T) {
 	if saved = requestJSONAuthed[domain.ScheduleJob](t, server, owner, http.MethodPost, path, map[string]any{"enabled": true}, http.StatusOK); !saved.Enabled || saved.RunAsUserID != member.ID {
 		t.Fatalf("start = %+v", saved)
 	}
+}
+
+func TestBoundScheduleRechecksSelectedProjectMembership(t *testing.T) {
+	primary, selected := cvAStore(t), cvAStore(t)
+	owner, member := scheduleAuthorityTestUsers(t, primary)
+	saveProject := func(store *repo.Store, projectID, role string) {
+		t.Helper()
+		project, _ := store.Project(projectID)
+		project.ID, project.Name, project.OwnerID = projectID, projectID, owner.ID
+		project.Members = []domain.ProjectMember{{UserID: member.ID, Role: role}}
+		if err := store.PutProject(project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveProject(primary, "bound", "member")
+	saveProject(selected, "bound", "viewer")
+	saveProject(primary, "only-primary", "member")
+
+	deps := &deps{repo: primary}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo}.configure(deps)
+	h := &assistantHandlers{deps: deps}
+	job := domain.ScheduleJob{ProjectID: "bound", AssistantPrompt: "Inspect", AssistantModel: "deepseek-v4.1-flash",
+		RunAsUserID: member.ID, RunAsName: member.LoginName}
+	assertDenied := func(job domain.ScheduleJob) {
+		t.Helper()
+		opened := false
+		_, session, err := h.runScheduleJobPromptReporting(job, func(string) { opened = true })
+		if err == nil || !strings.Contains(err.Error(), "已不是该项目的可写成员") || session != "" || opened {
+			t.Fatalf("bound execution opened a session or lost the membership error: %v", err)
+		}
+	}
+	assertDenied(job)
+
+	// Restoring access in the execution authority permits the original saver,
+	// even if the primary roster still denies the role.
+	saveProject(selected, "bound", "member")
+	saveProject(primary, "bound", "viewer")
+	user, shared, err := h.scheduleJobAssistantUser(job, job.AssistantModel)
+	if err != nil || user.ID != member.ID || user.CodeBuddyAPIKey != member.CodeBuddyAPIKey || shared != nil {
+		t.Fatalf("restoring selected membership did not restore the original saver: %v", err)
+	}
+
+	job.ProjectID = "only-primary"
+	assertDenied(job)
+
+	// The platform admin exception still permits an intentionally unscoped job.
+	if err := primary.SetUserPlatformRole(member.ID, domain.PlatformRoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	job.ProjectID = ""
+	if user, _, err := h.scheduleJobAssistantUser(job, job.AssistantModel); err != nil || user.ID != member.ID {
+		t.Fatalf("unscoped platform admin job lost its original saver: %v", err)
+	}
+
+	// A backend read error differs from a conclusive missing project or
+	// demotion. Even an admin must not start a scoped job through the outage.
+	selected.Close()
+	job.ProjectID = "bound"
+	opened := false
+	_, session, err := h.runScheduleJobPromptReporting(job, func(string) { opened = true })
+	if !errors.Is(err, errScheduleProjectAuthorityUnavailable) || session != "" || opened {
+		t.Fatalf("selected authority read failure did not stop execution: %v", err)
+	}
+}
+
+func TestLegacyScheduleResolvesOwnerFromSelectedProject(t *testing.T) {
+	primary, selected := cvAStore(t), cvAStore(t)
+	original, current := scheduleAuthorityTestUsers(t, primary)
+	for _, store := range []struct {
+		repo  *repo.Store
+		owner int64
+	}{{primary, original.ID}, {selected, current.ID}} {
+		if err := store.repo.PutProject(domain.Project{ID: "legacy", Name: "Legacy", OwnerID: store.owner}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := primary.PutProject(domain.Project{ID: "only-primary", Name: "Old project", OwnerID: current.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := &deps{repo: primary}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo}.configure(deps)
+	h := &assistantHandlers{deps: deps}
+	job := domain.ScheduleJob{ProjectID: "legacy", OwnerUserID: original.ID, AssistantModel: "deepseek-v4.1-flash"}
+	assertPersonalOwner := func(want domain.User) {
+		t.Helper()
+		actor, shared, err := h.scheduleJobAssistantUser(job, job.AssistantModel)
+		if err != nil || actor.ID != want.ID || actor.CodeBuddyAPIKey != want.CodeBuddyAPIKey || shared != nil {
+			t.Fatalf("legacy execution used the wrong owner or credential: %v", err)
+		}
+	}
+	assertPersonalOwner(current)
+	job.ProjectID = "only-primary"
+	assertPersonalOwner(original)
+	job.ProjectID = ""
+	assertPersonalOwner(original)
+
+	job.ProjectID = "only-primary"
+	job.SharedTaskID = "shared-schedule"
+	if actor, _, err := h.scheduleJobAssistantUser(job, job.AssistantModel); err == nil || actor.ID != 0 {
+		t.Fatalf("legacy shared job used a recorded or stale primary owner: %v", err)
+	}
+
+	selected.Close()
+	job.ProjectID, job.SharedTaskID = "legacy", ""
+	if actor, _, err := h.scheduleJobAssistantUser(job, job.AssistantModel); !errors.Is(err, errScheduleProjectAuthorityUnavailable) || actor.ID != 0 {
+		t.Fatalf("legacy job selected a fallback during a project lookup failure: %v", err)
+	}
+}
+
+func scheduleAuthorityTestUsers(t *testing.T, store *repo.Store) (domain.User, domain.User) {
+	t.Helper()
+	users := []domain.User{
+		{LoginName: "authority-original", CodeBuddyAPIKey: "original-fixture-key"},
+		{LoginName: "authority-current", CodeBuddyAPIKey: "current-fixture-key"},
+	}
+	for i, user := range users {
+		if err := store.PutUser(user); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		users[i], ok = store.UserByLoginName(user.LoginName)
+		if !ok {
+			t.Fatalf("missing test user %s", user.LoginName)
+		}
+	}
+	return users[0], users[1]
 }

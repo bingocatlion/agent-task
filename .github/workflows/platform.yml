@@ -58,6 +58,10 @@ jobs:
             shard: native-mr-discovery
             runner: ubuntu-latest
           - backend: scylladb
+            profile: scylladb-native-mr-report
+            shard: native-mr-report
+            runner: ubuntu-latest
+          - backend: scylladb
             profile: scylladb-workspace
             native_scenario: relay
             runner: ubuntu-latest
@@ -215,6 +219,12 @@ jobs:
           - mode: approved-insight-handoff
             profile: mysql-mongodb-approved-insight-handoff-test
             cli_profile: mysql-mongodb-approved-insight-handoff-cli
+          - mode: approved-insight-provision
+            profile: mysql-mongodb-approved-insight-provision-test
+            cli_profile: mysql-mongodb-approved-insight-provision-cli
+          - mode: insight-alias-verify
+            profile: mysql-mongodb-insight-alias-verify-test
+            cli_profile: mysql-mongodb-insight-alias-verify-cli
           - mode: reverse
             profile: mysql-mongodb-reverse-test
             cli_profile: mysql-mongodb-reverse-cli
@@ -625,7 +635,7 @@ jobs:
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-discovery; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -645,7 +655,7 @@ jobs:
           done
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
-          child="$mongo/execution-storage-coverage-mongodb-child-authority"
+          child="$mongo/execution-storage-go-coverage-mongodb-child-authority"
           grep -Fxq "$GITHUB_SHA" "$child/provenance.txt"
           grep -Fxq 'suite=child-authority' "$child/provenance.txt"
           grep -Fxq 'shard=child-authority' "$child/provenance.txt"
@@ -677,6 +687,15 @@ jobs:
             .native_mr_lineages["issue-import"] == {"run": 1, "pass": 1} and
             .native_mr_auxiliary_tests.TestDirectMRObserverChecksProviderAndLiveCredential.pass and
             .native_mr_auxiliary_tests.TestFixedRunnerWorkerCannotStartNativeMRDiscovery.pass' "$native_mr/test-summary.json"
+          native_mr_report="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-report"
+          grep -Fxq "commit=$GITHUB_SHA" "$native_mr_report/provenance.txt"
+          grep -Fxq 'shard=native-mr-report' "$native_mr_report/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$native_mr_report/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$native_mr_report/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$native_mr_report/status.txt"
+          jq -e '.required_test_passed and
+            .required_test == "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence" and
+            .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$native_mr_report/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do
             workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"
@@ -761,6 +780,8 @@ jobs:
             mysql-mongodb-offline-family-return-test mysql-mongodb-offline-family-return-cli
             mysql-mongodb-legacy-insight-handoff-test mysql-mongodb-legacy-insight-handoff-cli
             mysql-mongodb-approved-insight-handoff-test mysql-mongodb-approved-insight-handoff-cli
+            mysql-mongodb-approved-insight-provision-test mysql-mongodb-approved-insight-provision-cli
+            mysql-mongodb-insight-alias-verify-test mysql-mongodb-insight-alias-verify-cli
             mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
             mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
             mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
@@ -774,6 +795,8 @@ jobs:
               mysql-mongodb-offline-family-return-*) mode=offline-settled-family-return ;;
               mysql-mongodb-legacy-insight-handoff-*) mode=legacy-insight-handoff ;;
               mysql-mongodb-approved-insight-handoff-*) mode=approved-insight-handoff ;;
+              mysql-mongodb-approved-insight-provision-*) mode=approved-insight-provision ;;
+              mysql-mongodb-insight-alias-verify-*) mode=insight-alias-verify ;;
               mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
               mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
             esac
@@ -796,6 +819,14 @@ jobs:
                         .legacy_insight_handoff_witnesses == 1 and .approved_insight_handoff_witnesses == 0
                    else .forward_handoff_mode == "approved-insight" and
                         .approved_insight_handoff_witnesses == 1 and .legacy_insight_handoff_witnesses == 0 end)' "$artifact/test-summary.json"
+                ;;
+              mysql-mongodb-approved-insight-provision-cli|mysql-mongodb-insight-alias-verify-cli)
+                grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+                jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                  (if $mode == "approved-insight-provision" then .forward_handoff_mode == "insight-provision" and
+                     .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent ==
+                       [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}]
+                   else .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1 end)' "$artifact/test-summary.json"
                 ;;
             esac
             if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then

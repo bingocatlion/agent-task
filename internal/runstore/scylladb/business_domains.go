@@ -36,8 +36,9 @@ var (
 // configuration is low-churn metadata; co-locating ID and exact-name entries
 // keeps a rename and both name claims in one bounded conditional batch.
 type BusinessDomainsRepo struct {
-	session *gocql.Session
-	table   string
+	session     *gocql.Session
+	table       string
+	assignments bool
 }
 
 var _ projectstore.BusinessDomainCatalog = (*BusinessDomainsRepo)(nil)
@@ -47,11 +48,15 @@ func OpenBusinessDomainsRepo(ctx context.Context, session *gocql.Session, keyspa
 	if err != nil {
 		return nil, err
 	}
-	if audit.Version == 0 || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) ||
-		!isBusinessDomainCatalogRelease(audit.History[audit.Version-1]) {
+	if audit.Version == 0 || audit.Version != audit.TargetVersion || audit.Version != len(audit.History) {
 		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")
 	}
-	return &BusinessDomainsRepo{session: session, table: qualifiedTable(keyspace, businessDomainTable)}, nil
+	last := audit.History[audit.Version-1]
+	assignments := isBusinessDomainAssignmentCatalogRelease(last)
+	if !assignments && !isBusinessDomainCatalogRelease(last) {
+		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")
+	}
+	return &BusinessDomainsRepo{session: session, table: qualifiedTable(keyspace, businessDomainTable), assignments: assignments}, nil
 }
 
 type businessDomainRecord struct {
@@ -184,7 +189,11 @@ func (r *BusinessDomainsRepo) write(ctx context.Context, value domain.BusinessDo
 		batch.Query("INSERT INTO "+r.table+" (catalog,entry_kind,entry_key,name,payload,active,updated_ns,operation_id) VALUES (?,?,?,?,?,?,?,?) IF NOT EXISTS",
 			businessDomainPartition, businessDomainEntry, value.ID, value.Name, payload, value.Active, updated, operation)
 	} else {
-		batch.Query("UPDATE "+r.table+" SET name=?,payload=?,active=?,updated_ns=?,operation_id=? WHERE catalog=? AND entry_kind=? AND entry_key=? IF updated_ns=? AND operation_id=?",
+		condition := " IF updated_ns=? AND operation_id=?"
+		if r.assignments && !value.Active {
+			condition += " AND assignment_reservation = null"
+		}
+		batch.Query("UPDATE "+r.table+" SET name=?,payload=?,active=?,updated_ns=?,operation_id=? WHERE catalog=? AND entry_kind=? AND entry_key=?"+condition,
 			value.Name, payload, value.Active, updated, operation, businessDomainPartition, businessDomainEntry, value.ID, previous.updated, previous.operation)
 	}
 	if value.Name != previous.name {

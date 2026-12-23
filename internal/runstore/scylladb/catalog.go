@@ -55,6 +55,12 @@ func ApplyBusinessDomainCatalog(ctx context.Context, session *gocql.Session, key
 	return applyCatalog(ctx, session, keyspace, false, businessDomainCatalogSuffix)
 }
 
+// ApplyBusinessDomainAssignmentCatalog advances a current business domain
+// directory while execution writers are offline.
+func ApplyBusinessDomainAssignmentCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessDomainAssignmentCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -68,7 +74,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			return audit, errors.New("ScyllaDB Issue dispatch import requires its dedicated catalog lineage")
 		}
 	case businessDomainCatalogSuffix:
-		if !isBusinessDomainCatalogRelease(plan[len(plan)-1].Migration) {
+		if !isBusinessDomainCatalogRelease(plan[len(plan)-1].Migration) && !isBusinessDomainAssignmentCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -77,6 +83,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB business domains require a fully upgraded execution catalog")
 			}
 			plan, err = extendBusinessDomainCatalogPlan(plan)
+		}
+	case businessDomainAssignmentCatalogSuffix:
+		if !isBusinessDomainAssignmentCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business domain assignments require a fully upgraded directory")
+			}
+			plan, err = extendBusinessDomainAssignmentCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -119,6 +136,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "historical MySQL Issue dispatch ledger"
 		} else if isBusinessDomainCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "business domain catalog"
+		} else if isBusinessDomainAssignmentCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business domain assignments"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -246,6 +265,16 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 	}
 	if filename == businessDomainCatalogFilename(len(plan)+1) {
 		plan, err = extendBusinessDomainCatalogPlan(plan)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err != nil {
+			return db, plan, newCatalogAudit(plan), err
+		}
+		if filename == businessDomainAssignmentCatalogFilename(len(plan)+1) {
+			plan, err = extendBusinessDomainAssignmentCatalogPlan(plan)
+		}
 	}
 	return db, plan, newCatalogAudit(plan), err
 }

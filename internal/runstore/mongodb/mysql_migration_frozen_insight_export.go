@@ -108,35 +108,38 @@ func frozenInsightExecutionIdentities(projectID string, roster []executionstorag
 	sources := make(map[string]struct{}, len(roster))
 	var previousSource string
 	for _, source := range roster {
-		if !validFrozenInsightIdentity(source.ID) || strings.TrimSpace(source.ID) != source.ID || source.ID <= previousSource {
+		if includeReplayEvidence && (!validFrozenInsightIdentity(source.ID) || strings.TrimSpace(source.ID) != source.ID || source.ID <= previousSource) {
 			return nil, errors.New("frozen Insight identity export requires unique ordered original sources")
 		}
 		sources[source.ID] = struct{}{}
 		previousSource = source.ID
 	}
 	identities := make([]MySQLMongoFrozenInsightExecutionIdentity, 0, len(history))
-	executionKeys := make(map[string]struct{}, len(history))
+	var executionKeys map[string]struct{}
+	if includeReplayEvidence {
+		executionKeys = make(map[string]struct{}, len(history))
+	}
 	var previousRecord string
 	for _, record := range history {
 		row := record.Observation
 		if _, ok := sources[row.SourceID]; !ok {
 			return nil, errors.New("frozen Insight execution refers to a source outside the verified roster")
 		}
-		if row.ProjectID != projectID || !validFrozenInsightIdentity(row.Value.ID) || !validFrozenInsightIdentity(row.Value.ExternalExecutionID) ||
-			row.ID != insightKey(row.SourceID, row.Value.ID) || record.ExecutionKey != insightKey(row.SourceID, row.Value.ExternalExecutionID) ||
-			row.ID <= previousRecord {
-			return nil, errors.New("frozen Insight export requires exact source-bound record and execution keys")
-		}
-		if _, found := executionKeys[record.ExecutionKey]; found {
-			return nil, errors.New("frozen Insight export contains a duplicate original execution key")
-		}
-		executionKeys[record.ExecutionKey] = struct{}{}
-		previousRecord = row.ID
 		identity := MySQLMongoFrozenInsightExecutionIdentity{
 			SourceID: row.SourceID, RecordKey: row.ID, ExecutionKey: record.ExecutionKey,
 			RecordID: row.Value.ID, ExternalExecutionID: row.Value.ExternalExecutionID,
 		}
 		if includeReplayEvidence {
+			if row.ProjectID != projectID || !validFrozenInsightIdentity(row.Value.ID) || !validFrozenInsightIdentity(row.Value.ExternalExecutionID) ||
+				row.ID != insightKey(row.SourceID, row.Value.ID) || record.ExecutionKey != insightKey(row.SourceID, row.Value.ExternalExecutionID) ||
+				row.ID <= previousRecord {
+				return nil, errors.New("frozen Insight export requires exact source-bound record and execution keys")
+			}
+			if _, found := executionKeys[record.ExecutionKey]; found {
+				return nil, errors.New("frozen Insight export contains a duplicate original execution key")
+			}
+			executionKeys[record.ExecutionKey] = struct{}{}
+			previousRecord = row.ID
 			var err error
 			identity.ReplayFactsSHA256, err = frozenInsightReplayFactsDigest(row)
 			if err != nil {

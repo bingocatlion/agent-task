@@ -107,6 +107,15 @@ func TestFrozenInsightReplayEvidenceRequiresVerifiedOriginalKeys(t *testing.T) {
 	if got, err := frozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, true); err == nil || got != nil {
 		t.Fatalf("duplicate roster produced replay evidence: %+v %v", got, err)
 	}
+	if got, err := frozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, false); err != nil || len(got) != 1 || got[0] != legacy[0] {
+		t.Fatalf("v2 roster validation changed the legacy projection: %+v %v", got, err)
+	}
+	coverage.SourceCount = 1
+	archived.ExecutionKey = "opaque-already-verified-key"
+	if got, err := frozenInsightExecutionIdentities(row.ProjectID, roster, []executionstorage.MySQLMongoHistoricalInsight{archived}, coverage, false); err != nil ||
+		len(got) != 1 || got[0].ExecutionKey != archived.ExecutionKey || got[0].ReplayFactsSHA256 != "" {
+		t.Fatalf("v2 key verification changed the legacy projection: %+v %v", got, err)
+	}
 }
 
 func frozenInsightReplayFixture() insightstore.Execution {

@@ -148,7 +148,7 @@ func TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers(t *testing.T
 func assertInsightManagementRaces(t *testing.T, ctx context.Context, manager *InsightManagementRepo, peer *InsightExecutionWriter,
 	project domain.Project, maintainer, admin insightstore.ManagementActor, delayed domain.InsightSource, hash string, now time.Time,
 ) {
-	t.Helper()
+	// Retain this helper's exact assertion locations in the sanitized CI receipt.
 	a := manager.authority
 	prepare := func(actor insightstore.ManagementActor, row insightSourceRecord, action string, revokedNS int64) insightManagementIntent {
 		t.Helper()
@@ -240,9 +240,19 @@ func assertInsightManagementRaces(t *testing.T, ctx context.Context, manager *In
 	// The prior completed create has already released its authority guards.
 	removal := prepare(maintainer, revoke, "revoke", now.Add(time.Second).UnixNano())
 	acquire(removal)
-	project.Members = []domain.ProjectMember{{UserID: project.Members[1].UserID, Role: domain.ProjectRoleViewer}}
-	if err := peer.sources.projects.PutProject(project); err != nil {
-		t.Fatal(err)
+	liveProject, ok := peer.sources.projects.Project(project.ID)
+	if !ok || liveProject.MembersVersion == "" || domain.ProjectMemberRole(liveProject, maintainer.UserID) != domain.ProjectRoleMaintainer {
+		t.Fatal("live project must still include the maintainer before applying the competing membership edit")
+	}
+	liveProject.Members = slices.DeleteFunc(liveProject.Members, func(member domain.ProjectMember) bool {
+		return member.UserID == maintainer.UserID
+	})
+	if err := peer.sources.projects.PutProject(liveProject); err != nil {
+		t.Fatalf("remove maintainer using the live membership version: %v", err)
+	}
+	updated, ok := peer.sources.projects.Project(project.ID)
+	if !ok || updated.MembersVersion == liveProject.MembersVersion || domain.ProjectMemberRole(updated, maintainer.UserID) != "" {
+		t.Fatal("the competing project write did not clear the maintainer and advance membership authority")
 	}
 	assertAborted(removal, revoke)
 	row, err := peer.sources.InsightSource(revoke.source.ID)

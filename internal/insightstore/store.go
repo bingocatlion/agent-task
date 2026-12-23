@@ -22,12 +22,17 @@ type Execution struct {
 	Value                   domain.InsightExecution
 }
 
-type Store interface {
+// Sources manages source credentials independently of external execution intake.
+type Sources interface {
 	CreateInsightSource(domain.InsightSource, string) error
 	InsightSource(string) (domain.InsightSource, error)
 	InsightSources(string) ([]domain.InsightSource, error)
 	ActiveInsightSource(string, time.Time) (domain.InsightSource, error)
 	RevokeInsightSource(string, time.Time) error
+}
+
+type Store interface {
+	Sources
 	// CommitInsightExecution reauthenticates inside the write transaction.
 	// The boolean indicates an exact replay of a committed execution.
 	CommitInsightExecution(ctx context.Context, sourceID, tokenHash string, execution domain.InsightExecution) (bool, error)

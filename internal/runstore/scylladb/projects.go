@@ -65,7 +65,7 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		if hasBusinessReportProjectCatalogRelease(last) {
 			repo.reportCatalog = newBusinessReportProjectIndex(session, keyspace)
 		}
-		if isBusinessReportIssueCatalogRelease(last) {
+		if hasBusinessReportIssueCatalogRelease(last) {
 			repo.reportIssues = newBusinessReportIssueIndex(session, keyspace)
 		}
 	}

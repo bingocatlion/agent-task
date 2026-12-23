@@ -31,6 +31,10 @@ func isBusinessReportIssueCatalogRelease(release executionstorage.Migration) boo
 	return release.Filename == businessReportIssueCatalogFilename(release.Version)
 }
 
+func hasBusinessReportIssueCatalogRelease(last executionstorage.Migration) bool {
+	return isBusinessReportIssueCatalogRelease(last) || isInsightSourcesCatalogRelease(last)
+}
+
 func extendBusinessReportIssueCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isBusinessReportProjectCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB business report Issue catalog predecessor")

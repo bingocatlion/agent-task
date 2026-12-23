@@ -61,7 +61,7 @@ func OpenIssuesRepo(ctx context.Context, session *gocql.Session, keyspace string
 		authority: qualifiedTable(keyspace, issueContentTable), index: qualifiedTable(keyspace, issueIndexTable),
 		imageChunks: qualifiedTable(keyspace, issueImageTable), counters: qualifiedTable(keyspace, issueCounterTable),
 		commentIDs: qualifiedTable(keyspace, issueCommentIDTable), deletionEnabled: audit.Version >= catalogIssueDeletionVersion}
-	if audit.Version == len(audit.History) && isBusinessReportIssueCatalogRelease(audit.History[audit.Version-1]) {
+	if audit.Version == len(audit.History) && hasBusinessReportIssueCatalogRelease(audit.History[audit.Version-1]) {
 		if projects.reportIssues == nil {
 			return nil, errBusinessReportIssueCatalog
 		}

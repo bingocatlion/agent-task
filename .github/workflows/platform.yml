@@ -171,6 +171,38 @@ jobs:
           - mode: reverse-native-issue-authorize
             profile: mysql-mongodb-reverse-native-issue-authorize-test
             cli_profile: mysql-mongodb-reverse-native-issue-authorize-cli
+          - mode: history-mr
+            historical: true
+          - mode: history-insight
+            historical: true
+          - mode: issue-roster
+            historical: true
+          - mode: frozen-legacy
+            historical: true
+          - mode: frozen-empty
+            historical: true
+          - mode: frozen-populated
+            historical: true
+          - mode: mr-lineage-empty
+            historical: true
+          - mode: mr-lineage-populated
+            historical: true
+          - mode: mr-repository-anchors-empty
+            historical: true
+          - mode: mr-repository-anchors-populated
+            historical: true
+          - mode: mr-history-http-empty
+            historical: true
+          - mode: mr-history-http-populated
+            historical: true
+          - mode: mr-history-http-older
+            historical: true
+          - mode: insight-http-empty
+            historical: true
+          - mode: insight-http-populated
+            historical: true
+          - mode: reverse-mr-original-delivery
+            historical: true
     env:
       MIGRATION_MODE: ${{ matrix.mode }}
     steps:
@@ -200,7 +232,78 @@ jobs:
           if [[ "$MIGRATION_MODE" != forward ]]; then
             test -s "$evidence/cli-coverage.out"
           fi
+      - name: Verify frozen Insight flag and approval validation
+        if: ${{ matrix.mode == 'insight-http-empty' }}
+        shell: bash
+        run: |
+          summary="$RUNNER_TEMP/execution-migration-coverage/unit-summary.json"
+          go test -mod=readonly -p=2 -json -count=1 -timeout=2m ./cmd/agentflow \
+            -run '^TestMySQLMongoFrozenInsightIdentityExport(Flags|ApprovalBytes)$' \
+            | python3 -c '
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          package = "agentflow/cmd/agentflow"
+          tests = {name: Counter() for name in (
+              "TestMySQLMongoFrozenInsightIdentityExportFlags",
+              "TestMySQLMongoFrozenInsightIdentityExportApprovalBytes",
+          )}
+          package_events = Counter()
+          for line in sys.stdin:
+              row = json.loads(line)
+              action, name = row.get("Action"), row.get("Test")
+              if row.get("Package") != package or action not in {"run", "pass", "skip", "fail"}:
+                  continue
+              if name in tests:
+                  tests[name][action] += 1
+              elif name is None:
+                  package_events[action] += 1
+              elif "/" not in name or name.split("/", 1)[0] not in tests or action in {"skip", "fail"}:
+                  sys.exit("Unexpected or incomplete frozen Insight unit test")
+          if any(events != {"run": 1, "pass": 1} for events in tests.values()) or package_events != {"pass": 1}:
+              sys.exit("Both exact frozen Insight unit tests must pass once")
+          Path(sys.argv[1]).write_text(json.dumps(tests, indent=2) + "\n", encoding="utf-8")
+          ' "$summary"
+      - name: Bind authenticated history coverage to this Platform run
+        if: matrix.historical == true
+        run: |
+          evidence="$RUNNER_TEMP/execution-migration-coverage"
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          python3 -B scripts/verify-mantis-mongodb-history-coverage.py "$evidence" \
+            --mode "$MIGRATION_MODE" --sha "$GITHUB_SHA" --version "$go_version" --run "$GITHUB_RUN_ID" >/dev/null
+      - name: Publish authenticated history test and CLI coverage
+        if: matrix.historical == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-go-coverage-mysql-mongodb-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/coverage.out
+            ${{ runner.temp }}/execution-migration-coverage/cli-coverage.out
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/test-summary.json
+            ${{ runner.temp }}/execution-migration-coverage/unit-summary.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve safe historical migration verdicts
+        if: ${{ !cancelled() && matrix.historical == true }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: execution-storage-evidence-mysql-mongodb-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/execution-migration-coverage/provenance.txt
+            ${{ runner.temp }}/execution-migration-coverage/status.txt
+            ${{ runner.temp }}/execution-migration-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/execution-migration-coverage/test-summary.json
+            ${{ runner.temp }}/execution-migration-coverage/unit-summary.json
+          if-no-files-found: ignore
+          overwrite: true
       - name: Publish execution migration test coverage
+        if: matrix.historical != true
         uses: actions/upload-artifact@v7
         with:
           name: execution-storage-go-coverage-${{ matrix.profile }}
@@ -223,7 +326,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: Preserve safe execution migration verdicts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.historical != true }}
         uses: actions/upload-artifact@v7
         with:
           name: execution-storage-evidence-${{ matrix.profile }}
@@ -622,6 +725,12 @@ jobs:
           done
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go_version=$(awk '$1 == "go" { print $2; exit }' go.mod)
+          history_profiles=$(python3 -B scripts/verify-mantis-mongodb-history-coverage.py \
+            "$RUNNER_TEMP/execution-storage-coverage" --sha "$GITHUB_SHA" \
+            --version "go$go_version" --run "$GITHUB_RUN_ID")
+          while IFS= read -r filename; do
+            profiles+=(--profile "$filename")
+          done <<< "$history_profiles"
           postgres_base="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql-postgres-v2"
           for handoff in stage authorize abort; do
             postgres="$postgres_base"

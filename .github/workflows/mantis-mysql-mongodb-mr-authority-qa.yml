@@ -1,0 +1,120 @@
+name: MySQL to MongoDB MR authority coverage QA
+
+on:
+  push:
+    branches: [codex/mantis-mysql-mongodb-mr-authority-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  mr-authority-coverage:
+    name: MR authority coverage (${{ matrix.mode }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: mr-lineage-empty
+            test: TestMySQLMongoEmptyMRLineageArchiveOffline
+            history: mr-lineage
+            archive_case: empty
+          - mode: mr-lineage-populated
+            test: TestMySQLMongoMRLineageArchiveOffline
+            history: mr-lineage
+            archive_case: populated
+          - mode: mr-repository-anchors-empty
+            test: TestMySQLMongoMRRepositoryAnchorsOffline
+            history: mr-repository-anchors
+            archive_case: empty
+          - mode: mr-repository-anchors-populated
+            test: TestMySQLMongoMRRepositoryAnchorsOffline
+            history: mr-repository-anchors
+            archive_case: populated
+    env:
+      AUTHORITY_MODE: ${{ matrix.mode }}
+      AUTHORITY_TEST: ${{ matrix.test }}
+      AUTHORITY_HISTORY: ${{ matrix.history }}
+      ARCHIVE_CASE: ${{ matrix.archive_case }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify MR authority evidence with authenticated fixtures and the candidate CLI
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mr-authority-coverage"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$AUTHORITY_MODE"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "mode=$AUTHORITY_MODE" "$evidence/provenance.txt"
+          grep -Fxq "archive_case=$ARCHIVE_CASE" "$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow $go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq 'phase=complete' "$evidence/status.txt"
+          grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"
+          for profile in coverage.out cli-coverage.out; do
+            test -s "$evidence/$profile"
+            test "$(head -n 1 "$evidence/$profile")" = 'mode: set'
+          done
+          python3 - "$evidence/test-summary.json" "$AUTHORITY_TEST" "$AUTHORITY_HISTORY" "$ARCHIVE_CASE" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          verdict = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if (verdict.get("verified") is not True or verdict.get("go_test_exit") != 0
+                  or verdict.get("test") != sys.argv[2] or verdict.get("history_mode") != sys.argv[3]
+                  or verdict.get("archive_case", "") != sys.argv[4]
+                  or verdict.get("test_events") != {"run": 1, "pass": 1}
+                  or verdict.get("package_events") != {"pass": 1}
+                  or verdict.get("unexpected_test_count") != 0 or verdict.get("failure_locations") != []):
+              sys.exit("The expected MR authority fixture did not pass exactly once.")
+          PY
+      - name: Publish verified MR authority test coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-mr-authority-${{ matrix.mode }}-test-coverage
+          path: |
+            ${{ runner.temp }}/mr-authority-coverage/coverage.out
+            ${{ runner.temp }}/mr-authority-coverage/provenance.txt
+            ${{ runner.temp }}/mr-authority-coverage/status.txt
+            ${{ runner.temp }}/mr-authority-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Publish verified MR authority CLI coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-mr-authority-${{ matrix.mode }}-cli-coverage
+          path: |
+            ${{ runner.temp }}/mr-authority-coverage/cli-coverage.out
+            ${{ runner.temp }}/mr-authority-coverage/provenance.txt
+            ${{ runner.temp }}/mr-authority-coverage/status.txt
+            ${{ runner.temp }}/mr-authority-coverage/test-summary.json
+          if-no-files-found: error
+      - name: Preserve safe MR authority verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mysql-mongodb-mr-authority-${{ matrix.mode }}-evidence
+          path: |
+            ${{ runner.temp }}/mr-authority-coverage/provenance.txt
+            ${{ runner.temp }}/mr-authority-coverage/status.txt
+            ${{ runner.temp }}/mr-authority-coverage/status-bootstrap.txt
+            ${{ runner.temp }}/mr-authority-coverage/test-summary.json
+          if-no-files-found: ignore

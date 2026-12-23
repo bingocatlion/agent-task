@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CANDIDATE: db6e44fbf75937bd3b8eef14b7adb43c2d7d037a
+  CANDIDATE: b8eeafdd8e9f452093a8838a7a0986c7828f8ee5
 
 jobs:
   sqlite-scope:
@@ -107,7 +107,10 @@ jobs:
           test "$(head -n1 "$evidence/provenance.txt")" = "$CANDIDATE"
           jq -e '.passed and (.unexpected_skips | length == 0) and
             (.declared_topology_skips | length == 0) and
-            (.passed_tests | index("TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry") != null)' "$evidence/test-summary.json"
+            (.passed_tests | length == 5) and
+            (.passed_tests | index("TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry") != null) and
+            (.passed_tests | index("TestMongoFixedDispatchBatchRefreshesStaleReservations") != null) and
+            (.passed_tests | index("TestMongoFixedDispatchBatchReservationPrecedence") != null)' "$evidence/test-summary.json"
       - name: Preserve only sanitized fixture evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,21 @@ func TestMySQLMongoInsightProvisionFlags(t *testing.T) {
 				t.Fatalf("provision flag check = %v, allowed %t", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestMySQLMongoInsightProvisionFixtureScope(t *testing.T) {
+	candidate := executionmongo.MySQLMongoCandidate{Database: "mantis_test_execution", JournalDatabase: "mantis_test_journal"}
+	intent := executionmongo.MySQLMongoProjectMigration{ProjectID: "fixture-project", BatchID: "fixture-batch"}
+	want := mysqlMongoMigrationCLIArgs(migrationMongoHandoffVerify, candidate, intent)
+	if !slices.Contains(want, "-db-driver=mongodb") {
+		t.Fatal("handoff fixture arguments must select the MongoDB driver")
+	}
+	for _, action := range []string{migrationMongoProvisionInsight, migrationMongoVerifyInsightProvision} {
+		want[0] = "-db-action=" + action
+		if got := mysqlMongoMigrationCLIArgs(action, candidate, intent); !slices.Equal(got, want) {
+			t.Fatalf("%s must use the same scoped fixture arguments as handoff verification", action)
+		}
 	}
 }
 
@@ -155,6 +171,7 @@ func TestMySQLMongoInsightSourceProvision(t *testing.T) {
 	f.assertNoNativeInsightRows(t)
 	reject(migrationMongoProvisionInsight, f.client.reader, "exact dedicated operation login", approval)
 	reject(migrationMongoProvisionInsight, f.client.stager, "exact dedicated operation login", approval)
+	f.assertNoNativeInsightRows(t)
 	runtimeURI := f.installRuntime(t)
 	reject(migrationMongoProvisionInsight, runtimeURI, "outside its dedicated scope", approval)
 	verifyOnly := f.createRole(t, "fixture_mongo_insight_provision_read_only", f.commonPrivileges())

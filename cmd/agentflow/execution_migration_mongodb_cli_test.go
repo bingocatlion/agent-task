@@ -124,7 +124,8 @@ func mysqlMongoMigrationCLIArgs(action string, candidate executionmongo.MySQLMon
 		return []string{"-db-action=" + action, "-db-driver=mongodb", "-" + mongoCandidateDatabaseFlag + "=" + candidate.Database,
 			"-" + mongoJournalDatabaseFlag + "=" + candidate.JournalDatabase}
 	case migrationMongoStageAction, migrationMongoVerifyAction, migrationMongoHandoffVerify,
-		string(executionmongo.AuthorizeMySQLMongoHandoff), string(executionmongo.AbortMySQLMongoHandoff):
+		string(executionmongo.AuthorizeMySQLMongoHandoff), string(executionmongo.AbortMySQLMongoHandoff),
+		migrationMongoProvisionInsight, migrationMongoVerifyInsightProvision:
 		return []string{"-db-action=" + action, "-db-driver=mongodb",
 			"-db-project=" + intent.ProjectID, "-db-migration-batch=" + intent.BatchID, "-db-migration-source-sha256=" + intent.SourceSHA256,
 			"-" + mongoSourceIdentityFlag + "=" + intent.SourceIdentitySHA256, "-" + mongoCandidateIdentityFlag + "=" + intent.TargetIdentitySHA256,

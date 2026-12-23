@@ -115,7 +115,7 @@ actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
 cases = {selector: actions}
 if mode == "insight-boundary":
-    cases.update({selector + "/" + suffix: Counter() for suffix in ("ordinary", "with_project_history", "with_management")})
+    cases.update({selector + "/" + suffix: Counter() for suffix in ("ordinary", "with_project_history", "with_management", "with_native_mr_observations")})
 authenticated_checkouts = 0
 worker_read_errors = set()
 insight_status_mismatches = set()

@@ -26,7 +26,12 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 	for _, fixture := range []struct {
 		name    string
 		version int
-	}{{name: "ordinary"}, {name: "with_project_history", version: 33}, {name: "with_management", version: 34}} {
+	}{
+		{name: "ordinary"},
+		{name: "with_project_history", version: 33},
+		{name: "with_management", version: 34},
+		{name: "with_native_mr_observations", version: 35},
+	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			ctx, writer, _, keyspace := newScyllaHTTPFixtureWithin(t, 120*time.Second)
 			if fixture.version >= 33 {
@@ -41,8 +46,13 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 					}
 				}
 			}
-			if fixture.version == 34 {
+			if fixture.version >= 34 {
 				if _, err := scylladb.ApplyInsightManagementCatalog(ctx, writer, keyspace); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fixture.version >= 35 {
+				if _, err := scylladb.ApplyNativeMRObservationsCatalog(ctx, writer, keyspace); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -73,7 +83,7 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 			const project = "insight-project"
 			call(base, http.MethodPut, "/api/projects", domain.Project{ID: project, Name: "Insight", OwnerID: ownerID},
 				owner, http.StatusOK, nil)
-			if fixture.version == 34 {
+			if fixture.version >= 34 {
 				verifyScyllaInsightHTTP(t, ctx, writer, keyspace, base, project, ownerID, owner, register)
 				return
 			}

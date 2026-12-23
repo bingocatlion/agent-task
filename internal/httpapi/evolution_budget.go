@@ -137,16 +137,16 @@ func (h *evolutionHandlers) budgetStatus(projectID string, now time.Time, cfg *d
 	}
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if used, err := usage.EvolutionReplayTokensSince(projectID, dayStart); err == nil {
-		status.DailyUsedTokens = used
-	} else if h.runHTTP != nil {
+	daily, err := usage.EvolutionReplayTokensSince(projectID, dayStart)
+	if err != nil {
 		return status, false
 	}
-	if used, err := usage.EvolutionReplayTokensSince(projectID, monthStart); err == nil {
-		status.MonthlyUsedTokens = used
-	} else if h.runHTTP != nil {
+	monthly, err := usage.EvolutionReplayTokensSince(projectID, monthStart)
+	if err != nil {
 		return status, false
 	}
+	status.DailyUsedTokens = daily
+	status.MonthlyUsedTokens = monthly
 	if status.DailyTokenLimit > 0 && status.DailyUsedTokens >= status.DailyTokenLimit {
 		status.DailyExceeded = true
 		status.Exceeded = true

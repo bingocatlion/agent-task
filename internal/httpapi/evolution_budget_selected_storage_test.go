@@ -172,3 +172,49 @@ func TestEvolutionBudgetSelectedStorage(t *testing.T) {
 		t.Fatalf("primary settings: %+v", p.EvolutionBudget)
 	}
 }
+
+func TestEvolutionBudgetPrimaryUsageFailure(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "evolution-budget-primary-fixture")
+	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	if err := store.PutUser(domain.User{StaffID: 7801, LoginName: "budget-primary-owner"}); err != nil {
+		t.Fatal(err)
+	}
+	owner, found := store.UserByLoginName("budget-primary-owner")
+	if !found {
+		t.Fatal("missing budget fixture owner")
+	}
+	const projectID = "budget-project"
+	if err := store.PutProject(domain.Project{ID: projectID, Name: "Budget", OwnerID: owner.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutEvolutionBudget(projectID, domain.EvoBudgetConfig{DailyTokenLimit: 100}); err != nil {
+		t.Fatal(err)
+	}
+
+	execution := engine.New(store, runtime.NewManager(t.TempDir()))
+	router, bg := NewWithNotificationsAndBackground(t.Context(), store, execution, nil, "", "", notification.New(store), BackgroundOptions{})
+	t.Cleanup(bg.Stop)
+	const path = "/api/evolution/budget"
+	payload := map[string]any{"projectId": projectID, "dailyTokenLimit": 120}
+	requestJSONAuthed[domain.EvoBudgetStatus](t, router, owner, http.MethodPut, path, payload, http.StatusOK)
+
+	if err := store.DB.Exec("ALTER TABLE runs RENAME TO unavailable_budget_runs").Error; err != nil {
+		t.Fatal(err)
+	}
+	payload["dailyTokenLimit"] = 300
+	requestJSONAuthed[map[string]string](t, router, owner, http.MethodPut, path, payload, http.StatusServiceUnavailable)
+	project, found := store.Project(projectID)
+	if !found || project.EvolutionBudget == nil || project.EvolutionBudget.DailyTokenLimit != 120 {
+		t.Fatalf("unavailable accounting changed the stored budget: %+v", project.EvolutionBudget)
+	}
+	h := newEvolutionHandlers(&deps{repo: store})
+	if status := h.projectBudgetStatus(projectID, time.Now()); !status.Exceeded || status.Reason != budgetUnavailable {
+		t.Fatalf("unavailable primary accounting must pause automatic work: %+v", status)
+	}
+}

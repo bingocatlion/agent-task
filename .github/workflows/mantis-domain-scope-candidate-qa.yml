@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CANDIDATE: 848ebd2e644ad2d79be79fa1a206582d6d564b4b
+  CANDIDATE: db6e44fbf75937bd3b8eef14b7adb43c2d7d037a
 
 jobs:
   sqlite-scope:
@@ -60,7 +60,7 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Exercise the HTTP report error and fourteen ScyllaDB storage test cases
+      - name: Exercise the HTTP report error and fifteen ScyllaDB storage test cases
         run: |
           go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
             -run '^Test(BusinessReportInjectedScope|InsightsValidationAndHTTP|InsightIngressPermissionsAndValidation|InsightUsageContract|ValidateInsightUsageAmounts|ValidateInsightExecutionDuplicateBeforeAmounts)$' \
@@ -73,7 +73,7 @@ jobs:
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.passed == 14 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          jq -e '.passed == 15 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
           grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
       - name: Upload only sanitized fixture evidence
         if: ${{ !cancelled() }}

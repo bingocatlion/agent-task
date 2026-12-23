@@ -200,6 +200,8 @@ test('reports unrounded nearest-rank percentiles and null for empty distribution
   assert.deepEqual(latencyDistribution([]), { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null, max_ms: null });
 });
 
+const tailFixtureDispatchPrefix = 'execution-capacity-tail';
+
 function runMockCapacity(t, { backend = 'mongodb', create, replay, concurrency = 1 }) {
   const stored = new Map();
   let now = 0;
@@ -251,11 +253,11 @@ test('links Mongo tail percentiles to stable service ranks and uses only the str
   assert.deepEqual(create.tail_diagnostics, {
     sample_status: 'complete', expected_samples: 20, verified_service_samples: 20, gate_passed: false,
     p95: { rank: 19, samples_at_or_above_limit: 3, sample: {
-      dispatch_key: 'execution-capacity-tail-0003', service_ms: 100,
+      dispatch_key: `${tailFixtureDispatchPrefix}-0003`, service_ms: 100,
       native_dispatch_stages_ms: { execution_dispatch_prepare: 0 }, client_round_trip_ms: 2,
     } },
     p99: { rank: 20, sample: {
-      dispatch_key: 'execution-capacity-tail-0002', service_ms: 130,
+      dispatch_key: `${tailFixtureDispatchPrefix}-0002`, service_ms: 130,
       native_dispatch_stages_ms: null, client_round_trip_ms: 4,
     } },
   });
@@ -298,7 +300,7 @@ test('labels partial ranks and excludes requests with missing service measuremen
   assert.deepEqual(create.samples[1].errors, ['unexpected_run_identity']);
   assert.deepEqual(create.samples[2].errors, ['missing_execution_system']);
   const rankedSample = {
-    dispatch_key: 'execution-capacity-tail-0001', service_ms: 110,
+    dispatch_key: `${tailFixtureDispatchPrefix}-0001`, service_ms: 110,
     native_dispatch_stages_ms: null, client_round_trip_ms: create.samples[0].client_round_trip_ms,
   };
   assert.deepEqual(create.tail_diagnostics, {

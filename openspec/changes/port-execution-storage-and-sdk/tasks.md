@@ -9,7 +9,7 @@
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
   - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
   - 定时任务权限的 5 项双库与兼容回归已通过。绑定执行人失去当前项目写权限、或权限库读失败时，任务会在打开会话前停止。旧任务从选定库查当前负责人。 [执行权限回归](https://github.com/bingocatlion/agent-task/actions/runs/51215592409)
-  - 候选 68389d48 把关系库业务域报表的项目范围读取改用可返回错误的仓储接口。空范围继续显示零值汇总。项目目录不可用或数据损坏时返回 503，即使此前已有缓存。SQLite 发布库用例和 HTTP 回归已纳入下一次 Platform CI。
+  - 候选 68389d48 把关系库业务域报表的项目范围读取改用可返回错误的仓储接口。空范围继续显示零值汇总。项目目录不可用或数据损坏时返回 503，即使此前已有缓存。SQLite 发布库范围回归与 HTTP 错误处理均在精确候选 3563cb77 的专项 CI 通过。 [SQLite 范围验收](https://github.com/bingocatlion/agent-task/actions/runs/51242051452/job/158280612807)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -31,10 +31,13 @@
   - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景均已通过认证双库复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
   - 历史报表和原始交付逆向回迁首轮在 CLI 构建中止。归档补丁调用的凭据错误函数名与 Platform 基线不一致。已改用现有的 503 响应函数，两组真库验收已重新提交。 [历史报表双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208357742) [原始交付三库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208356846)
   - 历史报表原生 CLI 已通过构建和参数校验。CLI 拒绝混用历史 MR 指标与冻结 Insight 身份导出。同时核对三项回迁 Worker 配置均会在连接数据库前拒绝报表启动。候选 69a5ff08 的 20 个认证迁移作业已通过。新增的 16 项历史迁移与回迁和原有 4 项一同通过，包括 5 项历史 HTTP 场景与原始交付逆向回迁。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970/job/158185014412) [集成 Platform CI](https://github.com/bingocatlion/agent-task/actions/runs/51214566801)
+  - 候选 7c4e3ebf 新增可选的 v2 冻结 Issue 证据，涵盖原项目全部需求，包括没有 Run 和 MR 的历史需求。导出保留原身份、归属、生命周期、完成与澄清事实、操作和可核对 MR 引用。原 v1 回执仍可复验。v2 原生 CLI、冻结源重放及目标只读验证已纳入同候选认证双库 CI。完整历史报表继续等待 Insight 去重证明与交付归因。 [Platform 双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51242972723)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
   - 候选 ee80ef38 实现业务域目录并增加显式审计升级。普通目录与已导入 Issue 的历史目录各使用独立升级路径。权威目录通过同分区条件写校验当前版本与名称唯一性。项目归属、报表与 API 接线仍开放。
   - 候选 2d714d99 加入 ScyllaDB 项目归属持久化。目标域预留与停用互斥，项目行条件写同时提交新归属和待归档审计。原操作可以幂等归档或在项目行记录中止后释放预留。可选目录升级沿用发布审计，项目归属与报表暂未登记 HTTP 和 SDK 路由。两组归属及迁移回归待同候选真库复验。 [Platform 复验](https://github.com/bingocatlion/agent-task/actions/runs/51237389599)
   - 候选 997da614 对指定业务域及普通用户有权查询的范围，在读取报表证据前后复核账号、域角色、完整候选集合与项目当前版本。遇到授权变化时拒绝返回数据。平台管理员的全局或未分类范围仍缺完整项目目录，返回明确的不可用错误。项目归属目录、授权范围和 SQLite 项目查询均在精确候选 cbef3e43 的专项验收排队。 [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51239078884)
+  - 候选 2fc0adc1 实现管理员全局与未分类项目的分桶索引。可选升级停止全部项目写入进程后回填历史项目，独立核对索引完整性再封存迁移。新项目先写索引，再发布权威记录。桶缺失或记录数不符时拒绝返回。原始分片验收保留。专项候选 3563cb77 的七项单节点 ScyllaDB 真库用例均通过，无跳过，夹具已清理。 [候选回执](scylladb-business-report-project-catalog-candidate-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51242051452)
+  - 候选 6e0e87f0 增加单个授权需求的原生执行证据读取。核对所有顶层尝试、原派发、Runner 结算和任务版本，保留时间窗开始前的原尝试。导入、未结算和证据缺失的记录拒绝返回。该读取器尚不证明项目下的完整需求范围，也未接入 MR、Insight 或公开报表。新候选的两项回归已列入独立专项。 [原生需求证据专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51244359113)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)

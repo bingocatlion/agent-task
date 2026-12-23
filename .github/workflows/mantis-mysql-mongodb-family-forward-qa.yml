@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [offline-native-family-handoff, offline-native-family-return, offline-settled-family-return, reverse-native-issue-authorize]
     env:
-      SOURCE_COMMIT: 66a273ec2713519206c611034696ed9b8d0380e1
+      SOURCE_COMMIT: 4d20ee443e8442ed7b8723b720f3578b9129df50
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -40,7 +40,7 @@ jobs:
           npm --prefix chatbot run build
           make mantis-execution-web
       - name: Prepare the native sandbox for the MySQL family Runner
-        if: matrix.scenario == 'offline-native-family-return'
+        if: matrix.scenario == 'offline-native-family-return' || matrix.scenario == 'offline-native-family-handoff'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
@@ -96,6 +96,7 @@ jobs:
             jq -e '.native_family_sql_handoff_authorized_with_runtime_locked and
               .native_family_sql_dedicated_runtime_session_verified and
               .native_family_sql_dedicated_worker_process_verified and
+              .native_family_sql_dedicated_worker_business_verified and
               (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
               .native_family_mysql_readback_without_authorization and
               (.native_family_sql_runner_daemon_without_authorization == false) and

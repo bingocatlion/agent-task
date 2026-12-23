@@ -140,7 +140,6 @@ func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigratio
 func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
 	target reverseCandidateFixture, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
 ) {
-	t.Helper()
 	target.handoffDSN = prepareMongoMySQLReverseHandoffFixture(t, target)
 	const operator = "'reverse_e2e_handoff'@'%'"
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -189,7 +188,33 @@ func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureC
 		Scan(&locked); err != nil || locked != "Y" {
 		t.Fatal("v6 authorization changed the dedicated runtime account lock")
 	}
+	testMySQLNativeFamilyLegacyRuntimeRejected(t, target, receipt, mongoReverseFixtureSHA(first))
 	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
+}
+
+func testMySQLNativeFamilyLegacyRuntimeRejected(t *testing.T, target reverseCandidateFixture,
+	receipt executionstorage.MongoMySQLReverseHandoffReceipt, authorizationSHA string,
+) {
+	t.Helper()
+	const reader = "'reverse_e2e_reader'@'%'"
+	const runtimeAccount = "'reverse_e2e_runtime'@'%'"
+	const archive = executionstorage.MongoMySQLNativeFamilyAttemptsTable
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+runtimeAccount+" ACCOUNT UNLOCK")
+	target.exec(t, "RENAME TABLE "+archive+" TO fixture_hidden_native_family_attempts")
+	defer func() {
+		target.exec(t, "RENAME TABLE fixture_hidden_native_family_attempts TO "+archive)
+		target.exec(t, "ALTER USER "+runtimeAccount+" ACCOUNT LOCK")
+		target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	}()
+	runtimeDB := openReverseCandidateFixture(t, target.runtimeDSN)
+	defer runtimeDB.Close()
+	startup := executionstorage.MySQLReverseRuntimeIntent{CandidateIdentitySHA256: receipt.CandidateIdentitySHA256,
+		AuthorizationSHA256: authorizationSHA, ProcessRole: "worker"}
+	err := executionstorage.CheckMySQLReverseRuntimeStartup(t.Context(), runtimeDB, &startup)
+	if err == nil || !strings.Contains(err.Error(), "native family MySQL candidate is fenced") {
+		t.Fatalf("the legacy Worker path accepted the v6 receipt without its family marker: %v", err)
+	}
 }
 
 func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target reverseCandidateFixture, receipt repo.MySQLMongoNativeFamilyReadback) {

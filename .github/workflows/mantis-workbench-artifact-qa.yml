@@ -1,0 +1,54 @@
+name: Mantis collaboration artifact relational QA
+
+on:
+  push:
+    branches: [codex/mantis-workbench-artifact-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      SOURCE_COMMIT: ed3cc1514d65c66c6a3d7d9c9627f3afa3b7ee64
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the artifact contract and HTTP publication on real relational databases
+        run: |
+          evidence="$RUNNER_TEMP/workbench-artifact-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" space-artifacts
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx 'mode=space-artifact-contract' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and (.passed | length == 7) and .failed == [] and .skipped == []' "$evidence/test-summary.json"
+      - name: Release the sanitized fixture evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workbench-artifact-relational-verdict
+          path: |
+            ${{ runner.temp }}/workbench-artifact-evidence/provenance.txt
+            ${{ runner.temp }}/workbench-artifact-evidence/bootstrap.txt
+            ${{ runner.temp }}/workbench-artifact-evidence/status.txt
+            ${{ runner.temp }}/workbench-artifact-evidence/test-summary.json
+          if-no-files-found: ignore

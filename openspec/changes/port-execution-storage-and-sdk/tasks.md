@@ -7,7 +7,7 @@
 ## 2. Relational execution storage
 
 - [ ] 2.1 Extract domain storage interfaces and keep the MySQL adapter compatible.
-  - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于校验项目并生成提示上下文。已提交双 SQLite 回归，核对同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
+  - 定时助理从选定的执行存储读取需求、仓库和运行引用。同一条记录用于核对项目并生成提示上下文。双 SQLite 隔离测试及既有授权回归共 5 项通过，覆盖同 ID 冲突、选定库缺失和项目转移。 [引用存储回归](https://github.com/bingocatlion/agent-task/actions/runs/51211523277)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -28,7 +28,7 @@
   - MySQL 到 MongoDB 的 MR 与 Insight 离线历史归档均通过认证双库验收。同提交原生 CLI 验证原始记录范围、暂存重放、独立核验和篡改拒绝。报表接线、原需求清单和冻结源重放已形成研发候选。原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
   - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景均已通过认证双库复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
   - 历史报表和原始交付逆向回迁首轮在 CLI 构建中止。归档补丁调用的凭据错误函数名与 Platform 基线不一致。已改用现有的 503 响应函数，两组真库验收已重新提交。 [历史报表双库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208357742) [原始交付三库复验](https://github.com/bingocatlion/agent-task/actions/runs/51208356846)
-  - 第二次复验同样在 CLI 构建中止。历史报表入口还引用了缺失的回迁 Worker 配置守卫。已补齐原有三项配置检查。先验证原生 CLI 构建、选项和启动拒绝，再启动真库复验。16 项历史迁移与回迁用例已接入待验收的 Platform 集成候选。 [原生构建检查](https://github.com/bingocatlion/agent-task/actions/runs/51211399617)
+  - 历史报表补齐回迁 Worker 配置检查后，Go 已完成编译。命令用例发现历史 MR 指标与冻结 Insight 身份导出可同时指定。已按实际传入的参数拒绝混用，正在复验原生二进制与独立启动保护。16 项历史迁移与回迁已纳入集成候选。 [原生构建与启动检查](https://github.com/bingocatlion/agent-task/actions/runs/51213289970)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -51,7 +51,7 @@
   - 本轮整仓 CI 的真实 Runner 回写和三库通知回执已通过。最后一组 MySQL 竞态用例启动 27 秒后，作业在 10 分钟总时限处取消。后续候选把这条组合流程的预算调整为 20 分钟，全部验收用例保留。 [通知作业](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158146289039)
   - 候选 1960f004 的同次 Platform CI 汇总为 83.0926%（127,990/154,033）。新增 815 条覆盖语句，距 84.8% 门槛还差 2,630 条。新候选 dad60a96 已启动同次复验，纳入 PostgreSQL 回切授权与撤销覆盖率及通知时限修正。 [覆盖率汇总](https://github.com/bingocatlion/agent-task/actions/runs/51201750057/job/158162184706) [下一轮整仓 CI](https://github.com/bingocatlion/agent-task/actions/runs/51207132581) [逐文件统计回执](platform-go-integrated-coverage-83-0926-receipt.json)
   - 候选 dad60a96 的同次 Platform CI 汇总为 83.1822%（128,128/154,033）。比前一轮新增 138 条，距 84.8% 还差 2,492 条。PostgreSQL 回切授权和撤销、MongoDB 与 ScyllaDB 通知中继、关系库组合通知均通过。 [Go 覆盖率](https://github.com/bingocatlion/agent-task/actions/runs/51207132581/job/158176830153) [Platform 作业](https://github.com/bingocatlion/agent-task/actions/runs/51207132581) [逐文件统计回执](platform-go-integrated-coverage-83-1822-receipt.json)
-  - 正在执行的灰度拒绝管理员强制发布，托管回归已通过。成员降权用例首轮遇到夹具成员版本冲突。已改为从当前记录拿到成员版本，并复验普通更新和后续授权。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
+  - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
   - PostgreSQL 回切授权与撤销的同提交原生 CLI 验收均通过，各 5 个测试事件，夹具均正常清理。授权核对真实 Worker 心跳和候选写入。撤销核对两套 MySQL 保持停写时，PostgreSQL 恢复写入。两套覆盖资料已核对到执行存储的确切源码路径，整仓汇总配置通过原回执复核。正式纳入同次 Platform CI 待新候选复验。 [业务断言](https://github.com/bingocatlion/agent-task/actions/runs/51198708884) [原生二进制复验](https://github.com/bingocatlion/agent-task/actions/runs/51200845674)
 

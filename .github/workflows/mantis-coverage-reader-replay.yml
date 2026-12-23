@@ -1,0 +1,111 @@
+name: Mantis coverage reader replay
+
+on:
+  push:
+    branches: [codex/mantis-coverage-reader-replay]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replay:
+    name: Recompute the exact original Platform coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      SOURCE_RUN: "51305011041"
+      SOURCE_COMMIT: 8dcdda2b83fc5d8c86a76872c230317635724ab9
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - name: Verify the original run and all prerequisite jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          gh run view "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --json attempt,headSha,jobs,status \
+            | jq -e --arg sha "$SOURCE_COMMIT" '.headSha == $sha and .attempt == 1 and .status == "completed" and
+              ([.jobs[] | select(.conclusion != "success") | .name] | sort) == ["Go statement coverage", "platform-required"]'
+      - name: Download core Go coverage inputs
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: platform-go-core-coverage
+          path: ${{ runner.temp }}
+      - name: Download this run's platform browser process coverage
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: platform-browser-go-coverage
+          path: ${{ runner.temp }}/platform-browser-go-coverage
+      - name: Download real execution database coverage
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          pattern: execution-storage-go-coverage-*
+          path: ${{ runner.temp }}/execution-storage-coverage
+      - name: Download this run's ARM64 reconciliation coverage
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: execution-scylla-reconciliation-go-coverage-arm64
+          path: ${{ runner.temp }}/execution-scylla-reconciliation-coverage
+      - name: Download this run's ARM64 native return coverage
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: execution-scylla-native-return-go-coverage-arm64
+          path: ${{ runner.temp }}/execution-scylla-native-return-coverage
+      - name: Download this run's ARM64 SQL 065 coverage
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: execution-sql065-history-go-coverage-arm64
+          path: ${{ runner.temp }}/execution-sql065-history-coverage
+      - name: Download this run's native ScyllaDB recovery profiles
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          pattern: execution-recovery-go-coverage-*
+          path: ${{ runner.temp }}/execution-recovery-coverage
+      - name: Replay the original reader with the artifact directory correction
+        run: |
+          python3 - "$RUNNER_TEMP/mantis-original-coverage-gate.sh" <<'PYTHON'
+          import sys
+          import textwrap
+          from pathlib import Path
+
+          workflow = Path(".github/workflows/platform.yml").read_text(encoding="utf-8")
+          start = "      - name: Go statement coverage gate\n        run: |\n"
+          end = "      - name: Preserve ARM64 coverage admission\n"
+          original = workflow.split(start, 1)[1].split(end, 1)[0]
+          wrong = 'child="$mongo/execution-storage-coverage-mongodb-child-authority"'
+          right = 'child="$mongo/execution-storage-go-coverage-mongodb-child-authority"'
+          if original.count(wrong) != 1 or right in original:
+              raise SystemExit("The source workflow does not match the expected single reader correction.")
+          Path(sys.argv[1]).write_text(textwrap.dedent(original.replace(wrong, right)), encoding="utf-8")
+          PYTHON
+          printf 'commit=%s\nsource_run=%s\nreader_change=mongodb_child_artifact_path\n' "$SOURCE_COMMIT" "$SOURCE_RUN" \
+            > "$RUNNER_TEMP/go-coverage-replay-provenance.txt"
+          GITHUB_SHA="$SOURCE_COMMIT" GITHUB_RUN_ID="$SOURCE_RUN" bash -e "$RUNNER_TEMP/mantis-original-coverage-gate.sh"
+      - name: Preserve the exact baseline coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mantis-coverage-replay
+          path: |
+            ${{ runner.temp }}/go-coverage-replay-provenance.txt
+            ${{ runner.temp }}/go-file-coverage.tsv
+            ${{ runner.temp }}/go.cover.filtered.out
+            ${{ runner.temp }}/go-sql065-history-arm64-admission.json
+          if-no-files-found: error

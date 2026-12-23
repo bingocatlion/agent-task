@@ -16,6 +16,7 @@
   - 候选 96168117 将灰度与发布后观察证据绑定选定的 Run 仓储。未配置原生沙箱的首轮单独作业通过九项。相同提交补齐标准沙箱后十项全部通过，覆盖认证双库、正常 HTTP、回放、发布和回滚。 [标准环境复验](https://github.com/bingocatlion/agent-task/actions/runs/51318796945) [原作业](https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638265) [本批回执](mantis-native-census-and-insight-reconciliation-51316455681-receipt.json)
   - 候选 c33f8c94 的项目 LOOP 列表、详情、策略和基线读取使用选定工作流目录。真实双库与正常 HTTP 的十项回归通过。旧快照不能绕过移出项目的现行目录，读库失败时保存与基线重置返回 503。 [托管回归](https://github.com/bingocatlion/agent-task/actions/runs/51325333392) [本批回执](mantis-v6-tracker-and-sop-catalog-51325333392-receipt.json)
   - 候选 bd9c1134 的 13 项定向回归通过。LOOP 详情和诊断按所选执行库读取人工评测与自动检测。双 SQLite 夹具注入同 ID 的主库记录，详情仍显示所选库的检测结果。执行库的评测表失效时，列表、详情和诊断均返回 503，已有问题保持原状态。 [双库及兼容回归](https://github.com/bingocatlion/agent-task/actions/runs/51331764682)
+  - 候选 27c926ce 的 17 项回归通过。进化问题详情从所选执行库回查原 Run 与需求，核对兼容的历史需求归属。迁出项目和仅存在于主库的同 ID 记录只显示不可用占位。执行库读取失败时返回 503。 [问题详情及兼容回归](https://github.com/bingocatlion/agent-task/actions/runs/51333526330)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.
@@ -124,6 +125,7 @@
   - 候选 0546fd8a 加入 v6 隔离回迁，记录已结算原生子 Run 的发布尝试、当前挂接、原始运行和共享工作区。范围限于无待迁 Runner 任务、检查点或 Issue 派发的家族。原生谱系和持久写入围栏须独立核验，同一候选的 v1、v3、v5 兼容复验已通过。v6 首次预检通过，随后生成回迁计划失败，夹具已清理。dc196605 修正仍拒绝共享工作区子 Run 的旧判断。修正后真库通过六个阶段，含源晚期解冻回滚、无源重放和独立 SQL 读回。 [v6 复验](https://github.com/bingocatlion/agent-task/actions/runs/51320808943) [首次迁移 CI](https://github.com/bingocatlion/agent-task/actions/runs/51317469085) [本批回执](mantis-v6-tracker-and-sop-catalog-51325333392-receipt.json)
   - 候选 21e88d05 通过普通 MySQL 仓储方法核验隔离 v6 的派发、子 Run、共享工作区和重启围栏。认证真库已验证精确回执、账号以及迁移日志缺失时的独立启动围栏，v5 兼容同时通过。 [仓储读回复验](https://github.com/bingocatlion/agent-task/actions/runs/51326060326)
   - 21759a4b 的整仓回切授权在反向计划前失败。增加脱敏阶段定位后，4721f0fb 的隔离复验取得一份真实 Worker 授权回执，夹具正常清理。原失败根因尚未证实，正式整仓仍需复验。 [验收回执](platform-insight-relational-and-cutover-51281987633-receipt.json)
+  - 38c96f03 整仓的 PostgreSQL 回切授权在进入回切子测试之前失败。夹具清理成功，未产出授权证据。测试现在保留具体断言位置及前置阶段名称，供认证复验定位真实失败。 [整仓失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51332214299/job/158582064768)
   - 候选 dc196605 的 ScyllaDB 组合报表作业在测试库清理时两次收到驱动超时。专用容器已清理。a88308f7 加入删除响应超时后的独立缺失校验和有界重试。21e88d05 报表、Run 清册和 Tracker 三项定向真库复验均通过，报表夹具退出和清理均为 0。 [清理复验](https://github.com/bingocatlion/agent-task/actions/runs/51326231081) [本批回执](mantis-v6-tracker-and-sop-catalog-51325333392-receipt.json)
 
 See the [delivery plan](delivery-plan.md) for the dependency, deliverable, acceptance evidence and Hub MVP stage for each task.

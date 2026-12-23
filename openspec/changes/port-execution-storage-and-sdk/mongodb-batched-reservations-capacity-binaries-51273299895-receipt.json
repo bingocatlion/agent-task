@@ -32,5 +32,8 @@
       "expires_at": "2027-01-06T07:16:49Z"
     }
   },
-  "physical_capacity_run_completed": false
+  "physical_capacity_run_completed": true,
+  "physical_capacity_candidate_passed": true,
+  "physical_recovery_verified": true,
+  "physical_comparison_receipt": "mongodb-b8eeafdd-physical-capacity-and-recovery-receipt.json"
 }

@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|business-domains}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|business-domains) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -140,10 +140,11 @@ anchors = {
     **storage_anchors,
     "http": "TestScyllaNativeExecutionHTTPDispatchApprovalAndScopedLiveOutput",
     "enqueue": "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+    "target-fence": "TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange",
     "business-domains": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
 }
 anchor = anchors[shard]
-focused = shard in {"enqueue", "business-domains"}
+focused = shard in {"enqueue", "target-fence", "business-domains"}
 if shard == "enqueue":
     required = {
         anchor,
@@ -152,6 +153,13 @@ if shard == "enqueue":
         "TestScyllaExecutionFixedAdmissionEnqueueBatchAcrossProcesses",
         "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
         "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof",
+    }
+elif shard == "target-fence":
+    required = {
+        anchor,
+        "TestScyllaExecutionFixedAdmissionSubmitClosingFence",
+        "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
+        "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
     }
 elif shard == "business-domains":
     required = {

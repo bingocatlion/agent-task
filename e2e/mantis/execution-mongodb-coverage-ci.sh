@@ -177,6 +177,8 @@ if shard == "fixed-dispatch":
     selected = sorted({
         "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
         "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+        "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+        "TestMongoFixedDispatchBatchReservationPrecedence",
         "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     })
     if missing := set(selected) - eligible:
@@ -350,6 +352,8 @@ required = {
     "TestMongoExecutionDispatchRetriesLostCommitReply",
     "TestMongoExecutionAccountsBootstrapAndProfileIsolation",
     "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchRefreshesStaleReservations",
+    "TestMongoFixedDispatchBatchReservationPrecedence",
     "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry",
     "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
     "TestMongoIssueDispatchAtomicallyReplaysOriginalTaskAndRun",

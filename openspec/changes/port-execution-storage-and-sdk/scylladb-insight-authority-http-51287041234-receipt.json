@@ -1,0 +1,41 @@
+{
+  "source_revision": "b3758bb9a86dfcb46e115a07be21bb1f64d6672f",
+  "passed": true,
+  "single_node_fixture": true,
+  "cases": {
+    "scylla-insight-authority": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51287041234/job/158428584109",
+      "cleanup_exit": 0,
+      "required_test": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
+      "passed": true,
+      "skips": 0
+    },
+    "scylla-insight-http": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51287041234/job/158428583432",
+      "cleanup_exit": 0,
+      "catalog_cases": {
+        "ordinary": {
+          "run": 1,
+          "pass": 1
+        },
+        "with_project_history": {
+          "run": 1,
+          "pass": 1
+        },
+        "with_management": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "passed": true
+    }
+  },
+  "original_failed_run": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960",
+  "updated_fixture_requires_roster_revision": true,
+  "next_platform": {
+    "source_revision": "49f25e1b8504364744787830274a714ba3ce2156",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51289263829"
+  },
+  "additional_contract_run": "https://github.com/bingocatlion/agent-task/actions/runs/51288675738",
+  "offline_family_return_run": "https://github.com/bingocatlion/agent-task/actions/runs/51289487565"
+}

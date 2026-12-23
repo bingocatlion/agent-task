@@ -84,6 +84,7 @@ type mysqlMongoMigrationFlags struct {
 	verifyFrozenSource                                         bool
 	verifyFrozenInsightCoverage                                bool
 	frozenInsightExportFile, frozenInsightExportSHA            string
+	frozenInsightReplayEvidence                                bool
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
 	includeIssueRoster                                         bool
 	includeIssueReportHistory                                  bool
@@ -106,6 +107,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.BoolVar(&settings.verifyFrozenInsightCoverage, mongoFrozenInsightCoverageFlag, false, "verify complete frozen Insight source and execution coverage (migration-mongodb-verify only)")
 	fs.StringVar(&settings.frozenInsightExportFile, mongoFrozenInsightExportFlag, "", "approved frozen Insight coverage receipt file for exporting original identities (migration-mongodb-verify only)")
 	fs.StringVar(&settings.frozenInsightExportSHA, mongoFrozenInsightExportSHAFlag, "", "SHA-256 of the approved frozen Insight coverage receipt including its newline")
+	fs.BoolVar(&settings.frozenInsightReplayEvidence, mongoFrozenInsightReplayEvidenceFlag, false, "include versioned replay facts in the independently approved frozen Insight identities export")
 	fs.Func(mongoHistoricalMRMetricsFlag, "read verified historical MR ledger metrics for FROM,TO,GRAIN,TIMEZONE (migration-mongodb-verify only)", func(value string) error {
 		if settings.historicalMRMetricsWindow != nil {
 			return errors.New("historical MR metrics window can be specified only once")
@@ -215,7 +217,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 				}
 				return
 			}
-		case mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag:
+		case mongoFrozenInsightExportFlag, mongoFrozenInsightExportSHAFlag, mongoFrozenInsightReplayEvidenceFlag:
 			if action == migrationMongoVerifyAction {
 				result = validateMySQLMongoFrozenInsightExportFlags(fs)
 				return
@@ -350,7 +352,11 @@ func (db executionDatabase) writeMySQLMongoMigration(ctx context.Context, action
 		return writeExecutionMigrationReport(out, action, receipt)
 	}
 	if action == migrationMongoVerifyAction && settings.frozenInsightExportFile != "" {
-		report, err := executionmongo.ExportMySQLMongoFrozenInsightIdentities(ctx, target, candidate, intent,
+		export := executionmongo.ExportMySQLMongoFrozenInsightIdentities
+		if settings.frozenInsightReplayEvidence {
+			export = executionmongo.ExportMySQLMongoFrozenInsightReplayEvidence
+		}
+		report, err := export(ctx, target, candidate, intent,
 			approvedInsight, settings.frozenInsightExportSHA, openMySQLMongoExportSource)
 		if err != nil {
 			return sanitizeMySQLMongoCLIError(action, err)

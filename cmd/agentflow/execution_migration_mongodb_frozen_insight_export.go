@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	mongoFrozenInsightExportFlag    = "db-mongodb-export-frozen-insight-identities"
-	mongoFrozenInsightExportSHAFlag = "db-mongodb-approved-frozen-insight-coverage-sha256"
+	mongoFrozenInsightExportFlag         = "db-mongodb-export-frozen-insight-identities"
+	mongoFrozenInsightExportSHAFlag      = "db-mongodb-approved-frozen-insight-coverage-sha256"
+	mongoFrozenInsightReplayEvidenceFlag = "db-mongodb-include-frozen-insight-replay-evidence"
 )
 
 func validateMySQLMongoFrozenInsightExportFlags(fs *flag.FlagSet) error {

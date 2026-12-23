@@ -19,6 +19,7 @@ import (
 func TestMySQLMongoFrozenInsightIdentityExportFlags(t *testing.T) {
 	path := "-" + mongoFrozenInsightExportFlag + "=receipt.json"
 	digest := "-" + mongoFrozenInsightExportSHAFlag + "=" + strings.Repeat("a", 64)
+	replay := "-" + mongoFrozenInsightReplayEvidenceFlag
 	for _, tc := range []struct {
 		name   string
 		action string
@@ -27,6 +28,9 @@ func TestMySQLMongoFrozenInsightIdentityExportFlags(t *testing.T) {
 	}{
 		{name: "ordinary verify", action: migrationMongoVerifyAction},
 		{name: "identity export", action: migrationMongoVerifyAction, args: []string{path, digest}},
+		{name: "replay evidence export", action: migrationMongoVerifyAction, args: []string{path, digest, replay}},
+		{name: "replay evidence needs approved identity export", action: migrationMongoVerifyAction, args: []string{replay}, want: "both required"},
+		{name: "stage cannot export replay evidence", action: migrationMongoStageAction, args: []string{replay}, want: "cannot be used"},
 		{name: "missing file", action: migrationMongoVerifyAction, args: []string{digest}, want: "both required"},
 		{name: "missing approval", action: migrationMongoVerifyAction, args: []string{path}, want: "both required"},
 		{name: "stage", action: migrationMongoStageAction, args: []string{path, digest}, want: "cannot be used"},

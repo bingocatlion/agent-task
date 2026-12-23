@@ -141,6 +141,33 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 	if replay, err := export(cli, approvedSHA, intent); err != nil || !bytes.Equal(replay, raw) {
 		t.Fatalf("frozen Insight identities changed on replay: %v", err)
 	}
+	evidenceFlag := "-" + mongoFrozenInsightReplayEvidenceFlag
+	readReplayEvidence := func(sha string) ([]byte, error) {
+		return cli.run(ctx, migrationMongoVerifyAction, intent, cli.source, exportFlag, approvalFlag+sha, evidenceFlag)
+	}
+	evidenceRaw, err := readReplayEvidence(approvedSHA)
+	var replayEvidence executionmongo.MySQLMongoFrozenInsightIdentityExport
+	if err != nil || json.Unmarshal(evidenceRaw, &replayEvidence) != nil || replayEvidence.Version != 2 ||
+		replayEvidence.Executions == nil || len(replayEvidence.Executions) != wantExecutions || replayEvidence.TargetWriteAuthorized {
+		t.Fatalf("could not export exact replay evidence for independently approved original coverage: %v", err)
+	}
+	for i, item := range replayEvidence.Executions {
+		if parsed, err := hex.DecodeString(item.ReplayFactsSHA256); err != nil || len(parsed) != sha256.Size {
+			t.Fatalf("missing deterministic fingerprint for original execution %d", i)
+		}
+		replayEvidence.Executions[i].ReplayFactsSHA256 = ""
+	}
+	replayEvidence.Version = 1
+	var legacyReplay bytes.Buffer
+	if err := writeExecutionMigrationReport(&legacyReplay, migrationMongoVerifyAction, replayEvidence); err != nil || !bytes.Equal(legacyReplay.Bytes(), raw) {
+		t.Fatalf("v2 changed original roster or key evidence: %v", err)
+	}
+	if replay, err := readReplayEvidence(approvedSHA); err != nil || !bytes.Equal(replay, evidenceRaw) {
+		t.Fatalf("frozen replay evidence was not deterministic: %v", err)
+	}
+	if reply, err := readReplayEvidence(strings.Repeat("a", 64)); err == nil || len(reply) != 0 {
+		t.Fatal("frozen replay evidence accepted an unapproved coverage receipt")
+	}
 	rejectExport(cli, strings.Repeat("a", 64), intent, "differs from the approved SHA-256")
 	wrongBatch := intent
 	wrongBatch.BatchID = "different-frozen-insight"

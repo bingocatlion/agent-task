@@ -1,0 +1,71 @@
+name: Mantis exact Insight source provisioning guards QA
+
+on:
+  push:
+    branches: [codex/mantis-insight-provision-guard-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  storage-contract:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [approved-insight-provision]
+    env:
+      SOURCE_COMMIT: 3e0b9f6696e8dc1b82243c9bd4f47bb66abc00d4
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Compile affected production and fixture packages
+        run: go test -mod=readonly -p=2 -run '^$' ./cmd/agentflow ./internal/httpapi ./internal/runstore/scylladb
+      - name: Run the exact source on the isolated database fixture
+        run: |
+          evidence="$RUNNER_TEMP/storage-contract-evidence"
+          case "$SCENARIO" in
+            approved-insight-provision)
+              bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
+              go_version=$(go env GOVERSION)
+              grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
+              grep -Fx "mode=$SCENARIO" "$evidence/provenance.txt"
+              jq -e '.verified and .forward_handoff_mode == "insight-provision" and
+                .insight_source_provision_witnesses == 1' "$evidence/test-summary.json"
+              go test -mod=readonly -p=2 -count=1 -run '^TestMySQLMongoInsightProvision(Flags|FixtureScope)$' ./cmd/agentflow
+              ;;
+          esac
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+      - name: Upload sanitized result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-contract-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/storage-contract-evidence/provenance.txt
+            ${{ runner.temp }}/storage-contract-evidence/bootstrap.txt
+            ${{ runner.temp }}/storage-contract-evidence/status.txt
+            ${{ runner.temp }}/storage-contract-evidence/test-summary.json
+          if-no-files-found: ignore

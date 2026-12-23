@@ -35,6 +35,7 @@ type InsightSourcesRepo struct {
 	projects                     *ProjectsRepo
 	accounts                     *AccountsRepo
 	authority, hashes, byProject string
+	tracksHistory                bool
 }
 
 func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspace string, projects *ProjectsRepo,
@@ -51,15 +52,17 @@ func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspac
 	}
 	return &InsightSourcesRepo{session: session, projects: projects, accounts: accounts,
 		authority: qualifiedTable(keyspace, insightSourceTable), hashes: qualifiedTable(keyspace, insightSourceHashTable),
-		byProject: qualifiedTable(keyspace, insightSourceProjectTable)}, nil
+		byProject: qualifiedTable(keyspace, insightSourceProjectTable), tracksHistory: isInsightSourceHistoryCatalogRelease(audit.History[audit.Version-1])}, nil
 }
 
 type insightSourceRecord struct {
-	source    domain.InsightSource
-	payload   []byte
-	hash      string
-	published bool
-	operation gocql.UUID
+	source          domain.InsightSource
+	payload         []byte
+	hash            string
+	published       bool
+	operation       gocql.UUID
+	historyCount    *int64
+	historyComplete *bool
 }
 
 func validInsightSourceBase(source domain.InsightSource) bool {
@@ -90,6 +93,7 @@ func (r *InsightSourcesRepo) readSource(ctx context.Context, id string) (insight
 type insightSourceClock struct {
 	nowMS          int64
 	intakeExpiryMS *int64
+	includeHistory bool
 }
 
 func (r *InsightSourcesRepo) readSourceWithClock(ctx context.Context, id string, clock *insightSourceClock) (insightSourceRecord, error) {
@@ -102,6 +106,10 @@ func (r *InsightSourcesRepo) readSourceWithClock(ctx context.Context, id string,
 	if clock != nil {
 		columns += ",toUnixTimestamp(now()),intake_expires_ms"
 		dest = append(dest, &clock.nowMS, &clock.intakeExpiryMS)
+		if clock.includeHistory {
+			columns += ",history_count,history_complete"
+			dest = append(dest, &row.historyCount, &row.historyComplete)
+		}
 	}
 	query := "SELECT " + columns + " FROM " + r.authority + " WHERE source_id=? AND entry_kind=0 AND entry_id=''"
 	err := assignmentRead(r.session, ctx, query, id).Scan(dest...)
@@ -340,7 +348,12 @@ func (r *InsightSourcesRepo) reserveInsightSourceHash(ctx context.Context, row i
 }
 
 func (r *InsightSourcesRepo) publishInsightSource(ctx context.Context, row insightSourceRecord) error {
-	query := "UPDATE " + r.authority + " SET published=true WHERE source_id=? AND entry_kind=0 AND entry_id='' IF operation_id=? AND published=false"
+	initialHistory := ""
+	if r.tracksHistory {
+		initialHistory = ",history_count=0,history_complete=true"
+	}
+	query := "UPDATE " + r.authority + " SET published=true" + initialHistory +
+		" WHERE source_id=? AND entry_kind=0 AND entry_id='' IF operation_id=? AND published=false"
 	applied, err := assignmentCAS(r.session, ctx, query, row.source.ID, row.operation)
 	if err == nil && applied {
 		return nil

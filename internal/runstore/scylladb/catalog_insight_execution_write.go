@@ -25,6 +25,10 @@ func isInsightExecutionWriteCatalogRelease(release executionstorage.Migration) b
 	return release.Filename == insightExecutionWriteCatalogFilename(release.Version)
 }
 
+func hasInsightExecutionWriteCatalogRelease(last executionstorage.Migration) bool {
+	return isInsightExecutionWriteCatalogRelease(last) || isInsightSourceHistoryCatalogRelease(last)
+}
+
 func extendInsightExecutionWriteCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isInsightSourcesCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB Insight execution write catalog predecessor")

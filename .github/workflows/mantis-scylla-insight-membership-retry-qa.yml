@@ -1,0 +1,81 @@
+name: Mantis ScyllaDB Insight roster revision QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-insight-membership-retry-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  storage-contract:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [scylla-insight-http, scylla-insight-authority]
+    env:
+      SOURCE_COMMIT: b3758bb9a86dfcb46e115a07be21bb1f64d6672f
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Run the exact source on the isolated database fixture
+        run: |
+          evidence="$RUNNER_TEMP/storage-contract-evidence"
+          case "$SCENARIO" in
+            scylla-insight-http)
+              sudo apt-get update
+              sudo apt-get install -y bubblewrap
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+              go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
+                -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
+              go build -mod=readonly -buildvcs=true -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow-runner \
+                -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
+              bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
+                "$evidence" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" insight-boundary
+              grep -Fx "$SOURCE_COMMIT" "$evidence/provenance.txt"
+              jq -e '.passed and .scenario == "insight-boundary" and
+                .catalog_cases.ordinary == {"run": 1, "pass": 1} and
+                .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
+                .catalog_cases.with_management == {"run": 1, "pass": 1}' "$evidence/test-summary.json"
+              ;;
+            scylla-insight-authority)
+              bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" insight-management
+              grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+              jq -e '.required_test_passed and .passed == 1 and .optional_skip_events == 0 and
+                 .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
+              ;;
+          esac
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+      - name: Upload sanitized result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-contract-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/storage-contract-evidence/provenance.txt
+            ${{ runner.temp }}/storage-contract-evidence/bootstrap.txt
+            ${{ runner.temp }}/storage-contract-evidence/status.txt
+            ${{ runner.temp }}/storage-contract-evidence/test-summary.json
+          if-no-files-found: ignore

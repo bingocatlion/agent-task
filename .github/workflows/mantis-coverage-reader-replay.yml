@@ -106,6 +106,4 @@ jobs:
           path: |
             ${{ runner.temp }}/go-coverage-replay-provenance.txt
             ${{ runner.temp }}/go-file-coverage.tsv
-            ${{ runner.temp }}/go.cover.filtered.out
-            ${{ runner.temp }}/go-sql065-history-arm64-admission.json
           if-no-files-found: error

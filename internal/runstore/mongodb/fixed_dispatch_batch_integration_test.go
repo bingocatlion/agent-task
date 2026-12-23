@@ -19,7 +19,7 @@ import (
 
 func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 	var enabled, firstBucket atomic.Bool
-	var commits atomic.Int32
+	var commits, queueReads atomic.Int32
 	leaderEntered, allowLeader := make(chan struct{}), make(chan struct{})
 	groupCommit, allowGroup := make(chan struct{}), make(chan struct{})
 	releaseLeader := sync.OnceFunc(func() { close(allowLeader) })
@@ -31,6 +31,11 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 			return
 		}
 		switch {
+		case cmd.CommandName == "find" && cmd.Command.Lookup("find").StringValue() == runSnapshots:
+			filter, _ := cmd.Command.Lookup("filter").DocumentOK()
+			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
+				queueReads.Add(1)
+			}
 		case cmd.CommandName == "update" && cmd.Command.Lookup("update").StringValue() == admissionGates && firstBucket.CompareAndSwap(false, true):
 			close(leaderEntered)
 			select {
@@ -96,6 +101,9 @@ func TestMongoFixedDispatchBatchCommitsBeforeAcknowledging(t *testing.T) {
 		t.Fatalf("fixture leader did not reserve its slot: %+v", result)
 	}
 	waitForFixedDispatchResult(t, groupCommit)
+	if queueReads.Load() != 2 {
+		t.Fatalf("leader and full queued group should each read the combined queue once: got %d", queueReads.Load())
+	}
 	cancel()
 	for _, result := range responses {
 		select {
@@ -190,4 +198,101 @@ func TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge(t *testing.T)
 	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 1)
 	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), 2)
+}
+
+func TestMongoFixedDispatchGroupAdmissionSnapshotScope(t *testing.T) {
+	var empty dispatchAdmissionSnapshot
+	if empty.matches("runner:one", 2, []string{"project-a"}) {
+		t.Fatal("an empty snapshot was considered reusable")
+	}
+	snapshot := dispatchAdmissionSnapshot{bucket: "runner:one", limit: 2, autoProjects: []string{"project-a"}}
+	if !snapshot.matches("runner:one", 2, []string{"project-a"}) {
+		t.Fatal("the exact admission scope was not recognized")
+	}
+	for _, tc := range []struct {
+		name, bucket string
+		limit        int
+		autoProjects []string
+	}{
+		{"limit changed", "runner:one", 3, []string{"project-a"}},
+		{"bucket changed", "runner:two", 2, []string{"project-a"}},
+		{"auto queue scope changed", "runner:one", 2, []string{"project-b"}},
+		{"auto queue removed", "runner:one", 2, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if snapshot.matches(tc.bucket, tc.limit, tc.autoProjects) {
+				t.Fatal("a changed admission scope retained the previous snapshot")
+			}
+		})
+	}
+}
+
+func TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry(t *testing.T) {
+	var armed atomic.Bool
+	var queueReads, heldCounts, runnerFences atomic.Int64
+	monitor := &event.CommandMonitor{Started: func(_ context.Context, cmd *event.CommandStartedEvent) {
+		if !armed.Load() {
+			return
+		}
+		collection, _ := cmd.Command.Lookup(cmd.CommandName).StringValueOK()
+		switch {
+		case cmd.CommandName == "find" && collection == runSnapshots:
+			filter, _ := cmd.Command.Lookup("filter").DocumentOK()
+			if _, combined := filter.Lookup("$or").ArrayOK(); combined {
+				queueReads.Add(1)
+			}
+		case cmd.CommandName == "aggregate" && collection == runSnapshots:
+			heldCounts.Add(1)
+		case cmd.CommandName == "findAndModify" && collection == runnerRegistryEntries:
+			runnerFences.Add(1)
+		}
+	}}
+	f := newMongoFixedTargetFixture(t, monitor)
+	const project, runner = "snapshot-admission-project", "snapshot-admission-runner"
+	const owner int64 = 30
+	f.project(t, project, owner)
+	f.runner(t, runner, owner, 2)
+	f.share(t, runner, owner, project)
+
+	original := f.create(t, "snapshot-admission-original", project, runner, owner, FixedTargetSettings{}, "running")
+	group := []*fixedDispatchRequest{
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-first", "snapshot-admission-first", runner, owner),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-replay-candidate", original.ID, runner, owner),
+		testFixedDispatchRequest(f.ctx, project, "snapshot-admission-third", "snapshot-admission-third", runner, owner),
+	}
+	if width := fixedDispatchGroupWidth(group); width != 3 {
+		t.Fatalf("requests are incompatible with one real admission group: width=%d", width)
+	}
+
+	var attempts int
+	armed.Store(true)
+	results, err := dispatchTransaction(f.ctx, f.runs.db.Client(), func(ctx context.Context) ([]dispatchResult, error) {
+		attempts++
+		results, err := f.runs.applyFixedDispatchGroup(ctx, group)
+		if err == nil && attempts == 1 {
+			// Force one actual abort and transaction retry after both new
+			// snapshots changed the first attempt's admission view.
+			return nil, errWriteRace
+		}
+		return results, err
+	})
+	armed.Store(false)
+	if err != nil || attempts != 2 || len(results) != 3 {
+		t.Fatalf("retried group results=%d attempts=%d err=%v", len(results), attempts, err)
+	}
+	if queueReads.Load() != 2 || heldCounts.Load() != 2 || runnerFences.Load() != 4 {
+		t.Fatalf("each attempt should read occupancy once and fence both creates: queue=%d held=%d Runner=%d",
+			queueReads.Load(), heldCounts.Load(), runnerFences.Load())
+	}
+	if first, replay, third := results[0], results[1], results[2]; !first.created || first.run.ID != group[0].run.ID ||
+		first.run.AdmissionState != "held" || replay.created || replay.run.ID != original.ID ||
+		replay.run.AdmissionState != "held" || !third.created || third.run.ID != group[2].run.ID || third.run.AdmissionState != "queued" {
+		t.Fatalf("group did not retain FIFO slots and exact replay across abort: %+v", results)
+	}
+
+	bucket := runstore.RunnerAdmissionBucketKey(runner)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchCommands), bson.D{}, 3)
+	requireCount(t, f.ctx, f.runs.db.Collection(dispatchKeys), bson.D{}, 3)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "held"), 2)
+	requireCount(t, f.ctx, f.runs.db.Collection(runSnapshots), admissionFilter(bucket, "queued"), 1)
 }

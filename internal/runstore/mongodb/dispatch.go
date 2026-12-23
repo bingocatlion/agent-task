@@ -194,11 +194,11 @@ func (r *RunsRepo) CreateDispatchedRun(ctx context.Context, run domain.Run, disp
 }
 
 func (r *RunsRepo) applyDispatchRequest(ctx context.Context, request *fixedDispatchRequest) (dispatchResult, error) {
-	authorize, prepare := r.dispatchActions(request, nil)
+	authorize, prepare := r.dispatchActions(request, nil, nil)
 	return r.applyDispatch(ctx, request.entry, authorize, prepare)
 }
 
-func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
+func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *bool, batch *dispatchAdmissionSnapshot) (func(context.Context) error, func(context.Context) (createDispatchRun, error)) {
 	run, dispatch, settings := request.run, request.dispatch, request.settings
 	recheckProject := func(ctx context.Context) error {
 		_, err := r.lockDispatchProject(ctx, dispatch.ProjectID, run.ExecutionContext.ResponsibleUserID)
@@ -231,21 +231,27 @@ func (r *RunsRepo) dispatchActions(request *fixedDispatchRequest, bucketLocked *
 			return nil, errors.New("MongoDB dispatch admission bucket changed during creation")
 		}
 		return func(ctx context.Context) (domain.Run, error) {
-			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy)
+			return r.createAdmittedRun(ctx, run, policy.CheckedAt, policy, batch)
 		}, nil
 	}
 	return recheckProject, prepare
 }
 
-func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission) (domain.Run, error) {
+func (r *RunsRepo) createAdmittedRun(ctx context.Context, run domain.Run, at time.Time, policy dispatchAdmission, batch *dispatchAdmissionSnapshot) (domain.Run, error) {
 	run.UpdatedAt = at
 	run.Revision++
 	run.LeaseUntil = run.LeaseUntil.Truncate(time.Millisecond)
 	run.WorkspaceCleanedAt = run.WorkspaceCleanedAt.Truncate(time.Millisecond)
-	if err := r.admitDispatch(ctx, &run, policy); err != nil {
+	if err := r.admitDispatch(ctx, &run, policy, batch); err != nil {
 		return domain.Run{}, err
 	}
-	return run, r.insertRun(ctx, run, policy.Bucket)
+	if err := r.insertRun(ctx, run, policy.Bucket); err != nil {
+		return run, err
+	}
+	if batch != nil {
+		batch.recordInsert(run.AdmissionState)
+	}
+	return run, nil
 }
 
 func (r *RunsRepo) applyDispatch(ctx context.Context, entry dispatchCommand,

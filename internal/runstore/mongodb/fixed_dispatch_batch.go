@@ -67,20 +67,7 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 	defer cancel()
 	var shared fixedDispatchOutcome
 	results, err := dispatchTransaction(runstore.WithDispatchTiming(ctx, shared.record), r.db.Client(), func(tx context.Context) ([]dispatchResult, error) {
-		results := make([]dispatchResult, len(group))
-		bucketLocked := false
-		for i, request := range group {
-			authorize, prepare := r.dispatchActions(request, &bucketLocked)
-			result, err := r.applyDispatchInTransaction(tx, request.entry, authorize, prepare)
-			if err != nil {
-				if rejectedFixedDispatch(err) {
-					return nil, fixedDispatchGroupRejection{err}
-				}
-				return nil, err
-			}
-			results[i] = result
-		}
-		return results, nil
+		return r.applyFixedDispatchGroup(tx, group)
 	})
 	var rejected fixedDispatchGroupRejection
 	canRetryIndividually := errors.As(err, &rejected)
@@ -98,4 +85,25 @@ func (r *RunsRepo) executeFixedDispatchGroup(_ string, group []*fixedDispatchReq
 		}
 		request.done <- outcome
 	}
+}
+
+// applyFixedDispatchGroup runs within one transaction callback. Only successful
+// snapshot inserts change its admission view. Replay reads do not change it,
+// and a retried transaction starts with a new view.
+func (r *RunsRepo) applyFixedDispatchGroup(tx context.Context, group []*fixedDispatchRequest) ([]dispatchResult, error) {
+	results := make([]dispatchResult, len(group))
+	bucketLocked := false
+	var admission dispatchAdmissionSnapshot
+	for i, request := range group {
+		authorize, prepare := r.dispatchActions(request, &bucketLocked, &admission)
+		result, err := r.applyDispatchInTransaction(tx, request.entry, authorize, prepare)
+		if err != nil {
+			if rejectedFixedDispatch(err) {
+				return nil, fixedDispatchGroupRejection{err}
+			}
+			return nil, err
+		}
+		results[i] = result
+	}
+	return results, nil
 }

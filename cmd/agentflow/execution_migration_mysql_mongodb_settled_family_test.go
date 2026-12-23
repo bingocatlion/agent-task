@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,10 @@ func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin,
 	}
 	intent := executionmongo.MySQLMongoProjectMigration{BatchID: "mysql-mongo-settled-family-v3", ProjectID: plan.ProjectID,
 		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: candidate.IdentitySHA256}
+	returnDSN := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_OFFLINE_FAMILY_RETURN_DSN")
+	if returnDSN != "" {
+		prepareMySQLMongoOfflineFamilyOriginal(t, source, intent)
+	}
 	run := func(action, sourceDSN string, extra ...string) ([]byte, error) {
 		attempt, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
@@ -141,6 +146,10 @@ func testMySQLMongoSettledFamilyCLI(t *testing.T, source, reader *sql.DB, admin,
 			edge.physical && member.QuotaParentRunID.String != edge.parent {
 			t.Fatalf("settled family proof lost physical versus legacy JSON parent for %q: %v", edge.child, err)
 		}
+	}
+	if returnDSN != "" {
+		testMySQLMongoOfflineFamilyReturn(t, returnDSN, source, reader, admin, verifier, cli, candidate, intent, plan, out)
+		return
 	}
 	if result, err := admin.Collection("execution_run_snapshots").UpdateOne(ctx,
 		bson.D{{Key: "_id", Value: myMongoFamilyGrandchild}}, bson.D{{Key: "$set", Value: bson.D{{Key: "parent_run_id", Value: myMongoFamilyRoot}}}}); err != nil ||

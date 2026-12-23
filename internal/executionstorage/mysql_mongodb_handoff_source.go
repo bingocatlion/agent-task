@@ -173,6 +173,9 @@ func withMySQLMongoHandoffSource(ctx context.Context, source *sql.DB, intent MyS
 		if snapshot.Plan.SourceSHA256 != intent.ExportSHA256 {
 			return errors.New("MySQL export source digest changed since the offline project plan")
 		}
+		if snapshot.Plan.Version == MySQLMongoSettledFamilyExportVersion {
+			return errors.New("MongoDB settled family stage does not authorize a live handoff")
+		}
 		if err := readMySQLMongoOriginalDelivery(ctx, conn, &snapshot); err != nil {
 			return err
 		}
@@ -259,6 +262,10 @@ func checkMySQLMongoHandoffBinding(ctx context.Context, conn *sql.Conn, intent M
 }
 
 func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot) error {
+	return checkMySQLMongoBoundedSourceScope(ctx, conn, snapshot, nil)
+}
+
+func checkMySQLMongoBoundedSourceScope(ctx context.Context, conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, offlineRunnerCounts map[string]int) error {
 	counts := snapshot.Plan.Counts
 	covered := map[string]int{
 		"projects": 1, "project_members": counts.ProjectMembers,
@@ -288,6 +295,15 @@ func checkMySQLMongoHandoffScope(ctx context.Context, conn *sql.Conn, snapshot M
 			if anchor.Exists {
 				covered["issues"]++
 			}
+		}
+		for _, root := range snapshot.Roots {
+			artifacts = append(artifacts, root.Artifacts)
+		}
+	} else if snapshot.Plan.Version == MySQLMongoSettledFamilyExportVersion {
+		covered["runs"] = counts.RootRuns + counts.ChildRuns
+		covered["issues"] = len(snapshot.FamilyIssues)
+		for name, count := range offlineRunnerCounts {
+			covered[name] = count
 		}
 		for _, root := range snapshot.Roots {
 			artifacts = append(artifacts, root.Artifacts)

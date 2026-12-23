@@ -6,12 +6,14 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|forward-settled-families|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
 selector=TestMySQLMongoProjectMigrationOffline
 families=''
+family_return=''
+family_return_dsn=''
 reverse_stage=''
 reverse_handoff=''
 history=''
@@ -23,6 +25,7 @@ frozen_insight_http=''
 case "$mode" in
   forward) ;;
   forward-settled-families) families=1 ;;
+  offline-settled-family-return) families=1; family_return=1 ;;
   reverse) reverse_stage=1 ;;
   reverse-native-issue) reverse_stage=native-issue-dispatch ;;
   reverse-native-issue-authorize)
@@ -222,12 +225,15 @@ GRANT SELECT ON performance_schema.replication_connection_configuration TO 'fixt
 GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
 
-if [[ -n $reverse_stage ]]; then
+if [[ -n $reverse_stage || -n $family_return ]]; then
   phase=mysql-candidate
   candidate_db=mantis_test_reverse_e2e_mongodb
   candidate_root=$(openssl rand -hex 24)
   candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
   [[ $candidate_port != "$mysql_port" ]]
+  if [[ -n $family_return ]]; then
+    family_return_dsn="root:$candidate_root@tcp(127.0.0.1:$candidate_port)/$candidate_db?parseTime=true"
+  fi
 fi
 
 phase=mongodb
@@ -425,6 +431,7 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_JOURNAL_DATABASE="$journal_db" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_CLI="$cli" MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MAKE_ROOT='' \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SETTLED_FAMILIES="$families" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_OFFLINE_FAMILY_RETURN_DSN="$family_return_dsn" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_SOURCE_CASE="$frozen_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MR_REPOSITORY_ANCHORS="$repository_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP="$historical_report" \
@@ -440,20 +447,20 @@ if [[ -n $cli && $test_status == 0 ]]; then
     go tool cover -func="$scratch/cli-coverage.out" >"$scratch/cli-functions.txt"
   fi
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others = set()
-worker_witnesses = family_witnesses = family_stage_witnesses = 0
+worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family)?_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -471,6 +478,8 @@ with (directory / "test.jsonl").open() as stream:
                 family_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family)?_test\.go:\d+: mongo_forward_settled_family=staged_verified_replayed\s*", output):
                 family_stage_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test\.go:\d+: mongo_offline_settled_family_return=verified_and_replayed\s*", output):
+                family_return_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -486,7 +495,8 @@ passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package ==
 passed = passed and worker_witnesses == (1 if reverse_handoff else 0)
 forward = selector == "TestMySQLMongoProjectMigrationOffline"
 passed = passed and family_witnesses == (1 if forward and not families else 0)
-passed = passed and family_stage_witnesses == (1 if families else 0)
+passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
+passed = passed and family_return_witnesses == (1 if family_return else 0)
 
 
 def summarize_profile(profile, files):
@@ -653,6 +663,15 @@ elif families:
         "agentflow/internal/runstore/mongodb/mysql_migration_settled_families.go",
         "agentflow/internal/runstore/mongodb/mysql_migration_stage.go",
     })
+    if family_return:
+        test_targets.update({
+            "agentflow/internal/executionstorage/mysql_mongodb_offline_family_return.go",
+            "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_candidate.go",
+            "agentflow/internal/runstore/mongodb/mysql_migration_offline_family_return.go",
+        })
+        cli_files.update(summarize_profile(directory / "cli-coverage.out", {
+            "agentflow/cmd/agentflow/execution_migration_mongodb_offline_family_return.go",
+        }))
 else:
     test_targets = {"agentflow/internal/executionstorage/mysql_mongodb_project_export.go",
                     "agentflow/internal/executionstorage/mysql_migration_settled_family.go",
@@ -681,7 +700,9 @@ if reverse_stage == "mr-original-delivery":
     summary["cli_functions"] = cli_functions
 if reverse_handoff:
     summary.update(handoff_mode=reverse_handoff, guarded_worker_witnesses=worker_witnesses)
-if families:
+if family_return:
+    summary["offline_settled_family_return_verified_and_replayed"] = family_return_witnesses == 1
+elif families:
     summary["settled_family_stage_verified_and_replayed"] = family_stage_witnesses == 1
 elif forward:
     summary["settled_family_refused_without_writes"] = family_witnesses == 1

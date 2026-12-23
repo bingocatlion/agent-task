@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentflow/internal/executionstorage"
+	executionmongo "agentflow/internal/runstore/mongodb"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+func prepareMySQLMongoOfflineFamilyOriginal(t *testing.T, source *sql.DB, intent executionmongo.MySQLMongoProjectMigration) {
+	t.Helper()
+	// The existing forward test's unrelated source was needed for its original
+	// inbound-reference probe. The offline return accepts only one project.
+	for _, table := range []string{"run_artifact_blob_chunks", "run_artifacts", "run_artifact_blobs", "run_logs", "run_telemetry", "run_events", "run_nodes"} {
+		mysqlExecFixture(t, source, "DELETE FROM "+table+" WHERE run_id = ?", myMongoFixtureRun)
+	}
+	for _, row := range []struct {
+		query string
+		id    string
+	}{
+		{"DELETE FROM run_dispatch_keys WHERE project_id = ?", myMongoFixtureProject},
+		{"DELETE FROM runs WHERE id = ?", myMongoFixtureRun},
+		{"DELETE FROM issues WHERE id = ?", myMongoFixtureIssue},
+		{"DELETE FROM definition_revisions WHERE id = ?", myMongoFixtureRevision},
+		{"DELETE FROM workflows WHERE id = ?", myMongoFixtureWorkflow},
+		{"DELETE FROM project_members WHERE project_id = ?", myMongoFixtureProject},
+		{"DELETE FROM projects WHERE id = ?", myMongoFixtureProject},
+		{"DELETE FROM projects WHERE id = ?", "unrelated-sql-project"},
+	} {
+		mysqlExecFixture(t, source, row.query, row.id)
+	}
+	mysqlExecFixture(t, source, `CREATE TABLE execution_mongodb_handoff_source_v1 (
+		slot TINYINT UNSIGNED NOT NULL PRIMARY KEY CHECK (slot = 1), project_id VARCHAR(128) NOT NULL,
+		batch_id VARCHAR(128) NOT NULL, source_identity_sha256 CHAR(64) NOT NULL,
+		export_sha256 CHAR(64) NOT NULL, candidate_sha256 CHAR(64) NOT NULL) ENGINE=InnoDB`)
+	mysqlExecFixture(t, source, `INSERT INTO execution_mongodb_handoff_source_v1
+		(slot, project_id, batch_id, source_identity_sha256, export_sha256, candidate_sha256) VALUES (1, ?, ?, ?, ?, ?)`,
+		intent.ProjectID, intent.BatchID, intent.SourceIdentitySHA256, intent.SourceSHA256, intent.TargetIdentitySHA256)
+}
+
+func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceReader *sql.DB, admin, mongoReader *mongo.Database,
+	cli *mysqlMongoMigrationFixtureCLI, candidate executionmongo.MySQLMongoCandidate, stage executionmongo.MySQLMongoProjectMigration, forward executionstorage.MySQLMongoProjectExportPlan,
+	forwardReceipt []byte,
+) {
+	t.Helper()
+	ctx := t.Context()
+	var originalUUID string
+	if err := source.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
+		t.Fatal("read the frozen original source UUID")
+	}
+	target := prepareMongoReverseCandidateFixture(t, dsn, originalUUID)
+	target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+".runner_tasks TO 'reverse_e2e_writer'@'%'")
+	original := executionmongo.MySQLMongoOfflineFamilyReturn{Stage: stage, Candidate: candidate,
+		VerifiedStageSHA256: mongoReverseFixtureSHA(forwardReceipt), ReplicaSetID: mongoReverseFixtureReplicaSetID(t, admin)}
+	roles := mysqlMongoHandoffFixture{admin: admin, intent: executionmongo.MySQLMongoHandoffIntent{Candidate: candidate}}
+	roles.configureReverseFenceRoles(t)
+	roles.grantMongoReverseWriteBlockInspector(t)
+	plan := func() (executionmongo.MongoMySQLOfflineFamilyReturnPlan, error) {
+		return executionmongo.PlanMySQLMongoOfflineFamilyReturn(ctx, mongoReader, sourceReader, original)
+	}
+	if _, err := plan(); err == nil || !strings.Contains(err.Error(), "removal of the fence stager") {
+		t.Fatalf("offline return accepted a MongoDB writer: %v", err)
+	}
+	roles.dropReverseFixtureUser(t, candidate.Stager)
+	if _, err := plan(); err == nil || !strings.Contains(err.Error(), "native majority global write block") {
+		t.Fatalf("offline return accepted MongoDB without a durable write block: %v", err)
+	}
+	roles.enableMongoReverseFixtureWriteBlock(t)
+	back, err := plan()
+	wantIDs := []string{myMongoFamilyChild, myMongoFamilyGrandchild, myMongoFamilyDetached, myMongoFamilyRoot}
+	if err != nil || back.Version != executionstorage.MongoMySQLReverseOfflineFamilyFormat ||
+		!slices.Equal(back.OriginalRunIDs, wantIDs) || back.Counts["runs"] != 4 || back.Counts["runner_tasks"] != 2 ||
+		back.Counts["run_dispatch_keys"] != 1 || back.Proof.AuthorizationSHA256 != "" {
+		t.Fatalf("unexpected offline settled family return plan: %+v %v", back, err)
+	}
+	intent := original.MySQLCandidateIntent(target.binding, back.Proof.SourceSHA256)
+	var cliPlan executionmongo.MongoMySQLOfflineFamilyReturnPlan
+	planned, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReversePlan, "", false)
+	if err != nil || json.Unmarshal(planned, &cliPlan) != nil || !reflect.DeepEqual(cliPlan, back) {
+		t.Fatalf("production CLI did not publish the exact offline family return plan: %v", err)
+	}
+	writer := openReverseCandidateFixture(t, target.writerDSN)
+	defer writer.Close()
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	stageRows := func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
+		return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, mongoReader, sourceReader, original, back.Proof.SourceSHA256, consume)
+	}
+	breakSource := func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
+		return stageRows(ctx, func(input executionstorage.MongoMySQLReverseCandidateInput, check func(context.Context) error) error {
+			return consume(input, func(ctx context.Context) error {
+				if err := admin.Client().Database("admin").RunCommand(ctx, bson.D{{Key: "setUserWriteBlockMode", Value: 1},
+					{Key: "global", Value: false}}).Err(); err != nil {
+					return err
+				}
+				return check(ctx)
+			})
+		})
+	}
+	if receipt, err := executionstorage.StageMongoMySQLReverseCandidate(ctx, writer, intent, breakSource); err == nil ||
+		!strings.Contains(err.Error(), "native majority global write block") || receipt.Kind != "" {
+		t.Fatalf("offline family return committed despite the final native write block being withdrawn: %+v %v", receipt, err)
+	}
+	assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks")
+	roles.enableMongoReverseFixtureWriteBlock(t)
+	var staged executionstorage.MongoMySQLReverseCandidateReceipt
+	stagedJSON, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseStage, back.Proof.SourceSHA256, false)
+	if err != nil || json.Unmarshal(stagedJSON, &staged) != nil ||
+		staged.Kind != "mongodb-mysql-reverse-stage" || staged.Version != back.Version || staged.Source != back.Proof {
+		t.Fatalf("offline family return failed to commit its exact typed scope: %+v %v", staged, err)
+	}
+	if replay, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseStage, back.Proof.SourceSHA256, true); err != nil || !bytes.Equal(replay, stagedJSON) {
+		t.Fatalf("offline family return source-free replay differs: %v", err)
+	}
+	target.exec(t, `ALTER USER 'reverse_e2e_writer'@'%' ACCOUNT LOCK`)
+	target.exec(t, `ALTER USER 'reverse_e2e_reader'@'%' ACCOUNT UNLOCK`)
+	reader := openReverseCandidateFixture(t, target.readerDSN)
+	defer reader.Close()
+	if verified, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseVerify, back.Proof.SourceSHA256, true); err != nil ||
+		!bytes.Equal(verified, stagedJSON) {
+		t.Fatalf("independent SQL verifier differs from the offline family stage: %v", err)
+	}
+	returned, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, stage.ProjectID,
+		executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
+	if err != nil || returned.SourceSHA256 != forward.SourceSHA256 || returned.Counts != forward.Counts {
+		t.Fatalf("the isolated MySQL return changed the exact original family export: %+v %v", returned, err)
+	}
+	var runnerRows, runtimeRows int
+	var readback struct {
+		Physical sql.NullString `json:"physical"`
+		Parent   string         `json:"parent"`
+	}
+	var originalCell []byte
+	if err := reader.QueryRowContext(ctx, `SELECT quota_parent_run_id, execution_context FROM runs WHERE id = ?`, myMongoFamilyGrandchild).
+		Scan(&readback.Physical, &originalCell); err != nil {
+		t.Fatal("read the restored original grandchild")
+	}
+	var scope map[string]json.RawMessage
+	if err := json.Unmarshal(originalCell, &scope); err != nil || json.Unmarshal(scope["parentRunId"], &readback.Parent) != nil ||
+		readback.Physical.Valid || readback.Parent != myMongoFamilyChild {
+		t.Fatal("offline return lost the original SQL NULL versus JSON parent")
+	}
+	if err := reader.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM runners),
+		(SELECT COUNT(*) FROM runner_tasks WHERE lease_owner IS NOT NULL AND lease_owner <> '' OR lease_until IS NOT NULL)`).
+		Scan(&runnerRows, &runtimeRows); err != nil || runnerRows != 0 || runtimeRows != 0 {
+		t.Fatal("offline return copied a live Runner registration or lease")
+	}
+	target.exec(t, `UPDATE runs SET quota_parent_run_id = '' WHERE id = ?`, myMongoFamilyGrandchild)
+	if checked, err := executionstorage.VerifyMongoMySQLReverseCandidate(ctx, reader, intent); err == nil ||
+		!strings.Contains(err.Error(), "content differs from the exact typed MongoDB manifest") || checked.Kind != "" {
+		t.Fatalf("independent SQL verifier accepted changed physical parent evidence: %+v %v", checked, err)
+	}
+	t.Log("mongo_offline_settled_family_return=verified_and_replayed")
+}
+
+func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
+	target reverseCandidateFixture, action, planSHA string, noSources bool,
+) ([]byte, error) {
+	t.Helper()
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Second)
+	defer cancel()
+	args := mysqlMongoMigrationCLIArgs(migrationMongoHandoffVerify, original.Candidate, original.Stage)
+	args[0] = "-db-action=" + action
+	args = append(args, "-"+mongoOfflineFamilyReturnFlag, "-"+mongoVerifiedStageFlag+"="+original.VerifiedStageSHA256,
+		"-"+mongoReverseReplicaSetFlag+"="+original.ReplicaSetID)
+	if action != migrationMongoReversePlan {
+		args = append(args, "-"+mongoReverseStageSourceFlag+"="+planSHA,
+			"-"+mongoReverseTargetUUIDFlag+"="+target.binding.ServerUUID, "-"+mongoReverseTargetDBFlag+"="+target.binding.Database,
+			"-"+mongoReverseTargetWriterFlag+"="+target.binding.WriterAccount, "-"+mongoReverseTargetReaderFlag+"="+target.binding.ReaderAccount)
+	}
+	source, mongoReader := cli.source, cli.reader
+	if noSources {
+		source, mongoReader = mongoMigrationInvalidFixtureSecret, mongoMigrationInvalidFixtureSecret
+	}
+	cmd := exec.CommandContext(ctx, cli.binary, args...)
+	cmd.Dir = cli.workdir
+	cmd.Env = []string{mongoMigrationSourceEnv + "=" + source, mongoMigrationReaderEnv + "=" + mongoReader,
+		reverseMySQLWriterEnv + "=" + target.writerDSN, reverseMySQLReaderEnv + "=" + target.readerDSN}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	redactor := reverseHandoffFixtureRedactor([]string{cli.source, cli.reader, target.writerDSN, target.readerDSN})
+	if redactor.Replace(string(out)) != string(out) || redactor.Replace(stderr.String()) != stderr.String() {
+		return nil, errors.New("offline family return CLI printed a fixture credential")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("offline family return CLI failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	if !json.Valid(out) || len(out) == 0 || out[len(out)-1] != '\n' || bytes.Count(out, []byte("\n")) != 1 {
+		return nil, errors.New("offline family return CLI requires a single JSON receipt")
+	}
+	return out, nil
+}

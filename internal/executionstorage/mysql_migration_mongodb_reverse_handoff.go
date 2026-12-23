@@ -258,6 +258,9 @@ func verifyMongoMySQLHandoffStage(ctx context.Context, tx *sql.Tx,
 	if !found {
 		return zero, errors.New("MongoDB reverse handoff requires a committed MySQL candidate stage")
 	}
+	if staged.Source.Format == MongoMySQLReverseOfflineFamilyFormat {
+		return zero, errors.New("MongoDB offline settled family return has no MySQL runtime write authority")
+	}
 	digest, err := mysqlReverseReceiptSHA256(staged)
 	if err != nil || digest != intent.VerifiedStageSHA256 {
 		return zero, errors.New("MongoDB reverse handoff differs from the independently verified stage receipt SHA-256")
@@ -321,7 +324,8 @@ func checkMongoMySQLHandoffReplay(intent MongoMySQLReverseHandoffIntent, receipt
 
 func mongoMySQLDecisionMatchesStage(decision MongoMySQLReverseHandoffReceipt, stage MongoMySQLReverseCandidateReceipt) bool {
 	digest, err := mysqlReverseReceiptSHA256(stage)
-	return err == nil && validMongoMySQLStageReceiptFormat(stage) && decision.Version == stage.Version &&
+	return err == nil && stage.Source.Format != MongoMySQLReverseOfflineFamilyFormat &&
+		validMongoMySQLStageReceiptFormat(stage) && decision.Version == stage.Version &&
 		decision.VerifiedStageSHA256 == digest && decision.Source == stage.Source &&
 		decision.MongoSnapshotSHA256 == stage.MongoSnapshotSHA256 && decision.OriginalMySQLServerSHA256 == stage.OriginalMySQLServerSHA256 &&
 		decision.CandidateIdentitySHA256 == stage.CandidateIdentitySHA256

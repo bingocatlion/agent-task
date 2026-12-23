@@ -506,6 +506,7 @@ family_handoff_preflight_witnesses = 0
 native_family_return_witnesses = 0
 native_family_mysql_readbacks = 0
 native_family_sql_child_lifecycles = 0
+native_family_sql_grandchild_lifecycles = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -571,6 +572,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_mysql_readbacks += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_child_lifecycle=published_reattached_and_rolled_back[ \t]*\n?", output):
                 native_family_sql_child_lifecycles += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_grandchild=published_with_root_workspace_and_ancestor_fence[ \t]*\n?", output):
+                native_family_sql_grandchild_lifecycles += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -625,6 +628,7 @@ passed = passed and family_return_witnesses == (1 if family_return else 0)
 passed = passed and native_family_return_witnesses == (1 if native_family_return else 0)
 passed = passed and native_family_mysql_readbacks == (1 if native_family_return else 0)
 passed = passed and native_family_sql_child_lifecycles == (1 if native_family_return else 0)
+passed = passed and native_family_sql_grandchild_lifecycles == (1 if native_family_return else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -911,6 +915,7 @@ if family_return:
         summary["fenced_native_family_return_verified_and_replayed"] = native_family_return_witnesses == 1
         summary["native_family_mysql_readback_without_authorization"] = native_family_mysql_readbacks == 1
         summary["native_family_sql_child_publication_without_authorization"] = native_family_sql_child_lifecycles == 1
+        summary["native_family_sql_grandchild_publication_without_authorization"] = native_family_sql_grandchild_lifecycles == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

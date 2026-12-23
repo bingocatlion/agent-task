@@ -19,8 +19,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// MySQLNativeFamilyChildLifecycle is the direct-child SQL publication slice
-// for a verified v6 candidate. Runtime startup does not install this adapter.
+// MySQLNativeFamilyChildLifecycle publishes native SQL children for a verified
+// v6 candidate. Runtime startup does not install this adapter.
 type MySQLNativeFamilyChildLifecycle struct {
 	runs  *RunsRepo
 	proof MySQLMongoNativeFamilyReadback
@@ -59,7 +59,7 @@ func (l *MySQLNativeFamilyChildLifecycle) CreateOrAttachChildRun(ctx context.Con
 		return domain.Run{}, false, runstore.ErrRunLeaseLost
 	}
 	scope := proposed.ExecutionContext
-	if scope.ParentRunID == "" || scope.ParentNodeID == "" || attempt <= 0 || !validMySQLDirectChildProposal(proposed) {
+	if scope.ParentRunID == "" || scope.ParentNodeID == "" || attempt <= 0 || !validMySQLChildProposal(proposed) {
 		return domain.Run{}, false, runstore.ErrRunChildConflict
 	}
 	var stored domain.Run
@@ -67,21 +67,25 @@ func (l *MySQLNativeFamilyChildLifecycle) CreateOrAttachChildRun(ctx context.Con
 	err := RetryDeadlock(func() error {
 		stored, created = domain.Run{}, false
 		return l.runs.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			parent, node, definition, err := l.lockParent(ctx, tx, scope.ParentRunID, scope.ParentNodeID, owner, generation, attempt)
+			lineage, node, definition, err := l.lockFamilyParent(ctx, tx, scope.ParentRunID, scope.ParentNodeID, owner, generation, attempt)
 			if err != nil {
 				return err
 			}
-			if definition.SOPWorkflowID != proposed.WorkflowID || !mysqlChildWorkspaceMatches(parent, proposed) {
+			root, parent := lineage[0], lineage[len(lineage)-1]
+			if definition.SOPWorkflowID != proposed.WorkflowID || len(lineage) >= runstore.NativeRunnerChildMaxLineage ||
+				!mysqlChildWorkspaceMatches(root, parent, proposed) || slices.ContainsFunc(lineage, func(run domain.Run) bool {
+				return run.WorkflowID == proposed.WorkflowID
+			}) {
 				return runstore.ErrRunChildConflict
 			}
 			if node.ChildRunID != "" {
-				stored, err = l.readAttached(tx, parent, node, definition.SOPWorkflowID)
+				stored, err = l.readAttached(tx, root, parent, node, definition.SOPWorkflowID)
 				return err
 			}
 			if err := l.checkNewWorkflow(tx, proposed.WorkflowSnapshot); err != nil {
 				return err
 			}
-			stored, err = l.publishChild(tx, parent, node, definition.Name, proposed)
+			stored, err = l.publishChild(tx, root, parent, node, definition.Name, proposed)
 			created = err == nil
 			return err
 		}, l.runs.admissionTxOptions()...)
@@ -102,14 +106,14 @@ func (l *MySQLNativeFamilyChildLifecycle) ReadAttachedChildRun(ctx context.Conte
 	var stored domain.Run
 	err := RetryDeadlock(func() error {
 		return l.runs.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			parent, node, definition, err := l.lockParent(ctx, tx, parentID, nodeID, owner, generation, attempt)
+			lineage, node, definition, err := l.lockFamilyParent(ctx, tx, parentID, nodeID, owner, generation, attempt)
 			if err != nil {
 				return err
 			}
 			if node.ChildRunID != childID {
 				return runstore.ErrRunChildConflict
 			}
-			stored, err = l.readAttached(tx, parent, node, definition.SOPWorkflowID)
+			stored, err = l.readAttached(tx, lineage[0], lineage[len(lineage)-1], node, definition.SOPWorkflowID)
 			return err
 		}, l.runs.admissionTxOptions()...)
 	})
@@ -119,69 +123,161 @@ func (l *MySQLNativeFamilyChildLifecycle) ReadAttachedChildRun(ctx context.Conte
 	return stored, nil
 }
 
-func (l *MySQLNativeFamilyChildLifecycle) lockParent(ctx context.Context, tx *gorm.DB, id, nodeID, owner string,
+func (l *MySQLNativeFamilyChildLifecycle) lockFamilyParent(ctx context.Context, tx *gorm.DB, id, nodeID, owner string,
 	generation, attempt int,
-) (domain.Run, domain.NodeRun, domain.WorkflowNode, error) {
-	var empty domain.Run
-	var node domain.NodeRun
+) ([]domain.Run, domain.NodeRun, domain.WorkflowNode, error) {
 	var noDefinition domain.WorkflowNode
-	project := l.proof.ProjectID
-	completed, err := executionstorage.CheckMongoMySQLFamilyPublicationBinding(ctx, tx.Statement.ConnPool, project,
+	completed, err := executionstorage.CheckMongoMySQLFamilyPublicationBinding(ctx, tx.Statement.ConnPool, l.proof.ProjectID,
 		l.proof.CandidateIdentitySHA256, l.proof.VerifiedStageSHA256)
 	if err != nil {
-		return empty, node, noDefinition, err
+		return nil, domain.NodeRun{}, noDefinition, err
 	}
-	row, err := l.runs.takeOwnedRun(tx, id, owner, generation)
+	lineage, err := l.lockFamilyLineage(tx, id, owner, generation, completed)
 	if err != nil {
-		return empty, node, noDefinition, err
+		return nil, domain.NodeRun{}, noDefinition, err
 	}
-	parent := runFromRow(row)
-	scope := parent.ExecutionContext
-	if parent.ID != id || parent.Status != "running" || parent.AdmissionState != "held" || parent.IsWorkspace() ||
-		parent.PauseRequested || parent.CancelRequested || !parent.WorkspaceCleanedAt.IsZero() ||
-		scope.ProjectID != project || row.QuotaProjectID == nil || *row.QuotaProjectID != project || scope.RunID != parent.ID ||
-		scope.ParentRunID != "" || scope.ParentNodeID != "" || scope.WorkspaceRunID != "" || scope.ResponsibleUserID <= 0 ||
-		row.QuotaParentRunID != nil && *row.QuotaParentRunID != "" || !scope.ExecutionPinned || scope.ExecutionMode != domain.ExecutionModeRunner ||
-		scope.ExecutionRunnerID == "" || scope.ExecutionPool != "" || scope.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared ||
-		parent.ConcurrencyExempt || strings.HasPrefix(parent.ID, runstore.NativeRunnerChildRunPrefix) ||
-		scope.TaskID != "" || scope.IssueID != "" || scope.SharedScheduleID != "" || scope.ScheduleJobID != "" || scope.EvolutionReplayID != "" {
-		return empty, node, noDefinition, runstore.ErrRunChildConflict
+	parent := lineage[len(lineage)-1]
+	node, err := l.readFamilyNode(tx, parent.ID, nodeID)
+	if err != nil {
+		return nil, node, noDefinition, err
 	}
-	var dispatches []runDispatchRow
-	if err := tx.Where("run_id = ?", id).Limit(2).Find(&dispatches).Error; err != nil {
-		return empty, node, noDefinition, err
-	}
-	if len(dispatches) != 1 || dispatches[0].ProjectID != project || dispatches[0].DispatchKey == "" || !dispatches[0].CreatedAt.After(completed) {
-		return empty, node, noDefinition, runstore.ErrRunChildConflict
-	}
-	if err := l.runs.lockProjectForWork(tx, project); err != nil {
-		return empty, node, noDefinition, err
-	}
-	var present projectRow
-	if err := l.runs.locking(tx).Select("id").Where("id = ?", project).Take(&present).Error; err != nil {
-		return empty, node, noDefinition, mysqlChildIdentityError(err)
-	}
-	if present.ID != project {
-		return empty, node, noDefinition, runstore.ErrRunChildConflict
-	}
-	var stored runNodeRow
-	if err := l.runs.locking(tx).Where("run_id = ? AND node_id = ?", id, nodeID).Take(&stored).Error; err != nil {
-		return empty, node, noDefinition, mysqlChildIdentityError(err)
-	}
-	if err := json.Unmarshal(stored.Payload, &node); err != nil || stored.RunID != id || stored.NodeID != nodeID ||
-		stored.Status != "running" || stored.Attempt != attempt || node.NodeID != nodeID || node.Status != "running" || node.Attempt != attempt {
-		return empty, node, noDefinition, runstore.ErrRunChildConflict
+	if node.Status != "running" || node.Attempt != attempt {
+		return nil, node, noDefinition, runstore.ErrRunChildConflict
 	}
 	for _, definition := range parent.WorkflowSnapshot.Nodes {
 		if definition.ID == nodeID && definition.Type == "sop" {
 			workflowID := strings.TrimSpace(definition.SOPWorkflowID)
 			if workflowID != "" && workflowID != parent.WorkflowID {
 				definition.SOPWorkflowID = workflowID
-				return parent, node, definition, nil
+				return lineage, node, definition, nil
 			}
 		}
 	}
-	return empty, node, noDefinition, runstore.ErrRunChildConflict
+	return nil, node, noDefinition, runstore.ErrRunChildConflict
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(tx *gorm.DB, id, owner string, generation int, completed time.Time) ([]domain.Run, error) {
+	ids, err := l.familyAncestorIDs(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	lineage := make([]domain.Run, 0, len(ids))
+	parentID := ""
+	for _, currentID := range ids {
+		var row runRow
+		if currentID == id {
+			row, err = l.runs.takeOwnedRun(tx, currentID, owner, generation)
+		} else {
+			row, err = l.runs.takeRunForUpdate(tx, currentID)
+		}
+		if err != nil {
+			return nil, mysqlChildIdentityError(err)
+		}
+		run := runFromRow(row)
+		if !l.validFamilyAncestor(run, row, currentID, parentID) {
+			return nil, runstore.ErrRunChildConflict
+		}
+		if parentID == "" {
+			if err := l.lockFamilyRoot(tx, run, completed); err != nil {
+				return nil, err
+			}
+		} else {
+			parent := lineage[len(lineage)-1]
+			node, err := l.readFamilyNode(tx, parent.ID, run.ExecutionContext.ParentNodeID)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(parent.WorkflowSnapshot.Nodes, func(definition domain.WorkflowNode) bool {
+				return definition.ID == node.NodeID && definition.Type == "sop" && strings.TrimSpace(definition.SOPWorkflowID) == run.WorkflowID
+			}) || slices.ContainsFunc(lineage, func(ancestor domain.Run) bool { return ancestor.WorkflowID == run.WorkflowID }) {
+				return nil, runstore.ErrRunChildConflict
+			}
+			if err := l.checkFamilyChildAttachment(tx, lineage[0], parent, node, run.WorkflowID, row, run); err != nil {
+				return nil, err
+			}
+		}
+		lineage = append(lineage, run)
+		parentID = currentID
+	}
+	return lineage, nil
+}
+
+// Discover the parent-ID chain without locks, then revalidate the same chain
+// under locks acquired from the root down. The first read supplies no proof.
+func (l *MySQLNativeFamilyChildLifecycle) familyAncestorIDs(tx *gorm.DB, id string) ([]string, error) {
+	var ids []string
+	for current := id; current != ""; {
+		if len(ids) == runstore.NativeRunnerChildMaxLineage || slices.Contains(ids, current) {
+			return nil, runstore.ErrRunChildConflict
+		}
+		var row runRow
+		if err := tx.Select("id", "quota_parent_run_id").Where("id = ?", current).Take(&row).Error; err != nil {
+			if current == id && errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, runstore.ErrRunLeaseLost
+			}
+			return nil, mysqlChildIdentityError(err)
+		}
+		ids = append(ids, current)
+		current = mysqlFamilyParentID(row)
+	}
+	slices.Reverse(ids)
+	return ids, nil
+}
+
+func mysqlFamilyParentID(row runRow) string {
+	if row.QuotaParentRunID == nil {
+		return ""
+	}
+	return *row.QuotaParentRunID
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) validFamilyAncestor(run domain.Run, row runRow, id, parentID string) bool {
+	scope := run.ExecutionContext
+	return run.ID == id && run.Status == "running" && run.AdmissionState == "held" && !run.IsWorkspace() &&
+		!run.PauseRequested && !run.CancelRequested && run.WorkspaceCleanedAt.IsZero() && !run.ConcurrencyExempt &&
+		scope.ProjectID == l.proof.ProjectID && row.QuotaProjectID != nil && *row.QuotaProjectID == scope.ProjectID &&
+		scope.RunID == run.ID && scope.ParentRunID == parentID && mysqlFamilyParentID(row) == parentID
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) lockFamilyRoot(tx *gorm.DB, run domain.Run, completed time.Time) error {
+	scope := run.ExecutionContext
+	if scope.ParentNodeID != "" || scope.WorkspaceRunID != "" || scope.ResponsibleUserID <= 0 || !scope.ExecutionPinned ||
+		scope.ExecutionMode != domain.ExecutionModeRunner || scope.ExecutionRunnerID == "" || scope.ExecutionPool != "" ||
+		scope.RunnerWorkspaceLayout != domain.RunnerWorkspaceLayoutShared || strings.HasPrefix(run.ID, runstore.NativeRunnerChildRunPrefix) ||
+		scope.TaskID != "" || scope.IssueID != "" || scope.SharedScheduleID != "" || scope.ScheduleJobID != "" || scope.EvolutionReplayID != "" {
+		return runstore.ErrRunChildConflict
+	}
+	var dispatches []runDispatchRow
+	if err := tx.Where("run_id = ?", run.ID).Limit(2).Find(&dispatches).Error; err != nil {
+		return err
+	}
+	if len(dispatches) != 1 || dispatches[0].ProjectID != scope.ProjectID || dispatches[0].DispatchKey == "" || !dispatches[0].CreatedAt.After(completed) {
+		return runstore.ErrRunChildConflict
+	}
+	if err := l.runs.lockProjectForWork(tx, scope.ProjectID); err != nil {
+		return err
+	}
+	var present projectRow
+	if err := l.runs.locking(tx).Select("id").Where("id = ?", scope.ProjectID).Take(&present).Error; err != nil {
+		return mysqlChildIdentityError(err)
+	}
+	if present.ID != scope.ProjectID {
+		return runstore.ErrRunChildConflict
+	}
+	return nil
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) readFamilyNode(tx *gorm.DB, runID, nodeID string) (domain.NodeRun, error) {
+	var stored runNodeRow
+	if err := l.runs.locking(tx).Where("run_id = ? AND node_id = ?", runID, nodeID).Take(&stored).Error; err != nil {
+		return domain.NodeRun{}, mysqlChildIdentityError(err)
+	}
+	var node domain.NodeRun
+	if err := json.Unmarshal(stored.Payload, &node); err != nil || stored.RunID != runID || stored.NodeID != nodeID ||
+		node.NodeID != nodeID || node.Status != stored.Status || node.Attempt != stored.Attempt {
+		return domain.NodeRun{}, runstore.ErrRunChildConflict
+	}
+	return node, nil
 }
 
 func (l *MySQLNativeFamilyChildLifecycle) checkNewWorkflow(tx *gorm.DB, proposed domain.WorkflowDefinition) error {
@@ -205,12 +301,12 @@ func (l *MySQLNativeFamilyChildLifecycle) checkNewWorkflow(tx *gorm.DB, proposed
 	return nil
 }
 
-func (l *MySQLNativeFamilyChildLifecycle) publishChild(tx *gorm.DB, parent domain.Run, node domain.NodeRun, nodeName string, child domain.Run) (domain.Run, error) {
+func (l *MySQLNativeFamilyChildLifecycle) publishChild(tx *gorm.DB, root, parent domain.Run, node domain.NodeRun, nodeName string, child domain.Run) (domain.Run, error) {
 	var zero domain.Run
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	id := runstore.NativeRunnerChildRunID(parent.ID, node.NodeID, node.Attempt)
 	publication := mysqlNativeFamilyAttempt{ChildRunID: id, ParentRunID: parent.ID, ParentNodeID: node.NodeID,
-		Attempt: node.Attempt, ProjectID: l.proof.ProjectID, WorkflowID: child.WorkflowID, WorkspaceRunID: parent.ID, CreatedAt: now,
+		Attempt: node.Attempt, ProjectID: l.proof.ProjectID, WorkflowID: child.WorkflowID, WorkspaceRunID: root.ID, CreatedAt: now,
 		VerifiedStageSHA256: l.proof.VerifiedStageSHA256, RunReadbackSHA256: l.proof.RunReadbackSHA256}
 	if err := tx.Create(&publication).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -264,28 +360,14 @@ func (l *MySQLNativeFamilyChildLifecycle) publishChild(tx *gorm.DB, parent domai
 	return child, nil
 }
 
-func (l *MySQLNativeFamilyChildLifecycle) readAttached(tx *gorm.DB, parent domain.Run, node domain.NodeRun, workflowID string) (domain.Run, error) {
-	var receipt mysqlNativeFamilyAttempt
-	if err := tx.Where("child_run_id = ?", node.ChildRunID).Take(&receipt).Error; err != nil {
-		return domain.Run{}, mysqlChildIdentityError(err)
-	}
-	if receipt.ParentRunID != parent.ID || receipt.ParentNodeID != node.NodeID || receipt.Attempt <= 0 || receipt.Attempt > node.Attempt ||
-		receipt.ProjectID != l.proof.ProjectID || receipt.WorkflowID != workflowID || receipt.WorkspaceRunID != parent.ID || receipt.CreatedAt.IsZero() ||
-		receipt.VerifiedStageSHA256 != l.proof.VerifiedStageSHA256 || receipt.RunReadbackSHA256 != l.proof.RunReadbackSHA256 ||
-		receipt.ChildRunID != node.ChildRunID || receipt.ChildRunID != runstore.NativeRunnerChildRunID(parent.ID, node.NodeID, receipt.Attempt) {
-		return domain.Run{}, runstore.ErrRunChildConflict
-	}
-	row, err := l.runs.takeRunForUpdate(tx, receipt.ChildRunID)
+func (l *MySQLNativeFamilyChildLifecycle) readAttached(tx *gorm.DB, root, parent domain.Run, node domain.NodeRun, workflowID string) (domain.Run, error) {
+	row, err := l.runs.takeRunForUpdate(tx, node.ChildRunID)
 	if err != nil {
 		return domain.Run{}, mysqlChildIdentityError(err)
 	}
 	child := runFromRow(row)
-	if row.QuotaParentRunID == nil || *row.QuotaParentRunID != parent.ID || row.QuotaProjectID == nil || *row.QuotaProjectID != receipt.ProjectID ||
-		child.ID != receipt.ChildRunID ||
-		child.ExecutionContext.RunID != child.ID || child.ExecutionContext.ParentNodeID != node.NodeID ||
-		child.WorkflowID != workflowID || child.WorkflowSnapshot.ID != workflowID ||
-		!child.CreatedAt.Equal(receipt.CreatedAt) || !mysqlChildWorkspaceMatches(parent, child) {
-		return domain.Run{}, runstore.ErrRunChildConflict
+	if err := l.checkFamilyChildAttachment(tx, root, parent, node, workflowID, row, child); err != nil {
+		return domain.Run{}, err
 	}
 	if err := l.runs.loadRunNodesFrom(tx, &child); err != nil {
 		return domain.Run{}, err
@@ -301,7 +383,30 @@ func (l *MySQLNativeFamilyChildLifecycle) readAttached(tx *gorm.DB, parent domai
 	return child, nil
 }
 
-func validMySQLDirectChildProposal(run domain.Run) bool {
+func (l *MySQLNativeFamilyChildLifecycle) checkFamilyChildAttachment(tx *gorm.DB, root, parent domain.Run, node domain.NodeRun,
+	workflowID string, row runRow, child domain.Run,
+) error {
+	if node.ChildRunID == "" || child.ID != node.ChildRunID || mysqlFamilyParentID(row) != parent.ID ||
+		row.QuotaProjectID == nil || *row.QuotaProjectID != l.proof.ProjectID ||
+		child.ExecutionContext.RunID != child.ID || child.ExecutionContext.ParentNodeID != node.NodeID ||
+		child.WorkflowID != workflowID || child.WorkflowSnapshot.ID != workflowID || !mysqlChildWorkspaceMatches(root, parent, child) {
+		return runstore.ErrRunChildConflict
+	}
+	var receipt mysqlNativeFamilyAttempt
+	if err := l.runs.locking(tx).Where("child_run_id = ?", child.ID).Take(&receipt).Error; err != nil {
+		return mysqlChildIdentityError(err)
+	}
+	if receipt.ParentRunID != parent.ID || receipt.ParentNodeID != node.NodeID || receipt.Attempt <= 0 || receipt.Attempt > node.Attempt ||
+		receipt.ProjectID != l.proof.ProjectID || receipt.WorkflowID != workflowID || receipt.WorkspaceRunID != root.ID ||
+		receipt.CreatedAt.IsZero() || !child.CreatedAt.Equal(receipt.CreatedAt) ||
+		receipt.VerifiedStageSHA256 != l.proof.VerifiedStageSHA256 || receipt.RunReadbackSHA256 != l.proof.RunReadbackSHA256 ||
+		receipt.ChildRunID != child.ID || receipt.ChildRunID != runstore.NativeRunnerChildRunID(parent.ID, node.NodeID, receipt.Attempt) {
+		return runstore.ErrRunChildConflict
+	}
+	return nil
+}
+
+func validMySQLChildProposal(run domain.Run) bool {
 	if run.Kind != "" || run.Status != "running" || run.WorkflowID == "" || run.WorkflowID == domain.FreeCollaborationWorkflowID ||
 		run.WorkflowSnapshot.ID != run.WorkflowID ||
 		run.WorkflowSnapshot.Generic || len(run.Nodes) != len(run.WorkflowSnapshot.Nodes) || len(run.Logs) != 0 || len(run.Telemetry) != 0 ||
@@ -319,18 +424,18 @@ func validMySQLDirectChildProposal(run domain.Run) bool {
 	return true
 }
 
-func mysqlChildWorkspaceMatches(parent, child domain.Run) bool {
-	root, scope := parent.ExecutionContext, child.ExecutionContext
-	return scope.ParentRunID == parent.ID && scope.WorkspaceRunID == parent.ID && scope.ProjectID == root.ProjectID &&
+func mysqlChildWorkspaceMatches(rootRun, parent, child domain.Run) bool {
+	root, scope := rootRun.ExecutionContext, child.ExecutionContext
+	return scope.ParentRunID == parent.ID && scope.WorkspaceRunID == rootRun.ID && scope.ProjectID == root.ProjectID &&
 		scope.ResponsibleUserID == root.ResponsibleUserID && scope.ExecutionRunnerID == root.ExecutionRunnerID &&
 		scope.TraceID == root.TraceID && scope.ExecutionMode == root.ExecutionMode && scope.ExecutionPool == root.ExecutionPool &&
 		scope.ExecutionPinned == root.ExecutionPinned && scope.RunnerWorkspaceLayout == root.RunnerWorkspaceLayout &&
 		scope.Purpose == root.Purpose && scope.IssueID == root.IssueID && scope.IssueNumber == root.IssueNumber && scope.TaskID == root.TaskID &&
 		scope.SharedScheduleID == root.SharedScheduleID && scope.SharedScheduleVersion == root.SharedScheduleVersion &&
 		scope.ScheduleJobID == root.ScheduleJobID && scope.EvolutionReplayID == root.EvolutionReplayID &&
-		child.WorkflowSnapshot.SandboxProfileID == parent.WorkflowSnapshot.SandboxProfileID &&
-		reflect.DeepEqual(child.WorkflowSnapshot.SandboxSnapshot, parent.WorkflowSnapshot.SandboxSnapshot) &&
-		slices.Equal(child.RepositoryContexts(), parent.RepositoryContexts())
+		child.WorkflowSnapshot.SandboxProfileID == rootRun.WorkflowSnapshot.SandboxProfileID &&
+		reflect.DeepEqual(child.WorkflowSnapshot.SandboxSnapshot, rootRun.WorkflowSnapshot.SandboxSnapshot) &&
+		slices.Equal(child.RepositoryContexts(), rootRun.RepositoryContexts())
 }
 
 func mysqlChildIdentityError(err error) error {

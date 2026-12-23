@@ -285,6 +285,56 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if attached, err := children.ReadAttachedChildRun(ctx, rootID, nodeID, current.ID, owner, 1, 2); err != nil || attached.ID != current.ID {
 		t.Fatalf("SQL child recovery lost the new current attachment: %v", err)
 	}
+	const nestedOwner = "sql-family-nested-fixture-worker"
+	if err := store.TryAcquireRunLease(current.ID, nestedOwner, current.Generation, time.Minute); err != nil {
+		t.Fatalf("could not acquire the nested SQL parent lease: %v", err)
+	}
+	current, err = store.RunWithNodes(current.ID)
+	if err != nil || current.Nodes[node] == nil {
+		t.Fatalf("could not read the nested SQL parent: %v", err)
+	}
+	current.Nodes[node].Status, current.Nodes[node].Attempt = "running", 1
+	if err := store.PutRunAtRevision(current, current.Revision); err != nil {
+		t.Fatalf("could not start the nested SQL parent node: %v", err)
+	}
+	leafWorkflow, found, err := store.WorkflowContext(ctx, childWorkflow.Nodes[0].SOPWorkflowID)
+	if err != nil || !found || len(leafWorkflow.Nodes) != 1 {
+		t.Fatalf("could not read the restored nested workflow: %v", err)
+	}
+	leafNode := leafWorkflow.Nodes[0].ID
+	leaf := domain.Run{WorkflowID: leafWorkflow.ID, WorkflowSnapshot: leafWorkflow, Status: "running",
+		ExecutionContext: current.ExecutionContext, Nodes: map[string]*domain.NodeRun{leafNode: {NodeID: leafNode, Status: "pending"}}}
+	leaf.ExecutionContext.ParentRunID, leaf.ExecutionContext.ParentNodeID = current.ID, node
+	wrongWorkspace := leaf
+	wrongWorkspace.ExecutionContext.WorkspaceRunID = current.ID
+	if _, _, err := children.CreateOrAttachChildRun(ctx, wrongWorkspace, nestedOwner, current.Generation, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("grandchild publication accepted the parent as workspace owner: %v", err)
+	}
+	grandchild, created, err := children.CreateOrAttachChildRun(ctx, leaf, nestedOwner, current.Generation, 1)
+	grandchildID := runstore.NativeRunnerChildRunID(current.ID, node, 1)
+	if err != nil || !created || grandchild.ID != grandchildID || grandchild.ExecutionContext.WorkspaceRunID != rootID {
+		t.Fatalf("nested SQL publication lost the root workspace or immediate parent: %v", err)
+	}
+	setParentAttempt(2, "")
+	if _, err := children.ReadAttachedChildRun(ctx, current.ID, node, grandchildID, nestedOwner, current.Generation, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("grandchild recovered after the ancestor attachment was detached: %v", err)
+	}
+	setParentAttempt(3, current.ID)
+	if attached, err := children.ReadAttachedChildRun(ctx, current.ID, node, grandchildID, nestedOwner, current.Generation, 1); err != nil || attached.ID != grandchildID {
+		t.Fatalf("SQL recovery did not follow the retained ancestor across attempts: %v", err)
+	}
+	var grandchildRows int
+	if err := target.admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` a
+		JOIN runs c ON c.id=a.child_run_id AND c.quota_parent_run_id=a.parent_run_id AND c.quota_project_id=a.project_id
+		WHERE a.child_run_id=? AND a.parent_run_id=? AND a.parent_node_id=? AND a.workspace_run_id=?
+		AND a.verified_stage_sha256=? AND a.run_readback_sha256=?
+		AND JSON_UNQUOTE(JSON_EXTRACT(c.execution_context,'$.workspaceRunId'))=?
+		AND NOT EXISTS(SELECT 1 FROM run_dispatch_keys d WHERE d.run_id=c.id)`,
+		grandchildID, current.ID, node, rootID, receipt.VerifiedStageSHA256, receipt.RunReadbackSHA256, rootID).Scan(&grandchildRows); err != nil || grandchildRows != 1 {
+		t.Fatalf("SQL grandchild has no independent matching publication receipt: %v", err)
+	}
+	t.Log("mongo_native_family_sql_grandchild=published_with_root_workspace_and_ancestor_fence")
+
 	var currentRows, historicalRows, archiveRows int
 	if err := target.admin.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(a.attempt=2 AND a.child_run_id=?),0), COALESCE(SUM(a.attempt=1 AND a.child_run_id=?),0),

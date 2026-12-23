@@ -23,7 +23,7 @@ import (
 const (
 	runChildren     = "execution_run_children"
 	nestedRunPrefix = runstore.NativeRunnerChildRunPrefix
-	maxSOPLineage   = 6
+	maxSOPLineage   = runstore.NativeRunnerChildMaxLineage
 )
 
 var _ runstore.ChildLifecycle = (*FixedTargetLifecycle)(nil)

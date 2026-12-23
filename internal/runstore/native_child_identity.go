@@ -7,7 +7,10 @@ import (
 	"fmt"
 )
 
-const NativeRunnerChildRunPrefix = "run-sop-"
+const (
+	NativeRunnerChildRunPrefix  = "run-sop-"
+	NativeRunnerChildMaxLineage = 6
+)
 
 // NativeRunnerChildRunID is the durable identity of a native SOP publication
 // attempt across execution stores.

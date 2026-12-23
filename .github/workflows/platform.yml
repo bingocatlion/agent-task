@@ -877,6 +877,7 @@ jobs:
                   .settled_family_handoff_preflight_without_authorization and
                   .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
                   .native_family_sql_child_publication_without_authorization and
+                  .native_family_sql_grandchild_publication_without_authorization and
                   .fenced_native_family_return_plan_failure == null and
                   .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"]' "$artifact/test-summary.json"
                 ;;

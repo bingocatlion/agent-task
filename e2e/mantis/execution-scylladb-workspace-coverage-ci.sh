@@ -15,7 +15,7 @@ case "$mode" in
   rework) selector=TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint ;;
   worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
   git-checkout) selector=TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS ;;
-  insight-boundary) selector=TestScyllaExecutionBinaryKeepsInsightHTTPClosedBeforeManagementAuthority ;;
+  insight-boundary) selector=TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement ;;
   *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -115,7 +115,7 @@ actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
 cases = {selector: actions}
 if mode == "insight-boundary":
-    cases.update({selector + "/" + suffix: Counter() for suffix in ("ordinary", "with_project_history")})
+    cases.update({selector + "/" + suffix: Counter() for suffix in ("ordinary", "with_project_history", "with_management")})
 authenticated_checkouts = 0
 worker_read_errors = set()
 pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test)\.go:(\d+):")

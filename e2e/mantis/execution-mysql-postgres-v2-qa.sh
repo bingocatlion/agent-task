@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|insight-replay]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts|space-timeline|insight-replay]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
@@ -13,9 +13,10 @@ relational_contract=''
 case "$mode" in
   stage) handoff_mode='' ;;
   space-artifacts) handoff_mode='' ; relational_contract=space-artifact-contract ;;
+  space-timeline) handoff_mode='' ; relational_contract=space-timeline-contract ;;
   insight-replay) handoff_mode='' ; relational_contract=insight-replay-contract ;;
   authorize|abort) handoff_mode=$mode ;;
-  *) printf 'Choose stage, authorize, abort, space-artifacts, or insight-replay.\n' >&2; exit 2 ;;
+  *) printf 'Choose stage, authorize, abort, space-artifacts, space-timeline, or insight-replay.\n' >&2; exit 2 ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -240,6 +241,11 @@ if [[ -n $relational_contract ]]; then
       TestSpaceFeaturesArtifactsRawAndPublishing TestSpaceFeaturesLanesCatalogFlowAndUsage)
     export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_MYSQL_DSN="$contract_mysql_dsn"
     export MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_POSTGRES_DSN="$contract_postgres_dsn"
+  elif [[ $mode == space-timeline ]]; then
+    tests=(TestSQLiteSpaceTimelineContract TestMySQLSpaceTimelineContract TestPostgresSpaceTimelineContract
+      TestSpaceTimelineRoutesScopeAndStorageFailures TestSpaceFeaturesThreadsMessagesAndDefaults)
+    export MANTIS_EXECUTION_TEST_SPACE_TIMELINE_MYSQL_DSN="$contract_mysql_dsn"
+    export MANTIS_EXECUTION_TEST_SPACE_TIMELINE_POSTGRES_DSN="$contract_postgres_dsn"
   else
     tests=(TestSQLiteInsightReplayContract TestMySQLInsightReplayContract TestPostgresInsightReplayContract
       TestInsightsValidationAndHTTP TestInsightIngressPermissionsAndValidation)

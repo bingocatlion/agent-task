@@ -18,6 +18,7 @@
   - 候选 bd9c1134 的 13 项定向回归通过。LOOP 详情和诊断按所选执行库读取人工评测与自动检测。双 SQLite 夹具注入同 ID 的主库记录，详情仍显示所选库的检测结果。执行库的评测表失效时，列表、详情和诊断均返回 503，已有问题保持原状态。 [双库及兼容回归](https://github.com/bingocatlion/agent-task/actions/runs/51331764682)
   - 候选 27c926ce 的 17 项回归通过。进化问题详情从所选执行库回查原 Run 与需求，核对兼容的历史需求归属。迁出项目和仅存在于主库的同 ID 记录只显示不可用占位。执行库读取失败时返回 503。 [问题详情及兼容回归](https://github.com/bingocatlion/agent-task/actions/runs/51333526330)
   - 候选 eab86e51 的 19 项回归通过。发布后的观察样本批量按所选 LOOP 目录读取，排除已迁出和主库独有流程。目录不可读时发布不改变提案状态，灰度和自动回滚兼容用例通过。 [发布与观察复验](https://github.com/bingocatlion/agent-task/actions/runs/51335177685)
+  - 候选 513bd374 的 23 项回归通过。反馈和回归样本按所选执行库的 Run 和历史需求归属定位。只读成员可提交反馈，删除样本返回 403。只在主库存在的 Run 返回 404，所选库读失败返回 503，原反馈与样本仍可核对。首轮失败来自测试夹具替换成员时缺少当前成员版本，已按实际更新流程修正。 [双库及兼容复验](https://github.com/bingocatlion/agent-task/actions/runs/51337724109) [首轮结果](https://github.com/bingocatlion/agent-task/actions/runs/51336405045)
 - [x] 2.2 Add execution-specific migration manifests, audit history, locks and Makefile operations.
 - [x] 2.3 Add SQLite and PostgreSQL adapters, production startup options and backup/restore verification.
 - [x] 2.4 Verify the bundled desktop install using separate execution and Hub SQLite files.

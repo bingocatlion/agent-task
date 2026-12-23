@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [scylla-business-run-catalog]
     env:
-      SOURCE_COMMIT: c7d1d11ee529726bb9991bccab6737778d751547
+      SOURCE_COMMIT: 1d58004a10dbd73bf72a2446dcadcb1e9af28bc2
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1

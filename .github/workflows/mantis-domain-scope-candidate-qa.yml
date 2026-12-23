@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CANDIDATE: d0f946787e22faa4f190b059766183ad52852e28
+  CANDIDATE: 848ebd2e644ad2d79be79fa1a206582d6d564b4b
 
 jobs:
   sqlite-scope:
@@ -60,17 +60,20 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
-      - name: Exercise the HTTP report error and thirteen ScyllaDB storage test cases
+      - name: Exercise the HTTP report error and fourteen ScyllaDB storage test cases
         run: |
           go test -mod=readonly -json -p=2 -count=1 -timeout=3m ./internal/httpapi \
-            -run '^TestBusinessReportInjectedScope$' > "$RUNNER_TEMP/http-scope.jsonl"
-          jq -se '[.[] | select(.Action == "pass" and .Test == "TestBusinessReportInjectedScope")] | length == 1' \
-            "$RUNNER_TEMP/http-scope.jsonl"
+            -run '^Test(BusinessReportInjectedScope|InsightsValidationAndHTTP|InsightIngressPermissionsAndValidation|InsightUsageContract|ValidateInsightUsageAmounts|ValidateInsightExecutionDuplicateBeforeAmounts)$' \
+            > "$RUNNER_TEMP/http-scope.jsonl"
+          jq -se '[.[] | select(.Action == "pass") | .Test] as $passes |
+            ["TestBusinessReportInjectedScope","TestInsightsValidationAndHTTP","TestInsightIngressPermissionsAndValidation","TestInsightUsageContract",
+             "TestValidateInsightUsageAmounts","TestValidateInsightExecutionDuplicateBeforeAmounts"] |
+            all(. as $name | [$passes[] | select(. == $name)] | length == 1)' "$RUNNER_TEMP/http-scope.jsonl"
           evidence="$RUNNER_TEMP/business-domain-evidence"
           bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" business-domains
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"
           grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          jq -e '.passed == 13 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
+          jq -e '.passed == 14 and .optional_skip_events == 0 and .required_test_passed' "$evidence/test-summary.json"
           grep -Fx "commit=$CANDIDATE" "$evidence/provenance.txt"
       - name: Upload only sanitized fixture evidence
         if: ${{ !cancelled() }}

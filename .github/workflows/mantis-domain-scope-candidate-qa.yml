@@ -118,6 +118,43 @@ jobs:
         run: |
           evidence="$RUNNER_TEMP/insight-replay-evidence"
           bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
+      - name: Verify frozen Insight flag and approval validation
+        if: ${{ matrix.mode == 'insight-http-empty' }}
+        shell: bash
+        run: |
+          summary="$RUNNER_TEMP/insight-replay-evidence/unit-summary.json"
+          go test -mod=readonly -p=2 -json -count=1 -timeout=2m ./cmd/agentflow \
+            -run '^TestMySQLMongoFrozenInsightIdentityExport(Flags|ApprovalBytes)$' \
+            | python3 -c '
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          package = "agentflow/cmd/agentflow"
+          tests = {name: Counter() for name in (
+              "TestMySQLMongoFrozenInsightIdentityExportFlags",
+              "TestMySQLMongoFrozenInsightIdentityExportApprovalBytes",
+          )}
+          package_events = Counter()
+          for line in sys.stdin:
+              row = json.loads(line)
+              action, name = row.get("Action"), row.get("Test")
+              if row.get("Package") != package or action not in {"run", "pass", "skip", "fail"}:
+                  continue
+              if name in tests:
+                  tests[name][action] += 1
+              elif name is None:
+                  package_events[action] += 1
+              elif "/" not in name or name.split("/", 1)[0] not in tests or action in {"skip", "fail"}:
+                  sys.exit("Unexpected or incomplete frozen Insight unit test")
+          if any(events != {"run": 1, "pass": 1} for events in tests.values()) or package_events != {"pass": 1}:
+              sys.exit("Both exact frozen Insight unit tests must pass once")
+          Path(sys.argv[1]).write_text(json.dumps(tests, indent=2) + "\n", encoding="utf-8")
+          ' "$summary"
+      - name: Bind authenticated replay to this candidate
+        run: |
+          evidence="$RUNNER_TEMP/insight-replay-evidence"
           printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
           go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
           python3 -B scripts/verify-mantis-mongodb-history-coverage.py "$evidence" \

@@ -1,0 +1,82 @@
+{
+  "platform": {
+    "source_revision": "21759a4b438380bf4d5d32d01df6afea32199bbd",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283",
+    "completion": "failure",
+    "mongo_insight_http": {
+      "passed": true,
+      "cleanup_exit": 0,
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158401045045"
+    },
+    "scylla_closed_http_lineages": {
+      "cases": {
+        "ordinary": {
+          "run": 1,
+          "pass": 1
+        },
+        "with_project_history": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "cleanup_exit": 0,
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158401045007"
+    },
+    "relational_artifact_workbench": {
+      "passed": true,
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158401045083"
+    },
+    "core_scan": {
+      "synthetic_dispatch_key_findings": 3,
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158401044527"
+    },
+    "go_statement_gate": {
+      "reached": false,
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158415413817"
+    }
+  },
+  "insight_relational_exact_replay": {
+    "source_revision": "44d832cb0bc7dc90b93df4dbecdeb9ab46efdecd",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51280843195/job/158407847057",
+    "passed": [
+      "TestInsightIngressPermissionsAndValidation",
+      "TestInsightsValidationAndHTTP",
+      "TestMySQLInsightReplayContract",
+      "TestPostgresInsightReplayContract",
+      "TestSQLiteInsightReplayContract"
+    ],
+    "failed": [],
+    "skipped": [],
+    "cleanup_exit": 0
+  },
+  "postgres_reverse_handoff": {
+    "original": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51278783283/job/158401045075",
+      "verified": false,
+      "failure_locations": [
+        "execution_migration_batch_test.go:357",
+        "execution_migration_batch_test.go:57"
+      ],
+      "handoff_witnesses": 0,
+      "cleanup_exit": 0
+    },
+    "isolated_retry": {
+      "source_revision": "4721f0fbe0459e5490733edf6b30f78e8af17ad5",
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51281987633/job/158411646782",
+      "verified": true,
+      "handoff_witnesses": 1,
+      "cleanup_exit": 0
+    },
+    "original_cause_proven": false
+  },
+  "capacity_test_fixture_scan": {
+    "source_revision_short": "c118b701",
+    "local_gitleaks_version": "8.30.1",
+    "sparse_source_findings": 0,
+    "local_node_regressions_passed": 21
+  },
+  "candidate_contract_run": {
+    "source_revision": "1a10e6a7c582a6cc90805842dcb5ace6264b739e",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960"
+  }
+}

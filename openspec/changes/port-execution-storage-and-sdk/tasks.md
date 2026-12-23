@@ -44,6 +44,7 @@
   - 候选 a73883d8 加入项目级原生执行证据读取。它复核需求清单、权限和执行版本。证据不完整或超出单次核验范围时，整次读取失败。MR 与 Insight 的交付归因仍待补齐。ScyllaDB 单节点专项通过 12 项，无跳过，已清理夹具。 [项目证据回执](scylladb-a73883d8-native-project-evidence-receipt.json)
   - 候选 d0f94678 加入 ScyllaDB Insight 来源登记。凭据仅存摘要，撤销后保留来源历史。两种目录迁移均通过，单节点专项合计 13 项，无跳过。 [来源登记回执](scylladb-d0f94678-insight-source-registry-receipt.json)
   - 候选 848ebd2e 在同一来源分区写入执行事实和两个幂等凭据。写入同步核验撤销状态和数据库时间。两种迁移路径与原 HTTP 校验已通过 CI。项目级计数、分页与公开上报仍待完成。 [执行写入回执](scylladb-848ebd2e-insight-execution-write-receipt.json)
+  - 候选 db6e44fb 增加单来源 Insight 历史核验。读取按序逐页核对原记录与两套幂等凭据，在返回前再次复核项目权限和来源版本。缺少完整性证据的历史拒绝返回。两条迁移链路及错项目、撤销、缺记录和冲突凭据均纳入回归。单节点真库专项的 15 项用例全部通过，无跳过，夹具已清理。项目级汇总与公开 API 继续开发。 [同提交真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51267447011/job/158363892353)
   - ScyllaDB 业务域报告需要带预留的跨分区归属变更和可恢复审计。方案已明确目录版本、分页授权、原生 MR 与 Insight 证据以及 RF3 验收。 [报表交付方案](scylladb-business-domain-parity.md)
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)
@@ -80,6 +81,7 @@
   - 两轮物理测试中，第一轮 12 项达到或超过 150 ms，均触发 Runner 版本变化重读。第二轮有 13 项，其中 12 项触发重读。候选 65552eb7 将更新后的 Runner 快照用于下一轮派发授权检查。每轮仍重新校验项目、账户和 Runner 版本。关闭阶段会读取完整 Runner 投影。容量收益仍需与匹配制品实测。候选的四项 Runner 授权竞态已通过单节点真库测试，无跳过，夹具已清理。控制组和候选的 Linux 制品均已构建并核对提交。 [逐请求统计](scylladb-physical-dispatch-retry-tail-receipt.json) [授权竞态与对照制品](https://github.com/bingocatlion/agent-task/actions/runs/51250297812)
   - 候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。MongoDB 单成员专项通过三项，覆盖权限撤销、混合重放和事务回滚。 [专项回执](mongodb-a73883d8-fixed-dispatch-fence-receipt.json) [容量制品](https://github.com/bingocatlion/agent-task/actions/runs/51253214086)
   - 候选 65552eb7 通过三台物理 ScyllaDB RF3 对照。两轮新建派发 p95 为 116.978 和 127.734 ms，p99 为 119.909 和 130.603 ms。四轮 400 项原运行均由真实 Runner 结算。故障恢复读回并结算 201 项，原节点身份和 Writer 进程一致。测试令牌已撤销，三机夹具已清理。 [容量和恢复回执](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
+  - 候选 a73883d8 在三台独立 ECS 的 MongoDB 8.0.32 副本集完成 ABBA 对照。每轮新建 100 项，并发 20，服务端新建派发 p95 依次为 97.839、92.003、102.910、98.024 ms。候选两轮同键重放 p95 为 17.005、16.859 ms。四轮 400 项及额外 24 项预热均由同一真实 Runner 按原 ID 结算。候选第二轮有 8 项达到或超过 100 ms，容量门禁继续开放。排在该轮 p95 的请求，Runner 准入队列占 66.625 ms，MongoDB 事务占 11.645 ms，服务端其余阶段占 24.640 ms。计时排除客户端及 WireGuard 往返，保留 TLS 和多数派写入，未增加缓存依赖。停主后其他成员接管，失去多数派时四类请求返回 503。恢复后同一 Writer 和 Runner 核对 102 项，其中 100 项来自候选原批次。测试令牌已撤销，三机夹具与制品缓存已清理。 [容量和恢复回执](mongodb-a73883d8-physical-capacity-and-recovery-receipt.json)
   - 候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.

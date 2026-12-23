@@ -1,0 +1,695 @@
+{
+  "backend": "mongodb",
+  "control": "65552eb77017ac303c1957aaecf1a655e727e268",
+  "candidate": "a73883d86fbfd57bdc6fc918e37fda3bcf649f85",
+  "job": "mantis-native-mongo-1798006683",
+  "service_metric": "execution_system; the client and WireGuard round trip are excluded",
+  "physical_topology": "three Ubuntu ECS physical members, database TLS, writer and native Runner on Server3",
+  "write_p95_strict_ms": 100,
+  "write_p99_strict_ms": null,
+  "rounds": [
+    {
+      "round": "round-1",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 97.839,
+          "service_p99_ms": 108.31,
+          "passed": true,
+          "p95_client_overhead_ms": 5.794,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 63.948,
+            "execution_dispatch_mongo_transaction": 16.717
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 15.658,
+          "service_p99_ms": 17.232,
+          "passed": true,
+          "p95_client_overhead_ms": 11.805,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "3e803ce6c2e126f5febb120ca3a533fd78973b048fd57be4e42f43f04c9348b2",
+      "settlement_sha256": "78418f3461fc4b8644a8d82e065def9873cd70402f11385a2bdd485c303e62ed"
+    },
+    {
+      "round": "round-2",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 92.003,
+          "service_p99_ms": 95.409,
+          "passed": true,
+          "p95_client_overhead_ms": 5.309,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 60.915,
+            "execution_dispatch_mongo_transaction": 13.803
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 17.005,
+          "service_p99_ms": 19.119,
+          "passed": true,
+          "p95_client_overhead_ms": 10.892,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "4539f2f8b4035d373adffcaaf6b1795012cba6c5ccb84decc9a4d0b8ea14ea56",
+      "settlement_sha256": "28515c5ff171f9e2f8c2e7baabc05c9131ce256d4746e3849a9dcef28fbffae9"
+    },
+    {
+      "round": "round-3",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 102.91,
+          "service_p99_ms": 118.382,
+          "passed": false,
+          "p95_client_overhead_ms": 7.737,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 66.782,
+            "execution_dispatch_mongo_transaction": 17.005
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 16.859,
+          "service_p99_ms": 18.921,
+          "passed": true,
+          "p95_client_overhead_ms": 11.369,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "bb3e7bb79df917cfacb0a85dbb9e7870eca9e07c819a691d90bc045dd7c0b549",
+      "settlement_sha256": "e0f1568ad7207f7a69f31b42f6eb83c9a4d07115e96eed1bc72c5bae8d80dbba"
+    },
+    {
+      "round": "round-4",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 98.024,
+          "service_p99_ms": 109.715,
+          "passed": true,
+          "p95_client_overhead_ms": 5.133,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_mongo_admission_wait": 64.814,
+            "execution_dispatch_mongo_transaction": 19.223
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 18.372,
+          "service_p99_ms": 19.465,
+          "passed": true,
+          "p95_client_overhead_ms": 11.449,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "d80877737ede4623ff4fd1f444418d764fadd5b38151cf704043979d7a228de8",
+      "settlement_sha256": "592d9f95c84b583dd4c80386284c240534c7120919195ae5937c9868dfa819f5"
+    }
+  ],
+  "native_original_runs": 400,
+  "candidate_capacity_passed": false,
+  "recovery_verified": true,
+  "recovery_result": {
+    "previous_primary_replaced": true,
+    "three_original_members_ready_after_recovery": true,
+    "same_writer_and_runner": true,
+    "original_candidate_runs": 100,
+    "canary_runs": 1,
+    "recovery_probe_runs": 1,
+    "native_settled": 102,
+    "verified_minority_operations": [
+      {
+        "operation": "prior_lookup",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "probe_lookup",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "prior_replay",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      },
+      {
+        "operation": "probe_dispatch",
+        "http_status": 503,
+        "response_kind": "credential_lookup_unavailable"
+      }
+    ],
+    "recovered_summary": {
+      "read_run": {
+        "attempted": 101,
+        "verified": 101,
+        "service": {
+          "samples": 101,
+          "p50_ms": 10.083,
+          "p95_ms": 27.816,
+          "p99_ms": 30.24,
+          "max_ms": 30.423
+        },
+        "client_round_trip": {
+          "samples": 101,
+          "p50_ms": 16.88891000000001,
+          "p95_ms": 53.77805000000001,
+          "p99_ms": 55.605556,
+          "max_ms": 64.274951
+        }
+      },
+      "read_dispatch_key": {
+        "attempted": 101,
+        "verified": 101,
+        "service": {
+          "samples": 101,
+          "p50_ms": 10.64,
+          "p95_ms": 20.661,
+          "p99_ms": 22.523,
+          "max_ms": 25.656
+        },
+        "client_round_trip": {
+          "samples": 101,
+          "p50_ms": 17.920109999999994,
+          "p95_ms": 29.026386999999986,
+          "p99_ms": 30.957597000000007,
+          "max_ms": 31.495959
+        }
+      },
+      "probe_absence": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 1.303,
+          "p95_ms": 1.303,
+          "p99_ms": 1.303,
+          "max_ms": 1.303
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 2.021765999999957,
+          "p95_ms": 2.021765999999957,
+          "p99_ms": 2.021765999999957,
+          "max_ms": 2.021765999999957
+        }
+      },
+      "prior_replay": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 4.773,
+          "p95_ms": 4.773,
+          "p99_ms": 4.773,
+          "max_ms": 4.773
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 7.135151000000008,
+          "p95_ms": 7.135151000000008,
+          "p99_ms": 7.135151000000008,
+          "max_ms": 7.135151000000008
+        }
+      },
+      "probe_dispatch": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 13.233,
+          "p95_ms": 13.233,
+          "p99_ms": 13.233,
+          "max_ms": 13.233
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 14.405329999999992,
+          "p95_ms": 14.405329999999992,
+          "p99_ms": 14.405329999999992,
+          "max_ms": 14.405329999999992
+        }
+      },
+      "probe_replay": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 3.601,
+          "p95_ms": 3.601,
+          "p99_ms": 3.601,
+          "max_ms": 3.601
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 4.633805999999993,
+          "p95_ms": 4.633805999999993,
+          "p99_ms": 4.633805999999993,
+          "max_ms": 4.633805999999993
+        }
+      },
+      "probe_read_run": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 2.626,
+          "p95_ms": 2.626,
+          "p99_ms": 2.626,
+          "max_ms": 2.626
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 3.397899999999993,
+          "p95_ms": 3.397899999999993,
+          "p99_ms": 3.397899999999993,
+          "max_ms": 3.397899999999993
+        }
+      },
+      "probe_read_dispatch_key": {
+        "attempted": 1,
+        "verified": 1,
+        "service": {
+          "samples": 1,
+          "p50_ms": 2.218,
+          "p95_ms": 2.218,
+          "p99_ms": 2.218,
+          "max_ms": 2.218
+        },
+        "client_round_trip": {
+          "samples": 1,
+          "p50_ms": 3.618347999999969,
+          "p95_ms": 3.618347999999969,
+          "p99_ms": 3.618347999999969,
+          "max_ms": 3.618347999999969
+        }
+      },
+      "native_settlement": {
+        "attempted": 102,
+        "verified": 102,
+        "service": {
+          "samples": 102,
+          "p50_ms": 9.194,
+          "p95_ms": 12.387,
+          "p99_ms": 13.298,
+          "max_ms": 13.447
+        },
+        "client_round_trip": {
+          "samples": 102,
+          "p50_ms": 15.226562000000001,
+          "p95_ms": 18.61030199999999,
+          "p99_ms": 19.012058000000025,
+          "max_ms": 19.105066000000022
+        }
+      }
+    }
+  },
+  "owned_cleanup_verified": true,
+  "runner_credential_revocation_verified": true,
+  "exact_package_cache_removed": true,
+  "capacity_diagnosis": {
+    "metric": "execution_system",
+    "failing_round": {
+      "label": "round-3",
+      "variant": "B",
+      "miss_count": 8,
+      "all_requests_ms": {
+        "service": {
+          "p50": 65.224,
+          "p95": 102.91,
+          "p99": 118.382
+        },
+        "queue": {
+          "p50": 31.326,
+          "p95": 66.782,
+          "p99": 78.243
+        },
+        "transaction": {
+          "p50": 9.822,
+          "p95": 17.005,
+          "p99": 19.415
+        },
+        "transaction_retry": {
+          "p50": 0,
+          "p95": 7.574,
+          "p99": 12.954
+        },
+        "remaining_service": {
+          "p50": 21.652,
+          "p95": 26.306,
+          "p99": 28.484
+        },
+        "client_overhead": {
+          "p50": 3.861,
+          "p95": 7.737,
+          "p99": 8.486
+        }
+      },
+      "all_retry_requests": 20,
+      "requests_at_or_above_threshold_ms": [
+        {
+          "service": 124.066,
+          "queue": 92.429,
+          "transaction": 5.903,
+          "transaction_retry": 0,
+          "client_overhead": 2.668,
+          "remaining_service": 25.734,
+          "stages": {
+            "execution_authentication": 1.901,
+            "prepare": 15.978,
+            "writer": 3.151,
+            "replay_lookup": 3.68,
+            "project": 0.618,
+            "workflow": 3.432,
+            "target": 5.077,
+            "engine": 106.133,
+            "engine_prepare": 5.142,
+            "engine_finalize": 2.63,
+            "mongo_admission_wait": 92.429,
+            "mongo_transaction": 5.903
+          }
+        },
+        {
+          "service": 118.382,
+          "queue": 77.085,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 4.372,
+          "remaining_service": 25.93,
+          "stages": {
+            "execution_authentication": 1.864,
+            "prepare": 17.249,
+            "writer": 1.608,
+            "replay_lookup": 4.198,
+            "project": 1.047,
+            "workflow": 4.591,
+            "target": 5.782,
+            "engine": 99.189,
+            "engine_prepare": 4.227,
+            "engine_finalize": 2.425,
+            "mongo_admission_wait": 77.085,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 117.585,
+          "queue": 78.243,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 3.618,
+          "remaining_service": 23.975,
+          "stages": {
+            "execution_authentication": 2.21,
+            "prepare": 14.575,
+            "writer": 1.508,
+            "replay_lookup": 4.516,
+            "project": 0.558,
+            "workflow": 2.969,
+            "target": 4.999,
+            "engine": 100.748,
+            "engine_prepare": 4.863,
+            "engine_finalize": 2.198,
+            "mongo_admission_wait": 78.243,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 117.554,
+          "queue": 78.237,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 3.493,
+          "remaining_service": 23.95,
+          "stages": {
+            "execution_authentication": 2.544,
+            "prepare": 15.694,
+            "writer": 2.723,
+            "replay_lookup": 4.269,
+            "project": 0.592,
+            "workflow": 3.397,
+            "target": 4.692,
+            "engine": 99.251,
+            "engine_prepare": 3.727,
+            "engine_finalize": 1.84,
+            "mongo_admission_wait": 78.237,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 103.039,
+          "queue": 66.608,
+          "transaction": 11.645,
+          "transaction_retry": 0,
+          "client_overhead": 4.797,
+          "remaining_service": 24.786,
+          "stages": {
+            "execution_authentication": 1.178,
+            "prepare": 17.386,
+            "writer": 4.624,
+            "replay_lookup": 3.23,
+            "project": 0.223,
+            "workflow": 4.659,
+            "target": 4.628,
+            "engine": 84.4,
+            "engine_prepare": 3.46,
+            "engine_finalize": 2.554,
+            "mongo_admission_wait": 66.608,
+            "mongo_admission_batch": 11.645,
+            "mongo_transaction": 11.645
+          }
+        },
+        {
+          "service": 102.91,
+          "queue": 66.625,
+          "transaction": 11.645,
+          "transaction_retry": 0,
+          "client_overhead": 4.698,
+          "remaining_service": 24.64,
+          "stages": {
+            "execution_authentication": 1.284,
+            "prepare": 16.484,
+            "writer": 2.41,
+            "replay_lookup": 5.342,
+            "project": 0.524,
+            "workflow": 3.774,
+            "target": 4.411,
+            "engine": 85.082,
+            "engine_prepare": 3.797,
+            "engine_finalize": 2.909,
+            "mongo_admission_wait": 66.625,
+            "mongo_admission_batch": 11.645,
+            "mongo_transaction": 11.645
+          }
+        },
+        {
+          "service": 102.522,
+          "queue": 66.782,
+          "transaction": 11.645,
+          "transaction_retry": 0,
+          "client_overhead": 4.903,
+          "remaining_service": 24.095,
+          "stages": {
+            "execution_authentication": 1.607,
+            "prepare": 14.953,
+            "writer": 2.644,
+            "replay_lookup": 3.428,
+            "project": 0.602,
+            "workflow": 4.922,
+            "target": 3.336,
+            "engine": 85.896,
+            "engine_prepare": 4.78,
+            "engine_finalize": 2.613,
+            "mongo_admission_wait": 66.782,
+            "mongo_admission_batch": 11.645,
+            "mongo_transaction": 11.645
+          }
+        },
+        {
+          "service": 101.049,
+          "queue": 70.479,
+          "transaction": 6.003,
+          "transaction_retry": 0,
+          "client_overhead": 2.461,
+          "remaining_service": 24.567,
+          "stages": {
+            "execution_authentication": 1.902,
+            "prepare": 18.642,
+            "writer": 1.695,
+            "replay_lookup": 4.777,
+            "project": 0.305,
+            "workflow": 4.503,
+            "target": 7.345,
+            "engine": 80.456,
+            "engine_prepare": 2.131,
+            "engine_finalize": 1.811,
+            "mongo_admission_wait": 70.479,
+            "mongo_transaction": 6.003
+          }
+        }
+      ],
+      "slowest_six_ms": [
+        {
+          "service": 124.066,
+          "queue": 92.429,
+          "transaction": 5.903,
+          "transaction_retry": 0,
+          "client_overhead": 2.668,
+          "remaining_service": 25.734,
+          "stages": {
+            "execution_authentication": 1.901,
+            "prepare": 15.978,
+            "writer": 3.151,
+            "replay_lookup": 3.68,
+            "project": 0.618,
+            "workflow": 3.432,
+            "target": 5.077,
+            "engine": 106.133,
+            "engine_prepare": 5.142,
+            "engine_finalize": 2.63,
+            "mongo_admission_wait": 92.429,
+            "mongo_transaction": 5.903
+          }
+        },
+        {
+          "service": 118.382,
+          "queue": 77.085,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 4.372,
+          "remaining_service": 25.93,
+          "stages": {
+            "execution_authentication": 1.864,
+            "prepare": 17.249,
+            "writer": 1.608,
+            "replay_lookup": 4.198,
+            "project": 1.047,
+            "workflow": 4.591,
+            "target": 5.782,
+            "engine": 99.189,
+            "engine_prepare": 4.227,
+            "engine_finalize": 2.425,
+            "mongo_admission_wait": 77.085,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 117.585,
+          "queue": 78.243,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 3.618,
+          "remaining_service": 23.975,
+          "stages": {
+            "execution_authentication": 2.21,
+            "prepare": 14.575,
+            "writer": 1.508,
+            "replay_lookup": 4.516,
+            "project": 0.558,
+            "workflow": 2.969,
+            "target": 4.999,
+            "engine": 100.748,
+            "engine_prepare": 4.863,
+            "engine_finalize": 2.198,
+            "mongo_admission_wait": 78.243,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 117.554,
+          "queue": 78.237,
+          "transaction": 15.367,
+          "transaction_retry": 6.487,
+          "client_overhead": 3.493,
+          "remaining_service": 23.95,
+          "stages": {
+            "execution_authentication": 2.544,
+            "prepare": 15.694,
+            "writer": 2.723,
+            "replay_lookup": 4.269,
+            "project": 0.592,
+            "workflow": 3.397,
+            "target": 4.692,
+            "engine": 99.251,
+            "engine_prepare": 3.727,
+            "engine_finalize": 1.84,
+            "mongo_admission_wait": 78.237,
+            "mongo_admission_batch": 15.367,
+            "mongo_transaction": 15.367,
+            "mongo_retry": 6.487
+          }
+        },
+        {
+          "service": 103.039,
+          "queue": 66.608,
+          "transaction": 11.645,
+          "transaction_retry": 0,
+          "client_overhead": 4.797,
+          "remaining_service": 24.786,
+          "stages": {
+            "execution_authentication": 1.178,
+            "prepare": 17.386,
+            "writer": 4.624,
+            "replay_lookup": 3.23,
+            "project": 0.223,
+            "workflow": 4.659,
+            "target": 4.628,
+            "engine": 84.4,
+            "engine_prepare": 3.46,
+            "engine_finalize": 2.554,
+            "mongo_admission_wait": 66.608,
+            "mongo_admission_batch": 11.645,
+            "mongo_transaction": 11.645
+          }
+        },
+        {
+          "service": 102.91,
+          "queue": 66.625,
+          "transaction": 11.645,
+          "transaction_retry": 0,
+          "client_overhead": 4.698,
+          "remaining_service": 24.64,
+          "stages": {
+            "execution_authentication": 1.284,
+            "prepare": 16.484,
+            "writer": 2.41,
+            "replay_lookup": 5.342,
+            "project": 0.524,
+            "workflow": 3.774,
+            "target": 4.411,
+            "engine": 85.082,
+            "engine_prepare": 3.797,
+            "engine_finalize": 2.909,
+            "mongo_admission_wait": 66.625,
+            "mongo_admission_batch": 11.645,
+            "mongo_transaction": 11.645
+          }
+        }
+      ]
+    }
+  }
+}

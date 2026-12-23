@@ -660,7 +660,8 @@ jobs:
             .catalog_cases.ordinary == {"run": 1, "pass": 1} and
             .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
             .catalog_cases.with_management == {"run": 1, "pass": 1} and
-            .catalog_cases.with_native_mr_observations == {"run": 1, "pass": 1}' "$insight/test-summary.json"
+            .catalog_cases.with_native_mr_observations == {"run": 1, "pass": 1} and
+            .catalog_cases.with_native_mr_discovery == {"run": 1, "pass": 1}' "$insight/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do
             workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"

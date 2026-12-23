@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -144,9 +144,10 @@ anchors = {
     "business-domains": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
     "insight-management": "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers",
     "native-mr": "TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority",
+    "native-mr-discovery": "TestScyllaExecutionNativeMRDiscoveryRecoversAuthorizedPolls",
 }
 anchor = anchors[shard]
-focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "native-mr"}
+focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "native-mr", "native-mr-discovery"}
 if shard == "enqueue":
     required = {
         anchor,
@@ -165,6 +166,8 @@ elif shard == "target-fence":
     }
 elif shard == "native-mr":
     required = {anchor}
+elif shard == "native-mr-discovery":
+    required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}
 elif shard == "insight-management":
     required = {anchor, "TestScyllaExecutionBusinessInsightEvidenceUsesOneAuthorizedWindow"}
 elif shard == "business-domains":
@@ -202,11 +205,11 @@ def write_json(filename, value):
     (evidence / filename).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def read_events(arguments, log_name, handle):
+def read_events(arguments, log_name, handle, test_target=target):
     # Test and build output can contain fixture credentials and absolute paths.
     with (evidence / (log_name + ".jsonl")).open("wb") as raw, \
          (evidence / (log_name + ".stderr.log")).open("wb") as stderr:
-        with subprocess.Popen(go + arguments + [target], stdout=subprocess.PIPE, stderr=stderr) as process:
+        with subprocess.Popen(go + arguments + [test_target], stdout=subprocess.PIPE, stderr=stderr) as process:
             for line in process.stdout:
                 raw.write(line)
                 try:
@@ -255,6 +258,7 @@ events = defaultdict(Counter)
 log_locations = defaultdict(set)
 keyspace_cleanup = defaultdict(set)
 native_mr_proof = defaultdict(set)
+native_mr_lineages = {name: Counter() for name in ("ordinary", "issue-import")}
 go_test_location = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:[0-9]{1,6}):")
 cleanup_marker = re.compile(
     r"^\s+[A-Za-z0-9_]+_test\.go:[0-9]{1,6}: ScyllaDB test keyspace cleanup (retry|failed) "
@@ -304,13 +308,15 @@ def report(event):
             log_locations[root].add(location[1])
         if cleanup := cleanup_marker.fullmatch(output):
             keyspace_cleanup[root].add(f"{cleanup[1]}:{cleanup[2]}")
-        if shard == "native-mr" and (proof := native_mr_proof_marker.fullmatch(output)):
+        if shard in {"native-mr", "native-mr-discovery"} and (proof := native_mr_proof_marker.fullmatch(output)):
             native_mr_proof[root].add(proof[1])
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
         else:
             optional_skips += 1
+    if shard == "native-mr-discovery" and root == anchor and nested in native_mr_lineages and action in {"run", "pass", "skip", "fail"}:
+        native_mr_lineages[nested][action] += 1
     if nested or action not in {"run", "pass", "fail", "skip"}:
         return
     events[root][action] += 1
@@ -346,10 +352,12 @@ summary.update(
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )
-if shard == "native-mr":
+if shard in {"native-mr", "native-mr-discovery"}:
     summary["native_mr_proof_stages"] = {
         name: sorted(native_mr_proof[name]) for name in failed if native_mr_proof[name]
     }
+if shard == "native-mr-discovery":
+    summary["native_mr_lineages"] = {name: dict(events) for name, events in native_mr_lineages.items()}
 write_json("test-summary.json", summary)
 if test_status or package_result != "pass" or missing or failed or not anchor_passed or (focused and optional_skips):
     if build_failure:
@@ -359,7 +367,43 @@ if test_status or package_result != "pass" or missing or failed or not anchor_pa
     if not anchor_passed:
         print(f"Required real test did not run and pass without skips: {anchor}")
     sys.exit(test_status or 1)
+if shard == "native-mr-discovery" and not all(events == Counter({"run": 1, "pass": 1}) for events in native_mr_lineages.values()):
+    sys.exit("Native MR discovery did not verify both catalog lineages without skips.")
 print(f"Verified real ScyllaDB PASS: {package}::{anchor}")
+if shard == "native-mr-discovery":
+    auxiliary = {
+        "tracker": ("TestDirectMRObserverChecksProviderAndLiveCredential",
+                    ("same_repository", "different_branch", "fork", "credential_rotation")),
+        "scyllaworker": ("TestFixedRunnerWorkerCannotStartNativeMRDiscovery", ()),
+    }
+    results = {}
+    for component, (test, subtests) in auxiliary.items():
+        observed = Counter()
+        cases = {test: Counter(), **{test + "/" + subtest: Counter() for subtest in subtests}}
+
+        def collect_auxiliary(event):
+            action = event.get("Action")
+            if event.get("Package") != "agentflow/internal/" + component or action not in {"run", "pass", "skip", "fail"}:
+                return
+            name = event.get("Test")
+            if name is None:
+                observed["package_" + action] += 1
+            elif name in cases:
+                cases[name][action] += 1
+            else:
+                observed["unexpected"] += 1
+
+        status = read_events(["-run", "^" + test + "$"], "native-mr-" + component, collect_auxiliary,
+                             "./internal/" + component)
+        passed = (status == 0 and observed == Counter({"package_pass": 1}) and
+                  all(events == Counter({"run": 1, "pass": 1}) for events in cases.values()))
+        results[test] = {"pass": passed, "go_exit": status, "package_events": dict(observed),
+                         "test_events": {name: dict(events) for name, events in cases.items()}}
+        print(f"{'PASS' if passed else 'FAIL'} {test}")
+    summary["native_mr_auxiliary_tests"] = results
+    write_json("test-summary.json", summary)
+    if not all(result["pass"] for result in results.values()):
+        sys.exit("Native MR tracker or worker did not run and pass without skips.")
 PY
 
 phase=profile

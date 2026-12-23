@@ -31,6 +31,7 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 		{name: "with_project_history", version: 33},
 		{name: "with_management", version: 34},
 		{name: "with_native_mr_observations", version: 35},
+		{name: "with_native_mr_discovery", version: 36},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			ctx, writer, _, keyspace := newScyllaHTTPFixtureWithin(t, 120*time.Second)
@@ -53,6 +54,11 @@ func TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement(t *testin
 			}
 			if fixture.version >= 35 {
 				if _, err := scylladb.ApplyNativeMRObservationsCatalog(ctx, writer, keyspace); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fixture.version >= 36 {
+				if _, err := scylladb.ApplyNativeMRDiscoveryCatalog(ctx, writer, keyspace); err != nil {
 					t.Fatal(err)
 				}
 			}

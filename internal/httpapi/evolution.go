@@ -1057,6 +1057,44 @@ func (h *evolutionHandlers) runProject(run domain.Run) string {
 	return domain.RunProjectID(run, issueProject)
 }
 
+// evolutionProjectRun reads the Run and its legacy Issue scope through the
+// same execution adapter. The signal and sample ledgers remain project-scoped.
+func (h *evolutionHandlers) evolutionProjectRun(c *gin.Context) (domain.Run, string, bool) {
+	id := c.Param("id")
+	var run domain.Run
+	var projectID string
+	if h.runHTTP == nil {
+		if stored, found := h.repo.RunState(id); found {
+			run, projectID = stored, h.runProject(stored)
+		}
+	} else {
+		var err error
+		run, err = h.runHTTP.RunWithNodes(id)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+			return domain.Run{}, "", false
+		}
+		if run.ID == id {
+			projectID = strings.TrimSpace(run.ExecutionContext.ProjectID)
+			if projectID == "" {
+				scope, found, err := h.runHTTP.RunAccess(id)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+					return domain.Run{}, "", false
+				}
+				if found && scope.ID == id && !scope.PersonalWorkspace {
+					projectID = scope.ProjectID
+				}
+			}
+		}
+	}
+	if run.ID == "" || run.ID != id {
+		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
+		return domain.Run{}, "", false
+	}
+	return run, projectID, true
+}
+
 func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 	var req struct {
 		NodeID string `json:"nodeId"`
@@ -1065,9 +1103,8 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 	if !decode(c, &req) {
 		return
 	}
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, projectID, ok := h.evolutionProjectRun(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
 	if run.ExecutionContext.IsEvolutionReplay() {
@@ -1079,7 +1116,6 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请写下哪里不好"})
 		return
 	}
-	projectID := h.runProject(run)
 	if projectID == "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "该运行没有所属项目"})
 		return
@@ -1096,12 +1132,10 @@ func (h *evolutionHandlers) runFeedback(c *gin.Context) {
 }
 
 func (h *evolutionHandlers) pinSample(c *gin.Context) {
-	run, ok := h.repo.RunState(c.Param("id"))
+	run, projectID, ok := h.evolutionProjectRun(c)
 	if !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "run not found"})
 		return
 	}
-	projectID := h.runProject(run)
 	if projectID == "" {
 		c.JSON(http.StatusConflict, gin.H{"error": "该运行没有所属项目"})
 		return

@@ -405,8 +405,17 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 	h.findingsM.Lock()
 	defer h.findingsM.Unlock()
 	days := evoWindowDays(strconv.Itoa(req.Days))
-	runs := h.loadWindowRuns(req.ProjectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel))
+	runs, err := h.queryEvolutionWindowRuns(req.ProjectID, days, evoMaxDiagnoseRuns)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	input, err := h.diagnoseInput(req.ProjectID, days, runs, h.repo.EvoLevel)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	found := evolution.Diagnose(input)
 	saved := make([]domain.EvoFinding, 0, len(found))
 	keep := map[string]bool{}
 	activeFindings := h.repo.EvoFindings(req.ProjectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
@@ -441,27 +450,23 @@ func (h *evolutionHandlers) diagnose(c *gin.Context) {
 }
 
 // diagnoseInput loads evals, feedback and version pins for a diagnosis.
-func (h *evolutionHandlers) diagnoseInput(projectID string, days int, runs []domain.Run, level func(kind, id string) int) evolution.DiagnoseInput {
-	evals := map[string]domain.RunEvalRecord{}
-	ids := make([]string, 0, len(runs))
-	for _, run := range runs {
-		ids = append(ids, run.ID)
-		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
-			evals[run.ID] = rec
-		}
+func (h *evolutionHandlers) diagnoseInput(projectID string, days int, runs []domain.Run, level func(kind, id string) int) (evolution.DiagnoseInput, error) {
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return evolution.DiagnoseInput{}, err
 	}
 	return evolution.DiagnoseInput{
 		ProjectID:     projectID,
 		Runs:          runs,
 		Evals:         evals,
-		SOPDetections: h.repo.SOPDetectionEvaluations(ids),
+		SOPDetections: detections,
 		Feedback:      h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days)),
 		Agent:         h.evolvableAgent,
 		Rule:          h.repo.Rule,
 		Level:         level,
 		WindowDays:    days,
 		Pins:          h.repo.RunAssetPins,
-	}
+	}, nil
 }
 
 func evoFindingQueued(items []domain.EvoQueueItem, findingID string) bool {
@@ -742,7 +747,11 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		return
 	}
 	if finding.ID == "" {
-		f, found := h.findingForAsset(req.ProjectID, asset)
+		f, found, err := h.findingForAsset(req.ProjectID, asset)
+		if err != nil {
+			respond(c, err)
+			return
+		}
 		if !found {
 			c.JSON(http.StatusConflict, gin.H{"error": "近 14 天没有该资产的失败、打回或反馈信号，没有可用来验证的样本"})
 			return

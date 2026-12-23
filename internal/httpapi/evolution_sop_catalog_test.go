@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,79 @@ func TestEvolutionSOPUsesSelectedWorkflowCatalog(t *testing.T) {
 	saved, found := env.store.EvoSOPPolicyStored(projectID, wf.ID)
 	if !found || saved.BatchSize != 11 {
 		t.Fatal("an unavailable or foreign catalog changed the project policy")
+	}
+}
+
+func TestEvolutionSOPEvaluationUsesSelectedRunStore(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	const runID = "evaluation-run-with-primary-shadow"
+	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+	wf := env.wf
+	now := time.Now().UTC()
+	run := domain.Run{
+		ID: runID, WorkflowID: wf.ID, WorkflowSnapshot: wf, Status: "succeeded",
+		ExecutionContext: domain.TelemetryContext{ProjectID: projectID},
+		CreatedAt:        now, UpdatedAt: now,
+		Nodes: map[string]*domain.NodeRun{"code": {NodeID: "code", Status: "succeeded"}},
+	}
+	seed := func(store *repo.Store, score int, summary string) {
+		t.Helper()
+		must(store.PutProject(project))
+		must(store.PutWorkflow(wf))
+		must(store.PutRun(run))
+		must(store.PutRunEval(domain.RunEvalRecord{
+			ID: "manual-evaluation", RunID: runID, Status: domain.RunEvalSucceeded,
+			Score: score, CreatedAt: now,
+		}))
+		must(store.PutRunEval(domain.RunEvalRecord{
+			ID: domain.SOPDetectionEvalID(runID), RunID: runID, Status: domain.RunEvalSucceeded,
+			SOPDetection: true, CreatedAt: now, Result: domain.RunEvalResult{Summary: summary},
+		}))
+	}
+	const selectedSummary = "selected assessment witness"
+	seed(env.store, 12, "primary assessment shadow")
+	seed(selected, 89, selectedSummary)
+	must(env.store.PutEvoFinding(domain.EvoFinding{
+		ID: "prior-open-finding", ProjectID: projectID, Status: domain.EvoFindingOpen,
+		AssetKind: domain.EvoAssetAgent, AssetID: env.agent.ID, UpdatedAt: now, CreatedAt: now,
+	}))
+
+	d := &deps{repo: env.store}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(d)
+	h := newEvolutionHandlers(d)
+	router := gin.New()
+	registerEvolutionRoutes(router, h)
+	const base = "/api/evolution/sops"
+	const query = "?projectId=" + projectID
+	detailPath := base + "/" + wf.ID + query
+	detail := requestJSONAuthed[domain.EvoSOPDetail](t, router, env.user, http.MethodGet, detailPath, nil, http.StatusOK)
+	if !strings.Contains(detail.LastRunNote, selectedSummary) {
+		t.Fatalf("detail did not use selected detection: %q", detail.LastRunNote)
+	}
+	evals, _, err := h.loadSOPRunEvals([]domain.Run{run})
+	must(err)
+	if evals[runID].Score != 89 {
+		t.Fatalf("manual evaluation from selected store missing: %+v", evals[runID])
+	}
+	must(selected.DB.Exec("ALTER TABLE run_evals RENAME TO temporarily_unavailable_run_evals").Error)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodGet, detailPath, nil, http.StatusServiceUnavailable)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodGet, base+query, nil, http.StatusServiceUnavailable)
+	requestJSONAuthed[map[string]string](t, router, env.user, http.MethodPost, "/api/evolution/diagnose",
+		map[string]string{"projectId": projectID}, http.StatusServiceUnavailable)
+	if finding, found := env.store.EvoFinding("prior-open-finding"); !found || finding.Status != domain.EvoFindingOpen {
+		t.Fatal("diagnosis with unavailable run evidence changed the existing finding")
 	}
 }

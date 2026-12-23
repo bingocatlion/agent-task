@@ -90,30 +90,37 @@ func evoDurationEnv(name string, fallback time.Duration) time.Duration {
 
 // findingForAsset reuses the asset's open finding, or diagnoses the window
 // for this asset alone and stores the result.
-func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool) {
+func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (domain.EvoFinding, bool, error) {
 	for _, f := range h.repo.EvoFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed) {
 		if f.AssetKind == asset.Kind && f.AssetID == asset.ID && !f.SelectedSOPDetection {
-			return f, true
+			return f, true, nil
 		}
 	}
 	days := evoDefaultWindowDays
-	runs := h.loadWindowRuns(projectID, days, evoMaxDiagnoseRuns)
-	found := evolution.Diagnose(h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoMaxDiagnoseRuns)
+	if err != nil {
+		return domain.EvoFinding{}, false, HTTPError{Status: http.StatusServiceUnavailable, Message: err.Error()}
+	}
+	input, err := h.diagnoseInput(projectID, days, runs, func(kind, id string) int {
 		if kind == asset.Kind && id == asset.ID {
 			return domain.EvoLevelPropose
 		}
 		return h.repo.EvoLevel(kind, id)
-	}))
+	})
+	if err != nil {
+		return domain.EvoFinding{}, false, err
+	}
+	found := evolution.Diagnose(input)
 	for _, f := range found {
 		if f.AssetKind == asset.Kind && f.AssetID == asset.ID {
 			f.ID = "evf-" + randomID()
 			if err := h.repo.PutEvoFinding(f); err != nil {
-				return domain.EvoFinding{}, false
+				return domain.EvoFinding{}, false, err
 			}
-			return f, true
+			return f, true, nil
 		}
 	}
-	return domain.EvoFinding{}, false
+	return domain.EvoFinding{}, false, nil
 }
 
 func (h *evolutionHandlers) launchProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {

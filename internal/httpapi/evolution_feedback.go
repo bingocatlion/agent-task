@@ -57,7 +57,11 @@ func (h *evolutionHandlers) feedbackFinding(run domain.Run, sig domain.EvoSignal
 	}
 	h.findingsM.Lock()
 	defer h.findingsM.Unlock()
-	runs := h.loadWindowRuns(sig.ProjectID, evoDefaultWindowDays, evoMaxDiagnoseRuns)
+	runs, err := h.queryEvolutionWindowRuns(sig.ProjectID, evoDefaultWindowDays, evoMaxDiagnoseRuns)
+	if err != nil {
+		out.Message = "反馈已保存，整理问题暂未完成。请稍后在RSI工作台检查最近运行。"
+		return out
+	}
 	containsRun := false
 	for _, item := range runs {
 		containsRun = containsRun || item.ID == run.ID
@@ -70,7 +74,11 @@ func (h *evolutionHandlers) feedbackFinding(run domain.Run, sig domain.EvoSignal
 		}
 		runs = append(runs, run)
 	}
-	in := h.diagnoseInput(sig.ProjectID, evoDefaultWindowDays, runs, h.repo.EvoLevel)
+	in, err := h.diagnoseInput(sig.ProjectID, evoDefaultWindowDays, runs, h.repo.EvoLevel)
+	if err != nil {
+		out.Message = "反馈已保存，整理问题暂未完成。请稍后在RSI工作台检查最近运行。"
+		return out
+	}
 	for _, f := range evolution.Diagnose(in) {
 		if f.AssetKind != domain.EvoAssetAgent || f.AssetID != agent.ID {
 			continue

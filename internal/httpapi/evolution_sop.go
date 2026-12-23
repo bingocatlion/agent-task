@@ -569,7 +569,15 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		if budget := h.projectBudgetStatus(projectID, now); budget.Exceeded {
 			return domain.EvoProposal{}, nil, false, evoConflict(budget.Reason)
 		}
-	} else if evolution.IsSOPPolicySleeping(policy, now) {
+	}
+	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
+	sopRuns := filterRunsByWorkflow(runs, workflowID)
+	batchRuns := sopRuns[:min(len(sopRuns), policy.BatchSize)]
+	evals, _, err := h.loadSOPRunEvals(batchRuns)
+	if err != nil {
+		return domain.EvoProposal{}, nil, false, err
+	}
+	if !isAuto && evolution.IsSOPPolicySleeping(policy, now) {
 		// Explicit manual optimization wakes a sleeping SOP and resets backoff
 		// without overwriting an already-assigned policy owner.
 		policy = evolution.WakeSOPPolicy(policy)
@@ -580,7 +588,6 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		_ = h.repo.PutEvoSOPPolicy(policy)
 	}
 	policy.Preferences = evolution.NormalizeSOPPreferences(policy.Preferences)
-	policy.BatchSize = evolution.NormalizeSOPBatchSize(policy.BatchSize)
 
 	model := strings.TrimSpace(requestedModel)
 	if model == "" {
@@ -599,12 +606,6 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 	}
 	user = resolvedUser
 
-	sopRuns := filterRunsByWorkflow(runs, workflowID)
-	batchRuns := sopRuns
-	if len(batchRuns) > policy.BatchSize {
-		batchRuns = batchRuns[:policy.BatchSize]
-	}
-	evals, _ := h.loadSOPRunEvals(batchRuns)
 	batchMetrics := evolution.SummarizeSOPRuns(batchRuns, evals)
 	assetSet := h.collectSOPAssetKeys(wf, sopRuns)
 	findings := h.sopFindings(h.repo.EvoFindings(projectID, domain.EvoFindingOpen), workflowID, assetSet)
@@ -705,7 +706,11 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		if best != nil {
 			targetAsset = best.asset
 			targetNodeID = best.nodeID
-			if f, found := h.findingForAsset(projectID, targetAsset); found && findingMatchesWorkflow(f, wf.ID) {
+			f, found, err := h.findingForAsset(projectID, targetAsset)
+			if err != nil {
+				return domain.EvoProposal{}, nil, false, err
+			}
+			if found && findingMatchesWorkflow(f, wf.ID) {
 				targetFinding = f
 			}
 		}
@@ -845,7 +850,10 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget
 	if err != nil {
 		return nil, err
 	}
-	evals, detections := h.loadSOPRunEvals(runs)
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return nil, err
+	}
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
 	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
@@ -896,7 +904,10 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	if !ok {
 		return domain.EvoSOPDetail{}, false, nil
 	}
-	evals, detections := h.loadSOPRunEvals(runs)
+	evals, detections, err := h.loadSOPRunEvals(runs)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
 	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
 	proposals := h.repo.EvoProposals(projectID, 200)
@@ -1482,19 +1493,6 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		})
 	}
 	return rounds, nil
-}
-
-func (h *evolutionHandlers) loadSOPRunEvals(runs []domain.Run) (map[string]domain.RunEvalRecord, map[string]domain.RunEvalRecord) {
-	evals := make(map[string]domain.RunEvalRecord, len(runs))
-	ids := make([]string, 0, len(runs))
-	for _, run := range runs {
-		ids = append(ids, run.ID)
-		if rec, ok := h.runEvaluations().LatestRunEval(run.ID); ok && rec.Status == domain.RunEvalSucceeded {
-			evals[run.ID] = rec
-		}
-	}
-	detections := h.repo.SOPDetectionEvaluations(ids)
-	return evals, detections
 }
 
 func filterRunsByWorkflow(runs []domain.Run, workflowID string) []domain.Run {

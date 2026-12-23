@@ -84,10 +84,14 @@
       ]
     },
     "container_cleanup_exit": 0,
-    "fix_commit": "a88308f7"
-  },
-  "pending_exact_21e88d05": {
-    "scylla_teardown_and_report": "https://github.com/bingocatlion/agent-task/actions/runs/51326231081"
+    "fix_commit": "a88308f7",
+    "narrow_rerun": {
+      "source_commit": "21e88d055caae0c6f52350d6cc49bdb77e415ffd",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51326231081/job/158561699186",
+      "verified": true,
+      "cleaned_up": true,
+      "keyspace_cleanup": {}
+    }
   },
   "mysql_family_repository_readback": {
     "source_commit": "21e88d055caae0c6f52350d6cc49bdb77e415ffd",
@@ -107,5 +111,10 @@
     ],
     "read_only_compatibility_job": "https://github.com/bingocatlion/agent-task/actions/runs/51326060582/job/158561114304",
     "cleanup_exit": 0
+  },
+  "combined_tracker_scope_rerun": {
+    "source_commit": "22ec829c02157008c3f532b4730631479fc55ac7",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51327680094",
+    "result_in_receipt": "running"
   }
 }

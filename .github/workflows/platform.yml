@@ -866,7 +866,8 @@ jobs:
                      .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent ==
                        [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}]
                    elif $mode == "insight-alias-approve" then .forward_handoff_mode == "insight-alias-approval" and
-                     .insight_alias_witnesses == 1 and .insight_reconciliation_witnesses == 1 and .insight_alias_approval_witnesses == 1
+                     .insight_alias_witnesses == 1 and .insight_reconciliation_witnesses == 1 and .insight_alias_approval_witnesses == 1 and
+                     .insight_alias_approval_concurrent == [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact", "journal": "one_added"}]
                    else .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1 and
                      .insight_reconciliation_witnesses == 1 end)' "$artifact/test-summary.json"
                 ;;

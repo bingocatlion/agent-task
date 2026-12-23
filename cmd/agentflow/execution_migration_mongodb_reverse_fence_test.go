@@ -22,10 +22,15 @@ import (
 )
 
 func TestMySQLMongoReverseSourceFenceCLI(t *testing.T) {
-	if os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_FENCE") != "1" {
-		t.Skip("requires fresh dedicated MySQL and MongoDB reverse source fence fixtures")
+	mode := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_REVERSE_FENCE")
+	if mode != "1" && mode != "history-v2" {
+		t.Skip("requires a fresh authenticated reverse source fence fixture")
 	}
-	f := prepareMySQLMongoHandoffFixture(t, "authorize")
+	scenario := "authorize"
+	if mode == "history-v2" {
+		scenario = mode
+	}
+	f := prepareMySQLMongoHandoffFixture(t, scenario)
 	f.narrowStager(t)
 	_, authorization, err := f.decision(t, string(executionmongo.AuthorizeMySQLMongoHandoff), f.client.source, f.intent)
 	if err != nil {

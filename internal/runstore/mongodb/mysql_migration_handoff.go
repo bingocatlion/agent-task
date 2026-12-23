@@ -134,7 +134,13 @@ func ApplyMySQLMongoHandoff(ctx context.Context, db *mongo.Database, action MySQ
 		ExportSHA256: intent.Stage.SourceSHA256, CandidateSHA256: intent.Stage.TargetIdentitySHA256,
 	}
 	var result MySQLMongoHandoffReceipt
-	err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, sourceIntent, state == "authorized",
+	readHistory := func(ctx context.Context) (executionstorage.MySQLMongoOfflineHistory, error) {
+		return transaction(ctx, target.execution.Client(), func(tx context.Context) (executionstorage.MySQLMongoOfflineHistory, error) {
+			stage, err := verifyMySQLMongoHandoffStage(tx, target, intent, false)
+			return stage.frozenSourceHistory(), err
+		})
+	}
+	err = executionstorage.WithMySQLMongoHandoffSourceWithHistory(ctx, source, sourceIntent, state == "authorized", readHistory,
 		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
 			journal := true
 			concern := &writeconcern.WriteConcern{W: "majority", Journal: &journal}
@@ -162,10 +168,14 @@ func insertMySQLMongoHandoff(ctx, tx context.Context, target mongoMigrationTarge
 		return zero, err
 	}
 	authorize := state == "authorized"
-	if _, err := verifyMySQLMongoHandoffStage(tx, target, intent, authorize); err != nil {
+	stage, err := verifyMySQLMongoHandoffStage(tx, target, intent, authorize)
+	if err != nil {
 		return zero, err
 	}
 	if authorize {
+		if !stage.matchesFrozenSourceHistory(snapshot.Plan) {
+			return zero, errors.New("MySQL frozen source coverage differs from the verified MongoDB stage")
+		}
 		if err := verifyMySQLMongoAnchors(tx, target.execution, snapshot); err != nil {
 			return zero, err
 		}
@@ -240,27 +250,35 @@ func checkMySQLMongoDecisionIsolation(ctx context.Context, db *mongo.Database, r
 func readExactMySQLMongoHandoff(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
 	state string,
 ) (MySQLMongoHandoffReceipt, error) {
+	receipt, _, err := readExactMySQLMongoHandoffWithStage(ctx, target, intent, state)
+	return receipt, err
+}
+
+func readExactMySQLMongoHandoffWithStage(ctx context.Context, target mongoMigrationTarget, intent MySQLMongoHandoffIntent,
+	state string,
+) (MySQLMongoHandoffReceipt, mysqlMongoVerifiedStage, error) {
 	var zero MySQLMongoHandoffReceipt
 	if err := checkMySQLMongoRuntimeFence(ctx, target.execution, intent.Candidate.IdentitySHA256, intent.Candidate.JournalDatabase); err != nil {
-		return zero, err
+		return zero, mysqlMongoVerifiedStage{}, err
 	}
 	receipt, err := readMySQLMongoHandoff(ctx, target.journal)
 	if err != nil || receipt.Kind == "" {
-		return zero, err
+		return zero, mysqlMongoVerifiedStage{}, err
 	}
 	if receipt.Intent != intent {
-		return zero, errors.New("MongoDB candidate already has a different handoff intent")
+		return zero, mysqlMongoVerifiedStage{}, errors.New("MongoDB candidate already has a different handoff intent")
 	}
 	if state == "aborted" && receipt.RuntimeWriterAuthorized {
-		return zero, errors.New("MongoDB candidate was authorized to write; source restoration requires reconciliation of candidate writes")
+		return zero, mysqlMongoVerifiedStage{}, errors.New("MongoDB candidate was authorized to write; source restoration requires reconciliation of candidate writes")
 	}
 	if state != "" && receipt.State != state {
-		return zero, errors.New("MongoDB candidate handoff was aborted")
+		return zero, mysqlMongoVerifiedStage{}, errors.New("MongoDB candidate handoff was aborted")
 	}
-	if _, err := verifyMySQLMongoHandoffStage(ctx, target, intent, false); err != nil {
-		return zero, err
+	stage, err := verifyMySQLMongoHandoffStage(ctx, target, intent, false)
+	if err != nil {
+		return zero, mysqlMongoVerifiedStage{}, err
 	}
-	return receipt, nil
+	return receipt, stage, nil
 }
 
 func readMySQLMongoHandoff(ctx context.Context, journal *mongo.Collection) (MySQLMongoHandoffReceipt, error) {

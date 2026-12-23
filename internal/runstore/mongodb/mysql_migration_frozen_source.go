@@ -49,23 +49,10 @@ func VerifyMySQLMongoFrozenSource(ctx context.Context, db *mongo.Database, candi
 	}
 	defer source.Close()
 
-	// The typed stage reader already checks the supported versions, row
-	// counts and coverage records. Presence follows the version, even when
-	// the corresponding ledger was audited and found to be empty.
-	history := executionstorage.MySQLMongoOfflineHistory{
-		MR:          stage.MRHistoryVersion == executionstorage.MySQLMongoMRHistoryVersion,
-		MRLineage:   stage.MRHistoryVersion == executionstorage.MySQLMongoMRLineageVersion,
-		Insight:     stage.InsightHistoryVersion != 0,
-		IssueRoster: stage.IssueRosterVersion != 0,
-	}
 	err = executionstorage.WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, intent.ProjectID,
-		intent.SourceIdentitySHA256, intent.SourceSHA256, history,
+		intent.SourceIdentitySHA256, intent.SourceSHA256, stage.frozenSourceHistory(),
 		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
-			plan := snapshot.Plan
-			if plan.Version != stage.Version || plan.MRHistoryVersion != stage.MRHistoryVersion ||
-				plan.InsightHistoryVersion != stage.InsightHistoryVersion || plan.IssueRosterVersion != stage.IssueRosterVersion ||
-				plan.Counts.MRHistoryRows != stage.MRHistoryRowCount || plan.Counts.InsightHistoryRows != stage.InsightHistoryRowCount ||
-				plan.Counts.IssueRosterRows != stage.IssueRosterRowCount {
+			if !stage.matchesFrozenSourceHistory(snapshot.Plan) {
 				return errors.New("MySQL frozen source coverage differs from the verified MongoDB stage")
 			}
 			current, err := readMySQLMongoFrozenSourceReplayStage(ctx, target, intent)
@@ -101,4 +88,21 @@ func readMySQLMongoFrozenSourceReplayStage(ctx context.Context, target mongoMigr
 		}
 		return stage, err
 	})
+}
+
+// Called with a typed stage. A nonzero version can cover an empty ledger.
+func (stage MySQLMongoProjectReceipt) frozenSourceHistory() executionstorage.MySQLMongoOfflineHistory {
+	return executionstorage.MySQLMongoOfflineHistory{
+		MR:          stage.MRHistoryVersion == executionstorage.MySQLMongoMRHistoryVersion,
+		MRLineage:   stage.MRHistoryVersion == executionstorage.MySQLMongoMRLineageVersion,
+		Insight:     stage.InsightHistoryVersion != 0,
+		IssueRoster: stage.IssueRosterVersion != 0,
+	}
+}
+
+func (stage MySQLMongoProjectReceipt) matchesFrozenSourceHistory(plan executionstorage.MySQLMongoProjectExportPlan) bool {
+	return plan.Version == stage.Version && plan.MRHistoryVersion == stage.MRHistoryVersion &&
+		plan.InsightHistoryVersion == stage.InsightHistoryVersion && plan.IssueRosterVersion == stage.IssueRosterVersion &&
+		plan.Counts.MRHistoryRows == stage.MRHistoryRowCount && plan.Counts.InsightHistoryRows == stage.InsightHistoryRowCount &&
+		plan.Counts.IssueRosterRows == stage.IssueRosterRowCount
 }

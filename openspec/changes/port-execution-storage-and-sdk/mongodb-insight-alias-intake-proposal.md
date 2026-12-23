@@ -4,15 +4,13 @@
 
 暂存支持独立验证有版本的 Insight 归档。归档保留原项目、原来源、记录键、执行键和实际用户归属。目标数据源创建时分配新 ID，现有记录缺少新旧来源的关系字段。 [类型化归档](../../../internal/executionstorage/mysql_mongodb_report_history.go) · [目标来源创建](../../../internal/httpapi/insights.go)
 
-现有交接授权在 MySQL 保持冻结时重读源快照。重读使用未启用离线归档选项的编码，要求源摘要与暂存意图完全一致。Insight 覆盖行即使声明零条也计入证明摘要，因此带归档的暂存无法通过这项检查。交接范围检查也将两张 Insight 表的允许行数视为零。当前授权运行入口仅启动 Worker，候选中的目标 Insight 来源须另有受控的配置入口。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
+交接授权在 MySQL 保持冻结时按独立批准的暂存证明版本重读原快照，并要求摘要完全一致。明确的零条归档仍产生覆盖证明。交接范围检查将两张 Insight 表的允许行数视为零，包括尚未产生执行的来源。当前授权运行入口仅启动 Worker，目标 Insight 来源须另有受控的配置入口。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
 
 离线 `migration-mongodb-verify` 也使用独立账号，验证阶段要求候选没有活动 API 或 Worker，并检查精确的原生暂存摘要。该流程没有配置目标 Insight 来源的步骤。当前暂存权限无法写入 Insight 集合，运行 API 创建来源又超出这一步的边界。仅用夹具 DBA 插入目标来源可以构造技术对照，无法验证现有运维入口。 [离线核验](../../../internal/runstore/mongodb/mysql_migration_stage.go) · [暂存权限](../../../internal/runstore/mongodb/mysql_migration_candidate.go)
 
-## 最小独立前置改动
+## 源快照重读与范围
 
-先实现历史证明在 MySQL 冻结锁内精确重读这一项。由 `verifyMySQLMongoHandoffStage` 核对绑定的独立暂存回执，从已验证的 MR、Insight、Issue 清单版本提取历史选项，再由 `WithMySQLMongoHandoffSourceWithIssueDispatch` 在现有锁内调用 `readMySQLMongoProjectSnapshotWithHistory`。继续比较原源摘要。把该重读做成独立验收步骤，先保留 `checkMySQLMongoHandoffScope` 的现有拒绝边界，后续单独审批并验证 Insight 来源与执行表的完整覆盖。原归档仅保留执行用到的来源，未用到的来源也不能被计为已覆盖。
-
-真库夹具沿用 `migration-mongodb-plan` 和 `migration-mongodb-stage` 的同组选项 `-db-mongodb-include-insight-history`、`-db-mongodb-include-mr-history`、`-db-mongodb-include-issue-roster`。以同批、同项目和同冻结源作为基线，覆盖无选项、明确零条、包含历史、错误选项及额外关系数据。证明重读成功后仍须通过原暂存摘要、源围栏、候选启动围栏、独立账号和单项目范围检查。目标来源的受控配置入口、候选核验、线上统计及回迁分别验收。 [源重读入口](../../../internal/executionstorage/mysql_mongodb_project_export.go) · [历史归档真库夹具](../../../cmd/agentflow/execution_migration_mongodb_insight_history_test.go)
+正式授权与独立核验共用暂存回执中的历史版本和条数。授权在原 MySQL 冻结锁内重建全量摘要，再执行单项目整库范围检查。原需求清单中的地址须落在原有目标锚点范围内。带明确空归档的证明可以进入同一个 Worker 授权流程。Insight 来源和执行记录的完整移交、目标来源的配置与候选核验、线上统计仍需各自的证据。
 
 ## 拟议的只读入口
 

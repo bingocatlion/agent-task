@@ -1,0 +1,80 @@
+name: MongoDB original delivery inverse QA
+
+on:
+  push:
+    branches: [codex/mantis-mongodb-original-delivery-inverse-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  original-delivery-inverse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MIGRATION_MODE: reverse-mr-original-delivery
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for execution migration tests
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify the frozen original delivery inverse with authenticated fixtures
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mongodb-original-delivery-inverse"
+          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$MIGRATION_MODE"
+          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          grep -Fxq "mode=$MIGRATION_MODE" "$evidence/provenance.txt"
+          go_version=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+          grep -Fxq "go version $go_version linux/amd64" "$evidence/provenance.txt"
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow $go_version $GITHUB_SHA" "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          cmp -s "$evidence/status-bootstrap.txt" <(printf '%s\n' mongo_bootstrap_{replica,admin,roles,users}=ready)
+          for profile in coverage.out cli-coverage.out; do
+            test -s "$evidence/$profile"
+            test "$(head -n 1 "$evidence/$profile")" = 'mode: set'
+          done
+          jq -e '
+            .verified == true and .reverse_stage == "mr-original-delivery"
+            and .test == "TestMySQLMongoReverseCandidateCLI" and .go_test_exit == 0
+            and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1}
+            and .unexpected_test_count == 0 and .failure_locations == []
+            and (.cli_functions | length > 0 and all(.[]; . > 0))
+          ' "$evidence/test-summary.json" >/dev/null
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >>"$evidence/provenance.txt"
+      - name: Publish verified reverse test and CLI coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: mongodb-original-delivery-inverse-go-coverage
+          path: |
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/coverage.out
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/cli-coverage.out
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/provenance.txt
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/status.txt
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/test-summary.json
+          if-no-files-found: error
+      - name: Preserve safe original delivery inverse verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mongodb-original-delivery-inverse-evidence
+          path: |
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/provenance.txt
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/status.txt
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/status-bootstrap.txt
+            ${{ runner.temp }}/mongodb-original-delivery-inverse/test-summary.json
+          if-no-files-found: ignore

@@ -1,0 +1,111 @@
+{
+  "native_v6_isolated_mysql_return": {
+    "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+    "passed": true,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51320808943/job/158543257411",
+    "fixture_cleanup_exit": 0,
+    "observed_phases": [
+      "frozen-plan",
+      "typed-cli-plan",
+      "late-source-rollback",
+      "candidate-stage",
+      "source-free-replay",
+      "independent-sql-readback"
+    ],
+    "scope": "isolated typed native family return, no live service authorization"
+  },
+  "scylla_native_tracker": {
+    "source_commit": "f28c28edbba9af074877888890f4501886d6aec3",
+    "passed": true,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51322666116/job/158549542555",
+    "fixture_cleanup_exit": 0,
+    "test": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
+    "compatibility_jobs": [
+      "https://github.com/bingocatlion/agent-task/actions/runs/51322666116/job/158549542094",
+      "https://github.com/bingocatlion/agent-task/actions/runs/51322666116/job/158549542645"
+    ],
+    "scope": "real ScyllaDB and encrypted per-actor credentials, controlled provider transport"
+  },
+  "selected_sop_workflow_catalog": {
+    "source_commit": "c33f8c9455ca8a87d5ab7e46b15f37d77d026f75",
+    "passed": true,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51325333392/job/158558646305",
+    "tests": {
+      "TestEvolutionSOPUsesSelectedWorkflowCatalog": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPDetectionSelectedStorage": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestSOPAssertionsGenerateSaveAndAutoReleaseGuard": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestWorkflowMetricsSelectedStoreProjectScope": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPWorkbenchEndpoints": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionTrialAndWatchUseSelectedRunEvidence": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionReplayPlanAndMonitorUseSelectedStorage": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionBudgetSelectedStorage": {
+        "run": 1,
+        "pass": 1
+      }
+    }
+  },
+  "platform_scylla_test_teardown": {
+    "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51320851156/job/158543405634",
+    "passed": false,
+    "keyspace_cleanup": {
+      "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight": [
+        "failed:driver_timeout",
+        "retry:driver_timeout"
+      ]
+    },
+    "container_cleanup_exit": 0,
+    "fix_commit": "a88308f7"
+  },
+  "pending_exact_21e88d05": {
+    "scylla_teardown_and_report": "https://github.com/bingocatlion/agent-task/actions/runs/51326231081"
+  },
+  "mysql_family_repository_readback": {
+    "source_commit": "21e88d055caae0c6f52350d6cc49bdb77e415ffd",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51326060326/job/158561113301",
+    "verified": true,
+    "runtime_writer_authorized": false,
+    "v5_compatibility_job": "https://github.com/bingocatlion/agent-task/actions/runs/51326060326/job/158561113004",
+    "cleanup_exit": 0
+  },
+  "mongodb_insight_durable_approval": {
+    "source_commit": "21e88d055caae0c6f52350d6cc49bdb77e415ffd",
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51326060582/job/158561113634",
+    "verified": false,
+    "failed_stage": "concurrent one-shot approval",
+    "failure_locations": [
+      "execution_migration_mongodb_insight_alias_approval_test.go:134"
+    ],
+    "read_only_compatibility_job": "https://github.com/bingocatlion/agent-task/actions/runs/51326060582/job/158561114304",
+    "cleanup_exit": 0
+  }
+}

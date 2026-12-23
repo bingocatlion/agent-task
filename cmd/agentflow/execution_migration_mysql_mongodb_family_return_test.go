@@ -159,7 +159,7 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		Scan(&runnerRows, &runtimeRows); err != nil || runnerRows != 0 || runtimeRows != 0 {
 		t.Fatal("offline return copied a live Runner registration or lease")
 	}
-	target.exec(t, `UPDATE runs SET quota_parent_run_id = '' WHERE id = ?`, myMongoFamilyGrandchild)
+	mysqlExecFixture(t, target.admin, `UPDATE runs SET quota_parent_run_id = '' WHERE id = ?`, myMongoFamilyGrandchild)
 	if checked, err := executionstorage.VerifyMongoMySQLReverseCandidate(ctx, reader, intent); err == nil ||
 		!strings.Contains(err.Error(), "content differs from the exact typed MongoDB manifest") || checked.Kind != "" {
 		t.Fatalf("independent SQL verifier accepted changed physical parent evidence: %+v %v", checked, err)

@@ -2111,3 +2111,13 @@ Platform 候选 83062412 在 Hub MongoDB 联测中遇到 PostgreSQL 激活锁冲
 候选 a73883d8 在同一 MongoDB 派发事务复用已加锁的项目权限记录。三个兼容请求最多少写两次项目锁。每项仍复核写权限，每次新派发仍校验 Runner 会话。事务重试重新读取原权限。MongoDB 单成员专项通过三项，覆盖权限撤销、混合重放和事务回滚。 [专项回执](mongodb-a73883d8-fixed-dispatch-fence-receipt.json) [容量制品](https://github.com/bingocatlion/agent-task/actions/runs/51253214086)
 
 原生 Issue 反向迁移授权在候选 65552eb7 首次复验失败。添加脱敏定位后，6a9827c2 的专项通过，并取得真实 Worker 授权回执。 [双库复验回执](mongodb-65552eb7-6a9827c2-authorization-rechecks.json)
+
+候选 d0f94678 加入 ScyllaDB Insight 来源登记。凭据仅存摘要，撤销后保留来源历史。两种目录迁移均通过，单节点专项合计 13 项，无跳过。 [来源登记回执](scylladb-d0f94678-insight-source-registry-receipt.json)
+
+候选 848ebd2e 在同一来源分区写入执行事实和两个幂等凭据。写入同步核验撤销状态和数据库时间。两种迁移路径与原 HTTP 校验已通过 CI。项目级计数、分页与公开上报仍待完成。 [执行写入回执](scylladb-848ebd2e-insight-execution-write-receipt.json)
+
+### 4.3 新派发容量与故障恢复复验
+
+候选 65552eb7 通过三台物理 ScyllaDB RF3 对照。两轮新建派发 p95 为 116.978 和 127.734 ms，p99 为 119.909 和 130.603 ms。四轮 400 项原运行均由真实 Runner 结算。故障恢复读回并结算 201 项，原节点身份和 Writer 进程一致。测试令牌已撤销，三机夹具已清理。 [容量和恢复回执](scylladb-65552eb7-physical-capacity-and-recovery-receipt.json)
+
+候选 d0f94678 同次 Go 汇总为 83.1262%，覆盖 130,317 / 156,770 条语句。距 84.8% 门槛差 2,624 条。 [同次覆盖回执](platform-d0f94678-go-coverage-83-1262-receipt.json)

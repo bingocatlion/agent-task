@@ -1,0 +1,23 @@
+{
+  "source": "848ebd2e644ad2d79be79fa1a206582d6d564b4b",
+  "passed_tests": [
+    "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+    "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+    "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+    "TestScyllaExecutionBusinessNativeProjectEvidenceRequiresEverySettledIssue",
+    "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+    "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+    "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+    "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+    "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+    "TestScyllaExecutionInsightSourceRegistryPreservesCatalogLineages",
+    "TestScyllaExecutionInsightWriteFencesBothIDsAndSourceAccess"
+  ],
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/51261855670/job/158345600274",
+  "scope": "isolated native ScyllaDB storage and existing HTTP normalization regressions"
+}

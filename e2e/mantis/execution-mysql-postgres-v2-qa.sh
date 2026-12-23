@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 
 if (( $# < 1 || $# > 2 )); then
-  printf 'usage: %s evidence-directory [stage|authorize|abort]\n' "$0" >&2
+  printf 'usage: %s evidence-directory [stage|authorize|abort|space-artifacts]\n' "$0" >&2
   exit 2
 fi
 mode=${2:-stage}
 case "$mode" in
-  stage) handoff_mode='' ;;
+  stage|space-artifacts) handoff_mode='' ;;
   authorize|abort) handoff_mode=$mode ;;
-  *) printf 'Choose stage, authorize, or abort.\n' >&2; exit 2 ;;
+  *) printf 'Choose stage, authorize, abort, or space-artifacts.\n' >&2; exit 2 ;;
 esac
 test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
 test -S /var/run/docker.sock
@@ -49,7 +49,7 @@ cleanup() {
   done
   if (( result == 0 && cleanup_status == 0 )) && [[ $phase == complete ]]; then
     mv -- "$scratch/coverage.out" "$evidence/coverage.out" || cleanup_status=$?
-    if [[ $mode != stage ]]; then
+    if [[ -n $handoff_mode ]]; then
       mv -- "$scratch/cli-coverage.out" "$evidence/cli-coverage.out" || cleanup_status=$?
     fi
   fi
@@ -63,9 +63,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 {
-  printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nmysql_image=%s\npostgres_image=%s\n' \
-    "$(git rev-parse HEAD)" "$mysql_image" "$postgres_image"
-  printf 'handoff=%s\n' "$mode"
+  if [[ $mode == space-artifacts ]]; then
+    printf 'commit=%s\nmode=space-artifact-contract\n' "$(git rev-parse HEAD)"
+  else
+    printf 'commit=%s\nmode=postgres-issue-dispatch-v2\nhandoff=%s\n' "$(git rev-parse HEAD)" "$mode"
+  fi
+  printf 'mysql_image=%s\npostgres_image=%s\n' "$mysql_image" "$postgres_image"
   go version
 } >"$evidence/provenance.txt"
 docker_local 5m pull --platform linux/amd64 "$mysql_image" >"$scratch/mysql-pull.log" 2>&1
@@ -124,10 +127,12 @@ GRANT SHOW DATABASES, FLUSH_TABLES ON *.* TO 'fixture_reader'@'%';
 SQL
 
 phase=mysql-candidate
-candidate_db=mantis_test_reverse_e2e_postgres
-candidate_root=$(openssl rand -hex 24)
-candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
-test "$mysql_port" != "$candidate_port"
+if [[ $mode != space-artifacts ]]; then
+  candidate_db=mantis_test_reverse_e2e_postgres
+  candidate_root=$(openssl rand -hex 24)
+  candidate_port=$(start_mysql candidate "$candidate_db" "$candidate_root" --env 'MYSQL_ROOT_HOST=%')
+  test "$mysql_port" != "$candidate_port"
+fi
 
 phase='postgres-init'
 pg_db=mantis_test_postgres_issue_dispatch
@@ -212,6 +217,66 @@ postgres_url() {
   printf 'postgresql://%s:%s@127.0.0.1:%s/%s?sslmode=verify-full&sslrootcert=%s/server.crt' \
     "$1" "$2" "$pg_port" "$pg_db" "$scratch"
 }
+
+if [[ $mode == space-artifacts ]]; then
+  phase=artifact-schema
+  MANTIS_EXECUTION_POSTGRES_MIGRATION_DSN="$(postgres_url fixture_admin "$pg_admin")" \
+    go run -mod=readonly ./cmd/agentflow -db-driver postgres -db-action init \
+    >"$scratch/artifact-schema.log" 2>&1
+  docker_local 20s exec -i "$postgres" psql -h "$postgres_home/socket" -p "$pg_port" \
+    -U fixture_admin -d "$pg_db" -X -qAt -v ON_ERROR_STOP=1 \
+    -v runtime_role=fixture_runtime -v backup_role=fixture_reader \
+    <deploy/execution/postgres/roles.sql >"$scratch/artifact-roles.log" 2>&1
+
+  phase=artifact-tests
+  tests=(TestSQLiteSpaceArtifactContract TestMySQLSpaceArtifactContract TestPostgresSpaceArtifactContract
+    TestSpaceArtifactStorageScopeAndReadFailures TestSpaceArtifactStorageAtomicAnnouncement
+    TestSpaceFeaturesArtifactsRawAndPublishing TestSpaceFeaturesLanesCatalogFlowAndUsage)
+  pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
+  test_status=0
+  MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_MYSQL_DSN="fixture:$mysql_admin@tcp(127.0.0.1:$mysql_port)/$mysql_db?parseTime=true" \
+    MANTIS_EXECUTION_TEST_SPACE_ARTIFACT_POSTGRES_DSN="$(postgres_url fixture_runtime "$pg_runtime")" \
+    go test -mod=readonly -p=2 -count=1 -timeout=6m -json -covermode=set -coverpkg=agentflow/internal/... \
+    -coverprofile="$scratch/coverage.out" ./internal/repo ./internal/httpapi -run "$pattern" \
+    >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
+
+  phase=artifact-evidence
+  python3 - "$scratch/test.jsonl" "$evidence/test-summary.json" "$test_status" "${tests[@]}" <<'PY'
+import json
+from collections import Counter
+from pathlib import Path
+import sys
+
+input_path, report_path, status, *expected = sys.argv[1:]
+packages = {"agentflow/internal/repo", "agentflow/internal/httpapi"}
+package_pass = Counter()
+test_pass = Counter()
+failed = set()
+skipped = set()
+with Path(input_path).open() as stream:
+    for line in stream:
+        event = json.loads(line)
+        package = event.get("Package")
+        if package not in packages:
+            continue
+        name, action = event.get("Test"), event.get("Action")
+        if name is None and action == "pass":
+            package_pass[package] += 1
+        elif name and action == "pass" and "/" not in name:
+            test_pass[name] += 1
+        elif name and action == "fail":
+            failed.add(name)
+        elif name and action == "skip":
+            skipped.add(name)
+passed = (status == "0" and package_pass == Counter(packages) and test_pass == Counter(expected)
+          and not failed and not skipped)
+Path(report_path).write_text(json.dumps({"verified": passed, "expected": expected,
+    "passed": sorted(test_pass), "failed": sorted(failed), "skipped": sorted(skipped)}, indent=2) + "\n")
+sys.exit(not passed)
+PY
+  phase=complete
+  exit 0
+fi
 
 handoff_binary=''
 if [[ $mode != stage ]]; then

@@ -53,9 +53,10 @@ type runnerTaskPayload struct {
 	Artifacts map[string]string         `json:"artifacts,omitempty"`
 	Outputs   *domain.RunnerTaskOutputs `json:"outputs,omitempty"`
 
-	ProjectCredentialIDs       []string `json:"projectCredentialIds,omitempty"`
-	ExpectedWorkspaceIdentity  string   `json:"expectedWorkspaceIdentity,omitempty"`
-	WorkspaceCleanupGeneration int      `json:"workspaceCleanupGeneration,omitempty"`
+	ProjectCredentialIDs       []string                     `json:"projectCredentialIds,omitempty"`
+	ExpectedWorkspaceIdentity  string                       `json:"expectedWorkspaceIdentity,omitempty"`
+	WorkspaceCleanupGeneration int                          `json:"workspaceCleanupGeneration,omitempty"`
+	NativeFamilyFence          *nativeFamilyRunnerTaskFence `json:"sqlNativeFamilyFence,omitempty"`
 }
 
 // runnerTaskTime decodes timestamps written by both write paths: Go struct
@@ -140,6 +141,11 @@ func runnerTaskFromRow(row runnerTaskRow) domain.RunnerTask {
 		t.IntegrationLabel = p.IntegrationLabel
 		t.Artifacts = p.Artifacts
 		t.Outputs = p.Outputs
+		if p.NativeFamilyFence != nil {
+			t.ExecutionLeaseOwner = p.NativeFamilyFence.Owner
+			t.ExecutionLeaseGeneration = p.NativeFamilyFence.Generation
+			t.ExecutionNodeAttempt = p.NativeFamilyFence.NodeAttempt
+		}
 	}
 	return t
 }
@@ -151,6 +157,10 @@ func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
 		invocation.GitHTTPCredentials = nil
 		v.Invocation = &invocation
 	}
+	var fence *nativeFamilyRunnerTaskFence
+	if v.ExecutionLeaseOwner != "" {
+		fence = &nativeFamilyRunnerTaskFence{Owner: v.ExecutionLeaseOwner, Generation: v.ExecutionLeaseGeneration, NodeAttempt: v.ExecutionNodeAttempt}
+	}
 	return mustJSON(runnerTaskPayload{
 		Prompt: v.Prompt, Workspace: v.Workspace, Args: v.Args, ExitCode: v.ExitCode,
 		Result: v.Result, Error: v.Error, StartedAt: newRunnerTaskTime(v.StartedAt),
@@ -160,6 +170,7 @@ func runnerTaskPayloadBytes(v domain.RunnerTask) []byte {
 		Outputs: v.Outputs, IntegrationLabel: v.IntegrationLabel,
 		ProjectCredentialIDs: v.ProjectCredentialIDs, ExpectedWorkspaceIdentity: v.ExpectedWorkspaceIdentity,
 		WorkspaceCleanupGeneration: v.WorkspaceCleanupGeneration,
+		NativeFamilyFence:          fence,
 	})
 }
 
@@ -560,6 +571,7 @@ func (r *RunnersRepo) PutRunnerTask(v domain.RunnerTask) error {
 	if v.MaxAttempts < 1 {
 		v.MaxAttempts = 1
 	}
+	v.ExecutionLeaseOwner, v.ExecutionLeaseGeneration, v.ExecutionNodeAttempt = "", 0, 0
 	v.UpdatedAt = now
 	return upsert(r.DB, "runner_tasks", runnerTaskRowValues(v))
 }
@@ -642,6 +654,16 @@ func queuedRunnerTasks(db *gorm.DB, runnerID string, providers []string, allowRe
 	return query
 }
 
+func runnerClaimProviders(providers []string) []string {
+	allowed := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		if provider = strings.TrimSpace(provider); provider != "" {
+			allowed = append(allowed, provider)
+		}
+	}
+	return allowed
+}
+
 // ClaimRunnerTask atomically leases the oldest queued task whose provider is
 // in the runner's available list and whose runner targeting (if any) matches.
 // The transactional claim guarantees exactly one winner even when several
@@ -650,15 +672,7 @@ func (r *RunnersRepo) ClaimRunnerTask(runnerID string, providers []string, now t
 	if strings.TrimSpace(runnerID) == "" {
 		return domain.RunnerTask{}, false, fmt.Errorf("runner id is required")
 	}
-	if len(providers) == 0 {
-		return domain.RunnerTask{}, false, nil
-	}
-	allowed := make([]string, 0, len(providers))
-	for _, p := range providers {
-		if p = strings.TrimSpace(p); p != "" {
-			allowed = append(allowed, p)
-		}
-	}
+	allowed := runnerClaimProviders(providers)
 	if len(allowed) == 0 {
 		return domain.RunnerTask{}, false, nil
 	}

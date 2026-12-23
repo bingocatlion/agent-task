@@ -361,10 +361,11 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 		t.Fatalf("could not queue work for the currently attached child: %v", err)
 	}
 	claimTime := time.Now().UTC()
-	claim, found, err := store.ClaimRunnerTask(runnerID, []string{"terminal"}, claimTime, time.Minute, false)
+	claim, found, err := children.ClaimRunnerTask(runnerID, []string{"terminal"}, claimTime, time.Minute, false)
 	if err != nil || !found || claim.ID != runnerTask.ID || claim.RunID != grandchild.ID || claim.Invocation == nil ||
-		claim.Invocation.NodeID != leafNode || claim.Workspace != runnerTask.Workspace || claim.Attempt != 1 {
-		t.Fatalf("ordinary SQL claim did not receive the verified child invocation: %v", err)
+		claim.Invocation.NodeID != leafNode || claim.Workspace != runnerTask.Workspace || claim.Attempt != 1 ||
+		claim.ExecutionLeaseOwner != "" || claim.ExecutionLeaseGeneration != 0 || claim.ExecutionNodeAttempt != 0 {
+		t.Fatalf("SQL Runner claim did not receive the verified child invocation: %v", err)
 	}
 	if err := children.PutRunnerTask(runnerTask); err != nil {
 		t.Fatalf("the attached Worker could not replay its existing queue record: %v", err)
@@ -375,6 +376,11 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err := store.CompleteRunnerTask(claim.ID, runnerID, claim.Attempt, domain.RunnerTaskSuccess, nil, "child", "", nil, nil, claimTime.Add(time.Second)); err != nil {
 		t.Fatalf("the SQL Runner claim could not settle after the attached replay: %v", err)
 	}
+	queuedBeforeDetach := runnerTask
+	queuedBeforeDetach.ID = "sql-task-queued-before-detach"
+	if err := children.PutRunnerTask(queuedBeforeDetach); err != nil {
+		t.Fatalf("could not stage a Runner invocation before removing the attachment: %v", err)
+	}
 	stale := persisted
 	stale.Status = "succeeded"
 	staleAttempt := *persisted.Nodes[leafNode]
@@ -382,6 +388,9 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	stale.Nodes = map[string]*domain.NodeRun{leafNode: &staleAttempt}
 	stale.Events = append(slices.Clone(persisted.Events), domain.RunEvent{ID: "sql-detached-child-finish", RunID: grandchild.ID, Type: "run.succeeded", Timestamp: time.Now().UTC()})
 	setParentAttempt(2, "")
+	if _, found, err := children.ClaimRunnerTask(runnerID, []string{"terminal"}, claimTime, time.Minute, false); err != nil || found {
+		t.Fatalf("the Runner could claim a task after its ancestor was detached: found=%t err=%v", found, err)
+	}
 	detachedTask := runnerTask
 	detachedTask.ID = "sql-detached-native-child-task"
 	requireFamilyRunnerTaskConflict(t, children, detachedTask)
@@ -432,6 +441,28 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 		task.Result != "child" || task.Command != runnerTask.Command || task.Attempt != 1 {
 		t.Fatal("rejected enqueues or replays altered the original SQL Runner result")
 	}
+	if _, found, err := children.ClaimRunnerTask(runnerID, []string{"terminal"}, claimTime, time.Minute, false); err != nil || found {
+		t.Fatalf("the replacement Worker silently reauthorized stale queued work: found=%t err=%v", found, err)
+	}
+	replacementTask := queuedBeforeDetach
+	replacementTask.ExecutionLeaseOwner, replacementTask.ExecutionLeaseGeneration = replacement, recovered.Generation
+	requireFamilyRunnerTaskConflict(t, children, replacementTask)
+	replacementTask.ID = "sql-task-queued-by-replacement"
+	replacementTask.CreatedAt = claimTime.Add(time.Second)
+	if err := children.PutRunnerTask(replacementTask); err != nil {
+		t.Fatalf("could not enqueue work under the replacement lease: %v", err)
+	}
+	claim, found, err = children.ClaimRunnerTask(runnerID, []string{"terminal"}, claimTime, time.Minute, false)
+	if err != nil || !found || claim.ID != replacementTask.ID || claim.Attempt != 1 {
+		t.Fatalf("the stale queue head blocked the replacement invocation: found=%t err=%v", found, err)
+	}
+	if err := store.CompleteRunnerTask(claim.ID, runnerID, claim.Attempt, domain.RunnerTaskSuccess, nil, "replacement", "", nil, nil, claimTime.Add(time.Second)); err != nil {
+		t.Fatalf("could not settle the replacement Runner invocation: %v", err)
+	}
+	if task, found := store.RunnerTask(queuedBeforeDetach.ID); !found || task.Status != domain.RunnerTaskQueued || task.Attempt != 0 ||
+		task.ExecutionLeaseGeneration != grandchild.Generation {
+		t.Fatal("the old queue entry acquired a Runner lease or changed its recorded Worker fence")
+	}
 	if err := children.PutRunAtRevision(recovered, recovered.Revision-1); !errors.Is(err, runstore.ErrRunDecisionStale) {
 		t.Fatalf("the current worker could persist a stale graph revision: %v", err)
 	}
@@ -453,6 +484,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	}
 	t.Log("mongo_native_family_sql_child_write=detached_and_stale_writes_refused_before_replacement_settlement")
 	t.Log("mongo_native_family_sql_runner_enqueue=detached_and_stale_tasks_refused")
+	t.Log("mongo_native_family_sql_runner_claim=detached_and_stale_queue_tasks_unclaimed")
 	t.Log("mongo_native_family_sql_child_lease=detached_lease_refused_and_generation_advanced")
 	var grandchildRows int
 	if err := target.admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` a

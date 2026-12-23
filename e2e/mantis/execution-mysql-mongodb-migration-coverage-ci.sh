@@ -510,6 +510,7 @@ native_family_sql_grandchild_lifecycles = 0
 native_family_sql_child_leases = 0
 native_family_sql_child_writes = 0
 native_family_sql_runner_enqueues = 0
+native_family_sql_runner_claims = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -583,6 +584,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_child_writes += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runner_enqueue=detached_and_stale_tasks_refused[ \t]*\n?", output):
                 native_family_sql_runner_enqueues += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runner_claim=detached_and_stale_queue_tasks_unclaimed[ \t]*\n?", output):
+                native_family_sql_runner_claims += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -641,6 +644,7 @@ passed = passed and native_family_sql_grandchild_lifecycles == (1 if native_fami
 passed = passed and native_family_sql_child_leases == (1 if native_family_return else 0)
 passed = passed and native_family_sql_child_writes == (1 if native_family_return else 0)
 passed = passed and native_family_sql_runner_enqueues == (1 if native_family_return else 0)
+passed = passed and native_family_sql_runner_claims == (1 if native_family_return else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -933,6 +937,7 @@ if family_return:
         summary["native_family_sql_child_leases_fenced_without_authorization"] = native_family_sql_child_leases == 1
         summary["native_family_sql_child_writes_fenced_without_authorization"] = native_family_sql_child_writes == 1
         summary["native_family_sql_runner_enqueue_fenced_without_authorization"] = native_family_sql_runner_enqueues == 1
+        summary["native_family_sql_runner_claim_fenced_without_authorization"] = native_family_sql_runner_claims == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

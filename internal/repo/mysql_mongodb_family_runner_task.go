@@ -15,6 +15,12 @@ import (
 	"gorm.io/gorm"
 )
 
+type nativeFamilyRunnerTaskFence struct {
+	Owner       string `json:"owner"`
+	Generation  int    `json:"generation"`
+	NodeAttempt int    `json:"nodeAttempt"`
+}
+
 // PutRunnerTask admits a fresh node invocation through the isolated v6
 // adapter. The transaction holds the attachment and child lease through
 // insertion, so a detached or replaced Worker cannot add work to the queue.
@@ -39,29 +45,37 @@ func (l *MySQLNativeFamilyChildLifecycle) PutRunnerTask(task domain.RunnerTask) 
 	ctx := context.Background()
 	return RetryDeadlock(func() error {
 		return l.runs.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			lineage, err := l.lockFamilyLineage(ctx, tx, task.RunID, task.ExecutionLeaseOwner, task.ExecutionLeaseGeneration)
-			if err != nil {
-				return nativeFamilyRunnerTaskConflict(err)
-			}
-			child := lineage[len(lineage)-1]
-			if len(lineage) < 2 || child.Status != "running" || child.ExecutionContext.ExecutionRunnerID != task.RunnerID ||
-				strings.ContainsAny(lineage[0].ID, "/\\") || task.Workspace != "runs/"+lineage[0].ID+"/workspace" {
-				return runnertaskstore.ErrTaskConflict
-			}
-			node, err := l.readFamilyNode(tx, child.ID, task.NodeID)
-			if err != nil {
-				return nativeFamilyRunnerTaskConflict(err)
-			}
-			if node.Attempt != task.ExecutionNodeAttempt || (node.Status != "running" && node.Status != "pending_input") {
-				return runnertaskstore.ErrTaskConflict
-			}
-			var runner runnerRow
-			if err := l.runs.locking(tx).Select("id").Where("id = ?", task.RunnerID).Take(&runner).Error; err != nil {
-				return nativeFamilyRunnerTaskConflict(err)
+			if err := l.lockFamilyRunnerTaskAuthority(ctx, tx, task); err != nil {
+				return err
 			}
 			return l.enqueueFamilyRunnerTask(tx, task)
 		}, l.runs.admissionTxOptions()...)
 	})
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) lockFamilyRunnerTaskAuthority(ctx context.Context, tx *gorm.DB, task domain.RunnerTask) error {
+	if task.ExecutionLeaseOwner == "" || task.ExecutionLeaseGeneration <= 0 || task.ExecutionNodeAttempt <= 0 ||
+		task.Invocation == nil || task.Invocation.RunID != task.RunID || task.Invocation.NodeID != task.NodeID {
+		return runnertaskstore.ErrTaskConflict
+	}
+	lineage, err := l.lockFamilyLineage(ctx, tx, task.RunID, task.ExecutionLeaseOwner, task.ExecutionLeaseGeneration)
+	if err != nil {
+		return nativeFamilyRunnerTaskConflict(err)
+	}
+	child := lineage[len(lineage)-1]
+	if len(lineage) < 2 || child.Status != "running" || child.ExecutionContext.ExecutionRunnerID != task.RunnerID ||
+		strings.ContainsAny(lineage[0].ID, "/\\") || task.Workspace != "runs/"+lineage[0].ID+"/workspace" {
+		return runnertaskstore.ErrTaskConflict
+	}
+	node, err := l.readFamilyNode(tx, child.ID, task.NodeID)
+	if err != nil {
+		return nativeFamilyRunnerTaskConflict(err)
+	}
+	if node.Attempt != task.ExecutionNodeAttempt || (node.Status != "running" && node.Status != "pending_input") {
+		return runnertaskstore.ErrTaskConflict
+	}
+	var runner runnerRow
+	return nativeFamilyRunnerTaskConflict(l.runs.locking(tx).Select("id").Where("id = ?", task.RunnerID).Take(&runner).Error)
 }
 
 func (l *MySQLNativeFamilyChildLifecycle) enqueueFamilyRunnerTask(tx *gorm.DB, task domain.RunnerTask) error {
@@ -82,6 +96,82 @@ func (l *MySQLNativeFamilyChildLifecycle) enqueueFamilyRunnerTask(tx *gorm.DB, t
 		return runnertaskstore.ErrTaskConflict
 	}
 	return nil
+}
+
+// ClaimRunnerTask only scans invocations admitted by the verified v6 adapter.
+// Recheck the original Worker authority before acquiring the independent
+// Runner lease. A stale entry cannot hide subsequent eligible work.
+func (l *MySQLNativeFamilyChildLifecycle) ClaimRunnerTask(runnerID string, providers []string, now time.Time, ttl time.Duration, allowReclaimed bool) (domain.RunnerTask, bool, error) {
+	var empty domain.RunnerTask
+	allowed := runnerClaimProviders(providers)
+	if strings.TrimSpace(runnerID) == "" || len(allowed) == 0 || ttl <= 0 {
+		return empty, false, nil
+	}
+	ctx := context.Background()
+	scope := func(db *gorm.DB) *gorm.DB {
+		return queuedRunnerTasks(db, runnerID, allowed, allowReclaimed).Where(
+			"runner_id = ? AND created_at IS NOT NULL AND JSON_EXTRACT(payload, '$.sqlNativeFamilyFence') IS NOT NULL", runnerID)
+	}
+	const batchSize = 16
+	var cursor runnerTaskRow
+	for {
+		query := scope(l.runs.DB.WithContext(ctx)).Select("id", "runner_id", "created_at", "payload").Order("created_at, id").Limit(batchSize)
+		if cursor.Created != nil {
+			query = query.Where("(created_at > ? OR (created_at = ? AND id > ?))", cursor.Created, cursor.Created, cursor.ID)
+		}
+		var rows []runnerTaskRow
+		if err := query.Find(&rows).Error; err != nil {
+			return empty, false, err
+		}
+		for _, row := range rows {
+			task, claimed, err := l.claimFamilyRunnerTask(ctx, scope, row, now, ttl)
+			if err != nil || claimed {
+				return task, claimed, err
+			}
+		}
+		if len(rows) < batchSize {
+			return empty, false, nil
+		}
+		cursor = rows[len(rows)-1]
+	}
+}
+
+func (l *MySQLNativeFamilyChildLifecycle) claimFamilyRunnerTask(ctx context.Context, scope func(*gorm.DB) *gorm.DB, queued runnerTaskRow, now time.Time, ttl time.Duration) (domain.RunnerTask, bool, error) {
+	var claimed domain.RunnerTask
+	err := RetryDeadlock(func() error {
+		claimed = domain.RunnerTask{}
+		return l.runs.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := l.lockFamilyRunnerTaskAuthority(ctx, tx, runnerTaskFromRow(queued)); err != nil {
+				return err
+			}
+			var row runnerTaskRow
+			if err := scope(l.runs.locking(tx)).Where("id = ?", queued.ID).Take(&row).Error; err != nil {
+				return err
+			}
+			if !bytes.Equal(queued.Payload, row.Payload) {
+				return runnertaskstore.ErrTaskConflict
+			}
+			until := now.Add(ttl)
+			if err := tx.Model(&runnerTaskRow{}).Where("id = ?", row.ID).Updates(map[string]any{
+				"status": domain.RunnerTaskLeased, "lease_owner": row.RunnerID, "lease_until": until,
+				"attempt": row.Attempt + 1, "desired_state": "", "updated_at": now,
+			}).Error; err != nil {
+				return err
+			}
+			row.Status, row.LeaseOwner, row.LeaseUntil = domain.RunnerTaskLeased, row.RunnerID, &until
+			row.Attempt, row.DesiredState, row.Updated = row.Attempt+1, "", &now
+			claimed = runnerTaskFromRow(row)
+			claimed.ExecutionLeaseOwner, claimed.ExecutionLeaseGeneration, claimed.ExecutionNodeAttempt = "", 0, 0
+			return nil
+		}, l.runs.admissionTxOptions()...)
+	})
+	if err = nativeFamilyRunnerTaskConflict(err); err != nil {
+		if errors.Is(err, runnertaskstore.ErrTaskConflict) {
+			return domain.RunnerTask{}, false, nil
+		}
+		return domain.RunnerTask{}, false, err
+	}
+	return claimed, true, nil
 }
 
 func nativeFamilyRunnerTaskConflict(err error) error {

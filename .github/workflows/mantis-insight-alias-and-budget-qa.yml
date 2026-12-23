@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [insight-alias-verify, insight-alias-approve]
     env:
-      SOURCE_COMMIT: 21e88d055caae0c6f52350d6cc49bdb77e415ffd
+      SOURCE_COMMIT: 03016c40081db473c8cb18f0cb2aec86d667bf14
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -51,6 +51,7 @@ jobs:
             .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_insight_reconcile.go"].covered > 0 and
             (if $scenario == "insight-alias-approve" then .forward_handoff_mode == "insight-alias-approval" and
                .insight_alias_approval_witnesses == 1 and
+               .insight_alias_approval_concurrent == [{"worker1":"receipt","worker2":"receipt","receipt":"exact","journal":"one_added"}] and
                .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_insight_alias_approval.go"].covered > 0
              else .forward_handoff_mode == "insight-alias" and (.insight_alias_approval_witnesses // 0) == 0 end)' "$evidence/test-summary.json"
           grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"

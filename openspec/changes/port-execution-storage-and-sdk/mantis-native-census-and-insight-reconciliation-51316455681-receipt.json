@@ -159,6 +159,17 @@
       "execution_migration_mysql_mongodb_settled_family_test.go:318",
       "execution_migration_mysql_mongodb_settled_family_test.go:43"
     ],
-    "v6_fixture_cleanup_exit": 0
+    "v6_fixture_cleanup_exit": 0,
+    "v6_fixed_candidate_rerun": {
+      "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+      "run": "https://github.com/bingocatlion/agent-task/actions/runs/51320808943",
+      "fix": "allow independently witnessed native child Runs to retain the pinned shared workspace",
+      "result_in_receipt": "running"
+    }
+  },
+  "current_platform_integration": {
+    "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51320851156",
+    "result_in_receipt": "queued"
   }
 }

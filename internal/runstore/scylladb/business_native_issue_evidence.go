@@ -71,10 +71,11 @@ func NewBusinessNativeIssueEvidenceRepo(scopes *BusinessReportScopesRepo, issues
 }
 
 type businessNativeAttemptRead struct {
-	attempt  BusinessNativeIssueAttempt
-	command  runCommand
-	settled  FixedAdmissionTicket
-	taskRows map[string]scyllaTaskRow
+	attempt   BusinessNativeIssueAttempt
+	address   string
+	operation gocql.UUID
+	settled   FixedAdmissionTicket
+	proofs    []businessNativeTaskProof
 }
 
 // ReadBusinessNativeIssueEvidence releases the evidence only after both the
@@ -96,32 +97,48 @@ func (r *BusinessNativeIssueEvidenceRepo) ReadBusinessNativeIssueEvidence(ctx co
 	if !slices.ContainsFunc(scope.scope.Projects, func(project domain.Project) bool { return project.ID == projectID }) {
 		return zero, errBusinessNativeIssueNotFound
 	}
-	evidence, err := r.readScopedIssue(ctx, projectID, issueID)
+	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
+	defer cancel()
+	read, err := r.readScopedIssue(ctx, projectID, issueID, nil, -1)
 	if err != nil {
+		return zero, err
+	}
+	if err := r.revalidateScopedIssue(ctx, read); err != nil {
 		return zero, err
 	}
 	if err := r.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
 		return zero, err
 	}
-	return evidence, nil
+	return read.result, nil
 }
 
-func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, projectID, issueID string) (BusinessNativeIssueEvidence, error) {
-	var zero BusinessNativeIssueEvidence
-	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
-	defer cancel()
-	const witnessFields = issueExecution | issueDispatch
-	row, found, err := r.issues.issueRecord(ctx, issueID, witnessFields)
+type businessNativeIssueRead struct {
+	head     scyllaIssueRecord
+	links    []issueExecutionLink
+	attempts []businessNativeAttemptRead
+	result   BusinessNativeIssueEvidence
+}
+
+const businessNativeIssueWitnessFields = issueExecution | issueDispatch
+
+func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, projectID, issueID string,
+	expected *businessReportIssueHead, remainingAttempts int,
+) (businessNativeIssueRead, error) {
+	var zero businessNativeIssueRead
+	row, found, err := r.issues.issueRecord(ctx, issueID, businessNativeIssueWitnessFields)
 	if err != nil {
 		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
 	if !found || row.project != projectID || row.deletionState != "" {
 		return zero, errBusinessNativeIssueNotFound
 	}
-	if row.executionPending != 0 || row.dispatchKey != "" {
+	if row.executionPending != 0 || row.dispatchKey != "" || expected != nil && businessReportHeadForIssue(row) != *expected {
 		return zero, errBusinessNativeIssueUnavailable
 	}
-	observed, found, err := r.issues.issueRecord(ctx, issueID, witnessFields|issuePayload)
+	if remainingAttempts >= 0 && row.executionLinks > int64(remainingAttempts) {
+		return zero, errBusinessNativeProjectLimit
+	}
+	observed, found, err := r.issues.issueRecord(ctx, issueID, businessNativeIssueWitnessFields|issuePayload)
 	if err != nil || !found || !matchesBusinessNativeIssue(row, observed) {
 		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
@@ -129,43 +146,53 @@ func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, p
 	if err != nil {
 		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
-	imports, err := r.issues.readImportedIssueHistory(ctx, issueID, projectID)
-	if err != nil || len(imports.tasks) != 0 || len(imports.started) != 0 {
-		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
-	}
-	links, err := r.readBusinessIssueLinks(ctx, row)
+	links, err := r.readOnlyNativeIssueLinks(ctx, row)
 	if err != nil {
 		return zero, err
 	}
 	if issue.LatestTaskID != "" && !slices.ContainsFunc(links, func(link issueExecutionLink) bool { return link.TaskID == issue.LatestTaskID }) {
 		return zero, errBusinessNativeIssueUnavailable
 	}
-	reads := make([]businessNativeAttemptRead, 0, len(links))
+	read := businessNativeIssueRead{head: row, links: links, attempts: make([]businessNativeAttemptRead, 0, len(links)),
+		result: BusinessNativeIssueEvidence{Issue: businessNativeIssueProjection(issue), IssueRevision: row.revision,
+			Attempts: make([]BusinessNativeIssueAttempt, 0, len(links))}}
 	for _, link := range links {
 		attempt, err := r.readBusinessNativeAttempt(ctx, link)
 		if err != nil {
 			return zero, err
 		}
-		reads = append(reads, attempt)
+		read.attempts = append(read.attempts, attempt)
+		read.result.Attempts = append(read.result.Attempts, attempt.attempt)
 	}
-	for _, attempt := range reads {
-		if err := r.revalidateBusinessNativeAttempt(ctx, attempt); err != nil {
-			return zero, err
-		}
-	}
-	current, found, err := r.issues.issueRecord(ctx, row.id, witnessFields)
-	if err != nil || !found || !matchesBusinessNativeIssue(row, current) {
-		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
-	}
-	result := BusinessNativeIssueEvidence{Issue: businessNativeIssueProjection(issue), IssueRevision: row.revision,
-		Attempts: make([]BusinessNativeIssueAttempt, 0, len(reads))}
-	for _, entry := range reads {
-		result.Attempts = append(result.Attempts, entry.attempt)
-	}
-	slices.SortFunc(result.Attempts, func(a, b BusinessNativeIssueAttempt) int {
+	slices.SortFunc(read.result.Attempts, func(a, b BusinessNativeIssueAttempt) int {
 		return cmp.Or(a.Run.CreatedAt.Compare(b.Run.CreatedAt), cmp.Compare(a.Run.ID, b.Run.ID))
 	})
-	return result, nil
+	return read, nil
+}
+
+func (r *BusinessNativeIssueEvidenceRepo) revalidateScopedIssue(ctx context.Context, before businessNativeIssueRead) error {
+	links, err := r.readOnlyNativeIssueLinks(ctx, before.head)
+	if err != nil || !slices.Equal(before.links, links) {
+		return errors.Join(errBusinessNativeIssueUnavailable, err)
+	}
+	for _, attempt := range before.attempts {
+		if err := r.revalidateBusinessNativeAttempt(ctx, attempt); err != nil {
+			return err
+		}
+	}
+	current, found, err := r.issues.issueRecord(ctx, before.head.id, businessNativeIssueWitnessFields)
+	if err != nil || !found || !matchesBusinessNativeIssue(before.head, current) {
+		return errors.Join(errBusinessNativeIssueUnavailable, err)
+	}
+	return nil
+}
+
+func (r *BusinessNativeIssueEvidenceRepo) readOnlyNativeIssueLinks(ctx context.Context, row scyllaIssueRecord) ([]issueExecutionLink, error) {
+	imports, err := r.issues.readImportedIssueHistory(ctx, row.id, row.project)
+	if err != nil || len(imports.tasks) != 0 || len(imports.started) != 0 {
+		return nil, errors.Join(errBusinessNativeIssueUnavailable, err)
+	}
+	return r.readBusinessIssueLinks(ctx, row)
 }
 
 func matchesBusinessNativeIssue(before, after scyllaIssueRecord) bool {

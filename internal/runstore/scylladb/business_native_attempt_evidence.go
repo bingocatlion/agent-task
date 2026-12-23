@@ -38,7 +38,11 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 	if err := r.verifyBusinessNativeQueue(ctx, settled); err != nil {
 		return out, err
 	}
-	tasks, err := r.readBusinessNativeTasks(ctx, command)
+	proofs, err := businessNativeTaskProofs(command)
+	if err != nil {
+		return out, err
+	}
+	tasks, err := r.readBusinessNativeTasks(ctx, run.ID, proofs)
 	if err != nil {
 		return out, err
 	}
@@ -46,7 +50,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 	if err != nil {
 		return out, err
 	}
-	out = businessNativeAttemptRead{command: command, settled: settled, taskRows: tasks, attempt: BusinessNativeIssueAttempt{
+	out = businessNativeAttemptRead{address: address, operation: command.operation, settled: settled, proofs: proofs, attempt: BusinessNativeIssueAttempt{
 		Run: projection, RunVersion: command.version, SettlementVersion: settled.Version, SettlementStatus: settled.State,
 		RunnerTasks: make([]BusinessNativeRunnerTask, 0, len(tasks)),
 	}}
@@ -131,18 +135,14 @@ func businessNativeTaskProofs(command runCommand) ([]businessNativeTaskProof, er
 	return proofs, nil
 }
 
-func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeTasks(ctx context.Context, command runCommand) (map[string]scyllaTaskRow, error) {
-	proofs, err := businessNativeTaskProofs(command)
-	if err != nil {
-		return nil, err
-	}
+func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeTasks(ctx context.Context, runID string, proofs []businessNativeTaskProof) (map[string]scyllaTaskRow, error) {
 	tasks := make(map[string]scyllaTaskRow, len(proofs))
 	for _, proof := range proofs {
 		if _, duplicate := tasks[proof.id]; duplicate {
 			return nil, errBusinessNativeIssueUnavailable
 		}
 		row, err := r.tasks.readTask(ctx, proof.id, false)
-		if err != nil || !proof.matches(command.run.ID, row) {
+		if err != nil || !proof.matches(runID, row) {
 			return nil, errors.Join(errBusinessNativeIssueUnavailable, err)
 		}
 		tasks[row.id] = row
@@ -150,7 +150,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeTasks(ctx context.Co
 	// The by-run index is independent of the proof set. It must rediscover
 	// every proved task and must not silently omit unexplained Runner work.
 	seen := make(map[string]struct{}, len(tasks))
-	if err := r.tasks.walkRunTasks(ctx, command.run.ID, func(row scyllaTaskRow) (bool, error) {
+	if err := r.tasks.walkRunTasks(ctx, runID, func(row scyllaTaskRow) (bool, error) {
 		expected, found := tasks[row.id]
 		if _, duplicate := seen[row.id]; duplicate || !found || row.version != expected.version || row.operation != expected.operation {
 			return true, errBusinessNativeIssueUnavailable
@@ -164,20 +164,20 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeTasks(ctx context.Co
 }
 
 func (r *BusinessNativeIssueEvidenceRepo) revalidateBusinessNativeAttempt(ctx context.Context, before businessNativeAttemptRead) error {
-	current, err := r.runs.readCommandView(ctx, before.command.address, false)
-	if err != nil || current.state != commandActive || current.version != before.command.version || current.operation != before.command.operation {
+	current, err := r.runs.readCommandView(ctx, before.address, false)
+	if err != nil || current.state != commandActive || current.version != before.attempt.RunVersion || current.operation != before.operation {
+		return errors.Join(errBusinessNativeIssueUnavailable, err)
+	}
+	if err := r.runs.requireIssueDispatchPublication(ctx, before.attempt.Run); err != nil {
 		return errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
 	if err := r.verifyBusinessNativeQueue(ctx, before.settled); err != nil {
 		return err
 	}
-	for id, task := range before.taskRows {
-		row, err := r.tasks.readTask(ctx, id, false)
-		if err != nil || row.version != task.version || row.operation != task.operation {
-			return errors.Join(errBusinessNativeIssueUnavailable, err)
-		}
-	}
-	return nil
+	// Check the index again as well as the known task authorities. An
+	// unexplained or missing task invalidates the settled projection.
+	_, err = r.readBusinessNativeTasks(ctx, before.attempt.Run.ID, before.proofs)
+	return err
 }
 
 func projectBusinessNativeRun(run domain.Run, now time.Time) (domain.Run, error) {

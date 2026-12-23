@@ -96,9 +96,18 @@ func (r businessReportCandidateBucket) prepareCandidate(ctx context.Context, id 
 }
 
 func (r businessReportCandidateBucket) walk(ctx context.Context, visit func(string)) error {
+	return r.walkWithBudget(ctx, nil, visit)
+}
+
+func (r businessReportCandidateBucket) walkWithBudget(ctx context.Context, reserve func(int64) error, visit func(string)) error {
 	count, err := r.count(ctx)
 	if err != nil {
 		return err
+	}
+	if reserve != nil {
+		if err := reserve(count); err != nil {
+			return err
+		}
 	}
 	query := "SELECT " + r.idColumn + " FROM " + r.table + " WHERE " + r.partition + "=? AND entry_kind=?"
 	rows := r.session.QueryWithContext(ctx, query, r.key, businessReportProjectCandidate).Consistency(gocql.LocalQuorum).

@@ -76,11 +76,11 @@ func (r *BusinessReportIssueCatalogRepo) ReadBusinessReportIssueCatalog(ctx cont
 	if !slices.ContainsFunc(scope.scope.Projects, func(project domain.Project) bool { return project.ID == projectID }) {
 		return zero, errBusinessReportDenied
 	}
-	before, err := r.readIssueHeads(ctx, projectID)
+	before, err := r.readIssueHeads(ctx, projectID, nil)
 	if err != nil {
 		return zero, err
 	}
-	after, err := r.readIssueHeads(ctx, projectID)
+	after, err := r.readIssueHeads(ctx, projectID, nil)
 	if err != nil || !maps.Equal(before, after) {
 		return zero, errors.Join(errBusinessReportIssueCatalog, err)
 	}
@@ -97,7 +97,9 @@ func (r *BusinessReportIssueCatalogRepo) ReadBusinessReportIssueCatalog(ctx cont
 	return result, nil
 }
 
-func (r *BusinessReportIssueCatalogRepo) readIssueHeads(ctx context.Context, projectID string) (map[string]businessReportIssueHead, error) {
+// reserve, when provided, must accept each bucket's proven count before its
+// candidates are read. The callback can be called concurrently.
+func (r *BusinessReportIssueCatalogRepo) readIssueHeads(ctx context.Context, projectID string, reserve func(int64) error) (map[string]businessReportIssueHead, error) {
 	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
 	defer cancel()
 	heads := make(map[string]businessReportIssueHead)
@@ -106,7 +108,7 @@ func (r *BusinessReportIssueCatalogRepo) readIssueHeads(ctx context.Context, pro
 	for bucket := range businessReportIssueBuckets {
 		group.Go(func() error {
 			var ids []string
-			if err := r.issues.reportCatalog.walkBucket(groupCtx, projectID, bucket, func(id string) { ids = append(ids, id) }); err != nil {
+			if err := r.issues.reportCatalog.bucket(projectID, bucket).walkWithBudget(groupCtx, reserve, func(id string) { ids = append(ids, id) }); err != nil {
 				return err
 			}
 			for _, id := range ids {
@@ -115,7 +117,7 @@ func (r *BusinessReportIssueCatalogRepo) readIssueHeads(ctx context.Context, pro
 					return errors.Join(errBusinessReportIssueCatalog, err)
 				}
 				mu.Lock()
-				heads[id] = businessReportIssueHead{project: row.project, deletion: row.deletionState, revision: row.revision, operation: row.operation}
+				heads[id] = businessReportHeadForIssue(row)
 				mu.Unlock()
 			}
 			return nil
@@ -125,4 +127,8 @@ func (r *BusinessReportIssueCatalogRepo) readIssueHeads(ctx context.Context, pro
 		return nil, err
 	}
 	return heads, nil
+}
+
+func businessReportHeadForIssue(row scyllaIssueRecord) businessReportIssueHead {
+	return businessReportIssueHead{project: row.project, deletion: row.deletionState, revision: row.revision, operation: row.operation}
 }

@@ -68,6 +68,13 @@ func ApplyBusinessReportProjectCatalog(ctx context.Context, session *gocql.Sessi
 	return applyCatalog(ctx, session, keyspace, false, businessReportProjectCatalogSuffix)
 }
 
+// ApplyBusinessReportIssueCatalog backfills native Issue heads and checks all
+// project ledgers offline. Stop API processes, Workers and maintenance writers
+// until the upgrade is sealed and all writers can publish the new ledger.
+func ApplyBusinessReportIssueCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, businessReportIssueCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -82,7 +89,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 		}
 	case businessDomainCatalogSuffix:
 		if last := plan[len(plan)-1].Migration; !isBusinessDomainCatalogRelease(last) &&
-			!isBusinessDomainAssignmentCatalogRelease(last) && !isBusinessReportProjectCatalogRelease(last) {
+			!isBusinessDomainAssignmentCatalogRelease(last) && !hasBusinessReportProjectCatalogRelease(last) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -93,7 +100,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendBusinessDomainCatalogPlan(plan)
 		}
 	case businessDomainAssignmentCatalogSuffix:
-		if last := plan[len(plan)-1].Migration; !isBusinessDomainAssignmentCatalogRelease(last) && !isBusinessReportProjectCatalogRelease(last) {
+		if last := plan[len(plan)-1].Migration; !isBusinessDomainAssignmentCatalogRelease(last) && !hasBusinessReportProjectCatalogRelease(last) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -104,7 +111,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendBusinessDomainAssignmentCatalogPlan(plan)
 		}
 	case businessReportProjectCatalogSuffix:
-		if !isBusinessReportProjectCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasBusinessReportProjectCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -113,6 +120,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB business report project catalog requires a fully upgraded assignment catalog")
 			}
 			plan, err = extendBusinessReportProjectCatalogPlan(plan)
+		}
+	case businessReportIssueCatalogSuffix:
+		if !isBusinessReportIssueCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB business report Issue catalog requires a fully upgraded project catalog")
+			}
+			plan, err = extendBusinessReportIssueCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -159,6 +177,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "business domain assignments"
 		} else if isBusinessReportProjectCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "business report project catalog"
+		} else if isBusinessReportIssueCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "business report Issue catalog"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -224,6 +244,14 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			if isBusinessReportProjectCatalogRelease(step.Migration) {
 				if err := db.populateBusinessReportProjects(ctx); err != nil {
 					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its project catalog: %w", step.Version, err)
+				}
+			}
+			if isBusinessReportIssueCatalogRelease(step.Migration) {
+				if err := db.populateBusinessReportIssues(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify its Issue catalog: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
 				}
 			}
 			if err := db.seal(ctx, row); err != nil {
@@ -309,6 +337,16 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 			}
 			if filename == businessReportProjectCatalogFilename(len(plan)+1) {
 				plan, err = extendBusinessReportProjectCatalogPlan(plan)
+				if err != nil {
+					return db, plan, newCatalogAudit(plan), err
+				}
+				filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+				if err != nil {
+					return db, plan, newCatalogAudit(plan), err
+				}
+				if filename == businessReportIssueCatalogFilename(len(plan)+1) {
+					plan, err = extendBusinessReportIssueCatalogPlan(plan)
+				}
 			}
 		}
 	}

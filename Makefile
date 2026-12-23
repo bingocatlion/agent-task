@@ -99,7 +99,7 @@ mantis-hub:
 
 .PHONY: mantis-execution mantis-execution-db-status mantis-execution-db-init mantis-execution-db-upgrade mantis-execution-db-upgrade-scylladb-issue-dispatch
 .PHONY: mantis-execution-db-upgrade-scylladb-business-domains mantis-execution-db-upgrade-scylladb-business-domain-assignments
-.PHONY: mantis-execution-db-upgrade-scylladb-business-report-project-catalog
+.PHONY: mantis-execution-db-upgrade-scylladb-business-report-project-catalog mantis-execution-db-upgrade-scylladb-business-report-issue-catalog
 mantis-execution:
 	mkdir -p "$(MANTIS_OUT)"
 	go build -trimpath -o "$(MANTIS_OUT)/mantis-execution" ./cmd/agentflow
@@ -125,6 +125,9 @@ mantis-execution-db-upgrade-scylladb-business-domain-assignments: mantis-executi
 
 mantis-execution-db-upgrade-scylladb-business-report-project-catalog: mantis-execution
 	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-project-catalog
+
+mantis-execution-db-upgrade-scylladb-business-report-issue-catalog: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-issue-catalog
 
 .PHONY: mantis-execution-db-reverse-stage mantis-execution-db-reverse-verify
 export MANTIS_EXECUTION_REVERSE_PROJECT_ID MANTIS_EXECUTION_REVERSE_FORWARD_BATCH_ID

@@ -31,6 +31,10 @@ func isBusinessReportProjectCatalogRelease(release executionstorage.Migration) b
 	return release.Filename == businessReportProjectCatalogFilename(release.Version)
 }
 
+func hasBusinessReportProjectCatalogRelease(last executionstorage.Migration) bool {
+	return isBusinessReportProjectCatalogRelease(last) || isBusinessReportIssueCatalogRelease(last)
+}
+
 func extendBusinessReportProjectCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {
 	if len(base) == 0 || !isBusinessDomainAssignmentCatalogRelease(base[len(base)-1].Migration) {
 		return nil, errors.New("unsupported ScyllaDB business report project catalog predecessor")

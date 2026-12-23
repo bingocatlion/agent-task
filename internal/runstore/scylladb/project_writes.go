@@ -188,6 +188,11 @@ func (r *ProjectsRepo) replaceProject(ctx context.Context, current, next project
 		return false, err
 	}
 	if current.version == 0 {
+		if r.reportIssues != nil {
+			if err := r.reportIssues.initializeProject(ctx, next.id); err != nil {
+				return false, err
+			}
+		}
 		if r.reportCatalog != nil {
 			if err := r.reportCatalog.prepareCandidate(ctx, next.id); err != nil {
 				return false, err

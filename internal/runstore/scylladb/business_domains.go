@@ -53,7 +53,7 @@ func OpenBusinessDomainsRepo(ctx context.Context, session *gocql.Session, keyspa
 		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")
 	}
 	last := audit.History[audit.Version-1]
-	reportCatalog := isBusinessReportProjectCatalogRelease(last)
+	reportCatalog := hasBusinessReportProjectCatalogRelease(last)
 	assignments := isBusinessDomainAssignmentCatalogRelease(last) || reportCatalog
 	if !assignments && !isBusinessDomainCatalogRelease(last) {
 		return nil, errors.New("ScyllaDB business domain catalog upgrade has not been applied")

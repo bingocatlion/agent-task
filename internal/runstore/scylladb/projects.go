@@ -43,6 +43,7 @@ type ProjectsRepo struct {
 	repositoryDirectory string
 	workerClaims        workerClaimAuthority
 	reportCatalog       *businessReportProjectIndex
+	reportIssues        *businessReportIssueIndex
 	membershipReads     closedReadCohort[string, projectRecordRead]
 	projectReads        closedReadCohort[string, projectRecordRead]
 }
@@ -59,8 +60,14 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		candidates: qualifiedTable(keyspace, projectCandidateTable), resourceIDs: qualifiedTable(keyspace, projectResourceIDsTable),
 		repositoryDirectory: qualifiedTable(keyspace, repositoryDirectoryTable),
 		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version)}
-	if audit.Version > 0 && audit.Version == len(audit.History) && isBusinessReportProjectCatalogRelease(audit.History[audit.Version-1]) {
-		repo.reportCatalog = newBusinessReportProjectIndex(session, keyspace)
+	if audit.Version > 0 && audit.Version == len(audit.History) {
+		last := audit.History[audit.Version-1]
+		if hasBusinessReportProjectCatalogRelease(last) {
+			repo.reportCatalog = newBusinessReportProjectIndex(session, keyspace)
+		}
+		if isBusinessReportIssueCatalogRelease(last) {
+			repo.reportIssues = newBusinessReportIssueIndex(session, keyspace)
+		}
 	}
 	return repo, nil
 }

@@ -61,6 +61,12 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	ctx := t.Context()
 	testMySQLMongoFamilyHandoffPreflight(t, source, sourceReader, admin, cli, candidate, stage, forwardReceipt)
 	native := os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_RETURN") == "1"
+	markPhase := func(phase string) {
+		t.Helper()
+		if native {
+			t.Logf("mongo_native_family_return_phase=%s", phase)
+		}
+	}
 	var nativeIDs []string
 	var lineageSHA string
 	if native {
@@ -94,6 +100,7 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		t.Fatalf("offline return accepted MongoDB without a durable write block: %v", err)
 	}
 	roles.enableMongoReverseFixtureWriteBlock(t)
+	markPhase("frozen-plan")
 	if native {
 		wrong := original
 		wrong.VerifiedNativeLineageSHA256 = strings.Repeat("0", 64)
@@ -111,8 +118,12 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	if err != nil || back.Version != wantVersion || !slices.Equal(back.OriginalRunIDs, wantIDs) || !slices.Equal(back.NativeRunIDs, nativeIDs) ||
 		back.Counts["runs"] != len(wantIDs)+len(nativeIDs) || back.Counts["runner_tasks"] != 2 || back.Counts["run_dispatch_keys"] != wantDispatches ||
 		back.Counts[executionstorage.MongoMySQLNativeFamilyAttemptsTable] != wantAttempts || back.Proof.AuthorizationSHA256 != "" {
+		if native {
+			t.Logf("mongo_native_family_return_plan_failure=%s", nativeFamilyReturnPlanFailure(err))
+		}
 		t.Fatalf("unexpected offline settled family return plan: %+v %v", back, err)
 	}
+	markPhase("typed-cli-plan")
 	intent := original.MySQLCandidateIntent(target.binding, back.Proof.SourceSHA256)
 	var cliPlan executionmongo.MongoMySQLOfflineFamilyReturnPlan
 	planned, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReversePlan, "", false)
@@ -133,6 +144,7 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 			})
 		})
 	}
+	markPhase("late-source-rollback")
 	awaitReverseCandidateFixtureClients(t, target.admin)
 	writer := openReverseCandidateFixture(t, target.writerDSN)
 	lateReceipt, stageErr := executionstorage.StageMongoMySQLReverseCandidate(ctx, writer, intent, breakSource)
@@ -149,17 +161,20 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks")
 	}
 	roles.enableMongoReverseFixtureWriteBlock(t)
+	markPhase("candidate-stage")
 	var staged executionstorage.MongoMySQLReverseCandidateReceipt
 	stagedJSON, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseStage, back.Proof.SourceSHA256, false)
 	if err != nil || json.Unmarshal(stagedJSON, &staged) != nil ||
 		staged.Kind != "mongodb-mysql-reverse-stage" || staged.Version != back.Version || staged.Source != back.Proof {
 		t.Fatalf("offline family return failed to commit its exact typed scope: %+v %v", staged, err)
 	}
+	markPhase("source-free-replay")
 	if replay, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseStage, back.Proof.SourceSHA256, true); err != nil || !bytes.Equal(replay, stagedJSON) {
 		t.Fatalf("offline family return source-free replay differs: %v", err)
 	}
 	target.exec(t, `ALTER USER 'reverse_e2e_writer'@'%' ACCOUNT LOCK`)
 	target.exec(t, `ALTER USER 'reverse_e2e_reader'@'%' ACCOUNT UNLOCK`)
+	markPhase("independent-sql-readback")
 	if verified, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseVerify, back.Proof.SourceSHA256, true); err != nil ||
 		!bytes.Equal(verified, stagedJSON) {
 		t.Fatalf("independent SQL verifier differs from the offline family stage: %v", err)
@@ -204,6 +219,33 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	if native {
 		t.Log("mongo_native_family_return=verified_and_replayed")
 	}
+}
+
+func nativeFamilyReturnPlanFailure(err error) string {
+	if err == nil {
+		return "manifest"
+	}
+	message := err.Error()
+	for _, outcome := range []struct{ text, code string }{
+		{"exact independent lineage receipt", "lineage"},
+		{"original native bytes differ", "lineage"},
+		{"unsupported records in", "collection-scope"},
+		{"foreign, nested, deletion-fenced", "run-scope"},
+		{"unsettled admission, lease", "run-state"},
+		{"inconsistent Run timestamps", "run-projection"},
+		{"exact original workflow revision", "workflow-revision"},
+		{"workspace-owning root", "workspace-cleanup"},
+		{"detached or noncontiguous native event", "timeline"},
+		{"native Run timeline projection", "timeline"},
+		{"native node stream projection", "timeline"},
+		{"exact MySQL DATETIME", "sql-time"},
+		{"Runner without exact completed revocation", "runner-revocation"},
+	} {
+		if strings.Contains(message, outcome.text) {
+			return outcome.code
+		}
+	}
+	return "other"
 }
 
 func testMySQLMongoFamilyHandoffPreflight(t *testing.T, source, sourceReader *sql.DB, admin *mongo.Database,

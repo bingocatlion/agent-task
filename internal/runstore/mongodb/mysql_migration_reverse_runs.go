@@ -203,9 +203,12 @@ func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run
 	ctx := run.ExecutionContext
 	issueReceipt := codec.nativeIssueReceipt(run.ID)
 	child := codec.nativeFamilyChild(run.ID)
+	// A receipt-verified child intentionally has a pinned shared workspace.
+	// Only the root path must exclude Runs borrowing another Run's workspace.
+	foreignRootLineage := !child && (snapshot.ParentRunID != "" || snapshot.WorkspaceRunID != "" ||
+		ctx.ParentRunID != "" || ctx.ParentNodeID != "" || ctx.WorkspaceRunID != "")
 	if snapshot.ProjectID != codec.original.Plan.ProjectID || run.ID == "" || isNestedRunID(run.ID) != child ||
-		!child && (snapshot.ParentRunID != "" || snapshot.WorkspaceRunID != "" || ctx.ParentRunID != "" || ctx.ParentNodeID != "" || ctx.WorkspaceRunID != "") ||
-		run.IsWorkspace() || run.UsesConversationWorkspace() || (ctx.TaskID != "") != (issueReceipt != nil) || snapshot.IssueDeletionID != "" {
+		foreignRootLineage || run.IsWorkspace() || (ctx.TaskID != "") != (issueReceipt != nil) || snapshot.IssueDeletionID != "" {
 		return errors.New("MongoDB reverse export has a foreign, nested, deletion-fenced or task-linked Run")
 	}
 	wantAdmission := "released"

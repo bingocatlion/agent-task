@@ -499,6 +499,14 @@ build_location = re.compile(
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 family_handoff_preflight_witnesses = 0
 native_family_return_witnesses = 0
+native_family_return_phases = []
+native_family_plan_failure = None
+expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
+                                        "candidate-stage", "source-free-replay", "independent-sql-readback"]
+native_family_return_location = r"[ \t]*execution_migration_mysql_mongodb_family_return_test\.go:[0-9]+: "
+native_family_return_phase = re.compile(native_family_return_location + r"mongo_native_family_return_phase=([a-z-]+)[ \t]*\n?")
+native_family_return_plan_outcome = re.compile(native_family_return_location + r"mongo_native_family_return_plan_failure="
+    r"(manifest|lineage|collection-scope|run-scope|run-state|run-projection|workflow-revision|workspace-cleanup|timeline|sql-time|runner-revocation|other)[ \t]*\n?")
 expected_family_lineage_phases = [
     "original-stage", "original-tamper", "pristine-lineage", "native-dispatch", "native-first-attempt",
     "native-first-settlement", "native-next-attempt", "mixed-lineage", "native-tamper", "native-restoration",
@@ -542,6 +550,11 @@ with (directory / "test.jsonl").open() as stream:
                 family_return_witnesses += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_family_return_test\.go:[0-9]+: mongo_native_family_return=verified_and_replayed[ \t]*\n?", output):
                 native_family_return_witnesses += 1
+            if native_family_return and (match := native_family_return_phase.fullmatch(output)):
+                if match[1] in expected_native_family_return_phases:
+                    native_family_return_phases.append(match[1])
+            if native_family_return and (match := native_family_return_plan_outcome.fullmatch(output)):
+                native_family_plan_failure = match[1]
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb_family_return_test\.go:\d+: mongo_family_handoff_preflight=verified_without_authorization\s*", output):
                 family_handoff_preflight_witnesses += 1
             if families and not family_return and (match := family_lineage_phase.fullmatch(output)):
@@ -584,6 +597,8 @@ passed = passed and family_handoff_preflight_witnesses == (1 if family_return el
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
 passed = passed and native_family_return_witnesses == (1 if native_family_return else 0)
+if native_family_return:
+    passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
     passed = passed and family_lineage_phases == expected_family_lineage_phases
 passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
@@ -849,6 +864,8 @@ if family_return:
     summary["settled_family_handoff_preflight_without_authorization"] = family_handoff_preflight_witnesses == 1
     if native_family_return:
         summary["fenced_native_family_return_verified_and_replayed"] = native_family_return_witnesses == 1
+        summary["fenced_native_family_return_phases"] = native_family_return_phases
+        summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:
     summary["settled_family_stage_verified_and_replayed"] = family_stage_witnesses == 1
     summary["settled_family_lineage_phases"] = family_lineage_phases

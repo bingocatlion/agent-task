@@ -1,0 +1,520 @@
+{
+  "scylladb": {
+    "run": 51194221959,
+    "candidate_sha": "cfcef3a694bbef410efb54406966d79377ca4dfa",
+    "jobs": [
+      {
+        "profile": "checkpoint-rework",
+        "job": 158120742858,
+        "passed": 1,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      },
+      {
+        "profile": "store-1",
+        "job": 158120743327,
+        "passed": 77,
+        "fixture_exit": 0,
+        "cleanup_exit": 0
+      }
+    ]
+  },
+  "mongodb": {
+    "run": 51196300389,
+    "candidate_sha": "f72e75c616569530e17973d3781498411302b217",
+    "http": {
+      "job": 158127812319,
+      "passed_events": 12,
+      "checked_coverage_files": 14,
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "runstore": {
+      "job": 158127812921,
+      "passed_events": 172,
+      "failed_tests": [
+        "TestMongoExecutionIssueProjectScopedList",
+        "TestMongoExecutionIssueScopeFollowsCoreWrites",
+        "TestMongoIssueTaskReconciliationPagesAndSkipsMissingRuns",
+        "TestMongoNotificationBindingChallengeReceiverFenceAndTrial",
+        "TestMongoNotificationBindingRequiresExplicitV15Upgrade",
+        "TestMongoNotificationConfigCASReceiveSlotAndEncryptedCredential",
+        "TestMongoNotificationOutboxAtomicAppendAndNoAmbiguousResend",
+        "TestMongoNotificationOutboxRequiresExplicitV14Upgrade",
+        "TestMongoNotificationWorkflowRequiresCurrentVerifiedProjectRecipient",
+        "TestMySQLMongoIssueDispatchStageReplicaSet",
+        "TestMySQLMongoLegacyGuardedCatalogReplicaSet"
+      ],
+      "required_tests_not_passed": [
+        "TestMongoProjectScheduleClaimsReplaysAndKeepsScope",
+        "TestMongoRunnerTaskFullSkillBudget",
+        "TestMongoWorkspaceCheckpointHandoffStreamAndRestore",
+        "TestMySQLMongoIssueDispatchStageReplicaSet"
+      ],
+      "common_failure_location": "internal/runstore/mongodb/dispatch_test.go:57",
+      "mongod_running_after_tests": true,
+      "cgroup_oom_kill": 0,
+      "host_oom_kill": 0,
+      "shutdown": "fixture_force_kill_after_term_timeout",
+      "fixture_exit": 1,
+      "cleanup_exit": 137
+    }
+  },
+  "whole_repository": {
+    "run": 51207132581,
+    "job": 158176830153,
+    "candidate_sha": "dad60a9642113aab2f13182bb2b5e2ec3ded7506",
+    "covered": 128128,
+    "statements": 154033,
+    "percent": 83.1822,
+    "gate_percent": 84.8,
+    "remaining_statements": 2492,
+    "covered_increase": 138,
+    "previous_run": 51201750057,
+    "per_file_sha256": "8b1cc57790a322f1de394f86672fb3a2850c741387c3d5812b958312c8fec2aa",
+    "postgresql_reverse_handoff": {
+      "abort": 158164345497,
+      "authorize": 158164345644,
+      "verified": true
+    },
+    "notification_relay_jobs": {
+      "mongodb": 158164345331,
+      "scylladb": 158164345347,
+      "sqlite_postgresql_mysql": 158164345620
+    },
+    "notification_relay_verified": true
+  },
+  "postgresql_reverse_handoff": {
+    "run": 51198708884,
+    "candidate_sha": "926892f126aa64a1999e14fb3e19d51aac0491bb",
+    "results": [
+      {
+        "mode": "abort",
+        "job": 158135981611,
+        "passed": 5,
+        "witnesses": 1,
+        "cleanup_exit": 0,
+        "verified": false
+      },
+      {
+        "mode": "authorize",
+        "job": 158135982078,
+        "passed": 5,
+        "witnesses": 1,
+        "cleanup_exit": 0,
+        "verified": false
+      }
+    ],
+    "verification_blocker": "native_cli_coverage_not_collected",
+    "native_cli_rerun": {
+      "run": 51200845674,
+      "candidate_sha": "76b11587e72b482cfb8a9ffe3c7ab25c2a495d87",
+      "results": [
+        {
+          "mode": "abort",
+          "job": 158143232721,
+          "test_events": 5,
+          "runtime_witnesses": 1,
+          "verified": true,
+          "cleanup_exit": 0,
+          "exact_cli_files": {
+            "agentflow/internal/executionstorage/mysql_migration_reverse_handoff.go": {
+              "covered": 137,
+              "statements": 182
+            },
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go": {
+              "covered": 22,
+              "statements": 112
+            }
+          }
+        },
+        {
+          "mode": "authorize",
+          "job": 158143232838,
+          "test_events": 5,
+          "runtime_witnesses": 1,
+          "verified": true,
+          "cleanup_exit": 0,
+          "exact_cli_files": {
+            "agentflow/internal/executionstorage/mysql_migration_reverse_handoff.go": {
+              "covered": 138,
+              "statements": 182
+            },
+            "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go": {
+              "covered": 39,
+              "statements": 112
+            }
+          }
+        }
+      ]
+    },
+    "platform_integration_candidate": "a8af87e8cd6158168b9433558251104b1a045d21"
+  },
+  "sharded_mongodb_rerun": {
+    "run": 51200630475,
+    "candidate_sha": "ce31fd9a4afe67e450da54d5d89d7e17fb180588",
+    "aggregate_verification_job": 158144453609,
+    "shards": [
+      {
+        "shard": "runstore-0",
+        "job": 158142512672,
+        "discovered": 188,
+        "selected": 63,
+        "passed": 63,
+        "separate_election_tests": [],
+        "cleanup_exit": 0
+      },
+      {
+        "shard": "runstore-1",
+        "job": 158142512886,
+        "discovered": 188,
+        "selected": 63,
+        "passed": 62,
+        "separate_election_tests": [
+          "TestMongoExecutionDecisionSurvivesPrimaryChange"
+        ],
+        "cleanup_exit": 0
+      },
+      {
+        "shard": "runstore-2",
+        "job": 158142512700,
+        "discovered": 188,
+        "selected": 62,
+        "passed": 60,
+        "separate_election_tests": [
+          "TestMongoExecutionDispatchSurvivesPrimaryChange",
+          "TestMongoRunnerTaskCompletionSurvivesPrimaryChange"
+        ],
+        "cleanup_exit": 0
+      }
+    ],
+    "http": {
+      "job": 158142512137,
+      "passed_events": 12,
+      "cleanup_exit": 0
+    }
+  },
+  "business_regressions": {
+    "run": 51198920431,
+    "job": 158136681331,
+    "passed": 4
+  },
+  "offline_history_candidate": {
+    "run": 51200935598,
+    "candidate_sha": "8a439c2dc3b2e5a1615b0eb20fad6d56b39dfa90",
+    "results": [
+      {
+        "history": "insight",
+        "job": 158143534179,
+        "selector": "TestMySQLMongoInsightHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 11
+      },
+      {
+        "history": "mr",
+        "job": 158143534794,
+        "selector": "TestMySQLMongoMRHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 9
+      }
+    ]
+  },
+  "frozen_source_candidate": {
+    "run": 51202931315,
+    "candidate_sha": "ccadad62830ffed2904c82a742deeb779798631d",
+    "modes": [
+      "issue-roster",
+      "legacy",
+      "empty",
+      "populated"
+    ],
+    "results": [
+      {
+        "mode": "frozen-empty",
+        "job": 158150247485,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 12
+      },
+      {
+        "mode": "frozen-legacy",
+        "job": 158150247939,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 8
+      },
+      {
+        "mode": "frozen-populated",
+        "job": 158150247959,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 14
+      },
+      {
+        "mode": "issue-roster",
+        "job": 158150248063,
+        "test": "TestMySQLMongoIssueRosterArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 18
+      }
+    ]
+  },
+  "mr_authority_candidate": {
+    "run": 51204629723,
+    "candidate_sha": "fe3e064246e12aa29914598ba588ef767cfe12ee",
+    "modes": [
+      "v2-empty",
+      "v2-populated",
+      "v3-empty",
+      "v3-populated"
+    ],
+    "results": [
+      {
+        "mode": "mr-lineage-populated",
+        "job": 158155904285,
+        "test": "TestMySQLMongoMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 20
+      },
+      {
+        "mode": "mr-lineage-empty",
+        "job": 158155904731,
+        "test": "TestMySQLMongoEmptyMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 17
+      },
+      {
+        "mode": "mr-repository-anchors-empty",
+        "job": 158155904760,
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 17
+      },
+      {
+        "mode": "mr-repository-anchors-populated",
+        "job": 158155904762,
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 22
+      }
+    ]
+  },
+  "history_http_candidate": {
+    "run": 51206957998,
+    "candidate_sha": "45501279250703c1cb74059b15d1756cab85fe40",
+    "modes": [
+      "mr-empty",
+      "mr-populated",
+      "mr-older",
+      "insight-empty",
+      "insight-populated"
+    ],
+    "first_result": "failure",
+    "first_failure_stage": "cli-build",
+    "reconstructed_platform_source_fix": "8addbdff",
+    "rerun": 51208357742,
+    "rerun_sha": "621d7b5021d63dad8600f0ce86f75fb7d1e9fb31",
+    "rerun_result": "failure",
+    "rerun_failure_stage": "cli-build"
+  },
+  "original_delivery_inverse_candidate": {
+    "run": 51206714074,
+    "candidate_sha": "88040dda61afbd600738930bf314ded9e3f769c5",
+    "first_result": "failure",
+    "first_failure_stage": "cli-build",
+    "cleanup_exit": 0,
+    "reconstructed_platform_source_fix": "8addbdff",
+    "rerun": 51208356846,
+    "rerun_sha": "a2009c06fcc29c9988e094edb20380ff2be2be5d",
+    "rerun_result": "failure",
+    "rerun_failure_stage": "cli-build"
+  },
+  "evolution_sop_candidate": {
+    "run": 51208459257,
+    "candidate_sha": "64b3f0b31d419c93185f5ae7b936df581e8e42d0",
+    "tests": [
+      "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+      "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease"
+    ],
+    "first_run_force_release": "pass",
+    "first_run_revoked_writer": "fixture membership version conflict",
+    "fixture_fix": "9a2f4a49",
+    "rerun": 51211587029,
+    "rerun_verified": true,
+    "passed_top_level_tests": 2,
+    "rerun_job": 158179297510
+  },
+  "historical_platform_integration": {
+    "source_and_gate_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+    "migration_modes": 16,
+    "pushed": true,
+    "build_guard_qa_run": 51213289970,
+    "build_guard_product_fix": "8f5888b5",
+    "initial_build_qa_run": 51211399617,
+    "initial_build_cli_test_failed": "MR metrics and frozen Insight identity export allowed together",
+    "flag_exclusivity_product_fix": "1331c965",
+    "run": 51214566801,
+    "build_guard_qa_job": 158185014412,
+    "build_guard_qa_verified": true,
+    "matched_cli_flags": true,
+    "rejected_staged_worker_settings": 3,
+    "migration_verified": 20,
+    "migration_cases": [
+      {
+        "mode": "frozen-empty",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "frozen-legacy",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "frozen-populated",
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "history-insight",
+        "test": "TestMySQLMongoInsightHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "history-mr",
+        "test": "TestMySQLMongoMRHistoryArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "insight-http-empty",
+        "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "insight-http-populated",
+        "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "issue-roster",
+        "test": "TestMySQLMongoIssueRosterArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-empty",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-older",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-history-http-populated",
+        "test": "TestMySQLMongoHistoricalMRReportHTTP",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-lineage-empty",
+        "test": "TestMySQLMongoEmptyMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-lineage-populated",
+        "test": "TestMySQLMongoMRLineageArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-repository-anchors-empty",
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "mr-repository-anchors-populated",
+        "test": "TestMySQLMongoMRRepositoryAnchorsOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "forward",
+        "test": "TestMySQLMongoProjectMigrationOffline",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-mr-original-delivery",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-native-issue-authorize",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse-native-issue",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      },
+      {
+        "mode": "reverse",
+        "test": "TestMySQLMongoReverseCandidateCLI",
+        "verified": true,
+        "cleanup_exit": 0
+      }
+    ],
+    "exact_package_run": 51217589055,
+    "exact_package_verified": false,
+    "notify_relay_failed_job": 158189284309
+  },
+  "scheduled_reference_storage_qa": {
+    "change": "8d29900b0f2e64c87e4208e5140005477f68a1bb",
+    "run": 51211523277,
+    "verified": true,
+    "passed_top_level_tests": 5,
+    "job": 158179085153
+  },
+  "scheduled_project_authority_candidate": {
+    "source_commit": "43e92eed564164e0974eb68831335e973890c487",
+    "candidate_sha": "ccdc1bdb47ac0591b163413c0e21f4af13f17825",
+    "run": 51215592409,
+    "verified": true,
+    "job": 158192704367,
+    "passed_top_level_tests": 5
+  },
+  "next_capacity_candidate": {
+    "base_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+    "candidate_sha": "45f992f0",
+    "quorum_verifier_source": "b06b723c6da1e71f8875f80b9127eb0de438adb1",
+    "admission_snapshot_source": "cf2bb1b6857b8bb5201dc9251b51e90ec6aaf59c",
+    "node_regressions_passed": 29
+  }
+}

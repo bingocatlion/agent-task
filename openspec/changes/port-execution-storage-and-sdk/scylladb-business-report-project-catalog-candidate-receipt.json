@@ -1,0 +1,51 @@
+{
+  "candidate_sha": "3563cb777a23c631408bfa4e63aa535a0b512dd0",
+  "qa_workflow_sha": "8479a8839ebe309f3e19d08367897deb8401e72b",
+  "focused_run": 51242051452,
+  "native_scylla_tests_expected": 7,
+  "hosted_check_pending": false,
+  "report_project_catalog": {
+    "ordinary_catalog": 28,
+    "issue_import_catalog": 29,
+    "buckets": 32,
+    "requires_stopping_all_project_writers": true,
+    "historical_project_index_verified_before_seal": true,
+    "new_project_index_precedes_authority_publication": true
+  },
+  "local_harness_regressions": {
+    "synthetic_only": true,
+    "complete_list_exit": 0,
+    "skipped_test_exit": 1,
+    "missing_test_exit": 1,
+    "existing_union_contract_tests_passed": 14
+  },
+  "public_http_report_integration_complete": false,
+  "sqlite_project_scope_job": {
+    "id": 158280612807,
+    "conclusion": "success"
+  },
+  "scylladb_and_http_scope_job": {
+    "id": 158280613263,
+    "conclusion": "success",
+    "exact_http_scope_test_passed": true,
+    "native_scylladb_tests_passed": 7,
+    "selected_tests": [
+      "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+      "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+      "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+      "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+      "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+      "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+      "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances"
+    ],
+    "test_skips": 0,
+    "fixture_cleanup_verified": true,
+    "topology": "single-member Docker ScyllaDB loopback"
+  },
+  "fixture_evidence_sha256": {
+    "test-summary.json": "716501dca3ed1047b71ec15d7bdaf44e5877e12ad2f750392a38839eb13e2d20",
+    "test-plan.json": "d019c07d28381ce54148d871e6aaec1c90d1d4097c3302416f1a91c30ff22581",
+    "status.txt": "921a6a10110f8977a963a07f1ce2bfe391aac00feaba34e1126e2eb85e3ca346",
+    "provenance.txt": "fbcae48e2411a0d74fcdcae29708d0eb5d3340e2bef7bbc77313b77d1f28a62d"
+  }
+}

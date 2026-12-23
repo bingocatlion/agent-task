@@ -1,0 +1,21 @@
+{
+  "candidate": "e711ae1e6ec0e8d30372d1beb9bd25d643ce81be",
+  "run": "https://github.com/bingocatlion/agent-task/actions/runs/51247530325",
+  "scylladb_job": "https://github.com/bingocatlion/agent-task/actions/runs/51247530325/job/158298657293",
+  "sqlite_job": "https://github.com/bingocatlion/agent-task/actions/runs/51247530325/job/158298657675",
+  "passed": 9,
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "topology": "single ScyllaDB Docker member exposed on loopback",
+  "tests": [
+    "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+    "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+    "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+    "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+    "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+    "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances"
+  ]
+}

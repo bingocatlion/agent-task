@@ -1,0 +1,36 @@
+{
+  "workflow_run": "https://github.com/bingocatlion/agent-task/actions/runs/51273299895",
+  "workflow_revision": "59ef3df4ba189aaef5705cb75928d882ad79f69a",
+  "topology": "Linux amd64 hosted build only",
+  "binaries": [
+    "agentflow",
+    "agentflow-runner"
+  ],
+  "go_version": "go1.26.12",
+  "coverage_instrumentation": false,
+  "verified_in_build": [
+    "exact commit",
+    "clean source",
+    "ELF linux/amd64",
+    "VCS build metadata",
+    "archive test",
+    "SHA-256 manifests"
+  ],
+  "arms": {
+    "control": {
+      "source_revision": "db6e44fbf75937bd3b8eef14b7adb43c2d7d037a",
+      "github_job": "https://github.com/bingocatlion/agent-task/actions/runs/51273299895/job/158383049036",
+      "artifact_id": 17638105421,
+      "github_archive_digest": "sha256:0d4cc98a559605b8fbf2516150b4fe2aa2b7ab514dd39d4c622f7c67ae642d74",
+      "expires_at": "2027-01-06T07:16:04Z"
+    },
+    "candidate": {
+      "source_revision": "b8eeafdd8e9f452093a8838a7a0986c7828f8ee5",
+      "github_job": "https://github.com/bingocatlion/agent-task/actions/runs/51273299895/job/158383049536",
+      "artifact_id": 17637473851,
+      "github_archive_digest": "sha256:00c8d84270b67329a8b84c460f6a8d1602931bf4e9a7629786dfe783483abcb7",
+      "expires_at": "2027-01-06T07:16:49Z"
+    }
+  },
+  "physical_capacity_run_completed": false
+}

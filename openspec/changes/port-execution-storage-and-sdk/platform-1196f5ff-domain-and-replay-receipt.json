@@ -1,0 +1,64 @@
+{
+  "candidate": "1196f5ff9a8379643583b3f91996f6f9811c7510",
+  "run": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549",
+  "checks": {
+    "scylladb": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549/job/158301871851",
+      "fixture_pass": true,
+      "passed": 11,
+      "skipped": 0,
+      "cleanup_exit": 0,
+      "tests": [
+        "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+        "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+        "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+        "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+        "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+        "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+        "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+        "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+        "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+        "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+        "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances"
+      ],
+      "nodes": 1
+    },
+    "SQLite": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549/job/158301872374",
+      "fixture_pass": true
+    },
+    "insight-http-empty": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549/job/158301872400",
+      "fixture_pass": true,
+      "cleanup_exit": 0,
+      "export_cli_statement_coverage_pct": 100.0,
+      "workflow_pass": false,
+      "missing_job_verifier_input": "unit-summary.json for original flag and approval checks",
+      "rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51250117133",
+      "rerun_verdict": {
+        "job": "https://github.com/bingocatlion/agent-task/actions/runs/51250117133/job/158307174998",
+        "files": [
+          "provenance.txt",
+          "status.txt",
+          "status-bootstrap.txt",
+          "test-summary.json",
+          "unit-summary.json"
+        ],
+        "local_subdir": "empty-archive-51250117133-verified",
+        "fixture_pass": true,
+        "unit_passed": 2,
+        "workflow_pass": true,
+        "cleanup_exit": 0
+      }
+    },
+    "insight-http-populated": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51248513549/job/158301872242",
+      "fixture_pass": true,
+      "cleanup_exit": 0,
+      "export_cli_statement_coverage_pct": 100.0,
+      "facts_digest_statement_coverage_pct": 77.8,
+      "unit_passed": 2,
+      "workflow_pass": true
+    }
+  }
+}

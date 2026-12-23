@@ -1,0 +1,23 @@
+{
+  "shard": "business-domains",
+  "package": "agentflow/internal/runstore/scylladb",
+  "required_test": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+  "phase": "tests",
+  "go_exit": 1,
+  "package_result": "fail",
+  "build_failure": false,
+  "timeout": false,
+  "timed_out_tests": [],
+  "failed_tests": [
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts"
+  ],
+  "missing_results": [],
+  "optional_skip_events": 0,
+  "failed_test_log_locations": {
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts": [
+      "business_native_issue_evidence_integration_test.go:76"
+    ]
+  },
+  "required_test_passed": true,
+  "passed": 8
+}

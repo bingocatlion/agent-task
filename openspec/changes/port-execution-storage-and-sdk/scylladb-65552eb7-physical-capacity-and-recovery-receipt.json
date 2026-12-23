@@ -1,0 +1,304 @@
+{
+  "backend": "scylladb",
+  "control": "3b946b28dc3e67b7fcb2e23e1acc9f550260061e",
+  "candidate": "65552eb77017ac303c1957aaecf1a655e727e268",
+  "job": "mantis-rf3-integrated-1798004192",
+  "service_metric": "execution_system; the client and WireGuard round trip are excluded",
+  "physical_topology": "three Ubuntu ECS physical members, database TLS, writer and native Runner on Server3",
+  "write_p95_strict_ms": 150,
+  "write_p99_strict_ms": 200,
+  "rounds": [
+    {
+      "round": "round-1",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 138.544,
+          "service_p99_ms": 146.316,
+          "passed": true,
+          "p95_client_overhead_ms": 4.675,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_target_opening_cql": 16.523,
+            "execution_dispatch_target_closing_cql": 26.946,
+            "execution_dispatch_enqueue_wait": 37.231
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.831,
+          "service_p99_ms": 27.929,
+          "passed": true,
+          "p95_client_overhead_ms": 6.446,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "94ebf33c0c315cfac92059597f0e24c2b3ff29b747c51f8d4cb315d1779d3e2f",
+      "settlement_sha256": "c7cc61c7c492f218940fdeeb502281a8f35e6415980adcf05775c535470f054c"
+    },
+    {
+      "round": "round-2",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 116.978,
+          "service_p99_ms": 119.909,
+          "passed": true,
+          "p95_client_overhead_ms": 6.433,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_target_opening_cql": 12.995,
+            "execution_dispatch_target_closing_cql": 18.692,
+            "execution_dispatch_enqueue_wait": 39.868
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.502,
+          "service_p99_ms": 31.383,
+          "passed": true,
+          "p95_client_overhead_ms": 6.95,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "b508ba26d8ee45c7564257a1745f9c78b6aedf5ede22ab275f65446251de9f72",
+      "settlement_sha256": "930139ab9f12411d398eb11a21a6721d56cc9eb36ed88b88959b096348503309"
+    },
+    {
+      "round": "round-3",
+      "arm": "candidate",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 127.734,
+          "service_p99_ms": 130.603,
+          "passed": true,
+          "p95_client_overhead_ms": 5.064,
+          "runner_authority_retries": 2,
+          "service_stage_p95_ms": {
+            "execution_dispatch_target_opening_cql": 21.234,
+            "execution_dispatch_target_closing_cql": 30.083,
+            "execution_dispatch_enqueue_wait": 33.016
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 25.311,
+          "service_p99_ms": 30.203,
+          "passed": true,
+          "p95_client_overhead_ms": 7.598,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "c4d46c69ec1d2e8815542fe4fed0ee1439b2432c805f8ba10635b56b58861a5d",
+      "settlement_sha256": "0452acff434c72790b3d825933270c9a975be83da346b9fa55a13209d5f4e370"
+    },
+    {
+      "round": "round-4",
+      "arm": "control",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 122.843,
+          "service_p99_ms": 127.644,
+          "passed": true,
+          "p95_client_overhead_ms": 6.921,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {
+            "execution_dispatch_target_opening_cql": 15.641,
+            "execution_dispatch_target_closing_cql": 20.231,
+            "execution_dispatch_enqueue_wait": 32.084
+          }
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.729,
+          "service_p99_ms": 28.467,
+          "passed": true,
+          "p95_client_overhead_ms": 11.214,
+          "runner_authority_retries": 0,
+          "service_stage_p95_ms": {}
+        }
+      },
+      "settled_native_runs": 100,
+      "capacity_sha256": "92f35040b80f85eee4474d9edc5f6535e0368c15debbcf76e3e264e3dbff635e",
+      "settlement_sha256": "95f05088e9d8a2613cf30e2e7324f67cfe7300475e3f4f9a6590ae792d24e75b"
+    }
+  ],
+  "native_original_runs": 400,
+  "candidate_capacity_passed": true,
+  "recovery_verified": true,
+  "recovery_result": {
+    "read_run": {
+      "attempted": 200,
+      "verified": 200,
+      "service": {
+        "samples": 200,
+        "p50_ms": 70.808,
+        "p95_ms": 116.983,
+        "p99_ms": 123.173,
+        "max_ms": 128.96
+      },
+      "client_round_trip": {
+        "samples": 200,
+        "p50_ms": 73.21060699999998,
+        "p95_ms": 118.3090380000001,
+        "p99_ms": 128.50527399999987,
+        "max_ms": 129.66545800000017
+      }
+    },
+    "read_dispatch_key": {
+      "attempted": 200,
+      "verified": 200,
+      "service": {
+        "samples": 200,
+        "p50_ms": 80.664,
+        "p95_ms": 125.868,
+        "p99_ms": 135.031,
+        "max_ms": 138.857
+      },
+      "client_round_trip": {
+        "samples": 200,
+        "p50_ms": 81.44562300000007,
+        "p95_ms": 126.85376700000006,
+        "p99_ms": 135.83214299999986,
+        "max_ms": 140.84550799999988
+      }
+    },
+    "probe_absence": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 17.737,
+        "p95_ms": 17.737,
+        "p99_ms": 17.737,
+        "max_ms": 17.737
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 18.651996000000054,
+        "p95_ms": 18.651996000000054,
+        "p99_ms": 18.651996000000054,
+        "max_ms": 18.651996000000054
+      }
+    },
+    "prior_replay": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 14.509,
+        "p95_ms": 14.509,
+        "p99_ms": 14.509,
+        "max_ms": 14.509
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 16.92700700000023,
+        "p95_ms": 16.92700700000023,
+        "p99_ms": 16.92700700000023,
+        "max_ms": 16.92700700000023
+      }
+    },
+    "probe_dispatch": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 72.079,
+        "p95_ms": 72.079,
+        "p99_ms": 72.079,
+        "max_ms": 72.079
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 73.59056199999986,
+        "p95_ms": 73.59056199999986,
+        "p99_ms": 73.59056199999986,
+        "max_ms": 73.59056199999986
+      }
+    },
+    "probe_replay": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 10.214,
+        "p95_ms": 10.214,
+        "p99_ms": 10.214,
+        "max_ms": 10.214
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 11.723602999999912,
+        "p95_ms": 11.723602999999912,
+        "p99_ms": 11.723602999999912,
+        "max_ms": 11.723602999999912
+      }
+    },
+    "probe_read_run": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 15.038,
+        "p95_ms": 15.038,
+        "p99_ms": 15.038,
+        "max_ms": 15.038
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 16.113632000000052,
+        "p95_ms": 16.113632000000052,
+        "p99_ms": 16.113632000000052,
+        "max_ms": 16.113632000000052
+      }
+    },
+    "probe_read_dispatch_key": {
+      "attempted": 1,
+      "verified": 1,
+      "service": {
+        "samples": 1,
+        "p50_ms": 16.305,
+        "p95_ms": 16.305,
+        "p99_ms": 16.305,
+        "max_ms": 16.305
+      },
+      "client_round_trip": {
+        "samples": 1,
+        "p50_ms": 17.277541000000383,
+        "p95_ms": 17.277541000000383,
+        "p99_ms": 17.277541000000383,
+        "max_ms": 17.277541000000383
+      }
+    },
+    "native_settlement": {
+      "attempted": 201,
+      "verified": 201,
+      "service": {
+        "samples": 201,
+        "p50_ms": 85.708,
+        "p95_ms": 146.007,
+        "p99_ms": 163.838,
+        "max_ms": 166.726
+      },
+      "client_round_trip": {
+        "samples": 201,
+        "p50_ms": 86.59103600000026,
+        "p95_ms": 146.955778,
+        "p99_ms": 165.48832700000048,
+        "max_ms": 167.80154999999968
+      }
+    }
+  },
+  "owned_cleanup_verified": true,
+  "physical_resources": {
+    "nodes": 3,
+    "node_ram_gib": 16,
+    "fixture_memory_gib_per_node": 6,
+    "fixture_shards": 4
+  },
+  "runner_revocation_verified": true,
+  "server3_aio_restored": true
+}

@@ -1,0 +1,37 @@
+{
+  "run": 51221116873,
+  "job": 158211142042,
+  "candidate_sha": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+  "artifact_id": 17616386841,
+  "artifact_zip_sha256": "369b51c01fb411a5f1ac5358752c55907770aaae54320d2c0b663a3d9b27f009",
+  "package_version": {
+    "sourceRevision": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+    "sourceModified": false,
+    "os": "linux",
+    "architecture": "amd64"
+  },
+  "archive_sha256": "a84afd3b1c6138e4e13b4be7765cd433a53ee8749b9560bf486a941c80ca910e",
+  "packaging_verified": true,
+  "postgresql_hub_capacity_gate_passed": true,
+  "capacity": {
+    "topology": "two-hub-network-namespaces-one-host",
+    "database_version": "16.16 (Ubuntu 16.16-1.pgdg24.04+1)",
+    "database_tls": "verify-full",
+    "pool_max_connections_per_hub": 4,
+    "writes_verified": 1280,
+    "same_key_handoff_replays_verified": 320,
+    "service_p95_ms_per_hub": [
+      67.51,
+      72.73
+    ],
+    "service_p95_ms_aggregate": 70.106,
+    "strict_service_p95_max_ms_per_hub": 100,
+    "report_sha256": "ad1b373a1e74f4f0695688fedc0a193ff39211274645e9c823469f7a617a612a"
+  },
+  "platform_run": 51221116856,
+  "same_sha_notification_relay_jobs_passed": {
+    "mongodb": 158211142050,
+    "sqlite_postgresql": 158211142063,
+    "scylladb": 158211142217
+  }
+}

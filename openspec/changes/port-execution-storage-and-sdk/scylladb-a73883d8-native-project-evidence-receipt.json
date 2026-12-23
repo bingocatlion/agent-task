@@ -1,0 +1,21 @@
+{
+  "source": "a73883d86fbfd57bdc6fc918e37fda3bcf649f85",
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/51252240693/job/158314153522",
+  "passing_tests": [
+    "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+    "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+    "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+    "TestScyllaExecutionBusinessNativeProjectEvidenceRequiresEverySettledIssue",
+    "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+    "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+    "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+    "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+    "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances"
+  ],
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "topology": "Single ScyllaDB Docker member on loopback"
+}

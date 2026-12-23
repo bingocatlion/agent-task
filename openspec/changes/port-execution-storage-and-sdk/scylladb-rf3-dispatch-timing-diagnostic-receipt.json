@@ -1,0 +1,451 @@
+{
+  "job": "mantis-rf3-int-1797967921",
+  "mode": "single diagnostic sample",
+  "capacity_release_verdict": "not evaluated by a single diagnostic sample",
+  "write_gate_for_this_sample": "failed",
+  "write_gate_operations": {
+    "dispatch_create": {
+      "service_p95_ms": 264.353,
+      "service_p99_ms": 280.469,
+      "passed": false
+    },
+    "dispatch_replay": {
+      "service_p95_ms": 29.649,
+      "service_p99_ms": 31.297,
+      "passed": true
+    }
+  },
+  "new_stage_sample_counts": {
+    "target_opening_cql": 100,
+    "target_closing_cql": 100,
+    "enqueue_wait": 100,
+    "enqueue_batch": 100,
+    "enqueue_cas": 100
+  },
+  "groups": {
+    "all": {
+      "requests": 100,
+      "service_ms": {
+        "count": 100,
+        "p50": 122.151,
+        "p95": 264.353,
+        "p99": 280.469
+      },
+      "client_minus_service_ms": {
+        "count": 100,
+        "p50": 2.64,
+        "p95": 4.676,
+        "p99": 6.473
+      },
+      "stage_ms": {
+        "execution_dispatch_attach": {
+          "count": 100,
+          "p50": 7.758,
+          "p95": 9.803,
+          "p99": 11.231
+        },
+        "execution_dispatch_command": {
+          "count": 100,
+          "p50": 9.258,
+          "p95": 10.397,
+          "p99": 10.577
+        },
+        "execution_dispatch_enqueue": {
+          "count": 100,
+          "p50": 45.907,
+          "p95": 79.915,
+          "p99": 89.806
+        },
+        "execution_dispatch_enqueue_batch": {
+          "count": 100,
+          "p50": 8.781,
+          "p95": 36.989,
+          "p99": 45.34
+        },
+        "execution_dispatch_enqueue_cas": {
+          "count": 100,
+          "p50": 4.508,
+          "p95": 12.095,
+          "p99": 17.8
+        },
+        "execution_dispatch_enqueue_head": {
+          "count": 100,
+          "p50": 4.162,
+          "p95": 20.604,
+          "p99": 33.221
+        },
+        "execution_dispatch_enqueue_wait": {
+          "count": 100,
+          "p50": 34.341,
+          "p95": 65.145,
+          "p99": 75.88
+        },
+        "execution_dispatch_prepare": {
+          "count": 100,
+          "p50": 16.538,
+          "p95": 23.077,
+          "p99": 29.292
+        },
+        "execution_dispatch_target": {
+          "count": 100,
+          "p50": 35.172,
+          "p95": 135.012,
+          "p99": 137.078
+        },
+        "execution_dispatch_target_closing": {
+          "count": 100,
+          "p50": 17.054,
+          "p95": 41.224,
+          "p99": 70.356
+        },
+        "execution_dispatch_target_closing_cql": {
+          "count": 100,
+          "p50": 16.472,
+          "p95": 38.967,
+          "p99": 68.183
+        },
+        "execution_dispatch_target_closing_overhead": {
+          "count": 100,
+          "p50": 0.025,
+          "p95": 0.086,
+          "p99": 0.099
+        },
+        "execution_dispatch_target_closing_wait": {
+          "count": 100,
+          "p50": 1.038,
+          "p95": 2.152,
+          "p99": 2.494
+        },
+        "execution_dispatch_target_opening": {
+          "count": 100,
+          "p50": 9.846,
+          "p95": 44.045,
+          "p99": 44.204
+        },
+        "execution_dispatch_target_opening_cql": {
+          "count": 100,
+          "p50": 9.409,
+          "p95": 43.768,
+          "p99": 43.768
+        },
+        "execution_dispatch_target_opening_overhead": {
+          "count": 100,
+          "p50": 0.043,
+          "p95": 0.076,
+          "p99": 0.093
+        },
+        "execution_dispatch_target_opening_wait": {
+          "count": 100,
+          "p50": 1.081,
+          "p95": 2.311,
+          "p99": 2.965
+        },
+        "execution_dispatch_target_project_accounts": {
+          "count": 100,
+          "p50": 5.62,
+          "p95": 42.25,
+          "p99": 49.637
+        },
+        "execution_dispatch_target_retry": {
+          "count": 11,
+          "p50": 77.439,
+          "p95": 79.567,
+          "p99": 79.567
+        }
+      }
+    },
+    "service_rank_90_through_100": {
+      "requests": 11,
+      "service_ms": {
+        "count": 11,
+        "p50": 264.353,
+        "p95": 287.344,
+        "p99": 287.344
+      },
+      "client_minus_service_ms": {
+        "count": 11,
+        "p50": 2.926,
+        "p95": 3.599,
+        "p99": 3.599
+      },
+      "stage_ms": {
+        "execution_dispatch_attach": {
+          "count": 11,
+          "p50": 7.273,
+          "p95": 10.343,
+          "p99": 10.343
+        },
+        "execution_dispatch_command": {
+          "count": 11,
+          "p50": 8.833,
+          "p95": 10.397,
+          "p99": 10.397
+        },
+        "execution_dispatch_enqueue": {
+          "count": 11,
+          "p50": 79.915,
+          "p95": 101.325,
+          "p99": 101.325
+        },
+        "execution_dispatch_enqueue_batch": {
+          "count": 11,
+          "p50": 13.904,
+          "p95": 17.953,
+          "p99": 17.953
+        },
+        "execution_dispatch_enqueue_cas": {
+          "count": 11,
+          "p50": 4.845,
+          "p95": 6.847,
+          "p99": 6.847
+        },
+        "execution_dispatch_enqueue_head": {
+          "count": 11,
+          "p50": 9.042,
+          "p95": 13.423,
+          "p99": 13.423
+        },
+        "execution_dispatch_enqueue_wait": {
+          "count": 11,
+          "p50": 65.145,
+          "p95": 89.375,
+          "p99": 89.375
+        },
+        "execution_dispatch_prepare": {
+          "count": 11,
+          "p50": 14.533,
+          "p95": 16.889,
+          "p99": 16.889
+        },
+        "execution_dispatch_target": {
+          "count": 11,
+          "p50": 135.012,
+          "p95": 137.088,
+          "p99": 137.088
+        },
+        "execution_dispatch_target_closing": {
+          "count": 11,
+          "p50": 41.195,
+          "p95": 74.777,
+          "p99": 74.777
+        },
+        "execution_dispatch_target_closing_cql": {
+          "count": 11,
+          "p50": 38.967,
+          "p95": 72.261,
+          "p99": 72.261
+        },
+        "execution_dispatch_target_closing_overhead": {
+          "count": 11,
+          "p50": 0.075,
+          "p95": 0.104,
+          "p99": 0.104
+        },
+        "execution_dispatch_target_closing_wait": {
+          "count": 11,
+          "p50": 2.146,
+          "p95": 2.57,
+          "p99": 2.57
+        },
+        "execution_dispatch_target_opening": {
+          "count": 11,
+          "p50": 44.045,
+          "p95": 49.821,
+          "p99": 49.821
+        },
+        "execution_dispatch_target_opening_cql": {
+          "count": 11,
+          "p50": 41.795,
+          "p95": 47,
+          "p99": 47
+        },
+        "execution_dispatch_target_opening_overhead": {
+          "count": 11,
+          "p50": 0.076,
+          "p95": 0.094,
+          "p99": 0.094
+        },
+        "execution_dispatch_target_opening_wait": {
+          "count": 11,
+          "p50": 2.311,
+          "p95": 2.988,
+          "p99": 2.988
+        },
+        "execution_dispatch_target_project_accounts": {
+          "count": 11,
+          "p50": 42.25,
+          "p95": 49.639,
+          "p99": 49.639
+        },
+        "execution_dispatch_target_retry": {
+          "count": 10,
+          "p50": 77.439,
+          "p95": 79.567,
+          "p99": 79.567
+        }
+      }
+    },
+    "service_at_least_150ms": {
+      "requests": 25,
+      "service_ms": {
+        "count": 25,
+        "p50": 230.183,
+        "p95": 280.469,
+        "p99": 287.344
+      },
+      "client_minus_service_ms": {
+        "count": 25,
+        "p50": 2.883,
+        "p95": 3.599,
+        "p99": 3.843
+      },
+      "stage_ms": {
+        "execution_dispatch_attach": {
+          "count": 25,
+          "p50": 6.615,
+          "p95": 10.343,
+          "p99": 10.834
+        },
+        "execution_dispatch_command": {
+          "count": 25,
+          "p50": 9.418,
+          "p95": 10.397,
+          "p99": 10.577
+        },
+        "execution_dispatch_enqueue": {
+          "count": 25,
+          "p50": 67.759,
+          "p95": 89.806,
+          "p99": 101.325
+        },
+        "execution_dispatch_enqueue_batch": {
+          "count": 25,
+          "p50": 13.904,
+          "p95": 17.953,
+          "p99": 47.136
+        },
+        "execution_dispatch_enqueue_cas": {
+          "count": 25,
+          "p50": 6.154,
+          "p95": 7.593,
+          "p99": 18.244
+        },
+        "execution_dispatch_enqueue_head": {
+          "count": 25,
+          "p50": 6.745,
+          "p95": 13.423,
+          "p99": 28.864
+        },
+        "execution_dispatch_enqueue_wait": {
+          "count": 25,
+          "p50": 53.623,
+          "p95": 75.88,
+          "p99": 89.375
+        },
+        "execution_dispatch_prepare": {
+          "count": 25,
+          "p50": 13.815,
+          "p95": 16.777,
+          "p99": 16.889
+        },
+        "execution_dispatch_target": {
+          "count": 25,
+          "p50": 78.409,
+          "p95": 137.078,
+          "p99": 137.088
+        },
+        "execution_dispatch_target_closing": {
+          "count": 25,
+          "p50": 26.485,
+          "p95": 70.356,
+          "p99": 74.777
+        },
+        "execution_dispatch_target_closing_cql": {
+          "count": 25,
+          "p50": 26.367,
+          "p95": 68.183,
+          "p99": 72.261
+        },
+        "execution_dispatch_target_closing_overhead": {
+          "count": 25,
+          "p50": 0.052,
+          "p95": 0.099,
+          "p99": 0.104
+        },
+        "execution_dispatch_target_closing_wait": {
+          "count": 25,
+          "p50": 1.079,
+          "p95": 2.494,
+          "p99": 2.57
+        },
+        "execution_dispatch_target_opening": {
+          "count": 25,
+          "p50": 43.829,
+          "p95": 44.204,
+          "p99": 49.821
+        },
+        "execution_dispatch_target_opening_cql": {
+          "count": 25,
+          "p50": 41.795,
+          "p95": 43.768,
+          "p99": 47
+        },
+        "execution_dispatch_target_opening_overhead": {
+          "count": 25,
+          "p50": 0.05,
+          "p95": 0.093,
+          "p99": 0.094
+        },
+        "execution_dispatch_target_opening_wait": {
+          "count": 25,
+          "p50": 1.112,
+          "p95": 2.965,
+          "p99": 2.988
+        },
+        "execution_dispatch_target_project_accounts": {
+          "count": 25,
+          "p50": 18.418,
+          "p95": 49.637,
+          "p99": 49.639
+        },
+        "execution_dispatch_target_retry": {
+          "count": 11,
+          "p50": 77.439,
+          "p95": 79.567,
+          "p99": 79.567
+        }
+      }
+    }
+  },
+  "original_runs_settled": 100,
+  "capacity_sha256": "d63eade3590b4cc11f9b90ae9ea33abdc0acf4674cb9570e155512fcc65cb338",
+  "settlement_sha256": "f62d92f678a38ee8e7f579799a9279bd30582ac7aa678d2989b6bbbcd18537cc",
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "version_mismatch_retries": 11,
+  "version_mismatch_retries_in_slowest_11": 10,
+  "nonretry_group": {
+    "samples": 89,
+    "service_p95_ms": 216.869,
+    "service_p99_ms": 233.65
+  },
+  "stop_receipt": {
+    "runner_exit_verified": true,
+    "fixture_credentials_revoked": true,
+    "secret_state_files_absent": true,
+    "server3_aio_restored_to": 168600
+  },
+  "release_mode_build": {
+    "job": "mantis-rf3-int-1797967921",
+    "builder_run_id": 51149761405,
+    "artifact_id": 17585709922,
+    "size": 56393810,
+    "archive_sha256": "c40fd2d167cf98d53644ef406f701e66fd2fb809b8dcf0b07506fd17c3333617",
+    "source_commit": "2e3e061e692166286e00ac2a8761435fbdeb4c8f",
+    "go_version": "go1.26.12 linux/amd64",
+    "transfer": "SSH via WireGuard, resumed by direct HTTPS range",
+    "archive_verified": true
+  }
+}

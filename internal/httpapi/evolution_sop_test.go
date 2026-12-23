@@ -731,9 +731,9 @@ func TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns(t *testing.T) 
 	}
 
 	// Zero runs after v3 rollback -> v1 must have 2 runs and current v3 rollback row must have 0 runs.
-	detail, ok := env.h.buildSOPDetail("evo-p", wf.ID, 14, env.h.projectBudgetStatus("evo-p", time.Now().UTC()))
-	if !ok {
-		t.Fatal("expected SOP detail")
+	detail, ok, err := env.h.buildSOPDetail("evo-p", wf.ID, 14, env.h.projectBudgetStatus("evo-p", time.Now().UTC()))
+	if err != nil || !ok {
+		t.Fatalf("expected SOP detail: %v", err)
 	}
 	if len(detail.Versions) != 2 {
 		t.Fatalf("expected 2 version points (v1 with 2 runs + current v3 rollback with 0 runs), got %d: %+v", len(detail.Versions), detail.Versions)

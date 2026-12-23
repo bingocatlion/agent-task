@@ -117,7 +117,12 @@ func (h *evolutionHandlers) listSOPs(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	c.JSON(http.StatusOK, h.buildSOPSummaries(projectID, days, budget))
+	summaries, err := h.buildSOPSummaries(projectID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, summaries)
 }
 
 func (h *evolutionHandlers) sopDetail(c *gin.Context) {
@@ -135,7 +140,11 @@ func (h *evolutionHandlers) sopDetail(c *gin.Context) {
 		return
 	}
 	days := evoWindowDays(c.Query("days"))
-	detail, ok := h.buildSOPDetail(projectID, workflowID, days, budget)
+	detail, ok, err := h.buildSOPDetail(projectID, workflowID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "LOOP 不存在"})
 		return
@@ -825,8 +834,11 @@ func countSOPPendingRuns(sopRuns []domain.Run, sopProposals []domain.EvoProposal
 	return pending
 }
 
-func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget domain.EvoBudgetStatus) []domain.EvoSOPSummary {
-	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
+func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget domain.EvoBudgetStatus) ([]domain.EvoSOPSummary, error) {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoSOPWindowLimit)
+	if err != nil {
+		return nil, err
+	}
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
 	findings := h.visibleEvolutionFindings(projectID, domain.EvoFindingOpen, domain.EvoFindingProposed)
@@ -860,14 +872,17 @@ func (h *evolutionHandlers) buildSOPSummaries(projectID string, days int, budget
 		}
 		return out[i].WorkflowName < out[j].WorkflowName
 	})
-	return out
+	return out, nil
 }
 
-func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int, budget domain.EvoBudgetStatus) (domain.EvoSOPDetail, bool) {
-	runs := h.loadWindowRuns(projectID, days, evoSOPWindowLimit)
+func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days int, budget domain.EvoBudgetStatus) (domain.EvoSOPDetail, bool, error) {
+	runs, err := h.queryEvolutionWindowRuns(projectID, days, evoSOPWindowLimit)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 	wf, ok := h.resolveSOPWorkflow(projectID, workflowID, runs)
 	if !ok {
-		return domain.EvoSOPDetail{}, false
+		return domain.EvoSOPDetail{}, false, nil
 	}
 	evals, detections := h.loadSOPRunEvals(runs)
 	signals := h.repo.EvoSignals(projectID, time.Now().UTC().AddDate(0, 0, -days))
@@ -886,7 +901,11 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 		assetVers := h.repo.AssetVersions(primary.Kind, primary.ID)
 		runPinVer := map[string]int{}
 		for _, r := range ctx.sopRuns {
-			for _, pin := range h.repo.RunAssetPins(r.ID) {
+			pins, err := h.repo.ReadRunAssetPins(r.ID)
+			if err != nil {
+				return domain.EvoSOPDetail{}, false, errEvolutionRunStorageUnavailable
+			}
+			for _, pin := range pins {
 				if pin.AssetKind == primary.Kind && pin.AssetID == primary.ID {
 					if v := resolvePinAssetVersion(pin, r.CreatedAt, assetVers); v > 0 {
 						runPinVer[r.ID] = v
@@ -899,7 +918,10 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 	} else {
 		versions = evolution.SplitSOPVersionsWithExternalEditsWithScorer(wf, versions, ctx.sopRuns, baseline, policy.Assertions, recentEdits, policy.BatchSize)
 	}
-	grayRounds := h.buildSOPGrayRounds(projectID, wf, ctx.sopProposals, baseline, policy.Assertions)
+	grayRounds, err := h.buildSOPGrayRounds(projectID, wf, ctx.sopProposals, baseline, policy.Assertions)
+	if err != nil {
+		return domain.EvoSOPDetail{}, false, err
+	}
 
 	var activeFull *domain.EvoProposal
 	var lastFull *domain.EvoProposal
@@ -952,7 +974,7 @@ func (h *evolutionHandlers) buildSOPDetail(projectID, workflowID string, days in
 		Assets:           assets,
 		Assertions:       policy.Assertions,
 		LatestScoreTrace: latestTrace,
-	}, true
+	}, true, nil
 }
 
 func (h *evolutionHandlers) collectSOPAssets(projectID string, wf domain.WorkflowDefinition, sopRuns []domain.Run) []domain.EvoSOPAssetRef {
@@ -1293,11 +1315,16 @@ func (h *evolutionHandlers) diagnoseSOPAutoBlockReason(
 		return "当前 LOOP 暂无可自动优化的项目私有角色（共享/平台角色请先复制为项目私有角色，且角色自治级别需 ≥ L2）"
 	}
 	for _, asset := range privateAssets {
-		if occ, busy, err := h.repo.CurrentEvoProposalForAsset(asset.Kind, asset.ID); err == nil && busy {
+		occ, busy, err := h.repo.CurrentEvoProposalForAsset(asset.Kind, asset.ID)
+		if err != nil {
+			return "进化任务存储暂不可用"
+		}
+		if busy {
 			if occ.Status == domain.EvoProposalReleased && occ.Watch.Active() {
-				w := *occ.Watch
-				pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, w.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
-				w.Current = h.armStats(projectID, pins, w.Hash, asset, 0)
+				w, err := h.readWatchEvidence(projectID, *occ.Watch, asset)
+				if err != nil {
+					return err.Error()
+				}
 				st, verdict := evolution.JudgeWatchWithHealthyRuns(w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(occ))
 				if st == domain.EvoWatchWatching || st == domain.EvoWatchDegraded {
 					return fmt.Sprintf("关联角色「%s」正处于 v%d 发布后观察期（%s），观察结束后可开启下一轮", firstNonEmpty(asset.Name, asset.ID), w.Version, firstNonEmpty(verdict, "观察中"))
@@ -1318,7 +1345,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 	proposals []domain.EvoProposal,
 	baseline *domain.EvoSOPScoreBaseline,
 	assertions []domain.EvoSOPAssertion,
-) []domain.EvoSOPGrayRound {
+) ([]domain.EvoSOPGrayRound, error) {
 	var canaryProps []domain.EvoProposal
 	for _, p := range proposals {
 		if p.Canary != nil {
@@ -1326,7 +1353,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		}
 	}
 	if len(canaryProps) == 0 {
-		return []domain.EvoSOPGrayRound{}
+		return []domain.EvoSOPGrayRound{}, nil
 	}
 	sort.SliceStable(canaryProps, func(i, j int) bool {
 		return canaryProps[i].Canary.StartedAt.Before(canaryProps[j].Canary.StartedAt)
@@ -1348,18 +1375,24 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 		if end.IsZero() && p.Status == domain.EvoProposalReleased && !p.DecidedAt.IsZero() {
 			end = p.DecidedAt
 		}
-		pins := h.repo.AssetPinsBetween(p.AssetKind, p.AssetID, p.Canary.StartedAt, end, evolution.TrialRunScanLimit)
+		pins, err := h.readEvolutionAssetPins(p.AssetKind, p.AssetID, p.Canary.StartedAt, end, evolution.TrialRunScanLimit)
+		if err != nil {
+			return nil, err
+		}
 		candHash := domain.ContentHash(p.CandidateContent)
 
 		var ctrlRuns, candRuns []domain.Run
 		seen := map[string]bool{}
 		for _, pin := range pins {
-			if seen[pin.RunID] {
+			if seen[pin.RunID] || (pin.Hash != p.BaseHash && pin.Hash != candHash) {
 				continue
 			}
 			seen[pin.RunID] = true
-			run, loaded := h.repo.RunState(pin.RunID)
-			if !loaded || !domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() || h.runProject(run) != projectID || run.WorkflowID != wf.ID {
+			run, status := h.readEvolutionRun(pin.RunID, projectID)
+			if status == http.StatusServiceUnavailable {
+				return nil, errEvolutionRunStorageUnavailable
+			}
+			if status != http.StatusOK || !domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() || run.WorkflowID != wf.ID {
 				continue
 			}
 			switch pin.Hash {
@@ -1436,7 +1469,7 @@ func (h *evolutionHandlers) buildSOPGrayRounds(
 			RecentRuns:  recent,
 		})
 	}
-	return rounds
+	return rounds, nil
 }
 
 func (h *evolutionHandlers) projectSOPWorkflows(projectID string, runs []domain.Run) []domain.WorkflowDefinition {

@@ -23,15 +23,13 @@ type evolutionHandlers struct {
 	*deps
 	jobs chan struct{}
 	// Serialize feedback materialization and explicit diagnosis reconciliation.
-	findingsM sync.Mutex
-	healthM   sync.Mutex
-	health    map[string]evoHealthCache
-	// trial / watch sweep throttle and per-run score+metrics cache
-	trialM      sync.Mutex
-	trialAt     time.Time
-	trialScores map[string]evoTrialRunSample
-	sopBatchM   sync.Mutex
-	sopBatchAt  time.Time
+	findingsM  sync.Mutex
+	healthM    sync.Mutex
+	health     map[string]evoHealthCache
+	trialM     sync.Mutex
+	trialAt    time.Time
+	sopBatchM  sync.Mutex
+	sopBatchAt time.Time
 }
 
 type evoTrialRunSample struct {
@@ -57,7 +55,7 @@ const (
 )
 
 func newEvolutionHandlers(d *deps) *evolutionHandlers {
-	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}, trialScores: map[string]evoTrialRunSample{}}
+	return &evolutionHandlers{deps: d, jobs: make(chan struct{}, evoMaxConcurrentJobs), health: map[string]evoHealthCache{}}
 }
 
 func registerEvolutionRoutes(g *gin.Engine, h *evolutionHandlers) {
@@ -253,7 +251,12 @@ func (h *evolutionHandlers) overview(c *gin.Context) {
 			}
 		}
 	}
-	out.SOPs = h.buildSOPSummaries(projectID, days, budget)
+	sops, err := h.buildSOPSummaries(projectID, days, budget)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
+	}
+	out.SOPs = sops
 	c.JSON(http.StatusOK, out)
 }
 
@@ -820,6 +823,21 @@ func (h *evolutionHandlers) approveProposal(c *gin.Context) {
 	if mode == "canary" {
 		out, err = h.startCanary(p, asset, h.currentUserID(c), req.Percent, req.MinRuns, req.Note, false)
 	} else {
+		if p.TrialActive() && p.Canary.Status == domain.EvoCanaryPassed && (h.runHTTP != nil || h.projectSettings != nil) {
+			if !h.trialProjectAvailable(p.ProjectID) {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": errEvolutionRunStorageUnavailable.Error()})
+				return
+			}
+			observed, readErr := h.judgeCanaryEvidence(p, asset)
+			if readErr != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": readErr.Error()})
+				return
+			}
+			if observed.Status != domain.EvoCanaryPassed {
+				respondEvoError(c, evoConflict("灰度尚未通过，不能发布"))
+				return
+			}
+		}
 		out, err = h.releaseProposal(p, asset, h.currentUserID(c), strings.TrimSpace(req.Note), req.Force && (!authRequired() || h.isPlatformAdmin(c.Request)))
 	}
 	if err != nil {

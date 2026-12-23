@@ -272,8 +272,12 @@ func (h *evolutionHandlers) planReplays(p domain.EvoProposal, finding domain.Evo
 		succeeded = append(succeeded, run)
 	}
 	since := time.Now().UTC().AddDate(0, 0, -evoSampleWindowDays)
-	for _, id := range h.repo.RunIDsPinnedTo(asset.Kind, asset.ID, since, 40) {
-		run, status := h.readEvolutionRun(id, p.ProjectID)
+	pins, err := h.readEvolutionAssetPins(asset.Kind, asset.ID, since, time.Time{}, 40)
+	if err != nil {
+		return nil, err
+	}
+	for _, pin := range pins {
+		run, status := h.readEvolutionRun(pin.RunID, p.ProjectID)
 		if status == http.StatusServiceUnavailable {
 			return nil, errEvolutionRunStorageUnavailable
 		}

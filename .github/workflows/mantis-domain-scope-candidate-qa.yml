@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CANDIDATE: 18cb1b860b6a928002c944739abe967c1d44e5c6
+  CANDIDATE: e711ae1e6ec0e8d30372d1beb9bd25d643ce81be
 
 jobs:
   sqlite-scope:

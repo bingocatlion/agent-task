@@ -94,6 +94,13 @@ func ApplyInsightSourceHistoryCatalog(ctx context.Context, session *gocql.Sessio
 	return applyCatalog(ctx, session, keyspace, false, insightSourceHistoryCatalogSuffix)
 }
 
+// ApplyInsightProjectHistoryCatalog verifies and records the project sources.
+// All execution APIs, Workers, and maintenance writers must be stopped until
+// this migration is sealed and every writer understands the new roster.
+func ApplyInsightProjectHistoryCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, insightProjectHistoryCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -174,7 +181,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendInsightExecutionWriteCatalogPlan(plan)
 		}
 	case insightSourceHistoryCatalogSuffix:
-		if !isInsightSourceHistoryCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasInsightSourceHistoryCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -183,6 +190,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB Insight history requires a fully upgraded execution writer catalog")
 			}
 			plan, err = extendInsightSourceHistoryCatalogPlan(plan)
+		}
+	case insightProjectHistoryCatalogSuffix:
+		if !isInsightProjectHistoryCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB Insight project history requires a fully upgraded source history catalog")
+			}
+			plan, err = extendInsightProjectHistoryCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -237,6 +255,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "Insight execution writes"
 		} else if isInsightSourceHistoryCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "Insight source history"
+		} else if isInsightProjectHistoryCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "Insight project history"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -315,6 +335,14 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			if isInsightSourceHistoryCatalogRelease(step.Migration) {
 				if err := db.initializeInsightSourceHistory(ctx); err != nil {
 					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not initialize Insight source history: %w", step.Version, err)
+				}
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isInsightProjectHistoryCatalogRelease(step.Migration) {
+				if err := db.populateInsightProjectHistory(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify project Insight sources: %w", step.Version, err)
 				}
 				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 					return state.audit, err
@@ -439,6 +467,16 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 							}
 							if filename == insightSourceHistoryCatalogFilename(len(plan)+1) {
 								plan, err = extendInsightSourceHistoryCatalogPlan(plan)
+								if err != nil {
+									return db, plan, newCatalogAudit(plan), err
+								}
+								filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+								if err != nil {
+									return db, plan, newCatalogAudit(plan), err
+								}
+								if filename == insightProjectHistoryCatalogFilename(len(plan)+1) {
+									plan, err = extendInsightProjectHistoryCatalogPlan(plan)
+								}
 							}
 						}
 					}

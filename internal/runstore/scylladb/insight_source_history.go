@@ -68,7 +68,8 @@ func (r *InsightSourceHistoryRepo) ReadInsightSourceHistory(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.readHistoryRows(ctx, before)
+	budget := insightHistoryBudget{remainingRows: insightSourceHistoryMaxRows, remainingBytes: insightSourceHistoryMaxBytes}
+	out, err := r.readHistoryRows(ctx, before, &budget)
 	if err != nil {
 		return nil, err
 	}
@@ -96,9 +97,18 @@ func (r *InsightSourceHistoryRepo) readScopedSourceHead(ctx context.Context, pro
 	return row, nil
 }
 
-func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head insightSourceRecord) ([]insightstore.Execution, error) {
+type insightHistoryBudget struct {
+	remainingRows  int64
+	remainingBytes int
+}
+
+func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head insightSourceRecord, budget *insightHistoryBudget) ([]insightstore.Execution, error) {
 	source := r.writer.sources
 	count := *head.historyCount
+	if count > budget.remainingRows {
+		return nil, errInsightSourceHistoryUnavailable
+	}
+	budget.remainingRows -= count
 	// CQL clustering uses immutable operation IDs. Fill by sequence to prove
 	// that every accepted sequence exists exactly once regardless of page order.
 	out := make([]insightstore.Execution, count)
@@ -110,7 +120,6 @@ func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head ins
 	defer rows.Close()
 	var id, prev string
 	var seen int64
-	var totalBytes int
 	for rows.Scan(&id) {
 		op, err := gocql.ParseUUID(id)
 		if err != nil || id != op.String() || id <= prev || seen >= count {
@@ -119,10 +128,10 @@ func (r *InsightSourceHistoryRepo) readHistoryRows(ctx context.Context, head ins
 		prev = id
 		fact, err := r.writer.readExecutionFact(ctx, head, op)
 		if err != nil || fact.sequence == nil || *fact.sequence <= 0 || *fact.sequence > count ||
-			out[*fact.sequence-1].ID != "" || totalBytes+len(fact.payload) > insightSourceHistoryMaxBytes {
+			out[*fact.sequence-1].ID != "" || len(fact.payload) > budget.remainingBytes {
 			return nil, errInsightSourceHistoryUnavailable
 		}
-		totalBytes += len(fact.payload)
+		budget.remainingBytes -= len(fact.payload)
 		records[fact.value.ID] = op
 		executions[fact.value.ExternalExecutionID] = op
 		out[*fact.sequence-1] = insightstore.Execution{ID: insightHistoricalExecutionID(head.source.ID, fact.value.ID),

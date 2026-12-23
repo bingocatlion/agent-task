@@ -50,6 +50,18 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		wantSources, wantExecutions = 2, 1
 	}
 	project := myMongoFixtureProject
+	const businessDomain = "frozen-insight-fixture-domain"
+	domains := admin.Collection("execution_business_domains")
+	if _, err := domains.InsertOne(ctx, bson.D{
+		{Key: "_id", Value: businessDomain}, {Key: "name", Value: "Frozen Insight fixture"},
+		{Key: "active", Value: true}, {Key: "viewer_ids", Value: bson.A{myMongoFixtureUser}},
+	}); err != nil {
+		t.Fatal("create the current reporting grant", err)
+	}
+	if updated, err := admin.Collection("execution_projects").UpdateByID(ctx, project,
+		bson.D{{Key: "$set", Value: bson.D{{Key: "business_domain_id", Value: businessDomain}}}}); err != nil || updated.MatchedCount != 1 {
+		t.Fatal("bind the project to the reporting grant before approving the archive", err)
+	}
 	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, project,
 		executionstorage.MySQLMongoOfflineHistory{Insight: true})
 	if err != nil || plan.Counts.InsightHistoryRows != wantExecutions {
@@ -261,6 +273,29 @@ func TestMySQLMongoFrozenInsightCoverageHTTP(t *testing.T) {
 		t.Fatalf("wrong exact completion window or IANA trend: %+v", initial.Trend)
 	}
 	read("&from=2026-10-03T08:09:10.123000001Z", 0, 0)
+	setViewer := func(viewer int64) {
+		t.Helper()
+		if updated, err := domains.UpdateByID(ctx, businessDomain,
+			bson.D{{Key: "$set", Value: bson.D{{Key: "viewer_ids", Value: bson.A{viewer}}}}}); err != nil || updated.MatchedCount != 1 {
+			t.Fatal("change only the current reporting grant", err)
+		}
+	}
+	originalReport := request(route+query+window, owner, http.StatusOK)
+	setViewer(historicalMRFixtureMember)
+	if denied := request(route+query+window, owner, http.StatusForbidden); bytes.Contains(denied, []byte("totalTokens")) {
+		t.Fatal("revoked viewer received historical usage totals")
+	}
+	if admitted := request(route+query+window, member, http.StatusOK); !bytes.Equal(admitted, originalReport) {
+		t.Fatal("changing the current viewer altered the independently approved archive")
+	}
+	setViewer(myMongoFixtureUser)
+	request(route+query+window, member, http.StatusForbidden)
+	if restored := request(route+query+window, owner, http.StatusOK); !bytes.Equal(restored, originalReport) {
+		t.Fatal("restoring the original grant did not recover the exact archived report")
+	}
+	if exact, err := cli.run(ctx, migrationMongoVerifyAction, intent, cli.source, flag); err != nil || !bytes.Equal(exact, preflight) {
+		t.Fatalf("changing current viewer grants changed the independent frozen proof: %v", err)
+	}
 	for _, name := range []string{"execution_insight_sources", "execution_insight_executions"} {
 		collection := admin.Collection(name)
 		row := bson.D{{Key: "_id", Value: "foreign-native-row"}, {Key: "project_id", Value: "foreign-project"}}

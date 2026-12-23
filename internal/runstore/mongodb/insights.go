@@ -29,12 +29,13 @@ type InsightsRepo struct{ db *mongo.Database }
 var _ insightstore.Store = (*InsightsRepo)(nil)
 
 type insightSourceDoc struct {
-	ID          string `bson:"_id"`
-	ProjectID   string `bson:"project_id"`
-	TokenHash   string `bson:"token_hash"`
-	Payload     []byte `bson:"payload"`
-	ExpiresAtNS int64  `bson:"expires_at_ns"`
-	RevokedAtNS *int64 `bson:"revoked_at_ns,omitempty"`
+	ID          string                        `bson:"_id"`
+	ProjectID   string                        `bson:"project_id"`
+	TokenHash   string                        `bson:"token_hash"`
+	Payload     []byte                        `bson:"payload"`
+	ExpiresAtNS int64                         `bson:"expires_at_ns"`
+	RevokedAtNS *int64                        `bson:"revoked_at_ns,omitempty"`
+	Provision   *mysqlMongoInsightSourceProof `bson:"handoff_provision,omitempty"`
 }
 
 func (d insightSourceDoc) source() (domain.InsightSource, error) {

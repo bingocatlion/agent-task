@@ -65,10 +65,37 @@ func WithMySQLMongoHandoffSourceWithApprovedInsight(ctx context.Context, source 
 	readHistory MySQLMongoHandoffHistory, approved MySQLMongoFrozenInsightCoverage,
 	consume func(MySQLMongoProjectSnapshot, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
 ) error {
+	return withMySQLMongoApprovedInsightSource(ctx, source, intent, readHistory, approved, "", consume)
+}
+
+// WithMySQLMongoInsightProvisionSource verifies the approved original
+// coverage and rejects reuse of a frozen source credential. The comparison
+// runs entirely on the pinned original connection.
+func WithMySQLMongoInsightProvisionSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	readHistory MySQLMongoHandoffHistory, approved MySQLMongoFrozenInsightCoverage, targetCredentialSHA256 string,
+	consume func(MySQLMongoProjectSnapshot, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
+) error {
+	if targetCredentialSHA256 == "" {
+		return errors.New("Insight provisioning requires a separately approved target credential digest")
+	}
+	return withMySQLMongoApprovedInsightSource(ctx, source, intent, readHistory, approved, targetCredentialSHA256, consume)
+}
+
+func withMySQLMongoApprovedInsightSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	readHistory MySQLMongoHandoffHistory, approved MySQLMongoFrozenInsightCoverage, targetCredentialSHA256 string,
+	consume func(MySQLMongoProjectSnapshot, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
+) error {
 	var roster []MySQLMongoFrozenInsightSource
 	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
 	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, readHistory, coverage,
-		func(_ *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			if targetCredentialSHA256 != "" {
+				var reused bool
+				if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM insight_sources WHERE LOWER(token_hash) = ?)",
+					targetCredentialSHA256).Scan(&reused); err != nil || reused {
+					return errors.New("target Insight credential is not distinct from the frozen source credentials")
+				}
+			}
 			return consume(snapshot, roster, checkFence)
 		})
 }

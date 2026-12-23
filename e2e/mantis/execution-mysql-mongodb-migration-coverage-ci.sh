@@ -6,7 +6,7 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
@@ -16,6 +16,7 @@ family_return=''
 family_return_dsn=''
 forward_handoff=''
 approved_insight_handoff=''
+insight_source_provision=''
 legacy_handoff=''
 reverse_stage=''
 reverse_handoff=''
@@ -31,6 +32,11 @@ case "$mode" in
     forward_handoff=approved-insight
     approved_insight_handoff=1
     selector=TestMySQLMongoApprovedFrozenInsightHandoff
+    ;;
+  approved-insight-provision)
+    forward_handoff=insight-provision
+    insight_source_provision=1
+    selector=TestMySQLMongoInsightSourceProvision
     ;;
   legacy-insight-handoff)
     forward_handoff=legacy
@@ -453,6 +459,7 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP="$historical_report" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_INSIGHT_HTTP="$frozen_insight_http" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_APPROVED_INSIGHT_HANDOFF="$approved_insight_handoff" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_INSIGHT_SOURCE_PROVISION="$insight_source_provision" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HANDOFF_SCENARIO="$legacy_handoff" \
   env "${reverse_settings[@]}" go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
@@ -480,9 +487,9 @@ build_location = re.compile(
     r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
-approved_insight_witnesses = legacy_insight_witnesses = 0
+approved_insight_witnesses = legacy_insight_witnesses = provision_witnesses = 0
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -508,6 +515,8 @@ with (directory / "test.jsonl").open() as stream:
                 approved_insight_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mongodb_handoff_test\.go:\d+: mongo_forward_legacy_insight_handoff=byte_compatible\s*", output):
                 legacy_insight_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mongodb_insight_provision_test\.go:\d+: mongo_forward_insight_source_provision=verified_and_replayed\s*", output):
+                provision_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -532,6 +541,7 @@ passed = passed and family_stage_witnesses == (1 if families and not family_retu
 passed = passed and family_return_witnesses == (1 if family_return else 0)
 passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
 passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
+passed = passed and provision_witnesses == (1 if forward_handoff == "insight-provision" else 0)
 
 
 def summarize_profile(profile, files):
@@ -608,6 +618,12 @@ elif forward_handoff:
             mongo + "business_frozen_insight.go",
             mongo + "mysql_migration_handoff_insight.go",
             command + "execution_migration_mongodb_handoff_insight.go",
+        })
+    if forward_handoff == "insight-provision":
+        cli_targets.update({
+            execution + "mysql_mongodb_frozen_insight_coverage.go",
+            mongo + "mysql_migration_insight_provision.go",
+            command + "execution_migration_mongodb_insight_provision.go",
         })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 elif history:
@@ -740,7 +756,8 @@ if reverse_stage or history or families or forward_handoff:
 if forward_handoff:
     summary.update(forward_handoff_mode=forward_handoff,
                    approved_insight_handoff_witnesses=approved_insight_witnesses,
-                   legacy_insight_handoff_witnesses=legacy_insight_witnesses)
+                   legacy_insight_handoff_witnesses=legacy_insight_witnesses,
+                   insight_source_provision_witnesses=provision_witnesses)
 if history:
     summary.update(history_mode=history, cli_functions=cli_functions)
 if frozen_case:

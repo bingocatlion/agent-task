@@ -4,7 +4,7 @@
 
 暂存支持独立验证有版本的 Insight 归档。归档保留原项目、原来源、记录键、执行键和实际用户归属。目标数据源创建时分配新 ID，现有记录缺少新旧来源的关系字段。 [类型化归档](../../../internal/executionstorage/mysql_mongodb_report_history.go) · [目标来源创建](../../../internal/httpapi/insights.go)
 
-交接授权在 MySQL 保持冻结时按独立批准的暂存证明版本重读原快照，并要求摘要完全一致。明确的零条归档仍产生覆盖证明。默认交接仍将两张 Insight 表的允许行数设为零，包括尚未产生执行的来源。要授权保留冻结归档的单项目交接，需附上经独立批准的覆盖证明。当前授权运行入口仅启动 Worker，目标 Insight 来源须另有受控的配置入口。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
+交接授权在 MySQL 保持冻结时按独立批准的暂存证明版本重读原快照，并要求摘要完全一致。明确的零条归档仍产生覆盖证明。默认交接仍将两张 Insight 表的允许行数设为零，包括尚未产生执行的来源。要授权保留冻结归档的单项目交接，需附上经独立批准的覆盖证明。当前授权运行入口仅启动 Worker，目标 Insight 来源通过单独的受控入口配置。 [授权](../../../internal/runstore/mongodb/mysql_migration_handoff.go) · [源快照和范围](../../../internal/executionstorage/mysql_mongodb_handoff_source.go) · [归档覆盖行](../../../internal/executionstorage/mysql_mongodb_insight_history.go) · [运行约定](../../../docs/mantis/team-deployment.md)
 
 离线 `migration-mongodb-verify` 也使用独立账号，验证阶段要求候选没有活动 API 或 Worker，并检查精确的原生暂存摘要。该流程没有配置目标 Insight 来源的步骤。当前暂存权限无法写入 Insight 集合，运行 API 创建来源又超出这一步的边界。仅用夹具 DBA 插入目标来源可以构造技术对照，无法验证现有运维入口。 [离线核验](../../../internal/runstore/mongodb/mysql_migration_stage.go) · [暂存权限](../../../internal/runstore/mongodb/mysql_migration_candidate.go)
 
@@ -34,9 +34,65 @@
 拒绝这组参数。此交接只批准原有 Worker 范围。来源凭据不进入批准证明或交接回执，
 目标来源开通与原 ID 到目标 ID 的连续性批准仍需另外的受控操作。
 
+## 配置已批准的 MongoDB Insight 目标来源
+
+在授权仍指向同一原库、执行库和账本，且原库仍冻结时，保存独立
+`migration-mongodb-handoff-verify` 的完整输出行和批准摘要。
+保留先前批准的冻结 Insight 覆盖回执。由原来源所有者独立批准一个精确
+映射文件的 SHA-256。文件中的所有者 ID 须同时匹配冻结原项目和当前目标项目；
+目标项目须未归档，目标所有者账号须存在。文件使用以下字段顺序，保存为一行 JSON
+加末尾换行，每份文件对应一个来源。有效期使用 RFC3339 时间，首次写入时须在未来 365 天内。
+
+```json
+{"kind":"mysql-mongodb-insight-source-approval","version":1,"projectId":"example-project","ownerUserId":123,"handoffSha256":"<授权回执摘要>","frozenInsightSha256":"<覆盖回执摘要>","archivedSourceId":"src-original","targetSourceId":"src-<派生键>","name":"Example Insight source","expiresAt":"<RFC3339 时间>","targetCredentialSha256":"<新凭据的 SHA-256>"}
+```
+
+目标 ID 为 `src-` 加下列字节的 SHA-256 小写十六进制前 48 字符。使用原
+项目 ID 和已批准的原来源 ID。
+
+```sh
+printf 'mantis-mysql-mongodb-insight-source-v1\000%s\000%s\000%s' \
+  "$handoff_sha256" "$project_id" "$archived_source_id" | sha256sum | cut -c1-48
+```
+
+通过独立受保护的凭据交付渠道生成和保管新 `afi_` 凭据，在映射文件中填写
+完整凭据的 SHA-256。不向命令、日志或回执提供明文。原库同一个冻结连接只检查
+摘要是否重复，不返回原始凭据或摘要。开通命令不会迁移旧用户映射。
+
+运行账号必须是交接回执中指定的账号。临时保持现有候选审计读取权限，仅在
+执行库 `execution_insight_sources` 上加 `insert` 权限。此角色无法启动
+Worker，任何已有活动 API 或 Worker 都会阻止开通。写入使用
+`MANTIS_EXECUTION_MONGODB_INSIGHT_PROVISION_URI`，独立读回使用
+`MANTIS_EXECUTION_MONGODB_OFFLINE_VERIFY_URI`。二者都重读已冻结 MySQL，
+使用 `MANTIS_EXECUTION_MYSQL_MONGODB_SOURCE_DSN`。
+
+复用上一节的 `handoff_args`。将下列参数分别用于
+`migration-mongodb-provision-insight-source` 和
+`migration-mongodb-verify-insight-source-provision`。
+
+```sh
+provision_proofs=(
+  -db-mongodb-handoff-frozen-insight-coverage "$coverage_receipt"
+  -db-mongodb-handoff-frozen-insight-sha256 "$approved_coverage_sha256"
+  -db-mongodb-insight-provision-handoff "$handoff_receipt"
+  -db-mongodb-insight-provision-handoff-sha256 "$handoff_sha256"
+  -db-mongodb-insight-provision-approval "$owner_approval"
+  -db-mongodb-insight-provision-approval-sha256 "$owner_approval_sha256"
+)
+./mantis-execution -db-action migration-mongodb-provision-insight-source "${handoff_args[@]}" "${provision_proofs[@]}"
+./mantis-execution -db-action migration-mongodb-verify-insight-source-provision "${handoff_args[@]}" "${provision_proofs[@]}"
+```
+
+首次开通和重放都在原库锁内重新核对交接、批次、候选、源覆盖、项目归属、
+原生凭据唯一约束和目标身份。目标身份与授权证明一起写入单个原生来源记录，
+迁移账本不增加记录。精确重放和独立读回返回相同回执。任何无法解释的原生
+来源或已有原生执行都会阻止此阶段继续。已撤销目标不能通过重放重新启用。
+回执只包含来源标识、时间和批准文件摘要。普通 API 仍受交接围栏限制，
+跨新旧来源的执行合并和报表需要后续独立验证。
+
 ## 拟议的只读入口
 
-待归档版本进入正式交接范围且目标来源有受控配置入口后，由 `migration-mongodb-handoff-verify` 接收可选文件参数 `-db-mongodb-insight-alias-proposal <path>`。文件最多 64 KiB，包含一个 JSON 对象和 1 至 100 个来源对。解析要求版本、字段及类型精确，拒绝重复字段、未知字段和尾随值。此参数仅用于独立核验。原命令在省略参数时仍输出原回执的精确 JSON 行，供摘要校验。
+候选别名核验拟由 `migration-mongodb-handoff-verify` 接收可选文件参数 `-db-mongodb-insight-alias-proposal <path>`。文件最多 64 KiB，包含一个 JSON 对象和 1 至 100 个来源对。解析要求版本、字段及类型精确，拒绝重复字段、未知字段和尾随值。此参数仅用于独立核验。原命令在省略参数时仍输出原回执的精确 JSON 行，供摘要校验。
 
 ```json
 {

@@ -155,11 +155,8 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstClose.ready <- struct{}{}
-	newOpening := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 1)
-	if newOpening == first {
-		t.Fatal("a bracket retry reused an earlier opening result")
-	}
-	newOpening.ready <- struct{}{}
+	// The changed close is a new opening witness, and the next project
+	// check must reject the revoked share without awaiting another Runner read.
 	if err := waitForClosedReadSignal(t, owner); !errors.Is(err, runstore.ErrRunTargetDenied) {
 		t.Fatalf("owner retained the revoked Runner grant across a retry: %v", err)
 	}
@@ -181,6 +178,44 @@ func TestScyllaExecutionFixedAdmissionSubmitOpeningCohort(t *testing.T) {
 	}
 	if retry, total := ownerDurations["target_retry"], ownerDurations["target"]; retry <= 0 || retry >= total {
 		t.Fatalf("discarded bracket time %v was not a subset of total target time %v", retry, total)
+	}
+}
+
+func TestScyllaExecutionFixedAdmissionSubmitClosesAgainAfterRunnerChange(t *testing.T) {
+	f := testFixedAdmissionCoordinator(t)
+	opening, closing := &f.first.submitTargetOpens, &f.first.submitTargetFences
+	opening.window, closing.window = time.Hour, time.Hour
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
+	defer cancel()
+	proposed, dispatch := coordinatorRun("target-new-opening-rechecked", f.owner)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := f.first.Submit(ctx, proposed, dispatch)
+		done <- err
+	}()
+	initial := waitForFixedTargetCohort(t, f.ctx, opening, coordinatorRunner, 1)
+	initial.ready <- struct{}{}
+	firstClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	if err := f.peer.runners.SetOwnedRunnerRunLimit(f.ctx, coordinatorRunner, f.owner, 2); err != nil {
+		t.Fatal(err)
+	}
+	firstClose.ready <- struct{}{}
+	waitForClosedReadSignal(t, firstClose.done)
+	// No second opening cohort is released. Arriving here proves the changed
+	// close's full projection can start the next independent bracket.
+	nextClose := waitForFixedTargetCohort(t, f.ctx, closing, coordinatorRunner, 1)
+	if nextClose == firstClose {
+		t.Fatal("the new bracket did not begin a fresh closing read")
+	}
+	if err := f.peer.runners.SetRunnerSharedProjects(coordinatorRunner, f.owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	nextClose.ready <- struct{}{}
+	if err := waitForClosedReadSignal(t, done); !errors.Is(err, runstore.ErrRunTargetDenied) {
+		t.Fatalf("share revoked after the first retry still authorized dispatch: %v", err)
+	}
+	if _, err := f.peer.ReplayFixedDispatch(f.ctx, dispatch); !errors.Is(err, runstore.ErrRunDispatchNotFound) {
+		t.Fatalf("a changed closing fence left a run command behind: %v", err)
 	}
 }
 

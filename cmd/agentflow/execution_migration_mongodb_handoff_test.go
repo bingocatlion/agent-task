@@ -158,6 +158,12 @@ func TestMySQLMongoProjectMigrationHandoff(t *testing.T) {
 		t.Fatal("a different batch replayed the durable handoff")
 	}
 	f.assertDecisionCount(t, 1)
+	if scenario == "authorize" {
+		assertLegacyMySQLMongoHandoffWire(t, f.intent, receipt.DecidedAt, raw)
+		f.assertNoNativeInsightRows(t)
+		f.assertSourceFrozen(t)
+		t.Log("mongo_forward_legacy_insight_handoff=byte_compatible")
+	}
 }
 
 func TestMySQLMongoProjectMigrationHandoffHistory(t *testing.T) {

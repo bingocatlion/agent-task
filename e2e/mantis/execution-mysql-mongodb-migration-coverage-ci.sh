@@ -6,7 +6,7 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
@@ -14,6 +14,9 @@ selector=TestMySQLMongoProjectMigrationOffline
 families=''
 family_return=''
 family_return_dsn=''
+forward_handoff=''
+approved_insight_handoff=''
+legacy_handoff=''
 reverse_stage=''
 reverse_handoff=''
 history=''
@@ -24,6 +27,16 @@ historical_report=''
 frozen_insight_http=''
 case "$mode" in
   forward) ;;
+  approved-insight-handoff)
+    forward_handoff=approved-insight
+    approved_insight_handoff=1
+    selector=TestMySQLMongoApprovedFrozenInsightHandoff
+    ;;
+  legacy-insight-handoff)
+    forward_handoff=legacy
+    legacy_handoff=authorize
+    selector=TestMySQLMongoProjectMigrationHandoff
+    ;;
   forward-settled-families) families=1 ;;
   offline-settled-family-return) families=1; family_return=1 ;;
   reverse) reverse_stage=1 ;;
@@ -168,6 +181,9 @@ source_sha=$(git rev-parse HEAD)
   fi
   if [[ -n $reverse_handoff ]]; then
     printf 'handoff_mode=%s\n' "$reverse_handoff"
+  fi
+  if [[ -n $forward_handoff ]]; then
+    printf 'forward_handoff_mode=%s\n' "$forward_handoff"
   fi
 } > "$evidence/provenance.txt"
 
@@ -386,12 +402,12 @@ grep -E '^mongo_bootstrap_((replica|admin|roles|users)=ready|command_code=[0-9]{
 
 cli=''
 reverse_settings=()
-if [[ -n $reverse_stage || -n $history || -n $families ]]; then
+if [[ -n $reverse_stage || -n $history || -n $families || -n $forward_handoff ]]; then
   phase='cli-build'
   mkdir -- "$scratch/cli-counters"
   go build -mod=readonly -p=2 -cover -covermode=set -coverpkg=agentflow/internal/...,agentflow/cmd/agentflow \
     -o "$scratch/mantis-execution" ./cmd/agentflow
-  if [[ -n $history || -n $families || $reverse_stage == mr-original-delivery ]]; then
+  if [[ -n $history || -n $families || -n $forward_handoff || $reverse_stage == mr-original-delivery ]]; then
     go_version=$(go env GOVERSION)
     metadata=$(go version -m "$scratch/mantis-execution")
     grep -Fxq "$scratch/mantis-execution: $go_version" <<< "$metadata"
@@ -436,6 +452,8 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MR_REPOSITORY_ANCHORS="$repository_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP="$historical_report" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_INSIGHT_HTTP="$frozen_insight_http" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_APPROVED_INSIGHT_HANDOFF="$approved_insight_handoff" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HANDOFF_SCENARIO="$legacy_handoff" \
   env "${reverse_settings[@]}" go test -mod=readonly -p=2 -count=1 -timeout=8m -json -covermode=set -coverpkg=agentflow/internal/... \
   -coverprofile="$scratch/coverage.out" ./cmd/agentflow -run "^$selector$" \
   >"$scratch/test.jsonl" 2>"$scratch/test.stderr" || test_status=$?
@@ -447,14 +465,14 @@ if [[ -n $cli && $test_status == 0 ]]; then
     go tool cover -func="$scratch/cli-coverage.out" >"$scratch/cli-functions.txt"
   fi
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" "$forward_handoff" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return, forward_handoff = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others, build_locations = set(), set()
@@ -462,8 +480,9 @@ build_location = re.compile(
     r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
 )
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
+approved_insight_witnesses = legacy_insight_witnesses = 0
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -485,6 +504,10 @@ with (directory / "test.jsonl").open() as stream:
                 family_stage_witnesses += 1
             if re.fullmatch(r"\s*execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test\.go:\d+: mongo_offline_settled_family_return=verified_and_replayed\s*", output):
                 family_return_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mongodb_handoff_insight_test\.go:\d+: mongo_forward_approved_insight_handoff=verified\s*", output):
+                approved_insight_witnesses += 1
+            if re.fullmatch(r"\s*execution_migration_mongodb_handoff_test\.go:\d+: mongo_forward_legacy_insight_handoff=byte_compatible\s*", output):
+                legacy_insight_witnesses += 1
             if match := location.match(output):
                 locations.add(f"{match[1]}.go:{match[2]}")
         if action not in {"run", "pass", "fail", "skip"}:
@@ -507,6 +530,8 @@ forward = selector == "TestMySQLMongoProjectMigrationOffline"
 passed = passed and family_witnesses == (1 if forward and not families else 0)
 passed = passed and family_stage_witnesses == (1 if families and not family_return else 0)
 passed = passed and family_return_witnesses == (1 if family_return else 0)
+passed = passed and approved_insight_witnesses == (1 if forward_handoff == "approved-insight" else 0)
+passed = passed and legacy_insight_witnesses == (1 if forward_handoff == "legacy" else 0)
 
 
 def summarize_profile(profile, files):
@@ -566,6 +591,24 @@ if reverse_stage:
                     origin, name, percentage = line.split()
                     if name in functions.get(origin.split(":", 1)[0], ()):
                         cli_functions[name] = float(percentage.removesuffix("%"))
+    cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
+elif forward_handoff:
+    execution = "agentflow/internal/executionstorage/"
+    mongo = "agentflow/internal/runstore/mongodb/"
+    command = "agentflow/cmd/agentflow/"
+    test_targets = {execution + "mysql_mongodb_project_export.go"}
+    cli_targets = {
+        execution + "mysql_mongodb_handoff_source.go",
+        mongo + "mysql_migration_handoff.go",
+        command + "execution_migration_mongodb.go",
+    }
+    if forward_handoff == "approved-insight":
+        cli_targets.update({
+            execution + "mysql_mongodb_frozen_insight_coverage.go",
+            mongo + "business_frozen_insight.go",
+            mongo + "mysql_migration_handoff_insight.go",
+            command + "execution_migration_mongodb_handoff_insight.go",
+        })
     cli_files = summarize_profile(directory / "cli-coverage.out", cli_targets)
 elif history:
     export = "agentflow/internal/executionstorage/mysql_mongodb_project_export.go"
@@ -692,8 +735,12 @@ verified = (passed and all(file["covered"] > 0 for file in [*test_files.values()
 summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
            "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
            "build_failure_locations": sorted(build_locations), "files": test_files, "verified": verified}
-if reverse_stage or history or families:
+if reverse_stage or history or families or forward_handoff:
     summary["cli_files"] = cli_files
+if forward_handoff:
+    summary.update(forward_handoff_mode=forward_handoff,
+                   approved_insight_handoff_witnesses=approved_insight_witnesses,
+                   legacy_insight_handoff_witnesses=legacy_insight_witnesses)
 if history:
     summary.update(history_mode=history, cli_functions=cli_functions)
 if frozen_case:

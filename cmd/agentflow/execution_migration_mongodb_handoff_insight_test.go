@@ -161,6 +161,12 @@ func TestMySQLMongoApprovedFrozenInsightHandoff(t *testing.T) {
 		t.Fatal("could not remove the disposable ambiguous native sources")
 	}
 	f.assertSourceFrozen(t)
+	// Refuse even independently approved coverage while the original fixture
+	// is writable. Restore the durable fence before attempting authorization.
+	f.unfreezeSource(t)
+	reject(f, intent, file, "requires persisted MySQL super_read_only")
+	mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+	f.assertSourceFrozen(t)
 
 	receipt, raw, err := f.decision(t, authorize, f.client.source, intent, file)
 	if err != nil || receipt.Intent != intent || !receipt.RuntimeWriterAuthorized || receipt.State != "authorized" {
@@ -183,6 +189,7 @@ func TestMySQLMongoApprovedFrozenInsightHandoff(t *testing.T) {
 	}
 	f.rejectWorker(t, "", f.client.reader, intent.Candidate.IdentitySHA256, fmt.Sprintf("%x", sha256.Sum256(raw)),
 		"api", "requires -role worker")
+	t.Log("mongo_forward_approved_insight_handoff=verified")
 }
 
 func (f mysqlMongoHandoffFixture) assertNoNativeInsightRows(t *testing.T) {
@@ -191,5 +198,37 @@ func (f mysqlMongoHandoffFixture) assertNoNativeInsightRows(t *testing.T) {
 		if count, err := f.admin.Collection(collection).CountDocuments(t.Context(), bson.D{}); err != nil || count != 0 {
 			t.Fatalf("authorization created native Insight data in %s: %d, %v", collection, count, err)
 		}
+	}
+}
+
+// assertLegacyMySQLMongoHandoffWire pins the receipt layout that existed
+// before opt-in Insight approval. Do not marshal the current receipt type
+// when checking the compatibility of its optional fields.
+func assertLegacyMySQLMongoHandoffWire(t *testing.T, intent executionmongo.MySQLMongoHandoffIntent,
+	decidedAt time.Time, raw []byte,
+) {
+	t.Helper()
+	type legacyIntent struct {
+		Stage               executionmongo.MySQLMongoProjectMigration `json:"stage"`
+		Candidate           executionmongo.MySQLMongoCandidate        `json:"candidate"`
+		VerifiedStageSHA256 string                                    `json:"verifiedStageSha256"`
+		RuntimeAccount      executionmongo.MongoMigrationAccount      `json:"runtimeAccount"`
+	}
+	want := struct {
+		Kind                    string       `json:"kind"`
+		Version                 int          `json:"version"`
+		Scope                   string       `json:"scope"`
+		State                   string       `json:"state"`
+		Intent                  legacyIntent `json:"intent"`
+		DecidedAt               time.Time    `json:"decidedAt"`
+		RuntimeWriterAuthorized bool         `json:"runtimeWriterAuthorized"`
+	}{
+		Kind: "mysql-mongodb-project-handoff", Version: 1, Scope: "isolated-settled-project-worker", State: "authorized",
+		Intent:    legacyIntent{intent.Stage, intent.Candidate, intent.VerifiedStageSHA256, intent.RuntimeAccount},
+		DecidedAt: decidedAt, RuntimeWriterAuthorized: true,
+	}
+	encoded, err := json.Marshal(want)
+	if err != nil || !bytes.Equal(raw, append(encoded, '\n')) {
+		t.Fatal("ordinary authorize output differs from the original exact v1 receipt layout")
 	}
 }

@@ -197,6 +197,18 @@ func TestMongoFixedExecutionBusinessDomains(t *testing.T) {
 
 func openMongoAnalyticsAPI(t *testing.T, ctx context.Context, db *mongo.Database, enableInsights bool) (http.Handler, *executionmongo.ExecutionStores) {
 	t.Helper()
+	return openMongoAnalyticsAPIWithStorage(t, ctx, db, func(storage *ExecutionHTTPStorage, stores *executionmongo.ExecutionStores) {
+		if enableInsights {
+			storage.InsightSources, storage.InsightIntake = stores.Insights, stores.Insights
+			storage.BusinessReports = stores.Deliveries
+		}
+	})
+}
+
+func openMongoAnalyticsAPIWithStorage(t *testing.T, ctx context.Context, db *mongo.Database,
+	configure func(*ExecutionHTTPStorage, *executionmongo.ExecutionStores),
+) (http.Handler, *executionmongo.ExecutionStores) {
+	t.Helper()
 	stores, _, err := executionmongo.OpenExecutionStores(ctx, db, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -219,10 +231,7 @@ func openMongoAnalyticsAPI(t *testing.T, ctx context.Context, db *mongo.Database
 		Issues: stores.Issues, Repositories: stores.Repositories, ProjectCredentials: stores.ProjectCredentials,
 		Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs,
 	}
-	if enableInsights {
-		storage.Insights = stores.Insights
-		storage.BusinessReports = stores.Deliveries
-	}
+	configure(&storage, stores)
 	router, background, err := NewFixedExecutionServer(ctx, api, storage)
 	if err != nil {
 		t.Fatal(err)

@@ -22,13 +22,21 @@ type Execution struct {
 	Value                   domain.InsightExecution
 }
 
-// Sources manages source credentials independently of external execution intake.
-type Sources interface {
+// SourceManagement manages credentials on behalf of authorized project users.
+type SourceManagement interface {
 	CreateInsightSource(domain.InsightSource, string) error
 	InsightSource(string) (domain.InsightSource, error)
 	InsightSources(string) ([]domain.InsightSource, error)
-	ActiveInsightSource(string, time.Time) (domain.InsightSource, error)
 	RevokeInsightSource(string, time.Time) error
+}
+
+type SourceCredentialLookup interface {
+	ActiveInsightSource(string, time.Time) (domain.InsightSource, error)
+}
+
+type Sources interface {
+	SourceManagement
+	SourceCredentialLookup
 }
 
 // ExecutionWriter accepts observations independently of analytics read access.
@@ -36,6 +44,12 @@ type ExecutionWriter interface {
 	// CommitInsightExecution reauthenticates inside the write transaction.
 	// The boolean indicates an exact replay of a committed execution.
 	CommitInsightExecution(ctx context.Context, sourceID, tokenHash string, execution domain.InsightExecution) (bool, error)
+}
+
+// Intake authenticates source credentials and accepts their execution observations.
+type Intake interface {
+	SourceCredentialLookup
+	ExecutionWriter
 }
 
 type Store interface {

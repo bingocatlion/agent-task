@@ -183,7 +183,7 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 		checkBasic := basicAuth(storage.BasicUser, storage.BasicPass)
 		g.Use(func(c *gin.Context) {
 			path := c.Request.URL.Path
-			if storage.Insights != nil && path == insightIngestPath || isRunnerAgentPath(path) || path == "/internal/workspace-checkpoint" || path == runnerWorkspaceRelayPath || path == nativeRunnerWorkspacePeerPath {
+			if storage.InsightIntake != nil && path == insightIngestPath || isRunnerAgentPath(path) || path == "/internal/workspace-checkpoint" || path == runnerWorkspaceRelayPath || path == nativeRunnerWorkspacePeerPath {
 				c.Next()
 				return
 			}
@@ -226,8 +226,12 @@ func newFixedExecutionServer(ctx context.Context, e *engine.Engine, storage Exec
 	}
 
 	registerFixedProjectRoutes(g, projects, credentials)
-	if storage.Insights != nil {
-		registerInsightRoutes(g, &insightsHandlers{deps: d, store: storage.Insights})
+	if storage.InsightSources != nil {
+		registerInsightSourceRoutes(g, &insightsHandlers{deps: d, store: storage.InsightSources})
+	}
+	if storage.InsightIntake != nil {
+		intake := &insightIngestHandlers{deps: d, store: storage.InsightIntake}
+		g.POST(insightIngestPath, intake.ingest)
 	}
 	if storage.BusinessDomains != nil {
 		registerBusinessDomainRoutes(g, &businessDomainsHandlers{deps: d, catalog: storage.BusinessDomains, scopedReport: storage.BusinessReports}, projects)

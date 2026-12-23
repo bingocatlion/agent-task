@@ -17,7 +17,12 @@ import (
 
 type insightsHandlers struct {
 	*deps
-	store insightstore.Store
+	store insightstore.SourceManagement
+}
+
+type insightIngestHandlers struct {
+	*deps
+	store insightstore.Intake
 }
 
 const insightIngestPath = "/api/insights/v1/ingest"
@@ -160,7 +165,7 @@ func decodeInsightJSON(c *gin.Context, dst any) bool {
 	}
 	return true
 }
-func (h *insightsHandlers) ingest(c *gin.Context) {
+func (h *insightIngestHandlers) ingest(c *gin.Context) {
 	token, ok := bearerToken(c.Request)
 	if !ok {
 		c.JSON(401, gin.H{"error": "需要数据源 Bearer Token"})
@@ -220,8 +225,7 @@ func validateInsightUsageAmounts(u domain.InsightUsage) string {
 	return insightstore.ValidateUsageAmounts(u)
 }
 
-func registerInsightRoutes(g *gin.Engine, h *insightsHandlers) {
-	g.POST(insightIngestPath, h.ingest)
+func registerInsightSourceRoutes(g *gin.Engine, h *insightsHandlers) {
 	g.GET("/api/insights/v1/sources", h.sources)
 	g.POST("/api/insights/v1/sources", h.sources)
 	g.DELETE("/api/insights/v1/sources/:id", h.revokeSource)

@@ -210,8 +210,11 @@ func TestMySQLMongoInsightSourceProvision(t *testing.T) {
 	}
 
 	f.unfreezeSource(t)
+	reject(migrationMongoProvisionInsight, runtimeURI, "migration-stage requires MySQL super_read_only and performance_schema", approval)
+	mysqlExecFixture(t, f.sourceAdmin, "SET GLOBAL super_read_only = ON")
 	reject(migrationMongoProvisionInsight, runtimeURI, "requires persisted MySQL super_read_only", approval)
 	mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+	f.assertNoNativeInsightRows(t)
 	bad := approved
 	bad.ArchivedSourceID = "not-in-frozen-roster"
 	bad.TargetSourceID = executionmongo.MySQLMongoInsightTargetSourceID(handoffSHA, bad.ProjectID, bad.ArchivedSourceID)

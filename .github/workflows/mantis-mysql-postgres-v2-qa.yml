@@ -12,10 +12,12 @@ jobs:
   postgres-issue-dispatch-v2:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: eab86e51859c75126cd1e887d6cfb73ad4093de7
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.SOURCE_COMMIT }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -33,11 +35,14 @@ jobs:
           make mantis-execution-web
       - name: Verify the authenticated forward and reverse Issue dispatch migration
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           evidence="$RUNNER_TEMP/mysql-postgres-v2"
-          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" authorize
           test -s "$evidence/coverage.out"
-          grep -Fxq "commit=$GITHUB_SHA" "$evidence/provenance.txt"
+          test -s "$evidence/cli-coverage.out"
+          grep -Fxq "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fxq "cli_commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          jq -e '.verified and .handoff == "authorize" and .handoff_witnesses == 1' "$evidence/test-summary.json"
           grep -Fxq 'phase=complete' "$evidence/status.txt"
           grep -Fxq 'fixture_exit=0' "$evidence/status.txt"
           grep -Fxq 'cleanup_exit=0' "$evidence/status.txt"

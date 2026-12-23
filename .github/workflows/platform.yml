@@ -906,6 +906,7 @@ jobs:
                   .native_family_sql_dedicated_runtime_session_verified and
                   .native_family_sql_dedicated_worker_process_verified and
                   .native_family_sql_dedicated_worker_business_verified and
+                  (.files["agentflow/internal/repo/mysql_mongodb_family_child_approval.go"].covered > 0) and
                   (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
                   (.cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0) and
                   (.cli_files["agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go"].covered > 0) and

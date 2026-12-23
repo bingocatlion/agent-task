@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     env:
-      SOURCE_COMMIT: bd9c11344a4020eb181b6a0e4772c4f395076e15
+      SOURCE_COMMIT: 27c926ce97ce2407c710ba197c02ef30f2d1fde9
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -50,6 +50,8 @@ jobs:
             tests=(TestEvolutionSOPUsesSelectedWorkflowCatalog TestEvolutionSOPEvaluationUsesSelectedRunStore
               TestEvolutionSOPDetectionSelectedStorage TestEvolutionDiagnoseMergesSnoozesAndArchives
               TestEvolutionSingleFeedbackIsVisibleWithoutSeparateDiagnosis
+              TestEvolutionFindingRuns TestEvolutionFindingRunsLegacy TestEvolutionFindingRunsUsesSelectedStorage
+              TestEvolutionReplayCompareReadsSelectedRunsAndLegacyIssueScope
               TestSOPAssertionsGenerateSaveAndAutoReleaseGuard TestWorkflowMetricsSelectedStoreProjectScope
               TestEvolutionSOPWorkbenchEndpoints TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize
               TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation TestEvolutionTrialAndWatchUseSelectedRunEvidence

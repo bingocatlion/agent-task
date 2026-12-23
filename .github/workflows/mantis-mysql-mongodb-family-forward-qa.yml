@@ -17,7 +17,7 @@ jobs:
       matrix:
         scenario: [offline-native-family-handoff, offline-native-family-return, offline-settled-family-return, reverse-native-issue-authorize]
     env:
-      SOURCE_COMMIT: c237b183ff1f84108ca76ec7c59530f05711915b
+      SOURCE_COMMIT: b0fdafacd4c4798f9c7bdbd8456b503f6f99da68
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -94,6 +94,7 @@ jobs:
               .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_native_family_return.go"].covered > 0' "$evidence/test-summary.json"
           elif [[ "$SCENARIO" == offline-native-family-handoff ]]; then
             jq -e '.native_family_sql_handoff_authorized_with_runtime_locked and
+              .native_family_sql_dedicated_runtime_session_verified and
               .native_family_mysql_readback_without_authorization and
               (.native_family_sql_runner_daemon_without_authorization == false) and
               .cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0' "$evidence/test-summary.json"

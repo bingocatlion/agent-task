@@ -54,6 +54,10 @@ jobs:
             shard: http
             runner: ubuntu-latest
           - backend: scylladb
+            profile: scylladb-native-mr-discovery
+            shard: native-mr-discovery
+            runner: ubuntu-latest
+          - backend: scylladb
             profile: scylladb-workspace
             native_scenario: relay
             runner: ubuntu-latest
@@ -621,7 +625,7 @@ jobs:
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-discovery; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -662,6 +666,17 @@ jobs:
             .catalog_cases.with_management == {"run": 1, "pass": 1} and
             .catalog_cases.with_native_mr_observations == {"run": 1, "pass": 1} and
             .catalog_cases.with_native_mr_discovery == {"run": 1, "pass": 1}' "$insight/test-summary.json"
+          native_mr="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-discovery"
+          grep -Fxq "commit=$GITHUB_SHA" "$native_mr/provenance.txt"
+          grep -Fxq 'shard=native-mr-discovery' "$native_mr/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$native_mr/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$native_mr/status.txt"
+          jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and
+            .failed_tests == [] and .missing_results == [] and
+            .native_mr_lineages.ordinary == {"run": 1, "pass": 1} and
+            .native_mr_lineages["issue-import"] == {"run": 1, "pass": 1} and
+            .native_mr_auxiliary_tests.TestDirectMRObserverChecksProviderAndLiveCredential.pass and
+            .native_mr_auxiliary_tests.TestFixedRunnerWorkerCannotStartNativeMRDiscovery.pass' "$native_mr/test-summary.json"
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
           for contract in workbench space-timeline space-registration insight-replay; do
             workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"

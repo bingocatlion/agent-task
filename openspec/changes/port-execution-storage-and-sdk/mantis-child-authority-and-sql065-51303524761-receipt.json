@@ -1,0 +1,46 @@
+{
+  "child_authority": {
+    "source_revision": "cdddada5e338b02733c02d9f34e21875ac28a6ee",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51300682562/job/158474679060",
+    "verified": true,
+    "cleanup_exit": 0,
+    "tests": {
+      "agentflow/internal/runstore/mongodb": [
+        "TestMongoChildClaimRequiresAncestorNativeReceipt",
+        "TestMongoChildReceiptFencesRecoveryWithLaterNodeAttempt",
+        "TestMongoFixedWorkerRejectsLegacyChildClaim",
+        "TestMongoNestedRunLinksAtomicallyAcrossWorkersAndFencesAttempts",
+        "TestMongoNestedRunObeysRootCancelAndProtectsSharedWorkspace",
+        "TestMongoNestedRunRecoveryCancelsDetachedWaitingChild",
+        "TestMongoNestedRunRequiresExplicitV17Upgrade"
+      ],
+      "agentflow/internal/engine": [
+        "TestMongoFixedRunnerNestedWorkflowSurvivesWorkerRestart"
+      ]
+    },
+    "required_platform_coverage_revision": "d8c142df"
+  },
+  "provision_qualification": {
+    "source_revision": "3e0b9f6696e8dc1b82243c9bd4f47bb66abc00d4",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51301088957/job/158476061988",
+    "passed": false,
+    "fixture_failure_location": "execution_migration_mongodb_insight_provision_test.go:213",
+    "fixture_cause": "live freeze and persistent freeze require distinct negative assertions",
+    "cleanup_exit": 0,
+    "corrected_source_revision": "e011abec8a411d5a4079547a5e28cb8bffede45c",
+    "retry_job": "https://github.com/bingocatlion/agent-task/actions/runs/51303524761/job/158484330648"
+  },
+  "scylla_mr_discovery": {
+    "source_revision": "6f55ee9d540baaaaabe5862adf94a17719c4e8eb",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51302731985"
+  },
+  "platform_statement_gate": {
+    "candidate": "3f8a5f5afa75e843525dc8ceaba781037c0f1f99",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51297558406/job/158483356603",
+    "minimum_percent": 84.8,
+    "aggregate_step": "skipped",
+    "failure": "Require SQL 065 historical restore coverage",
+    "sql065_retest_with_safe_phases": "https://github.com/bingocatlion/agent-task/actions/runs/51303524761/job/158484331171",
+    "sql065_retest_checkout": "d0b312857645847835afd1553e42346517f7d737"
+  }
+}

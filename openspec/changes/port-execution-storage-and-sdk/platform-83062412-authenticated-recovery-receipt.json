@@ -1,0 +1,138 @@
+{
+  "candidate": "83062412186470ac0d0f38e5e4135fff78fe858b",
+  "run": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723",
+  "scope": "Authenticated hosted database fixtures, migration and execution recovery",
+  "release_status": "Partial verification of the candidate",
+  "checks": {
+    "sql065": {
+      "artifact": "execution-sql065-history-evidence",
+      "files": [
+        "provenance.txt",
+        "verdict.json",
+        "binaries.sha256",
+        "profile-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627212",
+      "native_runtime_assertions": {
+        "ordinary_runtime": true,
+        "post_write_audit": true,
+        "history_applied": true,
+        "independent_readback": true,
+        "publication": true
+      },
+      "cleanup_verified": true
+    },
+    "scylladb_reconciliation": {
+      "artifact": "execution-scylla-reconciliation-evidence",
+      "files": [
+        "provenance.txt",
+        "verdict.txt",
+        "binaries.sha256",
+        "reconciliation.tsv"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627283",
+      "assertions": [
+        "test=TestMySQLScyllaProjectReverseRows",
+        "skipped=0",
+        "source_fence_rollback=passed",
+        "journal_rejection_rollback=passed",
+        "exact_receipt_replay=passed",
+        "sql060_readback=passed",
+        "sql062_readback=passed",
+        "test_exit=0 harness_exit=0 cleanup_exit=0"
+      ]
+    },
+    "scylladb_worker_recovery": {
+      "artifact": "execution-recovery-go-coverage-worker-recovery",
+      "files": [
+        "provenance.txt",
+        "candidate-sha.txt",
+        "status.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627918",
+      "test": "TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO",
+      "pass": true,
+      "cleanup_verified": true
+    },
+    "postgres_v2_stage": {
+      "artifact": "mysql-postgres-v2-evidence",
+      "files": [
+        "provenance.txt",
+        "status.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627557",
+      "passing_test_events": 4,
+      "cleanup_verified": true
+    },
+    "scylladb_native_issue_return": {
+      "artifact": "execution-scylla-native-return-evidence",
+      "files": [
+        "provenance.txt",
+        "verdict.json",
+        "profile-summary.json",
+        "binaries.sha256"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627548",
+      "passing_required_events": 4,
+      "assertions": {
+        "runner_http": true,
+        "cutover_authority": true,
+        "cutover_overgrant": true,
+        "cutover_restart": true
+      },
+      "cleanup_verified": true
+    },
+    "scylladb_runner_checkpoint_rework": {
+      "artifact": "execution-recovery-go-coverage-rework",
+      "files": [
+        "provenance.txt",
+        "candidate-sha.txt",
+        "status.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627547",
+      "test": "TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint",
+      "pass": true,
+      "cleanup_verified": true
+    },
+    "postgres_v2_authorize": {
+      "artifact": "mysql-postgres-v2-authorize-evidence",
+      "files": [
+        "provenance.txt",
+        "status.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627847",
+      "passing_test_events": 5,
+      "cli_handoff_witnesses": 1,
+      "cleanup_verified": true
+    },
+    "postgres_v2_abort": {
+      "artifact": "mysql-postgres-v2-abort-evidence",
+      "files": [
+        "provenance.txt",
+        "status.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627942",
+      "passing_test_events": 5,
+      "cli_handoff_witnesses": 1,
+      "cleanup_verified": true
+    },
+    "mongodb_frozen_issue_report_history": {
+      "artifact": "execution-storage-evidence-mysql-mongodb-issue-report-history",
+      "files": [
+        "provenance.txt",
+        "status.txt",
+        "status-bootstrap.txt",
+        "test-summary.json"
+      ],
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51242972723/job/158283627599",
+      "test": "TestMySQLMongoIssueReportHistoryArchiveOffline",
+      "pass": true,
+      "cleanup_verified": true
+    }
+  }
+}

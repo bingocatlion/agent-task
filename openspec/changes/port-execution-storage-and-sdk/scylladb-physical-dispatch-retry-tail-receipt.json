@@ -1,0 +1,36 @@
+{
+  "physical_source": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+  "physical_topology": "ScyllaDB RF3, three machines, 100 requests at concurrency 20 per round",
+  "metric": "service-side execution.dispatch create",
+  "p95_strict_limit_ms": 150,
+  "p99_strict_limit_ms": 200,
+  "rounds": [
+    {
+      "round": 1,
+      "source_report": "mantis-rf3-integrated-1797992880/round-1.capacity.json",
+      "source_report_sha256": "ed56851ffa9ec58f2eb071af6f1a6241e3d7525f0a5b3d2fee18dfaea026d0a5",
+      "requests": 100,
+      "service_p95_ms": 165.494,
+      "service_p99_ms": 173.301,
+      "requests_with_runner_authority_retry": 12,
+      "requests_at_or_above_p95_limit": 12,
+      "at_or_above_p95_limit_with_runner_authority_retry": 12
+    },
+    {
+      "round": 2,
+      "source_report": "mantis-rf3-integrated-1797992880/round-2.capacity.json",
+      "source_report_sha256": "74e483014ec16c041d9b2b3d1b5b0757c666dd07a3760ed79a97df68d53e185f",
+      "requests": 100,
+      "service_p95_ms": 173.814,
+      "service_p99_ms": 179.47,
+      "requests_with_runner_authority_retry": 12,
+      "requests_at_or_above_p95_limit": 13,
+      "at_or_above_p95_limit_with_runner_authority_retry": 12
+    }
+  ],
+  "timing_marker": "execution_dispatch_target_retry",
+  "paired_artifacts": "https://github.com/bingocatlion/agent-task/actions/runs/51250297812",
+  "control": "3b946b28dc3e67b7fcb2e23e1acc9f550260061e",
+  "candidate": "65552eb77017ac303c1957aaecf1a655e727e268",
+  "controlled_capacity_verification": "pending"
+}

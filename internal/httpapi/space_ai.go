@@ -163,7 +163,11 @@ func (h *spacesHandlers) aiPrompt(ctx context.Context, room domain.ChatRoom, spa
 	if space.Summary != "" {
 		fmt.Fprintf(&b, "\n会话描述：\n%s\n", roomTrim(space.Summary, 2000))
 	}
-	if members := h.repo.SpaceMembers(room.ID); len(members) > 0 {
+	members, err := h.spaceStorage().ListSpaceMembers(ctx, room.ID)
+	if err != nil {
+		return "", err
+	}
+	if len(members) > 0 {
 		b.WriteString("\n成员：")
 		for i, m := range members {
 			if i > 0 {

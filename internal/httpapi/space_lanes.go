@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/spaceartifactstore"
+	"agentflow/internal/spacestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -341,15 +342,14 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if space.LaneInputs == nil {
-		space.LaneInputs = map[string][]domain.ArtifactRef{}
-	}
+	change := spacestore.Change{LinkIfEmpty: true, IssueID: result.Issue.ID, LaneInputs: map[string][]domain.ArtifactRef{}}
+
 	for _, msg := range result.Messages {
 		if msg.RunID == "" {
 			continue
 		}
 		if len(refs) > 0 {
-			space.LaneInputs[msg.RunID] = refs
+			change.LaneInputs[msg.RunID] = refs
 		}
 		if _, err := h.ensureThread(c, room, "", msg.RunID, ""); err != nil {
 			// Dispatch has already committed. A subsequent request can reopen
@@ -357,11 +357,8 @@ func (h *spacesHandlers) startSOPs(c *gin.Context) {
 			log.Printf("ensure thread for room %q run %q: %v", room.ID, msg.RunID, err)
 		}
 	}
-	if space.IssueID == "" {
-		space.IssueID = result.Issue.ID
-	}
-	if err := h.saveSpace(room, space); err != nil {
-		respond(c, err)
+	if _, _, err := h.spaceStorage().ChangeSpace(c.Request.Context(), room.ProjectID, room.ID, change); err != nil {
+		respondSpaceRegistrationError(c, err, "会话不存在")
 		return
 	}
 	c.JSON(http.StatusCreated, result)

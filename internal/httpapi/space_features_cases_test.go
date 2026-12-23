@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/spacestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -368,8 +369,8 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 	closed.Close()
 	closedDeps := &deps{repo: closed}
 	closedSpaces := &spacesHandlers{deps: closedDeps, rooms: &roomsHandlers{deps: closedDeps}}
-	if err := closedSpaces.saveSpace(room, domain.RequirementSpace{ID: room.ID, ProjectID: room.ProjectID}); err == nil {
-		t.Error("saveSpace on closed store succeeded")
+	if _, _, err := closedSpaces.spaceStorage().ChangeSpace(t.Context(), room.ProjectID, room.ID, spacestore.Change{}); err == nil {
+		t.Error("ChangeSpace on closed store succeeded")
 	}
 	if _, err := closedSpaces.post(t.Context(), room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
 		t.Error("post on closed store succeeded")

@@ -59,9 +59,22 @@ func collaborationRoom(db *gorm.DB, id string) (domain.ChatRoom, error) {
 	if err := db.Where("id = ?", id).Take(&row).Error; err != nil {
 		return domain.ChatRoom{}, err
 	}
+	return decodeCollaborationRoom(row)
+}
+
+func decodeCollaborationRoom(row chatRoomRow) (domain.ChatRoom, error) {
 	var room domain.ChatRoom
 	if err := json.Unmarshal(row.Payload, &room); err != nil {
 		return domain.ChatRoom{}, fmt.Errorf("decode collaboration room %q: %w", id, err)
+	}
+	if room.ID == "" {
+		room.ID = row.ID
+	}
+	if room.ProjectID == "" {
+		room.ProjectID = row.ProjectID
+	}
+	if room.Name == "" {
+		room.Name = row.Name
 	}
 	if room.ID != row.ID || room.ProjectID != row.ProjectID {
 		return domain.ChatRoom{}, fmt.Errorf("collaboration room %q has inconsistent scope", id)

@@ -12,6 +12,7 @@ import (
 // requirement, members, versioned artifacts and threads.
 type SpacesRepo struct {
 	*deps
+	projects *ProjectsRepo
 }
 
 func (r *SpacesRepo) Space(id string) (domain.RequirementSpace, bool) {

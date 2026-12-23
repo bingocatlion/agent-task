@@ -256,11 +256,15 @@ func (r *SpacesRepo) PostSpaceMessage(ctx context.Context, projectID string, msg
 		if err := touchCollaborationRoom(tx, room, now); err != nil {
 			return err
 		}
-		return tx.Create(&chatMessageRow{ID: msg.ID, RoomID: room.ID, UserID: msg.UserID, Kind: msg.Kind,
-			IssueID: msg.IssueID, ThreadID: msg.ThreadID, Payload: mustJSON(msg), Created: timePtr(msg.CreatedAt)}).Error
+		return createSpaceTimelineMessage(tx, msg)
 	})
 	if err != nil {
 		return domain.ChatMessage{}, timelineReadError(err)
 	}
 	return msg, nil
+}
+
+func createSpaceTimelineMessage(db *gorm.DB, msg domain.ChatMessage) error {
+	return db.Create(&chatMessageRow{ID: msg.ID, RoomID: msg.RoomID, UserID: msg.UserID, Kind: msg.Kind,
+		IssueID: msg.IssueID, ThreadID: msg.ThreadID, Payload: mustJSON(msg), Created: timePtr(msg.CreatedAt)}).Error
 }

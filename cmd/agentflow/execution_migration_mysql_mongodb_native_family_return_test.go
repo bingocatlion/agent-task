@@ -408,6 +408,7 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 	if denied.StatusCode != http.StatusUnauthorized {
 		t.Fatal("dedicated Worker control endpoint accepted an unauthenticated mutation request")
 	}
+	t.Log("mongo_native_family_sql_worker_business_phase=worker-ready")
 	verifyMySQLNativeFamilyWorkerBusiness(t, ctx, fixtureDSN, readback, instanceID)
 	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("stop dedicated mantis-execution Worker: %v", err)
@@ -427,13 +428,13 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 // and serves real Runner transport and user approval. Only the Worker process
 // may claim the run and execute its workflow under the dedicated SQL account.
 func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fixtureDSN string, proof repo.MySQLMongoNativeFamilyReadback, instanceID string) {
-	t.Helper()
 	store, err := repo.OpenMySQLExecution(ctx, fixtureDSN)
 	if err != nil {
 		t.Fatal("open isolated SQL fixture control plane")
 	}
 	defer store.Close()
 	publishMySQLNativeFamilyFixtureWorkflows(t, store, proof.ProjectID, true)
+	t.Log("mongo_native_family_sql_worker_business_phase=catalog-published")
 	lifecycle, err := repo.NewMySQLNativeFamilyWorkerLifecycle(store, proof)
 	if err != nil {
 		t.Fatal(err)
@@ -458,6 +459,7 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	t.Setenv("AGENTFLOW_SCHEDULER_ENABLED", "false")
 	runnerID, url, stopRunner := startMySQLNativeFamilyRunner(t, store, api, proof.ProjectID)
 	defer stopRunner()
+	t.Log("mongo_native_family_sql_worker_business_phase=runner-registered")
 
 	scope := domain.TelemetryContext{ProjectID: proof.ProjectID, ResponsibleUserID: approver.ID, ExecutionPinned: true,
 		ExecutionMode: domain.ExecutionModeRunner, ExecutionRunnerID: runnerID, RunnerWorkspaceLayout: domain.RunnerWorkspaceLayoutShared}
@@ -466,9 +468,11 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	if err != nil || original.ID == "" || original.OwnerInstanceID != "" && original.OwnerInstanceID != instanceID {
 		t.Fatalf("isolated control plane did not persist the original dispatch: %v", err)
 	}
+	t.Log("mongo_native_family_sql_worker_business_phase=dispatch-written")
 	middleID := runstore.NativeRunnerChildRunID(original.ID, mysqlFamilyDelegate, 1)
 	leafID := runstore.NativeRunnerChildRunID(middleID, mysqlFamilyDelegate, 1)
 	waiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "waiting", mysqlFamilyGate, "waiting_approval")
+	t.Log("mongo_native_family_sql_worker_business_phase=waiting-approval")
 	gate := waiting.Nodes[mysqlFamilyGate]
 	decision := domain.HumanDecision{NodeID: gate.NodeID, Context: "dedicated Worker business fixture approval",
 		Expected: &domain.NodeDecisionExpectation{Status: gate.Status, Attempt: gate.Attempt, ReworkCount: gate.ReworkCount}}
@@ -491,7 +495,9 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 		t.Fatalf("fixture API did not accept the owner's approval: HTTP %d", res.StatusCode)
 	}
 
+	t.Log("mongo_native_family_sql_worker_business_phase=owner-approved")
 	final := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, original.ID, "succeeded", mysqlFamilyFinalize, "succeeded")
+	t.Log("mongo_native_family_sql_worker_business_phase=original-settled")
 	middle, err := store.RunWithNodes(middleID)
 	if err != nil {
 		t.Fatal("read the dedicated Worker's nested workflow")
@@ -544,10 +550,10 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	if len(seen) != len(expected) {
 		t.Fatal("SQL readback did not find all real Runner tasks")
 	}
+	t.Log("mongo_native_family_sql_worker_business_phase=runner-results")
 }
 
 func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string) domain.Run {
-	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(75 * time.Millisecond)

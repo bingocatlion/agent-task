@@ -241,7 +241,11 @@ func (h *assistantHandlers) scheduleJobAssistantUser(job domain.ScheduleJob, mod
 			candidates = append(candidates, user)
 		}
 	}
-	if project, ok := h.repo.Project(job.ProjectID); ok {
+	project, found, err := h.scheduleProjectMembership(job.ProjectID)
+	if err != nil {
+		return domain.User{}, nil, err
+	}
+	if found {
 		add(project.OwnerID)
 	}
 	if job.SharedTaskID == "" {
@@ -274,7 +278,11 @@ func (h *assistantHandlers) scheduleJobRunAsUser(job domain.ScheduleJob, model s
 	if !ok {
 		return domain.User{}, nil, fmt.Errorf("任务保存人 %s 的账号已不存在，请编辑并保存一次任务，以你的凭据执行", name)
 	}
-	if !scheduleProjectWriter(h.repo, job.ProjectID, user) {
+	project, found, err := h.scheduleProjectMembership(job.ProjectID)
+	if err != nil {
+		return domain.User{}, nil, err
+	}
+	if !(found && project.HasWritableMember(user.ID)) && !h.currentPlatformAdmin(user.LoginName, user.ID) {
 		return domain.User{}, nil, fmt.Errorf("%s 已不是该项目的可写成员，请编辑并保存一次任务，以你的凭据执行", name)
 	}
 	engine, _ := assistantModelEngine(scheduledAssistantDefault(h.repo, user, job.ProjectID, model))
@@ -360,14 +368,17 @@ func scheduleCredentialUser(r *repo.Store, user domain.User, projectID, engine s
 	return user, key.Models, true
 }
 
-// scheduleProjectWriter mirrors scheduleProjectAllowed for a stored user.
-func scheduleProjectWriter(r interface {
-	Project(string) (domain.Project, bool)
-	IsPlatformAdmin(string) bool
-}, projectID string, user domain.User) bool {
-	if r.IsPlatformAdmin(user.LoginName) {
-		return true
+var errScheduleProjectAuthorityUnavailable = errors.New("定时任务项目权限暂不可用，请稍后重试")
+
+// Read the owner and roster from the current execution authority. A store
+// outage must not let either a bound or legacy job choose another credential.
+func (h *assistantHandlers) scheduleProjectMembership(projectID string) (domain.Project, bool, error) {
+	if projectID == "" {
+		return domain.Project{}, false, nil
 	}
-	project, ok := r.Project(projectID)
-	return ok && project.HasWritableMember(user.ID)
+	project, found, err := h.projectAccessStore().ProjectMembership(projectID)
+	if err != nil {
+		return domain.Project{}, false, errScheduleProjectAuthorityUnavailable
+	}
+	return project, found, nil
 }

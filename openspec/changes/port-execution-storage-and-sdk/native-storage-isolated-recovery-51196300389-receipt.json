@@ -224,6 +224,50 @@
       "legacy",
       "empty",
       "populated"
+    ],
+    "results": [
+      {
+        "mode": "frozen-empty",
+        "job": 158150247485,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 12
+      },
+      {
+        "mode": "frozen-legacy",
+        "job": 158150247939,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 8
+      },
+      {
+        "mode": "frozen-populated",
+        "job": 158150247959,
+        "test": "TestMySQLMongoFrozenSourceReplayOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 14
+      },
+      {
+        "mode": "issue-roster",
+        "job": 158150248063,
+        "test": "TestMySQLMongoIssueRosterArchiveOffline",
+        "verified": true,
+        "cleanup_exit": 0,
+        "verified_cli_functions": 18
+      }
+    ]
+  },
+  "mr_authority_candidate": {
+    "run": 51204629723,
+    "candidate_sha": "fe3e064246e12aa29914598ba588ef767cfe12ee",
+    "modes": [
+      "v2-empty",
+      "v2-populated",
+      "v3-empty",
+      "v3-populated"
     ]
   }
 }

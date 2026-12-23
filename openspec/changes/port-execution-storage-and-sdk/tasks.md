@@ -25,7 +25,7 @@
 
 - [ ] 4.1 Implement MongoDB command transactions and projections.
   - MySQL 到 MongoDB 的 MR 与 Insight 离线历史归档均通过认证双库验收。同提交原生 CLI 验证原始记录范围、暂存重放、独立核验和篡改拒绝。报表接线、原需求清单和冻结源重放已形成研发候选。原生需求谱系仍开放。 [离线历史验证](https://github.com/bingocatlion/agent-task/actions/runs/51200935598)
-  - 原需求清单和冻结源重放已启动认证双库复验。旧版、空档案和有数据档案各用独立夹具。 [需求清单与冻结源验证](https://github.com/bingocatlion/agent-task/actions/runs/51202931315)
+  - 原需求清单和冻结源重放通过 4 项认证双库用例。独立夹具覆盖旧版、空档案和有数据档案。MR v2 谱系、v3 仓库授权的空档案及有数据场景已启动复验。 [冻结源验收](https://github.com/bingocatlion/agent-task/actions/runs/51202931315) [MR 谱系与仓库授权](https://github.com/bingocatlion/agent-task/actions/runs/51204629723)
 - [ ] 4.2 Implement ScyllaDB conditional writes and partitioned projections.
 - [ ] 4.3 Verify live failure recovery, consistency and server-side capacity per backend.
   - 四轮共 400 项按原 Run ID 在同一 Linux Runner 上结算。ScyllaDB 快照候选新建派发 p95 为 174.250、152.713 ms，未达到 150 ms。候选两轮的 p99 与同键重放均达标。停一节点核对全部原运行和缺失探针。停两节点时同一 API 进程返回四个结构化 503。恢复后同一进程读回原运行，Runner 核对 401 项结算。测试令牌已撤销，Server3 的 AIO 上限已恢复。 [三机验收回执](scylladb-rf3-snapshot-abba-and-recovery-receipt.json)

@@ -1,0 +1,109 @@
+name: Mantis Insight alias reconciliation and primary budget QA
+
+on:
+  push:
+    branches: [codex/mantis-insight-alias-and-budget-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  storage-contract:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [insight-alias-verify, evolution-budget]
+    env:
+      SOURCE_COMMIT: 6418bd2ab638253feeeee4b485a83f4fb7c1df13
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Compile affected production and fixture packages
+        run: go test -mod=readonly -p=2 -run '^$' ./cmd/agentflow ./internal/httpapi ./internal/runstore/scylladb
+      - name: Verify the exact source and authenticated fixtures
+        run: |
+          evidence="$RUNNER_TEMP/storage-contract-evidence"
+          case "$SCENARIO" in
+            insight-alias-verify)
+              bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
+              go_version=$(go env GOVERSION)
+              grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
+              grep -Fx "mode=$SCENARIO" "$evidence/provenance.txt"
+              jq -e '.verified and .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1' "$evidence/test-summary.json"
+              go test -mod=readonly -p=2 -count=1 -run '^TestMySQLMongoInsightAliasOptions$' ./cmd/agentflow
+              ;;
+            evolution-budget)
+              mkdir -p "$evidence"
+              printf 'commit=%s\n' "$SOURCE_COMMIT" > "$evidence/provenance.txt"
+              tests=(TestEvolutionBudgetPrimaryUsageFailure TestEvolutionBudgetSelectedStorage
+                TestEvolutionP0BudgetPrecheckSleepAndWake TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict)
+              pattern=$(IFS='|'; printf '^(%s)$' "${tests[*]}")
+              test_exit=0
+              go test -mod=readonly -p=2 -count=1 -timeout=6m -json -run "$pattern" ./internal/httpapi \
+                > "$RUNNER_TEMP/evolution-budget-fixture.jsonl" || test_exit=$?
+              python3 - "$RUNNER_TEMP/evolution-budget-fixture.jsonl" "$evidence/test-summary.json" "$test_exit" "${tests[@]}" <<'PY'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import sys
+
+          source, report, status, *expected = sys.argv[1:]
+          observed = {name: Counter() for name in expected}
+          package = Counter()
+          unexpected = 0
+          for line in Path(source).read_text().splitlines():
+              event = json.loads(line)
+              if event.get("Package") != "agentflow/internal/httpapi":
+                  continue
+              name, action = event.get("Test"), event.get("Action")
+              if name is None:
+                  if action in {"pass", "fail", "skip"}:
+                      package[action] += 1
+              elif action in {"run", "pass", "fail", "skip"}:
+                  if name in observed:
+                      observed[name][action] += 1
+                  elif action in {"fail", "skip"} or not any(name.startswith(test + "/") for test in expected):
+                      unexpected += 1
+          valid = Counter({"run": 1, "pass": 1})
+          passed = status == "0" and package == {"pass": 1} and not unexpected and all(events == valid for events in observed.values())
+          Path(report).write_text(json.dumps({"verified": passed, "tests": observed, "unexpected": unexpected, "go_exit": int(status)}, indent=2)+"\n")
+          sys.exit(0 if passed else 1)
+          PY
+              exit 0
+              ;;
+          esac
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+      - name: Upload sanitized result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-contract-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/storage-contract-evidence/provenance.txt
+            ${{ runner.temp }}/storage-contract-evidence/bootstrap.txt
+            ${{ runner.temp }}/storage-contract-evidence/status.txt
+            ${{ runner.temp }}/storage-contract-evidence/test-summary.json
+          if-no-files-found: ignore

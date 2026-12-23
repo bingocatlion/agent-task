@@ -319,6 +319,9 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 	}
 	writePlan(plan)
 	reject(command("api"), "requires a dedicated -role worker process")
+	unprotected := command("worker")
+	unprotected.Env = append(unprotected.Env, "AGENTFLOW_CONTROL_TOKEN=")
+	reject(unprotected, "requires AGENTFLOW_CONTROL_TOKEN")
 	ambiguous := command("worker")
 	ambiguous.Env = append(ambiguous.Env, "AGENTFLOW_MYSQL_DSN="+target.runtimeDSN)
 	reject(ambiguous, "requires a dedicated process with only its dedicated runtime and source settings")
@@ -389,6 +392,18 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&health) != nil ||
 		health.Status != "ok" || health.Role != "worker" {
 		t.Fatal("dedicated Worker did not serve its live health endpoint")
+	}
+	request, err = http.NewRequestWithContext(ctx, http.MethodPost, controlURL+"/internal/runs/nonexistent/interrupt", nil)
+	if err != nil {
+		t.Fatal("construct the dedicated Worker control request")
+	}
+	denied, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+	if err != nil {
+		t.Fatalf("dedicated Worker control endpoint: %v", err)
+	}
+	denied.Body.Close()
+	if denied.StatusCode != http.StatusUnauthorized {
+		t.Fatal("dedicated Worker control endpoint accepted an unauthenticated mutation request")
 	}
 	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("stop dedicated mantis-execution Worker: %v", err)

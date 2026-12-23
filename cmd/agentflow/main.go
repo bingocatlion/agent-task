@@ -260,9 +260,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if nativeFamilyWorker.configured() && (role != "worker" || *basicUser != "" || *basicPass != "" ||
-		*tlsCert != "" || *tlsKey != "") {
-		log.Fatal("native family MySQL runtime requires a dedicated -role worker process")
+	if nativeFamilyWorker.configured() {
+		if role != "worker" || *basicUser != "" || *basicPass != "" || *tlsCert != "" || *tlsKey != "" {
+			log.Fatal("native family MySQL runtime requires a dedicated -role worker process")
+		}
+		if strings.TrimSpace(os.Getenv("AGENTFLOW_CONTROL_TOKEN")) == "" {
+			log.Fatal("native family MySQL Worker requires AGENTFLOW_CONTROL_TOKEN")
+		}
+		if strings.TrimSpace(*addr) == "" {
+			*addr = "127.0.0.1:8081"
+		}
 	}
 	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
 	frozenInsightConfigured := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv)) != "" ||

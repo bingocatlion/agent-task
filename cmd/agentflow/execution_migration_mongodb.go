@@ -56,6 +56,7 @@ const (
 	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
 	mongoIssueRosterFlag           = "db-mongodb-include-issue-roster"
 	mongoIssueReportHistoryFlag    = "db-mongodb-include-issue-report-history"
+	mongoSettledFamiliesFlag       = "db-mongodb-include-settled-families"
 	mongoSourceIdentityFlag        = "db-mongodb-source-identity-sha256"
 	mongoCandidateIdentityFlag     = "db-mongodb-candidate-identity-sha256"
 	mongoAdminAccountFlag          = "db-mongodb-candidate-admin-account"
@@ -88,6 +89,7 @@ type mysqlMongoMigrationFlags struct {
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
 	includeIssueRoster                                         bool
 	includeIssueReportHistory                                  bool
+	includeSettledFamilies                                     bool
 	database, journal, sourceIdentity, candidateIdentity       string
 	adminAccount, stagerAccount, readerAccount                 string
 	runtimeAccount, verifiedStage                              string
@@ -120,6 +122,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	})
 	fs.BoolVar(&settings.includeIssueRoster, mongoIssueRosterFlag, false, "include the complete scoped MySQL Issue address roster in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeIssueReportHistory, mongoIssueReportHistoryFlag, false, "include the complete scoped MySQL Issue roster and frozen report facts in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeSettledFamilies, mongoSettledFamiliesFlag, false, "plan or stage a closed settled MySQL Run family for verified offline MongoDB reads")
 	fs.StringVar(&settings.database, mongoCandidateDatabaseFlag, "", "exact offline MongoDB candidate execution database")
 	fs.StringVar(&settings.journal, mongoJournalDatabaseFlag, "", "separate MongoDB migration journal database on the candidate replica set")
 	fs.StringVar(&settings.sourceIdentity, mongoSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-mongodb-plan")
@@ -202,7 +205,8 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action != migrationMongoIdentityAction {
 				return
 			}
-		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoMRRepositoryAnchorsFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag, mongoIssueReportHistoryFlag:
+		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoMRRepositoryAnchorsFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag, mongoIssueReportHistoryFlag,
+			mongoSettledFamiliesFlag:
 			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
 				return
 			}
@@ -488,7 +492,8 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 
 func (settings mysqlMongoMigrationFlags) offlineHistory() executionstorage.MySQLMongoOfflineHistory {
 	return executionstorage.MySQLMongoOfflineHistory{
-		MR: settings.includeMRHistory, MRLineage: settings.includeMRLineage, MRRepositoryAnchors: settings.includeMRRepositoryAnchors,
+		SettledFamilies: settings.includeSettledFamilies,
+		MR:              settings.includeMRHistory, MRLineage: settings.includeMRLineage, MRRepositoryAnchors: settings.includeMRRepositoryAnchors,
 		Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster, IssueReportHistory: settings.includeIssueReportHistory,
 	}
 }

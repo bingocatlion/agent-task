@@ -330,6 +330,9 @@ func verifyMySQLMongoHandoffStage(ctx context.Context, target mongoMigrationTarg
 	if stage.Kind == "" {
 		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff requires the exact committed project stage")
 	}
+	if stage.Version == executionstorage.MySQLMongoSettledFamilyExportVersion {
+		return mysqlMongoVerifiedStage{}, errors.New("MongoDB settled family stage supports offline verification only")
+	}
 	digest, err := hashMySQLMongoReport(stage.MySQLMongoProjectReceipt)
 	if err != nil || intent.VerifiedStageSHA256 != digest {
 		return mysqlMongoVerifiedStage{}, errors.New("MongoDB handoff stage differs from the independently verified receipt SHA-256")

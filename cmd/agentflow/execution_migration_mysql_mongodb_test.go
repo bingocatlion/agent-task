@@ -54,6 +54,7 @@ func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
 		!strings.HasPrefix(config["JOURNAL_DATABASE"], "mantis_test_") || config["DATABASE"] == config["JOURNAL_DATABASE"] {
 		t.Fatal("set all MySQL to MongoDB fixture settings and two distinct mantis_test_ MongoDB database names")
 	}
+	familyMode := os.Getenv(fixturePrefix+"SETTLED_FAMILIES") == "1"
 	ctx := t.Context()
 	source, reader := guardedBatchMySQL(t, config["SOURCE_ADMIN_DSN"]), guardedBatchMySQL(t, config["SOURCE_READER_DSN"])
 	checkMySQLMongoSourceFixture(t, source, reader)
@@ -75,7 +76,11 @@ func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
 		{Key: "validator", Value: validator}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}}}}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	body := seedMySQLMongoProjectFixture(t, source, admin)
+	baseTarget := admin
+	if familyMode {
+		baseTarget = nil
+	}
+	body := seedMySQLMongoProjectFixture(t, source, baseTarget)
 	if _, err := reader.ExecContext(ctx, "UPDATE projects SET owner_user_id = owner_user_id WHERE id = ?", myMongoFixtureProject); err == nil {
 		t.Fatal("the MySQL migration source account can write before the freeze")
 	}
@@ -142,7 +147,12 @@ func TestMySQLMongoProjectMigrationOffline(t *testing.T) {
 			t.Fatalf("the production CLI opened the source before selecting the exact MongoDB candidate: %v", err)
 		}
 	}
-	familyIntent := seedMySQLMongoSettledFamilyFixture(t, source, reader)
+	if familyMode {
+		seedMySQLMongoSettledFamilyFixture(t, source, reader, admin)
+		testMySQLMongoSettledFamilyCLI(t, source, reader, admin, verifier, journal, cli, candidate)
+		return
+	}
+	familyIntent := seedMySQLMongoSettledFamilyFixture(t, source, reader, nil)
 	familyIntent.TargetIdentitySHA256 = candidateID
 	reject(intent, "super_read_only")
 	mysqlExecFixture(t, source, "SET PERSIST super_read_only = ON")
@@ -418,6 +428,9 @@ func seedMySQLMongoProjectFixture(t *testing.T, source *sql.DB, target *mongo.Da
 		myMongoFixtureProject, strings.Repeat("e", 64), myMongoFixtureRun, revisionDate, myMongoFixtureProject, revisionDate,
 		myMongoFixtureProject, strings.Repeat("d", 64), revisionDate)
 
+	if target == nil {
+		return body
+	}
 	put("execution_accounts", bson.D{{Key: "_id", Value: myMongoFixtureUser}, {Key: "canonical_login", Value: actor}, {Key: "login_name", Value: actor}})
 	put("execution_projects", bson.D{{Key: "_id", Value: myMongoFixtureProject}, {Key: "owner_user_id", Value: myMongoFixtureUser},
 		{Key: "member_count", Value: 1}, {Key: "members", Value: bson.A{bson.D{{Key: "user_id", Value: myMongoFixtureUser}, {Key: "role", Value: "member"}}}},
@@ -432,22 +445,33 @@ func seedMySQLMongoProjectFixture(t *testing.T, source *sql.DB, target *mongo.Da
 	return body
 }
 
-func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) executionmongo.MySQLMongoProjectMigration {
+const (
+	myMongoFamilyProject    = "mysql-family-project"
+	myMongoFamilyRoot       = "mysql-family-original-root"
+	myMongoFamilyChild      = "mysql-family-original-child"
+	myMongoFamilyGrandchild = "mysql-family-original-grandchild"
+	myMongoFamilyDetached   = "mysql-family-original-old-child"
+	myMongoFamilyIssue      = "mysql-family-original-issue"
+	myMongoFamilyRunner     = "mysql-family-runner"
+	myMongoFamilyKey        = "family-original-key"
+)
+
+func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB, target *mongo.Database) executionmongo.MySQLMongoProjectMigration {
 	t.Helper()
 	const (
-		project    = "mysql-family-project"
-		root       = "mysql-family-original-root"
-		child      = "mysql-family-original-child"
-		grandchild = "mysql-family-original-grandchild"
+		project    = myMongoFamilyProject
+		root       = myMongoFamilyRoot
+		child      = myMongoFamilyChild
+		grandchild = myMongoFamilyGrandchild
 		rootFlow   = "mysql-family-root-workflow"
 		childFlow  = "mysql-family-child-workflow"
 		leafFlow   = "mysql-family-leaf-workflow"
-		runner     = "mysql-family-runner"
+		runner     = myMongoFamilyRunner
 		at         = "2026-10-03 09:08:07.654"
 	)
 	my := func(query string, args ...any) { t.Helper(); mysqlExecFixture(t, source, query, args...) }
-	my(`INSERT INTO projects (id, owner_user_id, payload) VALUES (?, ?, JSON_OBJECT('id', ?, 'workflowId', ?))`,
-		project, myMongoFixtureUser, project, rootFlow)
+	projectPayload := fmt.Sprintf(`{"id":%q,"workflowId":%q}`, project, rootFlow)
+	my(`INSERT INTO projects (id, owner_user_id, payload) VALUES (?, ?, ?)`, project, myMongoFixtureUser, projectPayload)
 	my("INSERT INTO runners (id) VALUES (?)", runner)
 	for _, workflow := range []struct{ id, nodes string }{
 		{rootFlow, fmt.Sprintf(`[{"id":"first","type":"sop","sopWorkflowId":%q}]`, childFlow)},
@@ -457,6 +481,11 @@ func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) ex
 		payload := fmt.Sprintf(`{"id":%q,"projectId":%q,"status":"published","version":1,"revision":1,"nodes":%s}`,
 			workflow.id, project, workflow.nodes)
 		my("INSERT INTO workflows (id, version, revision, status, payload) VALUES (?, 1, 1, 'published', ?)", workflow.id, payload)
+		if target != nil {
+			insertMySQLMongoFamilyFixtureDoc(t, target, "execution_workflows",
+				bson.D{{Key: "_id", Value: bson.D{{Key: "workflow_id", Value: workflow.id}, {Key: "generic", Value: false}}},
+					{Key: "generation", Value: int64(1)}, {Key: "revision", Value: 1}, {Key: "payload", Value: []byte(payload)}})
+		}
 	}
 	my(`INSERT INTO runs (id, workflow_id, status, admission_state, revision, snapshot, execution_context, workspace_cleaned_at, created_at, updated_at)
 		SELECT ?, id, 'succeeded', 'released', 2, payload,
@@ -469,7 +498,7 @@ func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) ex
 	my(`INSERT INTO run_nodes (run_id, node_id, status, attempt, payload)
 		VALUES (?, 'first', 'succeeded', 2, '{"nodeId":"first","status":"succeeded","attempt":2}')`, root)
 	my(`INSERT INTO run_dispatch_keys (project_id, dispatch_key, fingerprint, run_id, created_at)
-		VALUES (?, 'family-original-key', ?, ?, ?)`, project, strings.Repeat("a", 64), root, at)
+		VALUES (?, ?, ?, ?, ?)`, project, myMongoFamilyKey, strings.Repeat("a", 64), root, at)
 	// Use a real same-project digest from before the children were added. The
 	// older plan must not let a frozen stage bypass the new family evidence.
 	plan, err := executionstorage.PlanMySQLMongoProjectExport(t.Context(), reader, project)
@@ -483,6 +512,7 @@ func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) ex
 	}{
 		{child, childFlow, root, "first", root},
 		{grandchild, leafFlow, child, "more", nil},
+		{myMongoFamilyDetached, childFlow, root, "first", nil},
 	} {
 		my(`INSERT INTO runs (id, workflow_id, status, admission_state, revision, quota_parent_run_id, snapshot, execution_context, created_at, updated_at)
 			SELECT ?, id, 'succeeded', 'released', 2, ?, payload, JSON_OBJECT('projectId', ?, 'runId', ?, 'workflowId', id,
@@ -498,6 +528,25 @@ func seedMySQLMongoSettledFamilyFixture(t *testing.T, source, reader *sql.DB) ex
 	my(`INSERT INTO runner_tasks (id, runner_id, status, payload)
 		VALUES ('fixture-mysql-family-nested-work', ?, 'success', JSON_OBJECT('runId', ?, 'workspace', ?))`,
 		runner, grandchild, "runs/"+root+"/workspace")
+	my(`INSERT INTO run_artifacts (id, run_id, node_id, attempt, name, path, media_type, blob_id, content)
+		VALUES ('family-original-artifact', ?, 'approve', 1, 'note', 'note.txt', 'text/plain', '', 'original family evidence')`, grandchild)
+	my(`INSERT INTO run_logs (run_id, seq, payload) VALUES (?, 3,
+		JSON_OBJECT('id', 'family-original-log', 'sequence', 3, 'body', 'nested run log', 'context', JSON_OBJECT('runId', ?)))`, grandchild, grandchild)
+	my(`UPDATE runs SET log_sequence = 9 WHERE id = ?`, grandchild)
+	my("INSERT INTO issues (id, project_id, payload) VALUES (?, ?, '{}')", myMongoFamilyIssue, project)
+	my(`UPDATE runs SET execution_context = JSON_SET(JSON_REMOVE(execution_context, '$.projectId'), '$.issueId', ?)
+		WHERE id = ?`, myMongoFamilyIssue, grandchild)
+
+	if target != nil {
+		insertMySQLMongoFamilyFixtureDoc(t, target, "execution_accounts",
+			bson.D{{Key: "_id", Value: myMongoFixtureUser}, {Key: "canonical_login", Value: "migration-member"}, {Key: "login_name", Value: "migration-member"}})
+		insertMySQLMongoFamilyFixtureDoc(t, target, "execution_projects",
+			bson.D{{Key: "_id", Value: project}, {Key: "owner_user_id", Value: myMongoFixtureUser},
+				{Key: "member_count", Value: 0}, {Key: "members", Value: bson.A{}}, {Key: "payload", Value: []byte(projectPayload)}})
+		insertMySQLMongoFamilyFixtureDoc(t, target, "execution_issues",
+			bson.D{{Key: "_id", Value: myMongoFamilyIssue}, {Key: "project_id", Value: project}, {Key: "number", Value: 1},
+				{Key: "payload", Value: []byte(fmt.Sprintf(`{"id":%q,"projectId":%q,"number":1}`, myMongoFamilyIssue, project))}})
+	}
 
 	requirePlanRefusal := func(message string) {
 		t.Helper()

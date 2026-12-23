@@ -77,7 +77,10 @@
     "source_commit": "8b7d381e032576d1a04a32e4fcad9cb99f530891",
     "url": "https://github.com/bingocatlion/agent-task/actions/runs/51312811909",
     "runtime_writer_authorized": false,
-    "fixture_verified_in_this_receipt": false
+    "fixture_verified_in_this_receipt": true,
+    "v5_return_verified_and_replayed": true,
+    "fixture_cleanup_exit": 0,
+    "covered_preflight_cli_statements": 88
   },
   "scylladb_native_run_census": {
     "source_commit": "c7d1d11ee529726bb9991bccab6737778d751547",

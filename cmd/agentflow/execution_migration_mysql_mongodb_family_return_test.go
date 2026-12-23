@@ -230,7 +230,11 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 		if err := reader.Close(); err != nil {
 			t.Fatal("could not close the candidate verifier before isolated SQL publication")
 		}
-		testMySQLNativeFamilyChildLifecycle(t, dsn, target, continuity)
+		if os.Getenv("MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_HANDOFF") == "1" {
+			testMySQLNativeFamilyHandoff(t, cli, original, target, back.Proof.SourceSHA256, verifiedSHA, continuity)
+		} else {
+			testMySQLNativeFamilyChildLifecycle(t, dsn, target, continuity)
+		}
 		t.Log("mongo_native_family_return=verified_and_replayed")
 	}
 }
@@ -381,11 +385,16 @@ func offlineFamilyReturnFixtureCLI(t *testing.T, cli *mysqlMongoMigrationFixture
 	cmd := exec.CommandContext(ctx, cli.binary, args...)
 	cmd.Dir = cli.workdir
 	cmd.Env = []string{mongoMigrationSourceEnv + "=" + source, mongoMigrationReaderEnv + "=" + mongoReader,
-		reverseMySQLWriterEnv + "=" + target.writerDSN, reverseMySQLReaderEnv + "=" + target.readerDSN}
+		reverseMySQLWriterEnv + "=" + target.writerDSN, reverseMySQLReaderEnv + "=" + target.readerDSN,
+		reverseMySQLHandoffEnv + "=" + target.handoffDSN}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	redactor := reverseHandoffFixtureRedactor([]string{cli.source, cli.reader, target.writerDSN, target.readerDSN})
+	credentials := []string{cli.source, cli.reader, target.writerDSN, target.readerDSN}
+	if target.handoffDSN != "" {
+		credentials = append(credentials, target.handoffDSN)
+	}
+	redactor := reverseHandoffFixtureRedactor(credentials)
 	if redactor.Replace(string(out)) != string(out) || redactor.Replace(stderr.String()) != stderr.String() {
 		return nil, errors.New("offline family return CLI printed a fixture credential")
 	}

@@ -62,6 +62,15 @@ func VerifyMySQLMongoNativeFamilyReadback(ctx context.Context, candidate *sql.DB
 	return receipt, nil
 }
 
+// MySQLNativeFamilyHandoffReadback checks ordinary repository reads on the
+// same locked candidate transaction that records or verifies a handoff.
+func MySQLNativeFamilyHandoffReadback(stageSHA256 string) executionstorage.MongoMySQLNativeFamilyHandoffReadback {
+	return func(ctx context.Context, tx *sql.Tx, stage executionstorage.MongoMySQLReverseCandidateReceipt) (string, error) {
+		receipt, err := readMySQLMongoNativeFamily(ctx, tx, stage, stageSHA256)
+		return receipt.RunReadbackSHA256, err
+	}
+}
+
 func readMySQLMongoNativeFamily(ctx context.Context, tx *sql.Tx, stage executionstorage.MongoMySQLReverseCandidateReceipt,
 	stageSHA256 string,
 ) (MySQLMongoNativeFamilyReadback, error) {

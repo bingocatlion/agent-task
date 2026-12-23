@@ -78,6 +78,7 @@ const (
 	mongoReverseTargetOperatorFlag   = "db-mongodb-reverse-mysql-operator-account"
 	mongoReverseTargetRuntimeFlag    = "db-mongodb-reverse-mysql-runtime-account"
 	mongoReverseVerifiedStageFlag    = "db-mongodb-reverse-verified-stage-sha256"
+	mongoNativeFamilyReadbackSHAFlag = "db-mongodb-native-family-run-readback-sha256"
 )
 
 type mysqlMongoMigrationFlags struct {
@@ -107,6 +108,7 @@ type mysqlMongoMigrationFlags struct {
 	reverseStageSource                                         string
 	reverseTarget                                              executionstorage.MySQLReverseCandidate
 	reverseOperator, reverseRuntime, reverseVerifiedStage      string
+	nativeFamilyRunReadbackSHA                                 string
 }
 
 func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
@@ -171,6 +173,7 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.reverseOperator, mongoReverseTargetOperatorFlag, "", "exact MySQL reverse handoff operator CURRENT_USER() account")
 	fs.StringVar(&settings.reverseRuntime, mongoReverseTargetRuntimeFlag, "", "exact dedicated MySQL reverse Worker runtime account")
 	fs.StringVar(&settings.reverseVerifiedStage, mongoReverseVerifiedStageFlag, "", "SHA-256 of the exact migration-mongodb-reverse-verify output including trailing newline")
+	fs.StringVar(&settings.nativeFamilyRunReadbackSHA, mongoNativeFamilyReadbackSHAFlag, "", "runReadbackSha256 from the independently verified native family SQL readback")
 	return &settings
 }
 
@@ -209,6 +212,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 	verifyLineage := lineage != nil && lineage.Value.String() == "true"
 	familyReturn, familySQLReadback := fs.Lookup(mongoOfflineFamilyReturnFlag), fs.Lookup(mongoVerifyFamilySQLReadbackFlag)
 	familySQLVerify := action == migrationMongoReverseVerify && familyReturn != nil && familyReturn.Value.String() == "true"
+	familySQLHandoff := isMySQLMongoReverseHandoffAction(action) && familyReturn != nil && familyReturn.Value.String() == "true"
 	if migration && fs.NArg() != 0 {
 		return fmt.Errorf("%s does not accept positional arguments", action)
 	}
@@ -339,12 +343,16 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 		case mongoFamilyHandoffLineageFlag:
 			offline := fs.Lookup(mongoOfflineFamilyReturnFlag)
-			if action == migrationMongoFamilyHandoffPreflight ||
+			if action == migrationMongoFamilyHandoffPreflight || familySQLHandoff ||
 				offline != nil && offline.Value.String() == "true" && (action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action)) {
 				return
 			}
 		case mongoOfflineFamilyReturnFlag:
-			if action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action) {
+			if action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action) || familySQLHandoff {
+				return
+			}
+		case mongoNativeFamilyReadbackSHAFlag:
+			if familySQLHandoff {
 				return
 			}
 		case mongoVerifyFamilySQLReadbackFlag:

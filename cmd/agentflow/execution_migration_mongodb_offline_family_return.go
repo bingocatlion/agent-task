@@ -28,23 +28,9 @@ func (db executionDatabase) writeMySQLMongoOfflineFamilyReturn(ctx context.Conte
 	original := executionmongo.MySQLMongoOfflineFamilyReturn{Stage: stage, Candidate: candidate,
 		VerifiedStageSHA256: settings.verifiedStage, ReplicaSetID: settings.reverseReplicaSet,
 		VerifiedNativeLineageSHA256: settings.familyHandoffVerifiedLineage}
-	open := func(ctx context.Context, consume func(*mongo.Database, *sql.DB) error) error {
-		source, closeSource, err := db.connectMongoExecution(strings.TrimSpace(os.Getenv(mongoMigrationReaderEnv)),
-			mongoMigrationReaderEnv, action, "mantis-execution-mongodb-offline-family-return")
-		if err != nil {
-			return err
-		}
-		defer closeSource()
-		mysql, err := openMySQLMongoExportSource(ctx)
-		if err != nil {
-			return err
-		}
-		defer mysql.Close()
-		return consume(source, mysql)
-	}
 	if action == migrationMongoReversePlan {
 		var plan executionmongo.MongoMySQLOfflineFamilyReturnPlan
-		err := open(ctx, func(source *mongo.Database, mysql *sql.DB) error {
+		err := db.withMySQLMongoOfflineFamilySources(ctx, action, func(source *mongo.Database, mysql *sql.DB) error {
 			var err error
 			plan, err = executionmongo.PlanMySQLMongoOfflineFamilyReturn(ctx, source, mysql, original)
 			return err
@@ -80,7 +66,7 @@ func (db executionDatabase) writeMySQLMongoOfflineFamilyReturn(ctx context.Conte
 	} else {
 		receipt, err = executionstorage.StageMongoMySQLReverseCandidate(ctx, target, intent,
 			func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
-				return open(ctx, func(source *mongo.Database, mysql *sql.DB) error {
+				return db.withMySQLMongoOfflineFamilySources(ctx, action, func(source *mongo.Database, mysql *sql.DB) error {
 					return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, source, mysql, original, settings.reverseStageSource, consume)
 				})
 			})
@@ -89,4 +75,19 @@ func (db executionDatabase) writeMySQLMongoOfflineFamilyReturn(ctx context.Conte
 		return sanitizeMySQLMongoCLIError(action, err)
 	}
 	return writeExecutionMigrationReport(out, action, receipt)
+}
+
+func (db executionDatabase) withMySQLMongoOfflineFamilySources(ctx context.Context, action string, consume func(*mongo.Database, *sql.DB) error) error {
+	source, closeSource, err := db.connectMongoExecution(strings.TrimSpace(os.Getenv(mongoMigrationReaderEnv)),
+		mongoMigrationReaderEnv, action, "mantis-execution-mongodb-offline-family-return")
+	if err != nil {
+		return err
+	}
+	defer closeSource()
+	mysql, err := openMySQLMongoExportSource(ctx)
+	if err != nil {
+		return err
+	}
+	defer mysql.Close()
+	return consume(source, mysql)
 }

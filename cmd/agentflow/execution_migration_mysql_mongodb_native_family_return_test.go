@@ -137,6 +137,61 @@ func testMySQLNativeFamilyOrdinaryReadback(t *testing.T, cli *mysqlMongoMigratio
 	return receipt
 }
 
+func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, original executionmongo.MySQLMongoOfflineFamilyReturn,
+	target reverseCandidateFixture, planSHA, stageSHA string, readback repo.MySQLMongoNativeFamilyReadback,
+) {
+	t.Helper()
+	target.handoffDSN = prepareMongoMySQLReverseHandoffFixture(t, target)
+	const operator = "'reverse_e2e_handoff'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+operator+" ACCOUNT UNLOCK")
+	authorize := func(action, sha string, noSources bool) ([]byte, error) {
+		return offlineFamilyReturnFixtureCLI(t, cli, original, target, action, planSHA, noSources,
+			"-"+mongoReverseVerifiedStageFlag+"="+stageSHA,
+			"-"+mongoReverseTargetOperatorFlag+"=reverse_e2e_handoff@%",
+			"-"+mongoReverseTargetRuntimeFlag+"=reverse_e2e_runtime@%",
+			"-"+mongoNativeFamilyReadbackSHAFlag+"="+sha)
+	}
+	wrongSHA := strings.Repeat("0", 64)
+	if raw, err := authorize(migrationMongoReverseAuthorize, wrongSHA, false); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "differs from the independently verified ordinary SQL readback") {
+		t.Fatalf("v6 handoff accepted a different ordinary SQL projection: %v", err)
+	}
+	if raw, err := authorize(migrationMongoReverseAuthorize, readback.RunReadbackSHA256, true); err == nil || len(raw) != 0 {
+		t.Fatal("a new v6 handoff accepted unavailable frozen sources")
+	}
+	assertMongoMySQLHandoffCount(t, target, 0)
+
+	first, err := authorize(migrationMongoReverseAuthorize, readback.RunReadbackSHA256, false)
+	var receipt executionstorage.MongoMySQLReverseHandoffReceipt
+	if err != nil || json.Unmarshal(first, &receipt) != nil || !receipt.RuntimeWriterAuthorized ||
+		receipt.Scope != "isolated-native-family-project-worker" || receipt.State != "authorized" ||
+		receipt.NativeFamilyReadbackSHA256 != readback.RunReadbackSHA256 || receipt.VerifiedStageSHA256 != stageSHA ||
+		receipt.CandidateIdentitySHA256 != readback.CandidateIdentitySHA256 || receipt.Source.ProjectID != readback.ProjectID {
+		t.Fatalf("did not obtain the exact source-bound v6 authorization receipt: %v", err)
+	}
+	if replay, err := authorize(migrationMongoReverseAuthorize, readback.RunReadbackSHA256, true); err != nil || !bytes.Equal(first, replay) {
+		t.Fatalf("v6 handoff did not reconcile the original decision without sources: %v", err)
+	}
+	if raw, err := authorize(migrationMongoReverseAbort, readback.RunReadbackSHA256, true); err == nil || len(raw) != 0 {
+		t.Fatal("v6 handoff accepted an abort after authorization")
+	}
+	assertMongoMySQLHandoffCount(t, target, 1)
+	target.exec(t, "ALTER USER "+operator+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+
+	if verified, err := authorize(migrationMongoReverseHandoffVerify, readback.RunReadbackSHA256, true); err != nil || !bytes.Equal(first, verified) {
+		t.Fatalf("the independent reader did not verify the exact v6 authorization: %v", err)
+	}
+	var locked string
+	if err := target.admin.QueryRowContext(t.Context(), "SELECT account_locked FROM mysql.user WHERE User='reverse_e2e_runtime' AND Host='%'").
+		Scan(&locked); err != nil || locked != "Y" {
+		t.Fatal("v6 authorization changed the dedicated runtime account lock")
+	}
+	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
+}
+
 func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target reverseCandidateFixture, receipt repo.MySQLMongoNativeFamilyReadback) {
 	ctx := t.Context()
 	target.exec(t, executionstorage.MongoMySQLLiveFamilyAttemptsDDL)

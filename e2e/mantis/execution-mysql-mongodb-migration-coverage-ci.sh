@@ -6,7 +6,7 @@ umask 077
 
 mode=${2:-forward}
 usage() {
-  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|insight-alias-approve|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|offline-native-family-return|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory [forward|approved-insight-handoff|approved-insight-provision|insight-alias-verify|insight-alias-approve|legacy-insight-handoff|forward-settled-families|offline-settled-family-return|offline-native-family-return|offline-native-family-handoff|reverse|reverse-native-issue|reverse-native-issue-authorize|reverse-mr-original-delivery|history-mr|history-insight|issue-roster|issue-report-history|frozen-legacy|frozen-empty|frozen-populated|mr-lineage-empty|mr-lineage-populated|mr-repository-anchors-empty|mr-repository-anchors-populated|mr-history-http-empty|mr-history-http-populated|mr-history-http-older|insight-http-empty|insight-http-populated]\n' "${0##*/}" >&2
   exit 2
 }
 if (( $# < 1 || $# > 2 )); then usage; fi
@@ -14,6 +14,7 @@ selector=TestMySQLMongoProjectMigrationOffline
 families=''
 family_return=''
 native_family_return=''
+native_family_handoff=''
 family_return_dsn=''
 forward_handoff=''
 approved_insight_handoff=''
@@ -58,6 +59,7 @@ case "$mode" in
   forward-settled-families) families=1 ;;
   offline-settled-family-return) families=1; family_return=1 ;;
   offline-native-family-return) families=1; family_return=1; native_family_return=1 ;;
+  offline-native-family-handoff) families=1; family_return=1; native_family_return=1; native_family_handoff=1 ;;
   reverse) reverse_stage=1 ;;
   reverse-native-issue) reverse_stage=native-issue-dispatch ;;
   reverse-native-issue-authorize)
@@ -468,6 +470,7 @@ MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SOURCE_ADMIN_DSN="fixture:$mysql_admin@tcp(1
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_SETTLED_FAMILIES="$families" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_OFFLINE_FAMILY_RETURN_DSN="$family_return_dsn" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_RETURN="$native_family_return" \
+  MANTIS_EXECUTION_TEST_MYSQL_MONGODB_NATIVE_FAMILY_HANDOFF="$native_family_handoff" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_FROZEN_SOURCE_CASE="$frozen_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_MR_REPOSITORY_ANCHORS="$repository_case" \
   MANTIS_EXECUTION_TEST_MYSQL_MONGODB_HISTORICAL_REPORT_HTTP="$historical_report" \
@@ -487,14 +490,14 @@ if [[ -n $cli && $test_status == 0 ]]; then
     go tool cover -func="$scratch/cli-coverage.out" >"$scratch/cli-functions.txt"
   fi
 fi
-python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" "$forward_handoff" "$native_family_return" <<'PY'
+python3 - "$scratch" "$evidence/test-summary.json" "$selector" "$test_status" "$reverse_stage" "$reverse_handoff" "$history" "$frozen_case" "$archive_case" "$historical_report$frozen_insight_http" "$families" "$family_return" "$forward_handoff" "$native_family_return" "$native_family_handoff" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
 import re
 import sys
 
-directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return, forward_handoff, native_family_return = sys.argv[1:]
+directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return, forward_handoff, native_family_return, native_family_handoff = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
 others, build_locations = set(), set()
@@ -513,6 +516,7 @@ native_family_sql_runner_enqueues = 0
 native_family_sql_runner_claims = 0
 native_family_sql_worker_restarts = 0
 native_family_sql_runner_daemon_runs = 0
+native_family_sql_handoffs = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -592,6 +596,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_worker_restarts += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runner_daemon=shared_workspace_executed[ \t]*\n?", output):
                 native_family_sql_runner_daemon_runs += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked[ \t]*\n?", output):
+                native_family_sql_handoffs += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -645,14 +651,14 @@ passed = passed and family_stage_witnesses == (1 if families and not family_retu
 passed = passed and family_return_witnesses == (1 if family_return else 0)
 passed = passed and native_family_return_witnesses == (1 if native_family_return else 0)
 passed = passed and native_family_mysql_readbacks == (1 if native_family_return else 0)
-passed = passed and native_family_sql_child_lifecycles == (1 if native_family_return else 0)
-passed = passed and native_family_sql_grandchild_lifecycles == (1 if native_family_return else 0)
-passed = passed and native_family_sql_child_leases == (1 if native_family_return else 0)
-passed = passed and native_family_sql_child_writes == (1 if native_family_return else 0)
-passed = passed and native_family_sql_runner_enqueues == (1 if native_family_return else 0)
-passed = passed and native_family_sql_runner_claims == (1 if native_family_return else 0)
-passed = passed and native_family_sql_worker_restarts == (1 if native_family_return else 0)
-passed = passed and native_family_sql_runner_daemon_runs == (1 if native_family_return else 0)
+native_family_runtime_witnesses = 1 if native_family_return and not native_family_handoff else 0
+passed = passed and all(witness == native_family_runtime_witnesses for witness in (
+    native_family_sql_child_lifecycles, native_family_sql_grandchild_lifecycles,
+    native_family_sql_child_leases, native_family_sql_child_writes,
+    native_family_sql_runner_enqueues, native_family_sql_runner_claims,
+    native_family_sql_worker_restarts, native_family_sql_runner_daemon_runs,
+))
+passed = passed and native_family_sql_handoffs == (1 if native_family_handoff else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -948,6 +954,7 @@ if family_return:
         summary["native_family_sql_runner_claim_fenced_without_authorization"] = native_family_sql_runner_claims == 1
         summary["native_family_sql_worker_restart_without_authorization"] = native_family_sql_worker_restarts == 1
         summary["native_family_sql_runner_daemon_without_authorization"] = native_family_sql_runner_daemon_runs == 1
+        summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

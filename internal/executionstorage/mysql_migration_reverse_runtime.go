@@ -163,6 +163,9 @@ func checkMongoMySQLReverseRuntimeStartup(ctx context.Context, conn *sql.Conn, i
 		decision.CandidateIdentitySHA256 != intent.CandidateIdentitySHA256 || decision.RuntimeAccount != account {
 		return errors.New("MongoDB reverse MySQL runtime lacks an authorized handoff for its exact account")
 	}
+	if decision.Source.offlineFamily() {
+		return errors.New("MongoDB native family MySQL candidate is fenced for offline staging")
+	}
 	digest, err := mysqlReverseReceiptSHA256(decision)
 	if err != nil || digest != intent.AuthorizationSHA256 {
 		return errors.New("MongoDB reverse MySQL runtime authorization receipt differs from the configured SHA-256")

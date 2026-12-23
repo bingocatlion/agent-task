@@ -75,7 +75,7 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyRunnerTaskAuthority(ctx cont
 		return runnertaskstore.ErrTaskConflict
 	}
 	var runner runnerRow
-	return nativeFamilyRunnerTaskConflict(l.runs.locking(tx).Select("id").Where("id = ?", task.RunnerID).Take(&runner).Error)
+	return nativeFamilyRunnerTaskConflict(mysqlNativeFamilyReadLock(tx).Select("id").Where("id = ?", task.RunnerID).Take(&runner).Error)
 }
 
 func (l *MySQLNativeFamilyChildLifecycle) enqueueFamilyRunnerTask(tx *gorm.DB, task domain.RunnerTask) error {

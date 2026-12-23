@@ -37,8 +37,12 @@ func (r *CatalogRepo) catalogWrite(command func(*CatalogRepo) error) error {
 }
 
 func (r *CatalogRepo) lockStoredWorkflow(id string) (domain.WorkflowDefinition, bool, error) {
+	return readStoredWorkflow(r.locking(r.DB), id)
+}
+
+func readStoredWorkflow(query *gorm.DB, id string) (domain.WorkflowDefinition, bool, error) {
 	var row payloadRow
-	err := r.locking(r.DB.Table("workflows")).Select("payload").Where("id = ?", id).Take(&row).Error
+	err := query.Table("workflows").Select("payload").Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return domain.WorkflowDefinition{}, false, nil
 	}

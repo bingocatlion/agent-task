@@ -109,24 +109,31 @@ func (c *projectArchiveCommands) archiveWork(tx *gorm.DB, projectID string) (pro
 // lockProjectForWork holds the same row through the caller's work commit.
 // Older rows with no project keep their previous compatibility behavior.
 func (d *deps) lockProjectForWork(tx *gorm.DB, projectID string) error {
+	_, err := readLockedProjectForWork(d.locking(tx), projectID)
+	return err
+}
+
+// readLockedProjectForWork uses the caller's transaction and locking mode.
+// A shared lock protects a dependent write against project archive or deletion.
+func readLockedProjectForWork(query *gorm.DB, projectID string) (bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return nil
+		return false, nil
 	}
 	var row projectRow
-	err := d.locking(tx).Select("payload").Where("id = ?", projectID).Take(&row).Error
+	err := query.Select("id", "payload").Where("id = ?", projectID).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var project domain.Project
 	if err := jsonUnmarshal(row.Payload, &project); err != nil {
-		return err
+		return false, err
 	}
 	if project.ArchivedAt != nil {
-		return projectstore.ErrProjectArchived
+		return false, projectstore.ErrProjectArchived
 	}
-	return nil
+	return row.ID == projectID, nil
 }

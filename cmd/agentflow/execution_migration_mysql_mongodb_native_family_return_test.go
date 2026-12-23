@@ -259,6 +259,7 @@ func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFi
 		t.Fatalf("could not open the exact dedicated native-family Worker store: %v", err)
 	}
 	defer store.Close()
+	assertMySQLNativeFamilyWorkerCatalogReadLocks(t, store, intent.ProjectID)
 	const workerID = "v6-dedicated-mysql-worker"
 	if err := store.HeartbeatEngineInstance(repo.EngineInstance{InstanceID: workerID, Role: "worker", WorkspaceHost: "native-family-fixture"}, time.Minute); err != nil {
 		t.Fatalf("dedicated Worker could not write its normal heartbeat: %v", err)
@@ -281,6 +282,29 @@ func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFi
 	}, readback)
 	t.Log("mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat")
 	t.Log("mongo_native_family_sql_worker_business=real_runner_original_run_approved")
+}
+
+func assertMySQLNativeFamilyWorkerCatalogReadLocks(t *testing.T, store *repo.Store, project string) {
+	t.Helper()
+	ctx := t.Context()
+	db, err := store.DB.DB()
+	if err != nil {
+		t.Fatal("open dedicated Worker SQL connection")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal("start dedicated Worker lock verification")
+	}
+	defer tx.Rollback()
+	var id string
+	err = tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=? FOR UPDATE", project).Scan(&id)
+	var denied *mysql.MySQLError
+	if !errors.As(err, &denied) || (denied.Number != 1142 && denied.Number != 1143) {
+		t.Fatalf("Worker's exclusive project locking must fail without write grants: %v", err)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM projects WHERE id=? FOR SHARE", project).Scan(&id); err != nil || id != project {
+		t.Fatalf("Worker could not protect its existing project with a shared lock: %v", err)
+	}
 }
 
 func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,

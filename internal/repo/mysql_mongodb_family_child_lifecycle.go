@@ -17,6 +17,7 @@ import (
 	"agentflow/internal/workflowstore"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // MySQLNativeFamilyChildLifecycle publishes native SQL children for a verified
@@ -267,14 +268,11 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyRoot(tx *gorm.DB, run domain
 	if len(dispatches) != 1 || dispatches[0].ProjectID != scope.ProjectID || dispatches[0].DispatchKey == "" || !dispatches[0].CreatedAt.After(completed) {
 		return runstore.ErrRunChildConflict
 	}
-	if err := l.runs.lockProjectForWork(tx, scope.ProjectID); err != nil {
+	present, err := readLockedProjectForWork(mysqlNativeFamilyReadLock(tx), scope.ProjectID)
+	if err != nil {
 		return err
 	}
-	var present projectRow
-	if err := l.runs.locking(tx).Select("id").Where("id = ?", scope.ProjectID).Take(&present).Error; err != nil {
-		return mysqlChildIdentityError(err)
-	}
-	if present.ID != scope.ProjectID {
+	if !present {
 		return runstore.ErrRunChildConflict
 	}
 	return nil
@@ -294,13 +292,13 @@ func (l *MySQLNativeFamilyChildLifecycle) readFamilyNode(tx *gorm.DB, runID, nod
 }
 
 func (l *MySQLNativeFamilyChildLifecycle) checkNewWorkflow(tx *gorm.DB, proposed domain.WorkflowDefinition) error {
-	if _, found, err := readGenericTemplate(l.runs.locking(tx), proposed.ID); err != nil || found {
+	if _, found, err := readGenericTemplate(mysqlNativeFamilyReadLock(tx), proposed.ID); err != nil || found {
 		if err != nil {
 			return err
 		}
 		return runstore.ErrRunChildConflict
 	}
-	current, found, err := (&CatalogRepo{deps: &deps{DB: tx}}).lockStoredWorkflow(proposed.ID)
+	current, found, err := readStoredWorkflow(mysqlNativeFamilyReadLock(tx), proposed.ID)
 	if err != nil {
 		return err
 	}
@@ -344,7 +342,7 @@ func (l *MySQLNativeFamilyChildLifecycle) publishChild(tx *gorm.DB, root, parent
 	if child.ExecutionContext.ProjectID != parent.ExecutionContext.ProjectID || child.Status != "running" || child.AdmissionState != "held" {
 		return zero, runstore.ErrRunChildConflict
 	}
-	if err := l.runs.persistRun(tx, child, runRow{}, domain.Task{}); err != nil {
+	if err := l.runs.persistRunWithProjectLock(tx, child, runRow{}, domain.Task{}, nil); err != nil {
 		return zero, err
 	}
 	node.ChildRunID = id
@@ -409,7 +407,7 @@ func (l *MySQLNativeFamilyChildLifecycle) checkFamilyChildAttachment(tx *gorm.DB
 		return runstore.ErrRunChildConflict
 	}
 	var receipt mysqlNativeFamilyAttempt
-	if err := l.runs.locking(tx).Where("child_run_id = ?", child.ID).Take(&receipt).Error; err != nil {
+	if err := mysqlNativeFamilyReadLock(tx).Where("child_run_id = ?", child.ID).Take(&receipt).Error; err != nil {
 		return mysqlChildIdentityError(err)
 	}
 	if receipt.ParentRunID != parent.ID || receipt.ParentNodeID != node.NodeID || receipt.Attempt <= 0 || receipt.Attempt > node.Attempt ||
@@ -459,4 +457,10 @@ func mysqlChildIdentityError(err error) error {
 		return runstore.ErrRunChildConflict
 	}
 	return err
+}
+
+// The Worker can read catalog and publication records. A shared row lock
+// prevents concurrent edits without granting it mutations on those tables.
+func mysqlNativeFamilyReadLock(tx *gorm.DB) *gorm.DB {
+	return tx.Clauses(clause.Locking{Strength: "SHARE"})
 }

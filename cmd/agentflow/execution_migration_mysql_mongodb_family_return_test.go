@@ -57,7 +57,6 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	cli *mysqlMongoMigrationFixtureCLI, candidate executionmongo.MySQLMongoCandidate, stage executionmongo.MySQLMongoProjectMigration, forward executionstorage.MySQLMongoProjectExportPlan,
 	forwardReceipt []byte,
 ) {
-	t.Helper()
 	ctx := t.Context()
 	var originalUUID string
 	if err := source.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
@@ -94,9 +93,6 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	if err != nil || json.Unmarshal(planned, &cliPlan) != nil || !reflect.DeepEqual(cliPlan, back) {
 		t.Fatalf("production CLI did not publish the exact offline family return plan: %v", err)
 	}
-	writer := openReverseCandidateFixture(t, target.writerDSN)
-	defer writer.Close()
-	awaitReverseCandidateFixtureClients(t, target.admin)
 	stageRows := func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
 		return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, mongoReader, sourceReader, original, back.Proof.SourceSHA256, consume)
 	}
@@ -111,9 +107,15 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 			})
 		})
 	}
-	if receipt, err := executionstorage.StageMongoMySQLReverseCandidate(ctx, writer, intent, breakSource); err == nil ||
-		!strings.Contains(err.Error(), "native majority global write block") || receipt.Kind != "" {
-		t.Fatalf("offline family return committed despite the final native write block being withdrawn: %+v %v", receipt, err)
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	writer := openReverseCandidateFixture(t, target.writerDSN)
+	lateReceipt, stageErr := executionstorage.StageMongoMySQLReverseCandidate(ctx, writer, intent, breakSource)
+	closeErr := writer.Close()
+	if stageErr == nil || !strings.Contains(stageErr.Error(), "native majority global write block") || lateReceipt.Kind != "" {
+		t.Fatalf("offline family return committed despite the final native write block being withdrawn: %+v %v", lateReceipt, stageErr)
+	}
+	if closeErr != nil {
+		t.Fatal("could not close the rollback fixture writer before the CLI stage")
 	}
 	assertEmptyMongoReverseCandidateFixture(t, target, "runner_tasks")
 	roles.enableMongoReverseFixtureWriteBlock(t)
@@ -128,12 +130,12 @@ func testMySQLMongoOfflineFamilyReturn(t *testing.T, dsn string, source, sourceR
 	}
 	target.exec(t, `ALTER USER 'reverse_e2e_writer'@'%' ACCOUNT LOCK`)
 	target.exec(t, `ALTER USER 'reverse_e2e_reader'@'%' ACCOUNT UNLOCK`)
-	reader := openReverseCandidateFixture(t, target.readerDSN)
-	defer reader.Close()
 	if verified, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseVerify, back.Proof.SourceSHA256, true); err != nil ||
 		!bytes.Equal(verified, stagedJSON) {
 		t.Fatalf("independent SQL verifier differs from the offline family stage: %v", err)
 	}
+	reader := openReverseCandidateFixture(t, target.readerDSN)
+	defer reader.Close()
 	returned, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, reader, stage.ProjectID,
 		executionstorage.MySQLMongoOfflineHistory{SettledFamilies: true})
 	if err != nil || returned.SourceSHA256 != forward.SourceSHA256 || returned.Counts != forward.Counts {

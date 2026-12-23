@@ -26,7 +26,7 @@ func isInsightManagementCatalogRelease(release executionstorage.Migration) bool 
 }
 
 func hasInsightManagementCatalogRelease(release executionstorage.Migration) bool {
-	return isInsightManagementCatalogRelease(release) || isNativeMRObservationsCatalogRelease(release)
+	return isInsightManagementCatalogRelease(release) || hasNativeMRObservationsCatalogRelease(release)
 }
 
 func extendInsightManagementCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

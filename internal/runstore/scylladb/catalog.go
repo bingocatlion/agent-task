@@ -113,6 +113,12 @@ func ApplyNativeMRObservationsCatalog(ctx context.Context, session *gocql.Sessio
 	return applyCatalog(ctx, session, keyspace, false, nativeMRObservationsCatalogSuffix)
 }
 
+// ApplyNativeMRDiscoveryCatalog stages original native dispatches offline
+// before future dispatch writers are required to publish candidates.
+func ApplyNativeMRDiscoveryCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, nativeMRDiscoveryCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -226,7 +232,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendInsightManagementCatalogPlan(plan)
 		}
 	case nativeMRObservationsCatalogSuffix:
-		if !isNativeMRObservationsCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasNativeMRObservationsCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -235,6 +241,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB native MR observations require a fully upgraded Insight management catalog")
 			}
 			plan, err = extendNativeMRObservationsCatalogPlan(plan)
+		}
+	case nativeMRDiscoveryCatalogSuffix:
+		if !isNativeMRDiscoveryCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB native MR discovery requires the fully upgraded native observation catalog")
+			}
+			plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -295,6 +312,8 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "Insight management"
 		} else if isNativeMRObservationsCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "native MR observations"
+		} else if isNativeMRDiscoveryCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "native MR discovery"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
@@ -387,6 +406,14 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				}
 			}
 			if isInsightManagementCatalogRelease(step.Migration) || isNativeMRObservationsCatalogRelease(step.Migration) {
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+			}
+			if isNativeMRDiscoveryCatalogRelease(step.Migration) {
+				if err := db.populateNativeMRDiscovery(ctx); err != nil {
+					return state.audit, fmt.Errorf("ScyllaDB execution migration %d could not verify native MR discovery: %w", step.Version, err)
+				}
 				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 					return state.audit, err
 				}
@@ -537,6 +564,16 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 										}
 										if filename == nativeMRObservationsCatalogFilename(len(plan)+1) {
 											plan, err = extendNativeMRObservationsCatalogPlan(plan)
+											if err != nil {
+												return db, plan, newCatalogAudit(plan), err
+											}
+											filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+											if err != nil {
+												return db, plan, newCatalogAudit(plan), err
+											}
+											if filename == nativeMRDiscoveryCatalogFilename(len(plan)+1) {
+												plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
+											}
 										}
 									}
 								}

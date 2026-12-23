@@ -37,6 +37,7 @@ type Service struct {
 	Instances   *scylladb.EngineInstancesRepo
 	Issues      *scylladb.IssueDispatches
 	RunCalendar func(context.Context)
+	RunNativeMR func(context.Context)
 	Instance    runstore.Instance
 	LeaseTTL    time.Duration
 	Poll        time.Duration
@@ -68,7 +69,7 @@ func (w Service) Run(ctx context.Context) error {
 		return err
 	}
 	if w.pinnedRunsOnly() && (w.Issues != nil || w.RunCalendar != nil) ||
-		!w.pinnedRunsOnly() && w.PinnedRunID != "" {
+		!w.pinnedRunsOnly() && w.PinnedRunID != "" || w.FixedRunnerOnly && w.RunNativeMR != nil {
 		return errors.New("invalid ScyllaDB execution Worker Run scope")
 	}
 	if w.Runs == nil || w.Tasks == nil || w.Artifacts == nil || w.Admission == nil || w.Claims == nil ||
@@ -102,6 +103,9 @@ func (w Service) Run(ctx context.Context) error {
 	}
 	if w.RunCalendar != nil {
 		processes.Go(func() { w.RunCalendar(ctx) })
+	}
+	if w.RunNativeMR != nil {
+		processes.Go(func() { w.RunNativeMR(ctx) })
 	}
 	if !w.FixedRunnerOnly && w.Admission.ProjectAutoAvailable() {
 		processes.Go(func() {

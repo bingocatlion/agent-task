@@ -48,7 +48,7 @@ func OpenNativeMRObservationsRepo(ctx context.Context, session *gocql.Session, k
 	}
 	audit, err := AuditCatalog(ctx, session, keyspace)
 	if err != nil || audit.Version != audit.TargetVersion || audit.Version < 1 || audit.Version != len(audit.History) ||
-		!isNativeMRObservationsCatalogRelease(audit.History[audit.Version-1]) {
+		!hasNativeMRObservationsCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, errors.Join(errNativeMRUnavailable, err)
 	}
 	return &NativeMRObservationsRepo{native: native, repositories: repositories, artifacts: artifacts, session: session,

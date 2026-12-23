@@ -242,3 +242,59 @@ func TestFixedMRWorkerRepositorySiblings(t *testing.T) {
 		t.Fatalf("sibling observations %v %v", f.recorded, err)
 	}
 }
+
+type directMRFixture struct {
+	fixedMRFixture
+}
+
+func (f *directMRFixture) MRHostAuthorizationKey(_ context.Context, owner int64, host, platform string) (string, error) {
+	f.revisions++
+	if owner != 42 || host != "git.example.org" || platform != domain.GitPlatformGitLab {
+		return "", nil
+	}
+	if f.revoke && f.revisions > 1 {
+		return "rotated", nil
+	}
+	return "original", nil
+}
+
+func TestDirectMRObserverChecksProviderAndLiveCredential(t *testing.T) {
+	claim := deliverystore.PollClaim{ProjectID: "one", RepositoryID: "repo", RunID: "run", WorkBranch: "work/one",
+		Row: domain.MRDeliveryState{IssueID: "issue", RegisteredBy: 42, MRProject: "gitlab:git.example.org/group/app",
+			MRIID: 5, MRURL: "https://git.example.org/group/app/-/merge_requests/5"}}
+	for _, scenario := range []struct {
+		name, source         string
+		fork, revoke, expect bool
+	}{{"same_repository", "work/one", false, false, true},
+		{"different_branch", "work/two", false, false, false},
+		{"fork", "work/one", true, false, false},
+		{"credential_rotation", "work/one", false, true, false}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := &directMRFixture{fixedMRFixture: fixedMRFixture{revoke: scenario.revoke}}
+			sourceID := 17
+			if scenario.fork {
+				sourceID = 18
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() != "/projects/group%2Fapp/merge_requests/5" || r.Header.Get("PRIVATE-TOKEN") != "fixture-only" {
+					t.Error("failed exact authenticated provider request")
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				fmt.Fprintf(w, `{"source_project_id":%d,"target_project_id":17,"iid":5,"state":"merged","source_branch":%q,"target_branch":"main","merged_at":"2026-11-01T10:00:00Z"}`,
+					sourceID, scenario.source)
+			}))
+			defer server.Close()
+			provider := NewService()
+			provider.gitHostAPIBase = server.URL
+			got, found, err := provider.ObserveDirectMR(t.Context(), f, claim)
+			if found != scenario.expect || scenario.expect && err != nil {
+				t.Fatalf("wrong eligible provider observation: found=%t err=%v", found, err)
+			}
+			if found && (got.Remote != "https://git.example.org/group/app" || got.Source != claim.WorkBranch ||
+				got.Value.State != "merged" || got.Value.Target != "main" || got.Value.MergedAt.Format(time.RFC3339) != "2026-11-01T10:00:00Z") {
+				t.Fatal("authenticated provider facts were changed")
+			}
+		})
+	}
+}

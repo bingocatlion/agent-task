@@ -14,6 +14,7 @@ import (
 	"agentflow/internal/deliverystore"
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/issuestore"
 	"agentflow/internal/projectstore"
 	"agentflow/internal/repositorystore"
 
@@ -21,6 +22,15 @@ import (
 )
 
 func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing.T) {
+	testScyllaNativeMRObservation(t, false)
+}
+
+func TestScyllaExecutionNativeMRDiscoveryRecoversAuthorizedPolls(t *testing.T) {
+	testScyllaNativeMRObservation(t, true)
+}
+
+func testScyllaNativeMRObservation(t *testing.T, withDiscovery bool) {
+	t.Helper()
 	replication := 1
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {
 		replication = 3
@@ -86,6 +96,45 @@ func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing
 			}
 			const reviewURL = "https://github.com/native-mr/disposable/pull/12"
 			input := settleNativeMRFixtureRun(t, f, repository, leftBlobs, rightBlobs, reviewURL)
+			if withDiscovery {
+				db, discoveryPlan, _, err := catalogConfiguration(ctx, session, keyspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				discoveryPlan, err = extendNativeMRDiscoveryCatalogPlan(discoveryPlan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				discoveryStep := discoveryPlan[len(discoveryPlan)-1]
+				discoveryPrepared, err := db.prepare(ctx, discoveryStep)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.ensureMigrationSchema(ctx, discoveryPlan, discoveryStep); err != nil {
+					t.Fatal(err)
+				}
+				discovery, err := ApplyNativeMRDiscoveryCatalog(ctx, session, keyspace)
+				assertScyllaCatalogInstalled(t, discovery, installed.Version+1, err)
+				if discovery.History[installed.Version].BatchID != discoveryPrepared.batch ||
+					!slices.Equal(discovery.History[:installed.Version], installed.History) {
+					t.Fatal("native MR discovery discarded its prepared migration or rewrote the earlier releases")
+				}
+				f.left.issues = openBusinessReportIssueFixture(t, ctx, session, keyspace)
+				f.right.issues = openBusinessReportIssueFixture(t, ctx, peer, keyspace)
+				left, right, repos, _, _ = nativeMRFixtureRepos(t, f, keyspace)
+				if err := f.right.issues.nativeMRCandidates.require(ctx, input); err != nil {
+					t.Fatalf("migration did not backfill the exact settled dispatch candidate: %v", err)
+				}
+				directive, draft := prepareNativeMRFixtureDispatch(t, f, repository, "subsequent-mr-issue", "future-native-mr")
+				newRun, err := f.left.CreateIssueDispatchedRun(ctx, directive, draft)
+				if err != nil {
+					t.Fatal(err)
+				}
+				candidate := NativeMRRun{ProjectID: directive.ProjectID, IssueID: directive.IssueID, RunID: newRun.Run.ID, DispatchKey: directive.Key}
+				if err := f.right.issues.nativeMRCandidates.require(ctx, candidate); err != nil {
+					t.Fatalf("normal Issue publication omitted its discovery registration: %v", err)
+				}
+			}
 			reportActor := projectstore.BusinessReportActor{UserID: f.owner, LoginName: "fixed-admission-owner"}
 			read := func() (domain.MRDeliveryState, error) {
 				return right.ReadNativeMRObservation(ctx, "unclassified", reportActor, input)
@@ -100,6 +149,15 @@ func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing
 			if err != nil || first.Claim().Row.MRURL != reviewURL {
 				logNativeMRFailureStage(t, err)
 				t.Fatalf("frozen native MR claim unavailable: %v", err)
+			}
+			if withDiscovery {
+				cursor := NativeMRDiscoveryCursor{bucket: nativeMRCandidateBucket(input.RunID)}
+				polls, err := left.NextNativeMRPolls(ctx, &cursor, time.Now().UTC())
+				if err != nil || len(polls) != 1 || polls[0].Claim() != first.Claim() || polls[0].Remote() != first.Remote() {
+					logNativeMRFailureStage(t, err)
+					t.Fatalf("a restarted discovery cursor did not recover the original native claim: %d polls, err=%v", len(polls), err)
+				}
+				first = polls[0]
 			}
 			now := time.Now().UTC()
 			opened := deliverystore.MRObservation{State: "opened", Target: "main", CheckedAt: now}
@@ -128,6 +186,13 @@ func TestScyllaExecutionNativeMRObservationKeepsExactSettledAuthority(t *testing
 			opened.CheckedAt = now.Add(2 * time.Second)
 			if err := left.RecordNativeMRObservation(ctx, first, first.Remote(), first.Claim().WorkBranch, opened); !errors.Is(err, errNativeMRChanged) {
 				t.Fatalf("delayed provider response replaced a newer terminal observation: %v", err)
+			}
+			if withDiscovery {
+				cursor := NativeMRDiscoveryCursor{bucket: nativeMRCandidateBucket(input.RunID)}
+				if polls, err := right.NextNativeMRPolls(ctx, &cursor, now.Add(time.Minute)); err != nil || len(polls) != 0 {
+					logNativeMRFailureStage(t, err)
+					t.Fatalf("a restart repolled an unchanged terminal receipt: %d polls, err=%v", len(polls), err)
+				}
 			}
 			state, err := read()
 			if err != nil || state.State != "merged" || state.IssueID != input.IssueID || state.MRURL != reviewURL || !state.MergedAt.Equal(now) {
@@ -207,11 +272,13 @@ func nativeMRFixtureRepos(t *testing.T, f scyllaIssueDispatchFixture, keyspace s
 	return left, right, repositories, leftBlobs, rightBlobs
 }
 
-func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, repository domain.Repository,
-	leftBlobs, rightBlobs *ArtifactsRepo, reviewURL string,
-) NativeMRRun {
+const nativeMRFixtureArtifactPath = "mr-body.md"
+const nativeMRFixtureApproval = "mr-approval"
+
+func prepareNativeMRFixtureDispatch(t *testing.T, f scyllaIssueDispatchFixture, repository domain.Repository,
+	issueID, dispatch string,
+) (issuestore.DispatchCommand, domain.Run) {
 	t.Helper()
-	const issueID, dispatch, path, approvalID = "native-mr-issue", "mr-authority-attempt", "mr-body.md", "mr-approval"
 	f.seedIssue(t, issueID)
 	input, draft := f.prepareFixtureDispatch(t, issueID, dispatch, "primary", f.actor)
 	draft.Events = []domain.RunEvent{{ID: "native-mr-queued", Type: "run.queued", Timestamp: time.Now().UTC()}}
@@ -220,11 +287,20 @@ func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, reposi
 	draft.Repository, draft.Repositories = checkout, []domain.RepositoryContext{checkout}
 	draft.WorkflowSnapshot.Nodes = []domain.WorkflowNode{
 		{ID: "mr", Type: "script", Name: "MR", ScriptLanguage: "shell", Script: "true",
-			ArtifactOutputs: []domain.ArtifactContract{{Name: "mr-body", Path: path, Required: true}}},
-		{ID: approvalID, Type: "approval", Name: "Review"},
+			ArtifactOutputs: []domain.ArtifactContract{{Name: "mr-body", Path: nativeMRFixtureArtifactPath, Required: true}}},
+		{ID: nativeMRFixtureApproval, Type: "approval", Name: "Review"},
 	}
-	draft.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{ID: "approve-review", Source: "mr", Target: approvalID, When: "success"}}
-	draft.Nodes = map[string]*domain.NodeRun{"mr": {NodeID: "mr", Status: "pending"}, approvalID: {NodeID: approvalID, Status: "pending"}}
+	draft.WorkflowSnapshot.Edges = []domain.WorkflowEdge{{ID: "approve-review", Source: "mr", Target: nativeMRFixtureApproval, When: "success"}}
+	draft.Nodes = map[string]*domain.NodeRun{"mr": {NodeID: "mr", Status: "pending"}, nativeMRFixtureApproval: {NodeID: nativeMRFixtureApproval, Status: "pending"}}
+	return input, draft
+}
+
+func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, repository domain.Repository,
+	leftBlobs, rightBlobs *ArtifactsRepo, reviewURL string,
+) NativeMRRun {
+	t.Helper()
+	const issueID, dispatch = "native-mr-issue", "mr-authority-attempt"
+	input, draft := prepareNativeMRFixtureDispatch(t, f, repository, issueID, dispatch)
 	created, err := f.left.CreateIssueDispatchedRun(f.ctx, input, draft)
 	if err != nil {
 		t.Fatal(err)
@@ -259,20 +335,20 @@ func settleNativeMRFixtureRun(t *testing.T, f scyllaIssueDispatchFixture, reposi
 	if err := f.right.tasks.StartRunnerTask(claimed.ID, claimed.RunnerID, claimed.Attempt, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	blob, err := rightBlobs.SaveArtifactBlob(f.ctx, run.ID, domain.RunnerOutputBlobID(claimed.ID, path, claimed.Attempt), strings.NewReader(reviewURL))
+	blob, err := rightBlobs.SaveArtifactBlob(f.ctx, run.ID, domain.RunnerOutputBlobID(claimed.ID, nativeMRFixtureArtifactPath, claimed.Attempt), strings.NewReader(reviewURL))
 	if err != nil {
 		t.Fatal(err)
 	}
 	exit, identity := 0, strings.Repeat("b", 64)
 	if err := f.right.tasks.CompleteRunnerTask(claimed.ID, claimed.RunnerID, claimed.Attempt, domain.RunnerTaskSuccess, &exit, "",
-		"", nil, &domain.RunnerTaskOutputs{WorkspaceIdentity: identity, FileBlobs: map[string]domain.ArtifactBlob{path: blob}}, time.Now()); err != nil {
+		"", nil, &domain.RunnerTaskOutputs{WorkspaceIdentity: identity, FileBlobs: map[string]domain.ArtifactBlob{nativeMRFixtureArtifactPath: blob}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	waiting, err := f.first.runs.CompleteFixedNativeScript(f.ctx, fence, f.left.tasks, leftBlobs)
 	if err != nil || waiting.Status != "waiting" {
 		t.Fatalf("persist original MR artifact and approval: %v", err)
 	}
-	decision := domain.HumanDecision{NodeID: approvalID, Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
+	decision := domain.HumanDecision{NodeID: nativeMRFixtureApproval, Expected: &domain.NodeDecisionExpectation{Status: "waiting_approval", Attempt: 1}}
 	if _, err := f.peer.runs.ApproveFixedNativeRun(f.ctx, run.ID, f.project.ID, decision,
 		FixedNativeApprovalActor{UserID: f.owner, Login: "fixed-admission-owner"}, rightBlobs); err != nil {
 		t.Fatal(err)

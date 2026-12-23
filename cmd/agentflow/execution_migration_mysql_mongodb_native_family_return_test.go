@@ -209,7 +209,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if retry, created, err := children.CreateOrAttachChildRun(ctx, proposed, owner, 1, 1); err != nil || created || retry.ID != older.ID {
 		t.Fatalf("SQL publication replay did not return the exact canonical child: %v", err)
 	}
-	if err := store.TryAcquireRunLease(older.ID, owner, 0, time.Minute); err != nil {
+	if err := children.TryAcquireRunLease(older.ID, owner, 0, time.Minute); err != nil {
 		t.Fatalf("could not acquire the newly published SQL child lease: %v", err)
 	}
 	older, err = store.RunWithNodes(older.ID)
@@ -221,7 +221,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err := store.PutRunAtRevision(older, older.Revision); err != nil {
 		t.Fatalf("normal SQL settlement failed for the published child: %v", err)
 	}
-	if err := store.ReleaseRunLease(older.ID, owner, older.Generation); err != nil {
+	if err := children.ReleaseRunLease(older.ID, owner, older.Generation); err != nil {
 		t.Fatalf("could not release the settled SQL child lease: %v", err)
 	}
 	setParentAttempt := func(attempt int, childID string) {
@@ -286,7 +286,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 		t.Fatalf("SQL child recovery lost the new current attachment: %v", err)
 	}
 	const nestedOwner = "sql-family-nested-fixture-worker"
-	if err := store.TryAcquireRunLease(current.ID, nestedOwner, current.Generation, time.Minute); err != nil {
+	if err := children.TryAcquireRunLease(current.ID, nestedOwner, current.Generation, time.Minute); err != nil {
 		t.Fatalf("could not acquire the nested SQL parent lease: %v", err)
 	}
 	current, err = store.RunWithNodes(current.ID)
@@ -315,14 +315,52 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err != nil || !created || grandchild.ID != grandchildID || grandchild.ExecutionContext.WorkspaceRunID != rootID {
 		t.Fatalf("nested SQL publication lost the root workspace or immediate parent: %v", err)
 	}
+	if err := children.TryAcquireRunLease(grandchild.ID, nestedOwner, grandchild.Generation, time.Minute); err != nil {
+		t.Fatalf("could not acquire the attached grandchild's SQL lease: %v", err)
+	}
+	grandchild, err = store.RunWithNodes(grandchild.ID)
+	if err != nil || grandchild.OwnerInstanceID != nestedOwner || grandchild.Generation <= 0 {
+		t.Fatalf("could not independently read the attached SQL lease: %v", err)
+	}
+	if err := children.RenewRunLease(grandchild.ID, nestedOwner, grandchild.Generation, 2*time.Minute); err != nil {
+		t.Fatalf("attached SQL child could not renew its own lease: %v", err)
+	}
+	beforeDetach, err := store.RunWithNodes(grandchild.ID)
+	if err != nil || !beforeDetach.LeaseUntil.After(grandchild.LeaseUntil) {
+		t.Fatalf("SQL lease renewal did not advance the deadline: %v", err)
+	}
 	setParentAttempt(2, "")
 	if _, err := children.ReadAttachedChildRun(ctx, current.ID, node, grandchildID, nestedOwner, current.Generation, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
 		t.Fatalf("grandchild recovered after the ancestor attachment was detached: %v", err)
+	}
+	const replacement = "sql-family-replacement-fixture-worker"
+	if err := children.RenewRunLease(grandchild.ID, nestedOwner, grandchild.Generation, 3*time.Minute); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("a detached grandchild renewed its SQL lease: %v", err)
+	}
+	if err := children.TryAcquireRunLease(grandchild.ID, replacement, grandchild.Generation, time.Minute); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("a detached grandchild granted a replacement SQL lease: %v", err)
+	}
+	if detached, err := store.RunWithNodes(grandchild.ID); err != nil || detached.Generation != grandchild.Generation ||
+		detached.OwnerInstanceID != nestedOwner || !detached.LeaseUntil.Equal(beforeDetach.LeaseUntil) {
+		t.Fatalf("fenced SQL lease operations changed the detached grandchild: %v", err)
+	}
+	if err := children.ReleaseRunLease(grandchild.ID, nestedOwner, grandchild.Generation); err != nil {
+		t.Fatalf("the prior worker could not relinquish its detached child lease: %v", err)
 	}
 	setParentAttempt(3, current.ID)
 	if attached, err := children.ReadAttachedChildRun(ctx, current.ID, node, grandchildID, nestedOwner, current.Generation, 1); err != nil || attached.ID != grandchildID {
 		t.Fatalf("SQL recovery did not follow the retained ancestor across attempts: %v", err)
 	}
+	if err := children.TryAcquireRunLease(grandchild.ID, replacement, grandchild.Generation, time.Minute); err != nil {
+		t.Fatalf("the replacement worker could not lease the reattached grandchild: %v", err)
+	}
+	if recovered, err := store.RunWithNodes(grandchild.ID); err != nil || recovered.OwnerInstanceID != replacement || recovered.Generation != grandchild.Generation+1 {
+		t.Fatalf("the reattached SQL lease did not advance its fencing generation: %v", err)
+	}
+	if err := children.RenewRunLease(grandchild.ID, nestedOwner, grandchild.Generation, time.Minute); !errors.Is(err, runstore.ErrRunLeaseLost) {
+		t.Fatalf("the previous SQL lease generation could still renew: %v", err)
+	}
+	t.Log("mongo_native_family_sql_child_lease=detached_lease_refused_and_generation_advanced")
 	var grandchildRows int
 	if err := target.admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` a
 		JOIN runs c ON c.id=a.child_run_id AND c.quota_parent_run_id=a.parent_run_id AND c.quota_project_id=a.project_id

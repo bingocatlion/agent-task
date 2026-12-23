@@ -26,7 +26,10 @@ type MySQLNativeFamilyChildLifecycle struct {
 	proof MySQLMongoNativeFamilyReadback
 }
 
-var _ runstore.ChildLifecycle = (*MySQLNativeFamilyChildLifecycle)(nil)
+var (
+	_ runstore.ChildLifecycle = (*MySQLNativeFamilyChildLifecycle)(nil)
+	_ runstore.Leases         = (*MySQLNativeFamilyChildLifecycle)(nil)
+)
 
 func NewMySQLNativeFamilyChildLifecycle(store *Store, proof MySQLMongoNativeFamilyReadback) (*MySQLNativeFamilyChildLifecycle, error) {
 	if store == nil || !store.isMySQL() || proof.Kind != "mongodb-mysql-native-family-readback" || proof.Version != 1 ||
@@ -127,12 +130,7 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyParent(ctx context.Context, 
 	generation, attempt int,
 ) ([]domain.Run, domain.NodeRun, domain.WorkflowNode, error) {
 	var noDefinition domain.WorkflowNode
-	completed, err := executionstorage.CheckMongoMySQLFamilyPublicationBinding(ctx, tx.Statement.ConnPool, l.proof.ProjectID,
-		l.proof.CandidateIdentitySHA256, l.proof.VerifiedStageSHA256)
-	if err != nil {
-		return nil, domain.NodeRun{}, noDefinition, err
-	}
-	lineage, err := l.lockFamilyLineage(tx, id, owner, generation, completed)
+	lineage, err := l.lockFamilyLineage(ctx, tx, id, owner, generation)
 	if err != nil {
 		return nil, domain.NodeRun{}, noDefinition, err
 	}
@@ -141,7 +139,7 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyParent(ctx context.Context, 
 	if err != nil {
 		return nil, node, noDefinition, err
 	}
-	if node.Status != "running" || node.Attempt != attempt {
+	if parent.Status != "running" || node.Status != "running" || node.Attempt != attempt {
 		return nil, node, noDefinition, runstore.ErrRunChildConflict
 	}
 	for _, definition := range parent.WorkflowSnapshot.Nodes {
@@ -156,7 +154,11 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyParent(ctx context.Context, 
 	return nil, node, noDefinition, runstore.ErrRunChildConflict
 }
 
-func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(tx *gorm.DB, id, owner string, generation int, completed time.Time) ([]domain.Run, error) {
+func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(ctx context.Context, tx *gorm.DB, id, owner string, generation int) ([]domain.Run, error) {
+	completed, err := l.checkPublicationBinding(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	ids, err := l.familyAncestorIDs(tx, id)
 	if err != nil {
 		return nil, err
@@ -165,7 +167,7 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(tx *gorm.DB, id, own
 	parentID := ""
 	for _, currentID := range ids {
 		var row runRow
-		if currentID == id {
+		if currentID == id && owner != "" {
 			row, err = l.runs.takeOwnedRun(tx, currentID, owner, generation)
 		} else {
 			row, err = l.runs.takeRunForUpdate(tx, currentID)
@@ -202,6 +204,11 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(tx *gorm.DB, id, own
 	return lineage, nil
 }
 
+func (l *MySQLNativeFamilyChildLifecycle) checkPublicationBinding(ctx context.Context, tx *gorm.DB) (time.Time, error) {
+	return executionstorage.CheckMongoMySQLFamilyPublicationBinding(ctx, tx.Statement.ConnPool, l.proof.ProjectID,
+		l.proof.CandidateIdentitySHA256, l.proof.VerifiedStageSHA256)
+}
+
 // Discover the parent-ID chain without locks, then revalidate the same chain
 // under locks acquired from the root down. The first read supplies no proof.
 func (l *MySQLNativeFamilyChildLifecycle) familyAncestorIDs(tx *gorm.DB, id string) ([]string, error) {
@@ -233,7 +240,7 @@ func mysqlFamilyParentID(row runRow) string {
 
 func (l *MySQLNativeFamilyChildLifecycle) validFamilyAncestor(run domain.Run, row runRow, id, parentID string) bool {
 	scope := run.ExecutionContext
-	return run.ID == id && run.Status == "running" && run.AdmissionState == "held" && !run.IsWorkspace() &&
+	return run.ID == id && (run.Status == "running" || run.Status == "waiting") && run.AdmissionState == "held" && !run.IsWorkspace() &&
 		!run.PauseRequested && !run.CancelRequested && run.WorkspaceCleanedAt.IsZero() && !run.ConcurrencyExempt &&
 		scope.ProjectID == l.proof.ProjectID && row.QuotaProjectID != nil && *row.QuotaProjectID == scope.ProjectID &&
 		scope.RunID == run.ID && scope.ParentRunID == parentID && mysqlFamilyParentID(row) == parentID

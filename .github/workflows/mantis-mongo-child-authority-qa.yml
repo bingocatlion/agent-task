@@ -1,0 +1,66 @@
+name: Mantis MongoDB child receipt and Worker restart QA
+
+on:
+  push:
+    branches: [codex/mantis-mongo-child-authority-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  storage-contract:
+    name: ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [child-authority]
+    env:
+      SOURCE_COMMIT: cdddada5e338b02733c02d9f34e21875ac28a6ee
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Compile affected production and fixture packages
+        run: go test -mod=readonly -p=2 -run '^$' ./internal/runstore/mongodb ./internal/engine
+      - name: Run the exact source on the isolated database fixture
+        run: |
+          evidence="$RUNNER_TEMP/storage-contract-evidence"
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$evidence" child-authority
+          grep -Fx "$SOURCE_COMMIT" "$evidence/provenance.txt"
+          jq -e '.passed and .shard == "child-authority" and
+            .packages["agentflow/internal/runstore/mongodb"].passed_test_count == 7 and
+            .packages["agentflow/internal/engine"].passed_test_count == 1 and
+            (.packages | to_entries | all(.value.skipped_test_count == 0 and .value.unexpected_test_count == 0))' \
+            "$evidence/test-summary.json"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+      - name: Upload sanitized result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-contract-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/storage-contract-evidence/provenance.txt
+            ${{ runner.temp }}/storage-contract-evidence/bootstrap.txt
+            ${{ runner.temp }}/storage-contract-evidence/status.txt
+            ${{ runner.temp }}/storage-contract-evidence/test-summary.json
+          if-no-files-found: ignore

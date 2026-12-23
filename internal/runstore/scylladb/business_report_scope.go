@@ -85,12 +85,9 @@ func (first businessReportScopeRead) matches(current businessReportScopeRead) bo
 func (r *BusinessReportScopesRepo) WithBusinessReportScope(ctx context.Context, selection string, actor projectstore.BusinessReportActor,
 	read func(context.Context, BusinessReportScope) (domain.BusinessDomainReport, error)) (domain.BusinessDomainReport, error) {
 	var zero domain.BusinessDomainReport
-	selection = strings.TrimSpace(selection)
-	if selection == "" {
-		selection = "all"
-	}
-	if selection != "all" && selection != "unclassified" && !validOptionalBusinessDomainID(selection) {
-		return zero, apperr.New(apperr.Invalid, "业务域标识无效")
+	selection, err := normalizeBusinessReportSelection(selection)
+	if err != nil {
+		return zero, err
 	}
 	before, err := r.readScope(ctx, selection, actor)
 	if err != nil {
@@ -106,11 +103,29 @@ func (r *BusinessReportScopesRepo) WithBusinessReportScope(ctx context.Context, 
 			return zero, err
 		}
 	}
-	after, err := r.readScope(ctx, selection, actor)
-	if err != nil || !before.matches(after) {
-		return zero, errors.Join(errBusinessReportScopeChanged, err)
+	if err := r.revalidateBusinessReportScope(ctx, selection, actor, before); err != nil {
+		return zero, err
 	}
 	return report, nil
+}
+
+func normalizeBusinessReportSelection(selection string) (string, error) {
+	selection = strings.TrimSpace(selection)
+	if selection == "" {
+		return "all", nil
+	}
+	if selection != "all" && selection != "unclassified" && !validOptionalBusinessDomainID(selection) {
+		return "", apperr.New(apperr.Invalid, "业务域标识无效")
+	}
+	return selection, nil
+}
+
+func (r *BusinessReportScopesRepo) revalidateBusinessReportScope(ctx context.Context, selection string, actor projectstore.BusinessReportActor, before businessReportScopeRead) error {
+	after, err := r.readScope(ctx, selection, actor)
+	if err != nil || !before.matches(after) {
+		return errors.Join(errBusinessReportScopeChanged, err)
+	}
+	return nil
 }
 
 func (r *BusinessReportScopesRepo) readScope(ctx context.Context, selection string, actor projectstore.BusinessReportActor) (businessReportScopeRead, error) {

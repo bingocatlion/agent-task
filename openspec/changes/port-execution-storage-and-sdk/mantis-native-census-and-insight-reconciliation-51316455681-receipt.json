@@ -81,7 +81,53 @@
         "evolution_replay_storage_test.go:35"
       ]
     },
-    "standard_native_sandbox_rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51318796945"
+    "standard_native_sandbox_rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51318796945",
+    "standard_native_sandbox_verdict": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51318796945/job/158536396381",
+      "verified": true,
+      "tests": {
+        "TestEvolutionTrialAndWatchUseSelectedRunEvidence": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionPinLedgerFailureBlocksReplayPlanAndGrayHistory": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionCanaryPromoteThenWatchDegradesAndAutoRollsBack": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionCanaryStopsWhenWorseOrEdited": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionL3StartsTrialAndReleasesItself": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionTrialStatsExcludeForeignProjects": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionSOPWorkbenchEndpoints": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionReplayPlanAndMonitorUseSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionBudgetSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        }
+      }
+    }
   },
   "follow_up_validation": {
     "scylladb_composed_business_report_evidence": "https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638811",
@@ -103,6 +149,16 @@
     "v5": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888856",
     "compatibility_verified": true,
     "v6": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888896",
-    "v6_result_in_this_receipt": "pending"
+    "v6_result_in_this_receipt": "return-plan verification failed after passing authenticated preflight",
+    "v6_failure_locations": [
+      "execution_migration_mysql_mongodb_family_return_test.go:114",
+      "execution_migration_mysql_mongodb_family_return_test.go:298",
+      "execution_migration_mysql_mongodb_settled_family_test.go:238",
+      "execution_migration_mysql_mongodb_settled_family_test.go:287",
+      "execution_migration_mysql_mongodb_settled_family_test.go:292",
+      "execution_migration_mysql_mongodb_settled_family_test.go:318",
+      "execution_migration_mysql_mongodb_settled_family_test.go:43"
+    ],
+    "v6_fixture_cleanup_exit": 0
   }
 }

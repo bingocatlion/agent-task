@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [forward-settled-families]
+        scenario: [offline-settled-family-return]
     env:
-      SOURCE_COMMIT: a639035385ae9aa07afcb1201c8e5db70bfd81b8
+      SOURCE_COMMIT: 8b7d381e032576d1a04a32e4fcad9cb99f530891
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -62,6 +62,11 @@ jobs:
               ;;
           esac
           jq -e --arg witness "$witness" '.verified and .[$witness] and .test_events == {"run":1,"pass":1}' "$evidence/test-summary.json"
+          if [[ "$SCENARIO" == offline-settled-family-return ]]; then
+            jq -e '.settled_family_handoff_preflight_without_authorization and
+              .cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_family_handoff.go"].covered > 0 and
+              .cli_files["agentflow/internal/runstore/mongodb/mysql_migration_family_handoff.go"].covered > 0' "$evidence/test-summary.json"
+          fi
       - name: Preserve the sanitized fixture verdict
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

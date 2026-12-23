@@ -144,6 +144,9 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if existing.Kind != "" {
+		if history.MRLineage && existing.MRHistoryVersion != executionstorage.MySQLMongoMRLineageVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR lineage")
+		}
 		if history.MR && existing.MRHistoryVersion == 0 {
 			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR history")
 		}

@@ -48,6 +48,7 @@ const (
 	mongoCandidateDatabaseFlag     = "db-mongodb-candidate-database"
 	mongoJournalDatabaseFlag       = "db-mongodb-journal-database"
 	mongoMRHistoryFlag             = "db-mongodb-include-mr-history"
+	mongoMRLineageFlag             = "db-mongodb-include-mr-lineage"
 	mongoInsightHistoryFlag        = "db-mongodb-include-insight-history"
 	mongoVerifyFrozenSourceFlag    = "db-mongodb-verify-frozen-source"
 	mongoHistoricalMRMetricsFlag   = "db-mongodb-historical-mr-metrics"
@@ -74,6 +75,7 @@ const (
 
 type mysqlMongoMigrationFlags struct {
 	includeMRHistory                                           bool
+	includeMRLineage                                           bool
 	includeInsightHistory                                      bool
 	verifyFrozenSource                                         bool
 	historicalMRMetricsWindow                                  *executionmongo.MySQLMongoHistoricalMRWindow
@@ -90,6 +92,7 @@ type mysqlMongoMigrationFlags struct {
 func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
 	var settings mysqlMongoMigrationFlags
 	fs.BoolVar(&settings.includeMRHistory, mongoMRHistoryFlag, false, "include scoped raw MySQL MR history in the offline plan and stage proof")
+	fs.BoolVar(&settings.includeMRLineage, mongoMRLineageFlag, false, "include MySQL MR history with explicit Issue repository references in the offline plan and stage proof")
 	fs.BoolVar(&settings.includeInsightHistory, mongoInsightHistoryFlag, false, "include credential-free scoped MySQL Insight history in the offline plan and stage proof")
 	fs.BoolVar(&settings.verifyFrozenSource, mongoVerifyFrozenSourceFlag, false, "compare the locked original MySQL source with the exact staged proof (migration-mongodb-verify only)")
 	fs.Func(mongoHistoricalMRMetricsFlag, "read verified historical MR ledger metrics for FROM,TO,GRAIN,TIMEZONE (migration-mongodb-verify only)", func(value string) error {
@@ -185,7 +188,7 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			if action != migrationMongoIdentityAction {
 				return
 			}
-		case mongoMRHistoryFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
+		case mongoMRHistoryFlag, mongoMRLineageFlag, mongoInsightHistoryFlag, mongoIssueRosterFlag:
 			if action == migrationMongoPlanAction || action == migrationMongoStageAction {
 				return
 			}
@@ -429,7 +432,7 @@ func (db executionDatabase) writeMySQLMongoMigrationPlan(ctx context.Context, ou
 
 func (settings mysqlMongoMigrationFlags) offlineHistory() executionstorage.MySQLMongoOfflineHistory {
 	return executionstorage.MySQLMongoOfflineHistory{
-		MR: settings.includeMRHistory, Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster,
+		MR: settings.includeMRHistory, MRLineage: settings.includeMRLineage, Insight: settings.includeInsightHistory, IssueRoster: settings.includeIssueRoster,
 	}
 }
 

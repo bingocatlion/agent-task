@@ -64,3 +64,48 @@ func TestMySQLMongoMRHistoryProof(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLMongoMRLineageProof(t *testing.T) {
+	const project = "original-project"
+	state := mysqlMongoMRHistoryState{ProjectID: project, IssueID: "original-issue",
+		MRProject: "ghe:reviews.example.test/team/repository", MRIID: 2}
+	lineage := MySQLMongoMRSourceLineage{RepositoryEvidence: mysqlMongoMRLineageScoped, RepositoryID: "original-repository",
+		Provider: "github", Host: "reviews.example.test", RemoteRepository: "team/repository"}
+	for _, tc := range []struct {
+		name    string
+		lineage MySQLMongoMRSourceLineage
+		valid   bool
+	}{
+		{name: "scoped repository", lineage: lineage, valid: true},
+		{name: "missing repository identity", lineage: MySQLMongoMRSourceLineage{
+			RepositoryEvidence: mysqlMongoMRLineageScoped,
+			Provider:           "github", Host: "reviews.example.test", RemoteRepository: "team/repository",
+		}},
+		{name: "foreign host", lineage: MySQLMongoMRSourceLineage{
+			RepositoryEvidence: mysqlMongoMRLineageScoped, RepositoryID: "original-repository",
+			Provider: "github", Host: "other.example.test", RemoteRepository: "team/repository",
+		}},
+		{name: "unexpected repository identity", lineage: MySQLMongoMRSourceLineage{
+			RepositoryEvidence: mysqlMongoMRLineageUnscoped, RepositoryID: "foreign-repository",
+			Provider: "github", Host: "reviews.example.test", RemoteRepository: "team/repository",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			builder := mysqlMongoProjectExportBuilder{snapshot: &MySQLMongoProjectSnapshot{}}
+			if err := builder.row(mysqlMongoMRHistoryRow, state.key(), state, tc.lineage); err != nil {
+				t.Fatal(err)
+			}
+			if err := builder.row(mysqlMongoMRHistoryHeader, project, MySQLMongoMRLineageVersion, mysqlMongoMRLineageScope, 1); err != nil {
+				t.Fatal(err)
+			}
+			rows := builder.snapshot.ProofRows
+			err := VerifyMySQLMongoMRHistoryProof(project, MySQLMongoMRLineageVersion, 1, rows)
+			if (err == nil) != tc.valid {
+				t.Fatalf("incorrect typed v2 lineage verification: %v", err)
+			}
+			if err := VerifyMySQLMongoMRHistoryProof(project, MySQLMongoMRHistoryVersion, 1, rows); err == nil {
+				t.Fatal("v2 rows were accepted as v1 evidence")
+			}
+		})
+	}
+}

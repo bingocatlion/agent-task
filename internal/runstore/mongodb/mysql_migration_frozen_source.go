@@ -53,7 +53,9 @@ func VerifyMySQLMongoFrozenSource(ctx context.Context, db *mongo.Database, candi
 	// counts and coverage records. Presence follows the version, even when
 	// the corresponding ledger was audited and found to be empty.
 	history := executionstorage.MySQLMongoOfflineHistory{
-		MR: stage.MRHistoryVersion != 0, Insight: stage.InsightHistoryVersion != 0,
+		MR:          stage.MRHistoryVersion == executionstorage.MySQLMongoMRHistoryVersion,
+		MRLineage:   stage.MRHistoryVersion == executionstorage.MySQLMongoMRLineageVersion,
+		Insight:     stage.InsightHistoryVersion != 0,
 		IssueRoster: stage.IssueRosterVersion != 0,
 	}
 	err = executionstorage.WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, intent.ProjectID,

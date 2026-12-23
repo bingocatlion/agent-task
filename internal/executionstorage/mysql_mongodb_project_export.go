@@ -157,6 +157,7 @@ func PlanMySQLMongoProjectExportWithMRHistory(ctx context.Context, source *sql.D
 // These options archive evidence for offline verification.
 type MySQLMongoOfflineHistory struct {
 	MR          bool
+	MRLineage   bool
 	Insight     bool
 	IssueRoster bool
 }
@@ -273,8 +274,8 @@ func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.C
 		} else if err := builder.collect(ctx, project); err != nil {
 			return err
 		}
-		if history.MR {
-			if err := builder.collectMRHistory(ctx, project); err != nil {
+		if history.MR || history.MRLineage {
+			if err := builder.collectMRHistory(ctx, project, history.MRLineage); err != nil {
 				return err
 			}
 		}

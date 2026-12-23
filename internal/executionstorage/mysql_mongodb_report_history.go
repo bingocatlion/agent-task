@@ -55,6 +55,7 @@ type MySQLMongoHistoricalMR struct {
 	TargetBranch sql.NullString
 	MergedAt     sql.NullTime
 	CheckedAt    sql.NullTime
+	Lineage      *MySQLMongoMRSourceLineage
 }
 
 // MySQLMongoHistoricalInsight preserves both same-source identity keys and
@@ -104,10 +105,10 @@ func ReadMySQLMongoProjectHistory(expected MySQLMongoHistoryProof, rows []MySQLM
 		return zero, err
 	}
 	err = verifyMySQLMongoMRHistoryProof(expected.ProjectID, expected.MRVersion, expected.MRRowCount, prefix,
-		func(row mysqlMongoMRHistoryState) {
+		func(row mysqlMongoMRHistoryState, lineage *MySQLMongoMRSourceLineage) {
 			history.MR = append(history.MR, MySQLMongoHistoricalMR{
 				ProjectID: row.ProjectID, IssueID: row.IssueID, MRProject: row.MRProject, MRIID: row.MRIID,
-				State: row.State, TargetBranch: row.TargetBranch, MergedAt: row.MergedAt, CheckedAt: row.CheckedAt,
+				State: row.State, TargetBranch: row.TargetBranch, MergedAt: row.MergedAt, CheckedAt: row.CheckedAt, Lineage: lineage,
 			})
 		})
 	if err != nil {

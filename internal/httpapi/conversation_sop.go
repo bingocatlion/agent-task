@@ -139,7 +139,7 @@ func turnIssues(d *deps, projectID, linkedIssueID string, refs []domain.Assistan
 	issues := []domain.Issue{}
 	seen := map[string]bool{}
 	for _, id := range ids {
-		if issue, ok := d.repo.Issue(id); ok && !seen[id] && issue.ProjectID == projectID {
+		if issue, ok := d.issueStorage().Issue(id); ok && !seen[id] && issue.ProjectID == projectID {
 			seen[id] = true
 			issues = append(issues, issue)
 		}

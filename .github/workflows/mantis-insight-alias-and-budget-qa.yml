@@ -1,4 +1,4 @@
-name: Mantis Insight alias reconciliation and primary budget QA
+name: Mantis approved Insight provisioning and replay budget QA
 
 on:
   push:
@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [insight-alias-verify, evolution-budget]
+        scenario: [approved-insight-provision, evolution-budget]
     env:
-      SOURCE_COMMIT: 6418bd2ab638253feeeee4b485a83f4fb7c1df13
+      SOURCE_COMMIT: 0398db77393369ee5aea19866253839d9f4557df
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -45,13 +45,12 @@ jobs:
         run: |
           evidence="$RUNNER_TEMP/storage-contract-evidence"
           case "$SCENARIO" in
-            insight-alias-verify)
+            approved-insight-provision)
               bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" "$SCENARIO"
               go_version=$(go env GOVERSION)
               grep -Fx "candidate_build=agentflow/cmd/agentflow $go_version $SOURCE_COMMIT" "$evidence/provenance.txt"
               grep -Fx "mode=$SCENARIO" "$evidence/provenance.txt"
-              jq -e '.verified and .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1' "$evidence/test-summary.json"
-              go test -mod=readonly -p=2 -count=1 -run '^TestMySQLMongoInsightAliasOptions$' ./cmd/agentflow
+              jq -e '.verified and .forward_handoff_mode == "insight-provision" and .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent == [{worker1:"receipt",worker2:"receipt",receipt:"exact"}]' "$evidence/test-summary.json"
               ;;
             evolution-budget)
               mkdir -p "$evidence"

@@ -216,6 +216,8 @@ write_json("test-plan.json", {
 print(f"Running {len(selected)} of {len(eligible)} eligible Go tests for {shard}.")
 
 events = defaultdict(Counter)
+log_locations = defaultdict(set)
+go_test_location = re.compile(r"^\s+([A-Za-z0-9_]+_test\.go:[0-9]{1,6}):")
 selected_set = set(selected)
 active = set()
 timed_out = set()
@@ -246,6 +248,11 @@ def report(event):
     root, _, nested = name.partition("/")
     if root not in selected_set:
         return
+    if action == "output" and len(log_locations[root]) < 8:
+        # Export only Go source locations. Database diagnostics can include secrets.
+        location = go_test_location.match(event.get("Output", ""))
+        if location:
+            log_locations[root].add(location[1])
     if action == "skip":
         if root == anchor:
             events[root]["required_skip"] += 1
@@ -262,6 +269,8 @@ def report(event):
         elapsed = event.get("Elapsed")
         duration = f" ({elapsed:.2f}s)" if type(elapsed) in (int, float) else ""
         print(f"{action.upper()} {root}{duration}")
+        if action == "fail" and log_locations[root]:
+            print(f"Test log locations: {', '.join(sorted(log_locations[root]))}")
 
 
 run_selection = "^(" + "|".join(selected) + ")$"
@@ -277,6 +286,7 @@ summary.update(
     phase="tests", go_exit=test_status, package_result=package_result,
     build_failure=build_failure, timeout=timeout_seen, timed_out_tests=sorted(timed_out),
     failed_tests=failed, missing_results=missing, optional_skip_events=optional_skips,
+    failed_test_log_locations={name: sorted(log_locations[name]) for name in failed if log_locations[name]},
     required_test_passed=anchor_passed,
     passed=sum(events[name]["pass"] for name in selected),
 )

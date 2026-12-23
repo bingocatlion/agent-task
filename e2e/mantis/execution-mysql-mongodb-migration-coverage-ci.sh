@@ -457,7 +457,10 @@ import sys
 directory, report, selector, status, reverse_stage, reverse_handoff, history, frozen_case, archive_case, http_case, families, family_return = sys.argv[1:]
 directory = Path(directory)
 case, package, locations = Counter(), Counter(), set()
-others = set()
+others, build_locations = set(), set()
+build_location = re.compile(
+    r"(?:^|\s)(?:(?:cmd/agentflow|internal/[a-z0-9_/]+)/)?([a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+):"
+)
 worker_witnesses = family_witnesses = family_stage_witnesses = family_return_witnesses = 0
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return)?_test|execution_migration_mongodb_(?:handoff|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
@@ -467,6 +470,8 @@ location = re.compile(
 with (directory / "test.jsonl").open() as stream:
     for line in stream:
         event = json.loads(line)
+        if status != "0" and event.get("Action") == "build-output":
+            build_locations.update(build_location.findall(event.get("Output", "")))
         if event.get("Package") != "agentflow/cmd/agentflow":
             continue
         test, action = event.get("Test"), event.get("Action")
@@ -490,6 +495,11 @@ with (directory / "test.jsonl").open() as stream:
             package[action] += 1
         else:
             others.add(test)
+
+if status != "0":
+    with (directory / "test.stderr").open(errors="replace") as diagnostics:
+        for line in diagnostics:
+            build_locations.update(build_location.findall(line))
 
 passed = status == "0" and case == Counter({"run": 1, "pass": 1}) and package == Counter({"pass": 1}) and not others
 passed = passed and worker_witnesses == (1 if reverse_handoff else 0)
@@ -681,7 +691,7 @@ verified = (passed and all(file["covered"] > 0 for file in [*test_files.values()
             and all(percentage > 0 for percentage in cli_functions.values()))
 summary = {"test": selector, "go_test_exit": int(status), "test_events": dict(case), "package_events": dict(package),
            "unexpected_test_count": len(others), "failure_locations": [] if passed else sorted(locations),
-           "files": test_files, "verified": verified}
+           "build_failure_locations": sorted(build_locations), "files": test_files, "verified": verified}
 if reverse_stage or history or families:
     summary["cli_files"] = cli_files
 if history:

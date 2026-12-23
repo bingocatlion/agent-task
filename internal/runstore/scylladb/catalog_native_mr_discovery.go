@@ -33,7 +33,7 @@ func isNativeMRDiscoveryCatalogRelease(release executionstorage.Migration) bool 
 }
 
 func hasNativeMRDiscoveryCatalogRelease(release executionstorage.Migration) bool {
-	return isNativeMRDiscoveryCatalogRelease(release) || isBusinessReportRunCatalogRelease(release)
+	return isNativeMRDiscoveryCatalogRelease(release) || hasBusinessReportRunCatalogRelease(release)
 }
 
 func extendNativeMRDiscoveryCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

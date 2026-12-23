@@ -5,12 +5,12 @@ set -euo pipefail
 umask 077
 
 if (( $# != 2 )); then
-  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence}\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory {store-0|store-1|store-2|http|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker}\n' "${0##*/}" >&2
   exit 2
 fi
 shard=$2
 case "$shard" in
-  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence) package=agentflow/internal/runstore/scylladb ;;
+  store-0|store-1|store-2|enqueue|target-fence|business-domains|insight-management|native-mr|native-mr-discovery|native-mr-report|business-run-catalog|business-report-evidence|native-mr-tracker) package=agentflow/internal/runstore/scylladb ;;
   http) package=agentflow/internal/httpapi ;;
   *) printf 'Unknown ScyllaDB coverage shard: %s\n' "$shard" >&2; exit 2 ;;
 esac
@@ -148,9 +148,10 @@ anchors = {
     "native-mr-report": "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence",
     "business-run-catalog": "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership",
     "business-report-evidence": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+    "native-mr-tracker": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
 }
 anchor = anchors[shard]
-native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence"}
+native_mr_shards = {"native-mr", "native-mr-discovery", "native-mr-report", "business-report-evidence", "native-mr-tracker"}
 lineage_shards = {"native-mr-discovery", "business-run-catalog"}
 focused = shard in {"enqueue", "target-fence", "business-domains", "insight-management", "business-run-catalog"} | native_mr_shards
 if shard == "enqueue":
@@ -169,7 +170,7 @@ elif shard == "target-fence":
         "TestScyllaExecutionFixedAdmissionSubmitOpeningCohort",
         "TestScyllaExecutionFixedAdmissionSubmitMiddleCohorts",
     }
-elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence"}:
+elif shard in {"native-mr", "native-mr-report", "business-run-catalog", "business-report-evidence", "native-mr-tracker"}:
     required = {anchor}
 elif shard == "native-mr-discovery":
     required = {anchor, "TestScyllaNativeMRHostCredentialRequiresLiveExactAuthority"}
@@ -270,7 +271,7 @@ cleanup_marker = re.compile(
     r"category=(driver_timeout|connection|cleanup_deadline|server_unavailable|server_timeout|still_present|other)\s*$"
 )
 native_mr_proof_marker = re.compile(
-    r"^\s+(?:native_mr_observations|business_native_mr_evidence|business_report_evidence)_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
+    r"^\s+(?:native_mr_observations|business_native_mr_evidence|business_report_evidence|native_mr_tracker)_integration_test\.go:[0-9]{1,6}: ScyllaDB native MR proof failed stage="
     r"(coordinates|issue_head|dispatch_receipt|settled_attempt|run_command|verified_checkout|direct_target|"
     r"project_authority|account_authority|poll_grant|repository_head|repository_catalog|repository_identity|"
     r"approved_mr_output|runner_artifact_receipt|artifact_open|artifact_digest|provider_identity|binding|"

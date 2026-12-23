@@ -33,6 +33,7 @@ type NativeMRObservationsRepo struct {
 	artifacts    *ArtifactsRepo
 	session      *gocql.Session
 	table        string
+	trackerTable string
 }
 
 // NativeMRObservationRefreshAge is the maximum age of a nonterminal provider observation.
@@ -54,8 +55,16 @@ func OpenNativeMRObservationsRepo(ctx context.Context, session *gocql.Session, k
 		!hasNativeMRObservationsCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, errors.Join(errNativeMRUnavailable, err)
 	}
-	return &NativeMRObservationsRepo{native: native, repositories: repositories, artifacts: artifacts, session: session,
-		table: qualifiedTable(keyspace, nativeMRObservationTable)}, nil
+	repo := &NativeMRObservationsRepo{native: native, repositories: repositories, artifacts: artifacts, session: session,
+		table: qualifiedTable(keyspace, nativeMRObservationTable)}
+	if isNativeMRTrackerCatalogRelease(audit.History[audit.Version-1]) {
+		repo.trackerTable = qualifiedTable(keyspace, nativeMRTrackerTable)
+	}
+	return repo, nil
+}
+
+func (r *NativeMRObservationsRepo) TrackerWitnessAvailable() bool {
+	return r != nil && r.trackerTable != ""
 }
 
 type nativeMRReceipt struct {

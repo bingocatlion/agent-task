@@ -41,19 +41,30 @@ func openScyllaNativeMRObserver(ctx context.Context, session *gocql.Session, key
 	if err != nil {
 		return nil, err
 	}
+	var witnesses *scylladb.NativeMRTrackerRepo
+	if ledger.TrackerWitnessAvailable() {
+		witnesses, err = scylladb.NewNativeMRTrackerRepo(keyspace, ledger, hosts)
+		if err != nil {
+			return nil, err
+		}
+	}
 	syncer := tracker.NewService()
-	return func(worker context.Context) { runScyllaNativeMRObserver(worker, ledger, hosts, syncer) }, nil
+	return func(worker context.Context) { runScyllaNativeMRObserver(worker, ledger, hosts, syncer, witnesses) }, nil
 }
 
 func runScyllaNativeMRObserver(ctx context.Context, ledger *scylladb.NativeMRObservationsRepo, hosts tracker.DirectMRHostAuthority,
-	provider *tracker.Service,
+	provider *tracker.Service, witnesses *scylladb.NativeMRTrackerRepo,
 ) {
 	const pageInterval = 5 * time.Second
 	ticker := time.NewTicker(pageInterval)
 	defer ticker.Stop()
 	var cursor scylladb.NativeMRDiscoveryCursor
+	next := ledger.NextNativeMRPolls
+	if witnesses != nil {
+		next = witnesses.NextPolls
+	}
 	for ctx.Err() == nil {
-		polls, err := ledger.NextNativeMRPolls(ctx, &cursor, time.Now().UTC().Add(-scylladb.NativeMRObservationRefreshAge))
+		polls, err := next(ctx, &cursor, time.Now().UTC().Add(-scylladb.NativeMRObservationRefreshAge))
 		if err != nil && ctx.Err() == nil {
 			log.Print("ScyllaDB native MR observer: some candidates could not be verified")
 		}
@@ -63,7 +74,11 @@ func runScyllaNativeMRObserver(ctx context.Context, ledger *scylladb.NativeMRObs
 			}
 			observed, found, err := provider.ObserveDirectMR(ctx, hosts, poll.Claim())
 			if err == nil && found {
-				err = ledger.RecordNativeMRObservation(ctx, poll, observed.Remote, observed.Source, observed.Value)
+				if witnesses != nil {
+					err = witnesses.Record(ctx, poll, observed)
+				} else if outcome, exact := observed.ForClaim(poll.Claim()); exact {
+					err = ledger.RecordNativeMRObservation(ctx, poll, outcome.Remote, outcome.Source, outcome.Value)
+				}
 			}
 			if err != nil && ctx.Err() == nil {
 				log.Print("ScyllaDB native MR observer: authorized provider observation unavailable")

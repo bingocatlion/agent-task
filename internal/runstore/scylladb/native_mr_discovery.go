@@ -173,6 +173,12 @@ func (r *nativeMRCandidates) page(ctx context.Context, cursor *NativeMRDiscovery
 func (r *NativeMRObservationsRepo) NextNativeMRPolls(ctx context.Context, cursor *NativeMRDiscoveryCursor,
 	staleBefore time.Time,
 ) ([]NativeMRPoll, error) {
+	return r.nextNativeMRPolls(ctx, cursor, staleBefore, nil)
+}
+
+func (r *NativeMRObservationsRepo) nextNativeMRPolls(ctx context.Context, cursor *NativeMRDiscoveryCursor,
+	staleBefore time.Time, current func(context.Context, NativeMRPoll) bool,
+) ([]NativeMRPoll, error) {
 	if r.native.issues.nativeMRCandidates == nil || cursor == nil {
 		return nil, errNativeMRUnavailable
 	}
@@ -210,7 +216,8 @@ func (r *NativeMRObservationsRepo) NextNativeMRPolls(ctx context.Context, cursor
 			}
 			row := poll.Claim().Row
 			if poll.previous.receipt.Binding == poll.binding &&
-				(row.State == "merged" || row.State == "closed" || !row.CheckedAt.Before(staleBefore)) {
+				(row.State == "merged" || row.State == "closed" || !row.CheckedAt.Before(staleBefore)) &&
+				(current == nil || current(ctx, poll)) {
 				continue
 			}
 			out = append(out, poll)

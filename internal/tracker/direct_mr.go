@@ -4,6 +4,7 @@ package tracker
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -22,8 +23,30 @@ type DirectMRHostAuthority interface {
 }
 
 type DirectMRObservation struct {
-	Remote, Source string
-	Value          deliverystore.MRObservation
+	claim    deliverystore.PollClaim
+	evidence DirectMRProviderEvidence
+}
+
+type DirectMRProviderEvidence struct {
+	Remote, Source, Host, Platform, AuthorizationKey string
+	RepositoryID                                     int64
+	Value                                            deliverystore.MRObservation
+}
+
+// ForClaim releases the complete outcome only for the claim checked by the adapter.
+func (o DirectMRObservation) ForClaim(claim deliverystore.PollClaim) (DirectMRProviderEvidence, bool) {
+	if o.evidence.RepositoryID <= 0 || o.claim != claim {
+		return DirectMRProviderEvidence{}, false
+	}
+	return o.evidence, true
+}
+
+// NewDirectMRService permits a caller to provide an HTTP transport for the
+// direct provider adapter. A nil transport uses the production pinned egress.
+func NewDirectMRService(transport http.RoundTripper) *Service {
+	s := NewService()
+	s.directMRTransport = transport
+	return s
 }
 
 // ObserveDirectMR uses the same credential, strict provider response checks,
@@ -56,14 +79,17 @@ func (s *Service) ObserveDirectMR(ctx context.Context, hosts DirectMRHostAuthori
 		return fixedMRAddresses(ctx, hosts, host, platform, target)
 	}
 	observed, err := s.externalObservation(ctx, lookup, cred, row, path, true)
-	if err != nil || observed.source != claim.WorkBranch {
+	if err != nil || observed.source != claim.WorkBranch || observed.repositoryID <= 0 {
 		return zero, false, err
 	}
 	current, err := hosts.MRHostAuthorizationKey(ctx, row.RegisteredBy, host, platform)
 	if err != nil || current != key {
 		return zero, false, err
 	}
-	return DirectMRObservation{Remote: "https://" + host + "/" + path, Source: observed.source,
+	return DirectMRObservation{claim: claim, evidence: DirectMRProviderEvidence{
+		Remote: "https://" + host + "/" + path, Source: observed.source, Host: host, Platform: platform,
+		AuthorizationKey: key, RepositoryID: observed.repositoryID,
 		Value: deliverystore.MRObservation{State: observed.state, Target: observed.target, MergedAt: observed.mergedAt,
-			CheckedAt: checked, Merge: observed.merge}}, true, nil
+			CheckedAt: checked, Merge: observed.merge},
+	}}, true, nil
 }

@@ -291,8 +291,9 @@ func TestDirectMRObserverChecksProviderAndLiveCredential(t *testing.T) {
 			if found != scenario.expect || scenario.expect && err != nil {
 				t.Fatalf("wrong eligible provider observation: found=%t err=%v", found, err)
 			}
-			if found && (got.Remote != "https://git.example.org/group/app" || got.Source != claim.WorkBranch ||
-				got.Value.State != "merged" || got.Value.Target != "main" || got.Value.MergedAt.Format(time.RFC3339) != "2026-11-01T10:00:00Z") {
+			evidence, exact := got.ForClaim(claim)
+			if found && (!exact || evidence.Remote != "https://git.example.org/group/app" || evidence.Source != claim.WorkBranch ||
+				evidence.RepositoryID != 17 || evidence.Value.State != "merged" || evidence.Value.Target != "main" || evidence.Value.MergedAt.Format(time.RFC3339) != "2026-11-01T10:00:00Z") {
 				t.Fatal("authenticated provider facts were changed")
 			}
 		})

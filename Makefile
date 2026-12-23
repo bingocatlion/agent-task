@@ -101,6 +101,7 @@ mantis-hub:
 .PHONY: mantis-execution-db-upgrade-scylladb-business-domains mantis-execution-db-upgrade-scylladb-business-domain-assignments
 .PHONY: mantis-execution-db-upgrade-scylladb-business-report-project-catalog mantis-execution-db-upgrade-scylladb-business-report-issue-catalog
 .PHONY: mantis-execution-db-upgrade-scylladb-business-report-run-catalog
+.PHONY: mantis-execution-db-upgrade-scylladb-native-mr-tracker
 .PHONY: mantis-execution-db-upgrade-scylladb-insight-sources mantis-execution-db-upgrade-scylladb-insight-execution-write mantis-execution-db-upgrade-scylladb-insight-source-history mantis-execution-db-upgrade-scylladb-insight-project-history mantis-execution-db-upgrade-scylladb-insight-management mantis-execution-db-upgrade-scylladb-native-mr-observations mantis-execution-db-upgrade-scylladb-native-mr-discovery
 mantis-execution:
 	mkdir -p "$(MANTIS_OUT)"
@@ -154,6 +155,9 @@ mantis-execution-db-upgrade-scylladb-native-mr-discovery: mantis-execution
 
 mantis-execution-db-upgrade-scylladb-business-report-run-catalog: mantis-execution
 	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-business-report-run-catalog
+
+mantis-execution-db-upgrade-scylladb-native-mr-tracker: mantis-execution
+	"$(MANTIS_OUT)/mantis-execution" -db-driver scylladb -db-action upgrade-scylladb-native-mr-tracker
 
 .PHONY: mantis-execution-db-reverse-stage mantis-execution-db-reverse-verify
 export MANTIS_EXECUTION_REVERSE_PROJECT_ID MANTIS_EXECUTION_REVERSE_FORWARD_BATCH_ID

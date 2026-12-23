@@ -125,6 +125,12 @@ func ApplyBusinessReportRunCatalog(ctx context.Context, session *gocql.Session, 
 	return applyCatalog(ctx, session, keyspace, false, businessReportRunCatalogSuffix)
 }
 
+// ApplyNativeMRTrackerCatalog installs the provider authority witness. Legacy
+// MR receipts remain readable and must be observed again for Tracker use.
+func ApplyNativeMRTrackerCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
+	return applyCatalog(ctx, session, keyspace, false, nativeMRTrackerCatalogSuffix)
+}
+
 func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, initialize bool, extension string) (executionstorage.Audit, error) {
 	db, plan, audit, err := catalogConfiguration(ctx, session, keyspace)
 	if err != nil {
@@ -260,7 +266,7 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			plan, err = extendNativeMRDiscoveryCatalogPlan(plan)
 		}
 	case businessReportRunCatalogSuffix:
-		if !isBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
+		if !hasBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
 			state, inspectErr := db.inspect(ctx, plan)
 			if inspectErr != nil {
 				return state.audit, inspectErr
@@ -269,6 +275,17 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				return state.audit, errors.New("ScyllaDB business report Run catalog requires fully upgraded native MR discovery")
 			}
 			plan, err = extendBusinessReportRunCatalogPlan(plan)
+		}
+	case nativeMRTrackerCatalogSuffix:
+		if !isNativeMRTrackerCatalogRelease(plan[len(plan)-1].Migration) {
+			state, inspectErr := db.inspect(ctx, plan)
+			if inspectErr != nil {
+				return state.audit, inspectErr
+			}
+			if state.audit.Version != len(plan) {
+				return state.audit, errors.New("ScyllaDB native MR tracker requires the fully upgraded project Run catalog")
+			}
+			plan, err = extendNativeMRTrackerCatalogPlan(plan)
 		}
 	}
 	if err != nil {
@@ -333,13 +350,15 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 			exclusiveUpgrade = "native MR discovery"
 		} else if isBusinessReportRunCatalogRelease(step.Migration) {
 			exclusiveUpgrade = "business report Run catalog"
+		} else if isNativeMRTrackerCatalogRelease(step.Migration) {
+			exclusiveUpgrade = "native MR tracker"
 		}
 		if exclusiveUpgrade != "" {
 			if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
 				return state.audit, err
 			}
 		}
-		if isBusinessReportRunCatalogRelease(step.Migration) {
+		if isBusinessReportRunCatalogRelease(step.Migration) || isNativeMRTrackerCatalogRelease(step.Migration) {
 			if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
 				return state.audit, errors.Join(errBusinessReportRunCatalog, err)
 			}
@@ -451,6 +470,14 @@ func applyCatalog(ctx context.Context, session *gocql.Session, keyspace string, 
 				}
 				if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
 					return state.audit, errors.Join(errBusinessReportRunCatalog, err)
+				}
+			}
+			if isNativeMRTrackerCatalogRelease(step.Migration) {
+				if err := db.requireExecutionOffline(ctx, exclusiveUpgrade); err != nil {
+					return state.audit, err
+				}
+				if err := RequireMySQLScyllaRuntimeAllowed(ctx, session, keyspace); err != nil {
+					return state.audit, errors.Join(errNativeMRTrackerUnavailable, err)
 				}
 			}
 			if err := db.seal(ctx, row); err != nil {
@@ -623,6 +650,12 @@ func catalogConfiguration(ctx context.Context, session *gocql.Session, keyspace 
 		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
 		if err == nil && filename == businessReportRunCatalogFilename(len(plan)+1) {
 			plan, err = extendBusinessReportRunCatalogPlan(plan)
+		}
+	}
+	if err == nil && isBusinessReportRunCatalogRelease(plan[len(plan)-1].Migration) {
+		filename, err = db.optionalReleaseFilename(ctx, len(plan)+1)
+		if err == nil && filename == nativeMRTrackerCatalogFilename(len(plan)+1) {
+			plan, err = extendNativeMRTrackerCatalogPlan(plan)
 		}
 	}
 	return db, plan, newCatalogAudit(plan), err

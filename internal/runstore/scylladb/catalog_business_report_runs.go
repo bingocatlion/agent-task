@@ -32,7 +32,11 @@ func isBusinessReportRunCatalogRelease(release executionstorage.Migration) bool 
 }
 
 func hasBusinessReportRunCatalog(audit executionstorage.Audit) bool {
-	return audit.Version > 0 && audit.Version == len(audit.History) && isBusinessReportRunCatalogRelease(audit.History[audit.Version-1])
+	return audit.Version > 0 && audit.Version == len(audit.History) && hasBusinessReportRunCatalogRelease(audit.History[audit.Version-1])
+}
+
+func hasBusinessReportRunCatalogRelease(release executionstorage.Migration) bool {
+	return isBusinessReportRunCatalogRelease(release) || isNativeMRTrackerCatalogRelease(release)
 }
 
 func extendBusinessReportRunCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

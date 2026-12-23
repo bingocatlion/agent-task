@@ -1,4 +1,4 @@
-name: Mantis ScyllaDB MR discovery and Insight compatibility QA
+name: Mantis ScyllaDB native MR delivery evidence QA
 
 on:
   push:
@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [scylla-insight-http, scylla-native-mr-discovery]
+        scenario: [scylla-insight-http, scylla-native-mr-discovery, scylla-native-mr-report]
     env:
-      SOURCE_COMMIT: 6f55ee9d540baaaaabe5862adf94a17719c4e8eb
+      SOURCE_COMMIT: e73b2f57fdc94896e87f1ad4266031dd671ce619
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -70,6 +70,13 @@ jobs:
                 .passed == 2 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == [] and
                 (.native_mr_lineages | length == 2 and (to_entries | all(.value == {"run": 1, "pass": 1}))) and
                 (.native_mr_auxiliary_tests | length == 2 and (to_entries | all(.value.pass)))' "$evidence/test-summary.json"
+              ;;
+            scylla-native-mr-report)
+              bash e2e/mantis/execution-scylladb-coverage-ci.sh "$evidence" native-mr-report
+              grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+              jq -e '.required_test_passed and
+                .required_test == "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence" and
+                .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$evidence/test-summary.json"
               ;;
           esac
           grep -Fx 'fixture_exit=0' "$evidence/status.txt"

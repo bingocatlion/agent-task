@@ -218,7 +218,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	}
 	older.Status = "succeeded"
 	older.Nodes[node].Status, older.Nodes[node].Attempt = "succeeded", 1
-	if err := store.PutRunAtRevision(older, older.Revision); err != nil {
+	if err := children.PutRunAtRevision(older, older.Revision); err != nil {
 		t.Fatalf("normal SQL settlement failed for the published child: %v", err)
 	}
 	if err := children.ReleaseRunLease(older.ID, owner, older.Generation); err != nil {
@@ -294,7 +294,7 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 		t.Fatalf("could not read the nested SQL parent: %v", err)
 	}
 	current.Nodes[node].Status, current.Nodes[node].Attempt = "running", 1
-	if err := store.PutRunAtRevision(current, current.Revision); err != nil {
+	if err := children.PutRunAtRevision(current, current.Revision); err != nil {
 		t.Fatalf("could not start the nested SQL parent node: %v", err)
 	}
 	leafWorkflow, found, err := store.WorkflowContext(ctx, childWorkflow.Nodes[0].SOPWorkflowID)
@@ -329,7 +329,27 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err != nil || !beforeDetach.LeaseUntil.After(grandchild.LeaseUntil) {
 		t.Fatalf("SQL lease renewal did not advance the deadline: %v", err)
 	}
+	beforeDetach.Nodes[leafNode].Status, beforeDetach.Nodes[leafNode].Attempt = "running", 1
+	taskStart := domain.RunEvent{ID: "sql-attached-child-start", RunID: grandchild.ID, NodeID: leafNode, Type: "node.started", Timestamp: time.Now().UTC()}
+	beforeDetach.Events = []domain.RunEvent{taskStart}
+	if err := children.PutRun(beforeDetach); err != nil {
+		t.Fatalf("could not persist work for the currently attached child: %v", err)
+	}
+	persisted, found := store.RunState(grandchild.ID)
+	if !found || persisted.Revision != beforeDetach.Revision+1 || persisted.Nodes[leafNode].Status != "running" ||
+		len(persisted.Events) != 1 || persisted.Events[0].ID != taskStart.ID {
+		t.Fatal("ordinary SQL read did not return the committed child progress")
+	}
+	stale := persisted
+	stale.Status = "succeeded"
+	staleAttempt := *persisted.Nodes[leafNode]
+	staleAttempt.Status = "succeeded"
+	stale.Nodes = map[string]*domain.NodeRun{leafNode: &staleAttempt}
+	stale.Events = append(slices.Clone(persisted.Events), domain.RunEvent{ID: "sql-detached-child-finish", RunID: grandchild.ID, Type: "run.succeeded", Timestamp: time.Now().UTC()})
 	setParentAttempt(2, "")
+	if err := children.PutRun(stale); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("worker committed a detached child outcome with its old lease: %v", err)
+	}
 	if _, err := children.ReadAttachedChildRun(ctx, current.ID, node, grandchildID, nestedOwner, current.Generation, 1); !errors.Is(err, runstore.ErrRunChildConflict) {
 		t.Fatalf("grandchild recovered after the ancestor attachment was detached: %v", err)
 	}
@@ -340,9 +360,11 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err := children.TryAcquireRunLease(grandchild.ID, replacement, grandchild.Generation, time.Minute); !errors.Is(err, runstore.ErrRunChildConflict) {
 		t.Fatalf("a detached grandchild granted a replacement SQL lease: %v", err)
 	}
-	if detached, err := store.RunWithNodes(grandchild.ID); err != nil || detached.Generation != grandchild.Generation ||
-		detached.OwnerInstanceID != nestedOwner || !detached.LeaseUntil.Equal(beforeDetach.LeaseUntil) {
-		t.Fatalf("fenced SQL lease operations changed the detached grandchild: %v", err)
+	if detached, found := store.RunState(grandchild.ID); !found || detached.Generation != grandchild.Generation ||
+		detached.OwnerInstanceID != nestedOwner || !detached.LeaseUntil.Equal(beforeDetach.LeaseUntil) ||
+		detached.Revision != persisted.Revision || detached.Status != "running" || len(detached.Events) != len(persisted.Events) ||
+		detached.Nodes[leafNode].Status != "running" {
+		t.Fatal("fenced writes changed the detached child, lease or event log")
 	}
 	if err := children.ReleaseRunLease(grandchild.ID, nestedOwner, grandchild.Generation); err != nil {
 		t.Fatalf("the prior worker could not relinquish its detached child lease: %v", err)
@@ -354,12 +376,36 @@ func testMySQLNativeFamilyChildLifecycle(t *testing.T, dsn string, target revers
 	if err := children.TryAcquireRunLease(grandchild.ID, replacement, grandchild.Generation, time.Minute); err != nil {
 		t.Fatalf("the replacement worker could not lease the reattached grandchild: %v", err)
 	}
-	if recovered, err := store.RunWithNodes(grandchild.ID); err != nil || recovered.OwnerInstanceID != replacement || recovered.Generation != grandchild.Generation+1 {
-		t.Fatalf("the reattached SQL lease did not advance its fencing generation: %v", err)
+	recovered, found := store.RunState(grandchild.ID)
+	if !found || recovered.OwnerInstanceID != replacement || recovered.Generation != grandchild.Generation+1 {
+		t.Fatal("the reattached SQL lease did not advance its fencing generation")
 	}
 	if err := children.RenewRunLease(grandchild.ID, nestedOwner, grandchild.Generation, time.Minute); !errors.Is(err, runstore.ErrRunLeaseLost) {
 		t.Fatalf("the previous SQL lease generation could still renew: %v", err)
 	}
+	if err := children.PutRun(stale); !errors.Is(err, runstore.ErrRunLeaseLost) {
+		t.Fatalf("the previous generation could overwrite its replacement's snapshot: %v", err)
+	}
+	if err := children.PutRunAtRevision(recovered, recovered.Revision-1); !errors.Is(err, runstore.ErrRunDecisionStale) {
+		t.Fatalf("the current worker could persist a stale graph revision: %v", err)
+	}
+	wrongChild := recovered
+	forgedNode := *recovered.Nodes[leafNode]
+	forgedNode.ChildRunID = "unpublished-fake-sql-child"
+	wrongChild.Nodes = map[string]*domain.NodeRun{leafNode: &forgedNode}
+	if err := children.PutRun(wrongChild); !errors.Is(err, runstore.ErrRunChildConflict) {
+		t.Fatalf("a snapshot update bypassed canonical child publication: %v", err)
+	}
+	recovered.Status, recovered.Nodes[leafNode].Status = "succeeded", "succeeded"
+	recovered.Events = append(recovered.Events, domain.RunEvent{ID: "sql-recovered-child-finish", RunID: grandchild.ID, Type: "run.succeeded", Timestamp: time.Now().UTC()})
+	if err := children.PutRunAtRevision(recovered, recovered.Revision); err != nil {
+		t.Fatalf("the replacement worker could not settle the reattached child: %v", err)
+	}
+	if settled, found := store.RunState(grandchild.ID); !found || settled.Status != "succeeded" || settled.Nodes[leafNode].Status != "succeeded" ||
+		settled.Revision != recovered.Revision+1 || len(settled.Events) != 2 || settled.Events[1].ID != "sql-recovered-child-finish" {
+		t.Fatal("SQL settlement did not preserve exactly the new outcome and event")
+	}
+	t.Log("mongo_native_family_sql_child_write=detached_and_stale_writes_refused_before_replacement_settlement")
 	t.Log("mongo_native_family_sql_child_lease=detached_lease_refused_and_generation_advanced")
 	var grandchildRows int
 	if err := target.admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+executionstorage.MongoMySQLLiveFamilyAttemptsTable+` a

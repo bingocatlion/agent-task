@@ -508,6 +508,7 @@ native_family_mysql_readbacks = 0
 native_family_sql_child_lifecycles = 0
 native_family_sql_grandchild_lifecycles = 0
 native_family_sql_child_leases = 0
+native_family_sql_child_writes = 0
 native_family_return_phases = []
 native_family_plan_failure = None
 expected_native_family_return_phases = ["frozen-plan", "typed-cli-plan", "late-source-rollback",
@@ -577,6 +578,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_grandchild_lifecycles += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_child_lease=detached_lease_refused_and_generation_advanced[ \t]*\n?", output):
                 native_family_sql_child_leases += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_child_write=detached_and_stale_writes_refused_before_replacement_settlement[ \t]*\n?", output):
+                native_family_sql_child_writes += 1
             if native_family_return and (match := native_family_return_phase.fullmatch(output)):
                 if match[1] in expected_native_family_return_phases:
                     native_family_return_phases.append(match[1])
@@ -633,6 +636,7 @@ passed = passed and native_family_mysql_readbacks == (1 if native_family_return 
 passed = passed and native_family_sql_child_lifecycles == (1 if native_family_return else 0)
 passed = passed and native_family_sql_grandchild_lifecycles == (1 if native_family_return else 0)
 passed = passed and native_family_sql_child_leases == (1 if native_family_return else 0)
+passed = passed and native_family_sql_child_writes == (1 if native_family_return else 0)
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
 if families and not family_return:
@@ -869,6 +873,7 @@ elif families:
             "agentflow/internal/executionstorage/mysql_mongodb_family_child_publication.go",
             "agentflow/internal/repo/mysql_mongodb_family_child_lifecycle.go",
             "agentflow/internal/repo/mysql_mongodb_family_child_lease.go",
+            "agentflow/internal/repo/mysql_mongodb_family_child_write.go",
         })
         cli_files.update(summarize_profile(directory / "cli-coverage.out", {
             native_family_codec, "agentflow/internal/repo/mysql_mongodb_family_readback.go",
@@ -922,6 +927,7 @@ if family_return:
         summary["native_family_sql_child_publication_without_authorization"] = native_family_sql_child_lifecycles == 1
         summary["native_family_sql_grandchild_publication_without_authorization"] = native_family_sql_grandchild_lifecycles == 1
         summary["native_family_sql_child_leases_fenced_without_authorization"] = native_family_sql_child_leases == 1
+        summary["native_family_sql_child_writes_fenced_without_authorization"] = native_family_sql_child_writes == 1
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

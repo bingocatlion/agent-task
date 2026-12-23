@@ -319,10 +319,29 @@
       "mr-older",
       "insight-empty",
       "insight-populated"
-    ]
+    ],
+    "first_result": "failure",
+    "first_failure_stage": "cli-build",
+    "reconstructed_platform_source_fix": "8addbdff",
+    "rerun": 51208357742,
+    "rerun_sha": "621d7b5021d63dad8600f0ce86f75fb7d1e9fb31"
   },
   "original_delivery_inverse_candidate": {
     "run": 51206714074,
-    "candidate_sha": "88040dda61afbd600738930bf314ded9e3f769c5"
+    "candidate_sha": "88040dda61afbd600738930bf314ded9e3f769c5",
+    "first_result": "failure",
+    "first_failure_stage": "cli-build",
+    "cleanup_exit": 0,
+    "reconstructed_platform_source_fix": "8addbdff",
+    "rerun": 51208356846,
+    "rerun_sha": "a2009c06fcc29c9988e094edb20380ff2be2be5d"
+  },
+  "evolution_sop_candidate": {
+    "run": 51208459257,
+    "candidate_sha": "64b3f0b31d419c93185f5ae7b936df581e8e42d0",
+    "tests": [
+      "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+      "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease"
+    ]
   }
 }

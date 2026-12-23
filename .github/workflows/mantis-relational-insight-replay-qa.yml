@@ -1,0 +1,54 @@
+name: Mantis Insight replay relational QA
+
+on:
+  push:
+    branches: [codex/mantis-relational-insight-replay-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  insight-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      SOURCE_COMMIT: 44d832cb0bc7dc90b93df4dbecdeb9ab46efdecd
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded workbench assets
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify Insight replay and HTTP ingestion on real relational databases
+        run: |
+          evidence="$RUNNER_TEMP/relational-insight-replay-evidence"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" insight-replay
+          grep -Fx "commit=$SOURCE_COMMIT" "$evidence/provenance.txt"
+          grep -Fx 'mode=insight-replay-contract' "$evidence/provenance.txt"
+          cmp -s "$evidence/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+          jq -e '.verified and (.passed | length == 5) and .failed == [] and .skipped == []' "$evidence/test-summary.json"
+      - name: Release the sanitized fixture evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: insight-replay-relational-verdict
+          path: |
+            ${{ runner.temp }}/relational-insight-replay-evidence/provenance.txt
+            ${{ runner.temp }}/relational-insight-replay-evidence/bootstrap.txt
+            ${{ runner.temp }}/relational-insight-replay-evidence/status.txt
+            ${{ runner.temp }}/relational-insight-replay-evidence/test-summary.json
+          if-no-files-found: ignore

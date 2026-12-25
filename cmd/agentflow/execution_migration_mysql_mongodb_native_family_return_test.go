@@ -195,6 +195,8 @@ func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureC
 	}
 	testMySQLNativeFamilyLegacyRuntimeRejected(t, target, receipt, mongoReverseFixtureSHA(first))
 	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
+	testMySQLNativeFamilyAPIAuthority(t, cli, target, original, planSHA, stageSHA, readback.RunReadbackSHA256, first)
+	t.Log("mongo_native_family_sql_api_authority=separate_decision_verified_with_accounts_locked")
 	testMySQLNativeFamilyRuntimeStartup(t, target, cli, fixtureDSN, mongoReader, original, planSHA, receipt, readback, mongoReverseFixtureSHA(first))
 }
 

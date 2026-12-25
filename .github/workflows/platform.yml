@@ -903,6 +903,8 @@ jobs:
                 jq -e '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
                   .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
                   .native_family_sql_handoff_authorized_with_runtime_locked and
+                  .native_family_sql_api_authority_verified and
+                  (.cli_files["agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go"].covered > 0) and
                   .native_family_sql_dedicated_runtime_session_verified and
                   .native_family_sql_dedicated_worker_process_verified and
                   .native_family_sql_dedicated_worker_business_verified and

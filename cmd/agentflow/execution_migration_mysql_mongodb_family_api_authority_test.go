@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"agentflow/internal/executionstorage"
+	executionmongo "agentflow/internal/runstore/mongodb"
+)
+
+func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, target reverseCandidateFixture,
+	original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA, stageSHA, readbackSHA string, workerReceipt []byte,
+) {
+	t.Helper()
+	const api = "'reverse_e2e_family_api'@'%'"
+	const apiID = "reverse_e2e_family_api@%"
+	const operator = "'reverse_e2e_handoff'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
+	table := executionstorage.MongoMySQLNativeFamilyAPIAuthorityTable
+	workerSHA := mongoReverseFixtureSHA(workerReceipt)
+	target.exec(t, executionstorage.MongoMySQLNativeFamilyAPIAuthorityDDL)
+	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY '"+rand.Text()+"' ACCOUNT LOCK")
+	target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+"."+table+" TO "+operator)
+
+	command := func(action, account, sha string, noSources bool) ([]byte, error) {
+		return offlineFamilyReturnFixtureCLI(t, cli, original, target, action, planSHA, noSources,
+			"-"+mongoReverseVerifiedStageFlag+"="+stageSHA,
+			"-"+mongoReverseTargetOperatorFlag+"=reverse_e2e_handoff@%",
+			"-"+mongoReverseTargetRuntimeFlag+"=reverse_e2e_runtime@%",
+			"-"+mongoNativeFamilyReadbackSHAFlag+"="+readbackSHA,
+			"-"+mongoNativeFamilyAPIAccountFlag+"="+account,
+			"-"+mongoNativeFamilyWorkerAuthFlag+"="+sha)
+	}
+	checkJournal := func(want int) {
+		t.Helper()
+		var count int
+		if err := target.admin.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil || count != want {
+			t.Fatalf("unexpected number of API authorization records: %d, %v", count, err)
+		}
+		awaitReverseCandidateFixtureClients(t, target.admin)
+	}
+	reject := func(action, account, sha string, noSources bool) {
+		t.Helper()
+		if body, err := command(action, account, sha, noSources); err == nil || len(body) != 0 {
+			t.Fatal("API authority accepted an invalid account, source or Worker receipt")
+		}
+	}
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+operator+" ACCOUNT UNLOCK")
+	reject(migrationMongoReverseAuthorize, apiID, strings.Repeat("0", 64), false)
+	reject(migrationMongoReverseAuthorize, "reverse_e2e_runtime@%", workerSHA, false)
+	reject(migrationMongoReverseAuthorize, apiID, workerSHA, true)
+	target.exec(t, "ALTER USER "+api+" ACCOUNT UNLOCK")
+	reject(migrationMongoReverseAuthorize, apiID, workerSHA, false)
+	target.exec(t, "ALTER USER "+api+" ACCOUNT LOCK")
+	checkJournal(0)
+
+	first, err := command(migrationMongoReverseAuthorize, apiID, workerSHA, false)
+	var receipt executionstorage.MongoMySQLNativeFamilyAPIAuthority
+	if err != nil || json.Unmarshal(first, &receipt) != nil || receipt.Kind != "mongodb-mysql-native-family-api-authority" ||
+		receipt.Version != 1 || receipt.APIAccount != apiID || receipt.WorkerAuthorizationSHA256 != workerSHA ||
+		receipt.ProjectID != original.Stage.ProjectID || receipt.VerifiedStageSHA256 != stageSHA || receipt.AuthorizedAt.IsZero() {
+		t.Fatalf("did not commit the independent locked API authority: %v", err)
+	}
+	if replay, err := command(migrationMongoReverseAuthorize, apiID, workerSHA, true); err != nil || !bytes.Equal(first, replay) {
+		t.Fatalf("exact API authority did not replay from the committed journal: %v", err)
+	}
+	reject(migrationMongoReverseAuthorize, "unbound_native_family_api@%", workerSHA, true)
+	checkJournal(1)
+	target.exec(t, "ALTER USER "+operator+" ACCOUNT LOCK")
+	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if verified, err := command(migrationMongoReverseHandoffVerify, apiID, workerSHA, true); err != nil || !bytes.Equal(verified, first) {
+		t.Fatalf("independent reader did not verify the exact API authority: %v", err)
+	}
+	var locked int
+	if err := target.admin.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM mysql.user WHERE
+		((User='reverse_e2e_family_api' OR User='reverse_e2e_runtime') AND Host='%') AND account_locked='Y'`).Scan(&locked); err != nil || locked != 2 {
+		t.Fatalf("API authorization changed a runtime account lock: %v", err)
+	}
+	awaitReverseCandidateFixtureClients(t, target.admin)
+}

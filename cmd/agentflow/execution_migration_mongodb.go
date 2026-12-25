@@ -79,6 +79,8 @@ const (
 	mongoReverseTargetRuntimeFlag    = "db-mongodb-reverse-mysql-runtime-account"
 	mongoReverseVerifiedStageFlag    = "db-mongodb-reverse-verified-stage-sha256"
 	mongoNativeFamilyReadbackSHAFlag = "db-mongodb-native-family-run-readback-sha256"
+	mongoNativeFamilyAPIAccountFlag  = "db-mongodb-native-family-api-account"
+	mongoNativeFamilyWorkerAuthFlag  = "db-mongodb-native-family-worker-authorization-sha256"
 )
 
 type mysqlMongoMigrationFlags struct {
@@ -109,6 +111,7 @@ type mysqlMongoMigrationFlags struct {
 	reverseTarget                                              executionstorage.MySQLReverseCandidate
 	reverseOperator, reverseRuntime, reverseVerifiedStage      string
 	nativeFamilyRunReadbackSHA                                 string
+	nativeFamilyAPIAccount, nativeFamilyWorkerAuthSHA          string
 }
 
 func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlags {
@@ -174,6 +177,8 @@ func registerMySQLMongoMigrationFlags(fs *flag.FlagSet) *mysqlMongoMigrationFlag
 	fs.StringVar(&settings.reverseRuntime, mongoReverseTargetRuntimeFlag, "", "exact dedicated MySQL reverse Worker runtime account")
 	fs.StringVar(&settings.reverseVerifiedStage, mongoReverseVerifiedStageFlag, "", "SHA-256 of the exact migration-mongodb-reverse-verify output including trailing newline")
 	fs.StringVar(&settings.nativeFamilyRunReadbackSHA, mongoNativeFamilyReadbackSHAFlag, "", "runReadbackSha256 from the independently verified native family SQL readback")
+	fs.StringVar(&settings.nativeFamilyAPIAccount, mongoNativeFamilyAPIAccountFlag, "", "separate locked MySQL API account for a verified native-family handoff")
+	fs.StringVar(&settings.nativeFamilyWorkerAuthSHA, mongoNativeFamilyWorkerAuthFlag, "", "exact previously authorized native-family Worker receipt SHA-256")
 	return &settings
 }
 
@@ -349,6 +354,10 @@ func validateMySQLMongoCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 		case mongoOfflineFamilyReturnFlag:
 			if action == migrationMongoReversePlan || isMySQLMongoReverseCandidateAction(action) || familySQLHandoff {
+				return
+			}
+		case mongoNativeFamilyAPIAccountFlag, mongoNativeFamilyWorkerAuthFlag:
+			if familySQLHandoff && action != migrationMongoReverseAbort {
 				return
 			}
 		case mongoNativeFamilyReadbackSHAFlag:

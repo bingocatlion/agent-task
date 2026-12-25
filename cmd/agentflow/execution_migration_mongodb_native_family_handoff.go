@@ -49,16 +49,31 @@ func (db executionDatabase) writeMySQLMongoNativeFamilyHandoff(ctx context.Conte
 	}
 	defer target.Close()
 	readback := repo.MySQLNativeFamilyHandoffReadback(settings.reverseVerifiedStage)
+	source := func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
+		return db.withMySQLMongoOfflineFamilySources(ctx, action, func(source *mongo.Database, mysql *sql.DB) error {
+			return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, source, mysql, original, settings.reverseStageSource, consume)
+		})
+	}
+	if settings.nativeFamilyAPIAccount != "" || settings.nativeFamilyWorkerAuthSHA != "" {
+		api := executionstorage.MongoMySQLNativeFamilyAPIAuthorityIntent{Handoff: intent,
+			APIAccount: settings.nativeFamilyAPIAccount, WorkerAuthorizationSHA256: settings.nativeFamilyWorkerAuthSHA}
+		var receipt executionstorage.MongoMySQLNativeFamilyAPIAuthority
+		if verify {
+			receipt, err = executionstorage.VerifyMongoMySQLNativeFamilyAPI(ctx, target, api, readback)
+		} else {
+			receipt, err = executionstorage.AuthorizeMongoMySQLNativeFamilyAPI(ctx, target, api, source, readback)
+		}
+		if err != nil {
+			return sanitizeMySQLMongoCLIError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
+	}
 	var receipt executionstorage.MongoMySQLReverseHandoffReceipt
 	if verify {
 		receipt, err = executionstorage.VerifyMongoMySQLNativeFamilyHandoff(ctx, target, intent, readback)
 	} else {
-		receipt, err = executionstorage.DecideMongoMySQLNativeFamilyHandoff(ctx, target, intent, action == migrationMongoReverseAuthorize,
-			func(ctx context.Context, consume func(executionstorage.MongoMySQLReverseCandidateInput, func(context.Context) error) error) error {
-				return db.withMySQLMongoOfflineFamilySources(ctx, action, func(source *mongo.Database, mysql *sql.DB) error {
-					return executionmongo.WithMySQLMongoOfflineFamilyReturn(ctx, source, mysql, original, settings.reverseStageSource, consume)
-				})
-			}, readback)
+		receipt, err = executionstorage.DecideMongoMySQLNativeFamilyHandoff(ctx, target, intent,
+			action == migrationMongoReverseAuthorize, source, readback)
 	}
 	if err != nil {
 		return sanitizeMySQLMongoCLIError(action, err)

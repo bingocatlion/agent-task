@@ -517,6 +517,7 @@ native_family_sql_runner_claims = 0
 native_family_sql_worker_restarts = 0
 native_family_sql_runner_daemon_runs = 0
 native_family_sql_handoffs = 0
+native_family_api_authorities = 0
 native_family_sql_runtime_sessions = 0
 native_family_sql_worker_processes = 0
 native_family_sql_worker_business = 0
@@ -564,7 +565,7 @@ alias_approval_concurrent = re.compile(
     r"receipt=(exact|different|unavailable) journal=(one_added|unchanged|unexpected|unavailable)\s*"
 )
 location = re.compile(
-    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|insight_alias_approval|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
+    r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_family_api_authority|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|insight_alias_approval|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
     r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
@@ -608,6 +609,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_runner_daemon_runs += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked[ \t]*\n?", output):
                 native_family_sql_handoffs += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_api_authority=separate_decision_verified_with_accounts_locked[ \t]*\n?", output):
+                native_family_api_authorities += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runtime_session=dedicated_worker_project_and_grants_verified[ \t]*\n?", output):
                 native_family_sql_runtime_sessions += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat[ \t]*\n?", output):
@@ -678,6 +681,7 @@ passed = passed and all(witness == native_family_runtime_witnesses for witness i
     native_family_sql_worker_restarts, native_family_sql_runner_daemon_runs,
 ))
 passed = passed and native_family_sql_handoffs == (1 if native_family_handoff else 0)
+passed = passed and native_family_api_authorities == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_runtime_sessions == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_processes == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_business == (1 if native_family_handoff else 0)
@@ -928,6 +932,7 @@ elif families:
                 "agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go",
                 "agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go",
                 "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
+                "agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go",
             }))
         else:
             test_targets.update({
@@ -991,6 +996,7 @@ if family_return:
         summary["native_family_sql_worker_restart_without_authorization"] = native_family_sql_worker_restarts == 1
         summary["native_family_sql_runner_daemon_without_authorization"] = native_family_sql_runner_daemon_runs == 1
         summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
+        summary["native_family_sql_api_authority_verified"] = native_family_api_authorities == 1
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["native_family_sql_dedicated_worker_process_verified"] = native_family_sql_worker_processes == 1
         summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1

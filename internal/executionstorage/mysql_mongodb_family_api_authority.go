@@ -182,6 +182,38 @@ func runMongoMySQLNativeFamilyAPIAuthority(ctx context.Context, db *sql.DB, i Mo
 	return current, nil
 }
 
+// An API receipt is outside the stage's business row projection. Recognize
+// that one journal only after validating its shape and binding to this stage.
+func auditMongoMySQLNativeFamilyAPIAuthority(ctx context.Context, tx *sql.Tx, stage MongoMySQLReverseCandidateReceipt) (bool, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)`, MongoMySQLNativeFamilyAPIAuthorityTable).Scan(&exists); err != nil || !exists {
+		return false, err
+	}
+	if err := checkMySQLReverseJournalTable(ctx, tx, MongoMySQLNativeFamilyAPIAuthorityTable); err != nil {
+		return false, err
+	}
+	var api MongoMySQLNativeFamilyAPIAuthority
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, tx, MongoMySQLNativeFamilyAPIAuthorityTable, &api)
+	if err != nil || !found {
+		return true, err
+	}
+	worker, found, err := readMongoMySQLReverseHandoffReceipt(ctx, tx)
+	if err != nil || !found || !validMongoMySQLReverseHandoffReceipt(worker) || !worker.RuntimeWriterAuthorized ||
+		!mongoMySQLDecisionMatchesStage(worker, stage) {
+		return false, ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+	digest, err := mysqlReverseReceiptSHA256(worker)
+	if err != nil || api.Kind != mongoMySQLNativeFamilyAPIAuthorityKind || api.Version != 1 ||
+		api.ProjectID != worker.Source.ProjectID || api.CandidateIdentitySHA256 != worker.CandidateIdentitySHA256 ||
+		api.VerifiedStageSHA256 != worker.VerifiedStageSHA256 || api.WorkerAuthorizationSHA256 != digest ||
+		api.AuthorizedAt.IsZero() || api.AuthorizedAt.Before(worker.DecidedAt) || !mysqlReverseCandidateAccount(api.APIAccount) ||
+		slices.Contains([]string{worker.RuntimeAccount, worker.OperatorAccount, worker.StageWriterAccount, worker.StageReaderAccount}, api.APIAccount) {
+		return false, ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+	return true, nil
+}
+
 func checkMongoMySQLNativeFamilyAPIOperator(ctx context.Context, q mysqlReverseQueries,
 	i MongoMySQLNativeFamilyAPIAuthorityIntent, authorize bool,
 ) error {

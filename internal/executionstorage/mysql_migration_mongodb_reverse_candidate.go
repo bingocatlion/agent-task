@@ -489,7 +489,17 @@ func verifyMongoMySQLCandidateReceipt(ctx context.Context, tx *sql.Tx,
 	if err := matchMongoMySQLReturnIssueCatalog(nativeCatalog, receipt.Source.Format); err != nil {
 		return err
 	}
-	if err := checkMongoMySQLCandidateClosure(ctx, tx, relations, false, nativeCatalog); err != nil {
+	var auditedMetadata []string
+	if receipt.Source.Format == MongoMySQLReverseNativeFamilyFormat {
+		apiJournal, err := auditMongoMySQLNativeFamilyAPIAuthority(ctx, tx, receipt)
+		if err != nil {
+			return err
+		}
+		if apiJournal {
+			auditedMetadata = append(auditedMetadata, MongoMySQLNativeFamilyAPIAuthorityTable)
+		}
+	}
+	if err := checkMongoMySQLCandidateClosure(ctx, tx, relations, false, nativeCatalog, auditedMetadata...); err != nil {
 		return err
 	}
 	digest, counts, err := digestMySQLReverseBoundRows(ctx, tx, relations, receipt.Source.DigestBinding(receipt.MongoSnapshotSHA256))
@@ -546,11 +556,13 @@ func validMongoMySQLReverseManifest(proof MongoMySQLReverseSourceProof, counts m
 	}
 }
 
-func checkMongoMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, newStage, nativeCatalog bool) error {
+func checkMongoMySQLCandidateClosure(ctx context.Context, tx *sql.Tx, relations []mysqlReverseRelation, newStage, nativeCatalog bool,
+	auditedMetadata ...string,
+) error {
 	if nativeCatalog {
-		return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage, mongoMySQLReturnIssueSchemaTable)
+		auditedMetadata = append(auditedMetadata, mongoMySQLReturnIssueSchemaTable)
 	}
-	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage)
+	return checkMySQLReverseCandidateJournalClosure(ctx, tx, relations, mongoMySQLReverseCandidateJournal, newStage, auditedMetadata...)
 }
 
 func checkMongoMySQLCandidateFence(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, staging, writing bool, format int) error {

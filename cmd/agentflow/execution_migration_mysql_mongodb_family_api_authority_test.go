@@ -112,6 +112,7 @@ func mongoFamilyAPIAuthorityFailure(err error) string {
 		{"the exact ordinary runtime account", "locked-account"},
 		{"privileges outside its operation role", "operator-grants"},
 		{"readback", "destination-readback"},
+		{"conflicting existing rows", "destination-readback"},
 		{"cannot be used with", "cli-flags"},
 		{"check the original", "original-source"},
 		{"execution MySQL migration lock", "migration-lock"},

@@ -40,11 +40,14 @@ func ExportMySQLScyllaFrozenInsightReplayEvidence(ctx context.Context, candidate
 	if err != nil || digest != approvedSHA {
 		return zero, errors.New("ScyllaDB Insight replay evidence differs from the approved coverage SHA-256")
 	}
-	target, err := openMySQLScyllaTarget(ctx, candidate, intent.TargetIdentitySHA256, readerPassword, false)
+	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, intent.TargetIdentitySHA256)
 	if err != nil {
 		return zero, err
 	}
 	defer target.close()
+	if err := target.requireUndecidedReportCutover(ctx, nil); err != nil {
+		return zero, err
+	}
 	source, err := openSource(ctx)
 	if err != nil {
 		return zero, err
@@ -62,6 +65,9 @@ func ExportMySQLScyllaFrozenInsightReplayEvidence(ctx context.Context, candidate
 			if coverage != approved.Coverage {
 				return errors.New("ScyllaDB frozen Insight source roster differs from its approved coverage")
 			}
+			if err := target.checkDecisionOffline(ctx); err != nil {
+				return err
+			}
 			stage, history, err := target.readFrozenReportArchive(ctx, intent, plan)
 			if err != nil {
 				return err
@@ -74,6 +80,9 @@ func ExportMySQLScyllaFrozenInsightReplayEvidence(ctx context.Context, candidate
 			}
 			identities, err := executionstorage.ProjectFrozenInsightExecutionIdentities(intent.ProjectID, roster, history.Insight, coverage, true)
 			if err != nil {
+				return err
+			}
+			if err := target.requireUndecidedReportCutover(ctx, nil); err != nil {
 				return err
 			}
 			if err := checkFence(ctx); err != nil {

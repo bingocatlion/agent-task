@@ -148,7 +148,6 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 		t.Fatalf("independent ScyllaDB Insight preflight did not bind the complete original roster: %v", err)
 	}
 	checkReport := verifyScyllaHistoricalReportHTTP(t, f, coverageBytes)
-	checkEvidence := verifyScyllaFrozenInsightReplayEvidence(t, f, coverage, coverageBytes)
 	setUnusedRevocation := func(value any) {
 		t.Helper()
 		f.unfreezeSource(t)
@@ -157,10 +156,8 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	}
 	setUnusedRevocation("2026-10-13 00:00:00.000")
 	checkReport(true, false)
-	checkEvidence("roster differs from its approved coverage")
 	setUnusedRevocation(nil)
 	checkReport(true, true)
-	checkEvidence("")
 
 	ledger := f.table("mysql_issue_dispatch_imports")
 	attemptID := fmt.Sprintf("%d:%s:1", len(scyllaDispatchRecoveryTask), scyllaDispatchRecoveryTask)
@@ -172,7 +169,6 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	update := "UPDATE " + ledger + " SET payload=? WHERE issue_id=? AND kind=1 AND entry_id=?"
 	f.query(t, update, tampered, scyllaDispatchRecoveryIssue, attemptID)
 	checkReport(false, false)
-	checkEvidence("native Issue dispatch ledger differs")
 	if _, raw, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, ""); err == nil || len(raw) != 0 ||
 		!strings.Contains(err.Error(), "native Issue dispatch ledger differs") {
 		t.Fatalf("v2 historical report verifier accepted altered original dispatch evidence: %v", err)
@@ -192,6 +188,14 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
 	f.sealStaging(t)
 	verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
+	checkEvidence := verifyScyllaFrozenInsightReplayEvidence(t, f, coverage, coverageBytes)
+	setUnusedRevocation("2026-10-13 00:00:00.000")
+	checkEvidence("roster differs from its approved coverage")
+	setUnusedRevocation(nil)
+	f.query(t, update, tampered, scyllaDispatchRecoveryIssue, attemptID)
+	checkEvidence("native Issue dispatch ledger differs")
+	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
+	checkEvidence("")
 	const abort = string(scylladb.AbortMySQLScyllaHandoff)
 	wrong := f.intent
 	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)
@@ -205,7 +209,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.assertReplay(t, abort, raw)
 	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
 	f.assertSourceFrozen(t)
-	checkEvidence("requires an undecided offline archive")
+	checkEvidence("requires an undecided offline candidate")
 	f.unfreezeSource(t)
 	mysqlExecFixture(t, f.sourceAdmin, "UPDATE projects SET name='source resumed after archive abort' WHERE id=?", f.intent.Stage.ProjectID)
 	checkReport(false, false)

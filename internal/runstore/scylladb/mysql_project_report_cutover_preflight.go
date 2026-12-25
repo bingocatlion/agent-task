@@ -44,7 +44,7 @@ func VerifyMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQ
 		return zero, err
 	}
 	defer target.close()
-	if err := target.requireUndecidedReportCutover(ctx, intent); err != nil {
+	if err := target.requireUndecidedReportCutover(ctx, &intent); err != nil {
 		return zero, err
 	}
 	source, err := openSource(ctx)
@@ -64,7 +64,7 @@ func VerifyMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQ
 			if err := target.requireEmptyNativeInsight(ctx); err != nil {
 				return err
 			}
-			if err := target.requireUndecidedReportCutover(ctx, intent); err != nil {
+			if err := target.requireUndecidedReportCutover(ctx, &intent); err != nil {
 				return err
 			}
 			if err := checkSource(ctx); err != nil {
@@ -80,13 +80,13 @@ func VerifyMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQ
 	return receipt, nil
 }
 
-func (target *mySQLScyllaTarget) requireUndecidedReportCutover(ctx context.Context, intent MySQLScyllaHandoffIntent) error {
-	decision, err := target.checkHandoff(ctx, &intent, "")
+func (target *mySQLScyllaTarget) requireUndecidedReportCutover(ctx context.Context, intent *MySQLScyllaHandoffIntent) error {
+	decision, err := target.checkHandoff(ctx, intent, "")
 	if err != nil {
 		return err
 	}
 	if decision.Kind != "" {
-		return errors.New("ScyllaDB report cutover preflight requires an undecided offline candidate")
+		return errors.New("ScyllaDB report cutover requires an undecided offline candidate")
 	}
 	return nil
 }

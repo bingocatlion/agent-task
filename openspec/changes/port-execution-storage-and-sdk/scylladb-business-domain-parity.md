@@ -128,6 +128,6 @@ dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。�
 
 ### 原始 Insight 重放证据
 
-`migration-scylladb-insight-replay-evidence` 使用原项目、批次和两库身份，并要求 `-db-scylladb-report-history`。通过 `-db-scylladb-insight-coverage-file` 和 `-db-scylladb-insight-coverage-sha256` 固定独立覆盖回执。命令只接受原 MySQL 持久停写、ScyllaDB 候选尚未决策、且目录和归档与批准回执一致的批次。
+`migration-scylladb-insight-replay-evidence` 使用原项目、批次和两库身份，并要求 `-db-scylladb-report-history`。通过 `-db-scylladb-insight-coverage-file` 和 `-db-scylladb-insight-coverage-sha256` 固定独立覆盖回执。命令要求原 MySQL 持久停写。ScyllaDB 候选须已禁用暂存账号、撤销写权限并排空连接，且尚未作出切换决定。独立账号重新核对目录与归档后导出。
 
 导出保留含未使用来源的完整清册、原记录键、原外部执行键和逐条事实摘要。ScyllaDB 与 MongoDB 对运行起止时间、状态、用量和用户归属采用同一口径。输出仅包含身份和摘要，不包含来源密钥、用户映射表或执行正文。它为后续来源别名审核提供原始证据。仍需独立核对新来源归属并审批映射，然后才能跨来源合并相同执行。

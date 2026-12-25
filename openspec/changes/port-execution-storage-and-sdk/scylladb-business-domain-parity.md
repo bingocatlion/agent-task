@@ -220,7 +220,11 @@ v30 目录使用 `install-scylladb-cutover-business-domains` 显式安装。保�
 
 以独立核对的 v33 回执为前置，运行 `install-scylladb-cutover-insight` 安装 v34 至 v38。离线初始化 Insight 历史序列与项目来源清册，运行 `verify-scylladb-cutover-insight` 核对来源、分桶与迁移回执，再将运行环境的回执摘要切换为 v38。API 增授 Insight 来源、来源哈希、按项目来源及项目来源清册四张表的 `MODIFY`。v38 允许使用当前项目权限注册新来源，并按来源上报、重放、撤销与保留已收记录。旧来源凭据留在原冻结档案；新增记录与归档记录的联合聚合继续按现有权限方案接入。
 
+v38 的原生进程覆盖率复验完成。报告阶段使用认证 ScyllaDB、两套 MySQL 和真实 Runner，安装、上报、重放、撤销和重启断言通过，夹具已清理。专项采集确认 v38 安装函数覆盖 4/6 条语句，维护命令入口覆盖 26/32 条。整仓覆盖率另行验收。 [专项覆盖率回执](scylladb-cutover-v38-coverage-51847679325-receipt.json)
+
 `install-scylladb-cutover-native-report` 和 `verify-scylladb-cutover-native-report` 使用独立核对的 v38 回执安装并复核 v39 至 v42。迁入 Run 的坐标、项目、操作标识和原始来源从已批准的归档提取，并用原发布回执和 Run 别名复核。通过核对的迁入 Run 保留原 ID，与原生 Run 分开计入各自清册。迁入记录缺失、漂移或夹带未批准来源时拒绝回填。原生 Run 清册覆盖旧命令与新增命令；MR 发现、观测和 Tracker 使用正式原生目录。启写需要 v42 回执摘要及新的限定表授权。归档和原生事实的联合聚合需要单独验收。
+
+v42 首次真库复验完成安装、独立核验、API 和 Worker 重启及清册回填。最后一个 Runner 重启步骤因夹具未传入原绑定配置而退出，夹具清理完成。复验补回原启动配置，继续核对原 Runner ID，并执行新的真实运行及审批。 [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/51850306209/job/160301306068)
 
 回填前先用已批准的原始 Run 和 Issue 清册核对迁入记录的归属。普通目录的 Run 回填会拒绝带 MySQL 来源的命令，原生 Issue 读取也会拒绝已有迁入尝试的需求。回切目录需要以核验后的原始清册区分迁入事实与新增原生事实：已证明的迁入事实保留原身份并从历史来源计入，迁入记录与清册不符时拒绝整次回填或读取。新增原生记录沿用现有清册和 Tracker 检查。同一 Issue 同时含迁入和原生尝试时，两者均须核验，且保留各自的 Run ID。
 

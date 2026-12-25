@@ -680,8 +680,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		verifyNativeCensus(historical[len(historical)-1])
 		runnerCmd = exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "v29-cutover",
 			"-state", runnerState, "-workspace", workspace, "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
-		runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-		runner = startCutoverFixtureProcess(t, runnerCmd, redact)
+		// Keep the normal bootstrap configuration on restart. Its one-time
+		// code was consumed at initial registration; the saved session must resume.
+		runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
+		runner = startCutoverFixtureProcess(t, runnerCmd, reverseHandoffFixtureRedactor([]string{bind.Code}))
 		awaitCutoverFixture(t, ctx, "Runner reconnected to the pinned v42 runtime", func() bool {
 			runner.runningLog(t)
 			var listed []domain.Runner

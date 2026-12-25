@@ -1,0 +1,49 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "scylladb-report-cutover-preflight-passed",
+  "source_commit": "9b2eb7677fe108530babff47bd8a4fbe62024b46",
+  "workflow_commit": "174af8f66ba860037585f18ce2861072a0a736ef",
+  "run": 51789461558,
+  "job": 160107178001,
+  "artifact": 17849989189,
+  "reported_artifact_zip_sha256": "65c427644cd1e85e6b687871b90ec11ba68a363bf4134ae6eaaf37650c01abd3",
+  "binary_sha256": {
+    "mantis-execution": "dedd8b624d01ab685ff92df7b2118228a281b95c28e92c2947ea1aa0614672ee",
+    "agentflow.test": "d24ad0b57980819e596b6b82e3faa299c7687c9267037493bbf539efba2ec68b"
+  },
+  "scope": "Linux arm64 hosted CI, real frozen MySQL and authenticated TLS ScyllaDB RF1",
+  "test_duration_seconds": {
+    "TestMySQLScyllaProjectMigrationOffline": 8.25,
+    "TestMySQLScyllaIssueDispatchReportHistory": 13.42
+  },
+  "verified": [
+    "Approved coverage digest, verified stage, complete source census and exact candidate offline projection",
+    "A user outside the migrated project and an incorrect coverage digest were rejected",
+    "Changing a repository timestamp outside the typed report view changed both original SQL and delivery digests",
+    "Restoring the exact nullable SQL values restored the original preflight bytes",
+    "Original writer remained fenced and no terminal decision or candidate writer was authorized by preflight",
+    "Frozen MR and Insight HTTP, v2 archive and abort/source resumption, and v1 stage coverage still passed"
+  ],
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "previous_fixture_attempt": {
+    "run": 51788730165,
+    "job": 160104872707,
+    "failure": "Fixture initially scanned a nullable repository timestamp into time.Time. Retry preserves both exact nullable values."
+  },
+  "evidence_sha256": {
+    "provenance.txt": "5bd6b8a420c6cf60e64926ad56ee557e487694a3edd2d8d7b1bed2b0d98dec88",
+    "fixture/test.log": "31d500742aa32f97aedb31fcf7f80c1158e26ecdad15072f1f01ffd1168d620b",
+    "fixture/fixture.log": "96570ead82329b6426b5182682877db537b0470c8f5a84813f9f5881f55ff0c7",
+    "fixture/cleanup.log": "38f446e81f806cf979a65697b0168d5886e34945b3df3358a7097abd89346b7f",
+    "fixture-v2/test.log": "6aadbbead6b4d5ad50530bc9db576e2d2a274853b0aec723cbca284c00cd2212",
+    "fixture-v2/fixture.log": "7498e8381e6f53ddb703d89c34629714d7ed803d459a0c5727354012420b6fc7",
+    "fixture-v2/cleanup.log": "4595fb502486695ada042bfec932fedffbead852f33d4028e5915eef66b72669"
+  },
+  "remaining": [
+    "Approved terminal cutover and authorized first write",
+    "Live reporting with migrated identity and lineage, reconciliation and reverse migration",
+    "Integrated release coverage and three-physical-host RF3 capacity and recovery"
+  ]
+}

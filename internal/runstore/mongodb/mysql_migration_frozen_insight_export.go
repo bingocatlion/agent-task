@@ -9,8 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
-	"unicode/utf8"
 
 	"agentflow/internal/executionstorage"
 
@@ -28,14 +26,7 @@ type MySQLMongoFrozenInsightIdentityExport struct {
 	TargetWriteAuthorized  bool                                             `json:"targetWriteAuthorized"`
 }
 
-type MySQLMongoFrozenInsightExecutionIdentity struct {
-	SourceID            string `json:"sourceId"`
-	RecordKey           string `json:"recordKey"`
-	ExecutionKey        string `json:"executionKey"`
-	RecordID            string `json:"recordId"`
-	ExternalExecutionID string `json:"externalExecutionId"`
-	ReplayFactsSHA256   string `json:"replayFactsSha256,omitempty"`
-}
+type MySQLMongoFrozenInsightExecutionIdentity = executionstorage.FrozenInsightExecutionIdentity
 
 // ExportMySQLMongoFrozenInsightIdentities replays independently approved
 // coverage before disclosing the original source and execution identities.
@@ -83,7 +74,7 @@ func exportMySQLMongoFrozenInsightIdentities(ctx context.Context, db *mongo.Data
 	_, err = r.read(ctx, true, nil, func(stage mysqlMongoVerifiedStage, coverage executionstorage.MySQLMongoFrozenInsightCoverage,
 		roster []executionstorage.MySQLMongoFrozenInsightSource,
 	) error {
-		executions, err := frozenInsightExecutionIdentities(intent.ProjectID, roster, stage.proof.history.Insight, coverage, version == 2)
+		executions, err := executionstorage.ProjectFrozenInsightExecutionIdentities(intent.ProjectID, roster, stage.proof.history.Insight, coverage, version == 2)
 		if err != nil {
 			return err
 		}
@@ -97,60 +88,4 @@ func exportMySQLMongoFrozenInsightIdentities(ctx context.Context, db *mongo.Data
 		return zero, err
 	}
 	return result, nil
-}
-
-func frozenInsightExecutionIdentities(projectID string, roster []executionstorage.MySQLMongoFrozenInsightSource,
-	history []executionstorage.MySQLMongoHistoricalInsight, coverage executionstorage.MySQLMongoFrozenInsightCoverage, includeReplayEvidence bool,
-) ([]MySQLMongoFrozenInsightExecutionIdentity, error) {
-	if roster == nil || len(roster) != coverage.SourceCount || len(history) != coverage.ExecutionCount {
-		return nil, errors.New("frozen Insight identity export differs from the approved roster or execution counts")
-	}
-	sources := make(map[string]struct{}, len(roster))
-	var previousSource string
-	for _, source := range roster {
-		if includeReplayEvidence && (!validFrozenInsightIdentity(source.ID) || strings.TrimSpace(source.ID) != source.ID || source.ID <= previousSource) {
-			return nil, errors.New("frozen Insight identity export requires unique ordered original sources")
-		}
-		sources[source.ID] = struct{}{}
-		previousSource = source.ID
-	}
-	identities := make([]MySQLMongoFrozenInsightExecutionIdentity, 0, len(history))
-	var executionKeys map[string]struct{}
-	if includeReplayEvidence {
-		executionKeys = make(map[string]struct{}, len(history))
-	}
-	var previousRecord string
-	for _, record := range history {
-		row := record.Observation
-		if _, ok := sources[row.SourceID]; !ok {
-			return nil, errors.New("frozen Insight execution refers to a source outside the verified roster")
-		}
-		identity := MySQLMongoFrozenInsightExecutionIdentity{
-			SourceID: row.SourceID, RecordKey: row.ID, ExecutionKey: record.ExecutionKey,
-			RecordID: row.Value.ID, ExternalExecutionID: row.Value.ExternalExecutionID,
-		}
-		if includeReplayEvidence {
-			if row.ProjectID != projectID || !validFrozenInsightIdentity(row.Value.ID) || !validFrozenInsightIdentity(row.Value.ExternalExecutionID) ||
-				row.ID != insightKey(row.SourceID, row.Value.ID) || record.ExecutionKey != insightKey(row.SourceID, row.Value.ExternalExecutionID) ||
-				row.ID <= previousRecord {
-				return nil, errors.New("frozen Insight export requires exact source-bound record and execution keys")
-			}
-			if _, found := executionKeys[record.ExecutionKey]; found {
-				return nil, errors.New("frozen Insight export contains a duplicate original execution key")
-			}
-			executionKeys[record.ExecutionKey] = struct{}{}
-			previousRecord = row.ID
-			var err error
-			identity.ReplayFactsSHA256, err = frozenInsightReplayFactsDigest(row)
-			if err != nil {
-				return nil, err
-			}
-		}
-		identities = append(identities, identity)
-	}
-	return identities, nil
-}
-
-func validFrozenInsightIdentity(value string) bool {
-	return strings.TrimSpace(value) != "" && len(value) <= 256 && !strings.ContainsRune(value, 0) && utf8.ValidString(value)
 }

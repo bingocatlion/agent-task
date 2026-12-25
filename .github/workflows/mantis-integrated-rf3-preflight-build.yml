@@ -1,8 +1,8 @@
-name: MongoDB execution dispatch capacity binaries
+name: Mantis integrated RF3 preflight capacity binaries
 
 on:
   push:
-    branches: [codex/mantis-mongodb-dispatch-capacity-binaries]
+    branches: [codex/mantis-integrated-rf3-preflight-build]
 
 permissions:
   contents: read
@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: db6e44fbf75937bd3b8eef14b7adb43c2d7d037a
+            commit: 4947f877eb1790eea664f40ba690777ec1ff004e
           - arm: candidate
-            commit: b8eeafdd8e9f452093a8838a7a0986c7828f8ee5
+            commit: ebb12775d1065e7ba0670abf8332645cae029514
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}
@@ -81,7 +81,7 @@ jobs:
       - name: Publish the exact Linux capacity binaries
         uses: actions/upload-artifact@v7
         with:
-          name: mantis-linux-amd64-mongodb-reservations-${{ matrix.arm }}-binaries
+          name: mantis-linux-amd64-integrated-rf3-${{ matrix.arm }}-binaries
           path: ${{ runner.temp }}/mantis-capacity-artifact
           compression-level: 0
           if-no-files-found: error

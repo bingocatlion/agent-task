@@ -11,7 +11,7 @@ import (
 )
 
 func (target *mySQLScyllaTarget) checkCutoverRuntimeRoles(ctx context.Context, runtime *gocql.Session,
-	decision MySQLScyllaCutoverDecision, auditorRole, service string,
+	decision MySQLScyllaCutoverDecision, auditorRole, service string, catalogVersion int,
 ) error {
 	state, plan := target.recommission, decision.Plan
 	if state == nil || state.writer != nil || state.worker != nil || target.handoff == nil ||
@@ -34,6 +34,10 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeRoles(ctx context.Context, r
 	switch service {
 	case "api":
 		role, expected = plan.APIRole, api
+		if catalogVersion == scyllaCutoverBusinessScopeVersion {
+			expected.ModifyTables = append(expected.ModifyTables, businessDomainTable, businessDomainHistoryTable,
+				businessDomainProjectCandidatesTable, businessReportProjectTable, businessReportIssueTable)
+		}
 	case "worker":
 		role, expected = plan.WorkerRole, worker
 	default:

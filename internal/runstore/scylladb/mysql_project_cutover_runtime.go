@@ -30,7 +30,8 @@ func cutoverRuntimeAudit(ctx context.Context, session *gocql.Session, keyspace s
 	scope, ok := ctx.Value(cutoverAuditKey{}).(cutoverAuditScope)
 	if !ok || session == nil || scope.session != session || scope.keyspace != keyspace ||
 		scope.lifetime.Err() != nil || ctx.Err() != nil ||
-		scope.audit.Version != scyllaProjectCutoverCatalogVersion && scope.audit.Version != scyllaCutoverBusinessDomainVersion ||
+		scope.audit.Version != scyllaProjectCutoverCatalogVersion && scope.audit.Version != scyllaCutoverBusinessDomainVersion &&
+			scope.audit.Version != scyllaCutoverBusinessScopeVersion ||
 		scope.audit.TargetVersion != scope.audit.Version {
 		return executionstorage.Audit{}, false
 	}
@@ -90,7 +91,7 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	var catalog scyllaProjectCutoverCatalog
 	var extension scyllaCutoverCatalogExtension
 	if verifiedBusinessDomainSHA256 != "" {
-		catalog, extension, err = target.verifyCutoverBusinessDomainCatalog(ctx, verifiedCutoverSHA256, verifiedBusinessDomainSHA256)
+		catalog, extension, err = target.verifyCutoverBusinessReportCatalog(ctx, verifiedCutoverSHA256, verifiedBusinessDomainSHA256)
 	} else {
 		catalog, err = target.loadProjectCutoverCatalog(ctx)
 	}
@@ -117,7 +118,7 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 		}
 	}()
 	checkRoles := func(ctx context.Context) error {
-		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service)
+		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service, extension.appliedVersion())
 	}
 	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		audit, err := inspectCutoverRuntimeCatalog(ctx, runtime, cfg.Keyspace, *target.cutoverCatalog, extension)
@@ -257,18 +258,25 @@ func inspectCutoverRuntimeCatalog(ctx context.Context, runtime *gocql.Session, k
 	if err != nil {
 		return executionstorage.Audit{}, err
 	}
-	if extension.enabled {
+	switch extension.target {
+	case scyllaCutoverBusinessDomainVersion:
 		plan, err = appendBusinessDomainCatalogRelease(plan)
-		if err != nil {
-			return executionstorage.Audit{}, err
-		}
+	case scyllaCutoverBusinessScopeVersion:
+		plan, err = readCutoverBusinessScopePlan()
+	}
+	if err != nil {
+		return executionstorage.Audit{}, err
 	}
 	db := catalogDB{session: runtime, keyspace: keyspace}
 	state, err := db.inspect(ctx, plan)
 	if err != nil || state.audit.Version != len(plan) || len(state.audit.Attempts) != 0 ||
-		state.audit.History[scyllaProjectCutoverCatalogVersion-1].BatchID != catalog.record.batch ||
-		extension.enabled && state.audit.History[scyllaCutoverBusinessDomainVersion-1] != extension.receipt("").Release {
+		state.audit.History[scyllaProjectCutoverCatalogVersion-1].BatchID != catalog.record.batch {
 		return executionstorage.Audit{}, errors.New("runtime cannot confirm the authorized ScyllaDB release")
+	}
+	for _, row := range extension.records {
+		if state.audit.History[row.version-1] != cutoverReportReceiptRelease(row).Release {
+			return executionstorage.Audit{}, errors.New("runtime cannot confirm the authorized ScyllaDB report release")
+		}
 	}
 	return state.audit, nil
 }
@@ -357,15 +365,15 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 		return errors.New("cutover candidate identity or role inventory changed")
 	}
 	var catalog scyllaProjectCutoverCatalog
-	if extension.enabled {
-		reportPlan, planErr := readCutoverBusinessDomainPlan()
+	if extension.target != 0 {
+		reportPlan, planErr := readCutoverBusinessScopePlan()
 		if planErr != nil {
 			return planErr
 		}
 		var found scyllaCutoverCatalogExtension
-		catalog, found, err = target.readCutoverBusinessDomainState(ctx, reportPlan)
-		if err != nil || found != extension {
-			return errors.New("ScyllaDB cutover business domain release changed")
+		catalog, found, err = target.readCutoverBusinessReportState(ctx, reportPlan[:extension.target])
+		if err != nil || !found.same(extension) {
+			return errors.New("ScyllaDB cutover business report release changed")
 		}
 	} else {
 		catalog, err = target.loadProjectCutoverCatalog(ctx)
@@ -378,18 +386,23 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 		return err
 	}
 	expected := plan.Tables
-	if extension.tableID != (gocql.UUID{}) {
-		if slices.ContainsFunc(expected, func(table MySQLScyllaCutoverTable) bool {
-			return table.ID == extension.tableID || table.Name == businessDomainTable
-		}) {
-			return errors.New("ScyllaDB cutover report directory must have a distinct table identity")
+	if len(extension.tables) != 0 {
+		expected = slices.Clone(expected)
+		for _, added := range extension.tables {
+			if added.ID == catalog.tableID || slices.ContainsFunc(expected, func(table MySQLScyllaCutoverTable) bool {
+				return table.ID == added.ID || table.Name == added.Name
+			}) {
+				return errors.New("ScyllaDB cutover report tables must have distinct identities")
+			}
+			expected = append(expected, added)
 		}
-		expected = append(slices.Clone(expected), MySQLScyllaCutoverTable{Name: businessDomainTable, ID: extension.tableID})
 		slices.SortFunc(expected, func(a, b MySQLScyllaCutoverTable) int { return strings.Compare(a.Name, b.Name) })
-		var key string
-		query := "SELECT catalog FROM " + qualifiedTable(plan.Keyspace, businessDomainTable) + " LIMIT 1"
-		if err := target.runs.query(ctx, query).Consistency(gocql.LocalQuorum).Scan(&key); !errors.Is(err, gocql.ErrNotFound) {
-			return errors.New("ScyllaDB cutover business domain directory is not empty before assignment release")
+		if extension.appliedVersion() < scyllaCutoverBusinessScopeVersion {
+			var key string
+			query := "SELECT catalog FROM " + qualifiedTable(plan.Keyspace, businessDomainTable) + " LIMIT 1"
+			if err := target.runs.query(ctx, query).Consistency(gocql.LocalQuorum).Scan(&key); !errors.Is(err, gocql.ErrNotFound) {
+				return errors.New("ScyllaDB cutover business domain directory is not empty before the scope catalog is applied")
+			}
 		}
 	}
 	slices.SortFunc(current, func(a, b MySQLScyllaCutoverTable) int { return strings.Compare(a.Name, b.Name) })
@@ -397,19 +410,20 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 		return errors.New("cutover physical table identities changed")
 	}
 	scan := baseline.scan()
-	extensionSeen := false
+	extensionSeen := make(map[int]bool, len(extension.records))
 	_, err = target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, baseline.format,
 		baseline.tables, func(table string, columns []string, cells []reverseSourceCell) error {
-			if table == catalogHistoryTable && extension.record.version != 0 {
-				release := scyllaProjectRestoreCatalog{sourceCatalog: scyllaProjectCutoverCatalogVersion,
-					restoreVersion: scyllaCutoverBusinessDomainVersion, record: extension.record}
-				matches, err := release.matchCatalogRow(columns, cells)
-				if err != nil || matches && extensionSeen {
-					return errors.New("cutover report directory migration record changed")
-				}
-				if matches {
-					extensionSeen = true
-					return nil
+			if table == catalogHistoryTable {
+				for _, row := range extension.records {
+					release := scyllaProjectRestoreCatalog{sourceCatalog: scyllaProjectCutoverCatalogVersion, restoreVersion: row.version, record: row}
+					matches, err := release.matchCatalogRow(columns, cells)
+					if err != nil || matches && extensionSeen[row.version] {
+						return errors.New("cutover report migration record changed")
+					}
+					if matches {
+						extensionSeen[row.version] = true
+						return nil
+					}
 				}
 			}
 			known, err := scan.match(table, columns, cells)
@@ -421,8 +435,8 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	if extensionSeen != (extension.record.version != 0) {
-		return errors.New("cutover report directory migration record missing from snapshot")
+	if len(extensionSeen) != len(extension.records) {
+		return errors.New("cutover report migration record missing from snapshot")
 	}
 	if err := scan.finish(); err != nil {
 		return err

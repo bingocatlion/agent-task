@@ -5,8 +5,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -36,7 +38,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	control func(string), archivedRunIDs ...string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
 	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true"}
@@ -485,12 +487,71 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 				t.Fatal("v30 directory installation changed the imported Run")
 			}
 		}
+		var earlierIssue domain.Issue
+		call(http.MethodPost, "/api/issues", domain.Issue{ProjectID: project, Title: "Requirement before business scope"}, &earlierIssue, http.StatusOK)
+		if earlierIssue.ID == "" || earlierIssue.ProjectID != project {
+			t.Fatal("v30 did not preserve ordinary Issue creation")
+		}
 		worker.stop(t)
 		api.stop(t)
 		if len(heartbeats()) != 0 {
 			t.Fatal("v30 cutover runtime left heartbeat records")
 		}
 		t.Log("RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart")
+
+		control("cutover-scope-install")
+		scopeInstall := catalogCommand(installScyllaCutoverBusinessScope, adminPassword)
+		scopeOutput, err := scopeInstall.CombinedOutput()
+		var installedScope scylladb.MySQLScyllaCutoverBusinessScopeReceipt
+		if err != nil || json.Unmarshal(scopeOutput, &installedScope) != nil || installedScope.VerifiedCutoverSHA256 != authorization ||
+			installedScope.VerifiedDirectorySHA256 != scyllaReverseReceiptDigest(reportDirectory) || len(installedScope.Releases) != 4 || len(installedScope.Tables) != 5 ||
+			installedScope.Releases[0].Release != installed.Release || installedScope.Releases[3].Release.Version != 33 {
+			t.Fatalf("v33 business report scope installation failed: %v: %s", err, redact.Replace(string(scopeOutput)))
+		}
+		control("cutover-scope-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverBusinessScope, "").CombinedOutput(); err != nil || !bytes.Equal(verified, scopeOutput) {
+			t.Fatalf("v33 scope readback differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		control("cutover-scope-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(scopeOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=33") || read(first.ID).Revision != first.Revision ||
+			dispatch(workflow, "cutover-ordinary-one").ID != first.ID || readHistoricalProject() != historicalProjectName {
+			t.Fatal("v33 did not preserve pre-existing execution and original project history")
+		}
+		const domainID, newProject = "cutover-report-domain", "cutover-scope-project"
+		call(http.MethodPut, "/api/business-domains?createOnly=true", domain.BusinessDomain{ID: domainID, Name: "Cutover report scope", Active: true}, nil, http.StatusOK)
+		call(http.MethodPut, "/api/projects/"+project+"/business-domain", map[string]string{"businessDomainId": domainID, "reason": "Verified cutover scope"}, nil, http.StatusOK)
+		var history []domain.BusinessDomainAssignment
+		call(http.MethodGet, "/api/projects/"+project+"/business-domain/history", nil, &history, http.StatusOK)
+		if len(history) != 1 || history[0].ProjectID != project || history[0].ToDomainID != domainID || history[0].ActorID != identity.User.ID {
+			t.Fatal("v33 project assignment did not retain its original project and actor")
+		}
+		call(http.MethodGet, "/api/business-domain-report", nil, nil, http.StatusNotFound)
+		call(http.MethodPut, "/api/projects", domain.Project{ID: newProject, Name: "Project after business scope", OwnerID: identity.User.ID}, nil, http.StatusOK)
+		var newIssue domain.Issue
+		call(http.MethodPost, "/api/issues", domain.Issue{ProjectID: newProject, Title: "Requirement after business scope"}, &newIssue, http.StatusOK)
+		for _, issue := range []domain.Issue{earlierIssue, newIssue} {
+			var id string
+			key := fmt.Sprintf("%s:%d", issue.ProjectID, sha256.Sum256([]byte(issue.ID))[0]%8)
+			query := "SELECT issue_id FROM " + f.table("business_report_issues") + " WHERE scope=? AND entry_kind=1 AND issue_id=?"
+			if issue.ID == "" || reader.QueryWithContext(ctx, query, key, issue.ID).Consistency(gocql.LocalQuorum).Scan(&id) != nil || id != issue.ID {
+				t.Fatal("v33 Issue scope lost pre-install backfill or live projection")
+			}
+			query = "SELECT project_id FROM " + f.table("business_report_projects") + " WHERE bucket=? AND entry_kind=1 AND project_id=?"
+			bucket := int(sha256.Sum256([]byte(issue.ProjectID))[0] % 32)
+			if reader.QueryWithContext(ctx, query, bucket, issue.ProjectID).Consistency(gocql.LocalQuorum).Scan(&id) != nil || id != issue.ProjectID {
+				t.Fatal("v33 project scope lost pre-install backfill or live projection")
+			}
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v33 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections")
 	}
 }
 

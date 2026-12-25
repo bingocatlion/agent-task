@@ -6,21 +6,56 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/gocql/gocql"
 )
 
-// MaintainMySQLScyllaCutoverBusinessDomains installs the v30 directory in an
-// offline candidate. With no administrator password, it independently reads
-// back the applied receipt and requires the administrator to be locked again.
+// MaintainMySQLScyllaCutoverBusinessDomains installs or independently verifies
+// the original v30 directory under the offline v29 cutover authority.
 func MaintainMySQLScyllaCutoverBusinessDomains(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256 string, original, returned *sql.DB,
 ) (MySQLScyllaCutoverBusinessDomainReceipt, error) {
-	var result MySQLScyllaCutoverBusinessDomainReceipt
+	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
+		verifiedCutoverSHA256, "", original, returned)
+	if err != nil {
+		return MySQLScyllaCutoverBusinessDomainReceipt{}, err
+	}
+	return state.directoryReceipt(verifiedCutoverSHA256), nil
+}
+
+// MaintainMySQLScyllaCutoverBusinessScope advances an independently verified
+// v30 directory through the v33 project and Issue inventories. Omitting the
+// administrator password enables the independent, read-only verification.
+func MaintainMySQLScyllaCutoverBusinessScope(ctx context.Context, candidate MySQLScyllaCandidate,
+	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256, verifiedDirectorySHA256 string, original, returned *sql.DB,
+) (MySQLScyllaCutoverBusinessScopeReceipt, error) {
+	if !validMySQLHistorySHA256(verifiedDirectorySHA256) {
+		return MySQLScyllaCutoverBusinessScopeReceipt{}, errors.New("ScyllaDB report scope requires the independently verified v30 directory receipt")
+	}
+	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
+		verifiedCutoverSHA256, verifiedDirectorySHA256, original, returned)
+	if err != nil {
+		return MySQLScyllaCutoverBusinessScopeReceipt{}, err
+	}
+	return state.scopeReceipt(verifiedCutoverSHA256, verifiedDirectorySHA256), nil
+}
+
+func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
+	auditorRole, auditorPassword, apiRole, cutoverSHA256, directorySHA256 string, original, returned *sql.DB,
+) (scyllaCutoverCatalogExtension, error) {
+	var none scyllaCutoverCatalogExtension
 	if candidate.validateIdentity() != nil || original == nil || returned == nil || original == returned ||
 		!mySQLStageRolePattern.MatchString(auditorRole) || !mySQLStageRolePattern.MatchString(apiRole) || auditorRole == apiRole ||
-		auditorPassword == "" || candidate.Administrator.Password == auditorPassword || !validMySQLHistorySHA256(verifiedCutoverSHA256) {
-		return result, errors.New("ScyllaDB report directory maintenance requires a bound auditor, API role, cutover digest and both frozen MySQL stores")
+		auditorPassword == "" || candidate.Administrator.Password == auditorPassword || !validMySQLHistorySHA256(cutoverSHA256) {
+		return none, errors.New("ScyllaDB report catalog maintenance requires a bound auditor, API role, cutover digest and both frozen MySQL stores")
+	}
+	plan, err := readCutoverBusinessScopePlan()
+	if err != nil {
+		return none, err
+	}
+	if directorySHA256 == "" {
+		plan = plan[:scyllaCutoverBusinessDomainVersion]
 	}
 	install := candidate.Administrator.Password != ""
 	cfg := candidate.Administrator
@@ -29,90 +64,146 @@ func MaintainMySQLScyllaCutoverBusinessDomains(ctx context.Context, candidate My
 	}
 	session, err := OpenConnection(ctx, cfg)
 	if err != nil {
-		return result, errors.New("ScyllaDB report directory maintenance connection failed")
+		return none, errors.New("ScyllaDB report catalog maintenance connection failed")
 	}
 	defer session.Close()
 	target := &mySQLScyllaTarget{candidate: candidate, admin: session, runs: versionedRunsRepo(session, cfg.Keyspace, catalogMySQLIssueDispatchVersion)}
-	plan, err := readCutoverBusinessDomainPlan()
+	catalog, state, err := target.readCutoverBusinessReportState(ctx, plan)
 	if err != nil {
-		return result, err
+		return none, err
 	}
-	catalog, state, err := target.readCutoverBusinessDomainState(ctx, plan)
-	if err != nil {
-		return result, err
+	if directorySHA256 != "" {
+		if state.appliedVersion() < scyllaCutoverBusinessDomainVersion {
+			return none, errors.New("ScyllaDB report scope requires its v30 predecessor installed")
+		}
+		observed, err := hashMySQLScyllaReport(state.directoryReceipt(cutoverSHA256))
+		if err != nil || observed != directorySHA256 {
+			return none, errors.New("ScyllaDB report scope directory receipt differs from its verified predecessor")
+		}
 	}
-	evidence, err := target.loadCutoverEvidence(ctx, catalog, auditorRole, auditorPassword, verifiedCutoverSHA256, apiRole, "api")
-	if err != nil {
-		return result, err
+	if err := state.checkBatches(plan, cutoverSHA256, directorySHA256); err != nil {
+		return none, err
 	}
-	step := plan[scyllaCutoverBusinessDomainVersion-1]
-	batch, err := cutoverBusinessDomainBatch(verifiedCutoverSHA256, step.Migration)
+	evidence, err := target.loadCutoverEvidence(ctx, catalog, auditorRole, auditorPassword, cutoverSHA256, apiRole, "api")
 	if err != nil {
-		return result, err
+		return none, err
 	}
 	db := catalogDB{session: session, keyspace: cfg.Keyspace}
 	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
-		for {
-			if err := recheck(ctx, state); err != nil {
-				return err
-			}
-			if state.record.version != 0 && state.record.batch != batch {
-				return errors.New("ScyllaDB report directory belongs to a different cutover migration batch")
-			}
-			if state.record.state == catalogApplied {
-				result = state.receipt(verifiedCutoverSHA256)
-				return nil
-			}
-			if !install {
-				return errors.New("ScyllaDB report directory verification requires an applied v30 release")
-			}
-			var err error
-			expected := state
-			preparing := state.record.version == 0
-			creating := !preparing && state.tableID == (gocql.UUID{})
-			switch {
-			case preparing:
-				expected.record, err = db.prepareWithBatch(ctx, step, batch)
-				if err == nil && (expected.record.batch != batch || expected.record.state != catalogPrepared) {
-					err = errors.New("ScyllaDB report directory preparation belongs to a different phase or batch")
-				}
-			case creating:
-				err = db.ensureMigrationSchema(ctx, plan, step)
-			default:
-				err = db.seal(ctx, state.record)
-			}
-			if err != nil {
-				return err
-			}
-			_, observed, err := target.readCutoverBusinessDomainState(ctx, plan)
-			if err != nil {
-				return err
-			}
-			switch {
-			case creating:
-				if observed.tableID == (gocql.UUID{}) {
-					return errors.New("ScyllaDB report directory table was not created")
-				}
-				expected.tableID = observed.tableID
-			case !preparing:
-				expected.record.state = catalogApplied
-				expected.record.appliedAt = observed.record.appliedAt
-			}
-			if observed != expected {
-				return errors.New("ScyllaDB report directory changed during installation")
-			}
-			state = observed
+		if err := recheck(ctx, state); err != nil {
+			return err
 		}
+		if !install && state.appliedVersion() != len(plan) {
+			return errors.New("ScyllaDB report catalog verification requires every planned release applied")
+		}
+		for _, step := range plan[state.appliedVersion():] {
+			prior := directorySHA256
+			if step.Version == scyllaCutoverBusinessDomainVersion {
+				prior = cutoverSHA256
+			}
+			batch, err := cutoverBusinessDomainBatch(prior, step.Migration)
+			if err != nil {
+				return err
+			}
+			state, err = target.applyCutoverBusinessReportRelease(ctx, db, plan, step, batch, state, recheck)
+			if err != nil {
+				return err
+			}
+		}
+		if directorySHA256 != "" {
+			if err := db.verifyBusinessReportProjects(ctx); err != nil {
+				return err
+			}
+			if err := db.verifyBusinessReportIssues(ctx); err != nil {
+				return err
+			}
+		}
+		return recheck(ctx, state)
 	}, func(ctx context.Context) error {
 		if err := target.checkCutoverBusinessDomainMaintenance(ctx, evidence.decision, install); err != nil {
 			return err
 		}
-		return db.requireExecutionOffline(ctx, "cutover report directory")
+		return db.requireExecutionOffline(ctx, "cutover report catalog")
 	})
 	if err != nil {
-		return MySQLScyllaCutoverBusinessDomainReceipt{}, err
+		return none, err
 	}
-	return result, nil
+	return state, nil
+}
+
+func (target *mySQLScyllaTarget) applyCutoverBusinessReportRelease(ctx context.Context, db catalogDB,
+	plan []catalogMigration, step catalogMigration, batch string, state scyllaCutoverCatalogExtension,
+	recheck func(context.Context, scyllaCutoverCatalogExtension) error,
+) (scyllaCutoverCatalogExtension, error) {
+	var none scyllaCutoverCatalogExtension
+	position := step.Version - scyllaCutoverBusinessDomainVersion
+	stable := slices.Clone(state.records[:position])
+	var row catalogRecord
+	if len(state.records) == position {
+		var err error
+		row, err = db.prepareWithBatch(ctx, step, batch)
+		if err != nil {
+			return none, err
+		}
+		state.records = append(state.records, row)
+	} else {
+		row = state.records[position]
+	}
+	if row.state != catalogPrepared || row.batch != batch {
+		return none, errors.New("ScyllaDB report catalog preparation belongs to another phase or batch")
+	}
+	if err := recheck(ctx, state); err != nil {
+		return none, err
+	}
+	if err := db.ensureMigrationSchema(ctx, plan, step); err != nil {
+		return none, err
+	}
+	_, prepared, err := target.readCutoverBusinessReportState(ctx, plan)
+	if err != nil || !slices.Equal(prepared.records, state.records) || !retainsCutoverReportTables(state.tables, prepared.tables, step.tables) {
+		return none, errors.New("ScyllaDB report catalog changed during schema installation")
+	}
+	if err := recheck(ctx, prepared); err != nil {
+		return none, err
+	}
+	switch {
+	case isBusinessReportProjectCatalogRelease(step.Migration):
+		if err := db.populateBusinessReportProjects(ctx); err != nil {
+			return none, err
+		}
+	case isBusinessReportIssueCatalogRelease(step.Migration):
+		if err := db.populateBusinessReportIssues(ctx); err != nil {
+			return none, err
+		}
+	}
+	if err := recheck(ctx, prepared); err != nil {
+		return none, err
+	}
+	if err := db.seal(ctx, row); err != nil {
+		return none, err
+	}
+	_, applied, err := target.readCutoverBusinessReportState(ctx, plan)
+	if err != nil || len(applied.records) != position+1 || !slices.Equal(applied.records[:position], stable) || !slices.Equal(applied.tables, prepared.tables) {
+		return none, errors.New("ScyllaDB report catalog changed while sealing its release")
+	}
+	row.state, row.appliedAt = catalogApplied, applied.records[position].appliedAt
+	if applied.records[position] != row {
+		return none, errors.New("ScyllaDB report catalog applied receipt differs from its preparation")
+	}
+	return applied, recheck(ctx, applied)
+}
+
+func retainsCutoverReportTables(before, after []MySQLScyllaCutoverTable, created []catalogTable) bool {
+	for _, table := range before {
+		if !slices.Contains(after, table) {
+			return false
+		}
+	}
+	for _, table := range after {
+		if !slices.Contains(before, table) && !slices.ContainsFunc(created, func(expected catalogTable) bool { return expected.name == table.Name }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (target *mySQLScyllaTarget) checkCutoverBusinessDomainMaintenance(ctx context.Context, decision MySQLScyllaCutoverDecision, install bool) error {

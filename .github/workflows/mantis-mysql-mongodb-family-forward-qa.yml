@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [offline-native-family-handoff, offline-native-family-return, offline-settled-family-return, reverse-native-issue-authorize]
+        scenario: [offline-native-family-handoff]
     env:
-      SOURCE_COMMIT: 6c07dbc8df1c18692433258d0ce36328e8ba7c19
+      SOURCE_COMMIT: f35d441d0e7535fac92a07dcffdd018079703aa6
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1

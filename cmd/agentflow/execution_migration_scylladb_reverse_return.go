@@ -68,10 +68,10 @@ func isScyllaReturnAction(action string) bool {
 func isScyllaReportReturnAction(action string) bool {
 	switch action {
 	case migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify,
-		migrationScyllaReturnPostWriteAudit, migrationScyllaRestoreCatalog, migrationScyllaRestoreApply, migrationScyllaRestoreVerify:
+		migrationScyllaReturnPostWriteAudit:
 		return true
 	default:
-		return false
+		return isScyllaRestoreAction(action)
 	}
 }
 

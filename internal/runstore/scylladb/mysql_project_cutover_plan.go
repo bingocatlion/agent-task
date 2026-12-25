@@ -70,6 +70,9 @@ func PlanMySQLScyllaCutover(ctx context.Context, candidate MySQLScyllaCandidate,
 	if err != nil {
 		return zero, err
 	}
+	if handoff.Stage.ReportHistory {
+		return zero, errors.New("ScyllaDB runtime cutover requires the native Issue history format")
+	}
 	target, err := openScyllaWorkerActivationTarget(ctx, candidate, auditorPassword, workerPassword, handoff, intent, decision.DecisionRole)
 	if err != nil {
 		return zero, err

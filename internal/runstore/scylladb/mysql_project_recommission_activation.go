@@ -81,7 +81,8 @@ func (target *mySQLScyllaTarget) verifyScyllaWorkerActivation(ctx context.Contex
 	if err != nil {
 		return zero, err
 	}
-	err = intent.Restore.withOriginalBaseline(ctx, original, handoff,
+	baseline.format = target.restoreCatalog.sourceFormat
+	err = target.withRestoreOriginalBaseline(ctx, original, handoff, intent.Restore,
 		func(originalUUID string, source []executionstorage.MySQLReverseStageRow, recheckSource func(context.Context) error) error {
 			return executionstorage.WithScyllaMySQLRecommissionHistoryEvidence(ctx, returned, intent.Restore.Return,
 				intent.Restore.AuthorizationSHA256, intent.Restore.AuditSHA256, originalUUID, source, baseline.capture,

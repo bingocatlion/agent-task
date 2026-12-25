@@ -79,3 +79,11 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 普通目录 v038 与 Issue 导入目录 v039 可显式安装原生 Tracker 回执。Worker 对单一冻结 checkout 的直接 MR 记录经过同仓校验的提供方仓库 ID，并把凭据与主机批准的版本摘要绑定到原生回执的确切版本。升级保留旧回执，Worker 重新查询获得 Tracker 证明。读取重新核对发现条目、原 Run、项目权限及当前凭据和主机授权。跨仓、过期凭据或提供方仓库替换都会阻止归属。独立登记、历史迁入和间接进入主线的 MR 仍待证明，公开聚合报表保持关闭。升级入口为 `make mantis-execution-db-upgrade-scylladb-native-mr-tracker`。[原生 Tracker 证据](../../../internal/runstore/scylladb/native_mr_tracker.go)
 
 启用 Tracker 目录后，共同证据读取要求范围内每条直接 MR 都带有匹配的 Tracker 回执。读取同时收集原生派发、提供方证明和 Insight，在释放数据前复核原生回执及所有凭据或主机版本。任一证明缺失或权限改变都会阻止整个范围返回。未安装 Tracker 目录的版本继续提供原有原生 MR 输入。[共同证据读取](../../../internal/runstore/scylladb/business_report_evidence.go)
+
+## API 装配与报表口径
+
+审计确认已安装原生 Tracker 目录后，Execution API 启用现有业务域配置、项目归属历史和聚合入口。项目归属沿用持久化的预留、提交和审计命令。请求重试遇到相同的待提交归属时复用原操作标识。普通项目设置仍由原写入入口保护。
+
+汇总从选定库读取当前授权范围、完整运行和需求清册，以及实测 MR 与 Insight 证据。执行和交付采用共享口径。查询窗口外的早期尝试继续参与交付用时。凭据或归属发生变化、来源证据缺失或者历史迁入范围无法证明时，整次查询返回不可用。
+
+冻结流程的阶段、节点标签和版本随脱敏证据保留。阶段投影已通过 ScyllaDB 与 MongoDB 专项。新 API 的候选正在编译和验证真实数据库。迁入历史、独立 Tracker 归属和物理 RF3 继续列在验收范围内。 [双库阶段验收](https://github.com/bingocatlion/agent-task/actions/runs/51744548322) [接口与真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)

@@ -1,0 +1,29 @@
+{
+  "status": "focused-http-and-replay-regression-passed",
+  "source_commit": "cf25eff3d1eacbd8480f82ebc0fc4550cbc29a31",
+  "workflow_run": 51741711945,
+  "job": 159953905709,
+  "wrapper_commit": "3bb285d95fdffbfe956e4820c916dcab12d05cfd",
+  "evidence_artifact": 17830829226,
+  "evidence_artifact_zip_sha256": "af921e0eca45c7571ba35ce689e80de23fde2a6eff5717fec763adb85850d4dd",
+  "test_events_sha256": "ed26d9468c188168ee05c6758c55512eb610f6c491cbb1600dd137011f4829af",
+  "coverage_profile_sha256": "f842a40899f4b538e1bf392defa3c93e221b81c01bcdb9e1d862c3b7310cbc7e",
+  "executed_server_guard": "internal/httpapi/evolution_jobs.go:172-175",
+  "passed_tests": [
+    "TestEvolutionInitialProposalRechecksAuthorityAfterQueue",
+    "TestEvolutionLateGenerationCannotReviveRejectedProposal",
+    "TestEvolutionProposalReplayReleaseRollback",
+    "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
+    "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
+    "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation",
+    "TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize",
+    "TestEvolutionSOPEvaluationUsesSelectedRunStore",
+    "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+    "TestEvolutionSOPUsesSelectedWorkflowCatalog"
+  ],
+  "skipped_tests": 0,
+  "pending_new_candidate": {
+    "source_commit": "b8f5c44c2db080b32470a18b41c6b0f76ef82c71",
+    "run": 51742510229
+  }
+}

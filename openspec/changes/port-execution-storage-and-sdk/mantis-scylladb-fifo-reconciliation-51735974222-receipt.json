@@ -39,7 +39,7 @@
   "matched_physical_build": {
     "run": 51738225243,
     "wrapper_commit": "a6041629cebecf9ba1e32cb2921477d24581727f",
-    "status": "both-arms-built",
+    "status": "archives-and-binary-digests-verified-for-both-arms",
     "platform": "linux/amd64",
     "go": "go1.26.12",
     "coverage_instrumented": false,
@@ -49,15 +49,34 @@
         "build_job": 159942791697,
         "id": 17830106410,
         "github_artifact_zip_sha256": "cb114abfa7ef4287274590629aafb43b3d1408e63ecfebf56393c3d21fb11ca3",
-        "expires_at_utc": "2027-01-08T06:20:48Z"
+        "expires_at_utc": "2027-01-08T06:20:48Z",
+        "source_tree": "8ca0c7a2b58bddeff0fe2f089adbb14e41ac8001",
+        "inner_archive_sha256": "932abeadd11fa16534455756575bb66a04de8c3ad95079dfe424dc254ecd2e32",
+        "binary_sha256": {
+          "agentflow": "1fefd5fff563080bc963f55422f02cfc17201c6be6391e2db60250efb6e6260d",
+          "agentflow-runner": "d7ed1ba63dec1e3d9fa576a28cad16b403e36a6e9e5acf1d7398bd82b983e56b"
+        }
       },
       "candidate": {
         "source_commit": "856f28d9ca1a901fc8610d67514a8370baf91d42",
         "build_job": 159942791958,
         "id": 17830491639,
         "github_artifact_zip_sha256": "e415f7af9a3e1c2961bda305f7ef3a68b1db4ebb5ef406af59f208cb571db7bd",
-        "expires_at_utc": "2027-01-08T06:21:39Z"
+        "expires_at_utc": "2027-01-08T06:21:39Z",
+        "source_tree": "600725678b66b5d7f572e1a7528bda27279de554",
+        "inner_archive_sha256": "7a148db0185359a9749f2fe466a908087a3c32bdcddc5ad6dceebfd2d1e0a2a2",
+        "binary_sha256": {
+          "agentflow": "eef4ed33f5f2e861af2f155f8f9b3c033e4d5441b0ba480cc358b0b1e5ce88db",
+          "agentflow-runner": "cedd5befde612373bd644f987c92130b68856e691b30c00b2943c064f454fb12"
+        }
       }
+    },
+    "candidate_hosted_verification": {
+      "run": 51742652333,
+      "job": 159956939571,
+      "receipt_artifact": 17832005851,
+      "receipt_artifact_zip_sha256": "d35646a9b10172dc0d5e5daac26e94d46514b83295d2792853d9c81491d145b1",
+      "receipt_sha256": "4aeaf5559b99664965098f853a7e8419964bbb0e862987315ae8f5c72539d4ee"
     }
   },
   "pending": [

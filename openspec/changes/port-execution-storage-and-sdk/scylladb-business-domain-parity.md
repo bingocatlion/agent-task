@@ -243,3 +243,5 @@ v42 的常规 API 现把原项目的归档 Run、当前 Issue 和原生 Run 交�
 Runner 配置补齐后的首轮复验在 v33 节点重开后终止于心跳查询。测试现在每次主动重启数据库都关闭旧的审计连接，并重新建立认证 TLS 连接后查询。心跳状态及权限断言沿用原验收条件。 [首轮重启复验](https://github.com/bingocatlion/agent-task/actions/runs/51853129960/job/160310418589)
 
 原生进程覆盖门禁要求同一提交带有 v42 Run 清册、Insight 联合读取和正式报表 HTTP 的通过回执。冻结报表的 HTTP 验收服务通过 SIGTERM 正常退出，以便记录真实请求的覆盖率和验证关闭行为。Platform 仅归并同一提交、同工具链的已核验覆盖资料。整仓 84.8% 阈值保持不变。
+
+真实 MySQL 与认证 TLS ScyllaDB 复验已完成 v42 安装和独立核验。API 启动成功，Worker 在发布心跳前因共享初始化要求 API 的封存报表授权而退出。报表初始化现由 API 独立完成，Worker 使用自身角色运行日历与 MR 观察。完整 HTTP 报表、Runner 结算和清理仍待同批复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51856099219/job/160319987721)

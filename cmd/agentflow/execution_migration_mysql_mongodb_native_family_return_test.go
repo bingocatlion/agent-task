@@ -195,14 +195,14 @@ func testMySQLNativeFamilyHandoff(t *testing.T, cli *mysqlMongoMigrationFixtureC
 	}
 	testMySQLNativeFamilyLegacyRuntimeRejected(t, target, receipt, mongoReverseFixtureSHA(first))
 	t.Log("mongo_native_family_sql_handoff=authorized_and_verified_with_runtime_locked")
-	testMySQLNativeFamilyAPIAuthority(t, cli, target, original, planSHA, stageSHA, readback.RunReadbackSHA256, first)
+	api := testMySQLNativeFamilyAPIAuthority(t, cli, target, original, planSHA, stageSHA, readback.RunReadbackSHA256, first)
 	t.Log("mongo_native_family_sql_api_authority=separate_decision_verified_with_accounts_locked")
-	testMySQLNativeFamilyRuntimeStartup(t, target, cli, fixtureDSN, mongoReader, original, planSHA, receipt, readback, mongoReverseFixtureSHA(first))
+	testMySQLNativeFamilyRuntimeStartup(t, target, cli, fixtureDSN, mongoReader, original, planSHA, receipt, readback, mongoReverseFixtureSHA(first), api)
 }
 
 func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,
 	mongoReader *mongo.Database, original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA string,
-	receipt executionstorage.MongoMySQLReverseHandoffReceipt, readback repo.MySQLMongoNativeFamilyReadback, authorizationSHA string,
+	receipt executionstorage.MongoMySQLReverseHandoffReceipt, readback repo.MySQLMongoNativeFamilyReadback, authorizationSHA string, api mysqlNativeFamilyAPIFixture,
 ) {
 	ctx := t.Context()
 	const reader = "'reverse_e2e_reader'@'%'"
@@ -280,8 +280,8 @@ func testMySQLNativeFamilyRuntimeStartup(t *testing.T, target reverseCandidateFi
 	}
 	runMySQLNativeFamilyWorkerProcess(t, target, cli, fixtureDSN, mysqlNativeFamilyWorkerPlan{
 		Version: 1, CandidateIdentitySHA256: receipt.CandidateIdentitySHA256, AuthorizationSHA256: authorizationSHA,
-		ReturnPlanSHA256: planSHA, Source: original,
-	}, readback)
+		ReturnPlanSHA256: planSHA, Source: original, APIAuthorizationSHA256: api.digest,
+	}, readback, api)
 	t.Log("mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat")
 	t.Log("mongo_native_family_sql_worker_business=real_runner_original_run_approved")
 }
@@ -310,7 +310,7 @@ func assertMySQLNativeFamilyWorkerCatalogReadLocks(t *testing.T, store *repo.Sto
 }
 
 func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,
-	plan mysqlNativeFamilyWorkerPlan, readback repo.MySQLMongoNativeFamilyReadback,
+	plan mysqlNativeFamilyWorkerPlan, readback repo.MySQLMongoNativeFamilyReadback, api mysqlNativeFamilyAPIFixture,
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -434,6 +434,8 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 	if denied.StatusCode != http.StatusUnauthorized {
 		t.Fatal("dedicated Worker control endpoint accepted an unauthenticated mutation request")
 	}
+	testMySQLNativeFamilyAPIProcess(t, ctx, target, cli, api, plan, instanceID, controlToken)
+	t.Log("mongo_native_family_sql_api_runtime=dedicated_process_and_worker_coexistence_verified")
 	t.Log("mongo_native_family_sql_worker_business_phase=worker-ready")
 	verifyMySQLNativeFamilyWorkerBusiness(t, ctx, fixtureDSN, readback, instanceID)
 	if err := worker.Process.Signal(syscall.SIGTERM); err != nil {

@@ -604,9 +604,9 @@ func mongoMySQLCandidateStageGrant(grant, privileges, object, database string, s
 }
 
 func checkMongoMySQLCandidateScope(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate,
-	account string, writing bool, operationGrant func(grant, privileges, object string) bool,
+	account string, writing bool, operationGrant func(grant, privileges, object string) bool, peers ...string,
 ) error {
-	if err := checkMySQLReverseCandidateMaintenance(ctx, conn, candidate, account, writing); err != nil {
+	if err := checkMySQLReverseCandidateMaintenance(ctx, conn, candidate, account, writing, peers...); err != nil {
 		return err
 	}
 	canInspectSchemas, canInspectTables := false, false

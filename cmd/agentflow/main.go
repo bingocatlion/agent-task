@@ -121,7 +121,12 @@ func main() {
 	desktopSidecar := flag.Bool("desktop-sidecar", false, "serve on a private SQLite loopback listener and stop when stdin closes")
 	flag.Parse()
 	nativeFamilyWorker := loadMySQLNativeFamilyWorkerSettings()
-	if nativeFamilyWorker.configured() && (*desktopSidecar || *dbAction != "" || *browserImage ||
+	nativeFamilyAPI := loadMySQLNativeFamilyAPISettings()
+	nativeFamily := nativeFamilyWorker.configured() || nativeFamilyAPI.configured()
+	if nativeFamilyWorker.configured() && nativeFamilyAPI.configured() {
+		log.Fatal("native family MySQL API and Worker require separate process settings")
+	}
+	if nativeFamily && (*desktopSidecar || *dbAction != "" || *browserImage ||
 		*credentialAction != "" || *cliAction != "" || *cliProvider != "" || flag.NArg() != 0) {
 		log.Fatal("native family MySQL Worker cannot start with administration or desktop options")
 	}
@@ -163,7 +168,7 @@ func main() {
 	if (isMySQLMigrationAction(*dbAction) || reverseAction) && flag.NArg() != 0 {
 		log.Fatalf("%s does not accept positional arguments", *dbAction)
 	}
-	if !*desktopSidecar && !mongoMigrationAction && !nativeFamilyWorker.configured() {
+	if !*desktopSidecar && !mongoMigrationAction && !nativeFamily {
 		loadDotEnv()
 	}
 	db := executionDatabase{
@@ -204,7 +209,7 @@ func main() {
 		mongoMigrationURI:     strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_MIGRATION_URI")),
 		mongoDatabase:         strings.TrimSpace(os.Getenv("MANTIS_EXECUTION_MONGODB_DATABASE")),
 	}
-	if nativeFamilyWorker.configured() && (db.driver != "mysql" || db.mysql != "" || strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN")) != "" ||
+	if nativeFamily && (db.driver != "mysql" || db.mysql != "" || strings.TrimSpace(os.Getenv("AGENTFLOW_MYSQL_DSN")) != "" ||
 		db.reverseRuntimeConfigured() || db.scyllaMySQLRuntime.configured() || db.mongoURI != "" ||
 		db.mongoMigrationURI != "" || db.mongoDatabase != "" ||
 		strings.TrimSpace(os.Getenv(mongoReverseMySQLCandidateAdminEnv)) != "") {
@@ -269,6 +274,24 @@ func main() {
 		}
 		if strings.TrimSpace(*addr) == "" {
 			*addr = "127.0.0.1:8081"
+		}
+	}
+	if nativeFamilyAPI.configured() {
+		if role != "api" || *basicUser != "" || *basicPass != "" {
+			log.Fatal("native family MySQL runtime requires a dedicated -role api process")
+		}
+		if strings.TrimSpace(os.Getenv("AGENTFLOW_CONTROL_TOKEN")) == "" {
+			log.Fatal("native family MySQL API requires AGENTFLOW_CONTROL_TOKEN")
+		}
+		if err := os.Setenv("AGENTFLOW_AUTH_REQUIRED", "true"); err != nil {
+			log.Fatal(err)
+		}
+		if strings.TrimSpace(*addr) == "" {
+			*addr = "127.0.0.1:8080"
+		}
+		host, _, bindErr := net.SplitHostPort(strings.TrimSpace(*addr))
+		if bindErr != nil || (*tlsCert == "") != (*tlsKey == "") || *tlsCert == "" && !net.ParseIP(host).IsLoopback() {
+			log.Fatal("native family MySQL API requires a loopback listener or HTTP TLS certificate and key")
 		}
 	}
 	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
@@ -340,8 +363,17 @@ func main() {
 	var mongoStores *executionmongo.ExecutionStores
 	var e *engine.Engine
 	manager := runtime.NewManagerWithLimit(root, *workerConcurrency)
+	var nativeFamilyProject string
+	var nativeFamilyAuth func(context.Context) error
 	if nativeFamilyWorker.configured() {
 		s, e, err = nativeFamilyWorker.open(context.Background(), db, manager)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer s.Close()
+		s.SetCredentialKeyring(keyring)
+	} else if nativeFamilyAPI.configured() {
+		s, e, nativeFamilyProject, nativeFamilyAuth, err = nativeFamilyAPI.openAPI(context.Background(), db, manager)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -402,7 +434,7 @@ func main() {
 		}
 	}
 	e.ConfigureExecution(instanceID, host, leaseTTL, executeRuns)
-	if s != nil && !nativeFamilyWorker.configured() {
+	if s != nil && !nativeFamily {
 		e.ConfigureCloudRunnerPool(engine.CloudRunnerPool{
 			Label:    os.Getenv("AGENTFLOW_CLOUD_RUNNER_LABEL"),
 			Projects: engine.ParseCloudRunnerProjects(os.Getenv("AGENTFLOW_CLOUD_RUNNER_PROJECTS")),
@@ -430,7 +462,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if *desktopSidecar || db.scyllaMySQLRuntime.configured() {
+	if *desktopSidecar || db.scyllaMySQLRuntime.configured() || nativeFamilyAPI.configured() {
 		endpoints.ListenAddr = mainLn.Addr().String()
 		if *desktopSidecar {
 			endpoints.APIBase = config.LoopbackURL(endpoints.ListenAddr)
@@ -473,6 +505,21 @@ func main() {
 		}
 		defer stopNotifications()
 		defer background.Stop()
+	case nativeFamilyAPI.configured():
+		e.ConfigureControl(engine.ControlConfig{Token: endpoints.ControlToken, FallbackURL: endpoints.WorkerFallbackURL, APIURL: endpoints.APIBase})
+		gin.SetMode(gin.ReleaseMode)
+		handler, bg := httpapi.NewWithNotificationsAndBackground(claimCtx, s, e, nil, "", "", notification.New(s),
+			httpapi.BackgroundOptions{ExecutionProjectID: nativeFamilyProject})
+		background = bg
+		defer background.Stop()
+		srv = &http.Server{Addr: endpoints.ListenAddr, ReadHeaderTimeout: 10 * time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := nativeFamilyAuth(r.Context()); err != nil {
+					http.Error(w, "execution API authority unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})}
 	case role == "worker":
 		if !nativeFamilyWorker.configured() {
 			httpapi.ConfigureWorkerSOPHelpers(s, e)
@@ -538,7 +585,7 @@ func main() {
 	// Configure control endpoints and wire the API's Runner transport before
 	// claiming work: startup must not execute nodes against an unconfigured engine.
 	var workspaceMaintenanceDone <-chan struct{}
-	if db.scyllaMySQLRuntime.configured() && role == "api" {
+	if nativeFamilyAPI.configured() || db.scyllaMySQLRuntime.configured() && role == "api" {
 		e.StartObservationMaintenance(claimCtx)
 	} else {
 		workspaceMaintenanceDone = e.StartMaintenance(claimCtx)
@@ -558,7 +605,7 @@ func main() {
 				_, _ = io.Copy(io.Discard, os.Stdin)
 				sig <- syscall.SIGTERM
 			}()
-		} else if role != "worker" && mongoStores == nil {
+		} else if role != "worker" && mongoStores == nil && !nativeFamilyAPI.configured() {
 			signal.Notify(sig, syscall.SIGHUP)
 		}
 	wait:

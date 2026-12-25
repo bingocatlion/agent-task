@@ -58,6 +58,38 @@ func OpenMySQLNativeFamilyWorker(ctx context.Context, dsn string, intent executi
 	return store, lifecycle, nil
 }
 
+// OpenMySQLNativeFamilyAPI binds the execution control plane to its own
+// account and separately verified receipt. There is no ordinary DSN fallback.
+func OpenMySQLNativeFamilyAPI(ctx context.Context, dsn string, intent executionstorage.MongoMySQLNativeFamilyRuntimeIntent,
+	source executionstorage.MongoMySQLReverseCandidateSource,
+) (*Store, *mysqlNativeFamilyControlLifecycle, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return nil, nil, executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+	var worker executionstorage.MongoMySQLReverseHandoffReceipt
+	var api executionstorage.MongoMySQLNativeFamilyAPIAuthority
+	store, err := openMySQLExecution(ctx, dsn, func(ctx context.Context, db *sql.DB) error {
+		var err error
+		worker, api, err = executionstorage.VerifyMongoMySQLNativeFamilyAPIRuntime(ctx, db, intent, source)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	lifecycle, err := NewMySQLNativeFamilyControlLifecycle(store, MySQLMongoNativeFamilyReadback{
+		Kind: "mongodb-mysql-native-family-readback", Version: 1, ProjectID: worker.Source.ProjectID,
+		VerifiedStageSHA256: worker.VerifiedStageSHA256, CandidateIdentitySHA256: worker.CandidateIdentitySHA256,
+		RunReadbackSHA256: worker.NativeFamilyReadbackSHA256,
+	})
+	if err != nil {
+		store.Close()
+		return nil, nil, err
+	}
+	lifecycle.runtimeAuthority, lifecycle.apiAuthority = &worker, &api
+	store.RunsRepo.nativeFamilyAPI = lifecycle.MySQLNativeFamilyChildLifecycle
+	return store, lifecycle, nil
+}
+
 // OpenScyllaMySQLRuntime connects the normal SQL repositories only through
 // the verified SQL 065 runtime account. The legacy startup gate still rejects
 // these candidate catalogs when ordinary credentials are used.

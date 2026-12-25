@@ -187,6 +187,7 @@ type RunsRepo struct {
 	runners            *RunnersRepo
 	notifications      *NotificationsRepo
 	*BotInteractionsRepo
+	nativeFamilyAPI *MySQLNativeFamilyChildLifecycle
 }
 
 // RunnersRepo owns the CLI runner registry, runner tasks and runner events.

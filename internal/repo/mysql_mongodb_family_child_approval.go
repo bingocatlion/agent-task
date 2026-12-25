@@ -31,6 +31,11 @@ func NewMySQLNativeFamilyControlLifecycle(store *Store, proof MySQLMongoNativeFa
 	return &mysqlNativeFamilyControlLifecycle{lifecycle}, nil
 }
 
+func (l *mysqlNativeFamilyControlLifecycle) CheckAuthority(ctx context.Context) error {
+	_, err := l.checkPublicationBinding(ctx, l.runs.DB.WithContext(ctx))
+	return err
+}
+
 func (l *mysqlNativeFamilyControlLifecycle) ApproveDetachedChildGate(decision runstore.DetachedChildGateApproval) error {
 	if !strings.HasPrefix(decision.RunID, runstore.NativeRunnerChildRunPrefix) || !validMySQLChildApprovalEvidence(decision) {
 		return runstore.ErrRunDecisionStale

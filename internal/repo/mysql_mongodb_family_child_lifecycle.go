@@ -26,6 +26,7 @@ type MySQLNativeFamilyChildLifecycle struct {
 	runs             *RunsRepo
 	proof            MySQLMongoNativeFamilyReadback
 	runtimeAuthority *executionstorage.MongoMySQLReverseHandoffReceipt
+	apiAuthority     *executionstorage.MongoMySQLNativeFamilyAPIAuthority
 }
 
 var (
@@ -209,6 +210,11 @@ func (l *MySQLNativeFamilyChildLifecycle) lockFamilyLineage(ctx context.Context,
 func (l *MySQLNativeFamilyChildLifecycle) checkPublicationBinding(ctx context.Context, tx *gorm.DB) (time.Time, error) {
 	if l.runtimeAuthority != nil {
 		if err := executionstorage.CheckMongoMySQLNativeFamilyRuntimeBinding(ctx, tx.Statement.ConnPool, *l.runtimeAuthority); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if l.apiAuthority != nil {
+		if err := executionstorage.CheckMongoMySQLNativeFamilyAPIBinding(ctx, tx.Statement.ConnPool, *l.apiAuthority); err != nil {
 			return time.Time{}, err
 		}
 	}

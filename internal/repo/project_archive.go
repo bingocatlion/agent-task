@@ -137,3 +137,19 @@ func readLockedProjectForWork(query *gorm.DB, projectID string) (bool, error) {
 	}
 	return row.ID == projectID, nil
 }
+
+// A native family API validates the project under a shared lock because its
+// dispatch role has no mutations on the project catalog.
+func (r *RunsRepo) lockRunDispatchProject(tx *gorm.DB, project string) error {
+	if r.nativeFamilyAPI == nil {
+		return r.lockProjectForWork(tx, project)
+	}
+	found, err := readLockedProjectForWork(mysqlNativeFamilyReadLock(tx), project)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

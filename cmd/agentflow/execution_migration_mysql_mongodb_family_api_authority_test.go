@@ -9,13 +9,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
+
 	"agentflow/internal/executionstorage"
 	executionmongo "agentflow/internal/runstore/mongodb"
 )
 
+type mysqlNativeFamilyAPIFixture struct {
+	dsn, digest string
+	receipt     []byte
+}
+
 func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, target reverseCandidateFixture,
 	original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA, stageSHA, readbackSHA string, workerReceipt []byte,
-) {
+) mysqlNativeFamilyAPIFixture {
 	const api = "'reverse_e2e_family_api'@'%'"
 	const apiID = "reverse_e2e_family_api@%"
 	const operator = "'reverse_e2e_handoff'@'%'"
@@ -23,7 +30,25 @@ func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFix
 	table := executionstorage.MongoMySQLNativeFamilyAPIAuthorityTable
 	workerSHA := mongoReverseFixtureSHA(workerReceipt)
 	target.exec(t, executionstorage.MongoMySQLNativeFamilyAPIAuthorityDDL)
-	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY '"+rand.Text()+"' ACCOUNT LOCK")
+	cfg, err := mysql.ParseDSN(target.runtimeDSN)
+	if err != nil {
+		t.Fatal("parse the fixture MySQL candidate address")
+	}
+	cfg.User, cfg.Passwd = "reverse_e2e_family_api", rand.Text()
+	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY '"+cfg.Passwd+"' ACCOUNT LOCK")
+	candidate := quoteReverseCandidateFixtureName(target.binding.Database)
+	for _, privilege := range []string{
+		"SELECT ON " + candidate + ".*",
+		"SHOW DATABASES ON *.*",
+		"SELECT ON performance_schema.threads",
+		"SELECT ON performance_schema.replication_connection_configuration",
+		"SELECT (User, Host, account_locked, Super_priv, Create_user_priv, Grant_priv) ON mysql.user",
+	} {
+		target.exec(t, "GRANT "+privilege+" TO "+api)
+	}
+	for table, privileges := range executionstorage.MongoMySQLNativeFamilyAPIGrants() {
+		target.exec(t, "GRANT "+strings.Join(privileges, ", ")+" ON "+candidate+"."+quoteReverseCandidateFixtureName(table)+" TO "+api)
+	}
 	target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+"."+table+" TO "+operator)
 	t.Log("mongo_family_api_authority_phase=journal-ready")
 
@@ -108,6 +133,7 @@ func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFix
 		t.Fatal("the separate API authorization changed the existing Worker decision")
 	}
 	t.Log("mongo_family_api_authority_phase=worker-decision-retained")
+	return mysqlNativeFamilyAPIFixture{dsn: cfg.FormatDSN(), digest: mongoReverseFixtureSHA(first), receipt: first}
 }
 
 func mongoFamilyAPIAuthorityFailure(err error) string {

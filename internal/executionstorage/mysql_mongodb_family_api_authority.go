@@ -204,14 +204,18 @@ func auditMongoMySQLNativeFamilyAPIAuthority(ctx context.Context, tx *sql.Tx, st
 		return false, ErrMongoMySQLNativeFamilyAPIAuthority
 	}
 	digest, err := mysqlReverseReceiptSHA256(worker)
-	if err != nil || api.Kind != mongoMySQLNativeFamilyAPIAuthorityKind || api.Version != 1 ||
-		api.ProjectID != worker.Source.ProjectID || api.CandidateIdentitySHA256 != worker.CandidateIdentitySHA256 ||
-		api.VerifiedStageSHA256 != worker.VerifiedStageSHA256 || api.WorkerAuthorizationSHA256 != digest ||
-		api.AuthorizedAt.IsZero() || api.AuthorizedAt.Before(worker.DecidedAt) || !mysqlReverseCandidateAccount(api.APIAccount) ||
-		slices.Contains([]string{worker.RuntimeAccount, worker.OperatorAccount, worker.StageWriterAccount, worker.StageReaderAccount}, api.APIAccount) {
+	if err != nil || !validMongoMySQLNativeFamilyAPIBinding(api, worker, digest) {
 		return false, ErrMongoMySQLNativeFamilyAPIAuthority
 	}
 	return true, nil
+}
+
+func validMongoMySQLNativeFamilyAPIBinding(api MongoMySQLNativeFamilyAPIAuthority, worker MongoMySQLReverseHandoffReceipt, digest string) bool {
+	return api.Kind == mongoMySQLNativeFamilyAPIAuthorityKind && api.Version == 1 &&
+		api.ProjectID == worker.Source.ProjectID && api.CandidateIdentitySHA256 == worker.CandidateIdentitySHA256 &&
+		api.VerifiedStageSHA256 == worker.VerifiedStageSHA256 && api.WorkerAuthorizationSHA256 == digest &&
+		!api.AuthorizedAt.IsZero() && !api.AuthorizedAt.Before(worker.DecidedAt) && mysqlReverseCandidateAccount(api.APIAccount) &&
+		!slices.Contains([]string{worker.RuntimeAccount, worker.OperatorAccount, worker.StageWriterAccount, worker.StageReaderAccount}, api.APIAccount)
 }
 
 func checkMongoMySQLNativeFamilyAPIOperator(ctx context.Context, q mysqlReverseQueries,

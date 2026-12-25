@@ -518,6 +518,10 @@ native_family_sql_worker_restarts = 0
 native_family_sql_runner_daemon_runs = 0
 native_family_sql_handoffs = 0
 native_family_api_authorities = 0
+native_family_api_runtimes = 0
+native_family_api_runtime_phases = []
+expected_api_runtime_phases = ["invalid-start-refused", "concurrent-api-worker", "authority-drift-fenced", "clean-stop"]
+api_runtime_phase = re.compile(r"\s*execution_mysql_native_family_api_runtime_test\.go:\d+: mongo_family_api_runtime_phase=([a-z-]+)\s*")
 native_family_api_authority_phases = []
 native_family_api_authority_failure = None
 expected_api_authority_phases = ["journal-ready", "invalid-requests-refused", "authority-written",
@@ -576,7 +580,7 @@ alias_approval_concurrent = re.compile(
 location = re.compile(
     r"^\s*(execution_migration_mysql_mongodb(?:_settled_family|_family_return|_family_api_authority|_native_family_return)?_test|execution_migration_mongodb_(?:handoff|handoff_insight|insight_provision|insight_alias|insight_alias_approval|reverse_stage|reverse_handoff|reverse_fence|reverse_export|original_delivery_fixture|mr_history|insight_history|issue_roster|frozen_source|mr_lineage|mr_repository_anchors)_test"
     r"|execution_migration_(?:batch|reverse_candidate)_test"
-    r"|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
+    r"|execution_mysql_native_family_api_runtime_test|execution_mongo_historical_(?:report|insight)_fixture_test)\.go:(\d+):"
 )
 with (directory / "test.jsonl").open() as stream:
     for line in stream:
@@ -620,6 +624,11 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_handoffs += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_api_authority=separate_decision_verified_with_accounts_locked[ \t]*\n?", output):
                 native_family_api_authorities += 1
+            if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_api_runtime=dedicated_process_and_worker_coexistence_verified[ \t]*\n?", output):
+                native_family_api_runtimes += 1
+            if native_family_handoff and (match := api_runtime_phase.fullmatch(output)):
+                if match[1] in expected_api_runtime_phases:
+                    native_family_api_runtime_phases.append(match[1])
             if native_family_handoff and (match := api_authority_phase.fullmatch(output)):
                 if match[1] in expected_api_authority_phases:
                     native_family_api_authority_phases.append(match[1])
@@ -696,10 +705,12 @@ passed = passed and all(witness == native_family_runtime_witnesses for witness i
 ))
 passed = passed and native_family_sql_handoffs == (1 if native_family_handoff else 0)
 passed = passed and native_family_api_authorities == (1 if native_family_handoff else 0)
+passed = passed and native_family_api_runtimes == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_runtime_sessions == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_processes == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_business == (1 if native_family_handoff else 0)
 if native_family_handoff:
+    passed = passed and native_family_api_runtime_phases == expected_api_runtime_phases
     passed = passed and native_family_api_authority_phases == expected_api_authority_phases and native_family_api_authority_failure is None
     passed = passed and native_family_business_phases == expected_native_family_business_phases
 if native_family_return:
@@ -948,6 +959,7 @@ elif families:
                 "agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go",
                 "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
                 "agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go",
+                "agentflow/internal/executionstorage/mysql_mongodb_family_runtime_session.go",
             }))
         else:
             test_targets.update({
@@ -1012,6 +1024,8 @@ if family_return:
         summary["native_family_sql_runner_daemon_without_authorization"] = native_family_sql_runner_daemon_runs == 1
         summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
         summary["native_family_sql_api_authority_verified"] = native_family_api_authorities == 1
+        summary["native_family_sql_api_runtime_verified"] = native_family_api_runtimes == 1
+        summary["native_family_sql_api_runtime_phases"] = native_family_api_runtime_phases
         summary["native_family_sql_api_authority_phases"] = native_family_api_authority_phases
         summary["native_family_sql_api_authority_failure"] = native_family_api_authority_failure
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1

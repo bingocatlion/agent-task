@@ -17,6 +17,7 @@ type MongoMySQLNativeFamilyRuntimeIntent struct {
 	ProjectID               string
 	CandidateIdentitySHA256 string
 	AuthorizationSHA256     string
+	APIAuthorizationSHA256  string
 	ProcessRole             string
 }
 
@@ -34,57 +35,108 @@ func MongoMySQLNativeFamilyWorkerGrants() map[string][]string {
 	return grants
 }
 
-// VerifyMongoMySQLNativeFamilyRuntime checks the dedicated Worker's own SQL
-// session and both frozen sources before it may open its execution adapters.
-// The legacy MySQL startup path continues to reject these candidates.
+// MongoMySQLNativeFamilyAPIGrants limits mutations to execution dispatch,
+// Runner transport and approval. Project and authorization catalogs are read-only.
+func MongoMySQLNativeFamilyAPIGrants() map[string][]string {
+	grants := make(map[string][]string, len(firstWriteSharedMutations)+3)
+	for table, privileges := range firstWriteSharedMutations {
+		grants[table] = slices.Clone(privileges)
+	}
+	grants["run_dispatch_keys"] = []string{"INSERT", "UPDATE"}
+	grants["runners"] = []string{"INSERT", "UPDATE", "DELETE"}
+	grants["run_asset_pins"] = []string{"INSERT", "UPDATE"}
+	return grants
+}
+
+// VerifyMongoMySQLNativeFamilyRuntime checks the Worker login, its exact
+// mutation profile, and both still-frozen sources before enabling execution.
 func VerifyMongoMySQLNativeFamilyRuntime(ctx context.Context, db *sql.DB, intent MongoMySQLNativeFamilyRuntimeIntent,
 	source MongoMySQLReverseCandidateSource,
 ) (MongoMySQLReverseHandoffReceipt, error) {
-	receipt, err := verifyMongoMySQLNativeFamilyRuntime(ctx, db, intent, source)
-	return receipt, sanitizeMySQLReverseCandidateError(err)
+	if intent.ProcessRole != "worker" {
+		return MongoMySQLReverseHandoffReceipt{}, ErrMongoMySQLNativeFamilyRuntime
+	}
+	worker, _, err := verifyMongoMySQLNativeFamilyRuntime(ctx, db, intent, source)
+	return worker, sanitizeMySQLReverseCandidateError(err)
+}
+
+func VerifyMongoMySQLNativeFamilyAPIRuntime(ctx context.Context, db *sql.DB, intent MongoMySQLNativeFamilyRuntimeIntent,
+	source MongoMySQLReverseCandidateSource,
+) (MongoMySQLReverseHandoffReceipt, MongoMySQLNativeFamilyAPIAuthority, error) {
+	if intent.ProcessRole != "api" || intent.APIAuthorizationSHA256 == "" {
+		return MongoMySQLReverseHandoffReceipt{}, MongoMySQLNativeFamilyAPIAuthority{}, ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+	worker, api, err := verifyMongoMySQLNativeFamilyRuntime(ctx, db, intent, source)
+	return worker, api, sanitizeMySQLReverseCandidateError(err)
 }
 
 func verifyMongoMySQLNativeFamilyRuntime(ctx context.Context, db *sql.DB, intent MongoMySQLNativeFamilyRuntimeIntent,
 	source MongoMySQLReverseCandidateSource,
-) (MongoMySQLReverseHandoffReceipt, error) {
+) (MongoMySQLReverseHandoffReceipt, MongoMySQLNativeFamilyAPIAuthority, error) {
 	var zero MongoMySQLReverseHandoffReceipt
-	if db == nil || source == nil || strings.TrimSpace(intent.ProjectID) == "" || intent.ProcessRole != "worker" ||
+	var noAPI MongoMySQLNativeFamilyAPIAuthority
+	if db == nil || source == nil || strings.TrimSpace(intent.ProjectID) == "" ||
 		!migrationDigestPattern.MatchString(intent.CandidateIdentitySHA256) || !migrationDigestPattern.MatchString(intent.AuthorizationSHA256) {
-		return zero, ErrMongoMySQLNativeFamilyRuntime
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
 	}
 	conn, release, err := lockMySQL(ctx, db, 0)
 	if err != nil {
-		return zero, err
+		return zero, noAPI, err
 	}
 	defer release()
 	var candidate MySQLReverseCandidate
 	var account string
 	if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid, DATABASE(), CURRENT_USER()").
 		Scan(&candidate.ServerUUID, &candidate.Database, &account); err != nil {
-		return zero, err
+		return zero, noAPI, err
 	}
 	decision, found, err := readMongoMySQLReverseHandoffReceipt(ctx, conn)
-	if err != nil {
-		return zero, err
-	}
-	if !found || !validMongoMySQLReverseHandoffReceipt(decision) || decision.Scope != mongoMySQLNativeFamilyHandoffScope ||
-		!decision.RuntimeWriterAuthorized || decision.RuntimeAccount != account || decision.Source.ProjectID != intent.ProjectID ||
+	if err != nil || !found || !validMongoMySQLReverseHandoffReceipt(decision) || decision.Scope != mongoMySQLNativeFamilyHandoffScope ||
+		!decision.RuntimeWriterAuthorized || decision.Source.ProjectID != intent.ProjectID ||
 		decision.CandidateIdentitySHA256 != intent.CandidateIdentitySHA256 || mysqlReverseCandidateIdentity(candidate) != intent.CandidateIdentitySHA256 {
-		return zero, ErrMongoMySQLNativeFamilyRuntime
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
 	}
 	digest, err := mysqlReverseReceiptSHA256(decision)
 	if err != nil || digest != intent.AuthorizationSHA256 {
-		return zero, ErrMongoMySQLNativeFamilyRuntime
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
 	}
 	stage, found, err := readMongoMySQLReverseCandidateReceipt(ctx, conn)
 	if err != nil || !found || !mongoMySQLDecisionMatchesStage(decision, stage) {
-		return zero, ErrMongoMySQLNativeFamilyRuntime
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
 	}
+	var api MongoMySQLNativeFamilyAPIAuthority
+	var peers []string
+	if intent.APIAuthorizationSHA256 != "" {
+		found, err := readStrictMongoMySQLReverseReceipt(ctx, conn, MongoMySQLNativeFamilyAPIAuthorityTable, &api)
+		apiDigest, digestErr := mysqlReverseReceiptSHA256(api)
+		if err != nil || digestErr != nil || !found || apiDigest != intent.APIAuthorizationSHA256 ||
+			!validMongoMySQLNativeFamilyAPIBinding(api, decision, digest) {
+			return zero, noAPI, ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		peers = []string{api.APIAccount, decision.RuntimeAccount}
+	}
+	if intent.ProcessRole == "worker" && decision.RuntimeAccount != account {
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
+	}
+	if intent.ProcessRole == "api" && api.APIAccount != account {
+		return zero, noAPI, ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+
 	checkSession := func() error {
-		return checkMongoMySQLNativeFamilyRuntimeSession(ctx, conn, candidate, account, decision)
+		grants, role := MongoMySQLNativeFamilyWorkerGrants(), "Worker"
+		if intent.ProcessRole == "api" {
+			grants, role = MongoMySQLNativeFamilyAPIGrants(), "API"
+		}
+		if err := checkMongoMySQLNativeFamilyRuntimeSession(ctx, conn, candidate, account, decision, grants, role, peers); err != nil {
+			return err
+		}
+		if len(peers) != 0 {
+			return CheckMongoMySQLNativeFamilyAPIBinding(ctx, conn, api)
+		}
+		return nil
 	}
 	if err := checkSession(); err != nil {
-		return zero, err
+		return zero, noAPI, err
 	}
 	verified := false
 	err = source(ctx, func(input MongoMySQLReverseCandidateInput, recheck func(context.Context) error) error {
@@ -102,18 +154,17 @@ func verifyMongoMySQLNativeFamilyRuntime(ctx context.Context, db *sql.DB, intent
 		return nil
 	})
 	if err != nil {
-		return zero, err
+		return zero, noAPI, err
 	}
 	if !verified {
-		return zero, ErrMongoMySQLNativeFamilyRuntime
+		return zero, noAPI, ErrMongoMySQLNativeFamilyRuntime
 	}
-	return decision, nil
+	return decision, api, nil
 }
 
 func checkMongoMySQLNativeFamilyRuntimeSession(ctx context.Context, conn *sql.Conn, candidate MySQLReverseCandidate, account string,
-	decision MongoMySQLReverseHandoffReceipt,
+	decision MongoMySQLReverseHandoffReceipt, required map[string][]string, role string, peers []string,
 ) error {
-	required := MongoMySQLNativeFamilyWorkerGrants()
 	if err := checkMongoMySQLCandidateScope(ctx, conn, candidate, account, true, func(grant, privileges, object string) bool {
 		if mongoMySQLCandidateGrant(grant, privileges, object, candidate.Database, false) {
 			return true
@@ -132,11 +183,11 @@ func checkMongoMySQLNativeFamilyRuntimeSession(ctx context.Context, conn *sql.Co
 			}
 		}
 		return false
-	}); err != nil {
+	}, peers...); err != nil {
 		return err
 	}
 	if len(required) != 0 {
-		return errors.New("MongoDB native family MySQL runtime is missing required Worker table privileges")
+		return errors.New("MongoDB native family MySQL runtime is missing required " + role + " table privileges")
 	}
 	project := decision.Source.ProjectID
 	var exactScope bool
@@ -170,6 +221,17 @@ func CheckMongoMySQLNativeFamilyRuntimeBinding(ctx context.Context, conn mysqlRe
 	current, found, err := readMongoMySQLReverseHandoffReceipt(ctx, conn)
 	if err != nil || !found || current != decision {
 		return ErrMongoMySQLNativeFamilyRuntime
+	}
+	return nil
+}
+
+// CheckMongoMySQLNativeFamilyAPIBinding rechecks the API authorization at
+// the point of use, including when a child approval is committed.
+func CheckMongoMySQLNativeFamilyAPIBinding(ctx context.Context, conn mysqlReverseQueries, decision MongoMySQLNativeFamilyAPIAuthority) error {
+	current := MongoMySQLNativeFamilyAPIAuthority{}
+	found, err := readStrictMongoMySQLReverseReceipt(ctx, conn, MongoMySQLNativeFamilyAPIAuthorityTable, &current)
+	if err != nil || !found || current != decision {
+		return ErrMongoMySQLNativeFamilyAPIAuthority
 	}
 	return nil
 }

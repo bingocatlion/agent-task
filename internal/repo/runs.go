@@ -1315,6 +1315,16 @@ func (r *RunsRepo) writeRunOnce(run domain.Run, lockKey string, dispatch *runDis
 // lockRunProjectEntry fences a new attempt or a Run entering a different
 // project. Updating or settling a Run already in that project stays allowed.
 func (r *RunsRepo) lockRunProjectEntry(tx *gorm.DB, run domain.Run, current runRow) error {
+	if native := r.nativeFamilyAPI; native != nil {
+		if run.ExecutionContext.ProjectID != native.proof.ProjectID ||
+			current.ID != "" && runFromRow(current).ExecutionContext.ProjectID != native.proof.ProjectID {
+			return executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		if _, err := native.checkPublicationBinding(tx.Statement.Context, tx); err != nil {
+			return err
+		}
+		return r.lockRunDispatchProject(tx, native.proof.ProjectID)
+	}
 	if domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() {
 		return nil
 	}

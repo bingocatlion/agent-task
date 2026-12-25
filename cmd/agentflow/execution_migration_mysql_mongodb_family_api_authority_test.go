@@ -90,12 +90,21 @@ func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFix
 		t.Fatalf("API authorization changed a runtime account lock: %v", err)
 	}
 	awaitReverseCandidateFixtureClients(t, target.admin)
-	unmodified, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseHandoffVerify, planSHA, true,
-		"-"+mongoReverseVerifiedStageFlag+"="+stageSHA,
-		"-"+mongoReverseTargetOperatorFlag+"=reverse_e2e_handoff@%",
-		"-"+mongoReverseTargetRuntimeFlag+"=reverse_e2e_runtime@%",
-		"-"+mongoNativeFamilyReadbackSHAFlag+"="+readbackSHA)
-	if err != nil || !bytes.Equal(unmodified, workerReceipt) {
+	verifyWorker := func() ([]byte, error) {
+		return offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseHandoffVerify, planSHA, true,
+			"-"+mongoReverseVerifiedStageFlag+"="+stageSHA,
+			"-"+mongoReverseTargetOperatorFlag+"=reverse_e2e_handoff@%",
+			"-"+mongoReverseTargetRuntimeFlag+"=reverse_e2e_runtime@%",
+			"-"+mongoNativeFamilyReadbackSHAFlag+"="+readbackSHA)
+	}
+	mysqlExecFixture(t, target.admin, `UPDATE `+table+` SET receipt=JSON_SET(receipt, '$.projectId', 'unbound-api-project') WHERE slot=1`)
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	if changed, err := verifyWorker(); err == nil || len(changed) != 0 {
+		t.Fatal("Worker decision verification accepted changed API metadata")
+	}
+	mysqlExecFixture(t, target.admin, `UPDATE `+table+` SET receipt=CAST(? AS JSON) WHERE slot=1`, string(first))
+	awaitReverseCandidateFixtureClients(t, target.admin)
+	if unmodified, err := verifyWorker(); err != nil || !bytes.Equal(unmodified, workerReceipt) {
 		t.Fatal("the separate API authorization changed the existing Worker decision")
 	}
 	t.Log("mongo_family_api_authority_phase=worker-decision-retained")

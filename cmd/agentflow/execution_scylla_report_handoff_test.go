@@ -87,7 +87,11 @@ func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFi
 	changeBaseline(changed)
 	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "differs from the approved original SQL baseline")
 	changeBaseline(created)
-	f.runWorker(t, password, authorization)
+	if runnerBinary := os.Getenv(scyllaReportRunnerFixtureBinaryEnv); runnerBinary != "" {
+		verifyScyllaReportRunnerSettlement(t, f, password, authorization, runnerBinary)
+	} else {
+		f.runWorker(t, password, authorization)
+	}
 	f.assertSourceFrozen(t)
 	f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
 	t.Log("SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task")

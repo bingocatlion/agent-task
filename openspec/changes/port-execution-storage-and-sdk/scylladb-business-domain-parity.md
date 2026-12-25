@@ -92,4 +92,12 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 
 规划、暂存和只读验证使用相同的 `-db-scylladb-report-history` 选项。Make 对应环境变量为 `MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY=1`。规划输出 MR 及原仓库归属、Insight 观测和 Issue 生命周期三类覆盖版本，暂存时在原 MySQL 持久停写凭据下重新提取，逐类校验原项目、覆盖条数和完整证据摘要。该档案沿用已有只追加证明账本。旧批次沿用原有格式和摘要。
 
-独立校验账号从 ScyllaDB 读回并验证批次声明、原始摘要和三类覆盖，空档案须有明确的零条覆盖记录。804b267a 通过 MySQL 8.4.13 和认证 TLS ScyllaDB 2026.2.12 的离线真库复验。单根 Run 的 v1 导出包含原 Issue、MR、仓库归属和 Insight 各一条。并发暂存只发布一个批次，CLI 和 Make 无源重放保留原回执。伪造末行和行摘要会被拒绝，恢复原数据后再次通过。v2 真库、迁入历史在线汇总、正式切换和反向迁移仍待实现或复验。 [双库验收回执](scylladb-offline-report-history-51752717038-receipt.json)
+独立校验账号从 ScyllaDB 读回并验证批次声明、原始摘要和三类覆盖，空档案须有明确的零条覆盖记录。804b267a 通过 MySQL 8.4.13 和认证 TLS ScyllaDB 2026.2.12 的离线真库复验。单根 Run 的 v1 导出包含原 Issue、MR、仓库归属和 Insight 各一条。并发暂存只发布一个批次，CLI 和 Make 无源重放保留原回执。伪造末行和行摘要会被拒绝，恢复原数据后再次通过。 [v1 验收回执](scylladb-offline-report-history-51752717038-receipt.json)
+
+5c5ab4fc 完成相同认证拓扑下的双版本复验。报告档案与 v2 派发账本一起验证。校验器要求派发关联的现存 Issue 出现在冻结报表清册，已删除的 Issue 只保留派发历史。两条原 Run、四条派发尝试和两条历史任务可通过独立账号验证。迁入历史在线汇总、正式切换和切换后的回切仍待实现或复验。 [双版本专项](https://github.com/bingocatlion/agent-task/actions/runs/51754455326)
+
+### 暂存后中止
+
+历史档案批次可以调用 `migration-scylladb-abort` 并带上 `-db-scylladb-report-history`。先禁用暂存账号、撤销其权限并排空连接，保留原 MySQL 持久停写。中止命令在绑定的 MySQL 连接上重读冻结档案，并核对 ScyllaDB 的原始批次摘要、当前投影和只读验收回执。
+
+原 MySQL 可在独立账号通过 `migration-scylladb-handoff-verify` 读到同一中止回执后恢复写入。该命令同样使用归档选项，重复执行返回原回执。认证双库复验已通过。v2 候选用错误暂存回执中止时没有生成记录，正确中止只生成一条决定。独立核对后解除原 MySQL 停写，原库恢复写入，候选 Worker 仍拒绝启动。带历史档案的候选库继续禁止授权运行账号。 [中止恢复回执](scylladb-v2-report-history-abort-51754812589-receipt.json)

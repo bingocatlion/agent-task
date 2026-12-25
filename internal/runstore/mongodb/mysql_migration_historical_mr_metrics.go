@@ -5,11 +5,8 @@ package mongodb
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
-	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 
@@ -100,58 +97,21 @@ func projectMySQLMongoHistoricalMRMetrics(stage mysqlMongoVerifiedStage, window 
 		history.IssueIDs == nil || len(history.MR) != stage.MRHistoryRowCount || len(history.IssueIDs) != stage.IssueRosterRowCount {
 		return zero, ErrMySQLMongoHistoricalMRMetricsUnavailable
 	}
-	location := time.UTC
-	if window.TimeZone != "" {
-		var err error
-		location, err = time.LoadLocation(window.TimeZone)
-		if err != nil {
-			return zero, err
-		}
+	report, err := executionstorage.ProjectFrozenHistoricalMRReport(history, domain.AnalyticsFilter{
+		From: window.From, To: window.To, Grain: window.Grain, TimeZone: window.TimeZone,
+	})
+	if err != nil {
+		return zero, err
 	}
-	grain := strings.ToLower(strings.TrimSpace(window.Grain))
-	if grain == "" {
-		grain = "day"
-	}
-	switch grain {
-	case "day", "week", "month", "all":
-	default:
-		return zero, errors.New("unsupported MongoDB historical MR metric grain")
-	}
-	filter := domain.AnalyticsFilter{From: window.From, To: window.To}
 	metrics := MySQLMongoHistoricalMRMetrics{
-		Scope: domain.FrozenSourceMRReportScope, ProjectID: stage.ProjectID, SourceSHA256: stage.SourceSHA256,
-		From: window.From.UTC(), To: window.To.UTC(), Grain: grain, TimeZone: location.String(), IssueCount: len(history.IssueIDs),
+		Scope: report.Scope, ProjectID: stage.ProjectID, SourceSHA256: stage.SourceSHA256,
+		From: report.From, To: report.To, Grain: report.Grain, TimeZone: report.TimeZone, IssueCount: report.IssueCount,
 		Archive: MySQLMongoHistoricalMRArchive{
 			BatchID: stage.BatchID, SourceIdentitySHA256: stage.SourceIdentitySHA256, TargetIdentitySHA256: stage.TargetIdentitySHA256,
 			MRHistoryVersion: stage.MRHistoryVersion, MRHistoryRowCount: stage.MRHistoryRowCount,
 			IssueRosterVersion: stage.IssueRosterVersion, IssueRosterRowCount: stage.IssueRosterRowCount,
 		},
-		Trend: []MySQLMongoHistoricalMRMergePoint{},
+		MergedMRs: report.MergedMRs, MergedMRsMissingTime: report.MergedMRsMissingTime, Trend: report.Trend,
 	}
-	dates := map[string]int{}
-	for _, row := range history.MR {
-		if _, found := slices.BinarySearch(history.IssueIDs, row.IssueID); row.ProjectID != stage.ProjectID || !found {
-			return zero, ErrMySQLMongoHistoricalMRMetricsUnavailable
-		}
-		var mr domain.MRDeliveryState
-		mr.IssueID = row.IssueID
-		if row.State.Valid {
-			mr.State = row.State.String
-		}
-		if row.MergedAt.Valid {
-			mr.MergedAt = row.MergedAt.Time
-		}
-		switch analyticsreport.ClassifyBusinessMergeClock(mr, filter) {
-		case analyticsreport.BusinessMergeMissingTime:
-			metrics.MergedMRsMissingTime++
-		case analyticsreport.BusinessMergeInWindow:
-			metrics.MergedMRs++
-			dates[analyticsreport.TrendBucket(mr.MergedAt.In(location), grain)]++
-		}
-	}
-	for date, count := range dates {
-		metrics.Trend = append(metrics.Trend, MySQLMongoHistoricalMRMergePoint{Date: date, MergedMRs: count})
-	}
-	slices.SortFunc(metrics.Trend, func(a, b MySQLMongoHistoricalMRMergePoint) int { return strings.Compare(a.Date, b.Date) })
 	return metrics, nil
 }

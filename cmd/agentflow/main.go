@@ -297,6 +297,20 @@ func main() {
 	historicalURI := strings.TrimSpace(os.Getenv(mongoHistoricalReportURIEnv))
 	frozenInsightConfigured := strings.TrimSpace(os.Getenv(mongoHistoricalInsightReceiptEnv)) != "" ||
 		strings.TrimSpace(os.Getenv(mongoHistoricalInsightSHAEnv)) != ""
+	if os.Getenv(scyllaHistoricalReportReceiptEnv) != "" || os.Getenv(scyllaHistoricalReportSHAEnv) != "" {
+		if db.driver != "scylladb" || role != "api" || *credentialAction != "" || *desktopSidecar || flag.NArg() != 0 ||
+			*basicUser != "" || *basicPass != "" || *mysqlDSN != "" || historicalURI != "" || frozenInsightConfigured ||
+			scyllaCutoverRuntimeConfigured() || scyllaRecommissionWorkerConfigured() {
+			log.Fatal("ScyllaDB historical MR HTTP requires a dedicated read-only -role api process")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		err := runScyllaFrozenHistoricalReportAPI(ctx, *addr, *tlsCert, *tlsKey)
+		stop()
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if historicalURI != "" || frozenInsightConfigured {
 		if historicalURI == "" || db.driver != "mongodb" || role != "api" || *credentialAction != "" || *desktopSidecar || flag.NArg() != 0 ||
 			*basicUser != "" || *basicPass != "" || db.mongoURI != "" ||

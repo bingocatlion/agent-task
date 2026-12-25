@@ -20,9 +20,10 @@ import (
 )
 
 type scyllaReverseNativeIssueHistory struct {
-	byIssue map[string][]scyllaIssueDispatchReceipt
-	byRun   map[string]scyllaIssueDispatchReceipt
-	heads   map[string]ScyllaMySQLReverseNativeRow
+	byIssue    map[string][]scyllaIssueDispatchReceipt
+	byRun      map[string]scyllaIssueDispatchReceipt
+	heads      map[string]ScyllaMySQLReverseNativeRow
+	allowEmpty bool
 }
 
 type scyllaReverseIssueCoordinate struct {
@@ -97,7 +98,7 @@ func (history *scyllaReverseNativeIssueHistory) readArchive(project string, rows
 			return errors.New("ScyllaDB reverse history has unsupported or pending native Issue authority rows")
 		}
 	}
-	if len(history.byRun) == 0 {
+	if len(history.byRun) == 0 && !history.allowEmpty {
 		return errors.New("ScyllaDB native Issue reverse format requires a settled native dispatch")
 	}
 	return history.verifyLinks(links)

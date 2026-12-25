@@ -509,6 +509,9 @@ func (target *mySQLScyllaTarget) projectScyllaReverseArchive(ctx context.Context
 	codec := newScyllaReverseCodec(target, original, archive, baseline)
 	if nativeIssues {
 		codec.nativeIssues = newScyllaReverseNativeIssueHistory()
+		// A report-bearing handoff can add standalone Runs without creating
+		// new Issue dispatches. Still examine every Issue head and link.
+		codec.nativeIssues.allowEmpty = report
 	}
 	if err := codec.collect(ctx, manifest); err != nil {
 		return zero, err

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 
 	"github.com/gocql/gocql"
@@ -116,6 +117,21 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		defer candidate.exec(t, "SET PERSIST_ONLY super_read_only = ON")
 		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "returned MySQL archive")
 	}()
+	planCommand := func(digest string) *exec.Cmd {
+		cmd := command("api", cutoverFixtureAPIRole, apiPassword, digest, addr)
+		cmd.Args = []string{cmd.Path, "-db-driver=scylladb", "-db-action=" + executionScyllaCutoverBusinessReportPlan}
+		return cmd
+	}
+	reject(planCommand(strings.Repeat("0", 64)), "SHA-256")
+	planOutput, err := planCommand(authorization).CombinedOutput()
+	var reportPlan executionstorage.Audit
+	if err != nil || json.Unmarshal(planOutput, &reportPlan) != nil || reportPlan.Version != 29 || reportPlan.TargetVersion != 42 ||
+		len(reportPlan.History) != 29 || len(reportPlan.Pending) != 13 || len(reportPlan.Attempts) != 0 ||
+		reportPlan.History[28].Filename != "029_execution_mysql_runtime_cutover.cql" || reportPlan.History[28].BatchID == "" ||
+		reportPlan.Pending[0].Filename != "030_execution_business_domains.cql" || reportPlan.Pending[12].Filename != "042_execution_native_mr_tracker.cql" || len(heartbeats()) != 0 {
+		t.Fatalf("expected a read-only v29 to v42 catalog plan, got %v: %s", err, redact.Replace(string(planOutput)))
+	}
+	t.Log("RECOMMISSION_CUTOVER_REPORT_CATALOG_PLAN verified exact v29 history, 13 pending releases, wrong-digest refusal and no heartbeat")
 
 	startAPI := func(address string) (*cutoverFixtureProcess, string) {
 		t.Helper()

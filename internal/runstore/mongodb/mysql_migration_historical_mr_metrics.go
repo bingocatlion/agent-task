@@ -100,6 +100,9 @@ func projectMySQLMongoHistoricalMRMetrics(stage mysqlMongoVerifiedStage, window 
 	report, err := executionstorage.ProjectFrozenHistoricalMRReport(history, domain.AnalyticsFilter{
 		From: window.From, To: window.To, Grain: window.Grain, TimeZone: window.TimeZone,
 	})
+	if errors.Is(err, executionstorage.ErrFrozenHistoricalMRArchive) {
+		return zero, errors.Join(ErrMySQLMongoHistoricalMRMetricsUnavailable, err)
+	}
 	if err != nil {
 		return zero, err
 	}

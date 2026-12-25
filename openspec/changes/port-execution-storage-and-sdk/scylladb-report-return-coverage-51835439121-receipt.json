@@ -1,0 +1,87 @@
+{
+  "status": "verified-scylladb-report-and-legacy-return-coverage-profiles",
+  "source_commit": "e62897e00bcb6ba056e260192ee14f28b9d5ac52",
+  "run_id": 51835439121,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51835439121",
+  "job_id": 160253722014,
+  "architecture": "linux/arm64",
+  "artifacts": {
+    "execution-scylla-native-return-evidence": {
+      "id": 17869070875,
+      "sha256": "sha256:ddc886214b64c7300aeca3452129d06a844a7f4e73f09acffb3b2dc514bc3b43"
+    },
+    "execution-scylla-native-return-go-coverage-arm64": {
+      "id": 17868417686,
+      "sha256": "sha256:08d6b57c66a31c616e14493a3d6ae1afca1eb721fa73c0fd33c8bd3c760bc64b"
+    }
+  },
+  "report_verdict": {
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleaned_up": true,
+    "passed": true
+  },
+  "legacy_verdict": {
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "fixture_exit": 0,
+    "required_passes": [
+      "TestMySQLScyllaReverseNativeIssueDispatch",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/overgrant_refusal"
+    ],
+    "skipped": 0,
+    "checks": {
+      "runner_http": true,
+      "cutover_authority": true,
+      "cutover_overgrant": true,
+      "cutover_restart": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "fixture_locations": [],
+    "passed": true
+  },
+  "coverage_profiles": {
+    "test.cover": {
+      "sha256": "09b7a9d4e5dcc414eaf99837c440dade07e28e8402edba2a2fbacf1648a31b98",
+      "reached_blocks": 5400,
+      "reached_required_files": [
+        "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go"
+      ]
+    },
+    "report-test.cover": {
+      "sha256": "88a56cedbeed93a2d980a644a8133aeec7390d7dbaa990216ce122390657b5b0",
+      "reached_blocks": 4869,
+      "reached_required_files": [
+        "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go",
+        "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
+        "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go"
+      ]
+    },
+    "process.cover": {
+      "sha256": "dcbbabb6acd8638f22924fdc53bf448920438decec2f7cde229e1e1726e8a42f",
+      "reached_blocks": 11808,
+      "reached_required_files": [
+        "agentflow/internal/executionstorage/mysql_migration_scylla_return_post_write.go",
+        "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go",
+        "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
+        "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go",
+        "agentflow/internal/runstore/scylladb/mysql_project_restore.go"
+      ]
+    }
+  },
+  "coverage_scope": "The native return and report return profiles passed independently of the whole-repository coverage percentage."
+}

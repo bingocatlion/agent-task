@@ -199,3 +199,21 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 报表格式 5 回写复用封存的格式 4 原生快照及独立 SQL 056 审计回执。保持两套 MySQL 停写，由 ScyllaDB 数据库管理员安装 v27 恢复目录。专用恢复账号以条件提交应用唯一获准的项目名称。准备与提交日志绑定同一审计摘要，复核时按原项目行重算全部封存历史。撤销恢复账号后，以独立只读角色复现提交回执。
 
 候选 aacca503 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过报表格式 5 的项目名称回写。v27 恢复目录安装后，错审计摘要被拒绝，专用账号无法修改封存围栏。实际回写只推进一个项目版本。撤销恢复账号后，独立读回与重复提交回执一致，原报表和 Insight 历史仍匹配封存。MongoDB 历史 HTTP 同提交通过。普通 ScyllaDB API 启写及报表在线汇总继续验收。 [回写回执](scylladb-report-return-restore-51823874901-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51823874901) [旧版回迁兼容验收](https://github.com/bingocatlion/agent-task/actions/runs/51823923967)
+
+### 原 ScyllaDB 的普通执行恢复
+
+v28 与 v29 复用原有目录版本。原生封存格式由独立回迁授权和原源端围栏确定。专用 Worker 在两套 MySQL 停写锁内验证原档案。原 Runner 已离线时，按原会话、归属和任务范围校验新的有效心跳。普通 API 和 Worker 只在 v29 决议、角色权限与封存校验均通过后启动。
+
+候选 425b3f84 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上完成报表格式 5 的 v28 Worker 恢复和 v29 普通运行。已封存为离线的 Runner 用原会话续期，真实 Runner 完成脚本与清理。普通 API 读回封存前的原 Run，并通过新派发、HTTP 审批、产物、运行中取消及重启后原 ID 重放。两套 MySQL 任一失去持久停写均拒绝启动。额外授予 v29 权限时，API 在监听和心跳前退出。
+
+业务域在线汇总、整仓覆盖率和最终集成制品继续验收。 [普通运行回执](scylladb-report-return-runtime-51835276155-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51835276155)
+
+### 普通运行后的业务域汇总
+
+v29 普通运行沿用回切目录和裁决表。现有业务域读取器要求已安装项目归属历史、Run 清册、MR Tracker 回执和 Insight 来源目录。回切目录和已发布的业务域迁移使用了重叠的版本区间。已有普通目录、Issue 导入目录和 v29 回切目录各自保留既有迁移摘要和启动方式。
+
+使用 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-business-report` 预检 v29 实例。该命令复用 v29 API 启动的独立审核账号、API 账号、裁决摘要和两套 MySQL 只读连接。在两库停写和实际 ScyllaDB 目录通过验证后，返回已应用的 29 条记录以及 v30 至 v42 的 13 条待执行迁移及各自的 CQL 摘要。命令仅生成清单，无数据库写入或心跳。后续安装需要独立的维护授权、回填校验和启动范围校验。
+
+同一请求以所选 ScyllaDB 的当前账号、项目和业务域权限确定范围。冻结 MR、原需求和历史 Insight 仍从独立校验的归档获取。新数据来自运行、提供方回执和来源权威。合并候选通过原项目、仓库、提供方 MR 标识及记录来源关联。Insight 通过原来源和执行幂等标识关联。重复证据只计一次。遇到无法验证的覆盖范围或互相冲突的事实时，返回报表不可用。原生和归档证据一起进入现有聚合器，返回前重查范围权限和版本。
+
+验收使用同一个有历史归档且有切换后新任务的项目，分别核对完整趋势、只读成员、跨项目拒绝、来源撤权、归档漂移和重启后的读取。补齐业务领域证据之前，执行回切回执只确认普通执行链路。

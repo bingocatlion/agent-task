@@ -1108,13 +1108,20 @@ jobs:
                   or verdict.get("cleanup_receipts") != cleanup):
               sys.exit("Required native return PASS, restart and cleanup evidence is incomplete.")
           PY
+          jq -e '.test == "TestMySQLScyllaIssueDispatchReportHistory" and .fixture_exit == 0 and
+            .skipped == 0 and .failed == 0 and .cleaned_up and .passed and
+            .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true}' \
+            "$native_return/evidence/report-verdict.json"
           awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/test.cover"
+          awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/report-test.cover"
           awk '/^agentflow\/cmd\/agentflow-runner\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/process.cover"
           native_return_required=()
           for source in \
             internal/executionstorage/mysql_migration_scylla_return_post_write.go \
             internal/runstore/scylladb/mysql_project_restore.go \
-            internal/runstore/scylladb/mysql_project_cutover_runtime.go; do
+            internal/runstore/scylladb/mysql_project_cutover_runtime.go \
+            internal/runstore/scylladb/mysql_project_report_reverse.go \
+            internal/executionstorage/mysql_migration_scylla_reverse_insight.go; do
             git ls-files --error-unmatch -- "$source" >/dev/null
             file="agentflow/$source"
             awk -v file="$file" '
@@ -1125,7 +1132,8 @@ jobs:
           done
           native_return_profile="$RUNNER_TEMP/go-scylla-native-return-arm64.cover"
           python3 -B scripts/admit-go-cross-arch.py "${amd64[@]}" \
-            --arm64-profile "$native_return/test.cover" --arm64-profile "$native_return/process.cover" \
+            --arm64-profile "$native_return/test.cover" --arm64-profile "$native_return/report-test.cover" \
+            --arm64-profile "$native_return/process.cover" \
             "${native_return_required[@]}" --out "$native_return_profile" > "$RUNNER_TEMP/go-native-return-arm64-admission.json"
           if grep -qv '^mode:' "$native_return_profile"; then
             profiles+=(--profile "$native_return_profile")

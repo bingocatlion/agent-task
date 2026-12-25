@@ -11,6 +11,8 @@ import (
 
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
+
+	"github.com/gocql/gocql"
 )
 
 const executionScyllaEnv = "MANTIS_EXECUTION_SCYLLADB_"
@@ -28,13 +30,30 @@ const executionScyllaNativeMRUpgrade = "upgrade-scylladb-native-mr-observations"
 const executionScyllaNativeMRDiscoveryUpgrade = "upgrade-scylladb-native-mr-discovery"
 const executionScyllaBusinessReportRunUpgrade = "upgrade-scylladb-business-report-run-catalog"
 const executionScyllaNativeMRTrackerUpgrade = "upgrade-scylladb-native-mr-tracker"
+const executionScyllaCutoverBusinessReportPlan = "plan-scylladb-cutover-business-report"
 
 func administerScyllaDB(ctx context.Context, action string) (executionstorage.Audit, error) {
 	status := executionstorage.Audit{Service: "execution", Driver: "scylladb", History: []executionstorage.Migration{}, Pending: []executionstorage.Migration{}}
 	switch action {
+	case executionScyllaCutoverBusinessReportPlan:
+		cfg, err := executionScyllaConfig(false)
+		if err != nil {
+			return status, err
+		}
+		var plan executionstorage.Audit
+		session, err := openScyllaCutoverRuntime(ctx, cfg, "api", func(ctx context.Context, session *gocql.Session) (func(), error) {
+			var err error
+			plan, err = scylladb.PlanCutoverBusinessReportCatalog(ctx, session, cfg.Keyspace)
+			return nil, err
+		})
+		if err != nil {
+			return status, err
+		}
+		session.Close()
+		return plan, nil
 	case "status", "init", "upgrade", executionScyllaIssueDispatchUpgrade, executionScyllaBusinessDomainUpgrade, executionScyllaBusinessDomainAssignmentUpgrade, executionScyllaBusinessReportProjectUpgrade, executionScyllaBusinessReportIssueUpgrade, executionScyllaInsightSourcesUpgrade, executionScyllaInsightExecutionWriteUpgrade, executionScyllaInsightSourceHistoryUpgrade, executionScyllaInsightProjectHistoryUpgrade, executionScyllaInsightManagementUpgrade, executionScyllaNativeMRUpgrade, executionScyllaNativeMRDiscoveryUpgrade, executionScyllaBusinessReportRunUpgrade, executionScyllaNativeMRTrackerUpgrade:
 	default:
-		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", or " + executionScyllaNativeMRTrackerUpgrade)
+		return status, errors.New("unknown ScyllaDB execution database action; use status, init, upgrade, " + executionScyllaCutoverBusinessReportPlan + ", " + executionScyllaIssueDispatchUpgrade + ", " + executionScyllaBusinessDomainUpgrade + ", " + executionScyllaBusinessDomainAssignmentUpgrade + ", " + executionScyllaBusinessReportProjectUpgrade + ", " + executionScyllaBusinessReportIssueUpgrade + ", " + executionScyllaInsightSourcesUpgrade + ", " + executionScyllaInsightExecutionWriteUpgrade + ", " + executionScyllaInsightSourceHistoryUpgrade + ", " + executionScyllaInsightProjectHistoryUpgrade + ", " + executionScyllaInsightManagementUpgrade + ", " + executionScyllaNativeMRUpgrade + ", " + executionScyllaNativeMRDiscoveryUpgrade + ", " + executionScyllaBusinessReportRunUpgrade + ", or " + executionScyllaNativeMRTrackerUpgrade)
 	}
 	config, err := executionScyllaConfig(action != "status")
 	if err != nil {

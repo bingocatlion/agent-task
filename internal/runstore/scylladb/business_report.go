@@ -25,10 +25,12 @@ func OpenBusinessDomainHTTPStorage(ctx context.Context, session *gocql.Session, 
 		return nil, nil, nil
 	}
 	domains := projects.businessAssignments.domains
+	if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version >= scyllaCutoverBusinessScopeVersion {
+		// The cutover collector can publish native evidence independently of
+		// the report that must also link and verify the historical cohort.
+		return domains, nil, nil
+	}
 	if !dispatch.admission.runs.nativeMRTracker {
-		if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version >= scyllaCutoverBusinessScopeVersion {
-			return domains, nil, nil
-		}
 		return nil, nil, nil
 	}
 	catalog, err := OpenBusinessReportRunCatalogRepo(ctx, session, keyspace)

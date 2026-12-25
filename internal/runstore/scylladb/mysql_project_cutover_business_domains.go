@@ -57,6 +57,22 @@ func MaintainMySQLScyllaCutoverInsight(ctx context.Context, candidate MySQLScyll
 	return state.insightReceipt(verifiedCutoverSHA256, verifiedScopeSHA256), nil
 }
 
+// MaintainMySQLScyllaCutoverNativeReport verifies the v38 predecessor before
+// installing or independently checking the native v39–v42 report catalogs.
+func MaintainMySQLScyllaCutoverNativeReport(ctx context.Context, candidate MySQLScyllaCandidate,
+	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256, verifiedInsightSHA256 string, original, returned *sql.DB,
+) (MySQLScyllaCutoverNativeReportReceipt, error) {
+	if !validMySQLHistorySHA256(verifiedInsightSHA256) {
+		return MySQLScyllaCutoverNativeReportReceipt{}, errors.New("ScyllaDB native report catalog requires the independently verified v38 Insight receipt")
+	}
+	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
+		verifiedCutoverSHA256, verifiedInsightSHA256, scyllaCutoverNativeReportVersion, original, returned)
+	if err != nil {
+		return MySQLScyllaCutoverNativeReportReceipt{}, err
+	}
+	return state.nativeReportReceipt(verifiedCutoverSHA256, verifiedInsightSHA256), nil
+}
+
 func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
 	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
 ) (scyllaCutoverCatalogExtension, error) {
@@ -66,7 +82,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 		auditorPassword == "" || candidate.Administrator.Password == auditorPassword || !validMySQLHistorySHA256(cutoverSHA256) {
 		return none, errors.New("ScyllaDB report catalog maintenance requires a bound auditor, API role, cutover digest and both frozen MySQL stores")
 	}
-	plan, err := readCutoverInsightPlan()
+	plan, err := readCutoverBusinessReportCatalogPlan()
 	if err != nil {
 		return none, err
 	}
@@ -100,8 +116,9 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 	if err != nil {
 		return none, err
 	}
+	evidence.verifyReportRuns = version == scyllaCutoverNativeReportVersion
 	db := catalogDB{session: session, keyspace: cfg.Keyspace}
-	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
+	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		if err := recheck(ctx, state); err != nil {
 			return err
 		}
@@ -113,7 +130,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 			if err != nil {
 				return err
 			}
-			state, err = target.applyCutoverBusinessReportRelease(ctx, db, plan, step, batch, state, recheck)
+			state, err = target.applyCutoverBusinessReportRelease(ctx, db, plan, step, batch, state, imports, recheck)
 			if err != nil {
 				return err
 			}
@@ -131,6 +148,17 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 				return err
 			}
 		}
+		if version == scyllaCutoverNativeReportVersion {
+			if imports == nil {
+				return errBusinessReportRunCatalog
+			}
+			if err := db.scanNativeMRDiscovery(ctx, false); err != nil {
+				return err
+			}
+			if err := db.verifyBusinessReportRunsFor(ctx, version, imports); err != nil {
+				return err
+			}
+		}
 		return recheck(ctx, state)
 	}, func(ctx context.Context) error {
 		if err := target.checkCutoverBusinessDomainMaintenance(ctx, evidence.decision, install); err != nil {
@@ -145,7 +173,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 }
 
 func (target *mySQLScyllaTarget) applyCutoverBusinessReportRelease(ctx context.Context, db catalogDB,
-	plan []catalogMigration, step catalogMigration, batch string, state scyllaCutoverCatalogExtension,
+	plan []catalogMigration, step catalogMigration, batch string, state scyllaCutoverCatalogExtension, imports cutoverReportRunPartition,
 	recheck func(context.Context, scyllaCutoverCatalogExtension) error,
 ) (scyllaCutoverCatalogExtension, error) {
 	var none scyllaCutoverCatalogExtension
@@ -193,6 +221,17 @@ func (target *mySQLScyllaTarget) applyCutoverBusinessReportRelease(ctx context.C
 		}
 	case isInsightProjectHistoryCatalogRelease(step.Migration):
 		if err := db.populateInsightProjectHistory(ctx); err != nil {
+			return none, err
+		}
+	case isNativeMRDiscoveryCatalogRelease(step.Migration):
+		if err := db.populateNativeMRDiscovery(ctx); err != nil {
+			return none, err
+		}
+	case isBusinessReportRunCatalogRelease(step.Migration):
+		if imports == nil {
+			return none, errBusinessReportRunCatalog
+		}
+		if err := db.populateBusinessReportRunsFor(ctx, step.Version, imports); err != nil {
 			return none, err
 		}
 	}

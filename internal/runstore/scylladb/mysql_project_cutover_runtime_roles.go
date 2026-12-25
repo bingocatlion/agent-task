@@ -42,8 +42,15 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeRoles(ctx context.Context, r
 			expected.ModifyTables = append(expected.ModifyTables, insightSourceTable, insightSourceHashTable,
 				insightSourceProjectTable, insightProjectSourceTable)
 		}
+		if catalogVersion == scyllaCutoverNativeReportVersion {
+			expected.ModifyTables = append(expected.ModifyTables, nativeMRCandidateTable, businessReportRunTable)
+		}
 	case "worker":
 		role, expected = plan.WorkerRole, worker
+		if catalogVersion == scyllaCutoverNativeReportVersion {
+			expected.ModifyTables = append(expected.ModifyTables, nativeMRCandidateTable, businessReportRunTable,
+				nativeMRObservationTable, nativeMRTrackerTable)
+		}
 	default:
 		return errors.New("ScyllaDB runtime cutover supports only API and Worker sessions")
 	}

@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      SOURCE_COMMIT: cf25eff3d1eacbd8480f82ebc0fc4550cbc29a31
+      SOURCE_COMMIT: b8f5c44c2db080b32470a18b41c6b0f76ef82c71
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -42,12 +42,13 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           go test -mod=readonly -count=1 -timeout=2m -json -coverprofile="$RUNNER_TEMP/evolution-http.cover" ./internal/httpapi \
-            -run '^TestEvolution(InitialProposalRechecksAuthorityAfterQueue|LateGenerationCannotReviveRejectedProposal|ProposalReplayReleaseRollback|SOPAutoBatchOptimizationTriggersAtBatchSize|SOPAutoBatchOptInSharedKeyAndViewerIsolation|RefinementUsesCurrentSelectedWorkflow|SOPUsesSelectedWorkflowCatalog|SOPEvaluationUsesSelectedRunStore|SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$' \
+            -run '^TestEvolution(InitialProposalRechecksAuthorityAfterQueue|LateGenerationCannotReviveRejectedProposal|ProposalReplayReleaseRollback|ProposalUsesSelectedAccountAuthority|SOPAutoBatchOptimizationTriggersAtBatchSize|SOPAutoBatchOptInSharedKeyAndViewerIsolation|RefinementUsesCurrentSelectedWorkflow|SOPUsesSelectedWorkflowCatalog|SOPEvaluationUsesSelectedRunStore|SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$' \
             | tee "$RUNNER_TEMP/evolution-tests.jsonl"
           jq -se '[.[] | select(.Action=="pass" and .Test != null) | .Test] | sort == [
             "TestEvolutionInitialProposalRechecksAuthorityAfterQueue",
             "TestEvolutionLateGenerationCannotReviveRejectedProposal",
             "TestEvolutionProposalReplayReleaseRollback",
+            "TestEvolutionProposalUsesSelectedAccountAuthority",
             "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
             "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
             "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation",

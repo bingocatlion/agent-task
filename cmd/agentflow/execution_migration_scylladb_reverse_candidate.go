@@ -50,7 +50,7 @@ func registerScyllaReverseCandidateFlags(fs *flag.FlagSet, settings *mysqlScylla
 	fs.StringVar(&settings.keyspace, scyllaReverseKeyspaceFlag, "", "exact ScyllaDB execution source keyspace from the reverse plan")
 	fs.StringVar(&settings.typedSHA, scyllaReverseTypedSHAFlag, "", "typed source SHA-256 from migration-scylladb-reverse-plan")
 	fs.StringVar(&settings.nativeSHA, scyllaReverseArchiveSHAFlag, "", "required native evidence SHA-256 from migration-scylladb-reverse-plan")
-	fs.IntVar(&settings.format, scyllaReverseFormatFlag, 0, "return format 2 for original Issue dispatch staging or 3 for native Issue dispatch")
+	fs.IntVar(&settings.format, scyllaReverseFormatFlag, 0, "return format 2 for original Issue dispatch, 3 for native Issue dispatch or 4 for report history")
 	fs.StringVar(&settings.verifiedCandidate, scyllaReconcileVerifiedCandidateFlag, "", "independently verified MySQL offline candidate stage receipt SHA-256 including newline")
 	registerScyllaReturnFlags(fs, &settings.returnHandoff)
 }
@@ -93,6 +93,8 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 		return action == migrationRecoveryApply
 	case "db-driver", "db-action", scyllaReverseCandidateUUIDFlag, scyllaReverseCandidateDBFlag:
 		return true
+	case scyllaReportHistoryFlag:
+		return action == migrationScyllaReverseCandidateStage || action == migrationScyllaReverseCandidateVerify
 	case scyllaReverseFormatFlag:
 		switch action {
 		case migrationScyllaReverseCandidateInit, migrationScyllaReverseCandidateStage, migrationScyllaReverseCandidateVerify,
@@ -138,8 +140,11 @@ func writeScyllaReverseCandidate(ctx context.Context, driver, action, project, b
 	if action == migrationScyllaReverseCandidateInit {
 		return writeScyllaReverseCandidateCatalog(ctx, cfg.target, cfg.format, out)
 	}
+	if cfg.format == executionstorage.ScyllaMySQLReverseReportFormat && action != migrationScyllaReverseCandidateStage && action != migrationScyllaReverseCandidateVerify {
+		return fmt.Errorf("%s is unavailable for the ScyllaDB report reverse format", action)
+	}
 	handoff := scylladb.MySQLScyllaHandoffIntent{Stage: scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: project,
-		SourceIdentitySHA256: settings.sourceIdentity, SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity},
+		SourceIdentitySHA256: settings.sourceIdentity, SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity, ReportHistory: settings.reportHistory},
 		VerifiedStageSHA256: settings.verifiedStage, RuntimeRole: settings.runtimeRole}
 	intent, err := handoff.ReverseCandidateIntentForFormat(cfg.target, cfg.keyspace, settings.authorization, settings.reverseFence, cfg.typedSHA, cfg.nativeSHA, cfg.format)
 	if err != nil {
@@ -221,7 +226,8 @@ func writeScyllaReverseCandidate(ctx context.Context, driver, action, project, b
 
 func writeScyllaReverseCandidateCatalog(ctx context.Context, candidate executionstorage.MySQLReverseCandidate, format int, out io.Writer) error {
 	const action = migrationScyllaReverseCandidateInit
-	if format != 0 && format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat && format != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if format != 0 && format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat &&
+		format != executionstorage.ScyllaMySQLReverseNativeIssueFormat && format != executionstorage.ScyllaMySQLReverseReportFormat {
 		return fmt.Errorf("unsupported ScyllaDB reverse candidate catalog format %d", format)
 	}
 	db, err := connectReverseMySQL(ctx, action, scyllaReverseMySQLCandidateAdminEnv, strings.TrimSpace(os.Getenv(scyllaReverseMySQLCandidateAdminEnv)))
@@ -231,7 +237,7 @@ func writeScyllaReverseCandidateCatalog(ctx context.Context, candidate execution
 	defer db.Close()
 	var digest string
 	version := 1
-	if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat || format == executionstorage.ScyllaMySQLReverseReportFormat {
 		digest, err = executionstorage.ApplyScyllaMySQLNativeIssueReverseCatalog(ctx, db, candidate.ServerUUID, candidate.Database)
 		version = executionstorage.ScyllaMySQLNativeIssueCatalogVersion
 	} else {

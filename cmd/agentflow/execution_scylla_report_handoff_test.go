@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,4 +154,87 @@ func verifyScyllaReportReverseSeal(t *testing.T, f mysqlScyllaHandoffFixture, de
 	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "closed by its reverse source fence")
 	f.assertSourceFrozen(t)
 	t.Log("SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer")
+	verifyScyllaReportReverseCandidate(t, f, plan, option, runID)
+}
+
+func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixture, plan scylladb.ScyllaMySQLReversePlan, option, runID string) {
+	t.Helper()
+	ctx := t.Context()
+	var originalUUID string
+	if err := f.sourceReader.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&originalUUID); err != nil {
+		t.Fatal(err)
+	}
+	dsn := os.Getenv(scyllaReverseCandidateFixtureDSN)
+	candidate := prepareScyllaReverseCandidateBootstrap(t, dsn, originalUUID)
+	release := f.installScyllaReverseNativeIssueCatalog(t, candidate, dsn, option)
+	allowScyllaReverseCandidateStaging(t, candidate, true)
+	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	const writer = "'reverse_e2e_writer'@'%'"
+	const reader = "'reverse_e2e_reader'@'%'"
+	for _, table := range []string{"repositories", "mr_delivery_states"} {
+		candidate.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
+	}
+	command := func(action string, sourceFree bool, options ...string) ([]byte, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, candidate.admin)
+		return f.scyllaReverseCandidateCommand(ctx, candidate, plan, action, sourceFree, options...)
+	}
+	if raw, err := command(migrationScyllaReverseCandidateStage, false, option); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "does not match the original report handoff") {
+		t.Fatalf("report reverse stage accepted a request without explicit report history: %v", err)
+	}
+	stageOptions := []string{option, "-" + scyllaReportHistoryFlag}
+	staged, err := command(migrationScyllaReverseCandidateStage, false, stageOptions...)
+	var receipt executionstorage.ScyllaMySQLReverseCandidateReceipt
+	if err != nil || json.Unmarshal(staged, &receipt) != nil || receipt.Version != plan.Version || receipt.Source.Format != plan.Version ||
+		receipt.Source.SourceSHA256 != plan.SourceSHA256 || receipt.Source.NativeEvidenceSHA256 != plan.NativeEvidenceSHA256 ||
+		receipt.NativeIssueSQLReleaseSHA256 != release || receipt.NativeSnapshotSHA256 != plan.NativeSnapshotSHA256 ||
+		receipt.OriginalSQLSHA256 != plan.OriginalSQLSHA256 || receipt.ReportApprovalSHA256 != plan.ReportApprovalSHA256 ||
+		!maps.Equal(receipt.MySQLRows, plan.MySQLRows) || !receipt.RequiresReconciliation {
+		t.Fatalf("report reverse candidate did not bind the project, settled Run and original delivery: %v", err)
+	}
+	if replay, err := command(migrationScyllaReverseCandidateStage, true, stageOptions...); err != nil || !bytes.Equal(replay, staged) {
+		t.Fatalf("report reverse stage did not replay without the two original sources: %v", err)
+	}
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	candidate.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	verify := func() {
+		t.Helper()
+		if raw, err := command(migrationScyllaReverseCandidateVerify, true, stageOptions...); err != nil || !bytes.Equal(raw, staged) {
+			t.Fatalf("report reverse candidate did not reproduce the exact receipt with neither source configured: %v", err)
+		}
+	}
+	verify()
+	var status string
+	if err := candidate.admin.QueryRowContext(ctx, "SELECT status FROM runs WHERE id=?", runID).Scan(&status); err != nil || status != "succeeded" {
+		t.Fatalf("the candidate did not preserve the settled original Run ID and state: %q %v", status, err)
+	}
+	const repo = "scylla-report-history-repository"
+	const stamps = "SELECT created_at,updated_at FROM repositories WHERE id=?"
+	var original, originalUpdate, copied, copiedUpdate sql.NullTime
+	if err := f.sourceReader.QueryRowContext(ctx, stamps, repo).Scan(&original, &originalUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if err := candidate.admin.QueryRowContext(ctx, stamps, repo).Scan(&copied, &copiedUpdate); err != nil ||
+		copied.Valid != original.Valid || !copied.Time.Equal(original.Time) || copiedUpdate.Valid != originalUpdate.Valid || !copiedUpdate.Time.Equal(originalUpdate.Time) {
+		t.Fatalf("report reverse candidate changed the original nullable repository timestamps: %v", err)
+	}
+	changed := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
+	if original.Valid {
+		changed = original.Time.Add(time.Minute)
+	}
+	const setTimes = "UPDATE repositories SET created_at=?,updated_at=? WHERE id=?"
+	mysqlExecFixture(t, candidate.admin, setTimes, changed, originalUpdate, repo)
+	if raw, err := command(migrationScyllaReverseCandidateVerify, true, stageOptions...); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "differs from the exact typed history") {
+		t.Fatalf("report reverse verifier did not reject changed SQL delivery evidence: %v", err)
+	}
+	mysqlExecFixture(t, candidate.admin, setTimes, original, originalUpdate, repo)
+	verify()
+	conn := openReverseCandidateFixture(t, candidate.readerDSN)
+	err = executionstorage.CheckMySQLReverseRuntimeStartup(ctx, conn, nil)
+	conn.Close()
+	if err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("report reverse stage opened the ordinary MySQL writer: %v", err)
+	}
+	t.Log("SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer")
 }

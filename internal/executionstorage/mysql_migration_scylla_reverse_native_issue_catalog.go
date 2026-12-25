@@ -147,7 +147,7 @@ func checkScyllaMySQLNativeIssueCatalog(ctx context.Context, q mysqlReverseQueri
 		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)`, scyllaMySQLReturnIssueSchemaTable).Scan(&present); err != nil {
 		return err
 	}
-	if present != (format == ScyllaMySQLReverseNativeIssueFormat) {
+	if present != scyllaMySQLReverseUsesNativeIssueCatalog(format) {
 		return errors.New("ScyllaDB reverse format does not match the candidate native Issue SQL release")
 	}
 	if !present {

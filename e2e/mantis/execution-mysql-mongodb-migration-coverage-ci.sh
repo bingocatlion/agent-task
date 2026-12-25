@@ -518,6 +518,15 @@ native_family_sql_worker_restarts = 0
 native_family_sql_runner_daemon_runs = 0
 native_family_sql_handoffs = 0
 native_family_api_authorities = 0
+native_family_api_authority_phases = []
+native_family_api_authority_failure = None
+expected_api_authority_phases = ["journal-ready", "invalid-requests-refused", "authority-written",
+                                 "exact-replay", "independent-readback", "worker-decision-retained"]
+api_authority_location = r"\s*execution_migration_mysql_mongodb_family_api_authority_test\.go:\d+: "
+api_authority_phase = re.compile(api_authority_location + r"mongo_family_api_authority_phase=([a-z-]+)\s*")
+api_authority_failure = re.compile(api_authority_location + r"mongo_family_api_authority_failure="
+    r"(authority|candidate-maintenance|locked-account|operator-grants|destination-readback|cli-flags|original-source|"
+    r"migration-lock|database|unexpected-receipt|other)\s*")
 native_family_sql_runtime_sessions = 0
 native_family_sql_worker_processes = 0
 native_family_sql_worker_business = 0
@@ -611,6 +620,11 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_handoffs += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_api_authority=separate_decision_verified_with_accounts_locked[ \t]*\n?", output):
                 native_family_api_authorities += 1
+            if native_family_handoff and (match := api_authority_phase.fullmatch(output)):
+                if match[1] in expected_api_authority_phases:
+                    native_family_api_authority_phases.append(match[1])
+            if native_family_handoff and (match := api_authority_failure.fullmatch(output)):
+                native_family_api_authority_failure = match[1]
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_runtime_session=dedicated_worker_project_and_grants_verified[ \t]*\n?", output):
                 native_family_sql_runtime_sessions += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_worker_process=started_renewed_and_removed_heartbeat[ \t]*\n?", output):
@@ -686,6 +700,7 @@ passed = passed and native_family_sql_runtime_sessions == (1 if native_family_ha
 passed = passed and native_family_sql_worker_processes == (1 if native_family_handoff else 0)
 passed = passed and native_family_sql_worker_business == (1 if native_family_handoff else 0)
 if native_family_handoff:
+    passed = passed and native_family_api_authority_phases == expected_api_authority_phases and native_family_api_authority_failure is None
     passed = passed and native_family_business_phases == expected_native_family_business_phases
 if native_family_return:
     passed = passed and native_family_return_phases == expected_native_family_return_phases and native_family_plan_failure is None
@@ -997,6 +1012,8 @@ if family_return:
         summary["native_family_sql_runner_daemon_without_authorization"] = native_family_sql_runner_daemon_runs == 1
         summary["native_family_sql_handoff_authorized_with_runtime_locked"] = native_family_sql_handoffs == 1
         summary["native_family_sql_api_authority_verified"] = native_family_api_authorities == 1
+        summary["native_family_sql_api_authority_phases"] = native_family_api_authority_phases
+        summary["native_family_sql_api_authority_failure"] = native_family_api_authority_failure
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["native_family_sql_dedicated_worker_process_verified"] = native_family_sql_worker_processes == 1
         summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1

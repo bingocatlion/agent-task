@@ -16,7 +16,6 @@ import (
 func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFixtureCLI, target reverseCandidateFixture,
 	original executionmongo.MySQLMongoOfflineFamilyReturn, planSHA, stageSHA, readbackSHA string, workerReceipt []byte,
 ) {
-	t.Helper()
 	const api = "'reverse_e2e_family_api'@'%'"
 	const apiID = "reverse_e2e_family_api@%"
 	const operator = "'reverse_e2e_handoff'@'%'"
@@ -26,6 +25,7 @@ func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFix
 	target.exec(t, executionstorage.MongoMySQLNativeFamilyAPIAuthorityDDL)
 	target.exec(t, "CREATE USER "+api+" IDENTIFIED BY '"+rand.Text()+"' ACCOUNT LOCK")
 	target.exec(t, "GRANT INSERT ON "+quoteReverseCandidateFixtureName(target.binding.Database)+"."+table+" TO "+operator)
+	t.Log("mongo_family_api_authority_phase=journal-ready")
 
 	command := func(action, account, sha string, noSources bool) ([]byte, error) {
 		return offlineFamilyReturnFixtureCLI(t, cli, original, target, action, planSHA, noSources,
@@ -59,28 +59,68 @@ func testMySQLNativeFamilyAPIAuthority(t *testing.T, cli *mysqlMongoMigrationFix
 	reject(migrationMongoReverseAuthorize, apiID, workerSHA, false)
 	target.exec(t, "ALTER USER "+api+" ACCOUNT LOCK")
 	checkJournal(0)
+	t.Log("mongo_family_api_authority_phase=invalid-requests-refused")
 
 	first, err := command(migrationMongoReverseAuthorize, apiID, workerSHA, false)
 	var receipt executionstorage.MongoMySQLNativeFamilyAPIAuthority
 	if err != nil || json.Unmarshal(first, &receipt) != nil || receipt.Kind != "mongodb-mysql-native-family-api-authority" ||
 		receipt.Version != 1 || receipt.APIAccount != apiID || receipt.WorkerAuthorizationSHA256 != workerSHA ||
 		receipt.ProjectID != original.Stage.ProjectID || receipt.VerifiedStageSHA256 != stageSHA || receipt.AuthorizedAt.IsZero() {
-		t.Fatalf("did not commit the independent locked API authority: %v", err)
+		t.Logf("mongo_family_api_authority_failure=%s", mongoFamilyAPIAuthorityFailure(err))
+		t.Fatal("did not commit the independent locked API authority")
 	}
+	t.Log("mongo_family_api_authority_phase=authority-written")
 	if replay, err := command(migrationMongoReverseAuthorize, apiID, workerSHA, true); err != nil || !bytes.Equal(first, replay) {
-		t.Fatalf("exact API authority did not replay from the committed journal: %v", err)
+		t.Logf("mongo_family_api_authority_failure=%s", mongoFamilyAPIAuthorityFailure(err))
+		t.Fatal("exact API authority did not replay from the committed journal")
 	}
+	t.Log("mongo_family_api_authority_phase=exact-replay")
 	reject(migrationMongoReverseAuthorize, "unbound_native_family_api@%", workerSHA, true)
 	checkJournal(1)
 	target.exec(t, "ALTER USER "+operator+" ACCOUNT LOCK")
 	target.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
 	if verified, err := command(migrationMongoReverseHandoffVerify, apiID, workerSHA, true); err != nil || !bytes.Equal(verified, first) {
-		t.Fatalf("independent reader did not verify the exact API authority: %v", err)
+		t.Logf("mongo_family_api_authority_failure=%s", mongoFamilyAPIAuthorityFailure(err))
+		t.Fatal("independent reader did not verify the exact API authority")
 	}
+	t.Log("mongo_family_api_authority_phase=independent-readback")
 	var locked int
 	if err := target.admin.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM mysql.user WHERE
 		((User='reverse_e2e_family_api' OR User='reverse_e2e_runtime') AND Host='%') AND account_locked='Y'`).Scan(&locked); err != nil || locked != 2 {
 		t.Fatalf("API authorization changed a runtime account lock: %v", err)
 	}
 	awaitReverseCandidateFixtureClients(t, target.admin)
+	unmodified, err := offlineFamilyReturnFixtureCLI(t, cli, original, target, migrationMongoReverseHandoffVerify, planSHA, true,
+		"-"+mongoReverseVerifiedStageFlag+"="+stageSHA,
+		"-"+mongoReverseTargetOperatorFlag+"=reverse_e2e_handoff@%",
+		"-"+mongoReverseTargetRuntimeFlag+"=reverse_e2e_runtime@%",
+		"-"+mongoNativeFamilyReadbackSHAFlag+"="+readbackSHA)
+	if err != nil || !bytes.Equal(unmodified, workerReceipt) {
+		t.Fatal("the separate API authorization changed the existing Worker decision")
+	}
+	t.Log("mongo_family_api_authority_phase=worker-decision-retained")
+}
+
+func mongoFamilyAPIAuthorityFailure(err error) string {
+	if err == nil {
+		return "unexpected-receipt"
+	}
+	message := err.Error()
+	for _, outcome := range []struct{ message, name string }{
+		{"API requires the exact project", "authority"},
+		{"locked ordinary accounts", "candidate-maintenance"},
+		{"the exact ordinary runtime account", "locked-account"},
+		{"privileges outside its operation role", "operator-grants"},
+		{"readback", "destination-readback"},
+		{"cannot be used with", "cli-flags"},
+		{"check the original", "original-source"},
+		{"execution MySQL migration lock", "migration-lock"},
+		{"database connection or request failed", "database"},
+		{"request failed (error", "database"},
+	} {
+		if strings.Contains(message, outcome.message) {
+			return outcome.name
+		}
+	}
+	return "other"
 }

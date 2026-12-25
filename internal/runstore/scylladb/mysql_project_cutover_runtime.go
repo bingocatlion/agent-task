@@ -30,8 +30,7 @@ func cutoverRuntimeAudit(ctx context.Context, session *gocql.Session, keyspace s
 	scope, ok := ctx.Value(cutoverAuditKey{}).(cutoverAuditScope)
 	if !ok || session == nil || scope.session != session || scope.keyspace != keyspace ||
 		scope.lifetime.Err() != nil || ctx.Err() != nil ||
-		scope.audit.Version != scyllaProjectCutoverCatalogVersion && scope.audit.Version != scyllaCutoverBusinessDomainVersion &&
-			scope.audit.Version != scyllaCutoverBusinessScopeVersion && scope.audit.Version != scyllaCutoverInsightVersion ||
+		!isCutoverBusinessReportVersion(scope.audit.Version) ||
 		scope.audit.TargetVersion != scope.audit.Version {
 		return executionstorage.Audit{}, false
 	}
@@ -120,7 +119,7 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	checkRoles := func(ctx context.Context) error {
 		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service, extension.appliedVersion())
 	}
-	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
+	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, _ cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		audit, err := inspectCutoverRuntimeCatalog(ctx, runtime, cfg.Keyspace, *target.cutoverCatalog, extension)
 		if err != nil {
 			return errors.New("ScyllaDB runtime cutover failed during runtime catalog")
@@ -142,11 +141,12 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 }
 
 type scyllaCutoverEvidence struct {
-	raw        []byte
-	decision   MySQLScyllaCutoverDecision
-	previous   MySQLScyllaWorkerRecommissionDecision
-	handoff    MySQLScyllaHandoffIntent
-	activation MySQLScyllaWorkerRecommissionIntent
+	raw              []byte
+	decision         MySQLScyllaCutoverDecision
+	previous         MySQLScyllaWorkerRecommissionDecision
+	handoff          MySQLScyllaHandoffIntent
+	activation       MySQLScyllaWorkerRecommissionIntent
+	verifyReportRuns bool
 }
 
 func (target *mySQLScyllaTarget) loadCutoverEvidence(ctx context.Context, catalog scyllaProjectCutoverCatalog,
@@ -183,7 +183,7 @@ func (target *mySQLScyllaTarget) loadCutoverEvidence(ctx context.Context, catalo
 }
 
 func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, original, returned *sql.DB, evidence scyllaCutoverEvidence,
-	use func(context.Context, func(context.Context, scyllaCutoverCatalogExtension) error) error, checkRoles func(context.Context) error,
+	use func(context.Context, cutoverReportRunPartition, func(context.Context, scyllaCutoverCatalogExtension) error) error, checkRoles func(context.Context) error,
 ) error {
 	baseline, err := newScyllaRecommissionBaseline()
 	if err != nil {
@@ -202,7 +202,12 @@ func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, origin
 				restore.AuditSHA256, uuid, source, baseline.capture,
 				func(returnedEvidence executionstorage.ScyllaMySQLRestoreProjectEvidence, checkReturned func(context.Context) error) error {
 					phase = "sealed history"
-					if err := target.bindCutoverRuntimeHistory(handoff, activation, previous, plan, baseline, returnedEvidence); err != nil {
+					var imports cutoverReportRunPartition
+					var reportPartition *cutoverReportRunPartition
+					if evidence.verifyReportRuns {
+						reportPartition = &imports
+					}
+					if err := target.bindCutoverRuntimeHistory(handoff, activation, previous, plan, baseline, returnedEvidence, reportPartition); err != nil {
 						return err
 					}
 					recheck := func(ctx context.Context, extension scyllaCutoverCatalogExtension) error {
@@ -220,7 +225,7 @@ func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, origin
 						}
 						return nil
 					}
-					if operationErr = use(ctx, recheck); operationErr != nil {
+					if operationErr = use(ctx, imports, recheck); operationErr != nil {
 						return operationErr
 					}
 					phase = "final MySQL read commit"
@@ -265,6 +270,8 @@ func inspectCutoverRuntimeCatalog(ctx context.Context, runtime *gocql.Session, k
 		plan, err = readCutoverBusinessScopePlan()
 	case scyllaCutoverInsightVersion:
 		plan, err = readCutoverInsightPlan()
+	case scyllaCutoverNativeReportVersion:
+		plan, err = readCutoverBusinessReportCatalogPlan()
 	}
 	if err != nil {
 		return executionstorage.Audit{}, err
@@ -297,7 +304,7 @@ func withCutoverRuntimeAudit(ctx context.Context, runtime *gocql.Session, keyspa
 // rows. Native business rows and live engine heartbeats must be free to change.
 func (target *mySQLScyllaTarget) bindCutoverRuntimeHistory(handoff MySQLScyllaHandoffIntent, activation MySQLScyllaWorkerRecommissionIntent,
 	previous MySQLScyllaWorkerRecommissionDecision, plan MySQLScyllaCutoverPlan, baseline *scyllaRecommissionBaseline,
-	evidence executionstorage.ScyllaMySQLRestoreProjectEvidence,
+	evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, reportPartition *cutoverReportRunPartition,
 ) error {
 	if err := target.checkRestoreBinding(activation.Restore, evidence.Audit); err != nil {
 		return err
@@ -342,6 +349,13 @@ func (target *mySQLScyllaTarget) bindCutoverRuntimeHistory(handoff MySQLScyllaHa
 	if err := baseline.seal(plan.Keyspace, ids, receipt.NativeSnapshotSHA256, image); err != nil {
 		return err
 	}
+	if reportPartition != nil {
+		partition, err := baseline.cutoverReportRunPartition()
+		if err != nil {
+			return err
+		}
+		*reportPartition = partition
+	}
 	immutable := func(name string) bool {
 		switch name {
 		case catalogHistoryTable, mySQLHandoffTable, mySQLStageClaimTable, mySQLStageRowsTable,
@@ -368,7 +382,7 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 	}
 	var catalog scyllaProjectCutoverCatalog
 	if extension.target != 0 {
-		reportPlan, planErr := readCutoverInsightPlan()
+		reportPlan, planErr := readCutoverBusinessReportCatalogPlan()
 		if planErr != nil {
 			return planErr
 		}

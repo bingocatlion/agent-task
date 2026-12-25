@@ -631,6 +631,74 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatal("v38 cutover runtime left heartbeat records")
 		}
 		t.Log("RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback")
+
+		control("cutover-native-report-install")
+		nativeOutput, err := catalogCommand(installScyllaCutoverNativeReport, adminPassword).CombinedOutput()
+		var installedNative scylladb.MySQLScyllaCutoverNativeReportReceipt
+		if err != nil || json.Unmarshal(nativeOutput, &installedNative) != nil || installedNative.VerifiedCutoverSHA256 != authorization ||
+			installedNative.VerifiedInsightSHA256 != scyllaReverseReceiptDigest(insightOutput) || len(installedNative.Releases) != 13 || len(installedNative.Tables) != 13 ||
+			installedNative.Releases[8].Release != installedInsight.Releases[8].Release || installedNative.Releases[12].Release.Version != 42 {
+			t.Fatalf("v42 native report catalog did not attest the Run and MR catalogs: %v: %s", err, redact.Replace(string(nativeOutput)))
+		}
+		control("cutover-native-report-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverNativeReport, "").CombinedOutput(); err != nil || !bytes.Equal(verified, nativeOutput) {
+			t.Fatalf("independent v42 native catalog receipt differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		control("cutover-native-report-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(nativeOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=42") || read(myScyllaFixtureRun).ID != myScyllaFixtureRun {
+			t.Fatal("v42 runtime did not preserve the original imported Run")
+		}
+		census := func(projectID, address string) (string, error) {
+			var observed string
+			key := fmt.Sprintf("%s:%d", projectID, sha256.Sum256([]byte(address))[0]%8)
+			query := "SELECT command_id FROM " + f.table("business_report_runs") + " WHERE scope=? AND entry_kind=1 AND command_id=?"
+			err := reader.QueryWithContext(ctx, query, key, address).Consistency(gocql.LocalQuorum).Scan(&observed)
+			return observed, err
+		}
+		var originalAddress string
+		query = "SELECT command_id FROM " + f.table("mysql_run_aliases") + " WHERE run_id=?"
+		if err := reader.QueryWithContext(ctx, query, myScyllaFixtureRun).Consistency(gocql.LocalQuorum).Scan(&originalAddress); err != nil || originalAddress == "" {
+			t.Fatal("v42 did not retain the independent imported Run alias")
+		}
+		if _, err := census(myScyllaFixtureProject, originalAddress); !errors.Is(err, gocql.ErrNotFound) {
+			t.Fatal("v42 counted the imported Run in the native census")
+		}
+		verifyNativeCensus := func(run domain.Run) {
+			t.Helper()
+			address, ok := strings.CutPrefix(run.ID, "run-sc-")
+			if observed, err := census(run.ExecutionContext.ProjectID, address); !ok || err != nil || observed != address {
+				t.Fatalf("v42 native census omitted Run %s: %v", run.ID, err)
+			}
+		}
+		verifyNativeCensus(first)
+		verifyNativeCensus(historical[len(historical)-1])
+		runnerCmd = exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "v29-cutover",
+			"-state", runnerState, "-workspace", workspace, "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
+		runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		runner = startCutoverFixtureProcess(t, runnerCmd, redact)
+		awaitCutoverFixture(t, ctx, "Runner reconnected to the pinned v42 runtime", func() bool {
+			runner.runningLog(t)
+			var listed []domain.Runner
+			call(http.MethodGet, "/api/runners?mine=1", nil, &listed, http.StatusOK)
+			for _, item := range listed {
+				if item.ID == runnerID && item.Status == domain.RunnerStatusOnline {
+					return true
+				}
+			}
+			return false
+		})
+		verifyNativeCensus(execute("cutover-v42-native-run"))
+		runner.stop(t)
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v42 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement")
 	}
 }
 

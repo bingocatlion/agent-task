@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -62,12 +63,16 @@ func verifyScyllaReportCutoverPreflight(t *testing.T, f mysqlScyllaHandoffFixtur
 	changeFrozenSource("DELETE FROM users WHERE id=?", outside)
 
 	const repository = "scylla-report-history-repository"
-	var createdAt, updatedAt time.Time
+	var createdAt, updatedAt sql.NullTime
 	if err := f.sourceReader.QueryRowContext(ctx, "SELECT created_at,updated_at FROM repositories WHERE id=?", repository).
 		Scan(&createdAt, &updatedAt); err != nil {
 		t.Fatal(err)
 	}
-	changeFrozenSource("UPDATE repositories SET created_at=?,updated_at=? WHERE id=?", createdAt.Add(time.Minute), updatedAt, repository)
+	changedCreatedAt := time.Date(2026, time.October, 3, 9, 0, 0, 0, time.UTC)
+	if createdAt.Valid {
+		changedCreatedAt = createdAt.Time.Add(time.Minute)
+	}
+	changeFrozenSource("UPDATE repositories SET created_at=?,updated_at=? WHERE id=?", changedCreatedAt, updatedAt, repository)
 	changed, _ := read()
 	if changed.OriginalSQLSHA256 == before.OriginalSQLSHA256 || changed.OriginalDeliverySHA256 == before.OriginalDeliverySHA256 {
 		t.Fatal("the preflight did not bind a change to original repository SQL columns outside the report view")

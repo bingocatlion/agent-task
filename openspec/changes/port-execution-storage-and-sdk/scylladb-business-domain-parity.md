@@ -117,3 +117,11 @@ dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。�
 用新回执及其完整字节摘要配置原有历史报表进程，增加 `GET /api/business-domain-report/historical-insight`。接口复用执行会话和原项目权限，返回来源数、时间窗口内的执行数、Token 用量和趋势。每次读取复核持久停写、来源覆盖和候选档案。原生 Insight 已有记录、来源清册变化或原派发证据失效时返回不可用。只发生 Insight 来源清册变化时，MR 可以继续按自己的归档证明提供结果。
 
 95122443 在真实 MySQL 和认证 TLS ScyllaDB RF1 上通过 CLI 和 HTTP 复验。负责人和只读成员看到同样的来源数、执行量和 Token 用量。改变未上报来源的撤销时间会使 Insight 停止返回，MR 仍可读。恢复该来源后两个报表均可读。MongoDB 原有 Insight 报表在同提交通过兼容复验。正式切换后的来源别名与去重、在线汇总和反向迁移继续验收。 [双库验收回执](scylladb-frozen-insight-http-51786657181-receipt.json)
+
+### 带历史报表的切换预检
+
+`migration-scylladb-report-cutover-preflight` 使用原项目与批次、独立暂存回执摘要、拟用的 Worker 角色，以及经人工批准的 Insight 覆盖回执文件与完整字节摘要。通过 `-db-scylladb-insight-coverage-file` 和 `-db-scylladb-insight-coverage-sha256` 提供这份回执，并启用 `-db-scylladb-report-history`。预检在禁用暂存账号、撤销写权限且排空连接后执行。原 MySQL 保持持久停写。
+
+预检独立核对两库身份、v2 派发和历史报表证据、整个原库的业务关系范围、MySQL 迁移版本和候选库的原生投影。回执绑定原始 SQL 行、仓库和 MR 原始列，以及经过批准的 Insight 清册。报表未展示的原始 SQL 列也参与摘要。候选仍待终态决策，预检不会写入切换决定。正式启写需要把该证据接入授权、首写后的审核与恢复流程。
+
+9b2eb767 的真实 MySQL 与认证 TLS ScyllaDB RF1 复验通过。预检拒绝项目外账号和错误的覆盖回执。原仓库时间列变化会改变原始 SQL 和交付摘要。恢复原始可空值后，回执与初次输出逐字节一致。候选保持待决策，拟用 Worker 未获授权。v1 和 v2 档案、冻结 MR 与 Insight、v2 中止恢复均通过，夹具已清理。 [切换预检回执](scylladb-report-cutover-preflight-51789461558-receipt.json) [认证双库 CI](https://github.com/bingocatlion/agent-task/actions/runs/51789461558)

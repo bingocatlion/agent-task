@@ -175,10 +175,14 @@ func withMySQLMongoReverseSourceCommit(ctx context.Context, db *mongo.Database, 
 		})
 	}
 	if consume == nil {
-		err = executionstorage.WithMySQLMongoHandoffSourceWithHistory(ctx, mysql, source, true, readHistory,
-			func(original executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-				return apply("", original, nil, checkSource)
-			})
+		applyFence := func(original executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+			return apply("", original, nil, checkSource)
+		}
+		if seal && intent.Handoff.FrozenInsightSHA256 != "" {
+			err = executionstorage.WithMySQLMongoReverseSealSource(ctx, mysql, source, readHistory, applyFence)
+		} else {
+			err = executionstorage.WithMySQLMongoHandoffSourceWithHistory(ctx, mysql, source, true, readHistory, applyFence)
+		}
 	} else {
 		err = executionstorage.WithMySQLMongoReverseBaselineWithHistory(ctx, mysql, source, readHistory, apply)
 	}

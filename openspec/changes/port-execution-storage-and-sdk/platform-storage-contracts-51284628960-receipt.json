@@ -1,0 +1,72 @@
+{
+  "source_revision": "1a10e6a7c582a6cc90805842dcb5ace6264b739e",
+  "run": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960",
+  "scenarios": {
+    "mongo-settled-families-v3": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960/job/158420416525",
+      "passed": true,
+      "cleanup_exit": 0,
+      "verified_stage_and_replay": true
+    },
+    "mongo-forward-v1": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960/job/158420416950",
+      "passed": true,
+      "cleanup_exit": 0,
+      "verified_legacy_replay_and_family_refusal": true
+    },
+    "space-timeline": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960/job/158420416941",
+      "passed": true,
+      "cleanup_exit": 0,
+      "tests": [
+        "TestMySQLSpaceTimelineContract",
+        "TestPostgresSpaceTimelineContract",
+        "TestSQLiteSpaceTimelineContract",
+        "TestSpaceFeaturesThreadsMessagesAndDefaults",
+        "TestSpaceTimelineRoutesScopeAndStorageFailures"
+      ]
+    },
+    "scylla-insight-authority": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960/job/158420416790",
+      "passed": false,
+      "cleanup_exit": 0,
+      "failure_locations": {
+        "TestScyllaExecutionInsightManagementFencesAuthorityAndRecovers": [
+          "insight_management_integration_test.go:134"
+        ]
+      }
+    },
+    "scylla-insight-http": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51284628960/job/158420416943",
+      "passed": false,
+      "cleanup_exit": 0,
+      "failure_locations": [
+        "scylladb_insights_binary_test.go:77"
+      ],
+      "catalog_cases": {
+        "ordinary": {
+          "run": 1,
+          "pass": 1
+        },
+        "with_project_history": {
+          "run": 1,
+          "pass": 1
+        },
+        "with_management": {
+          "run": 1,
+          "fail": 1
+        }
+      }
+    }
+  },
+  "scylla_fixtures": {
+    "relies_on_current_project_member_revision": true,
+    "retry_source_revision": "b3758bb9a86dfcb46e115a07be21bb1f64d6672f",
+    "retry_run": "https://github.com/bingocatlion/agent-task/actions/runs/51287041234"
+  },
+  "full_source_scan": {
+    "source_revision": "d70d95ec137479b8b3b45d1fe30ea809310ff730",
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51285684627/job/158423918010",
+    "passed": true
+  }
+}

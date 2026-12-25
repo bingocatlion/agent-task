@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/runstore"
 )
 
 const maxSOPNesting = 6
@@ -26,7 +27,8 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		e.nodeFailedAt(runID, node, attempt, generation, err, nodeRejects(node))
 	}
 	readRun := e.runLifecycle.RunState
-	if e.fixedRunnerRuntime {
+	atomicChild := e.fixedRunnerRuntime || e.NestedRunnerWorkflowsAvailable()
+	if atomicChild {
 		readRun = e.runLifecycle.RunProgress
 	}
 	parent, ok := readRun(runID)
@@ -43,7 +45,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		fail(err)
 		return
 	}
-	if !e.fixedRunnerRuntime {
+	if !atomicChild {
 		if _, found := e.workflowDefinition(childID); !found {
 			fail(fmt.Errorf("LOOP 流程 %q 不存在", childID))
 			return
@@ -63,8 +65,26 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		// child kept going (or finished); keep following that child, including
 		// its outcome, instead of starting the LOOP over. Reset paths that want a
 		// fresh child clear ChildRunID.
-		if prev, ok := readRun(nr.ChildRunID); ok {
-			if e.fixedRunnerRuntime && !fixedChildMatches(parent, prev, node.ID) {
+		var prev domain.Run
+		var found bool
+		if atomicChild {
+			lifecycle, ok := e.runLifecycle.(runstore.ChildLifecycle)
+			if !ok || !e.ownsRun(parent) || parent.Generation != generation {
+				fail(runstore.ErrRunLeaseLost)
+				return
+			}
+			var err error
+			prev, err = lifecycle.ReadAttachedChildRun(ctx, parent.ID, node.ID, nr.ChildRunID, parent.OwnerInstanceID, generation, attempt)
+			if err != nil {
+				fail(fmt.Errorf("验证子 LOOP 回执：%w", err))
+				return
+			}
+			found = true
+		} else {
+			prev, found = readRun(nr.ChildRunID)
+		}
+		if found {
+			if atomicChild && !fixedChildMatches(parent, prev, node.ID) {
 				fail(fmt.Errorf("子 LOOP 的项目、节点或工作区与父流程不一致"))
 				return
 			}
@@ -96,7 +116,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		exec.RunID = ""
 		exec.TraceID = parent.ExecutionContext.TraceID
 		var started domain.Run
-		if e.fixedRunnerRuntime {
+		if atomicChild {
 			started, err = e.startFixedChild(ctx, parent, node, exec, generation, attempt)
 		} else {
 			started, err = e.StartWithRepositories(ctx, childID, sopChildInput(parent, node), parent.RepositoryContexts(), exec)
@@ -106,7 +126,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 			return
 		}
 		child = started
-		if !e.fixedRunnerRuntime {
+		if !atomicChild {
 			e.updateRun(runID, func(r *domain.Run) {
 				if nr := r.Nodes[node.ID]; nr != nil {
 					nr.ChildRunID = child.ID
@@ -148,7 +168,7 @@ func (e *Engine) executeSOPNode(ctx context.Context, runID string, wf domain.Wor
 		return
 	}
 	var imported []domain.Artifact
-	if e.fixedRunnerRuntime {
+	if atomicChild {
 		imported, err = importChildArtifactsWithCopy(parent.ID, node, attempt, finished, func(source domain.Artifact, target *domain.Artifact) error {
 			return e.copyFixedChildArtifact(ctx, source, target)
 		})

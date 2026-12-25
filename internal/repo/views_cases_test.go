@@ -54,14 +54,19 @@ func TestRoomViewsFiltersSignalsAndFallbacks(t *testing.T) {
 	if got := s.Messages(room.ID, -1); len(got) != len(messages) {
 		t.Fatalf("default messages=%v", got)
 	}
-	if got := s.TimelineMessages(room.ID, "", 0); len(got) != 4 {
-		t.Fatalf("main timeline=%v", got)
+	ctx := t.Context()
+	thread := domain.SpaceThread{ID: "thread-a", SpaceID: room.ID, Title: "Thread"}
+	if _, err := s.EnsureSpaceThread(ctx, room.ProjectID, thread); err != nil {
+		t.Fatal(err)
 	}
-	if got := s.TimelineMessages(room.ID, "thread-a", 10); len(got) != 1 || got[0].ID != "m4" {
-		t.Fatalf("thread timeline=%v", got)
+	if got, err := s.SpaceTimeline(ctx, room.ID, "", 0); err != nil || len(got) != 4 {
+		t.Fatalf("main timeline=%v, %v", got, err)
 	}
-	if got := s.TimelineMessages("", "", 10); len(got) != 0 {
-		t.Fatalf("empty timeline=%v", got)
+	if got, err := s.SpaceTimeline(ctx, room.ID, thread.ID, 10); err != nil || len(got) != 1 || got[0].ID != "m4" {
+		t.Fatalf("thread timeline=%v, %v", got, err)
+	}
+	if got, err := s.SpaceTimeline(ctx, "", "", 10); err != nil || len(got) != 0 {
+		t.Fatalf("empty timeline=%v, %v", got, err)
 	}
 	if got, ok := s.DispatchMessage(room.ID, "run-live"); !ok || got.ID != "m2" {
 		t.Fatalf("dispatch=%+v ok=%v", got, ok)
@@ -72,8 +77,8 @@ func TestRoomViewsFiltersSignalsAndFallbacks(t *testing.T) {
 	if _, ok := s.DispatchMessage(room.ID, "missing"); ok {
 		t.Fatal("missing dispatch matched")
 	}
-	if got := s.DispatchMessages(room.ID); len(got) != 2 || got[0].ID != "m2" {
-		t.Fatalf("dispatches=%v", got)
+	if got, err := s.SpaceDispatches(ctx, room.ID); err != nil || len(got) != 2 || got[0].ID != "m2" {
+		t.Fatalf("dispatches=%v, %v", got, err)
 	}
 	if got, ok := s.Message(room.ID, "m3"); !ok || got.Kind != domain.ChatKindApproval {
 		t.Fatalf("message=%+v ok=%v", got, ok)
@@ -87,8 +92,8 @@ func TestRoomViewsFiltersSignalsAndFallbacks(t *testing.T) {
 	if _, ok := s.MessageWithAttachment(room.ID, "%"); ok {
 		t.Fatal("unsafe attachment lookup")
 	}
-	if counts := s.ThreadMessageCounts(room.ID); counts["thread-a"] != 1 {
-		t.Fatalf("thread counts=%v", counts)
+	if threads, err := s.SpaceThreadSummaries(ctx, room.ID); err != nil || len(threads) != 1 || threads[0].Count != 1 {
+		t.Fatalf("thread counts=%v, %v", threads, err)
 	}
 	signals := s.RoomSignals([]string{room.ID})
 	if signals[room.ID].PendingApprovals != 1 || signals[room.ID].LiveRuns != 1 || signals[room.ID].Lanes != 2 {

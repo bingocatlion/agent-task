@@ -1,0 +1,101 @@
+{
+  "job": "mantis-rf3-integrated-1797977200",
+  "source": "7c6ed3e40c572faf26b92089ddfb36bb9a5e4683",
+  "artifact_id": 17596366994,
+  "archive_sha256": "f8427c78785dffd9e6ae2bd56b1782c3dd724c8e1996c531387c8e2d3b462589",
+  "package_sha256": "b0106e1f5a06c4b6c14f9bbbdf40459eeb186eee143b3804665a9bbe70938813",
+  "binary_sha256": {
+    "mantis-execution": "5152c8c5e61bd72faaf5eec9ade12b67ec5fa6291e7ab91c3176dc418f33d7d2",
+    "mantis-runner": "f3f2892921ee621102e012c7f40b6ba81703c2369085196cf373a88bc0e49ca9"
+  },
+  "healthy_rounds": [
+    {
+      "event": "measured",
+      "time_utc": "2026-12-22T22:23:31.366817+00:00",
+      "label": "round-1",
+      "count": 100,
+      "status": "passed",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 142.933,
+          "service_p99_ms": 149.472,
+          "passed": true
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 25.737,
+          "service_p99_ms": 30.73,
+          "passed": true
+        }
+      }
+    },
+    {
+      "event": "measured",
+      "time_utc": "2026-12-22T22:29:32.082125+00:00",
+      "label": "round-2",
+      "count": 100,
+      "status": "passed",
+      "operations": {
+        "dispatch_create": {
+          "service_p95_ms": 146.061,
+          "service_p99_ms": 148.659,
+          "passed": true
+        },
+        "dispatch_replay": {
+          "service_p95_ms": 24.099,
+          "service_p99_ms": 24.555,
+          "passed": true
+        }
+      }
+    }
+  ],
+  "healthy_original_runs_settled": 200,
+  "rf3_recovery": {
+    "degraded": {
+      "status": "passed",
+      "prior_workloads": 2,
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1
+      },
+      "report_sha256": "0eb17ff298a863e539be6fef9640211a3608989d701b331edcf1ec3ebe25d99e"
+    },
+    "quorum-lost": {
+      "status": "passed",
+      "prior_workloads": 2,
+      "verified": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      },
+      "report_sha256": "7a790dbd08f4f213c0dc22258642da85f6aff0ee0ea8dcb42f37ba927fe4d42f"
+    },
+    "recovered": {
+      "status": "passed",
+      "prior_workloads": 2,
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1,
+        "probe_replay": 1,
+        "probe_read_run": 1,
+        "probe_read_dispatch_key": 1,
+        "native_settlement": 201
+      },
+      "report_sha256": "e2b07ad8b22c6f1f92b5044348d64a0a81883268294ac290cc6e8e7b734588be"
+    }
+  },
+  "preserved_writer_process": true,
+  "preserved_original_ring_members": true,
+  "runner_closure": {
+    "status": 401,
+    "fixture_token_revoked": true,
+    "runner_session_file_absent": true
+  },
+  "dedicated_fixture_cleanup_verified": true,
+  "server3_aio_restored": true,
+  "finished_utc": "2026-12-22T22:44:12Z"
+}

@@ -1,0 +1,30 @@
+{
+  "candidate_sha": "13d0b723404f9e80b88b2e1d403f8a71aaf5de50",
+  "artifact_id": 17616386841,
+  "mongodb": {
+    "fixture": "mantis-native-mongo-1797991596",
+    "recovery_settled": 102,
+    "create_service_p95_ms": 103.983,
+    "capacity_passed": false
+  },
+  "scylladb": {
+    "fixture": "mantis-rf3-integrated-1797992880",
+    "recovery_settled": 201,
+    "create_service_p95_ms": [
+      165.494,
+      173.814
+    ],
+    "capacity_passed": false
+  },
+  "mongodb_warm_repeat": {
+    "started": false,
+    "temporary_paths_removed": true,
+    "interruption": "WireGuard/SSH closed during package staging"
+  },
+  "fixture_credentials_revoked": true,
+  "fixture_instances_removed": true,
+  "fixture_aio_limit_restored": true,
+  "owned_server_archive_cache_entries_removed": 3,
+  "owned_server_archive_cache_removed_kib": 410324,
+  "this_acceptance_batch_no_longer_needs_servers": true
+}

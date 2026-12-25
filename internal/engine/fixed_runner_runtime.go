@@ -84,7 +84,7 @@ func (e *Engine) ProjectAutoRunnerAvailable() bool {
 // NestedRunnerWorkflowsAvailable reports whether the selected lifecycle can
 // create a child and attach it to the running parent node atomically.
 func (e *Engine) NestedRunnerWorkflowsAvailable() bool {
-	if !e.FixedRunnerRuntime() {
+	if e == nil {
 		return false
 	}
 	_, ok := e.runLifecycle.(runstore.ChildLifecycle)

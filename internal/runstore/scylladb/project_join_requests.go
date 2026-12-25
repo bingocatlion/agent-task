@@ -311,8 +311,12 @@ func (r *ProjectsRepo) writeProjectJoinState(ctx context.Context, current, next 
 		if err != nil {
 			return err
 		}
+		insightCondition, err := r.insightProjectAuthMutation(ctx, next.id)
+		if err != nil {
+			return err
+		}
 		fields += clearGuard
-		guardCondition, guardArgs = condition, compare
+		guardCondition, guardArgs = condition+insightCondition, compare
 	}
 	query := "UPDATE " + r.projects + " SET " + fields + " WHERE project_id = ? IF project_version = ? AND operation_id = ?" + guardCondition
 	args = append(args, next.id, current.version, current.operation)

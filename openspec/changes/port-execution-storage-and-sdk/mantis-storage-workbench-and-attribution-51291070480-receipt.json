@@ -1,0 +1,37 @@
+{
+  "source_revision": "9b6edd174ff4b9aaff64acfe5f740a7e62d8a873",
+  "passed_scopes": {
+    "space-registration": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51291070480/job/158442168365",
+      "tests": [
+        "TestConversationLifecycle",
+        "TestConversationMessageAttachments",
+        "TestConversationRequirementIsExplicit",
+        "TestMySQLSpaceRegistrationContract",
+        "TestPostgresSpaceRegistrationContract",
+        "TestSQLiteSpaceRegistrationContract",
+        "TestSpaceAIPromptAndPureHelpers",
+        "TestSpaceFeaturesLanesCatalogFlowAndUsage",
+        "TestSpaceFeaturesLifecycleAndAuthorization",
+        "TestSpaceFeaturesThreadsMessagesAndDefaults",
+        "TestSpaceRegistrationRoutesLegacyAndRollback",
+        "TestSpaceValidationAndArtifactBranches"
+      ],
+      "count": 12,
+      "cleanup_exit": 0
+    },
+    "scylla-insight-authority": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51291070480/job/158442168505",
+      "count": 2,
+      "single_node": true,
+      "cleanup_exit": 0
+    }
+  },
+  "migration_fixture_compile_error": {
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51291070480/job/158442168467",
+    "location": "cmd/agentflow/execution_migration_mysql_mongodb_family_return_test.go:162:74",
+    "fixed_revision": "3f8a5f5afa75e843525dc8ceaba781037c0f1f99",
+    "retry": "https://github.com/bingocatlion/agent-task/actions/runs/51293006902"
+  },
+  "platform_statement_coverage_computed": false
+}

@@ -130,6 +130,11 @@ func (r *RunsRepo) fenceProjectAutoCandidate(ctx context.Context, address string
 	if through < candidate.queuedNS || command.version == math.MaxInt64 {
 		return false, ErrFixedRunAdmissionConflict
 	}
+	if r.reportRuns != nil {
+		if err := r.reportRuns.prepareCandidate(ctx, candidate.projectID, address); err != nil {
+			return false, err
+		}
+	}
 	op, err := gocql.RandomUUID()
 	if err != nil {
 		return false, err

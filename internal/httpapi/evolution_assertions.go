@@ -40,8 +40,11 @@ func (h *evolutionHandlers) generateSOPAssertions(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入一句话结果验收描述"})
 		return
 	}
-	runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(c.Request.Context(), req.ProjectID, workflowID)
+	if err != nil {
+		respondEvoError(c, err)
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
 		return
@@ -112,8 +115,11 @@ func (h *evolutionHandlers) suggestSOPAssertions(c *gin.Context) {
 	if !h.requireProjectReader(c, req.ProjectID) || !h.requireProjectWriter(c, req.ProjectID) {
 		return
 	}
-	runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(c.Request.Context(), req.ProjectID, workflowID)
+	if err != nil {
+		respondEvoError(c, err)
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
 		return
@@ -148,10 +154,10 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少 workflowId"})
 		return
 	}
-	wf, ok := h.resolveSOPWorkflow(req.ProjectID, workflowID, nil)
-	if !ok {
-		runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-		wf, ok = h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(c.Request.Context(), req.ProjectID, workflowID)
+	if err != nil {
+		respondEvoError(c, err)
+		return
 	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
@@ -176,7 +182,6 @@ func (h *evolutionHandlers) putSOPAssertions(c *gin.Context) {
 	pol.Preferences = evolution.NormalizeSOPPreferences(pol.Preferences)
 	pol.BatchSize = evolution.NormalizeSOPBatchSize(pol.BatchSize)
 	pol.Assertions = validated
-	runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
 	sopRuns := filterRunsByWorkflow(runs, wf.ID)
 	if pol.ScoreBaseline == nil || !pol.ScoreBaseline.BaselineReady {
 		if b := evolution.ComputeSOPScoreBaseline(sopRuns, pol.BatchSize); b != nil && b.BaselineReady {
@@ -228,8 +233,11 @@ func (h *evolutionHandlers) resetSOPBaseline(c *gin.Context) {
 	if !h.requireProjectReader(c, req.ProjectID) || !h.requireProjectWriter(c, req.ProjectID) {
 		return
 	}
-	runs := h.loadWindowRuns(req.ProjectID, evoDefaultWindowDays, evoSOPWindowLimit)
-	wf, ok := h.resolveSOPWorkflow(req.ProjectID, workflowID, runs)
+	wf, runs, ok, err := h.sopWorkflowAndWindow(c.Request.Context(), req.ProjectID, workflowID)
+	if err != nil {
+		respondEvoError(c, err)
+		return
+	}
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "SOP 不存在或不属于当前项目"})
 		return
@@ -317,7 +325,7 @@ func (h *evolutionHandlers) proposalAllowsAutoRelease(p domain.EvoProposal) (boo
 // attachSemanticJudge runs Layer 3 swapped A/B AI pairwise comparison in the
 // background as a pure reference signal when Layer 2 passed and Layer 1 process
 // score delta is close. It never overrides Layer 1 or blocks release.
-func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay, user domain.User) {
+func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay) {
 	p, ok := h.repo.EvoProposal(proposalID)
 	if !ok || p.SemanticJudge != nil {
 		return
@@ -345,6 +353,10 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
+	if !authorized {
+		return
+	}
 	fn := currentEvoImprove()
 	sys1, prompt1 := evolution.BuildSemanticJudgePrompt(oldOut, newOut, false, nil)
 	raw1, err1 := fn(ctx, p, sys1, prompt1, user)

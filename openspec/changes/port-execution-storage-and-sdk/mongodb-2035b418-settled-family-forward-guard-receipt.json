@@ -1,0 +1,45 @@
+{
+  "candidate": "2035b418d1003e919db2a5278f4c0812d253a4fd",
+  "run": 51277293920,
+  "job": 158396124208,
+  "topology": "isolated authenticated MySQL source and MongoDB replica-set candidate",
+  "coverage": {
+    "test": "TestMySQLMongoProjectMigrationOffline",
+    "go_test_exit": 0,
+    "test_events": {
+      "run": 1,
+      "pass": 1
+    },
+    "package_events": {
+      "pass": 1
+    },
+    "unexpected_test_count": 0,
+    "failure_locations": [],
+    "files": {
+      "agentflow/internal/executionstorage/mysql_migration_settled_family.go": {
+        "covered": 164,
+        "statements": 206
+      },
+      "agentflow/internal/executionstorage/mysql_mongodb_project_export.go": {
+        "covered": 198,
+        "statements": 279
+      },
+      "agentflow/internal/runstore/mongodb/mysql_migration_stage.go": {
+        "covered": 193,
+        "statements": 289
+      }
+    },
+    "verified": true,
+    "settled_family_refused_without_writes": true
+  },
+  "verified": [
+    "frozen original family",
+    "legacy NULL quota parent",
+    "foreign and dangling child reference refusals",
+    "no candidate writes or receipt",
+    "ordinary archive replay"
+  ],
+  "native_family_migration_verified": false,
+  "fixture_exit": 0,
+  "cleanup_exit": 0
+}

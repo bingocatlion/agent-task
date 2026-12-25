@@ -148,7 +148,8 @@ func setupMongoExecutionHTTP(ctx context.Context, e *engine.Engine, stores *exec
 		Notifications:          stores.Notifications, NotificationChannels: channels, NotificationBindings: stores.Notifications,
 	}
 	if stores.Insights != nil {
-		storage.Insights = stores.Insights
+		storage.InsightSources = stores.Insights
+		storage.InsightIntake = stores.Insights
 		storage.BusinessReports = stores.Deliveries
 	}
 	if endpoints.Role == "worker" {

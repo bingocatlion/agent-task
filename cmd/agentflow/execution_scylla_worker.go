@@ -214,6 +214,16 @@ func openScyllaExecutionWorker(ctx context.Context, session *gocql.Session, keys
 	}
 	worker.Issues = core.issueDispatch
 	worker.RunCalendar = func(ctx context.Context) { httpapi.RunScyllaIssueCalendar(ctx, storage) }
+	if core.issues.NativeMRDiscoveryAvailable() {
+		repositories, ok := storage.Repositories.(*scylladb.RepositoriesRepo)
+		if !ok {
+			return scyllaworker.Service{}, errors.New("ScyllaDB native MR discovery requires native repository authority")
+		}
+		worker.RunNativeMR, err = openScyllaNativeMRObserver(ctx, session, keyspace, core, repositories)
+		if err != nil {
+			return scyllaworker.Service{}, fmt.Errorf("open ScyllaDB native MR observer: %w", err)
+		}
+	}
 	return worker, nil
 }
 

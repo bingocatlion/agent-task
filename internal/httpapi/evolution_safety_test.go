@@ -86,13 +86,13 @@ func TestEvolutionTrialStatsExcludeForeignProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	asset, _ := env.h.loadAsset("agent", env.agent.ID)
-	if _, ok := env.h.trialScore("other", "foreign", asset); !ok {
+	if _, ok, err := env.h.trialSample("other", "foreign", asset); !ok || err != nil {
 		t.Fatal("missing foreign fixture")
 	}
 	pins := env.store.AssetPinsBetween("agent", env.agent.ID, time.Time{}, time.Time{}, 100)
-	stats := env.h.armStats("evo-p", pins, hash, asset, 0)
-	if stats.Runs != 1 || stats.Clean != 1 || stats.Failed != 0 {
-		t.Fatalf("foreign project polluted trial stats: %+v", stats)
+	stats, err := env.h.armStats("evo-p", pins, hash, asset, 0)
+	if err != nil || stats.Runs != 1 || stats.Clean != 1 || stats.Failed != 0 {
+		t.Fatalf("foreign project polluted trial stats: %+v, %v", stats, err)
 	}
 }
 

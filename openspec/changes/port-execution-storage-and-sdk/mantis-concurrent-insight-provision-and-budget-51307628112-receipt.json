@@ -1,0 +1,59 @@
+{
+  "source_commit": "0398db77393369ee5aea19866253839d9f4557df",
+  "checks": {
+    "approved_insight_provision": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51307628112/job/158498270514",
+      "verified": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "concurrent_exact_results": [
+        {
+          "worker1": "receipt",
+          "worker2": "receipt",
+          "receipt": "exact"
+        }
+      ],
+      "completed_provision_witnesses": 1,
+      "fixture_cleanup_exit": 0
+    },
+    "replay_budget_accounting_failure": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51307628112/job/158498271092",
+      "verified": true,
+      "tests": {
+        "TestEvolutionBudgetPrimaryUsageFailure": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionBudgetSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionP0BudgetPrecheckSleepAndWake": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionReviewFixesBudgetPreservationAuthAndSharedRoleConflict": {
+          "run": 1,
+          "pass": 1
+        }
+      },
+      "unexpected_results": 0,
+      "default_storage_read_failure_cases": [
+        "runs",
+        "run_nodes"
+      ]
+    }
+  },
+  "parallel_pending_validation": {
+    "scylladb_business_mr_evidence": {
+      "source_commit": "e73b2f57fdc94896e87f1ad4266031dd671ce619",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51308849074"
+    },
+    "mongodb_settled_family_lineage": {
+      "source_commit": "ac43fc5f1684c81e5c1873344175107741a59b3a",
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51309662270"
+    }
+  }
+}

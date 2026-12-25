@@ -1,0 +1,15 @@
+{
+  "source": "a73883d86fbfd57bdc6fc918e37fda3bcf649f85",
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/51252240693/job/158314153010",
+  "mongo_topology": "MongoDB 8.0.32 replica set, one disposable loopback member",
+  "passing_tests": [
+    "TestMongoFixedDispatchBatchCommitsBeforeAcknowledging",
+    "TestMongoFixedDispatchBatchSemanticRollbackDoesNotAcknowledge",
+    "TestMongoFixedDispatchGroupAdmissionSnapshotMixedReplayAndRetry"
+  ],
+  "skipped": 0,
+  "cleanup_exit": 0,
+  "matched_control_source": "65552eb77017ac303c1957aaecf1a655e727e268",
+  "candidate_package": "https://github.com/bingocatlion/agent-task/actions/runs/51253214086",
+  "physical_capacity_status": "pending"
+}

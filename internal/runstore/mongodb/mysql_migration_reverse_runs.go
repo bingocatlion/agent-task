@@ -30,6 +30,7 @@ type mongoReverseCodec struct {
 	accounts     map[int64]bool
 	issues       map[string]bool
 	issueHistory *mongoReverseIssueHistory
+	family       *mysqlMongoNativeFamilyLineage
 	history      map[string]*mongoReverseRun
 	runs         []string
 	dispatches   int
@@ -57,6 +58,9 @@ func newMongoReverseCodec(db *mongo.Database, original executionstorage.MySQLMon
 	for _, issue := range original.IssueDispatchAnchors {
 		issues[issue.ID] = issue.Exists
 	}
+	for _, id := range original.FamilyIssues {
+		issues[id] = true
+	}
 	return &mongoReverseCodec{db: db, original: original, format: format, accounts: accounts, issues: issues, history: make(map[string]*mongoReverseRun)}
 }
 
@@ -83,7 +87,7 @@ func (codec *mongoReverseCodec) collect(ctx context.Context, catalogVersion int)
 	}
 	for _, id := range codec.runs {
 		run := codec.history[id]
-		if run.key == "" {
+		if run.key == "" && !codec.nativeFamilyChild(id) {
 			return errors.New("MongoDB reverse export has a new Run without an exact native dispatch key")
 		}
 		if err := codec.collectRunTimeline(run); err != nil {
@@ -109,6 +113,9 @@ func (codec *mongoReverseCodec) checkCoverage(ctx context.Context, catalogVersio
 			continue
 		}
 		if codec.issueHistory != nil && (collection == issueDispatchReceipts || collection == runnerRegistryEntries) {
+			continue
+		}
+		if codec.family != nil && (collection == runChildren || collection == runnerRegistryEntries) {
 			continue
 		}
 		if collection == schemaHistory || collection == admissionGates || collection != issueDispatchReceipts && slices.Contains(protected, collection) {
@@ -195,12 +202,20 @@ func (codec *mongoReverseCodec) collectRuns(ctx context.Context) error {
 func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run) error {
 	ctx := run.ExecutionContext
 	issueReceipt := codec.nativeIssueReceipt(run.ID)
-	if snapshot.ProjectID != codec.original.Plan.ProjectID || run.ID == "" || isNestedRunID(run.ID) ||
-		snapshot.ParentRunID != "" || snapshot.WorkspaceRunID != "" || ctx.ParentRunID != "" || ctx.ParentNodeID != "" || ctx.WorkspaceRunID != "" ||
-		run.IsWorkspace() || run.UsesConversationWorkspace() || (ctx.TaskID != "") != (issueReceipt != nil) || snapshot.IssueDeletionID != "" {
+	child := codec.nativeFamilyChild(run.ID)
+	// A receipt-verified child intentionally has a pinned shared workspace.
+	// Only the root path must exclude Runs borrowing another Run's workspace.
+	foreignRootLineage := !child && (snapshot.ParentRunID != "" || snapshot.WorkspaceRunID != "" ||
+		ctx.ParentRunID != "" || ctx.ParentNodeID != "" || ctx.WorkspaceRunID != "")
+	if snapshot.ProjectID != codec.original.Plan.ProjectID || run.ID == "" || isNestedRunID(run.ID) != child ||
+		foreignRootLineage || run.IsWorkspace() || (ctx.TaskID != "") != (issueReceipt != nil) || snapshot.IssueDeletionID != "" {
 		return errors.New("MongoDB reverse export has a foreign, nested, deletion-fenced or task-linked Run")
 	}
-	if !domain.TerminalRunStatus(run.Status) || run.AdmissionState != "released" || snapshot.FixedFirstClaim || snapshot.QueueKind != "" ||
+	wantAdmission := "released"
+	if child {
+		wantAdmission = ""
+	}
+	if !domain.TerminalRunStatus(run.Status) || run.AdmissionState != wantAdmission || snapshot.FixedFirstClaim || snapshot.QueueKind != "" ||
 		run.OwnerInstanceID != "" || !run.LeaseUntil.IsZero() || run.WorkspaceHost != "" || run.WorkspaceRoot != "" ||
 		run.WorkspaceEditorID != 0 || !run.WorkspaceEditUntil.IsZero() || !run.WorkspaceCleanupNotBefore.IsZero() || run.SandboxID != "" {
 		return errors.New("MongoDB reverse export has a Run with unsettled admission, lease, sandbox or workspace state")
@@ -222,13 +237,23 @@ func (codec *mongoReverseCodec) validateRun(snapshot runSnapshot, run domain.Run
 	if run.ConcurrencyExempt {
 		bucket = runstore.RunnerAdmissionBucketKey(ctx.ExecutionRunnerID)
 	}
+	if child {
+		bucket = ""
+	}
 	if snapshot.AdmissionBucket != bucket || ctx.ExecutionRunnerID == "" || ctx.ExecutionPool == domain.ExecutionPoolProjectAuto {
 		return errors.New("MongoDB reverse export has an unsupported Run admission bucket or execution target")
+	}
+	if codec.family != nil && run.WorkspaceCleanedAt.IsZero() != child {
+		return errors.New("MongoDB native family must settle cleanup only on its workspace-owning root")
 	}
 	if err := validateMongoReverseNativeIssueRun(run, issueReceipt); err != nil {
 		return err
 	}
 	return codec.checkRunWorkflow(run)
+}
+
+func (codec *mongoReverseCodec) nativeFamilyChild(id string) bool {
+	return id != "" && codec.family != nil && codec.family.attempts[id].ChildID == id
 }
 
 func (codec *mongoReverseCodec) checkRunWorkflow(run domain.Run) error {
@@ -250,7 +275,7 @@ func (codec *mongoReverseCodec) checkRunWorkflow(run domain.Run) error {
 			}
 			// The audited workflow read path normalizes the frozen source
 			// definition before the native Issue dispatcher takes its snapshot.
-			if codec.nativeIssueReceipt(run.ID) != nil && !definition.Generic &&
+			if (codec.nativeIssueReceipt(run.ID) != nil || codec.family != nil) && !definition.Generic &&
 				reflect.DeepEqual(workflowstore.NormalizeDefinition(definition), run.WorkflowSnapshot) {
 				return nil
 			}
@@ -276,9 +301,16 @@ func (codec *mongoReverseCodec) addRun(snapshot runSnapshot, run domain.Run) err
 		}
 		return nil
 	}
+	bucket, parent := snapshot.AdmissionBucket, snapshot.ParentRunID
+	if codec.nativeFamilyChild(run.ID) {
+		bucket = runstore.PlatformAdmissionBucketKey
+		if run.ConcurrencyExempt {
+			bucket = runstore.RunnerAdmissionBucketKey(run.ExecutionContext.ExecutionRunnerID)
+		}
+	}
 	return codec.add("runs", map[string]any{
 		"id": run.ID, "kind": run.Kind, "workflow_id": run.WorkflowID, "status": run.Status,
-		"quota_bucket": snapshot.AdmissionBucket, "quota_project_id": snapshot.ProjectID, "quota_parent_run_id": "",
+		"quota_bucket": bucket, "quota_project_id": snapshot.ProjectID, "quota_parent_run_id": parent,
 		"quota_exempt": run.ConcurrencyExempt, "admission_state": run.AdmissionState, "queue_entered_at": codec.nativeIssueRunTime(run.ID, run.QueueEnteredAt),
 		"revision": int64(run.Revision), "input": run.Input, "human_context": run.HumanContext,
 		"cancel_requested": run.CancelRequested, "pause_requested": run.PauseRequested, "sandbox_id": run.SandboxID,
@@ -326,7 +358,7 @@ func (codec *mongoReverseCodec) collectCommands(ctx context.Context) error {
 			}
 		} else {
 			run, ok := codec.history[command.RunID]
-			if !ok || run.key != "" || !mongoMigrationSHA(command.Fingerprint) {
+			if !ok || run.key != "" || codec.nativeFamilyChild(command.RunID) || !mongoMigrationSHA(command.Fingerprint) {
 				return errors.New("MongoDB reverse export cannot reconcile a missing, deleted or multiply bound native Run")
 			}
 			run.key = command.ID.Key

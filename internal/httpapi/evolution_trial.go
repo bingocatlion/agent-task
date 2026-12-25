@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -20,10 +22,7 @@ import (
 // version is then watched against the version it replaced; a degradation is
 // flagged (L2) or rolled back (L3).
 
-const (
-	evoTrialSweepInterval = 2 * time.Minute
-	evoTrialScoreCacheMax = 5000
-)
+const evoTrialSweepInterval = 2 * time.Minute
 
 // startCanary moves a passed proposal into a trial. The catalog asset is not
 // touched; release happens on promotion.
@@ -88,29 +87,15 @@ func (h *evolutionHandlers) sweepTrials(now time.Time) {
 	}
 }
 
-// trialScore returns only the clean/rework/fail score of one business run.
-func (h *evolutionHandlers) trialScore(projectID, runID string, asset evoAsset) (int, bool) {
-	sample, ok := h.trialSample(projectID, runID, asset)
-	return sample.score, ok
-}
-
-// trialSample grades one business run for the asset and captures its efficiency
-// metrics; terminal results are cached because a finished run never changes.
-func (h *evolutionHandlers) trialSample(projectID, runID string, asset evoAsset) (evoTrialRunSample, bool) {
-	key := projectID + ":" + asset.Kind + ":" + asset.ID + ":" + runID
-	h.trialM.Lock()
-	sample, cached := h.trialScores[key]
-	h.trialM.Unlock()
-	if cached {
-		return sample, sample.score >= 0
+// trialSample rechecks the selected scope and current availability even for
+// terminal runs. A remembered score cannot establish current evidence.
+func (h *evolutionHandlers) trialSample(projectID, runID string, asset evoAsset) (evoTrialRunSample, bool, error) {
+	run, status := h.readEvolutionRun(runID, projectID)
+	if status == http.StatusServiceUnavailable {
+		return evoTrialRunSample{}, false, errEvolutionRunStorageUnavailable
 	}
-	run, ok := h.repo.RunState(runID)
-	if !ok {
-		return evoTrialRunSample{}, false
-	}
-	if run.ExecutionContext.IsEvolutionReplay() || h.runProject(run) != projectID {
-		h.cacheTrialSample(key, evoTrialRunSample{score: -1})
-		return evoTrialRunSample{}, false
+	if status != http.StatusOK || run.ExecutionContext.IsEvolutionReplay() {
+		return evoTrialRunSample{}, false, nil
 	}
 	score, ok := evolution.AssetRunScore(run, h.assetNodeIDs(run, asset))
 	out := evoTrialRunSample{
@@ -119,28 +104,33 @@ func (h *evolutionHandlers) trialSample(projectID, runID string, asset evoAsset)
 		tools:  evolution.RunToolCalls(run),
 		durMs:  evolution.RunDurationMs(run),
 	}
-	if domain.TerminalRunStatus(run.Status) {
-		if !ok {
-			h.cacheTrialSample(key, evoTrialRunSample{score: -1})
-		} else {
-			h.cacheTrialSample(key, out)
-		}
-	}
-	return out, ok
+	return out, ok, nil
 }
 
-func (h *evolutionHandlers) cacheTrialSample(key string, sample evoTrialRunSample) {
-	h.trialM.Lock()
-	defer h.trialM.Unlock()
-	if len(h.trialScores) >= evoTrialScoreCacheMax {
-		h.trialScores = map[string]evoTrialRunSample{}
+// The engine records pins in the proposal and asset store even when it
+// writes Run snapshots through a selected execution backend.
+func (h *evolutionHandlers) readEvolutionAssetPins(kind, id string, since, until time.Time, limit int) ([]domain.RunAssetPin, error) {
+	pins, err := h.repo.ReadAssetPinsBetween(kind, id, since, until, limit)
+	if err != nil {
+		return nil, errEvolutionRunStorageUnavailable
 	}
-	h.trialScores[key] = sample
+	return pins, nil
+}
+
+func (h *evolutionHandlers) trialProjectAvailable(projectID string) bool {
+	if h.runHTTP == nil && h.projectSettings == nil {
+		return true
+	}
+	if h.runHTTP == nil || h.projectSettings == nil {
+		return false
+	}
+	p, found := h.projectSettings.Project(projectID)
+	return found && p.ID == projectID && p.ArchivedAt == nil
 }
 
 // armStats scores the pinned runs whose start body has the given hash and
 // aggregates their average token, tool-call, and duration metrics.
-func (h *evolutionHandlers) armStats(projectID string, pins []domain.RunAssetPin, hash string, asset evoAsset, limit int) domain.EvoArmStats {
+func (h *evolutionHandlers) armStats(projectID string, pins []domain.RunAssetPin, hash string, asset evoAsset, limit int) (domain.EvoArmStats, error) {
 	stats := domain.EvoArmStats{}
 	var acc evolution.ArmMetricAcc
 	for _, pin := range pins {
@@ -150,13 +140,17 @@ func (h *evolutionHandlers) armStats(projectID string, pins []domain.RunAssetPin
 		if limit > 0 && stats.Runs >= limit {
 			break
 		}
-		if sample, ok := h.trialSample(projectID, pin.RunID, asset); ok {
+		sample, ok, err := h.trialSample(projectID, pin.RunID, asset)
+		if err != nil {
+			return domain.EvoArmStats{}, err
+		}
+		if ok {
 			evolution.AddScore(&stats, sample.score)
 			acc.Add(sample.tokens, sample.tools, sample.durMs)
 		}
 	}
 	acc.Apply(&stats)
-	return stats
+	return stats, nil
 }
 
 func (h *evolutionHandlers) endCanary(p domain.EvoProposal, now time.Time, canaryStatus, verdict string) {
@@ -175,8 +169,27 @@ func (h *evolutionHandlers) endCanary(p domain.EvoProposal, now time.Time, canar
 	}
 }
 
+func (h *evolutionHandlers) judgeCanaryEvidence(p domain.EvoProposal, asset evoAsset) (domain.EvoCanary, error) {
+	result := *p.Canary
+	pins, err := h.readEvolutionAssetPins(asset.Kind, asset.ID, result.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
+	if err != nil {
+		return domain.EvoCanary{}, err
+	}
+	result.Canary, err = h.armStats(p.ProjectID, pins, domain.ContentHash(p.CandidateContent), asset, 0)
+	if err != nil {
+		return domain.EvoCanary{}, err
+	}
+	result.Control, err = h.armStats(p.ProjectID, pins, p.BaseHash, asset, 0)
+	if err != nil {
+		return domain.EvoCanary{}, err
+	}
+	result.ProbWorse = evolution.ProbWorse(result.Canary, result.Control)
+	result.Status, result.Verdict = evolution.JudgeCanaryWithPreferences(result, h.proposalPreferences(p))
+	return result, nil
+}
+
 func (h *evolutionHandlers) sweepCanary(p domain.EvoProposal, now time.Time) domain.EvoProposal {
-	if p.Canary == nil || !p.TrialActive() {
+	if p.Canary == nil || !p.TrialActive() || !h.trialProjectAvailable(p.ProjectID) {
 		return p
 	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
@@ -188,31 +201,33 @@ func (h *evolutionHandlers) sweepCanary(p domain.EvoProposal, now time.Time) dom
 		h.endCanary(p, now, domain.EvoCanaryAborted, "试用期间资产在进化流程外被修改，试用已终止，请重新生成提案")
 		return p
 	}
-	before := *p.Canary
-	pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, p.Canary.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
-	p.Canary.Canary = h.armStats(p.ProjectID, pins, domain.ContentHash(p.CandidateContent), asset, 0)
-	p.Canary.Control = h.armStats(p.ProjectID, pins, p.BaseHash, asset, 0)
-	p.Canary.ProbWorse = evolution.ProbWorse(p.Canary.Canary, p.Canary.Control)
-	status, verdict := evolution.JudgeCanaryWithPreferences(*p.Canary, h.proposalPreferences(p))
-	p.Canary.Verdict = verdict
-	if status == domain.EvoCanaryFailed {
-		h.endCanary(p, now, domain.EvoCanaryFailed, verdict)
+	after, err := h.judgeCanaryEvidence(p, asset)
+	if err != nil {
+		log.Printf("evolution trial %s evidence: %v", p.ID, err)
 		return p
 	}
-	if status == domain.EvoCanaryPassed {
-		p.Canary.Status = domain.EvoCanaryPassed
+	before := *p.Canary
+	p.Canary = &after
+	if after.Status == domain.EvoCanaryFailed {
+		h.endCanary(p, now, domain.EvoCanaryFailed, after.Verdict)
+		return p
 	}
-	after := *p.Canary
-	after.CheckedAt = before.CheckedAt
 	if after != before {
 		p.Canary.CheckedAt = now
 		if err := h.repo.PutEvoProposal(p); err != nil {
 			log.Printf("evolution trial %s persist: %v", p.ID, err)
 			return p
 		}
-		p, _ = h.repo.EvoProposal(p.ID)
+		stored, found := h.repo.EvoProposal(p.ID)
+		if !found {
+			return p
+		}
+		if !stored.TrialActive() {
+			return stored
+		}
+		p = stored
 	}
-	if p.Canary.Status == domain.EvoCanaryPassed && h.autoEvolution(asset) {
+	if after.Status == domain.EvoCanaryPassed && p.Canary.Status == domain.EvoCanaryPassed && h.autoEvolution(asset) {
 		if allowed, reason := h.proposalAllowsAutoRelease(p); !allowed {
 			if p.AutoReleaseBlocked != reason {
 				p.AutoReleaseBlocked = reason
@@ -220,7 +235,7 @@ func (h *evolutionHandlers) sweepCanary(p domain.EvoProposal, now time.Time) dom
 			}
 			return p
 		}
-		released, err := h.releaseProposal(p, asset, 0, "L3 自动全量："+verdict, false)
+		released, err := h.releaseProposal(p, asset, 0, "L3 自动全量："+after.Verdict, false)
 		if err != nil {
 			log.Printf("evolution trial %s auto release: %v", p.ID, err)
 			return p
@@ -230,9 +245,36 @@ func (h *evolutionHandlers) sweepCanary(p domain.EvoProposal, now time.Time) dom
 	return p
 }
 
+func (h *evolutionHandlers) readWatchEvidence(projectID string, watch domain.EvoWatch, asset evoAsset) (domain.EvoWatch, error) {
+	// Old mixed-store watches may have persisted a baseline from primary Run
+	// shadows. Requalify it from selected evidence before judging this watch.
+	if !watch.BaselineReady || h.runHTTP != nil {
+		since := watch.StartedAt.AddDate(0, 0, -evolution.WatchBaselineDays)
+		pins, err := h.readEvolutionAssetPins(asset.Kind, asset.ID, since, watch.StartedAt, evolution.TrialRunScanLimit)
+		if err != nil {
+			return domain.EvoWatch{}, err
+		}
+		watch.Baseline, err = h.armStats(projectID, pins, watch.PrevHash, asset, evolution.WatchBaselineRuns)
+		if err != nil {
+			return domain.EvoWatch{}, err
+		}
+		watch.BaselineReady = true
+	}
+	pins, err := h.readEvolutionAssetPins(asset.Kind, asset.ID, watch.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
+	if err != nil {
+		return domain.EvoWatch{}, err
+	}
+	watch.Current, err = h.armStats(projectID, pins, watch.Hash, asset, 0)
+	if err != nil {
+		return domain.EvoWatch{}, err
+	}
+	watch.ProbWorse = evolution.ProbWorse(watch.Current, watch.Baseline)
+	return watch, nil
+}
+
 func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) domain.EvoProposal {
 	w := p.Watch
-	if !w.Active() {
+	if !w.Active() || !h.trialProjectAvailable(p.ProjectID) {
 		return p
 	}
 	save := func() bool {
@@ -240,9 +282,12 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 			log.Printf("evolution watch %s persist: %v", p.ID, err)
 			return false
 		}
-		p, _ = h.repo.EvoProposal(p.ID)
-		w = p.Watch
-		return true
+		stored, found := h.repo.EvoProposal(p.ID)
+		if !found {
+			return false
+		}
+		p, w = stored, stored.Watch
+		return w != nil
 	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok || privateEvolutionAsset(asset, p.ProjectID) != nil || domain.ContentHash(asset.Content) != w.Hash {
@@ -251,16 +296,18 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 		return p
 	}
 	before := *w
-	if !w.BaselineReady {
-		since := w.StartedAt.AddDate(0, 0, -evolution.WatchBaselineDays)
-		pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, since, w.StartedAt, evolution.TrialRunScanLimit)
-		w.Baseline = h.armStats(p.ProjectID, pins, w.PrevHash, asset, evolution.WatchBaselineRuns)
-		w.BaselineReady = true
+	evidence, err := h.readWatchEvidence(p.ProjectID, before, asset)
+	if err != nil {
+		log.Printf("evolution watch %s evidence: %v", p.ID, err)
+		return p
 	}
-	pins := h.repo.AssetPinsBetween(asset.Kind, asset.ID, w.StartedAt, time.Time{}, evolution.TrialRunScanLimit)
-	w.Current = h.armStats(p.ProjectID, pins, w.Hash, asset, 0)
-	w.ProbWorse = evolution.ProbWorse(w.Current, w.Baseline)
-	status, verdict := evolution.JudgeWatchWithHealthyRuns(*w, now.Sub(w.StartedAt), h.proposalSOPWatchHealthyRuns(p))
+	healthyRuns, err := h.proposalSOPWatchHealthyRuns(p)
+	if err != nil {
+		log.Printf("evolution watch %s workflow: %v", p.ID, err)
+		return p
+	}
+	*w = evidence
+	status, verdict := evolution.JudgeWatchWithHealthyRuns(*w, now.Sub(w.StartedAt), healthyRuns)
 	w.Status, w.Verdict = status, verdict
 	if status == domain.EvoWatchHealthy || status == domain.EvoWatchEnded {
 		w.EndedAt = now
@@ -274,7 +321,7 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 			return stored
 		}
 	}
-	if status != domain.EvoWatchDegraded || !h.autoEvolution(asset) {
+	if status != domain.EvoWatchDegraded || w.Status != domain.EvoWatchDegraded || !h.autoEvolution(asset) {
 		return p
 	}
 	target, found := h.repo.AssetVersion(asset.Kind, asset.ID, w.PrevVersion)
@@ -296,28 +343,35 @@ func (h *evolutionHandlers) sweepWatch(p domain.EvoProposal, now time.Time) doma
 // proposalSOPWatchHealthyRuns aligns post-release watch completion with the
 // governing SOP's batchSize so completing one full SOP batch without degradation
 // settles the watch and unlocks the next optimization round immediately.
-func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) int {
+func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) (int, error) {
 	if strings.TrimSpace(p.ProjectID) == "" {
-		return 0
+		return 0, nil
 	}
-	checkWF := func(wfID string) int {
+	readWorkflow := func(wfID string) (domain.WorkflowDefinition, bool, error) {
+		return h.resolveSOPWorkflow(context.Background(), p.ProjectID, wfID, []domain.Run{})
+	}
+	checkWF := func(wfID string) (int, error) {
 		wfID = strings.TrimSpace(wfID)
 		if wfID == "" {
-			return 0
+			return 0, nil
 		}
 		if pol, stored := h.repo.EvoSOPPolicyStored(p.ProjectID, wfID); stored && pol.Enabled {
-			return evolution.NormalizeSOPBatchSize(pol.BatchSize)
+			_, found, err := readWorkflow(wfID)
+			if err != nil || !found {
+				return 0, err
+			}
+			return evolution.NormalizeSOPBatchSize(pol.BatchSize), nil
 		}
-		return 0
+		return 0, nil
 	}
-	if n := checkWF(p.WorkflowID); n > 0 {
-		return n
+	if n, err := checkWF(p.WorkflowID); err != nil || n > 0 {
+		return n, err
 	}
 	if strings.TrimSpace(p.FindingID) != "" {
-		if f, ok := h.repo.EvoFinding(p.FindingID); ok {
+		if f, ok := h.repo.EvoFinding(p.FindingID); ok && f.ProjectID == p.ProjectID {
 			for _, wfID := range f.WorkflowIDs {
-				if n := checkWF(wfID); n > 0 {
-					return n
+				if n, err := checkWF(wfID); err != nil || n > 0 {
+					return n, err
 				}
 			}
 		}
@@ -330,7 +384,10 @@ func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) in
 		if !pol.Enabled {
 			continue
 		}
-		wf, ok := h.repo.Workflow(wfID)
+		wf, ok, err := readWorkflow(wfID)
+		if err != nil {
+			return 0, err
+		}
 		if !ok {
 			continue
 		}
@@ -361,7 +418,7 @@ func (h *evolutionHandlers) proposalSOPWatchHealthyRuns(p domain.EvoProposal) in
 			}
 		}
 	}
-	return minBatch
+	return minBatch, nil
 }
 
 // rollbackTo writes a stored version back into the live asset, appends a

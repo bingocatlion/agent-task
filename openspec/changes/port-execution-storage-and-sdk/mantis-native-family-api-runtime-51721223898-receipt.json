@@ -1,0 +1,81 @@
+{
+  "candidate": "ef54dffd576649996323a5a27741acdec01e546f",
+  "workflow_run": "https://github.com/bingocatlion/agent-task/actions/runs/51721223898",
+  "scope": "isolated paired API and Worker processes using separate authenticated MySQL runtime accounts",
+  "startup_refusals": [
+    "wrong API receipt",
+    "Worker login used for API",
+    "incomplete grants",
+    "excess grants",
+    "ambiguous Worker login alias"
+  ],
+  "runtime_checks": [
+    "API health and project route fence",
+    "live Worker heartbeat observed while API is reachable",
+    "changed API authority returns HTTP 503",
+    "restoring original authority returns HTTP 200",
+    "clean API shutdown"
+  ],
+  "business_regression_scope": "existing real Worker and Runner workflow through the fixture control plane",
+  "jobs": {
+    "offline-native-family-handoff": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51721223898/job/159888109774",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "witness": {
+        "native_family_sql_api_runtime_verified": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 ef54dffd576649996323a5a27741acdec01e546f",
+      "runtime_phases": [
+        "invalid-start-refused",
+        "concurrent-api-worker",
+        "authority-drift-fenced",
+        "clean-stop"
+      ],
+      "runtime_cli_coverage": {
+        "covered": 98,
+        "statements": 117
+      },
+      "dedicated_worker_business_verified": true
+    },
+    "offline-native-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51721223898/job/159888109828",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "witness": {
+        "native_family_sql_runner_daemon_without_authorization": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 ef54dffd576649996323a5a27741acdec01e546f"
+    },
+    "offline-settled-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51721223898/job/159888109427",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "witness": {
+        "offline_settled_family_return_verified_and_replayed": true
+      },
+      "candidate_build": "agentflow/cmd/agentflow go1.26.12 ef54dffd576649996323a5a27741acdec01e546f"
+    },
+    "reverse-native-issue-authorize": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51721223898/job/159888109766",
+      "phase": "complete",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "verified": true,
+      "witness": {
+        "guarded_worker_witnesses": 1
+      }
+    }
+  },
+  "open": [
+    "complete dispatch, Runner and approval business path through the dedicated API process",
+    "integrated release physical and coverage verification",
+    "production write enablement"
+  ]
+}

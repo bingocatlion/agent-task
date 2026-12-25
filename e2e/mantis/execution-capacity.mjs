@@ -170,9 +170,13 @@ export function readNativeDispatchTiming(header) {
   return { stages, invalid };
 }
 
+function nearestRank(sampleCount, fraction) {
+  return Math.ceil(fraction * sampleCount);
+}
+
 export function latencyDistribution(values) {
   const sorted = [...values].sort((a, b) => a - b);
-  const percentile = fraction => sorted[Math.ceil(fraction * sorted.length) - 1] ?? null;
+  const percentile = fraction => sorted[nearestRank(sorted.length, fraction) - 1] ?? null;
   return { samples: sorted.length, p50_ms: percentile(0.5), p95_ms: percentile(0.95),
     p99_ms: percentile(0.99), max_ms: percentile(1) };
 }
@@ -321,7 +325,37 @@ export function evaluateWriteGate(backend, measurements, sampleCount, complete) 
     reason: usable ? null : complete ? 'insufficient_samples' : 'incomplete_evidence', operations: gates };
 }
 
-async function runCapacity(config) {
+function summarizeWriteTail(samples, expectedSamples, gatePassed, p95Limit, p99Limit) {
+  // Stable service ordering keeps ties in workload order without using client timing.
+  const ranked = samples.filter(sample => sample.verified && Number.isFinite(sample.service_ms))
+    .sort((a, b) => a.service_ms - b.service_ms);
+  const percentile = (fraction, limit) => {
+    const rank = nearestRank(ranked.length, fraction);
+    const sample = ranked[rank - 1];
+    return {
+      rank: rank || null,
+      sample: sample ? {
+        dispatch_key: sample.dispatch_key,
+        service_ms: sample.service_ms,
+        native_dispatch_stages_ms: sample.native_dispatch_stages_ms ?? null,
+        client_round_trip_ms: sample.client_round_trip_ms,
+      } : null,
+      ...(limit === undefined ? {} : {
+        samples_at_or_above_limit: ranked.filter(sample => sample.service_ms >= limit).length,
+      }),
+    };
+  };
+  return {
+    sample_status: ranked.length === expectedSamples ? 'complete' : 'partial',
+    expected_samples: expectedSamples,
+    verified_service_samples: ranked.length,
+    gate_passed: gatePassed,
+    p95: percentile(0.95, p95Limit),
+    p99: percentile(0.99, p99Limit),
+  };
+}
+
+export async function runCapacity(config) {
   const dispatchRoute = '/api/runs/dispatch';
   const runs = Array.from({ length: config.runs }, (_, index) => {
     const key = `execution-capacity-${config.batch}-${String(index + 1).padStart(4, '0')}`;
@@ -358,6 +392,12 @@ async function runCapacity(config) {
     })));
   const complete = errors.length === 0 && operations.every(operation =>
     measurements[operation].service.samples === runs.length);
+  const writeGate = evaluateWriteGate(config.backend, measurements, runs.length, complete);
+  for (const operation of writeOperations) {
+    const measurement = measurements[operation];
+    measurement.tail_diagnostics = summarizeWriteTail(measurement.samples, runs.length,
+      writeGate.operations[operation].passed, writeGate.service_p95_strictly_below_ms, writeGate.service_p99_strictly_below_ms);
+  }
   return {
     format: 'mantis-execution-capacity-v1',
     started_at: startedAt,
@@ -369,7 +409,7 @@ async function runCapacity(config) {
       client_round_trip: 'request_start_to_response_body_complete', percentile_method: 'nearest_rank' },
     preflight: { attempted: preflight.length, verified_absent_with_timing: preflight.filter(sample => sample.verified).length },
     operations: measurements,
-    write_gate: evaluateWriteGate(config.backend, measurements, runs.length, complete),
+    write_gate: writeGate,
     errors,
   };
 }

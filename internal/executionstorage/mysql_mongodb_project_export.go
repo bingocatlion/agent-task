@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -19,8 +20,10 @@ import (
 const (
 	MySQLMongoProjectExportVersion       = 1
 	MySQLMongoIssueDispatchExportVersion = 2
+	MySQLMongoSettledFamilyExportVersion = 3
 	mySQLMongoProjectScope               = "one-settled-keyed-project-root"
 	mySQLMongoIssueDispatchScope         = "settled-project-roots-and-issue-dispatch"
+	mySQLMongoSettledFamilyScope         = "settled-project-run-families"
 	mysqlMongoMaxSnapshotBytes           = 32 << 20
 	mysqlMongoMaxProofBytes              = 8 << 20
 )
@@ -41,6 +44,7 @@ type MySQLMongoProjectExportPlan struct {
 
 type MySQLMongoProjectCounts struct {
 	RootRuns              int `json:"rootRuns,omitempty"`
+	ChildRuns             int `json:"childRuns,omitempty"`
 	MRHistoryRows         int `json:"mrHistoryRows,omitempty"`
 	MRRepositoryAnchors   int `json:"mrRepositoryAnchors,omitempty"`
 	InsightHistoryRows    int `json:"insightHistoryRows,omitempty"`
@@ -69,6 +73,7 @@ type MySQLMongoProjectSnapshot struct {
 	Accounts             []MySQLMongoAccountAnchor     `json:"-"`
 	Workflows            []MySQLMongoWorkflowAnchor    `json:"-"`
 	IssueID              string                        `json:"-"`
+	FamilyIssues         []string                      `json:"-"`
 	Root                 *MySQLSettledMigrationRoot    `json:"-"`
 	Logs                 []MySQLMigrationRootLog       `json:"-"`
 	Artifacts            []MySQLMongoArtifact          `json:"-"`
@@ -159,6 +164,7 @@ func PlanMySQLMongoProjectExportWithMRHistory(ctx context.Context, source *sql.D
 // MySQLMongoOfflineHistory selects additional historical evidence to archive.
 // These options archive evidence for offline verification.
 type MySQLMongoOfflineHistory struct {
+	SettledFamilies     bool
 	MR                  bool
 	MRLineage           bool
 	MRRepositoryAnchors bool
@@ -279,6 +285,12 @@ func readMySQLMongoProjectSnapshotWithHistory(ctx context.Context, source *sql.C
 	}}
 	builder := mysqlMongoProjectExportBuilder{snapshot: &snapshot}
 	err = withMySQLFrozenMigrationProject(ctx, source, projectID, func(project *mysqlFrozenMigrationProject) error {
+		if history.SettledFamilies {
+			if history != (MySQLMongoOfflineHistory{SettledFamilies: true}) || !project.issueDispatch.empty() {
+				return errors.New("MongoDB settled family export requires a project without additional historical archives or Issue dispatch history")
+			}
+			return builder.collectSettledFamilies(ctx, project)
+		}
 		if !project.issueDispatch.empty() {
 			if !allowLedger {
 				return errDispatchLedgerMigrationUnsupported
@@ -334,6 +346,8 @@ func HashMySQLMongoProjectRowsForVersion(version int, rows []MySQLMongoProofRow)
 		scope = mySQLMongoProjectScope
 	case MySQLMongoIssueDispatchExportVersion:
 		scope = mySQLMongoIssueDispatchScope
+	case MySQLMongoSettledFamilyExportVersion:
+		scope = mySQLMongoSettledFamilyScope
 	default:
 		return "", errors.New("unknown MySQL MongoDB project export proof version")
 	}
@@ -446,7 +460,7 @@ func (b *mysqlMongoProjectExportBuilder) collectAnchors(ctx context.Context, pro
 			return err
 		}
 	}
-	if s.Plan.Version == MySQLMongoIssueDispatchExportVersion {
+	if s.Plan.Version != MySQLMongoProjectExportVersion {
 		return nil
 	}
 	var scope domain.TelemetryContext
@@ -457,12 +471,16 @@ func (b *mysqlMongoProjectExportBuilder) collectAnchors(ctx context.Context, pro
 	if s.IssueID == "" {
 		return nil
 	}
+	return b.collectLinkedIssue(ctx, project, s.IssueID)
+}
+
+func (b *mysqlMongoProjectExportBuilder) collectLinkedIssue(ctx context.Context, project *mysqlFrozenMigrationProject, issueID string) error {
 	var id, owningProject, embeddedProject string
-	err = project.tx.QueryRowContext(ctx, `SELECT id, COALESCE(project_id, ''),
-		COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.projectId')), 'null'), '') FROM issues WHERE id = ?`, s.IssueID).
+	err := project.tx.QueryRowContext(ctx, `SELECT id, COALESCE(project_id, ''),
+		COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.projectId')), 'null'), '') FROM issues WHERE id = ?`, issueID).
 		Scan(&id, &owningProject, &embeddedProject)
-	if err != nil || id != s.IssueID || owningProject != project.project.ID || embeddedProject != "" && embeddedProject != owningProject {
-		return errors.New("MongoDB migration export v1 requires an exact linked MySQL Issue project")
+	if err != nil || id != issueID || owningProject != project.project.ID || embeddedProject != "" && embeddedProject != owningProject {
+		return fmt.Errorf("MongoDB migration export v%d requires an exact linked MySQL Issue project", b.snapshot.Plan.Version)
 	}
 	return b.row("issue_scope", id, owningProject)
 }

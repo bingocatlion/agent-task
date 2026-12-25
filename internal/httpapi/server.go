@@ -676,7 +676,9 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.GET("/api/workflows/:id/executor-requirements", api.catalog.workflow)
 	g.POST("/api/workflows/:id/clone", api.catalog.workflow)
 	g.GET("/api/workflow-metrics", api.runs.workflowMetrics)
-	registerInsightRoutes(g, api.insights)
+	registerInsightSourceRoutes(g, api.insights)
+	intake := &insightIngestHandlers{deps: d, store: s.InsightsRepo}
+	g.POST(insightIngestPath, intake.ingest)
 	g.GET("/api/analytics", api.runs.analytics)
 	g.GET("/api/observability/spec", api.observabilitySpec)
 	g.POST("/api/otel/*path", api.otel)

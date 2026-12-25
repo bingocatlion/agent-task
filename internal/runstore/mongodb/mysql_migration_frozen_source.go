@@ -93,6 +93,7 @@ func readMySQLMongoFrozenSourceReplayStage(ctx context.Context, target mongoMigr
 // Called with a typed stage. A nonzero version can cover an empty ledger.
 func (stage MySQLMongoProjectReceipt) frozenSourceHistory() executionstorage.MySQLMongoOfflineHistory {
 	return executionstorage.MySQLMongoOfflineHistory{
+		SettledFamilies:     stage.Version == executionstorage.MySQLMongoSettledFamilyExportVersion,
 		MR:                  stage.MRHistoryVersion == executionstorage.MySQLMongoMRHistoryVersion,
 		MRLineage:           stage.MRHistoryVersion == executionstorage.MySQLMongoMRLineageVersion,
 		MRRepositoryAnchors: stage.MRHistoryVersion == executionstorage.MySQLMongoMRRepositoryAnchorsVersion,
@@ -104,6 +105,7 @@ func (stage MySQLMongoProjectReceipt) frozenSourceHistory() executionstorage.MyS
 
 func (stage MySQLMongoProjectReceipt) matchesFrozenSourceHistory(plan executionstorage.MySQLMongoProjectExportPlan) bool {
 	return plan.Version == stage.Version && plan.MRHistoryVersion == stage.MRHistoryVersion &&
+		plan.Counts.ChildRuns == stage.ChildCount &&
 		plan.InsightHistoryVersion == stage.InsightHistoryVersion && plan.IssueRosterVersion == stage.IssueRosterVersion &&
 		plan.Counts.MRHistoryRows == stage.MRHistoryRowCount && plan.Counts.MRRepositoryAnchors == stage.MRRepositoryAnchorCount &&
 		plan.Counts.InsightHistoryRows == stage.InsightHistoryRowCount &&

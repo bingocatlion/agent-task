@@ -23,7 +23,7 @@ type scyllaRuntimeRestoreFixtureCommand func(action, file, planSHA string, extra
 func (f mysqlScyllaHandoffFixture) testScyllaRuntimeAuthorityCommands(t *testing.T, c reverseCandidateFixture, reader, operator, api, worker string,
 	verifiedGrant []byte, grantArgs []string, invoke func(string, bool, ...string) ([]byte, error),
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "runtime-authority")
 	const grantTable = "execution_scylladb_first_write_grants"
 	const authorityTable = "execution_scylladb_runtime_authority"
 	const firstDispatchTable = "execution_scylladb_runtime_first_dispatch"

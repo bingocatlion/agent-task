@@ -34,7 +34,12 @@ type coordinatorFixture struct {
 
 func testFixedAdmissionCoordinator(t *testing.T) coordinatorFixture {
 	t.Helper()
-	ctx, session, keyspace, first, peer := testExecutionRunners(t)
+	return testFixedAdmissionCoordinatorWithReplication(t, 1)
+}
+
+func testFixedAdmissionCoordinatorWithReplication(t *testing.T, replication int) coordinatorFixture {
+	t.Helper()
+	ctx, session, keyspace, first, peer := testExecutionRunnersWithReplication(t, replication)
 	owner := runnerAccount(t, first, "fixed-admission-owner")
 	actor := runnerAccount(t, first, "fixed-admission-actor")
 	project := domain.Project{ID: coordinatorProject, OwnerID: owner, Name: "Coordinator fixture",

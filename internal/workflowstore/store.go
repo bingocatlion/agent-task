@@ -3,7 +3,11 @@
 // Package workflowstore defines the execution catalog's workflow contract.
 package workflowstore
 
-import "agentflow/internal/domain"
+import (
+	"context"
+
+	"agentflow/internal/domain"
+)
 
 type Reader interface {
 	// Workflows lists project workflows by update time, followed by generic templates.
@@ -11,6 +15,13 @@ type Reader interface {
 	Workflows() []domain.WorkflowDefinition
 	Workflow(id string) (domain.WorkflowDefinition, bool)
 	GenericWorkflowByID(id string) (domain.WorkflowDefinition, bool)
+}
+
+// ContextReader distinguishes an incomplete catalog from a confirmed absence
+// when a workflow or report is used as execution evidence.
+type ContextReader interface {
+	WorkflowContext(context.Context, string) (domain.WorkflowDefinition, bool, error)
+	WorkflowsContext(context.Context) ([]domain.WorkflowDefinition, error)
 }
 
 type Templates interface {

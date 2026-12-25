@@ -146,7 +146,7 @@ func (s *Service) pollFixedMR(ctx context.Context, ledger deliverystore.PollLedg
 // GitHub.com uses a distinct API authority. Keep any explicit address pins
 // for that authority and use public-only egress when there are none.
 // Other providers always require a current, nonempty approved address list.
-func fixedMRAddresses(ctx context.Context, hosts MRHostAuthority, host, platform, target string) ([]netip.Addr, error) {
+func fixedMRAddresses(ctx context.Context, hosts directMRHostPolicy, host, platform, target string) ([]netip.Addr, error) {
 	authority, err := domain.HTTPSHostScope(target)
 	if err != nil {
 		return nil, err

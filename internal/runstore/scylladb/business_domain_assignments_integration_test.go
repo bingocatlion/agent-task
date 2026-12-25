@@ -142,9 +142,12 @@ func TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer(t 
 	}
 	// Simulate the API exiting after the authoritative project CAS but before
 	// archival. The pending committed event must be readable exactly once.
-	history, err := store.ProjectBusinessDomainHistory(ctx, current.ProjectID)
+	history, err := projects.ProjectBusinessDomainHistory(current.ProjectID)
 	if err != nil || len(history) != 1 || history[0].ToDomainID != current.TargetID || history[0].ActorID != current.ActorID {
 		t.Fatalf("pending committed audit is missing: %+v %v", history, err)
+	}
+	if err := projects.SetProjectBusinessDomain(current.ProjectID, current.ExpectedID, current.TargetID, current.ActorID, current.Reason, current.OwnerOnly); err != nil {
+		t.Fatalf("project API replay did not finalize the original assignment: %v", err)
 	}
 	event, err := store.SetProjectBusinessDomain(ctx, current)
 	if err != nil || event.ID != history[0].ID {
@@ -165,8 +168,15 @@ func TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer(t 
 	}
 	detach := BusinessDomainAssignmentRequest{ProjectID: current.ProjectID, ExpectedID: current.TargetID, ActorID: 20,
 		OperationID: "ba510000-0000-4000-8000-000000000003"}
-	if _, err := store.SetProjectBusinessDomain(ctx, detach); err != nil {
-		t.Fatal(err)
+	stageBusinessDomainTestAssignment(t, ctx, store, detach)
+	if err := projects.SetProjectBusinessDomain(detach.ProjectID, detach.ExpectedID, detach.TargetID, detach.ActorID, detach.Reason, detach.OwnerOnly); err != nil {
+		t.Fatalf("project API did not resume the reserved assignment: %v", err)
+	}
+	if replay, err := store.SetProjectBusinessDomain(ctx, detach); err != nil || replay.ToDomainID != "" {
+		t.Fatalf("project API replaced the reserved operation instead of resuming it: %+v %v", replay, err)
+	}
+	if err := projects.SetProjectBusinessDomain(detach.ProjectID, "", "", detach.ActorID, "", false); err != nil {
+		t.Fatalf("an unchanged assignment became a new project operation: %v", err)
 	}
 	if replay, err := store.SetProjectBusinessDomain(ctx, current); err != nil || replay.ID != event.ID {
 		t.Fatalf("a completed assignment could not be replayed after a later move: %+v %v", replay, err)

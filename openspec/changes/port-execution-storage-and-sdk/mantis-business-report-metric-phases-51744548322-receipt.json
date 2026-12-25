@@ -1,0 +1,82 @@
+{
+  "status": "metric-evidence-verified-on-both-databases",
+  "source_commit": "260769960a25edb47ee8857292f512eff2abecb6",
+  "run": 51744548322,
+  "backend_results": {
+    "scylladb": {
+      "job": 159963013098,
+      "artifact": 17833095434,
+      "artifact_zip_sha256": "c29f3ab2627b687c4bd19c597b01a3cd951899f7218067882dbea77f4774a564",
+      "summary_sha256": "9a060cb7bed26801d640e36e65dd9062a5175f814b3664f4f551431d38d77c6f",
+      "passed_top_level_tests": [
+        "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "mongodb": {
+      "job": 159963012689,
+      "artifact": 17832681545,
+      "artifact_zip_sha256": "cd71143c6f464e473301c5805489a40f8cef778630eda9f470c4c2fdac6f92b2",
+      "summary_sha256": "97e29e28f7e5f66d7f11d24b82ad6fa4924160ce838a45b8844001fbecdb810c",
+      "passed_top_level_tests": [
+        "TestMongoFixedExecutionBusinessDomains",
+        "TestMongoFixedExecutionBusinessReport",
+        "TestMongoFixedExecutionDingTalkBindingHTTP",
+        "TestMongoFixedExecutionGateRejection",
+        "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+        "TestMongoFixedExecutionInsights",
+        "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing",
+        "TestMongoFixedExecutionTAPDIssues"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "phase_test_events_sha256": "2b5b84bfaa9cd3eb044ae74c2c1c63e392ab7b90639c694e8f02d8d792ea2250",
+  "report_route_verification": {
+    "source_commit": "c32812a32522673ee4e8d6b4916048602e91da08",
+    "run": 51746315274,
+    "status": "passed",
+    "results": {
+      "mongodb-http": {
+        "job": 159968708796,
+        "artifact": 17833437797,
+        "artifact_zip_sha256": "ab527410a9a64515fa367400e5c81f0d86437166666bf97f9dcbbab6ab4058be",
+        "summary_sha256": "97e29e28f7e5f66d7f11d24b82ad6fa4924160ce838a45b8844001fbecdb810c",
+        "fixture_exit": 0,
+        "cleanup_exit": 0,
+        "passed_top_level_tests": [
+          "TestMongoFixedExecutionBusinessDomains",
+          "TestMongoFixedExecutionBusinessReport",
+          "TestMongoFixedExecutionDingTalkBindingHTTP",
+          "TestMongoFixedExecutionGateRejection",
+          "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview",
+          "TestMongoFixedExecutionInsights",
+          "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing",
+          "TestMongoFixedExecutionTAPDIssues"
+        ]
+      },
+      "scylladb-business-domains": {
+        "job": 159968709057,
+        "artifact": 17834235519,
+        "artifact_zip_sha256": "f839a67d2dfd1306ce2c79608cd3b6f0f17747862057de4f3aa0e21ec7ed661c",
+        "summary_sha256": "d12ad57860d4aa383bb5bec4be0ba0116f2c7ae5e3f2e020e35a16fe20a84924",
+        "fixture_exit": 0,
+        "cleanup_exit": 0,
+        "required_test": "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+        "passed": 16
+      },
+      "scylladb-native-mr-tracker": {
+        "job": 159968709106,
+        "artifact": 17832957794,
+        "artifact_zip_sha256": "1553ac1572b9cac57d8eb69b5c32b8a38f1c897c09255c9046aa713beb75cae2",
+        "summary_sha256": "3519708245cf64aa823f3408f88397d5babe8dd9787880940ed35fa187bc2246",
+        "fixture_exit": 0,
+        "cleanup_exit": 0,
+        "required_test": "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority",
+        "passed": 1
+      }
+    }
+  }
+}

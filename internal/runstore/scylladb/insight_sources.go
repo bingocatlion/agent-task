@@ -36,6 +36,7 @@ type InsightSourcesRepo struct {
 	accounts                     *AccountsRepo
 	authority, hashes, byProject string
 	tracksHistory                bool
+	roster                       *insightProjectSourceIndex
 }
 
 func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspace string, projects *ProjectsRepo,
@@ -50,9 +51,16 @@ func OpenInsightSourcesRepo(ctx context.Context, session *gocql.Session, keyspac
 		!hasInsightSourcesCatalogRelease(audit.History[audit.Version-1]) {
 		return nil, errInsightSourceUnavailable
 	}
-	return &InsightSourcesRepo{session: session, projects: projects, accounts: accounts,
+	last := audit.History[audit.Version-1]
+	hasRoster := hasInsightProjectHistoryCatalogRelease(last)
+	hasManagement := hasInsightManagementCatalogRelease(last)
+	if hasRoster != (projects.insightSources != nil) || hasManagement != (projects.insightManagement != nil) ||
+		hasManagement != (accounts.insightManagement != nil) {
+		return nil, errInsightSourceUnavailable
+	}
+	return &InsightSourcesRepo{session: session, projects: projects, accounts: accounts, roster: projects.insightSources,
 		authority: qualifiedTable(keyspace, insightSourceTable), hashes: qualifiedTable(keyspace, insightSourceHashTable),
-		byProject: qualifiedTable(keyspace, insightSourceProjectTable), tracksHistory: isInsightSourceHistoryCatalogRelease(audit.History[audit.Version-1])}, nil
+		byProject: qualifiedTable(keyspace, insightSourceProjectTable), tracksHistory: hasInsightSourceHistoryCatalogRelease(last)}, nil
 }
 
 type insightSourceRecord struct {
@@ -256,6 +264,9 @@ func (r *InsightSourcesRepo) validateMappedAccounts(ctx context.Context, project
 }
 
 func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, hash string) error {
+	if r.projects.insightManagement != nil {
+		return errInsightManagementUnavailable
+	}
 	hash = canonicalSHA256(hash)
 	if hash == "" || !validInsightSourceBase(source) || !validInsightSourceMappings(source.UserMappings) {
 		return errInsightSourceInvalid
@@ -275,9 +286,29 @@ func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, ha
 		return err
 	}
 	row, err := r.reserveInsightSource(ctx, source, payload, hash)
-	if err != nil || row.published {
+	if err != nil {
 		return err
 	}
+	if row.published {
+		if r.roster == nil {
+			return nil
+		}
+		bucket := r.roster.sourceBucket(source.ProjectID, source.ID)
+		found, err := bucket.contains(ctx, source.ID)
+		if err != nil || !found {
+			return errors.Join(errInsightSourceUnavailable, err)
+		}
+		_, err = bucket.count(ctx)
+		return err
+	}
+	if err := r.prepareInsightSource(ctx, row); err != nil {
+		return err
+	}
+	return r.publishInsightSource(ctx, row)
+}
+
+func (r *InsightSourcesRepo) prepareInsightSource(ctx context.Context, row insightSourceRecord) error {
+	source := row.source
 	if err := r.reserveInsightSourceHash(ctx, row); err != nil {
 		if errors.Is(err, insightstore.ErrConflict) {
 			// The other hash owner is immutable. This reservation cannot
@@ -292,7 +323,10 @@ func (r *InsightSourcesRepo) CreateInsightSource(source domain.InsightSource, ha
 	if err := r.prepareInsightSourceProject(ctx, source.ProjectID, source.ID); err != nil {
 		return err
 	}
-	return r.publishInsightSource(ctx, row)
+	if r.roster != nil {
+		return r.roster.sourceBucket(source.ProjectID, source.ID).prepareCandidate(ctx, source.ID)
+	}
+	return nil
 }
 
 func (r *InsightSourcesRepo) prepareInsightSourceProject(ctx context.Context, projectID, id string) error {
@@ -368,6 +402,9 @@ func (r *InsightSourcesRepo) publishInsightSource(ctx context.Context, row insig
 }
 
 func (r *InsightSourcesRepo) RevokeInsightSource(id string, now time.Time) error {
+	if r.projects.insightManagement != nil {
+		return errInsightManagementUnavailable
+	}
 	if !validProjectID(id) || !validInsightTime(now) {
 		return errInsightSourceInvalid
 	}
@@ -397,4 +434,36 @@ func (r *InsightSourcesRepo) RevokeInsightSource(id string, now time.Time) error
 		return errInsightSourceUnavailable
 	}
 	return nil
+}
+
+// readInsightHistoryHead validates the presence of the history witness while
+// retaining the distinct, explicitly incomplete predecessor state.
+func (r *InsightSourcesRepo) readInsightHistoryHead(ctx context.Context, id string) (insightSourceRecord, error) {
+	clock := insightSourceClock{includeHistory: true}
+	row, err := r.readSourceWithClock(ctx, id, &clock)
+	if err != nil {
+		return insightSourceRecord{}, err
+	}
+	if row.published {
+		if row.historyCount == nil || row.historyComplete == nil || *row.historyCount < 0 ||
+			clock.intakeExpiryMS != nil && *clock.intakeExpiryMS != row.source.ExpiresAt.UnixMilli() {
+			return insightSourceRecord{}, errInsightSourceHistoryUnavailable
+		}
+	} else if clock.intakeExpiryMS != nil || (row.historyCount != nil || row.historyComplete != nil) &&
+		(row.historyCount == nil || row.historyComplete == nil || *row.historyCount != 0 || !*row.historyComplete) {
+		return insightSourceRecord{}, errInsightSourceHistoryUnavailable
+	}
+	return row, nil
+}
+
+func (r *InsightSourcesRepo) readInsightRosterSource(ctx context.Context, project, id string) (insightSourceRecord, error) {
+	row, err := r.readInsightHistoryHead(ctx, id)
+	if err != nil || row.source.ProjectID != project {
+		return insightSourceRecord{}, errors.Join(errInsightProjectHistoryUnavailable, err)
+	}
+	owner, err := r.sourceIDForHash(ctx, row.hash)
+	if err != nil || owner != id {
+		return insightSourceRecord{}, errors.Join(errInsightProjectHistoryUnavailable, err)
+	}
+	return row, nil
 }

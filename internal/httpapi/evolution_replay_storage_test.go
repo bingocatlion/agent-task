@@ -5,6 +5,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +37,7 @@ func TestEvolutionReplayPlanAndMonitorUseSelectedStorage(t *testing.T) {
 }
 
 func exerciseEvolutionReplayPlanAndMonitor(t *testing.T, selected *repo.Store) {
-	t.Helper()
+	// Keep the individual assertion locations in hosted failure receipts.
 	env := newEvoTestEnv(t)
 	must := func(err error) {
 		t.Helper()
@@ -106,8 +107,11 @@ func exerciseEvolutionReplayPlanAndMonitor(t *testing.T, selected *repo.Store) {
 	}
 	h.startReplay(p, plans[0], asset, domain.EvoAssetOverride{}, env.user)
 	replays := env.store.EvoReplays(proposalID)
-	if len(replays) != 1 || replays[0].RunID == "" {
-		t.Fatalf("replay did not start: %+v", replays)
+	if len(replays) != 1 {
+		t.Fatal("evolution_selected_replay_failure=replay_count")
+	}
+	if replays[0].RunID == "" {
+		t.Fatalf("evolution_selected_replay_failure=%s", selectedReplayFailureClass(replays[0].Error, "launch_refused"))
 	}
 	runID := replays[0].RunID
 	deadline := time.Now().Add(8 * time.Second)
@@ -121,9 +125,28 @@ func exerciseEvolutionReplayPlanAndMonitor(t *testing.T, selected *repo.Store) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if result.Status != "succeeded" || result.ExecutionContext.EvolutionReplayID != replays[0].ID ||
-		result.WorkflowSnapshot.SandboxProfileID != sandbox.ID {
-		t.Fatalf("selected engine result status=%q context=%+v nodes=%+v", result.Status, result.ExecutionContext, result.Nodes)
+	if !domain.TerminalRunStatus(result.Status) {
+		t.Fatal("evolution_selected_replay_failure=worker_deadline")
+	}
+	if result.Status != "succeeded" {
+		const workerFailed = "worker_failed"
+		failure := workerFailed
+		if node := result.Nodes["code"]; node != nil {
+			failure = selectedReplayFailureClass(node.Error, workerFailed)
+		}
+		for _, event := range result.Events {
+			if failure != workerFailed {
+				break
+			}
+			failure = selectedReplayFailureClass(event.Message, workerFailed)
+		}
+		t.Fatalf("evolution_selected_replay_failure=%s", failure)
+	}
+	if result.ExecutionContext.EvolutionReplayID != replays[0].ID {
+		t.Fatal("evolution_selected_replay_failure=runtime_binding")
+	}
+	if result.WorkflowSnapshot.SandboxProfileID != sandbox.ID {
+		t.Fatal("evolution_selected_replay_failure=sandbox_binding")
 	}
 	foreign.ID = runID
 	must(env.store.PutRun(foreign))
@@ -142,6 +165,19 @@ func exerciseEvolutionReplayPlanAndMonitor(t *testing.T, selected *repo.Store) {
 		settled.Replays[0].RunID != runID || settled.Replays[0].Outcome != domain.EvoOutcomeFixed ||
 		settled.Replays[0].SourceScore != 0 || settled.Replays[0].Score != 2 {
 		t.Fatalf("proposal settlement = %+v", settled)
+	}
+}
+
+func selectedReplayFailureClass(message, fallback string) string {
+	switch {
+	case strings.Contains(message, "bwrap sandbox unavailable"), strings.Contains(message, "seatbelt sandbox unavailable"),
+		strings.Contains(message, "当前项目和执行机器没有可用的 LOOP 沙箱"):
+		return "sandbox_unavailable"
+	case strings.Contains(message, "No permissions to create a new namespace"),
+		strings.Contains(message, "Creating new namespace failed: Operation not permitted"):
+		return "sandbox_namespace_denied"
+	default:
+		return fallback
 	}
 }
 

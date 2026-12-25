@@ -1,0 +1,63 @@
+{
+  "migration_source_revision": "3f8a5f5afa75e843525dc8ceaba781037c0f1f99",
+  "compile": {
+    "passed": true,
+    "job": "https://github.com/bingocatlion/agent-task/actions/runs/51293006902/job/158448735518"
+  },
+  "tested_migrations": {
+    "offline-settled-family-return": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51293006902/job/158448735016",
+      "passed": false,
+      "test_events": {
+        "run": 1,
+        "fail": 1
+      },
+      "failure_locations": [
+        "execution_migration_mysql_mongodb_test.go:152"
+      ],
+      "cleanup_exit": 0
+    },
+    "forward-settled-families": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51293006902/job/158448735828",
+      "passed": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "failure_locations": [],
+      "cleanup_exit": 0
+    },
+    "reverse": {
+      "job": "https://github.com/bingocatlion/agent-task/actions/runs/51293006902/job/158448735610",
+      "passed": true,
+      "test_events": {
+        "run": 1,
+        "pass": 1
+      },
+      "failure_locations": [],
+      "cleanup_exit": 0
+    }
+  },
+  "native_mr_first_run": {
+    "source_revision": "be291b9b0fb746ea5b308828e0f8d7969769d2bd",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51293778312",
+    "build_failure_location": "internal/runstore/scylladb/native_mr_observations.go:43:48"
+  },
+  "info_handoff_first_run": {
+    "source_revision": "0dfc650995292ccd0cdd0a9056a1d53850623562",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51294608590",
+    "phase": "cli-build",
+    "cleanup_exit": 0
+  },
+  "new_exact_verification": {
+    "source_revision": "d8e239c22441c878ca061858117493ca574938cc",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51295586011",
+    "scenarios": [
+      "scylla-insight-http",
+      "scylla-native-mr",
+      "approved-insight-handoff",
+      "legacy-insight-handoff",
+      "offline-settled-family-return"
+    ]
+  }
+}

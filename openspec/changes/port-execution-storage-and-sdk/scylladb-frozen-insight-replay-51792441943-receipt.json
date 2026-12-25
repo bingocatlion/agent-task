@@ -1,0 +1,86 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "scylladb-frozen-insight-replay-evidence-passed",
+  "source_commit": "bb44a081c389fe3b6ff105d0c03467d4b5173ac9",
+  "workflow_commit": "7b88059992953c137f73456c1663b386d00aad90",
+  "run": 51792441943,
+  "results": {
+    "scylladb": {
+      "job": 160116728039,
+      "artifact": 17851586317,
+      "reported_artifact_zip_sha256": "e07bf9083b809233b1cc7d7ded4df7b42e7bf3e50d97f4b104a41a816931c29d",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "c4a70e57637850c89fe87004e708fd7b2f93379c46d306d59d0082f15cec89d2",
+        "fixture/test.log": "a9181a610a73aa4d77d9d3ecf12e67fa7131794cfb653cc8a8e1358519f998e3",
+        "fixture/fixture.log": "c0e7a4bbfc6843041c804812b11de9eb9e70ea2aadda9c0fa96982dd8bfba02b",
+        "fixture/cleanup.log": "d4672112059332a54ce57916cd556735cad8fd1f88b2a66150aef82d6105a1aa",
+        "fixture-v2/test.log": "5e34249f081d6526d3c1b1e9062b1c03dc2f9ad6ecd7c36f71c8c4f54e326bea",
+        "fixture-v2/fixture.log": "70e819c89d883fd103500bcd10729ea57c0e56790b238df13766c741b9ff104e",
+        "fixture-v2/cleanup.log": "e4a135494b51896fda27fe5ce9e45f64fa57da2137e3bab378e41f372719a422"
+      },
+      "scope": "Linux arm64 hosted CI with frozen MySQL and authenticated TLS ScyllaDB RF1",
+      "binary_sha256": {
+        "mantis-execution": "87d3f294876b46cba819c9a6da0bc9c86ddec4f02460c51a02f3e9d2194d2ef7",
+        "agentflow.test": "82ef081b5c1eb340b4e409b06b79b4063af9d9a655bb75ce6be6740cece2b762"
+      },
+      "test_duration_seconds": {
+        "TestMySQLScyllaProjectMigrationOffline": 8.48,
+        "TestMySQLScyllaIssueDispatchReportHistory": 15.29
+      },
+      "verified": [
+        "Exact approved coverage and drained staging role are prerequisites",
+        "Credential-free roster retained both original sources and the execution retained its original source-bound keys and fact digest",
+        "Wrong coverage SHA and batch, changed unused-source revocation, a tampered dispatch attempt, and a terminal abort were rejected",
+        "Restoration of original data returned byte-identical evidence",
+        "Existing v1/v2 archives and frozen MR/Insight HTTP, cutover preflight and abort passed"
+      ]
+    },
+    "mongodb": {
+      "job": 160116728354,
+      "artifact": 17851456786,
+      "reported_artifact_zip_sha256": "ba961175970e43d71c9b4e701de27e90b6e172331751d5bf8af0ec569a83970e",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78",
+        "test-summary.json": "9bcf1cf76e97ea8f8c440f69cbe2f004447493a0e70232402d1b1d5b68b816c9",
+        "verified-source.txt": "a98d4b088b42805750958965f8e5aa43f130499f1af6f2e2b171e671908445c2"
+      },
+      "scope": "Linux amd64 hosted CI with the populated authenticated MySQL to MongoDB historical Insight HTTP fixture",
+      "cli_statement_coverage_percent": {
+        "ProjectFrozenInsightExecutionIdentities": 81.2,
+        "FrozenInsightReplayFactsDigest": 77.8,
+        "ExportMySQLMongoFrozenInsightReplayEvidence": 100.0,
+        "ExportMySQLMongoFrozenInsightIdentities": 100.0
+      },
+      "verified": [
+        "Both historical identity formats are unchanged in the live fixture",
+        "Shared fact and identity projection covered by CLI",
+        "Frozen historical report HTTP passed"
+      ]
+    }
+  },
+  "earlier_attempts": [
+    {
+      "run": 51791096152,
+      "findings": [
+        "New action was missing the fixture reader credential",
+        "MongoDB Go and HTTP tests passed but function coverage still named the pre-refactor source files"
+      ]
+    },
+    {
+      "run": 51791875041,
+      "findings": [
+        "ScyllaDB export replay passed in staging, but the post-abort assertion exposed the use of staging-phase role inventory"
+      ]
+    }
+  ],
+  "remaining": [
+    "Independent native source provisioning and approval of source aliases",
+    "Terminal cutover, authorized first write, live reconciliation and reverse migration",
+    "Integrated release coverage and physical RF3 gates"
+  ]
+}

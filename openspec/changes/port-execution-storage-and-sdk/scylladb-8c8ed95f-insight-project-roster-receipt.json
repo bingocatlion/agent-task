@@ -1,0 +1,34 @@
+{
+  "candidate": "8c8ed95f93336758e9fba7397f2660f50d210853",
+  "run": 51275278561,
+  "job": 158389519071,
+  "topology": "isolated authenticated single-member ScyllaDB",
+  "tests": [
+    "TestScyllaBusinessNativeIssueRejectsChangedRunnerTaskProof",
+    "TestScyllaExecutionBusinessDomainAssignmentUpgradeResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainAssignmentsFenceDisableAndOwnerTransfer",
+    "TestScyllaExecutionBusinessDomainCatalogResumesBothLineages",
+    "TestScyllaExecutionBusinessDomainsFenceVersionsAndNameClaims",
+    "TestScyllaExecutionBusinessNativeIssueEvidenceIncludesSettledOriginalAttempts",
+    "TestScyllaExecutionBusinessNativeProjectEvidenceRequiresEverySettledIssue",
+    "TestScyllaExecutionBusinessReportIssueCatalogBackfillsAndVerifiesCurrentHeads",
+    "TestScyllaExecutionBusinessReportIssueCatalogPreservesIssueImportLineage",
+    "TestScyllaExecutionBusinessReportProjectCatalogBackfillsAndFencesCompleteness",
+    "TestScyllaExecutionBusinessReportProjectCatalogProvesEmptyIssueImportLineage",
+    "TestScyllaExecutionBusinessReportScopeRevalidatesBetweenAPIInstances",
+    "TestScyllaExecutionInsightProjectHistoryVerifiesRosterAndEverySource",
+    "TestScyllaExecutionInsightSourceHistoryProvesScopedSequenceCoverage",
+    "TestScyllaExecutionInsightSourceRegistryPreservesCatalogLineages",
+    "TestScyllaExecutionInsightWriteFencesBothIDsAndSourceAccess"
+  ],
+  "skip_events": 0,
+  "fixture_exit": 0,
+  "cleanup_exit": 0,
+  "cli_compile_passed": true,
+  "lineages": {
+    "ordinary": 33,
+    "issue_import": 34
+  },
+  "public_insight_sources_and_ingest_enabled": false,
+  "full_business_domain_report_verified": false
+}

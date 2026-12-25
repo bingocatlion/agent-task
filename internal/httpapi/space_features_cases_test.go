@@ -12,6 +12,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
+	"agentflow/internal/spacestore"
 
 	"github.com/gin-gonic/gin"
 )
@@ -169,8 +170,8 @@ func TestSpaceFeaturesThreadsMessagesAndDefaults(t *testing.T) {
 			t.Fatalf("thread %d = %d want %d: %s", i, rec.Code, tc.want, rec.Body.String())
 		}
 	}
-	threads := f.s.SpaceThreads(room.ID)
-	if len(threads) != 1 || threads[0].MessageID != main.ID {
+	threads, err := f.s.SpaceThreadSummaries(t.Context(), room.ID)
+	if err != nil || len(threads) != 1 || threads[0].MessageID != main.ID {
 		t.Fatalf("threads = %+v", threads)
 	}
 	threadID := threads[0].ID
@@ -355,7 +356,7 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 		{session, `{"title":"large","imageBase64":"` + base64.StdEncoding.EncodeToString(pngLarge) + `"}`},
 		{session, `{"title":"ppt","kind":"ppt","body":"slides"}`},
 	} {
-		result, err := gateway.publishWorkbenchArtifact(tc.session, json.RawMessage(tc.raw))
+		result, err := gateway.publishWorkbenchArtifact(t.Context(), tc.session, json.RawMessage(tc.raw))
 		if err != nil || result == nil {
 			t.Errorf("publish %d = %#v, %v", i, result, err)
 		}
@@ -368,10 +369,10 @@ func TestSpaceFeaturesArtifactsRawAndPublishing(t *testing.T) {
 	closed.Close()
 	closedDeps := &deps{repo: closed}
 	closedSpaces := &spacesHandlers{deps: closedDeps, rooms: &roomsHandlers{deps: closedDeps}}
-	if err := closedSpaces.saveSpace(room, domain.RequirementSpace{ID: room.ID, ProjectID: room.ProjectID}); err == nil {
-		t.Error("saveSpace on closed store succeeded")
+	if _, _, err := closedSpaces.spaceStorage().ChangeSpace(t.Context(), room.ProjectID, room.ID, spacestore.Change{}); err == nil {
+		t.Error("ChangeSpace on closed store succeeded")
 	}
-	if _, err := closedSpaces.post(room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
+	if _, err := closedSpaces.post(t.Context(), room, domain.ChatMessage{Kind: domain.ChatKindText, Body: "x"}); err == nil {
 		t.Error("post on closed store succeeded")
 	}
 	if _, err := closedSpaces.createIssue(room, "title", "description", "medium", 0, "actor"); err == nil {
@@ -450,7 +451,7 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	thread := domain.SpaceThread{ID: "cvb-lane-thread", SpaceID: room.ID, RunID: runID, Title: "Run thread", CreatedBy: f.user.ID}
-	if err := f.s.PutSpaceThread(thread); err != nil {
+	if _, err := f.s.EnsureSpaceThread(t.Context(), room.ProjectID, thread); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/spaces/" + room.ID
@@ -475,8 +476,8 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 	if rec := cvBRequest(t, f, http.MethodPost, base+"/sops", "{", true); rec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed LOOP input = %d: %s", rec.Code, rec.Body.String())
 	}
-	input, err := f.s.PutSpaceArtifact(domain.SpaceArtifact{ID: "cvb-sop-input", SpaceID: room.ID, Kind: "doc", Title: "Specification",
-		Summary: "summary", Format: "markdown", Body: "# body"}, 0)
+	input, err := f.s.WriteSpaceArtifact(t.Context(), room.ProjectID, domain.SpaceArtifact{ID: "cvb-sop-input", SpaceID: room.ID, Kind: "doc", Title: "Specification",
+		Summary: "summary", Format: "markdown", Body: "# body"}, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,8 +568,8 @@ func TestSpaceFeaturesLanesCatalogFlowAndUsage(t *testing.T) {
 	d := &deps{repo: f.s}
 	h := &spacesHandlers{deps: d, rooms: &roomsHandlers{deps: d}}
 	threadContext, _ := cvBMiscContext(http.MethodPost, "/direct")
-	if got, message := h.ensureThread(threadContext, room, "", runID); message != "" || got.ID != thread.ID {
-		t.Fatalf("existing run thread = %+v, %q", got, message)
+	if got, err := h.ensureThread(threadContext, room, "", runID, ""); err != nil || got.ID != thread.ID {
+		t.Fatalf("existing run thread = %+v, %v", got, err)
 	}
 	if _, message := h.flowWorkflow(room, spaceFlowRequest{WorkflowID: "missing", Name: "x", Nodes: []spaceFlowNode{{ID: "x", Type: "script"}}}); message == "" {
 		t.Fatal("missing workflow accepted")

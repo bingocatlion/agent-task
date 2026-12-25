@@ -188,8 +188,18 @@ func (r *ProjectsRepo) replaceProject(ctx context.Context, current, next project
 		return false, err
 	}
 	if current.version == 0 {
+		if r.insightSources != nil {
+			if err := r.insightSources.initializeProject(ctx, next.id); err != nil {
+				return false, err
+			}
+		}
 		if r.reportIssues != nil {
 			if err := r.reportIssues.initializeProject(ctx, next.id); err != nil {
+				return false, err
+			}
+		}
+		if r.reportRuns != nil {
+			if err := r.reportRuns.initializeProject(ctx, next.id); err != nil {
 				return false, err
 			}
 		}
@@ -210,6 +220,11 @@ func (r *ProjectsRepo) replaceProject(ctx context.Context, current, next project
 		if err != nil {
 			return false, err
 		}
+		insightCondition, err := r.insightProjectAuthMutation(ctx, next.id)
+		if err != nil {
+			return false, err
+		}
+		guardCondition += insightCondition
 	}
 	query := `UPDATE ` + r.projects + ` SET owner_user_id = ?, members = ?, roster_version = ?, project_version = ?, operation_id = ?,
 		updated_at = ?, settings = ?` + clearGuard + " WHERE project_id = ? IF project_version = ? AND operation_id = ?" + guardCondition
@@ -262,6 +277,11 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 			if err != nil {
 				return err
 			}
+			insightCondition, err := r.insightProjectAuthMutation(ctx, id)
+			if err != nil {
+				return err
+			}
+			guardCondition += insightCondition
 		}
 		query := `UPDATE ` + r.projects + ` SET archived_at = ?, archived_by = ?, updated_at = ?, project_version = ?, operation_id = ?` +
 			clearGuard + " WHERE project_id = ? IF project_version = ? AND operation_id = ?" + guardCondition
@@ -273,6 +293,16 @@ func (r *ProjectsRepo) SetProjectArchived(id string, at *time.Time, by int64) er
 		}
 	}
 	return apperr.New(apperr.Conflict, "项目已变化，请刷新后重试")
+}
+
+func (r *ProjectsRepo) insightProjectAuthMutation(ctx context.Context, projectID string) (string, error) {
+	if r.insightManagement == nil {
+		return "", nil
+	}
+	if err := r.insightManagement.settle(ctx, r.insightManagement.projectSlot(projectID)); err != nil {
+		return "", err
+	}
+	return " AND insight_management_guard=null", nil
 }
 
 func projectArchiveTimestamp(at time.Time) *time.Time {

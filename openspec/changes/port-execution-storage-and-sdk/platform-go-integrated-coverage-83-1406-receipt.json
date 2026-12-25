@@ -1,0 +1,24 @@
+{
+  "run": 51214566801,
+  "job": 158206531372,
+  "candidate_sha": "69a5ff086efdda5a05462b9d0545092b9b39955b",
+  "covered": 129025,
+  "statements": 155189,
+  "percent": 83.1406,
+  "gate_percent": 84.8,
+  "remaining_statements": 2576,
+  "gate_passed": false,
+  "previous_run": 51207132581,
+  "covered_increase": 897,
+  "statement_increase": 1156,
+  "per_file_sha256": "84119730ac8fefc459a280ed7ed5468a9a86cf34fb91ba7b703bc8458a81372e",
+  "migration_jobs": {
+    "passed": 20,
+    "historical": 16
+  },
+  "notification_relay": {
+    "mongodb_job": 158189284309,
+    "verified": false,
+    "failure": "The Node wrapper timed out while waiting for go test, which combined the race build and fixture execution"
+  }
+}

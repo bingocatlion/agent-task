@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -lt 3 || $# -gt 4 || $2 != /* || $3 != /* || ! -f $2 || ! -x $2 || ! -f $3 || ! -x $3 ]]; then
-  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout]\n' "${0##*/}" >&2
+  printf 'usage: %s evidence-directory /absolute/mantis-execution /absolute/mantis-runner [relay|rework|worker-recovery|git-checkout|insight-boundary]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -15,6 +15,7 @@ case "$mode" in
   rework) selector=TestScyllaExecutionBinaryReworksNativeRunnerCheckpoint ;;
   worker-recovery) selector=TestScyllaExecutionWorkerBinaryRecoversNativeRunnerAndReleasesFIFO ;;
   git-checkout) selector=TestScyllaExecutionBinaryChecksOutProtectedGitHTTPS ;;
+  insight-boundary) selector=TestScyllaExecutionBinaryAuditsInsightHTTPAndUsesFencedManagement ;;
   *) printf 'Unknown ScyllaDB coverage scenario: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -55,7 +56,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 source_sha=$(git rev-parse HEAD)
 { printf '%s\n' "$source_sha"; go version; printf '%s\n' "$SCYLLA_IMAGE"; } >"$evidence/provenance.txt"
-if [[ $mode == git-checkout ]]; then
+if [[ $mode == git-checkout || $mode == insight-boundary ]]; then
   go_version=$(go env GOVERSION)
   for program in "agentflow/cmd/agentflow:$2" "agentflow/cmd/agentflow-runner:$3"; do
     package=${program%%:*}
@@ -112,9 +113,16 @@ import sys
 source, output, selector, status, mode = sys.argv[1:]
 actions, package_actions = Counter(), Counter()
 unexpected, locations = set(), set()
+cases = {selector: actions}
+if mode == "insight-boundary":
+    cases.update({selector + "/" + suffix: Counter() for suffix in (
+        "ordinary", "with_project_history", "with_management", "with_native_mr_observations", "with_native_mr_discovery",
+    )})
 authenticated_checkouts = 0
 worker_read_errors = set()
-pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test)\.go:(\d+):")
+insight_status_mismatches = set()
+insight_status = re.compile(r"\breturned (?:HTTP )?([1-5][0-9]{2}), want ([1-5][0-9]{2}):")
+pattern = re.compile(r"^\s*(scylladb_workspace_checkpoint_binary_test|runner_scylladb_worker_binary_test|runner_scylladb_test|mongodb_execution_binary_test|accounts_scylladb_test|scylladb_git_checkout_binary_test|scylladb_insights_binary_test)\.go:(\d+):")
 checkout_proof = re.compile(r": verified private HTTPS checkout commit=[0-9a-f]+ branch=\S+ authorized_uploads=[1-9][0-9]*\s*$")
 read_error = re.compile(r"^\s*runner_scylladb_worker_binary_test\.go:[0-9]+: worker recovery lease read kind="
                         r"(cql-request code=[0-9]{1,6}|timeout|context-canceled|cql-client|command-validation)\s*$")
@@ -124,23 +132,26 @@ with Path(source).open() as stream:
         if event.get("Package") != "agentflow/internal/httpapi":
             continue
         action, test = event.get("Action"), event.get("Test")
-        if action == "output" and test == selector:
+        if action == "output" and test in cases:
             message = event.get("Output", "")
             if match := pattern.match(message):
-                locations.add(f"{match[1]}.go:{match[2]}")
+                location = f"{match[1]}.go:{match[2]}"
+                locations.add(location)
+                if mode == "insight-boundary" and (statuses := insight_status.search(message)):
+                    insight_status_mismatches.add((location, int(statuses[1]), int(statuses[2])))
             if mode == "git-checkout" and checkout_proof.search(message):
                 authenticated_checkouts += 1
             if mode == "worker-recovery" and (match := read_error.match(message)):
                 worker_read_errors.add(match[1])
         if action not in {"run", "pass", "skip", "fail"}:
             continue
-        if test == selector:
-            actions[action] += 1
+        if test in cases:
+            cases[test][action] += 1
         elif test is None:
             package_actions[action] += 1
         else:
             unexpected.add(test)
-passed = (status == "0" and actions == Counter({"run": 1, "pass": 1})
+passed = (status == "0" and all(events == Counter({"run": 1, "pass": 1}) for events in cases.values())
           and package_actions == Counter({"pass": 1}) and not unexpected
           and (mode != "git-checkout" or authenticated_checkouts == 1))
 report = {"scenario": mode, "test": selector, "go_test_exit": int(status), "test_events": dict(actions),
@@ -150,6 +161,13 @@ if mode == "git-checkout":
     report["authenticated_checkouts"] = authenticated_checkouts
 if mode == "worker-recovery":
     report["lease_read_error_categories"] = sorted(worker_read_errors)
+if mode == "insight-boundary":
+    report["http_status_mismatches"] = [
+        {"location": location, "received": received, "expected": expected}
+        for location, received, expected in sorted(insight_status_mismatches)
+    ] if not passed else []
+    report["catalog_cases"] = {key.removeprefix(selector + "/"): dict(events)
+                               for key, events in cases.items() if key != selector}
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
 sys.exit(0 if passed else 1)
@@ -183,8 +201,13 @@ files = {
         "agentflow/internal/runner/verified_git_checkout.go",
         "agentflow/internal/runstore/scylladb/fixed_native_git_checkout.go",
     },
+    "insight-boundary": {
+        "agentflow/internal/httpapi/fixed_execution_server.go",
+        "agentflow/internal/runstore/scylladb/catalog.go",
+    },
 }[mode]
-minimum_counter_files = 2 if mode == "worker-recovery" else 4
+minimum_builds = 1 if mode == "insight-boundary" else 2
+minimum_counter_files = 2 if mode in {"worker-recovery", "insight-boundary"} else 4
 covered, total = Counter(), Counter()
 with profile.open() as stream:
     if next(stream).strip() != "mode: set":
@@ -203,7 +226,7 @@ report = {"scenario": mode, "builds_with_counters": len(metadata & counter_build
           "files": {name: {"covered": covered[name], "statements": total[name]} for name in sorted(files)}}
 Path(output).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(report))
-if len(metadata & counter_builds) < 2 or len(counters) < minimum_counter_files or not all(covered[name] > 0 for name in files):
-    sys.exit("Missing service/Runner counters or required scenario coverage.")
+if len(metadata & counter_builds) < minimum_builds or len(counters) < minimum_counter_files or not all(covered[name] > 0 for name in files):
+    sys.exit("Missing native process counters or required scenario coverage.")
 PY
 phase=complete

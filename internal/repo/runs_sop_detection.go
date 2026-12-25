@@ -207,20 +207,21 @@ func (r *RunsRepo) EvolutionReplayTokensSince(projectID string, since time.Time)
 	}
 	if len(runIDs) > 0 {
 		var nodeRows []runNodeRow
-		if err := r.DB.Select("run_id", "payload").Where("run_id IN ?", runIDs).Find(&nodeRows).Error; err == nil {
-			for _, nr := range nodeRows {
-				if !missingUsage[nr.RunID] {
-					continue
+		if err := r.DB.Select("run_id", "payload").Where("run_id IN ?", runIDs).Find(&nodeRows).Error; err != nil {
+			return 0, err
+		}
+		for _, nr := range nodeRows {
+			if !missingUsage[nr.RunID] {
+				continue
+			}
+			var node domain.NodeRun
+			if json.Unmarshal(nr.Payload, &node) == nil {
+				t := node.Usage.TotalTokens
+				if t <= 0 {
+					t = node.Usage.InputTokens + node.Usage.OutputTokens + node.Usage.CacheReadTokens + node.Usage.CacheWriteTokens + node.Usage.ReasoningTokens
 				}
-				var node domain.NodeRun
-				if json.Unmarshal(nr.Payload, &node) == nil {
-					t := node.Usage.TotalTokens
-					if t <= 0 {
-						t = node.Usage.InputTokens + node.Usage.OutputTokens + node.Usage.CacheReadTokens + node.Usage.CacheWriteTokens + node.Usage.ReasoningTokens
-					}
-					if t > 0 {
-						total += t
-					}
+				if t > 0 {
+					total += t
 				}
 			}
 		}

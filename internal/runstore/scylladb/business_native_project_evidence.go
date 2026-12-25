@@ -55,6 +55,11 @@ type businessNativeProjectRead struct {
 	reads []businessNativeIssueRead
 }
 
+type businessNativeProjectBudget struct {
+	candidates atomic.Int64
+	attempts   int
+}
+
 // ReadBusinessNativeProjectEvidence brackets all Issue, Run and Runner evidence
 // with one project membership witness and the same authorization scope. A
 // changed source, an unproved entry or a resource limit rejects the whole read.
@@ -97,22 +102,28 @@ func (r *BusinessNativeProjectEvidenceRepo) ReadBusinessNativeProjectEvidence(ct
 }
 
 func (r *BusinessNativeProjectEvidenceRepo) readScopedProject(ctx context.Context, projectID string) (businessNativeProjectRead, error) {
-	heads, err := r.readProjectHeads(ctx, projectID)
+	budget := businessNativeProjectBudget{attempts: businessNativeProjectMaxAttempts}
+	return r.readScopedProjectWithBudget(ctx, projectID, &budget)
+}
+
+func (r *BusinessNativeProjectEvidenceRepo) readScopedProjectWithBudget(ctx context.Context, projectID string,
+	budget *businessNativeProjectBudget,
+) (businessNativeProjectRead, error) {
+	heads, err := r.readProjectHeadsWithBudget(ctx, projectID, &budget.candidates)
 	if err != nil {
 		return businessNativeProjectRead{}, errors.Join(errBusinessNativeProjectUnavailable, err)
 	}
 	result := businessNativeProjectRead{heads: heads, reads: make([]businessNativeIssueRead, 0, len(heads))}
-	remaining := businessNativeProjectMaxAttempts
 	for _, id := range slices.Sorted(maps.Keys(heads)) {
 		head := heads[id]
 		if head.project != projectID || head.deletion != "" {
 			continue
 		}
-		issue, err := r.native.readScopedIssue(ctx, projectID, id, &head, remaining)
+		issue, err := r.native.readScopedIssue(ctx, projectID, id, &head, budget.attempts)
 		if err != nil {
 			return businessNativeProjectRead{}, errors.Join(errBusinessNativeProjectUnavailable, err)
 		}
-		remaining -= len(issue.attempts)
+		budget.attempts -= len(issue.attempts)
 		result.reads = append(result.reads, issue)
 	}
 	return result, nil
@@ -133,6 +144,12 @@ func (r *BusinessNativeProjectEvidenceRepo) revalidateScopedProject(ctx context.
 
 func (r *BusinessNativeProjectEvidenceRepo) readProjectHeads(ctx context.Context, projectID string) (map[string]businessReportIssueHead, error) {
 	var total atomic.Int64
+	return r.readProjectHeadsWithBudget(ctx, projectID, &total)
+}
+
+func (r *BusinessNativeProjectEvidenceRepo) readProjectHeadsWithBudget(ctx context.Context, projectID string,
+	total *atomic.Int64,
+) (map[string]businessReportIssueHead, error) {
 	return r.catalog.readIssueHeads(ctx, projectID, func(count int64) error {
 		if count > businessNativeProjectMaxCandidates || total.Add(count) > businessNativeProjectMaxCandidates {
 			return errBusinessNativeProjectLimit

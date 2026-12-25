@@ -111,11 +111,22 @@ func (r *RunnersRepo) RunnersForUser(userID int64, projectID string) []RunnerPro
 // revoked projects in the same transaction.
 func (r *RunnersRepo) SetRunnerSharedProjects(id string, userID int64, projectIDs []string) error {
 	projectIDs = runnerstore.CanonicalProjectIDs(projectIDs)
-	scoped := r.scyllaMySQLProjectID != ""
-	if scoped && (len(projectIDs) != 1 || projectIDs[0] != r.scyllaMySQLProjectID) {
+	project := r.scyllaMySQLProjectID
+	native := r.mysqlNativeFamily
+	nativeAPI := native != nil && native.apiAuthority != nil
+	if nativeAPI {
+		project = native.proof.ProjectID
+	}
+	scoped := project != ""
+	if scoped && (len(projectIDs) != 1 || projectIDs[0] != project) {
 		return runnerstore.ErrProjectDenied
 	}
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if nativeAPI {
+			if _, err := native.checkPublicationBinding(tx.Statement.Context, tx); err != nil {
+				return err
+			}
+		}
 		for _, projectID := range projectIDs {
 			if _, err := r.lockWritableRunnerProject(tx, projectID, userID); err != nil {
 				return err
@@ -151,7 +162,11 @@ func (r *RunnersRepo) lockWritableRunnerProject(tx *gorm.DB, projectID string, u
 	if projectID == "" || userID <= 0 {
 		return domain.Project{}, ErrRunnerProjectDenied
 	}
-	project, err := r.projects.projectWithMembersInTx(r.locking(tx), projectID)
+	query := r.locking(tx)
+	if native := r.mysqlNativeFamily; native != nil && native.apiAuthority != nil {
+		query = mysqlNativeFamilyReadLock(tx)
+	}
+	project, err := r.projects.projectWithMembersInTx(query, projectID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && !runnerstore.WritableProject(project, projectID, userID) {
 		return domain.Project{}, ErrRunnerProjectDenied
 	}

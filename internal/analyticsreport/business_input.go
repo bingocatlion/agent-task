@@ -181,6 +181,23 @@ type DeliveryTracker struct {
 	UnverifiedMergeEvidence   bool
 }
 
+// ApplyNativeTrackerItem selects the native Run's observed review, preserving
+// Issue closure rules for delivery attribution.
+func ApplyNativeTrackerItem(item *domain.AnalyticsDelivery, issue domain.Issue, refs []domain.DeliveryMR, incomplete bool) {
+	item.MRs = refs
+	item.MRURL, item.MRProject, item.MRIID = "", "", 0
+	item.MRState = "none"
+	if len(refs) > 0 {
+		primary := refs[0]
+		item.MRURL, item.MRProject, item.MRIID = primary.URL, primary.Project, primary.IID
+		item.MRState = domain.AggregateDeliveryMRState(refs)
+	}
+	if incomplete || (item.MRState == "merged" && (!issue.DeliveryLocked() || issue.ManuallyClosed())) {
+		item.MRState = "unknown"
+	}
+	domain.FinalizeAnalyticsDelivery(item)
+}
+
 // SummarizeTracker compares the exact identities and contributor times used
 // by domain and weekly attribution. Equal totals can still hide different rows.
 func SummarizeTracker(items []domain.AnalyticsDelivery, refs map[string][]MRRef, observations map[domain.MRDeliveryKey]domain.MRDeliveryState, verified VerifiedDeliveryAttribution) *DeliveryTracker {

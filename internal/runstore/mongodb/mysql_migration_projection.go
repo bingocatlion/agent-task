@@ -34,8 +34,9 @@ func projectMySQLMongoSnapshot(source executionstorage.MySQLMongoProjectSnapshot
 		return native, err
 	}
 	byID := make(map[string]domain.Run, len(roots))
+	families := source.Plan.Version == executionstorage.MySQLMongoSettledFamilyExportVersion
 	for _, sourceRoot := range roots {
-		run, err := native.projectRoot(sourceRoot)
+		run, err := native.projectRoot(sourceRoot, source.Plan.ProjectID, families)
 		if err != nil {
 			return mysqlMongoNativeProject{}, err
 		}
@@ -71,6 +72,15 @@ func mysqlMongoProjectRoots(source executionstorage.MySQLMongoProjectSnapshot) (
 		}
 		return []executionstorage.MySQLMongoProjectRoot{{Root: source.Root, Logs: source.Logs, Artifacts: source.Artifacts}}, nil
 	}
+	if source.Plan.Version == executionstorage.MySQLMongoSettledFamilyExportVersion {
+		counts := source.Plan.Counts
+		if counts.RootRuns <= 0 || counts.ChildRuns <= 0 || source.Plan.OriginalRunID == "" ||
+			len(source.Roots)-counts.RootRuns != counts.ChildRuns || len(source.IssueDispatch.Attempts) != 0 ||
+			len(source.IssueDispatch.Tasks) != 0 || len(source.IssueDispatchAnchors) != 0 {
+			return nil, errors.New("MongoDB migration has inconsistent settled family coverage")
+		}
+		return source.Roots, nil
+	}
 	if source.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || len(source.Roots) != source.Plan.Counts.RootRuns ||
 		len(source.Roots) == 0 && source.Plan.OriginalRunID != "" || len(source.IssueDispatch.Attempts) == 0 {
 		return nil, errors.New("MongoDB migration has inconsistent original Run or Issue dispatch coverage")
@@ -83,14 +93,19 @@ func mysqlMongoProjectRoots(source executionstorage.MySQLMongoProjectSnapshot) (
 	return source.Roots, nil
 }
 
-func (native *mysqlMongoNativeProject) projectRoot(source executionstorage.MySQLMongoProjectRoot) (domain.Run, error) {
+func (native *mysqlMongoNativeProject) projectRoot(source executionstorage.MySQLMongoProjectRoot, projectID string, families bool) (domain.Run, error) {
 	run, err := decodeMySQLMongoRun(source.Root.Run)
 	if err != nil {
 		return domain.Run{}, err
 	}
-	if run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.ParentNodeID != "" ||
-		run.ExecutionContext.WorkspaceRunID != "" || source.Root.Run.QuotaParentRunID.String != "" || isNestedRunID(run.ID) {
+	if !families && (run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.ParentNodeID != "" ||
+		run.ExecutionContext.WorkspaceRunID != "" || source.Root.Run.QuotaParentRunID.String != "" || isNestedRunID(run.ID)) {
 		return domain.Run{}, errors.New("MongoDB migration requires settled roots with no parent or workspace linkage")
+	}
+	if families && run.ExecutionContext.ProjectID == "" && run.ExecutionContext.IssueID != "" {
+		// MySQL permits the linked Issue to establish project ownership.
+		// The verified original context remains available in the source proof.
+		run.ExecutionContext.ProjectID = projectID
 	}
 	payload, err := encodeRunHeader(run)
 	if err != nil {
@@ -98,6 +113,7 @@ func (native *mysqlMongoNativeProject) projectRoot(source executionstorage.MySQL
 	}
 	native.runs = append(native.runs, runSnapshot{
 		ID: run.ID, ProjectID: run.ExecutionContext.ProjectID, AdmissionBucket: source.Root.Run.QuotaBucket.String,
+		ParentRunID: run.ExecutionContext.ParentRunID, WorkspaceRunID: run.ExecutionContext.WorkspaceRunID,
 		AdmissionState: run.AdmissionState, Access: accessFieldsForRun(run.Kind, run.ExecutionContext.IssueID, run.ExecutionContext.ResponsibleUserID),
 		LeaseState: runLeaseState{Status: run.Status, Lease: persistedLease{Generation: run.Generation},
 			WorkspaceCleanedAt: run.WorkspaceCleanedAt},
@@ -272,12 +288,22 @@ func verifyMySQLMongoAnchors(ctx context.Context, db *mongo.Database, source exe
 	if err := verifyMySQLMongoWorkflowAnchors(ctx, db, source.Workflows); err != nil {
 		return err
 	}
-	if source.Plan.Version == executionstorage.MySQLMongoIssueDispatchExportVersion || source.IssueID == "" {
-		return nil
+	ids := source.FamilyIssues
+	if source.Plan.Version == executionstorage.MySQLMongoProjectExportVersion && source.IssueID != "" {
+		ids = []string{source.IssueID}
 	}
+	for _, id := range ids {
+		if err := verifyMySQLMongoLinkedIssue(ctx, db, source.Project.ID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyMySQLMongoLinkedIssue(ctx context.Context, db *mongo.Database, projectID, id string) error {
 	var issue issueDoc
-	if err := db.Collection(issueEntries).FindOne(ctx, idFilter(source.IssueID)).Decode(&issue); err != nil ||
-		issue.Deleting || issue.ProjectID != source.Project.ID {
+	if err := db.Collection(issueEntries).FindOne(ctx, idFilter(id)).Decode(&issue); err != nil ||
+		issue.Deleting || issue.ProjectID != projectID {
 		return errors.New("MongoDB migration candidate Issue scope differs from MySQL")
 	}
 	if _, err := issue.issue(); err != nil {

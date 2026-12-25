@@ -31,7 +31,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	stage executionstorage.ScyllaMySQLReverseCandidateIntent, plan scylladb.ScyllaMySQLReversePlan, staged []byte,
 	reader, mode string, runs ...domain.Run,
 ) {
-	t.Helper()
+	markSQL065FixturePhase(t, "recovery-candidate-preparation")
 	if mode != "authorize" && mode != "abort" && mode != "recovery" {
 		t.Fatal("requires a fresh disposable loopback three-store fixture and return mode authorize or abort")
 	}

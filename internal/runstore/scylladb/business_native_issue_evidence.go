@@ -117,6 +117,12 @@ type businessNativeIssueRead struct {
 	links    []issueExecutionLink
 	attempts []businessNativeAttemptRead
 	result   BusinessNativeIssueEvidence
+	delivery businessNativeIssueDelivery
+}
+
+type businessNativeIssueDelivery struct {
+	refs             []domain.DeliveryMR
+	legacyURL, label string
 }
 
 const businessNativeIssueWitnessFields = issueExecution | issueDispatch
@@ -154,6 +160,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, p
 		return zero, errBusinessNativeIssueUnavailable
 	}
 	read := businessNativeIssueRead{head: row, links: links, attempts: make([]businessNativeAttemptRead, 0, len(links)),
+		delivery: businessNativeIssueDelivery{refs: issue.DeliveryMRs, legacyURL: issue.DeliveryMRURL, label: issue.DeliveryMRState},
 		result: BusinessNativeIssueEvidence{Issue: businessNativeIssueProjection(issue), IssueRevision: row.revision,
 			Attempts: make([]BusinessNativeIssueAttempt, 0, len(links))}}
 	for _, link := range links {
@@ -229,7 +236,11 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessIssueLinks(ctx context.Con
 
 func businessNativeIssueProjection(issue domain.Issue) domain.Issue {
 	result := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Number: issue.Number, Status: issue.Status,
-		Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, DeliveryState: issue.DeliveryState}
+		Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, DeliveryState: issue.DeliveryState,
+		CloseSource: issue.CloseSource, AssigneeUserID: issue.AssigneeUserID, RepositoryIDs: issue.EffectiveRepositoryIDs()}
+	if requirementID := issue.RequirementTAPDID(); requirementID != "" {
+		result.ExternalRef = &domain.ExternalRef{Source: "tapd", ExternalID: requirementID}
+	}
 	result.Clarification.StartedAt = issue.Clarification.StartedAt
 	for _, operation := range issue.Operations {
 		result.Operations = append(result.Operations, domain.IssueOperation{At: operation.At, Action: operation.Action, ActorUserID: operation.ActorUserID})

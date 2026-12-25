@@ -81,13 +81,61 @@ func OpenBusinessDomainAssignmentsRepo(ctx context.Context, session *gocql.Sessi
 func normalizeBusinessDomainAssignment(request BusinessDomainAssignmentRequest) (BusinessDomainAssignmentRequest, error) {
 	id, err := gocql.ParseUUID(request.OperationID)
 	request.Reason = strings.TrimSpace(request.Reason)
-	if err != nil || id == (gocql.UUID{}) || !validProjectID(request.ProjectID) || request.ActorID <= 0 ||
-		request.ExpectedID == request.TargetID || !validOptionalBusinessDomainID(request.ExpectedID) ||
-		!validOptionalBusinessDomainID(request.TargetID) || !utf8.ValidString(request.Reason) || utf8.RuneCountInString(request.Reason) > 500 {
+	if err != nil || id == (gocql.UUID{}) || request.ExpectedID == request.TargetID || !validBusinessDomainAssignmentFields(request) {
 		return request, apperr.New(apperr.Invalid, "项目业务域归属请求无效")
 	}
 	request.OperationID = id.String()
 	return request, nil
+}
+
+func validBusinessDomainAssignmentFields(request BusinessDomainAssignmentRequest) bool {
+	return validProjectID(request.ProjectID) && request.ActorID > 0 && validOptionalBusinessDomainID(request.ExpectedID) &&
+		validOptionalBusinessDomainID(request.TargetID) && utf8.ValidString(request.Reason) && utf8.RuneCountInString(request.Reason) <= 500
+}
+
+// SetProjectBusinessDomain adapts the existing project API to the durable
+// ScyllaDB assignment command. An identical pending command keeps its original
+// operation ID, so a retry can finish the transfer and audit write.
+func (r *ProjectsRepo) SetProjectBusinessDomain(projectID, expectedID, targetID string, actorID int64, reason string, ownerOnly bool) error {
+	if r.businessAssignments == nil {
+		return errBusinessDomainState
+	}
+	request := BusinessDomainAssignmentRequest{ProjectID: projectID, ExpectedID: expectedID, TargetID: targetID,
+		ActorID: actorID, Reason: strings.TrimSpace(reason), OwnerOnly: ownerOnly}
+	if !validBusinessDomainAssignmentFields(request) {
+		return apperr.New(apperr.Invalid, "项目业务域归属请求无效")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	row, err := r.businessAssignments.readProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if expectedID == targetID {
+		if row.command.Phase == assignmentReserved {
+			return errProjectAssignmentConflict
+		}
+		return checkBusinessDomainAssignment(row, request)
+	}
+	request.OperationID = row.command.Request.OperationID
+	if row.command.Request != request {
+		id, err := gocql.RandomUUID()
+		if err != nil {
+			return err
+		}
+		request.OperationID = id.String()
+	}
+	_, err = r.businessAssignments.SetProjectBusinessDomain(ctx, request)
+	return err
+}
+
+func (r *ProjectsRepo) ProjectBusinessDomainHistory(projectID string) ([]domain.BusinessDomainAssignment, error) {
+	if r.businessAssignments == nil {
+		return nil, errBusinessDomainState
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), projectTimeout)
+	defer cancel()
+	return r.businessAssignments.ProjectBusinessDomainHistory(ctx, projectID)
 }
 
 func validOptionalBusinessDomainID(id string) bool {

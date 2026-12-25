@@ -38,7 +38,37 @@ func checkMySQLReverseCandidateFence(ctx context.Context, conn mysqlReverseQueri
 	})
 }
 
-func checkMySQLReverseCandidateMaintenance(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate, wantAccount string, writing bool) error {
+func checkMySQLReverseCandidateMaintenance(ctx context.Context, conn mysqlReverseQueries, candidate MySQLReverseCandidate,
+	wantAccount string, writing bool, peers ...string,
+) error {
+	blocking := mysqlReverseCandidateBlockingForeground
+	extraUnlocked := ""
+	var args []any
+	if len(peers) != 0 {
+		if len(peers) != 2 || !slices.Contains(peers, wantAccount) {
+			return ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		apiUser, _, _ := strings.Cut(peers[0], "@")
+		workerUser, _, _ := strings.Cut(peers[1], "@")
+		if apiUser == workerUser {
+			return ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		// Processlist exposes the login name without its grant host. Permit
+		// that name only if the exact authorized host account is unique.
+		var exact bool
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*)=2 AND COALESCE(SUM(
+			CAST(CONCAT(User,'@',Host) AS BINARY) IN (?,?) AND Super_priv='N' AND Create_user_priv='N' AND Grant_priv='N'
+		),0)=2 FROM mysql.user WHERE CAST(User AS BINARY) IN (?,?)`, peers[0], peers[1], apiUser, workerUser).Scan(&exact); err != nil {
+			return err
+		}
+		if !exact {
+			return ErrMongoMySQLNativeFamilyAPIAuthority
+		}
+		blocking += " AND (PROCESSLIST_USER IS NULL OR CAST(PROCESSLIST_USER AS BINARY) NOT IN (?,?))"
+		extraUnlocked = " AND CAST(CONCAT(User,'@',Host) AS BINARY) NOT IN (?,?)"
+		args = []any{apiUser, workerUser, peers[0], peers[1]}
+	}
+
 	var uuid, database, account string
 	var instrumented, eventsDisabled, noActiveRole, noMandatoryRoles, noReplication, drained, accountsLocked bool
 	var durableInnoDB, durableBinlog, writable bool
@@ -46,12 +76,12 @@ func checkMySQLReverseCandidateMaintenance(ctx context.Context, conn mysqlRevers
 		@@GLOBAL.performance_schema, @@GLOBAL.event_scheduler IN ('OFF','DISABLED'),
 		CURRENT_ROLE() = 'NONE', @@GLOBAL.mandatory_roles = '',
 		NOT EXISTS (SELECT 1 FROM performance_schema.replication_connection_configuration),
-		NOT EXISTS (SELECT 1 FROM performance_schema.threads WHERE `+mysqlReverseCandidateBlockingForeground+`),
+		NOT EXISTS (SELECT 1 FROM performance_schema.threads WHERE `+blocking+`),
 		NOT EXISTS (SELECT 1 FROM mysql.user
 			WHERE account_locked = 'N' AND CONCAT(User, '@', Host) <> CURRENT_USER()
-			AND (Super_priv <> 'Y' OR Create_user_priv <> 'Y' OR Grant_priv <> 'Y')),
+			AND (Super_priv <> 'Y' OR Create_user_priv <> 'Y' OR Grant_priv <> 'Y')`+extraUnlocked+`),
 		@@GLOBAL.innodb_flush_log_at_trx_commit = 1, NOT @@GLOBAL.log_bin OR @@GLOBAL.sync_binlog = 1,
-		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only`).Scan(&uuid, &database, &account,
+		NOT @@GLOBAL.read_only AND NOT @@GLOBAL.super_read_only`, args...).Scan(&uuid, &database, &account,
 		&instrumented, &eventsDisabled, &noActiveRole, &noMandatoryRoles, &noReplication, &drained, &accountsLocked,
 		&durableInnoDB, &durableBinlog, &writable); err != nil {
 		return fmt.Errorf("inspect MySQL reverse candidate fence: %w", err)

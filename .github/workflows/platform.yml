@@ -30,6 +30,10 @@ jobs:
             profile: mongodb-http
             shard: http
             runner: ubuntu-24.04
+          - backend: mongodb
+            profile: mongodb-child-authority
+            shard: child-authority
+            runner: ubuntu-24.04
           - backend: mongodb-election
             profile: mongodb-runner-election
             runner: ubuntu-24.04
@@ -50,6 +54,26 @@ jobs:
             shard: http
             runner: ubuntu-latest
           - backend: scylladb
+            profile: scylladb-native-mr-discovery
+            shard: native-mr-discovery
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-native-mr-report
+            shard: native-mr-report
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-native-mr-tracker
+            shard: native-mr-tracker
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-business-run-catalog
+            shard: business-run-catalog
+            runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-business-report-evidence
+            shard: business-report-evidence
+            runner: ubuntu-latest
+          - backend: scylladb
             profile: scylladb-workspace
             native_scenario: relay
             runner: ubuntu-latest
@@ -57,33 +81,54 @@ jobs:
             profile: scylladb-git-checkout
             native_scenario: git-checkout
             runner: ubuntu-latest
+          - backend: scylladb
+            profile: scylladb-insight-boundary
+            native_scenario: insight-boundary
+            runner: ubuntu-latest
           - backend: mysql
             profile: mysql
             runner: ubuntu-latest
+          - backend: relational-workbench
+            profile: relational-workbench
+            relational_mode: space-artifacts
+            runner: ubuntu-24.04
+          - backend: relational-workbench
+            profile: relational-space-timeline
+            relational_mode: space-timeline
+            runner: ubuntu-24.04
+          - backend: relational-workbench
+            profile: relational-space-registration
+            relational_mode: space-registration
+            runner: ubuntu-24.04
+          - backend: relational-workbench
+            profile: relational-insight-replay
+            relational_mode: insight-replay
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@v7.1.0
-        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
         with:
           node-version: '22'
       - name: Build the embedded web assets for database HTTP tests
-        if: matrix.profile == 'mongodb-http' || matrix.backend == 'scylladb'
+        if: matrix.profile == 'mongodb-http' || matrix.profile == 'mongodb-child-authority' || matrix.backend == 'scylladb' || matrix.backend == 'relational-workbench'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
+          EXECUTION_PROFILE: ${{ matrix.profile }}
         run: |
           rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
           rustup override set 1.98.1
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
-          if [[ "$EXECUTION_BACKEND" == scylladb ]]; then
+          if [[ "$EXECUTION_BACKEND" == scylladb || "$EXECUTION_BACKEND" == relational-workbench || "$EXECUTION_PROFILE" == mongodb-child-authority ]]; then
             make mantis-execution-web
           fi
       - name: Exercise the execution adapter against a real database
-        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario
+        if: matrix.profile != 'mongodb-runner-election' && !matrix.native_scenario && matrix.backend != 'relational-workbench'
         env:
           EXECUTION_BACKEND: ${{ matrix.backend }}
           EXECUTION_SHARD: ${{ matrix.shard || '' }}
@@ -93,6 +138,14 @@ jobs:
             args+=("$EXECUTION_SHARD")
           fi
           bash "e2e/mantis/execution-${EXECUTION_BACKEND}-coverage-ci.sh" "${args[@]}"
+      - name: Verify the relational workbench storage contract
+        if: matrix.backend == 'relational-workbench'
+        env:
+          RELATIONAL_CONTRACT: ${{ matrix.relational_mode }}
+        run: |
+          evidence="$RUNNER_TEMP/execution-storage-coverage"
+          bash e2e/mantis/execution-mysql-postgres-v2-qa.sh "$evidence" "$RELATIONAL_CONTRACT"
+          printf 'run_id=%s\n' "$GITHUB_RUN_ID" >> "$evidence/provenance.txt"
       - name: Verify MongoDB Runner completion through a real election
         if: matrix.profile == 'mongodb-runner-election'
         run: |
@@ -104,7 +157,7 @@ jobs:
           printf '%s  %s\n' "$sha" "$package" | sha256sum --check
           bash e2e/mantis/execution-mongodb-failover-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$package" --runner-only
-      - name: Verify the native ScyllaDB scenario with a real Runner
+      - name: Verify the native ScyllaDB scenario
         if: matrix.native_scenario
         env:
           NATIVE_SCYLLA_SCENARIO: ${{ matrix.native_scenario }}
@@ -118,8 +171,8 @@ jobs:
             -o "$RUNNER_TEMP/mantis-runner" ./cmd/agentflow-runner
           bash e2e/mantis/execution-scylladb-workspace-coverage-ci.sh \
             "$RUNNER_TEMP/execution-storage-coverage" "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/mantis-runner" "$NATIVE_SCYLLA_SCENARIO"
-      - name: Bind MongoDB and ScyllaDB coverage to this candidate
-        if: matrix.backend == 'mongodb' || matrix.profile == 'mongodb-runner-election' || matrix.backend == 'scylladb'
+      - name: Bind database coverage to this candidate
+        if: matrix.backend != 'mysql'
         run: |
           evidence="$RUNNER_TEMP/execution-storage-coverage"
           sha=$(git rev-parse HEAD)
@@ -166,6 +219,33 @@ jobs:
         include:
           - mode: forward
             profile: mysql-mongodb-offline
+          - mode: forward-settled-families
+            profile: mysql-mongodb-settled-families-test
+            cli_profile: mysql-mongodb-settled-families-cli
+          - mode: offline-settled-family-return
+            profile: mysql-mongodb-offline-family-return-test
+            cli_profile: mysql-mongodb-offline-family-return-cli
+          - mode: offline-native-family-return
+            profile: mysql-mongodb-native-family-return-test
+            cli_profile: mysql-mongodb-native-family-return-cli
+          - mode: offline-native-family-handoff
+            profile: mysql-mongodb-native-family-handoff-test
+            cli_profile: mysql-mongodb-native-family-handoff-cli
+          - mode: legacy-insight-handoff
+            profile: mysql-mongodb-legacy-insight-handoff-test
+            cli_profile: mysql-mongodb-legacy-insight-handoff-cli
+          - mode: approved-insight-handoff
+            profile: mysql-mongodb-approved-insight-handoff-test
+            cli_profile: mysql-mongodb-approved-insight-handoff-cli
+          - mode: approved-insight-provision
+            profile: mysql-mongodb-approved-insight-provision-test
+            cli_profile: mysql-mongodb-approved-insight-provision-cli
+          - mode: insight-alias-verify
+            profile: mysql-mongodb-insight-alias-verify-test
+            cli_profile: mysql-mongodb-insight-alias-verify-cli
+          - mode: insight-alias-approve
+            profile: mysql-mongodb-insight-alias-approve-test
+            cli_profile: mysql-mongodb-insight-alias-approve-cli
           - mode: reverse
             profile: mysql-mongodb-reverse-test
             cli_profile: mysql-mongodb-reverse-cli
@@ -229,6 +309,12 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
+      - name: Prepare the native sandbox for the MySQL family Runner
+        if: matrix.mode == 'offline-native-family-return' || matrix.mode == 'offline-native-family-handoff'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Verify authenticated offline migration and collect Go coverage
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -319,7 +405,7 @@ jobs:
             ${{ runner.temp }}/execution-migration-coverage/status.txt
           if-no-files-found: error
           overwrite: true
-      - name: Publish reverse migration CLI coverage
+      - name: Publish execution migration CLI coverage
         if: ${{ matrix.cli_profile != '' }}
         uses: actions/upload-artifact@v7
         with:
@@ -576,7 +662,7 @@ jobs:
           mongo="$RUNNER_TEMP/execution-storage-coverage"
           python3 -B scripts/check-mongodb-coverage-plans.py "$mongo"
           profiles=(--profile "$RUNNER_TEMP/go.cover" --profile "$RUNNER_TEMP/go-browser.cover" --profile "$RUNNER_TEMP/go-binary.cover")
-          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election scylladb-store-{0..2} scylladb-http scylladb-workspace; do
+          for profile in mongodb-runstore-{0..2} mongodb-http mongodb-runner-election mongodb-child-authority scylladb-store-{0..2} scylladb-http scylladb-workspace scylladb-insight-boundary scylladb-native-mr-{discovery,report,tracker} scylladb-business-{run-catalog,report-evidence}; do
             evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-$profile"
             if [[ ! -s "$evidence/candidate-sha.txt" || "$(<"$evidence/candidate-sha.txt")" != "$GITHUB_SHA" ]]; then
               echo "Required coverage is missing matching candidate provenance for $profile." >&2
@@ -596,7 +682,84 @@ jobs:
           done
           jq -e '.suite == "http" and .fixed_http.passed == true' \
             "$mongo/execution-storage-go-coverage-mongodb-http/test-summary.json"
+          child="$mongo/execution-storage-go-coverage-mongodb-child-authority"
+          grep -Fxq "$GITHUB_SHA" "$child/provenance.txt"
+          grep -Fxq 'suite=child-authority' "$child/provenance.txt"
+          grep -Fxq 'shard=child-authority' "$child/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$child/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$child/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$child/status.txt"
+          jq -e '.passed and .shard == "child-authority" and
+            .packages["agentflow/internal/runstore/mongodb"].passed_test_count == 7 and
+            .packages["agentflow/internal/engine"].passed_test_count == 1 and
+            .packages["agentflow/internal/engine"].passed_tests == ["TestMongoFixedRunnerNestedWorkflowSurvivesWorkerRestart"] and
+            (.packages | to_entries | all(.value.skipped_test_count == 0 and .value.unexpected_test_count == 0))' \
+            "$child/test-summary.json"
+          insight="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-insight-boundary"
+          grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$insight/provenance.txt"
+          jq -e '.passed and .scenario == "insight-boundary" and
+            .catalog_cases.ordinary == {"run": 1, "pass": 1} and
+            .catalog_cases.with_project_history == {"run": 1, "pass": 1} and
+            .catalog_cases.with_management == {"run": 1, "pass": 1} and
+            .catalog_cases.with_native_mr_observations == {"run": 1, "pass": 1} and
+            .catalog_cases.with_native_mr_discovery == {"run": 1, "pass": 1}' "$insight/test-summary.json"
+          native_mr="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-discovery"
+          grep -Fxq "commit=$GITHUB_SHA" "$native_mr/provenance.txt"
+          grep -Fxq 'shard=native-mr-discovery' "$native_mr/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$native_mr/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$native_mr/status.txt"
+          jq -e '.required_test_passed and .passed == 2 and .optional_skip_events == 0 and
+            .failed_tests == [] and .missing_results == [] and
+            .native_mr_lineages.ordinary == {"run": 1, "pass": 1} and
+            .native_mr_lineages["issue-import"] == {"run": 1, "pass": 1} and
+            .native_mr_auxiliary_tests.TestDirectMRObserverChecksProviderAndLiveCredential.pass and
+            .native_mr_auxiliary_tests.TestFixedRunnerWorkerCannotStartNativeMRDiscovery.pass' "$native_mr/test-summary.json"
+          native_mr_report="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-native-mr-report"
+          grep -Fxq "commit=$GITHUB_SHA" "$native_mr_report/provenance.txt"
+          grep -Fxq 'shard=native-mr-report' "$native_mr_report/provenance.txt"
+          grep -Fxq "go version go$go_version linux/amd64" "$native_mr_report/provenance.txt"
+          grep -Fxq 'fixture_exit=0' "$native_mr_report/status.txt"
+          grep -Fxq 'cleanup_exit=0' "$native_mr_report/status.txt"
+          jq -e '.required_test_passed and
+            .required_test == "TestScyllaExecutionBusinessNativeMRRequiresCompleteDeliveryEvidence" and
+            .passed == 1 and .optional_skip_events == 0 and .failed_tests == [] and .missing_results == []' "$native_mr_report/test-summary.json"
+          for shard in business-run-catalog business-report-evidence native-mr-tracker; do
+            contract="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-$shard"
+            grep -Fxq "commit=$GITHUB_SHA" "$contract/provenance.txt"
+            grep -Fxq "shard=$shard" "$contract/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$contract/provenance.txt"
+            grep -Fxq 'fixture_exit=0' "$contract/status.txt"
+            grep -Fxq 'cleanup_exit=0' "$contract/status.txt"
+            jq -e --arg shard "$shard" '.shard == $shard and .required_test_passed and .passed == 1 and
+              .optional_skip_events == 0 and .failed_tests == [] and .missing_results == [] and
+              (if $shard == "business-run-catalog" then
+                 .required_test == "TestScyllaExecutionBusinessReportRunCatalogProvesNativeMembership" and
+                 .catalog_lineages == {ordinary:{"run":1,"pass":1},"issue-import":{"run":1,"pass":1}}
+               elif $shard == "business-report-evidence" then
+                 .required_test == "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight"
+               else .required_test == "TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority" end)' "$contract/test-summary.json"
+          done
           profiles+=(--profile "$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-mysql/coverage.out")
+          for contract in workbench space-timeline space-registration insight-replay; do
+            workbench="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-relational-$contract"
+            mode="$contract-contract"
+            test_count=5
+            if [[ "$contract" == workbench ]]; then
+              mode=space-artifact-contract
+              test_count=7
+            elif [[ "$contract" == space-registration ]]; then
+              test_count=12
+            fi
+            test "$(<"$workbench/candidate-sha.txt")" = "$GITHUB_SHA"
+            grep -Fxq "commit=$GITHUB_SHA" "$workbench/provenance.txt"
+            grep -Fxq "run_id=$GITHUB_RUN_ID" "$workbench/provenance.txt"
+            grep -Fxq "mode=$mode" "$workbench/provenance.txt"
+            grep -Fxq "go version go$go_version linux/amd64" "$workbench/provenance.txt"
+            cmp -s "$workbench/status.txt" <(printf 'phase=complete\nfixture_exit=0\ncleanup_exit=0\n')
+            jq -e --argjson count "$test_count" '.verified and (.passed | length == $count) and .failed == [] and .skipped == []' \
+              "$workbench/test-summary.json"
+            profiles+=(--profile "$workbench/coverage.out")
+          done
           for scenario in rework worker-recovery git-checkout; do
             if [[ $scenario == git-checkout ]]; then
               evidence="$RUNNER_TEMP/execution-storage-coverage/execution-storage-go-coverage-scylladb-git-checkout"
@@ -656,7 +819,16 @@ jobs:
           PY
             profiles+=(--profile "$evidence/coverage.out")
           done
-          migration_profiles=(mysql-mongodb-offline mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
+          migration_profiles=(mysql-mongodb-offline mysql-mongodb-settled-families-test mysql-mongodb-settled-families-cli
+            mysql-mongodb-offline-family-return-test mysql-mongodb-offline-family-return-cli
+            mysql-mongodb-native-family-return-test mysql-mongodb-native-family-return-cli
+            mysql-mongodb-native-family-handoff-test mysql-mongodb-native-family-handoff-cli
+            mysql-mongodb-legacy-insight-handoff-test mysql-mongodb-legacy-insight-handoff-cli
+            mysql-mongodb-approved-insight-handoff-test mysql-mongodb-approved-insight-handoff-cli
+            mysql-mongodb-approved-insight-provision-test mysql-mongodb-approved-insight-provision-cli
+            mysql-mongodb-insight-alias-verify-test mysql-mongodb-insight-alias-verify-cli
+            mysql-mongodb-insight-alias-approve-test mysql-mongodb-insight-alias-approve-cli
+            mysql-mongodb-reverse-test mysql-mongodb-reverse-cli
             mysql-mongodb-reverse-native-issue-test mysql-mongodb-reverse-native-issue-cli
             mysql-mongodb-reverse-native-issue-authorize-test mysql-mongodb-reverse-native-issue-authorize-cli)
           for profile in "${migration_profiles[@]}"; do
@@ -665,6 +837,15 @@ jobs:
             mode=reverse
             case "$profile" in
               mysql-mongodb-offline) mode=forward ;;
+              mysql-mongodb-settled-families-*) mode=forward-settled-families ;;
+              mysql-mongodb-offline-family-return-*) mode=offline-settled-family-return ;;
+              mysql-mongodb-native-family-return-*) mode=offline-native-family-return ;;
+              mysql-mongodb-native-family-handoff-*) mode=offline-native-family-handoff ;;
+              mysql-mongodb-legacy-insight-handoff-*) mode=legacy-insight-handoff ;;
+              mysql-mongodb-approved-insight-handoff-*) mode=approved-insight-handoff ;;
+              mysql-mongodb-approved-insight-provision-*) mode=approved-insight-provision ;;
+              mysql-mongodb-insight-alias-verify-*) mode=insight-alias-verify ;;
+              mysql-mongodb-insight-alias-approve-*) mode=insight-alias-approve ;;
               mysql-mongodb-reverse-native-issue-authorize-*) mode=reverse-native-issue-authorize ;;
               mysql-mongodb-reverse-native-issue-*) mode=reverse-native-issue ;;
             esac
@@ -677,6 +858,64 @@ jobs:
             grep -Fxq 'phase=complete' "$artifact/status.txt"
             grep -Fxq 'fixture_exit=0' "$artifact/status.txt"
             grep -Fxq 'cleanup_exit=0' "$artifact/status.txt"
+            case "$profile" in
+              mysql-mongodb-settled-families-cli|mysql-mongodb-offline-family-return-cli|mysql-mongodb-legacy-insight-handoff-cli|mysql-mongodb-approved-insight-handoff-cli)
+                grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+                jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                  (if $mode == "forward-settled-families" then .settled_family_stage_verified_and_replayed
+                   elif $mode == "offline-settled-family-return" then .offline_settled_family_return_verified_and_replayed and
+                        .settled_family_handoff_preflight_without_authorization
+                   elif $mode == "legacy-insight-handoff" then .forward_handoff_mode == "legacy" and
+                        .legacy_insight_handoff_witnesses == 1 and .approved_insight_handoff_witnesses == 0
+                   else .forward_handoff_mode == "approved-insight" and
+                        .approved_insight_handoff_witnesses == 1 and .legacy_insight_handoff_witnesses == 0 end)' "$artifact/test-summary.json"
+                ;;
+              mysql-mongodb-approved-insight-provision-cli|mysql-mongodb-insight-alias-verify-cli|mysql-mongodb-insight-alias-approve-cli)
+                grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+                jq -e --arg mode "$mode" '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                  (if $mode == "approved-insight-provision" then .forward_handoff_mode == "insight-provision" and
+                     .insight_source_provision_witnesses == 1 and .insight_source_provision_concurrent ==
+                       [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact"}]
+                   elif $mode == "insight-alias-approve" then .forward_handoff_mode == "insight-alias-approval" and
+                     .insight_alias_witnesses == 1 and .insight_reconciliation_witnesses == 1 and .insight_alias_approval_witnesses == 1 and
+                     .insight_alias_approval_concurrent == [{"worker1": "receipt", "worker2": "receipt", "receipt": "exact", "journal": "one_added"}]
+                   else .forward_handoff_mode == "insight-alias" and .insight_alias_witnesses == 1 and
+                     .insight_reconciliation_witnesses == 1 end)' "$artifact/test-summary.json"
+                ;;
+              mysql-mongodb-native-family-return-cli)
+                grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+                jq -e '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                  .settled_family_handoff_preflight_without_authorization and
+                  .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
+                  .native_family_sql_child_publication_without_authorization and
+                  .native_family_sql_grandchild_publication_without_authorization and
+                  .native_family_sql_child_leases_fenced_without_authorization and
+                  .native_family_sql_child_writes_fenced_without_authorization and
+                  .native_family_sql_runner_enqueue_fenced_without_authorization and
+                  .native_family_sql_runner_claim_fenced_without_authorization and
+                  .native_family_sql_worker_restart_without_authorization and
+                  .native_family_sql_runner_daemon_without_authorization and
+                  .fenced_native_family_return_plan_failure == null and
+                  .fenced_native_family_return_phases == ["frozen-plan","typed-cli-plan","late-source-rollback","candidate-stage","source-free-replay","independent-sql-readback"]' "$artifact/test-summary.json"
+                ;;
+              mysql-mongodb-native-family-handoff-cli)
+                grep -Fxq "candidate_build=agentflow/cmd/agentflow go$go_version $GITHUB_SHA" "$artifact/provenance.txt"
+                jq -e '.verified and .test_events == {"run": 1, "pass": 1} and .package_events == {"pass": 1} and
+                  .fenced_native_family_return_verified_and_replayed and .native_family_mysql_readback_without_authorization and
+                  .native_family_sql_handoff_authorized_with_runtime_locked and
+                  .native_family_sql_api_authority_verified and
+                  .native_family_sql_api_runtime_verified and
+                  (.cli_files["agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go"].covered > 0) and
+                  .native_family_sql_dedicated_runtime_session_verified and
+                  .native_family_sql_dedicated_worker_process_verified and
+                  .native_family_sql_dedicated_worker_business_verified and
+                  (.cli_files["agentflow/internal/repo/mysql_mongodb_family_child_approval.go"].covered > 0) and
+                  (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
+                  (.cli_files["agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go"].covered > 0) and
+                  (.cli_files["agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go"].covered > 0) and
+                  (.native_family_sql_runner_daemon_without_authorization == false) and .fenced_native_family_return_plan_failure == null' "$artifact/test-summary.json"
+                ;;
+            esac
             if [[ "$profile" == mysql-mongodb-reverse-native-issue-cli ]]; then
               for file in mysql_migration_reverse_issue_rows.go mysql_migration_reverse_native_issues.go; do
                 awk -v file="agentflow/internal/runstore/mongodb/$file" '

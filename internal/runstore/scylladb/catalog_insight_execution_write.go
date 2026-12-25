@@ -26,7 +26,7 @@ func isInsightExecutionWriteCatalogRelease(release executionstorage.Migration) b
 }
 
 func hasInsightExecutionWriteCatalogRelease(last executionstorage.Migration) bool {
-	return isInsightExecutionWriteCatalogRelease(last) || isInsightSourceHistoryCatalogRelease(last)
+	return isInsightExecutionWriteCatalogRelease(last) || hasInsightSourceHistoryCatalogRelease(last)
 }
 
 func extendInsightExecutionWriteCatalogPlan(base []catalogMigration) ([]catalogMigration, error) {

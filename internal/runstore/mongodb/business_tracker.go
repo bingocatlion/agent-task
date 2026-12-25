@@ -16,14 +16,6 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-func metricWorkflow(w domain.WorkflowDefinition) domain.WorkflowDefinition {
-	out := domain.WorkflowDefinition{ID: w.ID, Name: w.Name, MetricCategory: w.MetricCategory, SOPLane: domain.InferSOPLane(w)}
-	for _, n := range w.Nodes {
-		out.Nodes = append(out.Nodes, domain.WorkflowNode{ID: n.ID, Name: n.Name, Type: n.Type, MetricStage: n.MetricStage})
-	}
-	return out
-}
-
 // businessTracker runs in the caller's authorized transaction. The tracker
 // selects by creation time independently of the completion-window evidence.
 // Never persist missing MR observations or use the global unscoped catalog.
@@ -49,7 +41,7 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 			if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 				return nil, err
 			}
-			defs[run.WorkflowID] = metricWorkflow(fallback)
+			defs[run.WorkflowID] = analyticsreport.MetricWorkflow(fallback)
 		}
 		review, err := r.businessRunReview(ctx, reviews, run, issue)
 		if err != nil {
@@ -80,7 +72,7 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 			legacyItems = append(legacyItems, item)
 			continue
 		}
-		review.applyTrackerItem(&item, byID[item.IssueID])
+		analyticsreport.ApplyNativeTrackerItem(&item, byID[item.IssueID], review.refs, review.missingRepositories > 0)
 		delete(refs, item.IssueID)
 		missingNativeRepositories += review.missingRepositories
 		missingObservations += review.missingObservations

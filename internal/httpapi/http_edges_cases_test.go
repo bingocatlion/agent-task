@@ -223,7 +223,8 @@ func TestInsightsValidationAndHTTP(t *testing.T) {
 		t.Fatalf("blank source=%d %s", rec.Code, rec.Body.String())
 	}
 	c, rec = cvAContext(t, http.MethodPost, "/api/insights/v1/ingest", `{}`, nil)
-	h.ingest(c)
+	intake := &insightIngestHandlers{deps: h.deps, store: st.InsightsRepo}
+	intake.ingest(c)
 	if rec.Code != 401 {
 		t.Fatalf("anonymous ingest=%d", rec.Code)
 	}

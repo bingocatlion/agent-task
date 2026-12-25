@@ -1,0 +1,10 @@
+{
+  "source": "d0f946787e22faa4f190b059766183ad52852e28",
+  "covered_statements": 130317,
+  "total_statements": 156770,
+  "coverage_pct": 83.1262,
+  "required_pct": 84.8,
+  "required_statements": 132941,
+  "missing_covered_statements": 2624,
+  "job": "https://github.com/bingocatlion/agent-task/actions/runs/51259400296/job/158350373033"
+}

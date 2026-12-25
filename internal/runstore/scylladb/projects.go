@@ -32,6 +32,7 @@ const (
 )
 
 var _ projectstore.AuthorizationReader = (*ProjectsRepo)(nil)
+var _ projectstore.BusinessDomains = (*ProjectsRepo)(nil)
 
 // ProjectsRepo owns stored project authority and its current membership. Its
 // per-user index is a set of lookup candidates, never a source of permission.
@@ -42,8 +43,12 @@ type ProjectsRepo struct {
 	resourceIDs         string
 	repositoryDirectory string
 	workerClaims        workerClaimAuthority
+	businessAssignments *BusinessDomainAssignmentsRepo
 	reportCatalog       *businessReportProjectIndex
 	reportIssues        *businessReportIssueIndex
+	reportRuns          *businessReportRunIndex
+	insightSources      *insightProjectSourceIndex
+	insightManagement   *insightManagementAuthority
 	membershipReads     closedReadCohort[string, projectRecordRead]
 	projectReads        closedReadCohort[string, projectRecordRead]
 }
@@ -62,11 +67,26 @@ func OpenProjectsRepo(ctx context.Context, session *gocql.Session, keyspace stri
 		workerClaims:        newWorkerClaimAuthority(session, keyspace, audit.Version)}
 	if audit.Version > 0 && audit.Version == len(audit.History) {
 		last := audit.History[audit.Version-1]
+		if isBusinessDomainAssignmentCatalogRelease(last) || hasBusinessReportProjectCatalogRelease(last) {
+			repo.businessAssignments, err = OpenBusinessDomainAssignmentsRepo(ctx, session, keyspace)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if hasBusinessReportProjectCatalogRelease(last) {
 			repo.reportCatalog = newBusinessReportProjectIndex(session, keyspace)
 		}
 		if hasBusinessReportIssueCatalogRelease(last) {
 			repo.reportIssues = newBusinessReportIssueIndex(session, keyspace)
+		}
+		if hasBusinessReportRunCatalogRelease(last) {
+			repo.reportRuns = newBusinessReportRunIndex(session, keyspace)
+		}
+		if hasInsightProjectHistoryCatalogRelease(last) {
+			repo.insightSources = newInsightProjectSourceIndex(session, keyspace)
+		}
+		if hasInsightManagementCatalogRelease(last) {
+			repo.insightManagement = newInsightManagementAuthority(session, keyspace)
 		}
 	}
 	return repo, nil

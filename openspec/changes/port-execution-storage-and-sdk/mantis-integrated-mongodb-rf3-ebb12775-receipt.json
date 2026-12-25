@@ -1,0 +1,203 @@
+{
+  "status": "candidate-physical-preflight-passed",
+  "backend": "MongoDB 8.0.32",
+  "topology": "three independent Linux hosts on private VPC links, authenticated TLS and majority writes",
+  "test_fixture": "mantis-rf3-int-1798174330",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51723144455",
+  "builds": {
+    "control": {
+      "source_commit": "4947f877eb1790eea664f40ba690777ec1ff004e",
+      "artifact_id": 17824725989,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-control-binaries",
+      "github_artifact_digest": "sha256:0868f5fcf6d058fdfd236345ed3d5f932d63048e54645bdda2fc6d35edf428a9"
+    },
+    "candidate": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "artifact_id": 17824028440,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-candidate-binaries",
+      "github_artifact_digest": "sha256:5cffcc197badb3f5763364722959c40068f7b5e4927c1fc75c1ed2555e2030e9"
+    }
+  },
+  "strict_service_p95_ms": 100,
+  "runs_per_round": 100,
+  "concurrency": 20,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 54.198,
+        "p95_ms": 89.25,
+        "p99_ms": 93.747,
+        "max_ms": 98.137
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 12.783,
+        "p95_ms": 15.495,
+        "p99_ms": 16.159,
+        "max_ms": 16.356
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 58.61070200000006,
+        "p95_ms": 93.49504200000001,
+        "p99_ms": 97.60050100000001,
+        "max_ms": 100.80328000000003
+      },
+      "original_runs_settled": 100
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 54.224,
+        "p95_ms": 84.209,
+        "p99_ms": 97.564,
+        "max_ms": 102.04
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 12.147,
+        "p95_ms": 15.994,
+        "p99_ms": 16.399,
+        "max_ms": 16.417
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 57.978444999999965,
+        "p95_ms": 88.23350600000003,
+        "p99_ms": 101.67440399999998,
+        "max_ms": 104.80836599999998
+      },
+      "original_runs_settled": 100
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 51.864,
+        "p95_ms": 80.193,
+        "p99_ms": 84.173,
+        "max_ms": 106.961
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 14.112,
+        "p95_ms": 17.372,
+        "p99_ms": 18.871,
+        "max_ms": 19.329
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 56.82508899999999,
+        "p95_ms": 84.90809000000002,
+        "p99_ms": 89.164983,
+        "max_ms": 109.891077
+      },
+      "original_runs_settled": 100
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "gate": "failed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 56.248,
+        "p95_ms": 122.322,
+        "p99_ms": 143.467,
+        "max_ms": 147.952
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 12.77,
+        "p95_ms": 15.994,
+        "p99_ms": 16.797,
+        "max_ms": 17.124
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 60.41658099999995,
+        "p95_ms": 126.57041500000003,
+        "p99_ms": 148.46365399999996,
+        "max_ms": 151.679513
+      },
+      "original_runs_settled": 100
+    }
+  ],
+  "recovery": {
+    "degraded": {
+      "read_run": {
+        "verified": 200
+      },
+      "read_dispatch_key": {
+        "verified": 200
+      },
+      "probe_absence": {
+        "verified": 1
+      }
+    },
+    "quorum-lost": {
+      "prior_lookup": {
+        "verified": 1
+      },
+      "probe_lookup": {
+        "verified": 1
+      },
+      "prior_replay": {
+        "verified": 1
+      },
+      "probe_dispatch": {
+        "verified": 1
+      }
+    },
+    "recovered": {
+      "read_run": {
+        "verified": 200
+      },
+      "read_dispatch_key": {
+        "verified": 200
+      },
+      "probe_absence": {
+        "verified": 1
+      },
+      "prior_replay": {
+        "verified": 1
+      },
+      "probe_dispatch": {
+        "verified": 1
+      },
+      "probe_replay": {
+        "verified": 1
+      },
+      "probe_read_run": {
+        "verified": 1
+      },
+      "probe_read_dispatch_key": {
+        "verified": 1
+      },
+      "native_settlement": {
+        "verified": 201
+      }
+    }
+  },
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "physical_database_processes_stopped_and_data_removed": [
+    "Server2",
+    "Server3",
+    "Server4"
+  ],
+  "pending": [
+    "physical ScyllaDB candidate preflight",
+    "revalidate the final release commit and exact published artifacts"
+  ]
+}

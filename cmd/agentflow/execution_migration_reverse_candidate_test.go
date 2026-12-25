@@ -40,6 +40,7 @@ type reverseCandidateFixture struct {
 	writerDSN  string
 	readerDSN  string
 	runtimeDSN string
+	handoffDSN string
 }
 
 func testPostgresMySQLReverseCandidate(t *testing.T, originalDSN, pgReaderDSN, pgRuntimeDSN, candidateDSN, envPrefix string,

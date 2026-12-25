@@ -243,6 +243,11 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 	if err != nil {
 		return result, err
 	}
+	result.storage.InsightManagement, result.storage.InsightIntake, err =
+		scylladb.OpenInsightHTTPStorage(ctx, session, keyspace, core.projects, core.accounts)
+	if err != nil {
+		return result, fmt.Errorf("open ScyllaDB Insight source management and intake: %w", err)
+	}
 	checkpoints, err := scylladb.OpenCheckpointArchivesRepo(ctx, session, keyspace)
 	if err != nil {
 		return result, err
@@ -306,11 +311,23 @@ func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session,
 	if err != nil {
 		return httpapi.ExecutionHTTPStorage{}, err
 	}
-	return httpapi.ExecutionHTTPStorage{
+	storage := httpapi.ExecutionHTTPStorage{
 		GitHTTPS: gitHTTPS,
 		Runs:     runs, Projects: core.projects, Accounts: core.accounts, Tokens: tokens, Workflows: workflows,
 		Issues: core.issues, IssueDispatch: core.issueDispatch, IssueClosure: issueClosure, IssueDeletion: issueDeletion, IssueCalendar: calendar,
 		Repositories:       repositories,
 		ProjectCredentials: credentials, Assets: assets, Sandboxes: sandboxes,
-	}, nil
+	}
+	businessDomains, businessReports, err := scylladb.OpenBusinessDomainHTTPStorage(ctx, session, keyspace, core.projects,
+		core.issueDispatch, repositories, core.artifacts)
+	if err != nil {
+		return httpapi.ExecutionHTTPStorage{}, fmt.Errorf("open ScyllaDB business domain HTTP storage: %w", err)
+	}
+	if businessDomains != nil {
+		storage.BusinessDomains = businessDomains
+	}
+	if businessReports != nil {
+		storage.BusinessReports = businessReports
+	}
+	return storage, nil
 }

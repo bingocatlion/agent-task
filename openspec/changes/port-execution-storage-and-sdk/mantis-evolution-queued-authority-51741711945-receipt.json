@@ -1,0 +1,56 @@
+{
+  "status": "focused-http-and-replay-regression-passed",
+  "source_commit": "cf25eff3d1eacbd8480f82ebc0fc4550cbc29a31",
+  "workflow_run": 51741711945,
+  "job": 159953905709,
+  "wrapper_commit": "3bb285d95fdffbfe956e4820c916dcab12d05cfd",
+  "evidence_artifact": 17830829226,
+  "evidence_artifact_zip_sha256": "af921e0eca45c7571ba35ce689e80de23fde2a6eff5717fec763adb85850d4dd",
+  "test_events_sha256": "ed26d9468c188168ee05c6758c55512eb610f6c491cbb1600dd137011f4829af",
+  "coverage_profile_sha256": "f842a40899f4b538e1bf392defa3c93e221b81c01bcdb9e1d862c3b7310cbc7e",
+  "executed_server_guard": "internal/httpapi/evolution_jobs.go:172-175",
+  "passed_tests": [
+    "TestEvolutionInitialProposalRechecksAuthorityAfterQueue",
+    "TestEvolutionLateGenerationCannotReviveRejectedProposal",
+    "TestEvolutionProposalReplayReleaseRollback",
+    "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
+    "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
+    "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation",
+    "TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize",
+    "TestEvolutionSOPEvaluationUsesSelectedRunStore",
+    "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+    "TestEvolutionSOPUsesSelectedWorkflowCatalog"
+  ],
+  "skipped_tests": 0,
+  "selected_account_verification": {
+    "source_commit": "b8f5c44c2db080b32470a18b41c6b0f76ef82c71",
+    "run": 51742510229,
+    "job": 159956488499,
+    "workflow_sha": "ce8354e304d7c227bfc01e5850db549fb3c93c9e",
+    "evidence_artifact": 17832047105,
+    "evidence_artifact_zip_sha256": "22fc2d59f3b9d8de111d0a774373bd158cc6b1910dee5bc0fdcac52800ec17ca",
+    "test_events_sha256": "41ed8b9b6e3a96ba5048f8fb4ca7203647a5b83b5aae53cd8aee60ea8c7a3d17",
+    "coverage_profile_sha256": "48c5e2d3c71c58053aca5891539ef98aa8587c25bb4b430dde88d5c4a7f3351e",
+    "passed_tests": [
+      "TestEvolutionInitialProposalRechecksAuthorityAfterQueue",
+      "TestEvolutionLateGenerationCannotReviveRejectedProposal",
+      "TestEvolutionProposalReplayReleaseRollback",
+      "TestEvolutionProposalUsesSelectedAccountAuthority",
+      "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
+      "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
+      "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation",
+      "TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize",
+      "TestEvolutionSOPEvaluationUsesSelectedRunStore",
+      "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+      "TestEvolutionSOPUsesSelectedWorkflowCatalog"
+    ],
+    "skipped_tests": 0
+  },
+  "superseded_platform_run": {
+    "source_commit": "832fed49eb0b20058442b4a5489b6b35f3be4b44",
+    "run": 51739395613,
+    "failed_core_job": 159946524494,
+    "cause": "The queued proposal test fixture replaced the primary project membership without loading its current revision.",
+    "fixed_and_verified_by": 51742510229
+  }
+}

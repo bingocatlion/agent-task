@@ -22,6 +22,7 @@ const (
 )
 
 var _ workflowstore.Store = (*WorkflowsRepo)(nil)
+var _ workflowstore.ContextReader = (*WorkflowsRepo)(nil)
 var _ workflowstore.Templates = (*WorkflowsRepo)(nil)
 var _ workflowstore.BundleReader = (*WorkflowsRepo)(nil)
 
@@ -110,14 +111,22 @@ func (r *WorkflowsRepo) resolveWorkflowDoc(ctx context.Context, id string) (work
 }
 
 func (r *WorkflowsRepo) Workflow(id string) (domain.WorkflowDefinition, bool) {
-	wf, err := transaction(context.Background(), r.db.Client(), func(ctx context.Context) (domain.WorkflowDefinition, error) {
+	wf, found, _ := r.WorkflowContext(context.Background(), id)
+	return wf, found
+}
+
+func (r *WorkflowsRepo) WorkflowContext(ctx context.Context, id string) (domain.WorkflowDefinition, bool, error) {
+	wf, err := transaction(ctx, r.db.Client(), func(ctx context.Context) (domain.WorkflowDefinition, error) {
 		doc, err := r.resolveWorkflowDoc(ctx, id)
 		if err != nil {
 			return domain.WorkflowDefinition{}, err
 		}
 		return doc.definition()
 	})
-	return wf, err == nil
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return domain.WorkflowDefinition{}, false, nil
+	}
+	return wf, err == nil, err
 }
 
 func (r *WorkflowsRepo) GenericWorkflowByID(id string) (domain.WorkflowDefinition, bool) {

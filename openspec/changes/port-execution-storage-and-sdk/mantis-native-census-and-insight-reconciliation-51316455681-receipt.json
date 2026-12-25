@@ -1,0 +1,175 @@
+{
+  "scylladb_native_run_census": {
+    "source_commit": "1d58004a10dbd73bf72a2446dcadcb1e9af28bc2",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51315229801/job/158524355364",
+    "verified": true,
+    "lineages": {
+      "ordinary": {
+        "run": 1,
+        "pass": 1
+      },
+      "issue-import": {
+        "run": 1,
+        "pass": 1
+      }
+    },
+    "cleanup_exit": 0,
+    "earlier_failed_run": "https://github.com/bingocatlion/agent-task/actions/runs/51313477764",
+    "earlier_failure": "fixture used active cancellation for a queued Run"
+  },
+  "mongodb_mixed_insight_totals": {
+    "source_commit": "423395569a709262db3b0a3121e03e702209e74a",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51316455681/job/158528482808",
+    "verified": true,
+    "alias_witnesses": 1,
+    "reconciliation_witnesses": 1,
+    "test_events": {
+      "run": 1,
+      "pass": 1
+    },
+    "cleanup_exit": 0,
+    "scope": "one authenticated isolated snapshot; reporting witness without runtime publication"
+  },
+  "evolution_selected_storage": {
+    "source_commit": "9616811753874348fdbda2a491661cce06376dd8",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638265",
+    "verified": false,
+    "tests": {
+      "TestEvolutionTrialAndWatchUseSelectedRunEvidence": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionPinLedgerFailureBlocksReplayPlanAndGrayHistory": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionCanaryPromoteThenWatchDegradesAndAutoRollsBack": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionCanaryStopsWhenWorseOrEdited": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionL3StartsTrialAndReleasesItself": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionTrialStatsExcludeForeignProjects": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPWorkbenchEndpoints": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns": {
+        "run": 1,
+        "pass": 1
+      },
+      "TestEvolutionReplayPlanAndMonitorUseSelectedStorage": {
+        "run": 1,
+        "fail": 1
+      },
+      "TestEvolutionBudgetSelectedStorage": {
+        "run": 1,
+        "pass": 1
+      }
+    },
+    "failure_locations": {
+      "TestEvolutionReplayPlanAndMonitorUseSelectedStorage": [
+        "evolution_replay_storage_test.go:35"
+      ]
+    },
+    "standard_native_sandbox_rerun": "https://github.com/bingocatlion/agent-task/actions/runs/51318796945",
+    "standard_native_sandbox_verdict": {
+      "url": "https://github.com/bingocatlion/agent-task/actions/runs/51318796945/job/158536396381",
+      "verified": true,
+      "tests": {
+        "TestEvolutionTrialAndWatchUseSelectedRunEvidence": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionPinLedgerFailureBlocksReplayPlanAndGrayHistory": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionCanaryPromoteThenWatchDegradesAndAutoRollsBack": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionCanaryStopsWhenWorseOrEdited": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionL3StartsTrialAndReleasesItself": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionTrialStatsExcludeForeignProjects": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionSOPWorkbenchEndpoints": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionSOPRollbackHashFallbackPreservesPreRollbackRuns": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionReplayPlanAndMonitorUseSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        },
+        "TestEvolutionBudgetSelectedStorage": {
+          "run": 1,
+          "pass": 1
+        }
+      }
+    }
+  },
+  "follow_up_validation": {
+    "scylladb_composed_business_report_evidence": "https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638811",
+    "mongodb_native_family_return": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888896",
+    "platform_integration": "https://github.com/bingocatlion/agent-task/actions/runs/51314206185"
+  },
+  "scylladb_composed_report": {
+    "source_commit": "9616811753874348fdbda2a491661cce06376dd8",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51316804138/job/158529638811",
+    "verified": true,
+    "test": "TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight",
+    "cleanup_exit": 0,
+    "scope": "native project Run roster, Issue MR and native Insight on a shared authorization window"
+  },
+  "mongodb_v6_candidate_compatibility": {
+    "source_commit": "0546fd8ae8116bd2d0d5f9f21c95cd9e3a6c743f",
+    "v1": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888762",
+    "v3": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888153",
+    "v5": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888856",
+    "compatibility_verified": true,
+    "v6": "https://github.com/bingocatlion/agent-task/actions/runs/51317469085/job/158531888896",
+    "v6_result_in_this_receipt": "return-plan verification failed after passing authenticated preflight",
+    "v6_failure_locations": [
+      "execution_migration_mysql_mongodb_family_return_test.go:114",
+      "execution_migration_mysql_mongodb_family_return_test.go:298",
+      "execution_migration_mysql_mongodb_settled_family_test.go:238",
+      "execution_migration_mysql_mongodb_settled_family_test.go:287",
+      "execution_migration_mysql_mongodb_settled_family_test.go:292",
+      "execution_migration_mysql_mongodb_settled_family_test.go:318",
+      "execution_migration_mysql_mongodb_settled_family_test.go:43"
+    ],
+    "v6_fixture_cleanup_exit": 0,
+    "v6_fixed_candidate_rerun": {
+      "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+      "run": "https://github.com/bingocatlion/agent-task/actions/runs/51320808943",
+      "fix": "allow independently witnessed native child Runs to retain the pinned shared workspace",
+      "result_in_receipt": "running"
+    }
+  },
+  "current_platform_integration": {
+    "source_commit": "dc196605e398ef2d658fb7bc02ca565f585e77bd",
+    "run": "https://github.com/bingocatlion/agent-task/actions/runs/51320851156",
+    "result_in_receipt": "queued"
+  }
+}

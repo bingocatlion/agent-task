@@ -49,6 +49,7 @@ type MySQLMongoProjectReceipt struct {
 	ProofRowCount              int       `json:"proofRowCount" bson:"proof_row_count"`
 	DispatchCount              int       `json:"dispatchCount" bson:"dispatch_count"`
 	RootCount                  int       `json:"rootCount,omitempty" bson:"root_count,omitempty"`
+	ChildCount                 int       `json:"childCount,omitempty" bson:"child_count,omitempty"`
 	IssueDispatchAttemptCount  int       `json:"issueDispatchAttemptCount,omitempty" bson:"issue_dispatch_attempt_count,omitempty"`
 	IssueDispatchTaskCount     int       `json:"issueDispatchTaskCount,omitempty" bson:"issue_dispatch_task_count,omitempty"`
 	NativeIssueArchiveSHA256   string    `json:"nativeIssueArchiveSha256,omitempty" bson:"native_issue_archive_sha256,omitempty"`
@@ -145,6 +146,9 @@ func stageMySQLMongoProject(ctx context.Context, source *sql.DB, openSource func
 		return MySQLMongoProjectReceipt{}, err
 	}
 	if existing.Kind != "" {
+		if history.SettledFamilies && existing.Version != executionstorage.MySQLMongoSettledFamilyExportVersion {
+			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include settled Run families")
+		}
 		if history.MRRepositoryAnchors && existing.MRHistoryVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion {
 			return MySQLMongoProjectReceipt{}, errors.New("the exact staged batch does not include MR repository anchors")
 		}
@@ -292,12 +296,17 @@ func validateMySQLMongoProjectReceipt(ctx context.Context, target mongoMigration
 func (receipt MySQLMongoProjectReceipt) validVersionCoverage() bool {
 	switch receipt.Version {
 	case executionstorage.MySQLMongoProjectExportVersion:
-		return receipt.OriginalRunID != "" && receipt.DispatchCount > 0 && receipt.RootCount == 0 &&
+		return receipt.OriginalRunID != "" && receipt.DispatchCount > 0 && receipt.RootCount == 0 && receipt.ChildCount == 0 &&
 			receipt.IssueDispatchAttemptCount == 0 && receipt.IssueDispatchTaskCount == 0 && receipt.NativeIssueArchiveSHA256 == ""
 	case executionstorage.MySQLMongoIssueDispatchExportVersion:
-		return receipt.RootCount >= 0 && (receipt.RootCount == 0) == (receipt.OriginalRunID == "") &&
+		return receipt.RootCount >= 0 && receipt.ChildCount == 0 && (receipt.RootCount == 0) == (receipt.OriginalRunID == "") &&
 			receipt.DispatchCount >= 0 && receipt.IssueDispatchAttemptCount > 0 && receipt.IssueDispatchTaskCount >= 0 &&
 			(receipt.NativeIssueArchiveSHA256 == "" || mongoMigrationSHA(receipt.NativeIssueArchiveSHA256))
+	case executionstorage.MySQLMongoSettledFamilyExportVersion:
+		return receipt.OriginalRunID != "" && receipt.DispatchCount > 0 && receipt.RootCount > 0 && receipt.ChildCount > 0 &&
+			receipt.RootCount < receipt.ProofRowCount && receipt.ChildCount < receipt.ProofRowCount-receipt.RootCount &&
+			receipt.IssueDispatchAttemptCount == 0 && receipt.IssueDispatchTaskCount == 0 && receipt.NativeIssueArchiveSHA256 == "" &&
+			receipt.MRHistoryVersion == 0 && receipt.InsightHistoryVersion == 0 && receipt.IssueRosterVersion == 0
 	default:
 		return false
 	}
@@ -338,7 +347,7 @@ func insertMySQLMongoProject(ctx context.Context, target mongoMigrationTarget, i
 		Kind: "mysql-mongodb-project-stage", Version: source.Plan.Version,
 		MySQLMongoProjectMigration: intent, OriginalRunID: source.Plan.OriginalRunID,
 		ProofRowCount: len(source.ProofRows), DispatchCount: len(source.Dispatches),
-		RootCount: source.Plan.Counts.RootRuns, IssueDispatchAttemptCount: len(source.IssueDispatch.Attempts),
+		RootCount: source.Plan.Counts.RootRuns, ChildCount: source.Plan.Counts.ChildRuns, IssueDispatchAttemptCount: len(source.IssueDispatch.Attempts),
 		IssueDispatchTaskCount: len(source.IssueDispatch.Tasks),
 		MRHistoryVersion:       source.Plan.MRHistoryVersion, MRHistoryRowCount: source.Plan.Counts.MRHistoryRows,
 		MRRepositoryAnchorCount: source.Plan.Counts.MRRepositoryAnchors,
@@ -448,12 +457,9 @@ func checkMySQLMongoDispatchReadback(ctx context.Context, db *mongo.Database, so
 	}
 	keyed := make(map[string]bool, len(source.Dispatches))
 	for _, dispatch := range source.Dispatches {
-		id := dispatchID{ProjectID: source.Plan.ProjectID, Key: dispatch.Key}
-		var command, key dispatchCommand
-		if db.Collection(dispatchCommands).FindOne(ctx, idFilter(id)).Decode(&command) != nil ||
-			db.Collection(dispatchKeys).FindOne(ctx, idFilter(id)).Decode(&key) != nil || command != key ||
-			command.ID != id || command.RunID != dispatch.RunID || command.Fingerprint != dispatch.Fingerprint || !command.AppliedAt.Equal(dispatch.CreatedAt) {
-			return errors.New("MongoDB migration original dispatch command or index failed readback")
+		command, err := readMySQLMongoOriginalDispatch(ctx, db, source.Plan.ProjectID, dispatch)
+		if err != nil {
+			return err
 		}
 		run, err := repo.resolveDispatch(ctx, command, dispatch.Fingerprint)
 		switch dispatch.Disposition {
@@ -484,6 +490,17 @@ func checkMySQLMongoDispatchReadback(ctx context.Context, db *mongo.Database, so
 	return nil
 }
 
+func readMySQLMongoOriginalDispatch(ctx context.Context, db *mongo.Database, projectID string, dispatch executionstorage.MySQLMongoDispatch) (dispatchCommand, error) {
+	id := dispatchID{ProjectID: projectID, Key: dispatch.Key}
+	var command, key dispatchCommand
+	if db.Collection(dispatchCommands).FindOne(ctx, idFilter(id)).Decode(&command) != nil ||
+		db.Collection(dispatchKeys).FindOne(ctx, idFilter(id)).Decode(&key) != nil || command != key ||
+		command.ID != id || command.RunID != dispatch.RunID || command.Fingerprint != dispatch.Fingerprint || !command.AppliedAt.Equal(dispatch.CreatedAt) {
+		return dispatchCommand{}, errors.New("MongoDB migration original dispatch command or index failed readback")
+	}
+	return command, nil
+}
+
 func mysqlMongoRunMatchesRoot(run domain.Run, source executionstorage.MySQLMongoProjectRoot) bool {
 	return source.Root != nil && run.ID == source.Root.Run.ID && run.Status == source.Root.Run.Status &&
 		len(run.Events) == len(source.Root.Events) && len(run.Nodes) == len(source.Root.Nodes) && run.ArtifactCount == len(source.Artifacts)
@@ -499,9 +516,19 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	}
 	defer cursor.Close(ctx)
 	var rows []executionstorage.MySQLMongoProofRow
+	var aliasApproval *MySQLMongoInsightAliasApprovalReceipt
 	dispatchCount := 0
+	families := receipt.Version == executionstorage.MySQLMongoSettledFamilyExportVersion
 	archiveBudget := mysqlMongoIssueArchiveLimit
 	for cursor.Next(ctx) {
+		if id, ok := cursor.Current.Lookup("_id").StringValueOK(); ok && id == mysqlMongoInsightAliasApprovalID {
+			record, err := decodeMySQLMongoInsightAliasApprovalRecord(cursor.Current)
+			if err != nil || aliasApproval != nil || receipt.InsightHistoryVersion != executionstorage.MySQLMongoInsightHistoryVersion {
+				return issueProof, errors.New("MongoDB migration journal has invalid Insight alias approval metadata")
+			}
+			aliasApproval = &record.MySQLMongoInsightAliasApprovalReceipt
+			continue
+		}
 		if key, ok := cursor.Current.Lookup("_id").DocumentOK(); ok {
 			var archived mysqlMongoOriginalIssueBSON
 			idFields, idErr := key.Elements()
@@ -523,33 +550,52 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 		switch row.Kind {
 		case "run":
 			runID, err := mysqlMongoProofRunID(proofRow, receipt.Version)
-			if err != nil || len(issueProof.runIDs) == 0 && runID != receipt.OriginalRunID ||
+			if err != nil || !families && len(issueProof.runIDs) == 0 && runID != receipt.OriginalRunID ||
 				len(issueProof.runIDs) > 0 && runID <= issueProof.runIDs[len(issueProof.runIDs)-1] {
 				return issueProof, errors.New("MongoDB migration journal has a conflicting original Run roster")
 			}
 			issueProof.runIDs = append(issueProof.runIDs, runID)
 		case "dispatch":
 			dispatchCount++
+			if families && issueProof.families.addDispatch(proofRow) != nil {
+				return issueProof, errors.New("MongoDB migration journal has invalid settled family dispatch proof")
+			}
+		case "family_member":
+			if !families || issueProof.families.addMember(proofRow, receipt.Version) != nil {
+				return issueProof, errors.New("MongoDB migration journal has invalid settled family lineage proof")
+			}
 		case "issue_scope":
 			var project []string
-			if receipt.Version != executionstorage.MySQLMongoProjectExportVersion || row.SourceID == "" || issueProof.originalIssueID != "" ||
-				json.Unmarshal(row.Data, &project) != nil || len(project) != 1 || project[0] != receipt.ProjectID {
+			if row.SourceID == "" || json.Unmarshal(row.Data, &project) != nil || len(project) != 1 || project[0] != receipt.ProjectID {
 				return issueProof, errors.New("MongoDB migration journal has an invalid original Issue scope")
 			}
-			issueProof.originalIssueID = row.SourceID
+			if families {
+				issueProof.families.issues = append(issueProof.families.issues, row.SourceID)
+			} else if receipt.Version == executionstorage.MySQLMongoProjectExportVersion && issueProof.originalIssueID == "" {
+				issueProof.originalIssueID = row.SourceID
+			} else {
+				return issueProof, errors.New("MongoDB migration journal has an invalid original Issue scope")
+			}
 		case "issue_dispatch_attempt", "issue_dispatch_task", "issue_dispatch_anchor":
 			if receipt.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || issueProof.collect(proofRow) != nil {
 				return issueProof, errors.New("MongoDB migration journal has invalid versioned Issue dispatch proof")
 			}
 		}
 	}
-	wantRuns := receipt.RootCount
+	wantRuns := receipt.RootCount + receipt.ChildCount
 	if receipt.Version == executionstorage.MySQLMongoProjectExportVersion {
 		wantRuns = 1
 	}
 	if err := cursor.Err(); err != nil || len(rows) != receipt.ProofRowCount || len(issueProof.runIDs) != wantRuns || dispatchCount != receipt.DispatchCount ||
 		len(issueProof.ledger.Attempts) != receipt.IssueDispatchAttemptCount || len(issueProof.ledger.Tasks) != receipt.IssueDispatchTaskCount {
 		return issueProof, errors.New("MongoDB migration journal proof row count differs from its receipt")
+	}
+	// The one terminal Insight approval is journal metadata. Recognize it
+	// independently of the frozen proof count only for its exact handoff.
+	if aliasApproval != nil {
+		if err := verifyMySQLMongoInsightAliasApprovalJournalScope(ctx, journal, receipt, *aliasApproval); err != nil {
+			return issueProof, err
+		}
 	}
 	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
 		ProjectID: receipt.ProjectID, ProjectVersion: receipt.Version, SourceSHA256: receipt.SourceSHA256,
@@ -559,6 +605,11 @@ func readMySQLMongoProof(ctx context.Context, journal *mongo.Collection, receipt
 	}, rows)
 	if err != nil {
 		return mysqlMongoIssueDispatchProof{}, err
+	}
+	if families {
+		if err := issueProof.families.validate(receipt, issueProof.runIDs); err != nil {
+			return mysqlMongoIssueDispatchProof{}, err
+		}
 	}
 	if history.IssueRosterVersion != 0 {
 		if _, found := slices.BinarySearch(history.IssueIDs, issueProof.originalIssueID); issueProof.originalIssueID != "" && !found {
@@ -589,25 +640,32 @@ func mysqlMongoProofRunID(row executionstorage.MySQLMongoProofRow, version int) 
 }
 
 func digestMySQLMongoNative(ctx context.Context, db *mongo.Database, version int) (string, error) {
+	return digestFilteredMySQLMongoNative(ctx, db, version, nil, nil)
+}
+
+func digestFilteredMySQLMongoNative(ctx context.Context, db *mongo.Database, version int, selectRows func(string) bson.D,
+	projectRow func(string, bson.Raw) (bson.Raw, error),
+) (string, error) {
 	digest := sha256.New()
 	writer := json.NewEncoder(digest)
 	for _, name := range mysqlMongoNativeProofCollections(version) {
 		if err := writer.Encode(name); err != nil {
 			return "", err
 		}
-		cursor, err := db.Collection(name).Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
-		if err != nil {
-			return "", err
+		filter := bson.D{}
+		if selectRows != nil {
+			filter = selectRows(name)
 		}
-		for cursor.Next(ctx) {
-			if err := writer.Encode([]byte(cursor.Current)); err != nil {
-				cursor.Close(ctx)
-				return "", err
+		if err := walkMongoReverseDocuments(ctx, db, name, filter, func(raw bson.Raw) error {
+			if projectRow != nil {
+				var err error
+				raw, err = projectRow(name, raw)
+				if err != nil {
+					return err
+				}
 			}
-		}
-		err = cursor.Err()
-		cursor.Close(ctx)
-		if err != nil {
+			return writer.Encode([]byte(raw))
+		}); err != nil {
 			return "", err
 		}
 	}

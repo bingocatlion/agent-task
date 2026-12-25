@@ -176,8 +176,8 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing
 	}
 	thirdEntry := testFixedAdmissionEnqueueEntry(t, "confirmed-head-third")
 	thirdTicket, refresh := enqueue(thirdEntry)
-	if refresh[fixedEnqueueHeadStage] <= 0 || refresh[fixedEnqueueConflictStage] <= 0 || thirdTicket.Sequence != 3 {
-		t.Fatalf("stale proposal did not fall back to the authoritative head: %+v, %+v", refresh, thirdTicket)
+	if refresh[fixedEnqueueHeadStage] != 0 || refresh[fixedEnqueueConflictStage] <= 0 || thirdTicket.Sequence != 3 {
+		t.Fatalf("reconciliation did not provide the authoritative head without a separate read: %+v, %+v", refresh, thirdTicket)
 	}
 	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 2, 1)
 	if head, found, err := peer.Head(ctx, runnerID); err != nil || !found || head != secondTicket {
@@ -187,7 +187,14 @@ func TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead(t *testing
 	if replay != thirdTicket || timings[fixedEnqueueConflictStage] <= 0 || confirmedHead != (fixedAdmissionHead{}) {
 		t.Fatalf("replay changed the original receipt or carried an unconfirmed head: %+v, %+v, %+v", replay, timings, confirmedHead)
 	}
-	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 2, 1)
+	advanced := fixedAdmissionEnqueueEntry{runID: firstTicket.RunID, op: firstTicket.OperationID}
+	fresh := testFixedAdmissionEnqueueEntry(t, "confirmed-head-advance")
+	results := assertFixedEnqueueBatchTickets(t, runnerID, []fixedAdmissionEnqueueEntry{advanced, fresh},
+		first.enqueueBatch(ctx, runnerID, []fixedAdmissionEnqueueEntry{advanced, fresh}))
+	if results[0] != firstTicket || results[1].Sequence != thirdTicket.Sequence+1 {
+		t.Fatalf("reconciliation lost the initial receipt of the held ticket: %+v", results)
+	}
+	assertFixedAdmissionLoad(t, ctx, peer, runnerID, 3, 1)
 }
 
 const fixedEnqueueBatchChildKeyspace = "MANTIS_EXECUTION_TEST_FIXED_ENQUEUE_BATCH_PEER_KEYSPACE"

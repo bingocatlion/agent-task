@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - arm: control
-            commit: 93d347b239f9491b09e27fd449a4d6ff6d513ced
+            commit: ebb12775d1065e7ba0670abf8332645cae029514
           - arm: candidate
-            commit: 856f28d9ca1a901fc8610d67514a8370baf91d42
+            commit: e47cf0b485cc40f9c3faf720dc48b19d1b3c1968
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}

@@ -24,7 +24,12 @@ func testScyllaIssueDispatches(t *testing.T) scyllaIssueDispatchFixture {
 
 func testScyllaIssueDispatchesWithCatalog(t *testing.T, withImports bool) scyllaIssueDispatchFixture {
 	t.Helper()
-	f := testFixedAdmissionCoordinator(t)
+	return testScyllaIssueDispatchesWithReplication(t, withImports, 1)
+}
+
+func testScyllaIssueDispatchesWithReplication(t *testing.T, withImports bool, replication int) scyllaIssueDispatchFixture {
+	t.Helper()
+	f := testFixedAdmissionCoordinatorWithReplication(t, replication)
 	keyspace := strings.Trim(strings.TrimSuffix(f.first.runs.table, "."+runCommandTable), `"`)
 	if withImports {
 		upgraded, err := ApplyCatalogWithMySQLIssueDispatch(f.ctx, f.first.runs.session, keyspace)

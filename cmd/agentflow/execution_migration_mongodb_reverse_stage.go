@@ -35,6 +35,9 @@ func writeMongoReverseCandidateCatalog(ctx context.Context, candidate executions
 }
 
 func (db executionDatabase) writeMySQLMongoReverseCandidate(ctx context.Context, action string, out io.Writer) error {
+	if db.mongoOfflineMigration.offlineFamilyReturn {
+		return db.writeMySQLMongoOfflineFamilyReturn(ctx, action, out)
+	}
 	handoff, err := db.mysqlMongoHandoffIntent()
 	if err != nil {
 		return err

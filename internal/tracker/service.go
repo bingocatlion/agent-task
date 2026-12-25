@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 type Service struct {
 	githubAPIBase         string // Tests inject an HTTP server; production uses api.github.com.
 	gitHostAPIBase        string // Tests inject an HTTP server for every Git HTTP credential host.
+	directMRTransport     http.RoundTripper
 	cfg                   *syncConfigHolder
 	gongfeng              *MCPClient
 	tapd                  *MCPClient

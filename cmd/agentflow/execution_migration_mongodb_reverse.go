@@ -14,6 +14,9 @@ import (
 )
 
 func (db executionDatabase) writeMySQLMongoReverseFence(ctx context.Context, action string, out io.Writer) error {
+	if action == migrationMongoReversePlan && db.mongoOfflineMigration.offlineFamilyReturn {
+		return db.writeMySQLMongoOfflineFamilyReturn(ctx, action, out)
+	}
 	handoff, err := db.mysqlMongoHandoffIntent()
 	if err != nil {
 		return err

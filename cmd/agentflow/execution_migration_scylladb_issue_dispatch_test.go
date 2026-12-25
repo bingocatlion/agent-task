@@ -114,6 +114,122 @@ func TestMySQLScyllaIssueDispatchHandoff(t *testing.T) {
 	f.assertSourceFrozen(t)
 }
 
+func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
+	if os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY_V2") != "1" {
+		t.Skip("requires fresh loopback MySQL and TLS ScyllaDB with the Issue dispatch catalog")
+	}
+	ctx := t.Context()
+	f := prepareMySQLScyllaStage(t, true, func(f mysqlScyllaHandoffFixture) {
+		seedMySQLScyllaIssueDispatch(t, f)
+		seedMySQLScyllaReportHistory(t, f.sourceAdmin)
+		seedScyllaHistoricalReportViewer(t, f)
+		if os.Getenv(scyllaReportRunnerFixtureBinaryEnv) != "" {
+			f.seedReverseRowsWorkflow(t, scyllaReportRunnerWorkflow())
+		}
+		var payload []byte
+		if err := f.sourceAdmin.QueryRowContext(ctx, "SELECT payload FROM issues WHERE id=?", myScyllaFixtureIssue).Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		f.query(t, "UPDATE "+f.table("issues")+" SET payload=? WHERE issue_id=? AND kind=0 AND entry_id=''", payload, myScyllaFixtureIssue)
+	})
+	receipt, stageBytes, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, scyllaMigrationInvalidFixtureSecret)
+	counts := receipt.Counts
+	if err != nil || receipt.Version != executionstorage.MySQLMongoIssueDispatchExportVersion || !receipt.ReportHistory || receipt.TargetWriteAuthorized ||
+		receipt.NativeIssueDispatchSHA256 == "" || receipt.OriginalRunID != myScyllaFixtureRun ||
+		counts.RootRuns != 2 || counts.IssueDispatchAttempts != 4 || counts.IssueDispatchTasks != 2 || counts.IssueRosterRows != 2 ||
+		counts.MRHistoryRows != 1 || counts.MRRepositoryAnchors != 1 || counts.InsightHistoryRows != 1 {
+		t.Fatalf("v2 offline receipt did not preserve both source histories: %+v %v", receipt, err)
+	}
+	f.cli.assertExactReplay(t, f.intent.Stage, stageBytes)
+	f.cli.assertRuntimeBlocked(t)
+	f.assertSourceFrozen(t)
+	coverageBytes, err := f.cli.run(ctx, migrationScyllaVerifyAction, f.intent.Stage, f.cli.source, "-"+scyllaFrozenInsightFlag)
+	var coverage scylladb.MySQLScyllaFrozenInsightVerification
+	if err != nil || json.Unmarshal(coverageBytes, &coverage) != nil || coverage.Stage != receipt || coverage.TargetWriteAuthorized ||
+		coverage.Coverage.SourceCount != 2 || coverage.Coverage.ExecutionCount != 1 || len(coverage.Coverage.SourceRosterSHA) != 64 ||
+		bytes.Contains(coverageBytes, []byte(fixtureUnusedInsightSource)) {
+		t.Fatalf("independent ScyllaDB Insight preflight did not bind the complete original roster: %v", err)
+	}
+	checkReport := verifyScyllaHistoricalReportHTTP(t, f, coverageBytes)
+	setUnusedRevocation := func(value any) {
+		t.Helper()
+		f.unfreezeSource(t)
+		mysqlExecFixture(t, f.sourceAdmin, "UPDATE insight_sources SET revoked_at=? WHERE id=?", value, fixtureUnusedInsightSource)
+		mysqlExecFixture(t, f.sourceAdmin, "SET PERSIST super_read_only = ON")
+	}
+	setUnusedRevocation("2026-10-13 00:00:00.000")
+	checkReport(true, false)
+	setUnusedRevocation(nil)
+	checkReport(true, true)
+
+	ledger := f.table("mysql_issue_dispatch_imports")
+	attemptID := fmt.Sprintf("%d:%s:1", len(scyllaDispatchRecoveryTask), scyllaDispatchRecoveryTask)
+	attempt := f.assertIssueDispatchArchive(t, ledger, attemptID)
+	tampered := bytes.Replace(attempt, []byte(scyllaDispatchFinished), []byte("2026-10-03T09:18:07.654912346Z"), 1)
+	if bytes.Equal(attempt, tampered) {
+		t.Fatal("the v2 archive lost the original nanosecond timestamp")
+	}
+	update := "UPDATE " + ledger + " SET payload=? WHERE issue_id=? AND kind=1 AND entry_id=?"
+	f.query(t, update, tampered, scyllaDispatchRecoveryIssue, attemptID)
+	checkReport(false, false)
+	if _, raw, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, ""); err == nil || len(raw) != 0 ||
+		!strings.Contains(err.Error(), "native Issue dispatch ledger differs") {
+		t.Fatalf("v2 historical report verifier accepted altered original dispatch evidence: %v", err)
+	}
+	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
+	checkReport(true, true)
+	if restored, raw, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, ""); err != nil ||
+		restored != receipt || !bytes.Equal(raw, stageBytes) {
+		t.Fatalf("restoring the original v2 dispatch attempt did not restore report history verification: %v", err)
+	}
+	t.Log("SCYLLA_REPORT_HISTORY_V2 verified source-free report history and exact original Issue dispatch ledger")
+
+	if _, err := scylladb.ApplyMySQLScyllaHandoff(ctx, f.candidate, f.cli.config["VERIFY_PASSWORD"],
+		scylladb.AuthorizeMySQLScyllaHandoff, f.intent, nil); err == nil || !strings.Contains(err.Error(), "cannot authorize") {
+		t.Fatalf("the report archive could authorize a ScyllaDB writer: %v", err)
+	}
+	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
+	f.sealStaging(t)
+	approvalSHA, assertApprovalClosed := verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
+	checkEvidence := verifyScyllaFrozenInsightReplayEvidence(t, f, coverage, coverageBytes)
+	setUnusedRevocation("2026-10-13 00:00:00.000")
+	checkEvidence("roster differs from its approved coverage")
+	setUnusedRevocation(nil)
+	f.query(t, update, tampered, scyllaDispatchRecoveryIssue, attemptID)
+	checkEvidence("native Issue dispatch ledger differs")
+	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
+	checkEvidence("")
+	if os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY_AUTHORIZE") == "1" {
+		verifyScyllaReportHandoffAuthorization(t, f, coverageBytes, approvalSHA)
+		assertApprovalClosed()
+		return
+	}
+	const abort = string(scylladb.AbortMySQLScyllaHandoff)
+	wrong := f.intent
+	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)
+	f.rejectDecision(t, abort, f.cli.source, wrong, "independently verified receipt SHA-256")
+	f.assertDecisionRows(t, 1)
+	decision, raw, err := f.decision(ctx, abort, f.cli.source, f.intent)
+	if err != nil || decision.State != "aborted" || decision.Intent != f.intent || decision.RuntimeWriterAuthorized {
+		t.Fatalf("could not record the guarded report archive abort: %+v %v", decision, err)
+	}
+	f.assertDecisionRows(t, 2)
+	f.assertReplay(t, abort, raw)
+	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
+	f.assertSourceFrozen(t)
+	checkEvidence("requires an undecided offline candidate")
+	assertApprovalClosed()
+	f.unfreezeSource(t)
+	mysqlExecFixture(t, f.sourceAdmin, "UPDATE projects SET name='source resumed after archive abort' WHERE id=?", f.intent.Stage.ProjectID)
+	checkReport(false, false)
+	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
+	f.rejectWorker(t, f.intent.RuntimeRole, "fixture-unprovisioned", fmt.Sprintf("%x", sha256.Sum256(raw)), "", "", "lacks an authorized handoff")
+	t.Log("SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal")
+	t.Log("SCYLLA_REPORT_HISTORY_HTTP verified frozen owner and viewer access, proof tampering and source fence expiry")
+	t.Log("SCYLLA_FROZEN_INSIGHT_HTTP verified original source roster, historical usage, and independent MR availability")
+	t.Log("SCYLLA_FROZEN_INSIGHT_REPLAY_EVIDENCE verified source lineage, exact fact digests, deterministic replay and refusal after drift or abort")
+}
+
 func seedMySQLScyllaIssueDispatch(t *testing.T, f mysqlScyllaHandoffFixture) {
 	t.Helper()
 	audit, err := scylladb.ApplyCatalogWithMySQLIssueDispatch(t.Context(), f.admin, f.candidate.Administrator.Keyspace)

@@ -181,7 +181,7 @@ func (r *RunsRepo) appendBusinessRuns(ctx context.Context, filter bson.D, out *b
 		// Keep metric bindings private to the report transaction. No prompts,
 		// model configurations or workflow graph escape via BusinessRunEvidence.
 		if out.tracker != nil && ec.IssueID != "" && analyticsreport.RunInWindow(run, *out.tracker) {
-			out.frozen[run.ID] = metricWorkflow(wf)
+			out.frozen[run.ID] = analyticsreport.MetricWorkflow(wf)
 		}
 		out.runs = append(out.runs, domain.Run{
 			ID: run.ID, Kind: run.Kind, Repositories: repos, WorkflowID: run.WorkflowID, Status: run.Status, Usage: run.Usage,

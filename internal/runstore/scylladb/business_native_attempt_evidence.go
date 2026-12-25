@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 
 	"github.com/gocql/gocql"
@@ -25,15 +26,28 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 		return out, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
 	run := command.run
-	if command.state != commandActive || issueExecutionLinkFor(command) != link || command.mySQLOrigin != nil ||
-		run.IsWorkspace() || run.ExecutionContext.ParentRunID != "" || run.ExecutionContext.IsEvolutionReplay() ||
-		!domain.TerminalRunStatus(run.Status) || !fixedRunDrained(command) || run.OwnerInstanceID != "" || !run.LeaseUntil.IsZero() ||
-		command.fixedAdmission == nil || command.fixedAdmission.Settled == nil || !issueRunKeyPattern.MatchString(link.DispatchKey) {
+	if issueExecutionLinkFor(command) != link || !issueRunKeyPattern.MatchString(link.DispatchKey) {
 		return out, errBusinessNativeIssueUnavailable
 	}
 	if err := r.runs.requireIssueDispatchPublication(ctx, run); err != nil {
 		return out, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
+	return r.readSettledBusinessNativeAttempt(ctx, command)
+}
+
+func validBusinessNativeTerminalRun(command runCommand) bool {
+	run := command.run
+	return command.state == commandActive && command.mySQLOrigin == nil &&
+		!run.IsWorkspace() && run.ExecutionContext.ParentRunID == "" && !run.ExecutionContext.IsEvolutionReplay() &&
+		domain.TerminalRunStatus(run.Status) && fixedRunDrained(command) && run.OwnerInstanceID == "" && run.LeaseUntil.IsZero()
+}
+
+func (r *BusinessNativeIssueEvidenceRepo) readSettledBusinessNativeAttempt(ctx context.Context, command runCommand) (businessNativeAttemptRead, error) {
+	var out businessNativeAttemptRead
+	if !validBusinessNativeTerminalRun(command) || command.fixedAdmission == nil || command.fixedAdmission.Settled == nil {
+		return out, errBusinessNativeIssueUnavailable
+	}
+	run := command.run
 	settled := *command.fixedAdmission.Settled
 	if err := r.verifyBusinessNativeQueue(ctx, settled); err != nil {
 		return out, err
@@ -50,7 +64,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessNativeAttempt(ctx context.
 	if err != nil {
 		return out, err
 	}
-	out = businessNativeAttemptRead{address: address, operation: command.operation, settled: settled, proofs: proofs, attempt: BusinessNativeIssueAttempt{
+	out = businessNativeAttemptRead{address: command.address, operation: command.operation, settled: settled, proofs: proofs, attempt: BusinessNativeIssueAttempt{
 		Run: projection, RunVersion: command.version, SettlementVersion: settled.Version, SettlementStatus: settled.State,
 		RunnerTasks: make([]BusinessNativeRunnerTask, 0, len(tasks)),
 	}}
@@ -185,11 +199,12 @@ func projectBusinessNativeRun(run domain.Run, now time.Time) (domain.Run, error)
 		return domain.Run{}, errBusinessNativeIssueUnavailable
 	}
 	wf, target := run.WorkflowSnapshot, run.ExecutionContext
+	metricWorkflow := analyticsreport.MetricWorkflow(wf)
+	metricWorkflow.ProjectID, metricWorkflow.Status = wf.ProjectID, wf.Status
+	metricWorkflow.Version, metricWorkflow.Revision, metricWorkflow.PublishedRevision = wf.Version, wf.Revision, wf.PublishedRevision
 	projected := domain.Run{ID: run.ID, Status: run.Status, WorkflowID: run.WorkflowID, Revision: run.Revision, Generation: run.Generation,
 		CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, Usage: run.Usage, ToolCalls: run.ToolCalls,
-		ArtifactCount: max(len(run.Artifacts), run.ArtifactCount),
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: wf.ID, Name: wf.Name, ProjectID: wf.ProjectID, Version: wf.Version,
-			Revision: wf.Revision, PublishedRevision: wf.PublishedRevision, Status: wf.Status, MetricCategory: wf.MetricCategory},
+		ArtifactCount: max(len(run.Artifacts), run.ArtifactCount), WorkflowSnapshot: metricWorkflow,
 		ExecutionContext: domain.TelemetryContext{RunID: target.RunID, ProjectID: target.ProjectID, IssueID: target.IssueID, TaskID: target.TaskID,
 			ExecutionRunnerID: target.ExecutionRunnerID, ExecutionMode: target.ExecutionMode, ExecutionPool: target.ExecutionPool,
 			ResponsibleUserID: target.ResponsibleUserID}, Nodes: make(map[string]*domain.NodeRun, len(run.Nodes))}

@@ -130,6 +130,10 @@ func (r *RunsRepo) CreateDispatchedRunContext(ctx context.Context, run domain.Ru
 	entry := runDispatchRow{
 		ProjectID: dispatch.ProjectID, DispatchKey: dispatch.DispatchKey, Fingerprint: dispatch.Fingerprint, RunID: run.ID,
 	}
+	if native := r.nativeFamilyAPI; native != nil &&
+		(native.proof.ProjectID != entry.ProjectID || native.proof.ProjectID != run.ExecutionContext.ProjectID) {
+		return domain.Run{}, false, executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
+	}
 	if r.scyllaMySQLRuntime != nil {
 		scope := r.scyllaMySQLRuntime
 		if !scope.api || scope.project != entry.ProjectID || scope.project != run.ExecutionContext.ProjectID {

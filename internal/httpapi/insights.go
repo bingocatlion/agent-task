@@ -12,12 +12,19 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/insightstore"
+	"agentflow/internal/repo"
 	"github.com/gin-gonic/gin"
 )
 
 type insightsHandlers struct {
 	*deps
-	store insightstore.Store
+	store      insightstore.SourceManagement
+	authorized insightstore.AuthorizedSourceManagement
+}
+
+type insightIngestHandlers struct {
+	*deps
+	store insightstore.Intake
 }
 
 const insightIngestPath = "/api/insights/v1/ingest"
@@ -46,6 +53,18 @@ func (h *insightsHandlers) manageProject(c *gin.Context, projectID string) bool 
 }
 func (h *insightsHandlers) sources(c *gin.Context) {
 	if c.Request.Method == http.MethodGet {
+		if h.authorized != nil {
+			actor, ok := h.managementActor(c)
+			if !ok {
+				return
+			}
+			sources, err := h.authorized.InsightSourcesForActor(c.Request.Context(), actor, c.Query("projectId"))
+			if reportInsightManagementError(c, err) {
+				return
+			}
+			c.JSON(http.StatusOK, sources)
+			return
+		}
 		if !h.manageProject(c, c.Query("projectId")) {
 			return
 		}
@@ -108,7 +127,13 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 	token = "afi_" + strings.TrimPrefix(token, "afp_")
 	now := time.Now().UTC()
 	source := domain.InsightSource{ID: "src-" + randomID(), ProjectID: input.ProjectID, Name: input.Name, UserMappings: input.UserMappings, TokenPrefix: tokenPrefix(token), CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour)}
-	if err := h.store.CreateInsightSource(source, insightTokenHash(token)); err != nil {
+	hash := insightTokenHash(token)
+	if h.authorized != nil {
+		actor, ok := h.managementActor(c)
+		if !ok || reportInsightManagementError(c, h.authorized.CreateInsightSourceForActor(c.Request.Context(), actor, source, hash)) {
+			return
+		}
+	} else if err := h.store.CreateInsightSource(source, hash); err != nil {
 		respond(c, err)
 		return
 	}
@@ -116,6 +141,14 @@ func (h *insightsHandlers) sources(c *gin.Context) {
 	c.JSON(201, gin.H{"source": source, "token": token})
 }
 func (h *insightsHandlers) revokeSource(c *gin.Context) {
+	if h.authorized != nil {
+		actor, ok := h.managementActor(c)
+		if !ok || reportInsightManagementError(c, h.authorized.RevokeInsightSourceForActor(c.Request.Context(), actor, c.Param("id"), time.Now().UTC())) {
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
+	}
 	source, err := h.store.InsightSource(c.Param("id"))
 	if errors.Is(err, insightstore.ErrNotFound) {
 		c.JSON(404, gin.H{"error": "数据源不存在"})
@@ -134,6 +167,30 @@ func (h *insightsHandlers) revokeSource(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"ok": true})
 }
+func (h *insightsHandlers) managementActor(c *gin.Context) (insightstore.ManagementActor, bool) {
+	user, ok := h.requestUser(c.Request, true)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录"})
+		return insightstore.ManagementActor{}, false
+	}
+	return insightstore.ManagementActor{UserID: user.ID, LoginName: user.LoginName,
+		AllowlistedAdmin: repo.IsAllowlistedPlatformAdmin(user.LoginName)}, true
+}
+
+func reportInsightManagementError(c *gin.Context, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, insightstore.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "项目或数据源不存在"})
+	case errors.Is(err, insightstore.ErrConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		respond(c, err)
+	}
+	return true
+}
+
 func insightTokenHash(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -160,7 +217,7 @@ func decodeInsightJSON(c *gin.Context, dst any) bool {
 	}
 	return true
 }
-func (h *insightsHandlers) ingest(c *gin.Context) {
+func (h *insightIngestHandlers) ingest(c *gin.Context) {
 	token, ok := bearerToken(c.Request)
 	if !ok {
 		c.JSON(401, gin.H{"error": "需要数据源 Bearer Token"})
@@ -220,8 +277,7 @@ func validateInsightUsageAmounts(u domain.InsightUsage) string {
 	return insightstore.ValidateUsageAmounts(u)
 }
 
-func registerInsightRoutes(g *gin.Engine, h *insightsHandlers) {
-	g.POST(insightIngestPath, h.ingest)
+func registerInsightSourceRoutes(g *gin.Engine, h *insightsHandlers) {
 	g.GET("/api/insights/v1/sources", h.sources)
 	g.POST("/api/insights/v1/sources", h.sources)
 	g.DELETE("/api/insights/v1/sources/:id", h.revokeSource)

@@ -22,13 +22,21 @@ type Execution struct {
 	Value                   domain.InsightExecution
 }
 
-// Sources manages source credentials independently of external execution intake.
-type Sources interface {
+// SourceManagement manages credentials on behalf of authorized project users.
+type SourceManagement interface {
 	CreateInsightSource(domain.InsightSource, string) error
 	InsightSource(string) (domain.InsightSource, error)
 	InsightSources(string) ([]domain.InsightSource, error)
-	ActiveInsightSource(string, time.Time) (domain.InsightSource, error)
 	RevokeInsightSource(string, time.Time) error
+}
+
+type SourceCredentialLookup interface {
+	ActiveInsightSource(string, time.Time) (domain.InsightSource, error)
+}
+
+type Sources interface {
+	SourceManagement
+	SourceCredentialLookup
 }
 
 // ExecutionWriter accepts observations independently of analytics read access.
@@ -38,8 +46,28 @@ type ExecutionWriter interface {
 	CommitInsightExecution(ctx context.Context, sourceID, tokenHash string, execution domain.InsightExecution) (bool, error)
 }
 
+// Intake authenticates source credentials and accepts their execution observations.
+type Intake interface {
+	SourceCredentialLookup
+	ExecutionWriter
+}
+
 type Store interface {
 	Sources
 	ExecutionWriter
 	InsightExecutions(context.Context, domain.AnalyticsFilter) ([]Execution, error)
+}
+
+// ManagementActor comes from authenticated server identity and local admin policy.
+type ManagementActor struct {
+	UserID           int64
+	LoginName        string
+	AllowlistedAdmin bool
+}
+
+// AuthorizedSourceManagement rechecks the actor in the selected authority.
+type AuthorizedSourceManagement interface {
+	InsightSourcesForActor(context.Context, ManagementActor, string) ([]domain.InsightSource, error)
+	CreateInsightSourceForActor(context.Context, ManagementActor, domain.InsightSource, string) error
+	RevokeInsightSourceForActor(context.Context, ManagementActor, string, time.Time) error
 }

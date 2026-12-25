@@ -254,7 +254,10 @@ func (h *evolutionHandlers) sweepSOPDetections(ctx context.Context, evaluate sop
 			if err != nil || !found || config.Enabled && !config.EnabledAt.IsZero() {
 				continue
 			}
-			wf, _ := h.resolveSOPWorkflow(projectID, run.WorkflowID, []domain.Run{run})
+			wf, found, err := h.resolveSOPWorkflow(ctx, projectID, run.WorkflowID, []domain.Run{run})
+			if err != nil || !found {
+				continue
+			}
 			_, resolvedModel, ok := h.applySOPModelCredentials(ctx, user, firstNonEmpty(strings.TrimSpace(policy.Model), strings.TrimSpace(config.Model)), wf, evoAutoAllowSharedKey())
 			if !ok {
 				continue
@@ -505,11 +508,14 @@ func (h *evolutionHandlers) publishSOPDetection(settings projectstore.SOPDetecti
 func (h *evolutionHandlers) sopDetectionInput(store sopDetectionRuns, projectID string, run domain.Run) (evolution.DiagnoseInput, error) {
 	days := evoDefaultWindowDays
 	if h.runHTTP == nil {
-		runs := h.loadWindowRuns(projectID, days, evoMaxDiagnoseRuns)
+		runs, err := h.queryEvolutionWindowRuns(projectID, days, evoMaxDiagnoseRuns)
+		if err != nil {
+			return evolution.DiagnoseInput{}, err
+		}
 		if !slices.ContainsFunc(runs, func(item domain.Run) bool { return item.ID == run.ID }) {
 			runs = append(runs, run)
 		}
-		return h.diagnoseInput(projectID, days, runs, h.repo.EvoLevel), nil
+		return h.diagnoseInput(projectID, days, runs, h.repo.EvoLevel)
 	}
 	since := time.Now().UTC().AddDate(0, 0, -days)
 	summaries, err := store.RunSummariesFor(domain.AnalyticsFilter{ProjectID: projectID, From: since}, "")
@@ -517,7 +523,7 @@ func (h *evolutionHandlers) sopDetectionInput(store sopDetectionRuns, projectID 
 		return evolution.DiagnoseInput{}, err
 	}
 	input := evolution.DiagnoseInput{ProjectID: projectID, WindowDays: days,
-		Runs: []domain.Run{run}, Evals: map[string]domain.RunEvalRecord{},
+		Runs:  []domain.Run{run},
 		Level: h.repo.EvoLevel,
 		Agent: func(wf domain.WorkflowDefinition, id string) (domain.AgentDefinition, bool) {
 			agent, found := h.evolvableAgent(wf, id)
@@ -528,7 +534,6 @@ func (h *evolutionHandlers) sopDetectionInput(store sopDetectionRuns, projectID 
 			return rule, found && (rule.ProjectID == "" || rule.ProjectID == projectID || rule.Shared)
 		},
 	}
-	ids := []string{run.ID}
 	for _, summary := range summaries {
 		if len(input.Runs) >= evoMaxDiagnoseRuns || summary.ID == run.ID || !domain.TerminalRunStatus(summary.Status) {
 			continue
@@ -539,20 +544,10 @@ func (h *evolutionHandlers) sopDetectionInput(store sopDetectionRuns, projectID 
 		}
 		if other.ID != "" && domain.TerminalRunStatus(other.Status) {
 			input.Runs = append(input.Runs, other)
-			ids = append(ids, other.ID)
-		}
-	}
-	for _, id := range ids {
-		record, found, err := store.ReadLatestRunEval(id)
-		if err != nil {
-			return evolution.DiagnoseInput{}, err
-		}
-		if found && record.RunID == id && record.Status == domain.RunEvalSucceeded {
-			input.Evals[id] = record
 		}
 	}
 	// Feedback and pins from the primary store are keyed by run ID and
 	// cannot be joined to execution records from another database.
-	input.SOPDetections, err = store.ReadSOPDetectionEvaluations(ids)
+	input.Evals, input.SOPDetections, err = readEvolutionRunEvals(store, input.Runs)
 	return input, err
 }

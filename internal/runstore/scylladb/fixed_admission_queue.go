@@ -136,6 +136,10 @@ func (q *FixedAdmissionQueue) readHead(ctx context.Context, runnerID string) (fi
 	if err != nil {
 		return fixedAdmissionHead{}, catalogFailure(ctx, "could not read ScyllaDB fixed admission counters")
 	}
+	return decodeFixedAdmissionHead(head, raw)
+}
+
+func decodeFixedAdmissionHead(head fixedAdmissionHead, raw []byte) (fixedAdmissionHead, error) {
 	var payload fixedAdmissionHeadPayload
 	if head.version <= 0 || head.sequence <= 0 || head.version < head.sequence || head.occupied < 0 ||
 		json.Unmarshal(raw, &payload) != nil || payload.Queued < 0 || payload.Queued > int64(math.MaxInt) ||
@@ -177,13 +181,18 @@ func (q *FixedAdmissionQueue) readOperation(ctx context.Context, runnerID string
 	if err != nil || !found {
 		return fixedAdmissionEvidence{}, false, err
 	}
+	evidence, err := decodeFixedAdmissionOperation(raw, runnerID, op, version)
+	return evidence, err == nil, err
+}
+
+func decodeFixedAdmissionOperation(raw []byte, runnerID string, op gocql.UUID, version int64) (fixedAdmissionEvidence, error) {
 	var evidence fixedAdmissionEvidence
 	if json.Unmarshal(raw, &evidence) != nil || !validFixedAdmissionTicket(evidence.Ticket) ||
 		evidence.Ticket.RunnerID != runnerID || evidence.Ticket.OperationID != op || evidence.Ticket.Version != version ||
 		(version == 1) != (evidence.PreviousOperationID == (gocql.UUID{})) || evidence.PreviousOperationID == op {
-		return fixedAdmissionEvidence{}, false, errFixedAdmissionCorrupt
+		return fixedAdmissionEvidence{}, errFixedAdmissionCorrupt
 	}
-	return evidence, true, nil
+	return evidence, nil
 }
 
 // ReadOperation returns the immutable receipt for this operation, even when

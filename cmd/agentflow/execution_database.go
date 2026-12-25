@@ -89,7 +89,8 @@ func (db executionDatabase) reverseRuntimeConfigured() bool {
 }
 
 func (db executionDatabase) administer(ctx context.Context, action string, out io.Writer) error {
-	if action == installScyllaCutoverBusinessDomains || action == verifyScyllaCutoverBusinessDomains {
+	if action == installScyllaCutoverBusinessDomains || action == verifyScyllaCutoverBusinessDomains ||
+		action == installScyllaCutoverBusinessScope || action == verifyScyllaCutoverBusinessScope {
 		return writeScyllaCutoverBusinessDomains(ctx, db.driver, action, out)
 	}
 	if isMySQLMongoMigrationAction(action) {

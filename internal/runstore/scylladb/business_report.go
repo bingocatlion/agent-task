@@ -21,10 +21,16 @@ func OpenBusinessDomainHTTPStorage(ctx context.Context, session *gocql.Session, 
 	if projects == nil || dispatch == nil || dispatch.admission == nil || dispatch.admission.runs == nil {
 		return nil, nil, errBusinessReportEvidenceUnavailable
 	}
-	if projects.businessAssignments == nil || !dispatch.admission.runs.nativeMRTracker {
+	if projects.businessAssignments == nil {
 		return nil, nil, nil
 	}
 	domains := projects.businessAssignments.domains
+	if !dispatch.admission.runs.nativeMRTracker {
+		if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version == scyllaCutoverBusinessScopeVersion {
+			return domains, nil, nil
+		}
+		return nil, nil, nil
+	}
 	catalog, err := OpenBusinessReportRunCatalogRepo(ctx, session, keyspace)
 	if err != nil {
 		return nil, nil, err

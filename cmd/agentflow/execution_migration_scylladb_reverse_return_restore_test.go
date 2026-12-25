@@ -87,7 +87,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" || strings.HasPrefix(step, "cutover-") {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
-		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime" || strings.HasPrefix(step, "cutover-report-")
+		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime" || strings.HasPrefix(step, "cutover-report-") || strings.HasPrefix(step, "cutover-scope-")
 		if step == "cutover-authorize" || step == "cutover-verify" || runtimePhase {
 			cmd.Env = append(cmd.Env, scyllaCutoverDecisionPasswordEnv+"="+cutoverPassword)
 		}

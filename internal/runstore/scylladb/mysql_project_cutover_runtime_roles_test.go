@@ -106,7 +106,7 @@ func TestScyllaCutoverRuntimeRejectsDriftBeforeQueries(t *testing.T) {
 	}{
 		{nil, "audit", "api"}, {target.admin, "audit", "worker"}, {runtime, "other", "api"}, {runtime, "audit", "unknown"},
 	} {
-		if target.checkCutoverRuntimeRoles(t.Context(), attempt.session, decision, attempt.auditor, attempt.service) == nil {
+		if target.checkCutoverRuntimeRoles(t.Context(), attempt.session, decision, attempt.auditor, attempt.service, scyllaProjectCutoverCatalogVersion) == nil {
 			t.Fatal("accepted unbound sessions or service")
 		}
 	}
@@ -123,7 +123,7 @@ func TestScyllaCutoverRuntimeRejectsDriftBeforeQueries(t *testing.T) {
 	} {
 		d := cutoverRuntimeRoleDecision()
 		mutate(&d)
-		if target.checkCutoverRuntimeRoles(t.Context(), runtime, d, "audit", "api") == nil {
+		if target.checkCutoverRuntimeRoles(t.Context(), runtime, d, "audit", "api", scyllaProjectCutoverCatalogVersion) == nil {
 			t.Fatal("accepted tampered role plan")
 		}
 	}

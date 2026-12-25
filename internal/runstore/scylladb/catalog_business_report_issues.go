@@ -65,6 +65,11 @@ func (db catalogDB) populateBusinessReportIssues(ctx context.Context) error {
 	if err := db.walkBusinessReportIssueAuthority(ctx, index.prepareCandidate); err != nil {
 		return err
 	}
+	return db.verifyBusinessReportIssues(ctx)
+}
+
+func (db catalogDB) verifyBusinessReportIssues(ctx context.Context) error {
+	index := newBusinessReportIssueIndex(db.session, db.keyspace)
 	if err := db.walkBusinessReportIssueAuthority(ctx, func(ctx context.Context, project, issue string) error {
 		found, err := index.contains(ctx, project, businessReportIssueBucket(issue), issue)
 		if err != nil || !found {

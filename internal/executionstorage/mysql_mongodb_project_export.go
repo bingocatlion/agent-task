@@ -67,23 +67,24 @@ type MySQLMongoProjectCounts struct {
 // MySQLMongoProjectSnapshot is a bounded transfer input for an isolated
 // MongoDB candidate. Use PlanMySQLMongoProjectExport for public evidence.
 type MySQLMongoProjectSnapshot struct {
-	Plan                 MySQLMongoProjectExportPlan
-	Project              MySQLMigrationProjectEvidence `json:"-"`
-	ProjectReferences    []byte                        `json:"-"`
-	Accounts             []MySQLMongoAccountAnchor     `json:"-"`
-	Workflows            []MySQLMongoWorkflowAnchor    `json:"-"`
-	IssueID              string                        `json:"-"`
-	FamilyIssues         []string                      `json:"-"`
-	Root                 *MySQLSettledMigrationRoot    `json:"-"`
-	Logs                 []MySQLMigrationRootLog       `json:"-"`
-	Artifacts            []MySQLMongoArtifact          `json:"-"`
-	Dispatches           []MySQLMongoDispatch          `json:"-"`
-	ProofRows            []MySQLMongoProofRow          `json:"-"`
-	Roots                []MySQLMongoProjectRoot       `json:"-"`
-	IssueDispatch        MySQLIssueDispatchLedger      `json:"-"`
-	IssueDispatchAnchors []MySQLIssueDispatchAnchor    `json:"-"`
-	OriginalDeliverySHA  string                        `json:"-"`
-	OriginalDeliveryRows []MySQLReverseStageRow        `json:"-"`
+	Plan                  MySQLMongoProjectExportPlan
+	Project               MySQLMigrationProjectEvidence   `json:"-"`
+	ProjectReferences     []byte                          `json:"-"`
+	Accounts              []MySQLMongoAccountAnchor       `json:"-"`
+	Workflows             []MySQLMongoWorkflowAnchor      `json:"-"`
+	IssueID               string                          `json:"-"`
+	FamilyIssues          []string                        `json:"-"`
+	Root                  *MySQLSettledMigrationRoot      `json:"-"`
+	Logs                  []MySQLMigrationRootLog         `json:"-"`
+	Artifacts             []MySQLMongoArtifact            `json:"-"`
+	Dispatches            []MySQLMongoDispatch            `json:"-"`
+	ProofRows             []MySQLMongoProofRow            `json:"-"`
+	Roots                 []MySQLMongoProjectRoot         `json:"-"`
+	IssueDispatch         MySQLIssueDispatchLedger        `json:"-"`
+	IssueDispatchAnchors  []MySQLIssueDispatchAnchor      `json:"-"`
+	OriginalDeliverySHA   string                          `json:"-"`
+	OriginalDeliveryRows  []MySQLReverseStageRow          `json:"-"`
+	OriginalInsightRoster []MySQLMongoFrozenInsightSource `json:"-"`
 }
 
 type MySQLIssueDispatchLedger = issueDispatchMigrationLedger

@@ -195,7 +195,7 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 		case scyllaReverseFormatFlag:
-			if action == migrationScyllaReverseSeal {
+			if action == migrationScyllaReverseSeal || action == migrationScyllaReversePlan {
 				return
 			}
 		}
@@ -258,6 +258,10 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 			format != executionstorage.ScyllaMySQLReverseNativeIssueFormat && format != executionstorage.ScyllaMySQLReverseReportFormat {
 			return fmt.Errorf("unsupported ScyllaDB reverse source format %d", format)
 		}
+	}
+	if action == migrationScyllaReversePlan && settings.reverseCandidate.format != 0 &&
+		(!settings.reportHistory || !executionstorage.IsScyllaMySQLReverseReportFormat(settings.reverseCandidate.format)) {
+		return errors.New("an explicit ScyllaDB reverse plan format requires report history and format 4 or 5")
 	}
 	intent := scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: sourceProject, SourceIdentitySHA256: settings.sourceIdentity,
 		SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity, ReportHistory: settings.reportHistory}
@@ -332,11 +336,16 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		}
 		defer source.Close()
 		if action == migrationScyllaReversePlan {
-			planReverse := scylladb.PlanScyllaMySQLReverse
+			var plan scylladb.ScyllaMySQLReversePlan
 			if intent.ReportHistory {
-				planReverse = scylladb.PlanScyllaMySQLReportReverse
+				format := settings.reverseCandidate.format
+				if format == 0 {
+					format = executionstorage.ScyllaMySQLReverseReportFormat
+				}
+				plan, err = scylladb.PlanScyllaMySQLReportReverseForFormat(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence, format)
+			} else {
+				plan, err = scylladb.PlanScyllaMySQLReverse(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
 			}
-			plan, err := planReverse(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
 			if err != nil {
 				return sanitizeMySQLScyllaError(action, err)
 			}

@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 53070f3dcdd8c43cc130892b4f56d930338cd12c
+      SOURCE_COMMIT: b155c0939658486d779508a6f3bb4ecee3490d1e
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -88,6 +88,7 @@ jobs:
           grep -F 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer' "$work/fixture-authorize/test.log"
+          grep -F 'SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources, original usage and actor, revoked ingest authority and URL removal' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_REVERSE_RECONCILIATION verified recovered Runner identities, exact terminal task events, source-free readback and the closed writer' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-authorize/cleanup.log"
@@ -102,7 +103,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 53070f3dcdd8c43cc130892b4f56d930338cd12c
+      SOURCE_COMMIT: b155c0939658486d779508a6f3bb4ecee3490d1e
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -37,7 +37,8 @@ func seedScyllaHistoricalReportViewer(t *testing.T, f mysqlScyllaHandoffFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile := fmt.Sprintf(`{"LoginName":%q}`, scyllaHistoricalViewerLogin)
+	const date = "2026-10-03T09:08:07.654Z"
+	profile := fmt.Sprintf(`{"LoginName":%q,"CreatedAt":%q,"UpdatedAt":%q}`, scyllaHistoricalViewerLogin, date, date)
 	f.query(t, "INSERT INTO "+f.table("accounts")+
 		" (account_id,canonical_login,account_kind,account_state,account_version,account_nonce,operation_id,profile) VALUES (?,?,'provider','active',1,?,?,?)",
 		scyllaHistoricalViewer, scyllaHistoricalViewerLogin, op, op, []byte(profile))

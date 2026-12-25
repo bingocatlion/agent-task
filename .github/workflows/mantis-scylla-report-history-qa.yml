@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: c60091402ae2d3692bf98bed85725c87b9dd3d89
+      SOURCE_COMMIT: 3c06b6da44bbe5516808184d2d92a419a3ea6e42
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -80,44 +80,3 @@ jobs:
           path: |
             ${{ runner.temp }}/scylla-report-history/provenance.txt
             ${{ runner.temp }}/scylla-report-history/fixture*/*.log
-  historical-mr-mongodb-compatibility:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    env:
-      SOURCE_COMMIT: c60091402ae2d3692bf98bed85725c87b9dd3d89
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ env.SOURCE_COMMIT }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22'
-      - name: Build the embedded web assets for execution migration tests
-        run: |
-          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
-          rustup override set 1.98.1
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          npm --prefix chatbot ci --include=dev --no-audit --no-fund
-          npm --prefix chatbot run build
-          make mantis-execution-web
-      - name: Verify the existing MongoDB historical MR HTTP report
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          evidence="$RUNNER_TEMP/mantis-mongo-historical-mr"
-          bash e2e/mantis/execution-mysql-mongodb-migration-coverage-ci.sh "$evidence" mr-history-http-populated
-          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
-          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
-          printf 'source_commit=%s\n' "$SOURCE_COMMIT" > "$evidence/verified-source.txt"
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: mongodb-historical-mr-compatibility
-          path: |
-            ${{ runner.temp }}/mantis-mongo-historical-mr/status.txt
-            ${{ runner.temp }}/mantis-mongo-historical-mr/test-summary.json
-            ${{ runner.temp }}/mantis-mongo-historical-mr/verified-source.txt

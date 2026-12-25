@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/runstore/scylladb"
 
 	"github.com/gocql/gocql"
@@ -691,7 +693,45 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			}
 			return false
 		})
-		verifyNativeCensus(execute("cutover-v42-native-run"))
+		newRun := execute("cutover-v42-native-run")
+		verifyNativeCensus(newRun)
+		returned, err := connectReverseMySQL(ctx, "verify v42 report census", reverseMySQLReaderEnv, candidate.readerDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer returned.Close()
+		candidateConfig := f.candidate
+		candidateConfig.Administrator.Password = ""
+		var authorizedCensus *scylladb.BusinessReportRunCatalogRepo
+		admitted, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, candidateConfig, auditorRole, auditorPassword,
+			cutoverFixtureAPIRole, apiPassword, f.sourceReader, returned, authorization, scyllaReverseReceiptDigest(nativeOutput), "api",
+			func(startup context.Context, session *gocql.Session) (func(), error) {
+				var err error
+				authorizedCensus, err = scylladb.OpenBusinessReportRunCatalogRepo(startup, session, cfg.Keyspace)
+				return nil, err
+			})
+		if err != nil {
+			t.Fatalf("v42 did not bind the authorized report census: %v", err)
+		}
+		defer admitted.Close()
+		actor := projectstore.BusinessReportActor{UserID: identity.User.ID, LoginName: cutoverFixtureLogin, AllowlistedAdmin: true}
+		proof, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, project)
+		if err != nil || !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == newRun.ID && rev.Status == "succeeded"
+		}) {
+			t.Fatalf("v42 scoped census omitted the live Runner result: %v", err)
+		}
+		proof, err = authorizedCensus.ReadBusinessReportRunCatalog(ctx, "unclassified", actor, myScyllaFixtureProject)
+		if err != nil || slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == myScyllaFixtureRun || rev.RunID == "run-sc-"+originalAddress
+		}) {
+			t.Fatalf("v42 scoped census did not isolate the historical Run: %v", err)
+		}
+		if denied, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, myScyllaFixtureProject); err == nil || len(denied.Runs) != 0 {
+			t.Fatal("v42 scoped census returned historical project data from another business domain")
+		}
+		admitted.Close()
+		t.Log("RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain")
 		runner.stop(t)
 		worker.stop(t)
 		api.stop(t)

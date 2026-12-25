@@ -38,7 +38,27 @@
   },
   "matched_physical_build": {
     "run": 51738225243,
-    "wrapper_commit": "a6041629cebecf9ba1e32cb2921477d24581727f"
+    "wrapper_commit": "a6041629cebecf9ba1e32cb2921477d24581727f",
+    "status": "both-arms-built",
+    "platform": "linux/amd64",
+    "go": "go1.26.12",
+    "coverage_instrumented": false,
+    "artifacts": {
+      "control": {
+        "source_commit": "93d347b239f9491b09e27fd449a4d6ff6d513ced",
+        "build_job": 159942791697,
+        "id": 17830106410,
+        "github_artifact_zip_sha256": "cb114abfa7ef4287274590629aafb43b3d1408e63ecfebf56393c3d21fb11ca3",
+        "expires_at_utc": "2027-01-08T06:20:48Z"
+      },
+      "candidate": {
+        "source_commit": "856f28d9ca1a901fc8610d67514a8370baf91d42",
+        "build_job": 159942791958,
+        "id": 17830491639,
+        "github_artifact_zip_sha256": "e415f7af9a3e1c2961bda305f7ef3a68b1db4ebb5ef406af59f208cb571db7bd",
+        "expires_at_utc": "2027-01-08T06:21:39Z"
+      }
+    }
   },
   "pending": [
     "physical RF3 capacity and recovery on matched artifacts",

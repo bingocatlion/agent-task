@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 9bdfe2cd936eec6577ebabde6f1ec3041128b9d1
+      SOURCE_COMMIT: 425b3f84dedbaffce609c03b6599774d9a086f91
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -111,7 +111,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 9bdfe2cd936eec6577ebabde6f1ec3041128b9d1
+      SOURCE_COMMIT: 425b3f84dedbaffce609c03b6599774d9a086f91
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
 
 	"github.com/gocql/gocql"
@@ -198,11 +199,12 @@ func projectBusinessNativeRun(run domain.Run, now time.Time) (domain.Run, error)
 		return domain.Run{}, errBusinessNativeIssueUnavailable
 	}
 	wf, target := run.WorkflowSnapshot, run.ExecutionContext
+	metricWorkflow := analyticsreport.MetricWorkflow(wf)
+	metricWorkflow.ProjectID, metricWorkflow.Status = wf.ProjectID, wf.Status
+	metricWorkflow.Version, metricWorkflow.Revision, metricWorkflow.PublishedRevision = wf.Version, wf.Revision, wf.PublishedRevision
 	projected := domain.Run{ID: run.ID, Status: run.Status, WorkflowID: run.WorkflowID, Revision: run.Revision, Generation: run.Generation,
 		CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, Usage: run.Usage, ToolCalls: run.ToolCalls,
-		ArtifactCount: max(len(run.Artifacts), run.ArtifactCount),
-		WorkflowSnapshot: domain.WorkflowDefinition{ID: wf.ID, Name: wf.Name, ProjectID: wf.ProjectID, Version: wf.Version,
-			Revision: wf.Revision, PublishedRevision: wf.PublishedRevision, Status: wf.Status, MetricCategory: wf.MetricCategory},
+		ArtifactCount: max(len(run.Artifacts), run.ArtifactCount), WorkflowSnapshot: metricWorkflow,
 		ExecutionContext: domain.TelemetryContext{RunID: target.RunID, ProjectID: target.ProjectID, IssueID: target.IssueID, TaskID: target.TaskID,
 			ExecutionRunnerID: target.ExecutionRunnerID, ExecutionMode: target.ExecutionMode, ExecutionPool: target.ExecutionPool,
 			ResponsibleUserID: target.ResponsibleUserID}, Nodes: make(map[string]*domain.NodeRun, len(run.Nodes))}

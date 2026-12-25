@@ -22,6 +22,47 @@ import (
 	"github.com/gocql/gocql"
 )
 
+func TestScyllaBusinessReportPreservesFrozenMetricPhases(t *testing.T) {
+	start := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	end := start.Add(9 * time.Second)
+	issue := domain.Issue{ID: "metric-issue", ProjectID: "metric-project", Title: "Phase proof"}
+	workflow := domain.WorkflowDefinition{ID: "metric-workflow", ProjectID: issue.ProjectID, Tags: []string{"generic-product"},
+		Revision: 3, PublishedRevision: 3, Nodes: []domain.WorkflowNode{
+			{ID: "first", Type: "agent", Name: "Brief", TaskPrompt: "private fixture prompt"},
+			{ID: "second", Type: "agent", Name: "Work", MetricStage: "development", TaskPrompt: "private fixture prompt"},
+			{ID: "third", Type: "agent", Name: "Check", MetricStage: "testing", TaskPrompt: "private fixture prompt"},
+		}}
+	run := domain.Run{ID: "metric-run", WorkflowID: workflow.ID, WorkflowSnapshot: workflow,
+		CreatedAt: start, UpdatedAt: end, Status: "succeeded", Input: "private fixture input",
+		ExecutionContext: domain.TelemetryContext{ProjectID: issue.ProjectID, IssueID: issue.ID},
+		Nodes: map[string]*domain.NodeRun{
+			"first":  {NodeID: "first", Status: "succeeded", StartedAt: start, FinishedAt: start.Add(2 * time.Second)},
+			"second": {NodeID: "second", Status: "succeeded", StartedAt: start.Add(2 * time.Second), FinishedAt: start.Add(6 * time.Second)},
+			"third":  {NodeID: "third", Status: "succeeded", StartedAt: start.Add(6 * time.Second), FinishedAt: end},
+		}}
+	projected, err := projectBusinessNativeRun(run, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if projected.Input != "" || !slices.EqualFunc(projected.WorkflowSnapshot.Nodes, workflow.Nodes, func(got, original domain.WorkflowNode) bool {
+		return got.ID == original.ID && got.Name == original.Name && got.Type == original.Type &&
+			got.MetricStage == original.MetricStage && got.TaskPrompt == ""
+	}) {
+		t.Fatal("Scylla report evidence dropped metric metadata or retained private workflow content")
+	}
+	if projected.WorkflowSnapshot.Revision != workflow.Revision || projected.WorkflowSnapshot.SOPLane != domain.SOPLaneProduct {
+		t.Fatal("Scylla report evidence lost the frozen revision or inferred lane")
+	}
+	rows, _ := analyticsreport.BuildDeliveries(end, []domain.Run{projected}, nil, map[string]domain.Issue{issue.ID: issue}, nil, nil)
+	if len(rows) != 1 || rows[0].ClarificationDurationMs != 2000 || rows[0].DevelopmentDurationMs != 4000 ||
+		rows[0].TestDurationMs != 3000 || rows[0].UnclassifiedPhaseNodes != 0 {
+		t.Fatalf("Scylla report phase attribution did not use the frozen workflow: %+v", rows)
+	}
+	if len(rows[0].PhaseEvidence) != 3 || rows[0].PhaseSamples.Inferred != 1 {
+		t.Fatalf("Scylla report confused inferred and explicit phase samples: %+v", rows[0].PhaseEvidence)
+	}
+}
+
 func TestScyllaExecutionBusinessReportEvidenceSealsRunMRAndInsight(t *testing.T) {
 	replication := 1
 	if os.Getenv("MANTIS_EXECUTION_TEST_SCYLLADB_REPORT_RF3") == "1" {

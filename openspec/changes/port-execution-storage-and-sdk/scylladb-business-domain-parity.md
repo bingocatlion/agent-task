@@ -92,4 +92,4 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 
 规划、暂存和只读验证使用相同的 `-db-scylladb-report-history` 选项。Make 对应环境变量为 `MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY=1`。规划输出 MR 及原仓库归属、Insight 观测和 Issue 生命周期三类覆盖版本，暂存时在原 MySQL 持久停写凭据下重新提取，逐类校验原项目、覆盖条数和完整证据摘要。该档案沿用已有只追加证明账本。旧批次沿用原有格式和摘要。
 
-独立校验账号从 ScyllaDB 读回并验证批次声明、原始摘要和三类覆盖，空档案须有明确的零条覆盖记录。现阶段只支持隔离暂存及独立验证。迁入历史关联原生报表、正式切换和反向迁移仍需实现与验收。
+独立校验账号从 ScyllaDB 读回并验证批次声明、原始摘要和三类覆盖，空档案须有明确的零条覆盖记录。804b267a 通过 MySQL 8.4.13 和认证 TLS ScyllaDB 2026.2.12 的离线真库复验。单根 Run 的 v1 导出包含原 Issue、MR、仓库归属和 Insight 各一条。并发暂存只发布一个批次，CLI 和 Make 无源重放保留原回执。伪造末行和行摘要会被拒绝，恢复原数据后再次通过。v2 真库、迁入历史在线汇总、正式切换和反向迁移仍待实现或复验。 [双库验收回执](scylladb-offline-report-history-51752717038-receipt.json)

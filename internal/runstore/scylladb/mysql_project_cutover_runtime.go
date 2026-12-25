@@ -104,7 +104,12 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	}
 	target.identity = handoff.Stage.TargetIdentitySHA256
 	target.handoff = &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true, returnAuditor: auditorRole, returnRestorer: activation.Restore.Restorer}
-	target.recommission = &scyllaWorkerRecommission{catalog: catalog.recommission, decisionRole: previous.DecisionRole, nextWorkerRole: activation.NextWorkerRole}
+	// The v29 table layout is identical for both histories. Set the native
+	// snapshot format only from the exact v28 predecessor and source fence.
+	sourceFormat, _ := scyllaReturnBindingSnapshotVersions(activation.Restore.Return.Stage.Source.Format)
+	catalog.recommission.restore.sourceFormat = sourceFormat
+	target.recommission = &scyllaWorkerRecommission{catalog: catalog.recommission, decisionRole: previous.DecisionRole,
+		nextWorkerRole: activation.NextWorkerRole, sourceFormat: sourceFormat}
 	target.restoreCatalog, target.cutoverCatalog = &catalog.recommission.restore, &catalog
 	if err := target.checkRecommissionRoleNames(previous.DecisionRole, activation.NextWorkerRole, decision.DecisionRole, plan.APIRole, plan.WorkerRole); err != nil {
 		return nil, err
@@ -136,12 +141,10 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	}
 	// Report the failed check without propagating database, DSN or callback
 	// errors, which can include connection details or business payloads.
+	baseline.format = sourceFormat
 	phase := "original MySQL baseline"
-	err = executionstorage.WithScyllaCutoverOriginalBaseline(ctx, original, handoff.sourceBinding(),
-		func(uuid string, snapshot executionstorage.MySQLMongoProjectSnapshot, source []executionstorage.MySQLReverseStageRow, checkSource func(context.Context) error) error {
-			if snapshot.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion {
-				return errors.New("unexpected cutover source format")
-			}
+	err = target.withCutoverRuntimeOriginalBaseline(ctx, original, handoff, activation.Restore,
+		func(uuid string, source []executionstorage.MySQLReverseStageRow, checkSource func(context.Context) error) error {
 			phase = "returned MySQL archive"
 			restore := activation.Restore
 			return executionstorage.WithScyllaMySQLRecommissionHistoryEvidence(ctx, returned, restore.Return, restore.AuthorizationSHA256,
@@ -188,6 +191,21 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	}
 	admitted = true
 	return runtime, nil
+}
+
+func (target *mySQLScyllaTarget) withCutoverRuntimeOriginalBaseline(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,
+	restore MySQLScyllaProjectRestoreIntent, consume func(string, []executionstorage.MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	if handoff.Stage.ReportHistory {
+		return target.withRestoreOriginalBaseline(ctx, original, handoff, restore, consume)
+	}
+	return executionstorage.WithScyllaCutoverOriginalBaseline(ctx, original, handoff.sourceBinding(),
+		func(uuid string, snapshot executionstorage.MySQLMongoProjectSnapshot, source []executionstorage.MySQLReverseStageRow, checkSource func(context.Context) error) error {
+			if snapshot.Plan.Version != executionstorage.MySQLMongoIssueDispatchExportVersion {
+				return errors.New("unexpected cutover source format")
+			}
+			return consume(uuid, source, checkSource)
+		})
 }
 
 func inspectCutoverRuntimeCatalog(ctx context.Context, runtime *gocql.Session, keyspace string, catalog scyllaProjectCutoverCatalog) (executionstorage.Audit, error) {
@@ -300,7 +318,7 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 		return errors.New("cutover physical table identities changed")
 	}
 	scan := baseline.scan()
-	_, err = target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, executionstorage.ScyllaMySQLReverseNativeIssueFormat,
+	_, err = target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, baseline.format,
 		baseline.tables, func(table string, columns []string, cells []reverseSourceCell) error {
 			known, err := scan.match(table, columns, cells)
 			if err != nil || !known {

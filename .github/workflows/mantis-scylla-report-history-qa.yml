@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: aba21cd30d5a6536375677744caf9597a8580ea5
+      SOURCE_COMMIT: 9df02f41466f7fba0a4d7528dc7d94b962e1b87e
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -95,6 +95,7 @@ jobs:
           grep -F 'SCYLLA_REPORT_RETURN_POST_WRITE verified a fenced project change and rejected drift in the original Insight observations' "$work/fixture-authorize/test.log"
           grep -F 'RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement' "$work/fixture-authorize/test.log"
+          grep -F 'SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-authorize/cleanup.log"
@@ -109,7 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: aba21cd30d5a6536375677744caf9597a8580ea5
+      SOURCE_COMMIT: 9df02f41466f7fba0a4d7528dc7d94b962e1b87e
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -168,4 +168,17 @@ func (f mysqlScyllaHandoffFixture) testScyllaMySQLPostWriteAudit(t *testing.T, c
 	if _, restored := read(1); restored.AuditSHA256 != expired.AuditSHA256 {
 		t.Fatal("restoring the fixture's unrelated field did not restore its exact audit")
 	}
+	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		unfreeze()
+		mysqlExecFixture(t, candidate.admin, "UPDATE insight_executions SET payload=JSON_SET(payload,'$.usage[0].inputTokens',20) WHERE source_id=?", fixtureOriginalInsightSource)
+		freeze()
+		requireFailure("committed changes outside the authorized project name")
+		unfreeze()
+		mysqlExecFixture(t, candidate.admin, "UPDATE insight_executions SET payload=JSON_SET(payload,'$.usage[0].inputTokens',19) WHERE source_id=?", fixtureOriginalInsightSource)
+		freeze()
+		if _, restored := read(1); restored.AuditSHA256 != expired.AuditSHA256 {
+			t.Fatal("restoring the exact Insight observation did not restore the authorized audit")
+		}
+		t.Log("SCYLLA_REPORT_RETURN_POST_WRITE verified a fenced project change and rejected drift in the original Insight observations")
+	}
 }

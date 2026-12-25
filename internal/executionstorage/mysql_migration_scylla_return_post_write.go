@@ -80,6 +80,7 @@ func auditScyllaMySQLPostWrite(ctx context.Context, db *sql.DB, intent ScyllaMyS
 	proved := false
 	err = sources(ctx, func(input ScyllaMySQLReverseCandidateInput, bindingSHA string, recheck func(context.Context) error) error {
 		if proved || recheck == nil || input.Proof != stage.Source || input.NativeSnapshotSHA256 != receipt.NativeSnapshotSHA256 ||
+			input.OriginalSQLSHA256 != stage.OriginalSQLSHA256 || input.ReportApprovalSHA256 != stage.ReportApprovalSHA256 ||
 			!mysqlReverseServerUUID.MatchString(input.OriginalServerUUID) || input.OriginalServerUUID == intent.Stage.Candidate.ServerUUID ||
 			mysqlReverseHash(input.OriginalServerUUID) != receipt.OriginalMySQLServerSHA256 || bindingSHA != receipt.SourceBindingSHA256 {
 			return errors.New("ScyllaDB post-write audit requires both exact fenced sources and their original destination binding")
@@ -212,8 +213,13 @@ func inspectScyllaMySQLPostWrite(ctx context.Context, tx *sql.Tx, rows []MySQLRe
 ) (ScyllaMySQLPostWriteAudit, error) {
 	var zero ScyllaMySQLPostWriteAudit
 	project := stage.Source.ProjectID
-	binding := stage.Source.DigestBinding(stage.NativeSnapshotSHA256)
-	typed, sourceCounts, _, err := BindScyllaMySQLReverseStageRows(stage.Source, stage.NativeSnapshotSHA256, rows)
+	binding, err := stage.digestBinding()
+	if err != nil {
+		return zero, err
+	}
+	baseline := ScyllaMySQLReverseCandidateInput{Proof: stage.Source, NativeSnapshotSHA256: stage.NativeSnapshotSHA256,
+		OriginalSQLSHA256: stage.OriginalSQLSHA256, ReportApprovalSHA256: stage.ReportApprovalSHA256, Rows: rows}
+	typed, sourceCounts, _, err := baseline.bindRows()
 	if err != nil || typed != stage.Source.SourceSHA256 || !maps.Equal(sourceCounts, stage.MySQLRows) {
 		return zero, errors.New("ScyllaDB post-write audit could not reconstruct the exact authorized baseline")
 	}

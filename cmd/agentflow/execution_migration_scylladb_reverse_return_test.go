@@ -181,7 +181,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	t.Run("mysql_return_repository", func(t *testing.T) {
 		f.testScyllaReturnFixtureRuntime(t, candidate, decision, terminal, runs...)
 	})
-	if os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" &&
+	if (os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" || plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat) &&
 		(plan.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat || decision.RuntimeWriterAuthorized) {
 		t.Run("mysql_return_post_write_audit", func(t *testing.T) {
 			f.testScyllaMySQLPostWriteAudit(t, candidate, decision, terminal, reader, runtime,

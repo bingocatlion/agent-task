@@ -80,13 +80,16 @@ jobs:
           SH
             chmod 700 "$work/$binary"
           done
-          cat > "$work/test-with-coverage" <<'SH'
+          for profile in test report-test; do
+            cat > "$work/$profile-with-coverage" <<'SH'
           #!/bin/bash
           set -euo pipefail
           work=${0%/*}
-          exec "$work/agentflow-restore.test" "$@" -test.coverprofile="$work/test.cover"
+          profile=${0##*/}
+          exec "$work/agentflow-restore.test" "$@" -test.coverprofile="$work/${profile%-with-coverage}.cover"
           SH
-          chmod 700 "$work/test-with-coverage"
+            chmod 700 "$work/$profile-with-coverage"
+          done
           (cd "$work" && sha256sum native/mantis-execution native/mantis-runner agentflow-restore.test scylla-workload.test) \
             > "$work/evidence/binaries.sha256"
       - name: Verify native return, recommission and ordinary runtime restart
@@ -133,6 +136,45 @@ jobs:
           print(json.dumps(result))
           sys.exit(0 if passed else 1)
           PY
+      - name: Verify the report history return with instrumented native binaries
+        run: |
+          work="$RUNNER_TEMP/scylla-native-return"
+          fixture_status=0
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" \
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_WORKLOAD_BINARY="$work/scylla-workload.test" \
+            bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize \
+              "$work/mantis-execution" "$work/report-test-with-coverage" "$work/report-fixture" > "$work/report-fixture.log" 2>&1 || fixture_status=$?
+          python3 - "$work" "$fixture_status" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          work = Path(sys.argv[1])
+          test = "TestMySQLScyllaIssueDispatchReportHistory"
+          fixture = work / "report-fixture"
+          log = (fixture / "test.log").read_text(errors="replace") if (fixture / "test.log").is_file() else ""
+          cleanup = (fixture / "cleanup.log").read_text().splitlines() if (fixture / "cleanup.log").is_file() else []
+          markers = {
+              "historical_insight": "SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources",
+              "same_runner": "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
+              "ordinary_runtime": "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart",
+          }
+          checks = {name: marker in log for name, marker in markers.items()}
+          required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
+                              "owned_mysql_containers_remaining=0", "owned_mysql_networks_remaining=0"}
+          test_passed = len(re.findall(r"^--- PASS: " + re.escape(test) + r" \(", log, re.M)) == 1
+          skipped = len(re.findall(r"^\s*--- SKIP:", log, re.M))
+          failed = len(re.findall(r"^\s*--- FAIL:", log, re.M))
+          cleaned_up = required_cleanup <= set(cleanup)
+          status = int(sys.argv[2])
+          success = status == 0 and test_passed and skipped == 0 and failed == 0 and cleaned_up and all(checks.values())
+          result = {"test": test, "fixture_exit": status, "checks": checks, "skipped": skipped,
+                    "failed": failed, "cleaned_up": cleaned_up, "passed": success}
+          (work / "evidence/report-verdict.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(result))
+          sys.exit(0 if success else 1)
+          PY
       - name: Verify coverage from the real command and runtime processes
         run: |
           work="$RUNNER_TEMP/scylla-native-return"
@@ -148,13 +190,15 @@ jobs:
               "agentflow/internal/executionstorage/mysql_migration_scylla_return_post_write.go",
               "agentflow/internal/runstore/scylladb/mysql_project_restore.go",
               "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go",
+              "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go",
           }
           measured = required | {
               "agentflow/internal/runstore/scylladb/mysql_project_recommission_activation.go",
               "agentflow/internal/runstore/scylladb/mysql_project_recommission_decision.go",
           }
           counts = {}
-          for profile in ("test.cover", "process.cover"):
+          for profile in ("test.cover", "report-test.cover", "process.cover"):
               hits, targets = Counter(), set()
               with (work / profile).open() as stream:
                   if stream.readline().strip() != "mode: set":
@@ -179,9 +223,11 @@ jobs:
           name: execution-scylla-native-return-go-coverage-arm64
           path: |
             ${{ runner.temp }}/scylla-native-return/test.cover
+            ${{ runner.temp }}/scylla-native-return/report-test.cover
             ${{ runner.temp }}/scylla-native-return/process.cover
             ${{ runner.temp }}/scylla-native-return/evidence/provenance.txt
             ${{ runner.temp }}/scylla-native-return/evidence/verdict.json
+            ${{ runner.temp }}/scylla-native-return/evidence/report-verdict.json
           if-no-files-found: error
           overwrite: true
       - name: Preserve safe acceptance evidence

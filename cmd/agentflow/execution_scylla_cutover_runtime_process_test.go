@@ -705,11 +705,20 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		candidateConfig := f.candidate
 		candidateConfig.Administrator.Password = ""
 		var authorizedCensus *scylladb.BusinessReportRunCatalogRepo
+		var authorizedInsight *scylladb.BusinessInsightEvidenceRepo
 		admitted, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, candidateConfig, auditorRole, auditorPassword,
 			cutoverFixtureAPIRole, apiPassword, f.sourceReader, returned, authorization, scyllaReverseReceiptDigest(nativeOutput), "api",
 			func(startup context.Context, session *gocql.Session) (func(), error) {
 				var err error
 				authorizedCensus, err = scylladb.OpenBusinessReportRunCatalogRepo(startup, session, cfg.Keyspace)
+				if err != nil {
+					return nil, err
+				}
+				scopes, err := scylladb.OpenBusinessReportScopesRepo(startup, session, cfg.Keyspace)
+				if err != nil {
+					return nil, err
+				}
+				authorizedInsight, err = scylladb.OpenBusinessInsightEvidenceRepo(startup, session, cfg.Keyspace, scopes)
 				return nil, err
 			})
 		if err != nil {
@@ -732,8 +741,41 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if denied, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, myScyllaFixtureProject); err == nil || len(denied.Runs) != 0 {
 			t.Fatal("v42 scoped census returned historical project data from another business domain")
 		}
-		admitted.Close()
 		t.Log("RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain")
+		const mixedDomainID = "cutover-insight-history"
+		call(http.MethodPut, "/api/business-domains?createOnly=true", domain.BusinessDomain{
+			ID: mixedDomainID, Name: "Scoped original and live Insight", Active: true, ViewerIDs: []int64{identity.User.ID},
+		}, nil, http.StatusOK)
+		call(http.MethodPut, "/api/projects/"+myScyllaFixtureProject+"/business-domain", map[string]string{
+			"businessDomainId": mixedDomainID, "reason": "Verify both Insight cohorts in a read-only business scope",
+		}, nil, http.StatusOK)
+		viewer := actor
+		viewer.AllowlistedAdmin = false
+		mixed, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, mixedDomainID, domain.AnalyticsFilter{}, viewer)
+		if err != nil || len(mixed.External) != 2 || !slices.Equal(mixed.Filter.ProjectIDs, []string{myScyllaFixtureProject}) {
+			t.Fatalf("v42 report did not combine the archived and live Insight observations: %v", err)
+		}
+		original, uploaded := 0, 0
+		for _, row := range mixed.External {
+			switch {
+			case row.SourceID == fixtureOriginalInsightSource && row.Value.ID == "handoff-record" && row.UserID == myScyllaFixtureUser:
+				original++
+			case row.SourceID == newSource.Source.ID && row.Value.ID == observation.ID && row.Value.ExternalExecutionID == observation.ExternalExecutionID:
+				uploaded++
+			}
+		}
+		if original != 1 || uploaded != 1 {
+			t.Fatal("v42 report changed the original observation identity or counted a replay twice")
+		}
+		window, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, mixedDomainID, domain.AnalyticsFilter{From: finished, To: finished}, viewer)
+		if err != nil || len(window.External) != 1 || window.External[0].SourceID != newSource.Source.ID {
+			t.Fatalf("v42 report did not apply the inclusive completion window across both cohorts: %v", err)
+		}
+		if denied, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, domainID, domain.AnalyticsFilter{}, viewer); err == nil || len(denied.External) != 0 {
+			t.Fatal("v42 report exposed Insight evidence outside the viewer's business domain")
+		}
+		admitted.Close()
+		t.Log("RECOMMISSION_CUTOVER_MIXED_INSIGHT verified archived and live observations once, retained revoked source history and isolated viewer scope")
 		runner.stop(t)
 		worker.stop(t)
 		api.stop(t)

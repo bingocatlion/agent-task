@@ -5,6 +5,7 @@ package scylladb
 import (
 	"context"
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/gocql/gocql"
@@ -57,12 +58,12 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		}
 		return results
 	}
+	proposalReady := proposal.version != 0
 	for attempts := 0; len(pending) > 0; {
 		candidates := distinctFixedAdmissionEnqueues(entries, pending)
 		width := int64(len(candidates))
 		current := proposal
-		proposal = fixedAdmissionHead{}
-		if current.version == 0 || fixedEnqueueHeadAtLimit(current, width) {
+		if !proposalReady || fixedEnqueueHeadAtLimit(current, width) {
 			if attempts == fixedAdmissionCASAttempts {
 				break
 			}
@@ -77,8 +78,12 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		}
 		if fixedEnqueueHeadAtLimit(current, width) {
 			started := timings.start()
-			pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+			_, unresolved, err := q.reconcileFixedEnqueue(ctx, runnerID, entries, pending, results)
 			timings.record(fixedEnqueueConflictStage, started)
+			pending = unresolved
+			if err != nil {
+				return fail(err)
+			}
 			return fail(ErrFixedAdmissionConflict)
 		}
 		next := current
@@ -113,8 +118,17 @@ func (q *FixedAdmissionQueue) enqueueBatchWithConfirmedHead(ctx context.Context,
 		// A rejected CAS did not publish any candidate. Resolve existing
 		// operations and retry only the entries still eligible to enqueue.
 		started = timings.start()
-		pending = q.resolveFixedEnqueueReplays(ctx, runnerID, entries, pending, results)
+		nextHead, unresolved, err := q.reconcileFixedEnqueue(ctx, runnerID, entries, pending, results)
 		timings.record(fixedEnqueueConflictStage, started)
+		pending = unresolved
+		if err != nil {
+			return fail(err)
+		}
+		if attempts == fixedAdmissionCASAttempts {
+			break
+		}
+		attempts++
+		proposal, proposalReady = nextHead, true
 	}
 	return fail(ErrFixedAdmissionConflict)
 }
@@ -141,37 +155,78 @@ func distinctFixedAdmissionEnqueues(entries []fixedAdmissionEnqueueEntry, pendin
 	return candidates
 }
 
-func (q *FixedAdmissionQueue) resolveFixedEnqueueReplays(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry,
+type fixedEnqueueRowKey struct {
+	kind int
+	id   string
+}
+
+type fixedEnqueueRow struct {
+	head fixedAdmissionHead
+	raw  []byte
+}
+
+// A rejected batch did not write. Read the counters and the relevant receipts
+// in one serial read of this Runner partition. A newer commit after the read
+// still has to pass the same conditional batch checks when we retry.
+func (q *FixedAdmissionQueue) reconcileFixedEnqueue(ctx context.Context, runnerID string, entries []fixedAdmissionEnqueueEntry,
 	pending []int, results []fixedAdmissionEnqueueResult,
-) []int {
-	var group sync.WaitGroup
+) (fixedAdmissionHead, []int, error) {
+	headKey := fixedEnqueueRowKey{kind: fixedAdmissionHeadKind}
+	keys := map[fixedEnqueueRowKey]bool{headKey: true}
 	for _, i := range pending {
-		group.Go(func() { results[i] = q.findFixedEnqueueReplay(ctx, runnerID, entries[i]) })
+		entry := entries[i]
+		keys[fixedEnqueueRowKey{kind: fixedAdmissionOperationKind, id: entry.op.String()}] = true
+		keys[fixedEnqueueRowKey{kind: fixedAdmissionTicketKind, id: entry.runID}] = true
 	}
-	group.Wait()
+	args := make([]any, 1, 1+2*len(keys))
+	args[0] = runnerID
+	for key := range keys {
+		args = append(args, key.kind, key.id)
+	}
+	statement := "SELECT kind,run_id,version,next_seq,occupied,receipt FROM " + q.table +
+		" WHERE runner_id=? AND (kind,sequence,run_id) IN (" + strings.Repeat("(?,0,?),", len(keys)-1) + "(?,0,?))"
+	iter := q.query(ctx, statement, args...).Consistency(gocql.LocalSerial).Iter()
+	rows := make(map[fixedEnqueueRowKey]fixedEnqueueRow, len(keys))
+	for {
+		var key fixedEnqueueRowKey
+		var row fixedEnqueueRow
+		if !iter.Scan(&key.kind, &key.id, &row.head.version, &row.head.sequence, &row.head.occupied, &row.raw) {
+			break
+		}
+		if _, duplicate := rows[key]; duplicate || !keys[key] {
+			_ = iter.Close()
+			return fixedAdmissionHead{}, pending, errFixedAdmissionCorrupt
+		}
+		rows[key] = row
+	}
+	if err := iter.Close(); err != nil {
+		return fixedAdmissionHead{}, pending, catalogFailure(ctx, "could not reconcile ScyllaDB fixed admission enqueue")
+	}
+
 	unresolved := pending[:0]
 	for _, i := range pending {
-		if results[i].ticket.RunID == "" && results[i].err == nil {
+		entry := entries[i]
+		if row, ok := rows[fixedEnqueueRowKey{kind: fixedAdmissionOperationKind, id: entry.op.String()}]; ok {
+			proof, err := decodeFixedAdmissionOperation(row.raw, runnerID, entry.op, row.head.version)
+			ticket, err := checkFixedEnqueueReplay(proof, entry.runID, err)
+			results[i] = fixedAdmissionEnqueueResult{ticket: ticket, err: err}
+		} else if row, ok := rows[fixedEnqueueRowKey{kind: fixedAdmissionTicketKind, id: entry.runID}]; ok {
+			_, err := decodeFixedAdmissionTicket(row.raw, runnerID, entry.runID, row.head.version)
+			if err == nil {
+				err = ErrFixedAdmissionConflict
+			}
+			results[i].err = err
+		} else {
 			unresolved = append(unresolved, i)
 		}
 	}
-	return unresolved
-}
-
-func (q *FixedAdmissionQueue) findFixedEnqueueReplay(ctx context.Context, runnerID string, entry fixedAdmissionEnqueueEntry) fixedAdmissionEnqueueResult {
-	proof, found, err := q.readOperation(ctx, runnerID, entry.op)
-	if err == nil && !found {
-		_, found, err = q.ReadTicket(ctx, runnerID, entry.runID)
-		if err == nil && !found {
-			return fixedAdmissionEnqueueResult{}
-		}
-		if err == nil {
-			// The original operation can commit between our two probes.
-			proof, _, err = q.readOperation(ctx, runnerID, entry.op)
+	if len(unresolved) > 0 {
+		if row, ok := rows[headKey]; ok {
+			head, err := decodeFixedAdmissionHead(row.head, row.raw)
+			return head, unresolved, err
 		}
 	}
-	ticket, err := checkFixedEnqueueReplay(proof, entry.runID, err)
-	return fixedAdmissionEnqueueResult{ticket: ticket, err: err}
+	return fixedAdmissionHead{}, unresolved, nil
 }
 
 func (q *FixedAdmissionQueue) finishFixedEnqueueBatch(ctx context.Context, entries []fixedAdmissionEnqueueEntry, pending []int,

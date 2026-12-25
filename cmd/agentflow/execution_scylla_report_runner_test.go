@@ -71,6 +71,12 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 		secrets := append(slices.Clone(f.cli.secrets), password, bootstrap, f.recommissionRunnerSession)
 		redact := reverseHandoffFixtureRedactor(secrets)
 		process := startCutoverFixtureProcess(t, command, redact)
+		awaitCutoverFixture(t, ctx, "the real Runner renewing its original HTTP session", func() bool {
+			process.runningLog(t)
+			current, found := stores.runners.Runner(runnerID)
+			return found && current.SessionTokenHash == machine.SessionTokenHash && current.SessionExpiresAt != nil &&
+				current.SessionExpiresAt.After(*machine.SessionExpiresAt)
+		})
 		scriptID, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
 		if err != nil {
 			t.Fatal(err)
@@ -182,9 +188,13 @@ func readScyllaReportRunnerSettlement(t *testing.T, ctx context.Context, stores 
 		t.Fatal(err)
 	}
 	var script, cleanup domain.RunnerTask
-	for _, task := range stores.tasks.RunnerTasks() {
-		if task.RunID != run.ID {
+	for _, summary := range stores.tasks.RunnerTasks() {
+		if summary.RunID != run.ID {
 			continue
+		}
+		task, found := stores.tasks.RunnerTask(summary.ID)
+		if !found || task.RunID != run.ID {
+			t.Fatal("could not read the exact Runner task behind its summary")
 		}
 		switch {
 		case task.ID == scriptID && script.ID == "":
@@ -195,8 +205,8 @@ func readScyllaReportRunnerSettlement(t *testing.T, ctx context.Context, stores 
 			t.Fatal("the settled Run contains an unexpected task")
 		}
 	}
-	script, scriptEvents := verifyScyllaReportRunnerResult(t, stores, run, script.ID, "stdout", "hello")
-	cleanup, cleanupEvents := verifyScyllaReportRunnerResult(t, stores, run, cleanup.ID, "system", "run sandbox and workspace removed")
+	scriptEvents := verifyScyllaReportRunnerResult(t, stores, run, script, "stdout", "hello")
+	cleanupEvents := verifyScyllaReportRunnerResult(t, stores, run, cleanup, "system", "run sandbox and workspace removed")
 	body, err := json.Marshal([]any{run, script, scriptEvents, cleanup, cleanupEvents})
 	if err != nil {
 		t.Fatal(err)
@@ -204,20 +214,19 @@ func readScyllaReportRunnerSettlement(t *testing.T, ctx context.Context, stores 
 	return body
 }
 
-func verifyScyllaReportRunnerResult(t *testing.T, stores scyllaRunStores, run domain.Run, id, eventType, output string,
-) (domain.RunnerTask, []domain.RunnerTaskEvent) {
+func verifyScyllaReportRunnerResult(t *testing.T, stores scyllaRunStores, run domain.Run, task domain.RunnerTask, eventType, output string,
+) []domain.RunnerTaskEvent {
 	t.Helper()
-	task, found := stores.tasks.RunnerTask(id)
-	if !found || id == "" || task.RunID != run.ID || task.RunnerID != run.ExecutionContext.ExecutionRunnerID ||
+	if task.ID == "" || task.RunID != run.ID || task.RunnerID != run.ExecutionContext.ExecutionRunnerID ||
 		task.Attempt != 1 || task.Status != domain.RunnerTaskSuccess || task.ExitCode == nil || *task.ExitCode != 0 ||
 		strings.TrimSpace(task.Result) != output {
 		t.Fatalf("missing successful Runner receipt with expected %q result", eventType)
 	}
-	events := stores.tasks.RunnerTaskEvents(id)
+	events := stores.tasks.RunnerTaskEvents(task.ID)
 	if !slices.ContainsFunc(events, func(event domain.RunnerTaskEvent) bool {
 		return event.Type == eventType && strings.TrimSpace(event.Data) == output
 	}) {
 		t.Fatalf("missing persisted Runner event %q", eventType)
 	}
-	return task, events
+	return events
 }

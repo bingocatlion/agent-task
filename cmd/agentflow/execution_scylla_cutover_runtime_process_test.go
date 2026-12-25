@@ -738,10 +738,20 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		}) {
 			t.Fatalf("v42 scoped census did not isolate the historical Run: %v", err)
 		}
-		if denied, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, myScyllaFixtureProject); err == nil || len(denied.Runs) != 0 {
+		if !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == historicalRunID && rev.Status == "succeeded"
+		}) || len(proof.ArchivedRuns) != 2 || !slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == myScyllaFixtureRun && rev.Status == "succeeded"
+		}) || slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == "run-sc-"+originalAddress || rev.RunID == historicalRunID
+		}) {
+			t.Fatal("v42 did not keep the original Run and the same-project native Run in their verified cohorts")
+		}
+		if denied, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, myScyllaFixtureProject); err == nil || len(denied.Runs)+len(denied.ArchivedRuns) != 0 {
 			t.Fatal("v42 scoped census returned historical project data from another business domain")
 		}
 		t.Log("RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain")
+		t.Log("RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias")
 		const mixedDomainID = "cutover-insight-history"
 		call(http.MethodPut, "/api/business-domains?createOnly=true", domain.BusinessDomain{
 			ID: mixedDomainID, Name: "Scoped original and live Insight", Active: true, ViewerIDs: []int64{identity.User.ID},

@@ -54,11 +54,11 @@ func (r *BusinessInsightEvidenceRepo) readCutoverInsightHistory(ctx context.Cont
 	}
 	for _, project := range projects {
 		if project.id == r.cutover.handoff.Stage.ProjectID {
-			history, err := r.cutover.readProjectArchive(ctx, project.id)
+			archive, err := r.cutover.readProjectArchive(ctx, project.id)
 			if err != nil {
 				return zero, errors.Join(errBusinessInsightUnavailable, err)
 			}
-			return history, nil
+			return archive.history, nil
 		}
 	}
 	return zero, nil

@@ -26,10 +26,12 @@ var errBusinessReportRunLimit = apperr.New(apperr.Unavailable, "项目超出单�
 
 // BusinessReportRunCatalogSnapshot covers original Run command coordinates in
 // one current authorized project. Seals and deletions remain represented.
-// A command's presence does not establish its delivery or provider evidence.
+// ArchivedRuns contains settled roots from the verified cutover import.
+// Provider attribution is evaluated separately.
 type BusinessReportRunCatalogSnapshot struct {
-	ProjectID string
-	Runs      []BusinessReportRunRevision
+	ProjectID    string
+	Runs         []BusinessReportRunRevision
+	ArchivedRuns []BusinessReportRunRevision
 }
 
 type BusinessReportRunRevision struct {
@@ -89,13 +91,27 @@ func (r *BusinessReportRunCatalogRepo) ReadBusinessReportRunCatalog(ctx context.
 	if err != nil {
 		return zero, err
 	}
+	var archived []BusinessReportRunRevision
+	if r.cutover != nil {
+		original, err := r.cutover.readOriginalRuns(ctx, projectID)
+		if err != nil {
+			return zero, err
+		}
+		archived = make([]BusinessReportRunRevision, 0, len(original))
+		for _, value := range original {
+			run := value.run
+			archived = append(archived, BusinessReportRunRevision{
+				RunID: run.ID, IssueID: run.ExecutionContext.IssueID, Status: run.Status, State: commandActive, Version: value.version,
+			})
+		}
+	}
 	if err := r.revalidateProject(ctx, projectID, before); err != nil {
 		return zero, err
 	}
 	if err := r.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
 		return zero, err
 	}
-	result := BusinessReportRunCatalogSnapshot{ProjectID: projectID, Runs: make([]BusinessReportRunRevision, 0, len(before))}
+	result := BusinessReportRunCatalogSnapshot{ProjectID: projectID, Runs: make([]BusinessReportRunRevision, 0, len(before)), ArchivedRuns: archived}
 	for _, run := range before {
 		result.Runs = append(result.Runs, run.result)
 	}

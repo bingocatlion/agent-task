@@ -92,7 +92,8 @@ PREVIOUS = {"catalog": "bootstrap", "apply": "catalog", "verify": "apply",
             "recommission-stage-work": "recommission-worker-check", "recommission-seal-work": "recommission-stage-work",
             "cutover-catalog": "recommission-seal-work", "cutover-authorize": "cutover-catalog",
             "cutover-verify": "cutover-authorize", "cutover-overgrant": "cutover-verify",
-            "cutover-runtime": "cutover-overgrant"}
+            "cutover-runtime": "cutover-overgrant", "cutover-report-install": "cutover-runtime",
+            "cutover-report-verify": "cutover-report-install", "cutover-report-reopen": "cutover-report-verify"}
 JOURNAL = "mantis_execution_mysql_project_restore"
 JOURNAL_SCOPES = {"isolated-settled-project-worker-restore-prepared", "isolated-settled-project-worker-restore-committed"}
 TABLES = ("mantis_execution_projects", JOURNAL)
@@ -670,7 +671,7 @@ client_encryption_options:
         else:
             require(all(self.state[key] == value for key, value in evidence.items()), "fixture v29 installation changed")
             evidence["cutover_sha256"], plan = check_cutover(output, journal_id, batch, previous)
-            if phase in ("cutover-overgrant", "cutover-runtime"):
+            if phase in ("cutover-overgrant", "cutover-runtime") or phase.startswith("cutover-report-"):
                 require(evidence["cutover_sha256"] == self.state.get("cutover_sha256"),
                         "fixture verified v29 authorization changed")
                 evidence["runtime_tables"] = runtime_tables(plan)
@@ -734,6 +735,7 @@ client_encryption_options:
         require(auditor[1] != restorer[1], "auditor and restorer credentials must be independent")
         recommission = phase.startswith("recommission-")
         cutover = phase.startswith("cutover-")
+        report_directory = phase.startswith("cutover-report-")
         decision = None
         if phase in ("recommission-authorize", "recommission-verify"):
             decision = (DECISION, setting(DECISION_PASSWORD, GO_SECRET))
@@ -743,11 +745,11 @@ client_encryption_options:
             worker = (WORKER, setting(WORKER_PASSWORD, GO_SECRET))
             require(worker[1] not in (auditor[1], restorer[1]), "Worker credentials must be independent")
         signer = None
-        if phase in ("cutover-authorize", "cutover-verify", "cutover-overgrant", "cutover-runtime"):
+        if phase in ("cutover-authorize", "cutover-verify", "cutover-overgrant", "cutover-runtime") or report_directory:
             signer = (CUTOVER, setting(CUTOVER_PASSWORD, GO_SECRET))
             require(signer[1] not in (auditor[1], restorer[1], worker[1]), "cutover credentials must be independent")
         runtime = {}
-        if phase in ("cutover-overgrant", "cutover-runtime"):
+        if phase in ("cutover-overgrant", "cutover-runtime") or report_directory:
             runtime = {CUTOVER_API: setting(CUTOVER_API_PASSWORD, GO_SECRET),
                        CUTOVER_WORKER: setting(CUTOVER_WORKER_PASSWORD, GO_SECRET)}
             require(len({auditor[1], restorer[1], worker[1], signer[1], *runtime.values()}) == 6,
@@ -765,13 +767,17 @@ client_encryption_options:
         installing = dict(retired, **{ADMIN: (True, True)})
         signing = dict(retired, **{CUTOVER: (False, True)})
         active = {**retired, **dict.fromkeys(runtime, (False, True))}
+        offline = {**retired, **dict.fromkeys(runtime, (False, False))}
+        report_installing = {**offline, ADMIN: (True, True)}
         before, after = {"catalog": (closed, catalog), "apply": (catalog, apply), "verify": (apply, verify),
                          "recommission-catalog": (verify, install), "recommission-authorize": (install, authorize),
                          "recommission-verify": (authorize, verify), "recommission-worker-check": (verify, commissioned),
                          "recommission-stage-work": (commissioned, staging), "recommission-seal-work": (staging, commissioned),
                          "cutover-catalog": (commissioned, installing), "cutover-authorize": (installing, signing),
                          "cutover-verify": (signing, retired),
-                         "cutover-overgrant": (retired, active), "cutover-runtime": (active, active)}[phase]
+                         "cutover-overgrant": (retired, active), "cutover-runtime": (active, active),
+                         "cutover-report-install": (active, report_installing), "cutover-report-verify": (report_installing, offline),
+                         "cutover-report-reopen": (offline, active)}[phase]
         release = 28 if decision or worker else (26 if phase == "catalog" else 27)
         self.ready("product", auditor)
         self.step = "admitting original fixture role and catalog state"
@@ -825,6 +831,12 @@ client_encryption_options:
             self.cql(f"REVOKE MODIFY ON TABLE {KEYSPACE}.{CUTOVER_TABLE} FROM {CUTOVER_API};")
             for role, tables in expected.items():
                 self.exact_grants(role, tables)
+        elif report_directory:
+            for role, tables in expected.items():
+                self.exact_grants(role, tables)
+            for role in (ADMIN, *runtime):
+                if before[role] != after[role]:
+                    self.cql(f"ALTER ROLE {role} WITH LOGIN={str(after[role][1]).lower()};")
         elif phase == "cutover-catalog":
             self.exact_grants(WORKER)
             self.roles({WORKER: (False, True)}, of=WORKER)
@@ -868,13 +880,16 @@ client_encryption_options:
             require(self.cutover_evidence(phase, auditor) == evidence, "fixture cutover evidence changed across maintenance")
         login = {"catalog": admin, "apply": restorer, "recommission-catalog": admin,
                  "recommission-authorize": decision, "recommission-worker-check": worker,
-                 "recommission-stage-work": admin, "cutover-catalog": admin, "cutover-authorize": signer}.get(phase)
+                 "recommission-stage-work": admin, "cutover-catalog": admin, "cutover-authorize": signer,
+                 "cutover-report-install": admin}.get(phase)
         if login is not None:
             self.identity(login)
         if worker and not cutover:
             self.exact_grants(WORKER, credentials=worker)
             self.roles({WORKER: (False, True)}, worker, of=WORKER)
         for role, password in runtime.items():
+            if not after[role][1]:
+                continue
             credentials = (role, password)
             self.identity(credentials)
             self.exact_grants(role, expected[role], credentials=credentials)
@@ -886,7 +901,10 @@ client_encryption_options:
                   "cutover-catalog": [restorer, worker], "cutover-authorize": [admin, restorer, worker],
                   "cutover-verify": [admin, restorer, worker, signer],
                   "cutover-overgrant": [admin, restorer, worker, signer],
-                  "cutover-runtime": [admin, restorer, worker, signer]}
+                  "cutover-runtime": [admin, restorer, worker, signer],
+                  "cutover-report-install": [restorer, worker, signer, *runtime.items()],
+                  "cutover-report-verify": [admin, restorer, worker, signer, *runtime.items()],
+                  "cutover-report-reopen": [admin, restorer, worker, signer]}
         for credentials in denied[phase]:
             require(self.cql("SELECT host_id FROM system.local;", credentials=credentials, allow_failure=True),
                     "retired fixture credential did not return an explicit authentication refusal")

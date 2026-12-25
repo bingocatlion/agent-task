@@ -1,0 +1,93 @@
+{
+  "status": "verified-read-only-scylladb-cutover-business-report-catalog-plan",
+  "run_id": 51839928558,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51839928558",
+  "workflow_commit": "ff26e1d8556e48ec79dfd952953ad93ba2d02670",
+  "source_commit": "b64629ca259c38175a1bf09923f8dd7153624019",
+  "jobs": {
+    "report-history": 160268108270,
+    "historical-insight-mongodb-compatibility": 160268108719
+  },
+  "artifacts": {
+    "scylla-report-history-receipts": {
+      "id": 17870216406,
+      "sha256": "sha256:8b3ccfe39c9d39409b74f308582a8b5cb256e3a60cf1735c49ed7a5c49e069e7"
+    },
+    "mongodb-historical-insight-compatibility": {
+      "id": 17869992010,
+      "sha256": "sha256:f43fbadddfd4a2591ce8a1d587ef4655f679150a2caf52133fbc778b602e6f8f"
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "60925bb9c80159724410c49f0b502c2d45100707e1b79f0f17a3d2e561e216d5",
+    "mantis-runner": "76fc3c208973696f80aff57a35e332b13e408447219f6cf28bd9b02e1758fd33",
+    "agentflow.test": "772a19207b4863bab353be6a448db4c116573caf569c0eb184c3ea5afa15ed76",
+    "workload.test": "34e9ffcda824e84c84121c8826a9ee018bd79d400733412dff96606b4954244f"
+  },
+  "fixtures": {
+    "fixture": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY verified"
+      ],
+      "test_sha256": "7f1a6dfa64254e09a6f90416133dcd5ae870ea1ab94d2637ae070fdd7ba75ddf",
+      "cleanup_sha256": "04ebc2d8bda3967a3a8558a27549520a87ea2e3e33a5711153fb2f536979407a",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY_ABORT verified",
+        "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+      ],
+      "test_sha256": "91991ecaf4683f7953d4c2cd76b374fa2b7de4a8a560e73ec480f313d490288b",
+      "cleanup_sha256": "2f6ba58dfa311bd0a7960d4720708f530aa43cf12b96a604176f964e3c7c95e2",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-authorize": {
+      "verified_markers": [
+        "SCYLLA_REPORT_REVERSE_INSIGHT verified",
+        "SCYLLA_REPORT_REVERSE_RECONCILIATION verified",
+        "SCYLLA_REPORT_RETURN_POST_WRITE verified",
+        "SCYLLA_REPORT_RETURN_RESTORE verified",
+        "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
+        "RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect",
+        "RECOMMISSION_CUTOVER_OVERGRANT verified API refusal before serving or heartbeat with excess v29 journal MODIFY",
+        "RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart",
+        "RECOMMISSION_CUTOVER_REPORT_CATALOG_PLAN verified exact v29 history, 13 pending releases, wrong-digest refusal and no heartbeat",
+        "RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences",
+        "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart"
+      ],
+      "test_sha256": "f3207e62f2c5f48e92daa7d16a67e1e67db28080abb8099073f20c28aa8da3f3",
+      "cleanup_sha256": "41d6332422bf3824feb78f225b69d08438c7c821c053f06215c73435fbc90ed5",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "topology": "two independent MySQL 8.4 databases and authenticated TLS ScyllaDB RF1 with a native Linux ARM64 Runner",
+  "proven": [
+    "v29 report catalog planner reuses the independently authorized API admission and keeps the 29 existing audit rows",
+    "v30 through v42 remain pending and the planner rejects a mismatching authorization without a heartbeat",
+    "closed restored project v27 with exact report and Insight history",
+    "approved v28 Worker role with a pinned Run and unchanged Runner session identity",
+    "v29 ordinary API and Worker restart under both frozen MySQL fences",
+    "original report settlement read through the ordinary API",
+    "new dispatch, script, artifacts, approval, cancellation, and original dispatch identity after restart",
+    "runtime overgrant refused before API listener and heartbeat"
+  ],
+  "mongodb_historical_insight": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "verdict": "route_assertions_passed",
+    "test_summary_sha256": "65780792b1d3be53dc12dc7088e1e1473bd4e787919ad194ceebd82b120a30b0",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "remaining": [
+    "authorized installation, backfill and runtime activation of the v30 through v42 report catalog",
+    "ordinary business-domain report aggregation with imported and native evidence",
+    "whole-repository coverage and final integrated physical acceptance"
+  ]
+}

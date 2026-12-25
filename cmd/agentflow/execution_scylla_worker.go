@@ -63,8 +63,13 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 	if scyllaCutoverRuntimeConfigured() {
 		var worker scyllaworker.Service
 		var cleanup func()
+		var version int
 		session, err := openScyllaCutoverRuntime(startup, config, "worker", func(ctx context.Context, session *gocql.Session) (func(), error) {
-			var err error
+			audit, err := scylladb.AuditCatalog(ctx, session, config.Keyspace)
+			if err != nil {
+				return nil, err
+			}
+			version = audit.Version
 			worker, err = openScyllaExecutionWorker(ctx, session, config.Keyspace, false)
 			if err != nil {
 				return nil, err
@@ -81,7 +86,7 @@ func runScyllaExecutionWorker(ctx context.Context, concurrency int) error {
 		}
 		defer session.Close()
 		defer cleanup()
-		return run(worker, scyllaCutoverCatalogVersion)
+		return run(worker, version)
 	}
 	if scyllaRecommissionWorkerConfigured() {
 		stores, err := startScyllaRecommissionWorker(startup, config, instance)

@@ -12,7 +12,7 @@ import (
 )
 
 // PlanCutoverBusinessReportCatalog reports the exact pending business report
-// releases inside a verified v29 admission callback. It performs no CQL writes
+// releases inside a verified cutover admission callback. It performs no CQL writes
 // and does not grant installation or runtime authority for the resulting plan.
 func PlanCutoverBusinessReportCatalog(ctx context.Context, session *gocql.Session, keyspace string) (executionstorage.Audit, error) {
 	baseline, ok := cutoverRuntimeAudit(ctx, session, keyspace)
@@ -31,12 +31,11 @@ func PlanCutoverBusinessReportCatalog(ctx context.Context, session *gocql.Sessio
 }
 
 func readCutoverBusinessReportCatalogPlan() ([]catalogMigration, error) {
-	plan, err := readProjectCutoverCatalogPlan()
+	plan, err := readCutoverBusinessDomainPlan()
 	if err != nil {
 		return nil, err
 	}
 	for _, extend := range []func([]catalogMigration) ([]catalogMigration, error){
-		appendBusinessDomainCatalogRelease,
 		extendBusinessDomainAssignmentCatalogPlan,
 		extendBusinessReportProjectCatalogPlan,
 		extendBusinessReportIssueCatalogPlan,

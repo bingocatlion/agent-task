@@ -23,10 +23,16 @@ func TestMySQLScyllaCutoverRuntimeCredentials(t *testing.T) {
 	for name := range settings {
 		t.Setenv(name, "")
 	}
+	t.Setenv(scyllaCutoverBusinessDigest, "")
 	t.Setenv(scyllaReturnAuditorPasswordEnv, settings[scyllaReturnAuditorPasswordEnv])
 	if scyllaCutoverRuntimeConfigured() {
 		t.Fatal("auditor credentials selected the v29 runtime")
 	}
+	t.Setenv(scyllaCutoverBusinessDigest, strings.Repeat("b", 64))
+	if !scyllaCutoverRuntimeConfigured() {
+		t.Fatal("report directory receipt alone fell through to ordinary runtime configuration")
+	}
+	t.Setenv(scyllaCutoverBusinessDigest, "")
 	for _, name := range []string{authorization, scyllaCutoverRuntimeEnv + "USERNAME", scyllaCutoverRuntimeEnv + "PASSWORD", scyllaCutoverRuntimeEnv + "AUDITOR_USERNAME"} {
 		t.Setenv(name, settings[name])
 		if !scyllaCutoverRuntimeConfigured() {
@@ -56,6 +62,12 @@ func TestMySQLScyllaCutoverRuntimeCredentials(t *testing.T) {
 	t.Setenv(authorization, strings.Repeat("A", 64))
 	reject(cfg, authorization)
 	t.Setenv(authorization, settings[authorization])
+	t.Setenv(scyllaCutoverBusinessDigest, "private-invalid-receipt")
+	reject(cfg, scyllaCutoverBusinessDigest)
+	t.Setenv(scyllaCutoverBusinessDigest, strings.Repeat("b", 64))
+	if err := validateScyllaCutoverRuntime(cfg); err != nil {
+		t.Fatal(err)
+	}
 	reject(scylladb.ConnectionConfig{Username: "private-ordinary-role"}, "dedicated credentials")
 	for _, name := range []string{scyllaHandoffWorkerEnv + "USERNAME", scyllaCutoverDecisionPasswordEnv, "AGENTFLOW_MYSQL_DSN"} {
 		t.Setenv(name, "private-conflict")

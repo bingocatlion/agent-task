@@ -522,7 +522,7 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 			reportMySQLNativeFamilyFixtureProgress(t, store, original.ID, middleID, leafID)
 		}
 	}()
-	childWaiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "waiting", mysqlFamilyGate, "waiting_approval", false)
+	childWaiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "waiting", mysqlFamilyGate, "waiting_approval", false, original.ID)
 	t.Log("mongo_native_family_sql_worker_business_phase=child-waiting-approval")
 	childGate := childWaiting.Nodes[mysqlFamilyGate]
 	childDecision := domain.HumanDecision{NodeID: childGate.NodeID, Context: "native child approved through the dedicated API",
@@ -627,13 +627,15 @@ func reportMySQLNativeFamilyFixtureProgress(t *testing.T, store *repo.Store, roo
 	tasks := store.RunnerTasks()
 	for _, entry := range []struct{ role, id, node string }{
 		{"root", rootID, mysqlFamilyPrepare},
+		{"delegate", rootID, mysqlFamilyDelegate},
 		{"middle", middleID, mysqlFamilyDelegate},
 		{"leaf", leafID, mysqlFamilyCheck},
 	} {
 		run, _ := store.RunState(entry.id)
-		nodeStatus := ""
+		var nodeStatus, reason string
 		if node := run.Nodes[entry.node]; node != nil {
 			nodeStatus = node.Status
+			reason = node.Error
 		}
 		taskStatus := ""
 		for _, task := range tasks {
@@ -642,8 +644,27 @@ func reportMySQLNativeFamilyFixtureProgress(t *testing.T, store *repo.Store, roo
 				break
 			}
 		}
-		t.Logf("mongo_family_api_business_progress=%s:%s:%s:%s generation=%d",
-			entry.role, state(run.Status), state(nodeStatus), state(taskStatus), run.Generation)
+		t.Logf("mongo_family_api_business_progress=%s:%s:%s:%s generation=%d reason=%s",
+			entry.role, state(run.Status), state(nodeStatus), state(taskStatus), run.Generation, mysqlNativeFamilyNodeFailure(reason))
+	}
+}
+
+func mysqlNativeFamilyNodeFailure(message string) string {
+	switch {
+	case message == "":
+		return "none"
+	case strings.Contains(message, runstore.ErrRunChildConflict.Error()):
+		return "child_conflict"
+	case strings.Contains(message, runstore.ErrRunLeaseLost.Error()):
+		return "run_lease"
+	case strings.Contains(message, "child LOOP requires the active parent lease and frozen sandbox"):
+		return "parent_lease_or_sandbox"
+	case strings.Contains(message, "当前项目可用的子 LOOP 不存在"):
+		return "child_definition_missing"
+	case strings.Contains(message, "fixed Runner feature") || strings.Contains(message, engine.ErrFixedRunnerFeatureUnavailable.Error()):
+		return "runner_requirements"
+	default:
+		return mysqlNativeFamilyBusinessError("", message)
 	}
 }
 
@@ -726,7 +747,9 @@ func assertMySQLNativeFamilyApprovalArtifact(t *testing.T, ctx context.Context, 
 	}
 }
 
-func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string, requireReleasedLease bool) domain.Run {
+func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, store *repo.Store, runID, status, nodeID, nodeStatus string,
+	requireReleasedLease bool, ancestorIDs ...string,
+) domain.Run {
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(75 * time.Millisecond)
@@ -740,6 +763,12 @@ func awaitMySQLNativeFamilyFixtureRun(t *testing.T, parent context.Context, stor
 		}
 		if domain.TerminalRunStatus(run.Status) || node != nil && node.Status == "failed" {
 			t.Fatalf("dedicated SQL Worker settled before %s/%s: run=%s node=%+v", status, nodeStatus, run.Status, node)
+		}
+		for _, ancestorID := range ancestorIDs {
+			ancestor, _ := store.RunState(ancestorID)
+			if domain.TerminalRunStatus(ancestor.Status) {
+				t.Fatal("ancestor settled before the required child state")
+			}
 		}
 		select {
 		case <-ctx.Done():

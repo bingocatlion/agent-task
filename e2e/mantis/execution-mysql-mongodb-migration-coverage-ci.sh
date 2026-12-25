@@ -544,7 +544,9 @@ native_family_business_progress = []
 native_family_state = r"(missing|queued|leased|pending|pending_input|running|waiting|waiting_approval|success|succeeded|failed|canceled|cancelled|expired|skipped|other)"
 native_family_progress = re.compile(
     r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_api_business_progress="
-    rf"(root|middle|leaf):{native_family_state}:{native_family_state}:{native_family_state} generation=(\d+)\s*"
+    rf"(root|delegate|middle|leaf):{native_family_state}:{native_family_state}:{native_family_state} generation=(\d+) "
+    r"reason=(none|child_conflict|run_lease|parent_lease_or_sandbox|child_definition_missing|runner_requirements|"
+    r"sql_permission|sql_lock|authority|project_archived|other)\s*"
 )
 native_family_business_phases = []
 expected_native_family_business_phases = ["worker-ready", "catalog-published", "runner-registered", "runner-shared",
@@ -656,9 +658,9 @@ with (directory / "test.jsonl").open() as stream:
             if native_family_handoff and (match := native_family_worker_start_phase.fullmatch(output)):
                 native_family_worker_start_phases.append(match[1])
             if native_family_handoff and (match := native_family_progress.fullmatch(output)):
-                kind, run, node, task, generation = match.groups()
+                kind, run, node, task, generation, reason = match.groups()
                 native_family_business_progress.append(
-                    {"run_kind": kind, "status": run, "node": node, "task": task, "generation": int(generation)}
+                    {"run_kind": kind, "status": run, "node": node, "task": task, "generation": int(generation), "reason": reason}
                 )
             if native_family_handoff and (match := re.fullmatch(
                 r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_api_business_http="

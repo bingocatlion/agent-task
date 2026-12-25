@@ -79,18 +79,29 @@ func TestMySQLScyllaProjectMigrationOffline(t *testing.T) {
 	}
 	candidate := scylladb.MySQLScyllaCandidate{Administrator: scyllaConfig, Stager: config["STAGE_USERNAME"], Reader: config["VERIFY_USERNAME"]}
 	artifact := seedMySQLScyllaProjectFixture(t, srcAdmin, admin, candidate)
+	reportHistory := os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY") == "1"
+	if reportHistory {
+		seedMySQLScyllaReportHistory(t, srcAdmin)
+	}
 	candidateID, err := scylladb.IdentifyMySQLScyllaCandidate(ctx, candidate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := executionstorage.PlanMySQLMongoProjectExport(ctx, srcReader, myScyllaFixtureProject)
+	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, srcReader, myScyllaFixtureProject,
+		scylladb.MySQLScyllaReportExportHistory(reportHistory))
 	if err != nil || plan.OriginalRunID != myScyllaFixtureRun || plan.Counts.PresentDispatches != 1 ||
 		plan.Counts.SealedDispatches != 1 || plan.Counts.DeletedDispatches != 1 || plan.Counts.Events != 3 ||
 		plan.Counts.Logs != 1 || plan.Counts.Telemetry != 1 || plan.Counts.Artifacts != 2 {
 		t.Fatalf("unexpected original export proof: %+v %v", plan, err)
 	}
+	if reportHistory && (plan.MRHistoryVersion != executionstorage.MySQLMongoMRRepositoryAnchorsVersion ||
+		plan.InsightHistoryVersion != executionstorage.MySQLMongoInsightHistoryVersion ||
+		plan.IssueRosterVersion != executionstorage.MySQLMongoIssueReportHistoryVersion || plan.Counts.MRHistoryRows != 1 ||
+		plan.Counts.MRRepositoryAnchors != 1 || plan.Counts.InsightHistoryRows != 1 || plan.Counts.IssueRosterRows != 1) {
+		t.Fatalf("missing original MySQL report evidence: %+v", plan)
+	}
 	intent := scylladb.MySQLScyllaProjectMigration{BatchID: "scylla-offline-test", ProjectID: plan.ProjectID,
-		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: candidateID}
+		SourceIdentitySHA256: plan.SourceIdentitySHA256, SourceSHA256: plan.SourceSHA256, TargetIdentitySHA256: candidateID, ReportHistory: reportHistory}
 	cli := newMySQLScyllaFixtureCLI(t, config)
 	if cli != nil {
 		cli.assertPlanAndIdentity(t, plan, intent)
@@ -175,6 +186,13 @@ func TestMySQLScyllaProjectMigrationOffline(t *testing.T) {
 	if verified, err := verify(intent); err != nil || verified != receipt {
 		t.Fatalf("independent verification changed the original receipt: %+v %v", verified, err)
 	}
+	if reportHistory {
+		withoutHistory := intent
+		withoutHistory.ReportHistory = false
+		if result, err := verify(withoutHistory); err == nil || result.Kind != "" {
+			t.Fatalf("verification accepted a changed archive profile: %+v %v", result, err)
+		}
+	}
 	if cli != nil {
 		cli.assertExactReplay(t, intent, first.rawJSON)
 		cli.assertRuntimeBlocked(t)
@@ -221,6 +239,26 @@ func TestMySQLScyllaProjectMigrationOffline(t *testing.T) {
 	if verified, err := verify(intent); err != nil || verified != receipt {
 		t.Fatalf("restoring original bytes did not restore verification: %+v %v", verified, err)
 	}
+	if reportHistory {
+		t.Log("SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay")
+	}
+}
+
+func seedMySQLScyllaReportHistory(t *testing.T, source *sql.DB) {
+	t.Helper()
+	const repository = "scylla-report-history-repository"
+	const remote = "https://reviews.example.test/team/code"
+	const key = "gitlab:reviews.example.test/team/code"
+	const review = remote + "/-/merge_requests/7"
+	mysqlExecFixture(t, source, `INSERT INTO repositories (id,project_id,name,payload)
+		VALUES (?,?,'Original code',JSON_OBJECT('id',?,'projectId',?,'provider','https','cloneUrl',?,'webUrl',?))`,
+		repository, myScyllaFixtureProject, repository, myScyllaFixtureProject, remote+".git", remote)
+	mysqlExecFixture(t, source, `UPDATE issues SET payload=JSON_OBJECT('id',id,'projectId',project_id,'status','done',
+		'deliveryMrs',JSON_ARRAY(JSON_OBJECT('project',?,'iid',7,'repositoryId',?,'url',?))) WHERE id=?`,
+		key, repository, review, myScyllaFixtureIssue)
+	mysqlExecFixture(t, source, `INSERT INTO mr_delivery_states (mr_project,mr_iid,issue_id,mr_url,state,target_branch,merged_at)
+		VALUES (?,7,?,?,'merged','main','2026-10-03 09:01:02.345')`, key, myScyllaFixtureIssue, review)
+	seedMySQLMongoHandoffInsight(t, source, myScyllaFixtureProject)
 }
 
 func seedMySQLScyllaProjectFixture(t *testing.T, source *sql.DB, scylla *gocql.Session, candidate scylladb.MySQLScyllaCandidate) []byte {

@@ -86,4 +86,10 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 
 汇总从选定库读取当前授权范围、完整运行和需求清册，以及实测 MR 与 Insight 证据。执行和交付采用共享口径。查询窗口外的早期尝试继续参与交付用时。凭据或归属发生变化、来源证据缺失或者历史迁入范围无法证明时，整次查询返回不可用。
 
-冻结流程的阶段、节点标签和版本随脱敏证据保留。阶段投影已通过 ScyllaDB 与 MongoDB 专项。新 API 的候选正在编译和验证真实数据库。迁入历史、独立 Tracker 归属和物理 RF3 继续列在验收范围内。 [双库阶段验收](https://github.com/bingocatlion/agent-task/actions/runs/51744548322) [接口与真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
+冻结流程的阶段、节点标签和版本随脱敏证据保留。阶段投影已通过 ScyllaDB 与 MongoDB 专项。新 API 编译及三项真库专项通过，覆盖 MongoDB HTTP 报表、ScyllaDB 业务域归属和原生 Tracker 聚合。迁入历史、独立 Tracker 归属和物理 RF3 继续列在验收范围内。 [双库阶段验收](https://github.com/bingocatlion/agent-task/actions/runs/51744548322) [接口与真库复验](https://github.com/bingocatlion/agent-task/actions/runs/51746315274)
+
+### MySQL 历史离线归档
+
+规划、暂存和只读验证使用相同的 `-db-scylladb-report-history` 选项。Make 对应环境变量为 `MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY=1`。规划输出 MR 及原仓库归属、Insight 观测和 Issue 生命周期三类覆盖版本，暂存时在原 MySQL 持久停写凭据下重新提取，逐类校验原项目、覆盖条数和完整证据摘要。该档案沿用已有只追加证明账本。旧批次沿用原有格式和摘要。
+
+独立校验账号从 ScyllaDB 读回并验证批次声明、原始摘要和三类覆盖，空档案须有明确的零条覆盖记录。现阶段只支持隔离暂存及独立验证。迁入历史关联原生报表、正式切换和反向迁移仍需实现与验收。

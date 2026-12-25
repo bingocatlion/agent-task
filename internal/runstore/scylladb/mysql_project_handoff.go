@@ -39,6 +39,9 @@ func (intent MySQLScyllaHandoffIntent) Validate() error {
 	if err := intent.Stage.Validate(); err != nil {
 		return err
 	}
+	if intent.Stage.ReportHistory {
+		return errors.New("ScyllaDB report history stage is available for offline verification only")
+	}
 	if !validMySQLHistorySHA256(intent.VerifiedStageSHA256) || !mySQLStageRolePattern.MatchString(intent.RuntimeRole) {
 		return errors.New("ScyllaDB handoff requires the exact verified stage SHA-256 and a separate Worker role")
 	}

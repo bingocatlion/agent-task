@@ -32,6 +32,7 @@ const (
 	scyllaOfflineEnv               = "MANTIS_EXECUTION_SCYLLADB_OFFLINE_"
 	scyllaSourceIdentityFlag       = "db-scylladb-source-identity-sha256"
 	scyllaCandidateIdentityFlag    = "db-scylladb-candidate-identity-sha256"
+	scyllaReportHistoryFlag        = "db-scylladb-report-history"
 	scyllaVerifiedStageFlag        = "db-scylladb-verified-stage-sha256"
 	scyllaRuntimeRoleFlag          = "db-scylladb-runtime-role"
 	scyllaAuthorizationFlag        = "db-scylladb-authorization-sha256"
@@ -48,12 +49,14 @@ type mysqlScyllaMigrationFlags struct {
 	cutoverPlan, cutoverInstalled     string
 	cutoverDecisionRole               string
 	reverseCandidate                  mysqlScyllaReverseCandidateFlags
+	reportHistory                     bool
 }
 
 func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFlags {
 	var settings mysqlScyllaMigrationFlags
 	fs.StringVar(&settings.sourceIdentity, scyllaSourceIdentityFlag, "", "original MySQL identity SHA-256 from migration-scylladb-plan")
 	fs.StringVar(&settings.candidateIdentity, scyllaCandidateIdentityFlag, "", "candidate identity SHA-256 from migration-scylladb-identity")
+	fs.BoolVar(&settings.reportHistory, scyllaReportHistoryFlag, false, "archive MySQL Issue, MR and Insight history for offline verification")
 	fs.StringVar(&settings.verifiedStage, scyllaVerifiedStageFlag, "", "independently verified ScyllaDB stage receipt SHA-256")
 	fs.StringVar(&settings.runtimeRole, scyllaRuntimeRoleFlag, "", "exact dedicated ScyllaDB handoff Worker role")
 	fs.StringVar(&settings.authorization, scyllaAuthorizationFlag, "", "exact ScyllaDB handoff authorization receipt SHA-256 including newline")
@@ -131,6 +134,10 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 			if action == migrationScyllaStageAction || action == migrationScyllaVerifyAction || isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
 				return
 			}
+		case scyllaReportHistoryFlag:
+			if action == migrationScyllaPlanAction || action == migrationScyllaStageAction || action == migrationScyllaVerifyAction {
+				return
+			}
 		case scyllaVerifiedStageFlag, scyllaRuntimeRoleFlag:
 			if isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
 				return
@@ -181,7 +188,8 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 			return err
 		}
 		defer source.Close()
-		plan, err := executionstorage.PlanMySQLMongoProjectExportWithIssueDispatch(ctx, source, sourceProject)
+		plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, source, sourceProject,
+			scylladb.MySQLScyllaReportExportHistory(settings.reportHistory))
 		if err != nil {
 			return sanitizeMySQLScyllaError(action, err)
 		}
@@ -197,7 +205,7 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		return fmt.Errorf("unsupported ScyllaDB reverse source format %d", settings.reverseCandidate.format)
 	}
 	intent := scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: sourceProject, SourceIdentitySHA256: settings.sourceIdentity,
-		SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity}
+		SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity, ReportHistory: settings.reportHistory}
 	var password string
 	if action != migrationScyllaIdentityAction {
 		if err := intent.Validate(); err != nil {

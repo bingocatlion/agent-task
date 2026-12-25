@@ -339,7 +339,7 @@ func prepareMySQLMongoHandoffFixture(t *testing.T, scenario string) mysqlMongoHa
 	if scenario == "insight-coverage" {
 		history.Insight = true
 		stageFlags = []string{"-" + mongoInsightHistoryFlag}
-		seedMySQLMongoHandoffInsight(t, f.sourceAdmin)
+		seedMySQLMongoHandoffInsight(t, f.sourceAdmin, myMongoFixtureProject)
 	}
 	plan, err := executionstorage.PlanMySQLMongoProjectExportWithHistory(ctx, f.sourceReader, myMongoFixtureProject, history)
 	if err != nil {

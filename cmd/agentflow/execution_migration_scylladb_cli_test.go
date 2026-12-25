@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,8 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 	}{
 		{migrationScyllaPlanAction, "remove -mysql-dsn", []string{"-mysql-dsn=" + scyllaMigrationInvalidFixtureSecret}},
 		{migrationScyllaPlanAction, "-db-scylladb-candidate-identity-sha256 cannot be used", []string{"-" + scyllaCandidateIdentityFlag + "=digest"}},
+		{migrationScyllaIdentityAction, "-db-scylladb-report-history cannot be used", []string{"-" + scyllaReportHistoryFlag}},
+		{string(scylladb.AuthorizeMySQLScyllaHandoff), "-db-scylladb-report-history cannot be used", []string{"-" + scyllaReportHistoryFlag}},
 		{migrationScyllaIdentityAction, "-db-project cannot be used", []string{"-db-project=project"}},
 		{migrationScyllaVerifyAction, "-db-cutover-runtime-role cannot be used", []string{"-db-cutover-runtime-role=role"}},
 		{migrationScyllaStageAction, "-db-mongodb-candidate-database cannot be used", []string{"-db-mongodb-candidate-database=other"}},
@@ -52,6 +55,16 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		if err := validateMySQLScyllaCommandFlags(fs, test.action); err == nil || !strings.Contains(err.Error(), test.want) ||
 			strings.Contains(err.Error(), scyllaMigrationInvalidFixtureSecret) {
 			t.Fatalf("%s did not reject its foreign input without credentials: %v", test.action, err)
+		}
+	}
+	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction} {
+		fs := flag.NewFlagSet(action, flag.ContinueOnError)
+		settings := registerMySQLScyllaMigrationFlags(fs)
+		if err := fs.Parse([]string{"-" + scyllaReportHistoryFlag}); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateMySQLScyllaCommandFlags(fs, action); err != nil || !settings.reportHistory {
+			t.Fatalf("%s did not accept the offline history scope: %v", action, err)
 		}
 	}
 	t.Setenv(scyllaMigrationSourceEnv, "")
@@ -117,6 +130,9 @@ func newMySQLScyllaFixtureCLI(t *testing.T, config map[string]string) *mysqlScyl
 
 func mysqlScyllaFixtureArgs(action string, intent scylladb.MySQLScyllaProjectMigration) []string {
 	args := []string{"-db-action=" + action}
+	if intent.ReportHistory && action != migrationScyllaIdentityAction {
+		args = append(args, "-"+scyllaReportHistoryFlag)
+	}
 	switch action {
 	case migrationScyllaPlanAction:
 		return append(args, "-db-driver=mysql", "-db-project="+intent.ProjectID)
@@ -176,7 +192,8 @@ func (cli *mysqlScyllaFixtureCLI) make(ctx context.Context, action string, inten
 		scyllaOfflineEnv+"BINARY="+cli.binary,
 		scyllaOfflineEnv+"PROJECT_ID="+intent.ProjectID, scyllaOfflineEnv+"BATCH_ID="+intent.BatchID,
 		scyllaOfflineEnv+"SOURCE_SHA256="+intent.SourceSHA256, scyllaOfflineEnv+"SOURCE_IDENTITY_SHA256="+intent.SourceIdentitySHA256,
-		scyllaOfflineEnv+"CANDIDATE_IDENTITY_SHA256="+intent.TargetIdentitySHA256)
+		scyllaOfflineEnv+"CANDIDATE_IDENTITY_SHA256="+intent.TargetIdentitySHA256,
+		scyllaOfflineEnv+"REPORT_HISTORY="+strconv.FormatBool(intent.ReportHistory))
 	return cli.output(cmd)
 }
 

@@ -227,6 +227,7 @@ mantis-execution-db-mongodb-stage mantis-execution-db-mongodb-verify:
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID MANTIS_EXECUTION_SCYLLADB_OFFLINE_BATCH_ID
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_SHA256 MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_IDENTITY_SHA256
 export MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256 MANTIS_EXECUTION_SCYLLADB_OFFLINE_BINARY
+export MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY
 
 # An existing native release binary can execute the same operator commands.
 # Only the operation JSON goes to stdout. Supply credentials in the environment.
@@ -240,7 +241,8 @@ mantis-execution-db-scylladb-binary:
 
 mantis-execution-db-scylladb-plan: mantis-execution-db-scylladb-binary
 	@$(MANTIS_SCYLLADB_OFFLINE_COMMAND) -db-driver mysql -db-action migration-scylladb-plan \
-		-db-project "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID"
+		-db-project "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_PROJECT_ID" \
+		$${MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY:+-db-scylladb-report-history="$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY"}
 
 mantis-execution-db-scylladb-identity: mantis-execution-db-scylladb-binary
 	@$(MANTIS_SCYLLADB_OFFLINE_COMMAND) -db-driver scylladb -db-action migration-scylladb-identity
@@ -251,7 +253,8 @@ mantis-execution-db-scylladb-stage mantis-execution-db-scylladb-verify: mantis-e
 		-db-migration-batch "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_BATCH_ID" \
 		-db-migration-source-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_SHA256" \
 		-db-scylladb-source-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_SOURCE_IDENTITY_SHA256" \
-		-db-scylladb-candidate-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256"
+		-db-scylladb-candidate-identity-sha256 "$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_CANDIDATE_IDENTITY_SHA256" \
+		$${MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY:+-db-scylladb-report-history="$$MANTIS_EXECUTION_SCYLLADB_OFFLINE_REPORT_HISTORY"}
 
 mantis-web-deps:
 	npm --prefix packages/mantis-sdk ci --no-audit --no-fund

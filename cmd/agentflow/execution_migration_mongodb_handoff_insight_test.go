@@ -60,12 +60,12 @@ func TestMySQLMongoFrozenInsightHandoffFlags(t *testing.T) {
 const fixtureOriginalInsightSource = "handoff-insight-original"
 const fixtureUnusedInsightSource = "handoff-insight-unused"
 
-func seedMySQLMongoHandoffInsight(t *testing.T, source *sql.DB) {
+func seedMySQLMongoHandoffInsight(t *testing.T, source *sql.DB, projectID string) {
 	t.Helper()
 	at := time.Date(2026, 10, 12, 11, 12, 13, 654000000, time.UTC)
 	hash := func(body []byte) string { return fmt.Sprintf("%x", sha256.Sum256(body)) }
 	for _, id := range []string{fixtureOriginalInsightSource, fixtureUnusedInsightSource} {
-		def := domain.InsightSource{ID: id, ProjectID: myMongoFixtureProject, ExpiresAt: at.Add(time.Hour)}
+		def := domain.InsightSource{ID: id, ProjectID: projectID, ExpiresAt: at.Add(time.Hour)}
 		payload, err := json.Marshal(def)
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +83,7 @@ func seedMySQLMongoHandoffInsight(t *testing.T, source *sql.DB) {
 	mysqlExecFixture(t, source, `INSERT INTO insight_executions
 		(id,execution_key,source_id,project_id,user_id,payload,content_hash,finished_at,received_at) VALUES (?,?,?,?,?,?,?,?,?)`,
 		hash([]byte(fixtureOriginalInsightSource+"\x00"+record.ID)), hash([]byte(fixtureOriginalInsightSource+"\x00"+record.ExternalExecutionID)),
-		fixtureOriginalInsightSource, myMongoFixtureProject, 0, payload, hash(payload), at, at.Add(time.Second))
+		fixtureOriginalInsightSource, projectID, 0, payload, hash(payload), at, at.Add(time.Second))
 }
 
 func TestMySQLMongoApprovedFrozenInsightHandoff(t *testing.T) {

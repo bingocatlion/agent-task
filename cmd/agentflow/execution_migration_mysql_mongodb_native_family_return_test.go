@@ -312,7 +312,6 @@ func assertMySQLNativeFamilyWorkerCatalogReadLocks(t *testing.T, store *repo.Sto
 func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI, fixtureDSN string,
 	plan mysqlNativeFamilyWorkerPlan, api mysqlNativeFamilyAPIFixture,
 ) {
-	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	const instanceID = "v6-dedicated-mysql-worker-process"
@@ -361,12 +360,14 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 
 	writePlan(plan)
 	awaitReverseCandidateFixtureClients(t, target.admin)
+	t.Log("mongo_family_worker_start_phase=invalid-start-refused")
 	worker := command("worker")
 	var output bytes.Buffer
 	worker.Stdout, worker.Stderr = &output, &output
 	if err := worker.Start(); err != nil {
 		t.Fatalf("start dedicated mantis-execution Worker: %v", err)
 	}
+	t.Log("mongo_family_worker_start_phase=process-started")
 	done := make(chan error, 1)
 	go func() { done <- worker.Wait() }()
 	finished := false
@@ -387,6 +388,7 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 		if err == nil {
 			if initial.IsZero() {
 				initial = observed
+				t.Log("mongo_family_worker_start_phase=heartbeat-observed")
 			} else if observed.After(initial) {
 				break
 			}
@@ -402,6 +404,7 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 		case <-tick.C:
 		}
 	}
+	t.Log("mongo_family_worker_start_phase=heartbeat-renewed")
 	if !strings.HasPrefix(controlURL, "http://127.0.0.1:") || strings.HasSuffix(controlURL, ":0") {
 		t.Fatal("dedicated Worker did not publish its bound loopback control address")
 	}
@@ -422,6 +425,7 @@ func runMySQLNativeFamilyWorkerProcess(t *testing.T, target reverseCandidateFixt
 		health.Status != "ok" || health.Role != "worker" {
 		t.Fatal("dedicated Worker did not serve its live health endpoint")
 	}
+	t.Log("mongo_family_worker_start_phase=health-verified")
 	request, err = http.NewRequestWithContext(ctx, http.MethodPost, controlURL+"/internal/runs/nonexistent/interrupt", nil)
 	if err != nil {
 		t.Fatal("construct the dedicated Worker control request")

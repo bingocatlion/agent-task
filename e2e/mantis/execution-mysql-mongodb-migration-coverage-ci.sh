@@ -534,6 +534,11 @@ api_authority_failure = re.compile(api_authority_location + r"mongo_family_api_a
 native_family_sql_runtime_sessions = 0
 native_family_sql_worker_processes = 0
 native_family_sql_worker_business = 0
+native_family_worker_start_phases = []
+native_family_worker_start_phase = re.compile(
+    r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_worker_start_phase="
+    r"(invalid-start-refused|process-started|heartbeat-observed|heartbeat-renewed|health-verified)\s*"
+)
 native_family_business_http = []
 native_family_business_phases = []
 expected_native_family_business_phases = ["worker-ready", "catalog-published", "runner-registered", "runner-shared",
@@ -642,6 +647,8 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_worker_processes += 1
             if re.fullmatch(r"[ \t]*execution_migration_mysql_mongodb_native_family_return_test\.go:[0-9]+: mongo_native_family_sql_worker_business=real_runner_original_run_approved[ \t]*\n?", output):
                 native_family_sql_worker_business += 1
+            if native_family_handoff and (match := native_family_worker_start_phase.fullmatch(output)):
+                native_family_worker_start_phases.append(match[1])
             if native_family_handoff and (match := re.fullmatch(
                 r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_api_business_http="
                 r"([1-5][0-9]{2}):(runner_denied|runner_offline|fixed_dispatch_required|repository_required|sql_permission|sql_lock|run_lease|authority|project_archived|other)\s*", output)):
@@ -1036,6 +1043,7 @@ if family_return:
         summary["native_family_sql_api_authority_failure"] = native_family_api_authority_failure
         summary["native_family_sql_dedicated_runtime_session_verified"] = native_family_sql_runtime_sessions == 1
         summary["native_family_sql_dedicated_worker_process_verified"] = native_family_sql_worker_processes == 1
+        summary["native_family_sql_dedicated_worker_start_phases"] = native_family_worker_start_phases
         summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1
         summary["native_family_sql_dedicated_worker_business_phases"] = native_family_business_phases
         summary["native_family_sql_dedicated_api_business_http_failures"] = native_family_business_http

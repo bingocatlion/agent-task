@@ -46,10 +46,20 @@ func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
 		d := &deps{repo: env.store, engine: env.engine}
 		ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(d)
 		h := newEvolutionHandlers(d)
-		p := env.seedPendingProposal(t, "initial-proposal-selected-membership")
-		p.Status, p.CandidateContent = domain.EvoProposalDrafting, ""
-		p.WorkflowID, p.CreatedBy = env.wf.ID, env.user.ID
-		must(env.store.PutEvoProposal(p))
+		finding := domain.EvoFinding{
+			ID: "initial-proposal-finding", ProjectID: projectID, AssetKind: domain.EvoAssetAgent,
+			AssetID: env.agent.ID, Status: domain.EvoFindingOpen,
+		}
+		must(env.store.PutEvoFinding(finding))
+		p, queued, created, err := env.store.SubmitEvoProposal(domain.EvoProposal{
+			ID: "initial-proposal-selected-membership", ProjectID: projectID, FindingID: finding.ID,
+			WorkflowID: env.wf.ID, CreatedBy: env.user.ID, Status: domain.EvoProposalDrafting,
+			AssetKind: finding.AssetKind, AssetID: finding.AssetID,
+		}, "initial-proposal-queue-item", "")
+		must(err)
+		if !created || queued != nil {
+			t.Fatal("test proposal was not reserved as a new draft")
+		}
 
 		calls := make(chan struct{}, 1)
 		setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
@@ -67,7 +77,7 @@ func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
 		for range cap(h.jobs) {
 			h.jobs <- struct{}{}
 		}
-		h.launchProposalJob(p, domain.EvoFinding{}, false)
+		h.launchProposalJob(p, finding, false)
 		synctest.Wait()
 		if waiting, ok := env.store.EvoProposal(p.ID); !ok || waiting.Status != domain.EvoProposalDrafting {
 			t.Fatalf("proposal changed while waiting for a job slot: %+v", waiting)

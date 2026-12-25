@@ -246,9 +246,25 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 	if err != nil {
 		return result, err
 	}
-	result.storage, err = openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, keys)
+	repositories, err := scylladb.OpenRepositoriesRepo(ctx, session, keyspace, core.projects)
 	if err != nil {
 		return result, err
+	}
+	result.storage, err = openScyllaExecutionHTTPStorage(ctx, session, keyspace, core, repositories, keys)
+	if err != nil {
+		return result, err
+	}
+	// Only API admission binds the independently verified cutover report archive.
+	businessDomains, businessReports, err := scylladb.OpenBusinessDomainHTTPStorage(ctx, session, keyspace, core.projects,
+		core.issueDispatch, repositories, core.artifacts)
+	if err != nil {
+		return result, fmt.Errorf("open ScyllaDB business domain HTTP storage: %w", err)
+	}
+	if businessDomains != nil {
+		result.storage.BusinessDomains = businessDomains
+	}
+	if businessReports != nil {
+		result.storage.BusinessReports = businessReports
 	}
 	result.storage.InsightManagement, result.storage.InsightIntake, err =
 		scylladb.OpenInsightHTTPStorage(ctx, session, keyspace, core.projects, core.accounts)
@@ -269,7 +285,7 @@ func openScyllaExecutionAPIResources(ctx context.Context, session *gocql.Session
 }
 
 func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session, keyspace string, core scyllaRunStores,
-	keys *credcrypt.Keyring,
+	repositories *scylladb.RepositoriesRepo, keys *credcrypt.Keyring,
 ) (httpapi.ExecutionHTTPStorage, error) {
 	tokens, err := scylladb.OpenTokensRepo(ctx, session, keyspace, core.accounts)
 	if err != nil {
@@ -298,10 +314,6 @@ func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session,
 	if err != nil {
 		return httpapi.ExecutionHTTPStorage{}, err
 	}
-	repositories, err := scylladb.OpenRepositoriesRepo(ctx, session, keyspace, core.projects)
-	if err != nil {
-		return httpapi.ExecutionHTTPStorage{}, err
-	}
 	issueClosure, err := scylladb.NewIssueExecutionClosure(core.issues, core.runs, core.tasks)
 	if err != nil {
 		return httpapi.ExecutionHTTPStorage{}, err
@@ -318,23 +330,11 @@ func openScyllaExecutionHTTPStorage(ctx context.Context, session *gocql.Session,
 	if err != nil {
 		return httpapi.ExecutionHTTPStorage{}, err
 	}
-	storage := httpapi.ExecutionHTTPStorage{
+	return httpapi.ExecutionHTTPStorage{
 		GitHTTPS: gitHTTPS,
 		Runs:     runs, Projects: core.projects, Accounts: core.accounts, Tokens: tokens, Workflows: workflows,
 		Issues: core.issues, IssueDispatch: core.issueDispatch, IssueClosure: issueClosure, IssueDeletion: issueDeletion, IssueCalendar: calendar,
 		Repositories:       repositories,
 		ProjectCredentials: credentials, Assets: assets, Sandboxes: sandboxes,
-	}
-	businessDomains, businessReports, err := scylladb.OpenBusinessDomainHTTPStorage(ctx, session, keyspace, core.projects,
-		core.issueDispatch, repositories, core.artifacts)
-	if err != nil {
-		return httpapi.ExecutionHTTPStorage{}, fmt.Errorf("open ScyllaDB business domain HTTP storage: %w", err)
-	}
-	if businessDomains != nil {
-		storage.BusinessDomains = businessDomains
-	}
-	if businessReports != nil {
-		storage.BusinessReports = businessReports
-	}
-	return storage, nil
+	}, nil
 }

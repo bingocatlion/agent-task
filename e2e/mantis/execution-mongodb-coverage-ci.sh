@@ -364,6 +364,7 @@ test_status = int(sys.argv[7])
 shard = sys.argv[8]
 http_required = set(sys.argv[9:]) | {
     "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/issue_calendar",
+    "TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing/project_schedule",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_defaults",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_maintenance_route",
     "TestMongoFixedExecutionHTTPStandaloneAuthDispatchAndReview/runner_model_catalog",
@@ -374,6 +375,7 @@ http_files = (
     http_package + "/fixed_execution_bindings.go",
     http_package + "/fixed_execution_notifications.go",
     http_package + "/fixed_issue_calendar.go",
+    http_package + "/fixed_project_schedule.go",
     http_package + "/git_http_credentials.go",
     http_package + "/issue_fixed_dispatch.go",
     http_package + "/run_gate_rejection.go",

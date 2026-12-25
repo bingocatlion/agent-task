@@ -20,6 +20,7 @@ import (
 	"agentflow/internal/issuestore"
 	executionmongo "agentflow/internal/runstore/mongodb"
 	"agentflow/internal/runtime"
+	"agentflow/internal/schedulestore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -83,7 +84,7 @@ func TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing(t *testin
 		router, background, err := NewFixedExecutionServer(ctx, api, ExecutionHTTPStorage{
 			Runs: stores.Runs, Projects: stores.Projects, Accounts: stores.Accounts, Tokens: stores.Tokens,
 			Workflows: stores.Workflows, Issues: issueStorage, Repositories: stores.Repositories, ProjectCredentials: stores.ProjectCredentials,
-			Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs, IssueCalendar: stores.Runs,
+			Assets: stores.Assets, Sandboxes: stores.Assets, Workspaces: stores.Runs, IssueCalendar: stores.Runs, ProjectSchedules: stores.ProjectSchedules,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -255,6 +256,116 @@ func TestMongoFixedExecutionIssueDispatchAuthorizationReplayAndListing(t *testin
 		stored, err := peer.Runs.ListIssueSchedules(ctx, project)
 		if err != nil || len(stored) != 1 || stored[0].Enabled || !stored[0].NextRunAt.IsZero() || stored[0].Version != disabled.Version {
 			t.Fatalf("durable schedule cursor differs from the disable receipt: %+v %v", stored, err)
+		}
+	})
+	t.Run("project_schedule", func(t *testing.T) {
+		const scheduledProject, scheduledFlow = "project-timer-target", "project-timer-flow"
+		const scheduledRunner, scheduledSandbox = "project-timer-runner", "project-timer-sandbox"
+		const scheduleID, firstIssue, nextIssue = "project-timer", "project-timer-first", "project-timer-next"
+		if err := stores.Projects.PutProject(domain.Project{ID: scheduledProject, OwnerID: principal.ID, Members: []domain.ProjectMember{
+			{UserID: writer.ID, Role: domain.ProjectRoleMember}, {UserID: viewer.ID, Role: domain.ProjectRoleViewer},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := stores.Runners.RegisterRunner(domain.Runner{ID: scheduledRunner, OwnerUserID: principal.ID,
+			Status: domain.RunnerStatusOnline, RunnerVersion: "99.0.0", NativeSandboxAvailable: true,
+			SessionTokenHash: fmt.Sprintf("%x", sha256.Sum256([]byte("isolated-project-timer-session"))),
+			Runtimes:         []domain.RunnerRuntime{{Provider: "terminal", Status: domain.RuntimeStatusOnline}},
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := stores.Runners.SetRunnerSharedProjects(scheduledRunner, principal.ID, []string{scheduledProject}); err != nil {
+			t.Fatal(err)
+		}
+		call(first, http.MethodPut, "/api/sandboxes", domain.SandboxProfile{ID: scheduledSandbox, Name: "Project timer",
+			ProjectID: scheduledProject, Driver: domain.SandboxDriverNative}, writerHeaders, http.StatusOK, nil)
+		call(first, http.MethodPut, "/api/workflows", domain.WorkflowDefinition{ID: scheduledFlow, Name: "Project timer review",
+			ProjectID: scheduledProject, SandboxProfileID: scheduledSandbox,
+			Nodes: []domain.WorkflowNode{{ID: "review", Name: "Review", Type: "approval"}}}, writerHeaders, http.StatusOK, nil)
+		call(first, http.MethodPost, "/api/workflows/"+scheduledFlow+"/publish", nil, writerHeaders, http.StatusOK, nil)
+		for _, id := range []string{firstIssue, nextIssue} {
+			if err := stores.Issues.PutIssue(domain.Issue{ID: id, ProjectID: scheduledProject, WorkflowID: scheduledFlow,
+				Status: "todo", Title: id, AssigneeUserID: principal.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		base := "/api/projects/" + scheduledProject + "/schedule-jobs"
+		item := base + "/" + scheduleID
+		history := item + "/occurrences"
+		now := time.Now().UTC()
+		// Move the saved cursor to due slots without letting the next cron tick race either worker.
+		cron := fmt.Sprintf("%d * * * *", (now.Minute()+15)%60)
+		body := map[string]any{"name": "Project timer", "workflowId": scheduledFlow, "runnerId": scheduledRunner,
+			"cron": cron, "version": 0}
+		call(first, http.MethodPut, item, body, writerHeaders, http.StatusBadRequest, nil)
+		body["enabled"] = true
+		call(first, http.MethodPut, item, body, viewerHeaders, http.StatusForbidden, nil)
+		call(second, http.MethodGet, base, nil, outsiderHeaders, http.StatusForbidden, nil)
+		call(second, http.MethodGet, history, nil, outsiderHeaders, http.StatusForbidden, nil)
+		var saved, replay schedulestore.ProjectSchedule
+		call(first, http.MethodPut, item, body, writerHeaders, http.StatusOK, &saved)
+		call(second, http.MethodPut, item, body, writerHeaders, http.StatusOK, &replay)
+		if saved.Version != 1 || replay.Version != saved.Version || !replay.NextRunAt.Equal(saved.NextRunAt) {
+			t.Fatalf("peer schedule replay changed the configuration: %+v / %+v", saved, replay)
+		}
+		body["name"] = "Stale schedule edit"
+		var conflict struct{ Code string }
+		call(second, http.MethodPut, item, body, writerHeaders, http.StatusConflict, &conflict)
+		if conflict.Code != "project_schedule_changed" {
+			t.Fatalf("stale project timer edit did not return its conflict code: %+v", conflict)
+		}
+		var list []schedulestore.ProjectSchedule
+		call(second, http.MethodGet, base, nil, viewerHeaders, http.StatusOK, &list)
+		if len(list) != 1 || list[0].ID != scheduleID || list[0].Name != saved.Name || !list[0].Enabled {
+			t.Fatalf("viewer did not read the unchanged project schedule: %+v", list)
+		}
+		key := schedulestore.ProjectScheduleKey{ProjectID: scheduledProject, ScheduleID: scheduleID}
+		tick := func(due time.Time) {
+			t.Helper()
+			change, err := db.Collection("execution_project_schedules").UpdateOne(ctx, bson.M{"_id": key}, bson.M{"$set": bson.M{"next_run_at": due}})
+			if err != nil || change.MatchedCount != 1 {
+				t.Fatalf("advance isolated project timer to its due slot: %v", err)
+			}
+			var workers sync.WaitGroup
+			for _, worker := range []struct {
+				engine *engine.Engine
+				stores *executionmongo.ExecutionStores
+			}{{firstEngine, stores}, {secondEngine, peer}} {
+				workers.Go(func() {
+					d := &deps{fixedExecution: true, engine: worker.engine, runnerTeamStore: worker.stores.Runners}
+					ExecutionHTTPStorage{Projects: worker.stores.Projects, Issues: worker.stores.Issues, Workflows: worker.stores.Workflows,
+						Repositories: worker.stores.Repositories, Accounts: worker.stores.Accounts, ProjectSchedules: worker.stores.ProjectSchedules}.configure(d)
+					fixedProjectScheduleHandlers{deps: d, store: worker.stores.ProjectSchedules}.runOccurrence(ctx)
+				})
+			}
+			workers.Wait()
+		}
+		due := now.Add(-2 * time.Minute).Truncate(time.Minute)
+		tick(due)
+		var occurrences []schedulestore.ProjectOccurrence
+		call(second, http.MethodGet, history, nil, viewerHeaders, http.StatusOK, &occurrences)
+		if len(occurrences) != 1 || occurrences[0].ID.Schedule != key || !occurrences[0].ID.DueAt.Equal(due) ||
+			occurrences[0].IssueID != firstIssue || occurrences[0].Status != "succeeded" || occurrences[0].TaskID == "" || occurrences[0].RunID == "" {
+			t.Fatalf("two native readers did not publish one exact project timer outcome: %+v", occurrences)
+		}
+		initial := occurrences[0]
+		var persisted domain.Run
+		var task domain.Task
+		call(second, http.MethodGet, "/api/runs/"+initial.RunID, nil, viewerHeaders, http.StatusOK, &persisted)
+		call(second, http.MethodGet, "/api/tasks/"+initial.TaskID, nil, viewerHeaders, http.StatusOK, &task)
+		if ec := persisted.ExecutionContext; ec.IssueID != firstIssue || ec.TaskID != initial.TaskID || ec.ExecutionRunnerID != scheduledRunner ||
+			ec.ResponsibleUserID != principal.ID || task.ScheduleJobID != scheduleID || task.TriggerOrigin != "timer" || task.RunID != initial.RunID {
+			t.Fatalf("scheduled Run lost native linkage: %+v", ec)
+		}
+		if err := stores.Runners.MarkRunnerOffline(scheduledRunner, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		tick(due.Add(time.Minute))
+		var final []schedulestore.ProjectOccurrence
+		call(first, http.MethodGet, history, nil, viewerHeaders, http.StatusOK, &final)
+		if len(final) != 2 || final[0].IssueID != nextIssue || final[0].Status != "failed" || final[0].Reason != "runner_unavailable" ||
+			final[0].TaskID != "" || final[0].RunID != "" || final[1] != initial {
+			t.Fatalf("an unavailable Runner changed an earlier receipt or published a new Run: %+v", final)
 		}
 	})
 

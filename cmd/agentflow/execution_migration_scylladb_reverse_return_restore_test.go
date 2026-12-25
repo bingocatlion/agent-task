@@ -160,6 +160,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	if err != nil || !bytes.Equal(verified, out) {
 		t.Fatalf("independent read-only verification did not reproduce the project restore: %v", err)
 	}
+	if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat {
+		t.Log("SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay")
+	}
 	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		t.Run("worker_recommission_plan", func(t *testing.T) {
 			const nextRole = "fixture_scylla_recommission_worker"

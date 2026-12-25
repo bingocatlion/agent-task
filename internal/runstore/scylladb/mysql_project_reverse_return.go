@@ -82,7 +82,7 @@ func (target *mySQLScyllaTarget) expectMySQLScyllaReturnBinding(ctx context.Cont
 	}
 	expectation := &mySQLScyllaReturnExpectation{binding: binding, required: required}
 	if target.restoreCatalog != nil || target.handoff != nil && target.handoff.returnRestorer != "" {
-		format, catalog := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+		format, catalog := scyllaReturnBindingSnapshotVersions(binding.Target.Source.Format)
 		if !required || target.restoreCatalog == nil || !target.restoreCatalog.matchesSnapshot(catalog, format) ||
 			target.handoff == nil || target.handoff.returnRestorer == "" {
 			return errors.New("ScyllaDB project restore does not match the exact source binding and audited catalog")

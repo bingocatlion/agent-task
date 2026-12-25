@@ -928,16 +928,17 @@ elif history:
             coverage = "agentflow/internal/executionstorage/mysql_mongodb_frozen_insight_coverage.go"
             insight_archive = "agentflow/internal/runstore/mongodb/business_frozen_insight.go"
             identities = "agentflow/internal/runstore/mongodb/mysql_migration_frozen_insight_export.go"
+            replay_evidence = "agentflow/internal/executionstorage/frozen_insight_replay_evidence.go"
             identity_cli = "agentflow/cmd/agentflow/execution_migration_mongodb_frozen_insight_export.go"
             functions[startup].add("readInsightReportPreflight")
             functions[insight] = {"collectInsightHistory", "verifyMySQLMongoInsightHistoryProof"}
             functions[coverage] = {"WithFrozenMySQLMongoInsightCoverage", "readMySQLMongoFrozenInsightCoverage"}
             functions[insight_archive] = {"VerifyMySQLMongoFrozenInsightCoverage", "openFrozenInsightReader"}
             functions[identities] = {"ExportMySQLMongoFrozenInsightIdentities",
-                                     "ExportMySQLMongoFrozenInsightReplayEvidence", "frozenInsightExecutionIdentities"}
+                                     "ExportMySQLMongoFrozenInsightReplayEvidence"}
+            functions[replay_evidence] = {"ProjectFrozenInsightExecutionIdentities"}
             if http_case == "populated":
-                replay_facts = "agentflow/internal/runstore/mongodb/mysql_migration_frozen_insight_replay_evidence.go"
-                functions[replay_facts] = {"frozenInsightReplayFactsDigest"}
+                functions[replay_evidence].add("FrozenInsightReplayFactsDigest")
             functions[identity_cli] = {"validateMySQLMongoFrozenInsightExportFlags"}
     cli_files = summarize_profile(directory / "cli-coverage.out", functions)
     cli_functions = {name: 0.0 for names in functions.values() for name in names}

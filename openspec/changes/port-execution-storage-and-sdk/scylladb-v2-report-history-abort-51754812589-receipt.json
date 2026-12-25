@@ -1,0 +1,63 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "v1-and-v2-offline-report-history-and-v2-abort-passed",
+  "source_commit": "eb4d5a27d5ca640256034edc7f143e856cb4ff7e",
+  "workflow_commit": "86d514d95ab16954da6f112c70d60464cb42e98b",
+  "run": 51754812589,
+  "job": 159995893638,
+  "artifact": 17836817079,
+  "artifact_zip_sha256": "36d1ee5d1cc4ca8e8c63d8a2c39fab4fb96ad1399563df6e82b169643f6ddabf",
+  "scope": {
+    "source": "MySQL 8.4.13 with persisted writer freeze in a disposable instance",
+    "candidate": "ScyllaDB 2026.2.12 RF1 with separate staging and verification roles and verified TLS",
+    "environment": "GitHub-hosted Linux arm64, two independent fixture runs, each on one host"
+  },
+  "v2_archived_counts": {
+    "runs": 2,
+    "dispatch_attempts": 4,
+    "tasks": 2,
+    "current_issues": 2,
+    "deleted_issue_dispatch_history": 1,
+    "merge_requests": 1,
+    "repository_anchors": 1,
+    "insight_executions": 1
+  },
+  "verified": [
+    "v1 and v2 independently read the original source profile and replay the stage receipt without a source connection",
+    "v2 preserves the Issue dispatch ledger and rejects changes to original nanosecond timestamps",
+    "Offline abort rejects an incorrect stage receipt and records the exact independently verified intent once",
+    "Abort and verification replay the same terminal receipt without a MySQL connection",
+    "The original MySQL writer resumed after the verified abort and the ScyllaDB Worker remained fenced"
+  ],
+  "fixtures": {
+    "fixture": {
+      "test": "TestMySQLScyllaProjectMigrationOffline",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "test": "TestMySQLScyllaIssueDispatchReportHistory",
+      "fixture_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "db1bcd0fe17723ebb69919d44cb9db68a091e91bfc68d5b4ee65312528796943",
+    "agentflow.test": "1bf2853cb59507ab06e0f66539d3e65d5fa2349b2c3345a942884dcbdb420582"
+  },
+  "evidence_sha256": {
+    "provenance.txt": "93ef2df8cf092d97a538cba600ef11182888be5ad26bf8473725ffcebc4fbbf5",
+    "fixture/test.log": "f6de5fc45c9742e8cac05318cf6b7508a0b23b5515c7e2bb86a85ee1a7db2386",
+    "fixture/cleanup.log": "8eca0a443780943619f3fd7b1db3efd23f5e39c00cd37f4354f548e4ba6178ec",
+    "fixture/fixture.log": "fc3f1a77eb00a478a3e3d404ca629e5310ef08d5419dc4e08e64370cc1e4f132",
+    "fixture-v2/test.log": "0295a443ec2dfff2253b13eabae05a5e16ab53400e650e32faa98a19a2ee11a3",
+    "fixture-v2/cleanup.log": "b7d24029783c2db6d029d33329a4cb263f997f6e4ca9ef34ce7c1a16b1476566",
+    "fixture-v2/fixture.log": "42c4fcee252cd9e8b440b834c7fcab2c7696f6e6106476bb78d649e512ec826f"
+  },
+  "remaining": [
+    "Live reporting of archived projects",
+    "Authorization and rollback after target writes",
+    "Physical RF3 capacity and final release gate"
+  ]
+}

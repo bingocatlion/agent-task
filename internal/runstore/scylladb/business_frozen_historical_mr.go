@@ -26,7 +26,7 @@ type FrozenHistoricalMRReportsRepo struct {
 
 func OpenFrozenHistoricalMRReports(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
 	approved MySQLScyllaProjectReceipt, openSource func(context.Context) (*sql.DB, error),
-) (*FrozenHistoricalMRReportsRepo, *AccountsRepo, error) {
+) (*FrozenHistoricalMRReportsRepo, accountstore.Store, error) {
 	if approved.Kind != mySQLScyllaStageKind || !approved.ReportHistory || approved.TargetWriteAuthorized || openSource == nil {
 		return nil, nil, errors.New("ScyllaDB historical report requires its independently approved offline archive")
 	}
@@ -45,13 +45,50 @@ func OpenFrozenHistoricalMRReports(ctx context.Context, candidate MySQLScyllaCan
 	}
 	r := &FrozenHistoricalMRReportsRepo{target: target, approved: approved, openSource: openSource,
 		accounts: accounts, projects: &ProjectsRepo{session: target.runs.session, projects: qualifiedTable(keyspace, projectTable)}}
-	if err := r.withArchive(ctx, func(executionstorage.MySQLMongoProjectHistory, executionstorage.MySQLMongoProjectSnapshot) error {
+	identityLookup := &frozenHistoricalReportAccounts{AccountsRepo: accounts, idsByLogin: make(map[string]int64)}
+	if err := r.withArchive(ctx, func(_ executionstorage.MySQLMongoProjectHistory, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+		for _, anchor := range snapshot.Accounts {
+			if !anchor.Exists {
+				continue
+			}
+			account, err := accounts.readAccount(ctx, anchor.ID, false)
+			if err != nil {
+				return err
+			}
+			if account.state != accountActive || anchor.LoginSHA256 != artifactDigest([]byte(account.profile.LoginName)) {
+				return errors.New("ScyllaDB historical report account differs from the approved source")
+			}
+			if previous, exists := identityLookup.idsByLogin[account.canonical]; exists && previous != anchor.ID {
+				return errors.New("ScyllaDB historical report accounts contain a conflicting original login")
+			}
+			identityLookup.idsByLogin[account.canonical] = anchor.ID
+		}
 		return nil
 	}); err != nil {
 		r.Close()
 		return nil, nil, err
 	}
-	return r, accounts, nil
+	return r, identityLookup, nil
+}
+
+// Imported accounts retain MySQL IDs. The ordinary lookup probes addresses
+// derived from the login of a natively registered ScyllaDB account.
+type frozenHistoricalReportAccounts struct {
+	*AccountsRepo
+	idsByLogin map[string]int64
+}
+
+func (r *frozenHistoricalReportAccounts) IdentityByLogin(login string) (domain.User, bool, error) {
+	canonical := accountstore.CanonicalLogin(login)
+	id, found := r.idsByLogin[canonical]
+	if !found {
+		return domain.User{}, false, nil
+	}
+	user, active, err := r.Identity(id)
+	if err != nil || !active || accountstore.CanonicalLogin(user.LoginName) != canonical {
+		return domain.User{}, false, err
+	}
+	return user, true, nil
 }
 
 func (r *FrozenHistoricalMRReportsRepo) Close() {

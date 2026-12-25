@@ -133,6 +133,7 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	}
 	request(http.MethodGet, reportPath+query, "", http.StatusUnauthorized)
 	request(http.MethodGet, reportPath+query, sign(scyllaHistoricalViewer+1, "outsider"), http.StatusUnauthorized)
+	request(http.MethodGet, reportPath+query, sign(scyllaHistoricalViewer+1, scyllaHistoricalViewerLogin), http.StatusUnauthorized)
 	request(http.MethodGet, reportPath+"?projectId=unrelated-project", owner, http.StatusForbidden)
 	request(http.MethodPost, reportPath+query, owner, http.StatusMethodNotAllowed)
 	request(http.MethodGet, "/api/business-domain-report", owner, http.StatusNotFound)

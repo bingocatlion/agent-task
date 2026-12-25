@@ -398,6 +398,10 @@ elif (( report_history )); then
     if (( report_history == 3 )); then
       report_history_marker='SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task'
       export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_AUTHORIZE=1
+      if [[ -n $report_runner ]]; then
+        export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
+        export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
+      fi
     fi
   else
     test_name=TestMySQLScyllaProjectMigrationOffline
@@ -442,8 +446,14 @@ if (( report_history )); then
   fi
   if [[ -n $report_runner ]] &&
      { ! grep -Fq 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$scratch/test.raw" ||
-       ! grep -Fq 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$scratch/test.raw"; }; then
-    printf 'Missing ScyllaDB report Runner settlement or reverse seal evidence\n' >> "$scratch/test.raw"
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources, original usage and actor, revoked ingest authority and URL removal' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_RECONCILIATION verified recovered Runner identities, exact terminal task events, source-free readback and the closed writer' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_RETURN verified exclusive MySQL destination, retired ScyllaDB authority and native MySQL Worker activation' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_RETURN_POST_WRITE verified a fenced project change and rejected drift in the original Insight observations' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay' "$scratch/test.raw"; }; then
+    printf 'Missing ScyllaDB report Runner settlement, reverse seal, MySQL stage or reconciliation evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   exit 0

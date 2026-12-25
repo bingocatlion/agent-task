@@ -119,6 +119,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 		t.Fatalf("return accepted an undrained ScyllaDB DBA connection: %v", err)
 	}
 	f.admin.Close()
+	f.awaitScyllaReturnAuditorOnly(t, auditor, auditorPassword)
 
 	awaitReverseCandidateFixtureClients(t, candidate.admin)
 	connection := openReverseCandidateFixture(t, operatorDSN)
@@ -180,7 +181,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 	t.Run("mysql_return_repository", func(t *testing.T) {
 		f.testScyllaReturnFixtureRuntime(t, candidate, decision, terminal, runs...)
 	})
-	if os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" &&
+	if (os.Getenv(scyllaPostWriteAuditFixtureEnv) == "1" || plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat) &&
 		(plan.Version != executionstorage.ScyllaMySQLReverseNativeIssueFormat || decision.RuntimeWriterAuthorized) {
 		t.Run("mysql_return_post_write_audit", func(t *testing.T) {
 			f.testScyllaMySQLPostWriteAudit(t, candidate, decision, terminal, reader, runtime,
@@ -196,6 +197,31 @@ func (f mysqlScyllaHandoffFixture) testScyllaReverseReturn(t *testing.T, candida
 		})
 	}
 	f.assertSourceFrozen(t)
+}
+
+func (f mysqlScyllaHandoffFixture) awaitScyllaReturnAuditorOnly(t *testing.T, auditor, password string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cfg := f.candidate.Administrator
+	cfg.Username, cfg.Password = auditor, password
+	session, err := scylladb.OpenConnection(ctx, cfg)
+	if err != nil {
+		t.Fatal("could not connect as the fixture return auditor")
+	}
+	defer session.Close()
+	waitScyllaReverseRows(t, ctx, "all non-auditor ScyllaDB connections to drain", func() bool {
+		rows := session.QueryWithContext(ctx, "SELECT username FROM system.clients").Iter()
+		var user string
+		clear := true
+		for rows.Scan(&user) {
+			clear = clear && user == auditor
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal("could not read the fixture auditor's connection inventory")
+		}
+		return clear
+	})
 }
 
 func prepareScyllaMySQLReturnFixtureAccounts(t *testing.T, candidate reverseCandidateFixture, operator, runtime string) string {
@@ -280,7 +306,23 @@ func (f mysqlScyllaHandoffFixture) testScyllaReturnFixtureRuntime(t *testing.T, 
 	}
 	t.Cleanup(store.Close)
 	for _, run := range runs {
+		if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+			restored, found := store.RunProgress(run.ID)
+			if !found || restored.Status != "succeeded" || restored.AdmissionState != scylladb.FixedAdmissionReleased || restored.WorkspaceCleanedAt.IsZero() {
+				t.Fatal("authorized MySQL Worker could not read the original settled report Run")
+			}
+			continue
+		}
 		assertScyllaReturnFixtureRunHistory(t, store, run)
+	}
+	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		observations, err := store.InsightExecutions(ctx, domain.AnalyticsFilter{ProjectID: f.intent.Stage.ProjectID})
+		if err != nil || len(observations) != 1 || observations[0].SourceID != fixtureOriginalInsightSource || observations[0].UserID != myScyllaFixtureUser {
+			t.Fatalf("activated Worker lost the frozen report observation: %v", err)
+		}
+		if err := store.DB.Exec("UPDATE insight_sources SET token_hash='unexpected' WHERE id=?", fixtureOriginalInsightSource).Error; err == nil {
+			t.Fatal("bounded runtime acquired Insight ingestion authority")
+		}
 	}
 	if decision.Binding.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		assertScyllaReturnFixtureScopedArtifacts(t, store, runs)

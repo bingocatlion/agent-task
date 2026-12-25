@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -243,6 +244,12 @@ func startHistoricalMRFixtureAPI(t *testing.T, f mysqlMongoHandoffFixture, autho
 
 func startHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context.CancelFunc, ready string, credentials ...string) string {
 	t.Helper()
+	address, _ := startStoppableHistoricalReportFixtureAPI(t, cmd, cancel, ready, credentials...)
+	return address
+}
+
+func startStoppableHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context.CancelFunc, ready string, credentials ...string) (string, func()) {
+	t.Helper()
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		cancel()
@@ -264,14 +271,15 @@ func startHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context
 		}
 		finished <- cmd.Wait()
 	}()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		cancel()
 		<-finished
 		checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
 	})
+	t.Cleanup(stop)
 	select {
 	case observed := <-address:
-		return "http://" + observed
+		return "http://" + observed, stop
 	case err := <-finished:
 		finished <- err
 		checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
@@ -279,5 +287,5 @@ func startHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context
 	case <-time.After(time.Minute):
 		t.Fatal("historical report API did not publish readiness")
 	}
-	return ""
+	return "", stop
 }

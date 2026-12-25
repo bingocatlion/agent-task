@@ -72,7 +72,7 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		return zero, err
 	}
 	defer auditor.Close()
-	_, sourceCatalog := scyllaReturnSnapshotVersions(intent.Return.Stage.Source.Format)
+	_, sourceCatalog := scyllaReturnBindingSnapshotVersions(intent.Return.Stage.Source.Format)
 	target := mySQLScyllaTarget{candidate: candidate, admin: auditor, identity: handoff.Stage.TargetIdentitySHA256,
 		runs: versionedRunsRepo(auditor, cfg.Keyspace, sourceCatalog),
 		handoff: &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true, returnAuditor: intent.Return.ScyllaAuditor,
@@ -92,7 +92,7 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 		}
 		defer writer.Close()
 	}
-	err = intent.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff,
+	err = target.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff, intent,
 		func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckMySQL func(context.Context) error) error {
 			var err error
 			result, err = target.restoreMySQLProject(ctx, writer, intent, evidence, func(ctx context.Context) error {
@@ -116,10 +116,11 @@ func RestoreMySQLScyllaProject(ctx context.Context, candidate MySQLScyllaCandida
 }
 
 // Keep both MySQL writer fences pinned for the entire evidence callback.
-func (intent MySQLScyllaProjectRestoreIntent) withScyllaProjectRestoreEvidence(ctx context.Context, original, returned *sql.DB,
-	handoff MySQLScyllaHandoffIntent, consume func(executionstorage.ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
+func (target *mySQLScyllaTarget) withScyllaProjectRestoreEvidence(ctx context.Context, original, returned *sql.DB,
+	handoff MySQLScyllaHandoffIntent, intent MySQLScyllaProjectRestoreIntent,
+	consume func(executionstorage.ScyllaMySQLRestoreProjectEvidence, func(context.Context) error) error,
 ) error {
-	return intent.withOriginalBaseline(ctx, original, handoff,
+	return target.withRestoreOriginalBaseline(ctx, original, handoff, intent,
 		func(originalUUID string, baseline []executionstorage.MySQLReverseStageRow, recheckOriginal func(context.Context) error) error {
 			return executionstorage.WithScyllaMySQLRestoreProjectEvidence(ctx, returned, intent.Return, intent.AuthorizationSHA256,
 				intent.AuditSHA256, originalUUID, baseline,
@@ -132,6 +133,21 @@ func (intent MySQLScyllaProjectRestoreIntent) withScyllaProjectRestoreEvidence(c
 					})
 				})
 		})
+}
+
+func (target *mySQLScyllaTarget) withRestoreOriginalBaseline(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,
+	intent MySQLScyllaProjectRestoreIntent, consume func(string, []executionstorage.MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	source := intent.Return.Stage.Source
+	if source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		return target.withReportReverseSource(ctx, original, handoff, source.AuthorizationSHA256,
+			func(uuid string, _ executionstorage.MySQLMongoProjectSnapshot, rows []executionstorage.MySQLReverseStageRow,
+				recheck func(context.Context) error,
+			) error {
+				return consume(uuid, rows, recheck)
+			})
+	}
+	return intent.withOriginalBaseline(ctx, original, handoff, consume)
 }
 
 func (intent MySQLScyllaProjectRestoreIntent) withOriginalBaseline(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,

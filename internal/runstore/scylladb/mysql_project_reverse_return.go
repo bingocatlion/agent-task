@@ -49,8 +49,23 @@ func scyllaReturnSnapshotVersions(proofFormat int) (format, catalog int) {
 	}
 }
 
+func scyllaReturnBindingSnapshotVersions(proofFormat int) (format, catalog int) {
+	if proofFormat == executionstorage.ScyllaMySQLReverseInsightFormat {
+		return executionstorage.ScyllaMySQLReverseReportFormat, catalogMySQLIssueDispatchVersion
+	}
+	return scyllaReturnSnapshotVersions(proofFormat)
+}
+
+func (binding MySQLScyllaReturnSourceBinding) matchesPlan(plan ScyllaMySQLReversePlan) bool {
+	if binding.Target.Source.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		return plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat &&
+			binding.matchesSnapshot(plan.CatalogVersion, executionstorage.ScyllaMySQLReverseReportFormat)
+	}
+	return binding.matchesSnapshot(plan.CatalogVersion, plan.Version)
+}
+
 func (binding MySQLScyllaReturnSourceBinding) matchesSnapshot(catalog, format int) bool {
-	wantFormat, wantCatalog := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+	wantFormat, wantCatalog := scyllaReturnBindingSnapshotVersions(binding.Target.Source.Format)
 	return wantFormat != 0 && binding.Version == wantFormat && format == wantFormat && catalog == wantCatalog
 }
 
@@ -67,13 +82,13 @@ func (target *mySQLScyllaTarget) expectMySQLScyllaReturnBinding(ctx context.Cont
 	}
 	expectation := &mySQLScyllaReturnExpectation{binding: binding, required: required}
 	if target.restoreCatalog != nil || target.handoff != nil && target.handoff.returnRestorer != "" {
-		format, catalog := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+		format, catalog := scyllaReturnBindingSnapshotVersions(binding.Target.Source.Format)
 		if !required || target.restoreCatalog == nil || !target.restoreCatalog.matchesSnapshot(catalog, format) ||
 			target.handoff == nil || target.handoff.returnRestorer == "" {
 			return errors.New("ScyllaDB project restore does not match the exact source binding and audited catalog")
 		}
 	}
-	if binding.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if binding.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat || binding.Version == executionstorage.ScyllaMySQLReverseReportFormat {
 		expectation.sealedFence = bytes.Clone(raw)
 	}
 	target.returnBinding = expectation
@@ -84,7 +99,7 @@ func mySQLScyllaReturnBindingFromFence(raw []byte, handoff MySQLScyllaHandoffInt
 ) (MySQLScyllaReturnSourceBinding, error) {
 	var zero MySQLScyllaReturnSourceBinding
 	proof := intent.Stage.Source
-	format, catalog := scyllaReturnSnapshotVersions(proof.Format)
+	format, catalog := scyllaReturnBindingSnapshotVersions(proof.Format)
 	sealed, err := decodeReverseSourceFence(raw, time.Time{}, "")
 	if err != nil || format == 0 || sealed.Version != format || sealed.CatalogVersion != catalog ||
 		sealed.Handoff != handoff || sealed.AuthorizationSHA256 != proof.AuthorizationSHA256 ||
@@ -137,13 +152,13 @@ func bindMySQLScyllaDestination(ctx context.Context, candidate MySQLScyllaCandid
 		target.returnBinding.binding.RecoveryRegistration = digest
 	}
 	proof := intent.Stage.Source
-	err = target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
+	err = target.withReturnReverseRows(ctx, original, handoff, proof,
 		func(_ string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
 			if input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {
 				return errors.New("ScyllaDB return binding source no longer matches the independently verified typed stage")
 			}
 			result = target.returnBinding.binding
-			if !result.matchesSnapshot(input.Plan.CatalogVersion, input.Plan.Version) || input.Plan.NativeSnapshotSHA256 != result.NativeSnapshotSHA256 {
+			if !result.matchesPlan(input.Plan) || input.Plan.NativeSnapshotSHA256 != result.NativeSnapshotSHA256 {
 				return errors.New("ScyllaDB return binding snapshot differs from its exact source fence")
 			}
 			if err := recheck(ctx); err != nil {
@@ -179,8 +194,8 @@ func validateMySQLScyllaReturnIntent(candidate MySQLScyllaCandidate, handoff MyS
 	expected := intentCandidateSourceProof(handoff, candidate.Administrator.Keyspace, proof.AuthorizationSHA256, proof.FenceSHA256,
 		proof.SourceSHA256, proof.NativeEvidenceSHA256)
 	expected.Format = proof.Format
-	format, _ := scyllaReturnSnapshotVersions(proof.Format)
-	if format == 0 || proof != expected {
+	format, _ := scyllaReturnBindingSnapshotVersions(proof.Format)
+	if format == 0 || proof != expected || handoff.Stage.ReportHistory != (proof.Format == executionstorage.ScyllaMySQLReverseInsightFormat) {
 		return errors.New("ScyllaDB reverse handoff does not match the sealed original project and source keyspace")
 	}
 	return nil
@@ -230,11 +245,11 @@ func decodeMySQLScyllaReturnBinding(raw []byte) (MySQLScyllaReturnSourceBinding,
 		!validMySQLHistorySHA256(binding.NativeSnapshotSHA256) {
 		return MySQLScyllaReturnSourceBinding{}, invalid
 	}
-	format, _ := scyllaReturnSnapshotVersions(binding.Target.Source.Format)
+	format, _ := scyllaReturnBindingSnapshotVersions(binding.Target.Source.Format)
 	if format == 0 || binding.Version != format {
 		return MySQLScyllaReturnSourceBinding{}, invalid
 	}
-	if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if format == executionstorage.ScyllaMySQLReverseNativeIssueFormat || format == executionstorage.ScyllaMySQLReverseReportFormat {
 		encoded, err := json.Marshal(binding)
 		if err != nil || !bytes.Equal(raw, encoded) {
 			return MySQLScyllaReturnSourceBinding{}, invalid
@@ -283,14 +298,14 @@ func withReturnSource(ctx context.Context, candidate MySQLScyllaCandidate, audit
 		target.returnBinding.binding.RecoveryRegistration = digest
 	}
 	proof := intent.Stage.Source
-	return target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256,
+	return target.withReturnReverseRows(ctx, original, handoff, proof,
 		func(originalUUID string, input ScyllaMySQLReverseRows, recheck func(context.Context) error) error {
 			binding, err := target.readMySQLScyllaReturnBinding(ctx)
 			if err != nil {
 				return err
 			}
 			if binding != target.returnBinding.binding ||
-				!binding.matchesSnapshot(input.Plan.CatalogVersion, input.Plan.Version) ||
+				!binding.matchesPlan(input.Plan) ||
 				binding.NativeSnapshotSHA256 != input.Plan.NativeSnapshotSHA256 ||
 				input.Plan.SourceSHA256 != proof.SourceSHA256 || input.Plan.NativeEvidenceSHA256 != proof.NativeEvidenceSHA256 {
 				return errors.New("ScyllaDB reverse handoff does not match its exact bound destination, snapshot and verified receipts")
@@ -300,7 +315,8 @@ func withReturnSource(ctx context.Context, candidate MySQLScyllaCandidate, audit
 				return err
 			}
 			return consume(executionstorage.ScyllaMySQLReverseCandidateInput{Proof: proof, OriginalServerUUID: originalUUID,
-				NativeSnapshotSHA256: input.Plan.NativeSnapshotSHA256, Rows: input.MySQLRows, Native: scyllaReverseNativeInput(input.RequiredNative)}, digest, func(ctx context.Context) error {
+				NativeSnapshotSHA256: input.Plan.NativeSnapshotSHA256, OriginalSQLSHA256: input.Plan.OriginalSQLSHA256,
+				ReportApprovalSHA256: input.Plan.ReportApprovalSHA256, Rows: input.MySQLRows, Native: scyllaReverseNativeInput(input.RequiredNative)}, digest, func(ctx context.Context) error {
 				if err := recheck(ctx); err != nil {
 					return err
 				}
@@ -311,4 +327,13 @@ func withReturnSource(ctx context.Context, candidate MySQLScyllaCandidate, audit
 				return nil
 			})
 		})
+}
+
+func (target *mySQLScyllaTarget) withReturnReverseRows(ctx context.Context, original *sql.DB, handoff MySQLScyllaHandoffIntent,
+	proof executionstorage.ScyllaMySQLReverseSourceProof, consume func(string, ScyllaMySQLReverseRows, func(context.Context) error) error,
+) error {
+	if proof.Format == executionstorage.ScyllaMySQLReverseInsightFormat {
+		return target.withReportReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256, proof.Format, consume)
+	}
+	return target.withReverseRows(ctx, original, handoff, proof.AuthorizationSHA256, proof.FenceSHA256, consume)
 }

@@ -1,0 +1,166 @@
+{
+  "status": "verified-bounded-mysql-worker-authorization-for-scylladb-report-return",
+  "run_id": 51820582930,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51820582930",
+  "workflow_commit": "884ca4839a0094d6cd3bf0960d862805b2f544a3",
+  "source_commit": "a31a4282a5faab736c6cfba391e35ef1ed89a3a6",
+  "jobs": {
+    "report-history": 160206352108,
+    "historical-insight-mongodb-compatibility": 160206352392
+  },
+  "artifacts": {
+    "mongodb-historical-insight-compatibility": {
+      "id": 17862731288,
+      "digest": "sha256:2be717951cec1491a56f2daed05df156371d913a13b62327aae5719c2a4238d9"
+    },
+    "scylla-report-history-receipts": {
+      "id": 17862057008,
+      "digest": "sha256:cd4a6fba8677b5426589cef6a19126507a80da267d85486899f048b34ed097bb"
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "2f1f42249eeec323f2e9291e2e30c645f7a11936d9ebde47d5b52fa5812abb32",
+    "mantis-runner": "d66ee5e53632d3c8295405ffb5afa0e3c0b5c36ff28c1367fd22d5486791d5d7",
+    "agentflow.test": "ff0574c51c4b4873a5c568e1c357476649c8f3ee4c62adaee68b9a72d6b3883a"
+  },
+  "fixtures": {
+    "fixture": {
+      "markers": [
+        "SCYLLA_REPORT_HISTORY verified"
+      ],
+      "test_sha256": "9fb3562c502a77ab8fe3331517a64157e7e0238b2255d0770915291849d10db5",
+      "cleanup_sha256": "edecc03d554e6eec0841192d8a0f3d92d239d085bb2754710ec93a0f324f24ea",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "markers": [
+        "SCYLLA_REPORT_HISTORY_ABORT verified",
+        "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+      ],
+      "test_sha256": "41d97992ba0ce5b0ff10e417e807640009d1419b3884837c18abfdc49b0866be",
+      "cleanup_sha256": "3ba5725e6041d640d537ae1e5a75af3fa5108b1d3afb29a7193f3684f7c50702",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-authorize": {
+      "markers": [
+        "SCYLLA_REPORT_REVERSE_INSIGHT verified",
+        "SCYLLA_REPORT_REVERSE_RECONCILIATION verified",
+        "SCYLLA_REPORT_REVERSE_RETURN verified exclusive MySQL destination, retired ScyllaDB authority and native MySQL Worker activation",
+        "mysql_return_worker_process",
+        "mysql_return_repository"
+      ],
+      "test_sha256": "b365288ed09806da16cb2d9ceff2e310c75327afc141797601803a3484882018",
+      "cleanup_sha256": "de7945f3956e26284d2c20f4ca35855f5f739a9f9460c5f7daaf915eb96a7eb3",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "topology": "two independent MySQL 8.4 databases and authenticated TLS ScyllaDB RF1 with a native Linux ARM64 Runner and MySQL Worker",
+  "return": {
+    "scylla_seal_format": 4,
+    "mysql_return_format": 5,
+    "terminal_catalog": 56,
+    "exclusive_destination": true,
+    "refused": [
+      "different destination account",
+      "enabled DBA login",
+      "undrained DBA connection",
+      "loss of original durable MySQL fence at commit",
+      "conflicting decision",
+      "wrong runtime receipt",
+      "ordinary API startup",
+      "Insight source writes"
+    ],
+    "verified": [
+      "source-free exact terminal decision replay",
+      "independent target decision readback",
+      "real Worker heartbeat and renewal",
+      "settled Run and frozen Insight readback",
+      "narrow durable project-name write"
+    ]
+  },
+  "mongodb": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "http_fixture_result": "route_assertions_passed",
+    "test_summary_sha256": "0b9dfe2c9f6600b6a81f983dd71ee493de44a45663bd71036e3788afda0bf03e",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "pending": [
+    "online aggregation after ScyllaDB cutover",
+    "ordinary API and Worker authority with report-aware write and post-write recovery",
+    "final integrated physical RF3 replication and capacity"
+  ],
+  "preceding_fixture_failure": {
+    "run_id": 51819356098,
+    "recovery_workflow_run_id": 51819818463,
+    "reason": "The historical HTTP report process had not been stopped before the ScyllaDB auditor checked client drainage. The fixture now stops it and independently waits for audited drainage."
+  },
+  "legacy_and_report_recovery_regression": {
+    "run_id": 51820685157,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51820685157",
+    "source_commit": "a31a4282a5faab736c6cfba391e35ef1ed89a3a6",
+    "artifact_id": 17862891045,
+    "github_artifact_digest": "sha256:a19d0f8da3f63fd83f5b6cd3b276f47cc1608ed3c3a90cb28e51a02e126af177",
+    "fixtures": {
+      "three-store": {
+        "markers": [
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch (",
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_post_write_audit",
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project"
+        ],
+        "test_sha256": "fa7114adf33c1b78f95ec2385267cd88f27f16f9af5a4ca7d9eacdb99bddc957",
+        "cleanup_sha256": "44797ba505e6636df78e1e06b10422f50455635b5d7e814e9278205fec7e4cb2",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "reverse-unclaimed": {
+        "markers": [
+          "REVERSE_CANCELLED_UNCLAIMED verified"
+        ],
+        "test_sha256": "0c9999c43fc6737dfd4b4f420bef43feea03241273fe7a5a047153d77ab3702b",
+        "cleanup_sha256": "4476fae75fb1b768f5b5868a556b5e50bf5bacc4c19205cb9245661f4d7c95c1",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "checkpoint-recovery": {
+        "markers": [
+          "SQL062 committed",
+          "SQL063 independently verified"
+        ],
+        "test_sha256": "ba10f12105b0d4ca86bc4516f8908ef2dff860e1b3da37714112c4e32d4392d6",
+        "cleanup_sha256": "c6bb9c094011741c932ab069eb0a5c46e60ba380f4a3fa8a76d2012a451f8125",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "report-abort": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY_ABORT verified"
+        ],
+        "test_sha256": "31502287683c65ea3ccab54b7abd04f70357476cdf9a3821c0959a4e3286d755",
+        "cleanup_sha256": "083cb0f2d3ad198ef74d194d536335d3b7e6ac4a206cb58b5f9dd60cbf746db5",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "report-runner": {
+        "markers": [
+          "SCYLLA_REPORT_REVERSE_RETURN verified"
+        ],
+        "test_sha256": "7b378be12378d43acc1cee4e1f6ff88316c9f2d3456fc73b79c90d9afd7d5626",
+        "cleanup_sha256": "a3a5eef8e3a28eaafd062b7ce6a41b65626750379d42241bf16b0ab6b2eb8992",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      }
+    }
+  }
+}

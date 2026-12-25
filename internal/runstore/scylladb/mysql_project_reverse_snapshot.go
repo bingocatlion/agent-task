@@ -195,19 +195,20 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForOperation(ctx context.C
 		return zero, errors.New("ScyllaDB project restore requires its exact original snapshot catalog and format")
 	}
 	want := target.returnBinding
-	nativeIssue := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
-	if restoring && nativeIssue && (want == nil || !want.required) {
-		return zero, errors.New("ScyllaDB native Issue project restore requires its exact immutable return binding")
+	sealedFenceRequired := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat ||
+		format == executionstorage.ScyllaMySQLReverseReportFormat
+	if restoring && sealedFenceRequired && (want == nil || !want.required) {
+		return zero, errors.New("ScyllaDB project restore requires its exact immutable return binding")
 	}
 	if want != nil {
 		if !want.binding.matchesSnapshot(version, format) {
 			return zero, errors.New("ScyllaDB reverse source snapshot does not match its exact return format")
 		}
-		if nativeIssue && len(want.sealedFence) == 0 {
-			return zero, errors.New("ScyllaDB native Issue return requires its exact sealed fence")
+		if sealedFenceRequired && len(want.sealedFence) == 0 {
+			return zero, errors.New("ScyllaDB reverse return requires its exact sealed fence")
 		}
-		if nativeIssue && !restoring && !allowSQL065Restorer && target.handoff != nil && target.handoff.returnRestorer != "" {
-			return zero, errors.New("ScyllaDB native Issue return rejects a project restore role outside its restore catalog")
+		if sealedFenceRequired && !restoring && !allowSQL065Restorer && target.handoff != nil && target.handoff.returnRestorer != "" {
+			return zero, errors.New("ScyllaDB reverse return rejects a project restore role outside its restore catalog")
 		}
 	}
 	keyspace := target.candidate.Administrator.Keyspace

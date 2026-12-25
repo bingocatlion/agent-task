@@ -1,0 +1,89 @@
+{
+  "status": "verified-isolated-sql-staging-and-readback",
+  "source_commit": "90f550f31b836323ae4dff110d12da912737570e",
+  "workflow_commit": "14dfa2f74f67f2265a9437c77ac05797ece62e23",
+  "run_id": 51807287451,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51807287451",
+  "jobs": {
+    "report-history": 160163966343,
+    "historical-insight-mongodb-compatibility": 160163966622
+  },
+  "artifacts": {
+    "scylla-report-history-receipts": {
+      "id": 17857386240,
+      "digest": "sha256:b2edbb505e2e57207ab4bd534a9e7e8045fbaf3799db10c21b52c1239ce0650e"
+    },
+    "mongodb-historical-insight-compatibility": {
+      "id": 17857213226,
+      "digest": "sha256:e2adf4263ad6939c157d84588bfc7f2fcb5d8aaec0ce249d60f1b2e4aab05dda"
+    }
+  },
+  "scylladb": {
+    "topology": "authenticated TLS RF1, frozen original MySQL, isolated candidate MySQL, native Linux ARM64 Runner",
+    "binary_sha256": {
+      "mantis-execution": "741ccb931bfc89aa6201fe0319ed3b8d58cb67eb6f06b9d59b90550581bbec98",
+      "mantis-runner": "c6b84dbfdccc2fd6da4dec56c3dda41f609c04ac16a0e9be9e4b4b92eb1db48f",
+      "agentflow.test": "bcbbf1efc5c4ab5ef9c9c359438af46f621a562d6013d4000e188973245cedaa"
+    },
+    "fixtures": {
+      "fixture": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY verified"
+        ],
+        "test_log_sha256": "da10e70963c26f89fdbe7b3972ff2d483739107b71385ebea7eb892ea49ef806",
+        "cleanup_log_sha256": "46ff939d6be530010b4b5606e0c3f66274b6677555a761d3d19a1cdcec1dac53",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "fixture-v2": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY_ABORT verified",
+          "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+        ],
+        "test_log_sha256": "9ec6406cc4f5727f56024311c356f64ceb4e7956bb0382b5eb8676569fb7cfea",
+        "cleanup_log_sha256": "52ef6db2219a2579bfd9988016c2bb54bbdb0587bdecadca954467dd7a920b42",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "fixture-authorize": {
+        "markers": [
+          "SCYLLA_REPORT_RUNNER_SETTLEMENT verified",
+          "SCYLLA_REPORT_REVERSE_SEAL verified",
+          "SCYLLA_REPORT_REVERSE_CANDIDATE verified"
+        ],
+        "test_log_sha256": "4abd3dc4b87c475d6b69c59ebcb004f3067a3b4255ad0dbc7ac2c84facae4aab",
+        "cleanup_log_sha256": "a005b2e479db227ecc364bc084de127007a0d6ca20d91047dcc7ade6cf0f6d4f",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      }
+    },
+    "stage_format": 4,
+    "native_issue_mysql_release": 59,
+    "checks": [
+      "explicit report-history format required",
+      "verified original MySQL server differs from candidate",
+      "staged exactly the planned typed and native evidence",
+      "same settled Run ID and succeeded status",
+      "original repository and MR SQL rows hashed in the committed receipt",
+      "source-free staging replay and separate candidate reader exact output",
+      "changed nullable repository timestamp rejected and restored",
+      "candidate runtime startup remains fenced"
+    ],
+    "pending": [
+      "Runner history and report-aware reconciliation",
+      "independent transfer of original Insight identities and observations",
+      "closed-writer to return authorization"
+    ]
+  },
+  "mongodb": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "http_fixture_result": "route_assertions_passed",
+    "fixture_exit": 0,
+    "cleanup_exit": 0,
+    "test_summary_sha256": "2d3e5c72e9ef2f66334f1bfb0cb3b7dac421237d6444b3cd1b75eea50fc9c568"
+  },
+  "final_integrated_rf3_capacity_and_recovery_verified": false
+}

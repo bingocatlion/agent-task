@@ -193,3 +193,9 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 停止专用 Worker 并锁定运行账号后，对返回的 MySQL 候选库恢复持久停写。以独立读账号执行 `migration-scylladb-return-post-write-audit`，同时提供报表格式 5 和独立校验的 SQL 056 授权回执 SHA-256。命令在三库围栏下复核原历史、Runner 归档、Insight 观测及当前数据，只接受项目名称列的授权变更。已过期的 Worker 心跳随回执留存。
 
 候选 `62884e6f` 通过三库专项。稳定的候选快照产生相同审计回执。活跃 Worker、解除持久停写、未经授权的项目 JSON 修改和 Insight 用量变化均被拒绝，恢复原内容后重放一致。MongoDB 历史 HTTP 同提交通过。普通业务启写、回写 ScyllaDB 和在线汇总继续验收。 [写后审计回执](scylladb-report-return-post-write-51822080742-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51822080742)
+
+### 回写原 ScyllaDB 项目
+
+报表格式 5 回写复用封存的格式 4 原生快照及独立 SQL 056 审计回执。保持两套 MySQL 停写，由 ScyllaDB 数据库管理员安装 v27 恢复目录。专用恢复账号以条件提交应用唯一获准的项目名称。准备与提交日志绑定同一审计摘要，复核时按原项目行重算全部封存历史。撤销恢复账号后，以独立只读角色复现提交回执。
+
+候选 aacca503 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过报表格式 5 的项目名称回写。v27 恢复目录安装后，错审计摘要被拒绝，专用账号无法修改封存围栏。实际回写只推进一个项目版本。撤销恢复账号后，独立读回与重复提交回执一致，原报表和 Insight 历史仍匹配封存。MongoDB 历史 HTTP 同提交通过。普通 ScyllaDB API 启写及报表在线汇总继续验收。 [回写回执](scylladb-report-return-restore-51823874901-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51823874901)

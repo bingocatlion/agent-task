@@ -10,6 +10,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/projectstore"
 
 	"gorm.io/gorm"
@@ -141,8 +142,15 @@ func readLockedProjectForWork(query *gorm.DB, projectID string) (bool, error) {
 // A native family API validates the project under a shared lock because its
 // dispatch role has no mutations on the project catalog.
 func (r *RunsRepo) lockRunDispatchProject(tx *gorm.DB, project string) error {
-	if r.nativeFamilyAPI == nil {
+	native := r.nativeFamilyAPI
+	if native == nil {
 		return r.lockProjectForWork(tx, project)
+	}
+	if project != native.proof.ProjectID {
+		return executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
+	}
+	if _, err := native.checkPublicationBinding(tx.Statement.Context, tx); err != nil {
+		return err
 	}
 	found, err := readLockedProjectForWork(mysqlNativeFamilyReadLock(tx), project)
 	if err != nil {

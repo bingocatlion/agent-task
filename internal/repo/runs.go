@@ -1320,9 +1320,6 @@ func (r *RunsRepo) lockRunProjectEntry(tx *gorm.DB, run domain.Run, current runR
 			current.ID != "" && runFromRow(current).ExecutionContext.ProjectID != native.proof.ProjectID {
 			return executionstorage.ErrMongoMySQLNativeFamilyAPIAuthority
 		}
-		if _, err := native.checkPublicationBinding(tx.Statement.Context, tx); err != nil {
-			return err
-		}
 		return r.lockRunDispatchProject(tx, native.proof.ProjectID)
 	}
 	if domain.TerminalRunStatus(run.Status) || run.ExecutionContext.IsEvolutionReplay() {

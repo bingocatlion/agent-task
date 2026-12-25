@@ -21,7 +21,7 @@ import (
 )
 
 func testMySQLNativeFamilyAPIProcess(t *testing.T, ctx context.Context, target reverseCandidateFixture, cli *mysqlMongoMigrationFixtureCLI,
-	api mysqlNativeFamilyAPIFixture, plan mysqlNativeFamilyWorkerPlan, workerID, controlToken string,
+	api mysqlNativeFamilyAPIFixture, plan mysqlNativeFamilyWorkerPlan, fixtureDSN, workerID, controlToken string,
 ) {
 	const apiAccount = "'reverse_e2e_family_api'@'%'"
 	const apiInstance = "native-family-dedicated-api"
@@ -134,6 +134,7 @@ func testMySQLNativeFamilyAPIProcess(t *testing.T, ctx context.Context, target r
 	}
 	assertNoMySQLNativeFamilyWorkerInstance(t, target.admin, apiInstance)
 	t.Log("mongo_family_api_runtime_phase=concurrent-api-worker")
+	verifyMySQLNativeFamilyWorkerBusiness(t, ctx, fixtureDSN, "http://"+addr, plan.Source.Stage.ProjectID, workerID)
 
 	table := executionstorage.MongoMySQLNativeFamilyAPIAuthorityTable
 	mysqlExecFixture(t, target.admin, `UPDATE `+table+` SET receipt=JSON_SET(receipt, '$.projectId', 'different-api-project') WHERE slot=1`)

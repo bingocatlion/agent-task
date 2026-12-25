@@ -978,7 +978,6 @@ elif families:
             test_targets.update({
                 "agentflow/internal/executionstorage/mysql_migration_reverse_runtime.go",
                 "agentflow/internal/executionstorage/mysql_mongodb_family_runtime_session.go",
-                "agentflow/internal/repo/mysql_mongodb_family_child_approval.go",
             })
             cli_files.update(summarize_profile(directory / "cli-coverage.out", {
                 "agentflow/cmd/agentflow/execution_migration_mongodb_native_family_handoff.go",
@@ -986,6 +985,7 @@ elif families:
                 "agentflow/internal/executionstorage/mysql_migration_mongodb_reverse_handoff.go",
                 "agentflow/internal/executionstorage/mysql_mongodb_family_api_authority.go",
                 "agentflow/internal/executionstorage/mysql_mongodb_family_runtime_session.go",
+                "agentflow/internal/repo/mysql_mongodb_family_child_approval.go",
             }))
         else:
             test_targets.update({

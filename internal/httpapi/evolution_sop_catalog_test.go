@@ -34,9 +34,13 @@ func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
 		}
 		const projectID = "evo-p"
 		member := domain.ProjectMember{UserID: env.user.ID, Role: domain.ProjectRoleMember}
-		project := domain.Project{ID: projectID, Name: "Evolution", Members: []domain.ProjectMember{member}}
-		must(env.store.PutProject(project))
-		must(selected.PutProject(project))
+		primary, ok := env.store.Project(projectID)
+		if !ok {
+			t.Fatal("primary fixture project is missing")
+		}
+		primary.Members = []domain.ProjectMember{member}
+		must(env.store.PutProject(primary))
+		must(selected.PutProject(domain.Project{ID: projectID, Name: "Evolution", Members: []domain.ProjectMember{member}}))
 		must(selected.PutWorkflow(env.wf))
 
 		d := &deps{repo: env.store, engine: env.engine}

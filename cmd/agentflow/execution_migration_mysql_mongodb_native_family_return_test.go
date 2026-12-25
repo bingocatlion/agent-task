@@ -579,6 +579,9 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 		t.Fatal("read the dedicated Worker's Runner leaf")
 	}
 	approval := final.Nodes[mysqlFamilyGate].Approval
+	if !final.ConcurrencyExempt || !middle.ConcurrencyExempt || !leaf.ConcurrencyExempt {
+		t.Fatal("the original run family did not retain the owned Runner admission bucket")
+	}
 	if final.Generation <= waiting.Generation || approval == nil || approval.UserID != approver.ID ||
 		approval.Login != approver.LoginName || approval.Attempt != gate.Attempt ||
 		final.Nodes[mysqlFamilyDelegate].ChildRunID != middleID || middle.Nodes[mysqlFamilyDelegate].ChildRunID != leafID ||

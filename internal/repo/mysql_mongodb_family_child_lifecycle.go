@@ -254,7 +254,8 @@ func mysqlFamilyParentID(row runRow) string {
 func (l *MySQLNativeFamilyChildLifecycle) validFamilyAncestor(run domain.Run, row runRow, id, parentID string) bool {
 	scope := run.ExecutionContext
 	return run.ID == id && (run.Status == "running" || run.Status == "waiting") && run.AdmissionState == "held" && !run.IsWorkspace() &&
-		!run.PauseRequested && !run.CancelRequested && run.WorkspaceCleanedAt.IsZero() && !run.ConcurrencyExempt &&
+		!run.PauseRequested && !run.CancelRequested && run.WorkspaceCleanedAt.IsZero() &&
+		row.QuotaBucket != nil && *row.QuotaBucket == runAdmissionBucketKey(run) &&
 		scope.ProjectID == l.proof.ProjectID && row.QuotaProjectID != nil && *row.QuotaProjectID == scope.ProjectID &&
 		scope.RunID == run.ID && scope.ParentRunID == parentID && mysqlFamilyParentID(row) == parentID
 }
@@ -345,7 +346,8 @@ func (l *MySQLNativeFamilyChildLifecycle) publishChild(tx *gorm.DB, root, parent
 	if err := l.runs.prepareRunAdmission(tx, &child, runRow{}, false, ""); err != nil {
 		return zero, err
 	}
-	if child.ExecutionContext.ProjectID != parent.ExecutionContext.ProjectID || child.Status != "running" || child.AdmissionState != "held" {
+	if child.ExecutionContext.ProjectID != parent.ExecutionContext.ProjectID || child.Status != "running" ||
+		child.AdmissionState != "held" || child.ConcurrencyExempt != parent.ConcurrencyExempt {
 		return zero, runstore.ErrRunChildConflict
 	}
 	if err := l.runs.persistRunWithProjectLock(tx, child, runRow{}, domain.Task{}, nil); err != nil {
@@ -408,6 +410,7 @@ func (l *MySQLNativeFamilyChildLifecycle) checkFamilyChildAttachment(tx *gorm.DB
 ) error {
 	if node.ChildRunID == "" || child.ID != node.ChildRunID || mysqlFamilyParentID(row) != parent.ID ||
 		row.QuotaProjectID == nil || *row.QuotaProjectID != l.proof.ProjectID ||
+		row.QuotaBucket == nil || *row.QuotaBucket != runAdmissionBucketKey(root) || child.ConcurrencyExempt != root.ConcurrencyExempt ||
 		child.ExecutionContext.RunID != child.ID || child.ExecutionContext.ParentNodeID != node.NodeID ||
 		child.WorkflowID != workflowID || child.WorkflowSnapshot.ID != workflowID || !mysqlChildWorkspaceMatches(root, parent, child) {
 		return runstore.ErrRunChildConflict

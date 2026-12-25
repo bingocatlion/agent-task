@@ -94,7 +94,7 @@ func isScyllaReverseCandidateFlag(name, action string) bool {
 	case "db-driver", "db-action", scyllaReverseCandidateUUIDFlag, scyllaReverseCandidateDBFlag:
 		return true
 	case scyllaReportHistoryFlag:
-		return action != migrationScyllaReverseCandidateInit && !isScyllaReturnAction(action)
+		return action != migrationScyllaReverseCandidateInit && (!isScyllaReturnAction(action) || isScyllaReportReturnAction(action))
 	case scyllaReverseFormatFlag:
 		switch action {
 		case migrationScyllaReverseCandidateInit, migrationScyllaReverseCandidateStage, migrationScyllaReverseCandidateVerify,
@@ -140,7 +140,8 @@ func writeScyllaReverseCandidate(ctx context.Context, driver, action, project, b
 	if action == migrationScyllaReverseCandidateInit {
 		return writeScyllaReverseCandidateCatalog(ctx, cfg.target, cfg.format, out)
 	}
-	if executionstorage.IsScyllaMySQLReverseReportFormat(cfg.format) && isScyllaReturnAction(action) {
+	if executionstorage.IsScyllaMySQLReverseReportFormat(cfg.format) && isScyllaReturnAction(action) &&
+		(cfg.format != executionstorage.ScyllaMySQLReverseInsightFormat || !isScyllaReportReturnAction(action)) {
 		return fmt.Errorf("%s is unavailable for the ScyllaDB report reverse format", action)
 	}
 	handoff := scylladb.MySQLScyllaHandoffIntent{Stage: scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: project,

@@ -65,6 +65,15 @@ func isScyllaReturnAction(action string) bool {
 	}
 }
 
+func isScyllaReportReturnAction(action string) bool {
+	switch action {
+	case migrationScyllaReturnInit, migrationScyllaReturnBind, migrationScyllaReturnAuthorize, migrationScyllaReturnAbort, migrationScyllaReturnVerify:
+		return true
+	default:
+		return false
+	}
+}
+
 func writeScyllaReturn(ctx context.Context, action string, handoff scylladb.MySQLScyllaHandoffIntent,
 	stage executionstorage.ScyllaMySQLReverseCandidateIntent, verifiedStage string, settings scyllaReturnFlags, out io.Writer,
 ) error {

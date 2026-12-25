@@ -201,8 +201,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
 	checkEvidence("")
 	if os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY_AUTHORIZE") == "1" {
-		verifyScyllaReportHandoffAuthorization(t, f, coverageBytes, approvalSHA)
-		assertApprovalClosed()
+		verifyScyllaReportHandoffAuthorization(t, f, coverageBytes, approvalSHA, assertApprovalClosed)
 		return
 	}
 	const abort = string(scylladb.AbortMySQLScyllaHandoff)

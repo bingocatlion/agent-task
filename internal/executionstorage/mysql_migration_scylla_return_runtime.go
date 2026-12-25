@@ -48,6 +48,12 @@ func checkScyllaMySQLReturnRuntime(ctx context.Context, conn *sql.Conn, intent M
 	if err := checkScyllaMySQLNativeIssueCatalog(ctx, tx, receipt.Binding.Source.Format); err != nil {
 		return err
 	}
+	if receipt.Binding.Source.Format == ScyllaMySQLReverseInsightFormat {
+		var credential bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM insight_sources WHERE token_hash IS NOT NULL)").Scan(&credential); err != nil || credential {
+			return errors.New("ScyllaDB report return requires inactive historical Insight sources")
+		}
+	}
 	catalogInstalled, err := checkScyllaMySQLCatalogLedger(ctx, tx)
 	if err != nil || !catalogInstalled {
 		return errors.New("ScyllaDB reverse MySQL runtime cannot verify the audited candidate SQL release")

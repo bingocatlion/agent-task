@@ -572,6 +572,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaRunnerHistoryMaterialization(t *tes
 }
 
 func scyllaReverseFixtureFormatArgs(plan scylladb.ScyllaMySQLReversePlan, flags ...string) []string {
+	if executionstorage.IsScyllaMySQLReverseReportFormat(plan.Version) {
+		return append([]string{fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, plan.Version), "-" + scyllaReportHistoryFlag}, flags...)
+	}
 	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
 		return append([]string{fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, plan.Version)}, flags...)
 	}

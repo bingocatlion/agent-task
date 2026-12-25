@@ -1,4 +1,4 @@
-name: Mantis business report metric phases QA
+name: Mantis business report storage and API QA
 
 on:
   push:
@@ -16,11 +16,13 @@ jobs:
       matrix:
         include:
           - backend: scylladb
-            shard: business-report-evidence
+            shard: native-mr-tracker
+          - backend: scylladb
+            shard: business-domains
           - backend: mongodb
             shard: http
     env:
-      SOURCE_COMMIT: 260769960a25edb47ee8857292f512eff2abecb6
+      SOURCE_COMMIT: c32812a32522673ee4e8d6b4916048602e91da08
       BACKEND: ${{ matrix.backend }}
       SHARD: ${{ matrix.shard }}
     steps:
@@ -43,7 +45,7 @@ jobs:
           npm --prefix chatbot run build
           if [[ "$BACKEND" == scylladb ]]; then make mantis-execution-web; fi
       - name: Verify phase provenance and the shared analytics rules
-        if: matrix.backend == 'scylladb'
+        if: matrix.shard == 'native-mr-tracker'
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
@@ -52,6 +54,10 @@ jobs:
             -run '^TestScyllaBusinessReportPreservesFrozenMetricPhases$' | tee "$RUNNER_TEMP/metric-phase-tests.jsonl"
           jq -se '[.[] | select(.Action=="pass" and .Test != null) | .Test] == ["TestScyllaBusinessReportPreservesFrozenMetricPhases"]' \
             "$RUNNER_TEMP/metric-phase-tests.jsonl"
+      - name: Build the execution API with the ScyllaDB report adapter
+        if: matrix.shard == 'native-mr-tracker'
+        shell: bash
+        run: go build -mod=readonly -o "$RUNNER_TEMP/mantis-execution" ./cmd/agentflow
       - name: Verify the report against the real database fixture
         shell: bash
         run: |
@@ -64,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: business-report-metric-phases-${{ matrix.backend }}
+          name: business-report-api-${{ matrix.backend }}-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/metric-phase-tests.jsonl
             ${{ runner.temp }}/metric-report/status.txt

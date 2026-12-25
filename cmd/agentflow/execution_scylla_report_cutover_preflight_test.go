@@ -17,7 +17,7 @@ import (
 	"agentflow/internal/runstore/scylladb"
 )
 
-func verifyScyllaReportCutoverPreflight(t *testing.T, f mysqlScyllaHandoffFixture, coverage []byte) func() {
+func verifyScyllaReportCutoverPreflight(t *testing.T, f mysqlScyllaHandoffFixture, coverage []byte) (string, func()) {
 	t.Helper()
 	ctx := t.Context()
 	file := filepath.Join(t.TempDir(), "verified-frozen-insight.json")
@@ -135,9 +135,10 @@ func verifyScyllaReportCutoverPreflight(t *testing.T, f mysqlScyllaHandoffFixtur
 	verifyExactApproval()
 	f.assertDecisionRows(t, 1)
 	f.assertSourceFrozen(t)
-	f.rejectWorker(t, f.intent.RuntimeRole, "fixture-unprovisioned", fmt.Sprintf("%x", sha256.Sum256(first.body)), "", "", "lacks an authorized handoff")
+	approvalSHA := fmt.Sprintf("%x", sha256.Sum256(first.body))
+	f.rejectWorker(t, f.intent.RuntimeRole, "fixture-unprovisioned", approvalSHA, "", "", "lacks an authorized handoff")
 	t.Log("SCYLLA_REPORT_CUTOVER_APPROVAL persisted a single exact concurrent approval, rejected source drift, and left the writer closed")
-	return func() {
+	return approvalSHA, func() {
 		t.Helper()
 		rejectApproval(migrationScyllaReportVerify, preflightSHA, "requires an undecided offline candidate")
 	}

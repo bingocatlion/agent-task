@@ -22,6 +22,9 @@ elif [[ ${1:-} == --report-history ]]; then
 elif [[ ${1:-} == --report-history-v2 ]]; then
   report_history=2
   shift
+elif [[ ${1:-} == --report-history-authorize ]]; then
+  report_history=3
+  shift
 fi
 if [[ $cancelled_unclaimed == 0 && $checkpoint_rework == 0 && $report_history == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
@@ -51,6 +54,7 @@ else
   echo "       $0 --cancelled-unclaimed /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history-v2 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --report-history-authorize /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   exit 2
 fi
 
@@ -382,10 +386,14 @@ elif (( checkpoint_rework )); then
     export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
   fi
 elif (( report_history )); then
-  if (( report_history == 2 )); then
+  if (( report_history >= 2 )); then
     test_name=TestMySQLScyllaIssueDispatchReportHistory
     report_history_marker='SCYLLA_REPORT_HISTORY_V2 verified source-free report history and exact original Issue dispatch ledger'
     export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_V2=1
+    if (( report_history == 3 )); then
+      report_history_marker='SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task'
+      export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_AUTHORIZE=1
+    fi
   else
     test_name=TestMySQLScyllaProjectMigrationOffline
     report_history_marker='SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows'

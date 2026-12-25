@@ -375,6 +375,9 @@ func withScyllaMySQLReverseRows(ctx context.Context, candidate MySQLScyllaCandid
 	intent MySQLScyllaHandoffIntent, authorization, fenceSHA256 string,
 	consume func(string, ScyllaMySQLReverseRows, func(context.Context) error) error,
 ) error {
+	if intent.Stage.ReportHistory {
+		return errors.New("ScyllaDB report handoff requires a report-aware reverse source format")
+	}
 	if err := intent.validateCandidate(candidate); err != nil {
 		return err
 	}

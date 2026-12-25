@@ -276,7 +276,7 @@ func seedMySQLScyllaReportHistory(t *testing.T, source *sql.DB) {
 	const key = "gitlab:reviews.example.test/team/code"
 	const review = remote + "/-/merge_requests/7"
 	mysqlExecFixture(t, source, `INSERT INTO repositories (id,project_id,name,payload)
-		VALUES (?,?,'Original code',JSON_OBJECT('id',?,'projectId',?,'provider','https','cloneUrl',?,'webUrl',?))`,
+		VALUES (?,?,'Original code',JSON_OBJECT('id',?,'projectId',?,'name','Original code','provider','https','cloneUrl',?,'webUrl',?))`,
 		repository, myScyllaFixtureProject, repository, myScyllaFixtureProject, remote+".git", remote)
 	mysqlExecFixture(t, source, `UPDATE issues SET payload=JSON_SET(payload,'$.id',id,'$.projectId',project_id,
 		'$.deliveryMrs',JSON_ARRAY(JSON_OBJECT('project',?,'iid',7,'repositoryId',?,'url',?))) WHERE id=?`,

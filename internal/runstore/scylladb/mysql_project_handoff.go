@@ -391,36 +391,7 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	if err != nil || existing.Kind != "" {
 		return existing, err
 	}
-	if err := target.checkDecisionOffline(ctx); err != nil {
-		return zero, err
-	}
-	stage, proof, savedManifest, err := target.checkStageReceipt(ctx, intent)
-	if err != nil {
-		return zero, err
-	}
-	if !slices.EqualFunc(proof, snapshot.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
-		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
-	}) || stage.Version != snapshot.Plan.Version || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
-		return zero, errors.New("ScyllaDB staged proof differs from the original frozen export")
-	}
-	if err := target.verifyAnchors(ctx, intent.Stage.ProjectID, proof); err != nil {
-		return zero, err
-	}
-	manifest, native, err := target.digestNative(ctx, stage, proof)
-	if err != nil {
-		return zero, err
-	}
-	expected, err := json.Marshal(manifest)
-	if err != nil || !bytes.Equal(expected, savedManifest) || native != stage.NativeSHA256 {
-		return zero, errors.New("ScyllaDB native import history changed after staging")
-	}
-	if err := target.verifyHandoffProjection(ctx, intent.Stage, snapshot); err != nil {
-		return zero, err
-	}
-	if err := target.checkDecisionOffline(ctx); err != nil {
-		return zero, err
-	}
-	if err := checkSource(ctx); err != nil {
+	if err := target.verifyOfflineHandoffProjection(ctx, intent, snapshot, checkSource); err != nil {
 		return zero, err
 	}
 	receipt := MySQLScyllaHandoffReceipt{Kind: mySQLHandoffKind, Version: 1, Scope: mySQLHandoffScope,
@@ -446,4 +417,45 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 		return zero, verifyErr
 	}
 	return zero, errors.Join(ErrRunCommitUnknown, verifyErr)
+}
+
+// verifyOfflineHandoffProjection is shared by the read-only preflight and
+// the terminal decision. It verifies the frozen source and native rows on
+// both sides of the candidate's drained-writer boundary.
+func (target *mySQLScyllaTarget) verifyOfflineHandoffProjection(ctx context.Context, intent MySQLScyllaHandoffIntent,
+	snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error,
+) error {
+	if err := target.checkDecisionOffline(ctx); err != nil {
+		return err
+	}
+	stage, proof, savedManifest, err := target.checkStageReceipt(ctx, intent)
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(proof, snapshot.ProofRows, func(a, b executionstorage.MySQLMongoProofRow) bool {
+		return a.Kind == b.Kind && a.ID == b.ID && bytes.Equal(a.Encoded, b.Encoded)
+	}) || stage.Version != snapshot.Plan.Version || stage.Counts != snapshot.Plan.Counts || stage.OriginalRunID != snapshot.Plan.OriginalRunID {
+		return errors.New("ScyllaDB staged proof differs from the original frozen export")
+	}
+	if err := target.verifyAnchors(ctx, intent.Stage.ProjectID, proof); err != nil {
+		return err
+	}
+	manifest, native, err := target.digestNative(ctx, stage, proof)
+	if err != nil {
+		return err
+	}
+	expected, err := json.Marshal(manifest)
+	if err != nil || !bytes.Equal(expected, savedManifest) || native != stage.NativeSHA256 {
+		return errors.New("ScyllaDB native import history changed after staging")
+	}
+	if err := target.verifyHandoffProjection(ctx, intent.Stage, snapshot); err != nil {
+		return err
+	}
+	if err := target.checkDecisionOffline(ctx); err != nil {
+		return err
+	}
+	if err := checkSource(ctx); err != nil {
+		return err
+	}
+	return nil
 }

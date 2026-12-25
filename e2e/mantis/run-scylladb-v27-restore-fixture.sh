@@ -58,6 +58,11 @@ else
   exit 2
 fi
 report_runner=${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY:-}
+report_workload=${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_WORKLOAD_BINARY:-}
+if [[ -n $report_workload && ( -z $report_runner || $report_workload != /* || ! -f $report_workload || ! -x $report_workload ) ]]; then
+  echo 'The report recommission workload requires the report Runner and an absolute executable test binary.' >&2
+  exit 2
+fi
 if [[ -n $report_runner && ($report_history != 3 || $report_runner != /* || ! -f $report_runner || ! -x $report_runner) ]]; then
   echo 'The report Runner requires --report-history-authorize and an absolute executable binary.' >&2
   exit 2
@@ -401,6 +406,12 @@ elif (( report_history )); then
       if [[ -n $report_runner ]]; then
         export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_POST_WRITE_AUDIT=1
         export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
+        if [[ -n $report_workload ]]; then
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_RECOMMISSION=1
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$report_workload"
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$report_runner"
+        fi
       fi
     fi
   else
@@ -442,6 +453,12 @@ if (( report_history )); then
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
      ! grep -Fq "$report_history_marker" "$scratch/test.raw"; then
     printf 'Missing verified ScyllaDB historical report archive or encountered a skipped test\n' >> "$scratch/test.raw"
+    exit 1
+  fi
+  if [[ -n $report_workload ]] &&
+     { ! grep -Fq 'SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement' "$scratch/test.raw" ||
+       ! grep -Fq 'RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect' "$scratch/test.raw"; }; then
+    printf 'Missing real ScyllaDB report recommission or Runner workload evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   if [[ -n $report_runner ]] &&

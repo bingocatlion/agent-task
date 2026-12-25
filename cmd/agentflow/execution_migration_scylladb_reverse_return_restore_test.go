@@ -163,7 +163,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 	if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat {
 		t.Log("SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay")
 	}
-	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	if plan.Version == executionstorage.ScyllaMySQLReverseNativeIssueFormat || plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat {
 		t.Run("worker_recommission_plan", func(t *testing.T) {
 			const nextRole = "fixture_scylla_recommission_worker"
 			digest := scyllaReverseReceiptDigest(verified)
@@ -211,6 +211,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 										workload := f.invokeScyllaRecommissionWorkload(t, "submit", cfg, auditorPassword, scyllaReverseReceiptDigest(receipt))
 										control("recommission-seal-work")
 										cutover := f.testScyllaRecommissionWorkerRuntime(t, candidate, cfg, intent.ScyllaAuditor, auditorPassword, receipt, &workload)
+										if plan.Version == executionstorage.ScyllaMySQLReverseInsightFormat && !t.Failed() {
+											t.Log("SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement")
+										}
 										if os.Getenv(scyllaCutoverAuthorityFixtureEnv) == "1" {
 											t.Run("cutover_authority", func(t *testing.T) {
 												terminal := f.testScyllaCutoverAuthorityFixture(t, candidate, intent.ScyllaAuditor, auditorPassword, cutoverPassword,

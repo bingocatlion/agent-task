@@ -119,8 +119,12 @@ func (target *mySQLScyllaTarget) loadProjectRecommissionCatalog(ctx context.Cont
 		!(installing && audit.Version == scyllaNativeIssueProjectRestoreCatalogVersion) {
 		return zero, errors.New("ScyllaDB Worker recommission requires the dedicated v28 catalog after native Issue restore")
 	}
+	sourceFormat := executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	if target.recommission != nil && target.recommission.sourceFormat == executionstorage.ScyllaMySQLReverseReportFormat {
+		sourceFormat = target.recommission.sourceFormat
+	}
 	result.restore = scyllaProjectRestoreCatalog{sourceCatalog: catalogMySQLIssueDispatchVersion,
-		sourceFormat: executionstorage.ScyllaMySQLReverseNativeIssueFormat, restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
+		sourceFormat: sourceFormat, restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
 	result.restore.record, result.restore.tableID, err = target.recommissionStep(ctx, db, audit, plan[result.restore.restoreVersion-1])
 	if err != nil {
 		return zero, err

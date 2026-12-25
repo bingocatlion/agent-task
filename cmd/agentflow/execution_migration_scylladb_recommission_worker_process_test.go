@@ -234,8 +234,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 			}
 			if phase == "http-complete" {
 				body, err := cutoverPlan(digest, cutoverFixtureAPIRole, cutoverFixtureWorkerRole)
-				if err == nil || len(body) != 0 || !strings.Contains(err.Error(), "registered worker is still active") {
-					t.Fatalf("cutover planning did not reject the live Worker before producing a receipt: %v", err)
+				want := "registered worker is still active"
+				if f.intent.Stage.ReportHistory {
+					want = "requires the native Issue history format"
+				}
+				if err == nil || len(body) != 0 || !strings.Contains(err.Error(), want) {
+					t.Fatalf("cutover planning did not reject the Worker before producing a receipt: %v", err)
 				}
 			}
 		}
@@ -291,7 +295,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaRecommissionWorkerRuntime(t *testin
 	if !bytes.Equal(before, commandEvidence()) {
 		t.Fatal("Worker restart changed the committed workload evidence")
 	}
-	if workload != nil && f.recommissionRunnerSession != "" {
+	if workload != nil && f.recommissionRunnerSession != "" && !f.intent.Stage.ReportHistory {
 		plan := testScyllaCutoverPlanFixture(t, digest, worker.Username, workload, cutoverPlan)
 		if remaining, _ := heartbeat(); remaining != "" || !bytes.Equal(before, commandEvidence()) {
 			t.Fatal("read-only cutover planning published a heartbeat or changed native workload evidence")

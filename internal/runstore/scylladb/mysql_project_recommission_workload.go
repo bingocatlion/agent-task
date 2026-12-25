@@ -5,8 +5,6 @@ package scylladb
 import (
 	"context"
 	"errors"
-
-	"agentflow/internal/executionstorage"
 )
 
 // MySQLScyllaRecommissionWorkload identifies one independently staged fixed
@@ -37,8 +35,8 @@ func (target *mySQLScyllaTarget) scanWorkerActivationHistory(ctx context.Context
 	var zero reverseSourceSnapshot
 	scan := baseline.scan()
 	delta := scyllaRecommissionWorkloadRows{byTable: make(map[string][]ScyllaMySQLReverseNativeRow)}
-	snapshot, err := target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion,
-		executionstorage.ScyllaMySQLReverseNativeIssueFormat, baseline.tables, func(table string, columns []string, cells []reverseSourceCell) error {
+	snapshot, err := target.digestReverseSnapshotForFormat(ctx, catalogMySQLIssueDispatchVersion, baseline.format,
+		baseline.tables, func(table string, columns []string, cells []reverseSourceCell) error {
 			if workload == nil {
 				known, err := scan.match(table, columns, cells)
 				if err == nil && !known {

@@ -1,0 +1,67 @@
+name: Mantis RF3 candidate artifact verification
+
+on:
+  push:
+    branches: [codex/mantis-integrated-rf3-artifact-verification]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      ARTIFACT_ID: '17830491639'
+      ARTIFACT_SHA256: e415f7af9a3e1c2961bda305f7ef3a68b1db4ebb5ef406af59f208cb571db7bd
+      SOURCE_COMMIT: 856f28d9ca1a901fc8610d67514a8370baf91d42
+      SOURCE_TREE: 600725678b66b5d7f572e1a7528bda27279de554
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify the archives and embedded binary provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$(mktemp -d "$RUNNER_TEMP/mantis-rf3-artifact.XXXXXX")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          printf '%s  artifact.zip\n' "$ARTIFACT_SHA256" | sha256sum --check --strict
+          archive=mantis-linux-amd64-capacity.tar.zst
+          unzip -q artifact.zip "$archive" ARCHIVE.SHA256 provenance.txt
+          sha256sum --check --strict ARCHIVE.SHA256
+          sha=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          mkdir payload
+          tar --zstd -xf "$archive" -C payload -- agentflow agentflow-runner agentflow.buildinfo agentflow-runner.buildinfo provenance.txt SHA256SUMS
+          cmp provenance.txt payload/provenance.txt
+          grep -Fx "source_commit=$SOURCE_COMMIT" payload/provenance.txt
+          grep -Fx "source_tree=$SOURCE_TREE" payload/provenance.txt
+          grep -Fx 'comparison_arm=candidate' payload/provenance.txt
+          grep -Fx 'go version go1.26.12 linux/amd64' payload/provenance.txt
+          cd payload
+          sha256sum --check --strict SHA256SUMS
+          for binary in agentflow agentflow-runner; do
+            file "$binary" | grep -F 'ELF 64-bit LSB executable, x86-64'
+            go version -m "$binary" > "$binary.actual"
+            head -1 "$binary.actual" | grep -F ': go1.26.12'
+            diff -u <(tail -n +2 "$binary.buildinfo") <(tail -n +2 "$binary.actual")
+            grep -F "vcs.revision=$SOURCE_COMMIT" "$binary.actual"
+            grep -F 'vcs.modified=false' "$binary.actual"
+            grep -F 'GOOS=linux' "$binary.actual"
+            grep -F 'GOARCH=amd64' "$binary.actual"
+            if grep -E -- '-cover(mode)?=' "$binary.actual"; then exit 1; fi
+          done
+          jq -n --argjson artifact "$ARTIFACT_ID" --arg source "$SOURCE_COMMIT" \
+            --arg tree "$SOURCE_TREE" --arg zip "$ARTIFACT_SHA256" --arg archive "$sha" \
+            --arg execution "$(sha256sum agentflow | cut -d ' ' -f 1)" \
+            --arg runner "$(sha256sum agentflow-runner | cut -d ' ' -f 1)" \
+            '{build_run:51738225243,id:$artifact,source_commit:$source,source_tree:$tree,github_artifact_zip_sha256:$zip,inner_archive_sha256:$archive,binary_sha256:{agentflow:$execution,"agentflow-runner":$runner},coverage_instrumented:false}' \
+            > "$RUNNER_TEMP/verified-candidate.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-physical-rf3-verified-candidate
+          path: ${{ runner.temp }}/verified-candidate.json
+          if-no-files-found: error

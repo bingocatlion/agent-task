@@ -1,0 +1,47 @@
+{
+  "status": "focused-live-regression-passed-physical-retest-pending",
+  "source_commit": "856f28d9ca1a901fc8610d67514a8370baf91d42",
+  "source_parent": "93d347b239f9491b09e27fd449a4d6ff6d513ced",
+  "changes": "Single LOCAL_SERIAL partition read for explicit FIFO enqueue CAS conflicts.",
+  "focused_live_scylladb_ci": {
+    "run": 51735974222,
+    "job": 159935623709,
+    "verdict_artifact_id": 17830240107,
+    "verdict_archive_sha256": "4c3596da8955ff265451d6a0065224f4f114fe302f9d95a2e0db6b90d61c1c0c",
+    "tests_passed": 6,
+    "skips": 0,
+    "cleanup_exit": 0,
+    "tests": [
+      "TestScyllaExecutionFixedAdmissionConcurrentOffersAndExactUnknownAck",
+      "TestScyllaExecutionFixedAdmissionEnqueueBatchAcrossProcesses",
+      "TestScyllaExecutionFixedAdmissionEnqueueBatchIsolatesConflicts",
+      "TestScyllaExecutionFixedAdmissionEnqueueBatchReplayAndFIFO",
+      "TestScyllaExecutionFixedAdmissionEnqueueBatchReusesConfirmedHead",
+      "TestScyllaExecutionFixedAdmissionFIFOSlotAndPendingProof"
+    ]
+  },
+  "release_mode_linux_amd64_artifact": {
+    "id": 17829362945,
+    "archive_sha256": "975fb31f84429082a86b09efa4b035dd05da031f0decd3f8ade701771ddf59e5"
+  },
+  "previous_physical_candidate": {
+    "receipt": "mantis-integrated-scylladb-rf3-ebb12775-receipt.json",
+    "server_create_p95_ms": [
+      169.403,
+      117.038
+    ],
+    "server_create_p99_ms": [
+      179.375,
+      121.121
+    ],
+    "failed_round_p95_enqueue_wait_ms": 86.689
+  },
+  "matched_physical_build": {
+    "run": 51738225243,
+    "wrapper_commit": "a6041629cebecf9ba1e32cb2921477d24581727f"
+  },
+  "pending": [
+    "physical RF3 capacity and recovery on matched artifacts",
+    "reconcile final release commit and published artifact digests with new physical evidence"
+  ]
+}

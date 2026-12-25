@@ -1,0 +1,39 @@
+name: Mantis RF3 native fixture admin
+on:
+  push:
+    branches: [codex/mantis-rf3-fixture-admin-51805191613]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: e47cf0b485cc40f9c3faf720dc48b19d1b3c1968
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: mantis/go.sum
+      - name: Build the native MongoDB fixture admin
+        working-directory: mantis
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "e47cf0b485cc40f9c3faf720dc48b19d1b3c1968"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          dst="$RUNNER_TEMP/mantis-rf3-fixture-admin"
+          mkdir "$dst"
+          go build -mod=readonly -trimpath -ldflags='-s -w' -o "$dst/mongodb-fixture-admin" ../e2e/mantis/mongodb-fixture-admin.go
+          file "$dst/mongodb-fixture-admin" | grep 'ELF 64-bit LSB executable, x86-64'
+          git rev-parse HEAD > "$dst/source-commit"
+          cd "$dst"
+          sha256sum mongodb-fixture-admin source-commit > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mantis-native-mongodb-fixture-admin-linux-amd64
+          path: ${{ runner.temp }}/mantis-rf3-fixture-admin
+          if-no-files-found: error
+          retention-days: 14

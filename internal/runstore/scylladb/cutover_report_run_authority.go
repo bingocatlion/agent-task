@@ -39,6 +39,11 @@ type cutoverReportRunAuthority struct {
 	handoffAuthorization string
 }
 
+type cutoverReportProjectArchive struct {
+	history executionstorage.MySQLMongoProjectHistory
+	stage   MySQLScyllaProjectReceipt
+}
+
 func newCutoverReportRunAuthority(session *gocql.Session, candidate MySQLScyllaCandidate, extension scyllaCutoverCatalogExtension,
 	evidence scyllaCutoverEvidence, imports cutoverReportRunPartition,
 ) (*cutoverReportRunAuthority, error) {
@@ -80,8 +85,8 @@ func (r *cutoverReportRunAuthority) checkProject(ctx context.Context, projectID 
 	return r.imports[projectID].verifyImported(ctx, r.target.runs)
 }
 
-func (r *cutoverReportRunAuthority) readProjectArchive(ctx context.Context, projectID string) (executionstorage.MySQLMongoProjectHistory, error) {
-	var zero executionstorage.MySQLMongoProjectHistory
+func (r *cutoverReportRunAuthority) readProjectArchive(ctx context.Context, projectID string) (cutoverReportProjectArchive, error) {
+	var zero cutoverReportProjectArchive
 	if projectID != r.handoff.Stage.ProjectID || !r.handoff.Stage.ReportHistory {
 		return zero, nil
 	}
@@ -89,5 +94,9 @@ func (r *cutoverReportRunAuthority) readProjectArchive(ctx context.Context, proj
 	if err != nil {
 		return zero, errors.Join(errBusinessReportRunCatalog, err)
 	}
-	return stage.readReportHistory(rows)
+	history, err := stage.readReportHistory(rows)
+	if err != nil {
+		return zero, err
+	}
+	return cutoverReportProjectArchive{history: history, stage: stage}, nil
 }

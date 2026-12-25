@@ -12,6 +12,7 @@ type cutoverImportedReportRun struct {
 	project, state, key, fingerprint string
 	op                               gocql.UUID
 	origin                           mySQLDispatchOrigin
+	graphDigest, headerDigest        string
 }
 
 // This partition is derived from the sealed native archive under the verified
@@ -43,7 +44,8 @@ func (baseline *scyllaRecommissionBaseline) cutoverReportRunPartition() (cutover
 			return nil, errBusinessReportRunCatalog
 		}
 		partition[address] = cutoverImportedReportRun{project: command.projectID, state: command.state, key: command.key,
-			fingerprint: command.fingerprint, op: command.operation, origin: *origin}
+			fingerprint: command.fingerprint, op: command.operation, origin: *origin,
+			graphDigest: artifactDigest(row.cell("run_payload")), headerDigest: artifactDigest(row.cell("run_header"))}
 	}
 	return partition, nil
 }

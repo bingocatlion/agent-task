@@ -736,6 +736,12 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatalf("v42 did not bind the authorized report census: %v", err)
 		}
 		defer admitted.Close()
+		// MySQL admission requires its reader to be the only foreground session.
+		// Exercise the fence before releasing this independent verifier's idle pool.
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, "127.0.0.1:0"), "returned MySQL archive")
+		if err := returned.Close(); err != nil {
+			t.Fatalf("close the independent v42 returned MySQL reader: %v", err)
+		}
 		actor := projectstore.BusinessReportActor{UserID: identity.User.ID, LoginName: cutoverFixtureLogin, AllowlistedAdmin: true}
 		proof, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, project)
 		if err != nil || !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {

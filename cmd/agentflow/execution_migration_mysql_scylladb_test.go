@@ -278,8 +278,8 @@ func seedMySQLScyllaReportHistory(t *testing.T, source *sql.DB) {
 	mysqlExecFixture(t, source, `INSERT INTO repositories (id,project_id,name,payload)
 		VALUES (?,?,'Original code',JSON_OBJECT('id',?,'projectId',?,'provider','https','cloneUrl',?,'webUrl',?))`,
 		repository, myScyllaFixtureProject, repository, myScyllaFixtureProject, remote+".git", remote)
-	mysqlExecFixture(t, source, `UPDATE issues SET payload=JSON_OBJECT('id',id,'projectId',project_id,'status','done',
-		'deliveryMrs',JSON_ARRAY(JSON_OBJECT('project',?,'iid',7,'repositoryId',?,'url',?))) WHERE id=?`,
+	mysqlExecFixture(t, source, `UPDATE issues SET payload=JSON_SET(payload,'$.id',id,'$.projectId',project_id,
+		'$.deliveryMrs',JSON_ARRAY(JSON_OBJECT('project',?,'iid',7,'repositoryId',?,'url',?))) WHERE id=?`,
 		key, repository, review, myScyllaFixtureIssue)
 	mysqlExecFixture(t, source, `INSERT INTO mr_delivery_states (mr_project,mr_iid,issue_id,mr_url,state,target_branch,merged_at)
 		VALUES (?,7,?,?,'merged','main','2026-10-03 09:01:02.345')`, key, myScyllaFixtureIssue, review)

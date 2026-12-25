@@ -86,7 +86,13 @@ func TestMySQLScyllaReportHistoryStageStaysOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	intent.Stage.ReportHistory = true
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "offline verification") {
+	if err := intent.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := intent.validateDecision("authorized"); err == nil || !strings.Contains(err.Error(), "cannot authorize") {
 		t.Fatalf("historical report stage could authorize runtime: %v", err)
+	}
+	if err := intent.validateDecision("aborted"); err != nil {
+		t.Fatalf("historical report stage could not record an offline abort: %v", err)
 	}
 }

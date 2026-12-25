@@ -107,6 +107,69 @@ func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
 	})
 }
 
+func TestEvolutionProposalUsesSelectedAccountAuthority(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	const selectedKey = "selected-evolution-fixture-key"
+	identity := domain.User{ID: env.user.ID, StaffID: env.user.StaffID, LoginName: env.user.LoginName}
+	must(selected.PutUser(identity))
+	_, err = selected.UpdateUserCredentials(identity.ID, repo.UserCredentialUpdate{CodeBuddyAPIKey: selectedKey})
+	must(err)
+	member := domain.ProjectMember{UserID: identity.ID, Role: domain.ProjectRoleMember}
+	must(selected.PutProject(domain.Project{ID: projectID, Name: "Evolution", Members: []domain.ProjectMember{member}}))
+	must(selected.PutWorkflow(env.wf))
+
+	d := &deps{repo: env.store}
+	ExecutionHTTPStorage{Accounts: selected.UsersRepo, Projects: selected.ProjectsRepo, Workflows: selected.CatalogRepo}.configure(d)
+	h := newEvolutionHandlers(d)
+	setEvoImproveForTest(func(context.Context, domain.EvoProposal, string, string, domain.User) (string, error) {
+		return "", nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+	p := domain.EvoProposal{ProjectID: projectID, WorkflowID: env.wf.ID, CreatedBy: identity.ID}
+	actor, allowed := h.resolveProposalActor(t.Context(), p, false)
+	if !allowed || actor.ID != identity.ID || actor.CodeBuddyAPIKey != selectedKey {
+		t.Fatal("the proposal must use the selected account and its current credential")
+	}
+
+	_, err = selected.UpdateUserCredentials(identity.ID, repo.UserCredentialUpdate{CodeBuddyAPIKeyClear: true})
+	must(err)
+	actor, found := h.readEvolutionAccount(identity.ID)
+	if !found || actor.CodeBuddyAPIKey != "" {
+		t.Fatal("a cleared selected credential was replaced by the primary account credential")
+	}
+	project, found := selected.Project(projectID)
+	if !found {
+		t.Fatal("selected fixture project is missing")
+	}
+	member.Role = domain.ProjectRoleViewer
+	project.Members = []domain.ProjectMember{member}
+	must(selected.PutProject(project))
+	must(env.store.SetUserPlatformRole(identity.ID, domain.PlatformRoleAdmin))
+	if _, allowed := h.resolveProposalActor(t.Context(), p, false); allowed {
+		t.Fatal("a stale primary platform role granted proposal execution to a selected viewer")
+	}
+
+	identity.LoginName = "different-evolution-account"
+	must(selected.PutUser(identity))
+	if _, found := h.readEvolutionAccount(identity.ID); found {
+		t.Fatal("different accounts reused the same proposal audit identity")
+	}
+}
+
 func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	env := newEvoTestEnv(t)

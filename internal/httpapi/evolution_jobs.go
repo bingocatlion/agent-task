@@ -441,11 +441,11 @@ func (h *evolutionHandlers) resolveProposalActor(ctx context.Context, p domain.E
 		wf = loaded
 	}
 	if p.CreatedBy > 0 {
-		user, ok := h.repo.User(p.CreatedBy)
+		user, ok := h.readEvolutionAccount(p.CreatedBy)
 		if !ok {
 			return domain.User{}, false
 		}
-		isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
+		isAdmin := strings.TrimSpace(user.LoginName) != "" && h.currentPlatformAdmin(strings.TrimSpace(user.LoginName), user.ID)
 		if !isAdmin && !h.projectMemberWrites(p.ProjectID, user.ID) {
 			return domain.User{}, false
 		}

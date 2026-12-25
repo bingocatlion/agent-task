@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"agentflow/internal/accountstore"
 	"agentflow/internal/domain"
 	"agentflow/internal/evolution"
 	"agentflow/internal/runstore"
@@ -741,7 +742,7 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再生成提案"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.readEvolutionAccount(current.ID)
 	if !ok || strings.TrimSpace(user.CodeBuddyAPIKey) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请先在个人配置中配置自己的 CodeBuddy API Key"})
 		return
@@ -792,6 +793,26 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 	}
 	h.launchProposalJob(p, finding, false)
 	c.JSON(http.StatusAccepted, p)
+}
+
+func (h *evolutionHandlers) readEvolutionAccount(id int64) (domain.User, bool) {
+	accounts, ok := h.accountStorage().(accountstore.EvaluationAccounts)
+	if !ok {
+		return domain.User{}, false
+	}
+	user, found, err := accounts.ReadRunEvalAccount(id)
+	if err != nil || !found || user.ID != id {
+		return domain.User{}, false
+	}
+	if h.accountStore != nil && h.accountStore != h.repo.UsersRepo {
+		// The proposal and policy audit records still use primary account IDs.
+		primary, found, err := h.repo.UsersRepo.Identity(id)
+		if err != nil || !found || primary.StaffID != user.StaffID ||
+			accountstore.CanonicalLogin(primary.LoginName) != accountstore.CanonicalLogin(user.LoginName) {
+			return domain.User{}, false
+		}
+	}
+	return user, true
 }
 
 // approveProposal releases a pending proposal or promotes a trial to every

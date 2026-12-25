@@ -300,7 +300,7 @@ func (h *evolutionHandlers) optimizeSOP(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "请先登录后再发起优化"})
 		return
 	}
-	user, ok := h.repo.User(current.ID)
+	user, ok := h.readEvolutionAccount(current.ID)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号不可用"})
 		return
@@ -522,11 +522,11 @@ func (h *evolutionHandlers) resolveSOPActorUser(policy domain.EvoSOPPolicy, wf d
 	if policy.UpdatedBy <= 0 {
 		return domain.User{}, "", false
 	}
-	user, ok := h.repo.User(policy.UpdatedBy)
+	user, ok := h.readEvolutionAccount(policy.UpdatedBy)
 	if !ok {
 		return domain.User{}, "", false
 	}
-	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.repo.IsPlatformAdmin(strings.TrimSpace(user.LoginName))
+	isAdmin := strings.TrimSpace(user.LoginName) != "" && h.currentPlatformAdmin(strings.TrimSpace(user.LoginName), user.ID)
 	if !isAdmin && !h.projectMemberWrites(policy.ProjectID, user.ID) {
 		return domain.User{}, "", false
 	}

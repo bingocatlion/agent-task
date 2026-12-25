@@ -178,7 +178,8 @@ func TestMySQLScyllaProjectMigrationOffline(t *testing.T) {
 	intent, receipt := first.intent, first.receipt
 	if first.err != nil || receipt.Kind != "mysql-scylladb-project-stage" || receipt.OriginalRunID != myScyllaFixtureRun ||
 		receipt.TargetWriteAuthorized || receipt.Counts != plan.Counts || second.err == nil || second.receipt.Kind != "" {
-		t.Fatalf("exactly one offline stage must commit: %+v %+v", first, second)
+		t.Fatalf("exactly one offline stage must commit: batch %s (%q, %v), batch %s (%q, %v)",
+			first.intent.BatchID, first.receipt.Kind, first.err, second.intent.BatchID, second.receipt.Kind, second.err)
 	}
 	if replay, _, err := stage(intent, nil); err != nil || replay != receipt {
 		t.Fatalf("source-free replay changed the original receipt: %+v %v", replay, err)

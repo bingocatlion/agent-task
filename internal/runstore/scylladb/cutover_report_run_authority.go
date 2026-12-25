@@ -15,6 +15,18 @@ import (
 
 type cutoverReportRunAuthorityKey struct{}
 
+func cutoverReportAuthority(ctx context.Context, session *gocql.Session, keyspace string) (*cutoverReportRunAuthority, error) {
+	audit, ok := cutoverRuntimeAudit(ctx, session, keyspace)
+	if !ok || audit.Version != scyllaCutoverNativeReportVersion {
+		return nil, nil
+	}
+	authority, ok := ctx.Value(cutoverReportRunAuthorityKey{}).(*cutoverReportRunAuthority)
+	if !ok || authority == nil || authority.target.runs.session != session || authority.target.candidate.Administrator.Keyspace != keyspace {
+		return nil, errBusinessReportRunCatalog
+	}
+	return authority, nil
+}
+
 // Constructed by the API admission callback after both frozen SQL stores,
 // the CQL permissions, and the sealed native backup have been checked.
 // The authority is limited to the verified project Run census.

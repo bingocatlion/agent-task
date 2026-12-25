@@ -53,15 +53,11 @@ func OpenBusinessReportRunCatalogRepo(ctx context.Context, session *gocql.Sessio
 	if err != nil {
 		return nil, errors.Join(errBusinessReportRunCatalog, err)
 	}
-	catalog := &BusinessReportRunCatalogRepo{keyspace: keyspace, scopes: scopes, runs: runs}
-	if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version == scyllaCutoverNativeReportVersion {
-		cutover, ok := ctx.Value(cutoverReportRunAuthorityKey{}).(*cutoverReportRunAuthority)
-		if !ok || cutover.target.runs.session != session || cutover.target.candidate.Administrator.Keyspace != keyspace {
-			return nil, errBusinessReportRunCatalog
-		}
-		catalog.cutover = cutover
+	cutover, err := cutoverReportAuthority(ctx, session, keyspace)
+	if err != nil {
+		return nil, err
 	}
-	return catalog, nil
+	return &BusinessReportRunCatalogRepo{keyspace: keyspace, scopes: scopes, runs: runs, cutover: cutover}, nil
 }
 
 type businessReportRunHead struct {

@@ -49,19 +49,7 @@ func OpenBusinessDomainHTTPStorage(ctx context.Context, session *gocql.Session, 
 	if err != nil {
 		return nil, nil, err
 	}
-	sources, err := OpenInsightSourcesRepo(ctx, session, keyspace, projects, dispatch.issues.accounts)
-	if err != nil {
-		return nil, nil, err
-	}
-	insight, err := OpenInsightExecutionWriter(ctx, session, keyspace, sources)
-	if err != nil {
-		return nil, nil, err
-	}
-	history, err := NewInsightProjectHistoryRepo(insight, catalog.scopes)
-	if err != nil {
-		return nil, nil, err
-	}
-	external, err := NewBusinessInsightEvidenceRepo(history)
+	external, err := OpenBusinessInsightEvidenceRepo(ctx, session, keyspace, catalog.scopes)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -100,7 +100,7 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 
 历史档案批次可以调用 `migration-scylladb-abort` 并带上 `-db-scylladb-report-history`。先禁用暂存账号、撤销其权限并排空连接，保留原 MySQL 持久停写。中止命令在绑定的 MySQL 连接上重读冻结档案，并核对 ScyllaDB 的原始批次摘要、当前投影和只读验收回执。
 
-原 MySQL 可在独立账号通过 `migration-scylladb-handoff-verify` 读到同一中止回执后恢复写入。该命令同样使用归档选项，重复执行返回原回执。认证双库复验已通过。v2 候选用错误暂存回执中止时没有生成记录，正确中止只生成一条决定。独立核对后解除原 MySQL 停写，原库恢复写入，候选 Worker 仍拒绝启动。带历史档案的候选库继续禁止授权运行账号。 [中止恢复回执](scylladb-v2-report-history-abort-51754812589-receipt.json)
+原 MySQL 可在独立账号通过 `migration-scylladb-handoff-verify` 读到同一中止回执后恢复写入。该命令同样使用归档选项，重复执行返回原回执。认证双库复验已通过。v2 候选用错误暂存回执中止时没有生成记录，正确中止只生成一条决定。独立核对后解除原 MySQL 停写，原库恢复写入，候选 Worker 仍拒绝启动。已中止的候选库继续禁止授权运行账号。 [中止恢复回执](scylladb-v2-report-history-abort-51754812589-receipt.json)
 
 ### 冻结期间的历史 MR 报表
 
@@ -147,3 +147,5 @@ bb44a081 的认证 ScyllaDB 与 MongoDB 专项通过。ScyllaDB 按原项目输�
 `migration-scylladb-report-cutover-authorize` 使用原项目、批次、暂存回执和拟使用的专用 Worker 账号。提供已批准的 Insight 覆盖回执，并用 `-db-scylladb-report-cutover-approval-sha256` 固定独立读回的批准字节。命令在原 MySQL 仍持久停写时复核原始 SQL、归档和批准，再条件写入唯一的 v2 终态。重复请求返回同一回执。中止与授权互斥。
 
 用现有 `migration-scylladb-handoff-verify` 独立读回终态。专用 Worker 启动校验终态摘要、权限和批准记录，并在原 MySQL 停写锁内重算原始 SQL 摘要，再发布首个心跳。获准的 Worker 只能在原项目的授权表范围内工作。已有 v1 交接回执使用原格式。带历史报表的授权需要专用回切格式，现有回切入口拒绝这一批次。历史来源映射、在线报表和写入后回切继续验收。
+
+bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。并发授权只保留一个终态。启写前后均能独立读回同一决定。原库解除停写或出现原始数据漂移时，Worker 拒绝启动。恢复后，实际进程写入心跳、同一项目的运行领单记录和 Runner 任务。旧回切格式拒绝这个批次。单独的中止场景、v1 归档和 MongoDB 历史 Insight HTTP 在同提交通过。 [正式裁决与 Worker 首写回执](scylladb-report-handoff-worker-51796309290-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51796309290)

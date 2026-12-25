@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: bcd4cf451b71958e52413c172a8760f5f53e469e
+      SOURCE_COMMIT: e96e99bbdd73276032ea0d9258f290c89da35c25
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -60,9 +60,10 @@ jobs:
           docker pull --platform linux/arm64 "$SCYLLA_IMAGE"
           docker pull --platform linux/arm64 "$MYSQL_IMAGE"
           go build -mod=readonly -p=2 -o "$work/mantis-execution" ./cmd/agentflow
+          go build -mod=readonly -p=2 -o "$work/mantis-runner" ./cmd/agentflow-runner
           go test -mod=readonly -p=2 -c -o "$work/agentflow.test" ./cmd/agentflow
           printf 'source_commit=%s\n' "$SOURCE_COMMIT" > "$work/provenance.txt"
-          (cd "$work" && sha256sum mantis-execution agentflow.test) >> "$work/provenance.txt"
+          (cd "$work" && sha256sum mantis-execution mantis-runner agentflow.test) >> "$work/provenance.txt"
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-v2 \
             "$work/mantis-execution" "$work/agentflow.test" "$work/fixture-v2"
           grep -F 'SCYLLA_REPORT_HISTORY_V2 verified source-free report history and exact original Issue dispatch ledger' "$work/fixture-v2/test.log"
@@ -77,7 +78,8 @@ jobs:
             "$work/mantis-execution" "$work/agentflow.test" "$work/fixture"
           grep -F 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows' "$work/fixture/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture/cleanup.log"
-          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize "$work/mantis-execution" "$work/agentflow.test" "$work/fixture-authorize"
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize "$work/mantis-execution" "$work/agentflow.test" "$work/fixture-authorize"
+          grep -F 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-authorize/cleanup.log"
       - uses: actions/upload-artifact@v7
@@ -91,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: bcd4cf451b71958e52413c172a8760f5f53e469e
+      SOURCE_COMMIT: e96e99bbdd73276032ea0d9258f290c89da35c25
     steps:
       - uses: actions/checkout@v7.0.1
         with:

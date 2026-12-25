@@ -57,6 +57,11 @@ else
   echo "       $0 --report-history-authorize /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   exit 2
 fi
+report_runner=${MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY:-}
+if [[ -n $report_runner && ($report_history != 3 || $report_runner != /* || ! -f $report_runner || ! -x $report_runner) ]]; then
+  echo 'The report Runner requires --report-history-authorize and an absolute executable binary.' >&2
+  exit 2
+fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 controller=$script_dir/scylladb-restore-socket-fixture.py
@@ -433,6 +438,11 @@ if (( report_history )); then
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
      ! grep -Fq "$report_history_marker" "$scratch/test.raw"; then
     printf 'Missing verified ScyllaDB historical report archive or encountered a skipped test\n' >> "$scratch/test.raw"
+    exit 1
+  fi
+  if [[ -n $report_runner ]] &&
+     ! grep -Fq 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$scratch/test.raw"; then
+    printf 'Missing ScyllaDB report Runner settlement evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   exit 0

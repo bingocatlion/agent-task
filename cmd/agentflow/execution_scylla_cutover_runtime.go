@@ -17,11 +17,11 @@ import (
 
 const (
 	scyllaCutoverRuntimeEnv     = executionScyllaEnv + "CUTOVER_RUNTIME_"
-	scyllaCutoverCatalogVersion = 29
+	scyllaCutoverBusinessDigest = scyllaCutoverRuntimeEnv + "BUSINESS_DOMAIN_CATALOG_SHA256"
 )
 
 func scyllaCutoverRuntimeConfigured() bool {
-	for _, setting := range []string{"USERNAME", "PASSWORD", "AUDITOR_USERNAME", "AUTHORIZATION_SHA256"} {
+	for _, setting := range []string{"USERNAME", "PASSWORD", "AUDITOR_USERNAME", "AUTHORIZATION_SHA256", "BUSINESS_DOMAIN_CATALOG_SHA256"} {
 		if os.Getenv(scyllaCutoverRuntimeEnv+setting) != "" {
 			return true
 		}
@@ -65,6 +65,9 @@ func validateScyllaCutoverRuntime(cfg scylladb.ConnectionConfig) error {
 	if len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "" {
 		return fmt.Errorf("ScyllaDB runtime cutover requires the verified decision SHA-256 via %s", digestName)
 	}
+	if digest := os.Getenv(scyllaCutoverBusinessDigest); digest != "" && (len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "") {
+		return fmt.Errorf("ScyllaDB runtime report directory requires the verified receipt SHA-256 via %s", scyllaCutoverBusinessDigest)
+	}
 	return nil
 }
 
@@ -88,6 +91,6 @@ func openScyllaCutoverRuntime(ctx context.Context, cfg scylladb.ConnectionConfig
 	session, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, mysqlScyllaCandidateWithoutPassword(cfg),
 		os.Getenv(scyllaCutoverRuntimeEnv+"AUDITOR_USERNAME"), os.Getenv(scyllaReturnAuditorPasswordEnv),
 		os.Getenv(scyllaCutoverRuntimeEnv+"USERNAME"), os.Getenv(scyllaCutoverRuntimeEnv+"PASSWORD"),
-		original, returned, os.Getenv(scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256"), service, ready)
+		original, returned, os.Getenv(scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256"), os.Getenv(scyllaCutoverBusinessDigest), service, ready)
 	return session, sanitizeMySQLScyllaError(action, err)
 }

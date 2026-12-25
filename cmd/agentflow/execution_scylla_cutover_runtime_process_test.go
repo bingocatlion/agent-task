@@ -33,10 +33,10 @@ const (
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
 	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string, overgrant bool,
-	archivedRunIDs ...string,
+	control func(string), archivedRunIDs ...string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
 	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true"}
@@ -439,6 +439,58 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	t.Log("RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences")
 	if len(archivedRunIDs) != 0 {
 		t.Log("SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart")
+		catalogCommand := func(action, adminPassword string) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-db-action="+action)
+			cmd.Dir = f.cli.workdir
+			cmd.Env = append(append([]string{}, env...), scyllaCutoverRuntimeEnv+"USERNAME="+cutoverFixtureAPIRole,
+				scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256="+authorization)
+			if adminPassword != "" {
+				cmd.Env = append(cmd.Env, scyllaOfflineEnv+"ADMIN_PASSWORD="+adminPassword)
+			}
+			return cmd
+		}
+		reject(catalogCommand(verifyScyllaCutoverBusinessDomains, ""), "candidate identity, roles and immutable journals")
+		control("cutover-report-install")
+		adminPassword := f.candidate.Administrator.Password
+		if adminPassword == "" {
+			t.Fatal("missing dedicated v30 administrator fixture credential")
+		}
+		reportDirectory, err := catalogCommand(installScyllaCutoverBusinessDomains, adminPassword).CombinedOutput()
+		var installed scylladb.MySQLScyllaCutoverBusinessDomainReceipt
+		if err != nil || json.Unmarshal(reportDirectory, &installed) != nil || installed.VerifiedCutoverSHA256 != authorization ||
+			installed.Release.Version != 30 || installed.Release.BatchID == "" || installed.Release.Applied == "" || installed.TableID == (gocql.UUID{}) {
+			t.Fatalf("v30 report directory did not produce a valid installation receipt: %v: %s", err, redact.Replace(string(reportDirectory)))
+		}
+		if again, err := catalogCommand(installScyllaCutoverBusinessDomains, adminPassword).CombinedOutput(); err != nil || !bytes.Equal(again, reportDirectory) {
+			t.Fatalf("v30 report directory install replay changed: %v: %s", err, redact.Replace(string(again)))
+		}
+		control("cutover-report-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverBusinessDomains, "").CombinedOutput(); err != nil || !bytes.Equal(verified, reportDirectory) {
+			t.Fatalf("independent v30 report directory receipt differs: %v: %s", err, redact.Replace(string(verified)))
+		}
+		control("cutover-report-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		wrong := command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr)
+		wrong.Env = append(wrong.Env, scyllaCutoverBusinessDigest+"="+strings.Repeat("0", 64))
+		reject(wrong, "catalog verification failed")
+		env = append(env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(reportDirectory))
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=30") || read(first.ID).Revision != first.Revision ||
+			dispatch(workflow, "cutover-ordinary-one").ID != first.ID || readHistoricalProject() != historicalProjectName {
+			t.Fatal("v30 did not preserve ordinary and original project history")
+		}
+		for _, original := range historical {
+			if after := read(original.ID); after.ID != original.ID || after.Revision != original.Revision || after.Status != original.Status {
+				t.Fatal("v30 directory installation changed the imported Run")
+			}
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v30 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart")
 	}
 }
 

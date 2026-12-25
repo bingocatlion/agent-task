@@ -71,9 +71,16 @@ func runScyllaExecutionAPI(ctx context.Context, address, basicUser, basicPass, c
 		return cleanup, nil
 	}
 	var session *gocql.Session
-	version := scyllaCutoverCatalogVersion
+	var version int
 	if !recoverHeartbeat {
-		session, err = openScyllaCutoverRuntime(startup, connection, "api", prepare)
+		session, err = openScyllaCutoverRuntime(startup, connection, "api", func(ctx context.Context, runtime *gocql.Session) (func(), error) {
+			audit, err := scylladb.AuditCatalog(ctx, runtime, connection.Keyspace)
+			if err != nil {
+				return nil, err
+			}
+			version = audit.Version
+			return prepare(ctx, runtime)
+		})
 		if err != nil {
 			return err
 		}

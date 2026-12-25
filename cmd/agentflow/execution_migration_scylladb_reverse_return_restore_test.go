@@ -87,7 +87,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 		if step == "recommission-worker-check" || step == "recommission-stage-work" || step == "recommission-seal-work" || strings.HasPrefix(step, "cutover-") {
 			cmd.Env = append(cmd.Env, scyllaRecommissionWorkerPasswordEnv+"="+workerPassword)
 		}
-		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime"
+		runtimePhase := step == "cutover-overgrant" || step == "cutover-runtime" || strings.HasPrefix(step, "cutover-report-")
 		if step == "cutover-authorize" || step == "cutover-verify" || runtimePhase {
 			cmd.Env = append(cmd.Env, scyllaCutoverDecisionPasswordEnv+"="+cutoverPassword)
 		}
@@ -224,14 +224,14 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 												if !t.Run("overgrant_refusal", func(t *testing.T) {
 													control("cutover-overgrant")
 													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
-														cutoverAPI, cutoverWorker, terminal, workload.RunID, true)
+														cutoverAPI, cutoverWorker, terminal, workload.RunID, true, control)
 												}) {
 													return
 												}
 												t.Run("ordinary_runtime", func(t *testing.T) {
 													control("cutover-runtime")
 													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
-														cutoverAPI, cutoverWorker, terminal, workload.RunID, false, reportCutoverArchivedRuns(t, plan.Version, archivedRuns)...)
+														cutoverAPI, cutoverWorker, terminal, workload.RunID, false, control, reportCutoverArchivedRuns(t, plan.Version, archivedRuns)...)
 												})
 											})
 										}

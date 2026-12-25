@@ -1,0 +1,73 @@
+name: Mantis business report metric phases QA
+
+on:
+  push:
+    branches: [codex/mantis-business-report-metric-phases-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  report-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: scylladb
+            shard: business-report-evidence
+          - backend: mongodb
+            shard: http
+    env:
+      SOURCE_COMMIT: 260769960a25edb47ee8857292f512eff2abecb6
+      BACKEND: ${{ matrix.backend }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded assets used by the database fixtures
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          if [[ "$BACKEND" == scylladb ]]; then make mantis-execution-web; fi
+      - name: Verify phase provenance and the shared analytics rules
+        if: matrix.backend == 'scylladb'
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          go test -mod=readonly -count=1 ./internal/analyticsreport
+          go test -mod=readonly -count=1 -json ./internal/runstore/scylladb \
+            -run '^TestScyllaBusinessReportPreservesFrozenMetricPhases$' | tee "$RUNNER_TEMP/metric-phase-tests.jsonl"
+          jq -se '[.[] | select(.Action=="pass" and .Test != null) | .Test] == ["TestScyllaBusinessReportPreservesFrozenMetricPhases"]' \
+            "$RUNNER_TEMP/metric-phase-tests.jsonl"
+      - name: Verify the report against the real database fixture
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          evidence="$RUNNER_TEMP/metric-report"
+          bash "e2e/mantis/execution-$BACKEND-coverage-ci.sh" "$evidence" "$SHARD"
+          grep -Fx 'fixture_exit=0' "$evidence/status.txt"
+          grep -Fx 'cleanup_exit=0' "$evidence/status.txt"
+          printf 'source_commit=%s\nbackend=%s\nshard=%s\n' "$SOURCE_COMMIT" "$BACKEND" "$SHARD" > "$evidence/verified-source.txt"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: business-report-metric-phases-${{ matrix.backend }}
+          path: |
+            ${{ runner.temp }}/metric-phase-tests.jsonl
+            ${{ runner.temp }}/metric-report/status.txt
+            ${{ runner.temp }}/metric-report/test-plan.json
+            ${{ runner.temp }}/metric-report/test-summary.json
+            ${{ runner.temp }}/metric-report/verified-source.txt

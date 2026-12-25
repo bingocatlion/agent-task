@@ -135,7 +135,8 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 		case scyllaReportHistoryFlag:
-			if action == migrationScyllaPlanAction || action == migrationScyllaStageAction || action == migrationScyllaVerifyAction {
+			if action == migrationScyllaPlanAction || action == migrationScyllaStageAction || action == migrationScyllaVerifyAction ||
+				action == string(scylladb.AbortMySQLScyllaHandoff) || action == migrationScyllaHandoffVerify {
 				return
 			}
 		case scyllaVerifiedStageFlag, scyllaRuntimeRoleFlag:

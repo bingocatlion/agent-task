@@ -58,6 +58,24 @@ func WithMySQLMongoHandoffSourceWithHistory(ctx context.Context, source *sql.DB,
 		})
 }
 
+// WithFrozenMySQLScyllaReportAbortSource replays an archived export on the
+// bound frozen source without evaluating its eligibility to authorize writes.
+func WithFrozenMySQLScyllaReportAbortSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	history MySQLMongoOfflineHistory, consume func(MySQLMongoProjectSnapshot, func(context.Context) error) error,
+) error {
+	return withMySQLMongoHandoffSource(ctx, source, intent, false, true, false, nil, nil,
+		func(conn *sql.Conn, _ MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			snapshot, err := readMySQLMongoProjectSnapshotWithHistory(ctx, conn, intent.ProjectID, true, history)
+			if err != nil {
+				return err
+			}
+			if snapshot.Plan.SourceSHA256 != intent.ExportSHA256 {
+				return errors.New("MySQL report archive differs from the bound frozen export")
+			}
+			return consume(snapshot, checkFence)
+		})
+}
+
 // WithMySQLMongoReverseSealSource serializes the terminal reverse fence with
 // Insight alias approval on the same already bound original MySQL instance.
 func WithMySQLMongoReverseSealSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,

@@ -39,11 +39,15 @@ func (intent MySQLScyllaHandoffIntent) Validate() error {
 	if err := intent.Stage.Validate(); err != nil {
 		return err
 	}
-	if intent.Stage.ReportHistory {
-		return errors.New("ScyllaDB report history stage is available for offline verification only")
-	}
 	if !validMySQLHistorySHA256(intent.VerifiedStageSHA256) || !mySQLStageRolePattern.MatchString(intent.RuntimeRole) {
 		return errors.New("ScyllaDB handoff requires the exact verified stage SHA-256 and a separate Worker role")
+	}
+	return nil
+}
+
+func (intent MySQLScyllaHandoffIntent) validateDecision(state string) error {
+	if intent.Stage.ReportHistory && state != "aborted" {
+		return errors.New("ScyllaDB report history stage cannot authorize a runtime writer")
 	}
 	return nil
 }
@@ -123,6 +127,9 @@ func ApplyMySQLScyllaHandoff(ctx context.Context, candidate MySQLScyllaCandidate
 	default:
 		return MySQLScyllaHandoffReceipt{}, errors.New("unknown ScyllaDB migration handoff action")
 	}
+	if err := intent.validateDecision(state); err != nil {
+		return MySQLScyllaHandoffReceipt{}, err
+	}
 	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, intent.Stage.TargetIdentitySHA256)
 	if err != nil {
 		return MySQLScyllaHandoffReceipt{}, err
@@ -143,11 +150,16 @@ func ApplyMySQLScyllaHandoff(ctx context.Context, candidate MySQLScyllaCandidate
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB handoff source opener returned no MySQL connection")
 	}
 	defer source.Close()
-	err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, intent.sourceBinding(), true,
-		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-			receipt, err = target.commitHandoff(ctx, intent, state, snapshot, checkSource)
-			return err
-		})
+	commit := func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
+		receipt, err = target.commitHandoff(ctx, intent, state, snapshot, checkSource)
+		return err
+	}
+	if intent.Stage.ReportHistory {
+		err = executionstorage.WithFrozenMySQLScyllaReportAbortSource(ctx, source, intent.sourceBinding(),
+			MySQLScyllaReportExportHistory(true), commit)
+	} else {
+		err = executionstorage.WithMySQLMongoHandoffSourceWithIssueDispatch(ctx, source, intent.sourceBinding(), true, commit)
+	}
 	if err != nil {
 		return MySQLScyllaHandoffReceipt{}, err
 	}
@@ -228,6 +240,7 @@ func (target *mySQLScyllaTarget) readHandoff(ctx context.Context) (MySQLScyllaHa
 		receipt.Kind != mySQLHandoffKind || receipt.Version != 1 || receipt.Scope != mySQLHandoffScope ||
 		receipt.DecidedAt.IsZero() || receipt.State != "authorized" && receipt.State != "aborted" ||
 		receipt.RuntimeWriterAuthorized != (receipt.State == "authorized") ||
+		receipt.Intent.validateDecision(receipt.State) != nil ||
 		receipt.Intent.Stage.TargetIdentitySHA256 != target.identity || receipt.Intent.validateCandidateIdentity(target.candidate) != nil {
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB candidate has an invalid terminal handoff record")
 	}
@@ -371,6 +384,9 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error,
 ) (MySQLScyllaHandoffReceipt, error) {
 	var zero MySQLScyllaHandoffReceipt
+	if err := intent.validateDecision(state); err != nil {
+		return zero, err
+	}
 	existing, err := target.checkHandoff(ctx, &intent, state)
 	if err != nil || existing.Kind != "" {
 		return existing, err

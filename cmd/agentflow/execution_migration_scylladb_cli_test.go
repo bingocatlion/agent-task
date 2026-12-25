@@ -57,7 +57,8 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 			t.Fatalf("%s did not reject its foreign input without credentials: %v", test.action, err)
 		}
 	}
-	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction} {
+	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction,
+		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify} {
 		fs := flag.NewFlagSet(action, flag.ContinueOnError)
 		settings := registerMySQLScyllaMigrationFlags(fs)
 		if err := fs.Parse([]string{"-" + scyllaReportHistoryFlag}); err != nil {

@@ -159,6 +159,31 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 		t.Fatalf("restoring the original v2 dispatch attempt did not restore report history verification: %v", err)
 	}
 	t.Log("SCYLLA_REPORT_HISTORY_V2 verified source-free report history and exact original Issue dispatch ledger")
+
+	if _, err := scylladb.ApplyMySQLScyllaHandoff(ctx, f.candidate, f.cli.config["VERIFY_PASSWORD"],
+		scylladb.AuthorizeMySQLScyllaHandoff, f.intent, nil); err == nil || !strings.Contains(err.Error(), "cannot authorize") {
+		t.Fatalf("the report archive could authorize a ScyllaDB writer: %v", err)
+	}
+	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
+	f.sealStaging(t)
+	const abort = string(scylladb.AbortMySQLScyllaHandoff)
+	wrong := f.intent
+	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)
+	f.rejectDecision(t, abort, f.cli.source, wrong, "independently verified receipt SHA-256")
+	f.assertDecisionRows(t, 0)
+	decision, raw, err := f.decision(ctx, abort, f.cli.source, f.intent)
+	if err != nil || decision.State != "aborted" || decision.Intent != f.intent || decision.RuntimeWriterAuthorized {
+		t.Fatalf("could not record the guarded report archive abort: %+v %v", decision, err)
+	}
+	f.assertDecisionRows(t, 1)
+	f.assertReplay(t, abort, raw)
+	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
+	f.assertSourceFrozen(t)
+	f.unfreezeSource(t)
+	mysqlExecFixture(t, f.sourceAdmin, "UPDATE projects SET name='source resumed after archive abort' WHERE id=?", f.intent.Stage.ProjectID)
+	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
+	f.rejectWorker(t, f.intent.RuntimeRole, "fixture-unprovisioned", fmt.Sprintf("%x", sha256.Sum256(raw)), "", "", "lacks an authorized handoff")
+	t.Log("SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal")
 }
 
 func seedMySQLScyllaIssueDispatch(t *testing.T, f mysqlScyllaHandoffFixture) {

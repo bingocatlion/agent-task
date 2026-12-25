@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -250,6 +251,9 @@ func startHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context
 
 func startStoppableHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cancel context.CancelFunc, ready string, credentials ...string) (string, func()) {
 	t.Helper()
+	// Testing cancels t.Context before running cleanup callbacks. The service
+	// must still receive SIGTERM and exit through its HTTP shutdown path.
+	cmd.Cancel = nil
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		cancel()
@@ -272,8 +276,31 @@ func startStoppableHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cance
 		finished <- cmd.Wait()
 	}()
 	stop := sync.OnceFunc(func() {
-		cancel()
-		<-finished
+		defer cancel()
+		select {
+		case err := <-finished:
+			checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
+			t.Errorf("historical report API exited before shutdown: %v", err)
+			return
+		default:
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			_ = cmd.Process.Kill()
+			<-finished
+			checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
+			t.Errorf("signal historical report API for shutdown: %v", err)
+			return
+		}
+		select {
+		case err := <-finished:
+			if err != nil {
+				t.Errorf("historical report API did not exit cleanly: %v", err)
+			}
+		case <-time.After(12 * time.Second):
+			_ = cmd.Process.Kill()
+			<-finished
+			t.Error("historical report API did not finish its SIGTERM shutdown")
+		}
 		checkMongoHandoffWorkerOutput(t, output.Bytes(), credentials...)
 	})
 	t.Cleanup(stop)
@@ -286,6 +313,8 @@ func startStoppableHistoricalReportFixtureAPI(t *testing.T, cmd *exec.Cmd, cance
 		t.Fatalf("historical report API did not bind its listener: %v (%s)", err, output.Bytes())
 	case <-time.After(time.Minute):
 		t.Fatal("historical report API did not publish readiness")
+	case <-t.Context().Done():
+		t.Fatal("historical report API setup exceeded the fixture context")
 	}
 	return "", stop
 }

@@ -163,6 +163,10 @@ jobs:
               "report_scope": "RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections",
               "insight": "RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback",
               "native_report": "RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement",
+              "scoped_run_census": "RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain",
+              "original_runs": "RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias",
+              "mixed_insight": "RECOMMISSION_CUTOVER_MIXED_INSIGHT verified archived and live observations once, retained revoked source history and isolated viewer scope",
+              "business_report": "RECOMMISSION_CUTOVER_BUSINESS_REPORT verified authenticated HTTP aggregation, original merge and run counts, viewer isolation and restart",
           }
           checks = {name: marker in log for name, marker in markers.items()}
           required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
@@ -202,6 +206,13 @@ jobs:
               "agentflow/internal/runstore/scylladb/insight_execution_write.go",
               "agentflow/internal/runstore/scylladb/cutover_report_run_partition.go",
               "agentflow/internal/runstore/scylladb/catalog_business_report_runs.go",
+              "agentflow/internal/runstore/scylladb/business_frozen_historical_mr.go",
+              "agentflow/internal/httpapi/business_historical_mr.go",
+              "agentflow/internal/runstore/scylladb/business_report.go",
+              "agentflow/internal/runstore/scylladb/business_report_evidence.go",
+              "agentflow/internal/runstore/scylladb/cutover_business_report_archive.go",
+              "agentflow/internal/runstore/scylladb/cutover_business_insight.go",
+              "agentflow/internal/runstore/scylladb/cutover_report_original_runs.go",
               "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go",
               "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go",
           }
@@ -225,7 +236,7 @@ jobs:
                   sys.exit(f"No reached internal code in {profile}.")
               counts[profile] = {name: hits[name] for name in sorted(measured)}
               if profile == "process.cover" and (not required <= targets or not any(name.startswith("agentflow/cmd/agentflow-runner/") for name in targets)):
-                  sys.exit("Missing reached post-write, restore, cutover, report directory, or Runner code in native coverage.")
+                  sys.exit(f"Native coverage is missing expected API or Runner code: {sorted(required - targets)}.")
           (work / "evidence/profile-summary.json").write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(counts))
           PY
@@ -240,6 +251,8 @@ jobs:
             ${{ runner.temp }}/scylla-native-return/evidence/provenance.txt
             ${{ runner.temp }}/scylla-native-return/evidence/verdict.json
             ${{ runner.temp }}/scylla-native-return/evidence/report-verdict.json
+            ${{ runner.temp }}/scylla-native-return/evidence/profile-summary.json
+            ${{ runner.temp }}/scylla-native-return/evidence/binaries.sha256
           if-no-files-found: error
           overwrite: true
       - name: Preserve safe acceptance evidence

@@ -15,9 +15,31 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
+	"agentflow/internal/repo"
 	"agentflow/internal/runstore/scylladb"
 )
+
+func seedScyllaReportReverseInsightAttribution(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var raw []byte
+	var execution domain.InsightExecution
+	if err := db.QueryRowContext(t.Context(), "SELECT payload FROM insight_executions WHERE source_id=?", fixtureOriginalInsightSource).Scan(&raw); err != nil ||
+		json.Unmarshal(raw, &execution) != nil {
+		t.Fatalf("read original Insight test execution: %v", err)
+	}
+	execution.ExternalUserID = "scylla-report-insight-original-user"
+	execution.URL = "https://insight.test/execution?token=fixture-redaction-check"
+	raw, err := json.Marshal(execution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mysqlExecFixture(t, db, `UPDATE insight_sources SET payload=JSON_SET(payload,'$.userMappings',JSON_OBJECT(?,?)) WHERE id=?`,
+		execution.ExternalUserID, myScyllaFixtureUser, fixtureOriginalInsightSource)
+	mysqlExecFixture(t, db, `UPDATE insight_executions SET payload=?,content_hash=?,user_id=? WHERE source_id=?`,
+		raw, fmt.Sprintf("%x", sha256.Sum256(raw)), myScyllaFixtureUser, fixtureOriginalInsightSource)
+}
 
 func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFixture, coverage []byte, approvalSHA string) {
 	t.Helper()
@@ -154,7 +176,18 @@ func verifyScyllaReportReverseSeal(t *testing.T, f mysqlScyllaHandoffFixture, de
 	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "closed by its reverse source fence")
 	f.assertSourceFrozen(t)
 	t.Log("SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer")
-	verifyScyllaReportReverseCandidate(t, f, plan, option, runID)
+	insightFormat := fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, executionstorage.ScyllaMySQLReverseInsightFormat)
+	withInsight, raw, err := f.reverseRowsPlan(ctx, authorization, fence, insightFormat)
+	if err != nil || withInsight.Format != executionstorage.ScyllaMySQLReverseInsightDigestFormat || withInsight.Version != executionstorage.ScyllaMySQLReverseInsightFormat ||
+		withInsight.FenceSHA256 != fence || withInsight.NativeEvidenceSHA256 != plan.NativeEvidenceSHA256 || withInsight.SourceSHA256 == plan.SourceSHA256 ||
+		withInsight.MySQLRows["insight_sources"] != 2 || withInsight.MySQLRows["insight_executions"] != 1 ||
+		bytes.Contains(raw, []byte(fixtureOriginalInsightSource)) || bytes.Contains(raw, []byte("fixture-redaction-check")) {
+		t.Fatalf("report reverse Insight plan did not extend the exact seal with the whole approved source and execution census: %v", err)
+	}
+	if _, replay, err := f.reverseRowsPlan(ctx, authorization, fence, insightFormat); err != nil || !bytes.Equal(raw, replay) {
+		t.Fatalf("Insight SQL return plan changed on independent readback: %v", err)
+	}
+	verifyScyllaReportReverseCandidate(t, f, withInsight, insightFormat, runID)
 }
 
 func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixture, plan scylladb.ScyllaMySQLReversePlan, option, runID string) {
@@ -171,7 +204,7 @@ func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixtur
 	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
 	const writer = "'reverse_e2e_writer'@'%'"
 	const reader = "'reverse_e2e_reader'@'%'"
-	for _, table := range []string{"repositories", "mr_delivery_states"} {
+	for _, table := range []string{"repositories", "mr_delivery_states", "insight_sources", "insight_executions"} {
 		candidate.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
 	}
 	command := func(action string, sourceFree bool, options ...string) ([]byte, error) {
@@ -236,8 +269,53 @@ func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixtur
 	if err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
 		t.Fatalf("report reverse stage opened the ordinary MySQL writer: %v", err)
 	}
+	verifyScyllaReportReturnedInsight(t, f, candidate)
+	const tamper = "UPDATE insight_sources SET token_hash=? WHERE id=?"
+	mysqlExecFixture(t, candidate.admin, tamper, strings.Repeat("a", 64), fixtureUnusedInsightSource)
+	if raw, err := command(migrationScyllaReverseCandidateVerify, true, stageOptions...); err == nil || len(raw) != 0 || !strings.Contains(err.Error(), "differs from the exact typed history") {
+		t.Fatalf("report reverse verifier accepted an inserted credential on a historical Insight source: %v", err)
+	}
+	mysqlExecFixture(t, candidate.admin, tamper, nil, fixtureUnusedInsightSource)
+	verify()
 	t.Log("SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer")
+	t.Log("SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources, original usage and actor, revoked ingest authority and URL removal")
 	verifyScyllaReportRunnerReconciliation(t, f, candidate, plan, staged, writer, reader)
+}
+
+func verifyScyllaReportReturnedInsight(t *testing.T, f mysqlScyllaHandoffFixture, candidate reverseCandidateFixture) {
+	t.Helper()
+	ctx := t.Context()
+	awaitReverseCandidateFixtureClients(t, candidate.admin)
+	store, err := repo.OpenMySQLExecution(ctx, candidate.readerDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	project := f.intent.Stage.ProjectID
+	sources, err := store.InsightSources(project)
+	if err != nil || len(sources) != 2 || sources[0].ID != fixtureOriginalInsightSource || sources[1].ID != fixtureUnusedInsightSource ||
+		sources[0].TokenPrefix != "" || sources[1].TokenPrefix != "" || sources[0].UserMappings["scylla-report-insight-original-user"] != myScyllaFixtureUser {
+		t.Fatalf("ordinary Insight readers did not retain the historical sources and attribution: %v", err)
+	}
+	var keys int
+	if err := candidate.admin.QueryRowContext(ctx, "SELECT COUNT(*) FROM insight_sources WHERE token_hash IS NOT NULL").Scan(&keys); err != nil || keys != 0 {
+		t.Fatalf("candidate reissued a historical Insight ingestion credential: %v", err)
+	}
+	rows, err := store.InsightExecutions(ctx, domain.AnalyticsFilter{ProjectID: project, UserID: fmt.Sprint(myScyllaFixtureUser)})
+	if err != nil || len(rows) != 1 || rows[0].SourceID != fixtureOriginalInsightSource || rows[0].UserID != myScyllaFixtureUser ||
+		rows[0].Value.ExternalExecutionID != "handoff-execution" || rows[0].Value.URL != "" ||
+		len(rows[0].Value.Usage) != 1 || rows[0].Value.Usage[0].InputTokens != 19 {
+		t.Fatalf("ordinary Insight readers lost the original workflow observation or exposed its URL: %v", err)
+	}
+	var originalRecord, originalExecution, copiedRecord, copiedExecution string
+	const readKeys = "SELECT id, execution_key FROM insight_executions WHERE source_id=?"
+	if err := f.sourceReader.QueryRowContext(ctx, readKeys, fixtureOriginalInsightSource).Scan(&originalRecord, &originalExecution); err != nil {
+		t.Fatal(err)
+	}
+	if err := candidate.admin.QueryRowContext(ctx, readKeys, fixtureOriginalInsightSource).Scan(&copiedRecord, &copiedExecution); err != nil ||
+		copiedRecord != originalRecord || copiedExecution != originalExecution {
+		t.Fatalf("SQL return did not preserve the original record and replay identities: %v", err)
+	}
 }
 
 func verifyScyllaReportRunnerReconciliation(t *testing.T, f mysqlScyllaHandoffFixture, candidate reverseCandidateFixture,

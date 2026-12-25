@@ -129,6 +129,7 @@ func WithScyllaReportReverseBaseline(ctx context.Context, source *sql.DB, intent
 			if err != nil {
 				return err
 			}
+			snapshot.OriginalInsightRoster = roster
 			return consume(uuid, snapshot, rows, baseline, checkFence)
 		})
 }

@@ -23,6 +23,8 @@ const ScyllaMySQLReverseNativeIssueDigestFormat = "scylladb-mysql-typed-native-i
 const ScyllaMySQLReverseNativeIssueFormat = 3
 const ScyllaMySQLReverseReportFormat = 4
 const ScyllaMySQLReverseReportDigestFormat = "scylladb-mysql-typed-run-and-original-delivery-v4"
+const ScyllaMySQLReverseInsightFormat = 5
+const ScyllaMySQLReverseInsightDigestFormat = "scylladb-mysql-typed-run-delivery-and-insight-v5"
 const scyllaMySQLReverseStageKind = "scylladb-mysql-reverse-stage"
 
 var scyllaMySQLReverseKeyspacePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
@@ -76,14 +78,21 @@ func scyllaMySQLReverseWithIssueDispatch(format int) bool {
 }
 
 func scyllaMySQLReverseUsesNativeIssueCatalog(format int) bool {
-	return format == ScyllaMySQLReverseNativeIssueFormat || format == ScyllaMySQLReverseReportFormat
+	return format == ScyllaMySQLReverseNativeIssueFormat || IsScyllaMySQLReverseReportFormat(format)
+}
+
+func IsScyllaMySQLReverseReportFormat(format int) bool {
+	return format == ScyllaMySQLReverseReportFormat || format == ScyllaMySQLReverseInsightFormat
 }
 
 func scyllaMySQLReverseRelations(format int) []mysqlReverseRelation {
 	if scyllaMySQLReverseWithIssueDispatch(format) {
 		manifest := scyllaMySQLIssueDispatchManifest(scyllaMySQLReverseUsesNativeIssueCatalog(format))
-		if format == ScyllaMySQLReverseReportFormat {
+		if IsScyllaMySQLReverseReportFormat(format) {
 			manifest = append(manifest, mysqlMongoOriginalDeliveryManifest...)
+		}
+		if format == ScyllaMySQLReverseInsightFormat {
+			manifest = append(manifest, scyllaMySQLReverseInsightManifest...)
 		}
 		return mysqlReverseRelationsFor(manifest)
 	}
@@ -109,7 +118,7 @@ func scyllaMySQLIssueDispatchManifest(native bool) []reverseManifestRelation {
 func BindScyllaMySQLReverseStageRows(proof ScyllaMySQLReverseSourceProof, snapshotSHA256 string,
 	rows []MySQLReverseStageRow,
 ) (string, map[string]int, []MySQLReverseStageRow, error) {
-	if proof.Format == ScyllaMySQLReverseReportFormat || proof.Format != 0 && !scyllaMySQLReverseWithIssueDispatch(proof.Format) {
+	if IsScyllaMySQLReverseReportFormat(proof.Format) || proof.Format != 0 && !scyllaMySQLReverseWithIssueDispatch(proof.Format) {
 		return "", nil, nil, errors.New("unsupported ScyllaDB reverse source format")
 	}
 	sum, counts, ordered, err := bindMySQLReverseStageRows(scyllaMySQLReverseRelations(proof.Format), proof.DigestBinding(snapshotSHA256), rows)
@@ -142,12 +151,15 @@ func BindScyllaMySQLReportReverseRows(proof ScyllaMySQLReverseSourceProof, snaps
 }
 
 func (proof ScyllaMySQLReverseSourceProof) reportDigestBinding(snapshotSHA256, originalSQLSHA256, approvalSHA256 string) ([]string, error) {
-	if proof.Format != ScyllaMySQLReverseReportFormat || !migrationDigestPattern.MatchString(snapshotSHA256) ||
+	if !IsScyllaMySQLReverseReportFormat(proof.Format) || !migrationDigestPattern.MatchString(snapshotSHA256) ||
 		!migrationDigestPattern.MatchString(originalSQLSHA256) || !migrationDigestPattern.MatchString(approvalSHA256) {
 		return nil, errors.New("ScyllaDB report reverse requires the exact native snapshot, original SQL and report approval")
 	}
 	binding := proof.DigestBinding(snapshotSHA256)
 	binding[0] = ScyllaMySQLReverseReportDigestFormat
+	if proof.Format == ScyllaMySQLReverseInsightFormat {
+		binding[0] = ScyllaMySQLReverseInsightDigestFormat
+	}
 	return append(binding, originalSQLSHA256, approvalSHA256, proof.NativeEvidenceSHA256), nil
 }
 
@@ -396,7 +408,7 @@ func writeScyllaMySQLCandidate(ctx context.Context, tx *sql.Tx, intent ScyllaMyS
 }
 
 func (input ScyllaMySQLReverseCandidateInput) bindRows() (string, map[string]int, []MySQLReverseStageRow, error) {
-	if input.Proof.Format == ScyllaMySQLReverseReportFormat {
+	if IsScyllaMySQLReverseReportFormat(input.Proof.Format) {
 		return BindScyllaMySQLReportReverseRows(input.Proof, input.NativeSnapshotSHA256, input.OriginalSQLSHA256, input.ReportApprovalSHA256, input.Rows)
 	}
 	if input.OriginalSQLSHA256 != "" || input.ReportApprovalSHA256 != "" {
@@ -449,7 +461,7 @@ func verifyScyllaCandidateInventoryMode(ctx context.Context, tx *sql.Tx, intent 
 	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat && (reconciled || allowReturn) {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt only supports verified offline staging")
 	}
-	if intent.Source.Format == ScyllaMySQLReverseReportFormat && allowReturn {
+	if IsScyllaMySQLReverseReportFormat(intent.Source.Format) && allowReturn {
 		return errors.New("ScyllaDB reverse report history requires report-aware return authorization")
 	}
 	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
@@ -494,7 +506,7 @@ func verifyScyllaCandidateInventoryMode(ctx context.Context, tx *sql.Tx, intent 
 }
 
 func (receipt ScyllaMySQLReverseCandidateReceipt) digestBinding() ([]string, error) {
-	if receipt.Source.Format == ScyllaMySQLReverseReportFormat {
+	if IsScyllaMySQLReverseReportFormat(receipt.Source.Format) {
 		return receipt.Source.reportDigestBinding(receipt.NativeSnapshotSHA256, receipt.OriginalSQLSHA256, receipt.ReportApprovalSHA256)
 	}
 	if receipt.OriginalSQLSHA256 != "" || receipt.ReportApprovalSHA256 != "" {

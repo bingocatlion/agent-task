@@ -32,7 +32,7 @@ func (intent ScyllaMySQLReturnIntent) Validate() error {
 	if err := intent.Stage.validateReconciliation(); err != nil {
 		return err
 	}
-	if intent.Stage.Source.Format == ScyllaMySQLReverseReportFormat {
+	if IsScyllaMySQLReverseReportFormat(intent.Stage.Source.Format) {
 		return errors.New("ScyllaDB reverse report history requires report-aware return authorization")
 	}
 	candidate := intent.Stage.Candidate

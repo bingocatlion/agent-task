@@ -47,7 +47,7 @@ func projectScyllaMySQLRunnerHistory(plan ScyllaMySQLReconciliationPlan, archive
 	}
 	// The verified stage binds both the exact Run archive and its SQL projection.
 	if len(plan.RunTimePrecisionGaps) != 0 && plan.Source.Format != executionstorage.ScyllaMySQLReverseNativeIssueFormat &&
-		plan.Source.Format != executionstorage.ScyllaMySQLReverseReportFormat &&
+		!executionstorage.IsScyllaMySQLReverseReportFormat(plan.Source.Format) &&
 		!archive.exactCancellationProjection(plan) && !archive.exactCheckpointProjection(plan) {
 		return result, errors.New("ScyllaDB reconciliation cannot represent the authoritative Run timestamps exactly in MySQL")
 	}

@@ -111,7 +111,7 @@ func (r *InsightsRepo) ingestInsightExecution(ctx context.Context, sourceID stri
 	duplicate := false
 	err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var credential insightSourceRow
-		if err := r.locking(tx).First(&credential, "id = ? AND revoked_at IS NULL AND expires_at > ?", sourceID, time.Now().UTC()).Error; err != nil {
+		if err := r.locking(tx).First(&credential, "id = ? AND token_hash IS NOT NULL AND revoked_at IS NULL AND expires_at > ?", sourceID, time.Now().UTC()).Error; err != nil {
 			return insightSourceError(err)
 		}
 		if tokenHash != nil && credential.TokenHash != *tokenHash {

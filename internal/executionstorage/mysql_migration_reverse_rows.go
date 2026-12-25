@@ -179,6 +179,10 @@ func compatibleMySQLReverseRelationColumn(table, column, kind, datatype, definit
 			return column == "created_at" || column == "updated_at"
 		case "mr_delivery_states":
 			return slices.Contains([]string{"merged_at", "checked_at", "created_at", "updated_at"}, column)
+		case "insight_sources":
+			return column == "expires_at" || column == "revoked_at"
+		case "insight_executions":
+			return column == "finished_at" || column == "received_at"
 		case "run_asset_pins":
 			return column == "created_at"
 		case "engine_instances":

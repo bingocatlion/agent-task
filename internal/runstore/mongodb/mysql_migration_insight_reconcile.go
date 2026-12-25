@@ -88,7 +88,7 @@ func reconcileInsightAliasSnapshot(ctx context.Context, executions *mongo.Collec
 		}
 		seenExecutionKeys[doc.ExecutionKey] = struct{}{}
 		if snapshot != nil {
-			facts, err := frozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
+			facts, err := executionstorage.FrozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
 				ProjectID: doc.ProjectID, UserID: doc.UserID, Value: value})
 			if err != nil {
 				return zero, err

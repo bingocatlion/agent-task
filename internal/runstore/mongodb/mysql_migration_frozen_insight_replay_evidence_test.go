@@ -13,7 +13,7 @@ import (
 
 func TestFrozenInsightReplayFactsDigest(t *testing.T) {
 	row := frozenInsightReplayFixture()
-	approved, err := frozenInsightReplayFactsDigest(row)
+	approved, err := executionstorage.FrozenInsightReplayFactsDigest(row)
 	if err != nil || !mongoMigrationSHA(approved) {
 		t.Fatalf("approved execution did not produce replay evidence: %v", err)
 	}
@@ -25,7 +25,7 @@ func TestFrozenInsightReplayFactsDigest(t *testing.T) {
 	other.Value.Workflow.Name = "renamed-workflow"
 	other.Value.StartedAt = row.Value.StartedAt.In(time.FixedZone("UTC+8", 8*60*60))
 	other.Value.FinishedAt = row.Value.FinishedAt.In(time.FixedZone("UTC+8", 8*60*60))
-	if digest, err := frozenInsightReplayFactsDigest(other); err != nil || digest != approved {
+	if digest, err := executionstorage.FrozenInsightReplayFactsDigest(other); err != nil || digest != approved {
 		t.Fatalf("transport metadata changed an identical fact digest: %v", err)
 	}
 	for _, test := range []struct {
@@ -51,13 +51,13 @@ func TestFrozenInsightReplayFactsDigest(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			changed := frozenInsightReplayFixture()
 			test.mutate(&changed)
-			if digest, err := frozenInsightReplayFactsDigest(changed); err != nil || digest == approved {
+			if digest, err := executionstorage.FrozenInsightReplayFactsDigest(changed); err != nil || digest == approved {
 				t.Fatalf("changed fact did not produce distinct replay evidence: %v", err)
 			}
 		})
 	}
 	row.UserID = 0
-	if digest, err := frozenInsightReplayFactsDigest(row); err == nil || digest != "" {
+	if digest, err := executionstorage.FrozenInsightReplayFactsDigest(row); err == nil || digest != "" {
 		t.Fatal("unmapped user produced scoped replay evidence")
 	}
 }
@@ -68,11 +68,11 @@ func TestFrozenInsightReplayEvidenceRequiresVerifiedOriginalKeys(t *testing.T) {
 	history := []executionstorage.MySQLMongoHistoricalInsight{archived}
 	roster := []executionstorage.MySQLMongoFrozenInsightSource{{ID: row.SourceID}}
 	coverage := executionstorage.MySQLMongoFrozenInsightCoverage{SourceCount: 1, ExecutionCount: 1}
-	legacy, err := frozenInsightExecutionIdentities(row.ProjectID, roster, history, coverage, false)
+	legacy, err := executionstorage.ProjectFrozenInsightExecutionIdentities(row.ProjectID, roster, history, coverage, false)
 	if err != nil || len(legacy) != 1 || legacy[0].ReplayFactsSHA256 != "" {
 		t.Fatalf("v1 exported replay evidence: %+v %v", legacy, err)
 	}
-	execution, err := frozenInsightExecutionIdentities(row.ProjectID, roster, history, coverage, true)
+	execution, err := executionstorage.ProjectFrozenInsightExecutionIdentities(row.ProjectID, roster, history, coverage, true)
 	if err != nil || len(execution) != 1 || !mongoMigrationSHA(execution[0].ReplayFactsSHA256) {
 		t.Fatalf("verified coverage did not produce replay evidence: %+v %v", execution, err)
 	}
@@ -97,22 +97,22 @@ func TestFrozenInsightReplayEvidenceRequiresVerifiedOriginalKeys(t *testing.T) {
 		{"other execution key", row.ProjectID, roster, executionstorage.MySQLMongoHistoricalInsight{Observation: row, ExecutionKey: insightKey(row.SourceID, "wrong-execution")}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := frozenInsightExecutionIdentities(test.project, test.roster, []executionstorage.MySQLMongoHistoricalInsight{test.row}, coverage, true)
+			got, err := executionstorage.ProjectFrozenInsightExecutionIdentities(test.project, test.roster, []executionstorage.MySQLMongoHistoricalInsight{test.row}, coverage, true)
 			if err == nil || got != nil {
 				t.Fatalf("unproven source or key produced replay evidence: %+v %v", got, err)
 			}
 		})
 	}
 	coverage.SourceCount = 2
-	if got, err := frozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, true); err == nil || got != nil {
+	if got, err := executionstorage.ProjectFrozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, true); err == nil || got != nil {
 		t.Fatalf("duplicate roster produced replay evidence: %+v %v", got, err)
 	}
-	if got, err := frozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, false); err != nil || len(got) != 1 || got[0] != legacy[0] {
+	if got, err := executionstorage.ProjectFrozenInsightExecutionIdentities(row.ProjectID, append(roster, roster[0]), history, coverage, false); err != nil || len(got) != 1 || got[0] != legacy[0] {
 		t.Fatalf("v2 roster validation changed the legacy projection: %+v %v", got, err)
 	}
 	coverage.SourceCount = 1
 	archived.ExecutionKey = "opaque-already-verified-key"
-	if got, err := frozenInsightExecutionIdentities(row.ProjectID, roster, []executionstorage.MySQLMongoHistoricalInsight{archived}, coverage, false); err != nil ||
+	if got, err := executionstorage.ProjectFrozenInsightExecutionIdentities(row.ProjectID, roster, []executionstorage.MySQLMongoHistoricalInsight{archived}, coverage, false); err != nil ||
 		len(got) != 1 || got[0].ExecutionKey != archived.ExecutionKey || got[0].ReplayFactsSHA256 != "" {
 		t.Fatalf("v2 key verification changed the legacy projection: %+v %v", got, err)
 	}

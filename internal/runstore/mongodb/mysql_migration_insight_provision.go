@@ -80,7 +80,7 @@ func MySQLMongoInsightTargetSourceID(handoffSHA, projectID, archivedSourceID str
 }
 
 func preciseInsightProvisionID(value string) bool {
-	return validFrozenInsightIdentity(value) && strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
+	return executionstorage.ValidFrozenInsightIdentity(value) && strings.TrimSpace(value) == value && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
 func (i MySQLMongoInsightProvisionIntent) Validate() error {

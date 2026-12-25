@@ -125,3 +125,9 @@ dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。�
 预检独立核对两库身份、v2 派发和历史报表证据、整个原库的业务关系范围、MySQL 迁移版本和候选库的原生投影。回执绑定原始 SQL 行、仓库和 MR 原始列，以及经过批准的 Insight 清册。报表未展示的原始 SQL 列也参与摘要。候选仍待终态决策，预检不会写入切换决定。正式启写需要把该证据接入授权、首写后的审核与恢复流程。
 
 9b2eb767 的真实 MySQL 与认证 TLS ScyllaDB RF1 复验通过。预检拒绝项目外账号和错误的覆盖回执。原仓库时间列变化会改变原始 SQL 和交付摘要。恢复原始可空值后，回执与初次输出逐字节一致。候选保持待决策，拟用 Worker 未获授权。v1 和 v2 档案、冻结 MR 与 Insight、v2 中止恢复均通过，夹具已清理。 [切换预检回执](scylladb-report-cutover-preflight-51789461558-receipt.json) [认证双库 CI](https://github.com/bingocatlion/agent-task/actions/runs/51789461558)
+
+### 原始 Insight 重放证据
+
+`migration-scylladb-insight-replay-evidence` 使用原项目、批次和两库身份，并要求 `-db-scylladb-report-history`。通过 `-db-scylladb-insight-coverage-file` 和 `-db-scylladb-insight-coverage-sha256` 固定独立覆盖回执。命令只接受原 MySQL 持久停写、ScyllaDB 候选尚未决策、且目录和归档与批准回执一致的批次。
+
+导出保留含未使用来源的完整清册、原记录键、原外部执行键和逐条事实摘要。ScyllaDB 与 MongoDB 对运行起止时间、状态、用量和用户归属采用同一口径。输出仅包含身份和摘要，不包含来源密钥、用户映射表或执行正文。它为后续来源别名审核提供原始证据。仍需独立核对新来源归属并审批映射，然后才能跨来源合并相同执行。

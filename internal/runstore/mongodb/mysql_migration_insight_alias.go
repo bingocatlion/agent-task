@@ -206,7 +206,7 @@ func observeMySQLMongoInsightAlias(ctx context.Context, target mongoMigrationTar
 	}
 	archived := stage.proof.history.Insight
 	original := req.Evidence.OriginalIdentities
-	identities, err := frozenInsightExecutionIdentities(proposal.ProjectID, original.Sources, archived, req.Evidence.Coverage.Coverage, true)
+	identities, err := executionstorage.ProjectFrozenInsightExecutionIdentities(proposal.ProjectID, original.Sources, archived, req.Evidence.Coverage.Coverage, true)
 	if err != nil || !slices.Equal(identities, original.Executions) {
 		return zero, errors.New("Insight alias evidence does not cover the complete original execution archive")
 	}
@@ -502,7 +502,7 @@ func verifyInsightAliasExecution(doc insightExecutionDoc, original MySQLMongoFro
 	if v.ID != original.RecordID || v.ExternalExecutionID != original.ExternalExecutionID {
 		return errors.New("Insight alias found inconsistent native execution evidence")
 	}
-	facts, err := frozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
+	facts, err := executionstorage.FrozenInsightReplayFactsDigest(insightstore.Execution{ID: doc.ID, SourceID: doc.SourceID,
 		ProjectID: doc.ProjectID, UserID: doc.UserID, Value: v})
 	if err != nil || facts != original.ReplayFactsSHA256 {
 		return errors.New("Insight alias found conflicting archived and native execution facts")

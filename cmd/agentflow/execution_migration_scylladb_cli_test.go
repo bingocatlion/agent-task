@@ -42,6 +42,7 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaStageAction, "-db-mongodb-candidate-database cannot be used", []string{"-db-mongodb-candidate-database=other"}},
 		{migrationScyllaStageAction, "-db-scylladb-frozen-insight-coverage cannot be used", []string{"-" + scyllaFrozenInsightFlag}},
 		{migrationScyllaVerifyAction, "-db-scylladb-insight-coverage-file cannot be used", []string{"-" + scyllaInsightCoverageFileFlag + "=file"}},
+		{migrationScyllaInsightEvidence, "-db-scylladb-runtime-role cannot be used", []string{"-" + scyllaRuntimeRoleFlag + "=role"}},
 		{migrationScyllaVerifyAction, "does not accept positional arguments", []string{"extra"}},
 		{"status", "-db-scylladb-* flags require", []string{"-" + scyllaSourceIdentityFlag + "=digest"}},
 	} {
@@ -60,7 +61,7 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		}
 	}
 	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction,
-		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify} {
+		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify, migrationScyllaInsightEvidence} {
 		fs := flag.NewFlagSet(action, flag.ContinueOnError)
 		settings := registerMySQLScyllaMigrationFlags(fs)
 		if err := fs.Parse([]string{"-" + scyllaReportHistoryFlag}); err != nil {
@@ -88,6 +89,8 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaStageAction, "scylladb", "project", "batch", "invalid", "approved source and candidate digests"},
 		{migrationScyllaStageAction, "scylladb", "project", "batch", sourceSHA, scyllaOfflineStagePasswordEnv},
 		{migrationScyllaVerifyAction, "scylladb", "project", "batch", sourceSHA, scyllaOfflineVerifyPasswordEnv},
+		{migrationScyllaReportPreflight, "scylladb", "project", "batch", sourceSHA, "requires -db-scylladb-report-history"},
+		{migrationScyllaInsightEvidence, "scylladb", "project", "batch", sourceSHA, "requires -db-scylladb-report-history"},
 	} {
 		var out bytes.Buffer
 		err := writeMySQLScyllaMigration(t.Context(), test.driver, test.action, test.project, test.batch, test.sourceSHA, ids, &out)

@@ -72,7 +72,7 @@ func (r *DeliveryRepo) businessTracker(ctx context.Context, filter domain.Analyt
 			legacyItems = append(legacyItems, item)
 			continue
 		}
-		review.applyTrackerItem(&item, byID[item.IssueID])
+		analyticsreport.ApplyNativeTrackerItem(&item, byID[item.IssueID], review.refs, review.missingRepositories > 0)
 		delete(refs, item.IssueID)
 		missingNativeRepositories += review.missingRepositories
 		missingObservations += review.missingObservations

@@ -133,18 +133,25 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 		logNativeMRFailureStage(t, err)
 		t.Fatalf("older catalog changed its primary MR reporting contract: %v", err)
 	}
+	if domains, report, err := OpenBusinessDomainHTTPStorage(ctx, session, keyspace, f.left.issues.projects, f.left, repositories, leftBlobs); err != nil || domains != nil || report != nil {
+		t.Fatalf("predecessor catalog advertised the business domain routes: %v", err)
+	}
 	installed, err := ApplyNativeMRTrackerCatalog(ctx, session, keyspace)
 	assertScyllaCatalogInstalled(t, installed, 38, err)
 	if !slices.Equal(installed.History[:base.Version], base.History) {
 		t.Fatal("Tracker release changed a preceding MR audit")
 	}
-	primary, poller, _, _, _ := openCurrent()
+	primary, poller, repositories, leftBlobs, _ := openCurrent()
 	if _, err := openReport(left); !errors.Is(err, errBusinessReportEvidenceUnavailable) {
 		t.Fatalf("a stale predecessor MR reader could bypass the audited Tracker requirement: %v", err)
 	}
 	combined, err := openReport(primary)
 	if err != nil {
 		t.Fatal(err)
+	}
+	domains, publicReport, err := OpenBusinessDomainHTTPStorage(ctx, session, keyspace, f.left.issues.projects, f.left, repositories, leftBlobs)
+	if err != nil || domains == nil || publicReport == nil {
+		t.Fatalf("current catalog failed to open the business domain HTTP stores: %v", err)
 	}
 	readReport := func() (BusinessReportExecutionEvidence, error) {
 		return combined.ReadBusinessReportExecutionEvidence(ctx, "unclassified", filter, owner)
@@ -156,6 +163,10 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 			result.TrackerEvidence != nil || result.Delivery.States != nil || result.Delivery.Runs != nil || result.External != nil {
 			logNativeMRFailureStage(t, err)
 			t.Fatalf("incomplete Tracker authority released part of the combined scope: %v", err)
+		}
+		if aggregate, err := publicReport.BusinessDomainReport(ctx, "unclassified", filter, owner); !errors.Is(err, errNativeMRTrackerUnavailable) ||
+			!aggregate.GeneratedAt.IsZero() || len(aggregate.Projects) != 0 {
+			t.Fatalf("incomplete Tracker authority exposed an aggregate: %v", err)
 		}
 	}
 	expectReportUnavailable()
@@ -293,12 +304,25 @@ func TestScyllaExecutionNativeMRTrackerBindsLiveProviderAuthority(t *testing.T) 
 				t.Fatal("project Tracker evidence lost the exact Run, Issue or provider binding")
 			}
 		}
+		aggregate, err := publicReport.BusinessDomainReport(ctx, "unclassified", filter, owner)
+		if err != nil || aggregate.DeliveryMetrics.MergedMRs != 2 || aggregate.Delivery.TotalMRs != 2 ||
+			len(aggregate.Projects) != 1 || aggregate.Projects[0].ProjectID != f.project.ID || aggregate.Projects[0].Runs != 2 {
+			t.Fatalf("aggregate omitted the scoped Run or Tracker counts: %+v, %v", aggregate.Summary, err)
+		}
+		full.TrackerEvidence[0].RepositoryID = "different-repository"
+		if aggregate, err := projectBusinessDomainReport(full, time.Now().UTC()); !errors.Is(err, errBusinessReportEvidenceUnavailable) ||
+			!aggregate.GeneratedAt.IsZero() || len(aggregate.Projects) != 0 {
+			t.Fatalf("inconsistent Tracker binding reached business aggregates: %v", err)
+		}
 	}
 	assertFullReport()
 	next(0)
 	wrongActor := projectstore.BusinessReportActor{UserID: f.actor, LoginName: owner.LoginName}
 	if result, err := trackerStore.ReadEvidence(ctx, "unclassified", wrongActor, input); !errors.Is(err, errBusinessReportDenied) || result != (NativeMRTrackerEvidence{}) {
 		t.Fatalf("mismatched report actor gained Tracker evidence: %v", err)
+	}
+	if result, err := publicReport.BusinessDomainReport(ctx, "unclassified", filter, wrongActor); !errors.Is(err, errBusinessReportDenied) || len(result.Projects) != 0 {
+		t.Fatalf("mismatched report actor gained business aggregates: %v", err)
 	}
 	providerID = 18
 	current, err = poller.PrepareNativeMRPoll(ctx, input)

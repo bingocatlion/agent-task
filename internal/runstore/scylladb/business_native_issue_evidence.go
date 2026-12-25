@@ -236,7 +236,11 @@ func (r *BusinessNativeIssueEvidenceRepo) readBusinessIssueLinks(ctx context.Con
 
 func businessNativeIssueProjection(issue domain.Issue) domain.Issue {
 	result := domain.Issue{ID: issue.ID, ProjectID: issue.ProjectID, Number: issue.Number, Status: issue.Status,
-		Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, DeliveryState: issue.DeliveryState}
+		Kind: issue.Kind, Source: issue.Source, CompletedAt: issue.CompletedAt, DeliveryState: issue.DeliveryState,
+		CloseSource: issue.CloseSource, AssigneeUserID: issue.AssigneeUserID, RepositoryIDs: issue.EffectiveRepositoryIDs()}
+	if requirementID := issue.RequirementTAPDID(); requirementID != "" {
+		result.ExternalRef = &domain.ExternalRef{Source: "tapd", ExternalID: requirementID}
+	}
 	result.Clarification.StartedAt = issue.Clarification.StartedAt
 	for _, operation := range issue.Operations {
 		result.Operations = append(result.Operations, domain.IssueOperation{At: operation.At, Action: operation.Action, ActorUserID: operation.ActorUserID})

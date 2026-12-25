@@ -109,3 +109,11 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 每次请求重新核对 MySQL 持久停写、原项目和导出摘要，以及 ScyllaDB 原始回执、派发与归档证明。服务依据已核验的冻结账号清册，将既有会话中的登录名解析到原 MySQL 账号 ID，再核对候选库中的有效账号与项目权限。报告只返回冻结清册的 Issue 数、已合并 MR 数、缺失时间数与按时区分桶的趋势。档案篡改、已中止或原库解除停写时返回不可用。正式切换后的在线汇总仍需接入切换授权、现有项目权限和历史交付证据。
 
 dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。负责人和只读成员可以读取同一合并趋势，未认证和跨项目请求被拒绝。校验账户、回执摘要与派发证据均经过拒绝路径复验。中止且原库恢复写入后接口返回不可用。原有 MongoDB 历史 MR HTTP 通过同一计算口径的兼容回归。 [HTTP 验收回执](scylladb-frozen-report-http-51784769630-receipt.json)
+
+### 冻结期间的历史 Insight 报表
+
+对已归档的候选执行 `migration-scylladb-verify`，同时指定 `-db-scylladb-report-history` 和 `-db-scylladb-frozen-insight-coverage`。独立校验输出原暂存回执、完整来源数、执行记录数和来源清册摘要。清册涵盖同一原项目下尚未上报的来源。回执不包含来源标识、密钥或观测正文。此前的仅 MR 启动方式可继续使用。
+
+用新回执及其完整字节摘要配置原有历史报表进程，增加 `GET /api/business-domain-report/historical-insight`。接口复用执行会话和原项目权限，返回来源数、时间窗口内的执行数、Token 用量和趋势。每次读取复核持久停写、来源覆盖和候选档案。原生 Insight 已有记录、来源清册变化或原派发证据失效时返回不可用。只发生 Insight 来源清册变化时，MR 可以继续按自己的归档证明提供结果。
+
+95122443 在真实 MySQL 和认证 TLS ScyllaDB RF1 上通过 CLI 和 HTTP 复验。负责人和只读成员看到同样的来源数、执行量和 Token 用量。改变未上报来源的撤销时间会使 Insight 停止返回，MR 仍可读。恢复该来源后两个报表均可读。MongoDB 原有 Insight 报表在同提交通过兼容复验。正式切换后的来源别名与去重、在线汇总和反向迁移继续验收。 [双库验收回执](scylladb-frozen-insight-http-51786657181-receipt.json)

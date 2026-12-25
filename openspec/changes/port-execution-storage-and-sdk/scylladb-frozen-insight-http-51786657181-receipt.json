@@ -1,0 +1,58 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "frozen-insight-historical-http-passed-both-databases",
+  "source_commit": "951224435bfff75fb6e5f56387bb01cc3292af3d",
+  "workflow_commit": "90f6db4aa700edafda6aebbff086f933874499a7",
+  "run": 51786657181,
+  "results": {
+    "scylladb": {
+      "job": 160098241093,
+      "artifact": 17848782307,
+      "artifact_zip_sha256": "7761afa0abe043eb804da791837368e5ae689eca23a601e702bd793a613e6e85",
+      "binary_sha256": {
+        "mantis-execution": "8a8207e67ce8a8710b36d23b383bd8699854a424d60ff2760892a6f52d761f24",
+        "agentflow.test": "3189d74c646088f625f9dc4394a7ea149ac76c1fcc5b4bd44eb919fcbaaad5d9"
+      },
+      "verified": [
+        "Independent CLI approves a two-source census and one archived execution",
+        "Owner and viewer read 19 tokens through the native HTTP API, with exact window and timezone",
+        "Cross-project, unauthenticated and write requests are rejected",
+        "Unused source revocation drift blocks Insight while MR remains available",
+        "Restoring the roster restores both reports, and source resumption after abort blocks both",
+        "Same commit passes both offline stage fixtures, v2 abort and historical MR"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "c046cc33ea3631473961eb5ac8961a2c05efd88e7e24b348b1bacfb3667e61c1",
+        "fixture/test.log": "b26f49e140b0010087f164d00ed0752c0047a5cdf9b03b667f1f4752327dd4cb",
+        "fixture/fixture.log": "f2eb880e08634759a930c3e16036e41fef6c15bdb254364030bbe5d9ca8f5d3b",
+        "fixture/cleanup.log": "8ff550964f114e759315d2a83a72679ee1e724313b35bec7eae0b3c528ac6eb7",
+        "fixture-v2/test.log": "5179bd70fd66596820cb00bfeb143f6fbac88b29f61c9c4565032507e53a6a5f",
+        "fixture-v2/fixture.log": "5102d1fd5b1317b8d13f037b68ddbac07bfe0fd57e072e030434bb2f4804af17",
+        "fixture-v2/cleanup.log": "4e2281c094a9b0edf18194617ace3d8393995b2aca21fbdfb4cc9cba6b46f102"
+      }
+    },
+    "mongodb": {
+      "job": 160098241302,
+      "artifact": 17849521733,
+      "artifact_zip_sha256": "2d2c312e8eb51e90d9ca25c90d3f5ff8b932be532b9ae75467f0e52a23389315",
+      "verified": [
+        "Existing populated MongoDB frozen historical Insight HTTP compatibility"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "test-summary.json": "642281081e240045f4782362d0ec6f2b215e802801391e8187dad4897621a03c",
+        "verified-source.txt": "201cf9d2e60eafe8040d5092ad1a6759b59a527e86d3cd0fb62600132a99ab29",
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78"
+      }
+    }
+  },
+  "remaining": [
+    "Authorized writer cutover and live reporting with historical account, repository and source lineage",
+    "Reconciliation and reverse migration after target writes",
+    "Physical RF3 capacity and final release coverage"
+  ]
+}

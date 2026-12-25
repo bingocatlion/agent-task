@@ -198,4 +198,4 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 
 报表格式 5 回写复用封存的格式 4 原生快照及独立 SQL 056 审计回执。保持两套 MySQL 停写，由 ScyllaDB 数据库管理员安装 v27 恢复目录。专用恢复账号以条件提交应用唯一获准的项目名称。准备与提交日志绑定同一审计摘要，复核时按原项目行重算全部封存历史。撤销恢复账号后，以独立只读角色复现提交回执。
 
-候选 aacca503 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过报表格式 5 的项目名称回写。v27 恢复目录安装后，错审计摘要被拒绝，专用账号无法修改封存围栏。实际回写只推进一个项目版本。撤销恢复账号后，独立读回与重复提交回执一致，原报表和 Insight 历史仍匹配封存。MongoDB 历史 HTTP 同提交通过。普通 ScyllaDB API 启写及报表在线汇总继续验收。 [回写回执](scylladb-report-return-restore-51823874901-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51823874901)
+候选 aacca503 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过报表格式 5 的项目名称回写。v27 恢复目录安装后，错审计摘要被拒绝，专用账号无法修改封存围栏。实际回写只推进一个项目版本。撤销恢复账号后，独立读回与重复提交回执一致，原报表和 Insight 历史仍匹配封存。MongoDB 历史 HTTP 同提交通过。普通 ScyllaDB API 启写及报表在线汇总继续验收。 [回写回执](scylladb-report-return-restore-51823874901-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51823874901) [旧版回迁兼容验收](https://github.com/bingocatlion/agent-task/actions/runs/51823923967)

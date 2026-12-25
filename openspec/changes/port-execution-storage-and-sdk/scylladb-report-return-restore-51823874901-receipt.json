@@ -91,5 +91,43 @@
   "pending": [
     "report-format ScyllaDB runtime authority and ordinary API aggregation",
     "final integrated physical RF3 replication and capacity"
-  ]
+  ],
+  "legacy_compatibility": {
+    "run_id": 51823923967,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51823923967",
+    "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+    "artifact_id": 17864163671,
+    "artifact_sha256": "f5901987f16b1104e5add0a0c8089758015620ddb0c95f3f9c75a33cc28d321e",
+    "fixtures": {
+      "scylla-smoke": {
+        "cleanup_sha256": "b77e974ef78b02f437a02e315f1e2292ba5cea2b56976c2e81ff5ef653dcacf3",
+        "cleanup_exit": 0
+      },
+      "reverse-unclaimed": {
+        "cleanup_sha256": "0ef1126c0e60479d8f225c37316616a9a084e735b2ec57abc7146c9e600d74f9",
+        "cleanup_exit": 0,
+        "test_sha256": "3625d1edf5f5c705209331f1b74f7edaaf41572ca3c162355f2c01ec5e756410"
+      },
+      "three-store": {
+        "cleanup_sha256": "671408bbc8a57878530eb080f5dac13d69b3c8cd7a7ac8ccb0d1fff10de4afad",
+        "cleanup_exit": 0,
+        "test_sha256": "40c6cffcd54e3a563ed9688e959862f474ed0b5f8cf08b955097ad2f1e1f54e6"
+      },
+      "report-runner": {
+        "cleanup_sha256": "9f97e32cb51873a38dabda7780f3c22119c2f1334eb202bcbafa39648a8bd672",
+        "cleanup_exit": 0,
+        "test_sha256": "486fd07a0d53ccc997ceb853d107f807abc66cbb6b72d4bd1eb2ee1730f06f85"
+      },
+      "checkpoint-recovery": {
+        "cleanup_sha256": "1886a92974508e1e4b2f14a5d3b8dab5c8adc480533e7c10a513b5103237b980",
+        "cleanup_exit": 0,
+        "test_sha256": "96c1fd5b5e2f3fe4354e3d61f8d8a58736cef6a995576e4ed04eff8243c265e3"
+      },
+      "report-abort": {
+        "cleanup_sha256": "cfeb71886b836038211d6cc8f26d2922a8cfea9234ab0fb4ded8d9bb5e7d7d08",
+        "cleanup_exit": 0,
+        "test_sha256": "49b47c7c636d11b006f4605e7d311a05cb1f4f4b1cb10fa274e054df3c4b3f86"
+      }
+    }
+  }
 }

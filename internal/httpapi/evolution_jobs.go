@@ -123,8 +123,8 @@ func (h *evolutionHandlers) findingForAsset(projectID string, asset evoAsset) (d
 	return domain.EvoFinding{}, false, nil
 }
 
-func (h *evolutionHandlers) launchProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
-	go h.runProposalJob(p, finding, user)
+func (h *evolutionHandlers) launchProposalJob(p domain.EvoProposal, finding domain.EvoFinding, allowSharedKey bool) {
+	go h.runProposalJob(p, finding, allowSharedKey)
 }
 
 func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
@@ -147,7 +147,7 @@ func (h *evolutionHandlers) failProposal(p domain.EvoProposal, msg string) {
 	// validated candidate no-gain/regression failures and manual rejections count.
 }
 
-func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, user domain.User) {
+func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.EvoFinding, allowSharedKey bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), evoProposalJobTimeout)
 	defer cancel()
 	defer func() {
@@ -168,9 +168,18 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		return
 	}
 	p = current
+	user, authorized := h.resolveProposalActor(ctx, p, allowSharedKey)
+	if !authorized {
+		h.failProposal(p, "无法确认提案任务所需的 LOOP、项目权限或模型凭据")
+		return
+	}
 	asset, ok := h.loadAsset(p.AssetKind, p.AssetID)
 	if !ok {
 		h.failProposal(p, "资产已删除")
+		return
+	}
+	if err := privateEvolutionAsset(asset, p.ProjectID); err != nil {
+		h.failProposal(p, err.Error())
 		return
 	}
 	plans, err := h.planReplays(p, finding, asset)
@@ -210,7 +219,7 @@ func (h *evolutionHandlers) runProposalJob(p domain.EvoProposal, finding domain.
 		h.failProposal(p, "静态检查未通过："+err.Error())
 		return
 	}
-	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || domain.ContentHash(latest.Content) != p.BaseHash {
+	if latest, ok := h.loadAsset(p.AssetKind, p.AssetID); !ok || privateEvolutionAsset(latest, p.ProjectID) != nil || domain.ContentHash(latest.Content) != p.BaseHash {
 		h.failProposal(p, "生成期间资产被修改过，请重新生成")
 		return
 	}
@@ -417,9 +426,9 @@ func (h *evolutionHandlers) proposalPreferences(p domain.EvoProposal) []string {
 	return nil
 }
 
-// resolveRefineActor re-authorizes the original initiator (or SOP policy owner)
-// and resolves model credentials before launching an automatic reflection round.
-func (h *evolutionHandlers) resolveRefineActor(ctx context.Context, p domain.EvoProposal) (domain.User, bool) {
+// resolveProposalActor checks current project authority and reloads model credentials
+// before a proposal job or automated reflection round uses the user's identity.
+func (h *evolutionHandlers) resolveProposalActor(ctx context.Context, p domain.EvoProposal, allowSharedKey bool) (domain.User, bool) {
 	var wf domain.WorkflowDefinition
 	workflowID := strings.TrimSpace(p.WorkflowID)
 	if workflowID != "" {
@@ -440,7 +449,7 @@ func (h *evolutionHandlers) resolveRefineActor(ctx context.Context, p domain.Evo
 		if !isAdmin && !h.projectMemberWrites(p.ProjectID, user.ID) {
 			return domain.User{}, false
 		}
-		resolvedUser, _, credOK := h.applySOPModelCredentials(ctx, user, p.Model, wf, evoAutoAllowSharedKey())
+		resolvedUser, _, credOK := h.applySOPModelCredentials(ctx, user, p.Model, wf, allowSharedKey)
 		if !credOK {
 			return domain.User{}, false
 		}
@@ -480,7 +489,7 @@ func (h *evolutionHandlers) refineProposalJob(p domain.EvoProposal, prevReplays 
 		return
 	}
 	p = current
-	user, authorized := h.resolveRefineActor(ctx, p)
+	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
 	if !authorized {
 		h.failProposal(p, "无法确认反思修正所需的 LOOP、项目权限或模型凭据")
 		return
@@ -1013,7 +1022,7 @@ func (h *evolutionHandlers) sweepProposal(p domain.EvoProposal, now time.Time) d
 			if budget := h.projectBudgetStatus(p.ProjectID, now); budget.Exceeded {
 				p.Status = domain.EvoProposalFailed
 				p.Error = summary.Verdict + "（" + budget.Reason + "，已跳过自动反思修正）"
-			} else if _, ok := h.resolveRefineActor(context.Background(), p); ok {
+			} else if _, ok := h.resolveProposalActor(context.Background(), p, evoAutoAllowSharedKey()); ok {
 				p.RefineHistory = append(p.RefineHistory, domain.EvoRefineAttempt{
 					Round:            p.RefineRound + 1,
 					Title:            p.Title,

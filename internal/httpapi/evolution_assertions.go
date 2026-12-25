@@ -353,7 +353,7 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	user, authorized := h.resolveRefineActor(ctx, p)
+	user, authorized := h.resolveProposalActor(ctx, p, evoAutoAllowSharedKey())
 	if !authorized {
 		return
 	}

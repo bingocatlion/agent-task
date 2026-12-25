@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agentflow/internal/domain"
@@ -14,6 +15,83 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestEvolutionInitialProposalRechecksAuthorityAfterQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+		t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+		env := newEvoTestEnv(t)
+		selected, err := repo.OpenTest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(selected.Close)
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		const projectID = "evo-p"
+		member := domain.ProjectMember{UserID: env.user.ID, Role: domain.ProjectRoleMember}
+		project := domain.Project{ID: projectID, Name: "Evolution", Members: []domain.ProjectMember{member}}
+		must(env.store.PutProject(project))
+		must(selected.PutProject(project))
+		must(selected.PutWorkflow(env.wf))
+
+		d := &deps{repo: env.store, engine: env.engine}
+		ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(d)
+		h := newEvolutionHandlers(d)
+		p := env.seedPendingProposal(t, "initial-proposal-selected-membership")
+		p.Status, p.CandidateContent = domain.EvoProposalDrafting, ""
+		p.WorkflowID, p.CreatedBy = env.wf.ID, env.user.ID
+		must(env.store.PutEvoProposal(p))
+
+		calls := make(chan struct{}, 1)
+		setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
+			select {
+			case calls <- struct{}{}:
+			default:
+			}
+			return "", nil
+		})
+		t.Cleanup(func() { setEvoImproveForTest(nil) })
+		if actor, ok := h.resolveProposalActor(t.Context(), p, false); !ok || actor.ID != env.user.ID {
+			t.Fatal("initial proposal did not start with the selected project's write permission")
+		}
+
+		for range cap(h.jobs) {
+			h.jobs <- struct{}{}
+		}
+		h.launchProposalJob(p, domain.EvoFinding{}, false)
+		synctest.Wait()
+		if waiting, ok := env.store.EvoProposal(p.ID); !ok || waiting.Status != domain.EvoProposalDrafting {
+			t.Fatalf("proposal changed while waiting for a job slot: %+v", waiting)
+		}
+		current, ok := selected.Project(projectID)
+		if !ok || !current.HasWritableMember(env.user.ID) {
+			t.Fatal("selected project did not retain the original writer")
+		}
+		member.Role = domain.ProjectRoleViewer
+		current.Members = []domain.ProjectMember{member}
+		must(selected.PutProject(current))
+		for range cap(h.jobs) {
+			<-h.jobs
+		}
+		synctest.Wait()
+
+		saved, ok := env.store.EvoProposal(p.ID)
+		if !ok || saved.Status != domain.EvoProposalFailed || !strings.Contains(saved.Error, "项目权限") ||
+			saved.CandidateContent != "" || len(saved.Replays) != 0 {
+			t.Fatalf("initial proposal continued after its selected project revoked write permission: %+v", saved)
+		}
+		select {
+		case <-calls:
+			t.Fatal("revoked writer reached the model after leaving the queue")
+		default:
+		}
+	})
+}
 
 func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
@@ -51,7 +129,7 @@ func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
 	t.Cleanup(func() { setEvoImproveForTest(nil) })
 	check := func(t *testing.T, p domain.EvoProposal, want bool) {
 		t.Helper()
-		actor, allowed := h.resolveRefineActor(t.Context(), p)
+		actor, allowed := h.resolveProposalActor(t.Context(), p, false)
 		if allowed != want || allowed && actor.ID != env.user.ID {
 			t.Fatalf("refinement authorization = %v, actor = %d, want allowed = %v", allowed, actor.ID, want)
 		}

@@ -812,7 +812,7 @@ func (h *evolutionHandlers) startSOPOptimization(ctx context.Context, projectID,
 		return p, queued, false, nil
 	}
 	if created {
-		h.launchProposalJob(p, targetFinding, user)
+		h.launchProposalJob(p, targetFinding, allowSharedKey)
 		return p, nil, true, nil
 	}
 	return p, nil, false, nil

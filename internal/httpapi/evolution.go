@@ -790,7 +790,7 @@ func (h *evolutionHandlers) createProposal(c *gin.Context) {
 		c.JSON(http.StatusOK, evoProposalView(p, false))
 		return
 	}
-	h.launchProposalJob(p, finding, user)
+	h.launchProposalJob(p, finding, false)
 	c.JSON(http.StatusAccepted, p)
 }
 

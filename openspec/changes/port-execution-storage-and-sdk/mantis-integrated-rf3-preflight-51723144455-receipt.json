@@ -1,0 +1,51 @@
+{
+  "status": "binaries-built-physical-preflight-pending",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51723144455",
+  "build_platform": "linux/amd64",
+  "builds": {
+    "control": {
+      "source_commit": "4947f877eb1790eea664f40ba690777ec1ff004e",
+      "artifact_id": 17824725989,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-control-binaries",
+      "github_artifact_digest": "sha256:0868f5fcf6d058fdfd236345ed3d5f932d63048e54645bdda2fc6d35edf428a9"
+    },
+    "candidate": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "artifact_id": 17824028440,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-candidate-binaries",
+      "github_artifact_digest": "sha256:5cffcc197badb3f5763364722959c40068f7b5e4927c1fc75c1ed2555e2030e9"
+    }
+  },
+  "physical_test_run": null,
+  "wireguard_preflight": {
+    "icmp_reachable": [
+      "Server1",
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "local_administrator_handshake_check": "pending",
+    "ssh_and_docker_image_verification": "pending"
+  },
+  "workload_per_backend": {
+    "mode": "authenticated TLS, RF3, majority writes",
+    "sequence": [
+      "control",
+      "candidate",
+      "candidate",
+      "control"
+    ],
+    "new_dispatches_per_round": 100,
+    "concurrency": 20,
+    "metric": "server processing time, client RTT recorded separately",
+    "mongodb_strict_p95_ms": 100,
+    "scylladb_strict_p95_ms": 150,
+    "scylladb_strict_p99_ms": 200,
+    "recovery": [
+      "single-node loss",
+      "majority loss",
+      "restored original run IDs"
+    ]
+  },
+  "formal_release_rule": "Recheck the final release commit and exact binary digests. A different commit or artifact requires physical revalidation."
+}

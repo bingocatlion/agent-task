@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"agentflow/internal/executionstorage"
@@ -73,7 +74,7 @@ func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionsto
 	if !receipt.ReportHistory {
 		return nil
 	}
-	_, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
+	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
 		ProjectID:               receipt.ProjectID,
 		ProjectVersion:          receipt.Version,
 		SourceSHA256:            receipt.SourceSHA256,
@@ -87,6 +88,28 @@ func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionsto
 	}, rows)
 	if err != nil {
 		return fmt.Errorf("verify ScyllaDB MySQL report history: %w", err)
+	}
+	for _, row := range rows {
+		exists := true
+		switch row.Kind {
+		case "issue_scope":
+			var projectID string
+			if mySQLTuple(row.Encoded, &projectID) != nil || projectID != receipt.ProjectID {
+				return errMySQLScyllaAnchors
+			}
+		case "issue_dispatch_anchor":
+			var anchor executionstorage.MySQLIssueDispatchAnchor
+			var payload []byte
+			if mySQLTuple(row.Encoded, &anchor, &payload) != nil || anchor.ID != row.ID {
+				return errMySQLScyllaAnchors
+			}
+			exists = anchor.Exists
+		default:
+			continue
+		}
+		if _, found := slices.BinarySearch(history.IssueIDs, row.ID); found != exists {
+			return errors.New("ScyllaDB report history Issue roster differs from the frozen Issue scope")
+		}
 	}
 	return nil
 }

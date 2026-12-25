@@ -47,6 +47,22 @@ func TestMySQLScyllaReportHistoryRequiresApprovedTypedCoverage(t *testing.T) {
 		if err := receipt.verifyReportHistory(changed); err == nil {
 			t.Fatalf("export version %d accepted a different project's Insight coverage", version)
 		}
+		linked := executionstorage.MySQLMongoProofRow{Kind: "issue_scope", ID: "missing-issue", Encoded: []byte(`["original-project"]`)}
+		if version == executionstorage.MySQLMongoIssueDispatchExportVersion {
+			linked.Kind = "issue_dispatch_anchor"
+			linked.Encoded = []byte(`[{"ID":"missing-issue","Exists":false},null]`)
+			rows := append([]executionstorage.MySQLMongoProofRow{linked}, complete...)
+			approve(rows)
+			if err := receipt.verifyReportHistory(rows); err != nil {
+				t.Fatalf("v2 empty report roster rejected a deleted Issue dispatch anchor: %v", err)
+			}
+			linked.Encoded = []byte(`[{"ID":"missing-issue","Exists":true},null]`)
+		}
+		missingIssue := append([]executionstorage.MySQLMongoProofRow{linked}, complete...)
+		approve(missingIssue)
+		if err := receipt.verifyReportHistory(missingIssue); err == nil || !strings.Contains(err.Error(), "roster differs") {
+			t.Fatalf("export version %d accepted a report roster without its frozen live Issue: %v", version, err)
+		}
 		approve(base)
 		if err := receipt.verifyReportHistory(base); err == nil {
 			t.Fatalf("export version %d accepted missing history footers", version)

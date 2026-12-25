@@ -19,6 +19,9 @@ elif [[ ${1:-} == --checkpoint-rework ]]; then
 elif [[ ${1:-} == --report-history ]]; then
   report_history=1
   shift
+elif [[ ${1:-} == --report-history-v2 ]]; then
+  report_history=2
+  shift
 fi
 if [[ $cancelled_unclaimed == 0 && $checkpoint_rework == 0 && $report_history == 0 && $# == 2 && $1 == --scylla-smoke && $2 == /* ]]; then
   scylla_smoke=1
@@ -47,6 +50,7 @@ else
   echo "       $0 --checkpoint-rework /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --cancelled-unclaimed /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   echo "       $0 --report-history /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
+  echo "       $0 --report-history-v2 /absolute/mantis-execution /absolute/agentflow.test /absolute/evidence-directory" >&2
   exit 2
 fi
 
@@ -378,8 +382,15 @@ elif (( checkpoint_rework )); then
     export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_CONTROL="$controller"
   fi
 elif (( report_history )); then
-  test_name=TestMySQLScyllaProjectMigrationOffline
-  export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY=1
+  if (( report_history == 2 )); then
+    test_name=TestMySQLScyllaIssueDispatchReportHistory
+    report_history_marker='SCYLLA_REPORT_HISTORY_V2 verified source-free report history and exact original Issue dispatch ledger'
+    export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_V2=1
+  else
+    test_name=TestMySQLScyllaProjectMigrationOffline
+    report_history_marker='SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows'
+    export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY=1
+  fi
   MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_MAKE_ROOT=$(cd -- "$script_dir/../.." && pwd -P)
   export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_MAKE_ROOT
 else
@@ -412,7 +423,7 @@ if [[ $test_status != 0 ]]; then exit "$test_status"; fi
 if (( report_history )); then
   if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||
      ! grep -Fq -- "--- PASS: $test_name (" "$scratch/test.raw" ||
-     ! grep -Fq 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows' "$scratch/test.raw"; then
+     ! grep -Fq "$report_history_marker" "$scratch/test.raw"; then
     printf 'Missing verified ScyllaDB historical report archive or encountered a skipped test\n' >> "$scratch/test.raw"
     exit 1
   fi

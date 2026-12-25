@@ -241,6 +241,30 @@ func TestMySQLScyllaProjectMigrationOffline(t *testing.T) {
 		t.Fatalf("restoring original bytes did not restore verification: %+v %v", verified, err)
 	}
 	if reportHistory {
+		position := receipt.ProofRowCount - 1
+		where := " WHERE batch_id=? AND kind='proof' AND position=?"
+		var footer []byte
+		var footerDigest string
+		if err := admin.QueryWithContext(ctx, "SELECT data,digest FROM "+table+where, storedBatch, position).Scan(&footer, &footerDigest); err != nil {
+			t.Fatal(err)
+		}
+		changedFooter := bytes.Replace(footer, []byte("source-project-current-issue-report-evidence"), []byte("different-project-issue-report-evidence"), 1)
+		if bytes.Equal(changedFooter, footer) {
+			t.Fatal("missing the original Issue report coverage footer")
+		}
+		update := "UPDATE " + table + " SET data=?,digest=?" + where
+		if err := admin.QueryWithContext(ctx, update, changedFooter, fmt.Sprintf("%x", sha256.Sum256(changedFooter)), storedBatch, position).Exec(); err != nil {
+			t.Fatal(err)
+		}
+		if result, err := verify(intent); err == nil || result.Kind != "" {
+			t.Fatalf("forged archived footer with a matching row digest passed read-only verification: %+v %v", result, err)
+		}
+		if err := admin.QueryWithContext(ctx, update, footer, footerDigest, storedBatch, position).Exec(); err != nil {
+			t.Fatal(err)
+		}
+		if verified, err := verify(intent); err != nil || verified != receipt {
+			t.Fatalf("restoring the original archive footer did not restore verification: %+v %v", verified, err)
+		}
 		t.Log("SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows through source-free CLI and Make replay")
 	}
 }

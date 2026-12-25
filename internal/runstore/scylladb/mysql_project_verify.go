@@ -153,7 +153,16 @@ func (target *mySQLScyllaTarget) digestNative(ctx context.Context, receipt MySQL
 	if !v2 {
 		rootIDs = []string{receipt.OriginalRunID}
 	}
-	if counts != receipt.Counts || len(roots) != len(rootIDs) || !slices.IsSorted(rootIDs) {
+	// Report history belongs to the immutable source proof. It is checked
+	// against the approved digest and typed coverage before native readback.
+	nativeCounts := receipt.Counts
+	if receipt.ReportHistory {
+		nativeCounts.MRHistoryRows = 0
+		nativeCounts.MRRepositoryAnchors = 0
+		nativeCounts.InsightHistoryRows = 0
+		nativeCounts.IssueRosterRows = 0
+	}
+	if counts != nativeCounts || len(roots) != len(rootIDs) || !slices.IsSorted(rootIDs) {
 		return nil, "", errMySQLRunImportInvalid
 	}
 	for _, id := range rootIDs {

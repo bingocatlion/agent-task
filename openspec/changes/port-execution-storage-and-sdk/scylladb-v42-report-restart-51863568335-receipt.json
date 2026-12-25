@@ -1,0 +1,38 @@
+{
+  "status": "scylla-v42-report-history-and-runtime-restart-passed",
+  "source_commit": "4861a319c6b41f42ef0937c7e103ab796b365bf2",
+  "workflow_commit": "a1c3fb559ad93192b9c45f701ab0c1ab17676e86",
+  "run_id": 51863568335,
+  "job_id": 160343914817,
+  "test_duration_seconds": 652.8,
+  "scope": "Two real MySQL stores, authenticated TLS ScyllaDB, and a native Runner in hosted QA. Physical RF3 and final Platform coverage must be verified separately.",
+  "scylla_evidence_artifact_id": 17879157202,
+  "scylla_evidence_artifact_sha256": "a479deded996435f99d5af5effb2be5897d4f6bc8ededca12b9f30ac11fe3923",
+  "mongodb_compatibility_artifact_id": 17879151779,
+  "mongodb_compatibility_artifact_sha256": "953c93e154c86f0b6f759533289bfaa7d068aa43be753a60d0c2761b5ab0553d",
+  "checks": {
+    "cutover_runtime_restart": true,
+    "archived_and_native_insight_deduplication": true,
+    "authenticated_business_report_and_restart": true,
+    "native_run_census_and_runner_settlement": true,
+    "excess_grants_refused": true
+  },
+  "mongodb_historical_insight_compatibility_passed": true,
+  "fixtures": {
+    "fixture": {
+      "test_log_sha256": "c7cfadea48c78998b876d59e7b2050373310fdbd1cabdacc56b3ce8de49962bd",
+      "cleanup_log_sha256": "8d93037e11982b42844e12ccc009e5deae469bff6d0c91cf70da006da1825cf2",
+      "cleanup_passed": true
+    },
+    "fixture-v2": {
+      "test_log_sha256": "786b2485d63143484f5667d2514b683e5b7a92974e3c9d46f2538cc970c247db",
+      "cleanup_log_sha256": "b8ab350e915fab2d44d551db93919297bff30659a4f94ecd2134578aaf7cdfe8",
+      "cleanup_passed": true
+    },
+    "fixture-authorize": {
+      "test_log_sha256": "7c462a9fac5aadbd008c8e4d1c180c407d4ab4fc535e5f05d0444e198f049928",
+      "cleanup_log_sha256": "4e7115eadd12012579cbfa9a545e98a0765a531698d8927f9f1b32ddc4e78fd8",
+      "cleanup_passed": true
+    }
+  }
+}

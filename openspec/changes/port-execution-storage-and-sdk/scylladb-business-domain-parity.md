@@ -249,3 +249,5 @@ Runner 配置补齐后的首轮复验在 v33 节点重开后终止于心跳查�
 修复后的 `e93da037` 启动 v42 API 和 Worker，真实 Runner 结算新运行，归档与原生 Insight 证据各计一次。首次报表读取通过，API 重启被 MySQL 排空检查拒绝。测试夹具在独立读回后仍持有返回库连接池。夹具现先验证额外会话触发拒绝，再关闭该连接池并复查重启后的同一报表。数据库围栏的复验仍按原条件执行。 [真实数据库日志](https://github.com/bingocatlion/agent-task/actions/runs/51858724675/job/160328431838)
 
 候选 `1a3f6ea8` 的第二个 API 确实在返回库排空检查处退出。旧测试断言要求整个夹具没有心跳，把仍在工作的原 API 和 Worker 误判为拒绝进程的副作用。测试现比较拒绝前后既有 API 和 Worker 实例身份，仍要求新进程退出且未开始服务。空闲夹具的拒绝场景继续要求心跳为空。 [拒绝与断言日志](https://github.com/bingocatlion/agent-task/actions/runs/51861573384/job/160337545734)
+
+候选 `4861a319` 完成 v42 联合报表真库复验。额外读会话触发拒绝，原 API 和 Worker 心跳身份保持一致。返回库排空后 API 正常重启，独立只读账户读回相同的汇总，归档与实时 Insight 各计一次。原 MR 和 Run 归属、真实 Runner 结算与三段夹具清理均通过。 [真库作业](https://github.com/bingocatlion/agent-task/actions/runs/51863568335/job/160343914817) [证据回执](scylladb-v42-report-restart-51863568335-receipt.json)

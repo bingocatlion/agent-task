@@ -64,10 +64,12 @@ func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
 
 	archived := env.wf
 	archived.Status = "archived"
-	must(selected.PutWorkflow(archived))
+	archived, err = selected.SaveWorkflow(archived)
+	must(err)
 	check(t, proposal, false)
-	moved := env.wf
+	moved := archived
 	moved.ProjectID = "another-project"
+	moved.Status = env.wf.Status
 	must(selected.PutWorkflow(moved))
 	check(t, proposal, false)
 	must(selected.DeleteWorkflow(env.wf.ID))

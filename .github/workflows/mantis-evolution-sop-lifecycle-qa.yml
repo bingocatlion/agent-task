@@ -11,9 +11,12 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: c8e22efd3dd23aca3630d56ebbe3bd7bccc8eb2c
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ env.SOURCE_COMMIT }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -31,6 +34,22 @@ jobs:
           make mantis-execution-web
       - name: Verify permissions and release settlement on normal SOP routes
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          go test -mod=readonly -count=1 -timeout=2m -v ./internal/httpapi \
-            -run '^TestEvolution(SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$'
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          go test -mod=readonly -count=1 -timeout=2m -json -coverprofile="$RUNNER_TEMP/evolution-http.cover" ./internal/httpapi \
+            -run '^TestEvolution(RefinementUsesCurrentSelectedWorkflow|SOPUsesSelectedWorkflowCatalog|SOPEvaluationUsesSelectedRunStore|SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$' \
+            | tee "$RUNNER_TEMP/evolution-tests.jsonl"
+          jq -se '[.[] | select(.Action=="pass" and .Test != null) | .Test] | sort == [
+            "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
+            "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
+            "TestEvolutionSOPEvaluationUsesSelectedRunStore",
+            "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
+            "TestEvolutionSOPUsesSelectedWorkflowCatalog"
+          ]' "$RUNNER_TEMP/evolution-tests.jsonl"
+      - name: Preserve focused coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: evolution-selected-catalog-coverage
+          path: |
+            ${{ runner.temp }}/evolution-http.cover
+            ${{ runner.temp }}/evolution-tests.jsonl

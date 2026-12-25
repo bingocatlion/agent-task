@@ -119,7 +119,8 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 	checkRoles := func(ctx context.Context) error {
 		return target.checkCutoverRuntimeRoles(ctx, runtime, evidence.decision, auditorRole, service, extension.appliedVersion())
 	}
-	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, _ cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
+	evidence.verifyReportRuns = service == "api" && extension.appliedVersion() == scyllaCutoverNativeReportVersion
+	err = target.withCutoverEvidence(ctx, original, returned, evidence, func(ctx context.Context, imports cutoverReportRunPartition, recheck func(context.Context, scyllaCutoverCatalogExtension) error) error {
 		audit, err := inspectCutoverRuntimeCatalog(ctx, runtime, cfg.Keyspace, *target.cutoverCatalog, extension)
 		if err != nil {
 			return errors.New("ScyllaDB runtime cutover failed during runtime catalog")
@@ -127,7 +128,16 @@ func OpenMySQLScyllaCutoverRuntime(ctx context.Context, candidate MySQLScyllaCan
 		if err := recheck(ctx, extension); err != nil {
 			return err
 		}
-		rollback, err = withCutoverRuntimeAudit(ctx, runtime, cfg.Keyspace, audit, ready)
+		rollback, err = withCutoverRuntimeAudit(ctx, runtime, cfg.Keyspace, audit, func(ctx context.Context, runtime *gocql.Session) (func(), error) {
+			if evidence.verifyReportRuns {
+				authority, err := newCutoverReportRunAuthority(runtime, candidate, extension, evidence, imports)
+				if err != nil {
+					return nil, err
+				}
+				ctx = context.WithValue(ctx, cutoverReportRunAuthorityKey{}, authority)
+			}
+			return ready(ctx, runtime)
+		})
 		if err != nil {
 			return errors.New("ScyllaDB runtime cutover failed during repository and heartbeat initialization")
 		}

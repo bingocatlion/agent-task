@@ -1,0 +1,73 @@
+{
+  "status": "verified-scylladb-cutover-v30-native-process-coverage",
+  "source_commit": "cedebf781846e154fb4bfda20f0520896352ab60",
+  "run_id": 51843493104,
+  "job_id": 160279471955,
+  "job_url": "https://github.com/bingocatlion/agent-task/actions/runs/51843493104/job/160279471955",
+  "artifacts": {
+    "coverage": {
+      "id": 17872041647,
+      "sha256": "d409f33f9838a23eb5fba337d34d04fa97b3a4cb0fa4ff9cc3713ea1d2fd5bd4"
+    },
+    "evidence": {
+      "id": 17871882452,
+      "sha256": "a2a57faa0a753b28a2c916a642e03c6a5d257f48934a86b15c3be238db7d7aec"
+    }
+  },
+  "profile_sha256": {
+    "test.cover": "768094286c620e8c59d1cd3cd7cb41048e50c26fd225a0e63a8d124973c2e2ba",
+    "report-test.cover": "b99209456d9abc0a9dc45cb022fbe90fdaf9201131db7c1194f3a99bb143aed6",
+    "process.cover": "8a5fd3f84d5b16e3779e5667cfc8b5125605afbdc87676878e100c638f12cbc0"
+  },
+  "binary_sha256": {
+    "native/mantis-execution": "437ac0cd0a1ed57bd4b9caffda6d1a0a8e750fe3af0f7208993c167b02ed87df",
+    "native/mantis-runner": "8333a9cdf56867e4d1e23798e6188bdf3d1964f3e4456d0c4b30f0d7fcbe33fa",
+    "agentflow-restore.test": "e040ebb493980a767d1423627d24b503dab0a2e77bbcbda9a3e4172fe3eb7292",
+    "scylla-workload.test": "c427686177391d5182427a64ab9a109f1fa9c33604dc21b4046e0ef70427be22"
+  },
+  "report_fixture": {
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleaned_up": true,
+    "passed": true
+  },
+  "legacy_native_fixture": {
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "fixture_exit": 0,
+    "required_passes": [
+      "TestMySQLScyllaReverseNativeIssueDispatch",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/overgrant_refusal"
+    ],
+    "skipped": 0,
+    "checks": {
+      "runner_http": true,
+      "cutover_authority": true,
+      "cutover_overgrant": true,
+      "cutover_restart": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "fixture_locations": [],
+    "passed": true
+  },
+  "covered_statements_in_new_production_process_files": {
+    "agentflow/internal/runstore/scylladb/catalog_cutover_business_domains.go": 50,
+    "agentflow/internal/runstore/scylladb/mysql_project_cutover_business_domains.go": 83
+  },
+  "scope": "Linux ARM64 native real database process coverage for the v30 release. This is not a whole-repository coverage result."
+}

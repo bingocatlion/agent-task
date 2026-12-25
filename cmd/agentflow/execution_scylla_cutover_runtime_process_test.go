@@ -5,20 +5,25 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
+	"agentflow/internal/projectstore"
 	"agentflow/internal/runstore/scylladb"
 
 	"github.com/gocql/gocql"
@@ -32,9 +37,10 @@ const (
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
 	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string, overgrant bool,
+	control func(string), archivedRunIDs ...string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
 	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true"}
@@ -59,11 +65,22 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	}
 	cfg := f.candidate.Administrator
 	cfg.Username, cfg.Password = auditorRole, auditorPassword
-	reader, err := scylladb.OpenConnection(ctx, cfg)
-	if err != nil {
-		t.Fatal("could not connect the independent cutover runtime observer")
+	openReader := func() *gocql.Session {
+		t.Helper()
+		reader, err := scylladb.OpenConnection(ctx, cfg)
+		if err != nil {
+			t.Fatalf("could not connect the independent cutover runtime observer: %v", err)
+		}
+		return reader
 	}
-	defer reader.Close()
+	reader := openReader()
+	defer func() { reader.Close() }()
+	reportControl := func(phase string) {
+		t.Helper()
+		reader.Close()
+		control(phase)
+		reader = openReader()
+	}
 	heartbeats := func() map[string]string {
 		t.Helper()
 		ret := map[string]string{}
@@ -76,7 +93,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			ret[role] = id
 		}
 		if err := rows.Close(); err != nil {
-			t.Fatal("could not audit active cutover engines")
+			t.Fatalf("could not audit active cutover engines: %v", err)
 		}
 		return ret
 	}
@@ -115,6 +132,21 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		defer candidate.exec(t, "SET PERSIST_ONLY super_read_only = ON")
 		reject(command("worker", cutoverFixtureWorkerRole, workerPassword, authorization, addr), "returned MySQL archive")
 	}()
+	planCommand := func(digest string) *exec.Cmd {
+		cmd := command("api", cutoverFixtureAPIRole, apiPassword, digest, addr)
+		cmd.Args = []string{cmd.Path, "-db-driver=scylladb", "-db-action=" + executionScyllaCutoverBusinessReportPlan}
+		return cmd
+	}
+	reject(planCommand(strings.Repeat("0", 64)), "SHA-256")
+	planOutput, err := planCommand(authorization).CombinedOutput()
+	var reportPlan executionstorage.Audit
+	if err != nil || json.Unmarshal(planOutput, &reportPlan) != nil || reportPlan.Version != 29 || reportPlan.TargetVersion != 42 ||
+		len(reportPlan.History) != 29 || len(reportPlan.Pending) != 13 || len(reportPlan.Attempts) != 0 ||
+		reportPlan.History[28].Filename != "029_execution_mysql_runtime_cutover.cql" || reportPlan.History[28].BatchID == "" ||
+		reportPlan.Pending[0].Filename != "030_execution_business_domains.cql" || reportPlan.Pending[12].Filename != "042_execution_native_mr_tracker.cql" || len(heartbeats()) != 0 {
+		t.Fatalf("expected a read-only v29 to v42 catalog plan, got %v: %s", err, redact.Replace(string(planOutput)))
+	}
+	t.Log("RECOMMISSION_CUTOVER_REPORT_CATALOG_PLAN verified exact v29 history, 13 pending releases, wrong-digest refusal and no heartbeat")
 
 	startAPI := func(address string) (*cutoverFixtureProcess, string) {
 		t.Helper()
@@ -254,9 +286,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		call(http.MethodGet, "/api/runs/"+id, nil, &run, http.StatusOK)
 		return run
 	}
-	historical := read(historicalRunID)
-	if historical.ID != historicalRunID || historical.Status != "succeeded" {
-		t.Fatal("the ordinary API could not read the original completed run")
+	var historical []domain.Run
+	for _, id := range append([]string{historicalRunID}, archivedRunIDs...) {
+		run := read(id)
+		if run.ID != id || run.Status != "succeeded" {
+			t.Fatal("the ordinary API could not read the original completed run")
+		}
+		historical = append(historical, run)
 	}
 	readHistoricalProject := func() string {
 		t.Helper()
@@ -400,8 +436,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		t.Fatal("restart replaced the cancelled dispatch")
 	}
 	t.Log("RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart")
-	if after := read(historicalRunID); after.Revision != historical.Revision || after.Status != historical.Status {
-		t.Fatal("ordinary writes or restart changed the original cutover history")
+	for _, original := range historical {
+		if after := read(original.ID); after.ID != original.ID || after.Revision != original.Revision || after.Status != original.Status {
+			t.Fatal("ordinary writes or restart changed the original cutover history")
+		}
 	}
 	if readHistoricalProject() != historicalProjectName {
 		t.Fatal("ordinary writes or restart changed the restored project name")
@@ -414,6 +452,432 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		t.Fatal("cutover runtime processes left live heartbeat records")
 	}
 	t.Log("RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences")
+	if len(archivedRunIDs) != 0 {
+		t.Log("SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart")
+		catalogCommand := func(action, adminPassword string) *exec.Cmd {
+			cmd := exec.CommandContext(ctx, f.cli.binary, "-db-driver=scylladb", "-db-action="+action)
+			cmd.Dir = f.cli.workdir
+			cmd.Env = append(append([]string{}, env...), scyllaCutoverRuntimeEnv+"USERNAME="+cutoverFixtureAPIRole,
+				scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256="+authorization)
+			if adminPassword != "" {
+				cmd.Env = append(cmd.Env, scyllaOfflineEnv+"ADMIN_PASSWORD="+adminPassword)
+			}
+			return cmd
+		}
+		reject(catalogCommand(verifyScyllaCutoverBusinessDomains, ""), "candidate identity, roles and immutable journals")
+		reportControl("cutover-report-install")
+		adminPassword := f.candidate.Administrator.Password
+		if adminPassword == "" {
+			t.Fatal("missing dedicated v30 administrator fixture credential")
+		}
+		reportDirectory, err := catalogCommand(installScyllaCutoverBusinessDomains, adminPassword).CombinedOutput()
+		var installed scylladb.MySQLScyllaCutoverBusinessDomainReceipt
+		if err != nil || json.Unmarshal(reportDirectory, &installed) != nil || installed.VerifiedCutoverSHA256 != authorization ||
+			installed.Release.Version != 30 || installed.Release.BatchID == "" || installed.Release.Applied == "" || installed.TableID == (gocql.UUID{}) {
+			t.Fatalf("v30 report directory did not produce a valid installation receipt: %v: %s", err, redact.Replace(string(reportDirectory)))
+		}
+		if again, err := catalogCommand(installScyllaCutoverBusinessDomains, adminPassword).CombinedOutput(); err != nil || !bytes.Equal(again, reportDirectory) {
+			t.Fatalf("v30 report directory install replay changed: %v: %s", err, redact.Replace(string(again)))
+		}
+		reportControl("cutover-report-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverBusinessDomains, "").CombinedOutput(); err != nil || !bytes.Equal(verified, reportDirectory) {
+			t.Fatalf("independent v30 report directory receipt differs: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reportControl("cutover-report-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		wrong := command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr)
+		wrong.Env = append(wrong.Env, scyllaCutoverBusinessDigest+"="+strings.Repeat("0", 64))
+		reject(wrong, "catalog verification failed")
+		env = append(env, scyllaCutoverBusinessDigest+"="+scyllaReverseReceiptDigest(reportDirectory))
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=30") || read(first.ID).Revision != first.Revision ||
+			dispatch(workflow, "cutover-ordinary-one").ID != first.ID || readHistoricalProject() != historicalProjectName {
+			t.Fatal("v30 did not preserve ordinary and original project history")
+		}
+		for _, original := range historical {
+			if after := read(original.ID); after.ID != original.ID || after.Revision != original.Revision || after.Status != original.Status {
+				t.Fatal("v30 directory installation changed the imported Run")
+			}
+		}
+		var earlierIssue domain.Issue
+		call(http.MethodPost, "/api/issues", domain.Issue{ProjectID: project, Title: "Requirement before business scope"}, &earlierIssue, http.StatusOK)
+		if earlierIssue.ID == "" || earlierIssue.ProjectID != project {
+			t.Fatal("v30 did not preserve ordinary Issue creation")
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v30 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart")
+
+		reportControl("cutover-scope-install")
+		scopeInstall := catalogCommand(installScyllaCutoverBusinessScope, adminPassword)
+		scopeOutput, err := scopeInstall.CombinedOutput()
+		var installedScope scylladb.MySQLScyllaCutoverBusinessScopeReceipt
+		if err != nil || json.Unmarshal(scopeOutput, &installedScope) != nil || installedScope.VerifiedCutoverSHA256 != authorization ||
+			installedScope.VerifiedDirectorySHA256 != scyllaReverseReceiptDigest(reportDirectory) || len(installedScope.Releases) != 4 || len(installedScope.Tables) != 5 ||
+			installedScope.Releases[0].Release != installed.Release || installedScope.Releases[3].Release.Version != 33 {
+			t.Fatalf("v33 business report scope installation failed: %v: %s", err, redact.Replace(string(scopeOutput)))
+		}
+		reportControl("cutover-scope-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverBusinessScope, "").CombinedOutput(); err != nil || !bytes.Equal(verified, scopeOutput) {
+			t.Fatalf("v33 scope readback differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reportControl("cutover-scope-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(scopeOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=33") || read(first.ID).Revision != first.Revision ||
+			dispatch(workflow, "cutover-ordinary-one").ID != first.ID || readHistoricalProject() != historicalProjectName {
+			t.Fatal("v33 did not preserve pre-existing execution and original project history")
+		}
+		const domainID, newProject = "cutover-report-domain", "cutover-scope-project"
+		call(http.MethodPut, "/api/business-domains?createOnly=true", domain.BusinessDomain{ID: domainID, Name: "Cutover report scope", Active: true}, nil, http.StatusOK)
+		call(http.MethodPut, "/api/projects/"+project+"/business-domain", map[string]string{"businessDomainId": domainID, "reason": "Verified cutover scope"}, nil, http.StatusOK)
+		var history []domain.BusinessDomainAssignment
+		call(http.MethodGet, "/api/projects/"+project+"/business-domain/history", nil, &history, http.StatusOK)
+		if len(history) != 1 || history[0].ProjectID != project || history[0].ToDomainID != domainID || history[0].ActorID != identity.User.ID {
+			t.Fatal("v33 project assignment did not retain its original project and actor")
+		}
+		var unavailable struct{ Code string }
+		call(http.MethodGet, "/api/business-domain-report", nil, &unavailable, http.StatusNotImplemented)
+		if unavailable.Code != "fixed_execution_unsupported" {
+			t.Fatal("v33 report fallback did not identify the unsupported aggregate")
+		}
+		call(http.MethodPut, "/api/projects", domain.Project{ID: newProject, Name: "Project after business scope", OwnerID: identity.User.ID}, nil, http.StatusOK)
+		var newIssue domain.Issue
+		call(http.MethodPost, "/api/issues", domain.Issue{ProjectID: newProject, Title: "Requirement after business scope"}, &newIssue, http.StatusOK)
+		for _, issue := range []domain.Issue{earlierIssue, newIssue} {
+			var id string
+			key := fmt.Sprintf("%s:%d", issue.ProjectID, sha256.Sum256([]byte(issue.ID))[0]%8)
+			query := "SELECT issue_id FROM " + f.table("business_report_issues") + " WHERE scope=? AND entry_kind=1 AND issue_id=?"
+			if issue.ID == "" || reader.QueryWithContext(ctx, query, key, issue.ID).Consistency(gocql.LocalQuorum).Scan(&id) != nil || id != issue.ID {
+				t.Fatal("v33 Issue scope lost pre-install backfill or live projection")
+			}
+			query = "SELECT project_id FROM " + f.table("business_report_projects") + " WHERE bucket=? AND entry_kind=1 AND project_id=?"
+			bucket := int(sha256.Sum256([]byte(issue.ProjectID))[0] % 32)
+			if reader.QueryWithContext(ctx, query, bucket, issue.ProjectID).Consistency(gocql.LocalQuorum).Scan(&id) != nil || id != issue.ProjectID {
+				t.Fatal("v33 project scope lost pre-install backfill or live projection")
+			}
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v33 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections")
+
+		reportControl("cutover-insight-install")
+		insightOutput, err := catalogCommand(installScyllaCutoverInsight, adminPassword).CombinedOutput()
+		var installedInsight scylladb.MySQLScyllaCutoverInsightReceipt
+		if err != nil || json.Unmarshal(insightOutput, &installedInsight) != nil || installedInsight.VerifiedCutoverSHA256 != authorization ||
+			installedInsight.VerifiedScopeSHA256 != scyllaReverseReceiptDigest(scopeOutput) || len(installedInsight.Releases) != 9 || len(installedInsight.Tables) != 9 ||
+			installedInsight.Releases[3].Release != installedScope.Releases[3].Release || installedInsight.Releases[8].Release.Version != 38 {
+			t.Fatalf("v38 Insight catalog did not attest its full release and predecessor: %v: %s", err, redact.Replace(string(insightOutput)))
+		}
+		reportControl("cutover-insight-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverInsight, "").CombinedOutput(); err != nil || !bytes.Equal(verified, insightOutput) {
+			t.Fatalf("independent v38 receipt differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reportControl("cutover-insight-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(insightOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=38") || readHistoricalProject() != historicalProjectName ||
+			read(historical[0].ID).Revision != historical[0].Revision {
+			t.Fatal("v38 did not reopen the original project and archived Run")
+		}
+		const insightSources = "/api/insights/v1/sources"
+		listPath := insightSources + "?projectId=" + url.QueryEscape(myScyllaFixtureProject)
+		var sources []domain.InsightSource
+		call(http.MethodGet, listPath, nil, &sources, http.StatusOK)
+		if len(sources) != 0 {
+			t.Fatal("frozen Insight credentials appeared in the newly authorized live intake registry")
+		}
+		var newSource struct {
+			Source domain.InsightSource `json:"source"`
+			Token  string               `json:"token"`
+		}
+		call(http.MethodPost, insightSources, map[string]string{"projectId": myScyllaFixtureProject, "name": "Live observation after cutover"}, &newSource, http.StatusCreated)
+		if newSource.Source.ID == "" || newSource.Source.ProjectID != myScyllaFixtureProject || !strings.HasPrefix(newSource.Token, "afi_") {
+			t.Fatal("v38 did not issue a new credential scoped to the restored project")
+		}
+		finished := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+		observation := domain.InsightExecution{ID: "cutover-v38-observation", Type: "workflow_execution", ExternalExecutionID: "post-cutover-run",
+			Workflow: domain.InsightWorkflow{ID: "post-cutover", Name: "Ordinary restored project"}, Status: "succeeded",
+			StartedAt: finished.Add(-time.Second), FinishedAt: finished,
+			Usage: []domain.InsightUsage{{Provider: "fixture", Model: "insight", InputTokens: 8, OutputTokens: 3, CostStatus: "unknown"}}}
+		assertAccepted := func(status int, label string) {
+			t.Helper()
+			result := sendCutoverInsightObservation(t, ctx, base, newSource.Token, observation, status)
+			if result.ID != observation.ID || result.SourceID != newSource.Source.ID || result.Status != label {
+				t.Fatal("v38 Insight acknowledgement did not preserve the original observation identity")
+			}
+		}
+		sendCutoverInsightObservation(t, ctx, base, "", observation, http.StatusUnauthorized)
+		assertAccepted(http.StatusCreated, "accepted")
+		assertAccepted(http.StatusOK, "duplicate")
+		var count int64
+		var complete bool
+		query := "SELECT history_count,history_complete FROM " + f.table("insight_sources") + " WHERE source_id=? AND entry_kind=0 AND entry_id=''"
+		if err := reader.QueryWithContext(ctx, query, newSource.Source.ID).Consistency(gocql.LocalQuorum).Scan(&count, &complete); err != nil || count != 1 || !complete {
+			t.Fatal("v38 did not persist one complete native Insight observation on exact replay")
+		}
+		call(http.MethodDelete, insightSources+"/"+newSource.Source.ID, nil, nil, http.StatusOK)
+		api.stop(t)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		sendCutoverInsightObservation(t, ctx, base, newSource.Token, observation, http.StatusUnauthorized)
+		call(http.MethodGet, listPath, nil, &sources, http.StatusOK)
+		if len(sources) != 1 || sources[0].ID != newSource.Source.ID || sources[0].RevokedAt == nil {
+			t.Fatal("v38 restart lost the revoked source audit record")
+		}
+		if err := reader.QueryWithContext(ctx, query, newSource.Source.ID).Consistency(gocql.LocalQuorum).Scan(&count, &complete); err != nil || count != 1 || !complete {
+			t.Fatal("v38 restart or credential revocation lost the accepted Insight observation")
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v38 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback")
+
+		reportControl("cutover-native-report-install")
+		nativeOutput, err := catalogCommand(installScyllaCutoverNativeReport, adminPassword).CombinedOutput()
+		var installedNative scylladb.MySQLScyllaCutoverNativeReportReceipt
+		if err != nil || json.Unmarshal(nativeOutput, &installedNative) != nil || installedNative.VerifiedCutoverSHA256 != authorization ||
+			installedNative.VerifiedInsightSHA256 != scyllaReverseReceiptDigest(insightOutput) || len(installedNative.Releases) != 13 || len(installedNative.Tables) != 13 ||
+			installedNative.Releases[8].Release != installedInsight.Releases[8].Release || installedNative.Releases[12].Release.Version != 42 {
+			t.Fatalf("v42 native report catalog did not attest the Run and MR catalogs: %v: %s", err, redact.Replace(string(nativeOutput)))
+		}
+		reportControl("cutover-native-report-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverNativeReport, "").CombinedOutput(); err != nil || !bytes.Equal(verified, nativeOutput) {
+			t.Fatalf("independent v42 native catalog receipt differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		reportControl("cutover-native-report-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(nativeOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=42") || read(myScyllaFixtureRun).ID != myScyllaFixtureRun {
+			t.Fatal("v42 runtime did not preserve the original imported Run")
+		}
+		census := func(projectID, address string) (string, error) {
+			var observed string
+			key := fmt.Sprintf("%s:%d", projectID, sha256.Sum256([]byte(address))[0]%8)
+			query := "SELECT command_id FROM " + f.table("business_report_runs") + " WHERE scope=? AND entry_kind=1 AND command_id=?"
+			err := reader.QueryWithContext(ctx, query, key, address).Consistency(gocql.LocalQuorum).Scan(&observed)
+			return observed, err
+		}
+		var originalAddress string
+		query = "SELECT command_id FROM " + f.table("mysql_run_aliases") + " WHERE run_id=?"
+		if err := reader.QueryWithContext(ctx, query, myScyllaFixtureRun).Consistency(gocql.LocalQuorum).Scan(&originalAddress); err != nil || originalAddress == "" {
+			t.Fatal("v42 did not retain the independent imported Run alias")
+		}
+		if _, err := census(myScyllaFixtureProject, originalAddress); !errors.Is(err, gocql.ErrNotFound) {
+			t.Fatal("v42 counted the imported Run in the native census")
+		}
+		verifyNativeCensus := func(run domain.Run) {
+			t.Helper()
+			address, ok := strings.CutPrefix(run.ID, "run-sc-")
+			if observed, err := census(run.ExecutionContext.ProjectID, address); !ok || err != nil || observed != address {
+				t.Fatalf("v42 native census omitted Run %s: %v", run.ID, err)
+			}
+		}
+		verifyNativeCensus(first)
+		verifyNativeCensus(historical[len(historical)-1])
+		runnerCmd = exec.CommandContext(ctx, os.Getenv(scyllaRecommissionRunnerFixtureBinaryEnv), "-server", base, "-name", "v29-cutover",
+			"-state", runnerState, "-workspace", workspace, "-heartbeat", "1s", "-long-poll", "2s", "-auto-update=false")
+		// Keep the normal bootstrap configuration on restart. Its one-time
+		// code was consumed at initial registration; the saved session must resume.
+		runnerCmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bind.Code}
+		runner = startCutoverFixtureProcess(t, runnerCmd, reverseHandoffFixtureRedactor([]string{bind.Code}))
+		awaitCutoverFixture(t, ctx, "Runner reconnected to the pinned v42 runtime", func() bool {
+			runner.runningLog(t)
+			var listed []domain.Runner
+			call(http.MethodGet, "/api/runners?mine=1", nil, &listed, http.StatusOK)
+			for _, item := range listed {
+				if item.ID == runnerID && item.Status == domain.RunnerStatusOnline {
+					return true
+				}
+			}
+			return false
+		})
+		newRun := execute("cutover-v42-native-run")
+		verifyNativeCensus(newRun)
+		returned, err := connectReverseMySQL(ctx, "verify v42 report census", reverseMySQLReaderEnv, candidate.readerDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer returned.Close()
+		candidateConfig := f.candidate
+		candidateConfig.Administrator.Password = ""
+		var authorizedCensus *scylladb.BusinessReportRunCatalogRepo
+		var authorizedInsight *scylladb.BusinessInsightEvidenceRepo
+		admitted, err := scylladb.OpenMySQLScyllaCutoverRuntime(ctx, candidateConfig, auditorRole, auditorPassword,
+			cutoverFixtureAPIRole, apiPassword, f.sourceReader, returned, authorization, scyllaReverseReceiptDigest(nativeOutput), "api",
+			func(startup context.Context, session *gocql.Session) (func(), error) {
+				var err error
+				authorizedCensus, err = scylladb.OpenBusinessReportRunCatalogRepo(startup, session, cfg.Keyspace)
+				if err != nil {
+					return nil, err
+				}
+				scopes, err := scylladb.OpenBusinessReportScopesRepo(startup, session, cfg.Keyspace)
+				if err != nil {
+					return nil, err
+				}
+				authorizedInsight, err = scylladb.OpenBusinessInsightEvidenceRepo(startup, session, cfg.Keyspace, scopes)
+				return nil, err
+			})
+		if err != nil {
+			t.Fatalf("v42 did not bind the authorized report census: %v", err)
+		}
+		defer admitted.Close()
+		actor := projectstore.BusinessReportActor{UserID: identity.User.ID, LoginName: cutoverFixtureLogin, AllowlistedAdmin: true}
+		proof, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, project)
+		if err != nil || !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == newRun.ID && rev.Status == "succeeded"
+		}) {
+			t.Fatalf("v42 scoped census omitted the live Runner result: %v", err)
+		}
+		proof, err = authorizedCensus.ReadBusinessReportRunCatalog(ctx, "unclassified", actor, myScyllaFixtureProject)
+		if err != nil || slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == myScyllaFixtureRun || rev.RunID == "run-sc-"+originalAddress
+		}) {
+			t.Fatalf("v42 scoped census did not isolate the historical Run: %v", err)
+		}
+		if !slices.ContainsFunc(proof.Runs, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == historicalRunID && rev.Status == "succeeded"
+		}) || len(proof.ArchivedRuns) != 2 || !slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == myScyllaFixtureRun && rev.Status == "succeeded"
+		}) || slices.ContainsFunc(proof.ArchivedRuns, func(rev scylladb.BusinessReportRunRevision) bool {
+			return rev.RunID == "run-sc-"+originalAddress || rev.RunID == historicalRunID
+		}) {
+			t.Fatal("v42 did not keep the original Run and the same-project native Run in their verified cohorts")
+		}
+		if denied, err := authorizedCensus.ReadBusinessReportRunCatalog(ctx, domainID, actor, myScyllaFixtureProject); err == nil || len(denied.Runs)+len(denied.ArchivedRuns) != 0 {
+			t.Fatal("v42 scoped census returned historical project data from another business domain")
+		}
+		t.Log("RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain")
+		t.Log("RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias")
+		const mixedDomainID = "cutover-insight-history"
+		const viewerLogin = "cutover-mixed-report-viewer"
+		adminSession := session
+		session = nil
+		var reportViewer struct{ User domain.User }
+		viewerCookies := call(http.MethodPost, "/api/auth/register", map[string]string{
+			"login": viewerLogin, "password": "isolated-cutover-report-viewer-passphrase",
+		}, &reportViewer, http.StatusOK)
+		viewerCookie := slices.IndexFunc(viewerCookies, func(cookie *http.Cookie) bool {
+			return cookie.Name == "agentflow_user" && cookie.Value != "" && cookie.HttpOnly
+		})
+		if viewerCookie < 0 || reportViewer.User.ID <= 0 || reportViewer.User.ID == identity.User.ID {
+			t.Fatal("v42 report viewer did not get an independent authenticated session")
+		}
+		session = adminSession
+		call(http.MethodPut, "/api/business-domains?createOnly=true", domain.BusinessDomain{
+			ID: mixedDomainID, Name: "Scoped original and live Insight", Active: true, ViewerIDs: []int64{reportViewer.User.ID},
+		}, nil, http.StatusOK)
+		call(http.MethodPut, "/api/projects/"+myScyllaFixtureProject+"/business-domain", map[string]string{
+			"businessDomainId": mixedDomainID, "reason": "Verify both Insight cohorts in a read-only business scope",
+		}, nil, http.StatusOK)
+		viewer := projectstore.BusinessReportActor{UserID: reportViewer.User.ID, LoginName: viewerLogin}
+		mixed, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, mixedDomainID, domain.AnalyticsFilter{}, viewer)
+		if err != nil || len(mixed.External) != 2 || !slices.Equal(mixed.Filter.ProjectIDs, []string{myScyllaFixtureProject}) {
+			t.Fatalf("v42 report did not combine the archived and live Insight observations: %v", err)
+		}
+		original, uploaded := 0, 0
+		for _, row := range mixed.External {
+			switch {
+			case row.SourceID == fixtureOriginalInsightSource && row.Value.ID == "handoff-record" && row.UserID == myScyllaFixtureUser:
+				original++
+			case row.SourceID == newSource.Source.ID && row.Value.ID == observation.ID && row.Value.ExternalExecutionID == observation.ExternalExecutionID:
+				uploaded++
+			}
+		}
+		if original != 1 || uploaded != 1 {
+			t.Fatal("v42 report changed the original observation identity or counted a replay twice")
+		}
+		window, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, mixedDomainID, domain.AnalyticsFilter{From: finished, To: finished}, viewer)
+		if err != nil || len(window.External) != 1 || window.External[0].SourceID != newSource.Source.ID {
+			t.Fatalf("v42 report did not apply the inclusive completion window across both cohorts: %v", err)
+		}
+		if denied, err := authorizedInsight.ReadBusinessInsightEvidence(ctx, domainID, domain.AnalyticsFilter{}, viewer); err == nil || len(denied.External) != 0 {
+			t.Fatal("v42 report exposed Insight evidence outside the viewer's business domain")
+		}
+		admitted.Close()
+		t.Log("RECOMMISSION_CUTOVER_MIXED_INSIGHT verified archived and live observations once, retained revoked source history and isolated viewer scope")
+		session = viewerCookies[viewerCookie]
+		reportPath := "/api/business-domain-report?businessDomainId=" + mixedDomainID
+		assertReport := func() domain.BusinessDomainReport {
+			t.Helper()
+			var report domain.BusinessDomainReport
+			call(http.MethodGet, reportPath, nil, &report, http.StatusOK)
+			if len(report.Projects) != 1 || report.Projects[0].ProjectID != myScyllaFixtureProject ||
+				report.Summary.MergedMRs != 1 || report.Summary.ExternalRuns != 2 || report.Summary.TotalRuns < 5 ||
+				report.Summary.TotalTokens < 30 || len(report.Trend) == 0 {
+				t.Fatalf("v42 aggregate omitted or double-counted a cohort: projects=%d merged=%d external=%d total=%d tokens=%d",
+					len(report.Projects), report.Summary.MergedMRs, report.Summary.ExternalRuns, report.Summary.TotalRuns, report.Summary.TotalTokens)
+			}
+			return report
+		}
+		beforeRestart := assertReport()
+		call(http.MethodGet, "/api/business-domain-report?businessDomainId="+domainID, nil, nil, http.StatusForbidden)
+		api.stop(t)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		afterRestart := assertReport()
+		if beforeRestart.Summary.TotalRuns != afterRestart.Summary.TotalRuns || beforeRestart.Summary.TotalTokens != afterRestart.Summary.TotalTokens {
+			t.Fatal("v42 API restart changed the verified aggregate")
+		}
+		t.Log("RECOMMISSION_CUTOVER_BUSINESS_REPORT verified authenticated HTTP aggregation, original merge and run counts, viewer isolation and restart")
+		runner.stop(t)
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v42 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_NATIVE_REPORT verified v42 MR catalogs, imported alias exclusion and native Run census backfill and live settlement")
+	}
+}
+
+type cutoverInsightAcknowledgement struct {
+	ID       string `json:"id"`
+	SourceID string `json:"sourceId"`
+	Status   string `json:"status"`
+}
+
+func sendCutoverInsightObservation(t *testing.T, ctx context.Context, base, token string, observation domain.InsightExecution, status int) cutoverInsightAcknowledgement {
+	t.Helper()
+	var result cutoverInsightAcknowledgement
+	raw, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/insights/v1/ingest", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("v38 Insight ingest transport: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		t.Fatalf("v38 Insight ingest returned %d, want %d", resp.StatusCode, status)
+	}
+	if status < http.StatusBadRequest {
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			t.Fatal("could not decode the v38 Insight acknowledgement")
+		}
+	}
+	return result
 }
 
 type cutoverFixtureProcess struct {

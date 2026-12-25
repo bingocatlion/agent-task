@@ -1,0 +1,103 @@
+{
+  "status": "verified-scylladb-cutover-v38-live-insight",
+  "run_id": 51847685039,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51847685039",
+  "workflow_commit": "1c2c07b193ea7c3eb30556bcec3e7e493a585801",
+  "source_commit": "eb1b164f402cbc926052b197bea44b1abf5daf18",
+  "jobs": {
+    "historical-insight-mongodb-compatibility": 160292946154,
+    "report-history": 160292946459
+  },
+  "artifacts": {
+    "scylla-report-history-receipts": {
+      "id": 17874000493,
+      "sha256": "sha256:5c965cf8fea7e164300b4cc6971eab8f323458f10e88378cf4b4504c63fcb2b4"
+    },
+    "mongodb-historical-insight-compatibility": {
+      "id": 17873325213,
+      "sha256": "sha256:5fa98a9793697b4c013648b36d1ea3d001f718904be107d5c0444027d842a5be"
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "86a7589f2228942b9d9862ebde2881a0dca31df3c8660e6ef25fb72107619515",
+    "mantis-runner": "4fc6fd3bb429994929a9f47ebcc94547756529ac540b516ce5941ffce31c4e24",
+    "agentflow.test": "87bbb6782c30faafdf97e87debf1375f655c68c95797fe63e6b9efd10d326da9",
+    "workload.test": "b75a1cb73fab0bc909cd5d9f0b9a14614c7f6286022c8ee773fa89c759e8ec74"
+  },
+  "fixtures": {
+    "fixture": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY verified"
+      ],
+      "test_sha256": "e1a5c2814730e2ecb4393493108a85fc69a5d579c8bdc8c4a9f4e73deeaaaf6d",
+      "cleanup_sha256": "6aff879c1f9a92acf62d55415c2fead1e7d944ee3e8be39edeb457566cf6ea74",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY_ABORT verified",
+        "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+      ],
+      "test_sha256": "c1488487e8bf669a02fde17b22835d06146114538588c03bed8342bd282db91e",
+      "cleanup_sha256": "53f17e748bf0d1690fcd7c39417b8d8967d887e75289b4ab94f77681aa958439",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-authorize": {
+      "verified_markers": [
+        "SCYLLA_REPORT_REVERSE_INSIGHT verified",
+        "SCYLLA_REPORT_REVERSE_RECONCILIATION verified",
+        "SCYLLA_REPORT_RETURN_POST_WRITE verified",
+        "SCYLLA_REPORT_RETURN_RESTORE verified",
+        "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
+        "RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect",
+        "RECOMMISSION_CUTOVER_OVERGRANT verified API refusal before serving or heartbeat with excess v29 journal MODIFY",
+        "RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart",
+        "RECOMMISSION_CUTOVER_REPORT_CATALOG_PLAN verified exact v29 history, 13 pending releases, wrong-digest refusal and no heartbeat",
+        "RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart",
+        "RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections",
+        "RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback",
+        "RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences",
+        "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart"
+      ],
+      "test_sha256": "6242f0dd3f682d53beadf06baf51e8a5fcfef50cd5a2fb3585efadde533957aa",
+      "cleanup_sha256": "01d32b81e4a69fe6f5d58f72434b4d609c7a98bbf8e4bbafb2804286df7248dc",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "topology": "two independent MySQL 8.4 databases and authenticated TLS ScyllaDB RF1 with a native Linux ARM64 Runner",
+  "proven": [
+    "v38 source issuance for the original restored project, accepted observation and exact replay",
+    "source revocation persists across API restart and preserves the single accepted observation",
+    "v33 offline project and Issue inventories cover existing and new records",
+    "independent auditor reproduced v33 receipt and ordinary API verified domain assignment history",
+    "v30 installation and replay under both frozen MySQL stores and closed API and Worker logins",
+    "independent auditor reproduced the applied release after the administrator login was disabled",
+    "missing and incorrect directory digests refused and pinned API and Worker reopened original Run history",
+    "v29 report catalog planner reuses the independently authorized API admission and keeps the 29 existing audit rows",
+    "v30 through v42 remain pending and the planner rejects a mismatching authorization without a heartbeat",
+    "closed restored project v27 with exact report and Insight history",
+    "approved v28 Worker role with a pinned Run and unchanged Runner session identity",
+    "v29 ordinary API and Worker restart under both frozen MySQL fences",
+    "original report settlement read through the ordinary API",
+    "new dispatch, script, artifacts, approval, cancellation, and original dispatch identity after restart",
+    "runtime overgrant refused before API listener and heartbeat"
+  ],
+  "mongodb_historical_insight": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "verdict": "route_assertions_passed",
+    "test_summary_sha256": "26f5c4f8ce35cbc8444bdac797d24f14d4d0bd8d198b4630b7c96c8dc83b4b42",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "remaining": [
+    "authorized installation, backfill and activation of v39 through v42 and online aggregation of original and native data",
+    "ordinary business-domain report aggregation with imported and native evidence",
+    "whole-repository coverage and final integrated physical acceptance"
+  ]
+}

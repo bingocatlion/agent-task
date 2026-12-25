@@ -174,30 +174,50 @@ func (target *mySQLScyllaTarget) withReportReverseSource(ctx context.Context, my
 	intent MySQLScyllaHandoffIntent, authorization string,
 	consume func(string, executionstorage.MySQLMongoProjectSnapshot, []executionstorage.MySQLReverseStageRow, func(context.Context) error) error,
 ) error {
-	if !intent.Stage.ReportHistory || mysql == nil || !validMySQLHistorySHA256(authorization) {
+	if mysql == nil {
 		return errors.New("ScyllaDB report reverse requires the exact report handoff and frozen original MySQL")
 	}
-	decision, err := target.readHandoff(ctx)
+	stage, _, authority, err := target.readApprovedReportHandoff(ctx, intent, authorization)
 	if err != nil {
 		return err
 	}
-	digest, err := hashMySQLScyllaReport(decision)
-	if err != nil || digest != authorization || decision.Intent != intent || decision.ReportCutover == nil {
-		return errors.New("ScyllaDB report reverse differs from its exact terminal authorization")
-	}
-	if err := target.checkHandoffStage(ctx, decision); err != nil {
-		return err
-	}
-	authority := decision.ReportCutover
-	target.reportReverse = authority
+	target.reportReverse = &authority
 	return executionstorage.WithScyllaReportReverseBaseline(ctx, mysql, intent.sourceBinding(), MySQLScyllaReportExportHistory(true), authority.Insight,
 		func(originalUUID string, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow, originalSQLSHA string,
 			checkSource func(context.Context) error,
 		) error {
 			preflight := authority.Approval.Preflight
-			if originalSQLSHA != preflight.OriginalSQLSHA256 || original.OriginalDeliverySHA != preflight.OriginalDeliverySHA256 {
+			if original.Plan.Version != stage.Version || original.Plan.Counts != stage.Counts ||
+				originalSQLSHA != preflight.OriginalSQLSHA256 || original.OriginalDeliverySHA != preflight.OriginalDeliverySHA256 {
 				return errors.New("ScyllaDB report reverse differs from the approved original SQL baseline")
 			}
 			return consume(originalUUID, original, baseline, checkSource)
 		})
+}
+
+// A published proof and its terminal approval remain readable during normal
+// execution. Verification here is limited to the original immutable archive.
+func (target *mySQLScyllaTarget) readApprovedReportHandoff(ctx context.Context, intent MySQLScyllaHandoffIntent, authorization string,
+) (MySQLScyllaProjectReceipt, []executionstorage.MySQLMongoProofRow, MySQLScyllaReportAuthority, error) {
+	var stage MySQLScyllaProjectReceipt
+	var authority MySQLScyllaReportAuthority
+	if !intent.Stage.ReportHistory || !validMySQLHistorySHA256(authorization) {
+		return stage, nil, authority, errors.New("ScyllaDB report reverse requires the exact report handoff and frozen original MySQL")
+	}
+	decision, err := target.readHandoff(ctx)
+	if err != nil {
+		return stage, nil, authority, err
+	}
+	digest, err := hashMySQLScyllaReport(decision)
+	if err != nil || digest != authorization || decision.Intent != intent || decision.ReportCutover == nil {
+		return stage, nil, authority, errors.New("ScyllaDB report reverse differs from its exact terminal authorization")
+	}
+	stage, rows, _, err := target.checkStageReceipt(ctx, intent)
+	if err != nil {
+		return stage, nil, authority, err
+	}
+	if err := target.checkReportHandoffProof(ctx, stage, *decision.ReportCutover); err != nil {
+		return MySQLScyllaProjectReceipt{}, nil, authority, err
+	}
+	return stage, rows, *decision.ReportCutover, nil
 }

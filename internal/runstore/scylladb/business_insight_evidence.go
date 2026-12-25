@@ -12,6 +12,8 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/insightstore"
 	"agentflow/internal/projectstore"
+
+	"github.com/gocql/gocql"
 )
 
 const businessInsightMaxProjects = 64
@@ -31,6 +33,40 @@ type BusinessInsightEvidence struct {
 
 type BusinessInsightEvidenceRepo struct {
 	projects *InsightProjectHistoryRepo
+	cutover  *cutoverReportRunAuthority
+}
+
+func OpenBusinessInsightEvidenceRepo(ctx context.Context, session *gocql.Session, keyspace string,
+	scopes *BusinessReportScopesRepo,
+) (*BusinessInsightEvidenceRepo, error) {
+	if scopes == nil || scopes.assignments == nil || scopes.assignments.session != session {
+		return nil, errBusinessInsightUnavailable
+	}
+	projects, err := OpenProjectsRepo(ctx, session, keyspace)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := OpenInsightSourcesRepo(ctx, session, keyspace, projects, scopes.accounts)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := OpenInsightExecutionWriter(ctx, session, keyspace, sources)
+	if err != nil {
+		return nil, err
+	}
+	history, err := NewInsightProjectHistoryRepo(writer, scopes)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := NewBusinessInsightEvidenceRepo(history)
+	if err != nil {
+		return nil, err
+	}
+	repo.cutover, err = cutoverReportAuthority(ctx, session, keyspace)
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
 }
 
 func NewBusinessInsightEvidenceRepo(projects *InsightProjectHistoryRepo) (*BusinessInsightEvidenceRepo, error) {
@@ -130,6 +166,19 @@ func (r *BusinessInsightEvidenceRepo) readWindow(ctx context.Context, projects [
 	filter domain.AnalyticsFilter, budget *insightHistoryBudget,
 ) ([]insightstore.Execution, error) {
 	rows := make([]insightstore.Execution, 0)
+	archive, err := r.readCutoverInsightArchive(ctx, projects)
+	if err != nil {
+		return nil, err
+	}
+	add := func(fact insightstore.Execution) {
+		at := fact.Value.FinishedAt
+		if (filter.From.IsZero() || !at.Before(filter.From)) && (filter.To.IsZero() || !at.After(filter.To)) {
+			rows = append(rows, fact)
+		}
+	}
+	for _, observed := range archive.records {
+		add(observed)
+	}
 	seen := make(map[string]struct{})
 	for _, project := range projects {
 		for _, head := range project.heads {
@@ -146,8 +195,12 @@ func (r *BusinessInsightEvidenceRepo) readWindow(ctx context.Context, projects [
 					return nil, errBusinessInsightUnavailable
 				}
 				seen[fact.ID] = struct{}{}
-				if (filter.From.IsZero() || !at.Before(filter.From)) && (filter.To.IsZero() || !at.After(filter.To)) {
-					rows = append(rows, fact)
+				archived, err := archive.overlap(fact)
+				if err != nil {
+					return nil, err
+				}
+				if !archived {
+					add(fact)
 				}
 			}
 		}
@@ -164,5 +217,6 @@ func (r *BusinessInsightEvidenceRepo) revalidateProjectSources(ctx context.Conte
 			return errors.Join(errBusinessInsightUnavailable, err)
 		}
 	}
-	return nil
+	_, err := r.readCutoverInsightHistory(ctx, projects)
+	return err
 }

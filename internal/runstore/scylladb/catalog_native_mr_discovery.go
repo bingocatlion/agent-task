@@ -57,71 +57,72 @@ func extendNativeMRDiscoveryCatalogPlan(base []catalogMigration) ([]catalogMigra
 }
 
 func (db catalogDB) populateNativeMRDiscovery(ctx context.Context) error {
-	index := newNativeMRCandidates(db.session, db.keyspace)
-	runs := versionedRunsRepo(db.session, db.keyspace, catalogGitHTTPSVersion)
-	visit := func(stage bool) error {
-		source := qualifiedTable(db.keyspace, issueContentTable)
-		query := "SELECT issue_id,kind,entry_id FROM " + source
-		rows := db.session.QueryWithContext(ctx, query).Consistency(gocql.LocalQuorum).
-			RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(projectPageSize).Iter()
-		defer rows.Close()
-		var issue, key string
-		var kind int
-		for rows.Scan(&issue, &kind, &key) {
-			if kind != issueDispatchReceiptKind {
-				continue
-			}
-			var raw []byte
-			var op gocql.UUID
-			query := "SELECT payload,operation_id FROM " + source + " WHERE issue_id=? AND kind=? AND entry_id=?"
-			if err := assignmentRead(db.session, ctx, query, issue, kind, key).Scan(&raw, &op); err != nil {
-				return errors.Join(errNativeMRUnavailable, err)
-			}
-			receipt, err := decodeScyllaIssueDispatchReceipt(issue, key, raw, op)
-			if err != nil {
-				return errors.Join(errNativeMRUnavailable, err)
-			}
-			if receipt.State == issueDispatchDenied || receipt.ImportedGeneration != nil || receipt.Task.TriggerOrigin != "manual" {
-				continue
-			}
-			var draft domain.Run
-			if receipt.State == issueDispatchPublished {
-				command, err := runs.readDispatchCommand(ctx, receipt.Intent.ProjectID, receipt.Intent.RunDispatchKey())
-				if err != nil {
-					return errors.Join(errNativeMRUnavailable, err)
-				}
-				if command.state == commandDeleted {
-					continue
-				}
-				if command.state != commandActive || command.mySQLOrigin != nil || issueExecutionLinkFor(command) != receipt.link() {
-					return errNativeMRUnavailable
-				}
-				draft = command.run
-			} else {
-				draft, err = receipt.draftRun()
-				if err != nil {
-					return errors.Join(errNativeMRUnavailable, err)
-				}
-			}
-			run, eligible, err := candidateNativeMRRun(receipt, draft)
-			if err != nil {
-				return err
-			}
-			if !eligible {
-				continue
-			}
-			if stage {
-				if err := index.stage(ctx, run); err != nil {
-					return err
-				}
-			} else if err := index.require(ctx, run); err != nil {
-				return err
-			}
-		}
-		return rows.Close()
-	}
-	if err := visit(true); err != nil {
+	if err := db.scanNativeMRDiscovery(ctx, true); err != nil {
 		return err
 	}
-	return visit(false)
+	return db.scanNativeMRDiscovery(ctx, false)
+}
+
+func (db catalogDB) scanNativeMRDiscovery(ctx context.Context, stage bool) error {
+	index := newNativeMRCandidates(db.session, db.keyspace)
+	runs := versionedRunsRepo(db.session, db.keyspace, catalogGitHTTPSVersion)
+	source := qualifiedTable(db.keyspace, issueContentTable)
+	query := "SELECT issue_id,kind,entry_id FROM " + source
+	rows := db.session.QueryWithContext(ctx, query).Consistency(gocql.LocalQuorum).
+		RetryPolicy(&gocql.SimpleRetryPolicy{NumRetries: 0}).PageSize(projectPageSize).Iter()
+	defer rows.Close()
+	var issue, key string
+	var kind int
+	for rows.Scan(&issue, &kind, &key) {
+		if kind != issueDispatchReceiptKind {
+			continue
+		}
+		var raw []byte
+		var op gocql.UUID
+		query := "SELECT payload,operation_id FROM " + source + " WHERE issue_id=? AND kind=? AND entry_id=?"
+		if err := assignmentRead(db.session, ctx, query, issue, kind, key).Scan(&raw, &op); err != nil {
+			return errors.Join(errNativeMRUnavailable, err)
+		}
+		receipt, err := decodeScyllaIssueDispatchReceipt(issue, key, raw, op)
+		if err != nil {
+			return errors.Join(errNativeMRUnavailable, err)
+		}
+		if receipt.State == issueDispatchDenied || receipt.ImportedGeneration != nil || receipt.Task.TriggerOrigin != "manual" {
+			continue
+		}
+		var draft domain.Run
+		if receipt.State == issueDispatchPublished {
+			command, err := runs.readDispatchCommand(ctx, receipt.Intent.ProjectID, receipt.Intent.RunDispatchKey())
+			if err != nil {
+				return errors.Join(errNativeMRUnavailable, err)
+			}
+			if command.state == commandDeleted {
+				continue
+			}
+			if command.state != commandActive || command.mySQLOrigin != nil || issueExecutionLinkFor(command) != receipt.link() {
+				return errNativeMRUnavailable
+			}
+			draft = command.run
+		} else {
+			draft, err = receipt.draftRun()
+			if err != nil {
+				return errors.Join(errNativeMRUnavailable, err)
+			}
+		}
+		run, eligible, err := candidateNativeMRRun(receipt, draft)
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			continue
+		}
+		if stage {
+			if err := index.stage(ctx, run); err != nil {
+				return err
+			}
+		} else if err := index.require(ctx, run); err != nil {
+			return err
+		}
+	}
+	return rows.Close()
 }

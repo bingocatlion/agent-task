@@ -67,6 +67,11 @@ func TestMySQLMongoHistoricalMRMetricsRequiresBothVerifiedArchives(t *testing.T)
 	if err != nil || got.MergedMRs != 0 || got.MergedMRsMissingTime != 1 || len(got.Trend) != 0 {
 		t.Fatalf("baseline promotion or poll clock supplied a merge date: %+v %v", got, err)
 	}
+	badWindow := window
+	badWindow.Grain = "unsupported"
+	if _, err := projectMySQLMongoHistoricalMRMetrics(stage, badWindow); err == nil || errors.Is(err, ErrMySQLMongoHistoricalMRMetricsUnavailable) {
+		t.Fatalf("invalid query was reported as unavailable history: %v", err)
+	}
 	stage.proof.history.MR[1].IssueID = "outside-original-roster"
 	reject(stage)
 }

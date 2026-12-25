@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -112,6 +113,7 @@ func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFi
 	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "differs from the approved original SQL baseline")
 	changeBaseline(created)
 	if runnerBinary := os.Getenv(scyllaReportRunnerFixtureBinaryEnv); runnerBinary != "" {
+		f.recommissionRunnerSession = "afr_" + rand.Text() + rand.Text()
 		run := verifyScyllaReportRunnerSettlement(t, f, password, authorization, runnerBinary)
 		f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
 		assertApprovalClosed()

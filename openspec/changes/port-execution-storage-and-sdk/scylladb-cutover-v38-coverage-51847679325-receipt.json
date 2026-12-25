@@ -1,0 +1,81 @@
+{
+  "status": "verified-scylladb-cutover-v38-native-process-coverage",
+  "source_commit": "eb1b164f402cbc926052b197bea44b1abf5daf18",
+  "run_id": 51847679325,
+  "job_id": 160292927445,
+  "job_url": "https://github.com/bingocatlion/agent-task/actions/runs/51847679325/job/160292927445",
+  "coverage_artifact": {
+    "id": 17874270506,
+    "upload_digest": "sha256:556734ca486bacc158a18b9071918b1f95ca518c66d18624bb6cb8bcea809eb6"
+  },
+  "profile_sha256": {
+    "test.cover": "81b183edce91e7e12f31fdd770934c53fcc27ec3eaeecd85daa6427a9bbbb52d",
+    "report-test.cover": "c92ddb25f192bbe1683d30411436dbe8126ff3f44f4359bdf9331af8d2568ad9",
+    "process.cover": "333ab525b1c7598c5e7b814c03ecbf5b44d4bea03b373a865d0e11ff3efdebb3"
+  },
+  "fixture_provenance": [
+    "commit=eb1b164f402cbc926052b197bea44b1abf5daf18",
+    "scylla_image=scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e",
+    "mysql_image=mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a",
+    "go version go1.26.12 linux/arm64"
+  ],
+  "report_fixture": {
+    "test": "TestMySQLScyllaIssueDispatchReportHistory",
+    "fixture_exit": 0,
+    "checks": {
+      "historical_insight": true,
+      "same_runner": true,
+      "ordinary_runtime": true,
+      "report_directory": true,
+      "report_scope": true,
+      "insight": true
+    },
+    "skipped": 0,
+    "failed": 0,
+    "cleaned_up": true,
+    "passed": true
+  },
+  "legacy_native_fixture": {
+    "test": "TestMySQLScyllaReverseNativeIssueDispatch",
+    "fixture_exit": 0,
+    "required_passes": [
+      "TestMySQLScyllaReverseNativeIssueDispatch",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/ordinary_runtime",
+      "TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project/worker_recommission_plan/terminal_decision/worker_activation/worker_process/business_workload/cutover_authority/overgrant_refusal"
+    ],
+    "skipped": 0,
+    "checks": {
+      "runner_http": true,
+      "cutover_authority": true,
+      "cutover_overgrant": true,
+      "cutover_restart": true
+    },
+    "cleaned_up": true,
+    "cleanup_receipts": [
+      "owned_mysql_containers_remaining=0",
+      "owned_mysql_networks_remaining=0",
+      "scylla_cleanup=0",
+      "test_exit=0 harness_exit=0 cleanup_exit=0"
+    ],
+    "fixture_locations": [],
+    "passed": true
+  },
+  "measured_process_statements": {
+    "agentflow/internal/runstore/scylladb/mysql_project_cutover_business_domains.go": {
+      "function": "MaintainMySQLScyllaCutoverInsight",
+      "start_line": 46,
+      "end_line": 58,
+      "covered_statements": 4,
+      "total_statements": 6
+    },
+    "agentflow/cmd/agentflow/execution_scylla_cutover_business_domains.go": {
+      "function": "writeScyllaCutoverBusinessDomains",
+      "start_line": 24,
+      "end_line": 69,
+      "covered_statements": 26,
+      "total_statements": 32
+    }
+  },
+  "scope": "Linux ARM64 native database process coverage for v38. Whole repository coverage is measured independently."
+}

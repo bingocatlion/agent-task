@@ -59,15 +59,28 @@ func extendBusinessReportRunCatalogPlan(base []catalogMigration) ([]catalogMigra
 }
 
 func (db catalogDB) populateBusinessReportRuns(ctx context.Context, version int) error {
+	return db.populateBusinessReportRunsFor(ctx, version, nil)
+}
+
+func (db catalogDB) populateBusinessReportRunsFor(ctx context.Context, version int, imported cutoverReportRunPartition) error {
 	index := newBusinessReportRunIndex(db.session, db.keyspace)
 	runs := versionedRunsRepo(db.session, db.keyspace, version)
 	if err := db.walkBusinessReportProjectAuthority(ctx, index.initializeProject); err != nil {
 		return err
 	}
-	if err := db.walkBusinessReportRunAuthority(ctx, runs, index.prepareCandidate); err != nil {
+	if err := db.walkBusinessReportRunAuthority(ctx, runs, imported, index.prepareCandidate); err != nil {
 		return err
 	}
-	if err := db.walkBusinessReportRunAuthority(ctx, runs, func(ctx context.Context, project, address string) error {
+	return db.verifyBusinessReportRunsFor(ctx, version, imported)
+}
+
+func (db catalogDB) verifyBusinessReportRunsFor(ctx context.Context, version int, imported cutoverReportRunPartition) error {
+	index := newBusinessReportRunIndex(db.session, db.keyspace)
+	runs := versionedRunsRepo(db.session, db.keyspace, version)
+	if err := imported.verifyImported(ctx, runs); err != nil {
+		return errors.Join(errBusinessReportRunCatalog, err)
+	}
+	if err := db.walkBusinessReportRunAuthority(ctx, runs, imported, func(ctx context.Context, project, address string) error {
 		found, err := index.bucket(project, businessReportRunBucket(address)).contains(ctx, address)
 		if err != nil || !found {
 			return errors.Join(errBusinessReportRunCatalog, err)
@@ -96,7 +109,7 @@ func (db catalogDB) populateBusinessReportRuns(ctx context.Context, version int)
 	})
 }
 
-func (db catalogDB) walkBusinessReportRunAuthority(ctx context.Context, runs *RunsRepo,
+func (db catalogDB) walkBusinessReportRunAuthority(ctx context.Context, runs *RunsRepo, imported cutoverReportRunPartition,
 	visit func(context.Context, string, string) error,
 ) error {
 	query := "SELECT command_id,project_id FROM " + runs.table
@@ -107,11 +120,17 @@ func (db catalogDB) walkBusinessReportRunAuthority(ctx context.Context, runs *Ru
 			return errors.Join(errBusinessReportRunCatalog, rows.Close())
 		}
 		command, err := runs.readCommandHeader(ctx, address)
-		if err != nil || command.projectID != project || command.mySQLOrigin != nil {
+		if err != nil || command.projectID != project {
 			return errors.Join(errBusinessReportRunCatalog, err, rows.Close())
 		}
-		if err := visit(ctx, project, address); err != nil {
-			return errors.Join(err, rows.Close())
+		native, err := imported.includeNative(ctx, runs, command)
+		if err != nil {
+			return errors.Join(errBusinessReportRunCatalog, err, rows.Close())
+		}
+		if native {
+			if err := visit(ctx, project, address); err != nil {
+				return errors.Join(err, rows.Close())
+			}
 		}
 	}
 	return rows.Close()

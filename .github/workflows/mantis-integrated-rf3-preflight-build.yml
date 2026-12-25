@@ -18,7 +18,7 @@ jobs:
           - arm: control
             commit: aacca503c99c6b5989d72fb8a25cfa25252158af
           - arm: candidate
-            commit: 11ad2a2c68001690994af3b1a7c6a0375208dd5a
+            commit: d4efe85539159254fa8cb59e2b37b35fec3e9af6
     env:
       SOURCE_COMMIT: ${{ matrix.commit }}
       CAPACITY_ARM: ${{ matrix.arm }}

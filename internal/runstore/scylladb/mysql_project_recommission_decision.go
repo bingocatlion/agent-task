@@ -42,6 +42,7 @@ type MySQLScyllaWorkerRecommissionDecision struct {
 
 type scyllaWorkerRecommission struct {
 	catalog        scyllaProjectRecommissionCatalog
+	sourceFormat   int
 	writer         *gocql.Session
 	worker         *gocql.Session
 	decisionRole   string
@@ -164,11 +165,12 @@ func openWorkerRecommissionTarget(ctx context.Context, candidate MySQLScyllaCand
 	if err != nil {
 		return nil, err
 	}
+	sourceFormat, _ := scyllaReturnBindingSnapshotVersions(intent.Restore.Return.Stage.Source.Format)
 	target := &mySQLScyllaTarget{candidate: candidate, admin: connection, identity: handoff.Stage.TargetIdentitySHA256,
 		runs: versionedRunsRepo(connection, cfg.Keyspace, catalogMySQLIssueDispatchVersion),
 		handoff: &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true,
 			returnAuditor: intent.Restore.Return.ScyllaAuditor, returnRestorer: intent.Restore.Restorer, restoreInstalling: installing},
-		recommission: &scyllaWorkerRecommission{nextWorkerRole: intent.NextWorkerRole}}
+		recommission: &scyllaWorkerRecommission{nextWorkerRole: intent.NextWorkerRole, sourceFormat: sourceFormat}}
 	catalog, err := target.loadProjectRecommissionCatalog(ctx, installing)
 	if err != nil {
 		connection.Close()

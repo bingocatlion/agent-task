@@ -1,0 +1,89 @@
+{
+  "status": "verified-report-history-return-to-ordinary-scylladb-execution",
+  "run_id": 51835276155,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51835276155",
+  "workflow_commit": "95e0a92c21b358190972b4229425297dbec37e71",
+  "source_commit": "425b3f84dedbaffce609c03b6599774d9a086f91",
+  "jobs": {
+    "historical-insight-mongodb-compatibility": 160253199393,
+    "report-history": 160253199712
+  },
+  "artifacts": {
+    "scylla-report-history-receipts": {
+      "id": 17868710960,
+      "sha256": "sha256:197dc2a733e65c80b69c61a670f18ed74aaeeb56d251abdcc5b17ed77474aa75"
+    },
+    "mongodb-historical-insight-compatibility": {
+      "id": 17867759247,
+      "sha256": "sha256:e847ef76ba1cf3573fc78945b0c4b032b84a936af942a154efc8ee2b1128c0ff"
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "7b1712bb9388fd8c86dbfcfebb6b58748bab9a9aced478652945f2119fb53d8b",
+    "mantis-runner": "ce6bf4443ed32d0312acd68b6287cfbc80e2afab7a86c8cb5db4bda87764eb04",
+    "agentflow.test": "e36224522d1a0fba42dcf2c42120fff439cf58290996c53c99428cdc22dc683f",
+    "workload.test": "0961b655cb47899e2b5e1ed45927d57d657d8f53c850c26ce2150298fa1c1f4d"
+  },
+  "fixtures": {
+    "fixture": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY verified"
+      ],
+      "test_sha256": "c7629be0bc6c712f14ead8ac118120497f1d52bd26be7f046f4aa8c7e37cc19d",
+      "cleanup_sha256": "f8288cb44ab51feb8d0069c203a195bcd4338800de4ea15cf10dcd9037c12e3c",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "verified_markers": [
+        "SCYLLA_REPORT_HISTORY_ABORT verified",
+        "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+      ],
+      "test_sha256": "44e9cd395df90ae5a446865b77cca2a436e04f5e2d836f13afc6242d186c595a",
+      "cleanup_sha256": "4d43ec54a5b7ee9fb63732307936ed5f7dc0118c5f2a4bde2b558691e8f68539",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-authorize": {
+      "verified_markers": [
+        "SCYLLA_REPORT_REVERSE_INSIGHT verified",
+        "SCYLLA_REPORT_REVERSE_RECONCILIATION verified",
+        "SCYLLA_REPORT_RETURN_POST_WRITE verified",
+        "SCYLLA_REPORT_RETURN_RESTORE verified",
+        "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
+        "RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect",
+        "RECOMMISSION_CUTOVER_OVERGRANT verified API refusal before serving or heartbeat with excess v29 journal MODIFY",
+        "RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart",
+        "RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences",
+        "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart"
+      ],
+      "test_sha256": "0501e1e12bfa638450d2a7dbcedef6bd592a8d6542417a96cea1fc59f92d464b",
+      "cleanup_sha256": "95d5363033a69e04414638a5a6fdc29cdcb38dbbcbac07aea89a2de3d7fd91ff",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "topology": "two independent MySQL 8.4 databases and authenticated TLS ScyllaDB RF1 with a native Linux ARM64 Runner",
+  "proven": [
+    "closed restored project v27 with exact report and Insight history",
+    "approved v28 Worker role with a pinned Run and unchanged Runner session identity",
+    "v29 ordinary API and Worker restart under both frozen MySQL fences",
+    "original report settlement read through the ordinary API",
+    "new dispatch, script, artifacts, approval, cancellation, and original dispatch identity after restart",
+    "runtime overgrant refused before API listener and heartbeat"
+  ],
+  "mongodb_historical_insight": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "verdict": "route_assertions_passed",
+    "test_summary_sha256": "323d8397a699175efdfdb8643b02c9ffe0c0841739d1442212b871b976d5c296",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "remaining": [
+    "ordinary business-domain report aggregation with imported and native evidence",
+    "whole-repository coverage and final integrated physical acceptance"
+  ]
+}

@@ -118,6 +118,16 @@ func TestScyllaRecommissionFixtureSubmit(t *testing.T) {
 		!runner.SupportsRecoverableWorkspaceCleanup() || runner.RunLimit != 1 {
 		t.Fatal("missing the original registered shared fixture Runner")
 	}
+	if runner.Status == domain.RunnerStatusOffline {
+		// The report fixture deliberately disconnected before sealing. Renew
+		// only the original authenticated session to make the pinned dispatch
+		// eligible. The real Runner resumes this session to settle the Run.
+		now := time.Now().UTC()
+		if err := runners.RunnerHeartbeatForSession(runner.ID, runner.SessionTokenHash, runner.Runtimes,
+			runner.RunnerVersion, runner.NativeSandboxAvailable, now, now.Add(30*24*time.Hour)); err != nil {
+			t.Fatalf("could not renew the original Runner session before dispatch: %v", err)
+		}
+	}
 	workflow := domain.WorkflowDefinition{ID: workloadFixtureFlow, ProjectID: dispatch.ProjectID,
 		SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{ID: "fixture-recommission-native", Driver: domain.SandboxDriverNative}),
 		Nodes:           []domain.WorkflowNode{{ID: "shell", Name: "Shell", Type: "script", Script: workloadFixtureScript}}}

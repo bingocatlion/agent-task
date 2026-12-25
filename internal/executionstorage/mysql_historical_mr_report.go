@@ -4,6 +4,7 @@ package executionstorage
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -13,13 +14,16 @@ import (
 	"agentflow/internal/domain"
 )
 
+// ErrFrozenHistoricalMRArchive marks missing or inconsistent source evidence.
+var ErrFrozenHistoricalMRArchive = errors.New("historical MR archive verification failed")
+
 // ProjectFrozenHistoricalMRReport counts observations from a verified source
 // archive. A ledger observation does not establish a current provider or Run
 // attribution, so this projection always describes the frozen source scope.
 func ProjectFrozenHistoricalMRReport(history MySQLMongoProjectHistory, filter domain.AnalyticsFilter) (domain.BusinessHistoricalMRReport, error) {
 	var zero domain.BusinessHistoricalMRReport
 	if history.ProjectID == "" || !HasMySQLMongoIssueRoster(history.IssueRosterVersion) || history.IssueIDs == nil {
-		return zero, errors.New("historical MR report requires a verified Issue roster")
+		return zero, fmt.Errorf("%w: historical MR report requires a verified Issue roster", ErrFrozenHistoricalMRArchive)
 	}
 	location := time.UTC
 	if filter.TimeZone != "" {
@@ -46,7 +50,7 @@ func ProjectFrozenHistoricalMRReport(history MySQLMongoProjectHistory, filter do
 	dates := make(map[string]int)
 	for _, row := range history.MR {
 		if _, found := slices.BinarySearch(history.IssueIDs, row.IssueID); row.ProjectID != history.ProjectID || !found {
-			return zero, errors.New("historical MR observation is outside the verified Issue roster")
+			return zero, fmt.Errorf("%w: historical MR observation is outside the verified Issue roster", ErrFrozenHistoricalMRArchive)
 		}
 		mr := domain.MRDeliveryState{IssueID: row.IssueID}
 		if row.State.Valid {

@@ -37,7 +37,9 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 		t.Fatal("report settlement requires an absolute native Runner fixture binary")
 	}
 	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "1s")
-	f.recommissionRunnerSession = "afr_" + rand.Text() + rand.Text()
+	if f.recommissionRunnerSession == "" {
+		t.Fatal("report settlement requires the fixture Runner session to survive the return")
+	}
 	var witnessed []byte
 	seed := func(t *testing.T, stores scyllaRunStores) domain.Run {
 		return f.seedNativeHandoffWorkflow(t, stores, scyllaReportRunnerWorkflow())

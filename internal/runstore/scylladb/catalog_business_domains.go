@@ -35,6 +35,10 @@ func extendBusinessDomainCatalogPlan(base []catalogMigration) ([]catalogMigratio
 		(len(base) != catalogMySQLIssueDispatchVersion || base[len(base)-1].Filename != mysqlIssueDispatchCatalogFile) {
 		return nil, errors.New("unsupported ScyllaDB business domain catalog predecessor")
 	}
+	return appendBusinessDomainCatalogRelease(base)
+}
+
+func appendBusinessDomainCatalogRelease(base []catalogMigration) ([]catalogMigration, error) {
 	statement, ok := strings.CutSuffix(strings.TrimSpace(businessDomainCatalogCQL), ";")
 	if !ok || strings.Contains(statement, ";") ||
 		!strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS @keyspace@."+businessDomainTable+" (") {

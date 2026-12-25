@@ -193,3 +193,55 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 停止专用 Worker 并锁定运行账号后，对返回的 MySQL 候选库恢复持久停写。以独立读账号执行 `migration-scylladb-return-post-write-audit`，同时提供报表格式 5 和独立校验的 SQL 056 授权回执 SHA-256。命令在三库围栏下复核原历史、Runner 归档、Insight 观测及当前数据，只接受项目名称列的授权变更。已过期的 Worker 心跳随回执留存。
 
 候选 `62884e6f` 通过三库专项。稳定的候选快照产生相同审计回执。活跃 Worker、解除持久停写、未经授权的项目 JSON 修改和 Insight 用量变化均被拒绝，恢复原内容后重放一致。MongoDB 历史 HTTP 同提交通过。普通业务启写、回写 ScyllaDB 和在线汇总继续验收。 [写后审计回执](scylladb-report-return-post-write-51822080742-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51822080742)
+
+### 回写原 ScyllaDB 项目
+
+报表格式 5 回写复用封存的格式 4 原生快照及独立 SQL 056 审计回执。保持两套 MySQL 停写，由 ScyllaDB 数据库管理员安装 v27 恢复目录。专用恢复账号以条件提交应用唯一获准的项目名称。准备与提交日志绑定同一审计摘要，复核时按原项目行重算全部封存历史。撤销恢复账号后，以独立只读角色复现提交回执。
+
+候选 aacca503 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过报表格式 5 的项目名称回写。v27 恢复目录安装后，错审计摘要被拒绝，专用账号无法修改封存围栏。实际回写只推进一个项目版本。撤销恢复账号后，独立读回与重复提交回执一致，原报表和 Insight 历史仍匹配封存。MongoDB 历史 HTTP 同提交通过。普通 ScyllaDB API 启写及报表在线汇总继续验收。 [回写回执](scylladb-report-return-restore-51823874901-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51823874901) [旧版回迁兼容验收](https://github.com/bingocatlion/agent-task/actions/runs/51823923967)
+
+### 原 ScyllaDB 的普通执行恢复
+
+v28 与 v29 复用原有目录版本。原生封存格式由独立回迁授权和原源端围栏确定。专用 Worker 在两套 MySQL 停写锁内验证原档案。原 Runner 已离线时，按原会话、归属和任务范围校验新的有效心跳。普通 API 和 Worker 只在 v29 决议、角色权限与封存校验均通过后启动。
+
+候选 425b3f84 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上完成报表格式 5 的 v28 Worker 恢复和 v29 普通运行。已封存为离线的 Runner 用原会话续期，真实 Runner 完成脚本与清理。普通 API 读回封存前的原 Run，并通过新派发、HTTP 审批、产物、运行中取消及重启后原 ID 重放。两套 MySQL 任一失去持久停写均拒绝启动。额外授予 v29 权限时，API 在监听和心跳前退出。
+
+业务域在线汇总、整仓覆盖率和最终集成制品继续验收。 [普通运行回执](scylladb-report-return-runtime-51835276155-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51835276155)
+
+### 普通运行后的业务域汇总
+
+v29 普通运行沿用回切目录和裁决表。现有业务域读取器要求已安装项目归属历史、Run 清册、MR Tracker 回执和 Insight 来源目录。回切目录和已发布的业务域迁移使用了重叠的版本区间。已有普通目录、Issue 导入目录和 v29 回切目录各自保留既有迁移摘要和启动方式。
+
+使用 `mantis-execution -db-driver=scylladb -db-action=plan-scylladb-cutover-business-report` 预检 v29 实例。该命令复用 v29 API 启动的独立审核账号、API 账号、裁决摘要和两套 MySQL 只读连接。在两库停写和实际 ScyllaDB 目录通过验证后，返回已应用的 29 条记录以及 v30 至 v42 的 13 条待执行迁移及各自的 CQL 摘要。命令仅生成清单，无数据库写入或心跳。候选 `b64629ca` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过，错误的裁决摘要在启动前被拒绝，MongoDB 历史 Insight 兼容同提交通过。 [目录预检回执](scylladb-cutover-business-report-catalog-51839928558-receipt.json)
+
+v30 目录使用 `install-scylladb-cutover-business-domains` 显式安装。保持两套 MySQL 停写，先关闭 API 和 Worker、锁定这两个 CQL 登录并排空会话，再由数据库管理员安装。每一步核对既有裁决、原表身份、数据库角色与持久停写，并用迁移账本保留相同批次的恢复点。安装后关闭管理员登录，使用独立审计账号执行 `verify-scylladb-cutover-business-domains` 读回同一回执。重新启用原 API 与 Worker 时，通过 `MANTIS_EXECUTION_SCYLLADB_CUTOVER_RUNTIME_BUSINESS_DOMAIN_CATALOG_SHA256` 提供独立复核的回执正文（含末尾换行）的 SHA-256。候选 `cedebf78` 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上通过安装重放、独立复核和普通运行重启。缺少摘要或摘要错误时拒绝启动。 [v30 安装回执](scylladb-cutover-v30-report-directory-51843498847-receipt.json)
+
+以独立核对的 v30 回执为前置，运行 `install-scylladb-cutover-business-scope` 安装 v31 至 v33，运行 `verify-scylladb-cutover-business-scope` 独立复核，并在重新启写前将同一环境变量切换为 v33 回执摘要。项目清册与需求清册从各自权威记录回填，独立检查每条既有记录和分桶覆盖。启写前为 API 增授业务域目录、归属审计、归属候选、项目清册和需求清册五张表的 `MODIFY`，Worker 沿用其原权限。正常项目和需求新增会更新清册。v33 开放业务域管理与项目归属审计，业务域聚合报表仍需取得完整的运行、MR 和 Insight 证据。
+
+以独立核对的 v33 回执为前置，运行 `install-scylladb-cutover-insight` 安装 v34 至 v38。离线初始化 Insight 历史序列与项目来源清册，运行 `verify-scylladb-cutover-insight` 核对来源、分桶与迁移回执，再将运行环境的回执摘要切换为 v38。API 增授 Insight 来源、来源哈希、按项目来源及项目来源清册四张表的 `MODIFY`。v38 允许使用当前项目权限注册新来源，并按来源上报、重放、撤销与保留已收记录。旧来源凭据留在原冻结档案；新增记录与归档记录的联合聚合继续按现有权限方案接入。
+
+v38 的原生进程覆盖率复验完成。报告阶段使用认证 ScyllaDB、两套 MySQL 和真实 Runner，安装、上报、重放、撤销和重启断言通过，夹具已清理。专项采集确认 v38 安装函数覆盖 4/6 条语句，维护命令入口覆盖 26/32 条。整仓覆盖率另行验收。 [专项覆盖率回执](scylladb-cutover-v38-coverage-51847679325-receipt.json)
+
+`install-scylladb-cutover-native-report` 和 `verify-scylladb-cutover-native-report` 使用独立核对的 v38 回执安装并复核 v39 至 v42。迁入 Run 的坐标、项目、操作标识和原始来源从已批准的归档提取，并用原发布回执和 Run 别名复核。通过核对的迁入 Run 保留原 ID，与原生 Run 分开计入各自清册。迁入记录缺失、漂移或夹带未批准来源时拒绝回填。原生 Run 清册覆盖旧命令与新增命令；MR 发现、观测和 Tracker 使用正式原生目录。启写需要 v42 回执摘要及新的限定表授权。归档和原生事实的联合聚合需要单独验收。
+
+v42 首次真库复验完成安装、独立核验、API 和 Worker 重启及清册回填。最后一个 Runner 重启步骤因夹具未传入原绑定配置而退出，夹具清理完成。复验补回原启动配置，继续核对原 Runner ID，并执行新的真实运行及审批。 [首轮作业](https://github.com/bingocatlion/agent-task/actions/runs/51850306209/job/160301306068)
+
+回填前先用已批准的原始 Run 和 Issue 清册核对迁入记录的归属。普通目录的 Run 回填会拒绝带 MySQL 来源的命令，原生 Issue 读取也会拒绝已有迁入尝试的需求。回切目录需要以核验后的原始清册区分迁入事实与新增原生事实：已证明的迁入事实保留原身份并从历史来源计入，迁入记录与清册不符时拒绝整次回填或读取。新增原生记录沿用现有清册和 Tracker 检查。同一 Issue 同时含迁入和原生尝试时，两者均须核验，且保留各自的 Run ID。
+
+v42 的 API 初始化从封存的备份恢复已核对的导入命令坐标，把它们按原项目关联到 Run 清册读取器。读取前后核对当前业务域和项目权限、回切裁决、Run 清册物理表及对应项目的导入命令。对原归档项目同时重新校验原发布、来源证明、Issue 导入清册及终态审批。普通库的导入围栏仍由通用入口检查。真库用例核对真实 Runner 的新运行能进入授权范围内的清册、导入 Run 与内部地址均从原生清册排除，跨业务域请求被拒绝。联合报表仍须组合已核验的原归档和原生 MR、Run、Insight。
+
+清册读取同一授权项目时，原生 Run 和迁入 Run 保留各自的记录。迁入 Run 从原发布批次读取，核对别名、归档图和头部摘要，以及原 Run 数量。原生 Run 继续从当前清册核对。源端已删除 Run 和封存的派发键只保留审计作用。两组 Run 均使用原始 ID，内部派生地址不计入报表。
+
+同一请求以所选 ScyllaDB 的当前账号、项目和业务域权限确定范围。冻结 MR、原需求和历史 Insight 仍从独立校验的归档获取。新数据来自运行、提供方回执和来源权威。合并候选通过原项目、仓库、提供方 MR 标识及记录来源关联。Insight 通过原来源和执行幂等标识关联。重复证据只计一次。遇到无法验证的覆盖范围或互相冲突的事实时，返回报表不可用。原生和归档证据一起进入现有聚合器，返回前重查范围权限和版本。
+
+报表的 Insight 读取器现可接收已核验的 v42 回切授权。在同一范围内读取冻结的原项目观测和当前来源的已接收观测，结束时间沿用同一个闭区间。只有同源记录键、执行键和报表字段均相同的重放才合并。不同来源可各自使用相同的外部执行 ID。读取完成后重查冻结证明、来源版本和业务域权限。真库用例覆盖归档与撤销后仍保留的已接收观测、只读查看、窗口边界和跨业务域拒绝。
+
+验收使用同一个有历史归档且有切换后新任务的项目，分别核对完整趋势、只读成员、跨项目拒绝、来源撤权、归档漂移和重启后的读取。补齐业务领域证据之前，执行回切回执只确认普通执行链路。
+
+v42 的常规 API 现把原项目的归档 Run、当前 Issue 和原生 Run 交给同一报表计算。既有 Issue 的归档派发与新增派发分别核对。归档 MR 保留原项目、原需求和提供方键。只有同项目、同需求、同仓库且终态一致的原生观测才可与之合并。归档合并事实贡献趋势和合并总数，交付归属继续使用当前尝试的提供方回执。只读查看、跨业务域拒绝和 API 重启后复读纳入真库验收。
+
+Runner 配置补齐后的首轮复验在 v33 节点重开后终止于心跳查询。测试现在每次主动重启数据库都关闭旧的审计连接，并重新建立认证 TLS 连接后查询。心跳状态及权限断言沿用原验收条件。 [首轮重启复验](https://github.com/bingocatlion/agent-task/actions/runs/51853129960/job/160310418589)
+
+原生进程覆盖门禁要求同一提交带有 v42 Run 清册、Insight 联合读取和正式报表 HTTP 的通过回执。冻结报表的 HTTP 验收服务通过 SIGTERM 正常退出，以便记录真实请求的覆盖率和验证关闭行为。Platform 仅归并同一提交、同工具链的已核验覆盖资料。整仓 84.8% 阈值保持不变。
+
+真实 MySQL 与认证 TLS ScyllaDB 复验已完成 v42 安装和独立核验。API 启动成功，Worker 在发布心跳前因共享初始化要求 API 的封存报表授权而退出。报表初始化现由 API 独立完成，Worker 使用自身角色运行日历与 MR 观察。完整 HTTP 报表、Runner 结算和清理仍待同批复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51856099219/job/160319987721)

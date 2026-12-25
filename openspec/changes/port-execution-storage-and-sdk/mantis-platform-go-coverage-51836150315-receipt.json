@@ -1,0 +1,74 @@
+{
+  "status": "whole-repository-go-statement-coverage-below-threshold",
+  "run_id": 51836150315,
+  "source_commit": "93c870abbe1a9b4fe49f96189576960c59643a48",
+  "job_id": 160268527232,
+  "job_url": "https://github.com/bingocatlion/agent-task/actions/runs/51836150315/job/160268527232",
+  "covered_statements": 136010,
+  "total_statements": 163457,
+  "coverage_percentage": 83.2084,
+  "minimum_percentage": 84.8,
+  "uncovered_statements_needed_at_this_denominator": 2602,
+  "file_coverage_artifact": {
+    "id": 17869242635,
+    "zip_sha256": "72896b6f23bf81d0d25b30a37e28a992873af5d37d4f677ed7f43e7b74f51843",
+    "report_sha256": "ede427baed4c8c69d9ba182457d5db081ecac1e147cc8174d44241b0a0994b77"
+  },
+  "largest_uncovered_packages": [
+    {
+      "package": "agentflow/internal/httpapi",
+      "statements": 40489,
+      "covered": 33800,
+      "missed": 6689
+    },
+    {
+      "package": "agentflow/internal/runstore/scylladb",
+      "statements": 27107,
+      "covered": 21355,
+      "missed": 5752
+    },
+    {
+      "package": "agentflow/internal/runstore/mongodb",
+      "statements": 16168,
+      "covered": 12912,
+      "missed": 3256
+    },
+    {
+      "package": "agentflow/internal/repo",
+      "statements": 17483,
+      "covered": 15049,
+      "missed": 2434
+    },
+    {
+      "package": "agentflow/internal/executionstorage",
+      "statements": 9711,
+      "covered": 7474,
+      "missed": 2237
+    },
+    {
+      "package": "agentflow/internal/runtime",
+      "statements": 12145,
+      "covered": 10134,
+      "missed": 2011
+    },
+    {
+      "package": "agentflow/internal/engine",
+      "statements": 10517,
+      "covered": 9048,
+      "missed": 1469
+    },
+    {
+      "package": "agentflow/internal/runner",
+      "statements": 4502,
+      "covered": 3738,
+      "missed": 764
+    }
+  ],
+  "comparison": {
+    "source_commit_prefix": "65276ebd",
+    "run_id": 51730199718,
+    "total_statements": 162508,
+    "covered_statements": 135299
+  },
+  "scope": "Go statement gate for the exact source commit. Database component jobs and the ARM64 report return profiles contributed through the same Platform run. This is not a physical capacity result."
+}

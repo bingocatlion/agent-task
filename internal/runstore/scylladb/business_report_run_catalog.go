@@ -26,10 +26,12 @@ var errBusinessReportRunLimit = apperr.New(apperr.Unavailable, "项目超出单�
 
 // BusinessReportRunCatalogSnapshot covers original Run command coordinates in
 // one current authorized project. Seals and deletions remain represented.
-// A command's presence does not establish its delivery or provider evidence.
+// ArchivedRuns contains settled roots from the verified cutover import.
+// Provider attribution is evaluated separately.
 type BusinessReportRunCatalogSnapshot struct {
-	ProjectID string
-	Runs      []BusinessReportRunRevision
+	ProjectID    string
+	Runs         []BusinessReportRunRevision
+	ArchivedRuns []BusinessReportRunRevision
 }
 
 type BusinessReportRunRevision struct {
@@ -41,6 +43,7 @@ type BusinessReportRunCatalogRepo struct {
 	keyspace string
 	scopes   *BusinessReportScopesRepo
 	runs     *RunsRepo
+	cutover  *cutoverReportRunAuthority
 }
 
 func OpenBusinessReportRunCatalogRepo(ctx context.Context, session *gocql.Session, keyspace string) (*BusinessReportRunCatalogRepo, error) {
@@ -52,7 +55,11 @@ func OpenBusinessReportRunCatalogRepo(ctx context.Context, session *gocql.Sessio
 	if err != nil {
 		return nil, errors.Join(errBusinessReportRunCatalog, err)
 	}
-	return &BusinessReportRunCatalogRepo{keyspace: keyspace, scopes: scopes, runs: runs}, nil
+	cutover, err := cutoverReportAuthority(ctx, session, keyspace)
+	if err != nil {
+		return nil, err
+	}
+	return &BusinessReportRunCatalogRepo{keyspace: keyspace, scopes: scopes, runs: runs, cutover: cutover}, nil
 }
 
 type businessReportRunHead struct {
@@ -84,13 +91,27 @@ func (r *BusinessReportRunCatalogRepo) ReadBusinessReportRunCatalog(ctx context.
 	if err != nil {
 		return zero, err
 	}
+	var archived []BusinessReportRunRevision
+	if r.cutover != nil {
+		original, err := r.cutover.readOriginalRuns(ctx, projectID)
+		if err != nil {
+			return zero, err
+		}
+		archived = make([]BusinessReportRunRevision, 0, len(original))
+		for _, value := range original {
+			run := value.run
+			archived = append(archived, BusinessReportRunRevision{
+				RunID: run.ID, IssueID: run.ExecutionContext.IssueID, Status: run.Status, State: commandActive, Version: value.version,
+			})
+		}
+	}
 	if err := r.revalidateProject(ctx, projectID, before); err != nil {
 		return zero, err
 	}
 	if err := r.scopes.revalidateBusinessReportScope(ctx, selection, actor, scope); err != nil {
 		return zero, err
 	}
-	result := BusinessReportRunCatalogSnapshot{ProjectID: projectID, Runs: make([]BusinessReportRunRevision, 0, len(before))}
+	result := BusinessReportRunCatalogSnapshot{ProjectID: projectID, Runs: make([]BusinessReportRunRevision, 0, len(before)), ArchivedRuns: archived}
 	for _, run := range before {
 		result.Runs = append(result.Runs, run.result)
 	}
@@ -107,7 +128,7 @@ func (r *BusinessReportRunCatalogRepo) readProjectWithBudget(ctx context.Context
 	// The offline import claim precedes every staging write and remains in
 	// the keyspace across reverse and restore. Those historical publishers
 	// do not contribute to this native census, even after recommissioning.
-	if err := RequireMySQLScyllaRuntimeAllowed(ctx, r.runs.session, r.keyspace); err != nil {
+	if err := r.checkProjectRunAuthority(ctx, projectID); err != nil {
 		return nil, errors.Join(errBusinessReportRunCatalog, err)
 	}
 	reserve := func(count int64) error {
@@ -145,10 +166,17 @@ func (r *BusinessReportRunCatalogRepo) readProjectWithBudget(ctx context.Context
 	return result, nil
 }
 
+func (r *BusinessReportRunCatalogRepo) checkProjectRunAuthority(ctx context.Context, projectID string) error {
+	if r.cutover != nil {
+		return r.cutover.checkProject(ctx, projectID)
+	}
+	return RequireMySQLScyllaRuntimeAllowed(ctx, r.runs.session, r.keyspace)
+}
+
 func (r *BusinessReportRunCatalogRepo) readCommand(ctx context.Context, projectID, address string) (businessReportRunHead, error) {
 	var zero businessReportRunHead
 	command, err := r.runs.readCommandHeader(ctx, address)
-	if err != nil || command.projectID != projectID || command.mySQLOrigin != nil {
+	if err != nil || command.projectID != projectID || command.mySQLOrigin != nil || r.cutover != nil && r.cutover.containsImported(projectID, address) {
 		return zero, errors.Join(errBusinessReportRunCatalog, err)
 	}
 	if command.state == commandActive {
@@ -167,7 +195,7 @@ func (r *BusinessReportRunCatalogRepo) revalidateProject(ctx context.Context, pr
 	if err != nil || !maps.Equal(before, after) {
 		return errors.Join(errBusinessReportRunCatalog, err)
 	}
-	if err := RequireMySQLScyllaRuntimeAllowed(ctx, r.runs.session, r.keyspace); err != nil {
+	if err := r.checkProjectRunAuthority(ctx, projectID); err != nil {
 		return errors.Join(errBusinessReportRunCatalog, err)
 	}
 	return nil

@@ -1,0 +1,76 @@
+name: Mantis ScyllaDB historical report archive QA
+
+on:
+  push:
+    branches: [codex/mantis-scylla-report-history-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  report-history:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: dc11586e776aeffa954c8cc3275cdbff2ee32272
+      SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
+      MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded frontend with the pinned WASM toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          tools="$RUNNER_TEMP/mantis-wasm-tools"
+          mkdir -p "$tools"
+          (
+            cd "$tools"
+            archive=wasm-bindgen-0.2.130-aarch64-unknown-linux-musl.tar.gz
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$archive" -o "$archive"
+            printf '%s  %s\n' 99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d "$archive" | sha256sum -c -
+            tar -xzf "$archive" --strip-components=1
+            test "$("$tools/wasm-bindgen" --version)" = 'wasm-bindgen 0.2.130'
+          )
+          export PATH="$tools:$PATH"
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+          make mantis-execution-web
+      - name: Verify archive proofs and CLI flags
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^TestMySQLScyllaReportHistory'
+          go test -mod=readonly -p=2 -count=1 -v ./cmd/agentflow -run '^TestMySQLScyllaMigrationCLIRequiresExactScope$'
+      - name: Verify the frozen MySQL archive on authenticated TLS ScyllaDB
+        shell: bash
+        run: |
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/arm64
+          work="$RUNNER_TEMP/scylla-report-history"
+          mkdir -p "$work"
+          docker pull --platform linux/arm64 "$SCYLLA_IMAGE"
+          docker pull --platform linux/arm64 "$MYSQL_IMAGE"
+          go build -mod=readonly -p=2 -o "$work/mantis-execution" ./cmd/agentflow
+          go test -mod=readonly -p=2 -c -o "$work/agentflow.test" ./cmd/agentflow
+          printf 'source_commit=%s\n' "$SOURCE_COMMIT" > "$work/provenance.txt"
+          (cd "$work" && sha256sum mantis-execution agentflow.test) >> "$work/provenance.txt"
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history \
+            "$work/mantis-execution" "$work/agentflow.test" "$work/fixture"
+          grep -F 'SCYLLA_REPORT_HISTORY verified original Issue, MR repository anchor and Insight rows' "$work/fixture/test.log"
+          grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture/cleanup.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: scylla-report-history-receipts
+          path: |
+            ${{ runner.temp }}/scylla-report-history/provenance.txt
+            ${{ runner.temp }}/scylla-report-history/fixture/*.log

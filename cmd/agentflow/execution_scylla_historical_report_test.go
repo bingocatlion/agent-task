@@ -46,7 +46,7 @@ func seedScyllaHistoricalReportViewer(t *testing.T, f mysqlScyllaHandoffFixture)
 	f.query(t, "UPDATE "+f.table("projects")+" SET members=? WHERE project_id=?", []byte(members), myScyllaFixtureProject)
 }
 
-func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture, stage []byte) func(bool) {
+func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture, stage []byte) func(bool, bool) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "verified-stage.json")
 	if err := os.WriteFile(path, stage, 0o600); err != nil {
@@ -89,7 +89,9 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	owner := sign(myScyllaFixtureUser, myScyllaFixtureActor)
 	viewer := sign(scyllaHistoricalViewer, scyllaHistoricalViewerLogin)
 	const reportPath = "/api/business-domain-report/historical-mr"
+	const insightPath = "/api/business-domain-report/historical-insight"
 	const window = "&from=2026-10-03T09:01:02.345Z&to=2026-10-03T09:01:02.345Z&timeZone=Pacific%2FHonolulu"
+	const insightWindow = "&from=2026-10-12T11:12:13.654Z&to=2026-10-12T11:12:13.654Z&timeZone=Etc%2FGMT%2B12"
 	query := "?projectId=" + myScyllaFixtureProject
 	request := func(method, route, session string, status int) []byte {
 		t.Helper()
@@ -111,7 +113,8 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 		if err != nil || response.StatusCode != status {
 			t.Fatalf("historical API for %s returned status %d, want %d: %v", method, response.StatusCode, status, err)
 		}
-		if method == http.MethodGet && strings.HasPrefix(route, reportPath) && response.Header.Get("Cache-Control") != "no-store" {
+		if method == http.MethodGet && (strings.HasPrefix(route, reportPath) || strings.HasPrefix(route, insightPath)) &&
+			response.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("historical response permits caching frozen permissions")
 		}
 		return body
@@ -139,12 +142,41 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	request(http.MethodGet, "/api/business-domain-report", owner, http.StatusNotFound)
 	read(owner)
 	read(viewer)
-	return func(available bool) {
+	readInsight := func(session, window string, executions int, tokens int64) {
 		t.Helper()
-		if available {
+		body := request(http.MethodGet, insightPath+query+window, session, http.StatusOK)
+		var report domain.BusinessHistoricalInsightReport
+		if err := json.Unmarshal(body, &report); err != nil || report.Scope != domain.FrozenSourceInsightReportScope ||
+			report.ProjectID != myScyllaFixtureProject || report.SourceCount != 2 || report.ExecutionCount != executions || report.TotalTokens != tokens {
+			t.Fatalf("historical Insight totals did not match the complete original census: %+v %v", report, err)
+		}
+		if executions == 1 && !slices.Equal(report.Trend, []domain.BusinessHistoricalInsightPoint{{Date: "2026-10-11", Executions: 1, Tokens: 19}}) ||
+			executions == 0 && len(report.Trend) != 0 {
+			t.Fatal("historical Insight trend did not honor the exact window and time zone")
+		}
+		for _, private := range []string{fixtureOriginalInsightSource, fixtureUnusedInsightSource, "handoff-record", "sourceRosterSha256"} {
+			if bytes.Contains(body, []byte(private)) {
+				t.Fatal("historical Insight HTTP disclosed original identifiers or roster proof")
+			}
+		}
+	}
+	request(http.MethodGet, insightPath+query, "", http.StatusUnauthorized)
+	request(http.MethodGet, insightPath+"?projectId=unrelated-project", viewer, http.StatusForbidden)
+	request(http.MethodPost, insightPath+query, owner, http.StatusMethodNotAllowed)
+	readInsight(owner, insightWindow, 1, 19)
+	readInsight(viewer, insightWindow, 1, 19)
+	readInsight(viewer, "&from=2026-10-12T11:12:13.654000001Z", 0, 0)
+	return func(mrAvailable, insightAvailable bool) {
+		t.Helper()
+		if mrAvailable {
 			read(owner)
 		} else {
 			request(http.MethodGet, reportPath+query+window, owner, http.StatusServiceUnavailable)
+		}
+		if insightAvailable {
+			readInsight(owner, insightWindow, 1, 19)
+		} else {
+			request(http.MethodGet, insightPath+query+insightWindow, owner, http.StatusServiceUnavailable)
 		}
 	}
 }

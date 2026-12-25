@@ -78,7 +78,39 @@ func WithFrozenMySQLMongoInsightCoverage(ctx context.Context, source *sql.DB, pr
 	history MySQLMongoOfflineHistory, includeRoster bool,
 	consume func(MySQLMongoProjectExportPlan, MySQLMongoFrozenInsightCoverage, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
 ) error {
-	if !history.Insight || consume == nil {
+	if consume == nil {
+		return errors.New("frozen Insight coverage requires a verified dated execution archive")
+	}
+	return withFrozenMySQLInsightCoverage(ctx, source, projectID, sourceIdentity, sourceSHA, history, includeRoster,
+		func(snapshot MySQLMongoProjectSnapshot, coverage MySQLMongoFrozenInsightCoverage, roster []MySQLMongoFrozenInsightSource,
+			checkFence func(context.Context) error,
+		) error {
+			return consume(snapshot.Plan, coverage, roster, checkFence)
+		})
+}
+
+// WithFrozenMySQLInsightArchive verifies complete Insight coverage while
+// keeping the same source snapshot available to an independent store reader.
+func WithFrozenMySQLInsightArchive(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	history MySQLMongoOfflineHistory,
+	consume func(MySQLMongoProjectSnapshot, MySQLMongoFrozenInsightCoverage, func(context.Context) error) error,
+) error {
+	if consume == nil {
+		return errors.New("frozen Insight coverage requires a verified dated execution archive")
+	}
+	return withFrozenMySQLInsightCoverage(ctx, source, projectID, sourceIdentity, sourceSHA, history, false,
+		func(snapshot MySQLMongoProjectSnapshot, coverage MySQLMongoFrozenInsightCoverage, _ []MySQLMongoFrozenInsightSource,
+			checkFence func(context.Context) error,
+		) error {
+			return consume(snapshot, coverage, checkFence)
+		})
+}
+
+func withFrozenMySQLInsightCoverage(ctx context.Context, source *sql.DB, projectID, sourceIdentity, sourceSHA string,
+	history MySQLMongoOfflineHistory, includeRoster bool,
+	consume func(MySQLMongoProjectSnapshot, MySQLMongoFrozenInsightCoverage, []MySQLMongoFrozenInsightSource, func(context.Context) error) error,
+) error {
+	if !history.Insight {
 		return errors.New("frozen Insight coverage requires a verified dated execution archive")
 	}
 	return withFrozenMySQLMongoProjectExportSession(ctx, source, projectID, sourceIdentity, sourceSHA, true, history,
@@ -94,7 +126,7 @@ func WithFrozenMySQLMongoInsightCoverage(ctx context.Context, source *sql.DB, pr
 			if err != nil {
 				return err
 			}
-			return consume(snapshot.Plan, coverage, roster, checkFence)
+			return consume(snapshot, coverage, roster, checkFence)
 		})
 }
 

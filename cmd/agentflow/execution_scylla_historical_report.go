@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func runScyllaFrozenHistoricalReportAPI(ctx context.Context, address, certPath, 
 	if secret == "" {
 		return errors.New("ScyllaDB historical MR API requires the configured execution session secret")
 	}
-	approved, err := readScyllaHistoricalReportStage(strings.TrimSpace(os.Getenv(scyllaHistoricalReportReceiptEnv)),
+	approved, insight, err := readScyllaHistoricalReportStage(strings.TrimSpace(os.Getenv(scyllaHistoricalReportReceiptEnv)),
 		strings.TrimSpace(os.Getenv(scyllaHistoricalReportSHAEnv)))
 	if err != nil {
 		return err
@@ -66,8 +67,8 @@ func runScyllaFrozenHistoricalReportAPI(ctx context.Context, address, certPath, 
 	}
 	startup, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	reports, accounts, err := scylladb.OpenFrozenHistoricalMRReports(startup, mysqlScyllaCandidateConfig(cfg),
-		os.Getenv(scyllaOfflineVerifyPasswordEnv), approved, openMySQLScyllaSource)
+	reports, accounts, err := scylladb.OpenFrozenHistoricalReports(startup, mysqlScyllaCandidateConfig(cfg),
+		os.Getenv(scyllaOfflineVerifyPasswordEnv), approved, insight, openMySQLScyllaSource)
 	if err != nil {
 		return sanitizeMySQLScyllaError("ScyllaDB historical MR API startup", err)
 	}
@@ -78,32 +79,55 @@ func runScyllaFrozenHistoricalReportAPI(ctx context.Context, address, certPath, 
 	if err != nil {
 		return err
 	}
+	if insight != nil {
+		insightHandler, err := httpapi.NewHistoricalInsightReportHandler(accounts, reports, secret)
+		if err != nil {
+			return err
+		}
+		routes := http.NewServeMux()
+		routes.Handle("/api/business-domain-report/historical-mr", handler)
+		routes.Handle("/api/business-domain-report/historical-insight", insightHandler)
+		handler = routes
+	}
 	return serveHistoricalReportHTTP(ctx, address, "ScyllaDB historical MR API", handler, tlsConfig)
 }
 
-func readScyllaHistoricalReportStage(path, approvedSHA string) (scylladb.MySQLScyllaProjectReceipt, error) {
+func readScyllaHistoricalReportStage(path, approvedSHA string) (scylladb.MySQLScyllaProjectReceipt, *scylladb.MySQLScyllaFrozenInsightVerification, error) {
 	var zero scylladb.MySQLScyllaProjectReceipt
 	if path == "" || len(approvedSHA) != 64 {
-		return zero, errors.New("ScyllaDB historical MR API requires its approved stage file and SHA-256")
+		return zero, nil, errors.New("ScyllaDB historical MR API requires its approved stage file and SHA-256")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return zero, errors.New("could not open the ScyllaDB historical report stage file")
+		return zero, nil, errors.New("could not open the ScyllaDB historical report stage file")
 	}
 	defer file.Close()
 	const maxSize = 64 << 10
 	body, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	digest := sha256.Sum256(body)
 	if err != nil || len(body) > maxSize || hex.EncodeToString(digest[:]) != approvedSHA {
-		return zero, errors.New("ScyllaDB historical report stage differs from the approved SHA-256")
+		return zero, nil, errors.New("ScyllaDB historical report stage differs from the approved SHA-256")
 	}
-	var receipt scylladb.MySQLScyllaProjectReceipt
-	if err := json.Unmarshal(body, &receipt); err != nil {
-		return zero, errors.New("ScyllaDB historical report stage file is malformed")
+	var shape struct{ Stage json.RawMessage }
+	if err := json.Unmarshal(body, &shape); err != nil {
+		return zero, nil, errors.New("ScyllaDB historical report stage file is malformed")
 	}
-	exact, err := json.Marshal(receipt)
+	var stage scylladb.MySQLScyllaProjectReceipt
+	var insight *scylladb.MySQLScyllaFrozenInsightVerification
+	var report any = &stage
+	if len(shape.Stage) != 0 {
+		insight = new(scylladb.MySQLScyllaFrozenInsightVerification)
+		report = insight
+	}
+	if err := json.Unmarshal(body, report); err != nil {
+		return zero, nil, errors.New("ScyllaDB historical report stage file is malformed")
+	}
+	exact, err := json.Marshal(report)
 	if err != nil || !bytes.Equal(body, append(exact, '\n')) {
-		return zero, errors.New("ScyllaDB historical report stage file must be the exact independent CLI receipt")
+		return zero, nil, errors.New("ScyllaDB historical report stage file must be the exact independent CLI receipt")
 	}
-	return receipt, nil
+	if insight != nil {
+		stage = insight.Stage
+	}
+	return stage, insight, nil
 }

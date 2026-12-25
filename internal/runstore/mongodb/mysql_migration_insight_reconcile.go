@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/insightstore"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -33,7 +34,7 @@ func reconcileInsightAliasSnapshot(ctx context.Context, executions *mongo.Collec
 	proofs map[string]MySQLMongoInsightProvisionReceipt, snapshot *json.Encoder,
 ) (MySQLMongoInsightReconciledMetrics, error) {
 	var zero MySQLMongoInsightReconciledMetrics
-	archived, err := projectFrozenInsightReport(proposal.ProjectID, domain.AnalyticsFilter{Grain: "all", TimeZone: "UTC"},
+	archived, err := executionstorage.ProjectFrozenInsightReport(proposal.ProjectID, domain.AnalyticsFilter{Grain: "all", TimeZone: "UTC"},
 		stage.proof.history.Insight, original.Coverage)
 	if err != nil {
 		return zero, err

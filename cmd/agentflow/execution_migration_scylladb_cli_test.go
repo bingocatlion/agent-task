@@ -40,6 +40,7 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaIdentityAction, "-db-project cannot be used", []string{"-db-project=project"}},
 		{migrationScyllaVerifyAction, "-db-cutover-runtime-role cannot be used", []string{"-db-cutover-runtime-role=role"}},
 		{migrationScyllaStageAction, "-db-mongodb-candidate-database cannot be used", []string{"-db-mongodb-candidate-database=other"}},
+		{migrationScyllaStageAction, "-db-scylladb-frozen-insight-coverage cannot be used", []string{"-" + scyllaFrozenInsightFlag}},
 		{migrationScyllaVerifyAction, "does not accept positional arguments", []string{"extra"}},
 		{"status", "-db-scylladb-* flags require", []string{"-" + scyllaSourceIdentityFlag + "=digest"}},
 	} {
@@ -176,9 +177,9 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 }
 
 func (cli *mysqlScyllaFixtureCLI) run(ctx context.Context, action string, intent scylladb.MySQLScyllaProjectMigration,
-	source string,
+	source string, options ...string,
 ) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, cli.binary, mysqlScyllaFixtureArgs(action, intent)...)
+	cmd := exec.CommandContext(ctx, cli.binary, append(mysqlScyllaFixtureArgs(action, intent), options...)...)
 	cmd.Dir, cmd.Env = cli.workdir, cli.environment(action, source)
 	return cli.output(cmd)
 }

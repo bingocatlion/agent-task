@@ -184,7 +184,7 @@ func (r *FrozenInsightReportsRepo) HistoricalInsightReport(ctx context.Context, 
 		_ []executionstorage.MySQLMongoFrozenInsightSource,
 	) error {
 		var err error
-		out, err = projectFrozenInsightReport(projectID, filter, stage.proof.history.Insight, coverage)
+		out, err = executionstorage.ProjectFrozenInsightReport(projectID, filter, stage.proof.history.Insight, coverage)
 		return err
 	})
 	if err != nil {

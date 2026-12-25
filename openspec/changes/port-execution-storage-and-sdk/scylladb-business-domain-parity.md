@@ -139,3 +139,5 @@ bb44a081 的认证 ScyllaDB 与 MongoDB 专项通过。ScyllaDB 按原项目输�
 `migration-scylladb-report-cutover-approve` 沿用切换预检的参数。用 `-db-scylladb-report-cutover-preflight-sha256` 提供预检输出的完整字节摘要。命令持有与中止操作共用的原 MySQL 决策锁，重算两库证据，再向候选迁移账本追加一条批准。两个相同请求返回原回执。源库数据与批准摘要不符时拒绝操作，新的预检摘要也不能覆盖已有批准。
 
 `migration-scylladb-report-cutover-approval-verify` 使用同一组参数。它以独立账号读回批准记录，并重新核对持久停写、原 SQL 行和候选库。批准仍保留中止路径。中止后，账本保留批准供审计，联机批准校验拒绝。正式切换和启写需要独立验收。
+
+3cda1905 在冻结 MySQL 与认证 TLS ScyllaDB RF1 上完成真库验收。两个并发 CLI 请求共写一条记录。独立读回与首次响应完全一致。原仓库时间列发生变化时，旧批准无法验证，新预检也无法替换它。恢复原值后验证通过。Worker 仍拒绝启写，中止后可读回终态并恢复原 MySQL。MongoDB 的历史 Insight HTTP 同提交通过。 [切换批准回执](scylladb-report-cutover-approval-51794206245-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51794206245)

@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [offline-native-family-handoff, offline-native-family-return]
+        scenario: [offline-native-family-handoff, offline-native-family-return, offline-settled-family-return, reverse-native-issue-authorize]
     env:
-      SOURCE_COMMIT: 8598d60956483bc9fcc7684ab5fa24bada27f4b9
+      SOURCE_COMMIT: 65276ebd521b51f9b054195bc3855c42ac2caefc
       SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -101,7 +101,7 @@ jobs:
               .native_family_sql_dedicated_worker_process_verified and
               .native_family_sql_dedicated_worker_business_verified and
               (.native_family_sql_dedicated_worker_business_phases | index("runner-shared") != null and index("dispatch-replayed") != null) and
-              (.files["agentflow/internal/repo/mysql_mongodb_family_child_approval.go"].covered > 0) and
+              (.cli_files["agentflow/internal/repo/mysql_mongodb_family_child_approval.go"].covered > 0) and
               (.cli_files["agentflow/cmd/agentflow/execution_mysql_native_family_runtime.go"].covered > 0) and
               .native_family_mysql_readback_without_authorization and
               (.native_family_sql_runner_daemon_without_authorization == false) and

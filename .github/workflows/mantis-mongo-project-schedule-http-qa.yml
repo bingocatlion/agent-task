@@ -1,0 +1,46 @@
+name: MongoDB project schedule HTTP QA
+on:
+  push:
+    branches: [codex/mantis-mongo-project-schedule-http-qa]
+permissions:
+  contents: read
+jobs:
+  mongodb-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: 1a31c5b5c9b827b3f21f58baee61062ea1976922
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 1a31c5b5c9b827b3f21f58baee61062ea1976922
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22'
+      - name: Build the embedded web assets for the authenticated database fixture
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          rustup toolchain install 1.98.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.98.1
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          npm --prefix chatbot ci --include=dev --no-audit --no-fund
+          npm --prefix chatbot run build
+      - name: Exercise the fixed execution APIs against MongoDB
+        run: |
+          bash e2e/mantis/execution-mongodb-coverage-ci.sh "$RUNNER_TEMP/execution-storage-coverage" http
+      - name: Preserve the fixture verdict and coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: mongodb-project-schedule-authenticated-http
+          path: |
+            ${{ runner.temp }}/execution-storage-coverage/status.txt
+            ${{ runner.temp }}/execution-storage-coverage/provenance.txt
+            ${{ runner.temp }}/execution-storage-coverage/test-summary.json
+            ${{ runner.temp }}/execution-storage-coverage/test-plan.json
+            ${{ runner.temp }}/execution-storage-coverage/coverage.out
+          if-no-files-found: ignore

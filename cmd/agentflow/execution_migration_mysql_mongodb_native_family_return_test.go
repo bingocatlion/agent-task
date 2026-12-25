@@ -517,6 +517,11 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 	t.Log("mongo_native_family_sql_worker_business_phase=dispatch-replayed")
 	middleID := runstore.NativeRunnerChildRunID(original.ID, mysqlFamilyDelegate, 1)
 	leafID := runstore.NativeRunnerChildRunID(middleID, mysqlFamilyDelegate, 1)
+	defer func() {
+		if t.Failed() {
+			reportMySQLNativeFamilyFixtureProgress(t, store, original.ID, middleID, leafID)
+		}
+	}()
 	childWaiting := awaitMySQLNativeFamilyFixtureRun(t, ctx, store, leafID, "waiting", mysqlFamilyGate, "waiting_approval", false)
 	t.Log("mongo_native_family_sql_worker_business_phase=child-waiting-approval")
 	childGate := childWaiting.Nodes[mysqlFamilyGate]
@@ -604,6 +609,42 @@ func verifyMySQLNativeFamilyWorkerBusiness(t *testing.T, ctx context.Context, fi
 		t.Fatal("SQL readback did not find all real Runner tasks")
 	}
 	t.Log("mongo_native_family_sql_worker_business_phase=runner-results")
+}
+
+func reportMySQLNativeFamilyFixtureProgress(t *testing.T, store *repo.Store, rootID, middleID, leafID string) {
+	t.Helper()
+	state := func(status string) string {
+		switch status {
+		case "":
+			return "missing"
+		case "queued", "leased", "pending", "pending_input", "running", "waiting", "waiting_approval",
+			"success", "succeeded", "failed", "canceled", "cancelled", "expired", "skipped":
+			return status
+		default:
+			return "other"
+		}
+	}
+	tasks := store.RunnerTasks()
+	for _, entry := range []struct{ role, id, node string }{
+		{"root", rootID, mysqlFamilyPrepare},
+		{"middle", middleID, mysqlFamilyDelegate},
+		{"leaf", leafID, mysqlFamilyCheck},
+	} {
+		run, _ := store.RunState(entry.id)
+		nodeStatus := ""
+		if node := run.Nodes[entry.node]; node != nil {
+			nodeStatus = node.Status
+		}
+		taskStatus := ""
+		for _, task := range tasks {
+			if task.RunID == entry.id && task.NodeID == entry.node {
+				taskStatus = task.Status
+				break
+			}
+		}
+		t.Logf("mongo_family_api_business_progress=%s:%s:%s:%s generation=%d",
+			entry.role, state(run.Status), state(nodeStatus), state(taskStatus), run.Generation)
+	}
 }
 
 func mysqlNativeFamilyApproveRequest(t *testing.T, ctx context.Context, url, token, runID string, decision domain.HumanDecision) int {

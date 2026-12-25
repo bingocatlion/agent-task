@@ -540,6 +540,12 @@ native_family_worker_start_phase = re.compile(
     r"(invalid-start-refused|process-started|heartbeat-observed|heartbeat-renewed|health-verified)\s*"
 )
 native_family_business_http = []
+native_family_business_progress = []
+native_family_state = r"(missing|queued|leased|pending|pending_input|running|waiting|waiting_approval|success|succeeded|failed|canceled|cancelled|expired|skipped|other)"
+native_family_progress = re.compile(
+    r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_api_business_progress="
+    rf"(root|middle|leaf):{native_family_state}:{native_family_state}:{native_family_state} generation=(\d+)\s*"
+)
 native_family_business_phases = []
 expected_native_family_business_phases = ["worker-ready", "catalog-published", "runner-registered", "runner-shared",
                                           "dispatch-written", "dispatch-replayed",
@@ -649,6 +655,11 @@ with (directory / "test.jsonl").open() as stream:
                 native_family_sql_worker_business += 1
             if native_family_handoff and (match := native_family_worker_start_phase.fullmatch(output)):
                 native_family_worker_start_phases.append(match[1])
+            if native_family_handoff and (match := native_family_progress.fullmatch(output)):
+                kind, run, node, task, generation = match.groups()
+                native_family_business_progress.append(
+                    {"run_kind": kind, "status": run, "node": node, "task": task, "generation": int(generation)}
+                )
             if native_family_handoff and (match := re.fullmatch(
                 r"\s*execution_migration_mysql_mongodb_native_family_return_test\.go:\d+: mongo_family_api_business_http="
                 r"([1-5][0-9]{2}):(runner_denied|runner_offline|fixed_dispatch_required|repository_required|sql_permission|sql_lock|run_lease|authority|project_archived|other)\s*", output)):
@@ -1047,6 +1058,7 @@ if family_return:
         summary["native_family_sql_dedicated_worker_business_verified"] = native_family_sql_worker_business == 1
         summary["native_family_sql_dedicated_worker_business_phases"] = native_family_business_phases
         summary["native_family_sql_dedicated_api_business_http_failures"] = native_family_business_http
+        summary["native_family_sql_dedicated_api_business_progress"] = native_family_business_progress
         summary["fenced_native_family_return_phases"] = native_family_return_phases
         summary["fenced_native_family_return_plan_failure"] = native_family_plan_failure
 elif families:

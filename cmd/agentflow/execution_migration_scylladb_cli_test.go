@@ -164,7 +164,7 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 	switch action {
 	case migrationScyllaStageAction:
 		stagePassword = cfg["STAGE_PASSWORD"]
-	case migrationScyllaVerifyAction, migrationScyllaReportPreflight:
+	case migrationScyllaVerifyAction, migrationScyllaReportPreflight, migrationScyllaInsightEvidence:
 		verifyPassword = cfg["VERIFY_PASSWORD"]
 	}
 	return append(env,

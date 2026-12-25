@@ -392,7 +392,7 @@ cutover_stages = {
 }
 diagnostic_stages = {
     "admin-sql", "reader-write-denial", "runtime-open", "runtime-seed", "cli-refusal", "cli-read",
-    "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
+    "fixture-drain", "storage-snapshot", "stage-input-export", "stage-input-refusal", "stage-input-visitor", "stage-input-final-fence",
 }
 diagnostic_kinds = {
     "unexpected-success", "deadline-exceeded", "context-canceled", "postgres-error", "dispatch-mismatch", "unexpected-receipt",

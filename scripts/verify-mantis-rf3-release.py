@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Verify the Linux binaries and both physical RF3 evidence bundles before publication."""
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import sys
+
+
+ARMS = ("control", "candidate", "candidate", "control")
+HOSTS = ("Server2", "Server3", "Server4")
+OPERATIONS = {"dispatch_create": 201, "dispatch_replay": 201, "read_run": 200, "read_dispatch_key": 200}
+QUORUM_FAILURES = {"prior_lookup", "probe_lookup", "prior_replay", "probe_dispatch"}
+
+
+def require(condition, detail):
+    if not condition:
+        raise ValueError(detail)
+
+
+def digest(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as data:
+        for chunk in iter(lambda: data.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def read_json(path, expected_digest=None):
+    data = path.read_bytes()
+    if expected_digest is not None:
+        require(hashlib.sha256(data).hexdigest() == expected_digest, f"Digest mismatch for {path.name}")
+    return json.loads(data)
+
+
+def identities(samples, count):
+    keys = {item["dispatch_key"] for item in samples}
+    runs = {item["run_id"] for item in samples}
+    require(len(samples) == len(keys) == len(runs) == count and all(isinstance(value, str) and value for value in keys | runs),
+            "Missing or repeated dispatch keys or Run IDs")
+    return {(item["dispatch_key"], item["run_id"]) for item in samples}
+
+
+def check_samples(samples, status):
+    require(all(item["verified"] is True and not item["errors"] and item["http_status"] == status for item in samples),
+            f"Unverified samples or unexpected HTTP status (expected {status})")
+
+
+def percentiles(samples, field):
+    values = [row[field] for row in samples]
+    require(all(type(value) in (int, float) and math.isfinite(value) and value >= 0 for value in values),
+            f"Invalid {field} sample")
+    values.sort()
+    return {"samples": len(values), "p95_ms": values[math.ceil(len(values) * 0.95) - 1],
+            "p99_ms": values[math.ceil(len(values) * 0.99) - 1]}
+
+
+def check_round(folder, entry, number, arm, backend, p95, p99):
+    require(entry["round"] == number and entry["arm"] == arm, "Expected four ordered A/B/B/A rounds")
+    measured = read_json(folder / f"round-{number}.capacity.json", entry["capacity_sha256"])
+    require(not measured["errors"] and measured["workload"]["runs"] == 100 and measured["workload"]["concurrency"] == 20,
+            "The physical capacity round must contain 100 tasks at concurrency 20")
+    require(measured["target"]["backend"] == backend and measured["target"]["topology"] == "physical-vpc-rf3-tls-majority",
+            "Capacity samples are not bound to the expected physical database topology")
+    require(measured["timing"]["service_metric"] == "execution_system" and measured["timing"]["percentile_method"] == "nearest_rank",
+            "Capacity timing must come from the Execution service")
+    operations = measured["operations"]
+    created = identities(operations["dispatch_create"]["samples"], 100)
+    require(set(operations) == OPERATIONS.keys(), "Capacity round omitted a required operation")
+    for name, status in OPERATIONS.items():
+        operation = operations[name]
+        require(operation["attempted"] == operation["verified"] == 100, f"Incomplete {name} operation")
+        require(identities(operation["samples"], 100) == created, f"{name} reports different original Runs")
+        check_samples(operation["samples"], status)
+
+    passed = True
+    for operation_name, receipt_name in (("dispatch_create", "create_service"), ("dispatch_replay", "replay_service")):
+        operation = operations[operation_name]
+        service = percentiles(operation["samples"], "service_ms")
+        require(all(operation["service"][key] == value and entry[receipt_name][key] == value
+                    for key, value in service.items()), f"Inconsistent {operation_name} service latency")
+        passed = passed and service["p95_ms"] < p95 and (p99 is None or service["p99_ms"] < p99)
+    client = percentiles(operations["dispatch_create"]["samples"], "client_round_trip_ms")
+    require(all(entry["client_create"][key] == value for key, value in client.items()), "Inconsistent client round-trip latency")
+    require(entry["passing_service_latency"] is passed and (arm != "candidate" or passed), "Candidate service latency exceeded its gate")
+
+    settled = read_json(folder / f"round-{number}.settled.json", entry["settlement_sha256"])
+    if backend == "scylladb":
+        require(settled["expected"] == settled["settled_with_native_runner_proof"] == 100 and settled["remaining"] == 0,
+                "ScyllaDB Runner did not settle 100 original Runs")
+        settled_samples = settled["identities"]
+    else:
+        require(settled["phase"] == "settled" and settled["status"] == "passed" and not settled["errors"],
+                "MongoDB Runner settlement did not pass")
+        settled_samples = settled["samples"]
+        check_samples(settled_samples, 200)
+        require(all(item["operation"] == "native_settlement" and item["dispatch_settled"] is True for item in settled_samples),
+                "MongoDB settlement is missing native Runner completion")
+    require(entry["terminal_original_runs"] == 100 and identities(settled_samples, 100) == created,
+            "Runner settlement contains different Run IDs or dispatch keys")
+    return created
+
+
+def check_recovery(folder, receipt, candidates):
+    expected_counts = {
+        "degraded": {"read_run": 200, "read_dispatch_key": 200, "probe_absence": 1},
+        "quorum-lost": dict.fromkeys(QUORUM_FAILURES, 1),
+        "recovered": {"read_run": 200, "read_dispatch_key": 200, "probe_absence": 1, "prior_replay": 1,
+                      "probe_dispatch": 1, "probe_replay": 1, "probe_read_run": 1, "probe_read_dispatch_key": 1,
+                      "native_settlement": 201},
+    }
+    for phase, counts in expected_counts.items():
+        record = receipt[phase]
+        result = read_json(folder / f"{phase}.json", record["receipt_sha256"])
+        require(result["phase"] == phase and result["status"] == "passed" and not result["errors"], f"{phase} did not pass")
+        require(Counter(item["operation"] for item in result["samples"]) == counts and record["verified"] == counts,
+                f"{phase} does not cover the full expected scenario")
+        groups = {name: [item for item in result["samples"] if item["operation"] == name] for name in counts}
+        if phase == "quorum-lost":
+            check_samples(result["samples"], 503)
+            require(all(item["api_error"]["code"] == item["response_kind"] and item["response_kind"] for item in result["samples"]),
+                    "Quorum loss lacks a structured refusal")
+            continue
+        check_samples(groups["probe_absence"], 404)
+        for operation in ("read_run", "read_dispatch_key"):
+            check_samples(groups[operation], 200)
+            require(identities(groups[operation], 200) == candidates, f"{phase} read did not preserve all candidate Runs")
+        if phase == "recovered":
+            probe = identities(groups["probe_dispatch"], 1)
+            probe_key, probe_run = next(iter(probe))
+            require(all(key != probe_key and run != probe_run for key, run in candidates),
+                    "Recovered probe reused a prior dispatch key or Run ID")
+            for operation in ("probe_dispatch", "probe_replay", "probe_read_run", "probe_read_dispatch_key"):
+                check_samples(groups[operation], 201 if operation in ("probe_dispatch", "probe_replay") else 200)
+                require(identities(groups[operation], 1) == probe, f"{operation} did not preserve the single probe Run")
+            check_samples(groups["prior_replay"], 201)
+            require(identities(groups["prior_replay"], 1) <= candidates, "Recovery replay did not find an original Run")
+            check_samples(groups["native_settlement"], 200)
+            require(all(item["dispatch_settled"] is True for item in groups["native_settlement"])
+                    and identities(groups["native_settlement"], 201) == candidates | probe,
+                    "Recovered Runner did not settle the 200 original Runs and the single probe exactly")
+
+
+def verify_backend(root, receipt, backend):
+    prefix, p95, p99 = ("mongo", 100, None) if backend == "mongodb" else ("scylla", 150, 200)
+    require(receipt["p95_strictly_below_ms"] == p95 and receipt["p99_strictly_below_ms"] == p99,
+            f"Incorrect {backend} release thresholds")
+    require(receipt["all_candidate_capacity_rounds_passed"] is True and tuple(receipt["topology"]["physical_hosts"]) == HOSTS,
+            f"{backend} did not pass on the three declared physical hosts")
+    require(tuple(receipt["owned_fixture_directories_removed_on"]) == HOSTS, "Fixture closure lacks one or more physical hosts")
+    if backend == "scylladb":
+        require(receipt["owned_fixture_firewall_removed"] is True, "ScyllaDB fixture firewall was not removed")
+    evidence = root / f"{prefix}-evidence"
+    folder = evidence / "evidence"
+    if backend == "scylladb":
+        for phase, live in (("degraded", 2), ("quorum-lost", 1), ("recovered", 3)):
+            ring = (folder / f"{phase}.ring").read_text().splitlines()
+            require(sum(line.lstrip().startswith("UN ") for line in ring) == live,
+                    f"ScyllaDB membership in {phase} does not match the tested quorum")
+    require(len(receipt["rounds"]) == len(ARMS), "Capacity evidence does not contain A/B/B/A rounds")
+    candidates, all_keys, all_runs = set(), set(), set()
+    for number, (round_receipt, arm) in enumerate(zip(receipt["rounds"], ARMS), 1):
+        created = check_round(folder, round_receipt, number, arm, backend, p95, p99)
+        keys = {key for key, _ in created}
+        runs = {run_id for _, run_id in created}
+        require(all_keys.isdisjoint(keys) and all_runs.isdisjoint(runs), "Capacity rounds reused a dispatch key or Run ID")
+        all_keys.update(keys)
+        all_runs.update(runs)
+        if arm == "candidate":
+            candidates.update(created)
+    check_recovery(folder, receipt["recovery"], candidates)
+    cleanup = read_json(evidence / "fixture" / "cleanup.json")
+    require(cleanup == receipt["cleanup"] and cleanup["credentialRevoked"] is True and cleanup["runnerExit"] == "exited (0)",
+            f"{backend} Runner shutdown or credential revocation is missing")
+    return {"settled_round_runs": len(all_runs), "recovered_candidate_runs_and_probe": len(candidates) + 1}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-commit", required=True)
+    for name in ("execution", "runner", "evidence-root", "mongodb-receipt", "scylladb-receipt"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        require(re.fullmatch(r"[0-9a-f]{40}", args.release_commit), "Expected the full release commit")
+        mongodb, scylladb = read_json(args.mongodb_receipt), read_json(args.scylladb_receipt)
+        require(mongodb["builds"] == scylladb["builds"] and mongodb["build_run"] == scylladb["build_run"],
+                "MongoDB and ScyllaDB did not use the same build pair")
+        candidate = mongodb["builds"]["candidate"]
+        require(candidate["source_commit"] == args.release_commit and candidate["execution_sha256"] == digest(args.execution)
+                and candidate["runner_sha256"] == digest(args.runner), "Physical candidate differs from the release commit or binaries")
+        root = args.evidence_root
+        for receipt in (mongodb, scylladb):
+            require(receipt["remote_artifact_attestation_sha256"] == digest(root / "verified-builds.txt")
+                    and receipt["cleanup_log_sha256"] == digest(root / "rf3-cleanup.log"),
+                    "Missing or changed physical build attestation or cleanup log")
+        require((root / "rf3-cleanup.log").read_text().splitlines() == [f"remote_fixture_cleaned={host}" for host in HOSTS],
+                "Physical resource cleanup did not cover all three hosts")
+        attestation = (root / "verified-builds.txt").read_text().split("arm=project-snapshot\n")
+        require(len(attestation) == 2 and {f"source_commit={args.release_commit}", f"source_tree={candidate['source_tree']}",
+                f"{candidate['execution_sha256']}  agentflow", f"{candidate['runner_sha256']}  agentflow-runner",
+                f"{candidate['inner_archive_sha256']}  mantis-linux-amd64-capacity.tar.zst"} <= set(attestation[1].splitlines()),
+                "Physical runner host did not attest the exact release candidate")
+        result = {backend: verify_backend(root, receipt, backend) for backend, receipt in (("mongodb", mongodb), ("scylladb", scylladb))}
+    except (KeyError, OSError, TypeError, ValueError) as problem:
+        parser.exit(1, f"Physical RF3 release evidence rejected: {problem}\n")
+    print(json.dumps({"verified": True, "release_commit": args.release_commit, "backends": result}))
+
+
+if __name__ == "__main__":
+    main()

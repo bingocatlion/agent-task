@@ -526,6 +526,8 @@ jobs:
         run: go test -p=1 ./internal/httpapi ./internal/runner ./internal/runtime -count=1 -timeout=300s -run "$REAL_BROWSER_TESTS" -v -covermode=set -coverpkg=agentflow/internal/... -coverprofile="${{ runner.temp }}/go-browser.cover"
       - name: Coverage gate regression tests
         run: python3 scripts/test-coverage-go.py -v
+      - name: Physical RF3 release evidence regression tests
+        run: python3 -B scripts/test-mantis-rf3-release.py -v
       - name: Convert coverage from real Execution and Runner processes
         run: go tool covdata textfmt -i="$RUNNER_TEMP/go-binary-coverage" -o="$RUNNER_TEMP/go-binary.cover"
       - name: Publish core Go coverage inputs

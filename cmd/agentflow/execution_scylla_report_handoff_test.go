@@ -237,4 +237,65 @@ func verifyScyllaReportReverseCandidate(t *testing.T, f mysqlScyllaHandoffFixtur
 		t.Fatalf("report reverse stage opened the ordinary MySQL writer: %v", err)
 	}
 	t.Log("SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer")
+	verifyScyllaReportRunnerReconciliation(t, f, candidate, plan, staged, writer, reader)
+}
+
+func verifyScyllaReportRunnerReconciliation(t *testing.T, f mysqlScyllaHandoffFixture, candidate reverseCandidateFixture,
+	plan scylladb.ScyllaMySQLReversePlan, staged []byte, writer, reader string,
+) {
+	t.Helper()
+	ctx := t.Context()
+	stageSHA := scyllaReverseReceiptDigest(staged)
+	flags := []string{fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, plan.Version), "-" + scyllaReportHistoryFlag,
+		"-" + scyllaReconcileVerifiedCandidateFlag + "=" + stageSHA}
+	command := func(action string, sourceFree bool) ([]byte, error) {
+		t.Helper()
+		awaitReverseCandidateFixtureClients(t, candidate.admin)
+		return f.scyllaReverseCandidateCommand(ctx, candidate, plan, action, sourceFree, flags...)
+	}
+	before, err := command(migrationScyllaReconciliationPlan, true)
+	var preflight scylladb.ScyllaMySQLReconciliationPlan
+	if err != nil || json.Unmarshal(before, &preflight) != nil || preflight.Source.Format != plan.Version ||
+		preflight.VerifiedStageSHA256 != stageSHA || len(preflight.TerminalRunIDs) != 1 || preflight.TerminalRunIDs[0] != plan.NewRunIDs[0] ||
+		preflight.DormantRunners != 1 || preflight.RunnerSessionsToRetire != 1 || preflight.TerminalRunnerTasks != 2 || preflight.RunnerEvents == 0 ||
+		preflight.NativeCleanupReceipts != 1 || preflight.ReleasedQueueTickets != 1 {
+		t.Fatalf("report reconciliation preflight lost native Runner evidence: %v", err)
+	}
+	candidate.exec(t, "ALTER USER "+reader+" ACCOUNT LOCK")
+	for _, action := range []string{migrationScyllaRunnerHistoryCatalog, migrationScyllaReconciliationInit} {
+		if raw, err := command(action, true); err != nil || len(raw) == 0 {
+			t.Fatalf("install the exact report reconciliation release with %s: %v", action, err)
+		}
+	}
+	database := quoteReverseCandidateFixtureName(candidate.binding.Database)
+	for _, table := range []string{"runners", "runner_tasks", "runner_task_events", "execution_scylladb_reverse_reconciliation"} {
+		candidate.exec(t, "GRANT INSERT ON "+database+"."+table+" TO "+writer)
+	}
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT UNLOCK")
+	written, err := command(migrationScyllaReconciliationStage, false)
+	var receipt executionstorage.ScyllaMySQLReconciliationReceipt
+	if err != nil || json.Unmarshal(written, &receipt) != nil || receipt.Source != preflight.Source || receipt.VerifiedStageSHA256 != stageSHA ||
+		receipt.Rows["runners"] != 1 || receipt.Rows["runner_tasks"] != 2 || receipt.Rows["runner_task_events"] != preflight.RunnerEvents ||
+		receipt.RetiredRunnerSessions != 1 || receipt.NativeSnapshotSHA256 != plan.NativeSnapshotSHA256 {
+		t.Fatalf("failed to materialize the actual settled Runner history from the sealed report batch: %v", err)
+	}
+	if repeated, err := command(migrationScyllaReconciliationStage, true); err != nil || !bytes.Equal(repeated, written) {
+		t.Fatalf("report Runner reconciliation did not replay the committed receipt without source connections: %v", err)
+	}
+	candidate.exec(t, "ALTER USER "+writer+" ACCOUNT LOCK")
+	candidate.exec(t, "ALTER USER "+reader+" ACCOUNT UNLOCK")
+	if readback, err := command(migrationScyllaReconciliationVerify, true); err != nil || !bytes.Equal(readback, written) {
+		t.Fatalf("independent MySQL reader did not verify the exact report Runner reconciliation: %v", err)
+	}
+	var active int
+	if err := candidate.admin.QueryRowContext(ctx, `SELECT COUNT(*) FROM runners WHERE COALESCE(session_token_hash,'')<>'' OR session_expires_at IS NOT NULL`).Scan(&active); err != nil || active != 0 {
+		t.Fatalf("the reconciled record preserved a live Runner credential: %d %v", active, err)
+	}
+	conn := openReverseCandidateFixture(t, candidate.readerDSN)
+	err = executionstorage.CheckMySQLReverseRuntimeStartup(ctx, conn, nil)
+	conn.Close()
+	if err == nil || !strings.Contains(err.Error(), "fenced for offline staging") {
+		t.Fatalf("report Runner reconciliation opened the ordinary MySQL writer: %v", err)
+	}
+	t.Log("SCYLLA_REPORT_REVERSE_RECONCILIATION verified recovered Runner identities, exact terminal task events, source-free readback and the closed writer")
 }

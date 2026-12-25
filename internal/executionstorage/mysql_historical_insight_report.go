@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-package mongodb
+package executionstorage
 
 import (
 	"errors"
@@ -11,11 +11,12 @@ import (
 
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/domain"
-	"agentflow/internal/executionstorage"
 )
 
-func projectFrozenInsightReport(projectID string, filter domain.AnalyticsFilter, archive []executionstorage.MySQLMongoHistoricalInsight,
-	coverage executionstorage.MySQLMongoFrozenInsightCoverage,
+// ProjectFrozenInsightReport aggregates executions from an independently
+// verified historical source census and applies the requested time window.
+func ProjectFrozenInsightReport(projectID string, filter domain.AnalyticsFilter, archive []MySQLMongoHistoricalInsight,
+	coverage MySQLMongoFrozenInsightCoverage,
 ) (domain.BusinessHistoricalInsightReport, error) {
 	var zero domain.BusinessHistoricalInsightReport
 	loc, err := time.LoadLocation(filter.TimeZone)
@@ -33,7 +34,8 @@ func projectFrozenInsightReport(projectID string, filter domain.AnalyticsFilter,
 		if row.ProjectID != projectID {
 			return zero, errors.New("archived Insight execution is outside the verified project")
 		}
-		if !businessReportTimeInWindow(row.Value.FinishedAt, filter) {
+		finished := row.Value.FinishedAt
+		if (!filter.From.IsZero() && finished.Before(filter.From)) || (!filter.To.IsZero() && finished.After(filter.To)) {
 			continue
 		}
 		date := analyticsreport.TrendBucket(row.Value.FinishedAt.In(loc), filter.Grain)

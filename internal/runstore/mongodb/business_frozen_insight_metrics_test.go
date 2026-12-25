@@ -29,7 +29,7 @@ func TestMongoFrozenInsightProjectionPreservesOriginalScopeAndWindow(t *testing.
 		frozenInsightReportFixture(project, "original-source-b", "after", to.Add(time.Nanosecond), domain.InsightUsage{InputTokens: 1000}),
 	}
 	coverage := executionstorage.MySQLMongoFrozenInsightCoverage{SourceCount: 3, ExecutionCount: len(archive)}
-	result, err := projectFrozenInsightReport(project, filter, archive, coverage)
+	result, err := executionstorage.ProjectFrozenInsightReport(project, filter, archive, coverage)
 	want := domain.BusinessHistoricalInsightReport{
 		Scope: domain.FrozenSourceInsightReportScope, ProjectID: project, From: from, To: to,
 		Grain: filter.Grain, TimeZone: filter.TimeZone, SourceCount: 3, ExecutionCount: 3, TotalTokens: 34,
@@ -42,7 +42,7 @@ func TestMongoFrozenInsightProjectionPreservesOriginalScopeAndWindow(t *testing.
 		t.Fatalf("original scoped identities, usage or inclusive transition window changed: %+v %v", result, err)
 	}
 	filter.From, filter.To = to.Add(2*time.Nanosecond), to.Add(time.Hour)
-	result, err = projectFrozenInsightReport(project, filter, archive, coverage)
+	result, err = executionstorage.ProjectFrozenInsightReport(project, filter, archive, coverage)
 	if err != nil || result.SourceCount != coverage.SourceCount || result.ExecutionCount != 0 || result.TotalTokens != 0 ||
 		result.Trend == nil || len(result.Trend) != 0 {
 		t.Fatalf("an empty window lost the original source census: %+v %v", result, err)
@@ -79,7 +79,7 @@ func TestMongoFrozenInsightProjectionRejectsIncompleteOrInvalidProof(t *testing.
 			filter.TimeZone = test.zone
 			archive := []executionstorage.MySQLMongoHistoricalInsight{validObservation, test.other}
 			coverage := executionstorage.MySQLMongoFrozenInsightCoverage{SourceCount: 1, ExecutionCount: test.count}
-			got, err := projectFrozenInsightReport(project, filter, archive, coverage)
+			got, err := executionstorage.ProjectFrozenInsightReport(project, filter, archive, coverage)
 			if err == nil || !strings.Contains(err.Error(), test.want) || !reflect.DeepEqual(got, domain.BusinessHistoricalInsightReport{}) {
 				t.Fatalf("invalid proof exposed partial historical usage: %+v %v", got, err)
 			}

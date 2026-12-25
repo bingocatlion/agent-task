@@ -14,24 +14,28 @@ import (
 	"agentflow/internal/projectstore"
 )
 
-// FrozenHistoricalMRReportsRepo serves an independently approved archive
+// FrozenHistoricalReportsRepo serves an independently approved archive
 // while the original source and the dedicated candidate remain fenced.
-type FrozenHistoricalMRReportsRepo struct {
+type FrozenHistoricalReportsRepo struct {
 	target     *mySQLScyllaTarget
 	approved   MySQLScyllaProjectReceipt
+	insight    *MySQLScyllaFrozenInsightVerification
 	openSource func(context.Context) (*sql.DB, error)
 	accounts   *AccountsRepo
 	projects   *ProjectsRepo
 }
 
-func OpenFrozenHistoricalMRReports(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
-	approved MySQLScyllaProjectReceipt, openSource func(context.Context) (*sql.DB, error),
-) (*FrozenHistoricalMRReportsRepo, accountstore.Store, error) {
+func OpenFrozenHistoricalReports(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
+	approved MySQLScyllaProjectReceipt, insight *MySQLScyllaFrozenInsightVerification, openSource func(context.Context) (*sql.DB, error),
+) (*FrozenHistoricalReportsRepo, accountstore.Store, error) {
 	if approved.Kind != mySQLScyllaStageKind || !approved.ReportHistory || approved.TargetWriteAuthorized || openSource == nil {
 		return nil, nil, errors.New("ScyllaDB historical report requires its independently approved offline archive")
 	}
 	if err := approved.MySQLScyllaProjectMigration.Validate(); err != nil {
 		return nil, nil, err
+	}
+	if insight != nil && (!insight.valid() || insight.Stage != approved) {
+		return nil, nil, errors.New("ScyllaDB historical Insight report requires its approved source coverage")
 	}
 	target, err := openMySQLScyllaTarget(ctx, candidate, approved.TargetIdentitySHA256, readerPassword, false)
 	if err != nil {
@@ -43,10 +47,10 @@ func OpenFrozenHistoricalMRReports(ctx context.Context, candidate MySQLScyllaCan
 		target.close()
 		return nil, nil, err
 	}
-	r := &FrozenHistoricalMRReportsRepo{target: target, approved: approved, openSource: openSource,
+	r := &FrozenHistoricalReportsRepo{target: target, approved: approved, insight: insight, openSource: openSource,
 		accounts: accounts, projects: &ProjectsRepo{session: target.runs.session, projects: qualifiedTable(keyspace, projectTable)}}
 	identityLookup := &frozenHistoricalReportAccounts{AccountsRepo: accounts, idsByLogin: make(map[string]int64)}
-	if err := r.withArchive(ctx, func(_ executionstorage.MySQLMongoProjectHistory, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+	if err := r.withArchive(ctx, insight != nil, func(_ executionstorage.MySQLMongoProjectHistory, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
 		for _, anchor := range snapshot.Accounts {
 			if !anchor.Exists {
 				continue
@@ -91,11 +95,11 @@ func (r *frozenHistoricalReportAccounts) IdentityByLogin(login string) (domain.U
 	return user, true, nil
 }
 
-func (r *FrozenHistoricalMRReportsRepo) Close() {
+func (r *FrozenHistoricalReportsRepo) Close() {
 	r.target.close()
 }
 
-func (r *FrozenHistoricalMRReportsRepo) HistoricalMRReport(ctx context.Context, projectID string, filter domain.AnalyticsFilter,
+func (r *FrozenHistoricalReportsRepo) HistoricalMRReport(ctx context.Context, projectID string, filter domain.AnalyticsFilter,
 	actor projectstore.BusinessReportActor,
 ) (domain.BusinessHistoricalMRReport, error) {
 	var zero domain.BusinessHistoricalMRReport
@@ -103,7 +107,7 @@ func (r *FrozenHistoricalMRReportsRepo) HistoricalMRReport(ctx context.Context, 
 		return zero, errBusinessReportDenied
 	}
 	var report domain.BusinessHistoricalMRReport
-	err := r.withArchive(ctx, func(history executionstorage.MySQLMongoProjectHistory, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
+	err := r.withArchive(ctx, false, func(history executionstorage.MySQLMongoProjectHistory, snapshot executionstorage.MySQLMongoProjectSnapshot) error {
 		if err := r.checkAccess(ctx, projectID, actor, snapshot); err != nil {
 			return err
 		}
@@ -117,43 +121,31 @@ func (r *FrozenHistoricalMRReportsRepo) HistoricalMRReport(ctx context.Context, 
 	return report, nil
 }
 
-func (r *FrozenHistoricalMRReportsRepo) withArchive(ctx context.Context,
+func (r *FrozenHistoricalReportsRepo) withArchive(ctx context.Context, verifyInsight bool,
 	consume func(executionstorage.MySQLMongoProjectHistory, executionstorage.MySQLMongoProjectSnapshot) error,
 ) error {
-	source, err := r.openSource(ctx)
-	if err != nil {
-		return err
-	}
-	if source == nil {
-		return errors.New("ScyllaDB historical report requires the original frozen MySQL source")
-	}
-	defer source.Close()
-	intent := r.approved.MySQLScyllaProjectMigration
-	return executionstorage.WithFrozenMySQLMongoProjectExportWithHistory(ctx, source, intent.ProjectID,
-		intent.SourceIdentitySHA256, intent.SourceSHA256, MySQLScyllaReportExportHistory(true),
-		func(snapshot executionstorage.MySQLMongoProjectSnapshot, checkSource func(context.Context) error) error {
-			receipt, proof, err := r.target.verifyPublishedWithProof(ctx, intent)
+	return withScyllaFrozenReportSource(ctx, r.openSource, r.approved.MySQLScyllaProjectMigration, verifyInsight,
+		func(snapshot executionstorage.MySQLMongoProjectSnapshot, coverage executionstorage.MySQLMongoFrozenInsightCoverage) error {
+			receipt, history, err := r.target.readFrozenReportArchive(ctx, r.approved.MySQLScyllaProjectMigration, snapshot.Plan)
 			if err != nil {
 				return err
 			}
-			if receipt != r.approved || receipt.Counts != snapshot.Plan.Counts {
+			if receipt != r.approved {
 				return errors.New("ScyllaDB historical report stage differs from the approved receipt")
 			}
-			if decision, err := r.target.readHandoff(ctx); err != nil || decision.Kind != "" {
-				return errors.New("ScyllaDB frozen historical report requires an undecided offline archive")
+			if verifyInsight {
+				if coverage != r.insight.Coverage {
+					return errors.New("ScyllaDB frozen Insight source roster differs from its approved coverage")
+				}
+				if err := r.target.requireEmptyNativeInsight(ctx); err != nil {
+					return err
+				}
 			}
-			history, err := receipt.readReportHistory(proof)
-			if err != nil {
-				return err
-			}
-			if err := consume(history, snapshot); err != nil {
-				return err
-			}
-			return checkSource(ctx)
+			return consume(history, snapshot)
 		})
 }
 
-func (r *FrozenHistoricalMRReportsRepo) checkAccess(ctx context.Context, projectID string, actor projectstore.BusinessReportActor,
+func (r *FrozenHistoricalReportsRepo) checkAccess(ctx context.Context, projectID string, actor projectstore.BusinessReportActor,
 	snapshot executionstorage.MySQLMongoProjectSnapshot,
 ) error {
 	login := accountstore.CanonicalLogin(actor.LoginName)

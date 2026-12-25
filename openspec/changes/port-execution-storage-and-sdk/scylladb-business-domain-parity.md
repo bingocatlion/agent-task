@@ -165,3 +165,9 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 使用 `migration-scylladb-reverse-candidate-init -db-scylladb-reverse-format=4` 初始化独立 MySQL 候选库，再用 `migration-scylladb-reverse-stage` 和 `migration-scylladb-reverse-candidate-verify`。暂存和校验均显式指定 `-db-scylladb-report-history` 和格式 4。以回迁清册中的封存摘要、行清册摘要和原生证据摘要固定输入。首次暂存在两个源库的围栏均已复核后提交。目标库保存原 Run、Issue 派发、仓库和 MR 的 SQL 行，原生 Runner 证据留在审计归档中。独立校验账号使用候选库重算完整摘要。原 Insight 数据迁入、Runner 证据对账和正式启写仍需各自核验。
 
 候选 `90f550f3` 通过真库验收。撤去两个源连接后，暂存重放与独立 MySQL 校验返回原回执。目标原仓库时间列变更时拒绝校验，恢复后通过。普通 MySQL 运行仍受迁移围栏保护。MongoDB 历史 Insight HTTP 同提交通过，所有夹具均已清理。 [隔离 MySQL 回执](scylladb-report-reverse-candidate-51807287451-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51807287451)
+
+### Runner 离线对账
+
+以 `-db-scylladb-reverse-verified-candidate-sha256` 固定独立暂存校验结果。格式 4 的 `migration-scylladb-reconcile-plan` 读取候选 SQL 和原生归档。`migration-scylladb-reconcile-catalog` 和 `migration-scylladb-reconcile-init` 安装 SQL 054 和 055。`migration-scylladb-reconcile-stage` 写入 Runner 历史，`migration-scylladb-reconcile-verify` 由独立账号复核。各命令显式选择报表历史和格式 4。首次提交前再次核对 ScyllaDB 封存及原 MySQL 围栏。目标 MySQL 的运行围栏继续生效。
+
+候选 `53070f3d` 在两套真实 MySQL、认证 TLS ScyllaDB RF1 和真实 Linux Runner 上通过对账。一个 Runner 以原身份离线保留，两个任务与原生事件可独立读回，旧会话已经失效。撤去两个源连接后重放与独立读回获得相同回执。原 Insight 数据迁入和正式启写继续验收。 [Runner 对账回执](scylladb-report-runner-reconciliation-51814274571-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51814274571)

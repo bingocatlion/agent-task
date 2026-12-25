@@ -325,7 +325,7 @@ func (h *evolutionHandlers) proposalAllowsAutoRelease(p domain.EvoProposal) (boo
 // attachSemanticJudge runs Layer 3 swapped A/B AI pairwise comparison in the
 // background as a pure reference signal when Layer 2 passed and Layer 1 process
 // score delta is close. It never overrides Layer 1 or blocks release.
-func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay, user domain.User) {
+func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []domain.EvoReplay) {
 	p, ok := h.repo.EvoProposal(proposalID)
 	if !ok || p.SemanticJudge != nil {
 		return
@@ -353,6 +353,10 @@ func (h *evolutionHandlers) attachSemanticJudge(proposalID string, replays []dom
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
+	user, authorized := h.resolveRefineActor(ctx, p)
+	if !authorized {
+		return
+	}
 	fn := currentEvoImprove()
 	sys1, prompt1 := evolution.BuildSemanticJudgePrompt(oldOut, newOut, false, nil)
 	raw1, err1 := fn(ctx, p, sys1, prompt1, user)

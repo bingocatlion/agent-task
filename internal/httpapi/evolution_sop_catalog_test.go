@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,81 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestEvolutionRefinementUsesCurrentSelectedWorkflow(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	env := newEvoTestEnv(t)
+	selected, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selected.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const projectID = "evo-p"
+	project := domain.Project{ID: projectID, Name: "Evolution", OwnerID: env.user.ID}
+	must(env.store.PutProject(project))
+	must(selected.PutProject(project))
+	must(selected.PutWorkflow(env.wf))
+
+	d := &deps{repo: env.store, engine: env.engine}
+	ExecutionHTTPStorage{Projects: selected.ProjectsRepo, Runs: selected.RunsRepo, Workflows: selected.CatalogRepo}.configure(d)
+	h := newEvolutionHandlers(d)
+	proposal := env.seedPendingProposal(t, "refine-selected-catalog")
+	proposal.WorkflowID = env.wf.ID
+	proposal.CreatedBy = env.user.ID
+	proposal.Status = domain.EvoProposalDrafting
+	must(env.store.PutEvoProposal(proposal))
+	calls := make(chan struct{}, 1)
+	setEvoImproveForTest(func(_ context.Context, _ domain.EvoProposal, _, _ string, _ domain.User) (string, error) {
+		calls <- struct{}{}
+		return "", nil
+	})
+	t.Cleanup(func() { setEvoImproveForTest(nil) })
+	check := func(t *testing.T, p domain.EvoProposal, want bool) {
+		t.Helper()
+		actor, allowed := h.resolveRefineActor(t.Context(), p)
+		if allowed != want || allowed && actor.ID != env.user.ID {
+			t.Fatalf("refinement authorization = %v, actor = %d, want allowed = %v", allowed, actor.ID, want)
+		}
+	}
+
+	check(t, proposal, true)
+	historical := proposal
+	historical.WorkflowID = ""
+	check(t, historical, true)
+
+	archived := env.wf
+	archived.Status = "archived"
+	must(selected.PutWorkflow(archived))
+	check(t, proposal, false)
+	moved := env.wf
+	moved.ProjectID = "another-project"
+	must(selected.PutWorkflow(moved))
+	check(t, proposal, false)
+	must(selected.DeleteWorkflow(env.wf.ID))
+	check(t, proposal, false)
+
+	must(selected.PutWorkflow(env.wf))
+	check(t, proposal, true)
+	must(selected.DB.Exec("ALTER TABLE workflows RENAME TO temporarily_unavailable_workflows").Error)
+	check(t, proposal, false)
+	h.refineProposalJob(proposal, nil)
+	saved, found := env.store.EvoProposal(proposal.ID)
+	if !found || saved.Status != domain.EvoProposalFailed || saved.RefineRound != 0 ||
+		saved.CandidateContent != proposal.CandidateContent || !strings.Contains(saved.Error, "LOOP") {
+		t.Fatalf("queued refinement did not stop on an unavailable execution catalog: %+v", saved)
+	}
+	select {
+	case <-calls:
+		t.Fatal("an unavailable execution catalog admitted a model call")
+	default:
+	}
+}
 
 func TestEvolutionSOPUsesSelectedWorkflowCatalog(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")

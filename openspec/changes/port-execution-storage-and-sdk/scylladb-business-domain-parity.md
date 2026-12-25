@@ -101,3 +101,11 @@ ScyllaDB 普通目录 v033 和 Issue 导入目录 v034 提供项目来源目录�
 历史档案批次可以调用 `migration-scylladb-abort` 并带上 `-db-scylladb-report-history`。先禁用暂存账号、撤销其权限并排空连接，保留原 MySQL 持久停写。中止命令在绑定的 MySQL 连接上重读冻结档案，并核对 ScyllaDB 的原始批次摘要、当前投影和只读验收回执。
 
 原 MySQL 可在独立账号通过 `migration-scylladb-handoff-verify` 读到同一中止回执后恢复写入。该命令同样使用归档选项，重复执行返回原回执。认证双库复验已通过。v2 候选用错误暂存回执中止时没有生成记录，正确中止只生成一条决定。独立核对后解除原 MySQL 停写，原库恢复写入，候选 Worker 仍拒绝启动。带历史档案的候选库继续禁止授权运行账号。 [中止恢复回执](scylladb-v2-report-history-abort-51754812589-receipt.json)
+
+### 冻结期间的历史 MR 报表
+
+独立的 ScyllaDB `-role api` 进程通过 `GET /api/business-domain-report/historical-mr` 读取获批的历史归档。`MANTIS_EXECUTION_SCYLLADB_HISTORICAL_REPORT_STAGE_FILE` 指向独立 `migration-scylladb-verify` 输出。`MANTIS_EXECUTION_SCYLLADB_HISTORICAL_REPORT_STAGE_SHA256` 固定回执的完整字节摘要。进程沿用离线 ScyllaDB DBA 与只读校验账号配置、MySQL 源读账号和执行会话密钥。非回环地址需要 HTTP TLS。
+
+每次请求重新核对 MySQL 持久停写、原项目和导出摘要，以及 ScyllaDB 原始回执、派发与归档证明。服务依据已核验的冻结账号清册，将既有会话中的登录名解析到原 MySQL 账号 ID，再核对候选库中的有效账号与项目权限。报告只返回冻结清册的 Issue 数、已合并 MR 数、缺失时间数与按时区分桶的趋势。档案篡改、已中止或原库解除停写时返回不可用。正式切换后的在线汇总仍需接入切换授权、现有项目权限和历史交付证据。
+
+dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。负责人和只读成员可以读取同一合并趋势，未认证和跨项目请求被拒绝。校验账户、回执摘要与派发证据均经过拒绝路径复验。中止且原库恢复写入后接口返回不可用。原有 MongoDB 历史 MR HTTP 通过同一计算口径的兼容回归。 [HTTP 验收回执](scylladb-frozen-report-http-51784769630-receipt.json)

@@ -1,0 +1,63 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "frozen-scylladb-historical-mr-http-passed",
+  "results": {
+    "scylladb": {
+      "source_commit": "dc6abb48c0caaf8f7852bf3deb3804ffd12bb3e3",
+      "workflow_commit": "72ca7619f9d92b91cfa26fdf81d0f6fe1014347f",
+      "run": 51784769630,
+      "job": 160092254443,
+      "artifact": 17847828772,
+      "artifact_zip_sha256": "47f060437628b2c12259eb8d8d72bbd9f252bc86827282bacf58d5078fc64667",
+      "binary_sha256": {
+        "mantis-execution": "48b22d6b4e0bcd764a146fbbd5f67ccf246ad29ed773f5662e85bab9930d23f6",
+        "agentflow.test": "688abc9e3d145fcc21c374133453c768d0e417a6aedbdf51f1835ac402a4a2fe"
+      },
+      "verified": [
+        "Native HTTP process verified approved v2 archive on frozen MySQL 8.4.13 and ScyllaDB 2026.2.12 RF1 with TLS",
+        "Owner and read-only viewer used original MySQL account IDs",
+        "Unknown sessions and ID mismatches rejected, cross-project denied, POST unavailable",
+        "One merged MR and correct timezone trend returned without disclosing original issue or repository identities",
+        "Tampered ledger returns unavailable, restoration returns original report, source unfreeze disables reports",
+        "Wrong receipt SHA-256 and migration writer login rejected before bind",
+        "Same candidate passed v1 archive, v2 archive and v2 abort checks"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "eba3fed52850a77a80627c22d42b0523521dafb91be50321c1cf95121e26f99f",
+        "fixture/test.log": "666675400432933f638c6f42eadba0c4ababbaf06bd19f5b3108c0152d7d5213",
+        "fixture/fixture.log": "d8b61e2fa49889fd236a14307216e4f43993259dee25940e6eb0c045a80b65ca",
+        "fixture/cleanup.log": "92c2deba33310b663cbb1acea4492ccde499166b8016a82ebc91355f573ff882",
+        "fixture-v2/test.log": "6c7df361c631bdea26ac2683eec5b705e048a175e0580f790a2ac9ca9aaa52c0",
+        "fixture-v2/fixture.log": "5c1ff4f37b712d44d886519979d46e3a96a57f40aee0b4fbc55cd51a05198d32",
+        "fixture-v2/cleanup.log": "c672a0fc6f8980c22b8a5e051d09b5c9d86529f86bb278c3212ac55d1c76cc38"
+      }
+    },
+    "mongodb": {
+      "source_commit": "c60091402ae2d3692bf98bed85725c87b9dd3d89",
+      "workflow_commit": "9ff33956964ff9e989f5531c1dc483b31e2780fa",
+      "run": 51782466934,
+      "job": 160084834477,
+      "artifact": 17847277089,
+      "artifact_zip_sha256": "83888de00824785223e6ff951a7021bd66e6d216e6e199664211b9e533cd12f3",
+      "verified": [
+        "Existing populated historical MR HTTP fixture still passes with the shared report projection",
+        "Subsequent code changes only affect the ScyllaDB frozen historical report account lookup and its fixture"
+      ],
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "test-summary.json": "bdc3d2039a5923734eaff7a3e4e67df2f56522ae5f1c030a8c52115c67c69238",
+        "verified-source.txt": "0444e11264c77597ce8c5c1ccd0a9dc7437d3e684a535531c0d886ca60704a8a",
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78"
+      }
+    }
+  },
+  "remaining": [
+    "Live reporting after writer cutover, full historical aggregation and Insight",
+    "Authorization and rollback after target writes",
+    "Physical RF3 and final release coverage"
+  ]
+}

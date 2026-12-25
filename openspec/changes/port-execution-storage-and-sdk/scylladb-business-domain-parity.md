@@ -187,3 +187,9 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 写入授权前，暂停原 ScyllaDB 执行，禁用并排空可写连接，只保留独立只读审计账号。原 MySQL 持久停写必须保持到目标裁决事务提交。授权后的专用 MySQL Worker 复核终态、独立账号、目标 SQL 迁移版本和历史 Insight 凭证状态。此阶段允许 Worker 心跳和受限项目更新，Insight 历史继续只读。普通 API 服务、正式业务启写和写入后的恢复沿用后续验收门槛。
 
 候选 `a31a4282` 在两套真实 MySQL、认证 TLS ScyllaDB RF1 和独立 Linux Worker 上通过定向授权。首轮保留了历史报表进程的 CQL 连接，原围栏按预期拒绝。修正夹具后，实际测试拒绝未禁用的 DBA、已禁用但未排空的连接，以及提交前原 MySQL 持久停写丢失。授权后，Worker 心跳续期、原 Run 与 Insight 读回和受限项目写入均通过。普通 API 和 Insight 写入保持关闭。 [报表授权回执](scylladb-report-return-authorization-51820582930-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51820582930)
+
+### 受限写入后的审计
+
+停止专用 Worker 并锁定运行账号后，对返回的 MySQL 候选库恢复持久停写。以独立读账号执行 `migration-scylladb-return-post-write-audit`，同时提供报表格式 5 和独立校验的 SQL 056 授权回执 SHA-256。命令在三库围栏下复核原历史、Runner 归档、Insight 观测及当前数据，只接受项目名称列的授权变更。已过期的 Worker 心跳随回执留存。
+
+候选 `62884e6f` 通过三库专项。稳定的候选快照产生相同审计回执。活跃 Worker、解除持久停写、未经授权的项目 JSON 修改和 Insight 用量变化均被拒绝，恢复原内容后重放一致。MongoDB 历史 HTTP 同提交通过。普通业务启写、回写 ScyllaDB 和在线汇总继续验收。 [写后审计回执](scylladb-report-return-post-write-51822080742-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51822080742)

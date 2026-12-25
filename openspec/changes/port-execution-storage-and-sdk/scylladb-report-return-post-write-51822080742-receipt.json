@@ -1,0 +1,119 @@
+{
+  "status": "verified-bounded-post-write-audit-for-scylladb-report-return",
+  "run_id": 51822080742,
+  "run_url": "https://github.com/bingocatlion/agent-task/actions/runs/51822080742",
+  "workflow_commit": "658582e337f1f16b9abf3d64c1db7b30fbb4ccb6",
+  "source_commit": "62884e6f67ef16e344ba9a4672e0493ef6fecc23",
+  "jobs": {
+    "report-history": 160211175231,
+    "historical-insight-mongodb-compatibility": 160211175487
+  },
+  "artifacts": {
+    "mongodb-historical-insight-compatibility": {
+      "id": 17863520261,
+      "digest": "sha256:6f11120087eb2e62b93448803490c342fc544e9cf407b93e3f40b896b20bc613"
+    },
+    "scylla-report-history-receipts": {
+      "id": 17861749471,
+      "digest": "sha256:6cc5ca6b8cf3bbc04dbf1dc7fd65d9d792f18f0b543c35708d44524f616f4aaf"
+    }
+  },
+  "binary_sha256": {
+    "mantis-execution": "2625327cf4ea3ff7437f8409e375ab0b25a2523b40e4e80bf24bf119180c70c8",
+    "mantis-runner": "0b4e233ddc6861bb78ad97110889e3fc2d42afa53dc03292d5f3ead428a9531b",
+    "agentflow.test": "32bf608cae570336e1792678326f937139cfecbdcf2efe590daf8d1b2641aefe"
+  },
+  "fixtures": {
+    "fixture": {
+      "markers": [
+        "SCYLLA_REPORT_HISTORY verified"
+      ],
+      "test_sha256": "9ff92854f7246c61b59c7a5031e458d46e622afe9390ecbd70d1f945725f172d",
+      "cleanup_sha256": "03b87b3be98f395df8da1167583e2ef6f2ce5a36d1521e10902212b91bd1d649",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-v2": {
+      "markers": [
+        "SCYLLA_REPORT_HISTORY_ABORT verified",
+        "SCYLLA_FROZEN_INSIGHT_HTTP verified"
+      ],
+      "test_sha256": "c535eb277489ed486582aefaa67f1d7b1273c6be7989eedebc044c2bc1bd6279",
+      "cleanup_sha256": "fffc04a1f430a85657f0bc26e3112cdcd16cc3b6ffd858c3f5e5952498b33e34",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    },
+    "fixture-authorize": {
+      "markers": [
+        "SCYLLA_REPORT_REVERSE_INSIGHT verified",
+        "SCYLLA_REPORT_REVERSE_RECONCILIATION verified",
+        "SCYLLA_REPORT_REVERSE_RETURN verified exclusive MySQL destination, retired ScyllaDB authority and native MySQL Worker activation",
+        "SCYLLA_REPORT_RETURN_POST_WRITE verified a fenced project change and rejected drift in the original Insight observations",
+        "mysql_return_worker_process",
+        "mysql_return_repository",
+        "mysql_return_post_write_audit"
+      ],
+      "test_sha256": "46da45c638b567f370d124fb6c90367eb76b7eae89b33f89bfef3ffd01eb3459",
+      "cleanup_sha256": "9f443a4db613f03d84f019d9135656787885382ee6a07cd8b9638cdd351122b3",
+      "test_exit": 0,
+      "harness_exit": 0,
+      "cleanup_exit": 0
+    }
+  },
+  "topology": "two independent MySQL 8.4 databases and authenticated TLS ScyllaDB RF1 with a native Linux ARM64 Runner and MySQL Worker",
+  "return": {
+    "scylla_seal_format": 4,
+    "mysql_return_format": 5,
+    "terminal_catalog": 56,
+    "exclusive_destination": true,
+    "refused": [
+      "different destination account",
+      "enabled DBA login",
+      "undrained DBA connection",
+      "loss of original durable MySQL fence at commit",
+      "conflicting decision",
+      "wrong runtime receipt",
+      "ordinary API startup",
+      "Insight source writes"
+    ],
+    "verified": [
+      "source-free exact terminal decision replay",
+      "independent target decision readback",
+      "real Worker heartbeat and renewal",
+      "settled Run and frozen Insight readback",
+      "narrow durable project-name write"
+    ]
+  },
+  "mongodb": {
+    "test": "TestMySQLMongoFrozenInsightCoverageHTTP",
+    "http_fixture_result": "route_assertions_passed",
+    "test_summary_sha256": "4b0639bf512a61b4a6cf33d6e9a460a7dbdf863e4a9384e0f3e0866a798c8b01",
+    "fixture_exit": 0,
+    "cleanup_exit": 0
+  },
+  "post_write": {
+    "valid": [
+      "sole authorized project name change",
+      "source-free terminal receipt",
+      "expired heartbeat retained as separate observation",
+      "deterministic independent recheck"
+    ],
+    "refused": [
+      "an active Worker account or heartbeat",
+      "relaxed current or persistent MySQL fence",
+      "wrong authorized receipt",
+      "changed project JSON",
+      "changed Insight usage"
+    ],
+    "requires_frozen_original_mysql": true,
+    "requires_frozen_candidate_mysql": true,
+    "requires_retired_scylladb": true
+  },
+  "pending": [
+    "online aggregation after ScyllaDB cutover",
+    "ordinary API and Worker authority and report-aware restore back into ScyllaDB",
+    "final integrated physical RF3 replication and capacity"
+  ]
+}

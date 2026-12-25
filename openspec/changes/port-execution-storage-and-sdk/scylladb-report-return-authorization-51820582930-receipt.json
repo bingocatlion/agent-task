@@ -100,5 +100,67 @@
     "run_id": 51819356098,
     "recovery_workflow_run_id": 51819818463,
     "reason": "The historical HTTP report process had not been stopped before the ScyllaDB auditor checked client drainage. The fixture now stops it and independently waits for audited drainage."
+  },
+  "legacy_and_report_recovery_regression": {
+    "run_id": 51820685157,
+    "url": "https://github.com/bingocatlion/agent-task/actions/runs/51820685157",
+    "source_commit": "a31a4282a5faab736c6cfba391e35ef1ed89a3a6",
+    "artifact_id": 17862891045,
+    "github_artifact_digest": "sha256:a19d0f8da3f63fd83f5b6cd3b276f47cc1608ed3c3a90cb28e51a02e126af177",
+    "fixtures": {
+      "three-store": {
+        "markers": [
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch (",
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_post_write_audit",
+          "--- PASS: TestMySQLScyllaReverseNativeIssueDispatch/mysql_return_restore_project"
+        ],
+        "test_sha256": "fa7114adf33c1b78f95ec2385267cd88f27f16f9af5a4ca7d9eacdb99bddc957",
+        "cleanup_sha256": "44797ba505e6636df78e1e06b10422f50455635b5d7e814e9278205fec7e4cb2",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "reverse-unclaimed": {
+        "markers": [
+          "REVERSE_CANCELLED_UNCLAIMED verified"
+        ],
+        "test_sha256": "0c9999c43fc6737dfd4b4f420bef43feea03241273fe7a5a047153d77ab3702b",
+        "cleanup_sha256": "4476fae75fb1b768f5b5868a556b5e50bf5bacc4c19205cb9245661f4d7c95c1",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "checkpoint-recovery": {
+        "markers": [
+          "SQL062 committed",
+          "SQL063 independently verified"
+        ],
+        "test_sha256": "ba10f12105b0d4ca86bc4516f8908ef2dff860e1b3da37714112c4e32d4392d6",
+        "cleanup_sha256": "c6bb9c094011741c932ab069eb0a5c46e60ba380f4a3fa8a76d2012a451f8125",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "report-abort": {
+        "markers": [
+          "SCYLLA_REPORT_HISTORY_ABORT verified"
+        ],
+        "test_sha256": "31502287683c65ea3ccab54b7abd04f70357476cdf9a3821c0959a4e3286d755",
+        "cleanup_sha256": "083cb0f2d3ad198ef74d194d536335d3b7e6ac4a206cb58b5f9dd60cbf746db5",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      },
+      "report-runner": {
+        "markers": [
+          "SCYLLA_REPORT_REVERSE_RETURN verified"
+        ],
+        "test_sha256": "7b378be12378d43acc1cee4e1f6ff88316c9f2d3456fc73b79c90d9afd7d5626",
+        "cleanup_sha256": "a3a5eef8e3a28eaafd062b7ce6a41b65626750379d42241bf16b0ab6b2eb8992",
+        "test_exit": 0,
+        "harness_exit": 0,
+        "cleanup_exit": 0
+      }
+    }
   }
 }

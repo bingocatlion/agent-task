@@ -85,7 +85,7 @@ func (target *mySQLScyllaTarget) restoreJournalTable() string {
 }
 
 func (target *mySQLScyllaTarget) loadProjectRestoreCatalog(ctx context.Context, installing bool, proofFormat int) error {
-	sourceFormat, sourceCatalog := scyllaReturnSnapshotVersions(proofFormat)
+	sourceFormat, sourceCatalog := scyllaReturnBindingSnapshotVersions(proofFormat)
 	plan, err := readProjectRestoreCatalogPlanForSource(sourceCatalog)
 	if err != nil {
 		return err
@@ -247,7 +247,7 @@ func InstallMySQLScyllaProjectRestoreCatalog(ctx context.Context, candidate MySQ
 		return zero, errors.New("ScyllaDB restore catalog requires separate maintenance credentials and both frozen MySQL stores")
 	}
 	proofFormat := intent.Return.Stage.Source.Format
-	_, sourceCatalog := scyllaReturnSnapshotVersions(proofFormat)
+	_, sourceCatalog := scyllaReturnBindingSnapshotVersions(proofFormat)
 	admin, err := OpenConnection(ctx, candidate.Administrator)
 	if err != nil {
 		return zero, err
@@ -263,20 +263,11 @@ func InstallMySQLScyllaProjectRestoreCatalog(ctx context.Context, candidate MySQ
 	if err := target.expectMySQLScyllaReturnBinding(ctx, handoff, intent.Return, true); err != nil {
 		return zero, err
 	}
-	err = intent.withOriginalBaseline(ctx, original, handoff,
-		func(originalUUID string, baseline []executionstorage.MySQLReverseStageRow, recheckOriginal func(context.Context) error) error {
-			return executionstorage.WithScyllaMySQLRestoreProjectEvidence(ctx, returned, intent.Return, intent.AuthorizationSHA256,
-				intent.AuditSHA256, originalUUID, baseline,
-				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheckCandidate func(context.Context) error) error {
-					var err error
-					result, err = target.installRestoreCatalog(ctx, intent, evidence, func(ctx context.Context) error {
-						if err := recheckOriginal(ctx); err != nil {
-							return err
-						}
-						return recheckCandidate(ctx)
-					})
-					return err
-				})
+	err = target.withScyllaProjectRestoreEvidence(ctx, original, returned, handoff, intent,
+		func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, recheck func(context.Context) error) error {
+			var err error
+			result, err = target.installRestoreCatalog(ctx, intent, evidence, recheck)
+			return err
 		})
 	if err != nil {
 		return zero, err

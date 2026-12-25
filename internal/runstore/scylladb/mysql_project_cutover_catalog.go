@@ -90,7 +90,7 @@ func (target *mySQLScyllaTarget) readProjectCutoverCatalog(ctx context.Context, 
 	}
 	restore := &result.recommission.restore
 	*restore = scyllaProjectRestoreCatalog{sourceCatalog: catalogMySQLIssueDispatchVersion,
-		sourceFormat: executionstorage.ScyllaMySQLReverseNativeIssueFormat, restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
+		sourceFormat: target.recommissionSourceFormat(), restoreVersion: scyllaNativeIssueProjectRestoreCatalogVersion}
 	restore.record, restore.tableID, err = target.recommissionStep(ctx, db, audit, plan[restore.restoreVersion-1])
 	if err != nil {
 		return zero, err

@@ -109,10 +109,11 @@ func withMySQLScyllaCutoverEvidence(ctx context.Context, candidate MySQLScyllaCa
 		return err
 	}
 	defer session.Close()
+	sourceFormat, _ := scyllaReturnBindingSnapshotVersions(activation.Restore.Return.Stage.Source.Format)
 	target := &mySQLScyllaTarget{candidate: candidate, admin: session, identity: handoff.Stage.TargetIdentitySHA256,
 		runs:         versionedRunsRepo(session, cfg.Keyspace, catalogMySQLIssueDispatchVersion),
 		handoff:      &mySQLScyllaHandoffRoles{runtime: handoff.RuntimeRole, retiredRuntime: true, returnAuditor: auditorRole, returnRestorer: activation.Restore.Restorer},
-		recommission: &scyllaWorkerRecommission{decisionRole: decision.DecisionRole, nextWorkerRole: activation.NextWorkerRole}}
+		recommission: &scyllaWorkerRecommission{decisionRole: decision.DecisionRole, nextWorkerRole: activation.NextWorkerRole, sourceFormat: sourceFormat}}
 	catalog, err := target.loadProjectCutoverCatalogForInstall(ctx)
 	if err != nil {
 		return err
@@ -158,7 +159,8 @@ func (target *mySQLScyllaTarget) withVerifiedCutoverPlan(ctx context.Context, or
 	if err != nil {
 		return err
 	}
-	return activation.Restore.withOriginalBaseline(ctx, original, handoff,
+	baseline.format = target.restoreCatalog.sourceFormat
+	return target.withRestoreOriginalBaseline(ctx, original, handoff, activation.Restore,
 		func(originalUUID string, source []executionstorage.MySQLReverseStageRow, recheckSource func(context.Context) error) error {
 			return executionstorage.WithScyllaMySQLRecommissionHistoryEvidence(ctx, returned, activation.Restore.Return,
 				activation.Restore.AuthorizationSHA256, activation.Restore.AuditSHA256, originalUUID, source, baseline.capture,

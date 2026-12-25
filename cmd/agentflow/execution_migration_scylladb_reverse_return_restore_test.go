@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/domain"
 	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 
@@ -30,7 +31,7 @@ const scyllaWorkerActivationFixtureEnv = scyllaMigrationFixturePrefix + "RESTORE
 
 func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candidate reverseCandidateFixture, plan scylladb.ScyllaMySQLReversePlan,
 	intent executionstorage.ScyllaMySQLReturnIntent, decision executionstorage.ScyllaMySQLReturnReceipt, terminal []byte,
-	operatorDSN, auditorPassword string,
+	operatorDSN, auditorPassword string, archivedRuns ...domain.Run,
 ) {
 	t.Helper()
 	controlPath := os.Getenv(scyllaProjectRestoreControlEnv)
@@ -228,7 +229,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaProjectRestore(t *testing.T, candid
 												t.Run("ordinary_runtime", func(t *testing.T) {
 													control("cutover-runtime")
 													f.testScyllaCutoverRuntimeFixture(t, candidate, intent.ScyllaAuditor, auditorPassword,
-														cutoverAPI, cutoverWorker, terminal, workload.RunID, false)
+														cutoverAPI, cutoverWorker, terminal, workload.RunID, false, reportCutoverArchivedRuns(t, plan.Version, archivedRuns)...)
 												})
 											})
 										}
@@ -366,4 +367,15 @@ func testScyllaWorkerActivationFixture(t *testing.T, invoke func(string, ...stri
 		t.Fatal("the ordinary runtime accepted the newly provisioned role on v28")
 	}
 	return body
+}
+
+func reportCutoverArchivedRuns(t *testing.T, format int, runs []domain.Run) []string {
+	t.Helper()
+	if format != executionstorage.ScyllaMySQLReverseInsightFormat {
+		return nil
+	}
+	if len(runs) != 1 || runs[0].ID == "" {
+		t.Fatal("report cutover requires the original sealed Runner settlement")
+	}
+	return []string{runs[0].ID}
 }

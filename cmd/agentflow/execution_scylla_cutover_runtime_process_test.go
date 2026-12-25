@@ -32,6 +32,7 @@ const (
 
 func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T, candidate reverseCandidateFixture,
 	auditorRole, auditorPassword, apiPassword, workerPassword string, terminal []byte, historicalRunID string, overgrant bool,
+	archivedRunIDs ...string,
 ) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -254,9 +255,13 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		call(http.MethodGet, "/api/runs/"+id, nil, &run, http.StatusOK)
 		return run
 	}
-	historical := read(historicalRunID)
-	if historical.ID != historicalRunID || historical.Status != "succeeded" {
-		t.Fatal("the ordinary API could not read the original completed run")
+	var historical []domain.Run
+	for _, id := range append([]string{historicalRunID}, archivedRunIDs...) {
+		run := read(id)
+		if run.ID != id || run.Status != "succeeded" {
+			t.Fatal("the ordinary API could not read the original completed run")
+		}
+		historical = append(historical, run)
 	}
 	readHistoricalProject := func() string {
 		t.Helper()
@@ -400,8 +405,10 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		t.Fatal("restart replaced the cancelled dispatch")
 	}
 	t.Log("RECOMMISSION_CUTOVER_ACTIVE_CANCEL verified live Runner cancellation, workspace removal and original dispatch after restart")
-	if after := read(historicalRunID); after.Revision != historical.Revision || after.Status != historical.Status {
-		t.Fatal("ordinary writes or restart changed the original cutover history")
+	for _, original := range historical {
+		if after := read(original.ID); after.ID != original.ID || after.Revision != original.Revision || after.Status != original.Status {
+			t.Fatal("ordinary writes or restart changed the original cutover history")
+		}
 	}
 	if readHistoricalProject() != historicalProjectName {
 		t.Fatal("ordinary writes or restart changed the restored project name")
@@ -414,6 +421,9 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		t.Fatal("cutover runtime processes left live heartbeat records")
 	}
 	t.Log("RECOMMISSION_CUTOVER_RUNTIME verified ordinary API and Worker, real Runner, approvals, durable restart and both MySQL fences")
+	if len(archivedRunIDs) != 0 {
+		t.Log("SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart")
+	}
 }
 
 type cutoverFixtureProcess struct {

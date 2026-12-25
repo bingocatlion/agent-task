@@ -411,6 +411,7 @@ elif (( report_history )); then
           export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RESTORE_WORKER_ACTIVATION=1
           export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_WORKLOAD_BINARY="$report_workload"
           export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_RECOMMISSION_RUNNER_BINARY="$report_runner"
+          export MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_CUTOVER_AUTHORITY=1
         fi
       fi
     fi
@@ -457,7 +458,8 @@ if (( report_history )); then
   fi
   if [[ -n $report_workload ]] &&
      { ! grep -Fq 'SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement' "$scratch/test.raw" ||
-       ! grep -Fq 'RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect' "$scratch/test.raw"; }; then
+       ! grep -Fq 'RECOMMISSION_RUNNER_HTTP verified archived Runner session, task claims, output, cleanup and disconnect' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart' "$scratch/test.raw"; }; then
     printf 'Missing real ScyllaDB report recommission or Runner workload evidence\n' >> "$scratch/test.raw"
     exit 1
   fi

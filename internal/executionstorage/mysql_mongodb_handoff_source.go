@@ -84,7 +84,7 @@ func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent
 	consume func(MySQLMongoProjectSnapshot, string, func(context.Context) error) error,
 ) error {
 	return WithScyllaReportReverseBaseline(ctx, source, intent, history, approved,
-		func(snapshot MySQLMongoProjectSnapshot, _ []MySQLReverseStageRow, digest string, checkFence func(context.Context) error) error {
+		func(_ string, snapshot MySQLMongoProjectSnapshot, _ []MySQLReverseStageRow, digest string, checkFence func(context.Context) error) error {
 			return consume(snapshot, digest, checkFence)
 		})
 }
@@ -93,7 +93,7 @@ func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent
 // the reverse projector. Report delivery rows remain in the original snapshot.
 func WithScyllaReportReverseBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
 	history MySQLMongoOfflineHistory, approved MySQLMongoFrozenInsightCoverage,
-	consume func(MySQLMongoProjectSnapshot, []MySQLReverseStageRow, string, func(context.Context) error) error,
+	consume func(string, MySQLMongoProjectSnapshot, []MySQLReverseStageRow, string, func(context.Context) error) error,
 ) error {
 	var roster []MySQLMongoFrozenInsightSource
 	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
@@ -105,6 +105,10 @@ func WithScyllaReportReverseBaseline(ctx context.Context, source *sql.DB, intent
 			}
 			if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
 				return errors.New("ScyllaDB report cutover preflight requires the pinned original MySQL release")
+			}
+			var uuid string
+			if err := conn.QueryRowContext(ctx, "SELECT @@GLOBAL.server_uuid").Scan(&uuid); err != nil || !mysqlReverseServerUUID.MatchString(uuid) {
+				return errors.New("ScyllaDB report reverse cannot read the bound original MySQL server identity")
 			}
 			rows, err := readMySQLReverseBaseline(ctx, conn)
 			if err != nil {
@@ -125,7 +129,7 @@ func WithScyllaReportReverseBaseline(ctx context.Context, source *sql.DB, intent
 			if err != nil {
 				return err
 			}
-			return consume(snapshot, rows, baseline, checkFence)
+			return consume(uuid, snapshot, rows, baseline, checkFence)
 		})
 }
 

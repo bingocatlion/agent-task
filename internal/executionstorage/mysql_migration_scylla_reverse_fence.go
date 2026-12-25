@@ -44,6 +44,13 @@ func checkScyllaMySQLCandidateStageFence(ctx context.Context, q mysqlReverseQuer
 			if staging && scyllaMySQLReverseWithIssueDispatch(format) && object == database+"."+quoteMySQLReverseName(reverseIssueDispatchManifestRelation.name) {
 				return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
 			}
+			if staging && format == ScyllaMySQLReverseReportFormat {
+				for _, relation := range mysqlMongoOriginalDeliveryManifest {
+					if object == database+"."+quoteMySQLReverseName(relation.name) {
+						return privileges == "SELECT" || mysqlReverseCandidateInsertGrant(privileges)
+					}
+				}
+			}
 			return mysqlReverseCandidateJournalGrant(grant, candidate.Database, scyllaMySQLReverseJournal, staging)
 		}
 		return false
@@ -125,7 +132,7 @@ func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial
 	}
 	defer rows.Close()
 	allowed := map[string]bool{"mantis_execution_schema_history": true, scyllaMySQLReverseCatalogLedger: true}
-	if format == ScyllaMySQLReverseNativeIssueFormat {
+	if scyllaMySQLReverseUsesNativeIssueCatalog(format) {
 		allowed[scyllaMySQLReturnIssueSchemaTable] = true
 	}
 	if !initial {
@@ -139,6 +146,11 @@ func checkScyllaMySQLCandidateInventory(ctx context.Context, tx *sql.Tx, initial
 		}
 		if scyllaMySQLReverseWithIssueDispatch(format) {
 			allowed[reverseIssueDispatchManifestRelation.name] = true
+		}
+		if format == ScyllaMySQLReverseReportFormat {
+			for _, relation := range mysqlMongoOriginalDeliveryManifest {
+				allowed[relation.name] = true
+			}
 		}
 	}
 	if reconciled {

@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: e47cf0b485cc40f9c3faf720dc48b19d1b3c1968
+      SOURCE_COMMIT: 90f550f31b836323ae4dff110d12da912737570e
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -87,6 +87,7 @@ jobs:
           MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize "$work/mantis-execution" "$work/agentflow.test" "$work/fixture-authorize"
           grep -F 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$work/fixture-authorize/test.log"
+          grep -F 'SCYLLA_REPORT_REVERSE_CANDIDATE verified isolated MySQL stage, exact original delivery SQL, source-free readback and the closed writer' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-authorize/cleanup.log"
       - uses: actions/upload-artifact@v7
@@ -100,7 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: e47cf0b485cc40f9c3faf720dc48b19d1b3c1968
+      SOURCE_COMMIT: 90f550f31b836323ae4dff110d12da912737570e
     steps:
       - uses: actions/checkout@v7.0.1
         with:

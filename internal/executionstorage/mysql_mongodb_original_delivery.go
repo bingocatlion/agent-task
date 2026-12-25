@@ -12,8 +12,8 @@ import (
 	"agentflow/internal/domain"
 )
 
-// These relations belong to the MongoDB inverse only. Existing reverse
-// manifests and their hashes stay byte-for-byte identical.
+// These are the original delivery relations for the MongoDB and ScyllaDB
+// report return formats. Execution-only manifests keep their existing hashes.
 var mysqlMongoOriginalDeliveryManifest = []reverseManifestRelation{
 	{name: "repositories", columns: "id:s project_id:s name:s payload:j created_at:d updated_at:d", order: "id"},
 	{name: "mr_delivery_states", columns: "mr_project:s mr_iid:i issue_id:s mr_url:s state:s target_branch:s registered_by:i merged_at:d checked_at:d created_at:d updated_at:d", order: "mr_project, mr_iid"},

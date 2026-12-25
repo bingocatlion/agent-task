@@ -24,6 +24,13 @@ import (
 
 const scyllaReportRunnerFixtureBinaryEnv = scyllaMigrationFixturePrefix + "REPORT_HISTORY_RUNNER_BINARY"
 
+func scyllaReportRunnerWorkflow() domain.WorkflowDefinition {
+	return domain.WorkflowDefinition{ID: "fixture-scylla-report-runner-flow", Name: "Report Runner workflow", ProjectID: myScyllaFixtureProject,
+		Version: 1, Revision: 1, Status: "published",
+		SandboxSnapshot: domain.RunnerSandbox(domain.SandboxProfile{ID: "report-runner-native", Driver: domain.SandboxDriverNative}),
+		Nodes:           []domain.WorkflowNode{{ID: "shell", Name: "Shell", Type: "script", Script: "printf 'hello\\n'"}}}
+}
+
 func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixture, password, authorization, binary string) domain.Run {
 	t.Helper()
 	if !filepath.IsAbs(binary) {
@@ -32,7 +39,10 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 	t.Setenv("AGENTFLOW_RUNNER_LONG_POLL_TIMEOUT", "1s")
 	f.recommissionRunnerSession = "afr_" + rand.Text() + rand.Text()
 	var witnessed []byte
-	run := f.runWorkerScenario(t, password, authorization, f.seedNewNativeRun, func(ctx context.Context, _ scyllaRunStores, run domain.Run) {
+	seed := func(t *testing.T, stores scyllaRunStores) domain.Run {
+		return f.seedNativeHandoffWorkflow(t, stores, scyllaReportRunnerWorkflow())
+	}
+	run := f.runWorkerScenario(t, password, authorization, seed, func(ctx context.Context, _ scyllaRunStores, run domain.Run) {
 		session, _, err := scylladb.OpenMySQLScyllaHandoffWorker(ctx, f.candidate, f.intent.RuntimeRole, password,
 			f.intent.Stage.TargetIdentitySHA256, authorization)
 		if err != nil {

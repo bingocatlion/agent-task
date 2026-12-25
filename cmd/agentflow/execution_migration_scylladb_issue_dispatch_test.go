@@ -123,6 +123,9 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 		seedMySQLScyllaIssueDispatch(t, f)
 		seedMySQLScyllaReportHistory(t, f.sourceAdmin)
 		seedScyllaHistoricalReportViewer(t, f)
+		if os.Getenv(scyllaReportRunnerFixtureBinaryEnv) != "" {
+			f.seedReverseRowsWorkflow(t, scyllaReportRunnerWorkflow())
+		}
 		var payload []byte
 		if err := f.sourceAdmin.QueryRowContext(ctx, "SELECT payload FROM issues WHERE id=?", myScyllaFixtureIssue).Scan(&payload); err != nil {
 			t.Fatal(err)

@@ -46,7 +46,7 @@ func seedScyllaHistoricalReportViewer(t *testing.T, f mysqlScyllaHandoffFixture)
 	f.query(t, "UPDATE "+f.table("projects")+" SET members=? WHERE project_id=?", []byte(members), myScyllaFixtureProject)
 }
 
-func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture, stage []byte) func(bool, bool) {
+func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture, stage []byte) (func(bool, bool), func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "verified-stage.json")
 	if err := os.WriteFile(path, stage, 0o600); err != nil {
@@ -76,7 +76,7 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	cmd := exec.CommandContext(ctx, f.cli.binary, args...)
 	cmd.Dir = f.cli.workdir
 	cmd.Env = env
-	base := startHistoricalReportFixtureAPI(t, cmd, stop, "ScyllaDB historical MR API listening on ", append(slices.Clone(f.cli.secrets), secret)...)
+	base, stopAPI := startStoppableHistoricalReportFixtureAPI(t, cmd, stop, "ScyllaDB historical MR API listening on ", append(slices.Clone(f.cli.secrets), secret)...)
 	signer := auth.NewClient(auth.Config{SessionSecret: secret})
 	sign := func(id int64, login string) string {
 		t.Helper()
@@ -178,5 +178,5 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 		} else {
 			request(http.MethodGet, insightPath+query+insightWindow, owner, http.StatusServiceUnavailable)
 		}
-	}
+	}, stopAPI
 }

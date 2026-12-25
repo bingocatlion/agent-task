@@ -151,7 +151,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 		bytes.Contains(coverageBytes, []byte(fixtureUnusedInsightSource)) {
 		t.Fatalf("independent ScyllaDB Insight preflight did not bind the complete original roster: %v", err)
 	}
-	checkReport := verifyScyllaHistoricalReportHTTP(t, f, coverageBytes)
+	checkReport, stopReport := verifyScyllaHistoricalReportHTTP(t, f, coverageBytes)
 	setUnusedRevocation := func(value any) {
 		t.Helper()
 		f.unfreezeSource(t)
@@ -201,6 +201,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
 	checkEvidence("")
 	if os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY_AUTHORIZE") == "1" {
+		stopReport()
 		verifyScyllaReportHandoffAuthorization(t, f, coverageBytes, approvalSHA, assertApprovalClosed)
 		return
 	}

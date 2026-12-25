@@ -203,6 +203,7 @@ func commitScyllaMySQLReconciliation(ctx context.Context, tx *sql.Tx, intent Scy
 			}
 		}()
 		if committed || recheck == nil || input.Proof != stage.Source || stage.NativeSnapshotSHA256 != input.NativeSnapshotSHA256 ||
+			stage.OriginalSQLSHA256 != input.OriginalSQLSHA256 || stage.ReportApprovalSHA256 != input.ReportApprovalSHA256 ||
 			stage.OriginalMySQLServerSHA256 != mysqlReverseHash(input.OriginalServerUUID) {
 			return errors.New("ScyllaDB reconciliation could not pin the exact original MySQL and sealed ScyllaDB sources")
 		}

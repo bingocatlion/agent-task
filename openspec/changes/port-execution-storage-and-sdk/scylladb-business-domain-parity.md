@@ -159,3 +159,9 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 `migration-scylladb-reverse-verify` 复核封存回执，`migration-scylladb-reverse-plan` 用相同摘要复核封存并输出回迁清册。这两个命令保留 `-db-scylladb-report-history`。清册绑定原 Run、切换后的已结算 Run、Runner 原生证据、原仓库及 MR 的原始 SQL 列。Insight 仍使用冻结原库的完整覆盖证明。旧格式保留原有范围。带报表格式的目标 MySQL 写入、结果对账和启写授权继续验收。
 
 候选 `e47cf0b4` 在真实 MySQL、认证 TLS ScyllaDB RF1 和 Linux Runner 上完成封存和只读回迁清册验收。Worker 仍可登录或原仓库时间列变化时拒绝封存。恢复原始 SQL、撤销 Worker 并排空后，封存和清册均可重复读取。清册保留两条原 Run、一条新结算 Run、原仓库和 MR 各一行，以及原 Insight 的两个来源和一条执行。MongoDB 历史 Insight HTTP 兼容复验同提交通过。 [回切封存回执](scylladb-report-reverse-seal-51805065531-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51805065531)
+
+### 隔离 MySQL 暂存和独立校验
+
+使用 `migration-scylladb-reverse-candidate-init -db-scylladb-reverse-format=4` 初始化独立 MySQL 候选库，再用 `migration-scylladb-reverse-stage` 和 `migration-scylladb-reverse-candidate-verify`。暂存和校验均显式指定 `-db-scylladb-report-history` 和格式 4。以回迁清册中的封存摘要、行清册摘要和原生证据摘要固定输入。首次暂存在两个源库的围栏均已复核后提交。目标库保存原 Run、Issue 派发、仓库和 MR 的 SQL 行，原生 Runner 证据留在审计归档中。独立校验账号使用候选库重算完整摘要。原 Insight 数据迁入、Runner 证据对账和正式启写仍需各自核验。
+
+候选 `90f550f3` 通过真库验收。撤去两个源连接后，暂存重放与独立 MySQL 校验返回原回执。目标原仓库时间列变更时拒绝校验，恢复后通过。普通 MySQL 运行仍受迁移围栏保护。MongoDB 历史 Insight HTTP 同提交通过，所有夹具均已清理。 [隔离 MySQL 回执](scylladb-report-reverse-candidate-51807287451-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51807287451)

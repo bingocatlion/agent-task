@@ -159,7 +159,8 @@ func reconcileScyllaRunnerEvidence(project string, source []executionstorage.Scy
 	result.checkpoints = checkpoints
 	plan.RejectedCheckpoints, plan.CurrentCheckpoints = checkpoints.rejected, checkpoints.current
 	var issues *scyllaReverseNativeIssueHistory
-	if plan.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat {
+	report := plan.Source.Format == executionstorage.ScyllaMySQLReverseReportFormat
+	if plan.Source.Format == executionstorage.ScyllaMySQLReverseNativeIssueFormat || report {
 		var rows []ScyllaMySQLReverseNativeRow
 		for _, entry := range source {
 			if entry.Table == issueContentTable {
@@ -167,6 +168,7 @@ func reconcileScyllaRunnerEvidence(project string, source []executionstorage.Scy
 			}
 		}
 		issues = newScyllaReverseNativeIssueHistory()
+		issues.allowEmpty = report
 		// The stage receipt already binds the entire archive and original Issue anchors.
 		if err := issues.readArchive(project, rows, nil); err != nil {
 			return result, err

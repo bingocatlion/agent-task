@@ -167,11 +167,8 @@ func (intent ScyllaMySQLReverseCandidateIntent) validateReconciliation() error {
 	if err := intent.Validate(); err != nil {
 		return err
 	}
-	switch intent.Source.Format {
-	case ScyllaMySQLReverseIssueDispatchFormat:
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat {
 		return errors.New("ScyllaDB reverse Issue dispatch supports offline staging and verification only")
-	case ScyllaMySQLReverseReportFormat:
-		return errors.New("ScyllaDB reverse report history supports offline staging and verification only")
 	}
 	return nil
 }
@@ -449,8 +446,11 @@ func verifyScyllaCandidateInventoryMode(ctx context.Context, tx *sql.Tx, intent 
 	if !scyllaMySQLCandidateNativeReleaseMatches(receipt) {
 		return errors.New("ScyllaDB reverse candidate receipt differs from its audited native Issue SQL release")
 	}
-	if (intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat || intent.Source.Format == ScyllaMySQLReverseReportFormat) && (reconciled || allowReturn) {
-		return errors.New("ScyllaDB reverse receipt format only supports verified offline staging")
+	if intent.Source.Format == ScyllaMySQLReverseIssueDispatchFormat && (reconciled || allowReturn) {
+		return errors.New("ScyllaDB reverse Issue dispatch receipt only supports verified offline staging")
+	}
+	if intent.Source.Format == ScyllaMySQLReverseReportFormat && allowReturn {
+		return errors.New("ScyllaDB reverse report history requires report-aware return authorization")
 	}
 	if scyllaMySQLReverseWithIssueDispatch(intent.Source.Format) && receipt.MySQLRows[reverseIssueDispatchManifestRelation.name] == 0 {
 		return errors.New("ScyllaDB reverse Issue dispatch receipt lacks its exact typed ledger")

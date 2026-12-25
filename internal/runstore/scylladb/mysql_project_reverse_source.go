@@ -77,6 +77,9 @@ func checkMySQLScyllaReverseSource(ctx context.Context, candidate MySQLScyllaCan
 	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string, sealFormat int,
 ) (MySQLScyllaReverseSourceReceipt, error) {
 	var zero MySQLScyllaReverseSourceReceipt
+	if intent.Stage.ReportHistory {
+		return zero, errors.New("ScyllaDB report handoff requires a report-aware reverse source format")
+	}
 	if err := intent.validateCandidate(candidate); err != nil {
 		return zero, err
 	}

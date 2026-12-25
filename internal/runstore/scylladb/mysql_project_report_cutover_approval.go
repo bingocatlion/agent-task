@@ -50,7 +50,7 @@ func checkMySQLScyllaReportCutoverApproval(ctx context.Context, candidate MySQLS
 		return receipt, errors.New("ScyllaDB report cutover approval requires the exact preflight SHA-256")
 	}
 	err := withMySQLScyllaReportCutoverPreflight(ctx, candidate, readerPassword, intent, coverage, openSource,
-		func(target *mySQLScyllaTarget, preflight MySQLScyllaReportCutoverPreflight) error {
+		func(target *mySQLScyllaTarget, preflight MySQLScyllaReportCutoverPreflight, checkSource func(context.Context) error) error {
 			digest, err := hashMySQLScyllaReport(preflight)
 			if err != nil || digest != preflightSHA {
 				return errors.New("ScyllaDB report cutover preflight differs from the approved SHA-256")
@@ -61,6 +61,9 @@ func checkMySQLScyllaReportCutoverApproval(ctx context.Context, candidate MySQLS
 			}
 			if !publish {
 				return errors.New("ScyllaDB report cutover approval has not been committed")
+			}
+			if err := checkSource(ctx); err != nil {
+				return err
 			}
 			receipt, err = target.publishReportCutoverApproval(ctx, preflight, preflightSHA)
 			return err

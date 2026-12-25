@@ -141,3 +141,9 @@ bb44a081 的认证 ScyllaDB 与 MongoDB 专项通过。ScyllaDB 按原项目输�
 `migration-scylladb-report-cutover-approval-verify` 使用同一组参数。它以独立账号读回批准记录，并重新核对持久停写、原 SQL 行和候选库。批准仍保留中止路径。中止后，账本保留批准供审计，联机批准校验拒绝。正式切换和启写需要独立验收。
 
 3cda1905 在冻结 MySQL 与认证 TLS ScyllaDB RF1 上完成真库验收。两个并发 CLI 请求共写一条记录。独立读回与首次响应完全一致。原仓库时间列发生变化时，旧批准无法验证，新预检也无法替换它。恢复原值后验证通过。Worker 仍拒绝启写，中止后可读回终态并恢复原 MySQL。MongoDB 的历史 Insight HTTP 同提交通过。 [切换批准回执](scylladb-report-cutover-approval-51794206245-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51794206245)
+
+### 正式裁决与专用 Worker 启写
+
+`migration-scylladb-report-cutover-authorize` 使用原项目、批次、暂存回执和拟使用的专用 Worker 账号。提供已批准的 Insight 覆盖回执，并用 `-db-scylladb-report-cutover-approval-sha256` 固定独立读回的批准字节。命令在原 MySQL 仍持久停写时复核原始 SQL、归档和批准，再条件写入唯一的 v2 终态。重复请求返回同一回执。中止与授权互斥。
+
+用现有 `migration-scylladb-handoff-verify` 独立读回终态。专用 Worker 启动校验终态摘要、权限和批准记录，并在原 MySQL 停写锁内重算原始 SQL 摘要，再发布首个心跳。获准的 Worker 只能在原项目的授权表范围内工作。已有 v1 交接回执使用原格式。带历史报表的授权需要专用回切格式，现有回切入口拒绝这一批次。历史来源映射、在线报表和写入后回切继续验收。

@@ -10,6 +10,8 @@ import (
 	"agentflow/internal/executionstorage"
 )
 
+var errScyllaReportCutoverDecided = errors.New("ScyllaDB report cutover requires an undecided offline candidate")
+
 // MySQLScyllaReportCutoverPreflight commits to the frozen source rows,
 // historical Insight census and independent candidate readback that a
 // subsequent cutover must recheck. It grants no runtime authority.
@@ -28,7 +30,7 @@ func VerifyMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQ
 ) (MySQLScyllaReportCutoverPreflight, error) {
 	var receipt MySQLScyllaReportCutoverPreflight
 	err := withMySQLScyllaReportCutoverPreflight(ctx, candidate, readerPassword, intent, approved, openSource,
-		func(_ *mySQLScyllaTarget, proof MySQLScyllaReportCutoverPreflight) error {
+		func(_ *mySQLScyllaTarget, proof MySQLScyllaReportCutoverPreflight, _ func(context.Context) error) error {
 			receipt = proof
 			return nil
 		})
@@ -40,7 +42,7 @@ func VerifyMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQ
 
 func withMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string,
 	intent MySQLScyllaHandoffIntent, approved MySQLScyllaFrozenInsightVerification, openSource func(context.Context) (*sql.DB, error),
-	consume func(*mySQLScyllaTarget, MySQLScyllaReportCutoverPreflight) error,
+	consume func(*mySQLScyllaTarget, MySQLScyllaReportCutoverPreflight, func(context.Context) error) error,
 ) error {
 	if err := intent.validateCandidate(candidate); err != nil {
 		return err
@@ -86,7 +88,7 @@ func withMySQLScyllaReportCutoverPreflight(ctx context.Context, candidate MySQLS
 			}
 			receipt := MySQLScyllaReportCutoverPreflight{Kind: "mysql-scylladb-report-cutover-preflight", Version: 1, Intent: intent,
 				InsightCoverageSHA256: coverageSHA, OriginalSQLSHA256: originalSQLSHA, OriginalDeliverySHA256: snapshot.OriginalDeliverySHA}
-			return consume(target, receipt)
+			return consume(target, receipt, checkSource)
 		})
 }
 
@@ -96,7 +98,7 @@ func (target *mySQLScyllaTarget) requireUndecidedReportCutover(ctx context.Conte
 		return err
 	}
 	if decision.Kind != "" {
-		return errors.New("ScyllaDB report cutover requires an undecided offline candidate")
+		return errScyllaReportCutoverDecided
 	}
 	return nil
 }

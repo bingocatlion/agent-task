@@ -187,7 +187,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	}
 	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
 	f.sealStaging(t)
-	assertApprovalClosed := verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
+	approvalSHA, assertApprovalClosed := verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
 	checkEvidence := verifyScyllaFrozenInsightReplayEvidence(t, f, coverage, coverageBytes)
 	setUnusedRevocation("2026-10-13 00:00:00.000")
 	checkEvidence("roster differs from its approved coverage")
@@ -196,6 +196,11 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	checkEvidence("native Issue dispatch ledger differs")
 	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
 	checkEvidence("")
+	if os.Getenv(scyllaMigrationFixturePrefix+"REPORT_HISTORY_AUTHORIZE") == "1" {
+		verifyScyllaReportHandoffAuthorization(t, f, coverageBytes, approvalSHA)
+		assertApprovalClosed()
+		return
+	}
 	const abort = string(scylladb.AbortMySQLScyllaHandoff)
 	wrong := f.intent
 	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)

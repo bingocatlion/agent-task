@@ -28,6 +28,7 @@ const (
 	migrationScyllaReportPreflight = "migration-scylladb-report-cutover-preflight"
 	migrationScyllaReportApprove   = "migration-scylladb-report-cutover-approve"
 	migrationScyllaReportVerify    = "migration-scylladb-report-cutover-approval-verify"
+	migrationScyllaReportAuthorize = "migration-scylladb-report-cutover-authorize"
 	migrationScyllaInsightEvidence = "migration-scylladb-insight-replay-evidence"
 	migrationScyllaReverseSeal     = "migration-scylladb-reverse-seal"
 	migrationScyllaReverseVerify   = "migration-scylladb-reverse-verify"
@@ -41,6 +42,7 @@ const (
 	scyllaInsightCoverageFileFlag  = "db-scylladb-insight-coverage-file"
 	scyllaInsightCoverageSHAFlag   = "db-scylladb-insight-coverage-sha256"
 	scyllaReportPreflightSHAFlag   = "db-scylladb-report-cutover-preflight-sha256"
+	scyllaReportApprovalSHAFlag    = "db-scylladb-report-cutover-approval-sha256"
 	scyllaVerifiedStageFlag        = "db-scylladb-verified-stage-sha256"
 	scyllaRuntimeRoleFlag          = "db-scylladb-runtime-role"
 	scyllaAuthorizationFlag        = "db-scylladb-authorization-sha256"
@@ -60,7 +62,7 @@ type mysqlScyllaMigrationFlags struct {
 	reportHistory                           bool
 	frozenInsightCoverage                   bool
 	insightCoverageFile, insightCoverageSHA string
-	reportPreflightSHA                      string
+	reportPreflightSHA, reportApprovalSHA   string
 }
 
 func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFlags {
@@ -72,6 +74,7 @@ func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFl
 	fs.StringVar(&settings.insightCoverageFile, scyllaInsightCoverageFileFlag, "", "approved frozen Insight coverage receipt file")
 	fs.StringVar(&settings.insightCoverageSHA, scyllaInsightCoverageSHAFlag, "", "approved frozen Insight coverage receipt SHA-256")
 	fs.StringVar(&settings.reportPreflightSHA, scyllaReportPreflightSHAFlag, "", "exact approved report cutover preflight SHA-256 including newline")
+	fs.StringVar(&settings.reportApprovalSHA, scyllaReportApprovalSHAFlag, "", "exact independently verified report cutover approval SHA-256 including newline")
 	fs.StringVar(&settings.verifiedStage, scyllaVerifiedStageFlag, "", "independently verified ScyllaDB stage receipt SHA-256")
 	fs.StringVar(&settings.runtimeRole, scyllaRuntimeRoleFlag, "", "exact dedicated ScyllaDB handoff Worker role")
 	fs.StringVar(&settings.authorization, scyllaAuthorizationFlag, "", "exact ScyllaDB handoff authorization receipt SHA-256 including newline")
@@ -97,7 +100,8 @@ func isMySQLScyllaMigrationAction(action string) bool {
 }
 
 func isMySQLScyllaReportCutoverAction(action string) bool {
-	return action == migrationScyllaReportPreflight || action == migrationScyllaReportApprove || action == migrationScyllaReportVerify
+	return action == migrationScyllaReportPreflight || action == migrationScyllaReportApprove ||
+		action == migrationScyllaReportVerify || action == migrationScyllaReportAuthorize
 }
 
 func isMySQLScyllaHandoffAction(action string) bool {
@@ -172,6 +176,10 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 			}
 		case scyllaReportPreflightSHAFlag:
 			if action == migrationScyllaReportApprove || action == migrationScyllaReportVerify {
+				return
+			}
+		case scyllaReportApprovalSHAFlag:
+			if action == migrationScyllaReportAuthorize {
 				return
 			}
 		case scyllaVerifiedStageFlag, scyllaRuntimeRoleFlag:
@@ -301,6 +309,9 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		case migrationScyllaReportVerify:
 			receipt, err = scylladb.VerifyMySQLScyllaReportCutoverApproval(ctx, candidate, password, handoff,
 				*approved, settings.reportPreflightSHA, openMySQLScyllaSource)
+		case migrationScyllaReportAuthorize:
+			receipt, err = scylladb.AuthorizeMySQLScyllaReportHandoff(ctx, candidate, password, handoff,
+				*approved, settings.reportApprovalSHA, openMySQLScyllaSource)
 		default:
 			receipt, err = scylladb.VerifyMySQLScyllaReportCutoverPreflight(ctx, candidate, password, handoff, *approved, openMySQLScyllaSource)
 		}

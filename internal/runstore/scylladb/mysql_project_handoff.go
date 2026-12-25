@@ -53,13 +53,14 @@ func (intent MySQLScyllaHandoffIntent) validateDecision(state string) error {
 }
 
 type MySQLScyllaHandoffReceipt struct {
-	Kind                    string                   `json:"kind"`
-	Version                 int                      `json:"version"`
-	Scope                   string                   `json:"scope"`
-	State                   string                   `json:"state"`
-	Intent                  MySQLScyllaHandoffIntent `json:"intent"`
-	DecidedAt               time.Time                `json:"decidedAt"`
-	RuntimeWriterAuthorized bool                     `json:"runtimeWriterAuthorized"`
+	Kind                    string                      `json:"kind"`
+	Version                 int                         `json:"version"`
+	Scope                   string                      `json:"scope"`
+	State                   string                      `json:"state"`
+	Intent                  MySQLScyllaHandoffIntent    `json:"intent"`
+	DecidedAt               time.Time                   `json:"decidedAt"`
+	RuntimeWriterAuthorized bool                        `json:"runtimeWriterAuthorized"`
+	ReportCutover           *MySQLScyllaReportAuthority `json:"reportCutover,omitempty"`
 }
 
 type mySQLScyllaHandoffRoles struct {
@@ -237,12 +238,15 @@ func (target *mySQLScyllaTarget) readHandoff(ctx context.Context) (MySQLScyllaHa
 	}
 	var receipt MySQLScyllaHandoffReceipt
 	if err != nil || len(raw) > maxRunGraphBytes || json.Unmarshal(raw, &receipt) != nil ||
-		receipt.Kind != mySQLHandoffKind || receipt.Version != 1 || receipt.Scope != mySQLHandoffScope ||
-		receipt.DecidedAt.IsZero() || receipt.State != "authorized" && receipt.State != "aborted" ||
-		receipt.RuntimeWriterAuthorized != (receipt.State == "authorized") ||
-		receipt.Intent.validateDecision(receipt.State) != nil ||
+		!receipt.validDecision() ||
 		receipt.Intent.Stage.TargetIdentitySHA256 != target.identity || receipt.Intent.validateCandidateIdentity(target.candidate) != nil {
 		return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB candidate has an invalid terminal handoff record")
+	}
+	if receipt.ReportCutover != nil {
+		exact, err := json.Marshal(receipt)
+		if err != nil || !bytes.Equal(raw, exact) {
+			return MySQLScyllaHandoffReceipt{}, errors.New("ScyllaDB report handoff decision is not canonical")
+		}
 	}
 	return receipt, nil
 }
@@ -274,11 +278,19 @@ func (target *mySQLScyllaTarget) checkHandoff(ctx context.Context, want *MySQLSc
 		return zero, err
 	}
 	if receipt.Kind != "" {
-		if _, _, _, err := target.checkStageReceipt(ctx, receipt.Intent); err != nil {
+		if err := target.checkHandoffStage(ctx, receipt); err != nil {
 			return zero, err
 		}
 	}
 	return receipt, nil
+}
+
+func (target *mySQLScyllaTarget) checkHandoffStage(ctx context.Context, receipt MySQLScyllaHandoffReceipt) error {
+	stage, _, _, err := target.checkStageReceipt(ctx, receipt.Intent)
+	if err != nil || receipt.ReportCutover == nil {
+		return err
+	}
+	return target.checkReportHandoffProof(ctx, stage, *receipt.ReportCutover)
 }
 
 func (target *mySQLScyllaTarget) checkStageReceipt(ctx context.Context, intent MySQLScyllaHandoffIntent) (
@@ -397,6 +409,14 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	receipt := MySQLScyllaHandoffReceipt{Kind: mySQLHandoffKind, Version: 1, Scope: mySQLHandoffScope,
 		State: state, Intent: intent, DecidedAt: time.Now().UTC().Truncate(time.Millisecond),
 		RuntimeWriterAuthorized: state == "authorized"}
+	return target.publishHandoff(ctx, receipt)
+}
+
+func (target *mySQLScyllaTarget) publishHandoff(ctx context.Context, receipt MySQLScyllaHandoffReceipt) (MySQLScyllaHandoffReceipt, error) {
+	var zero MySQLScyllaHandoffReceipt
+	if !receipt.validDecision() {
+		return zero, errors.New("ScyllaDB terminal handoff decision is invalid")
+	}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return zero, err
@@ -409,8 +429,11 @@ func (target *mySQLScyllaTarget) commitHandoff(ctx context.Context, intent MySQL
 	}
 	readback, stop := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
 	defer stop()
-	winner, verifyErr := target.checkHandoff(readback, &intent, state)
+	winner, verifyErr := target.checkHandoff(readback, &receipt.Intent, receipt.State)
 	if winner.Kind != "" && verifyErr == nil {
+		if receipt.ReportCutover != nil && (winner.ReportCutover == nil || *winner.ReportCutover != *receipt.ReportCutover) {
+			return zero, errors.New("ScyllaDB candidate already has a different report cutover authorization")
+		}
 		return winner, nil
 	}
 	if err == nil && verifyErr != nil {

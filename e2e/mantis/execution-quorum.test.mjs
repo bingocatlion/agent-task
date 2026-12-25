@@ -64,14 +64,16 @@ test('settlement requires the original run and the real Runner proof output', as
   const payload = { id: run.id, workflowId: config.workflow, input: run.input, status: 'succeeded', dispatchSettled: true,
     executionContext: { projectId: config.project, executionRunnerId: config.runner },
     nodes: { proof: { status: 'succeeded', output: 'mongodb-capacity-runner-proof\n' } } };
-  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(payload), {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(payload), {
     status: 200, headers: { 'Content-Type': 'application/json', 'Server-Timing': 'execution_system;dur=1, execution_request_body_read;dur=0' },
   }));
+  fetchMock.mock.mockImplementationOnce(async () => { throw new DOMException('timed out', 'TimeoutError'); });
   const options = { ...config, origin: 'http://127.0.0.1:1', token: 'unit-test', concurrency: 20, timeoutMs: 1000,
     settleTimeoutMs: 1000, proofOutput: 'mongodb-capacity-runner-proof' };
   const [settled] = await verifySettled(options, [run]);
   assert.equal(settled.verified, true);
   assert.equal(settled.dispatch_settled, true);
+  assert.equal(settled.transport_retries, 1);
   const [wrongOutput] = await verifySettled({ ...options, proofOutput: 'other-marker' }, [run]);
   assert.deepEqual(wrongOutput.errors, ['expected_successful_native_runner_output']);
   payload.nodes.proof.output = 'previous content mongodb-capacity-runner-proof';
@@ -80,6 +82,7 @@ test('settlement requires the original run and the real Runner proof output', as
   payload.id = 'substituted-run';
   const [wrongRun] = await verifySettled(options, [run]);
   assert.deepEqual(wrongRun.errors, ['expected_original_run_receipt']);
+  assert.equal(fetchMock.mock.callCount(), 5);
 });
 
 test('MongoDB recovery cannot begin without degraded evidence and the native Runner marker', t => {

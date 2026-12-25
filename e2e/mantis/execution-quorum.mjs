@@ -215,6 +215,7 @@ async function verifyPrior(config, receipts) {
 export async function verifySettled(config, receipts) {
   const end = Date.now() + config.settleTimeoutMs;
   const finished = [];
+  const transportRetries = new Map();
   let pending = receipts;
   while (pending.length) {
     const remaining = [];
@@ -226,6 +227,14 @@ export async function verifySettled(config, receipts) {
           { ...config, timeoutMs: Math.min(config.timeoutMs, timeLeft) }, run, run.lookup);
         sample.operation = 'native_settlement';
         sample.expected_run_id = run.id;
+        const retries = transportRetries.get(run.key) ?? 0;
+        if (Date.now() < end && sample.errors.length === 1 &&
+            ['request_timeout', 'request_failed'].includes(sample.errors[0])) {
+          transportRetries.set(run.key, retries + 1);
+          remaining.push(run);
+          return;
+        }
+        if (retries > 0) sample.transport_retries = retries;
         captureTiming(sample, timing);
         if (sample.http_status !== 200 || !/^application\/json(?:;|$)/i.test(contentType ?? '') ||
             !matchesRunFixture(payload, config, run) || payload.id !== run.id ||

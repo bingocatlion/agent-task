@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: bb44a081c389fe3b6ff105d0c03467d4b5173ac9
+      SOURCE_COMMIT: 3cda1905db573b9e8374ffe149c26ca6f3a3939c
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -70,6 +70,7 @@ jobs:
           grep -F 'SCYLLA_REPORT_HISTORY_HTTP verified frozen owner and viewer access, proof tampering and source fence expiry' "$work/fixture-v2/test.log"
           grep -F 'SCYLLA_FROZEN_INSIGHT_HTTP verified original source roster, historical usage, and independent MR availability' "$work/fixture-v2/test.log"
           grep -F 'SCYLLA_REPORT_CUTOVER_PREFLIGHT verified the complete source census and original reversible rows without authorizing a writer' "$work/fixture-v2/test.log"
+          grep -F 'SCYLLA_REPORT_CUTOVER_APPROVAL persisted a single exact concurrent approval, rejected source drift, and left the writer closed' "$work/fixture-v2/test.log"
           grep -F 'SCYLLA_FROZEN_INSIGHT_REPLAY_EVIDENCE verified source lineage, exact fact digests, deterministic replay and refusal after drift or abort' "$work/fixture-v2/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-v2/cleanup.log"
           bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history \
@@ -87,7 +88,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: bb44a081c389fe3b6ff105d0c03467d4b5173ac9
+      SOURCE_COMMIT: 3cda1905db573b9e8374ffe149c26ca6f3a3939c
     steps:
       - uses: actions/checkout@v7.0.1
         with:

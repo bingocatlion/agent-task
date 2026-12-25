@@ -131,3 +131,11 @@ dc6abb48 在真实 MySQL 和认证 TLS ScyllaDB RF1 上跑通该 HTTP 进程。�
 `migration-scylladb-insight-replay-evidence` 使用原项目、批次和两库身份，并要求 `-db-scylladb-report-history`。通过 `-db-scylladb-insight-coverage-file` 和 `-db-scylladb-insight-coverage-sha256` 固定独立覆盖回执。命令要求原 MySQL 持久停写。ScyllaDB 候选须已禁用暂存账号、撤销写权限并排空连接，且尚未作出切换决定。独立账号重新核对目录与归档后导出。
 
 导出保留含未使用来源的完整清册、原记录键、原外部执行键和逐条事实摘要。ScyllaDB 与 MongoDB 对运行起止时间、状态、用量和用户归属采用同一口径。输出仅包含身份和摘要，不包含来源密钥、用户映射表或执行正文。它为后续来源别名审核提供原始证据。仍需独立核对新来源归属并审批映射，然后才能跨来源合并相同执行。
+
+bb44a081 的认证 ScyllaDB 与 MongoDB 专项通过。ScyllaDB 按原项目输出两个来源和一条执行。篡改台账或变更未使用来源时拒绝导出，恢复后返回相同字节。候选中止后再次拒绝。MongoDB 的旧版身份导出和新版事实摘要均通过原有真库 HTTP 流程的回归，覆盖门禁继续检测迁移后的共用函数。 [重放证据回执](scylladb-frozen-insight-replay-51792441943-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51792441943)
+
+### 持久化切换批准
+
+`migration-scylladb-report-cutover-approve` 沿用切换预检的参数。用 `-db-scylladb-report-cutover-preflight-sha256` 提供预检输出的完整字节摘要。命令持有与中止操作共用的原 MySQL 决策锁，重算两库证据，再向候选迁移账本追加一条批准。两个相同请求返回原回执。源库数据与批准摘要不符时拒绝操作，新的预检摘要也不能覆盖已有批准。
+
+`migration-scylladb-report-cutover-approval-verify` 使用同一组参数。它以独立账号读回批准记录，并重新核对持久停写、原 SQL 行和候选库。批准仍保留中止路径。中止后，账本保留批准供审计，联机批准校验拒绝。正式切换和启写需要独立验收。

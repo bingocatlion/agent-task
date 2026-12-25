@@ -43,6 +43,7 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaStageAction, "-db-scylladb-frozen-insight-coverage cannot be used", []string{"-" + scyllaFrozenInsightFlag}},
 		{migrationScyllaVerifyAction, "-db-scylladb-insight-coverage-file cannot be used", []string{"-" + scyllaInsightCoverageFileFlag + "=file"}},
 		{migrationScyllaInsightEvidence, "-db-scylladb-runtime-role cannot be used", []string{"-" + scyllaRuntimeRoleFlag + "=role"}},
+		{migrationScyllaReportPreflight, "-db-scylladb-report-cutover-preflight-sha256 cannot be used", []string{"-" + scyllaReportPreflightSHAFlag + "=digest"}},
 		{migrationScyllaVerifyAction, "does not accept positional arguments", []string{"extra"}},
 		{"status", "-db-scylladb-* flags require", []string{"-" + scyllaSourceIdentityFlag + "=digest"}},
 	} {
@@ -61,7 +62,8 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		}
 	}
 	for _, action := range []string{migrationScyllaPlanAction, migrationScyllaStageAction, migrationScyllaVerifyAction,
-		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify, migrationScyllaInsightEvidence} {
+		string(scylladb.AbortMySQLScyllaHandoff), migrationScyllaHandoffVerify, migrationScyllaInsightEvidence,
+		migrationScyllaReportApprove, migrationScyllaReportVerify} {
 		fs := flag.NewFlagSet(action, flag.ContinueOnError)
 		settings := registerMySQLScyllaMigrationFlags(fs)
 		if err := fs.Parse([]string{"-" + scyllaReportHistoryFlag}); err != nil {
@@ -164,7 +166,8 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 	switch action {
 	case migrationScyllaStageAction:
 		stagePassword = cfg["STAGE_PASSWORD"]
-	case migrationScyllaVerifyAction, migrationScyllaReportPreflight, migrationScyllaInsightEvidence:
+	case migrationScyllaVerifyAction, migrationScyllaReportPreflight, migrationScyllaInsightEvidence,
+		migrationScyllaReportApprove, migrationScyllaReportVerify:
 		verifyPassword = cfg["VERIFY_PASSWORD"]
 	}
 	return append(env,

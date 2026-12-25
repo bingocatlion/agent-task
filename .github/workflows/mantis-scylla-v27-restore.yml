@@ -101,6 +101,16 @@ jobs:
         if: env.NATIVE_CHAIN_VALIDATION != 'true'
         run: |
           docker pull --platform linux/arm64 mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
+      - name: Verify report handoff abort and real Runner settlement
+        if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
+        run: |
+          bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-v2 \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/report-abort"
+          grep -F 'SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal' \
+            "$EVIDENCE_DIR/report-abort/test.log"
+          MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$RUNNER_TEMP/mantis-runner" \
+            bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize \
+            "$RUNNER_TEMP/mantis-execution" "$RUNNER_TEMP/agentflow-restore.test" "$EVIDENCE_DIR/report-runner"
       - name: Verify private maintenance admission and the full v3 restore
         if: env.NATIVE_CHAIN_VALIDATION != 'true' && env.ORDINARY_RETURN_VALIDATION != 'true' && env.FIRST_WRITE_GRANT_VALIDATION != 'true'
         run: |

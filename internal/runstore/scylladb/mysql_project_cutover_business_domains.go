@@ -17,7 +17,7 @@ func MaintainMySQLScyllaCutoverBusinessDomains(ctx context.Context, candidate My
 	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256 string, original, returned *sql.DB,
 ) (MySQLScyllaCutoverBusinessDomainReceipt, error) {
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, "", original, returned)
+		verifiedCutoverSHA256, "", scyllaCutoverBusinessDomainVersion, original, returned)
 	if err != nil {
 		return MySQLScyllaCutoverBusinessDomainReceipt{}, err
 	}
@@ -34,15 +34,31 @@ func MaintainMySQLScyllaCutoverBusinessScope(ctx context.Context, candidate MySQ
 		return MySQLScyllaCutoverBusinessScopeReceipt{}, errors.New("ScyllaDB report scope requires the independently verified v30 directory receipt")
 	}
 	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
-		verifiedCutoverSHA256, verifiedDirectorySHA256, original, returned)
+		verifiedCutoverSHA256, verifiedDirectorySHA256, scyllaCutoverBusinessScopeVersion, original, returned)
 	if err != nil {
 		return MySQLScyllaCutoverBusinessScopeReceipt{}, err
 	}
 	return state.scopeReceipt(verifiedCutoverSHA256, verifiedDirectorySHA256), nil
 }
 
+// MaintainMySQLScyllaCutoverInsight installs or independently verifies v34–v38
+// without publishing frozen MySQL source credentials into the live registry.
+func MaintainMySQLScyllaCutoverInsight(ctx context.Context, candidate MySQLScyllaCandidate,
+	auditorRole, auditorPassword, apiRole, verifiedCutoverSHA256, verifiedScopeSHA256 string, original, returned *sql.DB,
+) (MySQLScyllaCutoverInsightReceipt, error) {
+	if !validMySQLHistorySHA256(verifiedScopeSHA256) {
+		return MySQLScyllaCutoverInsightReceipt{}, errors.New("ScyllaDB Insight requires the independently verified v33 scope receipt")
+	}
+	state, err := maintainMySQLScyllaCutoverBusinessReport(ctx, candidate, auditorRole, auditorPassword, apiRole,
+		verifiedCutoverSHA256, verifiedScopeSHA256, scyllaCutoverInsightVersion, original, returned)
+	if err != nil {
+		return MySQLScyllaCutoverInsightReceipt{}, err
+	}
+	return state.insightReceipt(verifiedCutoverSHA256, verifiedScopeSHA256), nil
+}
+
 func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MySQLScyllaCandidate,
-	auditorRole, auditorPassword, apiRole, cutoverSHA256, directorySHA256 string, original, returned *sql.DB,
+	auditorRole, auditorPassword, apiRole, cutoverSHA256, predecessorSHA256 string, version int, original, returned *sql.DB,
 ) (scyllaCutoverCatalogExtension, error) {
 	var none scyllaCutoverCatalogExtension
 	if candidate.validateIdentity() != nil || original == nil || returned == nil || original == returned ||
@@ -50,13 +66,11 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 		auditorPassword == "" || candidate.Administrator.Password == auditorPassword || !validMySQLHistorySHA256(cutoverSHA256) {
 		return none, errors.New("ScyllaDB report catalog maintenance requires a bound auditor, API role, cutover digest and both frozen MySQL stores")
 	}
-	plan, err := readCutoverBusinessScopePlan()
+	plan, err := readCutoverInsightPlan()
 	if err != nil {
 		return none, err
 	}
-	if directorySHA256 == "" {
-		plan = plan[:scyllaCutoverBusinessDomainVersion]
-	}
+	plan = plan[:version]
 	install := candidate.Administrator.Password != ""
 	cfg := candidate.Administrator
 	if !install {
@@ -72,16 +86,14 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 	if err != nil {
 		return none, err
 	}
-	if directorySHA256 != "" {
-		if state.appliedVersion() < scyllaCutoverBusinessDomainVersion {
-			return none, errors.New("ScyllaDB report scope requires its v30 predecessor installed")
-		}
-		observed, err := hashMySQLScyllaReport(state.directoryReceipt(cutoverSHA256))
-		if err != nil || observed != directorySHA256 {
-			return none, errors.New("ScyllaDB report scope directory receipt differs from its verified predecessor")
-		}
+	receipts, err := state.receiptDigests(cutoverSHA256)
+	if err != nil {
+		return none, err
 	}
-	if err := state.checkBatches(plan, cutoverSHA256, directorySHA256); err != nil {
+	if version != scyllaCutoverBusinessDomainVersion && receipts.predecessor(version) != predecessorSHA256 {
+		return none, errors.New("ScyllaDB report catalog predecessor differs from the independently verified receipt")
+	}
+	if err := state.checkBatches(plan, receipts); err != nil {
 		return none, err
 	}
 	evidence, err := target.loadCutoverEvidence(ctx, catalog, auditorRole, auditorPassword, cutoverSHA256, apiRole, "api")
@@ -97,11 +109,7 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 			return errors.New("ScyllaDB report catalog verification requires every planned release applied")
 		}
 		for _, step := range plan[state.appliedVersion():] {
-			prior := directorySHA256
-			if step.Version == scyllaCutoverBusinessDomainVersion {
-				prior = cutoverSHA256
-			}
-			batch, err := cutoverBusinessDomainBatch(prior, step.Migration)
+			batch, err := cutoverBusinessDomainBatch(receipts.predecessor(step.Version), step.Migration)
 			if err != nil {
 				return err
 			}
@@ -110,11 +118,16 @@ func maintainMySQLScyllaCutoverBusinessReport(ctx context.Context, candidate MyS
 				return err
 			}
 		}
-		if directorySHA256 != "" {
+		if version >= scyllaCutoverBusinessScopeVersion {
 			if err := db.verifyBusinessReportProjects(ctx); err != nil {
 				return err
 			}
 			if err := db.verifyBusinessReportIssues(ctx); err != nil {
+				return err
+			}
+		}
+		if version >= scyllaCutoverInsightVersion {
+			if err := db.verifyInsightProjectHistory(ctx); err != nil {
 				return err
 			}
 		}
@@ -172,6 +185,14 @@ func (target *mySQLScyllaTarget) applyCutoverBusinessReportRelease(ctx context.C
 		}
 	case isBusinessReportIssueCatalogRelease(step.Migration):
 		if err := db.populateBusinessReportIssues(ctx); err != nil {
+			return none, err
+		}
+	case isInsightSourceHistoryCatalogRelease(step.Migration):
+		if err := db.initializeInsightSourceHistory(ctx); err != nil {
+			return none, err
+		}
+	case isInsightProjectHistoryCatalogRelease(step.Migration):
+		if err := db.populateInsightProjectHistory(ctx); err != nil {
 			return none, err
 		}
 	}

@@ -31,7 +31,7 @@ func cutoverRuntimeAudit(ctx context.Context, session *gocql.Session, keyspace s
 	if !ok || session == nil || scope.session != session || scope.keyspace != keyspace ||
 		scope.lifetime.Err() != nil || ctx.Err() != nil ||
 		scope.audit.Version != scyllaProjectCutoverCatalogVersion && scope.audit.Version != scyllaCutoverBusinessDomainVersion &&
-			scope.audit.Version != scyllaCutoverBusinessScopeVersion ||
+			scope.audit.Version != scyllaCutoverBusinessScopeVersion && scope.audit.Version != scyllaCutoverInsightVersion ||
 		scope.audit.TargetVersion != scope.audit.Version {
 		return executionstorage.Audit{}, false
 	}
@@ -263,6 +263,8 @@ func inspectCutoverRuntimeCatalog(ctx context.Context, runtime *gocql.Session, k
 		plan, err = appendBusinessDomainCatalogRelease(plan)
 	case scyllaCutoverBusinessScopeVersion:
 		plan, err = readCutoverBusinessScopePlan()
+	case scyllaCutoverInsightVersion:
+		plan, err = readCutoverInsightPlan()
 	}
 	if err != nil {
 		return executionstorage.Audit{}, err
@@ -366,7 +368,7 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeAuthority(ctx context.Contex
 	}
 	var catalog scyllaProjectCutoverCatalog
 	if extension.target != 0 {
-		reportPlan, planErr := readCutoverBusinessScopePlan()
+		reportPlan, planErr := readCutoverInsightPlan()
 		if planErr != nil {
 			return planErr
 		}

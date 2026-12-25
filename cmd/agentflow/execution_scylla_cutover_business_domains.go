@@ -17,6 +17,8 @@ const (
 	verifyScyllaCutoverBusinessDomains  = "verify-scylladb-cutover-business-domains"
 	installScyllaCutoverBusinessScope   = "install-scylladb-cutover-business-scope"
 	verifyScyllaCutoverBusinessScope    = "verify-scylladb-cutover-business-scope"
+	installScyllaCutoverInsight         = "install-scylladb-cutover-insight"
+	verifyScyllaCutoverInsight          = "verify-scylladb-cutover-insight"
 )
 
 func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action string, out io.Writer) error {
@@ -29,7 +31,7 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	}
 	const adminEnv = scyllaOfflineEnv + "ADMIN_PASSWORD"
 	adminPassword := os.Getenv(adminEnv)
-	if (action == installScyllaCutoverBusinessDomains || action == installScyllaCutoverBusinessScope) != (adminPassword != "") {
+	if (action == installScyllaCutoverBusinessDomains || action == installScyllaCutoverBusinessScope || action == installScyllaCutoverInsight) != (adminPassword != "") {
 		return fmt.Errorf("%s permits %s only for installation", action, adminEnv)
 	}
 	if cfg.Username != "" || cfg.Password != "" || os.Getenv(scyllaCutoverRuntimeEnv+"PASSWORD") != "" ||
@@ -50,11 +52,14 @@ func writeScyllaCutoverBusinessDomains(ctx context.Context, driver, action strin
 	candidate.Administrator.Password = adminPassword
 	auditor, auditorPassword := os.Getenv(scyllaCutoverRuntimeEnv+"AUDITOR_USERNAME"), os.Getenv(scyllaReturnAuditorPasswordEnv)
 	api, cutoverSHA256 := os.Getenv(scyllaCutoverRuntimeEnv+"USERNAME"), os.Getenv(scyllaCutoverRuntimeEnv+"AUTHORIZATION_SHA256")
+	predecessor := os.Getenv(scyllaCutoverBusinessDigest)
 	var receipt any
-	if action == installScyllaCutoverBusinessScope || action == verifyScyllaCutoverBusinessScope {
-		receipt, err = scylladb.MaintainMySQLScyllaCutoverBusinessScope(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256,
-			os.Getenv(scyllaCutoverBusinessDigest), original, returned)
-	} else {
+	switch action {
+	case installScyllaCutoverInsight, verifyScyllaCutoverInsight:
+		receipt, err = scylladb.MaintainMySQLScyllaCutoverInsight(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
+	case installScyllaCutoverBusinessScope, verifyScyllaCutoverBusinessScope:
+		receipt, err = scylladb.MaintainMySQLScyllaCutoverBusinessScope(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, predecessor, original, returned)
+	default:
 		receipt, err = scylladb.MaintainMySQLScyllaCutoverBusinessDomains(ctx, candidate, auditor, auditorPassword, api, cutoverSHA256, original, returned)
 	}
 	if err != nil {

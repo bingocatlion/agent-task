@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 49a6c4c316e1a04bc2c346f411a327c47ae61417
+      SOURCE_COMMIT: 09c9a5354f61008936e60ecd26af69540068394b
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -99,6 +99,7 @@ jobs:
           grep -F 'RECOMMISSION_CUTOVER_REPORT_CATALOG_PLAN verified exact v29 history, 13 pending releases, wrong-digest refusal and no heartbeat' "$work/fixture-authorize/test.log"
           grep -F 'RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart' "$work/fixture-authorize/test.log"
           grep -F 'RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections' "$work/fixture-authorize/test.log"
+          grep -F 'RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
@@ -114,7 +115,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 49a6c4c316e1a04bc2c346f411a327c47ae61417
+      SOURCE_COMMIT: 09c9a5354f61008936e60ecd26af69540068394b
     steps:
       - uses: actions/checkout@v7.0.1
         with:

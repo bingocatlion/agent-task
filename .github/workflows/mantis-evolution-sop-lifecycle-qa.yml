@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      SOURCE_COMMIT: 14827ad745a50e16d303e2154c95b7e6ec93c304
+      SOURCE_COMMIT: 31bdde750ef363da9c4878a69f56257c3c5e97f0
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -36,11 +36,16 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           go test -mod=readonly -count=1 -timeout=2m -json -coverprofile="$RUNNER_TEMP/evolution-http.cover" ./internal/httpapi \
-            -run '^TestEvolution(RefinementUsesCurrentSelectedWorkflow|SOPUsesSelectedWorkflowCatalog|SOPEvaluationUsesSelectedRunStore|SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$' \
+            -run '^TestEvolution(InitialProposalRechecksAuthorityAfterQueue|LateGenerationCannotReviveRejectedProposal|ProposalReplayReleaseRollback|SOPAutoBatchOptimizationTriggersAtBatchSize|SOPAutoBatchOptInSharedKeyAndViewerIsolation|RefinementUsesCurrentSelectedWorkflow|SOPUsesSelectedWorkflowCatalog|SOPEvaluationUsesSelectedRunStore|SOPRevokedWriterCannotRefineOrResumeAutomation|RunningCanaryRejectsPlatformAdminForceRelease)$' \
             | tee "$RUNNER_TEMP/evolution-tests.jsonl"
           jq -se '[.[] | select(.Action=="pass" and .Test != null) | .Test] | sort == [
+            "TestEvolutionInitialProposalRechecksAuthorityAfterQueue",
+            "TestEvolutionLateGenerationCannotReviveRejectedProposal",
+            "TestEvolutionProposalReplayReleaseRollback",
             "TestEvolutionRefinementUsesCurrentSelectedWorkflow",
             "TestEvolutionRunningCanaryRejectsPlatformAdminForceRelease",
+            "TestEvolutionSOPAutoBatchOptInSharedKeyAndViewerIsolation",
+            "TestEvolutionSOPAutoBatchOptimizationTriggersAtBatchSize",
             "TestEvolutionSOPEvaluationUsesSelectedRunStore",
             "TestEvolutionSOPRevokedWriterCannotRefineOrResumeAutomation",
             "TestEvolutionSOPUsesSelectedWorkflowCatalog"

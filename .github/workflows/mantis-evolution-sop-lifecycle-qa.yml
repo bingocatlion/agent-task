@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      SOURCE_COMMIT: 31bdde750ef363da9c4878a69f56257c3c5e97f0
+      SOURCE_COMMIT: 79f57bd8e63ab8a6afc98c9e374605408bb0d1dd
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -32,6 +32,12 @@ jobs:
           npm --prefix chatbot ci --include=dev --no-audit --no-fund
           npm --prefix chatbot run build
           make mantis-execution-web
+      - name: Verify the native replay sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --ro-bind / / -- /bin/true
       - name: Verify permissions and release settlement on normal SOP routes
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"

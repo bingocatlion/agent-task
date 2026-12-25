@@ -1,0 +1,24 @@
+name: Mantis returned Insight repository contract
+on:
+  push:
+    branches: [codex/mantis-returned-insight-repo-test]
+permissions:
+  contents: read
+jobs:
+  repo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_COMMIT: 0be25e3e905c245eb728ee334984e25279293f8e
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify historical and ordinary Insight ingest behavior
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          go test -count=1 -v ./internal/repo -run '^TestInsight(HistoricalSourceCannotIngest|IdempotencyAndAnalytics)$'

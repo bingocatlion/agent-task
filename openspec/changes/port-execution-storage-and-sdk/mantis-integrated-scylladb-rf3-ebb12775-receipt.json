@@ -1,0 +1,221 @@
+{
+  "status": "candidate-physical-capacity-failed-recovery-passed",
+  "backend": "ScyllaDB 2025.1.17",
+  "topology": "three independent physical Linux hosts on private VPC links, authenticated CQL TLS, RF3 quorum",
+  "test_fixture": "mantis-rf3-int-1798174330",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51723144455",
+  "builds": {
+    "control": {
+      "source_commit": "4947f877eb1790eea664f40ba690777ec1ff004e",
+      "artifact_id": 17824725989,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-control-binaries",
+      "github_artifact_digest": "sha256:0868f5fcf6d058fdfd236345ed3d5f932d63048e54645bdda2fc6d35edf428a9"
+    },
+    "candidate": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "artifact_id": 17824028440,
+      "artifact_name": "mantis-linux-amd64-integrated-rf3-candidate-binaries",
+      "github_artifact_digest": "sha256:5cffcc197badb3f5763364722959c40068f7b5e4927c1fc75c1ed2555e2030e9"
+    }
+  },
+  "strict_service_p95_ms": 150,
+  "strict_service_p99_ms": 200,
+  "runs_per_round": 100,
+  "concurrency": 20,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 99.391,
+        "p95_ms": 131.399,
+        "p99_ms": 136.165,
+        "max_ms": 137.252
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 16.27,
+        "p95_ms": 54.192,
+        "p99_ms": 58.371,
+        "max_ms": 58.749
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 102.15830499999993,
+        "p95_ms": 133.578264,
+        "p99_ms": 138.0920329999999,
+        "max_ms": 139.20734700000003
+      },
+      "original_runs_settled": 100,
+      "create_p95_request": {
+        "service_ms": 131.399,
+        "client_over_service_ms": 2.06,
+        "enqueue_wait_ms": 14.981,
+        "enqueue_batch_ms": 4.922,
+        "enqueue_cas_ms": 4.897
+      },
+      "capacity_sha256": "fd4eac7e32d0ee0a36af373f67c8ae7c15b8ce8ee18d251cd96b6a63c4cb3941",
+      "settlement_sha256": "fd925550057db909a7dd345f1d057f9cd952daf157885020809eac6e8bf78c59"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "gate": "failed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 101.933,
+        "p95_ms": 169.403,
+        "p99_ms": 179.375,
+        "max_ms": 179.903
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 13.794,
+        "p95_ms": 21.816,
+        "p99_ms": 22.653,
+        "max_ms": 22.734
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 104.53547299999991,
+        "p95_ms": 173.77079000000003,
+        "p99_ms": 181.15607,
+        "max_ms": 182.25533399999995
+      },
+      "original_runs_settled": 100,
+      "create_p95_request": {
+        "service_ms": 169.403,
+        "client_over_service_ms": 4.368,
+        "enqueue_wait_ms": 86.689,
+        "enqueue_batch_ms": 3.302,
+        "enqueue_cas_ms": 3.282
+      },
+      "capacity_sha256": "2e19f8e5283aaf0c0ab72a56571cf6490e6862883afe6d3d355f1b0c653ba1b4",
+      "settlement_sha256": "74be03480803da230e4aae7d26b871a5aa8adeb7456cfd8b08e78a42d0d37956"
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 93.331,
+        "p95_ms": 117.038,
+        "p99_ms": 121.121,
+        "max_ms": 123.79
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 13.773,
+        "p95_ms": 22.965,
+        "p99_ms": 25.919,
+        "max_ms": 26.477
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 95.85571600000003,
+        "p95_ms": 120.18318099999999,
+        "p99_ms": 123.90455200000008,
+        "max_ms": 126.10848199999998
+      },
+      "original_runs_settled": 100,
+      "create_p95_request": {
+        "service_ms": 117.038,
+        "client_over_service_ms": 2.108,
+        "enqueue_wait_ms": 19.938,
+        "enqueue_batch_ms": 4.831,
+        "enqueue_cas_ms": 4.81
+      },
+      "capacity_sha256": "4f4c397d428c21e0a8320cbc943e15b09575459531055fe88ef3a7261d89c195",
+      "settlement_sha256": "41e43e752af29456d82dfe90861612d73a4fbf25fd17cad10130632ce9d7ea7c"
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "gate": "passed",
+      "service_create": {
+        "samples": 100,
+        "p50_ms": 105.846,
+        "p95_ms": 127.382,
+        "p99_ms": 140.865,
+        "max_ms": 154.288
+      },
+      "service_replay": {
+        "samples": 100,
+        "p50_ms": 15.658,
+        "p95_ms": 25.56,
+        "p99_ms": 28.563,
+        "max_ms": 29.423
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 109.07105499999989,
+        "p95_ms": 130.292414,
+        "p99_ms": 143.500184,
+        "max_ms": 156.06825800000001
+      },
+      "original_runs_settled": 100,
+      "create_p95_request": {
+        "service_ms": 127.382,
+        "client_over_service_ms": 2.91,
+        "enqueue_wait_ms": 24.546,
+        "enqueue_batch_ms": 7.294,
+        "enqueue_cas_ms": 7.253
+      },
+      "capacity_sha256": "83aba2d2b05ea8ab4ffbc7921861f93e55d5146aeb85272fd79733c51c21cbef",
+      "settlement_sha256": "3fb09d7cbc6baee2401e2c503d416d33231d6edc07de05e2a99f5cf463658702"
+    }
+  ],
+  "recovery": {
+    "degraded": {
+      "available_nodes": 2,
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1
+      },
+      "receipt_sha256": "f0dbf3860c1a5b9d4d76f614714c3f2047fed0520636ec41ee85b5359e35b494"
+    },
+    "quorum-lost": {
+      "available_nodes": 1,
+      "verified": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      },
+      "receipt_sha256": "4b335b2c7306f7a0f09b006fe06af4b4d1e7888fffa1442a0b2a9faa2e623445"
+    },
+    "recovered": {
+      "available_nodes": 3,
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1,
+        "probe_replay": 1,
+        "probe_read_run": 1,
+        "probe_read_dispatch_key": 1,
+        "native_settlement": 201
+      },
+      "receipt_sha256": "3f07148053af8cf983d8e3e6e5e16c20c01c1570169c9d03ea0f3fd5c01fa6eb"
+    }
+  },
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "physical_fixture_directories_removed": [
+    "Server2",
+    "Server3",
+    "Server4"
+  ],
+  "settlement_verifier": "the original first-round load report was kept. The original IDs were verified using the established ScyllaDB Runner verifier after a timeout in the first observer.",
+  "pending": [
+    "make the ScyllaDB p95 capacity gate repeatable",
+    "revalidate the final release commit and exact published artifacts"
+  ]
+}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/runstore/scylladb"
 )
 
@@ -88,11 +89,68 @@ func verifyScyllaReportHandoffAuthorization(t *testing.T, f mysqlScyllaHandoffFi
 	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "differs from the approved original SQL baseline")
 	changeBaseline(created)
 	if runnerBinary := os.Getenv(scyllaReportRunnerFixtureBinaryEnv); runnerBinary != "" {
-		verifyScyllaReportRunnerSettlement(t, f, password, authorization, runnerBinary)
+		run := verifyScyllaReportRunnerSettlement(t, f, password, authorization, runnerBinary)
+		verifyScyllaReportReverseSeal(t, f, decision, authorization, password, run.ID, func() { changeBaseline(changed) },
+			func() { changeBaseline(created) })
 	} else {
 		f.runWorker(t, password, authorization)
 	}
 	f.assertSourceFrozen(t)
 	f.assertReplay(t, migrationScyllaHandoffVerify, first.body)
 	t.Log("SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task")
+}
+
+func verifyScyllaReportReverseSeal(t *testing.T, f mysqlScyllaHandoffFixture, decision scylladb.MySQLScyllaHandoffReceipt,
+	authorization, password, runID string, changeSource, restoreSource func(),
+) {
+	t.Helper()
+	ctx := t.Context()
+	const format = executionstorage.ScyllaMySQLReverseReportFormat
+	option := fmt.Sprintf("-%s=%d", scyllaReverseFormatFlag, format)
+	reject := func(want string) {
+		t.Helper()
+		if _, body, err := f.reverseSource(ctx, migrationScyllaReverseSeal, authorization, "", option); err == nil ||
+			len(body) != 0 || !strings.Contains(err.Error(), want) {
+			t.Fatalf("report reverse seal did not refuse %q: %v", want, err)
+		}
+		f.assertDecisionRows(t, 2)
+	}
+	reject("requires the Worker login to be disabled")
+	f.query(t, fmt.Sprintf("DROP ROLE %q", f.intent.RuntimeRole))
+	f.waitForRetiredReverseRunner(t)
+	changeSource()
+	reject("differs from the approved original SQL baseline")
+	restoreSource()
+
+	seal, sealed, err := f.reverseSource(ctx, migrationScyllaReverseSeal, authorization, "", option)
+	binding := decision.ReportCutover
+	approved := binding.Approval.Preflight
+	if err != nil || seal.Version != format || seal.CatalogVersion != 26 || seal.Handoff != f.intent ||
+		seal.AuthorizationSHA256 != authorization || seal.ReportApprovalSHA256 != binding.ApprovalSHA256 ||
+		seal.OriginalSQLSHA256 != approved.OriginalSQLSHA256 || seal.OriginalDeliverySHA256 != approved.OriginalDeliverySHA256 {
+		t.Fatalf("report reverse seal did not bind the exact authorized baseline: %v", err)
+	}
+	f.assertDecisionRows(t, 3)
+	fence := scyllaReverseReceiptDigest(sealed)
+	if _, verified, err := f.reverseSource(ctx, migrationScyllaReverseVerify, authorization, fence); err != nil || !bytes.Equal(sealed, verified) {
+		t.Fatalf("independent reader could not reproduce the report reverse seal: %v", err)
+	}
+	if _, replay, err := f.reverseSource(ctx, migrationScyllaReverseSeal, authorization, "", option); err != nil || !bytes.Equal(sealed, replay) {
+		t.Fatalf("report reverse seal replay did not preserve its terminal receipt: %v", err)
+	}
+	plan, first, err := f.reverseRowsPlan(ctx, authorization, fence)
+	if err != nil || plan.Version != format || plan.Format != executionstorage.ScyllaMySQLReverseReportDigestFormat ||
+		plan.NativeSnapshotSHA256 != seal.NativeSnapshotSHA256 || plan.OriginalSQLSHA256 != seal.OriginalSQLSHA256 ||
+		plan.OriginalDeliverySHA256 != seal.OriginalDeliverySHA256 || plan.ReportApprovalSHA256 != binding.ApprovalSHA256 ||
+		len(plan.NewRunIDs) != 1 || plan.NewRunIDs[0] != runID || len(plan.OriginalRunIDs) != 2 || plan.MySQLRows["runs"] != 3 ||
+		plan.MySQLRows["repositories"] != 1 || plan.MySQLRows["mr_delivery_states"] != 1 || plan.OriginalInsightSources != 2 ||
+		plan.OriginalInsightExecutions != 1 || !plan.RequiresReconciliation {
+		t.Fatalf("report reverse plan lost the settled Run or original report data: %+v %v", plan, err)
+	}
+	if _, replay, err := f.reverseRowsPlan(ctx, authorization, fence); err != nil || !bytes.Equal(first, replay) {
+		t.Fatalf("report reverse plan changed on independent readback: %v", err)
+	}
+	f.rejectWorker(t, f.intent.RuntimeRole, password, authorization, "", "", "closed by its reverse source fence")
+	f.assertSourceFrozen(t)
+	t.Log("SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer")
 }

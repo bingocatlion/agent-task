@@ -43,6 +43,7 @@ type mySQLScyllaTarget struct {
 	recommission       *scyllaWorkerRecommission
 	cutoverCatalog     *scyllaProjectCutoverCatalog
 	cutoverMaintenance *scyllaCutoverMaintenance
+	reportReverse      *MySQLScyllaReportAuthority
 }
 
 func (candidate MySQLScyllaCandidate) validate() error {

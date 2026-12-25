@@ -163,7 +163,7 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 		case scyllaReportHistoryFlag:
 			if action == migrationScyllaPlanAction || action == migrationScyllaStageAction || action == migrationScyllaVerifyAction ||
 				action == string(scylladb.AbortMySQLScyllaHandoff) || action == migrationScyllaHandoffVerify ||
-				isMySQLScyllaReportCutoverAction(action) || action == migrationScyllaInsightEvidence {
+				isMySQLScyllaReportCutoverAction(action) || action == migrationScyllaInsightEvidence || isMySQLScyllaReverseSourceAction(action) {
 				return
 			}
 		case scyllaFrozenInsightFlag:
@@ -249,10 +249,15 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 	if (isMySQLScyllaReportCutoverAction(action) || action == migrationScyllaInsightEvidence) && !settings.reportHistory {
 		return fmt.Errorf("%s requires -%s", action, scyllaReportHistoryFlag)
 	}
-	if action == migrationScyllaReverseSeal && settings.reverseCandidate.format != 0 &&
-		settings.reverseCandidate.format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat &&
-		settings.reverseCandidate.format != executionstorage.ScyllaMySQLReverseNativeIssueFormat {
-		return fmt.Errorf("unsupported ScyllaDB reverse source format %d", settings.reverseCandidate.format)
+	if action == migrationScyllaReverseSeal {
+		format := settings.reverseCandidate.format
+		if settings.reportHistory != (format == executionstorage.ScyllaMySQLReverseReportFormat) {
+			return errors.New("ScyllaDB reverse source format 4 requires -db-scylladb-report-history and vice versa")
+		}
+		if format != 0 && format != executionstorage.ScyllaMySQLReverseIssueDispatchFormat &&
+			format != executionstorage.ScyllaMySQLReverseNativeIssueFormat && format != executionstorage.ScyllaMySQLReverseReportFormat {
+			return fmt.Errorf("unsupported ScyllaDB reverse source format %d", format)
+		}
 	}
 	intent := scylladb.MySQLScyllaProjectMigration{BatchID: batch, ProjectID: sourceProject, SourceIdentitySHA256: settings.sourceIdentity,
 		SourceSHA256: sourceSHA, TargetIdentitySHA256: settings.candidateIdentity, ReportHistory: settings.reportHistory}
@@ -327,7 +332,11 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		}
 		defer source.Close()
 		if action == migrationScyllaReversePlan {
-			plan, err := scylladb.PlanScyllaMySQLReverse(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
+			planReverse := scylladb.PlanScyllaMySQLReverse
+			if intent.ReportHistory {
+				planReverse = scylladb.PlanScyllaMySQLReportReverse
+			}
+			plan, err := planReverse(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
 			if err != nil {
 				return sanitizeMySQLScyllaError(action, err)
 			}
@@ -336,6 +345,8 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		var receipt scylladb.MySQLScyllaReverseSourceReceipt
 		if action == migrationScyllaReverseSeal {
 			switch settings.reverseCandidate.format {
+			case executionstorage.ScyllaMySQLReverseReportFormat:
+				receipt, err = scylladb.SealMySQLScyllaReportReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
 			case executionstorage.ScyllaMySQLReverseNativeIssueFormat:
 				receipt, err = scylladb.SealMySQLScyllaNativeIssueReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
 			case executionstorage.ScyllaMySQLReverseIssueDispatchFormat:
@@ -343,6 +354,8 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 			default:
 				receipt, err = scylladb.SealMySQLScyllaReverseSource(ctx, candidate, password, source, handoff, settings.authorization)
 			}
+		} else if intent.ReportHistory {
+			receipt, err = scylladb.VerifyMySQLScyllaReportReverseSource(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
 		} else {
 			receipt, err = scylladb.VerifyMySQLScyllaReverseSource(ctx, candidate, password, source, handoff, settings.authorization, settings.reverseFence)
 		}

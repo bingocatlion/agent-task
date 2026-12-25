@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package scylladb
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"agentflow/internal/executionstorage"
+)
+
+// SealMySQLScyllaReportReverseSource seals the fully settled native snapshot
+// only after proving the report baseline and the complete typed projection.
+func SealMySQLScyllaReportReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization string,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	var sealed MySQLScyllaReverseSourceReceipt
+	err := withMySQLScyllaReportReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization,
+		func(target *mySQLScyllaTarget, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
+			checkSource func(context.Context) error,
+		) error {
+			format := executionstorage.ScyllaMySQLReverseReportFormat
+			project := func(ctx context.Context, prospective MySQLScyllaReverseSourceReceipt) error {
+				digest, err := hashMySQLScyllaReport(prospective)
+				if err != nil {
+					return err
+				}
+				_, err = target.collectScyllaReverseRowsForFormat(ctx, prospective, digest, original, baseline, format)
+				return err
+			}
+			var err error
+			sealed, err = target.sealOrVerifyReverseSourceWithPreflight(ctx, intent, authorization, "", format, checkSource, project)
+			return err
+		})
+	if err != nil {
+		return MySQLScyllaReverseSourceReceipt{}, err
+	}
+	return sealed, nil
+}
+
+func VerifyMySQLScyllaReportReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string,
+) (MySQLScyllaReverseSourceReceipt, error) {
+	if !validMySQLHistorySHA256(sealSHA256) {
+		return MySQLScyllaReverseSourceReceipt{}, errors.New("ScyllaDB report reverse requires the exact seal SHA-256")
+	}
+	var receipt MySQLScyllaReverseSourceReceipt
+	err := withMySQLScyllaReportReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization,
+		func(target *mySQLScyllaTarget, _ executionstorage.MySQLMongoProjectSnapshot, _ []executionstorage.MySQLReverseStageRow,
+			checkSource func(context.Context) error,
+		) error {
+			var err error
+			receipt, err = target.sealOrVerifyReverseSource(ctx, intent, authorization, sealSHA256, false, checkSource)
+			return err
+		})
+	if err != nil {
+		return MySQLScyllaReverseSourceReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func PlanScyllaMySQLReportReverse(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization, sealSHA256 string,
+) (ScyllaMySQLReversePlan, error) {
+	if !validMySQLHistorySHA256(sealSHA256) {
+		return ScyllaMySQLReversePlan{}, errors.New("ScyllaDB report reverse plan requires the exact seal SHA-256")
+	}
+	var plan ScyllaMySQLReversePlan
+	err := withMySQLScyllaReportReverseSource(ctx, candidate, readerPassword, mysql, intent, authorization,
+		func(target *mySQLScyllaTarget, original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow,
+			checkSource func(context.Context) error,
+		) error {
+			fence, err := target.sealOrVerifyReverseSource(ctx, intent, authorization, sealSHA256, false, checkSource)
+			if err != nil {
+				return err
+			}
+			rows, err := target.collectScyllaReverseRows(ctx, fence, sealSHA256, original, baseline)
+			if err != nil {
+				return err
+			}
+			plan = rows.Plan
+			return checkSource(ctx)
+		})
+	if err != nil {
+		return ScyllaMySQLReversePlan{}, err
+	}
+	return plan, nil
+}
+
+func withMySQLScyllaReportReverseSource(ctx context.Context, candidate MySQLScyllaCandidate, readerPassword string, mysql *sql.DB,
+	intent MySQLScyllaHandoffIntent, authorization string,
+	consume func(*mySQLScyllaTarget, executionstorage.MySQLMongoProjectSnapshot, []executionstorage.MySQLReverseStageRow, func(context.Context) error) error,
+) error {
+	if !intent.Stage.ReportHistory || mysql == nil || !validMySQLHistorySHA256(authorization) {
+		return errors.New("ScyllaDB report reverse requires the exact report handoff and frozen original MySQL")
+	}
+	if err := intent.validateCandidate(candidate); err != nil {
+		return err
+	}
+	target, err := openMySQLScyllaHandoff(ctx, candidate, readerPassword, intent.Stage.TargetIdentitySHA256)
+	if err != nil {
+		return err
+	}
+	defer target.close()
+	decision, err := target.readHandoff(ctx)
+	if err != nil {
+		return err
+	}
+	digest, err := hashMySQLScyllaReport(decision)
+	if err != nil || digest != authorization || decision.Intent != intent || decision.ReportCutover == nil {
+		return errors.New("ScyllaDB report reverse differs from its exact terminal authorization")
+	}
+	target.handoff = &mySQLScyllaHandoffRoles{runtime: intent.RuntimeRole, retiredRuntime: true}
+	if err := target.checkHandoffStage(ctx, decision); err != nil {
+		return err
+	}
+	authority := decision.ReportCutover
+	target.reportReverse = authority
+	return executionstorage.WithScyllaReportReverseBaseline(ctx, mysql, intent.sourceBinding(), MySQLScyllaReportExportHistory(true), authority.Insight,
+		func(original executionstorage.MySQLMongoProjectSnapshot, baseline []executionstorage.MySQLReverseStageRow, originalSQLSHA string,
+			checkSource func(context.Context) error,
+		) error {
+			preflight := authority.Approval.Preflight
+			if originalSQLSHA != preflight.OriginalSQLSHA256 || original.OriginalDeliverySHA != preflight.OriginalDeliverySHA256 {
+				return errors.New("ScyllaDB report reverse differs from the approved original SQL baseline")
+			}
+			return consume(target, original, baseline, checkSource)
+		})
+}

@@ -441,8 +441,9 @@ if (( report_history )); then
     exit 1
   fi
   if [[ -n $report_runner ]] &&
-     ! grep -Fq 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$scratch/test.raw"; then
-    printf 'Missing ScyllaDB report Runner settlement evidence\n' >> "$scratch/test.raw"
+     { ! grep -Fq 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$scratch/test.raw" ||
+       ! grep -Fq 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$scratch/test.raw"; }; then
+    printf 'Missing ScyllaDB report Runner settlement or reverse seal evidence\n' >> "$scratch/test.raw"
     exit 1
   fi
   exit 0

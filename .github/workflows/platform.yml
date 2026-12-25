@@ -1110,7 +1110,7 @@ jobs:
           PY
           jq -e '.test == "TestMySQLScyllaIssueDispatchReportHistory" and .fixture_exit == 0 and
             .skipped == 0 and .failed == 0 and .cleaned_up and .passed and
-            .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true}' \
+            .checks == {"historical_insight":true,"same_runner":true,"ordinary_runtime":true,"report_directory":true}' \
             "$native_return/evidence/report-verdict.json"
           awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/test.cover"
           awk '/^agentflow\/internal\// && $2 > 0 && $3 > 0 { covered = 1 } END { exit !covered }' "$native_return/report-test.cover"
@@ -1120,6 +1120,8 @@ jobs:
             internal/executionstorage/mysql_migration_scylla_return_post_write.go \
             internal/runstore/scylladb/mysql_project_restore.go \
             internal/runstore/scylladb/mysql_project_cutover_runtime.go \
+            internal/runstore/scylladb/catalog_cutover_business_domains.go \
+            internal/runstore/scylladb/mysql_project_cutover_business_domains.go \
             internal/runstore/scylladb/mysql_project_report_reverse.go \
             internal/executionstorage/mysql_migration_scylla_reverse_insight.go; do
             git ls-files --error-unmatch -- "$source" >/dev/null

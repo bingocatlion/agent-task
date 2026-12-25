@@ -199,9 +199,9 @@ func (target *mySQLScyllaTarget) withCutoverEvidence(ctx context.Context, origin
 			restore := activation.Restore
 			return executionstorage.WithScyllaMySQLRecommissionHistoryEvidence(ctx, returned, restore.Return, restore.AuthorizationSHA256,
 				restore.AuditSHA256, uuid, source, baseline.capture,
-				func(evidence executionstorage.ScyllaMySQLRestoreProjectEvidence, checkReturned func(context.Context) error) error {
+				func(returnedEvidence executionstorage.ScyllaMySQLRestoreProjectEvidence, checkReturned func(context.Context) error) error {
 					phase = "sealed history"
-					if err := target.bindCutoverRuntimeHistory(handoff, activation, previous, plan, baseline, evidence); err != nil {
+					if err := target.bindCutoverRuntimeHistory(handoff, activation, previous, plan, baseline, returnedEvidence); err != nil {
 						return err
 					}
 					recheck := func(ctx context.Context, extension scyllaCutoverCatalogExtension) error {

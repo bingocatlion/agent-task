@@ -159,6 +159,7 @@ jobs:
               "historical_insight": "SCYLLA_REPORT_REVERSE_INSIGHT verified original and unused Insight sources",
               "same_runner": "SCYLLA_REPORT_RETURN_RECOMMISSION verified restored history, authorized Worker restart and real Runner settlement",
               "ordinary_runtime": "SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart",
+              "report_directory": "RECOMMISSION_CUTOVER_REPORT_DIRECTORY verified v30 offline install, independent receipt and pinned API and Worker restart",
           }
           checks = {name: marker in log for name, marker in markers.items()}
           required_cleanup = {"test_exit=0 harness_exit=0 cleanup_exit=0", "scylla_cleanup=0",
@@ -190,6 +191,8 @@ jobs:
               "agentflow/internal/executionstorage/mysql_migration_scylla_return_post_write.go",
               "agentflow/internal/runstore/scylladb/mysql_project_restore.go",
               "agentflow/internal/runstore/scylladb/mysql_project_cutover_runtime.go",
+              "agentflow/internal/runstore/scylladb/catalog_cutover_business_domains.go",
+              "agentflow/internal/runstore/scylladb/mysql_project_cutover_business_domains.go",
               "agentflow/internal/runstore/scylladb/mysql_project_report_reverse.go",
               "agentflow/internal/executionstorage/mysql_migration_scylla_reverse_insight.go",
           }
@@ -213,7 +216,7 @@ jobs:
                   sys.exit(f"No reached internal code in {profile}.")
               counts[profile] = {name: hits[name] for name in sorted(measured)}
               if profile == "process.cover" and (not required <= targets or not any(name.startswith("agentflow/cmd/agentflow-runner/") for name in targets)):
-                  sys.exit("Missing reached post-write, restore, ordinary cutover, or Runner code in native coverage.")
+                  sys.exit("Missing reached post-write, restore, cutover, report directory, or Runner code in native coverage.")
           (work / "evidence/profile-summary.json").write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(counts))
           PY

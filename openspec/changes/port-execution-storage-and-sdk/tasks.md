@@ -31,6 +31,7 @@
 - [x] 3.3 Move workbench project, workflow, run, approval and administration calls onto generated bindings.
 - [x] 3.4 Move chat and supported legacy pages to the same API bindings.
 - [x] 3.5 Verify parity and reject unregistered direct first-party frontend calls in CI.
+  - 候选 `41a3316b` 的浏览器验收通过，真实请求命中 409/479 条已登记路由，覆盖率 85.4%。85% 路由检查和浏览器进程的覆盖率制品校验均通过。 [浏览器作业](https://github.com/bingocatlion/agent-task/actions/runs/51857024019/job/160322963668)
   - 修复平台浏览器任务的 WASM 工具安装与 Runner 默认配置的 SDK 调用清单。助手设置新增 6 个界面回归，全套 Web 测试在 Node 22.23.5 通过 491 项。行覆盖率为 85.74%，门槛保持 85%。两笔代码均已推送 man/main。最新提交的 GitHub Web 与 Hub 注册验收已通过。恢复后的浏览器作业覆盖 407/479 条路由，精确值 84.97%，独立的 85% 路由门槛仍需补齐。最新平台工作流见 [GitHub Actions](https://github.com/bingocatlion/agent-task/actions/runs/51058117491)。本机命令与证据见 [CI 回执](platform-ci-repair-receipt.json)。
   - 本机真实 Chrome 与隔离 SQLite 已验证管理员授权及撤销 Git HTTP 主机。实测平台 POST 返回 201，DELETE 返回 204。刷新后能读回授权，撤销后凭据选项已移除。完整 GitHub 路由统计待重跑。
 
@@ -135,6 +136,8 @@
   - 容量脚本 7ea1d8e7 为新建和重放写入记录服务端 p95、p99 对应的实际请求和阶段耗时。客户端往返单列。达到门槛的样本单独计数，证据不足沿用原判定。容量与多数派恢复脚本的 21 项本地合约测试通过。 [诊断提交](https://github.com/bingocatlion/agent-task/commit/7ea1d8e7594d0f08d0d127952f65e30d008a901e)
   - 进化策略的 2 项托管回归均通过。成员降权后系统保留失败回放并停止继续修正。平台管理员无法强制发布正在执行的灰度。 [灰度回归](https://github.com/bingocatlion/agent-task/actions/runs/51208459257) [降权回归](https://github.com/bingocatlion/agent-task/actions/runs/51211587029)
 - [ ] 4.4 Validate export, import, audit and rollback with real MySQL source data.
+  - 候选 `d4efe855` 的 PostgreSQL 回迁授权复验在导出计划的排空检查阶段被拒绝。夹具在关闭连接后改用独立维护库观察目标库的后台会话，待服务端完成排空后再启动下一步。保留第二个读会话触发拒绝的断言，以及既有的授权、取消和持久化校验。 [首轮失败](https://github.com/bingocatlion/agent-task/actions/runs/51860992172/job/160335731020)
+  - 候选 `e45ea9f4` 的 PostgreSQL 回迁授权和取消均通过 MySQL 8.4.13 与 PostgreSQL 16.15 `verify-full` TLS 真库复验。两组各保留一个真实 CLI 裁决见证，夹具正常清理。演练核对额外读连接导致拒绝，以及数据库完成排空后能继续回迁。 [授权](https://github.com/bingocatlion/agent-task/actions/runs/51862323589/job/160339941151) [取消](https://github.com/bingocatlion/agent-task/actions/runs/51862323589/job/160339940824)
   - 804b267a 的 MySQL 8.4.13 到 ScyllaDB 2026.2.12 RF1 历史归档通过。早期版本把四项档案计数纳入原生表计数校验，导致暂存未发布。修正后，两个并发请求只提交一个批次，CLI 和 Make 无需连接 MySQL 即可重放相同回执。独立账号验证原 Issue、MR 及仓库归属和 Insight 观测。伪造归档末行并更新行摘要后仍被拒绝，恢复原始数据后验证通过。夹具已清理。该轮覆盖单根 Run 的 v1 导出。 [诊断复验](https://github.com/bingocatlion/agent-task/actions/runs/51749918021) [双库验收回执](scylladb-offline-report-history-51752717038-receipt.json) [修复后专项](https://github.com/bingocatlion/agent-task/actions/runs/51752717038)
   - 5c5ab4fc 在同提交完成 v1 和 v2 的认证双库验证。v2 核对两条原 Run、四条派发尝试、两条任务和两条仍存在的 Issue，一条已删除 Issue 的派发只保留在历史账本中。报告归档同时核对一条 MR、原仓库归属和一条 Insight。改写原尝试的纳秒时间戳会被独立校验拒绝，恢复后读回原回执。两个夹具均正常清理。在线历史报表、正式切换和切换后的回切继续开放。 [双版本复验](https://github.com/bingocatlion/agent-task/actions/runs/51754455326)
   - eb4d5a27 在同提交复验 v1、v2 档案和 v2 暂存后的中止恢复。错误暂存回执被拒绝，正确回执只生成一条中止决定，独立账号可无源读回。试验在独立复核后解除原 MySQL 停写，确认原库可写且 ScyllaDB Worker 仍拒绝启动。两个夹具均正常清理。正式授权启写和启写后的回切继续开放。 [中止恢复验收回执](scylladb-v2-report-history-abort-51754812589-receipt.json) [认证双库专项](https://github.com/bingocatlion/agent-task/actions/runs/51754812589)

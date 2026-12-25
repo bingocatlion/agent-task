@@ -57,6 +57,7 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 ) {
 	// Keep this fixture's assertion lines visible in the hosted evidence.
 	ctx := t.Context()
+	awaitDrain := postgresReverseFixtureDrain(t, adminDSN, database)
 	execAdmin := func(query string, args ...any) {
 		t.Helper()
 		db := guardedPostgresReleaseConnection(t, adminDSN)
@@ -156,8 +157,12 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 		}
 		return out, bytes.ReplaceAll(stderr.Bytes(), []byte(dsn), []byte("[redacted]")), err
 	}
+	expectDrained := false
 	reject := func(dsn, role, want string) {
 		t.Helper()
+		if expectDrained {
+			awaitDrain()
+		}
 		out, stderr, err := command(dsn, role)
 		if len(out) != 0 {
 			failPostgresV2Reverse(t, "cli-refusal", "unexpected-receipt")
@@ -168,6 +173,7 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	}
 	read := func() (executionstorage.PostgresMySQLReversePlan, string) {
 		t.Helper()
+		awaitDrain()
 		out, stderr, err := command(readerDSN, runtimeRole)
 		var result executionstorage.PostgresMySQLReversePlan
 		if err != nil {
@@ -187,6 +193,13 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	workbench.Close()
 	execAdmin("REVOKE CONNECT ON DATABASE " + dbName + " FROM " + runtime + ", " + operator)
 	execAdmin("ALTER ROLE " + runtime + " NOLOGIN")
+	awaitDrain()
+	secondReader := guardedPostgresReleaseConnection(t, readerDSN)
+	reject(readerDSN, runtimeRole, "drained primary with fsync enabled")
+	if err := secondReader.Close(); err != nil {
+		failPostgresV2Reverse(t, "fixture-drain", postgresV2ReverseFailureKind(err, ""))
+	}
+	expectDrained = true
 	reject(readerDSN, cutoverRole, "runtime role conflicts")
 
 	execAdmin(`UPDATE mantis_execution.execution_migration_cutover SET target_database_oid = 0`)
@@ -256,6 +269,7 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	// The CLI opens its own session and requires every other session drained.
 	source.SetMaxIdleConns(0)
 	defer source.Close()
+	awaitDrain()
 	intent := executionstorage.MySQLPostgresCutover{MySQLPostgresMigrationBatch: executionstorage.MySQLPostgresMigrationBatch{
 		ProjectID: plan.migrationProject, BatchID: plan.migrationBatch, SourceSHA256: plan.migrationSourceSHA}, RuntimeRole: runtimeRole}
 	verified, err := executionstorage.PlanPostgresMySQLReverse(ctx, source, intent, func(ctx context.Context, tx *sql.Tx) error {
@@ -282,10 +296,11 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	execAdmin(`UPDATE mantis_execution.runs SET usage_json = 'null'::jsonb WHERE id = $1`, rootID)
 	execAdmin(`UPDATE mantis_execution.runs SET usage_json = NULL WHERE id = $1`, childID)
 	execAdmin(`INSERT INTO mantis_execution.users (id, login_name) VALUES (9007199254740993, 'reverse-large-id')`)
-	testPostgresMySQLReverseStageInput(t, source, intent, execAdmin, read,
+	testPostgresMySQLReverseStageInput(t, source, intent, execAdmin, read, awaitDrain,
 		"GRANT CONNECT ON DATABASE "+dbName+" TO "+operator, "REVOKE CONNECT ON DATABASE "+dbName+" FROM "+operator)
 	if candidateDSN := os.Getenv(envPrefix + "MYSQL_REVERSE_CANDIDATE_DSN"); candidateDSN != "" {
 		expected, originalEncoding := read()
+		awaitDrain()
 		t.Run("reverse_candidate", func(t *testing.T) {
 			testPostgresMySQLReverseCandidate(t, originalDSN, readerDSN, runtimeDSN, candidateDSN, envPrefix, intent, expected, execAdmin, read, postgresAbandonment)
 		})
@@ -295,8 +310,47 @@ func testPostgresMySQLReversePlan(t *testing.T, plan executionDatabase, original
 	}
 }
 
+func postgresReverseFixtureDrain(t *testing.T, adminDSN, database string) func() {
+	t.Helper()
+	maintenance, err := url.Parse(adminDSN)
+	if err != nil || maintenance.Hostname() != "127.0.0.1" || maintenance.Path != "/"+database || !strings.HasPrefix(database, "mantis_test_") {
+		t.Fatal("PostgreSQL reverse fixture requires a loopback maintenance connection to observe its isolated target")
+	}
+	// Observe backend disappearance from outside the target database so the
+	// observer itself never participates in the production drain fence.
+	maintenance.Path, maintenance.RawPath = "/postgres", ""
+	observer, err := executionstorage.ConnectPostgres(t.Context(), maintenance.String())
+	if err != nil {
+		failPostgresV2Reverse(t, "fixture-drain", postgresV2ReverseFailureKind(err, ""))
+	}
+	t.Cleanup(func() { observer.Close() })
+	return func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			var drained bool
+			err := observer.QueryRowContext(ctx, `SELECT NOT EXISTS (
+				SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = $1)`, database).Scan(&drained)
+			if err != nil {
+				failPostgresV2Reverse(t, "fixture-drain", postgresV2ReverseFailureKind(err, ""))
+			}
+			if drained {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				failPostgresV2Reverse(t, "fixture-drain", "deadline-exceeded")
+			case <-tick.C:
+			}
+		}
+	}
+}
+
 func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent executionstorage.MySQLPostgresCutover,
-	execAdmin func(string, ...any), read func() (executionstorage.PostgresMySQLReversePlan, string), grantWriter, revokeWriter string,
+	execAdmin func(string, ...any), read func() (executionstorage.PostgresMySQLReversePlan, string), awaitDrain func(), grantWriter, revokeWriter string,
 ) {
 	expected, encoded := read()
 	seen := make(map[string]int)
@@ -305,6 +359,7 @@ func testPostgresMySQLReverseStageInput(t *testing.T, source *sql.DB, intent exe
 	}
 	var dispatchTime, jsonNull, sqlNull, bigID, task, firstChunk, lastChunk bool
 	stage := func(digest string, prepare func(executionstorage.PostgresMySQLReverseStageInput) (func(executionstorage.PostgresMySQLReverseStageRow) error, error)) error {
+		awaitDrain()
 		return executionstorage.WithPostgresMySQLReverseStageInput(t.Context(), source, intent, digest, repo.CheckPostgresExecutionCatalog, prepare)
 	}
 	err := stage(expected.SourceSHA256, func(input executionstorage.PostgresMySQLReverseStageInput) (func(executionstorage.PostgresMySQLReverseStageRow) error, error) {

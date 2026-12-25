@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -99,14 +100,21 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	}
 	redact := reverseHandoffFixtureRedactor(append(append([]string{}, f.cli.secrets...), auditorPassword, apiPassword, workerPassword, candidate.readerDSN))
 	const addr = "127.0.0.1:0"
-	reject := func(cmd *exec.Cmd, expected string) {
+	assertRefusal := func(cmd *exec.Cmd, expected string, existingHeartbeats map[string]string) {
 		t.Helper()
 		output, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(output), expected) ||
-			strings.Contains(string(output), " listening on ") || strings.Contains(string(output), " Worker ready ") || len(heartbeats()) != 0 {
-			t.Fatalf("expected cutover refusal %q before serving or heartbeat, got %v: %s", expected, err, redact.Replace(string(output)))
+			strings.Contains(string(output), " listening on ") || strings.Contains(string(output), " Worker ready ") {
+			t.Fatalf("expected cutover refusal %q before serving, got %v: %s", expected, err, redact.Replace(string(output)))
 		}
+		if observed := heartbeats(); !maps.Equal(existingHeartbeats, observed) {
+			t.Fatalf("a refused cutover changed the active engine identities: before=%v after=%v", existingHeartbeats, observed)
+		}
+	}
+	reject := func(cmd *exec.Cmd, expected string) {
+		t.Helper()
+		assertRefusal(cmd, expected, nil)
 	}
 	if overgrant {
 		// The controller has read back both grant sets. Only the API has
@@ -738,7 +746,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		defer admitted.Close()
 		// MySQL admission requires its reader to be the only foreground session.
 		// Exercise the fence before releasing this independent verifier's idle pool.
-		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, "127.0.0.1:0"), "returned MySQL archive")
+		assertRefusal(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "returned MySQL archive", heartbeats())
 		if err := returned.Close(); err != nil {
 			t.Fatalf("close the independent v42 returned MySQL reader: %v", err)
 		}

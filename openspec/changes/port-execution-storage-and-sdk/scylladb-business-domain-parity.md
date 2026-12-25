@@ -247,3 +247,5 @@ Runner 配置补齐后的首轮复验在 v33 节点重开后终止于心跳查�
 真实 MySQL 与认证 TLS ScyllaDB 复验已完成 v42 安装和独立核验。API 启动成功，Worker 在发布心跳前因共享初始化要求 API 的封存报表授权而退出。报表初始化现由 API 独立完成，Worker 使用自身角色运行日历与 MR 观察。完整 HTTP 报表、Runner 结算和清理仍待同批复验。 [失败作业](https://github.com/bingocatlion/agent-task/actions/runs/51856099219/job/160319987721)
 
 修复后的 `e93da037` 启动 v42 API 和 Worker，真实 Runner 结算新运行，归档与原生 Insight 证据各计一次。首次报表读取通过，API 重启被 MySQL 排空检查拒绝。测试夹具在独立读回后仍持有返回库连接池。夹具现先验证额外会话触发拒绝，再关闭该连接池并复查重启后的同一报表。数据库围栏的复验仍按原条件执行。 [真实数据库日志](https://github.com/bingocatlion/agent-task/actions/runs/51858724675/job/160328431838)
+
+候选 `1a3f6ea8` 的第二个 API 确实在返回库排空检查处退出。旧测试断言要求整个夹具没有心跳，把仍在工作的原 API 和 Worker 误判为拒绝进程的副作用。测试现比较拒绝前后既有 API 和 Worker 实例身份，仍要求新进程退出且未开始服务。空闲夹具的拒绝场景继续要求心跳为空。 [拒绝与断言日志](https://github.com/bingocatlion/agent-task/actions/runs/51861573384/job/160337545734)

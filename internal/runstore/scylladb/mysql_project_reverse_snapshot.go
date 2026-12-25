@@ -146,6 +146,8 @@ func reverseSourceSnapshotHeaderForFormat(keyspace string, version, format int) 
 		digestFormat = "scylladb-reverse-native-cells-v2"
 	case executionstorage.ScyllaMySQLReverseNativeIssueFormat:
 		digestFormat = "scylladb-reverse-native-cells-v3"
+	case executionstorage.ScyllaMySQLReverseReportFormat:
+		digestFormat = "scylladb-reverse-report-native-cells-v4"
 	default:
 		return nil, errors.New("unsupported ScyllaDB reverse source snapshot catalog or format")
 	}
@@ -185,6 +187,9 @@ func (target *mySQLScyllaTarget) digestReverseSnapshotForOperation(ctx context.C
 	capture scyllaReverseRowCapture, allowSQL065Restorer bool,
 ) (reverseSourceSnapshot, error) {
 	var zero reverseSourceSnapshot
+	if (format == executionstorage.ScyllaMySQLReverseReportFormat) != (target.reportReverse != nil) {
+		return zero, errors.New("ScyllaDB report reverse requires its exact approved snapshot scope")
+	}
 	restoring := target.restoreCatalog != nil
 	if restoring && !target.restoreCatalog.matchesSnapshot(version, format) {
 		return zero, errors.New("ScyllaDB project restore requires its exact original snapshot catalog and format")
@@ -298,6 +303,7 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	var rows [][sha256.Size]byte
 	var markerOnly map[[sha256.Size]byte]bool
 	returnSeen, returnFenceSeen := false, false
+	reportApprovalSeen := false
 	restoreCatalogSeen, recommissionCatalogSeen := false, false
 	cutoverCatalogSeen := false
 	for iter.Scan(dest...) {
@@ -356,6 +362,12 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 				}
 				continue // the native snapshot binds the authorization, not itself
 			case mySQLHandoffScope:
+			case mySQLScyllaReportApprovalScope:
+				report := target.reportReverse
+				if report == nil || artifactDigest(append(bytes.Clone(cells[1].data), '\n')) != report.ApprovalSHA256 {
+					return nil, errors.Join(errors.New("ScyllaDB reverse source has an unexpected report cutover approval"), iter.Close())
+				}
+				reportApprovalSeen = true
 			case mySQLReverseReturnScope:
 				if err := verifyReverseSnapshotReturnRow(target.returnBinding, cells[1].data); err != nil {
 					return nil, errors.Join(err, iter.Close())
@@ -385,6 +397,9 @@ func (target *mySQLScyllaTarget) digestReverseTable(ctx context.Context, table c
 	}
 	if err := iter.Close(); err != nil {
 		return nil, fmt.Errorf("could not read ScyllaDB reverse source table %s", table.name)
+	}
+	if table.name == mySQLHandoffTable && target.reportReverse != nil && !reportApprovalSeen {
+		return nil, errors.New("ScyllaDB report reverse snapshot is missing its original cutover approval")
 	}
 	if table.name == mySQLHandoffTable && target.returnBinding != nil {
 		if len(target.returnBinding.sealedFence) != 0 && !returnFenceSeen {

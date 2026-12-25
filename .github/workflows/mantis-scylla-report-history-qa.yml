@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 4b93c8a10cde01e730587b449b1db69ef4bad8db
+      SOURCE_COMMIT: 2f1e48f2e63bb0cd1f7ec433dda76298d050d029
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^TestMySQLScyllaReportHistory'
+          go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^Test(MySQLScyllaReportHistory|ScyllaReverseSource)'
           go test -mod=readonly -p=2 -count=1 -v ./cmd/agentflow -run '^TestMySQLScyllaMigrationCLIRequiresExactScope$'
       - name: Prepare the native Runner sandbox on the hosted test VM
         run: |
@@ -86,6 +86,7 @@ jobs:
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture/cleanup.log"
           MANTIS_EXECUTION_TEST_MYSQL_SCYLLADB_REPORT_HISTORY_RUNNER_BINARY="$work/mantis-runner" bash e2e/mantis/run-scylladb-v27-restore-fixture.sh --report-history-authorize "$work/mantis-execution" "$work/agentflow.test" "$work/fixture-authorize"
           grep -F 'SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart' "$work/fixture-authorize/test.log"
+          grep -F 'SCYLLA_REPORT_REVERSE_SEAL verified original report history, settled Runner results, deterministic reverse plan and the closed writer' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
           grep -F 'test_exit=0 harness_exit=0 cleanup_exit=0' "$work/fixture-authorize/cleanup.log"
       - uses: actions/upload-artifact@v7
@@ -99,7 +100,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: 4b93c8a10cde01e730587b449b1db69ef4bad8db
+      SOURCE_COMMIT: 2f1e48f2e63bb0cd1f7ec433dda76298d050d029
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -48,6 +48,11 @@ type ScyllaMySQLReversePlan struct {
 	GeneratedIdentityWidths     map[string]int `json:"generatedIdentityWidths"`
 	RequiredMySQLDateTimeScale  int            `json:"requiredMySqlDateTimeScale"`
 	RequiresReconciliation      bool           `json:"requiresReconciliation"`
+	ReportApprovalSHA256        string         `json:"reportApprovalSha256,omitempty"`
+	OriginalSQLSHA256           string         `json:"originalSqlSha256,omitempty"`
+	OriginalDeliverySHA256      string         `json:"originalDeliverySha256,omitempty"`
+	OriginalInsightSources      int            `json:"originalInsightSources,omitempty"`
+	OriginalInsightExecutions   int            `json:"originalInsightExecutions,omitempty"`
 }
 
 // ScyllaMySQLReverseRows couples a typed MySQL history projection with the
@@ -456,7 +461,7 @@ func (target *mySQLScyllaTarget) proveScyllaReverseOriginalImport(ctx context.Co
 		return zero, nil, err
 	}
 	legacy := format == 0 || format == 1
-	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat || format == executionstorage.ScyllaMySQLReverseReportFormat
 	ledger := stage.Version == executionstorage.MySQLMongoIssueDispatchExportVersion
 	if legacy {
 		format = 0
@@ -499,7 +504,8 @@ func (target *mySQLScyllaTarget) projectScyllaReverseArchive(ctx context.Context
 	if format == 1 {
 		format = 0
 	}
-	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat
+	report := format == executionstorage.ScyllaMySQLReverseReportFormat
+	nativeIssues := format == executionstorage.ScyllaMySQLReverseNativeIssueFormat || report
 	codec := newScyllaReverseCodec(target, original, archive, baseline)
 	if nativeIssues {
 		codec.nativeIssues = newScyllaReverseNativeIssueHistory()
@@ -531,7 +537,18 @@ func (target *mySQLScyllaTarget) projectScyllaReverseArchive(ctx context.Context
 	}
 	sourceProof := intentCandidateSourceProof(fence.Handoff, plan.Keyspace, plan.AuthorizationSHA256, fenceSHA256, "", plan.NativeEvidenceSHA256)
 	sourceProof.Format = format
-	plan.SourceSHA256, plan.MySQLRows, codec.rows, err = executionstorage.BindScyllaMySQLReverseStageRows(sourceProof, plan.NativeSnapshotSHA256, codec.rows)
+	if report {
+		plan.Version, plan.Format = format, executionstorage.ScyllaMySQLReverseReportDigestFormat
+		plan.ReportApprovalSHA256, plan.OriginalSQLSHA256 = fence.ReportApprovalSHA256, fence.OriginalSQLSHA256
+		plan.OriginalDeliverySHA256 = fence.OriginalDeliverySHA256
+		plan.OriginalInsightSources = target.reportReverse.Insight.SourceCount
+		plan.OriginalInsightExecutions = target.reportReverse.Insight.ExecutionCount
+		codec.rows = append(codec.rows, original.OriginalDeliveryRows...)
+		plan.SourceSHA256, plan.MySQLRows, codec.rows, err = executionstorage.BindScyllaMySQLReportReverseRows(
+			sourceProof, plan.NativeSnapshotSHA256, plan.OriginalSQLSHA256, plan.ReportApprovalSHA256, codec.rows)
+	} else {
+		plan.SourceSHA256, plan.MySQLRows, codec.rows, err = executionstorage.BindScyllaMySQLReverseStageRows(sourceProof, plan.NativeSnapshotSHA256, codec.rows)
+	}
 	if err != nil {
 		return zero, err
 	}

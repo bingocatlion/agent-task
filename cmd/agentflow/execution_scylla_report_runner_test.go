@@ -24,7 +24,7 @@ import (
 
 const scyllaReportRunnerFixtureBinaryEnv = scyllaMigrationFixturePrefix + "REPORT_HISTORY_RUNNER_BINARY"
 
-func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixture, password, authorization, binary string) {
+func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixture, password, authorization, binary string) domain.Run {
 	t.Helper()
 	if !filepath.IsAbs(binary) {
 		t.Fatal("report settlement requires an absolute native Runner fixture binary")
@@ -135,6 +135,7 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 		t.Fatal("restarted Worker left a live heartbeat")
 	}
 	t.Log("SCYLLA_REPORT_RUNNER_SETTLEMENT verified real Runner output, workspace cleanup, admission release and independent readback after Worker restart")
+	return run
 }
 
 func requireReportRunnerSessionAuth(t *testing.T, ctx context.Context, base string) {

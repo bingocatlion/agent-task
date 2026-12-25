@@ -83,6 +83,18 @@ func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent
 	history MySQLMongoOfflineHistory, approved MySQLMongoFrozenInsightCoverage,
 	consume func(MySQLMongoProjectSnapshot, string, func(context.Context) error) error,
 ) error {
+	return WithScyllaReportReverseBaseline(ctx, source, intent, history, approved,
+		func(snapshot MySQLMongoProjectSnapshot, _ []MySQLReverseStageRow, digest string, checkFence func(context.Context) error) error {
+			return consume(snapshot, digest, checkFence)
+		})
+}
+
+// WithScyllaReportReverseBaseline makes the exact execution rows available to
+// the reverse projector. Report delivery rows remain in the original snapshot.
+func WithScyllaReportReverseBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	history MySQLMongoOfflineHistory, approved MySQLMongoFrozenInsightCoverage,
+	consume func(MySQLMongoProjectSnapshot, []MySQLReverseStageRow, string, func(context.Context) error) error,
+) error {
 	var roster []MySQLMongoFrozenInsightSource
 	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
 	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, true,
@@ -107,14 +119,13 @@ func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent
 				return errors.New("ScyllaDB report cutover preflight Issue attempts differ from the frozen export")
 			}
 			rows = append(rows, attempts...)
-			rows = append(rows, snapshot.OriginalDeliveryRows...)
 			baseline, _, _, err := BindMySQLReverseStageRowsForFormat(MongoMySQLReverseOriginalDeliveryFormat,
 				[]string{"scylladb-frozen-report-cutover-source-v1", intent.ProjectID, intent.BatchID, intent.IdentitySHA256,
-					intent.ExportSHA256, intent.CandidateSHA256, approved.SourceRosterSHA}, rows)
+					intent.ExportSHA256, intent.CandidateSHA256, approved.SourceRosterSHA}, append(slices.Clone(rows), snapshot.OriginalDeliveryRows...))
 			if err != nil {
 				return err
 			}
-			return consume(snapshot, baseline, checkFence)
+			return consume(snapshot, rows, baseline, checkFence)
 		})
 }
 

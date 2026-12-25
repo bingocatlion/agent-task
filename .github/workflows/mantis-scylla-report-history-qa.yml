@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: e96e99bbdd73276032ea0d9258f290c89da35c25
+      SOURCE_COMMIT: 5cb2c2071154be8aea349e31532be97efe5371b2
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -51,6 +51,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^TestMySQLScyllaReportHistory'
           go test -mod=readonly -p=2 -count=1 -v ./cmd/agentflow -run '^TestMySQLScyllaMigrationCLIRequiresExactScope$'
+      - name: Prepare the native Runner sandbox on the hosted test VM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --unshare-pid --ro-bind / / -- /bin/true
       - name: Verify the frozen MySQL archive on authenticated TLS ScyllaDB
         shell: bash
         run: |
@@ -93,7 +99,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: e96e99bbdd73276032ea0d9258f290c89da35c25
+      SOURCE_COMMIT: 5cb2c2071154be8aea349e31532be97efe5371b2
     steps:
       - uses: actions/checkout@v7.0.1
         with:

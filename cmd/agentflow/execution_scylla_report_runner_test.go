@@ -69,9 +69,18 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 		command.Dir = dir
 		command.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + dir, "AGENTFLOW_RUNNER_BOOTSTRAP_TOKEN=" + bootstrap}
 		secrets := append(slices.Clone(f.cli.secrets), password, bootstrap, f.recommissionRunnerSession)
-		process := startCutoverFixtureProcess(t, command, reverseHandoffFixtureRedactor(secrets))
+		redact := reverseHandoffFixtureRedactor(secrets)
+		process := startCutoverFixtureProcess(t, command, redact)
+		scriptID, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		awaitCutoverFixture(t, ctx, "report Runner script, workspace cleanup and admission release", func() bool {
 			process.runningLog(t)
+			if task, found := stores.tasks.RunnerTask(scriptID); found &&
+				(task.Status == domain.RunnerTaskFailed || task.Status == domain.RunnerTaskCanceled) {
+				t.Fatalf("real Runner did not finish the report script successfully: %s %.640s", task.Status, redact.Replace(task.Error))
+			}
 			witnessed = readScyllaReportRunnerSettlement(t, ctx, stores, queue, run)
 			return witnessed != nil
 		})

@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/projectstore"
 
 	"github.com/gocql/gocql"
@@ -99,7 +100,7 @@ func (r *BusinessNativeIssueEvidenceRepo) ReadBusinessNativeIssueEvidence(ctx co
 	}
 	ctx, cancel := context.WithTimeout(ctx, projectTimeout)
 	defer cancel()
-	read, err := r.readScopedIssue(ctx, projectID, issueID, nil, -1)
+	read, err := r.readScopedIssue(ctx, projectID, issueID, nil, -1, nil)
 	if err != nil {
 		return zero, err
 	}
@@ -118,6 +119,7 @@ type businessNativeIssueRead struct {
 	attempts []businessNativeAttemptRead
 	result   BusinessNativeIssueEvidence
 	delivery businessNativeIssueDelivery
+	archived bool
 }
 
 type businessNativeIssueDelivery struct {
@@ -128,7 +130,7 @@ type businessNativeIssueDelivery struct {
 const businessNativeIssueWitnessFields = issueExecution | issueDispatch
 
 func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, projectID, issueID string,
-	expected *businessReportIssueHead, remainingAttempts int,
+	expected *businessReportIssueHead, remainingAttempts int, archived *executionstorage.MySQLMongoHistoricalIssueReport,
 ) (businessNativeIssueRead, error) {
 	var zero businessNativeIssueRead
 	row, found, err := r.issues.issueRecord(ctx, issueID, businessNativeIssueWitnessFields)
@@ -152,14 +154,20 @@ func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, p
 	if err != nil {
 		return zero, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
-	links, err := r.readOnlyNativeIssueLinks(ctx, row)
+	if archived != nil && (archived.ID != row.id || archived.ProjectID != row.project) {
+		return zero, errBusinessNativeIssueUnavailable
+	}
+	links, imports, err := r.readReportIssueLinks(ctx, row, archived != nil)
 	if err != nil {
 		return zero, err
 	}
-	if issue.LatestTaskID != "" && !slices.ContainsFunc(links, func(link issueExecutionLink) bool { return link.TaskID == issue.LatestTaskID }) {
+	_, attachedImport := imports.tasks[issue.LatestTaskID]
+	if issue.LatestTaskID != "" && !slices.ContainsFunc(links, func(link issueExecutionLink) bool { return link.TaskID == issue.LatestTaskID }) &&
+		!attachedImport && (archived == nil || archived.LatestTaskID != issue.LatestTaskID) {
 		return zero, errBusinessNativeIssueUnavailable
 	}
 	read := businessNativeIssueRead{head: row, links: links, attempts: make([]businessNativeAttemptRead, 0, len(links)),
+		archived: archived != nil,
 		delivery: businessNativeIssueDelivery{refs: issue.DeliveryMRs, legacyURL: issue.DeliveryMRURL, label: issue.DeliveryMRState},
 		result: BusinessNativeIssueEvidence{Issue: businessNativeIssueProjection(issue), IssueRevision: row.revision,
 			Attempts: make([]BusinessNativeIssueAttempt, 0, len(links))}}
@@ -178,7 +186,7 @@ func (r *BusinessNativeIssueEvidenceRepo) readScopedIssue(ctx context.Context, p
 }
 
 func (r *BusinessNativeIssueEvidenceRepo) revalidateScopedIssue(ctx context.Context, before businessNativeIssueRead) error {
-	links, err := r.readOnlyNativeIssueLinks(ctx, before.head)
+	links, _, err := r.readReportIssueLinks(ctx, before.head, before.archived)
 	if err != nil || !slices.Equal(before.links, links) {
 		return errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
@@ -194,12 +202,15 @@ func (r *BusinessNativeIssueEvidenceRepo) revalidateScopedIssue(ctx context.Cont
 	return nil
 }
 
-func (r *BusinessNativeIssueEvidenceRepo) readOnlyNativeIssueLinks(ctx context.Context, row scyllaIssueRecord) ([]issueExecutionLink, error) {
+func (r *BusinessNativeIssueEvidenceRepo) readReportIssueLinks(ctx context.Context, row scyllaIssueRecord,
+	archived bool,
+) ([]issueExecutionLink, scyllaImportedIssueHistory, error) {
 	imports, err := r.issues.readImportedIssueHistory(ctx, row.id, row.project)
-	if err != nil || len(imports.tasks) != 0 || len(imports.started) != 0 {
-		return nil, errors.Join(errBusinessNativeIssueUnavailable, err)
+	if err != nil || !archived && (len(imports.tasks) != 0 || len(imports.started) != 0) {
+		return nil, scyllaImportedIssueHistory{}, errors.Join(errBusinessNativeIssueUnavailable, err)
 	}
-	return r.readBusinessIssueLinks(ctx, row)
+	links, err := r.readBusinessIssueLinks(ctx, row)
+	return links, imports, err
 }
 
 func matchesBusinessNativeIssue(before, after scyllaIssueRecord) bool {

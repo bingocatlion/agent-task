@@ -12,6 +12,7 @@ import (
 	"agentflow/internal/analyticsreport"
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/projectstore"
 
 	"github.com/gocql/gocql"
@@ -56,6 +57,7 @@ type businessNativeMRProjectRead struct {
 	id       string
 	project  businessNativeProjectRead
 	receipts []nativeMRReceiptRead
+	archived bool
 }
 
 // ReadBusinessNativeMREvidence accepts a single project or every project in
@@ -118,11 +120,22 @@ func (r *BusinessNativeMREvidenceRepo) ReadBusinessNativeMREvidence(ctx context.
 func (r *BusinessNativeMREvidenceRepo) readProject(ctx context.Context, projectID string, budget *businessNativeProjectBudget,
 	delivery *analyticsreport.DeliveryEvidence, seen map[domain.MRDeliveryKey]struct{},
 ) (businessNativeMRProjectRead, error) {
+	return r.readProjectWithArchive(ctx, projectID, budget, delivery, seen, nil)
+}
+
+func (r *BusinessNativeMREvidenceRepo) readProjectWithArchive(ctx context.Context, projectID string, budget *businessNativeProjectBudget,
+	delivery *analyticsreport.DeliveryEvidence, seen map[domain.MRDeliveryKey]struct{}, archive *cutoverBusinessReportArchive,
+) (businessNativeMRProjectRead, error) {
 	var zero businessNativeMRProjectRead
-	if err := r.requireNativeProject(ctx, projectID); err != nil {
-		return zero, err
+	var archivedIssues map[string]*executionstorage.MySQLMongoHistoricalIssueReport
+	if archive == nil {
+		if err := r.requireNativeProject(ctx, projectID); err != nil {
+			return zero, err
+		}
+	} else {
+		archivedIssues = archive.issues
 	}
-	project, err := r.projects.readScopedProjectWithBudget(ctx, projectID, budget)
+	project, err := r.projects.readScopedProjectWithBudget(ctx, projectID, budget, archivedIssues)
 	if err != nil {
 		return zero, err
 	}
@@ -131,9 +144,14 @@ func (r *BusinessNativeMREvidenceRepo) readProject(ctx context.Context, projectI
 	if len(project.heads) != len(project.reads) {
 		return zero, errBusinessNativeMRUnavailable
 	}
-	read := businessNativeMRProjectRead{id: projectID, project: project}
+	for id := range archivedIssues {
+		if head, ok := project.heads[id]; !ok || head.project != projectID || head.deletion != "" {
+			return zero, errBusinessNativeMRUnavailable
+		}
+	}
+	read := businessNativeMRProjectRead{id: projectID, project: project, archived: archive != nil}
 	for _, issue := range project.reads {
-		if err := r.addIssue(ctx, issue, &read, delivery, seen); err != nil {
+		if err := r.addIssue(ctx, issue, &read, delivery, seen, archive); err != nil {
 			return zero, err
 		}
 	}
@@ -141,7 +159,7 @@ func (r *BusinessNativeMREvidenceRepo) readProject(ctx context.Context, projectI
 }
 
 func (r *BusinessNativeMREvidenceRepo) addIssue(ctx context.Context, issue businessNativeIssueRead, read *businessNativeMRProjectRead,
-	delivery *analyticsreport.DeliveryEvidence, seen map[domain.MRDeliveryKey]struct{},
+	delivery *analyticsreport.DeliveryEvidence, seen map[domain.MRDeliveryKey]struct{}, archive *cutoverBusinessReportArchive,
 ) error {
 	refs := make([]domain.DeliveryMR, 0, len(issue.attempts))
 	for _, attempt := range issue.attempts {
@@ -172,7 +190,13 @@ func (r *BusinessNativeMREvidenceRepo) addIssue(ctx context.Context, issue busin
 		read.receipts = append(read.receipts, receipt)
 	}
 	item := issue.result.Issue
-	if !verifiedBusinessNativeIssueDelivery(issue.delivery, item.DeliveryState, refs) {
+	if archive != nil && archive.issues[item.ID] != nil {
+		var err error
+		refs, err = archive.verifyIssueDelivery(issue, refs)
+		if err != nil {
+			return err
+		}
+	} else if !verifiedBusinessNativeIssueDelivery(issue.delivery, item.DeliveryState, refs) {
 		return errBusinessNativeMRUnlinked
 	}
 	item.SetDeliveryMRs(refs)
@@ -326,8 +350,10 @@ func (r *BusinessNativeMREvidenceRepo) revalidateProjects(ctx context.Context, r
 		if err := r.projects.revalidateScopedProject(ctx, read.id, read.project); err != nil {
 			return err
 		}
-		if err := r.requireNativeProject(ctx, read.id); err != nil {
-			return err
+		if !read.archived {
+			if err := r.requireNativeProject(ctx, read.id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

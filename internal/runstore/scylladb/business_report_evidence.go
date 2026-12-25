@@ -34,6 +34,7 @@ type BusinessReportExecutionEvidence struct {
 	// TrackerEvidence is populated for the direct native MR cohort on the
 	// audited Tracker release. It does not cover independent trackers.
 	TrackerEvidence []NativeMRTrackerEvidence
+	archivedMRs     map[domain.MRDeliveryKey]cutoverBusinessMR
 }
 
 type BusinessReportExecutionEvidenceRepo struct {
@@ -56,7 +57,7 @@ func NewBusinessReportExecutionEvidenceRepo(catalog *BusinessReportRunCatalogRep
 		catalog.runs.session != insightScope.session || catalog.scopes.assignments.projects != insightScope.projects {
 		return nil, errBusinessReportEvidenceUnavailable
 	}
-	if catalog.runs.nativeMRTracker != mrs.observations.TrackerWitnessAvailable() {
+	if catalog.runs.nativeMRTracker != mrs.observations.TrackerWitnessAvailable() || catalog.cutover != insight.cutover {
 		return nil, errBusinessReportEvidenceUnavailable
 	}
 	repo := &BusinessReportExecutionEvidenceRepo{catalog: catalog, mrs: mrs, insight: insight}
@@ -122,7 +123,7 @@ func (r *BusinessReportExecutionEvidenceRepo) readScope(ctx context.Context, sco
 	filter domain.AnalyticsFilter,
 ) (businessReportExecutionRead, error) {
 	var zero businessReportExecutionRead
-	if err := RequireMySQLScyllaRuntimeAllowed(ctx, r.catalog.runs.session, r.catalog.keyspace); err != nil {
+	if err := r.requireReportRuntime(ctx); err != nil {
 		return zero, err
 	}
 	sourceBudget := insightHistoryBudget{remainingRows: insightSourceHistoryMaxRows, remainingBytes: insightSourceHistoryMaxBytes}
@@ -150,9 +151,30 @@ func (r *BusinessReportExecutionEvidenceRepo) readScope(ctx context.Context, sco
 		if err != nil {
 			return zero, err
 		}
-		issues, err := r.mrs.readProject(ctx, project.ID, &issueBudget, &result.Delivery, seen)
+		var archive *cutoverBusinessReportArchive
+		if r.catalog.cutover != nil {
+			archive, err = r.catalog.cutover.readBusinessArchive(ctx, project.ID)
+			if err != nil {
+				return zero, err
+			}
+		}
+		issues, err := r.mrs.readProjectWithArchive(ctx, project.ID, &issueBudget, &result.Delivery, seen, archive)
 		if err != nil {
 			return zero, err
+		}
+		if archive != nil {
+			if result.archivedMRs != nil {
+				return zero, errBusinessReportEvidenceUnavailable
+			}
+			result.archivedMRs = archive.mrs
+			for _, original := range archive.runs {
+				run := original.run
+				if _, exists := result.Delivery.Events[run.ID]; exists || run.ExecutionContext.IssueID != "" && archive.issues[run.ExecutionContext.IssueID] == nil {
+					return zero, errBusinessReportRunCoverage
+				}
+				result.Delivery.Runs = append(result.Delivery.Runs, run)
+				result.Delivery.Events[run.ID] = run.Events
+			}
 		}
 		standalone, err := r.composeProject(ctx, project.ID, commands, issues, &result.Delivery)
 		if err != nil {
@@ -253,6 +275,13 @@ func (r *BusinessReportExecutionEvidenceRepo) revalidate(ctx context.Context, be
 				}
 			}
 		}
+	}
+	return r.requireReportRuntime(ctx)
+}
+
+func (r *BusinessReportExecutionEvidenceRepo) requireReportRuntime(ctx context.Context) error {
+	if cutover := r.catalog.cutover; cutover != nil {
+		return cutover.target.checkCutoverDecisionJournal(ctx, cutover.decision)
 	}
 	return RequireMySQLScyllaRuntimeAllowed(ctx, r.catalog.runs.session, r.catalog.keyspace)
 }

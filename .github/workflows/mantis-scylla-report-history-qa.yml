@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: b8815a7b2496e209b09c67b5464518eb629abda3
+      SOURCE_COMMIT: e61f0ce93087da3613a8bd2b359f9d865e56f915
       SCYLLA_IMAGE: scylladb/scylla@sha256:8b053780fac7864c5609109f1b4624427b48dd2a07884bfac0e7cf4d4c8aac5e
       MYSQL_IMAGE: mysql@sha256:2873e8d2292fdea6a376f8abb7b09ec40f9b9a89ceb670c5a876402f74b0e61a
     steps:
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^Test(MySQLScyllaReportHistory|ScyllaReverseSource|CutoverInsightUsesBothSourceIdentityKeys$)'
+          go test -mod=readonly -p=2 -count=1 -v ./internal/runstore/scylladb -run '^Test(MySQLScyllaReportHistory|ScyllaReverseSource|CutoverInsightUsesBothSourceIdentityKeys$|CutoverBusinessReportKeepsOneVerifiedMerge$)'
           go test -mod=readonly -p=2 -count=1 -v ./cmd/agentflow -run '^TestMySQLScyllaMigrationCLIRequiresExactScope$'
       - name: Prepare the native Runner sandbox on the hosted test VM
         run: |
@@ -104,6 +104,7 @@ jobs:
           grep -F 'RECOMMISSION_CUTOVER_SCOPED_RUN_CENSUS verified authorized Run readback, original archive separation and denial outside the selected business domain' "$work/fixture-authorize/test.log"
           grep -F 'RECOMMISSION_CUTOVER_MIXED_INSIGHT verified archived and live observations once, retained revoked source history and isolated viewer scope' "$work/fixture-authorize/test.log"
           grep -F 'RECOMMISSION_CUTOVER_ORIGINAL_RUNS verified original and native Run identities in one authorized project without counting the internal alias' "$work/fixture-authorize/test.log"
+          grep -F 'RECOMMISSION_CUTOVER_BUSINESS_REPORT verified authenticated HTTP aggregation, original merge and run counts, viewer isolation and restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RUNTIME verified original report Run, normal API approvals, native Runner and fenced restart' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_RETURN_RESTORE verified the approved project change, immutable report history and independent replay' "$work/fixture-authorize/test.log"
           grep -F 'SCYLLA_REPORT_HANDOFF_AUTHORIZATION verified one terminal decision, rejected stale or wrong authority, and wrote the first same-project Runner task' "$work/fixture-authorize/test.log"
@@ -119,7 +120,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      SOURCE_COMMIT: b8815a7b2496e209b09c67b5464518eb629abda3
+      SOURCE_COMMIT: e61f0ce93087da3613a8bd2b359f9d865e56f915
     steps:
       - uses: actions/checkout@v7.0.1
         with:

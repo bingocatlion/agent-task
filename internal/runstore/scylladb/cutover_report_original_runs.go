@@ -24,6 +24,11 @@ func (r *cutoverReportRunAuthority) readOriginalRuns(ctx context.Context, projec
 	if err != nil || archive.history.ProjectID == "" {
 		return nil, err
 	}
+	return r.readArchivedRoots(ctx, projectID, archive)
+}
+
+func (r *cutoverReportRunAuthority) readArchivedRoots(ctx context.Context, projectID string, archive cutoverReportProjectArchive,
+) ([]cutoverReportOriginalRun, error) {
 	partition := r.imports[projectID]
 	batch := archive.stage.batchUUID()
 	result := make([]cutoverReportOriginalRun, 0, archive.stage.Counts.RootRuns)

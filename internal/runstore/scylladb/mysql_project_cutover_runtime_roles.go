@@ -34,9 +34,13 @@ func (target *mySQLScyllaTarget) checkCutoverRuntimeRoles(ctx context.Context, r
 	switch service {
 	case "api":
 		role, expected = plan.APIRole, api
-		if catalogVersion == scyllaCutoverBusinessScopeVersion {
+		if catalogVersion >= scyllaCutoverBusinessScopeVersion {
 			expected.ModifyTables = append(expected.ModifyTables, businessDomainTable, businessDomainHistoryTable,
 				businessDomainProjectCandidatesTable, businessReportProjectTable, businessReportIssueTable)
+		}
+		if catalogVersion >= scyllaCutoverInsightVersion {
+			expected.ModifyTables = append(expected.ModifyTables, insightSourceTable, insightSourceHashTable,
+				insightSourceProjectTable, insightProjectSourceTable)
 		}
 	case "worker":
 		role, expected = plan.WorkerRole, worker

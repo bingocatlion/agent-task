@@ -31,16 +31,11 @@ func PlanCutoverBusinessReportCatalog(ctx context.Context, session *gocql.Sessio
 }
 
 func readCutoverBusinessReportCatalogPlan() ([]catalogMigration, error) {
-	plan, err := readCutoverBusinessScopePlan()
+	plan, err := readCutoverInsightPlan()
 	if err != nil {
 		return nil, err
 	}
 	for _, extend := range []func([]catalogMigration) ([]catalogMigration, error){
-		extendInsightSourcesCatalogPlan,
-		extendInsightExecutionWriteCatalogPlan,
-		extendInsightSourceHistoryCatalogPlan,
-		extendInsightProjectHistoryCatalogPlan,
-		extendInsightManagementCatalogPlan,
 		extendNativeMRObservationsCatalogPlan,
 		extendNativeMRDiscoveryCatalogPlan,
 		extendBusinessReportRunCatalogPlan,

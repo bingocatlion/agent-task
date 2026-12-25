@@ -26,7 +26,7 @@ func OpenBusinessDomainHTTPStorage(ctx context.Context, session *gocql.Session, 
 	}
 	domains := projects.businessAssignments.domains
 	if !dispatch.admission.runs.nativeMRTracker {
-		if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version == scyllaCutoverBusinessScopeVersion {
+		if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version >= scyllaCutoverBusinessScopeVersion {
 			return domains, nil, nil
 		}
 		return nil, nil, nil

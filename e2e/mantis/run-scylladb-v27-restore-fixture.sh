@@ -447,7 +447,9 @@ fi
 
 cd -- "$script_dir/../../cmd/agentflow"
 test_status=0
-"$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout=12m > "$scratch/test.raw" 2>&1 || test_status=$?
+test_timeout=12m
+if [[ $report_history == 3 && -n $report_runner ]]; then test_timeout=16m; fi
+"$agentflow_test" -test.run "^$test_name\$" -test.count=1 -test.v -test.timeout="$test_timeout" > "$scratch/test.raw" 2>&1 || test_status=$?
 if [[ $test_status != 0 ]]; then exit "$test_status"; fi
 if (( report_history )); then
   if grep -Fq -- '--- SKIP:' "$scratch/test.raw" ||

@@ -38,7 +38,7 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 	control func(string), archivedRunIDs ...string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	authorization := scyllaReverseReceiptDigest(terminal)
 	env := []string{"AGENTFLOW_AUTH_REQUIRED=true", "AGENTFLOW_ALLOW_SIGNUP=true"}
@@ -552,7 +552,119 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 			t.Fatal("v33 cutover runtime left heartbeat records")
 		}
 		t.Log("RECOMMISSION_CUTOVER_REPORT_SCOPE verified v33 backfill, independent readback, scoped assignment and live project and Issue projections")
+
+		control("cutover-insight-install")
+		insightOutput, err := catalogCommand(installScyllaCutoverInsight, adminPassword).CombinedOutput()
+		var installedInsight scylladb.MySQLScyllaCutoverInsightReceipt
+		if err != nil || json.Unmarshal(insightOutput, &installedInsight) != nil || installedInsight.VerifiedCutoverSHA256 != authorization ||
+			installedInsight.VerifiedScopeSHA256 != scyllaReverseReceiptDigest(scopeOutput) || len(installedInsight.Releases) != 9 || len(installedInsight.Tables) != 9 ||
+			installedInsight.Releases[3].Release != installedScope.Releases[3].Release || installedInsight.Releases[8].Release.Version != 38 {
+			t.Fatalf("v38 Insight catalog did not attest its full release and predecessor: %v: %s", err, redact.Replace(string(insightOutput)))
+		}
+		control("cutover-insight-verify")
+		if verified, err := catalogCommand(verifyScyllaCutoverInsight, "").CombinedOutput(); err != nil || !bytes.Equal(verified, insightOutput) {
+			t.Fatalf("independent v38 receipt differs from its installation: %v: %s", err, redact.Replace(string(verified)))
+		}
+		control("cutover-insight-reopen")
+		reject(command("api", cutoverFixtureAPIRole, apiPassword, authorization, addr), "catalog verification failed")
+		env[len(env)-1] = scyllaCutoverBusinessDigest + "=" + scyllaReverseReceiptDigest(insightOutput)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		worker = startWorker()
+		if !strings.Contains(worker.runningLog(t), "schema_version=38") || readHistoricalProject() != historicalProjectName ||
+			read(historical[0].ID).Revision != historical[0].Revision {
+			t.Fatal("v38 did not reopen the original project and archived Run")
+		}
+		const insightSources = "/api/insights/v1/sources"
+		listPath := insightSources + "?projectId=" + url.QueryEscape(myScyllaFixtureProject)
+		var sources []domain.InsightSource
+		call(http.MethodGet, listPath, nil, &sources, http.StatusOK)
+		if len(sources) != 0 {
+			t.Fatal("frozen Insight credentials appeared in the newly authorized live intake registry")
+		}
+		var newSource struct {
+			Source domain.InsightSource `json:"source"`
+			Token  string               `json:"token"`
+		}
+		call(http.MethodPost, insightSources, map[string]string{"projectId": myScyllaFixtureProject, "name": "Live observation after cutover"}, &newSource, http.StatusCreated)
+		if newSource.Source.ID == "" || newSource.Source.ProjectID != myScyllaFixtureProject || !strings.HasPrefix(newSource.Token, "afi_") {
+			t.Fatal("v38 did not issue a new credential scoped to the restored project")
+		}
+		finished := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+		observation := domain.InsightExecution{ID: "cutover-v38-observation", Type: "workflow_execution", ExternalExecutionID: "post-cutover-run",
+			Workflow: domain.InsightWorkflow{ID: "post-cutover", Name: "Ordinary restored project"}, Status: "succeeded",
+			StartedAt: finished.Add(-time.Second), FinishedAt: finished,
+			Usage: []domain.InsightUsage{{Provider: "fixture", Model: "insight", InputTokens: 8, OutputTokens: 3, CostStatus: "unknown"}}}
+		assertAccepted := func(status int, label string) {
+			t.Helper()
+			result := sendCutoverInsightObservation(t, ctx, base, newSource.Token, observation, status)
+			if result.ID != observation.ID || result.SourceID != newSource.Source.ID || result.Status != label {
+				t.Fatal("v38 Insight acknowledgement did not preserve the original observation identity")
+			}
+		}
+		sendCutoverInsightObservation(t, ctx, base, "", observation, http.StatusUnauthorized)
+		assertAccepted(http.StatusCreated, "accepted")
+		assertAccepted(http.StatusOK, "duplicate")
+		var count int64
+		var complete bool
+		query := "SELECT history_count,history_complete FROM " + f.table("insight_sources") + " WHERE source_id=? AND entry_kind=0 AND entry_id=''"
+		if err := reader.QueryWithContext(ctx, query, newSource.Source.ID).Consistency(gocql.LocalQuorum).Scan(&count, &complete); err != nil || count != 1 || !complete {
+			t.Fatal("v38 did not persist one complete native Insight observation on exact replay")
+		}
+		call(http.MethodDelete, insightSources+"/"+newSource.Source.ID, nil, nil, http.StatusOK)
+		api.stop(t)
+		api, base = startAPI(strings.TrimPrefix(base, "http://"))
+		sendCutoverInsightObservation(t, ctx, base, newSource.Token, observation, http.StatusUnauthorized)
+		call(http.MethodGet, listPath, nil, &sources, http.StatusOK)
+		if len(sources) != 1 || sources[0].ID != newSource.Source.ID || sources[0].RevokedAt == nil {
+			t.Fatal("v38 restart lost the revoked source audit record")
+		}
+		if err := reader.QueryWithContext(ctx, query, newSource.Source.ID).Consistency(gocql.LocalQuorum).Scan(&count, &complete); err != nil || count != 1 || !complete {
+			t.Fatal("v38 restart or credential revocation lost the accepted Insight observation")
+		}
+		worker.stop(t)
+		api.stop(t)
+		if len(heartbeats()) != 0 {
+			t.Fatal("v38 cutover runtime left heartbeat records")
+		}
+		t.Log("RECOMMISSION_CUTOVER_INSIGHT verified v38 scoped source issuance, accepted observation, idempotent replay, durable revocation and archived Run readback")
 	}
+}
+
+type cutoverInsightAcknowledgement struct {
+	ID       string `json:"id"`
+	SourceID string `json:"sourceId"`
+	Status   string `json:"status"`
+}
+
+func sendCutoverInsightObservation(t *testing.T, ctx context.Context, base, token string, observation domain.InsightExecution, status int) cutoverInsightAcknowledgement {
+	t.Helper()
+	var result cutoverInsightAcknowledgement
+	raw, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/insights/v1/ingest", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("v38 Insight ingest transport: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != status {
+		t.Fatalf("v38 Insight ingest returned %d, want %d", resp.StatusCode, status)
+	}
+	if status < http.StatusBadRequest {
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			t.Fatal("could not decode the v38 Insight acknowledgement")
+		}
+	}
+	return result
 }
 
 type cutoverFixtureProcess struct {

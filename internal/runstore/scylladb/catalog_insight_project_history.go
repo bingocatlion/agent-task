@@ -71,6 +71,13 @@ func (db catalogDB) populateInsightProjectHistory(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	return db.verifyInsightProjectHistory(ctx)
+}
+
+func (db catalogDB) verifyInsightProjectHistory(ctx context.Context) error {
+	index := newInsightProjectSourceIndex(db.session, db.keyspace)
+	sources := &InsightSourcesRepo{session: db.session, authority: qualifiedTable(db.keyspace, insightSourceTable),
+		hashes: qualifiedTable(db.keyspace, insightSourceHashTable)}
 	if err := sources.walkInsightRosterAuthority(ctx, func(ctx context.Context, project, id string) error {
 		found, err := index.sourceBucket(project, id).contains(ctx, id)
 		if err != nil || !found {

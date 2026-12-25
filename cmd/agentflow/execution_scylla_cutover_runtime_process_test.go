@@ -529,7 +529,11 @@ func (f mysqlScyllaHandoffFixture) testScyllaCutoverRuntimeFixture(t *testing.T,
 		if len(history) != 1 || history[0].ProjectID != project || history[0].ToDomainID != domainID || history[0].ActorID != identity.User.ID {
 			t.Fatal("v33 project assignment did not retain its original project and actor")
 		}
-		call(http.MethodGet, "/api/business-domain-report", nil, nil, http.StatusNotFound)
+		var unavailable struct{ Code string }
+		call(http.MethodGet, "/api/business-domain-report", nil, &unavailable, http.StatusNotImplemented)
+		if unavailable.Code != "fixed_execution_unsupported" {
+			t.Fatal("v33 report fallback did not identify the unsupported aggregate")
+		}
 		call(http.MethodPut, "/api/projects", domain.Project{ID: newProject, Name: "Project after business scope", OwnerID: identity.User.ID}, nil, http.StatusOK)
 		var newIssue domain.Issue
 		call(http.MethodPost, "/api/issues", domain.Issue{ProjectID: newProject, Title: "Requirement after business scope"}, &newIssue, http.StatusOK)

@@ -67,6 +67,7 @@ func validRecommissionPresence(before, after ScyllaMySQLReverseNativeRow, runSta
 		}
 	}
 	status := after.text("runner_status")
+	wasOffline := before.text("runner_status") == domain.RunnerStatusOffline
 	offline := status == domain.RunnerStatusOffline
 	op := after.cell("operation_id")
 	if before.number("row_version") <= 0 || after.number("row_version") <= before.number("row_version") {
@@ -75,7 +76,7 @@ func validRecommissionPresence(before, after ScyllaMySQLReverseNativeRow, runSta
 	changes := after.number("row_version") - before.number("row_version")
 	seen, updated, expires := after.number("last_seen_ms"), after.number("updated_ms"), after.number("session_expires_ms")
 	oldSeen, oldUpdated, oldExpiry := before.number("last_seen_ms"), before.number("updated_ms"), before.number("session_expires_ms")
-	if before.text("runner_status") != domain.RunnerStatusOnline || status != domain.RunnerStatusOnline && !offline ||
+	if before.text("runner_status") != domain.RunnerStatusOnline && !wasOffline || status != domain.RunnerStatusOnline && !offline ||
 		runStatus != "succeeded" && (runStatus != "queued" || offline || expires != 0 && expires <= serverMS) ||
 		len(op) != 16 || op[6]>>4 != 4 || op[8]>>6 != 2 || bytes.Equal(op, before.cell("operation_id")) ||
 		seen < oldSeen || updated < max(oldUpdated, seen) || updated > serverMS || expires < oldExpiry ||
@@ -85,9 +86,9 @@ func validRecommissionPresence(before, after ScyllaMySQLReverseNativeRow, runSta
 	// MarkRunnerOfflineForSession changes neither the last heartbeat nor its
 	// profile/expiry. An offline row with only one write cannot hide a refresh.
 	if offline && changes == 1 {
-		return seen == oldSeen && expires == oldExpiry && bytes.Equal(before.cell("profile"), after.cell("profile"))
+		return !wasOffline && seen == oldSeen && expires == oldExpiry && bytes.Equal(before.cell("profile"), after.cell("profile"))
 	}
-	if !offline && updated != max(oldUpdated, seen) {
+	if wasOffline && seen < oldUpdated || !offline && updated != max(oldUpdated, seen) {
 		return false
 	}
 	// Mirror the HTTP heartbeat's runnerSessionTTL and heartbeat's max with

@@ -25,6 +25,7 @@ const (
 	migrationScyllaStageAction     = "migration-scylladb-stage"
 	migrationScyllaVerifyAction    = "migration-scylladb-verify"
 	migrationScyllaHandoffVerify   = "migration-scylladb-handoff-verify"
+	migrationScyllaReportPreflight = "migration-scylladb-report-cutover-preflight"
 	migrationScyllaReverseSeal     = "migration-scylladb-reverse-seal"
 	migrationScyllaReverseVerify   = "migration-scylladb-reverse-verify"
 	migrationScyllaReversePlan     = "migration-scylladb-reverse-plan"
@@ -34,6 +35,8 @@ const (
 	scyllaCandidateIdentityFlag    = "db-scylladb-candidate-identity-sha256"
 	scyllaReportHistoryFlag        = "db-scylladb-report-history"
 	scyllaFrozenInsightFlag        = "db-scylladb-frozen-insight-coverage"
+	scyllaInsightCoverageFileFlag  = "db-scylladb-insight-coverage-file"
+	scyllaInsightCoverageSHAFlag   = "db-scylladb-insight-coverage-sha256"
 	scyllaVerifiedStageFlag        = "db-scylladb-verified-stage-sha256"
 	scyllaRuntimeRoleFlag          = "db-scylladb-runtime-role"
 	scyllaAuthorizationFlag        = "db-scylladb-authorization-sha256"
@@ -43,15 +46,16 @@ const (
 )
 
 type mysqlScyllaMigrationFlags struct {
-	sourceIdentity, candidateIdentity string
-	verifiedStage, runtimeRole        string
-	authorization, reverseFence       string
-	cutoverAPI, cutoverWorker         string
-	cutoverPlan, cutoverInstalled     string
-	cutoverDecisionRole               string
-	reverseCandidate                  mysqlScyllaReverseCandidateFlags
-	reportHistory                     bool
-	frozenInsightCoverage             bool
+	sourceIdentity, candidateIdentity       string
+	verifiedStage, runtimeRole              string
+	authorization, reverseFence             string
+	cutoverAPI, cutoverWorker               string
+	cutoverPlan, cutoverInstalled           string
+	cutoverDecisionRole                     string
+	reverseCandidate                        mysqlScyllaReverseCandidateFlags
+	reportHistory                           bool
+	frozenInsightCoverage                   bool
+	insightCoverageFile, insightCoverageSHA string
 }
 
 func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFlags {
@@ -60,6 +64,8 @@ func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFl
 	fs.StringVar(&settings.candidateIdentity, scyllaCandidateIdentityFlag, "", "candidate identity SHA-256 from migration-scylladb-identity")
 	fs.BoolVar(&settings.reportHistory, scyllaReportHistoryFlag, false, "archive MySQL Issue, MR and Insight history for offline verification")
 	fs.BoolVar(&settings.frozenInsightCoverage, scyllaFrozenInsightFlag, false, "verify the complete original Insight roster for frozen historical reports")
+	fs.StringVar(&settings.insightCoverageFile, scyllaInsightCoverageFileFlag, "", "approved frozen Insight coverage receipt file")
+	fs.StringVar(&settings.insightCoverageSHA, scyllaInsightCoverageSHAFlag, "", "approved frozen Insight coverage receipt SHA-256")
 	fs.StringVar(&settings.verifiedStage, scyllaVerifiedStageFlag, "", "independently verified ScyllaDB stage receipt SHA-256")
 	fs.StringVar(&settings.runtimeRole, scyllaRuntimeRoleFlag, "", "exact dedicated ScyllaDB handoff Worker role")
 	fs.StringVar(&settings.authorization, scyllaAuthorizationFlag, "", "exact ScyllaDB handoff authorization receipt SHA-256 including newline")
@@ -75,7 +81,7 @@ func registerMySQLScyllaMigrationFlags(fs *flag.FlagSet) *mysqlScyllaMigrationFl
 
 func isMySQLScyllaMigrationAction(action string) bool {
 	switch action {
-	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction:
+	case migrationScyllaPlanAction, migrationScyllaIdentityAction, migrationScyllaStageAction, migrationScyllaVerifyAction, migrationScyllaReportPreflight:
 		return true
 	default:
 		return isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) || isScyllaReverseCandidateAction(action) || isScyllaCutoverAction(action)
@@ -134,20 +140,25 @@ func validateMySQLScyllaCommandFlags(fs *flag.FlagSet, action string) error {
 				return
 			}
 		case "db-migration-batch", "db-migration-source-sha256", scyllaSourceIdentityFlag, scyllaCandidateIdentityFlag:
-			if action == migrationScyllaStageAction || action == migrationScyllaVerifyAction || isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
+			if action == migrationScyllaStageAction || action == migrationScyllaVerifyAction || action == migrationScyllaReportPreflight ||
+				isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
 				return
 			}
 		case scyllaReportHistoryFlag:
 			if action == migrationScyllaPlanAction || action == migrationScyllaStageAction || action == migrationScyllaVerifyAction ||
-				action == string(scylladb.AbortMySQLScyllaHandoff) || action == migrationScyllaHandoffVerify {
+				action == string(scylladb.AbortMySQLScyllaHandoff) || action == migrationScyllaHandoffVerify || action == migrationScyllaReportPreflight {
 				return
 			}
 		case scyllaFrozenInsightFlag:
 			if action == migrationScyllaVerifyAction {
 				return
 			}
+		case scyllaInsightCoverageFileFlag, scyllaInsightCoverageSHAFlag:
+			if action == migrationScyllaReportPreflight {
+				return
+			}
 		case scyllaVerifiedStageFlag, scyllaRuntimeRoleFlag:
-			if isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
+			if action == migrationScyllaReportPreflight || isMySQLScyllaHandoffAction(action) || isMySQLScyllaReverseSourceAction(action) {
 				return
 			}
 		case scyllaAuthorizationFlag:
@@ -246,6 +257,20 @@ func writeMySQLScyllaMigration(ctx context.Context, driver, action string, sourc
 		})
 	}
 	handoff := scylladb.MySQLScyllaHandoffIntent{Stage: intent, VerifiedStageSHA256: settings.verifiedStage, RuntimeRole: settings.runtimeRole}
+	if action == migrationScyllaReportPreflight {
+		_, approved, err := readScyllaHistoricalReportStage(settings.insightCoverageFile, settings.insightCoverageSHA)
+		if err != nil {
+			return err
+		}
+		if approved == nil {
+			return errors.New("ScyllaDB report cutover preflight requires the approved frozen Insight coverage receipt")
+		}
+		receipt, err := scylladb.VerifyMySQLScyllaReportCutoverPreflight(ctx, candidate, password, handoff, *approved, openMySQLScyllaSource)
+		if err != nil {
+			return sanitizeMySQLScyllaError(action, err)
+		}
+		return writeExecutionMigrationReport(out, action, receipt)
+	}
 	if isMySQLScyllaReverseSourceAction(action) {
 		source, err := openMySQLScyllaSource(ctx)
 		if err != nil {

@@ -187,6 +187,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	}
 	f.query(t, "REVOKE MODIFY ON TABLE "+ledger+" FROM "+fmt.Sprintf("%q", f.candidate.Stager))
 	f.sealStaging(t)
+	verifyScyllaReportCutoverPreflight(t, f, coverageBytes)
 	const abort = string(scylladb.AbortMySQLScyllaHandoff)
 	wrong := f.intent
 	wrong.VerifiedStageSHA256 = strings.Repeat("a", 64)

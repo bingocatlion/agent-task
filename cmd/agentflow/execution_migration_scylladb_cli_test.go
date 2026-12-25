@@ -41,6 +41,7 @@ func TestMySQLScyllaMigrationCLIRequiresExactScope(t *testing.T) {
 		{migrationScyllaVerifyAction, "-db-cutover-runtime-role cannot be used", []string{"-db-cutover-runtime-role=role"}},
 		{migrationScyllaStageAction, "-db-mongodb-candidate-database cannot be used", []string{"-db-mongodb-candidate-database=other"}},
 		{migrationScyllaStageAction, "-db-scylladb-frozen-insight-coverage cannot be used", []string{"-" + scyllaFrozenInsightFlag}},
+		{migrationScyllaVerifyAction, "-db-scylladb-insight-coverage-file cannot be used", []string{"-" + scyllaInsightCoverageFileFlag + "=file"}},
 		{migrationScyllaVerifyAction, "does not accept positional arguments", []string{"extra"}},
 		{"status", "-db-scylladb-* flags require", []string{"-" + scyllaSourceIdentityFlag + "=digest"}},
 	} {
@@ -160,7 +161,7 @@ func (cli *mysqlScyllaFixtureCLI) environment(action, source string) []string {
 	switch action {
 	case migrationScyllaStageAction:
 		stagePassword = cfg["STAGE_PASSWORD"]
-	case migrationScyllaVerifyAction:
+	case migrationScyllaVerifyAction, migrationScyllaReportPreflight:
 		verifyPassword = cfg["VERIFY_PASSWORD"]
 	}
 	return append(env,

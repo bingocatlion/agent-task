@@ -76,6 +76,47 @@ func WithFrozenMySQLScyllaReportAbortSource(ctx context.Context, source *sql.DB,
 		})
 }
 
+// WithScyllaReportCutoverBaseline verifies the complete frozen source scope
+// and binds the original reversible SQL rows to the exact archived handoff.
+func WithScyllaReportCutoverBaseline(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,
+	history MySQLMongoOfflineHistory, approved MySQLMongoFrozenInsightCoverage,
+	consume func(MySQLMongoProjectSnapshot, string, func(context.Context) error) error,
+) error {
+	var roster []MySQLMongoFrozenInsightSource
+	coverage := &mysqlMongoHandoffInsightCoverage{approved: approved, roster: &roster}
+	return withMySQLMongoHandoffSource(ctx, source, intent, true, true, false,
+		func(context.Context) (MySQLMongoOfflineHistory, error) { return history, nil }, coverage,
+		func(conn *sql.Conn, snapshot MySQLMongoProjectSnapshot, checkFence func(context.Context) error) error {
+			if snapshot.Plan.Version != MySQLMongoIssueDispatchExportVersion {
+				return errors.New("ScyllaDB report cutover preflight requires the complete v2 Issue dispatch export")
+			}
+			if err := checkScyllaMySQLBaseRelease(ctx, conn); err != nil {
+				return errors.New("ScyllaDB report cutover preflight requires the pinned original MySQL release")
+			}
+			rows, err := readMySQLReverseBaseline(ctx, conn)
+			if err != nil {
+				return err
+			}
+			relation := mysqlReverseRelationsFor([]reverseManifestRelation{reverseIssueDispatchManifestRelation})[0]
+			attempts, err := readMySQLReverseBaselineRelation(ctx, conn, relation)
+			if err != nil {
+				return err
+			}
+			if len(attempts) != snapshot.Plan.Counts.IssueDispatchAttempts {
+				return errors.New("ScyllaDB report cutover preflight Issue attempts differ from the frozen export")
+			}
+			rows = append(rows, attempts...)
+			rows = append(rows, snapshot.OriginalDeliveryRows...)
+			baseline, _, _, err := BindMySQLReverseStageRowsForFormat(MongoMySQLReverseOriginalDeliveryFormat,
+				[]string{"scylladb-frozen-report-cutover-source-v1", intent.ProjectID, intent.BatchID, intent.IdentitySHA256,
+					intent.ExportSHA256, intent.CandidateSHA256, approved.SourceRosterSHA}, rows)
+			if err != nil {
+				return err
+			}
+			return consume(snapshot, baseline, checkFence)
+		})
+}
+
 // WithMySQLMongoReverseSealSource serializes the terminal reverse fence with
 // Insight alias approval on the same already bound original MySQL instance.
 func WithMySQLMongoReverseSealSource(ctx context.Context, source *sql.DB, intent MySQLMongoHandoffSource,

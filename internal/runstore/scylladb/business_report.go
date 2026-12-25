@@ -3,7 +3,10 @@
 package scylladb
 
 import (
+	"cmp"
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"agentflow/internal/analyticsreport"
@@ -25,9 +28,8 @@ func OpenBusinessDomainHTTPStorage(ctx context.Context, session *gocql.Session, 
 		return nil, nil, nil
 	}
 	domains := projects.businessAssignments.domains
-	if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok && audit.Version >= scyllaCutoverBusinessScopeVersion {
-		// The cutover collector can publish native evidence independently of
-		// the report that must also link and verify the historical cohort.
+	if audit, ok := cutoverRuntimeAudit(ctx, session, keyspace); ok &&
+		audit.Version >= scyllaCutoverBusinessScopeVersion && audit.Version < scyllaCutoverNativeReportVersion {
 		return domains, nil, nil
 	}
 	if !dispatch.admission.runs.nativeMRTracker {
@@ -76,6 +78,9 @@ func projectBusinessDomainReport(evidence BusinessReportExecutionEvidence, now t
 	}
 	issues := make(map[string]domain.Issue, len(evidence.Delivery.Issues))
 	for _, issue := range evidence.Delivery.Issues {
+		if _, exists := issues[issue.ID]; exists {
+			return out, errBusinessReportEvidenceUnavailable
+		}
 		issues[issue.ID] = issue
 	}
 	var attempts []domain.Run
@@ -88,6 +93,17 @@ func projectBusinessDomainReport(evidence BusinessReportExecutionEvidence, now t
 	observations, err := nativeReportObservationStates(evidence)
 	if err != nil {
 		return out, err
+	}
+	if len(evidence.archivedMRs) != 0 {
+		if err := mergeCutoverBusinessMRs(observations, evidence); err != nil {
+			return out, err
+		}
+		evidence.Delivery.States = make([]domain.MRDeliveryState, 0, len(observations))
+		for _, key := range slices.SortedFunc(maps.Keys(observations), func(a, b domain.MRDeliveryKey) int {
+			return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.IID, b.IID))
+		}) {
+			evidence.Delivery.States = append(evidence.Delivery.States, observations[key])
+		}
 	}
 	items, refs := analyticsreport.BuildDeliveries(now, attempts, nil, issues, nil, nil)
 	confirmed := make(map[string]analyticsreport.DeliveryConfirmation)

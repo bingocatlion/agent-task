@@ -11,6 +11,7 @@ import (
 
 	"agentflow/internal/apperr"
 	"agentflow/internal/domain"
+	"agentflow/internal/executionstorage"
 	"agentflow/internal/projectstore"
 )
 
@@ -103,11 +104,11 @@ func (r *BusinessNativeProjectEvidenceRepo) ReadBusinessNativeProjectEvidence(ct
 
 func (r *BusinessNativeProjectEvidenceRepo) readScopedProject(ctx context.Context, projectID string) (businessNativeProjectRead, error) {
 	budget := businessNativeProjectBudget{attempts: businessNativeProjectMaxAttempts}
-	return r.readScopedProjectWithBudget(ctx, projectID, &budget)
+	return r.readScopedProjectWithBudget(ctx, projectID, &budget, nil)
 }
 
 func (r *BusinessNativeProjectEvidenceRepo) readScopedProjectWithBudget(ctx context.Context, projectID string,
-	budget *businessNativeProjectBudget,
+	budget *businessNativeProjectBudget, archived map[string]*executionstorage.MySQLMongoHistoricalIssueReport,
 ) (businessNativeProjectRead, error) {
 	heads, err := r.readProjectHeadsWithBudget(ctx, projectID, &budget.candidates)
 	if err != nil {
@@ -119,7 +120,7 @@ func (r *BusinessNativeProjectEvidenceRepo) readScopedProjectWithBudget(ctx cont
 		if head.project != projectID || head.deletion != "" {
 			continue
 		}
-		issue, err := r.native.readScopedIssue(ctx, projectID, id, &head, budget.attempts)
+		issue, err := r.native.readScopedIssue(ctx, projectID, id, &head, budget.attempts, archived[id])
 		if err != nil {
 			return businessNativeProjectRead{}, errors.Join(errBusinessNativeProjectUnavailable, err)
 		}

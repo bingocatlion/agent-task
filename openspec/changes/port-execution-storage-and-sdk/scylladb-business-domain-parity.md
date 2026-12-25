@@ -204,6 +204,6 @@ bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。
 
 v28 与 v29 复用原有目录版本。原生封存格式由独立回迁授权和原源端围栏确定。专用 Worker 在两套 MySQL 停写锁内验证原档案。原 Runner 已离线时，按原会话、归属和任务范围校验新的有效心跳。普通 API 和 Worker 只在 v29 决议、角色权限与封存校验均通过后启动。
 
-候选 425b3f84 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上完成报表格式 5 的 v28 Worker 恢复和 v29 普通运行。已封存为离线的 Runner 用原会话续期，真实 Runner 完成脚本与清理。普通 API 读回封存前的原 Run，并通过新派发、网页审批、产物、运行中取消及重启后原 ID 重放。两套 MySQL 任一失去持久停写均拒绝启动。额外授予 v29 权限时，API 在监听和心跳前退出。
+候选 425b3f84 在两套真实 MySQL 和认证 TLS ScyllaDB RF1 上完成报表格式 5 的 v28 Worker 恢复和 v29 普通运行。已封存为离线的 Runner 用原会话续期，真实 Runner 完成脚本与清理。普通 API 读回封存前的原 Run，并通过新派发、HTTP 审批、产物、运行中取消及重启后原 ID 重放。两套 MySQL 任一失去持久停写均拒绝启动。额外授予 v29 权限时，API 在监听和心跳前退出。
 
 业务域在线汇总、整仓覆盖率和最终集成制品继续验收。 [普通运行回执](scylladb-report-return-runtime-51835276155-receipt.json) [真库专项](https://github.com/bingocatlion/agent-task/actions/runs/51835276155)

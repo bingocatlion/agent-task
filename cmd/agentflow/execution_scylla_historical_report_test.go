@@ -54,7 +54,8 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	}
 	secret := rand.Text()
 	env := slices.DeleteFunc(f.cli.environment(migrationScyllaVerifyAction, f.cli.source), func(value string) bool {
-		return strings.HasPrefix(value, scyllaOfflineStagePasswordEnv+"=")
+		return strings.HasPrefix(value, scyllaOfflineStagePasswordEnv+"=") ||
+			strings.HasPrefix(value, executionScyllaEnv+"MIGRATION_USERNAME=") || strings.HasPrefix(value, executionScyllaEnv+"MIGRATION_PASSWORD=")
 	})
 	env = append(env, scyllaHistoricalReportReceiptEnv+"="+path, "AGENTFLOW_SESSION_SECRET="+secret)
 	args := []string{"-db-driver=scylladb", "-role=api", "-addr=127.0.0.1:0"}
@@ -64,10 +65,17 @@ func verifyScyllaHistoricalReportHTTP(t *testing.T, f mysqlScyllaHandoffFixture,
 	if _, err := f.cli.output(wrong); err == nil || !strings.Contains(err.Error(), "differs from the approved SHA-256") {
 		t.Fatalf("historical server accepted a file with the wrong digest: %v", err)
 	}
+	env = append(env, scyllaHistoricalReportSHAEnv+"="+fmt.Sprintf("%x", sha256.Sum256(stage)))
+	wrongAccount := exec.CommandContext(t.Context(), f.cli.binary, args...)
+	wrongAccount.Dir = f.cli.workdir
+	wrongAccount.Env = append(append([]string{}, env...), executionScyllaEnv+"MIGRATION_USERNAME=invalid_role")
+	if _, err := f.cli.output(wrongAccount); err == nil || !strings.Contains(err.Error(), "requires the independent verification account") {
+		t.Fatalf("historical server accepted a migration writer login: %v", err)
+	}
 	ctx, stop := context.WithCancel(t.Context())
 	cmd := exec.CommandContext(ctx, f.cli.binary, args...)
 	cmd.Dir = f.cli.workdir
-	cmd.Env = append(env, scyllaHistoricalReportSHAEnv+"="+fmt.Sprintf("%x", sha256.Sum256(stage)))
+	cmd.Env = env
 	base := startHistoricalReportFixtureAPI(t, cmd, stop, "ScyllaDB historical MR API listening on ", append(slices.Clone(f.cli.secrets), secret)...)
 	signer := auth.NewClient(auth.Config{SessionSecret: secret})
 	sign := func(id int64, login string) string {

@@ -71,6 +71,12 @@ func verifyScyllaReportRunnerSettlement(t *testing.T, f mysqlScyllaHandoffFixtur
 		secrets := append(slices.Clone(f.cli.secrets), password, bootstrap, f.recommissionRunnerSession)
 		redact := reverseHandoffFixtureRedactor(secrets)
 		process := startCutoverFixtureProcess(t, command, redact)
+		awaitCutoverFixture(t, ctx, "the real Runner renewing its original HTTP session", func() bool {
+			process.runningLog(t)
+			current, found := stores.runners.Runner(runnerID)
+			return found && current.SessionTokenHash == machine.SessionTokenHash && current.SessionExpiresAt != nil &&
+				current.SessionExpiresAt.After(*machine.SessionExpiresAt)
+		})
 		scriptID, err := scylladb.FixedNativeScriptTaskID(run.ID, "shell", 1)
 		if err != nil {
 			t.Fatal(err)

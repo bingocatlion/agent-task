@@ -1,0 +1,285 @@
+{
+  "status": "candidate-mongodb-physical-rf3-capacity-and-recovery-passed",
+  "test_fixture": "mantis-rf3-int-51824099324",
+  "build_run": "https://github.com/bingocatlion/agent-task/actions/runs/51824099324",
+  "builds": {
+    "control": {
+      "source_commit": "ebb12775d1065e7ba0670abf8332645cae029514",
+      "source_tree": "1e05f7cb6fc39fcd0d39eaa730c2cd393b4999ab",
+      "artifact_id": 17863591459,
+      "github_artifact_digest": "sha256:659b6923b8dfae5b2004a79487b979174df0795ebb2ab103ea32a41bd90a00d7",
+      "inner_archive_sha256": "34309f2f154133602425d27df6f7813617e9c7ed7a095f64dd756e730e7e39bd",
+      "execution_sha256": "59e64ceb0081433cd56acec8b8f17113c422e8e0ef4e58311d3044caf63ae522",
+      "runner_sha256": "21f5ee914e67ce358fb204296808e9b6816e6192c7a48406683896d4edb3fded"
+    },
+    "candidate": {
+      "source_commit": "aacca503c99c6b5989d72fb8a25cfa25252158af",
+      "source_tree": "bf9b0dab70f0e4790680918596597e68cefebe3e",
+      "artifact_id": 17864205589,
+      "github_artifact_digest": "sha256:4b2f2708aa81b1a52e2c9dd76219e0065ec2ccc73daf84ef76097c4ce853528d",
+      "inner_archive_sha256": "bc1f89ff032a86a67d60770eec520fade5f009f48f6d61041cde93f21e35d107",
+      "execution_sha256": "f6210e65e003215c227bb7e1615a4189564733bc3843c097c0a9b933a080c1fc",
+      "runner_sha256": "86a5aafd037b73963c2fa79b7b1693e56b93c532d6d242d973e3ef87b69367dc"
+    }
+  },
+  "remote_artifact_attestation_sha256": "e58d27c2a3fcfedc8dbc1621621e3f86c5041c06eaa17bae89cc9488eb6b34b2",
+  "topology": {
+    "physical_hosts": [
+      "Server2",
+      "Server3",
+      "Server4"
+    ],
+    "fixture": "MongoDB 8.0.32 RF3 on three private VPC links with authenticated TLS and majority writes",
+    "writer_and_runner": "Server3",
+    "wireguard_jump": "Server1"
+  },
+  "workload": {
+    "runs_per_round": 100,
+    "concurrency": 20,
+    "rounds": "A/B/B/A",
+    "timing": "Execution server processing, with client round-trip recorded separately"
+  },
+  "database": "MongoDB 8.0.32",
+  "p95_strictly_below_ms": 100,
+  "p99_strictly_below_ms": null,
+  "rounds": [
+    {
+      "round": 1,
+      "arm": "control",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 56.267,
+        "p95_ms": 95.706,
+        "p99_ms": 106.301,
+        "max_ms": 116.712
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 11.37,
+        "p95_ms": 15.489,
+        "p99_ms": 17.078,
+        "max_ms": 17.866
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 59.91463799999997,
+        "p95_ms": 100.75399799999997,
+        "p99_ms": 111.867999,
+        "max_ms": 120.169375
+      },
+      "service_create_p95_request": {
+        "service_ms": 95.706,
+        "client_over_service_ms": 4.585,
+        "native_stage_ms": {
+          "execution_authentication": 3.533,
+          "execution_dispatch_prepare": 10.135,
+          "execution_dispatch_writer": 1.965,
+          "execution_dispatch_replay_lookup": 1.217,
+          "execution_dispatch_project": 0.373,
+          "execution_dispatch_workflow": 2.196,
+          "execution_dispatch_target": 4.366,
+          "execution_dispatch_engine": 81.97,
+          "execution_dispatch_engine_prepare": 6.046,
+          "execution_dispatch_engine_finalize": 2.324,
+          "execution_dispatch_mongo_admission_wait": 63.377,
+          "execution_dispatch_mongo_admission_batch": 10.109,
+          "execution_dispatch_mongo_transaction": 10.109
+        }
+      },
+      "capacity_sha256": "fd01695d21079bdd66f079b86e4afceabe045be9d29551eb17d43c385662ca96",
+      "settlement_sha256": "03c8ec7397b164374b97b0bc27dab09a7e0b4a4f51a6c442c19a43e4b9c45a04"
+    },
+    {
+      "round": 2,
+      "arm": "candidate",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 54.682,
+        "p95_ms": 89.277,
+        "p99_ms": 94.011,
+        "max_ms": 96.724
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 13.505,
+        "p95_ms": 17.83,
+        "p99_ms": 18.325,
+        "max_ms": 19.002
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 57.522629999999936,
+        "p95_ms": 92.92880899999994,
+        "p99_ms": 96.86659100000003,
+        "max_ms": 99.70833299999998
+      },
+      "service_create_p95_request": {
+        "service_ms": 89.277,
+        "client_over_service_ms": 3.652,
+        "native_stage_ms": {
+          "execution_authentication": 1.333,
+          "execution_dispatch_prepare": 15.277,
+          "execution_dispatch_writer": 1.282,
+          "execution_dispatch_replay_lookup": 3.881,
+          "execution_dispatch_project": 1.275,
+          "execution_dispatch_workflow": 3.45,
+          "execution_dispatch_target": 5.365,
+          "execution_dispatch_engine": 72.61,
+          "execution_dispatch_engine_prepare": 3.604,
+          "execution_dispatch_engine_finalize": 2.402,
+          "execution_dispatch_mongo_admission_wait": 56.773,
+          "execution_dispatch_mongo_admission_batch": 9.74,
+          "execution_dispatch_mongo_transaction": 9.74
+        }
+      },
+      "capacity_sha256": "92f6ffa1d5e806087312535c1910c38b397f58097336a115c9ed5bbb4c3ab437",
+      "settlement_sha256": "6a220a697be08c54ae739d4568ba429dfa7f5402b0324235cf4aa55ae9448e51"
+    },
+    {
+      "round": 3,
+      "arm": "candidate",
+      "passing_service_latency": true,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 53.993,
+        "p95_ms": 97.939,
+        "p99_ms": 113.011,
+        "max_ms": 123.011
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 13.008,
+        "p95_ms": 17.295,
+        "p99_ms": 18.132,
+        "max_ms": 19.017
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 58.844524999999976,
+        "p95_ms": 103.73056500000001,
+        "p99_ms": 117.754298,
+        "max_ms": 125.09529900000001
+      },
+      "service_create_p95_request": {
+        "service_ms": 97.939,
+        "client_over_service_ms": 5.792,
+        "native_stage_ms": {
+          "execution_authentication": 2.501,
+          "execution_dispatch_prepare": 13.597,
+          "execution_dispatch_writer": 0.626,
+          "execution_dispatch_replay_lookup": 4.282,
+          "execution_dispatch_project": 0.811,
+          "execution_dispatch_workflow": 3.386,
+          "execution_dispatch_target": 4.471,
+          "execution_dispatch_engine": 81.786,
+          "execution_dispatch_engine_prepare": 4.06,
+          "execution_dispatch_engine_finalize": 2.47,
+          "execution_dispatch_mongo_admission_wait": 58.124,
+          "execution_dispatch_mongo_admission_batch": 17.074,
+          "execution_dispatch_mongo_transaction": 17.074,
+          "execution_dispatch_mongo_retry": 7.137
+        }
+      },
+      "capacity_sha256": "440955abc762a0ac7eb587771178b2b9e53919417a0dd431ae04b967e9d6b559",
+      "settlement_sha256": "52405a813c86f5f85ea32bef06a038d9008af00cf567df4dd619e29a6573e874"
+    },
+    {
+      "round": 4,
+      "arm": "control",
+      "passing_service_latency": false,
+      "terminal_original_runs": 100,
+      "create_service": {
+        "samples": 100,
+        "p50_ms": 53.107,
+        "p95_ms": 100.481,
+        "p99_ms": 108.572,
+        "max_ms": 111.123
+      },
+      "replay_service": {
+        "samples": 100,
+        "p50_ms": 12.795,
+        "p95_ms": 15.638,
+        "p99_ms": 16.058,
+        "max_ms": 16.365
+      },
+      "client_create": {
+        "samples": 100,
+        "p50_ms": 59.11707000000001,
+        "p95_ms": 103.73244800000003,
+        "p99_ms": 111.465959,
+        "max_ms": 114.17873499999996
+      },
+      "service_create_p95_request": {
+        "service_ms": 100.481,
+        "client_over_service_ms": 3.251,
+        "native_stage_ms": {
+          "execution_authentication": 2.219,
+          "execution_dispatch_prepare": 13.916,
+          "execution_dispatch_writer": 1.437,
+          "execution_dispatch_replay_lookup": 3.21,
+          "execution_dispatch_project": 0.563,
+          "execution_dispatch_workflow": 4.984,
+          "execution_dispatch_target": 3.537,
+          "execution_dispatch_engine": 84.29,
+          "execution_dispatch_engine_prepare": 2.874,
+          "execution_dispatch_engine_finalize": 2.051,
+          "execution_dispatch_mongo_admission_wait": 72.911,
+          "execution_dispatch_mongo_admission_batch": 6.36,
+          "execution_dispatch_mongo_transaction": 6.36
+        }
+      },
+      "capacity_sha256": "b131bd04f045553a6b181c1924a57ecae4993a74cfd66f6d89c47e966c8ec739",
+      "settlement_sha256": "0a07fb46a5ee775cd3ce6af31dab1bb24be202c8274b65f8bd16c85557e55dd6"
+    }
+  ],
+  "recovery": {
+    "degraded": {
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1
+      },
+      "receipt_sha256": "c00e0156310d4b9b4eb008b3b5e50a5e9e8a246dccdb10a69643bac695675430"
+    },
+    "quorum-lost": {
+      "verified": {
+        "prior_lookup": 1,
+        "probe_lookup": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1
+      },
+      "receipt_sha256": "bf1a9ab01b17982314c806d2a61c3d971cb7027bc980de9dd9089cfe74362f71"
+    },
+    "recovered": {
+      "verified": {
+        "read_run": 200,
+        "read_dispatch_key": 200,
+        "probe_absence": 1,
+        "prior_replay": 1,
+        "probe_dispatch": 1,
+        "probe_replay": 1,
+        "probe_read_run": 1,
+        "probe_read_dispatch_key": 1,
+        "native_settlement": 201
+      },
+      "receipt_sha256": "2f3ce047f9316cd7c0a351589aaeff1439d348e4b8ba647c2b16e3f821ad47f4"
+    }
+  },
+  "all_candidate_capacity_rounds_passed": true,
+  "cleanup": {
+    "runnerExit": "exited (0)",
+    "credentialRevoked": true
+  },
+  "owned_fixture_directories_removed_on": [
+    "Server2",
+    "Server3",
+    "Server4"
+  ],
+  "cleanup_log_sha256": "faffed42e276e927d88632d820d40b58a230cd56d78e590290c2a56a981d6d76",
+  "scope": "Frozen aacca503 candidate. Final integrated commit and actual release binaries still require evidence."
+}

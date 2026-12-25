@@ -149,3 +149,5 @@ bb44a081 的认证 ScyllaDB 与 MongoDB 专项通过。ScyllaDB 按原项目输�
 用现有 `migration-scylladb-handoff-verify` 独立读回终态。专用 Worker 启动校验终态摘要、权限和批准记录，并在原 MySQL 停写锁内重算原始 SQL 摘要，再发布首个心跳。获准的 Worker 只能在原项目的授权表范围内工作。已有 v1 交接回执使用原格式。带历史报表的授权需要专用回切格式，现有回切入口拒绝这一批次。历史来源映射、在线报表和写入后回切继续验收。
 
 bcd4cf45 在真实 MySQL、认证 TLS ScyllaDB RF1 和专用 Worker 上通过。并发授权只保留一个终态。启写前后均能独立读回同一决定。原库解除停写或出现原始数据漂移时，Worker 拒绝启动。恢复后，实际进程写入心跳、同一项目的运行领单记录和 Runner 任务。旧回切格式拒绝这个批次。单独的中止场景、v1 归档和 MongoDB 历史 Insight HTTP 在同提交通过。 [正式裁决与 Worker 首写回执](scylladb-report-handoff-worker-51796309290-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51796309290)
+
+4b93c8a1 使用真实 Linux Runner 和现有的 Runner 租约处理器，在隔离环回接口上完成正式授权后的结算。脚本输出和清理事件保留在同一个新 Run 下。实际工作区已删除，执行槽位已释放。Runner 续期后正常断开，Worker 重启后独立只读账号复核了相同的持久结算记录。两个用例接入现有的 ScyllaDB 恢复工作流。切换后在线报表和写入后回切继续验收。 [Runner 结算回执](scylladb-report-runner-settlement-51800907718-receipt.json) [专项 CI](https://github.com/bingocatlion/agent-task/actions/runs/51800907718)

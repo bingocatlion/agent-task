@@ -1,0 +1,88 @@
+{
+  "change": "port-execution-storage-and-sdk",
+  "task": "4.4",
+  "status": "scylladb-report-handoff-real-runner-settlement-passed",
+  "source_commit": "4b93c8a10cde01e730587b449b1db69ef4bad8db",
+  "workflow_commit": "86b1a79f278e1e5c031f1116fd09312084eabaa8",
+  "run": 51800907718,
+  "results": {
+    "scylladb": {
+      "job": 160143664686,
+      "artifact": 17854736854,
+      "reported_artifact_zip_sha256": "dd777ba2a37cfcac85d78ddb4df1b0007ddbd323d3f58a5ba16c7022a218c13e",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "provenance.txt": "408785de8c8104a07c577ddfd7be1d7a6cfd6613b0cb4ab1f987690094974567",
+        "fixture/test.log": "641878c3f0f80e765797a77fcce90fdb4634179597f84d4da17e6b2856d0f25b",
+        "fixture/fixture.log": "42f3bd37d780ecb683265bb6e1d8ee6ec7e3f72e52a882ba784f013515871fa1",
+        "fixture/cleanup.log": "57acdba01bc3798177d83ee380f04c5cb1155a8480a84a2405e002a633441678",
+        "fixture-v2/test.log": "890b169d2ce0defd9f939b4d8c90743df8b428f69707a0ce0911ddc245beec59",
+        "fixture-v2/fixture.log": "2253dbcbc6960e69db7fd522dc4f799deb7b810ae3564873af9ade4b8e88a4bf",
+        "fixture-v2/cleanup.log": "3128fffcda9ffddb8f610e659955a25d0becd648c0e3b312fdea6d30f811c842",
+        "fixture-authorize/test.log": "04a66c45bb5ba278fe448a9af9a98f62eeb85869ccce7f65bde773ce8080f8cd",
+        "fixture-authorize/fixture.log": "88cbb132325fd7ad18f9c60aefbe435607d78ee2f0f8be7b6222d305433e3548",
+        "fixture-authorize/cleanup.log": "cdc5c2dc9baeebc222518fa744b39f5ba4c06b3af2527046cdfde23c8f852746"
+      },
+      "scope": "Linux arm64 hosted CI with frozen MySQL, authenticated TLS ScyllaDB RF1, real Execution Worker and native Runner. Existing Runner lease handler served on isolated loopback through the restricted database role.",
+      "binary_sha256": {
+        "mantis-execution": "639ad79bb4c9abed80386e2a696cfde99dfa802c0392887365257761b7df226f",
+        "mantis-runner": "46012dda20f29b8f58dc75266e892d06426e4e81078b476cad040db95f76e6a7",
+        "agentflow.test": "ce5eac3a9bd31465308b62304218cd6c05ff6035fe735699bc20ec2a88a6afb9"
+      },
+      "fixtures": {
+        "fixture": {
+          "test": "TestMySQLScyllaProjectMigrationOffline",
+          "seconds": 8.78
+        },
+        "fixture-v2": {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "seconds": 20.47
+        },
+        "fixture-authorize": {
+          "test": "TestMySQLScyllaIssueDispatchReportHistory",
+          "seconds": 27.2
+        }
+      },
+      "verified": [
+        "Invalid Runner session denied and already authorized session renewed over HTTP",
+        "Native Runner executed the script and persisted stdout hello, successful exit and original Runner task identity",
+        "Native cleanup task succeeded, preserved its event and actually removed the Run workspace",
+        "The new Run retained its original Run ID and project and the only reserved Runner slot was released",
+        "Runner disconnected its original session, and a newly started authorized Worker left the independently read Run, receipt and events byte-identical",
+        "Terminal approval and abort, v1/v2 archive and prior report regressions remained covered"
+      ]
+    },
+    "mongodb": {
+      "job": 160143665049,
+      "artifact": 17854288287,
+      "reported_artifact_zip_sha256": "b95ff560cd97f2d6ff4ba5bc5c61fc21719ae80a3e6cb1f867433a909cad1472",
+      "fixture_exit": 0,
+      "cleanup_exit": 0,
+      "evidence_sha256": {
+        "status.txt": "beb4829cf1e4b169c24aa117c318d99e071ae6e23de9db1a7c11def6a33d3c78",
+        "test-summary.json": "a8746788cef964309b4b80cf50906e085f52751bea103cf64e2bf5f586d72164",
+        "verified-source.txt": "fe2228893dfa0b1ec9a8663f5eda58376e8fd882fbfac96fba6b0e556616ba10"
+      },
+      "verified": [
+        "Existing populated historical Insight HTTP and shared migration coverage verification"
+      ]
+    }
+  },
+  "earlier_attempts": [
+    {
+      "run": 51798256446,
+      "finding": "Runner claimed its task but the QA VM lacked the existing native sandbox preparation. Settlement timed out."
+    },
+    {
+      "run": 51799514448,
+      "finding": "Real script and cleanup completed successfully. Fixture read the cleanup action from the task list summary rather than the complete task record."
+    }
+  ],
+  "integration": "The existing ScyllaDB restore workflow now invokes the abort and real Runner fixtures. Its added step was syntax checked and the same fixtures passed in hosted QA.",
+  "remaining": [
+    "Online historical and live report reconciliation and source aliases",
+    "Report-aware reverse export and actual return after Runner writes",
+    "Integrated coverage and three physical host RF3 recovery and capacity"
+  ]
+}

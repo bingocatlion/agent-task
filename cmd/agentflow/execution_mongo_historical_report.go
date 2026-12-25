@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -94,6 +95,10 @@ func (db executionDatabase) runMongoHistoricalReportAPI(ctx context.Context, uri
 		}
 	}
 	cancel()
+	return serveHistoricalReportHTTP(ctx, address, service, handler, tlsConfig)
+}
+
+func serveHistoricalReportHTTP(ctx context.Context, address, service string, handler http.Handler, tlsConfig *tls.Config) error {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return err

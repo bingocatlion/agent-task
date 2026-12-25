@@ -74,6 +74,15 @@ func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionsto
 	if !receipt.ReportHistory {
 		return nil
 	}
+	_, err := receipt.readReportHistory(rows)
+	return err
+}
+
+func (receipt MySQLScyllaProjectReceipt) readReportHistory(rows []executionstorage.MySQLMongoProofRow) (executionstorage.MySQLMongoProjectHistory, error) {
+	var zero executionstorage.MySQLMongoProjectHistory
+	if !receipt.ReportHistory {
+		return zero, errors.New("ScyllaDB stage does not contain a verified report archive")
+	}
 	history, err := executionstorage.ReadMySQLMongoProjectHistory(executionstorage.MySQLMongoHistoryProof{
 		ProjectID:               receipt.ProjectID,
 		ProjectVersion:          receipt.Version,
@@ -87,7 +96,7 @@ func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionsto
 		IssueRosterRowCount:     receipt.Counts.IssueRosterRows,
 	}, rows)
 	if err != nil {
-		return fmt.Errorf("verify ScyllaDB MySQL report history: %w", err)
+		return zero, fmt.Errorf("verify ScyllaDB MySQL report history: %w", err)
 	}
 	for _, row := range rows {
 		exists := true
@@ -95,23 +104,23 @@ func (receipt MySQLScyllaProjectReceipt) verifyReportHistory(rows []executionsto
 		case "issue_scope":
 			var projectID string
 			if mySQLTuple(row.Encoded, &projectID) != nil || projectID != receipt.ProjectID {
-				return errMySQLScyllaAnchors
+				return zero, errMySQLScyllaAnchors
 			}
 		case "issue_dispatch_anchor":
 			var anchor executionstorage.MySQLIssueDispatchAnchor
 			var payload []byte
 			if mySQLTuple(row.Encoded, &anchor, &payload) != nil || anchor.ID != row.ID {
-				return errMySQLScyllaAnchors
+				return zero, errMySQLScyllaAnchors
 			}
 			exists = anchor.Exists
 		default:
 			continue
 		}
 		if _, found := slices.BinarySearch(history.IssueIDs, row.ID); found != exists {
-			return errors.New("ScyllaDB report history Issue roster differs from the frozen Issue scope")
+			return zero, errors.New("ScyllaDB report history Issue roster differs from the frozen Issue scope")
 		}
 	}
-	return nil
+	return history, nil
 }
 
 // Validate checks the exact batch and approved digests before opening either database.
@@ -393,28 +402,35 @@ func (target *mySQLScyllaTarget) readPublishedProof(ctx context.Context, intent 
 }
 
 func (target *mySQLScyllaTarget) verifyPublished(ctx context.Context, intent MySQLScyllaProjectMigration) (MySQLScyllaProjectReceipt, error) {
+	receipt, _, err := target.verifyPublishedWithProof(ctx, intent)
+	return receipt, err
+}
+
+func (target *mySQLScyllaTarget) verifyPublishedWithProof(ctx context.Context, intent MySQLScyllaProjectMigration) (
+	MySQLScyllaProjectReceipt, []executionstorage.MySQLMongoProofRow, error,
+) {
 	receipt, proof, storedManifest, err := target.readPublishedProof(ctx, intent)
 	if err != nil || receipt.Kind == "" {
-		return receipt, err
+		return receipt, nil, err
 	}
 	if err := target.verifyAnchors(ctx, intent.ProjectID, proof); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	if err := target.verifyStageIssueDispatch(ctx, receipt, proof); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	manifest, nativeDigest, err := target.digestNative(ctx, receipt, proof)
 	if err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
 	expected, err := json.Marshal(manifest)
 	if err != nil || !bytes.Equal(expected, storedManifest) || nativeDigest != receipt.NativeSHA256 {
-		return MySQLScyllaProjectReceipt{}, errors.New("ScyllaDB native import history changed after staging")
+		return MySQLScyllaProjectReceipt{}, nil, errors.New("ScyllaDB native import history changed after staging")
 	}
 	if err := target.checkOffline(ctx); err != nil {
-		return MySQLScyllaProjectReceipt{}, err
+		return MySQLScyllaProjectReceipt{}, nil, err
 	}
-	return receipt, nil
+	return receipt, proof, nil
 }
 
 func (target *mySQLScyllaTarget) writeProjection(ctx context.Context, projection mySQLStageProjection) error {

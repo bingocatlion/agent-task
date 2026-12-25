@@ -122,6 +122,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f := prepareMySQLScyllaStage(t, true, func(f mysqlScyllaHandoffFixture) {
 		seedMySQLScyllaIssueDispatch(t, f)
 		seedMySQLScyllaReportHistory(t, f.sourceAdmin)
+		seedScyllaHistoricalReportViewer(t, f)
 		var payload []byte
 		if err := f.sourceAdmin.QueryRowContext(ctx, "SELECT payload FROM issues WHERE id=?", myScyllaFixtureIssue).Scan(&payload); err != nil {
 			t.Fatal(err)
@@ -139,6 +140,7 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.cli.assertExactReplay(t, f.intent.Stage, stageBytes)
 	f.cli.assertRuntimeBlocked(t)
 	f.assertSourceFrozen(t)
+	checkReport := verifyScyllaHistoricalReportHTTP(t, f, stageBytes)
 
 	ledger := f.table("mysql_issue_dispatch_imports")
 	attemptID := fmt.Sprintf("%d:%s:1", len(scyllaDispatchRecoveryTask), scyllaDispatchRecoveryTask)
@@ -149,11 +151,13 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	}
 	update := "UPDATE " + ledger + " SET payload=? WHERE issue_id=? AND kind=1 AND entry_id=?"
 	f.query(t, update, tampered, scyllaDispatchRecoveryIssue, attemptID)
+	checkReport(false)
 	if _, raw, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, ""); err == nil || len(raw) != 0 ||
 		!strings.Contains(err.Error(), "native Issue dispatch ledger differs") {
 		t.Fatalf("v2 historical report verifier accepted altered original dispatch evidence: %v", err)
 	}
 	f.query(t, update, attempt, scyllaDispatchRecoveryIssue, attemptID)
+	checkReport(true)
 	if restored, raw, err := f.cli.receipt(ctx, migrationScyllaVerifyAction, f.intent.Stage, ""); err != nil ||
 		restored != receipt || !bytes.Equal(raw, stageBytes) {
 		t.Fatalf("restoring the original v2 dispatch attempt did not restore report history verification: %v", err)
@@ -181,9 +185,11 @@ func TestMySQLScyllaIssueDispatchReportHistory(t *testing.T) {
 	f.assertSourceFrozen(t)
 	f.unfreezeSource(t)
 	mysqlExecFixture(t, f.sourceAdmin, "UPDATE projects SET name='source resumed after archive abort' WHERE id=?", f.intent.Stage.ProjectID)
+	checkReport(false)
 	f.assertReplay(t, migrationScyllaHandoffVerify, raw)
 	f.rejectWorker(t, f.intent.RuntimeRole, "fixture-unprovisioned", fmt.Sprintf("%x", sha256.Sum256(raw)), "", "", "lacks an authorized handoff")
 	t.Log("SCYLLA_REPORT_HISTORY_ABORT verified terminal offline abort, original writer resumption and candidate writer refusal")
+	t.Log("SCYLLA_REPORT_HISTORY_HTTP verified frozen owner and viewer access, proof tampering and source fence expiry")
 }
 
 func seedMySQLScyllaIssueDispatch(t *testing.T, f mysqlScyllaHandoffFixture) {
